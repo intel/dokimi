@@ -98,9 +98,7 @@ def _question_output_error(kind: str, args: argparse.Namespace, state: dict[str,
                                     reason="exit 2: see stderr", cost=cost)
     if "data" in state:
         doc.update(status="partial", data=state["data"], artifacts=state["artifacts"])
-    help_argv = getattr(args, "_leaf_help_argv", None)
-    if help_argv:
-        doc["next"] = [cli_output.free_step(help_argv, "Show the accepted syntax of this command.")]
+    doc["next"] = cli_output.input_help_steps(cli_output.input_help_argv(args))
     return doc
 
 
@@ -173,7 +171,7 @@ def _emit_question_crash(kind: str, args: argparse.Namespace, state: dict[str, A
         cost = cli_output.cost_from_spend(meter.spend, cap_usd=args.max_usd)
         if cost["calls"]:
             cli_output.emit(cli_output.write_failure_document(
-                kind, exc, cost, help_argv=getattr(args, "_leaf_help_argv", None), artifacts=state.get("artifacts")))
+                kind, exc, cost, help_argv=cli_output.input_help_argv(args), artifacts=state.get("artifacts")))
 
 
 def _kept_reviews(out: Path, reviews_saved: int) -> int:
@@ -664,8 +662,7 @@ def register(eval_sub, positive_int) -> None:
     analyze_q_p.add_argument("--json", action="store_true",
                              help="Print cli_output.v1 on stdout (the quality report under data; the estimate under "
                                   "a dry run or a refusal); the human output goes to stderr")
-    analyze_q_p.set_defaults(func=cmd_questions_analyze, emits_cli_output=True, cli_kind="eval questions analyze",
-                             input_help_next=True)
+    analyze_q_p.set_defaults(func=cmd_questions_analyze, emits_cli_output=True, cli_kind="eval questions analyze")
 
     # questions refine
     refine_q_p = questions_sub.add_parser("refine", help="Refine question set: normalise, deduplicate, filter trivial, report gaps")
@@ -717,8 +714,7 @@ def register(eval_sub, positive_int) -> None:
     panel_q_p.add_argument("--json", action="store_true",
                            help="Print cli_output.v1 on stdout (the review summary under data; the estimate under "
                                 "a dry run or a refusal); the human output goes to stderr")
-    panel_q_p.set_defaults(func=cmd_questions_panel_review, emits_cli_output=True, cli_kind="eval questions review",
-                           input_help_next=True)
+    panel_q_p.set_defaults(func=cmd_questions_panel_review, emits_cli_output=True, cli_kind="eval questions review")
 
     from dokimi.commands import answer_formats
 

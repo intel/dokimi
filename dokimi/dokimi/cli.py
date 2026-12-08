@@ -449,12 +449,11 @@ def _document_on_exit(args: argparse.Namespace, code: int) -> None:
         return
     kind = getattr(args, "cli_kind", args.cmd)  # a group leaf names itself, e.g. "runs list"
     reason = f"exit {code}: see stderr"
-    if code in (2, 5):
-        doc = cli_output.error_document(kind, "input" if code == 2 else "infra", "see stderr",
+    if code in (EXIT_USAGE, EXIT_INFRA):
+        doc = cli_output.error_document(kind, "input" if code == EXIT_USAGE else "infra", "see stderr",
                                         run_id=cli_output.current_run_id(), reason=reason)
-        help_argv = getattr(args, "_leaf_help_argv", None)
-        if code == 2 and help_argv and getattr(args, "input_help_next", False):  # a refused path exits 2 (#94 F2)
-            doc["next"] = [cli_output.free_step(help_argv, "Show the accepted syntax of this command.")]
+        if code == EXIT_USAGE:
+            doc["next"] = cli_output.input_help_steps(cli_output.input_help_argv(args))
     else:
         doc = cli_output.envelope(kind, run_id=cli_output.current_run_id(), status="failed", reason=reason)
     cli_output.emit(doc)

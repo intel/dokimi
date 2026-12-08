@@ -329,9 +329,7 @@ def _emit_preference(args: argparse.Namespace, result: _PreferenceResult) -> Non
     if result.exit_code == EXIT_USAGE and result.reason is not None:
         error = cli_output.error_object("input", result.reason)
     # A refused path after the calls exits 2 from here, so its document names the help step itself (#94 F2).
-    help_argv = getattr(args, "_leaf_help_argv", None)
-    next_steps = ([cli_output.free_step(help_argv, "Show the accepted syntax of this command.")]
-                  if error is not None and help_argv else None)
+    next_steps = cli_output.input_help_steps(cli_output.input_help_argv(args)) if error is not None else None
     cli_output.emit_leaf(kind, result.payload, status=status, reason=result.reason, error=error,
                          cost=cost, limits=limits, artifacts=result.artifacts or None, next_steps=next_steps)
 

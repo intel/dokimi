@@ -126,7 +126,7 @@ def register_skill(skill_sub, positive_int) -> None:
                                 "spending anything")
     add_bundle_args(analyze_p, positive_int)
     analyze_p.set_defaults(func=stops_at_cap(cmd_novelty_analyze), emits_cli_output=True,
-                           cli_kind="skill novelty analyze", input_help_next=True)
+                           cli_kind="skill novelty analyze")
 
     atoms_p = novelty_sub.add_parser("atoms", help="Extract knowledge atoms and spans only")
     add_common_args(atoms_p, positive_int)

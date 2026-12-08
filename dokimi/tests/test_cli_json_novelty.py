@@ -19,6 +19,7 @@ import pytest
 from dokimi import cli
 from dokimi.commands import novelty as novelty_cmd
 from dokimi.commands.novelty_routing_report import PartialStop
+from dokimi.files import InputError
 from dokimi.novelty.client import SpendCapReached
 
 
@@ -318,24 +319,31 @@ class _SpentClient:
         return {"role": "selector", "usd": 0.02, "llm_calls": 2}
 
 
-def test_a_write_failing_after_the_paid_calls_keeps_their_cost_in_the_document(monkeypatch, capsys, tmp_path):
+@pytest.mark.parametrize("error, exit_code", [(OSError, 5), (InputError, 2)])
+def test_a_write_failing_after_the_paid_calls_keeps_their_cost_in_the_document(
+        monkeypatch, capsys, tmp_path, error, exit_code):
     (tmp_path / "x.json").write_text("{}")  # an earlier run's novelty.json: this run did not write it
+
     def wrote_nothing(_args, state):
         state.update(payload={"cost": {"usd": 0.02, "llm_calls": 2}}, partial=False, out=tmp_path / "x.json")
         state["clients"] = [_SpentClient()]
-        raise OSError("read-only file system")
+        raise error("read-only file system")
 
     monkeypatch.setattr(novelty_cmd, "_novelty_analyze", wrote_nothing)
-    args = argparse.Namespace(artifact="skill:x", max_usd=0.05, json=True)
+    code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact", "skill:x",
+                     "--max-usd", "0.05", "--json")
 
-    with pytest.raises(OSError):
-        novelty_cmd.cmd_novelty_analyze(args)
-
-    doc = json.loads(capsys.readouterr().out)
-    assert doc["status"] == "failed" and "then it failed" in doc["reason"]
+    assert code == exit_code and doc["status"] == "failed" and "then it failed" in doc["reason"]
     assert doc["cost"]["calls"] == 2 and doc["cost"]["spent_usd"] == 0.02
     assert doc["artifacts"] is None  # not the earlier run's file
-    assert doc["error"]["code"] == "infra" and doc["error"]["retryable"] is True  # the exit is 5 (infra)
+    if exit_code == 2:
+        assert doc["error"]["code"] == "input" and doc["error"]["retryable"] is False
+        [step] = doc["next"]
+        assert step["argv"] == ["dokimi", "skill", "novelty", "analyze", "--help"]
+        assert step["why"] == "Show the arguments and inputs this command accepts."
+    else:
+        assert doc["error"]["code"] == "infra" and doc["error"]["retryable"] is True
+        assert doc["next"] == []
 
 
 def test_a_finished_novelty_run_costs_the_judge2_regrade_too(tmp_path, capsys):
@@ -562,7 +570,9 @@ def test_questions_review_write_failure_names_only_the_saved_checkpoint(
                      "--product", "oneTBB", "--reviewers", "domain_expert", "--out", str(out), "--json")
 
     assert code == 2 and doc["error"]["code"] == "input"
-    assert doc["next"][0]["argv"][-1] == "--help"
+    [step] = doc["next"]
+    assert step["argv"] == ["dokimi", "eval", "questions", "review", "--help"]
+    assert step["why"] == "Show the arguments and inputs this command accepts."
     assert doc["cost"]["calls"] == 2 and doc["cost"]["spent_usd"] == 0.04
     if checkpoint_intact:
         assert doc["status"] == "partial" and doc["data"]["reviews_saved"] == 1

@@ -47,7 +47,7 @@ def cmd_novelty_analyze(args: argparse.Namespace) -> None:
         if cost["calls"] or "payload" in state:
             cli_output.emit(cli_output.write_failure_document(
                 "skill novelty analyze", exc, cost,
-                help_argv=getattr(args, "_leaf_help_argv", None), subjects=[{"subject": args.artifact, "verdict": None}],
+                help_argv=cli_output.input_help_argv(args), subjects=[{"subject": args.artifact, "verdict": None}],
                 artifacts={"out": str(state["out"])} if state.get("saved") else None))
         raise
     _emit_analyze(args, state, stop)

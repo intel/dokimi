@@ -135,7 +135,7 @@ def cmd_catalog_routing(args: argparse.Namespace) -> None:
 
             cost = cli_output.cost_from_spend(total_spend(clients), cap_usd=args.max_usd)
             cli_output.emit(cli_output.write_failure_document(
-                "catalog routing", failure, cost, help_argv=getattr(args, "_leaf_help_argv", None)))
+                "catalog routing", failure, cost, help_argv=cli_output.input_help_argv(args)))
         raise failure
     if done is None:  # --dry-run: the estimate, nothing measured
         cli_output.emit_estimate("catalog routing", {"dry_run": True, "estimate": args.estimate_doc},

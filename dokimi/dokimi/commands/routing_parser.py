@@ -87,7 +87,7 @@ def add_skill_sensitivity(skill_sub, positive_int) -> None:
                         help="Print cli_output.v1 on stdout (the sensitivity result under data; the estimate under "
                              "--dry-run); the summary goes to stderr")
     sens_p.set_defaults(func=stops_at_cap(cmd_skill_sensitivity), queries_from_headings=False,
-                        emits_cli_output=True, cli_kind="skill sensitivity", input_help_next=True)
+                        emits_cli_output=True, cli_kind="skill sensitivity")
 
 
 def add_catalog_routing(catalog_sub, positive_int) -> None:
@@ -105,7 +105,7 @@ def add_catalog_routing(catalog_sub, positive_int) -> None:
                            help="Print cli_output.v1 on stdout (the all-vs-all measurement under data, report only); "
                                 "the summary goes to stderr; the estimate under --dry-run")
     routing_p.set_defaults(all_vs_all=True, artifact=None, func=stops_at_cap(cmd_catalog_routing),
-                           emits_cli_output=True, cli_kind="catalog routing", input_help_next=True)
+                           emits_cli_output=True, cli_kind="catalog routing")
 
 
 def _add_routing_options(routing_p, positive_int, refused: bool = False) -> None:

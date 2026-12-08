@@ -148,14 +148,11 @@ def write_failure_document(kind: str, exc: BaseException, cost: dict[str, Any], 
     """The document of a run that made its paid calls and then failed to write its output (#94 F2): the cost of the
     calls is kept. An input refusal is exit 2 and names the leaf's help step; any other failure is ``failed``. The
     caller prints this, then re-raises ``exc`` (cli.py then sees a printed document and keeps the exit code)."""
-    from dokimi.files import InputError
-
     reason = f"the run made its calls, then it failed: {str(exc) or type(exc).__name__}"
     if isinstance(exc, InputError):
         doc = error_document(kind, "input", str(exc) or type(exc).__name__, run_id=current_run_id(), reason=reason,
                              cost=cost)
-        if help_argv:
-            doc["next"] = [free_step(help_argv, "Show the accepted syntax of this command.")]
+        doc["next"] = input_help_steps(help_argv)
         return doc
     # the exit is 5 (infra) and the error says so, as the crash document does
     return envelope(kind, run_id=current_run_id(), status="failed", reason=reason, subjects=subjects,
