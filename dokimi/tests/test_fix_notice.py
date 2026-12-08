@@ -269,6 +269,36 @@ def test_a_diff_that_only_adds_blames_the_two_lines_at_each_hunk(scratch: Scratc
         assert "rewrites 3 lines" in out[1]
 
 
+def _fix_owns_and_pr_adds(s: Scratch, owned: list[int], after: list[int]) -> None:
+    """main: a fix wrote the 1-based ``owned`` lines of a 12-line file; pr adds a line after each old line in ``after``."""
+    old = base_lines()
+    s.commit("chore: init", date(2026, 10, 1), {PATH: text(old)})
+    fixed = old[:]
+    for n in owned:
+        fixed[n - 1] = f"w{n} = {n}"
+    s.commit(EARLIER_FIX, HEAD_DAY - timedelta(days=2), {PATH: text(fixed)})
+    s.to_pr_branch()
+    new = fixed[:]
+    for n in sorted(after, reverse=True):
+        new.insert(n, f"added_{n} = {n}")
+    s.commit(PR_FIX, HEAD_DAY, {PATH: text(new)})
+
+
+def test_two_insertions_one_line_apart_count_the_line_between_them_once(scratch: Scratch, capsys) -> None:
+    """The fix wrote old lines 5 and 6; adds after 5 and after 6 blame 5-6 and 6-7: two lines of the fix, not three."""
+    _fix_owns_and_pr_adds(scratch, [5, 6], [5, 6])
+    code, out = run(capsys)
+    assert (code, out) == (0, ["fix notice: none"])
+
+
+def test_an_insertion_after_the_last_line_still_counts_that_line(scratch: Scratch, capsys) -> None:
+    """The fix wrote old lines 5, 6 and 12 of 12; adds after 5 and 12 blame 5-6 and 12-13, which git cuts at line 12."""
+    _fix_owns_and_pr_adds(scratch, [5, 6, 12], [5, 12])
+    code, out = run(capsys)
+    assert (code, out[0]) == (0, "fix notice: 1")
+    assert "rewrites 3 lines" in out[1]
+
+
 @pytest.mark.parametrize(("code_lines", "first"), [(2, "fix notice: none"), (3, "fix notice: 1")])
 def test_blank_and_comment_only_lines_are_not_counted(scratch: Scratch, capsys, code_lines: int, first: str) -> None:
     """The fix wrote a block of 3 or 2 code lines, a blank line and a comment; the PR rewrites the whole block."""

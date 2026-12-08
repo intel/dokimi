@@ -177,8 +177,9 @@ CI additionally holds a PR to:
   whose title (or, with none, first commit) starts with `fix`, it blames the package lines
   the PR deletes or rewrites at the merge base. It speaks when the commit that wrote most
   of them is a fix of the last 14 days and wrote 3 or more: "This PR rewrites 12 lines
-  that #A wrote 3 days ago". It warns, in the job summary and as a notice, and never fails
-  the job; `make ci-local` runs it as `ci.yml:static / Fix notice`. Then name the kind of
+  that #A wrote 3 days ago". It warns, in the job summary and as a notice, and a notice never
+  fails the job (exit 0); exit 2 is a usage error or a base ref git does not know, and fails it;
+  `make ci-local` runs it as `ci.yml:static / Fix notice`. Then name the kind of
   input your bug belongs to, test the other members of that kind at the code you change,
   and list the shapes you test and those you leave out, with a reason, in the description.
   When the class was fixed before, add the class check with a baseline of the remaining

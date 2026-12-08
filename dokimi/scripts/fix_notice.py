@@ -15,7 +15,9 @@ the subject of the oldest commit of ``base..head``) starts with the word ``fix``
 The package lines (``dokimi/dokimi/*.py``) it deletes or rewrites are blamed at the
 merge base (``git blame -w -M -C``), blank and comment-only lines not counted. When
 those give no counted line (the diff only adds lines, or rewrites only blank and
-comment lines), the two lines at each added hunk's place are blamed instead.
+comment lines), the two lines at each added hunk's place are blamed instead (a range
+that runs past the end of the file is cut there by git). An old line counts once,
+however many hunks reach it: two insertions one line apart blame it twice, and count it once.
 The notice fires when the commit that wrote most of the counted lines (ties: the
 newest) wrote 3 or more of them, is a ``fix`` and was committed at most 14 calendar
 days before ``head``. This is the rule the numbers of #1707 were measured with: a
@@ -23,9 +25,9 @@ fix that wrote some of the lines while another commit wrote most of them is not 
 
 The first line is ``fix notice: none``, ``fix notice: 1`` (the sentence follows) or
 ``fix notice: not a fix PR``; the metrics read it from the step's log. Under GitHub
-Actions the sentence is also an annotation and a step summary. It warns and never
-fails: exit 0 for every run that could decide, 2 for a usage error or a ref git does
-not know. It needs git only.
+Actions the sentence is also an annotation and a step summary. It never fails
+for what it finds: exit 0 for every run that could decide, 2 for a usage error or a ref
+git does not know (a call to fix, not to hide). It needs git only.
 """
 
 from __future__ import annotations
@@ -45,7 +47,7 @@ MIN_LINES = 3
 MAX_DAYS = 14
 _FIX = re.compile(r"fix\b", re.IGNORECASE)
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@")
-_BLAME_HEADER = re.compile(r"^([0-9a-f]{40}) \d+ \d+")
+_BLAME_HEADER = re.compile(r"^([0-9a-f]{40}) \d+ (\d+)")
 _UNCOUNTED = re.compile(r"^\s*(#.*)?$")
 _PR_NUMBER = re.compile(r"\(#(\d+)\)\s*$")
 
@@ -92,35 +94,36 @@ def changed_hunks(fork: str, head: str) -> list[tuple[str, int, int]]:
     return hunks
 
 
-def blame_counts(fork: str, path: str, first: int, last: int) -> Counter[str]:
-    """Counted lines per commit among old lines ``first..last`` of ``path`` at ``fork``."""
-    counts: Counter[str] = Counter()
+def blame_counts(fork: str, path: str, first: int, last: int) -> dict[int, str]:
+    """Commit per counted old line among lines ``first..last`` of ``path`` at ``fork``."""
+    owners: dict[int, str] = {}
     try:
         out = _git("blame", "-w", "-M", "-C", "--line-porcelain", "-L", f"{first},{last}", fork, "--", path)
     except GitError:
-        return counts  # a range past the end of the file, or a file the base does not have
-    sha = None
+        return owners  # a range that starts past the end of the file, or a file the base does not have
+    sha, number = None, 0
     for line in out.splitlines():
         if line.startswith("\t"):
             if sha and not _UNCOUNTED.match(line[1:]):
-                counts[sha] += 1
+                owners[number] = sha
             sha = None
         elif m := _BLAME_HEADER.match(line):
-            sha = m.group(1)
-    return counts
+            sha, number = m.group(1), int(m.group(2))
+    return owners
 
 
 def blamed_lines(fork: str, head: str) -> Counter[str]:
+    """Counted lines per commit, each old line of each file once however many hunks reach it."""
     hunks = changed_hunks(fork, head)
-    counts: Counter[str] = Counter()
-    rewritten = [h for h in hunks if h[2] > 0]
-    for path, first, count in rewritten:
-        counts.update(blame_counts(fork, path, first, first + count - 1))
-    if not counts:
+    owners: dict[tuple[str, int], str] = {}
+    for path, first, count in hunks:
+        if count > 0:
+            owners.update({(path, n): sha for n, sha in blame_counts(fork, path, first, first + count - 1).items()})
+    if not owners:
         for path, first, _ in hunks:
             start = max(first, 1)
-            counts.update(blame_counts(fork, path, start, start + 1))
-    return counts
+            owners.update({(path, n): sha for n, sha in blame_counts(fork, path, start, start + 1).items()})
+    return Counter(owners.values())
 
 
 def commit_facts(rev: str) -> tuple[int, date, str, str]:

@@ -251,7 +251,7 @@ jobs:
             exit 0
           fi
           exit 1
-      # Tells a fix PR that it rewrites lines a fix of the last 14 days wrote (#1707); it warns and never fails.
+      # Tells a fix PR that it rewrites lines a fix of the last 14 days wrote (#1707); a notice is exit 0. Exit 2 is a wrong call (a base git does not know), left to fail the job.
       - name: Fix notice
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:
