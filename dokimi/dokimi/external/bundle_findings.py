@@ -78,9 +78,14 @@ def bundle_findings(skill: Skill, source_root: Path) -> list[Finding]:
     sibling_missing = sibling_input_paths(view, skill_dir, source_root)
     located.extend(Finding("warn", "path-missing", message, line=number) for number, message in sibling_missing)
     spans = link_pieces([line for _, line in view])[1]
+    # A line is searched only for the spans it has that are checked, so a link's label that names the same path
+    # (``[`templates/a.md`](../templates/a.md)``) does not stand for the instruction that needs the file.
+    missing = path_missing(spans, skill_dir, source_root, real_dir, linked)
+    checked = [(number, " ".join(f"`{span}`" for span in link_pieces([line])[1])) for number, line in view] if missing else []
     return located + [
-        Finding("warn", "path-missing", message, line=view_line(view, *path_needles(message)))
-        for message in path_missing(spans, skill_dir, source_root, real_dir, linked)
+        Finding("warn", "path-missing", message,
+                line=view_line(checked, *path_needles(message)) or view_line(view, *path_needles(message)))
+        for message in missing
     ]
 
 

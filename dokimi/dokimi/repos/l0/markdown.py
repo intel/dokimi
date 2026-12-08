@@ -28,7 +28,7 @@ _SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 _PATH_NOTATION = re.compile(
     r"\b(?:for example|for instance|e\.g\.)[:,]?[ \t]+[^`.;\n]{0,100}"
     r"`(?P<path>[^`\s]+/[^`\s]+)`[ \t]+(?:would|could) be (?:referenced|written|expressed) as "
-    r"`[^`\s]+/(?-i:(?P=path))`", re.I,
+    r"`(?:(?!://)[^`\s])+/(?-i:(?P=path))`", re.I,  # a directory prefix: a URL (``https://host/``) is not one
 )
 _FENCE_RE = re.compile(r"^\s*(```+|~~~+)\s*([\w+-]*)")
 
@@ -44,6 +44,8 @@ class Fence:
 class Pieces:
     links: list[tuple[int, str, str]] = field(default_factory=list)  # (line, target, line text)
     spans: list[tuple[int, str, str]] = field(default_factory=list)  # (line, span, line text)
+    # the spans of a path-notation example: no path claim, but still a workflow a version claim on the line names
+    notation: list[tuple[int, str, str]] = field(default_factory=list)
     fences: list[Fence] = field(default_factory=list)
 
 
@@ -76,6 +78,7 @@ def split(text: str) -> Pieces:
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))
         spans = _SPAN_RE.findall(_PATH_NOTATION.sub("", line))
         out.spans.extend((n, s.strip(), line) for s in spans if s.strip())
+        out.notation.extend((n, s.strip(), line) for m in _PATH_NOTATION.finditer(line) for s in _SPAN_RE.findall(m.group()))
     if fence is not None:  # unterminated: still checked
         out.fences.append(fence)
     return out

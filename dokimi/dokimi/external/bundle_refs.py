@@ -37,7 +37,10 @@ COUNTED_SUFFIXES = frozenset(
 # Files no agent is meant to open for the task: licence and project paperwork, package markers.
 SKIPPED_STEMS = frozenset({"license", "licence", "readme", "changelog", "notice", "copying", "authors", "contributing"})
 SKIPPED_NAMES = frozenset({"__init__.py", "conftest.py", "requirements.txt", "agents.md", "claude.md"})
-REPORT_HEADING = re.compile(r"^#{1,6}[ \t]+(?:evaluation|benchmark) (?:report|results|metadata|summary)\b", re.I | re.M)
+# A report's first heading names it (``# Benchmark results``, ``## Evaluation summary: June``); a procedure's section
+# ``## Benchmark results format`` under ``# Running the benchmarks`` does not.
+ATX_HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*")
+REPORT_TITLE = re.compile(r"(?:evaluation|benchmark) (?:report|results|metadata|summary)(?:\s*(?:[:(\u2014\u2013-]|for\b|of\b).*)?", re.I)
 SKIPPED_DIRS = frozenset({"tests", "test", "__tests__", "evals"})
 TEST_STEM = re.compile(r"test_.*|.*_test|.*\.(?:test|spec)")  # test_build.py, build_test.py, build.test.js
 # A root translation of SKILL.md (SKILL.ru.md, SKILL.zh-CN.md) holds the same instructions: no file to browse to.
@@ -64,7 +67,9 @@ def _is_localized_skill(name: str) -> bool:
 def _root_paperwork(path: Path) -> bool:
     name = path.name.lower()
     if name == "benchmark.md":
-        return REPORT_HEADING.search("\n".join(outside_fences(_read_doc(path) or ""))) is not None
+        headings = (ATX_HEADING.fullmatch(line) for line in outside_fences(_read_doc(path) or ""))
+        first = next((h for h in headings if h), None)
+        return first is not None and REPORT_TITLE.fullmatch(first.group(2) or "") is not None
     return name == "skill-card.md" or _is_localized_skill(path.name)
 
 

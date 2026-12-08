@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 import posixpath
 import re
+import shlex
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -18,7 +19,10 @@ from dokimi.repos.l0.workflows import runnable
 
 from .files import is_generated, is_test_file
 
-_WORDS = re.compile(r"[\w./:@=,+-]+(?:[ \t]+[\w./:@=,+-]+)*")
+_WORD = re.compile(r"[\w./:@=,+-]+")
+# PyYAML raises these, not YAMLError, for a value that does not fit its tag (``2026-02-30``, ``!!int ""``) or nesting
+# too deep, as in frontmatter.py: the workflow cannot be read, so it is skipped.
+_YAML_ERRORS = (yaml.YAMLError, AttributeError, IndexError, KeyError, TypeError, ValueError, RecursionError)
 
 
 def _unittest_script(text: str) -> bool:
@@ -62,6 +66,10 @@ _UV_VALUE_OPTIONS = frozenset({"--with", "--with-editable", "--with-requirements
                                "--extra", "--package", "--env-file", "--index", "--default-index", "--index-url",
                                "--extra-index-url", "--find-links", "-f", "--only-group", "--no-group"})
 _UV_MOVING_OPTIONS = frozenset({"--directory", "--project"})
+# Options that make uv run something other than the command that follows: a module (``-m``, read as ``python -m``),
+# or a script it reads in its own way; the latter leave the command unknown.
+_UV_MODULE_OPTIONS = frozenset({"-m", "--module"})
+_UV_OTHER_RUNS = frozenset({"-s", "--script", "--gui-script"})
 
 
 def _after_uv_options(words: list[str]) -> list[str] | None:
@@ -70,17 +78,25 @@ def _after_uv_options(words: list[str]) -> list[str] | None:
     i = 0
     while i < len(words) and words[i].startswith("-"):
         option = words[i].split("=", 1)[0]
-        if option in _UV_MOVING_OPTIONS:
+        if option == "--":  # the end of uv's options: the command follows
+            return words[i + 1 :]
+        if option in _UV_MOVING_OPTIONS or option in _UV_OTHER_RUNS:
             return None
+        if option in _UV_MODULE_OPTIONS:
+            return ["python", "-m", *words[i + 1 :]]
         i += 2 if option in _UV_VALUE_OPTIONS and "=" not in words[i] else 1
     return words[i:]
 
 
 def _runner(scan: Scan, command: str, directory: str) -> tuple[str, str] | None:
-    command = command.strip()
-    if not _WORDS.fullmatch(command):
+    if "\n" in command.strip():
         return None
-    words = command.split()
+    try:
+        words = shlex.split(command)  # quotes are read as the shell reads them: ``node --test "tests/a.test.js"``
+    except ValueError:
+        return None
+    if not words or not all(_WORD.fullmatch(word) for word in words):
+        return None
     if any(arg in {"-h", "--help", "--version"} for arg in words):
         return None
     uv_run = words[:2] == ["uv", "run"]
@@ -112,10 +128,17 @@ def _steps(workflow: dict) -> Iterator[tuple[str, str]]:
         for raw_step in steps:
             step = defaults | _mapping(raw_step)
             directory = step.get("working-directory", ".")
-            if isinstance(step.get("run"), str) and isinstance(directory, str) and step.get("shell", "bash") in (
+            if isinstance(step.get("run"), str) and _plain_directory(directory) and step.get("shell", "bash") in (
                 "bash", "sh", "pwsh", "powershell", "cmd"
             ):
                 yield step["run"], posixpath.normpath(directory)
+
+
+def _plain_directory(directory: object) -> bool:
+    """A working directory written as a plain relative path, with no ``..`` that would hide an unknown part
+    (``missing/..``, ``${{ matrix.dir }}/..``)."""
+    return isinstance(directory, str) and re.fullmatch(r"[\w./-]+", directory) is not None \
+        and ".." not in directory.split("/")
 
 
 def _workflow_runners(scan: Scan) -> Iterator[tuple[str, str, str, str]]:
@@ -125,7 +148,7 @@ def _workflow_runners(scan: Scan) -> Iterator[tuple[str, str, str, str]]:
     for path in paths:
         try:
             workflow = yaml.safe_load(scan.text(path))
-        except (yaml.YAMLError, ValueError, RecursionError):
+        except _YAML_ERRORS:
             continue
         for command, directory in _steps(_mapping(workflow)):
             if directory not in scan.dir_set or not re.fullmatch(r"[\w./-]+", directory):
@@ -136,7 +159,7 @@ def _workflow_runners(scan: Scan) -> Iterator[tuple[str, str, str, str]]:
 
 _NODE_IMPORT_BINDING = r"(?:[\w$]+|(?:[\w$]+\s*,\s*)?(?:\{[\w\s,$]{1,4096}\}|\*\s+as\s+[\w$]+))"
 _NODE_TEST_IMPORT = re.compile(
-    rf"""(?<![.\w$])(?:import\s+{_NODE_IMPORT_BINDING}\s+from\s*['"]node:test['"]|require\s*\(\s*['"]node:test['"]\s*\))"""
+    rf"""(?<![.\w$])(?:import\s*(?:{_NODE_IMPORT_BINDING}\s+from\s*)?['"]node:test['"]|require\s*\(\s*['"]node:test['"]\s*\))"""
 )
 
 
@@ -171,6 +194,10 @@ def _first_test(scan: Scan, paths: list[str], uses_runner: Callable[[str], bool]
     return None
 
 
+# The file names ``node --test`` runs by default that :func:`is_test_file` does not name (``test.mjs``, ``test-a.js``).
+_NODE_DEFAULT_TEST = re.compile(r"(?:^|/)(?:test|test-[^/]*|[^/]*[-_]test)\.[cm]?js$")
+
+
 def test_runners(scan: Scan, roots: list[str], covered: frozenset[str]) -> Iterator[tuple[str, str, str, str]]:
     """The test runners of the project roots not in ``covered`` (the roots that already have a test check): a
     workflow step's runner, then, for a root still without one, a standalone test module. Each root is decided on its
@@ -179,10 +206,11 @@ def test_runners(scan: Scan, roots: list[str], covered: frozenset[str]) -> Itera
     def root_of(path: str) -> str:
         return max((r for r in roots if path == r or path.startswith(r + "/")), key=len, default=".")
 
-    workflows = [w for w in _workflow_runners(scan) if root_of(w[3]) not in covered]
-    yield from workflows
-    covered = covered | {root_of(w[3]) for w in workflows}
-    candidates = [f for f in scan.files if is_test_file(f) and not is_generated(f)]
+    # a step's working directory may sit below its project root (``pkg/tests``): the check is the root's (§8.1)
+    workflows = [(e, path, r, root_of(d)) for e, path, r, d in _workflow_runners(scan) if root_of(d) not in covered]
+    yield from dict.fromkeys(workflows)
+    covered = covered | {w[3] for w in workflows}
+    candidates = [f for f in scan.files if (is_test_file(f) or _NODE_DEFAULT_TEST.search(f)) and not is_generated(f)]
     groups: dict[str, list[str]] = {}  # the candidates under each deepest project root, so each root has its own check
     for f in candidates:
         if (root := root_of(f)) not in covered:

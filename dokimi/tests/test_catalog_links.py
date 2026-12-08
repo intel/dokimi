@@ -619,11 +619,23 @@ def test_a_span_escapes_the_skill_only_from_a_leading_parent_to_a_named_file(tmp
     assert (finding is not None and finding.code == "path-escapes-skill") is escapes
 
 
-@pytest.mark.parametrize("underline", ["=====", "--", "==  "], ids=["equals", "two-dashes", "trailing-space"])
-def test_a_definition_after_a_setext_heading_is_checked(tmp_path, underline):
-    """A setext underline ends the heading, so the definition under it is a block of its own (CommonMark §4.7)."""
-    body = f"Guide\n{underline}\n[guide]: references/missing.md\n\nRead [guide].\n"
+@pytest.mark.parametrize("before", ["Guide\n=====", "Guide\n--", "Guide\n==  ", "Guide\n-", "<!-- Guide links -->",
+                                    "<!--\nGuide links\n-->"],
+                         ids=["equals", "two-dashes", "trailing-space", "one-dash", "comment", "comment-lines"])
+def test_a_definition_after_a_setext_heading_is_checked(tmp_path, before):
+    """A setext underline (a lone ``-`` too: an empty list item cannot interrupt a paragraph) or an HTML comment
+    block ends the block above, so the definition under it is a block of its own (CommonMark §4.3, §4.6, §4.7)."""
+    body = f"{before}\n[guide]: references/missing.md\n\nRead [guide].\n"
     _skill(tmp_path / "skills", "setext", name="setext", description="Use for guides.", body=body)
     [review] = review_skills(read_skill_manifest(tmp_path))
     [finding] = review.findings
     assert finding.code == "link-missing" and "references/missing.md" in finding.message
+
+
+def test_a_double_backtick_label_spelling_its_parent_relative_destination_is_one_claim(tmp_path):
+    """A label read as one code span by the span reader (a backtick inside a double-backtick span) that spells the
+    destination after its ``../`` describes the link, so only the destination is checked (external-content.md)."""
+    body = "Read [``templates/release`draft.md``](../templates/release%60draft.md).\n"
+    _skill(tmp_path / "skills", "kit", name="kit", description="Use for guides.", body=body)
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    assert [f.code for f in review.findings if f.code in ("path-missing", "link-escapes-skill")] == ["link-escapes-skill"]

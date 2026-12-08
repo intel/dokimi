@@ -2102,7 +2102,9 @@ directory the tree lacks or to a non-literal one, after `pushd`/`popd`, and
 after a `cd` that follows `||` or `|`, relative paths are `unresolved`.
 
 An example of adding a prefix, such as “For example, `src/a.py` would be referenced as `kit/src/a.py`”,
-contributes no path claims for that pair. Other path references on the same line are checked.
+contributes no path claims for that pair. The prefix is a directory path: a URL (`https://host/src/a.py`) is not one.
+Other path references on the same line are checked, and a workflow the pair names still anchors the line's
+Python-version claim.
 A path in a code span is tried at the file's directory and each of its
 ancestors. If none has it, the path is `fail` when its parent directory exists
 at one of those bases (a rename or a deleted file), `ok_suffix` when it ends a
@@ -2439,10 +2441,14 @@ The report keeps observations apart from findings:
   or a Python script that calls `unittest.main()` in its main guard. A
   workflow can declare these directly or through `uv run`, with or without
   `uv run` options before the command (`uv run --frozen --with x python -m unittest`;
-  `--directory` and `--project` leave it unread). If neither a manifest nor
+  `--directory`, `--project` and `--script` leave it unread; `uv run -m x` is
+  `python -m x`). Shell quotes are read; a step whose `working-directory` has a
+  `..` segment is not. A step's check belongs to the project root that holds its
+  working directory. If neither a manifest nor
   a workflow declares a test for that root, a standalone test file under it can identify its own runner
   through a `unittest.main()` entry point or a literal JavaScript import or
-  require of `node:test`. A test check in one root does not hide the runner of
+  require of `node:test` (also a side-effect `import 'node:test'`, and in a file
+  `node --test` runs by default, such as `test.mjs`). A test check in one root does not hide the runner of
   another. The evidence path identifies the source of each declaration.
 - `capabilities`: what the harness gets from the repository: MCP configs,
   Claude Code hooks of any type (`command`, `http`, `prompt`, `agent`) and

@@ -60,10 +60,10 @@ EXAMPLES_SHOWN = 3
 # Prose files: their installs are read from code (fences and spans), as in Markdown.
 PROSE_SUFFIXES = (".md", ".markdown", ".mdx", ".txt", ".rst", ".adoc")
 
-# A word that runs what it reads (exec, eval, a shell, a child process); a word that ends a string
+# A word that runs what it reads (exec, eval, a shell, a child process, ``code.interact()``); a word that ends a string
 # literal ("eval") is data. A command substitution (``$(``, a backtick) hands the program to the shell.
 _EXEC = (r"(?:(?<!\w)(?:exec|eval|system|popen|spawn|subprocess|child_process|__import__|Function|runpy"
-         r"|instance_eval|instance_exec|class_eval|module_eval|qx)(?!\w*['\"])|\$\(|`)")
+         r"|instance_eval|instance_exec|class_eval|module_eval|qx|interact|runsource|runcode)(?!\w*['\"])|\$\(|`)")
 # The inline program after ``-c``/``-e``: one quoted string (it may span lines; a double-quoted one holds ``\"``) or one
 # word, none of it running anything, and ended there: a quoted segment glued to it is part of the program.
 _CLEAN_PROGRAM = (
@@ -158,7 +158,8 @@ PROHIBITED = re.compile(
     r"(?! (?:forget|fail|hesitate|neglect|omit|skip|miss)\b)"
     r"(?: (?:run|use|install|execute|type|call)(?: (?:bare|interactive)){0,2})?"
     r"(?: ?(?P<tick>`+)(?:(?!(?P=tick)).)+?(?P=tick)(?!`)(?: ?,)?"
-    r"(?: (?:or|and|nor)(?: (?:run|use|install|execute|type|call))?)?)* ?$",
+    # ``, and run `y` `` starts a clause of its own (``Never use `x`, and run `y` instead``): the verb is not negated
+    r"(?: (?:or|nor)(?: (?:run|use|install|execute|type|call))?| and)?)* ?$",
     re.I,
 )
 NEGATION = re.compile(  # a negation that only adverbs separate from the ``avoid`` after it
@@ -252,9 +253,10 @@ def _unpinned_pip(rest: str, raw: str | None = None) -> list[str]:
     names = []
     for word, was in _words(rest, PIP_VALUE_OPTIONS, raw):
         word = word.rstrip('\'")')
-        if not word or word[0] in "-./~$<{[" or any(c in word for c in "/:"):
+        requirement = word.split(";", 1)[0].rstrip()  # an environment marker (``; os_name != "x.cfg"``) names no file
+        if not word or word[0] in "-./~$<{[" or any(c in requirement for c in "/:"):
             continue  # a flag, a path, a URL or a git+ source
-        if word.lower().endswith(NON_PACKAGE_SUFFIXES) or word.lower().startswith(("git+", "hg+", "svn+", "bzr+")):
+        if requirement.lower().endswith(NON_PACKAGE_SUFFIXES) or word.lower().startswith(("git+", "hg+", "svn+", "bzr+")):
             continue  # a local archive in a quoted example, a requirements file or a VCS source
         match = PIP_NAME.fullmatch(word)
         if match and not match.group(3).startswith("=") and not PIP_VERSION.match(match.group(3)):

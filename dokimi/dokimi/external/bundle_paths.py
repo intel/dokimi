@@ -42,12 +42,14 @@ PLACEHOLDER_FOLDERS = PLACEHOLDER_PARTS | {"example", "file", "filename", "name"
 # A file the user makes for their own machine (``secrets.local.md``): the skill names it, the bundle never has it.
 USER_LOCAL_SUFFIX = ".local.md"
 
-# Only the immediately following path is an output or expressly absent. A later read of the same path is still checked.
-# The path may start the next line of the same paragraph (``emits\n`resources/plan.json```), after an indent or ``>``.
+# Only the path right after the cue is an output or absent, also on the paragraph's next line (not after a heading).
+# A negated output verb (``never generates``, ``Do not write``) declares nothing (external-content.md).
 _NON_INPUT = re.compile(
+    r"(?<!not )(?<!n't )(?<!never )(?<!no longer )"
     r"\b(?:(?:does not|doesn't) (?:ship|include|bundle)|(?:writes?|emits?|generates?)(?: advisory)?|"
     r"(?:write|save) (?:it |the result )?to)(?:[ \t]+|[ \t]*\r?\n[ \t]*(?:>[ \t]*)*)(?=`)", re.IGNORECASE,
 )
+_HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)", re.MULTILINE)
 _BARE_FILE = re.compile(r"(?:\./)?(?:" + "|".join(BUNDLE_DIRS) + r")/[\w./-]+\.\w+")
 
 
@@ -57,7 +59,8 @@ def mask_non_input_paths(text: str) -> str:
     # mutation-ok[take-branch]: a text without a backtick has no code span to mask; the test only skips the work
     if "`" not in text:
         return text
-    starts = {m.end() for m in _NON_INPUT.finditer(text)}
+    starts = {m.end() for m in _NON_INPUT.finditer(text)
+              if "\n" not in m.group() or not _HEADING.match(text, text.rfind("\n", 0, m.start()) + 1)}
     if not starts:
         return text
 
@@ -198,17 +201,18 @@ _SIBLING_OWNER = re.compile(r"\s+skill(?:[’']s|\s*,\s+its)\s+", re.I)
 _SKILL_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
-def _sibling_file(skill_dir: Path, root: Path, owner: str, ref: str) -> Optional[Path]:
-    """A target explicitly attributed to a sibling skill, within a verified in-checkout bundle."""
+def _sibling_file(skill_dir: Path, root: Path, owner: str, ref: str) -> tuple[bool, Optional[Path]]:
+    """Whether ``owner`` is a verified in-checkout sibling skill, and the target it holds for ``ref`` (None when the
+    target leaves the sibling's folder, as a symlink out of it does: it is not followed, and it is no file there)."""
     if len(owner) > 64 or not _SKILL_NAME.fullmatch(owner) or not _BARE_FILE.fullmatch(ref) or not _bundle_path(ref):
-        return None
+        return False, None
     sibling = _in_checkout(skill_dir.parent / owner, root)
     if sibling is None:
-        return None
+        return False, None
     marker = _in_checkout(sibling / "SKILL.md", sibling)
     if marker is None or not marker.is_file():
-        return None
-    return _in_checkout(sibling / ref, sibling)
+        return False, None
+    return True, _in_checkout(sibling / ref, sibling)
 
 
 def sibling_input_paths(view: list[tuple[int, str]], skill_dir: Path, root: Path) -> list[tuple[int, str]]:
@@ -229,14 +233,14 @@ def sibling_input_paths(view: list[tuple[int, str]], skill_dir: Path, root: Path
             if any(a <= owner.start() < b or a <= path.start() < b for a, b in labels):
                 continue
             name, ref = owner.group(2), path.group(2)
-            target = _sibling_file(skill_dir, root, name, ref)
-            if target is None:
+            verified, target = _sibling_file(skill_dir, root, name, ref)
+            if not verified:
                 continue
             pieces.append(paragraph[end:path.start()])
             # mutation-ok[delete-statement,swap-addsub]: the blank only keeps the text's length; spans are read from text, not columns
             pieces.append(" " * (path.end() - path.start()))
             end = path.end()
-            if not _exists(target):
+            if target is None or not _exists(target):
                 number = view[first + paragraph.count("\n", 0, path.start())][0]
                 missing.setdefault((name, ref), (number, f"{ref!r} names no file in the referenced sibling skill {name!r}; fix the path"))
         if pieces:

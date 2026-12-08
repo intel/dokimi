@@ -28,8 +28,9 @@ def _inspect(tmp_path, *steps, extra=None):
 def test_workflow_declares_standalone_runners_and_respects_working_directories(tmp_path):
     payload = _inspect(tmp_path, {"run": "uv run local_check.py"}, {"run": "node --test", "working-directory": "."})
     tests = [c for c in payload["checks"] if c["kind"] == "test"]
+    # ``pkg`` has no project marker, so both steps are checks of the root project (§8.1: per project root)
     assert [(c["ecosystem"], c["name"], c["directory"]) for c in tests] == [
-        ("node", "node --test", "."), ("python", "unittest", "pkg")]
+        ("node", "node --test", "."), ("python", "unittest", ".")]
     assert all(c["basis"] == "declared" and c["evidence"] == ".github/workflows/check.yml" for c in tests)
     assert "checks.test.runner-unknown" not in {f["rule"] for f in payload["findings"]}
 
@@ -57,6 +58,7 @@ def test_unverified_workflow_text_leaves_runner_unknown(tmp_path, step):
 
 
 @pytest.mark.parametrize("statement", ["import test from 'node:test'", 'const {test} = require("node:test")',
+                                       "import 'node:test';", 'import"node:test"',
                                        "import {\n  test as check\n} from 'node:test';"])
 def test_source_declared_runners_cite_the_test_module(tmp_path, statement):
     payload = _inspect(tmp_path, extra={
@@ -108,6 +110,10 @@ def test_a_unittest_script_calls_unittest_main_under_the_main_guard(text, runs):
     ("uv run --with x local_check.py", ("python", "unittest")), ("uv run --with=x -p 3.12 local_check.py", ("python", "unittest")),
     ("uv run --directory sub local_check.py", None), ("uv run --project=sub local_check.py", None),  # another directory
     ("uv run --frozen", None),
+    ("uv run --module python -m unittest", None), ("uv run -m unittest", ("python", "unittest")),  # uv runs a module
+    ("uv run --script local_check.py", None), ("uv run --frozen -- python -m unittest", ("python", "unittest")),
+    ('node --test "tests/smoke.test.js"', ("node", "node --test")), ("node --test 'a b.js'", None),  # shell quotes
+    ('node --test "$DIR"', None), ("node --test 'open", None), ("node --test\nrm -rf x", None),
     ("python dist/generated/check.py", None),  # a generated file is not the project's runner
     ("node --test -h", None), ("node --test --version", None),
 ])
@@ -206,3 +212,36 @@ def test_a_workflow_runner_for_one_root_leaves_another_roots_test_module(tmp_pat
     assert list(workflow_tests.test_runners(scan, [".", "js", "py"], frozenset())) == [
         ("python", ".github/workflows/a.yml", "unittest", "py"), ("node", "js/a.test.js", "node:test", "js")]
     assert list(workflow_tests.test_runners(scan, [".", "js", "py"], frozenset({"py", "js"}))) == []
+
+
+@pytest.mark.parametrize("directory", ["missing/..", "${{ matrix.dir }}/..", "pkg/../.."])
+def test_a_working_directory_that_hides_a_part_behind_dotdot_is_not_read(directory):
+    """A ``..`` could leave a directory that is not there or not known, so the step names no runner."""
+    from dokimi.repos.environment import workflow_tests
+    workflow = {"jobs": {"a": {"steps": [{"run": "node --test", "working-directory": directory}]}}}
+    assert list(workflow_tests._steps(workflow)) == []
+
+
+@pytest.mark.parametrize("env", ["{COUNT: !!int ''}", "{RELEASE_DATE: 2026-02-30}", "{X: !!float ''}"])
+def test_a_workflow_whose_value_does_not_fit_its_tag_is_skipped(tmp_path, env):
+    """PyYAML raises IndexError or ValueError, not YAMLError, for these; the inspection goes on without the file."""
+    from dokimi.repos.environment import workflow_tests
+    scan = _scan(tmp_path, {".github/workflows/ci.yml": f"on: push\nenv: {env}\njobs:\n  t:\n    steps:\n      - run: node --test\n"})
+    assert list(workflow_tests._workflow_runners(scan)) == []
+
+
+def test_a_workflow_step_below_a_project_root_is_that_roots_check(tmp_path):
+    """repo_environment.v1 ``directory`` is the project root: a step run in ``pkg/tests`` is ``pkg``'s check."""
+    workflow = {"jobs": {"t": {"steps": [{"run": "node --test", "working-directory": "pkg/tests"}]}}}
+    _repo(tmp_path, {".github/workflows/ci.yml": json.dumps(workflow), "pkg/package.json": "{}",
+                     "pkg/tests/a.test.js": "const test = require('node:test');\n"})
+    payload = inspect_repo(WorkTree(tmp_path))
+    assert [(c["name"], c["directory"]) for c in payload["checks"] if c["kind"] == "test"] == [("node --test", "pkg")]
+
+
+@pytest.mark.parametrize("name", ["test.mjs", "test-smoke.js", "smoke-test.cjs", "smoke_test.js", "pkg/test.js"])
+def test_a_file_node_runs_by_default_can_declare_node_test(tmp_path, name):
+    """``node --test`` runs ``test.mjs``, ``test-*.js`` and ``*-test.js`` without a pattern, so their import counts."""
+    from dokimi.repos.environment import workflow_tests
+    scan = _scan(tmp_path, {name: "import { test } from 'node:test';\ntest('smoke', () => {});\n"})
+    assert [r[1] for r in workflow_tests.test_runners(scan, ["."], frozenset())] == [name]

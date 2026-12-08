@@ -120,3 +120,22 @@ def test_path_notation_example_needs_the_same_case_after_the_prefix():
     assert [span for _, span, _ in split(text).spans] == ["scripts/Input.py", "kit/scripts/input.py"]
     same = "For example, `scripts/input.py` would be referenced as `kit/scripts/input.py`.\n"
     assert split(same).spans == []
+
+
+def test_path_notation_example_needs_a_directory_prefix_not_a_url():
+    """contract §8: the example adds a directory prefix; a deployed URL of the path is no such example, so the local
+    path stays a claim."""
+    text = "For example, `docs/guide.md` would be referenced as `https://docs.example.com/docs/guide.md`.\n"
+    assert [span for _, span, _ in split(text).spans] == ["docs/guide.md", "https://docs.example.com/docs/guide.md"]
+
+
+def test_path_notation_example_still_names_the_workflow_of_a_version_claim(tmp_path):
+    """contract §8 exempts the pair from path claims only: the line's Python range is still checked against the
+    workflow the example names."""
+    from tests.test_repo_l0_cases import _scan, _verdicts, _wf
+
+    agents = ("For example, `.github/workflows/ci.yml` would be referenced as `kit/.github/workflows/ci.yml`; "
+              "this workflow tests Python 3.11-3.13.\n")
+    got = _verdicts(_scan(tmp_path, agents, _wf("{python: ['3.12']}")))
+    assert got.get(("python_versions", "Python 3.11-3.13")) == "fail"
+    assert not any(kind == "path" and "ci.yml" in claim for kind, claim in got)

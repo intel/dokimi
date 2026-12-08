@@ -24,6 +24,22 @@ def test_a_code_span_after_a_prohibition_is_not_an_install(tmp_path, prose):
     assert _found(_review(tmp_path, f"# Tool\n\n{prose}\n"), "install-unpinned") == []
 
 
+@pytest.mark.parametrize("prose", [
+    "Never use bare `npx tsc`, and run `pip install flask` instead.",
+    "Do not run `npx tsc`, and use `pip install flask` instead.",
+])
+def test_an_affirmative_clause_after_a_prohibition_is_still_an_install(tmp_path, prose):
+    """``, and run `y` `` starts a clause the negation does not govern: only ``npx tsc`` is prohibited."""
+    [finding] = _found(_review(tmp_path, f"# Tool\n\n{prose}\n"), "install-unpinned")
+    assert "pip flask" in finding.message and "npx" not in finding.message
+
+
+def test_a_prohibition_still_covers_spans_joined_by_or_and_and(tmp_path):
+    """``Do not run `a` or `b` `` and ``Do not use `a` and `b` `` prohibit both."""
+    for prose in ("Do not run `pip install a` or `pip install b`.", "Do not use `pip install a` and `pip install b`."):
+        assert _found(_review(tmp_path, f"# Tool\n\n{prose}\n"), "install-unpinned") == [], prose
+
+
 def test_a_prohibition_does_not_hide_an_install_after_its_sentence(tmp_path):
     """#1330: the prohibition ends at the sentence end; a later span is still an install."""
     review = _review(tmp_path, "# Tool\n\nDo not guess. Run `pip install flask` instead.\n")

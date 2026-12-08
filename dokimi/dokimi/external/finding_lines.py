@@ -99,11 +99,24 @@ def link_line(text: str, raw: str) -> Optional[int]:
         rf"|^ {{0,3}}\[[^\]]*\]:{gap}(?:<(?P<c>{word})>|(?P<d>{word})(?=\s|$))",
         re.MULTILINE,
     )  # inside <...> only ">" ends it; the destination may sit on a line after its opener
-    found = form.search(body)
-    if found:
+    for found in form.finditer(body):
         start = next(found.start(g) for g in "abcd" if found.group(g) is not None)
+        if found.group("a") is None and found.group("b") is None and not _starts_block(body, found.start()):
+            continue  # a definition cannot interrupt a paragraph: that line is prose, as the check reads it
         return view[body.count("\n", 0, start)][0]
     return text_line(text, raw)
+
+
+_BLOCK_BEFORE = re.compile(r"[ \t]*|[ ]{0,3}(?:\[[^\]]*\]:.*|#{1,6}(?:[ \t].*)?|(?:=+|-+|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*|<!--.*-->.*)")
+
+
+def _starts_block(body: str, at: int) -> bool:
+    """Whether the line at ``at`` may hold a reference definition: the first line, or one after a blank line, a heading,
+    a rule or setext underline, a closed HTML comment or another definition."""
+    if at == 0:
+        return True
+    previous = body[body.rfind("\n", 0, at - 1) + 1 : at - 1]
+    return _BLOCK_BEFORE.fullmatch(previous) is not None
 
 
 def written_path(message: str) -> str:

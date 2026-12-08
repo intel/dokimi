@@ -132,6 +132,25 @@ def test_only_root_benchmark_reports_are_excluded(tmp_path):
     assert "(BENCHMARK.md, references/BENCHMARK.md, references/skill-card.md)" in finding.message
 
 
+@pytest.mark.parametrize(("doc", "report"), [
+    ("  # Benchmark results\n\nThree of four tasks passed.\n", True),
+    ("# Evaluation summary: June\n", True),
+    ("# Benchmark Results #\n", True),
+    ("# Running the benchmarks\n\n## Benchmark results format\n\nWrite one row per task.\n", False),
+    ("# Running the benchmarks\n\n## Benchmark results\n", False),
+    ("# Benchmark results format\n", False),
+    ("    # Benchmark results\n", False),
+], ids=["indented", "qualified", "closing-hashes", "format-section", "results-section", "format-title", "code-block"])
+def test_a_benchmark_report_is_named_by_its_first_heading(tmp_path, doc, report):
+    """external-content.md: a root BENCHMARK.md is paperwork when its first heading names a report, results, metadata
+    or summary; a procedure with such a section stays a task resource."""
+    skill = _skill(tmp_path / "skills", "kit", name="kit", description="Use when testing.", body="# Body\n")
+    (skill / "BENCHMARK.md").write_text(doc, encoding="utf-8")
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    counted = [f for f in review.findings if f.code == "bundle-file-unreferenced" and "BENCHMARK.md" in f.message]
+    assert (not counted) is report
+
+
 @pytest.mark.parametrize(
     ("doc", "content", "script"),
     [

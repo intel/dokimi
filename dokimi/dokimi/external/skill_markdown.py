@@ -62,6 +62,7 @@ _SETEXT_UNDERLINE_RE = re.compile(r" {0,3}(?:=+|-+)[ \t]*(?:\n|$)")
 # Blocks that end a paragraph: a list item and an ATX heading (see _paragraphs).
 _LIST_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)")
 _HEADING_RE = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
+_COMMENT_OPEN_RE = re.compile(r" {0,3}<!--")
 FENCE_OPEN_RE = re.compile(r"\ {0,3}(`{3,}|~{3,})(.*)$")
 FENCE_CLOSE_RE = re.compile(r"\ {0,3}(`{3,}|~{3,})[ \t]*$")
 # A fence under a list item may sit deeper than three spaces (the item's indentation); its opener is
@@ -165,32 +166,52 @@ def _indent(line: str) -> int:
     return _width(line[:len(line) - len(line.lstrip(" \t"))])
 
 
+def _comment_end(lines: list[str], index: int) -> int:
+    """The index after the HTML comment block that opens at ``lines[index]``: after the line holding its ``-->``."""
+    line = lines[index]
+    if "-->" in line[line.find("<!--") + 4 :]:
+        return index + 1
+    return next((end + 1 for end in range(index + 1, len(lines)) if "-->" in lines[end]), len(lines))
+
+
+def _ends_block(line: str, block: list[str]) -> bool:
+    """Whether ``line`` ends the paragraph ``block`` before it: a blank line, a list item or an ATX heading. A lone
+    ``-`` under prose is a setext underline, not an empty list item, which cannot interrupt a paragraph."""
+    underline = bool(block) and not _LIST_ITEM_RE.match(block[0]) and _SETEXT_UNDERLINE_RE.match(line) is not None
+    return not line.strip() or bool(_LIST_ITEM_RE.match(line) and not underline) or bool(_HEADING_RE.match(line))
+
+
 def _paragraph_blocks(lines: list[str]) -> list[tuple[int, str]]:
     """The paragraphs of ``lines`` (blank lines end one), each joined by newlines, with the index in ``lines`` of its first line.
 
-    A thematic break ends one and is no part of any. A list item and an ATX heading are blocks of their own:
-    a code span cannot run across them (CommonMark).
+    A thematic break ends one and is no part of any. A list item, an ATX heading and an HTML comment block (up to the
+    line that holds ``-->``) are blocks of their own: a code span cannot run across them (CommonMark).
     """
     out: list[tuple[int, str]] = []
     block: list[str] = []
     first = 0
-    for index, line in enumerate(lines + [""]):
-        if _THEMATIC_BREAK_RE.match(line):  # a break ends the paragraph: no link or code span runs across it
-            if block:
+    padded = lines + [""]
+    index = 0
+    while index < len(padded):
+        line = padded[index]
+        comment = _COMMENT_OPEN_RE.match(line) is not None
+        if comment or _THEMATIC_BREAK_RE.match(line) or _ends_block(line, block):
+            if block:  # a break or a comment ends the paragraph: no link or code span runs across it
                 out.append((first, "\n".join(block)))
                 block = []
+        if comment:
+            end = _comment_end(padded, index)
+            out.append((index, "\n".join(padded[index:end])))
+            index = end
             continue
-        if not line.strip() or _LIST_ITEM_RE.match(line) or _HEADING_RE.match(line):
-            if block:
-                out.append((first, "\n".join(block)))
-                block = []
-        if line.strip():
+        if line.strip() and not _THEMATIC_BREAK_RE.match(line):
             if not block:
                 first = index
             block.append(line)
             if _HEADING_RE.match(line):
                 out.append((first, "\n".join(block)))
                 block = []
+        index += 1
     return out
 
 
@@ -415,14 +436,15 @@ def _link_closes(paragraph: str, masked: str, definitions: dict[str, str]) -> tu
 
 
 _LEADING_PARENTS = re.compile(r"^(?:\.\./)+")
-_CODE_LABEL = re.compile(r"(`+)([^`]+)\1")
 
 
 def _descriptive_label(paragraph: str, start: int, close: int, destination: str) -> bool:
     """A URL label, or one bare code span spelling a parent-relative destination without its leading parents."""
     if destination.startswith("../"):
-        span = _CODE_LABEL.fullmatch(paragraph, start + 1, close)
-        return bool(span and span[2].strip() == _LEADING_PARENTS.sub("", destination))
+        label = paragraph[start + 1 : close]
+        span = next(iter_code_spans(label), None)  # one code span that is the whole label, as the span reader reads it
+        return bool(span and span.start() == 0 and span.end() == len(label)
+                    and span.group(2).strip() == _LEADING_PARENTS.sub("", destination))
     return not destination.startswith("/") and is_uri(destination)
 
 

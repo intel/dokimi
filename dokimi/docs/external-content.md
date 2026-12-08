@@ -121,7 +121,7 @@ Two checks, both `warn`:
   `replacement` are the vendor's, verbatim, or empty when it gives none. An entry also lists
   the vendor's alias of a listed ID (`claude-opus-4-0` for `claude-opus-4-20250514`), with
   the same status and date.
-  The check reads mentions of a listed ID, including strings and comments. In JavaScript and TypeScript it skips uses of a declared variable with the same name. A line that documents a
+  The check reads mentions of a listed ID, including strings and comments. In JavaScript and TypeScript it skips uses of a declared variable with the same name inside the block that declares it; a TypeScript type argument and JSX element text stay mentions. A line that documents a
   retirement (a row of a retired-models table) or shows the old side of a migration
   (`# Before`, `# Old`) is reported too, since a heading or comment label is a guess and
   would hide a real call placed under it. The advice is conditional (`if this text calls the
@@ -304,7 +304,7 @@ Folders, flat names, placeholders (`scripts/<name>.py`),
 user-local `*.local.md` files (`references/secrets.local.md`, which the user keeps out of git)
 and repo-root paths such as `src/app.py` are not checked, and
 neither are code fences. A file name with a space is read only when it is quoted or its space is escaped
-(`'scripts/my run.py'`, `scripts/my\ run.py`). Only `/` separators are read: a backslash path such as `scripts\run.py` is not checked. Paths joined by `,` or `;` with no space are read one by one when the next one is under a bundle folder (`scripts/a.py,scripts/b.py`); other commas, and an escaped `\,`, stay in the name. A bare path directly described as an output or explicitly absent from the bundle is skipped.
+(`'scripts/my run.py'`, `scripts/my\ run.py`). Only `/` separators are read: a backslash path such as `scripts\run.py` is not checked. Paths joined by `,` or `;` with no space are read one by one when the next one is under a bundle folder (`scripts/a.py,scripts/b.py`); other commas, and an escaped `\,`, stay in the name. A bare path directly described as an output or explicitly absent from the bundle is skipped (``The runner emits `resources/plan.json` ``, also wrapped onto the next line of the paragraph); a negated output verb (`Do not write`, `never generates`) and a cue that ends a heading do not skip it.
 An explicit sibling reference such as “the `engine` skill, its `references/types.md`”
 is checked in the adjacent `engine` skill directory when it contains `SKILL.md` inside the catalog.
 A missing sibling file still warns. A later local mention is checked independently.
@@ -327,7 +327,7 @@ directory name and description but different `SKILL.md` text are a `warn` on bot
 `.ts`, `.md`, `.txt` and similar) that neither `SKILL.md` nor a document it names ever names, by
 path, file name or folder, is counted in one `warn` per skill (`bundle-file-unreferenced`): no document
 names it. Only a link to the skill root in `SKILL.md` (`./`, or `${CLAUDE_SKILL_DIR}/`) names every file; a link to the root from any other document names only its target. Data, images, licence, readme, changelog and `AGENTS.md`-style files, a root translation of `SKILL.md` (`SKILL.ru.md`, `SKILL.zh-CN.md`),
-root publication paperwork (`skill-card.md` and a `BENCHMARK.md` with a report, results, metadata or summary heading for evaluation or benchmarking),
+root publication paperwork (`skill-card.md` and a `BENCHMARK.md` whose first heading names an evaluation or benchmark report, results, metadata or summary, such as `# Benchmark results`),
 `_`-prefixed helpers, tests and `evals/` folders, hidden and vendored folders, and nested skills are
 not counted, nor is a skill at the root of the scanned checkout. The check then gives no count and no `warn`; it gives a
 `note` (`bundle-file-unchecked`) that says why, when the search cannot see every name: a bundle over 2000 files, more than 50 named
