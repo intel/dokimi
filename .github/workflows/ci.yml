@@ -320,10 +320,11 @@ jobs:
           bin="$RUNNER_TEMP/core-venv/bin"
           "$bin/python" -c "import importlib.util, sys; bad = [m for m in ('litellm', 'openai', 'numpy', 'scipy', 'pandas', 'datasets', 'pyarrow', 'httpx', 'pytest') if importlib.util.find_spec(m)]; sys.exit(f'installed in the core venv: {bad}' if bad else 0)"
           cd tests/fixtures/core_lock_guidance
+          "$bin/dokimi" eval check . --schema-only --manifest repo.yaml
           "$bin/dokimi" eval check . --schema-only --manifest repo.yaml --json > "$RUNNER_TEMP/validate.json"
           "$bin/dokimi" report summary "$RUNNER_TEMP/validate.json"
           "$bin/python" -c 'from dokimi.repos import load_manifest; from dokimi.repos.source import WorkTree; print(load_manifest(WorkTree("."), "repo.yaml").tasks)'
-          "$bin/dokimi" repo scan . --manifest repo.yaml --json --fail-on fail > "$RUNNER_TEMP/scan.json"
+          "$bin/dokimi" repo scan . --manifest repo.yaml --out "$RUNNER_TEMP/repo-readiness.json" --json --fail-on fail > "$RUNNER_TEMP/scan.json"
           "$bin/dokimi" report summary "$RUNNER_TEMP/scan.json"
           "$bin/dokimi" report summary "$RUNNER_TEMP/scan.json" --format annotations
 

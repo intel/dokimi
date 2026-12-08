@@ -305,16 +305,44 @@ def test_the_core_lock_job_installs_only_the_core_lock_and_runs_the_guidance_onl
     assert all("--require-hashes" in line for line in installs if "-r " in line)
     assert "requirements.lock.txt" not in text
     for command in (
+        "eval check . --schema-only --manifest repo.yaml\n",
         "eval check . --schema-only --manifest repo.yaml --json",
         "report summary \"$RUNNER_TEMP/validate.json\"",
         "load_manifest(WorkTree(\".\"), \"repo.yaml\").tasks",
-        "repo scan . --manifest repo.yaml --json --fail-on fail",
+        "repo scan . --manifest repo.yaml --out \"$RUNNER_TEMP/repo-readiness.json\" --json --fail-on fail",
         "report summary \"$RUNNER_TEMP/scan.json\"",
         "report summary \"$RUNNER_TEMP/scan.json\" --format annotations",
     ):
         assert command in text, command
     manifest = yaml.safe_load((ROOT / "tests/fixtures/core_lock_guidance/repo.yaml").read_text(encoding="utf-8"))
     assert "tasks" not in manifest, "the fixture is the guidance-only manifest the job is for"
+
+
+def _dokimi_forms(runs: list[str]) -> set[tuple[str, frozenset[str]]]:
+    forms = set()
+    for line in "\n".join(runs).replace("\\\n", " ").splitlines():
+        tokens = line.split()
+        if not tokens or tokens[0].strip('"') not in {"dokimi", "$bin/dokimi"}:
+            continue
+        rest = tokens[3:]
+        end = next((i for i, token in enumerate(rest) if token in {">", ">>", "||"}), len(rest))
+        # repo-eval.yml's scan passes --fail-on through its flags array; nothing else goes in it.
+        flags = {"--fail-on" if token == '"${flags[@]}"' else token for token in rest[:end]}
+        forms.add((" ".join(tokens[1:3]), frozenset(t for t in flags if t.startswith("--"))))
+    return forms
+
+
+def test_the_core_lock_job_runs_every_command_form_of_the_core_jobs_of_repo_eval() -> None:
+    """A lazy full-lock import on a branch only one flag reaches (text mode, --out) must fail core-lock, not a caller's job."""
+    workflows = ROOT.parent / ".github" / "workflows"
+    caller = yaml.safe_load((workflows / "repo-eval.yml").read_text(encoding="utf-8"))
+    core_jobs = [job for job in caller["jobs"].values() if any(step.get("with", {}).get("deps") == "core" for step in job["steps"])]
+    assert len(core_jobs) == 2, "validate and scan install the core lock"
+    wanted = _dokimi_forms([step["run"] for job in core_jobs for step in job["steps"] if "run" in step])
+    assert {name for name, _ in wanted} == {"eval check", "report summary", "repo scan"}
+    ci = yaml.safe_load((workflows / "ci.yml").read_text(encoding="utf-8"))
+    ran = _dokimi_forms([step["run"] for step in ci["jobs"]["core-lock"]["steps"] if "run" in step])
+    assert sorted(wanted - ran) == []
 
 
 @pytest.mark.parametrize(("base", "name"), STACKED_LOCKS)
