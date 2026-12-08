@@ -181,6 +181,70 @@ def test_the_title_decides_whether_the_pr_is_a_fix(scratch: Scratch, capsys, mon
     assert (code, out[0]) == (0, first)
 
 
+@pytest.mark.parametrize(("title", "expected"), [
+    ("fix: x", True), ("fix(scope): x", True), ("fix!: x", True), ("FIX(Scope): x", True),
+    ("Fix/repo run task symlink escape", True), ("fix the reader", True),
+    ("fixes: x", False), ("fixture: x", False), ("feat: fix x", False), ("", False),
+])
+def test_a_title_that_starts_with_the_word_fix_is_a_fix(title: str, expected: bool) -> None:
+    """#1707: the measurement counted any title starting with the word fix, in any case."""
+    assert fn.is_fix(title) is expected
+
+
+def test_the_earlier_commit_subject_is_read_as_a_fix_title_is(scratch: Scratch, capsys) -> None:
+    history(scratch, earlier="Fix/widen the check (#1234)")
+    code, out = run(capsys)
+    assert (code, out[0]) == (0, "fix notice: 1")
+
+
+def _tied_writers(s: Scratch, older: str, newer: str) -> None:
+    """main: ``older`` wrote lines 3-5 and ``newer`` lines 6-8, both within 14 days; the PR rewrites all six."""
+    old = base_lines()
+    s.commit("chore: init", date(2026, 10, 1), {PATH: text(old)})
+    first = old[:]
+    first[2:5] = [f"f{i} = {i}" for i in range(3)]
+    s.commit(older, HEAD_DAY - timedelta(days=6), {PATH: text(first)})
+    second = first[:]
+    second[5:8] = [f"g{i} = {i}" for i in range(3)]
+    s.commit(newer, HEAD_DAY - timedelta(days=2), {PATH: text(second)})
+    s.to_pr_branch()
+    new = second[:]
+    new[2:8] = [f"z{i} = {i}" for i in range(6)]
+    s.commit(PR_FIX, HEAD_DAY, {PATH: text(new)})
+
+
+def test_a_tie_between_two_commits_goes_to_the_newer_one_when_it_is_the_fix(scratch: Scratch, capsys) -> None:
+    _tied_writers(scratch, "feat(repo): add a mode (#1300)", "fix(repo): later fix (#1400)")
+    code, out = run(capsys)
+    assert (code, out[0]) == (0, "fix notice: 1")
+    assert "rewrites 3 lines that #1400 wrote 2 days ago" in out[1]
+
+
+def test_a_tie_between_two_commits_gives_no_notice_when_the_newer_one_is_not_a_fix(scratch: Scratch, capsys) -> None:
+    _tied_writers(scratch, "fix(repo): earlier fix (#1400)", "feat(repo): add a mode (#1300)")
+    code, out = run(capsys)
+    assert (code, out) == (0, ["fix notice: none"])
+
+
+def test_a_rewrite_of_only_blank_and_comment_lines_falls_back_to_the_added_hunks(scratch: Scratch, capsys) -> None:
+    """The fix wrote lines 5-8; the PR rewrites a comment-only line 11 and adds after old lines 4 and 6: 1 + 2 lines."""
+    old = base_lines()
+    old[10] = "# a note"
+    scratch.commit("chore: init", date(2026, 10, 1), {PATH: text(old)})
+    fixed = old[:]
+    fixed[4:8] = [f"w{i} = {i}" for i in range(4)]
+    scratch.commit(EARLIER_FIX, HEAD_DAY - timedelta(days=2), {PATH: text(fixed)})
+    scratch.to_pr_branch()
+    new = fixed[:]
+    new[10] = "# another note"
+    new.insert(6, "added_6 = 6")
+    new.insert(4, "added_4 = 4")
+    scratch.commit(PR_FIX, HEAD_DAY, {PATH: text(new)})
+    code, out = run(capsys)
+    assert (code, out[0]) == (0, "fix notice: 1")
+    assert "rewrites 3 lines" in out[1]
+
+
 def _added_lines(s: Scratch, after: list[int]) -> None:
     """main: a fix wrote lines 5-8; pr only adds a line after each old line in ``after``."""
     old = base_lines()

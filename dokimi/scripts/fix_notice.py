@@ -10,10 +10,12 @@ lists the input shapes of the class and tests them, and the reviewer checks the 
     python scripts/fix_notice.py --base origin/main [--head HEAD] [--title TEXT]
 
 The PR is a fix when its title (``--title``, else ``PR_TITLE`` when not empty, else
-the subject of the oldest commit of ``base..head``) starts with the type ``fix``.
+the subject of the oldest commit of ``base..head``) starts with the word ``fix`` in any case (``fix:``, ``Fix/x``, ``fix the reader``; not
+``fixes`` or ``fixture``). The earlier commit's subject is read the same way.
 The package lines (``dokimi/dokimi/*.py``) it deletes or rewrites are blamed at the
-merge base (``git blame -w -M -C``), blank and comment-only lines not counted. A diff
-that only adds lines blames the two lines at each added hunk's place instead.
+merge base (``git blame -w -M -C``), blank and comment-only lines not counted. When
+those give no counted line (the diff only adds lines, or rewrites only blank and
+comment lines), the two lines at each added hunk's place are blamed instead.
 The notice fires when the commit that wrote most of the counted lines (ties: the
 newest) wrote 3 or more of them, is a ``fix`` and was committed at most 14 calendar
 days before ``head``. This is the rule the numbers of #1707 were measured with: a
@@ -41,7 +43,7 @@ REPO = Path(__file__).resolve().parents[2]
 PACKAGE_PATHSPEC = "dokimi/dokimi/*.py"
 MIN_LINES = 3
 MAX_DAYS = 14
-_FIX = re.compile(r"fix(\([^)]*\))?!?:", re.IGNORECASE)
+_FIX = re.compile(r"fix\b", re.IGNORECASE)
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@")
 _BLAME_HEADER = re.compile(r"^([0-9a-f]{40}) \d+ \d+")
 _UNCOUNTED = re.compile(r"^\s*(#.*)?$")
@@ -114,7 +116,7 @@ def blamed_lines(fork: str, head: str) -> Counter[str]:
     rewritten = [h for h in hunks if h[2] > 0]
     for path, first, count in rewritten:
         counts.update(blame_counts(fork, path, first, first + count - 1))
-    if not rewritten:
+    if not counts:
         for path, first, _ in hunks:
             start = max(first, 1)
             counts.update(blame_counts(fork, path, start, start + 1))
