@@ -128,7 +128,7 @@ def test_a_cmake_directory_variable_in_an_output_is_resolved_and_another_variabl
              "               ${CMAKE_CURRENT_SOURCE_DIR}/include/sycl/Config/dpctl_config.h)\n"
              "add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/bin.c ${CMAKE_BINARY_DIR}/top.c\n"
              "                   ${CMAKE_SOURCE_DIR}/../out.c ${OTHER}/skip.c COMMAND true)\n")
-    files = {"lib/CMakeLists.txt": dpctl, "lib/include/sycl/Config/dpctl_config.h.in": ""}
+    files = {"CMakeLists.txt": "add_subdirectory(lib)\n", "lib/CMakeLists.txt": dpctl, "lib/include/sycl/Config/dpctl_config.h.in": ""}
     claim = _rule(files, "lib/include/sycl/Config/dpctl_config.h", tmp_path / "cfg", capsys)
     assert (claim["status"], claim["generated"]) == ("unresolved", "lib/CMakeLists.txt:2 (`configure_file`)")
     assert _rule(files, "bin.c", tmp_path / "bin", capsys)["generated"] == "lib/CMakeLists.txt:3 (`add_custom_command`)"
@@ -344,6 +344,60 @@ def test_a_cmake_module_output_is_settled_by_its_name_or_by_a_root_directory_pat
         assert _rule(files, claim, tmp_path / f"ok{line}", capsys)["generated"] == rule.format(line)
 
 
+SOURCE_ROOT_FILES = {"cpp/include/a.h": "", "include/b.h": ""}
+
+
+def test_the_root_directory_variables_are_the_top_level_cmakelists_directory_not_the_repository_root(tmp_path, capsys):
+    # contract: "`${CMAKE_SOURCE_DIR}/`, `${CMAKE_BINARY_DIR}/` (the highest directory above that file that holds a `CMakeLists.txt`)"
+    cmake = "project(x)\nadd_custom_command(OUTPUT ${CMAKE_SOURCE_DIR}/include/v.h ${CMAKE_BINARY_DIR}/include/w.h COMMAND gen)\n"
+    files = {"cpp/CMakeLists.txt": cmake, **SOURCE_ROOT_FILES}
+    for name in ("cpp/include/v.h", "cpp/include/w.h"):
+        got = _rule(files, name, tmp_path / name.replace("/", "_"), capsys)
+        assert (got["status"], got["generated"]) == ("unresolved", "cpp/CMakeLists.txt:2 (`add_custom_command`)")
+    got = _rule(files, "include/v.h", tmp_path / "top", capsys)
+    assert got["status"] == "fail" and "generated" not in got
+
+
+def test_the_highest_cmakelists_above_a_file_is_the_source_root(tmp_path, capsys):
+    # contract: "the highest directory above that file that holds a `CMakeLists.txt`"
+    sub = "add_custom_command(OUTPUT ${CMAKE_SOURCE_DIR}/include/v.h COMMAND gen)\n"
+    files = {"CMakeLists.txt": "add_subdirectory(cpp)\n", "cpp/CMakeLists.txt": sub, "cpp/lib/CMakeLists.txt": "", **SOURCE_ROOT_FILES}
+    assert _rule(files, "include/v.h", tmp_path / "root", capsys)["generated"] == "cpp/CMakeLists.txt:1 (`add_custom_command`)"
+    below = _rule(files, "cpp/include/v.h", tmp_path / "below", capsys)
+    assert below["status"] == "fail" and "generated" not in below
+
+
+def test_a_module_under_a_top_level_directory_reads_the_root_variable_there(tmp_path, capsys):
+    # contract: "`*.cmake` ... settled by name, except one that starts with `${CMAKE_SOURCE_DIR}/` ... when a `CMakeLists.txt` sits in a directory above the module"
+    module = "add_custom_command(OUTPUT ${CMAKE_SOURCE_DIR}/include/v.h COMMAND gen)\n"
+    files = {"cpp/CMakeLists.txt": "include(cmake/Gen.cmake)\n", "cpp/cmake/Gen.cmake": module, **SOURCE_ROOT_FILES}
+    assert _rule(files, "cpp/include/v.h", tmp_path / "in", capsys)["generated"].startswith("cpp/cmake/Gen.cmake:1")
+    assert _rule(files, "include/v.h", tmp_path / "out", capsys)["status"] == "fail"
+
+
+def test_a_module_with_no_cmakelists_above_it_settles_its_bare_name_only(tmp_path, capsys):
+    # contract: "settled by name, except one that starts with `${CMAKE_SOURCE_DIR}/` ... when a `CMakeLists.txt` sits in a directory above the module"
+    files = {"cmake/Gen.cmake": "add_custom_command(OUTPUT ${CMAKE_SOURCE_DIR}/include/v.h COMMAND gen)\n",
+             "cmake/include/keep.h": "", **SOURCE_ROOT_FILES}
+    assert _rule(files, "v.h", tmp_path / "bare", capsys)["generated"].startswith("cmake/Gen.cmake:1")
+    for name in ("include/v.h", "cmake/include/v.h"):
+        got = _rule(files, name, tmp_path / name.replace("/", "_"), capsys)
+        assert got["status"] == "fail" and "generated" not in got
+
+
+def test_a_quoted_cmake_argument_continued_over_a_line_end_is_one_argument(tmp_path, capsys):
+    # contract: "A quoted argument that continues over a line end with a backslash is one argument"
+    cmake = 'message(STATUS "a \\\nb (")\nadd_custom_command(OUTPUT gen.h COMMAND x)\n'
+    assert [name for name, _ in generated._cmake_commands(cmake)] == ["message", "add_custom_command"]
+    assert _rule({"CMakeLists.txt": cmake, "src/live.c": ""}, "gen.h", tmp_path, capsys)["generated"] == "CMakeLists.txt:3 (`add_custom_command`)"
+
+
+def test_a_cmake_module_named_build_is_read_as_cmake_not_as_a_bazel_file(tmp_path, capsys):
+    # contract: "CMake ... in `CMakeLists.txt` and `*.cmake`": only a file named BUILD or BUILD.bazel is a Bazel file
+    got = _rule({"cmake/BUILD.cmake": "add_custom_command(OUTPUT gen.h COMMAND x)\n", "src/live.c": ""}, "gen.h", tmp_path, capsys)
+    assert got["generated"] == "cmake/BUILD.cmake:1 (`add_custom_command`)"
+
+
 @pytest.mark.parametrize(("cmake", "claim"), [
     ("add_custom_command(TARGET app POST_BUILD COMMAND tool OUTPUT src/gone.h)\n", "src/gone.h"),
     ("set(OUTPUT src/gone.h)\n", "src/gone.h"),
@@ -425,7 +479,7 @@ def test_a_directory_claim_is_not_settled_by_a_file_output(tmp_path, capsys):
     ({"CMakeLists.txt": "configure_file(config.h.in ${CMAKE_CURRENT_SOURCE_DIR}/include/)\n"},
      "include/config.h.in", "CMakeLists.txt:1 (`configure_file`)"),
     ({"CMakeLists.txt": "configure_file(tpl/config.h.in include/)\n"}, "include/config.h.in", "CMakeLists.txt:1 (`configure_file`)"),
-    ({"lib/CMakeLists.txt": "configure_file(config.h.in ${CMAKE_BINARY_DIR}/include/)\n"},
+    ({"CMakeLists.txt": "add_subdirectory(lib)\n", "lib/CMakeLists.txt": "configure_file(config.h.in ${CMAKE_BINARY_DIR}/include/)\n"},
      "include/config.h.in", "lib/CMakeLists.txt:1 (`configure_file`)"),
 ])
 def test_a_configure_file_into_a_directory_writes_the_input_s_name_there(tmp_path, capsys, files, claim, rule):

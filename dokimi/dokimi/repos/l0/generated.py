@@ -7,7 +7,7 @@ Read: Meson ``custom_target(output: ...)`` and ``configure_file(output: ...)`` (
 ``add_custom_command(OUTPUT ...)`` and ``configure_file(<input> <output>)``, and the ``out`` and ``outs`` names of a Bazel
 BUILD file (``adapters._build_names``; a target ``name`` is no output, nor is an ``out`` in a ``dict(...)``). A leading
 ``${CMAKE_CURRENT_SOURCE_DIR}``, ``${CMAKE_CURRENT_BINARY_DIR}``, ``${CMAKE_SOURCE_DIR}`` or ``${CMAKE_BINARY_DIR}`` of a
-CMake output is resolved; a ``configure_file`` output that ends in ``/`` is a directory, and the file is the input's name
+CMake output is resolved (the last two to the highest directory above the file that holds a ``CMakeLists.txt``); a ``configure_file`` output that ends in ``/`` is a directory, and the file is the input's name
 in it. Any other computed name (a variable, ``@BASENAME@``, ``${...}``, any string with ``@`` or ``$``) is skipped, and so
 is a build file that holds none, and a name with a drive (``C:/x``).
 """
@@ -24,7 +24,7 @@ from .gitignore import IGNORES_IT
 
 GENERATES_IT = " generates it in the build directory"  # ends the reason of a path a build rule declares as an output
 _MESON_TOKEN = re.compile(r"'''[\s\S]*?'''|'(?:\\.|[^'\\\n])*'|#[^\n]*|[A-Za-z_]\w*|\S")
-_CMAKE_TOKEN = re.compile(r'#\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*|\[(=*)\[[\s\S]*?\]\2\]|"(?:\\.|[^"\\])*"|[()]|(?:\\[\s\S]|[^\s()"#\\])+')  # an unquoted argument: `\(`, `\)`, `\"` and `\#` are escaped characters, not syntax
+_CMAKE_TOKEN = re.compile(r'#\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*|\[(=*)\[[\s\S]*?\]\2\]|"(?:\\[\s\S]|[^"\\])*"|[()]|(?:\\[\s\S]|[^\s()"#\\])+')  # an unquoted argument: `\(`, `\)`, `\"` and `\#` are escaped characters, not syntax
 _CMAKE_BRACKET = re.compile(r"\[(=*)\[\n?([\s\S]*?)\]\1\]")  # a bracket argument: its first newline is not part of it
 _CMAKE_DIR = re.compile(r"\$\{CMAKE_(CURRENT_)?(?:SOURCE|BINARY)_DIR\}/")
 _DRIVE = re.compile(r"[A-Za-z]:")  # `C:/x`: an absolute Windows path, outside the build directory
@@ -166,39 +166,52 @@ def _cmake_arg(tok: str) -> str:
     return bracket.group(2) if bracket else tok[1:-1] if tok[:1] == '"' else tok
 
 
-def _cmake_path(file: str, arg: str) -> str:
+def _source_root(files: Any, file: str) -> str | None:
+    """The directory ``${CMAKE_SOURCE_DIR}`` is for ``file``: the highest directory above it that holds a ``CMakeLists.txt``.
+
+    ``None`` when no directory from ``file``'s up to the repository root holds one (a module outside any project).
+    """
+    parts = posixpath.dirname(file).split("/") if posixpath.dirname(file) else []
+    return next((d for d in ("/".join(parts[:n]) for n in range(len(parts) + 1)) if posixpath.join(d, "CMakeLists.txt") in files), None)
+
+
+def _cmake_path(file: str, arg: str, root: str | None) -> str:
     """``arg`` with a leading ``${CMAKE_*_DIR}`` made relative to the directory of ``file``; any other ``${...}`` stays.
 
     ``CMAKE_CURRENT_SOURCE_DIR`` and ``CMAKE_CURRENT_BINARY_DIR`` are the directory of ``file``, ``CMAKE_SOURCE_DIR`` and
-    ``CMAKE_BINARY_DIR`` the repository root.
+    ``CMAKE_BINARY_DIR`` the source root ``root`` (:func:`_source_root`); without one the name is left as written.
     """
     m = _CMAKE_DIR.match(arg)
     if not m:
         return arg
     rest = arg[m.end():]
-    return rest if m.group(1) else posixpath.relpath(posixpath.normpath(rest), posixpath.dirname(file) or ".") if rest else ""
+    if m.group(1) or root is None or not rest:
+        return rest
+    return posixpath.relpath(posixpath.normpath(posixpath.join(root, rest)), posixpath.dirname(file) or ".")
 
 
-def _cmake_output(file: str, arg: str, line: int, kind: str) -> Output | None:
+def _cmake_output(file: str, arg: str, line: int, kind: str, root: str | None) -> Output | None:
     """The output ``arg`` of a CMake command in ``file``.
 
     The directory of a name in a ``.cmake`` module is the one of the file that includes it, which the module does not
-    say: unless the name starts with ``${CMAKE_SOURCE_DIR}`` or ``${CMAKE_BINARY_DIR}``, it keeps its last segment only.
+    say: unless the name starts with ``${CMAKE_SOURCE_DIR}`` or ``${CMAKE_BINARY_DIR}`` and a source root is known, it
+    keeps its last segment only.
     """
-    root = _CMAKE_DIR.match(arg)
-    return _output(file, _cmake_path(file, arg), line, kind, exact=not file.endswith(".cmake") or bool(root and not root.group(1)))
+    top = _CMAKE_DIR.match(arg)
+    return _output(file, _cmake_path(file, arg, root), line, kind,
+                   exact=not file.endswith(".cmake") or bool(top and not top.group(1) and root is not None))
 
 
-def _cmake(file: str, text: str) -> list[Output]:
+def _cmake(file: str, text: str, root: str | None) -> list[Output]:
     found: list[Output | None] = []
     for name, args in _cmake_commands(text):
         if name == "add_custom_command" and args[:1] and args[0][0] == "OUTPUT":
             rest = args[1:]
             for arg, line in rest[:next((j for j, (a, _) in enumerate(rest) if a in _CMAKE_KEYWORDS), len(rest))]:
-                found.append(_cmake_output(file, arg, line, name))
+                found.append(_cmake_output(file, arg, line, name, root))
         elif name == "configure_file" and len(args) >= 2:
             dest = args[1][0] + (posixpath.basename(args[0][0]) if args[1][0].endswith("/") else "")  # a directory: the input's name
-            found.append(_cmake_output(file, dest, args[1][1], name))
+            found.append(_cmake_output(file, dest, args[1][1], name, root))
     return [o for o in found if o]
 
 
@@ -226,8 +239,8 @@ def outputs(scan: Any, build_names: BuildNames) -> tuple[dict[str, Output], dict
         by_path: dict[str, Output] = {}
         for f in build:
             base = posixpath.basename(f)
-            found = _meson(f, scan.text(f)) if base == "meson.build" else _bazel(scan, f, build_names) if base.startswith("BUILD") \
-                else _cmake(f, scan.text(f))
+            found = _meson(f, scan.text(f)) if base == "meson.build" else _bazel(scan, f, build_names) if base in ("BUILD", "BUILD.bazel") \
+                else _cmake(f, scan.text(f), _source_root(scan.file_set, f))
             for o in found:
                 by_name.setdefault(o.name, o)
                 by_path.setdefault(o.path, o)  # an output with no known path is under "", which no claim has
