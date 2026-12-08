@@ -12,6 +12,7 @@ from dokimi.novelty.spans import (
     dangling_fence,
     index_atoms,
     protection_tags,
+    query_title,
     segment,
     span_summary,
 )
@@ -822,3 +823,12 @@ def test_a_quote_with_no_fence_is_read_as_before():
 
 def test_a_top_level_fence_that_holds_quote_lines_is_one_code_span():
     assert _kinds("```\n> x\n> y\n```\n") == [("code", "```\n> x\n> y\n```")]
+
+
+@pytest.mark.parametrize("chunk", ["", "---", "-"])
+def test_query_title_is_none_for_an_empty_text_or_a_lone_underline(chunk):
+    assert query_title(chunk) is None
+
+
+def test_query_title_reads_an_atx_heading_when_a_second_line_is_no_underline():
+    assert query_title("## Alpha beta\ntext") == "Alpha beta"
