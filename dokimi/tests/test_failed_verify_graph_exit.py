@@ -16,9 +16,10 @@ import pytest
 
 from dokimi import llm
 from dokimi.novelty.atoms import Atom, verify_atoms
-from dokimi.novelty.client import LLMClient
+from dokimi.novelty.client import LLMClient, note_failed_call
 from dokimi.novelty.needs import build_need_graph
 from dokimi.novelty.spans import segment
+from tests.cli_paths import novelty_argv
 from tests.test_failed_call_exit import SETTINGS, Unforeseen, _analyze_argv, _atoms_argv, _respond, _run
 
 BROKEN = Unforeseen("the provider broke")
@@ -124,6 +125,53 @@ def test_novelty_analyze_the_cap_stopped_exits_1_when_a_check_call_failed_too(tm
         save_analyze_partial(result, tmp_path / "novelty.json")
     assert stop.value.code == 1
     assert "1 faithfulness/need-graph call(s) failed (last error: need graph call: Unforeseen: x)" in str(stop.value)
+
+
+def _graph_task_name(monkeypatch, argv) -> str:
+    """Run analyze and return the ``TASK NAME`` line the need-graph prompt carried."""
+    prompts: list[str] = []
+    usual = _respond(nth=10_000)
+
+    def respond(request):
+        prompt = llm.prompt_text(request)
+        if _is_graph(prompt):
+            prompts.append(prompt)
+        return usual(request)
+
+    assert _run(monkeypatch, argv, respond) == 0
+    return prompts[0].splitlines()[0]
+
+
+def test_the_need_graph_is_named_by_the_artifact_name_when_it_has_one(tmp_path, monkeypatch):
+    skill = tmp_path / "skill-dir"
+    skill.mkdir()
+    (skill / "SKILL.md").write_text(
+        "---\nname: tuner\ndescription: tune a database\n---\n\n"
+        + "\n\n".join(f"Setting number {i} defaults to {i * 10}." for i in range(1, 7)) + "\n",
+        encoding="utf-8")
+    argv = [*novelty_argv("analyze"), "--artifact", f"skill:{skill}", "--model", "m", "--judge-model", "j",
+            "--out-dir", str(tmp_path / "out")]
+    assert _graph_task_name(monkeypatch, argv) == "TASK NAME: tuner"
+
+
+def test_the_need_graph_is_named_by_the_artifact_reference_when_it_has_no_name(tmp_path, monkeypatch):
+    from dokimi.novelty import bundle
+
+    load = bundle.load_artifact_text
+
+    def nameless(ref):
+        kind, _name, description, frontmatter, body = load(ref)
+        return kind, "", description, frontmatter, body
+
+    monkeypatch.setattr(bundle, "load_artifact_text", nameless)
+    argv = _analyze_argv(tmp_path)
+    assert _graph_task_name(monkeypatch, argv) == f"TASK NAME: {tmp_path / 'rows.md'}"
+
+
+def test_a_failed_call_note_is_cut_at_120_characters_of_one_line():
+    failed: list[str] = []
+    note_failed_call(failed, "stage", ValueError("a\n" + "b" * 200))
+    assert failed == ["stage: ValueError: a " + "b" * 118]
 
 
 def _broken_client(error: Exception) -> LLMClient:
