@@ -474,18 +474,23 @@ def _hostile_review(root, bomb):
         target = skill_dir / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
-    return lambda: review_skills(read_skill_manifest(root))[0]
+
+    def review_it():
+        [review] = review_skills(read_skill_manifest(root))
+        return review
+
+    return review_it
 
 
 @pytest.mark.parametrize(
-    "bomb",
+    "make_bomb",
     [lambda k: "](/" * k, lambda k: "](" + "/#" * k, lambda k: "](a/ (" * k, lambda k: "[x]: " + "/#" * k + "<"],
     ids=["unclosed-links", "one-unclosed-link", "unclosed-titles", "reference-definition"],
 )
-def test_a_hostile_line_does_not_stall_the_check(tmp_path, bomb):
+def test_a_hostile_line_does_not_stall_the_check(tmp_path, make_bomb):
     # Each line took quadratic time in the folder-link scan: tens of seconds here, and hours at the 1 MiB read cap (#1033).
     # A CPU-time ratio, not an absolute time: a loaded runner slows both sizes (#1612).
-    ratio, review = growth(lambda k: _hostile_review(tmp_path / f"k{k}", bomb(1000 * k)), 1, reps=3)
+    ratio, review = growth(lambda k: _hostile_review(tmp_path / f"k{k}", make_bomb(1000 * k)), 1, reps=3)
     [message] = _unreferenced(review)
     assert message.startswith("1 of ") and "(scripts/unused.py)" in message
     assert ratio < GROWTH_LIMIT
