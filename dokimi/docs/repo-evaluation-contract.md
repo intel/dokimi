@@ -3150,10 +3150,17 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   `dokimi-ref` (a SHA or a tag; a branch is refused) is still taken; it is required on
   GitHub Enterprise Server, which has no called-workflow commit. The workflow installs
   `dokimi @ git+https://github.com/intel/dokimi@<sha>#subdirectory=dokimi` with
-  that commit's `requirements.lock.txt` as constraints, so a rerun checks with the
-  same framework and dependencies. Moving the pin is a change to the calling
+  that commit's hashed dependency lock (`pip install --no-deps --require-hashes`), so a rerun checks with the
+  same framework and dependencies. `validate` and `scan` install the core lock,
+  `requirements-core.lock.txt` (`deps: core` of `actions/setup`): PyYAML, jsonschema, regex,
+  markdown-it-py and their dependencies, nine packages on Python 3.13, the only ones `eval check --schema-only`,
+  `repo scan` and `report summary` import. `tasks-check` installs `requirements.lock.txt`
+  (the `deps` default, `full`). Moving the pin is a change to the calling
   workflow, so it runs the smoke set. The ref must contain `actions/setup`: a
-  ref from before that action fails at "Set up dokimi". actionlint 1.7.12 reports
+  ref from before that action fails at "Set up dokimi". The action is checked out at that ref, so a ref
+  from before the `deps` input has an action that ignores it and installs the full lock. The core
+  install fails only when the ref's action knows `deps` and the package repository's copy of the ref
+  (`dokimi-repository`) has no `requirements-core.lock.txt`. actionlint 1.7.12 reports
   `job.workflow_sha` and `job.workflow_repository` as not defined, which matters only to a
   repository that lints a copy of this workflow. A caller that needs a feature no release has yet
   (`scan-fail-on`, `gitignored`) pins a `main` commit and bumps it by hand; it adds

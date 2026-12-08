@@ -236,7 +236,14 @@ release job and the eval image use (`requirements-ci.txt`) from
 `requirements-ci.lock.txt`. That lock also pins the build backend, setuptools:
 package-smoke and the release job build with `python -m build --no-isolation`,
 so the published sdist and wheel are not built by a backend resolved fresh from
-PyPI. The mutation workflow adds mutmut's closure
+PyPI. The core lock, `requirements-core.lock.txt` (input `requirements-core.txt`: the
+same ranges of PyYAML, jsonschema, regex and markdown-it-py as `requirements.txt`), holds
+the nine packages the guidance-only path imports (`eval check --schema-only`, `repo scan`,
+`report summary`). `actions/setup` installs it for `deps: core`, which the `validate` and
+`scan` jobs of `repo-eval.yml` pass; `deps: full`, the default and what `tasks-check`
+uses, installs `requirements.lock.txt`. ci.yml's `core-lock` job installs only the core
+lock and runs those commands on `tests/fixtures/core_lock_guidance/`, so an import of
+a full dependency on that path fails there. The mutation workflow adds mutmut's closure
 (`requirements-mutation.txt`) from `requirements-mutation.lock.txt`, and the
 fuzz workflow atheris from `requirements-fuzz.lock.txt` (compiled for Linux
 x86_64: atheris has no sdist), which nothing else installs, and pip-audit audits with the others. The conda-lock workflow installs py-rattler and PyYAML
@@ -250,8 +257,8 @@ against litellm's declared cap, and so every install of `requirements.lock.txt`
 passes `--no-deps` (`SECURITY.md` says why). The command's `--exclude-newer=P7D` skips releases
 less than 7 days old; if a security fix is newer than that, its vulnerability PR
 fails to resolve, so regenerate the lock by hand without the flag. The docs lock
-and the tools locks (`requirements-ci.lock.txt`, `requirements-mutation.lock.txt`,
-`requirements-fuzz.lock.txt`) are constrained to the main one,
+and the tools locks (`requirements-ci.lock.txt`, `requirements-core.lock.txt`,
+`requirements-mutation.lock.txt`, `requirements-fuzz.lock.txt`) are constrained to the main one,
 so regenerate them (command in each header, the docs lock after the tools lock)
 after the main lock changes too; on a `renovate/**` branch the
 `conda-lock-renovate.yml` workflow does it (`scripts/resolve_stacked_locks.py`,

@@ -45,7 +45,7 @@ The project is pre-1.0; only the latest `main` is supported. Fixes land on
 ## Known advisories in dependencies
 
 `pip-audit` against the locks (`requirements.lock.txt`,
-`requirements-docs.lock.txt`, `requirements-ci.lock.txt`,
+`requirements-core.lock.txt`, `requirements-docs.lock.txt`, `requirements-ci.lock.txt`,
 `requirements-mutation.lock.txt`, `requirements-fuzz.lock.txt` and
 `requirements-conda-lock.lock.txt`) reports no advisory.
 

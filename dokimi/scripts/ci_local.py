@@ -74,7 +74,7 @@ WORKFLOWS = REPO / ".github" / "workflows"
 
 # Jobs or steps that cannot run offline. Keyed by job id, or (job id, step name).
 # pre-commit clones its hook repositories on first use; gitleaks downloads its binary.
-NEEDS_NETWORK = {"package-smoke", "windows-smoke", "conda-forge-deps",
+NEEDS_NETWORK = {"package-smoke", "windows-smoke", "conda-forge-deps", "core-lock",
                  ("static", "pre-commit"), ("static", "Install gitleaks"), ("static", "Scan commits"),
                  "pip-audit"}
 NEEDS_DOCKER = {"external-catalog-smoke"}
