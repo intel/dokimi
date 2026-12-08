@@ -127,8 +127,9 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     check = typecheck_or_exit(args)
     try:
         loaded, not_counted = loaded_with_default(tree, manifest)
+        manifest_files = _manifest_file_in_tree(tree, args) if args.manifest_file else None
         payload = scan_repo(tree, manifest, static, typecheck=check, also=loaded, not_counted=not_counted,
-                            manifest_files=_manifest_file_in_tree(tree, args) if args.manifest_file else None)
+                            manifest_files=manifest_files)
     except TypecheckError as exc:
         print(f"✗ repo scan --typecheck: {exc}", file=sys.stderr)  # the error says whether the tool or the interpreter
         sys.exit(EXIT_USAGE)
@@ -152,7 +153,7 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
                              reason=scan_reason(payload, static_errors, gate) if failed else None,
                              next_steps=[] if failed else [_budget_step(args)],
                              verdict=passed,
-                             subjects=scan_subjects(payload, verdict=passed),
+                             subjects=scan_subjects(payload, manifest_files, tree.files(), verdict=passed),
                              summary={"claims": dict(payload["counts"]), "files": len(payload["files"]),
                                       "adapters": ", ".join(payload.get("adapters") or []) or "none"})
     else:
