@@ -1,12 +1,14 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The flag contract (issue #94 §2.4, stage F1a): ratchet mode over the CLI tree.
+"""The flag contract (issue #94 §2.4, stages F1a and F1c): strict mode over the CLI tree.
 
-Every option string on a parser of ``dokimi.cli.build_parser()`` must be a canonical
-spelling in ``dokimi/cli_flags.py`` or a row of ``tests/data/cli_flags_allowlist.txt``. A
-banned synonym fails unless it is allowlisted. An allowlist row that no parser uses, or
-that is now canonical, fails too, so the list keeps no stale row. A canonical spelling must also
+Every option string on a parser of ``dokimi.cli.build_parser()`` is a canonical spelling in
+``dokimi/cli_flags.py``, or a banned synonym that is a ``FLAG_MOVES`` tombstone for its leaf or
+has a reason row in ``tests/data/cli_flags_allowlist.txt``, or a local flag whose last word is not
+a stem the registry owns (``STEM_OWNERS``; else it needs a reason row). Every allowlist row needs
+a reason (the legacy reasonless rows of F1a are ``LEGACY_NO_REASON``, a set that only shrinks), and an
+allowlist row that no parser uses, or that is now canonical, fails too. A canonical spelling must also
 mean its registry row on every leaf (switch or value, metavar, choices, type): ``meaning_problems``
 checks that. ``MEANING_EXCEPTIONS`` pins the observed value and reason for each (leaf, spelling, aspect). The snapshot
 ``docs/reference/cli-interface.json`` must equal the dump of ``scripts/cli_surface.py``
@@ -18,6 +20,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import re
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -109,10 +112,97 @@ def load_allowlist(path: Path = ALLOWLIST) -> dict[str, str]:
     return rows
 
 
+# Words the registry owns as a flag's last word (issue #94 §2.4, "no local flag may reuse a stem").
+STEM_OWNERS = frozenset({"out", "model", "judge", "usd", "budget", "token", "reps", "json", "format", "strict"})
+KEBAB = re.compile(r"-[a-z0-9]|--[a-z0-9]+(-[a-z0-9]+)*")
+
+# Spellings allowlisted without a reason before F1c: the legacy rows, which F1b removes. A row
+# that gets a reason, or is deleted, leaves this set in the same change (test_no_row_without_a_reason_is_new).
+LEGACY_NO_REASON: frozenset[str] = frozenset({
+    "--all", "--all-atoms", "--allow-unsafe", "--allow-unsupported", "--artifact",
+    "--baseline-harness", "--bases", "--both", "--calls", "--candidate", "--catalog",
+    "--checklist", "--command-template", "--competitors", "--context", "--count",
+    "--debug-retrieval", "--description", "--docker", "--domain", "--embeddings",
+    "--escalate-provider", "--escalate-ties", "--eval", "--factors", "--fail-fast", "--file",
+    "--fill-gaps", "--fill-provider", "--golden-runs", "--grader", "--grounded",
+    "--grounded-from-topics", "--groups", "--image", "--include-resources", "--input", "--intents",
+    "--judge-temperature", "--keep", "--kind", "--large-bytes", "--lexical-only", "--limit",
+    "--manifest-file", "--max-atoms", "--max-bases", "--max-file-words", "--max-iterations",
+    "--max-resource-words", "--max-turns", "--metric", "--min-accuracy", "--mode", "--no-classify",
+    "--no-confirm-carriers", "--no-paraphrase", "--no-plugin-deltas", "--no-recursive",
+    "--no-reversal", "--no-shorten", "--no-stored", "--no-validate", "--no-verify", "--novelty",
+    "--only", "--pairwise", "--personas", "--personas-count", "--placebo-text", "--plugins",
+    "--pool-replicates", "--probes", "--queries", "--queries-from-headings",
+    "--questions-per-topic", "--ragas", "--ragas-provider", "--rebuild-image", "--redraws",
+    "--regular-runs", "--repo", "--require-validated", "--resource-roles", "--reviewers",
+    "--rewrite", "--roles", "--salt", "--save-analysis", "--scenarios", "--scorer", "--sequential",
+    "--session-turns", "--sim-threshold", "--skip-work", "--source-dir", "--spec", "--static",
+    "--swe-bench", "--tasks-subdir", "--threshold", "--tier", "--tools", "--top-n", "--topics",
+    "--treatment-arm", "--trigger-set", "--turn-reminder", "--typed-max-len", "--validate",
+    "--validity", "--variants", "--warm", "--window", "--wordings", "--work-baseline-harness",
+    "--work-command-template", "--work-output-dir",
+})
+
+
+def stem(option: str) -> str:
+    """The word a flag is named for: its last word, without the ``--`` and ``no-`` prefixes."""
+    return option.removeprefix("--").removeprefix("no-").rsplit("-", 1)[-1]
+
+
+def _moved(leaf: str, option: str, moves: Iterable[cli_flags.FlagMove]) -> bool:
+    """True when a FlagMove tombstones ``option`` on ``leaf`` (the leaf's argv path has no ``dokimi``)."""
+    path = tuple(leaf.split()[1:])
+    return any(move.old == option and (not move.leaves or path in move.leaves) for move in moves)
+
+
+def _use_problem(use: Use, banned: Mapping[str, cli_flags.Concept],
+                 moves: Sequence[cli_flags.FlagMove]) -> str | None:
+    """The strict-contract break of one spelling that is neither canonical nor allowlisted with a reason."""
+    concept = banned.get(use.option)
+    if concept is not None:
+        if _moved(use.leaf, use.option, moves):
+            return None
+        if concept.canonical:
+            spellings = ", ".join(f"`{f.spelling}`" for f in concept.canonical)
+            return (f"{use.leaf}: `{use.option}` is a banned synonym of `{concept.name}`. Use "
+                    f"{spellings} ({_REGISTRY_REL}), or tombstone it in FLAG_MOVES. If the old spelling "
+                    f"must stay, add `{use.option}  # <reason>` to {_ALLOWLIST_REL}.")
+        return (f"{use.leaf}: `{use.option}` is a banned synonym of `{concept.name}`, which has no "
+                f"canonical spelling yet. Keep it with `{use.option}  # <reason>` in {_ALLOWLIST_REL}.")
+    if not KEBAB.fullmatch(use.option):
+        return (f"{use.leaf}: `{use.option}` is not lower kebab-case (`--word-word`). Rename it, or "
+                f"with a reason add `{use.option}  # <reason>` to {_ALLOWLIST_REL}.")
+    if stem(use.option) in STEM_OWNERS:
+        return (f"{use.leaf}: `{use.option}` is a local flag that ends in `{stem(use.option)}`, a stem the "
+                f"registry owns ({_REGISTRY_REL}). Rename it, or with a reason add "
+                f"`{use.option}  # <reason>` to {_ALLOWLIST_REL}.")
+    return None
+
+
+def _row_problem(spelling: str, reason: str, used: set[str], canonical: Mapping[str, object]) -> str | None:
+    """The break of one allowlist row: unused, canonical now, or without a reason (unless legacy)."""
+    if spelling not in used:
+        return f"{_ALLOWLIST_REL}: `{spelling}` is used by no parser any more; delete the row."
+    if spelling in canonical:
+        return f"{_ALLOWLIST_REL}: `{spelling}` is a canonical spelling now; delete the row."
+    if not reason and spelling not in LEGACY_NO_REASON:
+        return (f"{_ALLOWLIST_REL}: `{spelling}` has no reason; add `# <why>` after it, or "
+                "delete the row if no rule needs it.")
+    return None
+
+
 def violations(found: Sequence[Use], allowlist: Mapping[str, str],
-               concepts: Iterable[cli_flags.Concept] = cli_flags.CONCEPTS) -> list[str]:
-    """Every break of the ratchet, as a message that says how to fix it. Empty when clean."""
+               concepts: Iterable[cli_flags.Concept] = cli_flags.CONCEPTS,
+               moves: Iterable[cli_flags.FlagMove] = cli_flags.FLAG_MOVES) -> list[str]:
+    """Every break of the strict flag contract (F1c), as a message that says how to fix it.
+
+    A canonical spelling passes. A banned synonym passes only as a FlagMove tombstone for its leaf or
+    with a reason row. A local flag passes unless it is not lower kebab-case or its last word is a stem
+    the registry owns, and then it needs a reason row. Every allowlist row needs a reason, and must still be used and non-canonical.
+    Empty when clean.
+    """
     concepts = tuple(concepts)
+    moves = tuple(moves)
     canonical = {f.spelling: c for c in concepts for f in c.canonical}
     banned = {s: c for c in concepts for s in c.banned}
     problems: list[str] = []
@@ -121,29 +211,16 @@ def violations(found: Sequence[Use], allowlist: Mapping[str, str],
         if (use.leaf, use.option) in seen:
             continue
         seen.add((use.leaf, use.option))
-        if use.option in canonical or use.option in allowlist:
+        if use.option in canonical or allowlist.get(use.option, ""):
             continue
-        concept = banned.get(use.option)
-        if concept is not None and concept.canonical:
-            spellings = ", ".join(f"`{f.spelling}`" for f in concept.canonical)
-            problems.append(
-                f"{use.leaf}: `{use.option}` is a banned synonym of `{concept.name}`. Use "
-                f"{spellings} ({_REGISTRY_REL}). If the old spelling must stay, add "
-                f"`{use.option}  # <reason>` to {_ALLOWLIST_REL}.")
-        else:
-            problems.append(
-                f"{use.leaf}: `{use.option}` is neither a canonical spelling in {_REGISTRY_REL} "
-                f"nor on {_ALLOWLIST_REL}. Use the registry spelling of its concept, or, with a "
-                f"reason, add `{use.option}  # <reason>` to {_ALLOWLIST_REL}. Then run "
-                "`make cli-snapshot` if the CLI surface changed.")
+        problem = _use_problem(use, banned, moves)
+        if problem is not None:
+            problems.append(problem)
     used = {use.option for use in found}
-    for spelling in sorted(allowlist):
-        if spelling not in used:
-            problems.append(f"{_ALLOWLIST_REL}: `{spelling}` is used by no parser any more; "
-                            "delete the row.")
-        elif spelling in canonical:
-            problems.append(f"{_ALLOWLIST_REL}: `{spelling}` is a canonical spelling now; "
-                            "delete the row.")
+    for spelling, reason in sorted(allowlist.items()):
+        problem = _row_problem(spelling, reason, used, canonical)
+        if problem is not None:
+            problems.append(problem)
     return problems
 
 
@@ -334,7 +411,7 @@ def test_registry_problems_flags_each_inconsistency(concepts, message):
     assert message in cli_flags.registry_problems(concepts)
 
 
-def test_every_spelling_on_the_tree_is_canonical_or_allowlisted():
+def test_every_spelling_on_the_tree_passes_the_strict_contract():
     problems = _tree_violations()
     assert problems == [], "\n".join(problems)
 
@@ -462,7 +539,21 @@ def test_the_walk_covers_the_whole_tree():
     assert all(use.dest for use in found)
 
 
-def test_a_new_flag_outside_the_registry_fails_the_ratchet(monkeypatch):
+def test_a_new_local_flag_on_an_owned_stem_fails_the_stem_rule(monkeypatch):
+    real = cli.build_parser
+
+    def with_new_flag() -> argparse.ArgumentParser:
+        parser = real()
+        _subparser(parser, "docs", "check").add_argument("--sample-out", default=None)
+        return parser
+
+    monkeypatch.setattr(cli, "build_parser", with_new_flag)
+    problems = _tree_violations()
+    assert any(p.startswith("dokimi docs check: `--sample-out` is a local flag that ends in `out`")
+               and f"add `--sample-out  # <reason>` to {_ALLOWLIST_REL}" in p for p in problems), problems
+
+
+def test_a_new_local_flag_on_a_free_stem_passes_without_a_row(monkeypatch):
     real = cli.build_parser
 
     def with_new_flag() -> argparse.ArgumentParser:
@@ -471,9 +562,63 @@ def test_a_new_flag_outside_the_registry_fails_the_ratchet(monkeypatch):
         return parser
 
     monkeypatch.setattr(cli, "build_parser", with_new_flag)
+    assert not [p for p in _tree_violations() if "`--sample-size`" in p]
+
+
+@pytest.mark.parametrize("option", ["--judge_model", "--sample_out", "--Sample-Out", "--sampleOut"])
+def test_a_new_local_flag_that_is_not_kebab_case_fails(monkeypatch, option):
+    real = cli.build_parser
+
+    def with_new_flag() -> argparse.ArgumentParser:
+        parser = real()
+        _subparser(parser, "docs", "check").add_argument(option, default=None)
+        return parser
+
+    monkeypatch.setattr(cli, "build_parser", with_new_flag)
     problems = _tree_violations()
-    assert any("dokimi docs check: `--sample-size` is neither a canonical spelling" in p
-               and f"add `--sample-size  # <reason>` to {_ALLOWLIST_REL}" in p for p in problems), problems
+    assert [p for p in problems if f"`{option}` is not lower kebab-case" in p], problems
+    found = [Use("dokimi run", option, "_StoreAction", "str", "x")]
+    assert violations(found, {option: "the external runner passes it"}, (), ()) == []
+
+
+def test_a_banned_spelling_with_a_flag_move_for_its_leaf_passes():
+    fixture = (cli_flags.Concept(name="output", help="", canonical=(cli_flags.Flag("--out"),),
+                                 banned=("--outfile",)),)
+    moves = (cli_flags.FlagMove("--outfile", "--out", leaves=(("run",),)),)
+    found = [Use("dokimi run", "--outfile", "_StoreAction", "str", "outfile")]
+    assert violations(found, {}, fixture, moves) == []
+    other_leaf = [Use("dokimi arms run", "--outfile", "_StoreAction", "str", "outfile")]
+    assert len(violations(other_leaf, {}, fixture, moves)) == 1
+
+
+def test_a_banned_spelling_with_a_reason_passes_and_without_one_fails():
+    fixture = (cli_flags.Concept(name="output", help="", canonical=(cli_flags.Flag("--out"),),
+                                 banned=("--outfile",)),)
+    found = [Use("dokimi run", "--outfile", "_StoreAction", "str", "outfile")]
+    assert violations(found, {"--outfile": "the external runner passes it"}, fixture, ()) == []
+    assert len(violations(found, {"--outfile": ""}, fixture, ())) == 2  # the banned use and the reasonless row
+
+
+def test_a_local_flag_on_an_owned_stem_passes_with_a_reason():
+    found = [Use("dokimi run", "--sample-out", "_StoreAction", "str", "sample_out")]
+    assert violations(found, {"--sample-out": "the external runner passes it"}, (), ()) == []
+    assert len(violations(found, {}, (), ())) == 1
+
+
+def test_a_row_without_a_reason_fails_even_when_its_flag_is_clean():
+    found = [Use("dokimi run", "--sample-size", "_StoreAction", "int", "sample_size")]
+    problems = violations(found, {"--sample-size": ""}, (), ())
+    assert problems == [f"{_ALLOWLIST_REL}: `--sample-size` has no reason; add `# <why>` after it, "
+                        "or delete the row if no rule needs it."], problems
+
+
+def test_no_row_without_a_reason_is_new():
+    # The reasonless rows are the legacy spellings of issue #94 F1a. A new row needs a reason; a
+    # legacy row that gets one (or is deleted) must leave LEGACY_NO_REASON in the same change.
+    reasonless = {spelling for spelling, reason in load_allowlist().items() if not reason}
+    assert reasonless == LEGACY_NO_REASON, (
+        f"new reasonless rows: {sorted(reasonless - LEGACY_NO_REASON)}; "
+        f"legacy rows gone or with a reason: {sorted(LEGACY_NO_REASON - reasonless)}")
 
 
 def test_a_new_banned_synonym_fails_and_names_the_registry_spelling(monkeypatch):
@@ -516,12 +661,12 @@ def test_a_banned_synonym_is_named_with_its_canonical_spelling():
     assert "banned synonym of `output`" in problem and "`--out`" in problem
 
 
-def test_a_banned_spelling_of_an_undecided_concept_is_not_enforced_as_banned():
+def test_a_banned_spelling_of_an_undecided_concept_needs_a_reason_not_a_canonical_name():
     fixture = (cli_flags.Concept(name="max_tokens", help="", canonical=(), banned=("--max-tokens",)),)
     found = [Use("dokimi run", "--max-tokens", "_StoreAction", "int", "max_tokens")]
-    (problem,) = violations(found, {}, fixture)
-    assert "banned synonym" not in problem
-    assert "is neither a canonical spelling" in problem
+    (problem,) = violations(found, {}, fixture, ())
+    assert "banned synonym of `max_tokens`, which has no canonical spelling yet" in problem
+    assert "`--max-tokens  # <reason>`" in problem
 
 
 def test_allowlist_rows_that_are_unused_or_canonical_fail():

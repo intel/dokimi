@@ -14,6 +14,7 @@ from dokimi.artifacts import save_artifact
 from dokimi.llm import llm_call_with_usage
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.questions.metered import MeteredCalls
+from dokimi.spend_preview import CLASSIFY_REPLY_TOKENS
 from dokimi.spend import SpendCap
 
 logger = logging.getLogger(__name__)
@@ -92,7 +93,7 @@ class QuestionQualityAnalyzer:
         self.provider = provider
         self.concurrency = concurrency
         self.cap = cap
-        self._meter = MeteredCalls(model, provider, cap)
+        self._meter = MeteredCalls(model, provider, cap, reply_tokens=CLASSIFY_REPLY_TOKENS)
         self.spend = self._meter.spend
 
     def _call(self, prompt: str) -> str:

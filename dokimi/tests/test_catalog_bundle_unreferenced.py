@@ -432,7 +432,7 @@ def test_a_folder_written_above_the_skill_root_names_no_bundled_folder(tmp_path,
 def _big_bundle(root, docs, unreferenced, lines):
     """A skill under ``root`` with ``docs`` documents of ``lines`` lines, each naming one script, and ``unreferenced``
     scripts nothing names; returns the call that judges it."""
-    from dokimi.external.bundle_refs import unreferenced_message
+    from dokimi.external.bundle_refs import unreferenced_check
     from dokimi.external.validate import _link_files
 
     names = {
@@ -449,7 +449,7 @@ def _big_bundle(root, docs, unreferenced, lines):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
     links = _link_files(body)
-    return lambda: unreferenced_message(skill_dir / "SKILL.md", links, at_root=False, doc_links=_link_files)
+    return lambda: unreferenced_check(skill_dir / "SKILL.md", links, at_root=False, doc_links=_link_files)[0]
 
 
 def test_a_bundle_with_many_files_and_large_documents_names_the_unreferenced_ones(tmp_path):
