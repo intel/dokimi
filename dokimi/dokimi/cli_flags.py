@@ -221,6 +221,11 @@ CONCEPTS: tuple[Concept, ...] = (
         banned=("--estimate-only", "--work-dry-run"),
     ),
     Concept(
+        name="checkpoint",
+        help="resume an interrupted run from a checkpoint",
+        canonical=(Flag("--resume-from", "FILE", "path"),),
+    ),
+    Concept(
         name="tokens",
         help="token caps and token budget fractions",
         canonical=(

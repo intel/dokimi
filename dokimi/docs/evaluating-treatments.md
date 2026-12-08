@@ -2,6 +2,7 @@
 depends_on:
   - dokimi/dokimi/treatments/**
   - dokimi/dokimi/commands/arms.py
+  - dokimi/dokimi/eval/arms_checkpoint.py
   - dokimi/dokimi/eval/arms_run.py
   - dokimi/dokimi/schemas/arms.v1.json
   - dokimi/dokimi/skills/loader.py
@@ -204,16 +205,37 @@ Outputs default to `results/arms/<product>.{json,md}` (ignored by git).
 
 While it answers, the run keeps the questions done so far in `<out stem>.partial.json` beside
 the `--out` file, rewritten after each question and removed once the whole run is saved. A run
+that a provider stop (a usage limit or sign-in) ends keeps it next to its `terminated` artifact. A run
 killed or crashed before that save leaves it behind: an `arms.v1` file with a `partial` block
 (`questions_requested`, `questions_recorded`) and the answers paid for, none judged. It never
 replaces a file (a name that holds one, finished, left by a crashed run or taken by a run going on at the
 same time, is passed over for `<out stem>.partial2.json`),
-and the commands that read arms files refuse it. There is no resume: rerun the command.
-`arms matrix-run` keeps one per cell, `cells/<cell>.partial.json`.
+and reports require a finished artifact. `arms matrix-run` keeps one checkpoint
+per cell, `cells/<cell>.partial.json`.
+
+To resume an interrupted single-turn or local-tool `arms run`, rerun the command with
+`--resume-from <out stem>.partial.json`. The first attempt must have written a
+checkpoint with a resume fingerprint. Keep the ordered question set, arm inputs,
+answer model, answer settings, judge context mode, and Dokimi revision identical.
+You can change `--concurrency`, the output paths, the judge, and the statistical correction.
+Supported arms include `skill-agent:`, `skill-catalog:`, `skill:`, `profile:` and
+`baseline`, including combinations and runtime plugins. For a single run, keep
+`--out` and `--out-md` outside all skill directories so saved outputs do not
+change treatment contents. The run checks bundled skill files, ignoring the skill's root
+`.git` metadata, and the effective model route. Pin the model to a
+provider snapshot when you need protection against a provider changing an alias.
+
+The resumed run restores completed questions and their judge material, and answers
+the remaining questions. If a saved question contains an errored, missing, or empty answer,
+the resumed run answers that question again. With `--judge`, it scores all answers
+after generation. The original checkpoint stays available. Resume requires a single
+run (`--reps 1`). A first attempt with `--session-turns`, documentation or MCP arms
+saves a checkpoint without a resume fingerprint and gives no warning about it.
+Rerun the original command for those runs and for checkpoints without a fingerprint.
+
 For single-turn model calls without tools, set `DOKIMI_RESPONSE_CACHE` before
 the first attempt and keep that directory for the rerun. The rerun can reuse
-cached answers for identical requests and marks them as replays. The original
-checkpoint stays available for inspection.
+cached answers for identical requests and marks them as replays.
 
 ### Repetitions: `--reps N`
 
