@@ -52,7 +52,7 @@ def _read(path: str, repository: str | None) -> tuple[str, list[opportunities.Op
         raise InputError(f"{path}: {e}") from e
     try:
         data = json.loads(text)
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:  # RecursionError: nested too deeply to parse
         if _looks_like_json(path, text):
             raise InputError(f"{path}: not valid JSON ({e})") from e
         return "llms_txt", opportunities.from_llms_txt(llms_txt.check(text), target=path)

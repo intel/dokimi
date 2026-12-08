@@ -17,7 +17,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 import pytest
@@ -39,6 +38,7 @@ from dokimi.harnesses.docker_solver import _host_plugin_dir
 from dokimi.harnesses.registry import create_harness
 from dokimi.process import reply
 from docker_cli_fake import DockerCLI
+from tests.test_process import _fire_timeout_once_written
 from tests.waiting import poll_until
 
 _CLOSED_URL = "http://127.0.0.1:9/"
@@ -696,15 +696,17 @@ def test_registry_rejects_a_missing_or_empty_skill_path(harness):
 
 
 def test_a_probe_timeout_kills_the_hung_child_not_only_the_shell(tmp_path, monkeypatch):
-    marker = tmp_path / "child-survived"
+    pid_file = tmp_path / "child.pid"
     # Plain sh and sleep: the probe env has no LD_LIBRARY_PATH, so a toolcache python may not start.
-    monkeypatch.setattr(sandbox, "_PROBE_SH", '( sleep 4; : > "$DOKIMI_MARKER" ) & wait')
+    monkeypatch.setattr(sandbox, "_PROBE_SH", 'sh -c \'echo $$ > "$DOKIMI_PID"; exec sleep 60\' & wait')
+    _fire_timeout_once_written(monkeypatch, pid_file)  # the timeout fires once the child has written its pid
     ws = AgentWorkspace.create()
     with pytest.raises(subprocess.TimeoutExpired):
-        run_probe(ws, {"PATH": "/usr/bin:/bin"}, extra_env={"DOKIMI_MARKER": marker.as_posix()}, timeout=1)
+        run_probe(ws, {"PATH": "/usr/bin:/bin"}, extra_env={"DOKIMI_PID": pid_file.as_posix()}, timeout=1)
     ws.cleanup()
-    time.sleep(5)  # timing-ok: an absence has no event to wait for; a surviving child writes the marker after 4 s
-    assert not marker.exists()
+    child = int(pid_file.read_text())
+    poll_until(lambda: not _alive(child), 5, interval=0.05)
+    assert not _alive(child), "the probe's child outlived its timeout"
 
 
 def test_a_probe_timeout_records_every_class_untested(tmp_path, monkeypatch):

@@ -75,7 +75,7 @@ def _test_list(value: Any) -> list[Any] | None:
     if isinstance(value, str):
         try:
             parsed = json.loads(value)
-        except ValueError:
+        except (ValueError, RecursionError):  # RecursionError: a cell nested too deeply to parse is not a list
             return None
         return parsed if isinstance(parsed, list) else None
     return None

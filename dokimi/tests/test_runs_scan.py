@@ -45,6 +45,8 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "eval_controls.v1": ({}, None, None, None),
     "answer_key.v1": ({}, 'example', None, None),
     "choice_scan.v1": ({}, 'Example Toolkit', None, '2026-12-02T00:00:00Z'),
+    "release_check_spec.v1": ({}, 'example', None, None),
+    "release_check.v1": ({}, 'example', None, None),
     "explore_runs.v1": ({"model": "explorer-m"}, None, "explorer-m", "2026-10-04T17:47:15.816155Z"),
     "guidance_reach.v1": ({}, "toy", "m", "2026-10-06T04:30:15.383519+00:00"),
     "skill_discovery.v1": ({}, None, "m", "2026-11-01T10:00:00+00:00"),

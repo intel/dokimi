@@ -245,7 +245,7 @@ What helps depends on the model:
 - With Haiku 5.5 and Sonnet 5.5, both arms passed all 9 runs.
 
 `dokimi repo run` requires the [contract's](repo-evaluation-contract.md) manifest
-(with `eval_dir`, `tasks`, `entry_points`, graders and a container image), docker,
+(with `eval_dir`, `tasks`, graders and a container image), docker,
 and `--agent-network` (mandatory while the egress proxy is not implemented, see
 [Running](repo-evaluation-contract.md#9-running)); it refuses a guidance-only manifest.
 

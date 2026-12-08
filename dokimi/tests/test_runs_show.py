@@ -27,6 +27,8 @@ CONTENTS = {
     "eval_controls.v1": {"tasks": 1},
     "answer_key.v1": {"questions": 10, "tasks": 2},
     "choice_scan.v1": {"answers": 1},
+    "release_check_spec.v1": {"retirements": 0, "listings": 1, "pages": 1},
+    "release_check.v1": {"items": 6},
     "explore_runs.v1": {"tasks": 1, "arms": 2, "results": 2},
     "guidance_reach.v1": {"files": 5, "scenarios": 5, "records": 25},
     "skill_discovery.v1": {"cases": 4, "scenarios": 1, "records": 4},

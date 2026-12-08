@@ -208,7 +208,7 @@ def load_skill(path) -> Skill:
     # flat scan would report no resources and silently disable the file picker.
     root = skill_file.parent
     resources = sorted(
-        p for p in listed_entries(root, drop=_not_listed_as_resource)
+        p for p in listed_entries(root, drop=lambda p: p == root / ".git" or _not_listed_as_resource(p))
         if p.is_file() and p != skill_file
     )
     return Skill(

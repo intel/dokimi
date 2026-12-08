@@ -61,6 +61,8 @@ FIELDS: dict[str, KindFields] = {
     "eval_controls": KindFields(counts=("tasks",)),
     "answer_key": KindFields(subject=("product",), counts=("questions", "tasks")),
     "choice_scan": KindFields(subject=("product",), model=("answers[].model",), time=("observed_at",), counts=("answers",)),
+    "release_check_spec": KindFields(subject=("product",), counts=("retirements", "listings", "pages")),
+    "release_check": KindFields(subject=("product",), counts=("items",)),
     "explore_runs": KindFields(model=("model",), time=("generated_at",),
                                counts=("tasks", "arms", "results")),
     "guidance_reach": KindFields(subject=("repo.id",), model=("model",), time=("generated_at",),

@@ -9,6 +9,7 @@ import threading
 
 import pytest
 
+from dokimi import process
 from tests.test_process import _POSIX_ONLY, _alive, _fire_timeout_once_written, _py
 from tests.waiting import wait_for_event, wait_until
 
@@ -43,6 +44,7 @@ def test_timeout_returns_despite_a_setsid_child(tmp_path, monkeypatch):
         finally:
             finished.set()
 
+    monkeypatch.setattr(process, "DRAIN_GRACE_SEC", 0.3)  # waited out in full: the escaped child holds the pipes
     fired = _fire_timeout_once_written(monkeypatch, said)  # the timeout fires at once when the child says so
     worker = threading.Thread(target=call, daemon=True)
     worker.start()
