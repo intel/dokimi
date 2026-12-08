@@ -92,6 +92,12 @@ def test_a_broken_or_wrong_shaped_pyproject_leaves_the_verdict(tmp_path, capsys,
     assert claim["status"] == "unresolved" and claim["why"] == "tried numpy/random/tests" and "dependency" not in claim
 
 
+def test_a_pyproject_nested_too_deep_to_parse_leaves_the_verdict(tmp_path, capsys):
+    # contract: "a `pyproject.toml` that is ... not TOML ... [is] skipped": a deep nesting does not stop the scan
+    claim = _one(capsys, tmp_path, "x = " + "[" * 10000 + "]" * 10000 + '\n[project]\ndependencies = ["numpy"]\n')
+    assert claim["status"] == "unresolved" and claim["why"] == "tried numpy/random/tests" and "dependency" not in claim
+
+
 def test_a_string_where_a_list_of_requirements_belongs_is_not_read_letter_by_letter(tmp_path, capsys):
     # contract: "a `pyproject.toml` that is ... of the wrong shape ... [is] skipped"
     claim = _one(capsys, tmp_path, '[project]\ndependencies = "numpy"\n', "`n/x`")
