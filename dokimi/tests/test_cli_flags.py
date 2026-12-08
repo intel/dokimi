@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import re
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -113,6 +114,7 @@ def load_allowlist(path: Path = ALLOWLIST) -> dict[str, str]:
 
 # Words the registry owns as a flag's last word (issue #94 §2.4, "no local flag may reuse a stem").
 STEM_OWNERS = frozenset({"out", "model", "judge", "usd", "budget", "token", "reps", "json", "format", "strict"})
+KEBAB = re.compile(r"-[a-z0-9]|--[a-z0-9]+(-[a-z0-9]+)*")
 
 # Spellings allowlisted without a reason before F1c: the legacy rows, which F1b removes. A row
 # that gets a reason, or is deleted, leaves this set in the same change (test_no_row_without_a_reason_is_new).
@@ -167,6 +169,9 @@ def _use_problem(use: Use, banned: Mapping[str, cli_flags.Concept],
                     f"must stay, add `{use.option}  # <reason>` to {_ALLOWLIST_REL}.")
         return (f"{use.leaf}: `{use.option}` is a banned synonym of `{concept.name}`, which has no "
                 f"canonical spelling yet. Keep it with `{use.option}  # <reason>` in {_ALLOWLIST_REL}.")
+    if not KEBAB.fullmatch(use.option):
+        return (f"{use.leaf}: `{use.option}` is not lower kebab-case (`--word-word`). Rename it, or "
+                f"with a reason add `{use.option}  # <reason>` to {_ALLOWLIST_REL}.")
     if stem(use.option) in STEM_OWNERS:
         return (f"{use.leaf}: `{use.option}` is a local flag that ends in `{stem(use.option)}`, a stem the "
                 f"registry owns ({_REGISTRY_REL}). Rename it, or with a reason add "
@@ -192,8 +197,8 @@ def violations(found: Sequence[Use], allowlist: Mapping[str, str],
     """Every break of the strict flag contract (F1c), as a message that says how to fix it.
 
     A canonical spelling passes. A banned synonym passes only as a FlagMove tombstone for its leaf or
-    with a reason row. A local flag passes unless its last word is a stem the registry owns, and then
-    it needs a reason row. Every allowlist row needs a reason, and must still be used and non-canonical.
+    with a reason row. A local flag passes unless it is not lower kebab-case or its last word is a stem
+    the registry owns, and then it needs a reason row. Every allowlist row needs a reason, and must still be used and non-canonical.
     Empty when clean.
     """
     concepts = tuple(concepts)
@@ -558,6 +563,22 @@ def test_a_new_local_flag_on_a_free_stem_passes_without_a_row(monkeypatch):
 
     monkeypatch.setattr(cli, "build_parser", with_new_flag)
     assert not [p for p in _tree_violations() if "`--sample-size`" in p]
+
+
+@pytest.mark.parametrize("option", ["--judge_model", "--sample_out", "--Sample-Out", "--sampleOut"])
+def test_a_new_local_flag_that_is_not_kebab_case_fails(monkeypatch, option):
+    real = cli.build_parser
+
+    def with_new_flag() -> argparse.ArgumentParser:
+        parser = real()
+        _subparser(parser, "docs", "check").add_argument(option, default=None)
+        return parser
+
+    monkeypatch.setattr(cli, "build_parser", with_new_flag)
+    problems = _tree_violations()
+    assert [p for p in problems if f"`{option}` is not lower kebab-case" in p], problems
+    found = [Use("dokimi run", option, "_StoreAction", "str", "x")]
+    assert violations(found, {option: "the external runner passes it"}, (), ()) == []
 
 
 def test_a_banned_spelling_with_a_flag_move_for_its_leaf_passes():
