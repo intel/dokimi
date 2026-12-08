@@ -50,7 +50,7 @@ def cmd_tasks_list(args: argparse.Namespace) -> None:
     root = _tasks_root(args)
     try:
         tasks = discover_tasks(root)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:  # no root given, or a root (or a task file) that cannot be read
         raise InputError(str(exc)) from exc
     for task in tasks:
         tags = task.metadata.get("tags") or []

@@ -876,7 +876,7 @@ Worth knowing before you read a suspiciously clean result:
 
 `eval tasks list` is the trap for an existing directory: an empty listing and a correct listing
 both exit 0, so an empty checkout looks like a correct one. A missing root is refused with exit 2,
-not a silent success. `eval tasks list --format localization` refuses an empty root with exit 2. The `coverage` matrix is explicit about it instead:
+not a silent success; a root that exists but cannot be listed is refused the same way (`Error: [Errno 13] Permission denied: '<path>'`, exit 2). `eval tasks list --format localization` refuses an empty root with exit 2. The `coverage` matrix is explicit about it instead:
 
 ```console
 $ python -m dokimi.coverage
