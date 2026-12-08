@@ -194,6 +194,24 @@ def _enter_heading(path: list[str], level: int, chunk: str) -> None:
         path.append(" ".join(rows[:-1]) if setext else _HEADING.sub(r"\2", rows[0]))
 
 
+_QUERY_ATX = re.compile(r"#{2,3}[ \t]+(.+)")
+
+
+def query_title(chunk: str) -> str | None:
+    """The title of a level 2 or 3 heading in the text of a ``heading`` span, or ``None``.
+
+    A level 2 Setext heading is the lines above a ``-`` underline, joined by a space; an ``=``
+    underline is level 1. An ATX heading is ``##`` or ``###`` and a space or tab. A span's text
+    starts at its marks, so the indent of up to three spaces is ``_HEADING``'s rule.
+    """
+    lines = chunk.rstrip().splitlines()
+    last = lines[-1].strip() if lines else ""
+    if len(lines) > 1 and _SETEXT.match(last):
+        return " ".join(row.strip() for row in lines[:-1]) if last.startswith("-") else None
+    atx = _QUERY_ATX.fullmatch(lines[0]) if lines else None
+    return atx.group(1).strip() if atx else None
+
+
 def _setext(lines: list[str], i: int) -> tuple[str, int, int] | None:
     """A Setext heading of one or more lines from ``i``: ``("heading", end line, level)``, or ``None``.
 
