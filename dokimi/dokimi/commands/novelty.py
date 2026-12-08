@@ -238,7 +238,7 @@ def cmd_novelty_probe(args: argparse.Namespace) -> None:
     stamp(payload, args, result, answerer=answerer, judge=judge, judge2=judge2)
     out = Path(args.out) if args.out else default_dir(args.artifact) / "probes.json"
     # A run the cap stopped keeps the answers it paid for, as a partial result (and exits).
-    failed = failed_calls_note(probe_set=probe_set)
+    failed = failed_calls_note(probe_set=probe_set, measure_result=result)
     save_probe_measure(payload, out, result, failed)
     print(f"OK Saved {len(result.runs)} probe runs: {out}")
     for scoring in ("lenient", "strict"):

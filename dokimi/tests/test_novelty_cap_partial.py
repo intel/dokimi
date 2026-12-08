@@ -137,7 +137,7 @@ def test_run_measurement_keeps_the_answers_paid_for_and_counts_the_rest(monkeypa
         return "an answer", None
 
     monkeypatch.setattr(measure, "_answer", answer)
-    monkeypatch.setattr(measure, "_grade", lambda probe, response, judge: "correct_complete")
+    monkeypatch.setattr(measure, "_grade", lambda probe, response, judge, failed=None: "correct_complete")
     cap = SpendCap(limit_usd=1.0)
     paid = LLMClient(model="a", role="answerer", cap=cap, transport=lambda p, system=None:
                      ("x", UsageRecord(cost_usd=0.6)))
