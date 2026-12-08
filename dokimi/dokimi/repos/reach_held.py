@@ -24,6 +24,7 @@ deeper than ``guidance.import_max_depth`` hops from a guidance file the harness 
 from __future__ import annotations
 
 import json
+import re
 from collections import deque
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -34,6 +35,8 @@ from .login_carry import LOGIN_FILES
 from .reach_reps import _covers, _dir, checks_surprises
 from .source import RepoTree
 
+# any @path, not only a Markdown one: the harness imports @package.json or @~/.aws/credentials too
+_ANY_IMPORT = re.compile(r"(?<!\S)@(\S+)")
 AUTO = ("loaded", "truncated")  # the classes of a file the harness loaded by itself, a tool read aside
 
 
@@ -55,10 +58,12 @@ class ImportGraph:
                 text = tree.read_text(target)  # a link reads as its target
             except (OSError, ValueError, RuntimeError):  # RuntimeError: a link loop before Python 3.13
                 continue
-            found = IMPORT.findall(_strip_code_spans(_CODE_BLOCK.sub("", text)))
+            prose = _strip_code_spans(_CODE_BLOCK.sub("", text))
+            found = IMPORT.findall(prose)
             for route in routes:
                 here = route.rsplit("/", 1)[0] + "/" if "/" in route else ""
-                self.escapes += [(route, raw) for raw in found if raw.startswith(("/", "~")) or not _normalize(here + raw)]
+                self.escapes += [(route, raw) for raw in _ANY_IMPORT.findall(prose)
+                                 if raw.startswith(("/", "~")) or not _normalize(here + raw)]
                 paths = (_normalize(here + raw) for raw in found if not raw.startswith("/"))
                 hits = [p for p in dict.fromkeys(paths) if p in self.target_of and self.target_of[p] != target]
                 if hits:

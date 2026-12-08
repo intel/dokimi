@@ -740,7 +740,8 @@ def test_a_config_file_shared_with_the_approval_must_be_a_json_object(tmp_path, 
     load_profile(tmp_path / "ok.yaml")
 
 
-@pytest.mark.parametrize("target", ["/etc/hostname.md", "~/notes.md", "../outside.md"])
+@pytest.mark.parametrize("target", ["/etc/hostname.md", "~/notes.md", "../outside.md", "~/.aws/credentials",
+                                    "/etc/hostname", "../outside.json"])
 def test_the_approval_is_refused_when_guidance_imports_a_host_file(tmp_path, monkeypatch, target):
     from dokimi.repos.reach import ReachError
     with pytest.raises(ReachError, match=f"imports @{re.escape(target)}, a path outside the repository"):
