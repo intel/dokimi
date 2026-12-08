@@ -108,7 +108,7 @@ def _strings(rest: list[Token]) -> list[Token]:
             out.append(tok)
         depth += _delta(tok[0])
         if depth == 0:
-            break
+            return out if j + 1 == len(rest) or rest[j + 1][0] == "," else []  # `[...][1]` is one of the names, not the list
     return out
 
 

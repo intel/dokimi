@@ -494,6 +494,31 @@ def test_a_brace_of_a_build_output_and_a_gitignored_path_is_settled_by_neither_r
     assert both["status"] == "unresolved" and both["generated"] == "CMakeLists.txt:1 (`add_custom_command`)"
 
 
+def test_a_brace_is_settled_by_the_rule_every_alternative_has_when_one_alternative_has_two(tmp_path, capsys):
+    # contract: ".gitignore paragraph": a path both rules cover counts for both, so a brace is explained by the rules its alternatives share
+    files = {"CMakeLists.txt": "add_custom_command(OUTPUT src/a.h src/b.h COMMAND tool)\n", ".gitignore": "/src/a.h\n", "src/live.c": ""}
+    got = _rule(files, "src/{a,b}.h", tmp_path, capsys)
+    assert got["status"] == "unresolved" and got["generated"] == "CMakeLists.txt:1 (`add_custom_command`)"
+    assert "gitignore" not in got and not got["why"].endswith("so no one policy settles it")
+    ignored = _scan(capsys, _write(tmp_path / "ignore", {"AGENTS.md": "- See `src/{a,b}.h`.\n", **files}), 'generated = "ignore"\n')
+    assert _claims(ignored)[("AGENTS.md", "src/{a,b}.h")]["status"] == "unresolved_ignored" and ignored["scan_config"]["generated_hits"] == 1
+    gitignored = _scan(capsys, _write(tmp_path / "gi", {"AGENTS.md": "- See `src/{a,b}.h`.\n", **files}), 'gitignored = "ignore"\n')
+    assert _claims(gitignored)[("AGENTS.md", "src/{a,b}.h")]["status"] == "unresolved"
+    assert gitignored["scan_config"]["gitignored_hits"] == 0
+    reverse = _rule({**files, ".gitignore": "/src/b.h\n"}, "src/{a,b}.h", tmp_path / "rev", capsys)
+    assert reverse["generated"] == "CMakeLists.txt:1 (`add_custom_command`)" and "gitignore" not in reverse
+
+
+def test_a_meson_output_list_that_is_indexed_declares_nothing(tmp_path, capsys):
+    # contract: "a list element that is not one string alone": a list the build file indexes names one of its strings, not each
+    meson = "custom_target('g', output: ['ghost.h', 'real.h'][1], command: ['touch', '@OUTPUT@'])\n"
+    got = _rule({"meson.build": meson, "src/live.c": ""}, "ghost.h", tmp_path, capsys)
+    assert got["status"] == "unresolved" and "generated" not in got
+    listed = _rule({"meson.build": "custom_target('g', output: ['ghost.h', 'real.h'], command: ['x'])\n"}, "ghost.h", tmp_path / "l", capsys)
+    assert "generated" in listed
+    assert [o.path for o in generated._meson("meson.build", meson)] == []
+
+
 def test_a_build_file_beside_a_build_bazel_is_not_read(tmp_path, capsys):
     # contract: "the `out` and `outs` names of a Bazel `BUILD` file": Bazel reads BUILD.bazel and ignores the BUILD beside it
     build = 'genrule(name = "g", outs = ["src/ghost.h"], cmd = "touch $@")\n'

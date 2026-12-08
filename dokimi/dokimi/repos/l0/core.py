@@ -259,13 +259,13 @@ class Scan:
         ignored, built = ("" if mixed else rule_of(self.cached(k, dict), why, m) for k, m in (("gitignored", IGNORES_IT), ("generated", GENERATES_IT)))
         self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), ignored, built, dep))
 
-    def _explanation(self, status: str, why: str) -> str:
-        """``dependency``, ``gitignore`` or ``generated`` for an ``unresolved`` reason one of them explains, else ``""``."""
+    def _explanation(self, status: str, why: str) -> frozenset[str]:
+        """What explains an ``unresolved`` reason: ``dependency``, or ``gitignore`` and ``generated`` (each that applies); empty when nothing does."""
         if recorded(self.cached("dependencied", dict), status, why):
-            return "dependency"
+            return frozenset({"dependency"})
         if status != "unresolved":
-            return ""  # mutation-ok[return-none]: braces.judge reads only whether the explanation is empty, so "" and None agree
-        return "gitignore" if rule_of(self.cached("gitignored", dict), why) else "generated" if rule_of(self.cached("generated", dict), why, GENERATES_IT) else ""
+            return frozenset()
+        return frozenset(k for k, seen, m in (("gitignore", "gitignored", IGNORES_IT), ("generated", "generated", GENERATES_IT)) if rule_of(self.cached(seen, dict), why, m))
 
     # ---------- generic checks ----------
     def resolve_path(self, file: str, raw: str, *, prose: bool = False, alt: bool = False,
