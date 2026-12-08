@@ -367,9 +367,7 @@ def parse_manifest(raw: Any, path: str = "<manifest>") -> RepoManifest:
 
 def _guidance_problems(raw: dict[str, Any]) -> list[str]:
     """The schema leaves ``globs`` optional, so a version widened in place stays valid: one of the two is needed here."""
-    if {"globs", "instructions"} & raw["guidance"].keys():
-        return []
-    return ["guidance: give globs, or instructions: all (contract §2)"]
+    return [] if {"globs", "instructions"} & raw["guidance"].keys() else ["guidance: give globs, or instructions: all (contract §2)"]
 
 
 def _guidance_fields(guidance: dict[str, Any]) -> dict[str, Any]:
