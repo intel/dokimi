@@ -399,6 +399,16 @@ def test_resume_uses_complete_answers_in_input_order(resumable_skill_run, tmp_pa
     assert not (tmp_path / "arms.partial2.json").exists()
 
 
+_CHECKPOINT_EDITS = {
+    "legacy": lambda p: p["partial"].pop("resume_fingerprint"),
+    "context": lambda p: p["judge_materials"].clear(),
+    "foreign_id": lambda p: p["answers"][0].update(question_id="zz"),
+    "duplicate_row": lambda p: (p["answers"].append(p["answers"][0]),
+                                p["partial"].update(questions_recorded=len(p["answers"]))),
+    "requested_count": lambda p: p["partial"].update(questions_requested=9),
+}
+
+
 @pytest.mark.parametrize("changed, message", [
     ("model", "settings"),
     ("route", "settings"),
@@ -410,6 +420,9 @@ def test_resume_uses_complete_answers_in_input_order(resumable_skill_run, tmp_pa
     ("legacy", "no resume fingerprint"),
     ("list", "expected an arms.v1 checkpoint"),
     ("reps", "requires a single run"),
+    ("foreign_id", "unexpected or repeated answer record"),
+    ("duplicate_row", "unexpected or repeated answer record"),
+    ("requested_count", "inconsistent checkpoint question counts"),
 ])
 def test_resume_refuses_incompatible_checkpoints_before_answers(resumable_skill_run, monkeypatch, changed, message):
     args, checkpoint, resource, calls, agent_calls, _ = resumable_skill_run
@@ -431,12 +444,9 @@ def test_resume_refuses_incompatible_checkpoints_before_answers(resumable_skill_
         args.extend(["--out-md", str(checkpoint)])
     if changed == "reps":
         args.extend(["--reps", "2"])
-    if changed in {"legacy", "context"}:
+    if changed in _CHECKPOINT_EDITS:
         payload = json.loads(checkpoint.read_text(encoding="utf-8"))
-        if changed == "legacy":
-            del payload["partial"]["resume_fingerprint"]
-        else:
-            payload["judge_materials"].clear()
+        _CHECKPOINT_EDITS[changed](payload)
         checkpoint.write_text(json.dumps(payload), encoding="utf-8")
     before = checkpoint.read_bytes()
     with pytest.raises(InputError, match=message):
