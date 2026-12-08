@@ -359,15 +359,11 @@ def test_a_python_env_that_reports_no_version_is_a_usage_error_not_a_traceback(t
 def test_a_python_env_that_needs_the_loader_path_reports_its_version(tmp_path, monkeypatch):
     # a setup-python interpreter on a CI runner finds libpython through LD_LIBRARY_PATH, so the tool keeps it
     from dokimi.repos.l0 import typecheck as l0_typecheck
+    from tests.loader_path import add_to_the_loader_path, needs_the_loader_path
 
     lib = str(tmp_path / "lib")
-    for name in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
-        monkeypatch.setenv(name, os.pathsep.join(filter(None, [os.environ.get(name), lib])))
-    python = tmp_path / "relocatable-python"
-    python.write_text(f'#!/bin/sh\ncase ":$LD_LIBRARY_PATH:|:$DYLD_LIBRARY_PATH:" in *":{lib}:"*"|"*":{lib}:"*) ;; *)\n'
-                      '  echo "libpython3.14.so.1.0: cannot open shared object file" >&2; exit 127;;\nesac\n'
-                      f'exec "{sys.executable}" "$@"\n', encoding="utf-8")
-    python.chmod(0o755)
+    add_to_the_loader_path(monkeypatch, lib)
+    python = needs_the_loader_path(tmp_path / "relocatable-python", lib, f'exec "{sys.executable}" "$@"')
     assert l0_typecheck.python_version(Check("mypy", python)) == sys.version_info[:2]
 
 
