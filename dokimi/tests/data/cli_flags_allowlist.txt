@@ -19,7 +19,7 @@
 --allow-unsafe
 --allow-unsupported
 --answers-out  # eval native-import: the answers.v1 file it writes; named for its artifact, the output of answers generate
---arms  # novelty measurement arms (no_artifact,full,placebo) on skill novelty and catalog novelty; arm-name filters on eval score checklist and pairwise; not subject arm specs
+--arms  # novelty measurement arms (no_artifact,full,placebo) on skill novelty and catalog novelty; arm-name filters on eval score checklist and pairwise; baseline/helper design on agent run; not subject arm specs
 --artifact
 --atoms  # skill probe, ground, view and shorten: the atoms.json of skill novelty atoms; no canonical input names it
 --baseline-harness
