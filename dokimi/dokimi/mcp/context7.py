@@ -9,7 +9,10 @@ import httpx
 from pathlib import Path
 import hashlib
 import logging
+import re
+from datetime import datetime, timezone
 
+from dokimi.files import InputError
 from dokimi.process_io import joined_pairs
 
 from . import MCPClient, MCPConnectionError, MCPLibraryNotFoundError
@@ -19,6 +22,40 @@ logger = logging.getLogger(__name__)
 
 #: An answer shorter than this (stripped) is an error stub or an empty answer, never stored or replayed.
 MIN_DOC_CHARS = 100
+_INDEX_PATH = re.compile(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*")
+
+
+def index_path(value: str) -> str:
+    """Accept the exact path from a Context7 library page."""
+    path = value.removeprefix("/")
+    if not _INDEX_PATH.fullmatch(path):
+        raise InputError("--context7-index needs a Context7 path such as org/repo or websites/docs_id")
+    return path.casefold()
+
+
+def index_observation(path: str) -> dict:
+    path = index_path(path)
+    record = f"https://context7.com/{path}"
+    try:
+        response = httpx.get("https://context7.com/api/v2/libs/search", timeout=20,
+                             params={"libraryName": path, "query": f"Documentation for {path}"})
+        if response.status_code != 200:
+            return {"status": "INCONCLUSIVE", "reason": f"Context7 returned HTTP {response.status_code}", "record": record}
+        matches = [row for row in response.json()["results"] if row["id"].casefold() == f"/{path}"]
+        if not matches:
+            return {"status": "INCONCLUSIVE", "reason": "Context7 search did not return the exact index", "record": record}
+        [match] = matches
+        if match.get("state") != "finalized":
+            return {"status": "INCONCLUSIVE", "reason": "Context7 index is not finalized", "record": record}
+        updated = datetime.fromisoformat(match["lastUpdateDate"]).date()
+    except httpx.HTTPError:
+        return {"status": "INCONCLUSIVE", "reason": "could not reach Context7", "record": record}
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return {"status": "INCONCLUSIVE", "reason": "Context7 returned no usable index timestamp", "record": record}
+    age = (datetime.now(timezone.utc).date() - updated).days
+    if age < 0:
+        return {"status": "INCONCLUSIVE", "reason": "Context7 timestamp is in the future", "record": record}
+    return {"status": "COMPLETE", "updated": updated.isoformat(), "age_days": age, "record": record}
 
 
 def _is_stub(content: str) -> bool:

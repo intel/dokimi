@@ -26,6 +26,7 @@ CONTENTS = {
     "eval.v1": {"evaluations": 1},
     "eval_controls.v1": {"tasks": 1},
     "answer_key.v1": {"questions": 10, "tasks": 2},
+    "choice_scan.v1": {"answers": 1},
     "release_check_spec.v1": {"retirements": 0, "listings": 1, "pages": 1},
     "release_check.v1": {"items": 6},
     "explore_runs.v1": {"tasks": 1, "arms": 2, "results": 2},

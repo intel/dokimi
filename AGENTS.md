@@ -67,6 +67,7 @@ CI also holds a PR to:
   passing `cjm-*` evidence. See [CONTRIBUTING.md](dokimi/CONTRIBUTING.md).
 
 `dokimi release check --help` describes the executable Level 1 release checks and their exit codes.
+Use `dokimi scan choice --help` for training-only and web-search visibility scans.
 
 ## Before changing a subsystem, read its doc
 
