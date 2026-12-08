@@ -15,10 +15,10 @@ from typing import Any
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.commands.repo_scan import scan_subjects
 from dokimi.repos.l0.config import apply_config, parse_config
 from dokimi.report.summary import render, summarize
+from tests.scan_toml_helpers import by_claim as _by_claim, scan as _scan, write_tree as _write
 
 TREE = {
     ".gitignore": ".asv/\ndoc/generated/\n",
@@ -31,29 +31,6 @@ TREE = {
                  "- The old script is `scripts/old.sh`.\n- The binary is `out/bin.so`.\n",
 }
 SETTLED = [".asv/", "doc/generated/", "pkg/*.cxx"]
-
-
-def _write(root: Path, files: dict[str, str]) -> Path:
-    for rel, text in files.items():
-        (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_text(text, encoding="utf-8")
-    return root
-
-
-def _scan(capsys, root: Path, scan_toml: str | None, *flags: str) -> tuple[int, dict[str, Any]]:
-    if scan_toml is not None:
-        _write(root, {".dokimi/scan.toml": scan_toml})
-    args = build_parser().parse_args(["repo", "scan", str(root), *flags, "--json"])
-    code = 0
-    try:
-        args.func(args)
-    except SystemExit as exc:
-        code = int(exc.code or 0)
-    return code, json.loads(capsys.readouterr().out)
-
-
-def _by_claim(data: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return {c["claim"]: c for c in data["claims"]}
 
 
 def test_gitignored_ignore_settles_every_gitignored_claim_and_counts_it_as_ignored(tmp_path, capsys):
@@ -232,3 +209,82 @@ def test_adding_many_brace_claims_does_not_read_every_earlier_gitignored_reason(
         scan.add("AGENTS.md", i, "path", f"out/{{a,b}}{i}.bin", status, why)
     assert {c.gitignore for c in scan.claims} == {".gitignore:1 (`out/`)"}
     assert _Counted.reads < 400
+
+
+BASE_TREE = {
+    ".gitignore": "build/\n*.cxx\n",
+    "pkg/core/mod.pyx": "",
+    "AGENTS.md": "- Cython writes `pkg/core/mod.cxx` and `pkg/legacy/old.cxx`.\n- CMake builds in `build/`, the docs in `docs/build/`.\n",
+}
+
+
+def _claims(capsys, tmp_path, files, toml):
+    _, doc = _scan(capsys, _write(tmp_path, files), toml)
+    return _by_claim(doc["data"]), doc["data"]
+
+
+def test_an_unanchored_rule_settles_only_a_path_whose_directory_the_tree_has(tmp_path, capsys):
+    # contract: an unanchored rule explains a missing path only when the directory above the segment it matched exists
+    claims, data = _claims(capsys, tmp_path, BASE_TREE, 'gitignored = "ignore"\n')
+    assert [claims[c]["status"] for c in ("pkg/core/mod.cxx", "build/")] == ["unresolved_ignored"] * 2
+    for gone in ("pkg/legacy/old.cxx", "docs/build/"):
+        assert claims[gone]["status"] == "unresolved" and claims[gone]["why"] == f"tried {gone.rstrip('/')}"
+        assert "gitignore" not in claims[gone]
+    assert data["scan_config"]["gitignored_hits"] == 2
+    assert data["counts"]["unresolved"] == 4 and data["counts"]["ignored"] == 2
+
+
+def test_a_dropped_rule_no_longer_calls_the_path_likely_generated(tmp_path, capsys):
+    # contract: a path under a directory the tree lacks carries no rule and keeps the reason it has without one
+    claims, _ = _claims(capsys, tmp_path, BASE_TREE, None)
+    assert "likely generated" in claims["pkg/core/mod.cxx"]["why"] and "likely generated" in claims["build/"]["why"]
+    for gone in ("pkg/legacy/old.cxx", "docs/build/"):
+        assert claims[gone]["status"] == "unresolved" and "likely generated" not in claims[gone]["why"]
+
+
+def test_a_path_inside_a_generated_directory_keeps_the_rule(tmp_path, capsys):
+    # contract: `build/lib.linux-x86_64/` is matched at `build`, under the root
+    files = {**BASE_TREE, "AGENTS.md": "The wheel is built in `build/lib.linux-x86_64/` and `build/lib/x86/mod.so`.\n"}
+    claims, _ = _claims(capsys, tmp_path, files, 'gitignored = "ignore"\n')
+    assert [claims[c]["status"] for c in ("build/lib.linux-x86_64/", "build/lib/x86/mod.so")] == ["unresolved_ignored"] * 2
+
+
+def test_an_anchored_rule_still_matches_below_a_missing_parent(tmp_path, capsys):
+    # contract: "an anchored rule such as `doc/reference/generated/` ... still matches below a missing parent"
+    files = {".gitignore": "out/gen/\n", "pkg/a.py": "", "AGENTS.md": "Output goes to `out/gen/` and `out/gen/x.bin`.\n"}
+    claims, _ = _claims(capsys, tmp_path, files, 'gitignored = "ignore"\n')
+    assert [claims[c]["status"] for c in ("out/gen/", "out/gen/x.bin")] == ["unresolved_ignored"] * 2
+
+
+def test_a_glob_is_judged_at_its_literal_directory_prefix(tmp_path, capsys):
+    # contract: "A glob is judged at its literal directory prefix (`dpctl/**/*.cxx` at `dpctl/`)"
+    files = {**BASE_TREE, "AGENTS.md": "Outputs: `pkg/**/*.cxx`, `pkg/core/*.cxx`, `pkg/legacy/*.cxx`, `legacy/*.cxx`.\n"}
+    claims, _ = _claims(capsys, tmp_path, files, 'gitignored = "ignore"\n')
+    assert [claims[c]["status"] for c in ("pkg/**/*.cxx", "pkg/core/*.cxx")] == ["unresolved_ignored"] * 2
+    for gone in ("pkg/legacy/*.cxx", "legacy/*.cxx"):
+        assert claims[gone]["status"] != "unresolved_ignored" and "gitignore" not in claims[gone]
+
+
+def test_a_glob_does_not_borrow_its_directory_from_another_base(tmp_path, capsys):
+    # contract: a glob is judged at its literal directory prefix, at the base whose rule ignores it
+    files = {"guide/.gitignore": "*.cxx\n", "pkg/a.py": "", "guide/AGENTS.md": "Outputs: `pkg/**/*.cxx`.\n"}
+    claims, _ = _claims(capsys, tmp_path, files, 'gitignored = "ignore"\n')
+    assert claims["pkg/**/*.cxx"]["status"] == "unresolved" and "gitignore" not in claims["pkg/**/*.cxx"]
+    kept = {**files, "guide/pkg/b.py": ""}
+    claims, _ = _claims(capsys, tmp_path / "kept", kept, 'gitignored = "ignore"\n')
+    assert claims["pkg/**/*.cxx"]["status"] == "unresolved_ignored"
+
+
+def test_a_glob_below_an_ignored_directory_and_one_at_the_root_keep_the_rule(tmp_path, capsys):
+    # contract: a rule matched at a directory the tree has explains the glob below it; so does a root glob
+    files = {".gitignore": "build/\n*.cxx\n", "src/a.py": "", "AGENTS.md": "Built: `build/lib/*.bin`, `*/gen/*.cxx`.\n"}
+    claims, _ = _claims(capsys, tmp_path, files, 'gitignored = "ignore"\n')
+    assert [claims[c]["status"] for c in ("build/lib/*.bin", "*/gen/*.cxx")] == ["unresolved_ignored"] * 2
+
+
+def test_a_directory_whose_probed_files_are_ignored_counts_as_the_matched_segment(tmp_path, capsys):
+    # contract: a directory every probed file of which is ignored is the segment the rule matched
+    files = {".gitignore": "*\n!*/\n", "src/a.py": "", "AGENTS.md": "Output goes to `gen/` and `docs/gen/`.\n"}
+    claims, _ = _claims(capsys, tmp_path, files, 'gitignored = "ignore"\n')
+    assert claims["gen/"]["status"] == "unresolved_ignored"
+    assert claims["docs/gen/"]["status"] != "unresolved_ignored" and "gitignore" not in claims["docs/gen/"]

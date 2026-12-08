@@ -66,6 +66,8 @@ CI also holds a PR to:
   checks `tests/outcomes/`, including enforced journey criteria that require
   passing `cjm-*` evidence. See [CONTRIBUTING.md](dokimi/CONTRIBUTING.md).
 
+`dokimi release check --help` describes the executable Level 1 release checks and their exit codes.
+
 ## Before changing a subsystem, read its doc
 
 - Any module, or where new code goes: `dokimi/docs/architecture.md`.

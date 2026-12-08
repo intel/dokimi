@@ -23,10 +23,7 @@ from dokimi.digest import key_bytes
 from dokimi.model_names import warn_recorded_self_judge
 from dokimi.spend import SpendCap, SpendCapReached
 
-# Reply tokens assumed per call for the --dry-run estimate and the --max-usd check before the first call.
-# A classification is a short JSON object; a panel vote is one score per dimension, a reason and flags.
-CLASSIFY_REPLY_TOKENS = 400
-REVIEW_REPLY_TOKENS = 800
+from dokimi.spend_preview import CLASSIFY_REPLY_TOKENS, REVIEW_REPLY_TOKENS
 
 
 def _load_questions_json(path: str):
@@ -220,7 +217,7 @@ def cmd_questions_refine(args: argparse.Namespace) -> None:
                 }, out)
         except ValueError as exc:  # ArtifactValidationError: the refined set is not valid v2
             print(f"Error: {exc}", file=sys.stderr)
-            sys.exit(1)
+            sys.exit(EXIT_FAILURE)
         print(f"\n✅ Refined questions saved to {out}")
     else:
         print("\n(dry-run: no file written)")
@@ -459,7 +456,7 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
             generator.save_questions(questions, output_path, product=args.product)
     except ValueError as exc:  # ArtifactValidationError: the generated set is not valid v2
         print(f"Error: {exc}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
     print(f"\n✅ Saved {len(questions)} questions to {output_path}")
     warning = label_overuse_warning(args.product, questions, subject=subject,

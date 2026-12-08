@@ -395,7 +395,7 @@ def _parse_row(raw: bytes, path: Path, lineno: int) -> Optional[dict]:
         return None
     try:
         row = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):  # RecursionError: nested too deeply, not a scan row
         row = None
     if _is_row(row):
         return row

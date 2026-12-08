@@ -45,6 +45,9 @@ from .useful_spec import UsefulSpecError, parse_useful
 
 SCHEMA_VERSION = "repo_manifest.v1"
 _RUN_KEYS = ("eval_dir", "tasks", "entry_points")
+# entry_points may be left out: a task whose grader is built in (`dokimi:*`) needs no command, other than
+# `dokimi:hidden_tests`, which needs entry_points.test (contract §2)
+_REQUIRED_RUN_KEYS = ("eval_dir", "tasks")
 DEFAULT_MANIFEST_PATH = ".agent-eval/repo-eval.yaml"
 PLACEHOLDERS = frozenset({"eval_dir", "source_dir", "run_dir", "out", "task", "tests"})
 # entry_points.test runs on a task's hidden test files ({tests}) and writes a JUnit report to {out} (contract §2)
@@ -163,7 +166,7 @@ class RepoManifest:
         """``(eval_dir, tasks)``; a guidance-only manifest raises :class:`ManifestError`."""
         if self.eval_dir is None or self.tasks is None:
             raise ManifestError(self.path, [
-                "guidance-only manifest: running tasks needs eval_dir, tasks and entry_points "
+                "guidance-only manifest: running tasks needs eval_dir and tasks "
                 "(docs/repo-evaluation-contract.md §2)"
             ])
         return self.eval_dir, self.tasks
@@ -291,16 +294,16 @@ def load_manifest(tree: RepoTree, path: str = DEFAULT_MANIFEST_PATH) -> RepoMani
 def parse_manifest(raw: Any, path: str = "<manifest>") -> RepoManifest:
     """Validate an already-parsed manifest mapping."""
     # The schema says this too (dependentRequired); said first, in the manifest's own terms.
-    # A runnable manifest needs all three keys; a guidance-only one, none of them (contract §2).
+    # A runnable manifest needs eval_dir and tasks; a guidance-only one, none of the run keys (contract §2).
     run_keys = [k for k in _RUN_KEYS if k in raw] if isinstance(raw, dict) else []
-    if run_keys and len(run_keys) < len(_RUN_KEYS):
-        missing = [k for k in _RUN_KEYS if k not in raw]
+    missing = [k for k in _REQUIRED_RUN_KEYS if k not in raw] if run_keys else []
+    if missing:
         raise ManifestError(path, [f"{', '.join(run_keys)} without {', '.join(missing)}: a manifest "
-                                   "that runs tasks needs all of eval_dir, tasks and entry_points"])
+                                   "that runs tasks needs eval_dir and tasks; entry_points, when present, needs both"])
     needs_eval = [k for k in ("image", "explore_tasks", "process_metrics", "label_host")
                   if isinstance(raw, dict) and k in raw and not run_keys]
     if needs_eval:
-        raise ManifestError(path, [f"{', '.join(needs_eval)} without eval_dir, tasks and entry_points: "
+        raise ManifestError(path, [f"{', '.join(needs_eval)} without eval_dir and tasks: "
                                    "only a manifest that runs tasks uses them"])
     errors = schema_errors(SCHEMA_VERSION, raw) or _guidance_problems(raw)
     if errors:
@@ -397,7 +400,7 @@ def check_repo(tree: RepoTree, manifest: RepoManifest,
     if manifest.eval_dir is None or manifest.tasks is None:
         report.warnings.extend(f"guidance glob matches no file: {p}"
                                for p in _check_guidance(tree, manifest, report))
-        report.notes.append("guidance-only manifest: no eval_dir, tasks or entry_points, "
+        report.notes.append("guidance-only manifest: no eval_dir or tasks, "
                             "so `repo scan` and `repo reach` apply and `repo run` does not")
         return report
     _check_eval_paths(tree, manifest, report)

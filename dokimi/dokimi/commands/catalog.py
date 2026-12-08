@@ -17,18 +17,19 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Callable
-from functools import cache
 from pathlib import Path
 
 from dokimi.cli_model_ref import add_model_flag
+from dokimi.cli_types import positive_usd
+from dokimi.commands.catalog_rewrite import build_queries
 from dokimi.commands.catalog_scan import (
     ROW_STATES, fail_on_reason, fails_on_finding, is_plain_markdown, listing_failed, listing_message, listing_tally, not_checked, row_ignore,
     ok_text, plain_note, print_skill_row, skill_row, skipped_note, unrestricted_and_risky,
 )
+from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.external.catalog_rates import RateTally, text_lines
-from dokimi.llm import ANSWER_PROVIDERS, PROVIDER_ALIASES, is_litellm_route
 from dokimi.files import InputError
+from dokimi.llm import ANSWER_PROVIDERS, PROVIDER_ALIASES, is_litellm_route
 
 
 def _print_strict_reasons(rows: list, strict: bool) -> None:
@@ -326,7 +327,7 @@ def _finish_scan(args: argparse.Namespace, report: dict, as_json: bool, failed: 
     elif as_json:
         print(json.dumps(report, indent=2))
     if failed:
-        raise SystemExit(1)
+        raise SystemExit(EXIT_FAILURE)
 
 
 def _emit_check(args: argparse.Namespace, report: dict, failed: bool) -> None:
@@ -415,24 +416,6 @@ def _trigger_rewrite_model(model: str, provider: str, *, named: bool) -> tuple[s
     return model, provider
 
 
-def _trigger_rewriter(args: argparse.Namespace, prompt: str) -> Callable[[str], str] | None:
-    if not args.rewrite:
-        return None
-    if not args.model:
-        raise InputError("--rewrite needs --model")
-    from dokimi.llm import llm_call
-
-    @cache
-    def rewrite_model() -> tuple[str, str]:
-        return _trigger_rewrite_model(args.model, args.provider, named=args.rewrite_provider_named)
-
-    def rewrite(text: str) -> str:
-        model, provider = rewrite_model()
-        return llm_call(prompt + text, model=model, provider=provider)
-
-    return rewrite
-
-
 def cmd_catalog_trigger_set(args: argparse.Namespace) -> None:
     import json
 
@@ -458,16 +441,14 @@ def cmd_catalog_trigger_set(args: argparse.Namespace) -> None:
     specs = list(args.questions or []) + [
         None if args.format == "questions" else spec for spec in (args.trigger_set or [])]
 
-    rewrite = _trigger_rewriter(args, ts.REWRITE_PROMPT)
-
     try:
-        queries = ts.build_trigger_set(sources, catalog, rewrite=rewrite, specs=specs)
+        queries = build_queries(args, sources, catalog, specs, _trigger_rewrite_model)
     except (ts.TriggerSetInputError, InputError) as exc:
         raise InputError(str(exc)) from exc
     except ValueError as exc:
         # A --rewrite that returned nothing: a runtime failure, not a bad invocation.
         print(str(exc), file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     summary = ts.lint_summary(queries)
     if summary["label_unresolved"]:
         print(f"warning: {summary['label_unresolved']} questions have an unresolved @field label; "
@@ -478,7 +459,7 @@ def cmd_catalog_trigger_set(args: argparse.Namespace) -> None:
         # Refuse before writing, so a pipeline that only checks for the file
         # cannot pick up a set with a mistyped label. A lint gate verdict: exit 1, as on main.
         print(json.dumps(summary, indent=2))
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     _write_trigger_set(args, queries, catalog_root)
 
     print(json.dumps(summary, indent=2))
@@ -777,6 +758,12 @@ def register(sub, positive_int, eval_sub) -> None:
     ts_p.add_argument("--target", help="Target skill for --format skill-creator")
     ts_p.add_argument("--rewrite", action="store_true",
                       help="Rewrite each question into first-person user voice (model sees only the question)")
+    ts_p.add_argument("--max-usd", type=positive_usd, default=None, dest="max_usd", metavar="X",
+                      help=("With --rewrite: refuse before the first call if the cost estimate exceeds the cap or has "
+                            "no list price (USD, exit 3). A mid-run stop exits 1 and writes no set."))
+    cli_flags.add(ts_p, "dry_run", "--dry-run", action="store_true", dest="dry_run",
+                  help="With --rewrite: price the rewrite calls at list prices and print the estimate; call no "
+                       "model, build no client, write nothing")
     add_model_flag(
         ts_p, "--model", dest="model", provider_dest="provider",
         providers=(*ANSWER_PROVIDERS, *PROVIDER_ALIASES), named_dest="rewrite_provider_named",

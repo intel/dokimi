@@ -14,6 +14,7 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 ACTION = Path(__file__).resolve().parents[2] / "actions/setup/action.yml"
@@ -186,3 +187,70 @@ def test_the_install_step_installs_the_resolved_commit_with_its_locked_dependenc
             'dokimi/requirements.lock.txt"') in install["run"]
     assert 'pip install --no-deps "dokimi @ git+' in install["run"]
     assert "@$SHA#subdirectory=dokimi" in install["run"]
+
+
+def _install(tmp_path: Path, deps: str | None) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    # Runs the install step the way the runner does, with a fake pip that logs its arguments.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "pip.log"
+    fake = bin_dir / "pip"
+    fake.write_text(f"#!/bin/sh\necho \"$*\" >> '{log}'\n", encoding="utf-8")
+    fake.chmod(0o755)
+    script = next(s["run"] for s in _steps() if s.get("name") == "Install dokimi")
+    env = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "SHA": PEELED, "DOKIMI_REPO": "intel/dokimi"}
+    if deps is not None:
+        env["DEPS"] = deps
+    result = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+                            env=env, capture_output=True, text=True, check=False, cwd=tmp_path)
+    return result, log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+
+
+def _lock_url(name: str) -> str:
+    return f"https://raw.githubusercontent.com/intel/dokimi/{PEELED}/dokimi/{name}"
+
+
+def test_deps_defaults_to_the_full_lock_and_the_install_step_reads_it_from_env() -> None:
+    inputs = yaml.safe_load(ACTION.read_text(encoding="utf-8"))["inputs"]
+    assert inputs["deps"]["default"] == "full"
+    install = next(s for s in _steps() if s.get("name") == "Install dokimi")
+    assert install["env"]["DEPS"] == "${{ inputs.deps }}"
+    assert "inputs." not in install["run"]
+
+
+def test_deps_full_installs_the_full_lock_then_dokimi(tmp_path: Path) -> None:
+    result, calls = _install(tmp_path, "full")
+    assert result.returncode == 0, result.stderr
+    assert calls == [
+        f"install --no-deps --require-hashes -r {_lock_url('requirements.lock.txt')}",
+        f"install --no-deps dokimi @ git+https://github.com/intel/dokimi@{PEELED}#subdirectory=dokimi",
+    ]
+
+
+def test_deps_core_installs_the_core_lock_hashed_without_deps_then_dokimi(tmp_path: Path) -> None:
+    result, calls = _install(tmp_path, "core")
+    assert result.returncode == 0, result.stderr
+    assert calls == [
+        f"install --no-deps --require-hashes -r {_lock_url('requirements-core.lock.txt')}",
+        f"install --no-deps dokimi @ git+https://github.com/intel/dokimi@{PEELED}#subdirectory=dokimi",
+    ]
+
+
+def test_repo_eval_installs_the_core_lock_in_validate_and_scan_and_the_full_one_in_tasks_check() -> None:
+    # validate and scan run only the guidance-only path (tests/test_dependency_locks.py: the lock's closure; ci.yml's
+    # core-lock job: the commands); tasks-check runs the task graders and `eval check`, which import the full set.
+    jobs = yaml.safe_load((ACTION.parents[2] / ".github/workflows/repo-eval.yml").read_text(encoding="utf-8"))["jobs"]
+    deps = {
+        name: [s.get("with", {}).get("deps") for s in job["steps"] if str(s.get("uses", "")).endswith("/actions/setup")]
+        for name, job in jobs.items()
+    }
+    assert deps["validate"] == ["core"] and deps["scan"] == ["core"]
+    assert deps["tasks-check"] == [None]
+
+
+@pytest.mark.parametrize("deps", ["all", "Core", "core ", "", "full; echo hi"])
+def test_another_deps_value_is_refused_before_anything_is_installed(tmp_path: Path, deps: str) -> None:
+    result, calls = _install(tmp_path, deps)
+    assert result.returncode == 1
+    assert "::error title=deps::deps is neither full nor core" in result.stdout
+    assert calls == []

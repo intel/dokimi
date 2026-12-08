@@ -1,24 +1,24 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-# Ratchet allowlist for the flag contract (tests/test_cli_flags.py, issue #94 F1a).
+# Allowlist for the flag contract (tests/test_cli_flags.py, issues #94 F1a and F1c).
 #
-# One option string per row, as the CLI parsers spell it. A string here is not a
-# canonical spelling in dokimi/cli_flags.py: it predates the registry, and each
-# migration PR (F1b) deletes the rows of the concept it moves. Rows are never added
-# to make a test pass without a reason: a new row is `--flag  # why it must stay`.
-# A row that no parser uses, or that is now canonical, fails the test, so this list
-# keeps no stale row. Adding a row stays a review decision: the test does not check
-# that a new row has a reason.
-#
-# Rows with no reason are the spellings already on main when this file was written (b69b15f8).
+# One option string per row, as the CLI parsers spell it. A row is a banned synonym
+# with a reason, or a local flag whose last word is a stem the registry owns, with a
+# reason: `--flag  # why it must stay`. A banned synonym that FLAG_MOVES tombstones
+# needs no row. A row that no parser uses, or that is now canonical, fails the test.
+# The rows without a reason are the legacy spellings of F1a: they are clean local flags,
+# listed in LEGACY_NO_REASON in tests/test_cli_flags.py, and that set only shrinks.
+# A row exempts nothing without a reason: a legacy row still has to pass the rules.
+# A new row needs a reason.
+
 --agent-network  # repo run: the agent container's docker network (host or bridge), not the policy modes of --network; no registry concept yet
 --all
 --all-atoms
---allow-self-judge
+--allow-self-judge  # skill novelty: lets the answering model grade itself; a switch named for that choice, not the judge concept
 --allow-unsafe
 --allow-unsupported
---answers-out
+--answers-out  # eval native-import: the answers.v1 file it writes; named for its artifact, the output of answers generate
 --arms  # novelty measurement arms (no_artifact,full,placebo) on skill novelty and catalog novelty; arm-name filters on eval score checklist and pairwise; not subject arm specs
 --artifact
 --atoms  # skill probe, ground, view and shorten: the atoms.json of skill novelty atoms; no canonical input names it
@@ -52,14 +52,14 @@
 --escalate-provider
 --escalate-ties
 --eval
---eval-out
+--eval-out  # eval native-import: the eval.v1 file it writes; named for its artifact, the native verdicts
 --factors
 --fail-fast
 --file
 --fill-gaps
 --fill-provider
 --from-eval  # baseline save: an eval JSON file; --from RUN takes a run, not a file
---github-token
+--github-token  # personas discover: a GitHub API token for the repo read, not a model credential; GitHub tooling calls it this
 --golden-runs
 --grader
 --grounded
@@ -74,11 +74,11 @@
 --intents
 --items-out  # tools preference: a second file beside --out (the expanded items), not the artifact; the output concept has one file per flag
 --jsonl  # catalog check --jsonl (#413 A7): one row per skill to a file; no registry concept yet; a F1b migration names it
---judge-configs
---judge-model
---judge-panel
+--judge-configs  # eval score panel: a per-role list `role:model:provider,...` that overrides --model/--roles; no --judge canonical takes a role list
+--judge-model  # arms run, arms matrix-run, subjects run: --judge is a switch there; catalog novelty, skill novelty analyze and skill novelty probe: a bare model on --model's provider (or --judge-provider), where --judge takes PROVIDER/MODEL; the shape differs, so no forced mapping
+--judge-panel  # arms run, arms matrix-run: comma-separated judge roles (technical_expert,...), not judge models; --judge is a switch on these leaves
 --judge-placeholder  # placeholder judge (#274) adds it: no registry concept yet; a F1b migration names it
---judge-provider
+--judge-provider  # the provider half of --judge-model, on the same six leaves: on the switch leaves there is no PROVIDER/MODEL value to join into; on the novelty leaves the join is the shape change named in --judge-model
 --judge-temperature
 --judge2  # novelty second judge (#429): a regrade sample, not a panel member; no registry concept yet
 --judge2-frac  # novelty second judge (#429): a regrade sample, not a panel member; no registry concept yet
@@ -114,7 +114,7 @@
 --no-classify
 --no-confirm-carriers
 --no-json  # dashboard generate: skips the dashboard.json written beside DASHBOARD.md; `--json` is cli_output.v1 on stdout, not a second file
---no-judge
+--no-judge  # eval score reference: leaves the judge checks unscored (no model calls); the off switch of the judge checks
 --no-known-positive  # catalog trigger-probe known-positive guard: no registry concept yet
 --no-paraphrase
 --no-plugin-deltas
@@ -219,7 +219,7 @@
 --work-baseline-harness
 --work-command-template
 --work-harnesses  # executable-task harnesses of suite.tasks, work-scoped like --work-dry-run; the leaf's --harness is the arms-runner label
---work-model
+--work-model  # subjects run: the model of the task-suite work harnesses (default: --model), work-scoped like --work-dry-run; no canonical names a work-only model
 --work-output-dir
 --work-dry-run  # gates only executable-task agents; other phases still call models, so not the dry_run concept; #94 F1b
 --min-sessions  # trace prefilter threshold: no registry concept yet
