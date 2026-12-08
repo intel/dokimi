@@ -612,6 +612,10 @@ def test_a_saved_scenario_whose_reps_are_not_rows_is_named_not_raised():
     payload["scenarios"][0]["reps"] = [{"error": None}]
     assert saved_matrix_problem(payload) is None
     assert saved_matrix_problem({"scenarios": [{"id": "s"}], "summary": {"matrix": {}}}) is None  # a single run
+    payload["scenarios"][0]["reps"] = [{"prose": 0}, {"prose": "chatty"}]  # format_matrix compares it with a number
+    assert saved_matrix_problem(payload) == "scenario 's' rep 2 has prose 'chatty', not a word count"
+    payload["scenarios"][0]["reps"] = [{"prose": 0}, {"prose": None}]
+    assert saved_matrix_problem(payload) is None
 
 
 def test_a_gated_profile_needs_a_config_dir_and_an_approval_path_clear_of_config_files(tmp_path):
