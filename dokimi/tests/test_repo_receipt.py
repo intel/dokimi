@@ -369,7 +369,7 @@ def test_from_a_malformed_or_wrong_shaped_file_is_a_usage_error(tmp_path, monkey
 
 def test_from_refuses_a_saved_probe_of_another_repository_or_harness(tmp_path, monkeypatch, capsys):
     live = _end_to_end_args(tmp_path, monkeypatch)
-    cli_parser().parse_args(live).func(cli_parser().parse_args(live))
+    (args := cli_parser().parse_args(live)).func(args)
     data = json.loads((tmp_path / "out" / "reach.json").read_text(encoding="utf-8"))
     for key, value, text in (("repo", {**data["repo"], "id": "other"}, "for repository 'other'"),
                              ("harness", {**data["harness"], "name": "codex"}, "harness 'codex'")):
@@ -423,7 +423,7 @@ def test_a_receipt_needs_a_pinned_probe_and_a_pinned_source(tmp_path):
 
 def test_from_a_receipt_refuses_a_pinned_probe_read_against_a_working_tree(tmp_path, monkeypatch, capsys):
     live = _pinned(_end_to_end_args(tmp_path, monkeypatch))
-    cli_parser().parse_args(live).func(cli_parser().parse_args(live))  # probed at HEAD: repo.sha is set
+    (args := cli_parser().parse_args(live)).func(args)  # probed at HEAD: repo.sha is set
     capsys.readouterr()
     working = _from_argv(live, "--from", _saved(tmp_path), "--format", "receipt")
     working[2] = str(tmp_path / "repo")  # the same directory, read as a working tree (no revision)
@@ -435,7 +435,7 @@ def test_from_a_receipt_refuses_a_pinned_probe_read_against_a_working_tree(tmp_p
 
 def test_from_a_receipt_refuses_an_unpinned_source_where_the_matrix_runs(tmp_path, monkeypatch, capsys):
     live = _end_to_end_args(tmp_path, monkeypatch)
-    cli_parser().parse_args(live).func(cli_parser().parse_args(live))  # an unpinned probe: repo.sha is null
+    (args := cli_parser().parse_args(live)).func(args)  # an unpinned probe: repo.sha is null
     capsys.readouterr()
     args = cli_parser().parse_args(_from_argv(live, "--from", _saved(tmp_path), "--format", "receipt"))
     with refusal() as exc:
@@ -450,7 +450,7 @@ def test_from_a_receipt_refuses_an_unpinned_source_where_the_matrix_runs(tmp_pat
 
 def test_from_a_receipt_refuses_an_unpinned_probe_read_against_a_pinned_source(tmp_path, monkeypatch, capsys):
     live = _end_to_end_args(tmp_path, monkeypatch)
-    cli_parser().parse_args(live).func(cli_parser().parse_args(live))  # probed from a working tree: repo.sha null
+    (args := cli_parser().parse_args(live)).func(args)  # probed from a working tree: repo.sha null
     capsys.readouterr()
     pinned = _pinned(live)  # the same repository, committed, now read at HEAD
     args = cli_parser().parse_args(_from_argv(pinned, "--from", _saved(tmp_path), "--format", "receipt"))
@@ -462,7 +462,7 @@ def test_from_a_receipt_refuses_an_unpinned_probe_read_against_a_pinned_source(t
 
 def test_from_a_receipt_refuses_a_profile_whose_guidance_changed_since_the_probe(tmp_path, monkeypatch, capsys):
     live = _pinned(_end_to_end_args(tmp_path, monkeypatch))
-    cli_parser().parse_args(live).func(cli_parser().parse_args(live))  # the profile sets claude_displaces_agents
+    (args := cli_parser().parse_args(live)).func(args)  # the profile sets claude_displaces_agents
     capsys.readouterr()
     _profile(tmp_path, name="claude-code", guidance={"names": ["CLAUDE.md", "AGENTS.md"]})  # the key removed since
     args = cli_parser().parse_args(_from_argv(live, "--from", _saved(tmp_path), "--format", "receipt"))
@@ -531,7 +531,7 @@ def test_a_start_up_skill_listing_is_a_source_and_its_body_is_not(tmp_path):
 def test_a_schema_valid_probe_without_what_its_format_needs_is_a_usage_error(tmp_path, monkeypatch, capsys,
                                                                             fmt, drop, key):
     live = _end_to_end_args(tmp_path, monkeypatch)
-    cli_parser().parse_args(live).func(cli_parser().parse_args(live))
+    (args := cli_parser().parse_args(live)).func(args)
     data = json.loads((tmp_path / "out" / "reach.json").read_text(encoding="utf-8"))
     if drop == "matrix":
         del data["summary"]["matrix"]
@@ -550,7 +550,7 @@ def test_a_schema_valid_probe_without_what_its_format_needs_is_a_usage_error(tmp
 @pytest.mark.parametrize("link", [False, True], ids=["renamed", "symlink"])
 def test_from_never_writes_the_receipt_over_the_probe_it_reads(tmp_path, monkeypatch, capsys, link):
     live = _pinned(_end_to_end_args(tmp_path, monkeypatch))
-    cli_parser().parse_args(live).func(cli_parser().parse_args(live))
+    (args := cli_parser().parse_args(live)).func(args)
     capsys.readouterr()
     saved = tmp_path / "out" / "reach.json"
     before = saved.read_text(encoding="utf-8")
@@ -569,7 +569,7 @@ def test_from_never_writes_the_receipt_over_the_probe_it_reads(tmp_path, monkeyp
 
 def test_a_receipt_that_cannot_be_written_is_a_runtime_failure_not_a_traceback(tmp_path, monkeypatch, capsys):
     live = _pinned(_end_to_end_args(tmp_path, monkeypatch))
-    cli_parser().parse_args(live).func(cli_parser().parse_args(live))
+    (args := cli_parser().parse_args(live)).func(args)
     capsys.readouterr()
     (tmp_path / "out" / "effective_instructions.json").mkdir()  # a directory where the receipt goes
     args = cli_parser().parse_args(_from_argv(live, "--from", _saved(tmp_path), "--format", "receipt"))
@@ -591,7 +591,7 @@ def test_a_live_receipt_that_cannot_be_written_is_a_runtime_failure(tmp_path, mo
 
 def test_a_matrix_of_a_probe_saved_without_unknown_tokens_renders(tmp_path, monkeypatch, capsys):
     live = _end_to_end_args(tmp_path, monkeypatch)
-    cli_parser().parse_args(live).func(cli_parser().parse_args(live))
+    (args := cli_parser().parse_args(live)).func(args)
     data = json.loads((tmp_path / "out" / "reach.json").read_text(encoding="utf-8"))
     for scenario in data["scenarios"]:
         scenario.pop("unknown", None)  # schema-optional
@@ -664,7 +664,7 @@ def test_project_memory_in_dot_claude_applies_to_the_repo_not_a_subtree(tmp_path
                          ids=["row-not-an-object", "cell-not-a-class"])
 def test_a_saved_matrix_with_a_malformed_row_or_cell_is_a_usage_error(tmp_path, monkeypatch, capsys, bad):
     live = _end_to_end_args(tmp_path, monkeypatch)
-    cli_parser().parse_args(live).func(cli_parser().parse_args(live))
+    (args := cli_parser().parse_args(live)).func(args)
     data = json.loads((tmp_path / "out" / "reach.json").read_text(encoding="utf-8"))
     data["summary"]["matrix"] = bad
     (tmp_path / "out" / "malformed.json").write_text(json.dumps(data), encoding="utf-8")
@@ -691,7 +691,7 @@ def test_a_receipt_output_link_that_loops_is_a_usage_error_before_the_harness_ru
 
 def test_from_a_receipt_output_link_that_loops_is_a_usage_error_not_a_traceback(tmp_path, monkeypatch, capsys):
     live = _pinned(_end_to_end_args(tmp_path, monkeypatch))
-    cli_parser().parse_args(live).func(cli_parser().parse_args(live))
+    (args := cli_parser().parse_args(live)).func(args)
     capsys.readouterr()
     loop = tmp_path / "out" / "effective_instructions.json"
     loop.symlink_to(loop)
