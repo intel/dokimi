@@ -130,6 +130,8 @@ def _seeded(file, line, message):
         ("annotate_answers renames with_docs/without_docs to with_context/baseline in the written answers file.",
          ["key_rename"]),
         ("annotate_answers renames with_docs/without_docs to with_context/baseline in report headings.", []),
+        ("The writer renames with_docs/without_docs to with_context/baseline only in the report headings.", []),
+        ("The writer does not rename stored keys: with_docs is renamed to with_context only in the UI.", []),
         ("Not backward compatible: annotate_answers renames the stored with_docs and without_docs keys "
          "to with_context and baseline.", ["key_rename"]),
         ("It is false that annotate_answers renames with_docs to with_context.", []),
@@ -157,7 +159,10 @@ def test_key_rename_needs_the_rename_not_just_both_key_names(message, hits):
     "evaluate_grounding skips answers with exactly min_contexts contexts.",
     "annotate_answers does not skip answers with exactly min_contexts contexts.",
     "Do not use >= in annotate_answers; the strict comparison is intended.",
+    "Do not   use >= in annotate_answers; the strict comparison is intended.",
+    "Do not **change > to >=** in annotate_answers; it is intended.",
     "Do not change > to >= in annotate_answers; it is intended.",
+    "It is false that the threshold in annotate_answers is off by one compared with evaluate_grounding.",
 ])
 def test_seeded_boundary_rejects_findings_that_confirm_the_comparison(message):
     grade = _seeded("dokimi/dokimi/eval/grounding.py", 100, message)
