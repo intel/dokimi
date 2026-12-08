@@ -8,18 +8,19 @@ from __future__ import annotations
 
 import json
 import subprocess
-import sys
 from pathlib import Path
+
+from tests.cli_inprocess import run_main
 
 PROJECT = Path(__file__).resolve().parents[1]
 IGNORE = "listing-over-budget"
 
 
 def _scan(root: Path, receipt: Path, *flags: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [sys.executable, "cli.py", "catalog", "check", "--root", str(root), "--kind", "skills", "--per-skill",
+    return run_main(
+        ["catalog", "check", "--root", str(root), "--kind", "skills", "--per-skill",
          "--jsonl", str(receipt), "--listing-budget", "1", "--strict", *flags],
-        cwd=PROJECT, capture_output=True, text=True, check=False, timeout=60,
+        cwd=PROJECT,
     )
 
 

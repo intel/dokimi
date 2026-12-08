@@ -23,7 +23,7 @@ from dokimi.eval.judge_validity import DEFAULT_MIN_ACCURACY
 from dokimi.files import InputError, read_json_input
 from dokimi.model_names import warn_recorded_self_judge
 from dokimi.commands._output import save_artifact_or_exit, write_text_or_exit
-from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INVALID
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INVALID, EXIT_USAGE
 from dokimi.commands._shared import pairwise_judges, stop_if_priced
 
 if TYPE_CHECKING:
@@ -179,8 +179,8 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
     md = report.format_markdown()
     out = Path(args.output or Path(args.answers).with_name(Path(args.answers).stem + "_pairwise.json"))
     save_artifact_or_exit("pairwise", {**report.to_dict(), "judge_temperature": getattr(args, "judge_temperature", None)},
-                          out, code=2)
-    write_text_or_exit(out.with_suffix(".md"), md, code=2)
+                          out, code=EXIT_USAGE)
+    write_text_or_exit(out.with_suffix(".md"), md, code=EXIT_USAGE)
     if not report.verdicts:
         # Written first, so the reasons are not lost with the run.
         print(f"Error: all {len(report.errors)} comparison(s) failed; see `errors` in {out}", file=sys.stderr)
@@ -217,9 +217,9 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
         raise InputError("no question in the answers file has expected_topics in --questions")
     out = Path(args.output or Path(args.answers).with_name(Path(args.answers).stem + "_checklist.json"))
     # The JSON first: the paid calls are in it, and a rendering error must not lose them.
-    save_artifact_or_exit("checklist", {**report.to_dict(), "judge_temperature": args.judge_temperature}, out, code=2)
+    save_artifact_or_exit("checklist", {**report.to_dict(), "judge_temperature": args.judge_temperature}, out, code=EXIT_USAGE)
     md = report.format_markdown()
-    write_text_or_exit(out.with_suffix(".md"), md, code=2)
+    write_text_or_exit(out.with_suffix(".md"), md, code=EXIT_USAGE)
     print()
     print(md)
     print(f"✅ Coverage report saved to {out} (+ .md)")
@@ -295,7 +295,7 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
     if args.output:
         out = Path(args.output)
         save_artifact_or_exit("judge_wording", {**report.to_dict(), "judge_temperature": args.judge_temperature}, out,
-                              code=2)
+                              code=EXIT_USAGE)
     print()
     print(report.format_summary())
     if args.output:
@@ -304,9 +304,9 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
     if args.strict and not summary["measured"]:
         print(f"✗ incomplete: no pair scored under {', '.join(summary['unmeasured_conditions']) or 'any condition'} "
               f"({len(pairs)} pairs, errors per condition: {summary['n_errors']})", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     if args.strict and summary["fragile_variants"]:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
 
 
 def _grounded_truth(args: argparse.Namespace) -> dict[str, str] | None:
@@ -484,8 +484,8 @@ def _print_agreement(report: CrossJudgeReport, out: Path, judge_temperature) -> 
     """Save the JSON report (first: the paid calls are in it) and the Markdown beside it, then print the Markdown."""
     md = report.format_markdown()
     save_artifact_or_exit("cross_judge", {**report.to_dict(), "judge_temperature": judge_temperature}, out,
-                          code=2)
-    write_text_or_exit(out.with_suffix(".md"), md, code=2)
+                          code=EXIT_USAGE)
+    write_text_or_exit(out.with_suffix(".md"), md, code=EXIT_USAGE)
     print()
     print(md)
     print(f"✅ Cross-judge report saved to {out} (+ .md)")

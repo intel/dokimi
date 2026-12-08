@@ -1,0 +1,8 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+# A guidance-only manifest (no tasks) for ci.yml's `core-lock` job.
+schema: repo_manifest.v1
+id: core-lock-guidance
+guidance:
+  globs: [AGENTS.md]

@@ -18,6 +18,11 @@ from dokimi.llm_cli import backend
 DRY = "dry"
 REFUSED = "refused"
 
+# Reply tokens assumed per call for the --dry-run estimate and the --max-usd check before the first call.
+# Here, not in dokimi.questions: importing that package pulls in optional deps (httpx) that commands must not need.
+CLASSIFY_REPLY_TOKENS = 400  # a short JSON object
+REVIEW_REPLY_TOKENS = 800  # one score per dimension, a reason and flags
+
 
 def price_calls(prompts: Sequence[str], model: str, provider: str, reply_tokens: int) -> dict[str, Any]:
     """Token counts and list-price cost of one call per prompt, priced before any call is made.

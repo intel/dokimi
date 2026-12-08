@@ -44,7 +44,6 @@ eval score pairwise
 eval score panel
 eval score ragas
 eval score reference
-eval triggers generate
 evaluate
 explore run
 repo reach

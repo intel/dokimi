@@ -27,7 +27,7 @@ from dokimi.eval.judge import JUDGE_PROVIDERS
 from dokimi.eval.judge_validity import DEFAULT_MIN_ACCURACY, NoUsablePairs
 from dokimi import cli_flags
 from dokimi.commands._output import save_artifact_or_exit
-from dokimi.exit_codes import EXIT_INCONCLUSIVE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.files import InputError
 from dokimi.model_names import warn_judge_independence, warn_recorded_self_judge
 from dokimi.commands._shared import require_ragas, run_ragas_eval, stop_if_priced
@@ -258,7 +258,7 @@ def cmd_eval_grounding(args: argparse.Namespace) -> None:
 
     if args.output:
         out = Path(args.output)
-        save_artifact_or_exit("grounding", result, out, code=2)
+        save_artifact_or_exit("grounding", result, out, code=EXIT_USAGE)
         print(f"\n✅ Grounding report saved to {out}")
 
 
@@ -354,7 +354,7 @@ def _build_scorer(args: argparse.Namespace, spec: str | None):
         )
     except ImportError as exc:  # a missing optional backend: a dependency, not an input
         print(f"Error: {exc}", file=sys.stderr)
-        sys.exit(2)
+        sys.exit(EXIT_USAGE)
     except (ValueError, OSError) as exc:  # a typed spec that cannot be used: an input refusal
         raise InputError(str(exc)) from exc
     # The budget is part of what was measured: one checkpoint at 512 and at
@@ -496,7 +496,7 @@ def cmd_eval_judge_validity(args: argparse.Namespace) -> None:
         result["summary"]["answers_model"] = run.meta.get("model")
         if typed is not None:
             result["summary"]["typed_arm"] = typed.report_fields()
-        save_artifact_or_exit("judge_validity", result, out, code=2)
+        save_artifact_or_exit("judge_validity", result, out, code=EXIT_USAGE)
 
     print()
     print(report.format_summary())
@@ -507,12 +507,12 @@ def cmd_eval_judge_validity(args: argparse.Namespace) -> None:
 
     summary = report.summary()
     if not summary["passed"]:
-        sys.exit(1)
+        sys.exit(EXIT_FAILURE)
     # A pass whose interval straddles the gate is inconclusive: it warns and exits 3 (§2.6), not 0.
     # --strict makes it a failure (exit 1).
     if not summary["conclusive"]:
         _warn_inconclusive(summary, args.sequential)
-        sys.exit(1 if args.strict else EXIT_INCONCLUSIVE)
+        sys.exit(EXIT_FAILURE if args.strict else EXIT_INCONCLUSIVE)
 
 
 def register(sub, positive_int):
