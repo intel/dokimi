@@ -264,7 +264,7 @@ class Scan:
         if recorded(self.cached("dependencied", dict), status, why):
             return "dependency"
         if status != "unresolved":
-            return ""
+            return ""  # mutation-ok[return-none]: braces.judge reads only whether the explanation is empty, so "" and None agree
         return "gitignore" if rule_of(self.cached("gitignored", dict), why) else "generated" if rule_of(self.cached("generated", dict), why, GENERATES_IT) else ""
 
     # ---------- generic checks ----------
