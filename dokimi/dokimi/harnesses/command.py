@@ -19,6 +19,7 @@ from typing import Any
 from dokimi import process
 from dokimi.files import retry_writable
 
+from .agent_sandbox import remove_tree
 from .models import HarnessResult, OperationRecord
 from .operations import load_operations
 from .harbor_export import harbor_view
@@ -228,6 +229,8 @@ def clear_run_dir(path: Path) -> None:
         cause = f" ({type(exc).__name__}: {exc})"
         # A read-only file (git objects) is not deletable on Windows: retry writable.
         shutil.rmtree(path, onerror=retry_writable)
+        if path.exists():  # a directory the run left unlistable or read-only: made searchable and writable, then removed
+            remove_tree(path)
     if path.exists() or path.is_symlink():
         raise RuntimeError(
             f"could not clear {path}, left by a previous run{cause}; a reward or "
