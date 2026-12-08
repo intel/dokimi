@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import stat
 
@@ -31,7 +32,7 @@ def test_clear_run_dir_clears_a_dir_the_run_left_unlistable(tmp_path, mode, nest
         assert not run.exists()
     finally:
         for left in (run / "sub", deep):
-            if left.exists():
+            with contextlib.suppress(OSError):  # gone once cleared; a failed clear must not mask itself here
                 left.chmod(0o755)
 
 
@@ -52,3 +53,22 @@ def test_clear_run_dir_repair_does_not_follow_a_link_out_of_the_run_dir(tmp_path
         assert stat.S_IMODE((outside / "inner").stat().st_mode) == 0o000
     finally:
         (outside / "inner").chmod(0o755)
+
+
+def test_clear_run_dir_does_not_repair_a_run_dir_that_is_a_link(tmp_path, monkeypatch):
+    from dokimi.harnesses import command
+
+    repaired = []
+    monkeypatch.setattr(command, "remove_tree", repaired.append)
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "keep.txt").write_text("keep")
+    link = tmp_path / "link"
+    link.symlink_to(target)
+
+    with pytest.raises(RuntimeError, match="could not clear"):
+        clear_run_dir(link)
+
+    assert repaired == []
+    assert (target / "keep.txt").read_text() == "keep"
+    assert link.is_symlink()

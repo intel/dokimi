@@ -229,7 +229,7 @@ def clear_run_dir(path: Path) -> None:
         cause = f" ({type(exc).__name__}: {exc})"
         # A read-only file (git objects) is not deletable on Windows: retry writable.
         shutil.rmtree(path, onerror=retry_writable)
-        if path.exists():  # a directory the run left unlistable or read-only: made searchable and writable, then removed
+        if path.is_dir() and not path.is_symlink():  # a directory the run left unlistable or read-only: made searchable and writable, then removed
             remove_tree(path)
     if path.exists() or path.is_symlink():
         raise RuntimeError(
