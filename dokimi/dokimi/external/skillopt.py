@@ -159,8 +159,7 @@ def write_bundle(bundle: Path, skill: Skill, candidate: str) -> None:
         shutil.copy2(resource, destination, follow_symlinks=False)
 
 
-def _write(out: Path, skill: Skill, seed: str, new_body: str, report: str) -> bool:
-    candidate = _candidate_text(seed, skill.body, new_body)
+def _write(out: Path, skill: Skill, seed: str, candidate: str, report: str) -> bool:
     out.mkdir(parents=True, exist_ok=False)
     try:
         if candidate != seed:
@@ -224,10 +223,11 @@ def propose(skill_path: Path, training: Path, out: Path, *, python: Path, model:
     except RejectedPatch as exc:
         body, statuses, usage = skill.body, [], exc.usage
         rejection = f"- Rejected patch: {exc}\n"
+    candidate = _candidate_text(seed, skill.body, body)
     cost_text = f"{usage.cost_usd:.6g}" if usage.cost_usd is not None else "unknown"
     report = (
         f"# SkillOpt proposal for {skill.name}\n\n"
-        f"- Outcome: {'candidate' if body != skill.body else 'no change'}\n"
+        f"- Outcome: {'candidate' if candidate != seed else 'no change'}\n"
         f"- SkillOpt version: {skillopt_worker.VERSION if examples else 'not invoked'}\n"
         f"- Optimizer model: `{model.provider}/{model.model}`\n"
         f"- Optimizer usage: {usage.n_calls} {'reply' if usage.n_calls == 1 else 'replies'}, "
@@ -240,7 +240,7 @@ def propose(skill_path: Path, training: Path, out: Path, *, python: Path, model:
         f"{rejection}"
     )
     try:
-        return _write(out, skill, seed, body, report), usage
+        return _write(out, skill, seed, candidate, report), usage
     except UnicodeEncodeError as exc:
         raise InputError("SkillOpt produced a candidate that cannot be written as UTF-8") from exc
     except OSError as exc:

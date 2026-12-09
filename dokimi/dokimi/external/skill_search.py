@@ -162,10 +162,11 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
     skillopt.validate_body(body)
     mode = "hybrid" if config.skillopt_python is not None else "gepa"
     rejections = f"- Inapplicable SkillOpt patches: {rejected_patches}\n" if mode == "hybrid" else ""
+    candidate = skillopt._candidate_text(seed, skill.body, body)
     totals = spend + evaluator.spend
     report = (
         f"# {mode} proposal for {skill.name}\n\n"
-        f"- Outcome: {'seed retained' if body == skill.body else 'candidate'}\n"
+        f"- Outcome: {'seed retained' if candidate == seed else 'candidate'}\n"
         f"- Models: `{config.arms.provider}/{config.arms.model}` answerer, "
         f"`{config.arms.judge_provider}/{config.arms.judge_model}` judge, `{model.provider}/{model.model}` optimizer\n"
         f"- Seed SKILL.md SHA-256: `{digest_text(seed)}`\n"
@@ -181,6 +182,6 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
         f"- Optimization cost USD: {totals.usd if totals.usd is not None else 'unknown'}\n"
     )
     try:
-        return skillopt._write(out, skill, seed, body, report), totals
+        return skillopt._write(out, skill, seed, candidate, report), totals
     except (OSError, UnicodeEncodeError) as exc:
         raise InputError(f"Cannot write proposal to {out}: {exc}") from exc

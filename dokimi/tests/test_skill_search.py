@@ -146,17 +146,19 @@ def test_search_checks_holdout_before_loading_gepa(setup, monkeypatch, used_spli
     assert not out.exists()
 
 
-def test_search_default_seed_writes_only_report(setup, monkeypatch):
+@pytest.mark.parametrize("ending", ["", "\n", "\r\n"])
+def test_search_default_seed_writes_only_report(setup, monkeypatch, ending):
     seed, config, out = setup
 
     def no_winner(**kwargs):
         assert kwargs["seed_candidate"] == "Old guide."
-        return SimpleNamespace(best_candidate="Old guide.", best_idx=0, val_aggregate_scores=[0.7],
+        return SimpleNamespace(best_candidate="Old guide." + ending, best_idx=0, val_aggregate_scores=[0.7],
                                total_metric_calls=6, candidates=["Old guide."])
 
     monkeypatch.setattr(skill_search, "_gepa", lambda: mock_gepa(no_winner))
     assert skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config) == (False, skill_search.Spend())
     assert sorted(p.name for p in out.iterdir()) == ["proposal.md"]
+    assert "Outcome: seed retained" in (out / "proposal.md").read_text()
 
 
 @pytest.mark.parametrize(("engine", "default_judge"), [("gepa", False), ("hybrid", False), ("gepa", True)])
