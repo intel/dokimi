@@ -14,7 +14,7 @@ import pytest
 from dokimi import llm
 from dokimi.cli import main
 from dokimi.eval.arms_run import ArmsRunConfig
-from dokimi.external import skill_search, skillopt
+from dokimi.external import skill_holdout, skill_search, skillopt
 from dokimi.files import InputError
 from dokimi.metrics.usage import UsageRecord
 from dokimi.skills.loader import load_skill
@@ -127,6 +127,17 @@ def test_search_checks_inputs_before_engine(setup, error):
     assert not out.exists()
 
 
+@pytest.mark.parametrize("used_split", ["train", "validation"])
+def test_search_checks_holdout_before_loading_gepa(setup, monkeypatch, used_split):
+    seed, config, out = setup
+    path = getattr(config, used_split)
+    holdout = skill_holdout.Holdout(path, skill_holdout.load_examples(path, "--holdout-questions"), config.arms)
+    monkeypatch.setattr(skill_search, "_gepa", lambda: pytest.fail("checked holdout after loading GEPA"))
+    with pytest.raises(InputError, match="Holdout and training/validation questions must be disjoint"):
+        skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config, check_training=holdout.check_training)
+    assert not out.exists()
+
+
 def test_search_default_seed_writes_only_report(setup, monkeypatch):
     seed, config, out = setup
 
@@ -144,8 +155,9 @@ def test_search_default_seed_writes_only_report(setup, monkeypatch):
 def test_cli_search_parses_roles_and_reports_json(setup, monkeypatch, capsys, engine, default_judge):
     seed, config, out = setup
 
-    def search(root, dest, optimizer, settings):
+    def search(root, dest, optimizer, settings, *, check_training):
         assert (root, dest) == (seed, out)
+        assert check_training is None
         assert settings.train == config.train and settings.validation == config.validation
         assert settings.arms.judge_context == "baseline"
         if default_judge:

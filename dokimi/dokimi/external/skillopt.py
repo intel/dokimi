@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -62,12 +63,15 @@ def _example(row: records.Record, arm: str, context_hash: str, *, include_passin
             "feedback": feedback, "score": aggregate}
 
 
-def _training(training: Path, skill: Skill, max_examples: int) -> tuple[list[Example], str]:
+def _training(training: Path, skill: Skill, max_examples: int, *,
+              check_training: Callable[[dict[str, str]], None] | None = None) -> tuple[list[Example], str]:
     raw, data = read_json_input_bytes(training, flag="--training")
     run = records.read(data, source=str(training))
     arm = f"skill:{skill.name}"
     if run.shape != "arms" or run.meta.get("schema_version") != "arms.v1" or arm not in run.conditions or not run.judged:
         raise InputError(f"--training must be a judged arms.v1 artifact with the {arm!r} arm")
+    if check_training is not None:
+        check_training({row.key: row.question_text for row in run})
     context_hash = digest_text(skill.as_context())
     failures = []
     for row in run:
@@ -194,11 +198,12 @@ def _validate_limits(max_examples: int, edit_budget: int) -> None:
 
 
 def propose(skill_path: Path, training: Path, out: Path, *, python: Path, model: LLM,
-            max_examples: int, edit_budget: int) -> tuple[bool, UsageRecord]:
+            max_examples: int, edit_budget: int,
+            check_training: Callable[[dict[str, str]], None] | None = None) -> tuple[bool, UsageRecord]:
     """Write a draft and its provenance. Return whether it changed and optimizer usage."""
     _validate_limits(max_examples, edit_budget)
     skill, seed = _load_seed(skill_path, out)
-    examples, training_hash = _training(training, skill, max_examples)
+    examples, training_hash = _training(training, skill, max_examples, check_training=check_training)
     if len(json.dumps(examples, ensure_ascii=False)) + len(skill.body) > _PROMPT_CHARS:
         raise InputError("Training evidence exceeds the input budget; reduce --max-examples")
     body, statuses, usage = (

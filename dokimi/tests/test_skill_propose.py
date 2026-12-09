@@ -266,3 +266,89 @@ def test_worker_rejects_an_incompatible_version_and_missing_dependencies(monkeyp
     monkeypatch.setattr(skillopt_worker.json, "load", lambda stream: {})
     skillopt_worker.main()
     assert json.loads(capsys.readouterr().out) == {"error": "Install SkillOpt and its dependencies in --skillopt-python"}
+
+
+HOLDOUT_REFERENCE = "The benchmark reference is longer than eight words and short enough to fit the grading fixture."
+
+
+def _holdout_args(root, training, out, holdout):
+    return [
+        "dokimi", "skill", "propose", str(root), "--training", str(training),
+        "--out-dir", str(out), "--skillopt-python", sys.executable, "--model", "openai/gpt-6.1-sol",
+        "--holdout-questions", str(holdout), "--product", "oneTBB", "--answerer", "anthropic/claude-haiku-5-5",
+        "--judge", "openai/gpt-6.2-sol", "--json",
+    ]
+
+
+@pytest.mark.parametrize(("scenario", "status"), [
+    ("improvement", "supported"), ("regression", "keep_seed"), ("missing_reference", "inconclusive"),
+    ("incomplete", "inconclusive"), ("copied_reference", "blocked"), ("no_draft", "no_candidate"),
+])
+def test_cli_holdout_freezes_arms_and_scores_only_unseen_questions(inputs, monkeypatch, capsys, scenario, status):
+    root, training, out, _ = inputs
+    body = {"copied_reference": HOLDOUT_REFERENCE, "no_draft": "  Old guide."}.get(scenario, "Revised guide.")
+    worker_calls = _worker(monkeypatch, body=body, statuses=[] if scenario == "no_draft" else None)
+    holdout = out.parent / "holdout.json"
+    questions = [{"id": f"test-{i}", "question": f"Holdout question {i}"} for i in range(6)]
+    if scenario != "missing_reference":
+        for question in questions:
+            question["ground_truth_chunk"] = HOLDOUT_REFERENCE
+    holdout.write_text(json.dumps({"questions": questions}), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", _holdout_args(root, training, out, holdout))
+    monkeypatch.setenv("DOKIMI_RESPONSE_CACHE", "")
+
+    def respond(request):
+        prompt = llm.prompt_text(request)
+        if request.model == "gpt-6.1-sol":
+            assert "Holdout question" not in prompt and HOLDOUT_REFERENCE not in prompt
+            return "optimizer reply"
+        if request.model == "claude-haiku-5-5":
+            assert "Holdout question" in prompt and HOLDOUT_REFERENCE not in prompt
+            report = (out / "proposal.md").read_text(encoding="utf-8")
+            assert "Draft bundle SHA-256:" in report and "evaluation pending" in report
+            if "Revised guide." in prompt:
+                return llm.Reply(text="draft answer", usage=UsageRecord(), finish_reason="length") \
+                    if scenario == "incomplete" else "draft answer"
+            return "seed answer" if "Old guide." in prompt else "no-skill answer"
+        assert request.model == "gpt-6.2-sol"
+        assert "Old guide." not in prompt and "Revised guide." not in prompt
+        score = (60 if scenario == "regression" else 90) if "draft answer" in prompt else (
+            70 if "seed answer" in prompt else 50
+        )
+        return json.dumps({name: score for name in (
+            "correctness", "completeness", "specificity", "code_quality", "actionability", "factual_grounding",
+            "aggregate",
+        )})
+
+    with llm.use_adapter(llm.FakeAdapter(respond=respond)) as fake:
+        main()
+    result = json.loads(capsys.readouterr().out)
+    assert result["data"] == {"candidate": scenario != "no_draft", "holdout_status": status}
+    assert len(worker_calls) == 2
+    assert (root / "SKILL.md").read_bytes() == SEED
+    if scenario not in {"copied_reference", "no_draft"}:
+        for kind in ("seed", "draft"):
+            path = Path(result["artifacts"][f"holdout_{kind}"])
+            run = json.loads(path.read_text(encoding="utf-8"))
+            assert run["schema_version"] == "arms.v1"
+            assert [r["question_id"] for r in run["answers"]] == [q["id"] for q in questions]
+            assert run["arms"] == (["baseline", ARM] if kind == "seed" else [ARM])
+    else:
+        assert len(fake.requests) == 1
+    if scenario == "copied_reference":
+        leak = json.loads(Path(result["artifacts"]["holdout_draft_leak"]).read_text(encoding="utf-8"))
+        assert leak["status"] == "blocked" and leak["summary"]["flagged"] == 6
+
+
+@pytest.mark.parametrize(("identifier", "question"), [("first", "New question"), ("new", " QUESTION   PASSING ")])
+def test_holdout_rejects_overlap_with_any_training_question(inputs, monkeypatch, capsys, identifier, question):
+    root, training, out, _ = inputs
+    worker_calls = _worker(monkeypatch)
+    holdout = out.parent / "holdout.json"
+    holdout.write_text(json.dumps({"questions": [{"id": identifier, "question": question}]}), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", _holdout_args(root, training, out, holdout))
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 2
+    assert "disjoint by ID and text" in json.loads(capsys.readouterr().out)["error"]["message"]
+    assert not out.exists() and not worker_calls

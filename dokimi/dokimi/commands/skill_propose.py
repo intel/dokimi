@@ -6,8 +6,11 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
 
 from dokimi import cli_flags, cli_output
 from dokimi.cli_model_ref import add_model_flag
@@ -16,6 +19,10 @@ from dokimi.files import InputError
 from dokimi.llm import ANSWER_PROVIDERS, LLM
 from dokimi.llm_providers import CALLER_CHOICES
 from dokimi.spend import Spend
+
+if TYPE_CHECKING:
+    from dokimi.eval.arms_run import ArmsRunConfig
+    from dokimi.external.skill_holdout import HoldoutResult
 
 
 def register_propose(sub, positive_int) -> None:
@@ -31,20 +38,21 @@ def register_propose(sub, positive_int) -> None:
                         help="Separate SkillOpt interpreter (skillopt and hybrid modes)")
     parser.add_argument("--train-questions", type=Path, help="Training question set (gepa and hybrid modes)")
     parser.add_argument("--validation-questions", type=Path, help="Separate validation question set for search")
-    parser.add_argument("--product", help="Product for the search answerer and judge")
+    parser.add_argument("--holdout-questions", type=Path, help="Separate question set for evaluating the frozen draft")
+    parser.add_argument("--product", help="Product for search and holdout evaluation")
     parser.add_argument("--grounded-from-topics", action="store_true", help="Use expected topics as judge references")
     parser.add_argument("--answer-max-output-tokens", type=positive_int, default=12000,
-                        help="Search answer token ceiling (default: 12000)")
+                        help="Search and holdout answer token ceiling (default: 12000)")
     parser.add_argument("--max-evals", type=positive_int, default=60,
                         help="GEPA metric-call stopping threshold (default: 60)")
     parser.add_argument("--max-proposals", type=positive_int, default=3,
                         help="Maximum GEPA proposal attempts (default: 3)")
     add_model_flag(parser, "--answerer", dest="answer_model", provider_dest="answer_provider",
                    providers=CALLER_CHOICES, default_model=None, default_provider=DEFAULT_ANSWER_PROVIDER,
-                   help="Search answer model")
+                   help="Search and holdout answer model")
     add_model_flag(parser, "--judge", dest="judge_model", provider_dest="judge_provider",
                    providers=JUDGE_PROVIDERS, default_model=JUDGE_MODEL_FOR_PROVIDER, default_provider=DEFAULT_JUDGE_PROVIDER,
-                   named_dest="judge_provider_named", help="Search judge model")
+                   named_dest="judge_provider_named", help="Search and holdout judge model")
     parser.add_argument("--out-dir", required=True, type=Path,
                         help="New directory for the report, candidate bundle and diff")
     parser.add_argument("--max-examples", type=positive_int, default=6,
@@ -63,58 +71,103 @@ def register_propose(sub, positive_int) -> None:
                         defer_judge_default=True)
 
 
-def _search(args: argparse.Namespace, model: LLM) -> tuple[bool, Spend]:
+def _arms_config(args: argparse.Namespace) -> ArmsRunConfig:
     from dokimi.eval.arms_run import ArmsRunConfig, JUDGE_PROVIDER_DEFAULT
-    from dokimi.external.skill_search import SearchConfig, search
 
-    if args.training is not None:
-        raise InputError("--training supplies frozen evidence for --engine skillopt. Use --train-questions for search")
-    if not (args.train_questions and args.validation_questions and args.product and args.answer_model):
-        raise InputError("Search needs --train-questions, --validation-questions, --product and --answerer")
-    if args.engine == "gepa" and args.skillopt_python is not None:
-        raise InputError("--skillopt-python applies to skillopt and hybrid modes")
-    arms = ArmsRunConfig(
+    if not (args.product and args.answer_model):
+        raise InputError("Search and holdout evaluation need --product and --answerer")
+    return ArmsRunConfig(
         product=args.product, model=args.answer_model, provider=args.answer_provider,
         judge=True, judge_model=args.judge_model,
         judge_provider=args.judge_provider if args.judge_provider_named else JUDGE_PROVIDER_DEFAULT,
         grounded_from_topics=args.grounded_from_topics, judge_context="baseline",
         max_tokens=args.answer_max_output_tokens,
     )
+
+
+def _search(args: argparse.Namespace, model: LLM,
+            check_training: Callable[[dict[str, str]], None] | None) -> tuple[bool, Spend]:
+    from dokimi.external.skill_search import SearchConfig, search
+
+    if args.training is not None:
+        raise InputError("--training supplies frozen evidence for --engine skillopt. Use --train-questions for search")
+    if not (args.train_questions and args.validation_questions):
+        raise InputError("Search needs --train-questions and --validation-questions")
+    if args.engine == "gepa" and args.skillopt_python is not None:
+        raise InputError("--skillopt-python applies to skillopt and hybrid modes")
     return search(args.skill, args.out_dir, model, SearchConfig(
-        train=args.train_questions, validation=args.validation_questions, arms=arms, max_evals=args.max_evals,
+        train=args.train_questions, validation=args.validation_questions, arms=_arms_config(args), max_evals=args.max_evals,
         max_proposals=args.max_proposals, max_examples=args.max_examples, edit_budget=args.max_edits,
         skillopt_python=args.skillopt_python,
-    ))
+    ), check_training=check_training)
 
 
-def _generate(args: argparse.Namespace) -> tuple[bool, Spend]:
+def _generate(args: argparse.Namespace, *,
+              check_training: Callable[[dict[str, str]], None] | None = None) -> tuple[bool, Spend]:
     from dokimi.external.skillopt import propose
 
     if args.engine != "gepa" and args.skillopt_python is None:
         raise InputError(f"--engine {args.engine} requires --skillopt-python")
     model = LLM(model=args.model, provider=args.provider, max_tokens=args.max_output_tokens)
     if args.engine != "skillopt":
-        return _search(args, model)
+        return _search(args, model, check_training)
     if args.training is None:
         raise InputError("--engine skillopt requires --training")
     if args.train_questions is not None or args.validation_questions is not None:
         raise InputError("--engine skillopt reads its evidence from --training; run a separate held-out assessment")
     candidate, usage = propose(
         args.skill, args.training, args.out_dir, python=args.skillopt_python,
-        model=model, max_examples=args.max_examples, edit_budget=args.max_edits,
+        model=model, max_examples=args.max_examples, edit_budget=args.max_edits, check_training=check_training,
     )
     return candidate, Spend.of((usage,))
 
 
+def _with_holdout(args: argparse.Namespace) -> tuple[bool, Spend, HoldoutResult]:
+    from dokimi.external.skill_holdout import Holdout, load_examples
+    from dokimi.external.skillopt import _load_seed, write_bundle
+
+    config = _arms_config(args)
+    holdout = Holdout(args.holdout_questions, load_examples(args.holdout_questions, "--holdout-questions"), config)
+    skill, source = _load_seed(args.skill, args.out_dir)
+    try:
+        with TemporaryDirectory(prefix="dokimi-holdout-") as temp:
+            root = Path(temp)
+            seed = root / "seed" / skill.name
+            seed.parent.mkdir()
+            write_bundle(seed, skill, source)
+            generated = argparse.Namespace(**(vars(args) | {"skill": seed}))
+            candidate, spend = _generate(generated, check_training=holdout.check_training)
+            draft = None
+            if candidate:
+                draft = root / "draft" / skill.name
+                draft.parent.mkdir()
+                bundle, text = _load_seed(args.out_dir / skill.name, root / "unused")
+                write_bundle(draft, bundle, text)
+            result = holdout.evaluate(seed, draft, args.out_dir, seed_source=skill.path.parent)
+    except OSError as exc:
+        raise InputError(f"Cannot prepare or save holdout evaluation: {exc}") from exc
+    return candidate, spend + result.spend, result
+
+
 def cmd_skill_propose(args: argparse.Namespace) -> None:
+    holdout = None
     with cli_output.quiet_stdout() if args.json else nullcontext():
-        candidate, spend = _generate(args)
+        if args.holdout_questions is not None:
+            candidate, spend, holdout = _with_holdout(args)
+        else:
+            candidate, spend = _generate(args)
     report = str(args.out_dir / "proposal.md")
     if args.json:
         artifacts = {"report": report}
+        data: dict[str, bool | str] = {"candidate": candidate}
         if candidate:
             artifacts["diff"] = str(args.out_dir / "proposal.diff")
-        cli_output.emit_leaf("skill propose", {"candidate": candidate},
+        if holdout is not None:
+            artifacts.update(holdout.artifacts)
+            data["holdout_status"] = holdout.status
+        cli_output.emit_leaf("skill propose", data,
                              artifacts=artifacts, cost=cli_output.cost_of(spent_usd=spend.usd, calls=spend.calls))
     else:
         print(f"{'Candidate' if candidate else 'No candidate'}: {report}")
+        if holdout is not None:
+            print(f"Held-out evaluation: {holdout.status}")

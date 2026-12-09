@@ -8,6 +8,7 @@ from __future__ import annotations
 import importlib
 import json
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,11 +16,10 @@ from tempfile import TemporaryDirectory
 from dokimi import records
 from dokimi.digest import digest_text
 from dokimi.eval.arms_run import ArmsRunConfig, run_arms
-from dokimi.eval.question_text import require_question_text
 from dokimi.external import skillopt
+from dokimi.external.skill_holdout import load_examples, question_texts, require_disjoint, run_spend
 from dokimi.files import InputError
 from dokimi.llm import LLM
-from dokimi.questions.artifact import load_questions
 from dokimi.skills.loader import Skill, load_skill
 from dokimi.spend import Spend
 
@@ -36,33 +36,6 @@ class SearchConfig:
     max_examples: int
     edit_budget: int
     skillopt_python: Path | None = None
-
-
-def _examples(path: Path, flag: str) -> dict[str, dict]:
-    questions = load_questions(path, flag=flag).questions
-    result: dict[str, dict] = {}
-    for index, question in enumerate(questions):
-        identifier = str(records.question_id(question))
-        if identifier in result:
-            raise InputError(f"{flag} uses duplicate question ID {identifier!r}")
-        require_question_text(question, index)
-        result[identifier] = question
-    if not result:
-        raise InputError(f"{flag} must contain at least one question")
-    return result
-
-
-def _texts(questions: dict[str, dict]) -> set[str]:
-    return {" ".join(require_question_text(q, i).lower().split()) for i, q in enumerate(questions.values())}
-
-
-def _spend(metrics: dict, calls: str, known: str, dollars: str) -> Spend:
-    return Spend(
-        calls=metrics[calls], replayed_calls=metrics.get("replayed_calls", 0),
-        unpriced_calls=metrics[calls] - metrics[known],
-        prompt_tokens=metrics["prompt_tokens"], completion_tokens=metrics["completion_tokens"],
-        total_tokens=metrics["total_tokens"], spent_usd=metrics[dollars] or 0,
-    )
 
 
 class _Evaluator:
@@ -90,8 +63,7 @@ class _Evaluator:
             rows[str(row.key)] = example
         if set(rows) != set(identifiers):
             raise InputError("GEPA evaluation returned incomplete question scores")
-        self.spend += _spend(raw["cost_summary"][arm], "total_llm_calls", "cost_known_n", "total_cost_usd")
-        self.spend += _spend(raw["judge_metrics"], "calls", "cost_known_calls", "cost_usd")
+        self.spend += run_spend(raw)
         return rows
 
     def __call__(self, pairs: list[tuple[str, str]]) -> list[tuple[float, dict]]:
@@ -119,14 +91,17 @@ def _gepa():
                          "in the Dokimi environment") from exc
 
 
-def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig) -> tuple[bool, Spend]:
+def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
+           check_training: Callable[[dict[str, str]], None] | None = None) -> tuple[bool, Spend]:
     """Run native or SkillOpt-powered GEPA search and return a validation-selected draft."""
     skillopt._validate_limits(config.max_examples, config.edit_budget)
     skill, seed = skillopt._load_seed(skill_path, out)
-    train = _examples(config.train, "--train-questions")
-    validation = _examples(config.validation, "--validation-questions")
-    if train.keys() & validation.keys() or _texts(train) & _texts(validation):
-        raise InputError("GEPA training and validation questions must be disjoint by ID and text")
+    train = load_examples(config.train, "--train-questions")
+    validation = load_examples(config.validation, "--validation-questions")
+    train_texts, validation_texts = question_texts(train), question_texts(validation)
+    require_disjoint(train_texts, validation_texts, "GEPA training and validation questions")
+    if check_training is not None:
+        check_training(train_texts | validation_texts)
     if config.max_evals < len(validation) + 2 * min(config.max_examples, len(train)):
         raise InputError("--max-evals must cover seed validation and two training minibatches")
     gepa = _gepa()

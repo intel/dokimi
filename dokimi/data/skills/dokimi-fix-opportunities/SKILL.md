@@ -50,9 +50,12 @@ source repository or input.
      --skillopt-python "$SKILLOPT_PYTHON" --model "$OPTIMIZER" --out-dir "$DRAFT_DIR"
    ```
 
-   Use training evidence only. Inspect `proposal.diff` in the draft directory,
-   verify any new technical claims against the source, and evaluate the draft
-   on separate held-out cases before adopting it. Keep the original source
+   Use training evidence only. When the user supplies a held-out question
+   set and allows model calls for evaluation, add `--holdout-questions`,
+   `--product`, `--answerer`, and `--judge` for the frozen comparison.
+   Inspect `proposal.diff` and the holdout outcome in `proposal.md`, verify
+   new technical claims against the source, and review the evidence before
+   adopting a draft. Keep the original source
    path for the before-and-after comparison. If no edit is adopted, report the
    draft or the absence of a proposal. The same command supports
    `--engine gepa` and `--engine hybrid` when the user requests a search.
