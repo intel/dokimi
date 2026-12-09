@@ -22,6 +22,7 @@ from dokimi.repos.l0.adapters import _build_names
 from dokimi.repos.l0.config import apply_config, parse_config
 from dokimi.repos.l0.core import Claim, Scan
 from dokimi.repos.source import WorkTree
+from tests.growth_timing import GROWTH_LIMIT, growth
 
 MESON = """project('demo', 'c')
 py = find_program('python3')
@@ -586,3 +587,17 @@ def test_an_output_argument_that_never_closes_is_read_to_the_end_of_the_file(tmp
     # contract: "the `out` and `outs` names of a Bazel `BUILD` file": a BUILD file cut off inside a call still declares its string
     got = _rule({"BUILD": 'genrule(name = "g", out = "src/ghost.h"', "src/live.c": ""}, "src/ghost.h", tmp_path, capsys)
     assert got["generated"] == "BUILD:1 (`outs`)"
+
+
+def test_a_flat_cmake_file_is_read_in_time_proportional_to_its_commands():
+    # contract: "a build file declares the outputs of its commands": reading a command must not copy the rest of the file
+    ratio, found = growth(lambda k: lambda: generated._cmake("CMakeLists.txt", "set(A b)\n" * k + "add_custom_command(OUTPUT x.h)\n", None), 500)
+    assert ratio < GROWTH_LIMIT
+    assert [o.name for o in found] == ["x.h"]
+
+
+def test_a_flat_meson_file_is_read_in_time_proportional_to_its_calls():
+    # contract: "a build file declares the outputs of its commands": reading a call must not copy the rest of the file
+    ratio, found = growth(lambda k: lambda: generated._meson("meson.build", "configure_file(output: 'a.h')\n" * k), 500)
+    assert ratio < GROWTH_LIMIT
+    assert len(found) == 500 * 16

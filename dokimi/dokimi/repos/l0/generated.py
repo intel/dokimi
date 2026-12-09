@@ -82,11 +82,11 @@ def _delta(tok: str) -> int:
 def _span(toks: list[Token], at: int) -> list[Token]:
     """The tokens between the ``(`` at ``toks[at]`` and its ``)``; the rest of the file when it never closes."""
     depth, body = 0, []
-    for tok in toks[at:]:
-        depth += _delta(tok[0])
+    for j in range(at, len(toks)):  # by index: a slice of the rest copies it for every call
+        depth += _delta(toks[j][0])
         if depth == 0:
             break
-        body.append(tok)
+        body.append(toks[j])
     return body[1:]
 
 
@@ -149,7 +149,8 @@ def _cmake_commands(text: str) -> list[tuple[str, list[Token]]]:
         if tok[:1] == '"':
             continue  # mutation-ok[delete-statement]: a quoted string read as a command name matches no command; the skip only saves its argument scan
         depth, args = 0, []
-        for arg, line in toks[i + 1:]:
+        for j in range(i + 1, len(toks)):  # by index: a slice of the rest copies it for every command
+            arg, line = toks[j]
             if arg in ("(", ")"):
                 depth += 1 if arg == "(" else -1
                 if depth == 0:
