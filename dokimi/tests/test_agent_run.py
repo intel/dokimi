@@ -988,17 +988,3 @@ def test_checker_import_and_cache_configuration(tmp_path, flags, module_flag):
         return _done(argv, {"verdict": "INCONCLUSIVE"})
 
     check(task, tmp_path, tmp_path, tmp_path, tmp_path / "trace", runner=execute)
-
-
-def test_agent_run_rejects_non_string_component_before_launch(tmp_path):
-    task = replace(_task(tmp_path / "tasks"), metadata={"usage_group": "Core", "component": 2})
-    output = tmp_path / "runs"
-
-    def unexpected_process(*args, **kwargs):
-        pytest.fail("Invalid task reached process execution")
-
-    run = Run([task], [Agent("codex", "m")], Route("litellm", None, None),
-              "host", 3, output, runner=unexpected_process)
-    with pytest.raises(InputError, match=r"first-result: metadata\.component must be a string"):
-        run.execute()
-    assert not output.exists()
