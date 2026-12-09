@@ -411,9 +411,8 @@ def _mask(part: str) -> str:
 
 
 def _close_of(part: str, j: int) -> int:
-    """The index of the ``)`` that closes a ``$(`` whose code starts at ``j``: parentheses count, and a quote inside the
-    code is read as the shell reads it, so a ``)`` in quotes does not close it; a nested ``$( )`` is skipped whole."""
-    quote, depth = "", 0
+    """The index of the ``)`` that closes a ``$(`` whose code starts at ``j``: parentheses count, a quote is read as the shell reads it (so a ``)`` in quotes does not close it), and a nested ``$( )`` is skipped whole."""
+    quote, depth, outer = "", 0, [("", 0)]  # ``outer`` keeps the quote and depth of each ``$(`` still open around the one being read
     while j < len(part):
         c = part[j]
         if quote == "'":
@@ -424,14 +423,15 @@ def _close_of(part: str, j: int) -> int:
             quote = "'"
         elif c == '"':
             quote = "" if quote == '"' else '"'
-        elif quote != "'" and part.startswith("$(", j):
-            j = _close_of(part, j + 2)
-        elif not quote and c == "(":
-            depth += 1
-        elif not quote and c == ")":
-            if depth == 0:
-                return j
-            depth -= 1
+        elif part.startswith("$(", j):
+            outer.append((quote, depth))
+            quote, depth, j = "", 0, j + 1
+        elif not quote and c in "()":
+            depth += 1 if c == "(" else -1
+            if depth < 0:
+                if len(outer) < 2:
+                    return j
+                quote, depth = outer.pop()
         j += 1
     return len(part)
 
@@ -439,29 +439,29 @@ def _close_of(part: str, j: int) -> int:
 def _substitutions(part: str) -> tuple[list[str], str]:
     """The code of each ``$( )`` (balanced parentheses, a ``case`` pattern's ``)`` not counted) and backtick substitution of a masked part, and the part without them: a substitution is no word of this one."""
     codes: list[str] = []
-    rest: list[str] = []
-    i, padded = 0, part.translate({ord(_ESC[c]) + 0x100: c for c in ";&|"}) + ")" if "case" in part else ""  # only a part holding ``case`` asks ``substitution_end``; a ``;`` in double quotes is masked, but ``esac`` follows a ``;`` (one a quote or a backslash makes literal stays masked); a ``$(`` that only the added ``)`` closes ends at ``len(part)``  # mutation-ok[take-branch]: only saves building the text, which ``substitution_end`` reads when a body holds ``case``
-    while i < len(part):
-        if part.startswith("$((", i):
-            end = _close_of(part, i + 3)
-            codes.extend(_substitutions(part[i + 3:end])[0])
-            i = end + 2
-        elif part.startswith("$(", i):
-            end = _close_of(part, i + 2)  # counts parentheses: fast, stops at too deep a nesting
-            end = substitution_end(padded, i + 2) - 1 if "case" in part[i + 2:end] else end  # skips a ``case`` pattern's ``)``, so only a body holding ``case`` asks it
-            codes.append(part[i + 2:end])
-            rest.append("_substitution_")
-            i = end + 1
-        elif part[i] == "`":
-            j = part.find("`", i + 1)
-            j = len(part) if j < 0 else j
-            codes.append(part[i + 1:j])
-            rest.append("_substitution_")
-            i = j + 1
-        else:
-            rest.append(part[i])
-            i += 1
-    return codes, "".join(rest)
+    frames: list[tuple[str, list[str], int]] = [(part, [], 0)]  # the parts being read and where each goes on: the body of a ``$((`` is read, and its codes taken, before the rest of its part
+    while frames:
+        text, out, i = frames.pop()
+        padded = text.translate({ord(_ESC[c]) + 0x100: c for c in ";&|"}) + ")" if "case" in text else ""  # only a part holding ``case`` asks ``substitution_end``; a ``;`` in double quotes is masked, but ``esac`` follows a ``;`` (one a quote or a backslash makes literal stays masked); a ``$(`` that only the added ``)`` closes ends at ``len(text)``  # mutation-ok[take-branch]: only saves building the text, which ``substitution_end`` reads when a body holds ``case``
+        while i < len(text):
+            if text.startswith("$((", i):
+                frames += [(text, out, (end := _close_of(text, i + 3)) + 2), (text[i + 3:end], [], 0)]
+                break
+            elif text.startswith("$(", i):
+                end = substitution_end(padded, i + 2) - 1 if "case" in text[i + 2:(end := _close_of(text, i + 2))] else end  # counts parentheses (fast); a body holding ``case`` asks ``substitution_end``, which skips a pattern's ``)``
+                codes.append(text[i + 2:end])
+                out.append("_substitution_")
+                i = end + 1
+            elif text[i] == "`":
+                j = text.find("`", i + 1)
+                j = len(text) if j < 0 else j
+                codes.append(text[i + 1:j])
+                out.append("_substitution_")
+                i = j + 1
+            else:
+                out.append(text[i])
+                i += 1
+    return codes, "".join(out)  # the last part read is the first, whose pieces are the rest
 
 
 def _restore(text: str) -> str:
