@@ -17,7 +17,7 @@ _VENDORS = {"Intel": ("intel.com", "intel.github.io"), "AMD": ("amd.com",), "Arm
 
 def _choice_score(row: dict[str, Any]) -> float | None:
     value = row.get("choice")
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if row.get("status") != "COMPLETE" or isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return value if 0 <= value <= 10 else None
 

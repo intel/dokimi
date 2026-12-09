@@ -47,7 +47,7 @@ A level is reached when every action through that level has passing evidence.
 Coverage reports with invalid `needs` labels leave Action 5 OPEN.
 A failing release action gives RED. Incomplete release evidence keeps the
 release OPEN. When the release actions pass, Choice below 8.5 or unavailable
-gives YELLOW, and web Choice of at least 8.5 gives GREEN. The build exits 0
+gives YELLOW, and a completed web Choice of at least 8.5 gives GREEN. The build exits 0
 whenever it writes a card, including a RED card, and 2 for invalid inputs.
 
 ## Rebuild the November 2026 pilot

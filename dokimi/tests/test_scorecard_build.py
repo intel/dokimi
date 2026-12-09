@@ -304,6 +304,22 @@ def test_invalid_choice_cannot_greenlight_release_or_pass_authority(value):
     assert card["actions"][11]["status"] == "OPEN"
 
 
+@pytest.mark.parametrize(("status", "action"), [("INCONCLUSIVE", "OPEN"), ("NOT RUN", "NOT RUN")])
+def test_incomplete_modes_do_not_contribute_choice(tmp_path, status, action):
+    scan = _search(True)
+    scan["scores"]["web"]["status"] = status
+    scan["scores"]["training"].update(status=status, choice=10)
+    path = tmp_path / "choice.json"
+    save_artifact("choice_scan", scan, path)
+
+    card = build(_ready(Evidence(load_artifact("choice_scan", path), str(path))))
+
+    assert card["release"] == "YELLOW"
+    assert card["choice"] is None
+    assert card["choice_modes"] == {"training": None, "web": None}
+    assert card["actions"][7]["status"] == action
+
+
 @pytest.mark.parametrize(("product", "owner_sources", "citations", "expected"), [
     ("NVIDIA NIM", ["https://nvidia.com"], ["https://docs.nvidia.com/nim"], "PASS"),
     ("sklearnex", ["https://github.com/intel"], ["https://github.com/intel/scikit-learn-intelex"], "PASS"),
