@@ -581,7 +581,10 @@ jobs:
               if not path.is_file():
                   continue
               with path.open(encoding="utf-8") as f:
-                  records = json.load(f)["tasks"]
+                  try:
+                      records = json.load(f)["tasks"]
+                  except (json.JSONDecodeError, UnicodeDecodeError):
+                      continue
               if any(r["task"] == task and r["verdict"] != "unsupported" for r in records):
                   checked += 1
           line = f"{checked} of {len(selected)} selected task(s) checked"

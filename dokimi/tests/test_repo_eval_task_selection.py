@@ -532,7 +532,7 @@ def test_a_check_that_wrote_no_verdict_fails_its_job_even_with_allow_unsupported
     assert result.returncode == 1
 
 
-def _gate_run(tmp_path: Path, artifacts: dict[tuple[str, str], str],
+def _gate_run(tmp_path: Path, artifacts: dict[tuple[str, str], str | None],
               selected: list[str], *, manifest: str = "fix", runner_python: bool = True,
               reported_task: str | None = None) -> tuple[subprocess.CompletedProcess, str]:
     """Run the gate over ``{(manifest, task): verdict}``, modelling the pinned downloader's layout."""
@@ -553,7 +553,8 @@ def _gate_run(tmp_path: Path, artifacts: dict[tuple[str, str], str],
     for name, record in matches.items():
         art = temp / "checks" / (name if len(matches) > 1 else "")
         art.mkdir(parents=True)
-        (art / "check.json").write_text(json.dumps({"tasks": [record]}), encoding="utf-8")
+        payload = '{"tasks": [' if record["verdict"] is None else json.dumps({"tasks": [record]})
+        (art / "check.json").write_text(payload, encoding="utf-8")
         (art / "artifact-name").write_text(name, encoding="utf-8")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -585,6 +586,13 @@ def test_the_gate_fails_when_every_task_was_only_a_host_miss(tmp_path):
 @pytest.mark.skipif(sys.platform == "win32", reason="the step is a bash script")
 def test_the_gate_passes_when_one_task_was_checked(tmp_path):
     result, summary = _gate_run(tmp_path, {("fix", "a"): "unsupported", ("fix", "b"): "ok"}, ["a", "b"])
+    assert result.returncode == 0, result.stderr
+    assert "1 of 2 selected task(s) checked" in summary
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the step is a bash script")
+def test_the_gate_counts_a_valid_verdict_after_a_truncated_check(tmp_path):
+    result, summary = _gate_run(tmp_path, {("fix", "a"): None, ("fix", "b"): "ok"}, ["a", "b"])
     assert result.returncode == 0, result.stderr
     assert "1 of 2 selected task(s) checked" in summary
 
