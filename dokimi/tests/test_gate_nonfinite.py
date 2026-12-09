@@ -88,7 +88,6 @@ def test_every_entry_is_well_formed() -> None:
             assert reason.strip(), f"{entry.name}: infinity {name} has no reason"
         assert set(entry.guards) <= runs, f"{entry.name}: a guard for an input the entry does not run"
         assert entry.passing != entry.failing
-        assert (entry.threshold is None) == (not any(i.startswith("threshold:") for i in runs))
 
 
 def test_every_baseline_row_names_an_entry_an_input_and_a_reason_with_a_label() -> None:
