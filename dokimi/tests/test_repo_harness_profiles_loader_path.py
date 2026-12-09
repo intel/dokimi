@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import replace
 
 import pytest
 
@@ -100,3 +101,15 @@ def test_the_agent_container_gets_no_host_loader_path(monkeypatch, profile_ref):
     passed = add_harness_env(profile, env, "/cfg")
     assert "NO_PROXY" in passed
     assert not set(LOADER_VARS) & (set(passed) | set(env))
+
+
+def test_a_profiles_own_loader_path_still_reaches_the_agent_container(monkeypatch):
+    """Only the host's value is dropped: the contract's env_set still applies (docs/repo-evaluation-contract.md)."""
+    profile = load_profile("claude-code")
+    profile = replace(profile, env_set={**profile.env_set, "LD_LIBRARY_PATH": "/opt/agent/lib"})
+    for name in LOADER_VARS:
+        monkeypatch.setenv(name, "/opt/hostedtoolcache/Python/3.14.0/x64/lib")
+    env: dict[str, str] = {}
+    passed = add_harness_env(profile, env, "/cfg")
+    assert env["LD_LIBRARY_PATH"] == "/opt/agent/lib"
+    assert "DYLD_LIBRARY_PATH" not in env and not set(LOADER_VARS) & set(passed)
