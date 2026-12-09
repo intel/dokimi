@@ -17,7 +17,9 @@ _VENDORS = {"Intel": ("intel.com", "intel.github.io"), "AMD": ("amd.com",), "Arm
 
 def _choice_score(row: dict[str, Any]) -> float | None:
     value = row.get("choice")
-    return value if type(value) in (int, float) and 0 <= value <= 10 else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value if 0 <= value <= 10 else None
 
 
 def meets_choice_threshold(value: float | None) -> bool:
@@ -29,7 +31,7 @@ def visibility_actions(data: dict[str, Any], component: str | None, past: list[d
     training = _choice_score(scores.get("training", {}))
     web = scores.get("web", {})
     choice = _choice_score(web)
-    outcome = {"training": training, "web": choice, "actions": [], "previous_index": None}
+    outcome: dict[str, Any] = {"training": training, "web": choice, "actions": [], "previous_index": None}
     if web.get("status") != "COMPLETE":
         if web.get("status") == "INCONCLUSIVE":
             outcome["actions"].append((8, "OPEN", "Web scan evidence is incomplete"))
@@ -76,7 +78,8 @@ def _plans(data: dict[str, Any], rows: list[dict[str, Any]]) -> tuple[int, str, 
 def _authority(data: dict[str, Any], choice: float | None, rows: list[dict[str, Any]],
                previous: float | None) -> tuple[int, str, str]:
     sources = data.get("owner_sources")
-    owners = [urlsplit(url) for url in sources if (clean := public_url(url)) and clean == url] if isinstance(sources, list) else []
+    owners = ([urlsplit(clean) for url in sources if (clean := public_url(url)) and clean == url]
+              if isinstance(sources, list) else [])
     if not owners:
         return 12, "OPEN", "Product owner citation sources unavailable"
     owner_count, other_counts = _citation_counts(rows, owners)
