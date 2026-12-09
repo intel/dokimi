@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 from urllib.parse import quote
 
@@ -210,12 +210,26 @@ def _format(value: float | None, missing: str) -> str:
     return f"{value:.1f}" if value is not None else missing
 
 
+def _record_url(record: str) -> str:
+    windows = PureWindowsPath(record)
+    if windows.is_absolute():
+        path = windows.as_posix()
+        if path[:8].lower() == "//?/unc/":
+            path = "//" + path[8:]
+        elif windows.drive.endswith(":"):
+            path = path.removeprefix("//?/")
+        prefix = "file:" if path.startswith("//") else "file:///"
+        return prefix + quote(path, safe="/:", errors="replace")
+    prefix = "file://" if record.startswith("/") else ""
+    return prefix + quote(record, errors="replace")
+
+
 def markdown(card: dict[str, Any]) -> str:
     component = f" · {card['component']}" if card.get("component") else ""
     lines = [f"# {card['product']}{component}", "", f"**{card['badge']}**", "", card["profile"], "",
              "| Action | Measured | Status | Record |", "|---|---|---|---|"]
     for row in card["actions"]:
-        link = f"[Evidence]({quote(row['record'], safe='/:._-', errors='replace')})" if row["record"] else "—"
+        link = f"[Evidence]({_record_url(row['record'])})" if row["record"] else "—"
         measured = " ".join(row["measurement"].replace("|", r"\|").splitlines())
         lines.append(f"| {row['action']}. {row['name']} | {measured} | {row['status']} | {link} |")
     lines += ["", "## Fixes", ""]

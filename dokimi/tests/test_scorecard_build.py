@@ -76,6 +76,22 @@ def test_coverage_with_label_errors_keeps_the_release_open():
     assert action["record"] == "coverage.json"
 
 
+@pytest.mark.parametrize(("record", "target"), [
+    (r"C:\runs\coverage (final)#1.json", "file:///C:/runs/coverage%20%28final%29%231.json"),
+    (r"\\host\share\coverage.json", "file://host/share/coverage.json"),
+    (r"\\?\C:\runs\coverage.json", "file:///C:/runs/coverage.json"),
+    (r"\\?\UNC\host\share\coverage.json", "file://host/share/coverage.json"),
+    ("/runs/coverage file.json", "file:///runs/coverage%20file.json"),
+    ("pilot/coverage file.json", "pilot/coverage%20file.json"),
+])
+def test_markdown_links_to_evidence_records(record, target):
+    ready = _ready(Evidence(_search(True), "choice.json"))
+    card = build(replace(ready, coverage=replace(ready.coverage, record=record)))
+
+    assert card["actions"][4]["record"] == record
+    assert f"[Evidence]({target})" in markdown(card)
+
+
 @pytest.mark.parametrize(("previous_date", "previous_rank", "previous_product", "expected"), [
     ("2026-12-31", True, "Example", "PASS"),
     ("2026-12-31", False, "Example", "FAIL"),
