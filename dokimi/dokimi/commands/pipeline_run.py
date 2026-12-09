@@ -43,16 +43,22 @@ class Target:
     questions: str | None = None
 
 
-def refuse_out_dir_in_a_run(out_dir: Path | str) -> None:
-    """The pipeline's output directory must not be (or be under) a run directory: it would write into that run
-    (docs/run-directories.md: a run never writes into another run's directory).
+def refuse_out_dir_in_a_run(out_dir: Path | str, name: str | None) -> None:
+    """The pipeline's output directory must not be (or be in) a run directory, this run's included: its files
+    would land among that run's own (docs/run-directories.md: a run never writes into another run's directory).
+    ``name`` is the run's ``--name``; without one its directory is ``<runs root>/<run_id>``.
 
     Raises:
-        InputError: a directory on the way holds a ``run.json``, or the path cannot be resolved.
+        InputError: the directory is in this run's directory or in one holding a ``run.json``, or the path
+            cannot be resolved.
     """
+    from dokimi.artifacts import run_id
+    from dokimi.runs.rundir import in_a_run
+    from dokimi.runs.scan import runs_root
+
+    path = Path(out_dir)
     try:
-        real = Path(out_dir).resolve()
-        inside = any((parent / RUN_FILE).exists() for parent in (real, *real.parents))
+        inside = in_a_run(path, runs_root().path / (name or run_id())) or (path / RUN_FILE).exists()
     # A symlink loop raises RuntimeError before Python 3.13.
     except (OSError, RuntimeError) as exc:
         raise InputError(f"cannot resolve --out-dir {out_dir}: {exc}") from exc

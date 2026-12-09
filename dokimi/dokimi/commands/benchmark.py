@@ -493,7 +493,8 @@ def cmd_benchmark_run(args: argparse.Namespace) -> None:
 
     _refuse_missing_credentials(args)
     for i in range(1, n_runs + 1):
-        refuse_out_dir_in_a_run(output_dir if n_runs == 1 else f"{output_dir}_run{i}")
+        refuse_out_dir_in_a_run(output_dir if n_runs == 1 else f"{output_dir}_run{i}",
+                                getattr(args, "run_name", None))
 
     with _benchmark_run(args, [_target(entry, args, questions_from)], reps=n_runs) as cells:
         if n_runs == 1:
@@ -559,7 +560,8 @@ def cmd_benchmark_batch(args: argparse.Namespace) -> None:
 
     _refuse_missing_credentials(args)
     for entry in entries:
-        refuse_out_dir_in_a_run(Path(args.output_dir) / f"{entry.key}{DEFAULT_RESULTS_SUFFIX}")
+        refuse_out_dir_in_a_run(Path(args.output_dir) / f"{entry.key}{DEFAULT_RESULTS_SUFFIX}",
+                                getattr(args, "run_name", None))
 
     print(f"Batch run: {len(entries)} libraries → {args.output_dir}")
     with _benchmark_run(args, [_target(entry, args) for entry in entries]) as cells:

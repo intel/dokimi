@@ -317,3 +317,15 @@ def test_steps_sharing_a_run_id_take_a_name_each(offline, monkeypatch, capsys):
     for name, directory in ((None, "ci-123"), ("step-2", "step-2"), ("step-3", "step-3")):
         record = load_artifact("run", offline / "runs" / directory / "run.json")
         assert (record["name"], record["run_id"], record["status"]) == (name, "ci-123", "complete")
+
+
+@pytest.mark.parametrize("argv, out_dir", [((), "runs/x"), (("--name", "n"), "runs/n/work")])
+def test_an_out_dir_in_this_runs_own_directory_is_refused(offline, monkeypatch, capsys, argv, out_dir):
+    """The run directory this run is about to make counts too: the pipeline's tree would land beside its run.json."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "x")
+    with pytest.raises(SystemExit) as exit_:
+        _benchmark(monkeypatch, "run", "--library", "first", "--questions-from", "q.json", "--out-dir", out_dir, *argv)
+
+    assert exit_.value.code == 2
+    assert "is in a run directory" in capsys.readouterr().err
+    assert not (offline / "runs").exists()

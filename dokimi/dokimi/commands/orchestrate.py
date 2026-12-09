@@ -66,7 +66,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
 
     # #1368: before the pipeline creates the output directories, one of which may be the source path
     require_local_doc_source(getattr(args, "doc_source", "context7"))
-    pipeline_run.refuse_out_dir_in_a_run(args.output_dir)
+    pipeline_run.refuse_out_dir_in_a_run(args.output_dir, getattr(args, "run_name", None))
     cell = pipeline_run.PipelineCell()  # the pipeline takes its checkpoint; the run directory opens below
     # Create pipeline; it checks --questions and creates the output directories
     try:
@@ -97,7 +97,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
         raise InputError(str(exc)) from exc
 
     target = pipeline_run.Target(args.product, getattr(args, "doc_source", "context7"), args.custom_questions)
-    with open_run(runs_root().path, name=args.run_name) as run:
+    with open_run(runs_root().path, name=getattr(args, "run_name", None)) as run:
         print(f"Run directory: {run.path}")
         run.write_plan(pipeline_run.plan([target], model=args.model,
                                          judge=f"{args.judge_provider}/{args.judge_model}"))
