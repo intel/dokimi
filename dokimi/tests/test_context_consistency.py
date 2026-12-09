@@ -149,8 +149,16 @@ def test_each_element_of_a_list_pattern_must_be_a_valid_regex_on_its_own(value):
         parse_contract({"actions": {"test": {"tool": "Bash", "command": value}}, "rules": []})
 
 
+def test_list_pattern_matches_a_backreference_to_a_name_in_its_own_element():
+    contract = parse_contract({"actions": {"test": {"command": [r"(x)", r"(?P<n>a)(?P=n)"]}}, "rules": []})
+    pattern = contract["actions"]["test"].patterns["command"]
+    assert pattern.fullmatch("aa")
+    assert pattern.fullmatch("x")
+    assert not pattern.fullmatch("ab")
+
+
 @pytest.mark.parametrize("value", [
-    [r"(x)", r"(a)\1"], [r"(a)\1", "b"], [r"(?P<n>a)(?P=n)", "b"], [r"(a)(b)\2"], [r"(a)\1"],
+    [r"(x)", r"(a)\1"], [r"(a)\1", "b"], [r"(a)(b)\2"], [r"(a)\1"],
     [r"(x)", r"(a)(?(1)b|c)"],
     [r"(x)", r"(?# [)(a)\1"],
     [r"(x)", "(?x:# [\n(a)\\1)"],
@@ -165,17 +173,14 @@ def test_a_backreference_in_a_list_pattern_is_refused(value):
         parse_contract({"actions": {"test": {"tool": "Bash", "command": value}}, "rules": []})
 
 
-@pytest.mark.parametrize("value, reason", [
-    ([r"(x)", r"(a)\1"], "group numbers shift"),
-    ([r"(x)", r"(a)(?(1)b|c)"], "group numbers shift"),
-    ([r"(?P<n>a)(?P=n)", "b"], "may sit in another element"),
+@pytest.mark.parametrize("value", [
+    [r"(x)", r"(a)\1"],
+    [r"(x)", r"(a)(?(1)b|c)"],
+    [r"(a)\1", "b"],
 ])
-def test_the_refusal_gives_the_reason_for_a_numbered_or_a_named_reference(value, reason):
-    """A numbered reference breaks when the group numbers shift; a name does not shift, so a named one gets its own reason."""
-    with pytest.raises(ValueError, match="backreference is refused") as exc:
+def test_numbered_backreference_refusal_explains_why(value):
+    with pytest.raises(ValueError, match="backreference is refused.*group numbers can shift"):
         parse_contract({"actions": {"test": {"tool": "Bash", "command": value}}, "rules": []})
-    assert reason in str(exc.value)
-    assert ("group numbers shift" in str(exc.value)) == (reason == "group numbers shift")
 
 
 @pytest.mark.parametrize("element, text", [(r"a\\1", "a\\1"), (r"[\1]x", "\x01x"), (r"[]\1]", "]"), (r"\123", "S")])

@@ -22,7 +22,6 @@ _WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 _REGEX_TOKEN = re.compile(
     r"""
     (?P<numbered> \\ (?![0-7]{3}) [1-9] )
-    | (?P<named> \(\?P= )
     | \(\?\# (?: \\[\s\S] | [^\\)] )* \)
     | \[ \^? \]? (?: \\[\s\S] | [^\\\]] )* \]
     | \\[\s\S]
@@ -89,15 +88,15 @@ def _names(value: Any, where: str) -> tuple[str, ...]:
     raise ValueError(f"{where} wants a name or a list of names, got {value!r}")
 
 
-def _backreference_kind(source: str) -> str | None:
-    """Find the first reference in a valid regex, skipping escaped text, classes and comments."""
+def _has_numbered_backreference(source: str) -> bool:
+    """Find a numbered reference in a valid regex, skipping escapes, classes and comments."""
     verbose = [False]
     offset = 0
     while match := _REGEX_TOKEN.search(source, offset):
         offset = match.end()
         token = match.lastgroup
-        if token in ("numbered", "named"):
-            return token
+        if token == "numbered":
+            return True
         if token == "hash" and verbose[-1]:
             newline = _VERBOSE_COMMENT_END.search(source, offset)
             if newline is None:
@@ -112,11 +111,11 @@ def _backreference_kind(source: str) -> str | None:
         elif token == "open":
             condition = match["condition"]
             if condition and not condition.isidentifier():
-                return "numbered"
+                return True
             verbose.append(verbose[-1])
         elif token == "close":
             verbose.pop()
-    return None
+    return False
 
 
 def _pattern(value: Any, where: str) -> str:
@@ -124,11 +123,8 @@ def _pattern(value: Any, where: str) -> str:
     so that `[pytest, tox]` is not read as the character class `['pytest', 'tox']`. Each element must be a regex
     on its own: joined, `a)|(?:b` would compile as two groups and pass. So a list element cannot refer to a group
     of another element (`["(a)", "\\1"]`), though the joined pattern compiled before. Nor can it carry a
-    backreference of its own: joined after another element, group numbers shift, so `(a)\\1` after `(x)` refers
-    to `(x)`. A `(?P=name)` is refused too, but a name does not shift when the elements are joined: it goes wrong
-    only when its group sits in another element, or when another element reuses that group name. The check refuses
-    every `(?P=name)` in a list element, including one whose group is in the same element. A single string keeps
-    its backreferences."""
+    numbered backreference of its own: joined after another element, group numbers shift, so `(a)\\1` after `(x)` refers
+    to `(x)`. A named backreference can refer to a group defined in the same element."""
     if isinstance(value, list) and value:
         parts = []
         for p in _names(value, where):
@@ -136,13 +132,9 @@ def _pattern(value: Any, where: str) -> str:
                 compile_user_regex(p)
             except ValueError as exc:
                 raise ValueError(f"{where}: element {p!r}: bad regex ({exc})") from exc
-            kind = _backreference_kind(p)
-            if kind == "numbered":
+            if _has_numbered_backreference(p):
                 raise ValueError(f"{where}: element {p!r}: a backreference is refused in a list pattern, "
-                                 "since the group numbers shift when the elements are joined")
-            if kind == "named":
-                raise ValueError(f"{where}: element {p!r}: a named backreference is refused in a list pattern, "
-                                 "since its group may sit in another element, or another element may reuse its name")
+                                 "since group numbers can shift when the elements are joined")
             parts.append(f"(?:{p})")
         return "|".join(parts)
     if isinstance(value, str):

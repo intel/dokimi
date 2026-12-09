@@ -158,10 +158,10 @@ file: a contract that wants an edit reports it missing, so name `Bash:find` /
 A regex value may be a list (`command: [pytest, tox]`), read as one alternation;
 a number or a mapping is refused. Each element must be a regex on its own, so a
 list element cannot refer to a group of another element. A list element also cannot
-carry a backreference (`\1`-`\99`, `(?P=name)` or `(?(1)...)`). Joined, a group number
-shifts, so `(a)\1` after `(x)` would refer to `(x)`. A name does not shift, but a
-`(?P=name)` is refused too: it goes wrong when its group is in another element or
-another element reuses the name. Text in `(?#...)` comments and active verbose-mode
+carry a numbered backreference (`\1`–`\99`) or a numbered conditional
+(`(?(1)...)`). Joining can shift group numbers, so `(a)\1` after `(x)` would
+refer to `(x)`. A named backreference (`(?P=name)`) can refer to a group
+defined in the same element. Text in `(?#...)` comments and active verbose-mode
 comments is ignored. A single string keeps its backreferences.
 
 ### Added files and changed files
