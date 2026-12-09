@@ -272,11 +272,13 @@ def arm_names(specs: list[str], *, top_k: int, rerank_threshold: float) -> list[
 def _matrix_plan(config: ArmsRunConfig, cells: list[MatrixCellDescriptor], specs: list[str], arms: list[str],
                  questions: str) -> dict:
     from dokimi.eval.arms_run import cell_config
-    from dokimi.runs.arms_plan import arms_plan, matrix_cell
+    from dokimi.runs.arms_plan import arms_plan, matrix_cell, matrix_subjects
 
-    return arms_plan(specs=specs, questions=questions, product=config.product,
+    plan = arms_plan(specs=specs, questions=questions, product=config.product,
                      cells=[matrix_cell(cell, arm, config.product) for cell in cells for arm in arms],
                      harnesses=[cell.harness for cell in cells], judge=_judge(cell_config(config, cells[0])))
+    plan["subjects"] += matrix_subjects(cells)
+    return plan
 
 
 def record_matrix_dir(run: RunDir, product: str, cells: list[MatrixCellDescriptor], arms: list[str],

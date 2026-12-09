@@ -35,6 +35,16 @@ def matrix_cell(cell: MatrixCellDescriptor, arm: str, product: str) -> dict[str,
     return arms_cell(f"{cell.name}/{arm}", cell.model, product)
 
 
+def matrix_subjects(cells: list[MatrixCellDescriptor]) -> list[dict[str, Any]]:
+    """Each matrix cell as a subject of the plan, pinned by what it runs under beyond its arms (provider,
+    model, harness, plugins): a cell id names only the cell, so a changed cell changes the plan's digest here."""
+    from dokimi.subjects.scorecard import _digest_values
+
+    return [{"id": f"matrix cell {cell.name}", "kind": "matrix_cell", "sha": None,
+             "fingerprint": _digest_values((cell.provider, cell.model, cell.harness, *cell.plugin_specs))}
+            for cell in cells]
+
+
 def arms_plan(*, specs: list[str], questions: str, product: str, cells: list[dict[str, Any]],
               harnesses: list[str], judge: str | None) -> dict[str, Any]:
     """The plan of an arms run: each arm spec is a subject, pinned by the content it reads, and the

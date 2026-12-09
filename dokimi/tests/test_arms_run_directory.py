@@ -292,6 +292,24 @@ def test_a_matrix_run_lands_in_one_directory(calls, tmp_path, monkeypatch):
     assert (tmp_path / "rollup.md").is_file()
 
 
+@pytest.mark.parametrize("change", [{"plugins": ["plugin:truncate:800"]}, {"provider": "anthropic"}],
+                         ids=["plugins", "provider"])
+def test_a_matrix_cells_plugins_and_provider_are_in_the_plan(change, calls, tmp_path, monkeypatch):
+    """docs/run-directories.md: the plan pins each matrix cell's provider, model, harness and plugins, so a
+    result of the old cell does not match the plan of the changed one."""
+    def cells(**extra: object) -> None:
+        cell = {"name": "c1", "model": "m", "provider": "openai", "harness": "arms-runner", **extra}
+        (tmp_path / "cells.json").write_text(json.dumps({"cells": [cell]}), encoding="utf-8")
+
+    cells()
+    _run(monkeypatch, *_matrix("--out-dir", "a"))
+    cells(**change)
+    _run(monkeypatch, *_matrix("--out-dir", "b"))
+
+    digests = [load_artifact("result", tmp_path / d / "result.v1.json")["plan_digest"] for d in ("a", "b")]
+    assert digests[0] != digests[1]
+
+
 @pytest.mark.parametrize("command", [_arms, _matrix])
 def test_a_copy_hard_linked_to_an_earlier_run_leaves_that_run_as_it_was(calls, tmp_path, monkeypatch, command):
     """A --out / --out-md copy that is a hard link to an earlier run's files gets a new file: the earlier run's
