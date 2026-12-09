@@ -31,6 +31,7 @@ _spec.loader.exec_module(cg)
 # --- the gate on this tree -------------------------------------------------------------
 
 
+@pytest.mark.timeout(300)  # parses all ~1,300 first-party files, ~3 s here: ~150 s on a runner 50x slower
 def test_no_file_or_function_grew_past_its_baseline():
     found = cg.violations(cg.measure(), cg.load_baseline())
     assert not found, (

@@ -43,8 +43,8 @@ def test_growth_times_calls_shorter_than_a_clock_step(cost, low, high):
     assert low < ratio < high and result == cost(16_000)
 
 
-def _run(cost, slowed=(), slowed_n=()):
-    """``growth`` over ``cost``, the 16n samples of attempt ``i`` ``slowed[i]`` times dearer, the n samples ``slowed_n[i]`` (1 past a tuple).
+def _run(cost, slowed=(), slowed_n=(), limit=GROWTH_LIMIT):
+    """``growth`` over ``cost``, the 16n samples of attempt ``i`` ``slowed[i]`` times dearer, the n samples ``slowed_n[i]`` (1 past a tuple), ``limit`` passed on.
 
     Returns the ratio, the result and the attempts made: the 16n calls over those of one attempt, ``reps``
     samples of ``loops`` calls, ``loops`` the power of two that makes the n call span :data:`STEPS` steps.
@@ -62,7 +62,7 @@ def _run(cost, slowed=(), slowed_n=()):
             return clock.work(cost(size) * (factors[attempt] if attempt < len(factors) else 1.0))()
         return call
 
-    ratio, result = growth(timed, 1_000, reps=reps, clock=clock)
+    ratio, result = growth(timed, 1_000, reps=reps, clock=clock, limit=limit)
     return ratio, result, calls[0] / per_attempt
 
 
@@ -70,6 +70,14 @@ def test_growth_measures_again_when_the_first_attempt_was_slowed():
     """#1007: a burst of load on the 16n samples lifts the first ratio to 72; the next attempt's 16 is returned."""
     ratio, result, attempts = _run(lambda size: size * 1e-7, slowed=(4.5,))
     assert 14.4 < ratio < 17.6 and result == 16_000 * 1e-7 and attempts == 2
+
+
+def test_growth_measures_again_at_the_limit_its_caller_asserts():
+    """A burst that lifts the first ratio to 40 fails a test that asserts 32, so a limit of 32 measures again; the default 64 does not."""
+    ratio, _, attempts = _run(lambda size: size * 1e-7, slowed=(2.5,), limit=32)
+    assert 14.4 < ratio < 17.6 and attempts == 2
+    ratio, _, attempts = _run(lambda size: size * 1e-7, slowed=(2.5,))
+    assert 36 < ratio < 44 and attempts == 1
 
 
 def test_growth_keeps_the_best_sample_of_each_size_over_the_attempts():
