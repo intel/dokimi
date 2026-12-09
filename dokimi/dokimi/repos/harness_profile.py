@@ -191,12 +191,18 @@ class HarnessProfile:
         """The task prompt as the agent gets it: with ``prompt_suffix`` after a blank line."""
         return f"{task_prompt}\n\n{self.prompt_suffix}" if self.prompt_suffix else task_prompt
 
+    def check_config_values(self, values: dict[str, str]) -> None:
+        """Raise ConfigDirError for a value that a config file names and no file can hold; writes nothing, so a dry
+        run makes the check ``write_config`` makes."""
+        for name, content in self.config_files.items():
+            _refuse_unencodable_value(self.path, name, content, values)
+
     def write_config(self, config_dir: Path, values: dict[str, str]) -> list[str]:
         """Write ``config_files`` into ``config_dir``; ``values`` fills {config_dir} and {support_dir}."""
         config_dir.mkdir(parents=True, exist_ok=True)
+        self.check_config_values(values)
         for name, content in self.config_files.items():
             text = joined_pairs(_substitute(content, values))  # a YAML "😀" escape loads as two code points
-            _refuse_unencodable_value(self.path, name, content, values)
             (config_dir / name).write_text(text, encoding="utf-8", errors="strict")
         copy_login(self, config_dir)  # nothing unless --carry-login: then the login file alone
         return sorted(self.config_files)

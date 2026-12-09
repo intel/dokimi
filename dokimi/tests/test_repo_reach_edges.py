@@ -214,7 +214,7 @@ def test_a_shell_read_in_a_cwd_scenario_is_the_file_of_that_directory(tmp_path):
 
 
 def test_reach_writes_the_profile_config_files(tmp_path, monkeypatch):
-    from dokimi.repos.reach import SUPPORT_HOST
+    from dokimi.repos.runner import SUPPORT_HOST
 
     monkeypatch.setenv("FAKE_MODE", "config")
     monkeypatch.setenv("FAKE_SUPPORT", SUPPORT_HOST.as_posix())

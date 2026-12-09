@@ -1578,7 +1578,9 @@ args_if_present:                     # argv added after the "{tools}" element wh
   `--work-dir` of `repo reach` or `repo skill-reach` has a name that is not
   UTF-8, the file would hold a lone surrogate, so the command exits 2 naming the
   config file, the placeholder and the directory, after the version command and
-  before the sign-in call and any scenario. Pass a `--work-dir` whose name is
+  before the sign-in call and any scenario. `--dry-run` of either command
+  refuses the same work dir with the same message and exit 2, before any
+  harness call. Pass a `--work-dir` whose name is
   valid UTF-8; a profile with no placeholder in `config_files` (every built-in
   one) takes any name.
 - Optional `delegation.none` maps a tool mode to the arguments `repo run
@@ -1774,7 +1776,9 @@ harness call (the harness's version command), so it refuses what a run would
 refuse, with the same message and exit code: a selection that leaves no
 scenario, a receipt that would replace the probe, and the checks of steps 1
 and 2. For those it builds the workspace, in `--work-dir` when given, and
-removes it, `--keep` or not. A `--work-dir` that is missing, not a directory
+removes it, `--keep` or not. It also refuses a `--work-dir` whose name the
+profile's `config_files` cannot hold (see the profile-refusal rule above),
+which a run refuses after its version command. A `--work-dir` that is missing, not a directory
 or not writable, and a write the workspace refuses (a full disk), stop a dry
 run and a run alike with a `✗` line naming the directory and exit 1.
 

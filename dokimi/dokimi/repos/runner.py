@@ -99,6 +99,13 @@ from .workspace import OVERLAY_ARM, PrepError, Task, parse_arm, prepare_workspac
 
 SUPPORT_HOST = Path(__file__).resolve().parent / "support"
 CONFIG_DIR = f"{RUN_DIR}/config"
+
+
+def host_config_values(config_dir: Path) -> dict[str, str]:
+    """What fills {config_dir} and {support_dir} in a profile's config files when the harness runs on the host."""
+    return {"config_dir": config_dir.as_posix(), "support_dir": SUPPORT_HOST.as_posix()}
+
+
 _MOUNTED_ENTRIES = frozenset({"workspace", "home", "config"})  # mounted whatever image.env says
 
 
