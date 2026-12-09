@@ -114,3 +114,31 @@ def test_the_panel_eval_artifact_names_the_models_its_aliases_resolved_to(tmp_pa
     out = tmp_path / "panel.json"
     JudgePanel(judges=[_expert()]).evaluate_answers(_ANSWERS, library_name="oneTBB", output_path=out)
     assert json.loads(out.read_text(encoding="utf-8"))["judge_resolved_models"] == ["claude-opus-5-5"]
+
+
+def test_the_default_panel_on_an_ask_question_is_three_samples_with_the_cache_on(provider_calls, cache_dir):
+    # Every role gets the same ask-rubric prompt, so the three roles of one model send one request.
+    from dokimi.eval.ask_outcome import ASK, ASK_DIMS
+
+    def ask_votes() -> list:
+        verdict = JudgePanel(concurrency=1).evaluate("q", "a", "L", expected_outcome=ASK)
+        return sorted(v.aggregate for v in verdict.votes)
+
+    provider_calls.push(*(json.dumps({"reasoning": "r", **{k: s for k in ASK_DIMS}}) for s in (10, 50, 90)))
+    assert ask_votes() == [10.0, 50.0, 90.0]
+    assert len(provider_calls.calls) == 3
+
+    provider_calls.reset()
+    assert ask_votes() == [10.0, 50.0, 90.0]
+    assert provider_calls.calls == []
+
+
+def test_the_default_panel_on_an_answer_keeps_draw_zero_for_every_role(provider_calls, monkeypatch):
+    # Each role's answer prompt is its own request, so a cache an earlier panel wrote still replays.
+    from dokimi import llm
+
+    draws, complete = [], llm.LLM.complete
+    monkeypatch.setattr(llm.LLM, "complete",
+                        lambda self, prompt, **kw: draws.append(kw["draw"]) or complete(self, prompt, **kw))
+    JudgePanel(concurrency=1).evaluate("q", "a", "L")
+    assert draws == [0, 0, 0]

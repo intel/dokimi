@@ -227,18 +227,23 @@ class JudgeConfig:
     unsupported_seed: Optional[int] = field(default=None, init=False)
     #: Which sample of its request this panelist is: 0, or k for the k-th earlier panelist with the same one.
     draw: int = field(default=0, init=False)
+    #: The same for an ask question, whose prompt (the ask rubric) is one for every role.
+    ask_draw: int = field(default=0, init=False)
 
 
 def _with_draws(configs: List[JudgeConfig]) -> List[JudgeConfig]:
     """Number the panelists that send one request (role, provider, model, sampling) as its samples 0, 1, ...
 
     Without it they share a response-cache entry, and a rerun replays one reply as all of their votes.
+    An ask question sends every role the same prompt, so there the role is not part of the request.
     """
-    seen: Counter = Counter()
+    answer_seen: Counter = Counter()
+    ask_seen: Counter = Counter()
     for config in configs:
-        request = (config.role, config.provider, config.model, config.temperature, config.seed)
-        config.draw = seen[request]
-        seen[request] += 1
+        sampling = (config.provider, config.model, config.temperature, config.seed)
+        config.draw, config.ask_draw = answer_seen[(config.role, *sampling)], ask_seen[sampling]
+        answer_seen[(config.role, *sampling)] += 1
+        ask_seen[sampling] += 1
     return configs
 
 
@@ -366,7 +371,8 @@ class JudgePanel:
         try:
             # An unparseable reply is redrawn, as the single judge's is, rather than losing this role's vote.
             data, scores = grade(send, prompt, parse, pinned=is_pinned(config.temperature, config.seed),
-                                 usage=self.usage, label=f"Judge '{config.role}' reply", draw=config.draw)
+                                 usage=self.usage, label=f"Judge '{config.role}' reply",
+                                 draw=config.ask_draw if asking else config.draw)
             if asking:  # no figures to check in a clarifying question; the ask aggregate is Python's
                 return JudgeVote(
                     role=config.role, model=config.model, provider=config.provider,
