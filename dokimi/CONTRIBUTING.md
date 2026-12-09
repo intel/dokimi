@@ -106,7 +106,9 @@ CI additionally holds a PR to:
   `tests/test_markdown_reference.py` compares `novelty.spans.segment`,
   `repos.l0.markdown.split` and `novelty.routing.headings_as_queries` with the block tokens
   of `markdown-it-py`: which lines are code, headings and HTML comment blocks. Its inputs
-  are the generated documents of `tests/markdown_constructs.py` and every Markdown file of
+  are the generated documents of `tests/markdown_constructs.py` (blocks in containers and
+  indents, pairs, and a white space axis: tabs, a no-break space and quote markers spelled
+  in several ways) and every Markdown file of
   the repository (a leading front matter block is cut). The known differences are rows of
   `tests/data/markdown_reference_baseline.txt`, which only shrinks; a group kept by design
   carries a `# kept:` line with its reason under its header. For a new discrepancy,
