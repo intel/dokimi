@@ -588,6 +588,20 @@ def test_a_non_string_exception_type_is_kept_as_text_in_the_label(tmp_path):
     assert metrics["harbor_exception"] == "42"
 
 
+@pytest.mark.parametrize(("costs", "status", "subtotal"), [
+    ([0, 0.5], "complete", 0.5), ([None, 0.5], "partial", 0.5),
+    ([None, 0], "partial", 0.0), ([None, None], "unknown", None),
+])
+def test_harbor_reports_covered_steps_and_known_subtotal(tmp_path, costs, status, subtotal):
+    steps = [{"agent_result": {"cost_usd": amount}} for amount in costs]
+    _, metrics = _read_trial(tmp_path, {"verifier_result": {"rewards": PASS_REWARDS}, "step_results": steps})
+    assert metrics.get("cost_usd") == (subtotal if status == "complete" else None)
+    assert metrics["cost_coverage"] == {
+        "source": "harbor.step_results.agent_result.cost_usd", "scope": "steps", "status": status,
+        "known_subtotal_usd": subtotal, "total_steps": 2, "priced_steps": sum(v is not None for v in costs),
+    }
+
+
 def test_a_step_without_an_agent_result_does_not_erase_the_other_steps_usage(tmp_path):
     steps = [{"exception_info": None, "agent_result": {"n_input_tokens": 100, "n_output_tokens": 1}},
              {"exception_info": None, "agent_result": None}]

@@ -283,10 +283,14 @@ class DockerSolverHarness:
 
     def _verdict(self, reward: Optional[float], verifier: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
         """Whether the cell passed, and the metrics that say why (the null check's status)."""
+        metrics = {}
+        if "verifier_scores" in verifier:
+            metrics["verifier_scores"] = verifier["verifier_scores"]
         if self.mode == "null":  # the check passes when the tests fail on the untouched start
             status = null_status(reward, verifier.get("pytest"), explicit_reward=verifier.get("reward_file", False))
-            return status == NULL_FAIL, {"null_check": status}
-        return reward is not None and reward >= 1.0, {}
+            metrics["null_check"] = status
+            return status == NULL_FAIL, metrics
+        return reward is not None and reward >= 1.0, metrics
 
     def _docker(self, args: list[str], log, **kwargs: Any) -> process.Completed:
         """:func:`_docker` through this harness's runner."""
@@ -628,13 +632,7 @@ class DockerSolverHarness:
 
     def _verify(self, task: TaskSpec, container: str, output_dir: Path, log,
                 net: Optional[PhasePolicy] = None, verifier: Optional[dict[str, Any]] = None) -> Optional[float]:
-        """Run the verifier in-container; pull its reward.json or reward.txt back out of /logs/verifier.
-
-        Mounted at both ``/tests`` (Harbor) and ``/verifier`` (BenchFlow): a
-        SkillsBench ``test.sh`` runs ``pytest /verifier/test_outputs.py`` even
-        after ``bench tasks export`` has renamed the directory to ``tests/``.
-        ``verifier``, when given, gets the pytest counts of its output (``pytest``).
-        """
+        """Run the verifier and collect its scalar verdict, pytest counts and named numeric scores."""
         step = task.verifier_step
         _copy_into(step, container, log, self._docker)
         # After an in-container agent the verifier runs its /app code as root: no
@@ -650,7 +648,7 @@ class DockerSolverHarness:
             (output_dir / "verifier_tests.json").write_text(json.dumps(
                 {"parser": step.parser, "exit_code": proc.returncode, "tests": tests}, indent=2), encoding="utf-8", errors="replace")
             return verdict
-        reward, copy_error = pull_reward(self._docker, container, output_dir, log)
+        reward, copy_error = pull_reward(self._docker, container, output_dir, log, verifier)
         if reward is not None:
             if verifier is not None:
                 verifier["reward_file"] = True

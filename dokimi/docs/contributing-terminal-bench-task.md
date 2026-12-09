@@ -161,6 +161,10 @@ The contract:
   numbers such as `{"reward": 0.58, "correctness": 0.67}`, whose `reward` key
   (or only key) is the reward. When both files exist, `reward.json` is the one
   read; one that is not such an object errors the cell.
+  For example, `{"reward": 0, "books_passed": 2, "books_total": 3}` records
+  a failed task and two counts under `metrics.verifier_scores`. The consumer
+  can compute 2/3 workbook accuracy without parsing logs. Use distinct keys
+  and finite numeric values for the quantities your task measures.
 - Do not let a failure abort before the reward file is written (capture the
   pytest exit code, write the file, then exit with it).
 

@@ -9,7 +9,14 @@ import json
 from typing import Optional
 
 from dokimi.llm_json import _outer_block
+from dokimi.measure import as_float
 from dokimi.metrics.usage import UsageRecord
+
+
+def session_price(result: dict) -> float | None:
+    """The terminal Claude session quote in USD, including helper models and subagents."""
+    cost = as_float(result.get("total_cost_usd"))
+    return cost if cost is not None and cost >= 0 else None
 
 
 def _parse_claude_json(stdout: str, task: str, model: str, latency: float) -> Optional[UsageRecord]:
@@ -33,14 +40,14 @@ def _parse_claude_json(stdout: str, task: str, model: str, latency: float) -> Op
     input_tokens, output_tokens, cache_read, cache_write = _tokens(obj)
     duration_ms = obj.get("duration_ms")
     ttft_ms = obj.get("ttft_ms")
-    cost = obj.get("total_cost_usd")
+    cost = session_price(obj)
     return UsageRecord(
         prompt_tokens=input_tokens,
         completion_tokens=output_tokens,
         total_tokens=input_tokens + output_tokens,
         cache_read_tokens=cache_read,
         cache_write_tokens=cache_write,
-        cost_usd=float(cost) if cost is not None else None,
+        cost_usd=cost,
         latency_sec=(duration_ms / 1000.0) if duration_ms is not None else latency,
         ttft_sec=(ttft_ms / 1000.0) if ttft_ms is not None else None,
         model=model,

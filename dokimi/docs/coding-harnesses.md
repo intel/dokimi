@@ -1204,7 +1204,7 @@ python cli.py tasks run --tasks <task-name> \
   v1 verifier keeps its pytest summary as the verdict. As in Harbor 0.24.0, a
   `reward.json` is read when there is one, else `reward.txt`; it is a JSON
   object of numbers, and the reward is its `reward` key, or its only key (the
-  other keys stay in the cell's copy of the file). A `docker-*` `reward.txt`
+  other keys are copied into `metrics.verifier_scores` and remain in the raw file). A `docker-*` `reward.txt`
   with no number between 0 and 1 in it (`PASS`, empty, `75`), a `reward.json`
   that is not such an object or whose reward is not between 0 and 1, or a
   `docker cp` of either that fails or times out, errors the cell. Either file
@@ -1225,10 +1225,22 @@ python cli.py tasks run --tasks <task-name> \
   `isolation_probe`. Harbor-backed rows carry `prompt_tokens`,
   `completion_tokens`, `cache_read_tokens`, `total_tokens` and `cost_usd` when
   Harbor's trial file records them, plus `n_trials` and `result_json`.
+- `results[].metrics.cost_coverage` describes the target solver's reported USD price.
+  For Docker Claude the source is `claude_result.total_cost_usd`, scope `session`.
+  A terminal session quote covers all turns and included helper models, even at
+  a price of zero. A missing or invalid quote yields status `unknown` and a null
+  price. An absent block means this writer or harness supplied no coverage information.
+  A multi-step Harbor trial with per-step usage records uses scope `steps` and
+  reports `priced_steps`, `total_steps` and `known_subtotal_usd`. Missing step
+  prices can leave a known subtotal and status `partial`. Only `complete` confirms
+  coverage of the indicated scope. The scope excludes infrastructure and optimizer costs.
 - `summary.per_harness`: pass rate with a `pass_rate_ci{}` interval, elapsed
   time, operation totals, `skill_invocation_rate` / `skill_invocation_n`, a
   rolled-up `cost{}` block (`total_cost_usd` is `null` when no call was priced;
-  `cost_per_pass_usd`), and a `per_task{}` pass breakdown.
+  `cost_per_pass_usd`), and a `per_task{}` pass breakdown. When any cell provides explicit
+  price coverage, `cost.receipt_coverage` is complete only if all rows have complete receipts,
+  including errored attempts. A mix of priced and missing receipts is partial.
+  Read `cost.known_subtotal_usd` for the sum including priced steps from incomplete trials.
 - `summary.comparisons`: `pass_rate_delta`, `normalized_gain`,
   `normalized_change`, `passed_delta`, `cost_delta_usd`, and a `mcnemar{}`
   significance block against `--baseline-harness` (below).

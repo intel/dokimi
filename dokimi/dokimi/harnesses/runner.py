@@ -156,6 +156,10 @@ def _new_task_stats() -> dict[str, Any]:
         # telemetry accumulators (LLM-backed harnesses only)
         "_cost_sum": 0.0,
         "_cost_known": 0,
+        "_complete_receipts": 0,
+        "_receipt_rows": 0,
+        "_partially_priced": False,
+        "_partial_cost": 0.0,
         "_tokens": {k: 0 for k in _COST_KEYS if k != "cost_usd"},
         "_tokens_known": {k: 0 for k in _COST_KEYS if k != "cost_usd"},
         "_by_task": {},   # task -> {"n", "passed", "errored"}
@@ -181,10 +185,7 @@ def _accumulate(stats: dict[str, Any], row: dict[str, Any]) -> None:
         stats["operations_by_type"][op_type] = stats["operations_by_type"].get(op_type, 0) + count
     # Cost/token telemetry (present when an LLM harness emitted a UsageRecord).
     # bool is an int subclass: cost_usd=True is not a price.
-    cost = as_float(metrics.get("cost_usd"))
-    if cost is not None:
-        stats["_cost_sum"] += cost
-        stats["_cost_known"] += 1
+    _accumulate_cost(stats, metrics)
     for key in stats["_tokens"]:
         val = as_float(metrics.get(key))
         if val is not None:
@@ -203,6 +204,21 @@ def _accumulate(stats: dict[str, Any], row: dict[str, Any]) -> None:
         bucket["n"] += 1
         bucket["passed"] += 1 if passed else 0
         bucket["errored"] += 1 if errored else 0
+
+
+def _accumulate_cost(stats: dict[str, Any], metrics: dict[str, Any]) -> None:
+    cost = as_float(metrics.get("cost_usd"))
+    if cost is not None and cost >= 0:
+        stats["_cost_sum"] += cost
+        stats["_cost_known"] += 1
+    coverage = metrics.get("cost_coverage")
+    if isinstance(coverage, dict):
+        stats["_receipt_rows"] += 1
+        if coverage.get("status") == "complete" and cost is not None and cost >= 0:
+            stats["_complete_receipts"] += 1
+        elif coverage.get("status") == "partial":
+            stats["_partially_priced"] = True
+            stats["_partial_cost"] += as_float(coverage.get("known_subtotal_usd")) or 0.0
 
 
 def _finish(stats: dict[str, Any]) -> None:
@@ -229,17 +245,27 @@ def _finish(stats: dict[str, Any]) -> None:
     # rows without usage, such as a provider that never answered).
     known = stats.pop("_tokens_known")
     tokens = {k: (v if known[k] else None) for k, v in stats.pop("_tokens").items()}
+    total = as_float(cost_sum) if cost_known else None
     stats["cost"] = {
-        "total_cost_usd": round(cost_sum, 6) if cost_known else None,
+        "total_cost_usd": round(total, 6) if total is not None else None,
         "cost_known_n": cost_known,
         # Only when every row was priced: a partial sum over passes would
         # understate what a pass costs.
         "cost_per_pass_usd": (
-            round(cost_sum / stats["passed"], 6)
-            if stats["passed"] and cost_known == stats["n"] else None
+            round(total / stats["passed"], 6)
+            if total is not None and stats["passed"] and cost_known == stats["n"] else None
         ),
         **tokens,
     }
+    complete = stats.pop("_complete_receipts")
+    any_priced = stats.pop("_partially_priced") or cost_known
+    partial_cost = stats.pop("_partial_cost")
+    if stats.pop("_receipt_rows"):
+        known_usd = as_float(cost_sum + partial_cost) if any_priced else None
+        stats["cost"]["known_subtotal_usd"] = known_usd
+        stats["cost"]["receipt_coverage"] = (
+            "unknown" if known_usd is None else "complete" if complete == stats["n"] else "partial"
+        )
     by_task = stats.pop("_by_task")
     stats["per_task"] = {
         t: {"n": v["n"], "passed": v["passed"], "errored": v["errored"],

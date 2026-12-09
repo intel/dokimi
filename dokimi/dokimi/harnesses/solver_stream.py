@@ -31,7 +31,7 @@ from typing import Any, Iterable, Optional
 from dokimi import process
 from dokimi.metrics.usage import UsageRecord
 
-from .claude_json import _parse_claude_json, result_event, solver_error, terminal_reason
+from .claude_json import _parse_claude_json, result_event, session_price, solver_error, terminal_reason
 from .models import OperationRecord
 from .skill_treatment import Treatment, stream_stats, treatment_loaded
 
@@ -87,6 +87,10 @@ def record_stream(stdout: str, output_dir: Path, extra_metrics: dict[str, Any],
     stdout = redact(stdout or "", secrets)
     (output_dir / "solver.jsonl").write_text(stdout, encoding="utf-8", errors="replace")
     result = result_event(stdout)
+    price = session_price(result or {})
+    extra_metrics["cost_usd"] = price
+    extra_metrics["cost_coverage"] = {"source": "claude_result.total_cost_usd", "scope": "session",
+                                     "status": "complete" if price is not None else "unknown"}
     (output_dir / "solver.json").write_text(json.dumps(result) if result else "",
                                             encoding="utf-8", errors="replace")
     stats = stream_stats(stdout, treatment)

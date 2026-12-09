@@ -399,6 +399,27 @@ def test_docker_claude_run_folds_cost_into_metrics(tmp_path, monkeypatch):
     assert result.metrics["mode"] == "claude"
 
 
+@pytest.mark.parametrize(("quoted", "status", "price"), [
+    (0.002609425, "complete", 0.002609425), (0, "complete", 0.0),
+    (None, "unknown", None), (True, "unknown", None), (-1.0, "unknown", None),
+    (float("inf"), "unknown", None), (float("nan"), "unknown", None), ("0", "unknown", None),
+])
+def test_eight_turn_session_receipt_survives_verifier_failure(tmp_path, quoted, status, price):
+    task = load_task(_fixture_task(tmp_path))
+    event = dict(type="result", num_turns=8)
+    if quoted is not None:
+        event["total_cost_usd"] = quoted
+    cli = DockerCLI(reward=None, reward_json='{"reward": "no verdict"}', solver=json.dumps(event))
+    result = create_harness("docker-claude", runner=cli).run(task, model="haiku", output_dir=tmp_path / "out")
+    assert result.reward is None and "error" in result.metrics
+    assert result.metrics["n_calls"] == 8
+    assert result.metrics["cost_known_calls"] == int(price is not None)
+    assert result.metrics["cost_usd"] == price
+    assert result.metrics["cost_coverage"] == {
+        "source": "claude_result.total_cost_usd", "scope": "session", "status": status,
+    }
+
+
 def test_docker_oracle_run_has_no_llm_cost(tmp_path, monkeypatch):
     task = load_task(_fixture_task(tmp_path))
     cli = _pipeline(reward=0.0, usage_json=None)
@@ -455,6 +476,34 @@ def test_summary_rolls_up_cost_and_per_task():
     # task "a" ran twice (1 pass), task "b" once (1 pass)
     assert stats["per_task"]["a"] == {"n": 2, "passed": 1, "errored": 0, "pass_rate": 0.5}
     assert stats["per_task"]["b"] == {"n": 1, "passed": 1, "errored": 0, "pass_rate": 1.0}
+
+
+def test_summary_reports_scope_of_target_prices_even_for_errored_cells():
+    def row(status, dollars):
+        return {"task": "toy", "harness": "h", "passed": False, "reward": None,
+                "metrics": {"error": "verifier failure", "cost_usd": dollars,
+                            "cost_coverage": {"scope": "session", "status": status}}}
+
+    def cost(*rows):
+        return summarize_task_results(list(rows))["per_harness"]["h"]["cost"]
+
+    free = row("complete", 0)
+    unknown = row("unknown", None)
+    paid = row("complete", 0.012)
+    assert cost(free)["receipt_coverage"] == "complete"
+    assert cost(unknown)["receipt_coverage"] == "unknown"
+    assert cost(paid, unknown)["receipt_coverage"] == "partial"
+    assert cost(paid, unknown)["total_cost_usd"] == 0.012
+    partial = row("partial", None)
+    partial["metrics"]["cost_coverage"].update(scope="steps", known_subtotal_usd=0.3)
+    assert cost(partial)["receipt_coverage"] == "partial"
+    assert cost(partial, paid, unknown)["known_subtotal_usd"] == pytest.approx(0.312)
+    assert cost(unknown)["known_subtotal_usd"] is None
+    assert cost(free)["known_subtotal_usd"] == 0.0
+    for unusable in ([row("complete", -1)], [row("complete", 1e308)] * 2):
+        summary = cost(*unusable)
+        assert summary["receipt_coverage"] == "unknown"
+        assert summary["known_subtotal_usd"] is None and summary["total_cost_usd"] is None
 
 
 def test_summary_cost_delta_vs_baseline():
