@@ -127,9 +127,9 @@ def test_a_list_pattern_is_an_alternation_not_a_character_class():
 
 
 def test_list_pattern_wraps_each_alternative_in_a_noncapturing_group():
-    contract = parse_contract({"actions": {"test": {"tool": "Bash", "command": [r"a|b", r"(c)\1"]}}, "rules": []})
+    contract = parse_contract({"actions": {"test": {"tool": "Bash", "command": [r"a|b", r"(c)"]}}, "rules": []})
     pattern = contract["actions"]["test"].patterns["command"]
-    assert pattern.pattern == r"(?:a|b)|(?:(c)\1)"
+    assert pattern.pattern == r"(?:a|b)|(?:(c))"
 
 
 @pytest.mark.parametrize("value", [3, {"a": 1}, [1, 2], []])
@@ -173,7 +173,7 @@ def test_the_refusal_gives_the_reason_for_a_numbered_or_a_named_reference(value,
     assert ("group numbers shift" in str(exc.value)) == (reason == "group numbers shift")
 
 
-@pytest.mark.parametrize("element, text", [(r"a\\1", "a\\1"), (r"[\1]x", "\x01x"), (r"[]\1]", "]")])
+@pytest.mark.parametrize("element, text", [(r"a\\1", "a\\1"), (r"[\1]x", "\x01x"), (r"[]\1]", "]"), (r"\123", "S")])
 def test_a_digit_that_is_not_a_backreference_is_allowed_in_a_list(element, text):
     """`\\\\1` is a backslash and a 1; `[\\1]` is an octal escape in a character class, not a group."""
     c = parse_contract({"actions": {"test": {"tool": "Bash", "command": [element, "b"]}},
