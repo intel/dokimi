@@ -1,0 +1,30 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+name: repo-eval-gate-smoke
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/repo-eval.yml'
+      - '.github/workflows/repo-eval-gate-smoke.yml'
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  single-task:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/repo-eval.yml
+    with:
+      dokimi-ref: ${{ github.sha }}
+      dokimi-repository: ${{ github.repository }}
+      dokimi-action-repository: ${{ github.repository }}
+      manifest: .agent-eval/repo-eval.yaml
+      tasks: review-clean-diff
+      allow-unsupported: true
+      timeout-minutes: 15
