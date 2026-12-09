@@ -344,3 +344,19 @@ def test_a_library_named_twice_in_a_batch_runs_once(offline, monkeypatch):
     assert [(c["task"], c["arm"]) for c in plan["cells"]] == [
         ("first", "baseline"), ("first", "docs"), ("second", "baseline"), ("second", "docs")]
     assert plan["budget"] == {"cells": 4} and record["status"] == "complete"
+
+
+def test_an_input_the_pipeline_refuses_ends_the_run_failed(offline, monkeypatch, capsys):
+    """docs/run-directories.md: "An input the pipeline refuses only once it runs (a cached question set it cannot read ...) exits 2, and the run ends
+    `failed` with that error"."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "empty")
+    (offline / "work" / "questions").mkdir(parents=True)
+    (offline / "work" / "questions" / "lib.json").write_text("{", encoding="utf-8")  # a cached set, unreadable
+    with pytest.raises(SystemExit) as exit_:
+        _evaluate(monkeypatch)
+
+    assert exit_.value.code == 2
+    record, _, result = _ended(offline / "runs" / "empty")
+    assert (record["status"], record["stop"]["reason"]) == ("failed", "error")
+    assert "InputError" in record["stop"]["detail"]
+    assert {c["status"] for c in result["cells"]} == {"infra_error"}
