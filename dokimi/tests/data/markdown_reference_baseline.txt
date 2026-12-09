@@ -526,17 +526,14 @@ repos.l0.markdown.split | pair:html_div+fence3:adjacent | 5 | not-fenced-read-as
 repos.l0.markdown.split | pair:html_div+fence3:adjacent | 6 | not-fenced-read-as-fenced
 repos.l0.markdown.split | pair:html_div+fence_tilde:adjacent | 5 | not-fenced-read-as-fenced
 
-# repos.l0.markdown.split | not-fenced-read-as-fenced | wsindent_space_tab: 6 rows
-# kept: indented code is four spaces or a tab at the start of the line (`_INDENTED` in spans.py); one to three spaces and a tab are not counted as four columns.
+# repos.l0.markdown.split | not-fenced-read-as-fenced | wsindent_run: 12 rows
+# kept: a top-level fence run is read at any indentation: the four-column rule is for a quote only (tests/test_repo_l0_markdown_quotes.py, test_the_four_column_rule_is_for_a_quote_only_a_top_level_run_reads_as_before), so a run indented four columns or more opens a fence.
 repos.l0.markdown.split | wsindent:space1_tab:fence3 | 2 | not-fenced-read-as-fenced
 repos.l0.markdown.split | wsindent:space1_tab:fence3 | 3 | not-fenced-read-as-fenced
 repos.l0.markdown.split | wsindent:space1_tab:fence_tilde | 2 | not-fenced-read-as-fenced
 repos.l0.markdown.split | wsindent:space3_tab:fence3 | 2 | not-fenced-read-as-fenced
 repos.l0.markdown.split | wsindent:space3_tab:fence3 | 3 | not-fenced-read-as-fenced
 repos.l0.markdown.split | wsindent:space3_tab:fence_tilde | 2 | not-fenced-read-as-fenced
-
-# repos.l0.markdown.split | not-fenced-read-as-fenced | wsindent_run: 6 rows
-# kept: a top-level fence run is read at any indentation: the four-column rule is for a quote only (tests/test_repo_l0_markdown_quotes.py, test_the_four_column_rule_is_for_a_quote_only_a_top_level_run_reads_as_before), so a run indented four columns or more opens a fence.
 repos.l0.markdown.split | wsindent:space4:fence3 | 2 | not-fenced-read-as-fenced
 repos.l0.markdown.split | wsindent:space4:fence3 | 3 | not-fenced-read-as-fenced
 repos.l0.markdown.split | wsindent:space4:fence_tilde | 2 | not-fenced-read-as-fenced
