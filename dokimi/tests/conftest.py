@@ -3,6 +3,7 @@
 
 """Pytest configuration."""
 
+import itertools
 import os
 import sys
 from pathlib import Path
@@ -121,11 +122,14 @@ def provider_calls(monkeypatch):
     assert not ledger.bypasses, ledger.bypasses
 
 
+_RUNS_ROOTS = itertools.count()
+
+
 @pytest.fixture(autouse=True)
-def _runs_root_of_the_test(tmp_path, monkeypatch):
-    """`evaluate` and `benchmark` write a run directory under the runs root (docs/run-directories.md): one root per
-    test, so none lands in dokimi/results or meets another test's on the process's one run_id."""
-    monkeypatch.setenv("DOKIMI_RUNS_DIR", str(tmp_path / "runs"))
+def _runs_root_of_the_test(tmp_path_factory, monkeypatch):
+    """A run directory made by default goes under a runs root of the test's own, not the checkout's results/
+    (docs/run-directories.md); a test of the default root removes the variable."""
+    monkeypatch.setenv("DOKIMI_RUNS_DIR", str(tmp_path_factory.getbasetemp() / f"runs-{next(_RUNS_ROOTS)}"))
 
 
 @pytest.fixture(autouse=True)
