@@ -27,6 +27,11 @@ _LINK_RE = re.compile(rf"\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+){_TITLE}\s
 # A reference definition, `[label]: target "title"`, on a line of its own. Not a footnote (`[^1]: text`).
 _REFDEF_RE = re.compile(rf"^ {{0,3}}\[(?!\^)[^\]]+\]:\s*(<[^<>\n]*>|\S+){_TITLE}\s*$")
 _SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+_PATH_NOTATION = re.compile(
+    r"\b(?:for example|for instance|e\.g\.)[:,]?[ \t]+[^`.;\n]{0,100}"
+    r"`(?P<path>[^`\s]+/[^`\s]+)`[ \t]+(?:would|could) be (?:referenced|written|expressed) as "
+    r"`(?:(?!://)[^`\s])+/(?-i:(?P=path))`", re.I,  # a directory prefix: a URL (``https://host/``) is not one
+)
 _FENCE_RE = re.compile(r"^\s*(```+|~~~+)\s*([\w+-]*)")
 _ITEM_RE = re.compile(r"^( *)([-*+]|\d{1,9}[.)])([ \t]+)\S")
 
@@ -42,6 +47,8 @@ class Fence:
 class Pieces:
     links: list[tuple[int, str, str]] = field(default_factory=list)  # (line, target, line text)
     spans: list[tuple[int, str, str]] = field(default_factory=list)  # (line, span, line text)
+    # the spans of a path-notation example: no path claim, but still a workflow a version claim on the line names
+    notation: list[tuple[int, str, str]] = field(default_factory=list)
     fences: list[Fence] = field(default_factory=list)
     parents: dict[int, list[int]] = field(default_factory=dict)  # list item line -> lines of the items it is nested in, nearest first
     item_of: dict[int, int] = field(default_factory=dict)  # continuation line of a list item -> line of its item (its parents are the item's)
@@ -131,7 +138,9 @@ def split(text: str) -> Pieces:
         prose = _SPAN_RE.sub("", line)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))
-        out.spans.extend((n, s.strip(), line) for s in _SPAN_RE.findall(line) if s.strip())
+        spans = _SPAN_RE.findall(_PATH_NOTATION.sub("", line))
+        out.spans.extend((n, s.strip(), line) for s in spans if s.strip())
+        out.notation.extend((n, s.strip(), line) for m in _PATH_NOTATION.finditer(line) for s in _SPAN_RE.findall(m.group()))
     if fence is not None:  # unterminated: still checked
         out.fences.append(fence)
     return out

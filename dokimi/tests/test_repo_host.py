@@ -523,15 +523,18 @@ def test_a_batch_spend_that_is_not_a_number_stops_the_run(tmp_path, text):
         _read_batch_spend(tmp_path)
 
 
-@pytest.mark.parametrize("text", ["{broken", '{"spent_usd": NaN}', '{"spent_usd": -1}',
-                                  '{"spent_usd":' + "[" * 100000 + "0" + "]" * 100000 + "}"],
-                         ids=["invalid-json", "non-finite", "negative", "deeply-nested"])
-def test_a_batch_spend_that_cannot_be_read_does_not_stop_a_run_without_a_cap(tmp_path, monkeypatch, text):
+def test_a_batch_spend_that_cannot_be_read_does_not_stop_a_run_without_a_cap(tmp_path, monkeypatch):
+    from dokimi.repos.runner import _read_batch_spend
+
     root = _repo(tmp_path)
     out = tmp_path / "runs"
     _run(root, out, HostRunner(_probe_out(affinity=8)), monkeypatch, "--task", "fix_add")
     spend = out / "b1" / "_eval" / "spend.json"
-    spend.write_text(text, encoding="utf-8")
+    # each unusable text reads as 0 without a cap; the run below replaces the last one, invalid JSON
+    for text in ['{"spent_usd": NaN}', '{"spent_usd": -1}', '{"spent_usd":' + "[" * 100000 + "0" + "]" * 100000 + "}",
+                 "{broken"]:
+        spend.write_text(text, encoding="utf-8")
+        assert _read_batch_spend(out / "b1", capped=False) == 0.0, text[:20]
     _run(root, out, HostRunner(_probe_out(affinity=8)), monkeypatch, "--task", "fix_add", "--force")
     assert json.loads(spend.read_text(encoding="utf-8"))["spent_usd"] > 0  # the unusable file was replaced
 

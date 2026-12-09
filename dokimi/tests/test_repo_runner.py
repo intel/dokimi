@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.repos import RepoSource, load_manifest, open_source
 from dokimi.repos.container import (
     CONTENT_DIR,
@@ -38,7 +37,7 @@ from dokimi.repos.workspace import (
     prepare_workspace,
     source_git_dir,
 )
-from repo_eval_fixture import FakeRunner, fake_harness, git, make_repo
+from repo_eval_fixture import FakeRunner, cli_parser, fake_harness, git, make_repo
 
 
 @pytest.fixture
@@ -180,7 +179,7 @@ def test_pass_null_is_score_only_only_for_a_task_with_score(tmp_path):
 def test_run_refuses_a_budget_that_caps_nothing(value, capsys):
     for flag in ("--max-usd-per-cell", "--max-usd"):
         with pytest.raises(SystemExit):
-            build_parser().parse_args(["repo", "run", "x", "--arm", "guidance:raw", "--model", "m", "--name", "b",
+            cli_parser().parse_args(["repo", "run", "x", "--arm", "guidance:raw", "--model", "m", "--name", "b",
                                        flag, value])
         assert "positive number of USD" in capsys.readouterr().err
 
@@ -298,7 +297,7 @@ def test_the_score_bound_is_inclusive_at_its_edge(tmp_path):
 
 def _cli(argv, monkeypatch, runner):
     monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, **k: runner)
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     args.func(args)
 
 

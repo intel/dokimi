@@ -11,7 +11,7 @@ import json
 import pytest
 
 from dokimi.artifacts import ArtifactValidationError, validate_artifact
-from dokimi.cli import build_parser
+from repo_eval_fixture import cli_parser
 
 SKILL = "---\nname: {name}\ndescription: {description}\n---\nDo the thing.\n"
 DESCRIPTION = "Reviews pull requests for security issues in authentication and session handling code"
@@ -36,7 +36,7 @@ def _populated_tree(root):
 
 
 def _budget_json(root, capsys, *extra):
-    args = build_parser().parse_args(["repo", "budget", str(root), "--json", *extra])
+    args = cli_parser().parse_args(["repo", "budget", str(root), "--json", *extra])
     args.func(args)
     return json.loads(capsys.readouterr().out)["data"]
 

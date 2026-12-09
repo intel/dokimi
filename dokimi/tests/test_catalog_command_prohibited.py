@@ -15,12 +15,29 @@ from tests.test_catalog_command_checks import _fenced, _found, _review
     "Do not `pip install lemonade-sdk` to get it.",
     "Please don't `pip install lemonade-sdk` here.",
     "Never run `pip install lemonade-sdk`.",
+    "Never use bare interactive `npx tsc` to detect the compiler.",
     "We avoid `pip install lemonade-sdk` for it.",
     "**Do not** use `pip install lemonade-sdk`.",
 ])
 def test_a_code_span_after_a_prohibition_is_not_an_install(tmp_path, prose):
     """#1330: ``Do not `pip install lemonade-sdk` `` tells the reader not to install it."""
     assert _found(_review(tmp_path, f"# Tool\n\n{prose}\n"), "install-unpinned") == []
+
+
+@pytest.mark.parametrize("prose", [
+    "Never use bare `npx tsc`, and run `pip install flask` instead.",
+    "Do not run `npx tsc`, and use `pip install flask` instead.",
+])
+def test_an_affirmative_clause_after_a_prohibition_is_still_an_install(tmp_path, prose):
+    """``, and run `y` `` starts a clause the negation does not govern: only ``npx tsc`` is prohibited."""
+    [finding] = _found(_review(tmp_path, f"# Tool\n\n{prose}\n"), "install-unpinned")
+    assert "pip flask" in finding.message and "npx" not in finding.message
+
+
+def test_a_prohibition_still_covers_spans_joined_by_or_and_and(tmp_path):
+    """``Do not run `a` or `b` `` and ``Do not use `a` and `b` `` prohibit both."""
+    for prose in ("Do not run `pip install a` or `pip install b`.", "Do not use `pip install a` and `pip install b`."):
+        assert _found(_review(tmp_path, f"# Tool\n\n{prose}\n"), "install-unpinned") == [], prose
 
 
 def test_a_prohibition_does_not_hide_an_install_after_its_sentence(tmp_path):
