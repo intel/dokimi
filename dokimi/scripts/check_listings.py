@@ -9,7 +9,7 @@ a site, which is a call of one of these shapes:
 
 * ``os.walk(...)`` or ``os.fwalk(...)`` with no ``onerror`` (keyword, or the third positional argument) or a
   literal ``None`` there (a name that only holds ``None`` at run time is not seen); the call is also seen
-  through ``import os as x`` and through ``from os import walk`` or ``fwalk`` (``as`` included);
+  through ``import os as x`` and through ``from os import walk`` or ``fwalk`` (``as`` included), an import binding only the function or class that holds it and the scopes inside it;
 * a method call named ``glob``, ``rglob`` or ``iglob`` on anything (``Path(...).glob(...)``,
   ``root.rglob("*")``, ``glob.glob(...)``, ``glob.iglob(...)``), except on the names ``fnmatch`` and ``re``,
   whose attributes of those names list nothing.
@@ -71,15 +71,23 @@ _ADVICE = (
 Site = tuple[str, int, str, str]
 
 
-def _os_names(tree: ast.AST) -> tuple[set[str], set[str]]:
-    """The names bound to the ``os`` module and the names bound to its ``walk`` or ``fwalk`` by an import."""
-    modules = {"os"}
-    walks: set[str] = set()
-    for node in ast.walk(tree):
+def _os_names(scope: ast.AST, outer: tuple[set[str], set[str]] = (set(), set())) -> tuple[set[str], set[str]]:
+    """``outer`` plus the names an import in this scope's own body binds to the ``os`` module or to its ``walk`` or ``fwalk``.
+
+    A nested function or class has its own scope, so an import there is seen only inside it.
+    """
+    modules = {"os"} | outer[0]
+    walks = set(outer[1])
+    pending = list(ast.iter_child_nodes(scope))
+    while pending:
+        node = pending.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
         if isinstance(node, ast.Import):
             modules |= {alias.asname for alias in node.names if alias.name == "os" and alias.asname}
         elif isinstance(node, ast.ImportFrom) and node.module == "os" and not node.level:
             walks |= {alias.asname or alias.name for alias in node.names if alias.name in _WALK_NAMES}
+        pending.extend(ast.iter_child_nodes(node))
     return modules, walks
 
 
@@ -103,12 +111,14 @@ def _is_site(call: ast.Call, os_modules: set[str], os_walks: set[str]) -> bool:
 def _sites(node: ast.AST, scope: str, names: tuple[set[str], set[str]]) -> Iterator[tuple[int, str, str]]:
     for child in ast.iter_child_nodes(node):
         inner = scope
+        inner_names = names
         if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             inner = child.name if scope == "<module>" else f"{scope}.{child.name}"
+            inner_names = _os_names(child, names)
         if isinstance(child, ast.Call) and _is_site(child, *names):
             text = ast.unparse(child).splitlines()[0]
             yield child.lineno, scope, text if len(text) <= 100 else text[:97] + "..."
-        yield from _sites(child, inner, names)
+        yield from _sites(child, inner, inner_names)
 
 
 def findings(path: Path) -> Iterator[tuple[int, str, str]]:

@@ -168,6 +168,28 @@ def test_a_walk_with_an_onerror_or_not_from_os_is_not_a_site(source: str, tree: 
     assert _run(tree, source) == []
 
 
+def test_an_import_binds_only_its_own_scope(tree: Path) -> None:
+    """#1785: a ``walk`` imported inside one function is not the ``walk`` parameter of another."""
+    source = (
+        "def scan(root):\n    from os import walk\n    return walk(root)\n\n\n"
+        "def f(walk, root):\n    return walk(root)\n\n\n"
+        "def g(root):\n    import os as o\n    return o.walk(root)\n\n\n"
+        "def h(o, root):\n    return o.walk(root)\n"
+    )
+    failures = _run(tree, source)
+    assert [f.split(": ")[0] + ": " + f.split(": ")[1] for f in failures] == ["mod.py:12: g", "mod.py:3: scan"]
+
+
+def test_a_module_import_reaches_the_functions_and_a_nested_import_its_own_function(tree: Path) -> None:
+    """#1785: a module-level import binds in every function; one inside a nested function stops there."""
+    source = (
+        "from os import walk\n\n\ndef f(root):\n    return walk(root)\n\n\n"
+        "def outer(root):\n    def inner(x):\n        from os import fwalk\n        return fwalk(x)\n    return fwalk(root)\n"
+    )
+    failures = _run(tree, source)
+    assert [f.split(": ")[0] + ": " + f.split(": ")[1] for f in failures] == ["mod.py:5: f", "mod.py:11: outer.inner"]
+
+
 @pytest.mark.parametrize(
     "row",
     [
