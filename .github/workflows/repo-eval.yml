@@ -496,6 +496,7 @@ jobs:
         env:
           JOB_STATUS: ${{ job.status }}
           TASK: ${{ matrix.task }}
+          CHECK_ARTIFACT: repo-eval-check-${{ needs.validate.outputs.id }}-${{ matrix.task }}
         run: |
           python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import json, os
@@ -512,6 +513,9 @@ jobs:
                   print("### repo tasks check", "", "No check.json: the check stopped before grading; see the job log.",
                         sep="\n")
                   raise SystemExit
+          # A single downloaded artifact loses its enclosing directory name.
+          with open(os.path.join(os.path.dirname(path), "artifact-name"), "w", encoding="utf-8") as f:
+              f.write(os.environ["CHECK_ARTIFACT"])
           for r in json.load(open(path, encoding="utf-8"))["tasks"]:
               print(f"### repo tasks check `{r['task']}`: {r['verdict'].upper()}", "", sep="\n")
               for kind in ("null", "oracle"):
@@ -528,6 +532,7 @@ jobs:
           name: repo-eval-check-${{ needs.validate.outputs.id }}-${{ matrix.task }}
           path: |
             ${{ runner.temp }}/repo-check/check/check.json
+            ${{ runner.temp }}/repo-check/check/artifact-name
             ${{ runner.temp }}/repo-check/check/*/grade.json
             ${{ runner.temp }}/repo-check/check/*/*.log
             ${{ runner.temp }}/repo-check/check/*/*.err
@@ -556,22 +561,29 @@ jobs:
       - name: Fail when no task was checked
         id: gate
         env:
+          MANIFEST_ID: ${{ needs.validate.outputs.id }}
           SELECTED: ${{ needs.validate.outputs.tasks }}
         shell: bash
         run: |
           python3 - <<'PY'
-          import glob, json, os, sys
+          import json, os, sys
+          from pathlib import Path
 
           selected = json.loads(os.environ["SELECTED"])
-          checks = os.path.join(os.environ["RUNNER_TEMP"], "checks")
-          paths = glob.glob(os.path.join(checks, "*", "check.json"))
-          paths.extend(glob.glob(os.path.join(checks, "check.json")))
-          verdicts = []
-          for path in paths:
-              with open(path, encoding="utf-8") as f:
-                  verdicts += [r.get("verdict") for r in json.load(f)["tasks"]]
-          # unsupported is the only verdict that checks nothing; a task whose job left no check.json counts as unchecked
-          checked = sum(v != "unsupported" for v in verdicts)
+          checks = Path(os.environ["RUNNER_TEMP"]) / "checks"
+          marker = checks / "artifact-name"
+          flat_artifact = marker.read_text(encoding="utf-8") if marker.is_file() else None
+          prefix = f'repo-eval-check-{os.environ["MANIFEST_ID"]}-'
+          checked = 0
+          for task in selected:
+              artifact = f"{prefix}{task}"
+              path = checks / "check.json" if artifact == flat_artifact else checks / artifact / "check.json"
+              if not path.is_file():
+                  continue
+              with path.open(encoding="utf-8") as f:
+                  records = json.load(f)["tasks"]
+              if any(r["task"] == task and r["verdict"] != "unsupported" for r in records):
+                  checked += 1
           line = f"{checked} of {len(selected)} selected task(s) checked"
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
               f.write(f"\n### repo tasks gate\n\n{line}\n")
