@@ -13,10 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-import dokimi.questions.artifact
 from dokimi import llm_cli
 from dokimi.commands import answers
-from dokimi.eval import answerer as answerer_module
 from dokimi.eval import arm_runner as arm_runner_module
 from dokimi.eval.answerer import Answerer
 from dokimi.eval.arm_runner import ArmRunner
@@ -43,10 +41,8 @@ def _usage_stop(monkeypatch, module, stop_on_call: int) -> list:
 
 def test_answers_generate_exits_1_after_a_run_wide_failure_and_keeps_what_was_answered(
         tmp_path, monkeypatch, capsys):
-    _stub_generate(monkeypatch, tmp_path, Answerer)
-    monkeypatch.setattr(dokimi.questions.artifact, "load_questions", lambda path: SimpleNamespace(
-        questions=[{"id": f"q{i}", "question": f"question {i}"} for i in range(4)]))
-    calls = _usage_stop(monkeypatch, answerer_module, stop_on_call=2)
+    _stub_generate(monkeypatch, tmp_path, questions=[{"id": f"q{i}", "question": f"question {i}"} for i in range(4)])
+    calls = _usage_stop(monkeypatch, arm_runner_module, stop_on_call=2)
     out = tmp_path / "answers.json"
 
     with pytest.raises(SystemExit) as exc:

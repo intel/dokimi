@@ -1,0 +1,8 @@
+<!--
+Copyright (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
+### Changed
+
+- **`answers generate` answers as `evaluate` does, so its answers change (method version 4).** It answers through the arms runner, a baseline arm and a docs arm (the baseline arm alone with `--doc-source none`), and writes the same `answers.v1` file `evaluate` writes, stamped `method_version: 4`; a file from before this change (3 or lower) is not comparable with a new one. What changes, as #1542 changed it for `evaluate` (#228 D2, D4): the `with_docs` prompt puts the context before the question and asks for an answer "using the provided context above where relevant", and the `without_docs` prompt is `arms run`'s plain one; a question with no document found gets a real plain-prompt `with_docs` answer instead of the `[FALLBACK: No relevant documentation found]` placeholder; each answer carries the arms runner's fields (`metadata` with the retrieval counts, `metrics`, `replayed`), and the file has no `token_usage_summary` and no `token_usage.context_chars`. `--retrieval-tokens`, `--top-k`, `--rerank-threshold`, `--debug-retrieval`, `--model` and `--ragas` keep their meaning. While it answers, the questions done so far are kept in `<out stem>.partial.json`, removed once the answers file is saved, instead of in the answers file itself, so an unfinished run no longer leaves an answers file that looks whole; a run that fails before its save names the partial file. The progress lines are the arms runner's (`[i/n] <question id> OK`). `eval score` judges these files as before, with its 200-character snippets, and warns that its scores are not comparable with an eval that `evaluate` or `benchmark` judged.

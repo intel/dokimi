@@ -9,17 +9,16 @@ exit 2 through `cli.main`, before a client, an `Answerer` or a pipeline step is 
 
 from __future__ import annotations
 
-import argparse
 import re
 from types import SimpleNamespace
 
 import pytest
 
-import dokimi.eval
 import dokimi.mcp.factory
 import dokimi.questions.artifact
 from dokimi import cli
 from dokimi.commands import answers
+from dokimi.orchestrator import arm_answering
 from dokimi.orchestrator import pipeline as pipeline_mod
 from dokimi.treatments import create_treatment
 from dokimi.treatments.arms import DocTreatment, MCPAgentTreatment
@@ -42,16 +41,16 @@ def _unreached(what: str):
     return fail
 
 
-def _stub_answers(monkeypatch, tmp_path, answerer):
+def _stub_answers(monkeypatch, tmp_path, answering):
     monkeypatch.setattr("dokimi.config.runtime_config_path", lambda: tmp_path / "absent.yaml")
     monkeypatch.setattr(dokimi.questions.artifact, "load_questions",
                         lambda path: SimpleNamespace(questions=["q1"]))
-    monkeypatch.setattr(dokimi.eval, "Answerer", answerer)
+    monkeypatch.setattr(arm_answering, "PipelineArms", answering)
 
 
 @pytest.mark.parametrize("prefix", PREFIXES)
 def test_answers_generate_exits_2_on_a_missing_doc_source_before_the_answerer(tmp_path, monkeypatch, capsys, prefix):
-    _stub_answers(monkeypatch, tmp_path, _unreached("the Answerer"))
+    _stub_answers(monkeypatch, tmp_path, _unreached("the answering arms"))
     monkeypatch.setattr(dokimi.mcp.factory, "create_doc_source_client", _unreached("a doc-source client"))
     out = tmp_path / "answers.json"
     missing = tmp_path / "nope"
@@ -65,33 +64,24 @@ def test_answers_generate_exits_2_on_a_missing_doc_source_before_the_answerer(tm
 
 @pytest.mark.parametrize("prefix", PREFIXES)
 def test_answers_generate_runs_on_an_existing_doc_source(tmp_path, monkeypatch, prefix):
-    calls: dict = {}
+    from tests.test_answers_command import _Docs, _args, _stub_generate
 
-    class FakeAnswerer:
-        def __init__(self, **kwargs):
-            calls["init"] = kwargs
+    _stub_generate(monkeypatch, tmp_path)
+    clients = {}
 
-        def generate_answers(self, **kwargs):
-            return ["a1"]
+    def client(source):
+        clients[source] = _Docs()
+        return clients[source]
 
-        def save_answers(self, answers_, path):
-            calls["saved"] = path
-
-    _stub_answers(monkeypatch, tmp_path, FakeAnswerer)
-    monkeypatch.setattr(dokimi.mcp.factory, "create_doc_source_client", lambda source: f"client of {source}")
-    monkeypatch.setattr(dokimi.mcp.factory, "resolve_library_id_for_product",
-                        lambda product, client, explicit_id=None: "/lib/id")
+    monkeypatch.setattr(dokimi.mcp.factory, "create_doc_source_client", client)
     docs = tmp_path / "docs"
     docs.mkdir()  # a directory with no doc files is not refused
-    args = argparse.Namespace(product="Lib", questions="q.json", top_k=None, model="m", provider="p",
-                              rerank_threshold=0.5, debug_retrieval=False, max_tokens=100, concurrency=1,
-                              output=str(tmp_path / "out.json"), run_id=None, doc_source=f"{prefix}:{docs}",
-                              context7_id=None)
 
-    answers.cmd_answers_generate(args)
+    answers.cmd_answers_generate(_args(output=str(tmp_path / "out.json"), doc_source=f"{prefix}:{docs}"))
 
-    assert calls["init"]["mcp_client"] == f"client of {prefix}:{docs}"
-    assert calls["saved"] == tmp_path / "out.json"
+    assert list(clients) == [f"{prefix}:{docs}"]
+    assert len(clients[f"{prefix}:{docs}"].asked) == 2  # the docs arm retrieved from it for both questions
+    assert (tmp_path / "out.json").is_file()
 
 
 def test_evaluate_exits_2_on_a_missing_doc_source_before_any_step(tmp_path, monkeypatch, capsys):

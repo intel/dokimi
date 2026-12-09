@@ -58,6 +58,7 @@ def _purposes() -> List[tuple]:
     Read from the templates themselves, so a reworded prompt keeps its purpose.
     """
     from dokimi.eval.answerer import ANSWER_PROMPT_WITH_DOCS, ANSWER_PROMPT_WITHOUT_DOCS
+    from dokimi.eval.arm_runner import ANSWER_PROMPT_PLAIN, ANSWER_PROMPT_WITH_CONTEXT
     from dokimi.eval.judge import JUDGE_PROMPT, JUDGE_PROMPT_GROUNDED
     from dokimi.eval.panel import _ROLE_INTROS
     from dokimi.questions.validator import VALIDATION_PROMPT
@@ -68,6 +69,9 @@ def _purposes() -> List[tuple]:
         (_first_line(JUDGE_PROMPT_GROUNDED), "judge"),
         (_first_line(ANSWER_PROMPT_WITH_DOCS), "answer:with_docs"),
         (_first_line(ANSWER_PROMPT_WITHOUT_DOCS), "answer:without_docs"),
+        # ArmRunner's (answers generate since #228 step 6): its docs arm sends the plain prompt when no doc is found
+        (_first_line(ANSWER_PROMPT_WITH_CONTEXT), "answer:with_docs"),
+        (_first_line(ANSWER_PROMPT_PLAIN), "answer:without_docs"),
         (_first_line(VALIDATION_PROMPT), "validate"),
     ]
     return table
