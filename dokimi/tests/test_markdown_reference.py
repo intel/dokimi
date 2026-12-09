@@ -21,7 +21,7 @@ from typing import Any, NamedTuple
 import pytest
 
 from tests import markdown_reference as ref
-from tests.markdown_constructs import documents
+from tests.markdown_constructs import LEAVES, documents, white_space_documents
 
 ROOT = Path(__file__).resolve().parents[2]
 # A fixture whose front matter is cut off: it has no closing `---` line.
@@ -389,8 +389,55 @@ def test_every_kept_line_of_the_baseline_sits_under_a_group_header_and_gives_a_r
 def test_the_generated_set_is_stable() -> None:
     """#1672: the generator returns the same documents, with unique ids that carry no sequence number."""
     first = documents()
-    assert len(first) == 36 * 6 + 36 * 3 + 11 * 11 * 2
+    assert len(first) == 36 * 6 + 36 * 3 + 11 * 11 * 2 + 5 * 11 + 13 * 2 + (5 * 2 + 2) + 4 * 2 + 3 * 4 * 2
     assert len({d.id for d in first}) == len(first)
     assert first == documents()
     ids = {d.id for d in first}
-    assert {"top:atx2", "quote:fence3", "indent2:setext1", "pair:para+atx2:blank", "pair:para+atx2:adjacent"} <= ids
+    assert {"top:atx2", "quote:fence3", "indent2:setext1", "pair:para+atx2:blank", "pair:para+atx2:adjacent",
+            "wsindent:tab:fence3", "wsquote:space_tab:fence_tilde", "wsnested:tab_between:fence3",
+            "wsitem:after_blank_then_outer:fence3", "wsclose:quote_space4:fence_tilde"} <= ids
+
+
+AXIS_FAMILIES = {"wsindent": 5 * 11, "wsquote": 13 * 2, "wsnested": 5 * 2 + 2, "wsitem": 4 * 2, "wsclose": 3 * 4 * 2}
+AXIS_DOCUMENTS = 125
+
+
+def test_the_white_space_axis_has_the_documents_of_each_family() -> None:
+    """#1672: five families of generated documents follow the 566 of the first set, each with its count."""
+    assert sum(AXIS_FAMILIES.values()) == AXIS_DOCUMENTS
+    everything = documents()
+    for family, count in AXIS_FAMILIES.items():
+        assert sum(d.id.startswith(f"{family}:") for d in everything) == count, family
+    assert [d.id for d in everything[566:]] == [d.id for d in white_space_documents()]
+
+
+def test_the_no_break_space_and_tab_spellings_of_the_axis_hold_their_character() -> None:
+    """#1672: an editor that normalises white space cannot empty the axis unseen: a spelling named nbsp or tab holds it."""
+    axis = white_space_documents()
+    assert len(axis) == AXIS_DOCUMENTS
+    for doc in axis:
+        spelling = doc.id.split(":")[1]
+        assert ("\u00a0" in doc.text) == ("nbsp" in spelling), doc.id
+        assert ("\t" in doc.text) == ("tab" in spelling), doc.id
+    assert sum("nbsp" in d.id.split(":")[1] for d in axis) == 11 + 2 + 3 * 2
+
+
+def _squeezed(line: str) -> str:
+    return "".join(line.split())
+
+
+def test_a_closing_line_document_differs_from_its_base_document_in_that_line_only() -> None:
+    """#1672: `wsclose` respells the closing line of a fence and nothing else; the line after it is the same text."""
+    closers = [d for d in white_space_documents() if d.id.startswith("wsclose:")]
+    assert len(closers) == AXIS_FAMILIES["wsclose"]
+    for doc in closers:
+        container, name = doc.id.split(":")[1].split("_")[0], doc.id.split(":")[2]
+        base = {"top": "", "quote": "> ", "nested": "> > "}[container]
+        plain = [base + ln for ln in LEAVES[name]] + [base + "after text"]
+        lines = doc.text.split("\n")
+        assert lines[-1] == "" and len(lines) - 1 == len(plain), doc.id
+        closing = len(plain) - 2
+        assert lines[:closing] == plain[:closing], doc.id
+        assert lines[closing] != plain[closing], doc.id
+        assert _squeezed(lines[closing]) == _squeezed(plain[closing]), doc.id
+        assert lines[closing + 1] == plain[closing + 1], doc.id
