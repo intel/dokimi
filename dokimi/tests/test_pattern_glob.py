@@ -85,6 +85,22 @@ def test_a_leading_double_star_also_matches_the_working_directory_itself(tmp_pat
     assert expand("**/*.md") == sorted(set(glob.glob("**/*.md", recursive=True)))
 
 
+@pytest.mark.parametrize("pattern", ["**/**", "**/**/**", "pkg/**/**", "**/**/*.py", "**/**/", "./**/**", "**/**/.*",
+                                     "**/**/**/*.py", "**/x.py", "**/**/x.py"])
+def test_a_run_of_double_stars_matches_no_empty_path(tmp_path: Path, monkeypatch, pattern: str):
+    for name in ("pkg/a.py", "pkg/.h/b.py", ".hid/c.py", "empty/.keep", "x.py"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x", encoding="utf-8")
+    (tmp_path / "empty" / ".keep").unlink()
+    os.symlink(tmp_path / "pkg", tmp_path / "link")
+    monkeypatch.chdir(tmp_path)
+    assert "" not in expand(pattern)
+    assert expand(pattern) == sorted(set(glob.glob(pattern, recursive=True)))
+    if pattern == "**/**":
+        assert expand(pattern) == ["empty", "empty/", "link", "link/", "link/a.py", "pkg", "pkg/", "pkg/a.py", "x.py"]
+
+
 def test_a_link_that_loops_or_dangles_is_no_directory_and_lists_nothing(tmp_path: Path):
     _tree(tmp_path)
     os.symlink(tmp_path / "docs" / "loop", tmp_path / "docs" / "loop")

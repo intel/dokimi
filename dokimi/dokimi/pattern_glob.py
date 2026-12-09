@@ -137,7 +137,9 @@ def expand(pattern: str) -> list[str]:
         OSError: A directory the pattern has to list cannot be listed (``filename`` names it). A directory that a
             literal segment only passes through is not listed, so it does not raise.
     """
-    return sorted(set(_expand(pattern, False)))
+    # The working directory itself is no match (``**/**`` joins the two empty names of its ``**`` runs); the empty
+    # directory of a leading ``**/`` is only a step inside ``_expand``, kept there for ``**/x``.
+    return sorted(set(_expand(pattern, False)) - {""})
 
 
 def match_posix_glob(pattern: str, path: str) -> bool:
