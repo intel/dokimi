@@ -360,7 +360,7 @@ def empty_reply_cell(rec: Any, metadata: Any, started: float, **extra: Any) -> D
     The call was paid for, so its usage (*rec*) is still recorded. *started* is the ``time.time()``
     at the start of the arm; *extra* carries what the agent loop adds to a cell.
     """
-    return {"error": "empty_reply", "answer": None, "replayed": rec.replayed, "token_usage": rec.as_token_usage_dict(),
+    return {"error": "empty_reply", "answer": None, "token_usage": rec.as_token_usage_dict(),
             "metrics": rec.as_metrics_dict(), "metadata": metadata,
             "elapsed_sec": round(time.time() - started, 2), **extra}
 

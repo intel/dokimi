@@ -166,7 +166,7 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
         raise InputError("GEPA returned an invalid skill body")
     skillopt.validate_body(body)
     mode = "hybrid" if config.skillopt_python is not None else "gepa"
-    rejections = f"- Inapplicable SkillOpt patches: {rejected_patches}\n" if mode == "hybrid" else ""
+    rejections = f"- Rejected SkillOpt proposals: {rejected_patches}\n" if mode == "hybrid" else ""
     candidate = skillopt._candidate_text(seed, skill.body, body)
     totals = spend + evaluator.spend
     report = (

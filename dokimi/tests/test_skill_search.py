@@ -104,7 +104,7 @@ def test_hybrid_keeps_parent_and_usage_for_unusable_reply(setup, monkeypatch, fa
         changed, spend = skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"),
                                             replace(config, skillopt_python=Path(sys.executable)))
     assert not changed and spend.calls == 1 and spend.total_tokens == 13 and spend.usd == 0.014
-    assert "Inapplicable SkillOpt patches: 1" in (out / "proposal.md").read_text(encoding="utf-8")
+    assert "Rejected SkillOpt proposals: 1" in (out / "proposal.md").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(("failure", "reason"), [
@@ -216,7 +216,7 @@ def test_search_reuses_dokimi_judge_and_saves_validation_winner(setup, monkeypat
     assert "Revised guide." in (out / "proposal.diff").read_text(encoding="utf-8")
     assert "70.00 seed, 90.00 selected" in (out / "proposal.md").read_text(encoding="utf-8")
     if hybrid:
-        assert "Inapplicable SkillOpt patches: 1" in (out / "proposal.md").read_text(encoding="utf-8")
+        assert "Rejected SkillOpt proposals: 1" in (out / "proposal.md").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("error", ["overlap-id", "overlap-text", "budget", "empty"])
