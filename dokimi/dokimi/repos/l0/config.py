@@ -130,7 +130,7 @@ def parse_config(text: str, source: str = CONFIG_PATH) -> ScanConfig:
     """The settings in ``text``; a file with any error keeps the defaults and says why in ``errors``."""
     try:
         data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
+    except ValueError as exc:  # TOMLDecodeError, or a number over the digit limit
         return ScanConfig(source=source, errors=(f"{source}: {exc}",))
     except RecursionError:  # deep nesting
         return ScanConfig(source=source, errors=(f"{source}: nested too deeply to parse",))
