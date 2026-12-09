@@ -185,3 +185,36 @@ def test_recorded_scorecard_keeps_choice_observation_time():
     card = build(_ready(Evidence(scan, "q3.json")))
 
     assert card["observed_at"] == scan["observed_at"]
+
+
+def _cli_card(tmp_path, monkeypatch, *options, profile="wheel"):
+    from dokimi import cli
+
+    out = tmp_path / "output"
+    monkeypatch.setattr("sys.argv", ["dokimi", "scorecard", "build", "Example", "--profile", profile,
+                                   "--out-dir", str(out), *options])
+    cli.main()
+    return out
+
+
+@pytest.mark.parametrize(("kind", "flag", "field", "message"), [
+    ("release_check", "--release", "product", "product does not match the evidence"),
+    ("release_check", "--release", "profile", "profile does not match the release evidence"),
+    ("choice_scan", "--choice", "product", "product does not match the evidence"),
+])
+def test_recorded_scorecard_rejects_mismatched_release_or_choice(tmp_path, monkeypatch, capsys,
+                                                                kind, flag, field, message):
+    data = _search(True) if kind == "choice_scan" else {
+        "product": "Example", "profile": "wheel", "actions": {str(n): "PASS" for n in range(1, 5)},
+        "items": [{"action": n, "item": "done", "status": "PASS"} for n in range(1, 5)],
+    }
+    data[field] = "different"
+    evidence = tmp_path / "evidence.json"
+    save_artifact(kind, data, evidence)
+
+    with pytest.raises(SystemExit) as error:
+        _cli_card(tmp_path, monkeypatch, flag, str(evidence))
+
+    assert error.value.code == 2
+    assert message in capsys.readouterr().err
+    assert not (tmp_path / "output").exists()
