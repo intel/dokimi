@@ -264,8 +264,15 @@ def _shadow_scenarios(files: list[str], shadow: Shadow | None) -> list[Scenario]
 
 
 def check_ancestors(workspace: Path, names: tuple[str, ...] = ANCESTOR_GUARD) -> None:
-    found = [str(parent / name) for parent in workspace.resolve().parents for name in names
-             if (parent / name).exists()]
+    found = []
+    for parent in workspace.resolve().parents:
+        for name in names:
+            try:
+                if (parent / name).exists():
+                    found.append(str(parent / name))
+            except OSError as exc:
+                raise ReachError(f"cannot check {parent} for guidance files above the workspace: {exc}"
+                                 " (use a --work-dir under a directory you can read)") from exc
     if found:
         raise ReachError("guidance files above the workspace would leak into every scenario: "
                          + ", ".join(found) + " (use --work-dir outside that tree)")

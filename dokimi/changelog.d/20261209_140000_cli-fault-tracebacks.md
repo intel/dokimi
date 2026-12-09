@@ -1,0 +1,3 @@
+### Fixed
+
+- **`catalog check`, `skill check` and `repo skill-reach` refuse a root or work dir they cannot read.** Under an unreadable `--root`, `catalog check` and `skill check` ended in a `PermissionError` traceback and exit 5 before Python 3.14. They now exit 2 with `cannot read --root <path>: ...` on every Python. `repo skill-reach` ended the same way when a parent of `--work-dir` could not be searched: `check_ancestors` now raises `ReachError` naming that directory, since a parent it cannot check is one it cannot clear of guidance files ([#1621](https://github.com/intel/dokimi/issues/1621), step 1).
