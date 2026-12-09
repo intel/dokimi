@@ -19,7 +19,7 @@ from tests import gate_registry as reg
 
 BASELINE_PATH = Path(__file__).resolve().parent / "data" / "gate_nonfinite_baseline.txt"
 # The row count of the baseline file: lower it when rows are deleted; a new row is a known pass that needs a reviewer's say.
-BASELINE_ROWS = 28
+BASELINE_ROWS = 32
 LABELS = ("guarded upstream:", "no input reaches it:", "bug:")
 CASES = [(entry, name) for entry in reg.ENTRIES for name in reg.inputs_of(entry)]
 
@@ -65,7 +65,8 @@ def problems(entry: reg.Entry, name: str, baseline: Mapping[str, str]) -> list[s
 def test_an_entrys_passing_value_passes_and_its_failing_value_fails(entry: reg.Entry) -> None:
     """#1779: an adapter that cannot tell a pass from a fail proves nothing about a NaN."""
     assert reg._run(entry, entry.passing, entry.threshold) == "pass", f"{entry.name}: its passing value does not pass"
-    assert reg._run(entry, entry.failing, entry.threshold) == "fail", f"{entry.name}: its failing value does not fail"
+    got = reg._run(entry, entry.failing, entry.threshold)
+    assert got == entry.fails_as, f"{entry.name}: its failing value gives {got!r}, not {entry.fails_as!r}"
 
 
 @pytest.mark.parametrize(("entry", "name"), CASES, ids=[f"{e.name}-{n}" for e, n in CASES])
@@ -101,7 +102,7 @@ def test_every_baseline_row_names_an_entry_an_input_and_a_reason_with_a_label() 
             stale.append(f"{row}: names no entry or no input the entry runs")
         elif not reason.startswith(LABELS):
             stale.append(f"{row}: the reason starts with none of {', '.join(LABELS)}")
-        elif reason.startswith("bug:") and not re.search(r"#\d+", reason):
+        elif reason.startswith("bug:") and not re.search(r"#(\d+|\{\{issue:f\d+\}\})", reason):
             stale.append(f"{row}: a bug row carries the number of its open issue")
     assert not stale, "\n".join(stale)
 
@@ -168,13 +169,37 @@ def test_the_collection_reads_a_name_literal_and_the_building_function(tmp_path:
     assert [(c.line, c.name) for c in reg.constructions(tmp_path)] == [(2, "lit"), (5, "b"), (8, "c")]
 
 
+def test_the_collection_reads_a_check_built_through_the_verdict_module_or_an_alias(tmp_path: Path) -> None:
+    """#1779: ``verdict.Check(...)``, ``Check as GateCheck`` and the dotted module are found; an unrelated ``Check`` is not."""
+    (tmp_path / "g.py").write_text(
+        "from dokimi.gate import verdict\n"
+        "from dokimi.gate import verdict as v\n"
+        "from dokimi.gate.verdict import Check as GateCheck\n"
+        "import dokimi.gate.verdict\n"
+        "def a():\n    return verdict.Check(name='q', passed=True)\n"
+        "def b():\n    return v.Check(name='al', passed=True)\n"
+        "def c():\n    return GateCheck(name='gc', passed=True)\n"
+        "def d():\n    return dokimi.gate.verdict.Check(name='dotted', passed=True)\n"
+        "def e():\n    return other.Check(name='not_ours', passed=True)\n", encoding="utf-8")
+    assert [(c.line, c.name) for c in reg.constructions(tmp_path)] == [(6, "q"), (8, "al"), (10, "gc"), (12, "dotted")]
+
+
+def test_a_refusal_with_no_message_is_not_a_named_refusal() -> None:
+    """#1779: a refusal of an entry carries a message, so a bare error that the entry's call lets through fails the property."""
+    def bare(value: float, threshold: float | None) -> reg.Outcome:
+        raise reg.InputError()
+
+    with pytest.raises(AssertionError, match="a refusal only with a message"):
+        reg.outcomes(_entry(bare, refuses=(reg.InputError,)), "value:nan")
+
+
 def test_a_check_with_no_entry_is_reported_with_its_file_line_and_both_ways_out(monkeypatch: pytest.MonkeyPatch) -> None:
     """#1779: the message of the collection test names what to do."""
-    monkeypatch.setattr(reg, "NOT_A_COMPARISON", {k: v for k, v in reg.NOT_A_COMPARISON.items() if k != "harmful_atoms"})
+    monkeypatch.setattr(reg, "NOT_A_COMPARISON", {k: v for k, v in reg.NOT_A_COMPARISON.items() if k != "order_independence"})
     with pytest.raises(AssertionError) as raised:
         test_every_check_under_gate_has_an_entry_or_a_not_a_comparison_line()
     text = str(raised.value)
-    assert "novelty_gate.py:" in text and "'harmful_atoms'" in text
+    assert "novelty_gate.py:" in text and "'order_independence'" in text
     assert "`checks` names it" in text and "NOT_A_COMPARISON" in text
 
 

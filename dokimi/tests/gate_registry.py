@@ -77,6 +77,8 @@ class Entry:
     value_side: bool = True
     #: For a ``guarded upstream:`` baseline row: a call of the guard with that input; True when the guard refuses it.
     guards: Mapping[str, Callable[[], bool]] = field(default_factory=dict)
+    #: What the failing value gives: ``not measured`` for a measurement floor, where too little read is no fail.
+    fails_as: Outcome = "fail"
 
 
 def refused_by(call: Callable[[], object], *errors: type[BaseException]) -> bool:
@@ -158,6 +160,11 @@ def _hits(share: float) -> list[dict]:
     return [{**row, "retrieval_hit": i < first} for i, row in enumerate(_rows())]
 
 
+def _recorded(share: float) -> list[dict]:
+    """Every recorded retrieval outcome a hit; only the share ``share`` of the 20 rows records one."""
+    return [{**row, "retrieval_hit": True} if i < round(20 * share) else row for i, row in enumerate(_rows())]
+
+
 # ── gate/novelty_gate.py ────────────────────────────────────────────────────────────────────────────────────────────
 
 def _art(**kw: Any) -> dict[str, Any]:
@@ -180,6 +187,23 @@ def _unmeasured_share(value: float) -> dict:
     bundle = {"include_resources": True, "entry_point_words": 0, "resource_words_on_disk": 100,
               "resource_words_measured": round(100 * (1 - value)), "coverage_basis": "readable"}
     return _art(bundle=bundle)
+
+
+def _read_share(value: float) -> dict:
+    """A capped-free artifact whose extraction read the share ``value`` of 100 tokens, 5% of what it read carrying nothing."""
+    unread = round(100 * (1 - value))
+    return _art(spans={"frac_carrying_nothing": 0.05, "n_unread": unread, "tokens_unread": unread, "tokens": 100})
+
+
+def _multi_kind_atoms(value: float) -> dict:
+    """An agreeing probe-kind row over ``value`` atoms asked by several kinds."""
+    row = {"arm": "a", "agreement": 0.95, "n_atoms_multi_kind": int(value), "n_agree": int(value)}
+    return _art(items={"kind_agreement": {"a": row}})
+
+
+def _pairs_compared(value: float) -> dict:
+    """A count of 0 conflicting atoms from a conflict check that compared the share ``value`` of 10 atom pairs."""
+    return _art(categories={"harmful_conflicting": 0}, conflict_coverage={"pairs_compared": round(10 * value), "pairs_total": 10})
 
 
 def _protection(value: float) -> dict:
@@ -333,11 +357,7 @@ _JSON_NUMBER = {"nan": "NaN", "inf": "Infinity", "-inf": "-Infinity"}
 
 def _reward_file(value: float, threshold: float | None) -> Outcome:
     token = _JSON_NUMBER.get(repr(value), repr(value))
-    try:
-        reward = reward_in_file("reward.json", f'{{"reward": {token}}}'.encode())
-    except ValueError:
-        return "refused"
-    return of_flag(reward >= 1.0)
+    return of_flag(reward_in_file("reward.json", f'{{"reward": {token}}}'.encode()) >= 1.0)
 
 
 _PLUS_INF_FLOOR = "`+inf` meets a floor"
@@ -383,6 +403,9 @@ def _entries() -> list[Entry]:
         Entry("trust.retrieval_hit_rate", "dokimi.gate.trust_gate.evaluate_trust, retrieval_hit_rate", "floor",
               _trust("retrieval_hit_rate", _hits, "min_retrieval_hit_rate"), 1.0, 0.0, 0.6, value_side=False,
               checks=("retrieval_hit_rate",)),
+        Entry("trust.min_retrieval_coverage", "dokimi.gate.trust_gate.evaluate_trust, min_retrieval_coverage", "floor",
+              _trust("retrieval_hit_rate", _recorded, "min_retrieval_coverage"), 1.0, 0.1, 0.5, value_side=False,
+              checks=("retrieval_hit_rate",), fails_as="not measured"),
         Entry("trust.multirun_variance", "dokimi.gate.trust_gate.evaluate_trust, multirun_variance", "ceiling",
               _trust("multirun_variance", lambda v: (_rows(), [70.0, 70.0 + v]), "max_multirun_std"), 1.0, 20.0, 5.0,
               value_side=False, checks=("multirun_variance",)),
@@ -395,6 +418,16 @@ def _entries() -> list[Entry]:
         Entry("novelty.dead_tokens", "dokimi.gate.novelty_gate.evaluate_novelty, dead_tokens", "ceiling",
               _novelty("dead_tokens", lambda v: _art(spans={"frac_carrying_nothing": v}), "max_frac_carrying_nothing"),
               0.05, 0.9, 0.25, checks=("dead_tokens",)),
+        Entry("novelty.min_frac_read", "dokimi.gate.novelty_gate.evaluate_novelty, dead_tokens (min_frac_read)", "floor",
+              _novelty("dead_tokens", _read_share, "min_frac_read"), 0.95, 0.1, 0.5, value_side=False,
+              checks=("dead_tokens",), fails_as="not measured"),
+        Entry("novelty.min_atoms_for_kind_agreement",
+              "dokimi.gate.novelty_gate.evaluate_novelty, probe_kind_agreement (min_atoms_for_kind_agreement)", "floor",
+              _novelty("probe_kind_agreement", _multi_kind_atoms, "min_atoms_for_kind_agreement"), 10, 1, 5,
+              value_side=False, checks=("probe_kind_agreement",), fails_as="not measured"),
+        Entry("novelty.min_conflict_coverage", "dokimi.gate.novelty_gate.evaluate_novelty, harmful_atoms (min_conflict_coverage)",
+              "floor", _novelty("harmful_atoms", _pairs_compared, "min_conflict_coverage"), 1.0, 0.1, 0.5, value_side=False,
+              checks=("harmful_atoms",), fails_as="not measured"),
         Entry("novelty.probe_wording_fidelity.aggregate", "dokimi.gate.novelty_gate.evaluate_novelty, probe_wording_fidelity",
               "ceiling",
               _novelty("probe_wording_fidelity",
@@ -462,8 +495,6 @@ def _entries() -> list[Entry]:
 
 #: Checks under gate/ that compare no number with a threshold, each with the reason.
 NOT_A_COMPARISON: dict[str, str] = {
-    "harmful_atoms": "passes when the count of conflicting atoms is 0: a truth test of a count, no threshold is compared "
-                     "(a NaN or infinite count is true, so it fails)",
     "order_independence": "passes when the shuffled control did not score as high as the artifact: a boolean the artifact carries",
     "value_is_measured": "passes when no candidate carries value_is_coverage_proxy: a boolean flag; the comparison "
                          "of value_coverage with 0.5 is made where the candidate is written (novelty/shorten.py), outside gate/",
@@ -512,14 +543,50 @@ class Construction:
     name: str  # the ``name=`` literal, else the function that builds the check
 
 
+VERDICT_MODULE = "dokimi.gate.verdict"
+
+
+def _check_spellings(tree: ast.AST) -> tuple[set[str], set[str]]:
+    """``(names, modules)`` that a file binds to the ``Check`` class or to the verdict module, by its imports."""
+    names, modules = {"Check"}, set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level == 0:
+            for alias in node.names:
+                if node.module == VERDICT_MODULE and alias.name == "Check":
+                    names.add(alias.asname or alias.name)
+                elif f"{node.module}.{alias.name}" == VERDICT_MODULE:
+                    modules.add(alias.asname or alias.name)
+        elif isinstance(node, ast.Import):
+            modules.update(alias.asname or alias.name for alias in node.names if alias.name == VERDICT_MODULE)
+    return names, modules
+
+
+def _dotted(node: ast.expr) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute) and (head := _dotted(node.value)) is not None:
+        return f"{head}.{node.attr}"
+    return None
+
+
+def _builds_check(node: ast.AST, names: set[str], modules: set[str]) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    if isinstance(node.func, ast.Name):
+        return node.func.id in names
+    return isinstance(node.func, ast.Attribute) and node.func.attr == "Check" and _dotted(node.func.value) in modules
+
+
 def constructions(directory: Path = GATE_DIR) -> list[Construction]:
-    """Every ``Check(...)`` under ``directory``: its ``name=`` when that is a string literal, else the building function."""
+    """Every ``Check(...)`` under ``directory`` (bare, aliased on import or through the verdict module): its ``name=`` when
+    that is a string literal, else the building function."""
     found: list[Construction] = []
     for path in sorted(directory.glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
+        names, modules = _check_spellings(tree)
         parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
         for node in ast.walk(tree):
-            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "Check"):
+            if not (isinstance(node, ast.Call) and _builds_check(node, names, modules)):
                 continue
             name = next((k.value for k in node.keywords if k.arg == "name"), None)
             if isinstance(name, ast.Constant) and isinstance(name.value, str):
