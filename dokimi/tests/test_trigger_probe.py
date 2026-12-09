@@ -19,6 +19,7 @@ from dokimi.external.trigger_set import TriggerQuery
 from dokimi.harnesses import trigger_probe as tp
 from dokimi.harnesses.agent_sandbox import solver_cli_flags
 from dokimi.harnesses.payload_audit import audit_payload, markers_for
+from tests.loader_path import LOADER_VARS, needs_the_loader_path, posix_stand_in
 
 
 def _catalog(tmp_path: Path) -> Path:
@@ -142,6 +143,17 @@ def test_run_query_stages_a_clean_repo_whose_path_names_no_experiment(tmp_path):
     assert seen["skills"] == ["io-read", "sum-fast"]
     assert audit_payload(str(seen["cwd"]), markers_for()) == []
     assert not seen["cwd"].exists()  # cleaned up
+
+
+@posix_stand_in
+def test_the_agent_keeps_the_loader_path_for_the_python_it_starts(tmp_path):
+    # a setup-python interpreter on the agent's PATH finds libpython through it (#1616): here the agent is one
+    lib, stream = str(tmp_path / "lib"), tmp_path / "stream.jsonl"
+    stream.write_text(_stream(["io-read"]), encoding="utf-8")
+    claude = needs_the_loader_path(tmp_path / "claude", lib, f'cat "{stream}"')
+    r = tp.run_query("read a csv", _catalog(tmp_path), tp.ProbeConfig(claude=str(claude)),
+                     source_env={"PATH": "/usr/bin:/bin", **dict.fromkeys(LOADER_VARS, lib)})
+    assert r["error"] is None and r["skill"]["first_turn_loaded"] == ["io-read"]
 
 
 def test_out_of_turns_without_a_skill_is_no_trigger_not_a_failure(tmp_path):

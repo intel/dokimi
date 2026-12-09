@@ -8,6 +8,7 @@ the cell's error, not a cell whose exit code is the reward."""
 
 from __future__ import annotations
 
+import errno
 import ntpath
 import os
 import posixpath
@@ -20,7 +21,7 @@ from dokimi.harnesses import command, load_task
 from dokimi.harnesses.benchflow import remove_rollout_containers, rollout_dirs, rollout_results
 from dokimi.harnesses.command import _command_verdict, _reward_files, read_harbor_job
 from dokimi.harnesses.registry import create_harness
-from dokimi.harnesses.rollouts import cannot_list, look_for_rollouts
+from dokimi.harnesses.rollouts import cannot_list, look_for_rollouts, unreadable_or
 from dokimi.process import FakeRunner, reply
 from tests.test_benchflow_harness import _Bench, _task
 
@@ -238,6 +239,52 @@ def test_the_rollout_lookup_gives_the_error_with_no_result_and_no_attempt(jobs: 
     assert look_for_rollouts(jobs) == ([jobs / "j1" / "t__abc" / "result.json"], 1, None)
     with unlistable(jobs):
         assert look_for_rollouts(jobs) == ([], 0, f"benchflow: cannot list {jobs}: Permission denied")
+
+
+def test_a_dangling_result_link_stays_listed_with_the_other_rollouts_of_its_job(jobs: Path):
+    (jobs / "j1" / "t__bad").mkdir()
+    (jobs / "j1" / "t__bad" / "result.json").symlink_to(jobs / "gone.json")
+    (jobs / "j1" / "t__ok").mkdir()
+    (jobs / "j1" / "t__ok" / "result.json").symlink_to(jobs / "j1" / "t__abc" / "result.json")
+    found, attempts, error = look_for_rollouts(jobs)
+    assert error is None and attempts == 3
+    assert sorted(p.parent.name for p in found) == ["t__abc", "t__bad", "t__ok"]
+
+
+def test_a_benchflow_cell_names_a_result_link_it_cannot_read(tmp_path: Path):
+    def bench(cmd, cwd):
+        jobs = Path(cmd[cmd.index("--jobs-dir") + 1])
+        (jobs / "j1" / "sb-task__0").mkdir(parents=True)
+        (jobs / "j1" / "sb-task__0" / "result.json").symlink_to(jobs / "gone.json")
+        return 0, "", ""
+
+    task = load_task(_task(tmp_path))
+    res = create_harness("benchflow:claude-agent-acp", runner=_Bench(bench)).run(task, model="m", output_dir=tmp_path / "o")
+    link = tmp_path / "o" / "jobs" / "j1" / "sb-task__0" / "result.json"
+    assert res.reward is None and res.metrics["n_attempts"] == 1
+    assert res.metrics["error"] == f"benchflow: cannot read {link}: {os.strerror(errno.ENOENT)}"
+
+
+def test_a_readable_result_gives_the_message_asked_for_and_a_pipe_is_not_waited_on(tmp_path: Path):
+    plain = tmp_path / "result.json"
+    plain.write_text("{}")
+    assert unreadable_or(plain, "other") == "other"
+    pipe = tmp_path / "pipe.json"
+    os.mkfifo(pipe)
+    assert unreadable_or(pipe, "other") == "other"
+
+
+def test_a_read_error_is_worded_with_the_file_it_names_else_the_one_asked_for_and_its_reason(monkeypatch):
+    def refuse(error):
+        def opener(path, flags):
+            raise error
+
+        monkeypatch.setattr(os, "open", opener)
+
+    refuse(PermissionError(13, "Permission denied", "/x/other.json"))
+    assert unreadable_or(Path("/x/result.json"), "o") == "benchflow: cannot read /x/other.json: Permission denied"
+    refuse(OSError("boom"))
+    assert unreadable_or(Path("/x/result.json"), "o") == "benchflow: cannot read /x/result.json: boom"
 
 
 def test_a_listing_error_names_its_directory_else_the_one_asked_for_and_gives_its_reason():

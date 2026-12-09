@@ -46,7 +46,7 @@ from dokimi import docker_cmd, process
 from .command import clear_run_dir
 from .harbor_export import harbor_view
 from .models import HarnessResult, OperationRecord, PreflightError
-from .rollouts import look_for_rollouts, rollout_dirs, rollout_results  # noqa: F401 - rollout_results: re-exported
+from .rollouts import look_for_rollouts, rollout_dirs, rollout_results, unreadable_or  # noqa: F401 - rollout_results: re-exported
 from .tasks import TaskSpec
 
 SKILL_MODE_NO_SKILL = "no-skill"
@@ -232,7 +232,7 @@ class BenchflowHarness:
             # No rollout verdict at all (bench crashed before writing one, or
             # timed out): missing data, which the runner keeps out of McNemar.
             if result_path:
-                metrics["error"] = f"BenchFlow result.json has no rewards.reward (exit {returncode})"
+                metrics["error"] = unreadable_or(result_path, f"BenchFlow result.json has no rewards.reward (exit {returncode})")
             else:
                 # bench failed before writing a rollout (a rubric it rejects, a
                 # bad task, its own hard deadline): its stderr says why.
