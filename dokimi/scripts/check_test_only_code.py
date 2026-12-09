@@ -27,6 +27,9 @@ import tokenize
 from collections import Counter, defaultdict
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ratchet_common import py_files  # noqa: E402 - scripts/ is not a package; the shared helpers are imported by path
+
 REPO_ROOT_DEFAULT = Path(__file__).resolve().parents[2]  # dokimi/scripts/ -> repo root
 PROD_DIRS = ("dokimi/dokimi", "dokimi/scripts", "ci", "actions", ".agent-eval")
 PROD_FILES = ("dokimi/cli.py",)
@@ -40,7 +43,7 @@ REGISTRY_DECORATORS = {"register", "fixture", "hookimpl", "lru_cache", "cache", 
 def _py_files(root: Path, dirs, files=()):
     out = [root / f for f in files if (root / f).exists()]
     for d in dirs:
-        out += sorted((root / d).rglob("*.py"))
+        out += py_files(root / d)
     return out
 
 
@@ -70,7 +73,7 @@ def _definitions(root: Path) -> tuple[dict[str, list[tuple[str, int]]], set[str]
     """Public, undecorated module-level functions of the package, and the names its ``__all__`` lists."""
     defs: dict[str, list[tuple[str, int]]] = defaultdict(list)
     exported: set[str] = set()
-    for p in sorted((root / "dokimi" / "dokimi").rglob("*.py")):
+    for p in py_files(root / "dokimi" / "dokimi"):
         try:
             tree = ast.parse(p.read_text(encoding="utf-8"))
         except SyntaxError:
@@ -124,7 +127,7 @@ def find(root: Path, skip: tuple[Path, ...] = ()) -> list[str]:
     defs, exported = _definitions(root)
     prod_names = {p.relative_to(root).as_posix(): _names_in_code(p) for p in _py_files(root, PROD_DIRS, PROD_FILES)}
     test_names: Counter = Counter()
-    for p in sorted((root / "dokimi" / "tests").rglob("*.py")):
+    for p in py_files(root / "dokimi" / "tests"):
         test_names.update(_names_in_code(p))
     doc_words = _doc_words(root, skipped)
     out = []
@@ -162,7 +165,11 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if (args.init or args.update) and args.baseline.is_symlink():  # the write would go through it to another file
         ap.error(f"{args.baseline} is a symlink; a baseline must be a regular file")
-    found = find(args.root, skip=(args.baseline,))
+    try:
+        found = find(args.root, skip=(args.baseline,))
+    except OSError as e:  # a partial scan must not be checked against, or written as, a baseline
+        print(f"::error::{BASELINE_NAME}: cannot scan {args.root}: {e}", file=sys.stderr)
+        return 2
     if args.init and args.baseline.exists():
         ap.error(f"{args.baseline} exists; --init is only for a ratchet with no baseline yet, use --update")
     if args.update and not args.baseline.exists():

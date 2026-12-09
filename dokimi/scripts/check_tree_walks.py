@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ratchet_common import ratchet_main  # noqa: E402 - scripts/ is not a package; the shared ratchet is imported by path
+from ratchet_common import py_files, ratchet_main, waived_lines  # noqa: E402 - scripts/ is not a package; the shared ratchet is imported by path
 
 WHAT = {
     "walk": "This folder scan skips a folder it cannot open without saying so",
@@ -51,7 +51,7 @@ def _has_onerror(call: ast.Call) -> bool:
 
 def sites(path: Path) -> list[tuple[int, str]]:
     text = path.read_text(encoding="utf-8")
-    lines = text.splitlines()
+    waived = waived_lines(text, WAIVER)
     out: list[tuple[int, str]] = []
     for node in ast.walk(ast.parse(text)):
         if isinstance(node, ast.Call):
@@ -67,13 +67,13 @@ def sites(path: Path) -> list[tuple[int, str]]:
             if len(body) == 1 and isinstance(body[0], ast.Raise) and isinstance(body[0].exc, ast.Name) \
                     and body[0].exc.id == arg and path.name != "files.py":
                 out.append((node.lineno, "callback"))
-    return [(n, k) for n, k in out if not WAIVER.search(lines[n - 1])]
+    return [(n, k) for n, k in out if n not in waived]
 
 
 def scan(root: Path) -> dict[str, list[tuple[int, str]]]:
     pkg = root / "dokimi"
     found = {}
-    for p in sorted(pkg.rglob("*.py")):
+    for p in py_files(pkg):
         s = sites(p)
         if s:
             found[p.relative_to(root).as_posix()] = s

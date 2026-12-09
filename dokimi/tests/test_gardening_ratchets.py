@@ -564,3 +564,129 @@ def test_a_stale_entry_reaches_the_report_as_stale(tmp_path, monkeypatch):
                            ["--root", str(tmp_path), "--baseline", str(base)]) == 1
     rows = json.loads((tmp_path / "out" / "x.json").read_text())["new"]
     assert [r["baseline"] for r in rows if r["baseline"]] == ["stale"]
+
+
+def test_a_waiver_in_a_string_does_not_waive_a_parse_or_a_walk(tmp_path):
+    src = 'import json, os\ndef f(text, root):\n    try:\n        json.loads(text); label = "# deep-ok: example"\n' \
+          '    except ValueError:\n        pass\n    return os.walk(root / "# walk-ok: example")\n'
+    path = _write(tmp_path / "m.py", src)
+    assert deep.sites(path) == [4]
+    assert walks.sites(path) == [(7, "walk")]
+
+
+def test_a_waiver_comment_still_waives(tmp_path):
+    src = 'import json, os\ndef f(text, root):\n    try:\n        json.loads(text)  # deep-ok: a cache\n' \
+          '    except ValueError:\n        pass\n    return os.walk(root)  # walk-ok: our own tree\n'
+    path = _write(tmp_path / "m.py", src)
+    assert deep.sites(path) == []
+    assert walks.sites(path) == []
+
+
+def test_cross_imports_reads_a_dotted_import_of_a_nested_package_and_a_suffix_module(tmp_path):
+    _write(tmp_path / "tests" / "unit" / "__init__.py", "")
+    _write(tmp_path / "tests" / "unit" / "test_helper.py", "def helper(): return 1\n")
+    _write(tmp_path / "tests" / "probe_test.py", "def helper(): return 1\n")
+    _write(tmp_path / "tests" / "test_consumer.py", """\
+        from unit.test_helper import helper
+        from probe_test import helper
+        import unit.test_helper
+        from vendor.unit.test_helper import helper
+    """)
+    assert [line for line, _ in cross.count(tmp_path)["tests/test_consumer.py"]] == [1, 2, 3]
+
+
+def test_a_directory_that_cannot_be_listed_aborts_the_scan(tmp_path, monkeypatch, capsys):
+    _write(tmp_path / "dokimi" / "sub" / "m.py", "import os\nos.walk('x')\n")
+    real = rc.os.walk
+
+    def walk(top, onerror=None, **kw):
+        if onerror is not None and Path(top) == tmp_path / "dokimi":
+            onerror(PermissionError(13, "Permission denied", str(tmp_path / "dokimi" / "sub")))
+        return real(top, onerror=onerror, **kw)
+
+    monkeypatch.setattr(rc.os, "walk", walk)
+    with pytest.raises(PermissionError):
+        walks.scan(tmp_path)
+    with pytest.raises(PermissionError):
+        deep.scan(tmp_path)
+    baseline = tmp_path / "b.json"
+    baseline.write_text('{"dokimi/sub/m.py": 1}\n')
+    assert walks.main(["--root", str(tmp_path), "--baseline", str(baseline), "--update"]) == 2
+    assert baseline.read_text() == '{"dokimi/sub/m.py": 1}\n'
+    assert "cannot scan" in capsys.readouterr().err
+
+
+def test_a_folder_that_cannot_be_entered_is_not_an_empty_one(tmp_path, monkeypatch):
+    # from Python 3.14 ``Path.is_dir()`` answers False for a folder it may not enter; simulate it on every version
+    locked = tmp_path / "dokimi"
+    locked.mkdir()
+    real_stat = rc.os.stat
+
+    def stat(p, *a, **kw):
+        if Path(p) == locked:
+            raise PermissionError(13, "Permission denied", str(p))
+        return real_stat(p, *a, **kw)
+
+    monkeypatch.setattr(Path, "is_dir", lambda self, **kw: False)
+    monkeypatch.setattr(rc.os, "stat", stat)
+    with pytest.raises(PermissionError):
+        rc.py_files(locked)
+    assert rc.py_files(tmp_path / "missing") == []
+
+
+def test_test_only_code_reports_an_unlistable_folder_and_exits_2(tmp_path, monkeypatch, capsys):
+    _only_tree(tmp_path)
+    baseline = tmp_path / "b.txt"
+    baseline.write_text("# header\n")
+
+    def fail(root, skip=()):
+        raise PermissionError(13, "Permission denied", str(root / "dokimi" / "dokimi" / "sub"))
+
+    monkeypatch.setattr(only, "find", fail)
+    assert only.main(["--root", str(tmp_path), "--baseline", str(baseline), "--update"]) == 2
+    assert baseline.read_text() == "# header\n"
+    assert "cannot scan" in capsys.readouterr().err
+
+
+def test_cross_imports_reads_a_sibling_test_folder_pytest_puts_on_the_path(tmp_path):
+    # tests/feature/ has no __init__.py, so pytest puts it on sys.path: ``unit`` is its regular package
+    _write(tmp_path / "tests" / "feature" / "test_discovery.py", "")
+    _write(tmp_path / "tests" / "feature" / "unit" / "__init__.py", "")
+    _write(tmp_path / "tests" / "feature" / "unit" / "test_helper.py", "X = 1\n")
+    _write(tmp_path / "tests" / "test_consumer.py", "from unit.test_helper import X\n")
+    assert [line for line, _ in cross.count(tmp_path)["tests/test_consumer.py"]] == [1]
+
+
+def test_cross_imports_ignores_a_regular_package_that_wins_over_a_test_namespace_folder(tmp_path):
+    # the project folder is on sys.path: ``unit`` there is a regular package and beats the plain folder tests/unit/
+    _write(tmp_path / "unit" / "__init__.py", "")
+    _write(tmp_path / "unit" / "test_helper.py", "X = 1\n")
+    _write(tmp_path / "tests" / "unit" / "test_helper.py", "X = 2\n")
+    _write(tmp_path / "tests" / "test_consumer.py", "from unit.test_helper import X\n")
+    assert "tests/test_consumer.py" not in cross.count(tmp_path)
+
+
+def test_cross_imports_follows_a_dotted_path_one_name_at_a_time(tmp_path):
+    # unit/ is a plain folder in both the project folder and tests/; unit/sub/ is a regular package only at the root
+    _write(tmp_path / "unit" / "sub" / "__init__.py", "")
+    _write(tmp_path / "unit" / "sub" / "test_helper.py", "X = 1\n")
+    _write(tmp_path / "tests" / "unit" / "sub" / "test_helper.py", "X = 2\n")
+    _write(tmp_path / "tests" / "test_consumer.py", "from unit.sub.test_helper import X\n")
+    assert "tests/test_consumer.py" not in cross.count(tmp_path)
+
+
+def test_cross_imports_does_not_search_the_folder_of_a_file_in_a_package(tmp_path):
+    # pytest imports tests/feature/test_consumer.py as feature.test_consumer and puts only tests/ on sys.path
+    _write(tmp_path / "unit" / "__init__.py", "")
+    _write(tmp_path / "unit" / "test_helper.py", "X = 1\n")
+    _write(tmp_path / "tests" / "feature" / "__init__.py", "")
+    _write(tmp_path / "tests" / "feature" / "unit" / "__init__.py", "")
+    _write(tmp_path / "tests" / "feature" / "unit" / "test_helper.py", "X = 2\n")
+    _write(tmp_path / "tests" / "feature" / "test_consumer.py", "from unit.test_helper import X\n")
+    assert "tests/feature/test_consumer.py" not in cross.count(tmp_path)
+
+
+def test_a_py_file_with_an_upper_case_suffix_is_scanned_where_the_file_system_ignores_case(tmp_path, monkeypatch):
+    path = _write(tmp_path / "dokimi" / "module.PY", "import os\nos.walk('.')\n")
+    monkeypatch.setattr(rc.os.path, "normcase", lambda n: n.lower())  # what ntpath does on Windows
+    assert path in rc.py_files(tmp_path / "dokimi")

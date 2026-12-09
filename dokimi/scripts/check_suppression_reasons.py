@@ -20,7 +20,7 @@ import tokenize
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ratchet_common import ratchet_main  # noqa: E402 - scripts/ is not a package; the shared ratchet is imported by path
+from ratchet_common import py_files, ratchet_main  # noqa: E402 - scripts/ is not a package; the shared ratchet is imported by path
 
 # codes separated by commas and/or spaces, as ruff reads them (``F401, F811`` or ``F401 F811``)
 _CODES = r"[A-Z][A-Z0-9]*(?:(?:\s*,\s*|\s+)[A-Z][A-Z0-9]*)*"
@@ -59,7 +59,7 @@ def bare(path: Path) -> list[int]:
 def scan(root: Path) -> dict[str, list[int]]:
     found = {}
     for sub in ("dokimi", "tests", "scripts"):
-        for p in sorted((root / sub).rglob("*.py")):
+        for p in py_files(root / sub):
             rel = p.relative_to(root).as_posix()
             if rel.startswith(SKIP):
                 continue

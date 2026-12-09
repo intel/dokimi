@@ -23,11 +23,14 @@ step summary and PR comment.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
+import tokenize
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
@@ -39,6 +42,37 @@ from check_growth import base_ref  # noqa: E402 - scripts/ is not a package; imp
 
 ANNOTATIONS_PER_CHECK = 5
 PROJECT_DIR = Path(__file__).resolve().parents[1].name  # annotation paths are relative to the repository root
+
+
+def py_files(top: Path) -> list[Path]:
+    """Every ``.py`` under ``top``, sorted (none when ``top`` is not a directory). A directory that cannot be listed raises its ``OSError``: ``rglob``
+    would skip it, and a scan of a smaller tree would pass, or ``--update`` would drop its baseline entries."""
+    found: list[Path] = []
+    try:  # not ``is_dir()``: from Python 3.14 it answers False for a folder it may not enter
+        is_dir = stat.S_ISDIR(os.stat(top).st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        is_dir = False  # nothing there to list (a tree without ``scripts/``), as ``rglob`` finds nothing
+    if not is_dir:
+        return found
+
+    def fail(error: OSError) -> None:
+        raise error
+
+    for folder, _dirs, names in os.walk(top, onerror=fail):
+        found += [Path(folder) / n for n in names if os.path.normcase(n).endswith(".py")]
+    return sorted(found)
+
+
+def waived_lines(text: str, waiver: re.Pattern[str]) -> set[int]:
+    """The lines whose own ``#`` comment matches ``waiver``. A string that reads like a waiver is not one."""
+    out: set[int] = set()
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type == tokenize.COMMENT and waiver.search(tok.string):
+                out.add(tok.start[0])
+    except (tokenize.TokenError, IndentationError):
+        pass
+    return out
 
 
 class BaselineError(Exception):
@@ -220,7 +254,11 @@ def ratchet_main(
     mode.add_argument("--update", action="store_true", help="lower or drop entries; never raises or adds one")
     mode.add_argument("--init", action="store_true", help="write the current counts (no baseline file yet)")
     args = ap.parse_args(argv)
-    found = scan(args.root)
+    try:
+        found = scan(args.root)
+    except OSError as e:  # a partial scan must not be checked against, or written as, a baseline
+        print(f"::error::{baseline_name}: cannot scan {args.root}: {e}", file=sys.stderr)
+        return 2
     if args.init or args.update:
         _write_baseline(ap, args, found)
         return 0

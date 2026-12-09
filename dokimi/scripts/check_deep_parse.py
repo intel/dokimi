@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ratchet_common import ratchet_main  # noqa: E402 - scripts/ is not a package; the shared ratchet is imported by path
+from ratchet_common import py_files, ratchet_main, waived_lines  # noqa: E402 - scripts/ is not a package; the shared ratchet is imported by path
 
 PARSERS = {("json", "loads"), ("json", "load"), ("yaml", "safe_load"), ("yaml", "load"), ("yaml", "full_load")}
 WAIVER = re.compile(r"#\s*deep-ok:\s*\S")
@@ -89,7 +89,7 @@ def sites(path: Path) -> list[int]:
     even when an outer one does not, and a ``try`` around a ``def`` does not protect its body at run time
     (it does protect the def's decorators and defaults, and a class body)."""
     text = path.read_text(encoding="utf-8")
-    lines = text.splitlines()
+    waived = waived_lines(text, WAIVER)
     found: set[int] = set()
     tree = ast.parse(text)
     bound = [n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del))]
@@ -101,7 +101,7 @@ def sites(path: Path) -> list[int]:
 
     def visit(node: ast.AST, in_try: bool, protected: bool) -> None:
         if isinstance(node, ast.Call) and _call_name(node) in PARSERS and in_try and not protected \
-                and not WAIVER.search(lines[node.lineno - 1]):
+                and node.lineno not in waived:
             found.add(node.lineno)
         now = _runs_now(node)
         if now is not None:
@@ -126,7 +126,7 @@ def sites(path: Path) -> list[int]:
 
 def scan(root: Path) -> dict[str, list[int]]:
     out = {}
-    for p in sorted((root / "dokimi").rglob("*.py")):
+    for p in py_files(root / "dokimi"):
         s = sites(p)
         if s:
             out[p.relative_to(root).as_posix()] = s
