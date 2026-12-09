@@ -11,10 +11,6 @@
 # A group that stays by design has a `# kept:` line under its header, with the reason.
 # Rows are ordered by reader, kind, then place (the container, `indent`, `pair`), so a group can be triaged at once.
 
-# novelty.routing.headings_as_queries | h2-h3-missed | top: 2 rows
-novelty.routing.headings_as_queries | top:setext2 | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | top:setext2_two_lines | 1 | h2-h3-missed
-
 # novelty.routing.headings_as_queries | h2-h3-missed | quote: 5 rows
 # kept: a heading inside a block quote is quoted text, not a section of the document.
 novelty.routing.headings_as_queries | quote:atx2 | 1 | h2-h3-missed
@@ -39,14 +35,6 @@ novelty.routing.headings_as_queries | ordered:atx_closed | 1 | h2-h3-missed
 novelty.routing.headings_as_queries | ordered:setext2 | 1 | h2-h3-missed
 novelty.routing.headings_as_queries | ordered:setext2_two_lines | 1 | h2-h3-missed
 
-# novelty.routing.headings_as_queries | h2-h3-missed | bullet_after_paragraph: 5 rows
-# kept: a heading indented under a list item is the item's content, not a section of the document.
-novelty.routing.headings_as_queries | bullet_after_paragraph:atx2 | 3 | h2-h3-missed
-novelty.routing.headings_as_queries | bullet_after_paragraph:atx3 | 3 | h2-h3-missed
-novelty.routing.headings_as_queries | bullet_after_paragraph:atx_closed | 3 | h2-h3-missed
-novelty.routing.headings_as_queries | bullet_after_paragraph:setext2 | 3 | h2-h3-missed
-novelty.routing.headings_as_queries | bullet_after_paragraph:setext2_two_lines | 3 | h2-h3-missed
-
 # novelty.routing.headings_as_queries | h2-h3-missed | quote_in_bullet: 5 rows
 # kept: the block quote opens on a list marker's own line, and the reader takes that line as the item's text.
 novelty.routing.headings_as_queries | quote_in_bullet:atx2 | 1 | h2-h3-missed
@@ -55,70 +43,15 @@ novelty.routing.headings_as_queries | quote_in_bullet:atx_closed | 1 | h2-h3-mis
 novelty.routing.headings_as_queries | quote_in_bullet:setext2 | 1 | h2-h3-missed
 novelty.routing.headings_as_queries | quote_in_bullet:setext2_two_lines | 1 | h2-h3-missed
 
-# novelty.routing.headings_as_queries | h2-h3-missed | indent: 15 rows
-novelty.routing.headings_as_queries | indent1:atx2 | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | indent1:atx3 | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | indent1:atx_closed | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | indent1:setext2 | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | indent1:setext2_two_lines | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | indent2:atx2 | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | indent2:atx3 | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | indent2:atx_closed | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | indent2:setext2 | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | indent2:setext2_two_lines | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | indent3:atx2 | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | indent3:atx3 | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | indent3:atx_closed | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | indent3:setext2 | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | indent3:setext2_two_lines | 1 | h2-h3-missed
-
-# novelty.routing.headings_as_queries | h2-h3-missed | pair: 43 rows
-novelty.routing.headings_as_queries | pair:atx2+setext2:adjacent | 2 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:atx2+setext2:blank | 3 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:fence3+setext2:adjacent | 5 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:fence3+setext2:blank | 6 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:fence_tilde+setext2:adjacent | 4 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:fence_tilde+setext2:blank | 5 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:html_comment_lines+setext2:adjacent | 4 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:html_comment_lines+setext2:blank | 5 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:html_div+setext2:blank | 5 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:indented+setext2:adjacent | 3 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:indented+setext2:blank | 4 | h2-h3-missed
+# novelty.routing.headings_as_queries | h2-h3-missed | pair: 1 rows
+# kept: a link reference definition is read as a paragraph line, so a Setext heading right under it takes it into its title.
 novelty.routing.headings_as_queries | pair:link_reference+setext2:adjacent | 2 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:link_reference+setext2:blank | 3 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:para+setext2:adjacent | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:para+setext2:blank | 3 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext1+setext2:adjacent | 3 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext1+setext2:blank | 4 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+atx2:adjacent | 3 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+atx2:blank | 4 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+fence3:adjacent | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+fence3:blank | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+fence_tilde:adjacent | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+fence_tilde:blank | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+html_comment_lines:adjacent | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+html_comment_lines:blank | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+html_div:adjacent | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+html_div:blank | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+indented:adjacent | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+indented:blank | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+link_reference:adjacent | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+link_reference:blank | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+para:adjacent | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+para:blank | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+setext1:adjacent | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+setext1:blank | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+setext2:adjacent | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+setext2:adjacent | 3 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+setext2:blank | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+setext2:blank | 4 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+thematic_stars:adjacent | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:setext2+thematic_stars:blank | 1 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:thematic_stars+setext2:adjacent | 2 | h2-h3-missed
-novelty.routing.headings_as_queries | pair:thematic_stars+setext2:blank | 3 | h2-h3-missed
 
-# novelty.routing.headings_as_queries | not-a-heading-offered | pair: 1 rows
+# novelty.routing.headings_as_queries | not-a-heading-offered | pair: 3 rows
+# kept: an HTML block and a link reference definition are not modelled: a line right after an HTML tag line is read as Markdown, and a definition as a paragraph line.
 novelty.routing.headings_as_queries | pair:html_div+atx2:adjacent | Alpha beta | not-a-heading-offered
+novelty.routing.headings_as_queries | pair:html_div+setext2:adjacent | <div> inner text </div> Alpha beta | not-a-heading-offered
+novelty.routing.headings_as_queries | pair:link_reference+setext2:adjacent | [ref]: /url "title" Alpha beta | not-a-heading-offered
 
 # novelty.spans.segment | code-read-as-heading | bullet: 2 rows
 # kept: the block opens on a list marker's own line, and the reader takes that line as the item's text.
@@ -209,11 +142,13 @@ novelty.spans.segment | quote_in_bullet:indented_with_blank | 2 | code-read-as-t
 novelty.spans.segment | quote_in_bullet:indented_with_blank | 3 | code-read-as-text
 
 # novelty.spans.segment | code-read-as-text | indent: 3 rows
+# kept: indented code is four spaces or a tab at the start of the line; one to three spaces and a tab are not counted as four columns.
 novelty.spans.segment | indent1:indented_tab | 1 | code-read-as-text
 novelty.spans.segment | indent2:indented_tab | 1 | code-read-as-text
 novelty.spans.segment | indent3:indented_tab | 1 | code-read-as-text
 
 # novelty.spans.segment | code-read-as-text | pair: 6 rows
+# kept: indented code is read after a blank line or the end of a fence, heading or code block; right after a comment, a thematic break or a link reference definition it is read as text.
 novelty.spans.segment | pair:html_comment_lines+indented:adjacent | 4 | code-read-as-text
 novelty.spans.segment | pair:html_comment_lines+indented:adjacent | 5 | code-read-as-text
 novelty.spans.segment | pair:link_reference+indented:adjacent | 2 | code-read-as-text
@@ -332,6 +267,7 @@ novelty.spans.segment | ordered:fence_holds_atx2 | 2 | not-a-heading-read-as-hea
 novelty.spans.segment | ordered:fence_holds_heading | 2 | not-a-heading-read-as-heading
 
 # novelty.spans.segment | not-a-heading-read-as-heading | pair: 13 rows
+# kept: an HTML block and a link reference definition are not modelled: a line right after an HTML tag line is read as Markdown, and a definition as a paragraph line.
 novelty.spans.segment | pair:html_div+atx2:adjacent | 4 | not-a-heading-read-as-heading
 novelty.spans.segment | pair:html_div+setext1:adjacent | 1 | not-a-heading-read-as-heading
 novelty.spans.segment | pair:html_div+setext1:adjacent | 2 | not-a-heading-read-as-heading
@@ -347,6 +283,7 @@ novelty.spans.segment | pair:link_reference+setext1:adjacent | 1 | not-a-heading
 novelty.spans.segment | pair:link_reference+setext2:adjacent | 1 | not-a-heading-read-as-heading
 
 # novelty.spans.segment | prose-read-as-code | pair: 7 rows
+# kept: an HTML block is not modelled: a line right after an HTML tag line is read as Markdown.
 novelty.spans.segment | pair:html_div+fence3:adjacent | 4 | prose-read-as-code
 novelty.spans.segment | pair:html_div+fence3:adjacent | 5 | prose-read-as-code
 novelty.spans.segment | pair:html_div+fence3:adjacent | 6 | prose-read-as-code
@@ -356,6 +293,7 @@ novelty.spans.segment | pair:html_div+fence_tilde:adjacent | 5 | prose-read-as-c
 novelty.spans.segment | pair:html_div+fence_tilde:adjacent | 6 | prose-read-as-code
 
 # novelty.spans.segment | prose-read-as-comment | pair: 3 rows
+# kept: an HTML block is not modelled: a line right after an HTML tag line is read as Markdown.
 novelty.spans.segment | pair:html_div+html_comment_lines:adjacent | 4 | prose-read-as-comment
 novelty.spans.segment | pair:html_div+html_comment_lines:adjacent | 5 | prose-read-as-comment
 novelty.spans.segment | pair:html_div+html_comment_lines:adjacent | 6 | prose-read-as-comment
@@ -430,6 +368,7 @@ repos.l0.markdown.split | ordered:fence_tilde_holds_backticks | 4 | not-fenced-r
 repos.l0.markdown.split | quote_in_bullet:fence_tilde_holds_backticks | 4 | not-fenced-read-as-fenced
 
 # repos.l0.markdown.split | not-fenced-read-as-fenced | pair: 3 rows
+# kept: an HTML block is not modelled: a line right after an HTML tag line is read as Markdown.
 repos.l0.markdown.split | pair:html_div+fence3:adjacent | 5 | not-fenced-read-as-fenced
 repos.l0.markdown.split | pair:html_div+fence3:adjacent | 6 | not-fenced-read-as-fenced
 repos.l0.markdown.split | pair:html_div+fence_tilde:adjacent | 5 | not-fenced-read-as-fenced

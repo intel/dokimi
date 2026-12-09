@@ -298,7 +298,9 @@ formats do not read the key.
   `Dockerfile` or `docker-compose.yaml` are copied into `environment.workdir`,
   else the image's `WORKDIR`, else `/` (Harbor's
   `should_upload_environment_dir`). A top-level
-  `environment/skills` is left out, as it is left out of a build context.
+  `environment/skills` is left out, as it is left out of a build context. An `environment/` that cannot
+  be listed errors the cell (`metrics.error` is `ValueError: cannot list <dir>: <reason>`), after the
+  image is ready and the container started; the container is still removed.
 - `metrics.image` says which image ran: `{"source": "docker_image", "ref",
   "pulled", "id", "repo_digests"}` for a prebuilt one (the id and digests of what
   ran, since a tag moves), `{"source": "build", "ref"}` for a built one.
@@ -790,7 +792,9 @@ claude-agent-acp forwards those when the provider failed, with no model reply.
 Verdicts:
 
 - the verifier's reward, partial credit included (a 0.667 is kept as the
-  reward; `passed` needs `reward >= 1`);
+  reward; `passed` needs `reward >= 1`). The reward is a finite number from 0
+  to 1: another value (`NaN`, an infinity, a 7.5, a negative number) is no
+  reward, and the cell is an error that says which value it read;
 - an agent timeout after an attempt: 0, as for `docker-*`, whatever the
   verifier BenchFlow still runs after the timeout then does. A reward other
   than 0 it reads is kept as `metrics.reward_after_timeout`, not scored; a
@@ -1549,6 +1553,11 @@ repeat and a Wilson 95% interval for the checker pass rate. Exit 0 means all
 controls and sessions passed, 1 that at least one failed, 2 that input was
 invalid, and 3 that evidence was inconclusive without a failure.
 
+On Linux, a failed Codex tool operation and a failed checker trigger a
+separate namespace probe. A confirmed namespace failure makes the session
+inconclusive and keeps its metering and transcript. Re-test the classification
+with `pytest tests/test_agent_environment.py`.
+
 With `--json`, `cost.spent_usd` sums known session costs and `cost.priced`
 is false when any counted session lacks a price, or null when no calls were
 counted. `cost.calls` sums reported agent turns. When the turn count is
@@ -1593,3 +1602,40 @@ under `data.sessions` in JSON output.
 After changing the runner, run `pytest tests/test_agent_run.py` and repeat the
 archived replay for each profile. Check the historical score and the measured
 rubric coverage separately.
+
+### Measure a shipping helper
+
+Use `--arms base,assets` to run matched repeats with the baseline and with
+each shipping helper. Supply `--helper NAME=DIR` once per helper. Keep the
+helper out of the baseline task's `workspace/`.
+
+```bash
+dokimi agent run --tasks ./evals --agent claude-code=sonnet --agent codex=gpt \
+  --arms base,assets --helper docs=./helper-test --out-dir results/helpers --json
+```
+
+In host mode, a helper can overlay `workspace/` with the skill, `AGENTS.md`,
+or docs index in the location each agent discovers. For MCP, provide
+`claude-mcp.json` with a `mcpServers` object and `codex-mcp.toml` with a
+`mcp_servers` table. If the helper provides an MCP file, its sessions are
+inconclusive for any agent without its own MCP file, even when there is a workspace
+overlay. The run snapshots the overlay and MCP configuration before the sessions.
+For credentials, export a variable and reference it by
+name, for example with Codex `bearer_token_env_var = "DOCS_TOKEN"` or Claude
+`${DOCS_TOKEN}` in an authorization header. Missing or empty required variables
+are input errors before any session starts. A Claude reference with a default
+such as `${DOCS_TOKEN:-anonymous}` can use that default. Use a separate variable
+name for a helper credential that differs from the model-route credential.
+Conflicting values are input errors before any session starts. The treated agent
+receives the referenced variables. Baseline agents and checkers keep their own
+environments.
+
+`data.helpers` reports the Usage difference for each helper, agent and model.
+Each difference uses the same scored repeats on both sides. Evidence below
+70% matched rubric coverage is inconclusive. Every shipping helper needs
+a nonnegative difference on every measured agent. The helper gate uses the
+observed mean with zero tolerance. It exits 1 when no helper is declared or
+any measured difference is negative, even when the difference is small.
+The Wilson intervals describe session pass rates.
+`pytest tests/test_helper_effects.py` exercises overlay isolation and the
+helper gate.

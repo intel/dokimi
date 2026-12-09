@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import math
 import sys
@@ -18,25 +19,50 @@ from dokimi.files import InputError
 from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 
 DEFAULT_BUDGET = 0.10  # USD per scenario, for a harness whose invoke passes {budget}
+SKILL_REACH_KIND = "repo skill-reach"  # the cli_output.v1 kind of this leaf
 
 
 def cmd_repo_skill_reach(args: argparse.Namespace) -> None:
     """Skill-discovery probe: which skills one harness/version/model lists, from a fixture catalogue."""
+    from dokimi import cli_output
+    from dokimi.repos.skill_reach import format_table
+
     apply_preflight_flag(args)
+    profile, budget, capped, selected, digest = _resolve(args)
+    if args.dry_run:
+        _emit_plan(args, profile, budget, selected)
+        return
+    spend = f"at most ${budget:g} each" if capped else "no spend cap (the timeout bounds each run)"
+    print(f"{len(selected)} cases, {len(_scenario_ids(selected))} scenarios, {spend}", file=sys.stderr)
+    preflight_costs: list[float | None] = []
+    # --json: stdout holds only the one document, so the run's own lines go to stderr
+    try:
+        with cli_output.quiet_stdout() if args.json else contextlib.nullcontext():
+            payload, path, reason = _run(args, profile, selected, digest, budget, Path(args.out), preflight_costs)
+            if payload is not None and path is not None:
+                print(format_table(payload))
+                print(f"wrote {path}")
+    except InputError as exc:
+        if args.json and preflight_costs:
+            _emit_preflight_error(args, str(exc), preflight_costs)
+        raise
+    _emit_result(args, payload, path, reason, preflight_costs)
+
+
+def _scenario_ids(selected: list) -> list:
+    from dokimi.repos.skill_reach import scenario_ids
+
+    return scenario_ids(selected)
+
+
+def _resolve(args: argparse.Namespace):
+    """The profile, the cap and the selected cases, checked as typed: a usage error is an input error (exit 2)."""
     from dokimi.repos.harness_profile import ProfileError, load_profile
     from dokimi.repos.login_carry import LoginError, with_login
-    from dokimi.repos.sign_in import NotSignedIn
     from dokimi.repos.reach import ReachError
-    from dokimi.repos.skill_reach import (
-        SkillReachError,
-        format_table,
-        read_catalogue,
-        run_skill_reach,
-        save_skill_reach,
-        scenario_ids,
-    )
+    from dokimi.repos.skill_reach import SkillReachError, read_catalogue
 
-    try:  # the arguments as typed: a usage error
+    try:
         if args.budget is not None and (not math.isfinite(args.budget) or args.budget <= 0):
             raise SkillReachError(f"--max-usd-per-cell must be > 0, got {args.budget:g}")
         profile = with_login(load_profile(args.harness)) if args.carry_login else load_profile(args.harness)
@@ -55,32 +81,88 @@ def cmd_repo_skill_reach(args: argparse.Namespace) -> None:
         _refuse_what_a_run_would_refuse(args, profile, selected)
     except (ProfileError, LoginError, SkillReachError, ReachError) as exc:
         raise InputError(str(exc)) from exc
-    if args.dry_run:
-        argv = profile.argv(prompt="<ask>", model=args.model, tools="skills", max_turns=args.max_turns,
-                            budget_usd=budget, bin_path=args.bin)
-        print(json.dumps({"cases": [c.id for c in selected], "scenarios": [s for s, _ in scenario_ids(selected)],
-                          "argv": argv, "declared": profile.skills}, indent=2))
-        return
-    spend = f"at most ${budget:g} each" if capped else "no spend cap (the timeout bounds each run)"
-    print(f"{len(selected)} cases, {len(scenario_ids(selected))} scenarios, {spend}", file=sys.stderr)
-    out_dir = Path(args.out)
-    try:  # the run and the artifact: a missing work dir or an unwritable --out-dir is a diagnostic, not a traceback
+    return profile, budget, capped, selected, digest
+
+
+def _emit_plan(args: argparse.Namespace, profile, budget: float, selected: list) -> None:
+    from dokimi import cli_output
+
+    argv = profile.argv(prompt="<ask>", model=args.model, tools="skills", max_turns=args.max_turns,
+                        budget_usd=budget, bin_path=args.bin)
+    plan = {"cases": [c.id for c in selected], "scenarios": [s for s, _ in _scenario_ids(selected)],
+            "argv": argv, "declared": profile.skills}
+    if args.json:  # the per-scenario cap is not a pre-call refusal here, so no cap in the estimate
+        cli_output.emit_estimate(SKILL_REACH_KIND, plan, cap_usd=None)
+    else:
+        print(json.dumps(plan, indent=2))
+
+
+def _run(args: argparse.Namespace, profile, selected: list, digest: str, budget: float,
+         out_dir: Path, preflight_costs: list[float | None]) -> tuple[dict | None, Path | None, str | None]:
+    """Return available scenario data, the saved path and any failure reason."""
+    from dokimi.repos.harness_profile import ProfileError
+    from dokimi.repos.reach import ReachError
+    from dokimi.repos.sign_in import NotSignedIn
+    from dokimi.repos.skill_reach import SkillReachError, run_skill_reach, save_skill_reach
+
+    payload = None
+    completed_scenarios: list[dict] = []
+    try:  # a missing work dir or an unwritable --out-dir is a diagnostic, not a traceback
         payload = run_skill_reach(
             profile=profile, model=args.model, out_dir=out_dir, cases=selected,
-            catalogue=Path(args.catalogue) if args.catalogue else None, catalogue_sha256=digest, bin_path=args.bin,
-            work_dir=Path(args.work_dir) if args.work_dir else None, salt=args.salt,
+            catalogue=Path(args.catalogue) if args.catalogue else None, catalogue_sha256=digest,
+            bin_path=args.bin, work_dir=Path(args.work_dir) if args.work_dir else None, salt=args.salt,
             max_turns=args.max_turns, budget_usd=budget, timeout_s=args.timeout, keep=args.keep,
+            on_preflight_cost=preflight_costs.append if args.json else None,
+            on_scenario=completed_scenarios.append if args.json else None,
         )
-        path = save_skill_reach(payload, out_dir)
+        return payload, save_skill_reach(payload, out_dir), None
     except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no scenario run
         raise InputError(str(exc)) from exc
     except (ProfileError, SkillReachError, ReachError, OSError) as exc:
         print(f"✗ {exc}", file=sys.stderr)
+        if payload is None and completed_scenarios:
+            payload = {"partial": True, "scenarios": completed_scenarios}
+        return payload, None, str(exc)
+
+
+def _emit_result(args: argparse.Namespace, payload: dict | None, path: Path | None, reason: str | None,
+                 preflight_costs: list[float | None]) -> None:
+    from dokimi import artifacts, cli_output
+
+    spend = sum(cost or 0.0 for cost in preflight_costs)
+    calls = len(preflight_costs)
+    priced = None not in preflight_costs
+    if payload is not None:
+        scenarios = payload["scenarios"]
+        errored = sum(1 for s in scenarios if s["error"])
+        if errored and reason is None:
+            reason = f"{errored} scenario(s) errored"
+        total = payload.get("summary", {}).get("cost_usd")
+        spend += sum(row.get("cost_usd") or 0.0 for row in scenarios) if total is None else total
+        calls += len(scenarios)
+        priced = priced and all(row.get("cost_usd") is not None for row in scenarios)
+    if args.json:
+        partial = bool(payload and payload.get("partial"))
+        data = artifacts.stamp("skill_discovery", payload) if payload is not None and not partial else payload
+        status = "partial" if partial else "failed" if reason is not None else "complete"
+        cli_output.emit_leaf(
+            SKILL_REACH_KIND, data, status=status,
+            reason=reason, cost=cli_output.cost_of(spent_usd=spend, calls=calls, priced=priced if calls else None),
+            artifacts={"out": str(path)} if path is not None else None,
+        )
+    if reason is not None:
         sys.exit(EXIT_FAILURE)
-    print(format_table(payload))
-    print(f"wrote {path}")
-    if any(s["error"] for s in payload["scenarios"]):
-        sys.exit(EXIT_FAILURE)
+
+
+def _emit_preflight_error(args: argparse.Namespace, message: str, preflight_costs: list[float | None]) -> None:
+    from dokimi import cli_output
+
+    next_steps = cli_output.input_help_steps(cli_output.input_help_argv(args))
+    cost = cli_output.cost_of(spent_usd=sum(value or 0.0 for value in preflight_costs),
+                              calls=len(preflight_costs), priced=None not in preflight_costs)
+    cli_output.emit_leaf(SKILL_REACH_KIND, None, status="failed", reason=message,
+                         error=cli_output.error_object("input", message), cost=cost, next_steps=next_steps)
 
 
 def _refuse_what_a_run_would_refuse(args: argparse.Namespace, profile, selected: list) -> None:
@@ -138,5 +220,7 @@ def add_skill_reach_parser(repo_sub, positive_int) -> None:
     skill_p.add_argument("--carry-login", action="store_true", dest="carry_login", help=cli_flags.CARRY_LOGIN_HELP)
     skill_p.add_argument("--dry-run", action="store_true", dest="dry_run",
                          help="Print the cases, scenarios and argv; run nothing")
+    cli_flags.add(skill_p, "output", "--json", action="store_true",
+                  help="Print cli_output.v1 on stdout (the plan under data for --dry-run, else the payload)")
     add_preflight_flag(skill_p)
-    skill_p.set_defaults(func=cmd_repo_skill_reach)
+    skill_p.set_defaults(func=cmd_repo_skill_reach, emits_cli_output=True, cli_kind=SKILL_REACH_KIND)

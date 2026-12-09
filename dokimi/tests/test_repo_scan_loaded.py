@@ -173,12 +173,13 @@ def test_a_rule_stays_checked_when_claude_local_md_links_to_the_same_file(tmp_pa
     assert _fails(payload) == {(".claude/rules/x.md", "src/gone_shared.py"), ("CLAUDE.local.md", "src/gone_shared.py")}
 
 
-def test_a_default_scan_does_not_check_skills(tmp_path, capsys):
+def test_a_default_scan_checks_a_skill(tmp_path, capsys):
+    """#1739: the default is every instruction file `repo inspect` lists, a Claude Code skill included."""
     root = _write(tmp_path / "r", {"src/real.py": "x = 1\n", "CLAUDE.md": "# guidance\n",
                                    ".claude/skills/s/SKILL.md": "Run `src/gone_skill.py`.\n"})
     payload = _scan(capsys, str(root))
-    assert payload["files"] == ["CLAUDE.md"]
-    assert _fails(payload) == set()
+    assert payload["files"] == [".claude/skills/s/SKILL.md", "CLAUDE.md"]
+    assert _fails(payload) == {(".claude/skills/s/SKILL.md", "src/gone_skill.py")}
 
 
 def test_guidance_frontmatter_is_still_scanned(tmp_path, capsys):

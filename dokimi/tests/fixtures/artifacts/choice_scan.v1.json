@@ -1,0 +1,28 @@
+{
+  "schema_version": "choice_scan.v1",
+  "product": "Example Toolkit",
+  "observed_at": "2026-12-02T00:00:00Z",
+  "scores": {
+    "training": {
+      "status": "COMPLETE",
+      "choice": 10.0,
+      "answers": 1,
+      "planned": 1,
+      "coverage": 1.0,
+      "counts": {"recall": 1, "rank": 1, "current": 1, "no_retired": 1}
+    },
+    "web": {
+      "status": "NOT RUN",
+      "choice": null,
+      "answers": 0,
+      "planned": 0,
+      "coverage": 0.0,
+      "counts": {"recall": 0, "rank": 0, "current": 0, "no_retired": 0}
+    }
+  },
+  "answers": [
+    {"id": "test-training-answer", "question": "first-install", "mode": "training", "status": "COMPLETE",
+     "answer": "Use Example Toolkit. Install the current wheel.",
+     "checks": {"recall": true, "rank": true, "current": true, "no_retired": true}}
+  ]
+}

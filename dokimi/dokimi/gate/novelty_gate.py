@@ -21,6 +21,7 @@ from __future__ import annotations
 from typing import Any
 
 from dokimi.gate.verdict import Check, Verdict
+from dokimi.measure import is_finite
 from dokimi.metrics.bundle_coverage import COVERAGE_BASES, Coverage
 
 # ── Thresholds (override per call) ────────────────────────────────────────────
@@ -141,6 +142,38 @@ def uncleared_conflicts(artifact: dict, thresholds: dict[str, Any] | None = None
     if not categories or categories.get("harmful_conflicting", 0):
         return None
     return _conflict_reading(artifact, {**DEFAULTS, **(thresholds or {})})[3]
+
+
+def _probe_wording_check(probe_stats: dict, malformed: Any, ceiling: float) -> Check:
+    """``probe_wording_fidelity`` over a run that generated wordings: the worst of the aggregate and each kind's rate.
+
+    A rate that is not a finite number (NaN compares false with every ceiling, and ``max`` keeps its first
+    argument over a NaN) is a failed check with no value, naming the rate: it cannot be read as a pass.
+    """
+    rows = [(kind, row.get("malformed_rate", 0.0)) for kind, row in (probe_stats.get("by_kind") or {}).items()]
+    unreadable = [(kind, rate) for kind, rate in [("the aggregate", malformed), *rows] if not is_finite(rate)]
+    if unreadable:
+        kind, rate = unreadable[0]
+        where = kind if kind == "the aggregate" else f"kind {kind}"
+        return Check(
+            name="probe_wording_fidelity", passed=False, value=None, threshold=ceiling,
+            message=f"the malformed rate of {where} is {rate!r}, not a finite number: the check cannot be read",
+        )
+    worst = max(rows, key=lambda pair: pair[1], default=("", malformed))
+    # The aggregate counts too: a record whose per-kind rows are missing or
+    # inconsistent used to pass on `0.0` while the message quoted 90%.
+    judged = max(worst[1], malformed)
+    return Check(
+        name="probe_wording_fidelity",
+        passed=judged <= ceiling,
+        value=round(judged, 4), threshold=ceiling,
+        message=(
+            f"{malformed:.0%} of generated probe wordings were dropped as malformed "
+            f"(worst kind: {worst[0] or 'n/a'} at {worst[1]:.0%}); those atoms were probed by "
+            "fewer kinds than the run's budget implies. The check is mechanical, so this is "
+            "a floor on corruption, not a wording-quality score"
+        ),
+    )
 
 
 def evaluate_novelty(artifact: dict, thresholds: dict[str, Any] | None = None) -> Verdict:
@@ -387,25 +420,7 @@ def evaluate_novelty(artifact: dict, thresholds: dict[str, Any] | None = None) -
             ),
         ))
     else:
-        worst = max(
-            ((kind, row.get("malformed_rate", 0.0))
-             for kind, row in (probe_stats.get("by_kind") or {}).items()),
-            key=lambda pair: pair[1], default=("", malformed),
-        )
-        # The aggregate counts too: a record whose per-kind rows are missing or
-        # inconsistent used to pass on `0.0` while the message quoted 90%.
-        judged = max(worst[1], malformed)
-        checks.append(Check(
-            name="probe_wording_fidelity",
-            passed=judged <= cfg["max_probe_malformed_rate"],
-            value=round(judged, 4), threshold=cfg["max_probe_malformed_rate"],
-            message=(
-                f"{malformed:.0%} of generated probe wordings were dropped as malformed "
-                f"(worst kind: {worst[0] or 'n/a'} at {worst[1]:.0%}); those atoms were probed by "
-                "fewer kinds than the run's budget implies. The check is mechanical, so this is "
-                "a floor on corruption, not a wording-quality score"
-            ),
-        ))
+        checks.append(_probe_wording_check(probe_stats, malformed, cfg["max_probe_malformed_rate"]))
 
     # ── 3d. Do an atom's probe kinds agree, or is the outcome a wording? ────
     agreement_block = ((artifact.get("items") or {}).get("kind_agreement") or {})

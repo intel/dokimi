@@ -324,6 +324,10 @@ def check_sampling_support(config: ArmsRunConfig) -> ArmsRunConfig:
     return config
 
 
+SAMPLING_PROBE_PROMPT = "Reply with OK."
+SAMPLING_PROBE_REPLY_TOKENS = 16
+
+
 @functools.lru_cache(maxsize=None)
 def probe_sampling(model: str, provider: str, temperature, seed) -> None:
     """One short real call with the requested sampling, so a value the provider
@@ -333,8 +337,8 @@ def probe_sampling(model: str, provider: str, temperature, seed) -> None:
     from dokimi.llm import llm_call_with_usage
 
     try:
-        llm_call_with_usage("Reply with OK.", model=model, provider=provider,
-                            max_tokens=16, temperature=temperature, seed=seed)
+        llm_call_with_usage(SAMPLING_PROBE_PROMPT, model=model, provider=provider,
+                            max_tokens=SAMPLING_PROBE_REPLY_TOKENS, temperature=temperature, seed=seed)
     except Exception as exc:
         # litellm's own table refused the value while building the request, so nothing was sent.
         # Matched by class name, as dokimi.llm.is_retryable does.

@@ -42,13 +42,14 @@ def reach_findings(payload: dict[str, Any], tree: RepoTree, profile) -> list[dic
     via_unprobed = _via_unprobed(tree, profile, payload)
     # a scenario that answered in prose may under-report: its not_loaded cells are no observation (conformance.cells_of)
     prose = {s["id"] for s in payload["scenarios"] if (s.get("prose") or 0) > PROSE_LIMIT}
+    confirmed_prose = _confirmed_prose(payload)
     grouped: dict[tuple[str, str], list[str]] = {}
     for run in receipt["receipts"]:
         scenario = run["run_id"].removeprefix(f"{payload['salt']}:")
         for source in run["sources"]:
             if source.get("alias_of"):  # a link's cell is its target's
                 continue
-            if scenario in prose and source["observed"] == "not_loaded":
+            if source["observed"] == "not_loaded" and (scenario in prose or (source["path"], scenario) in confirmed_prose):
                 continue
             kind = _kind(source["expected"], source["observed"], when_of.get(source["path"]))
             if kind == "missing" and source["path"] in via_unprobed:
@@ -63,6 +64,15 @@ def reach_findings(payload: dict[str, Any], tree: RepoTree, profile) -> list[dic
             finding["hint"] = hint
         out.append(finding)
     return out
+
+
+def _confirmed_prose(payload: dict[str, Any]) -> set[tuple[str, str]]:
+    """The confirmed cells (--confirm-surprises) of scenarios where a confirmation run answered in prose: their vote
+    takes those runs, so their not_loaded is no observation either. The scenario's own prose counts the first runs."""
+    first = payload.get("reps") or 1
+    chatty = {s["id"] for s in payload["scenarios"]
+              if any((r.get("prose") or 0) > PROSE_LIMIT for r in (s.get("reps") or [])[first:] if isinstance(r, dict))}
+    return {(r["file"], r["scenario"]) for r in payload["records"] if r.get("confirmed") and r["scenario"] in chatty}
 
 
 def _via_unprobed(tree: RepoTree, profile, payload: dict[str, Any]) -> set[str]:

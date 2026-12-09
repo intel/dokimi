@@ -335,7 +335,7 @@ def test_cli_bedrock_default_does_not_forward_litellm_key(monkeypatch, tmp_path)
         return _done(argv, {"correct": True, "integrity": True, "no_hallucination": True, "process": PROCESS_POINTS})
 
     make_run = runner.Run
-    monkeypatch.setattr(runner, "Run", lambda *args: make_run(*args, runner=execute))
+    monkeypatch.setattr(runner, "Run", lambda *args, **kwargs: make_run(*args, runner=execute, **kwargs))
     task = _task_directory(tmp_path / "task")
     monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(task), "--agent", "claude-code=m",
                                      "--route", "bedrock", "--reps", "1", "--out-dir", str(tmp_path / "runs")])
@@ -534,7 +534,6 @@ def test_cli_rejects_unsupported_docker_agent_before_creating_output(tmp_path, m
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "input"
 
 
-
 def _task_directory(path):
     path.mkdir()
     (path / "instruction.md").write_text("Run a fit", encoding="utf-8")
@@ -636,7 +635,7 @@ def test_cli_reports_live_spend_and_observed_calls(tmp_path, monkeypatch, capsys
         return _done(argv, {"correct": True, "integrity": True, "no_hallucination": True, "process": PROCESS_POINTS})
 
     make_run = runner.Run
-    monkeypatch.setattr(runner, "Run", lambda *args: make_run(*args, runner=execute))
+    monkeypatch.setattr(runner, "Run", lambda *args, **kwargs: make_run(*args, runner=execute, **kwargs))
     monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
     task = _task_directory(tmp_path / "task")
     output = tmp_path / "runs"
@@ -666,7 +665,7 @@ def test_console_labels_scores_by_model_for_one_agent(tmp_path, monkeypatch, cap
                             "process": PROCESS_POINTS})
 
     make_run = runner.Run
-    monkeypatch.setattr(runner, "Run", lambda *args: make_run(*args, runner=execute))
+    monkeypatch.setattr(runner, "Run", lambda *args, **kwargs: make_run(*args, runner=execute, **kwargs))
     task = _task_directory(tmp_path / "task")
     (task / "task.toml").write_text(
         '[metadata]\nusage_group = "Core"\n[verifier]\n'
@@ -710,7 +709,7 @@ def test_cli_counts_successful_text_adapter_answers(tmp_path, monkeypatch, capsy
         return _done(argv, {"correct": True, "integrity": True, "no_hallucination": True, "process": PROCESS_POINTS})
 
     make_run = runner.Run
-    monkeypatch.setattr(runner, "Run", lambda *args: make_run(*args, runner=execute))
+    monkeypatch.setattr(runner, "Run", lambda *args, **kwargs: make_run(*args, runner=execute, **kwargs))
     monkeypatch.setattr(adapters, "entry_points", lambda **_: [Entry()])
     task = _task_directory(tmp_path / "task")
     monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(task), "--agent", "local=m",
@@ -755,7 +754,7 @@ def test_cli_prices_partial_runs_using_observed_model_activity(tmp_path, monkeyp
         return replace(result, timed_out=True)
 
     make_run = runner.Run
-    monkeypatch.setattr(runner, "Run", lambda *args: make_run(*args, runner=execute))
+    monkeypatch.setattr(runner, "Run", lambda *args, **kwargs: make_run(*args, runner=execute, **kwargs))
     monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
     task = _task_directory(tmp_path / "task")
     monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(task), "--agent", "claude-code=m",

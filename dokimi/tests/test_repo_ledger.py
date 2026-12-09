@@ -107,7 +107,7 @@ def test_a_rule_id_with_a_trailing_newline_is_refused_not_a_second_R1(tmp_path):
 def test_an_unreadable_ledger_is_refused(tmp_path):
     path = tmp_path / "ledger.json"
     path.write_text("{not json", encoding="utf-8")
-    with pytest.raises(LedgerError, match="cannot read"):
+    with pytest.raises(LedgerError, match="is not valid JSON"):
         load_ledger(path)
 
 

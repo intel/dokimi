@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from dokimi.runner import spec
 from dokimi.runner.spec import DocSelectionError, select_docs
 from tests.test_unlistable_sites import unlistable
 
@@ -95,8 +96,9 @@ def test_select_docs_does_not_list_a_linked_directory_outside_the_root(tmp_path:
         (root / "link").symlink_to(outside, target_is_directory=True)
     except (OSError, NotImplementedError):
         pytest.skip("symlinks are not available")
-    with unlistable(outside):
-        assert _names(root, ["docs/**/*.md", "link/*.md"]) == ["a.md", "top.md", "x.md"]
+    assert _names(root, ["docs/**/*.md", "link/*.md"]) == ["a.md", "top.md", "x.md"]
+    with unlistable(outside), pytest.raises(DocSelectionError, match=r"cannot list .*link: \S"):
+        select_docs(root, {"include": ["docs/**/*.md", "link/*.md"]})
 
 
 def test_select_docs_does_not_list_a_directory_a_dotdot_pattern_leaves_the_root_for(tmp_path: Path):
@@ -266,3 +268,70 @@ def test_select_docs_of_a_pattern_ending_in_a_separator_selects_no_file(tmp_path
     (tmp_path / "docs" / "a.md").write_text("x", encoding="utf-8")
     with pytest.raises(DocSelectionError, match="min_docs"):
         select_docs(tmp_path, {"include": [pattern], "exclude": [], "min_docs": 1})
+
+
+def _alias_through_a_link(tmp_path: Path) -> Path:
+    """``root/link`` -> ``outside``, whose ``alias.md`` is a link to ``root/docs/top.md`` (#1700)."""
+    root = _docs(tmp_path)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        (outside / "alias.md").symlink_to(root / "docs/top.md")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are not available")
+    _link(root / "link", outside)
+    return root
+
+
+def test_select_docs_keeps_a_file_link_back_into_the_root_from_a_listable_linked_directory(tmp_path: Path):
+    root = _alias_through_a_link(tmp_path)
+    assert _names(root, ["link/*.md"]) == ["alias.md"]
+
+
+def test_select_docs_refuses_an_unlistable_linked_directory_whose_file_link_may_lead_back_into_the_root(tmp_path: Path):
+    root = _alias_through_a_link(tmp_path)
+    with unlistable(tmp_path / "outside"), pytest.raises(DocSelectionError, match=r"cannot list .*link: \S") as caught:
+        select_docs(root, {"include": ["link/*.md"], "min_docs": 1})
+    assert "min_docs" not in str(caught.value)
+
+
+def test_select_docs_refuses_an_unlistable_linked_directory_a_dotdot_pattern_reaches_through_the_link(tmp_path: Path):
+    root = _alias_through_a_link(tmp_path)
+    with unlistable(tmp_path / "outside"), pytest.raises(DocSelectionError, match=r"cannot list .*link"):
+        select_docs(root, {"include": ["../root/link/*.md"]})
+
+
+def test_select_docs_does_not_refuse_an_unlistable_directory_a_dotdot_pattern_lists_beside_the_root(tmp_path: Path):
+    root = _alias_through_a_link(tmp_path)
+    assert _names(root, ["docs/*.md", "../outside/*.md"]) == ["alias.md", "top.md"]
+    with unlistable(tmp_path / "outside"):
+        assert _names(root, ["docs/*.md", "../outside/*.md"]) == ["top.md"]
+
+
+@pytest.mark.parametrize("pattern", ["link/**/*.md", "link/*/*.md"])
+def test_select_docs_refuses_an_unlistable_directory_below_a_linked_directory_outside_the_root(tmp_path: Path, pattern: str):
+    root = _alias_through_a_link(tmp_path)
+    sub = tmp_path / "outside/sub"
+    sub.mkdir()
+    (sub / "deep.md").symlink_to(root / "docs/top.md")
+    assert "deep.md" in _names(root, [pattern])
+    with unlistable(sub), pytest.raises(DocSelectionError, match=r"cannot list .*link/sub: \S") as caught:
+        select_docs(root, {"include": [pattern], "min_docs": 1})
+    assert "min_docs" not in str(caught.value)
+
+
+def test_select_docs_lists_each_directory_a_repeated_double_star_reaches_once_per_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    root = tmp_path / "root"
+    deep = root / "a/b/c/d/e/f"
+    deep.mkdir(parents=True)
+    (deep / "x.md").write_text("x", encoding="utf-8")
+    listed: list[str] = []
+    real_scan = spec._scan
+
+    def counting(directory):
+        listed.append(str(directory))
+        return real_scan(directory)
+
+    monkeypatch.setattr(spec, "_scan", counting)
+    assert _names(root, ["**/**/*.md"]) == ["x.md"]
+    assert len(listed) == 3 * 7  # the root and six directories, each for ``**/**/*.md``, ``**/*.md`` and ``*.md``
