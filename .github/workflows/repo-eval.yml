@@ -88,8 +88,8 @@ on:
         default: false
       allow-unsupported:
         description: >-
-          A task this runner misses the task.json `host` requirements of passes its job and
-          is reported as skipped with the reason (log, summary, notice). The `tasks-gate` job
+          A task passes its job when only its task.json `host` requirements are unmet. The job
+          reports the reason for skipping it (log, summary, notice). The `tasks-gate` job
           still fails when no selected task was checked at all
         required: false
         type: boolean
