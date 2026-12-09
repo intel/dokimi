@@ -735,7 +735,7 @@ def test_windows_quickstart_stops_at_nonzero_exit(tmp_path, spec, shell):
         '```\npython -c "import sys; sys.exit(4)"\npython -c "print(1)"\n```\n\n```\npython -c "print(2)"\n```\n',
         encoding="utf-8",
     )
-    assert checks(spec, tmp_path)["actions"]["1"] == "FAIL"
+    assert checks(spec, tmp_path, runner=without_pip)["actions"]["1"] == "FAIL"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="requires a native Windows shell")
@@ -753,7 +753,7 @@ def test_cmd_quickstart_returns_from_activation(tmp_path, spec, activation):
         'findstr /x one iterations.txt\nfindstr /x two iterations.txt\n```\n',
         encoding="utf-8",
     )
-    assert checks(spec, tmp_path)["actions"]["1"] == "PASS"
+    assert checks(spec, tmp_path, runner=without_pip)["actions"]["1"] == "PASS"
 
 
 def test_cmd_quickstart_checks_each_complete_command(tmp_path, spec):
