@@ -218,3 +218,12 @@ def test_recorded_scorecard_rejects_mismatched_release_or_choice(tmp_path, monke
     assert error.value.code == 2
     assert message in capsys.readouterr().err
     assert not (tmp_path / "output").exists()
+
+
+@pytest.mark.parametrize("plan", [None, "not a plan", 42])
+def test_missing_or_malformed_content_plan_keeps_action_eleven_open(plan):
+    scan = {**_search(False), "content_plans": {"fit": plan}}
+
+    card = build(_ready(Evidence(scan, "choice.json")))
+
+    assert card["actions"][10]["status"] == "OPEN"

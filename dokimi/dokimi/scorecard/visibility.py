@@ -50,8 +50,11 @@ def _coverage(data: dict[str, Any], questions: set[str]) -> tuple[int, str, str]
 
 def _plans(data: dict[str, Any], rows: list[dict[str, Any]]) -> tuple[int, str, str]:
     lost = {r["question"] for r in rows if not r["checks"]["rank"]}
-    plans = data.get("content_plans", {})
-    verified = {q for q in lost if all(plans.get(q, {}).get(k) for k in ("owner", "date", "record", "verified_after"))}
+    plans = data.get("content_plans")
+    verified = {
+        q for q, plan in (plans.items() if isinstance(plans, dict) else ())
+        if q in lost and isinstance(plan, dict) and all(plan.get(k) for k in ("owner", "date", "record", "verified_after"))
+    }
     return 11, "PASS" if lost == verified else "OPEN", f"{len(verified)}/{len(lost)} lost questions with re-scanned content plans"
 
 
