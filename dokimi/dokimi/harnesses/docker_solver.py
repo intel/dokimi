@@ -239,10 +239,10 @@ class DockerSolverHarness:
         except subprocess.TimeoutExpired as exc:
             log.write(f"\nTIMEOUT: {_describe_timeout(exc)}\n")
             returncode = 124
-            reward = 0.0
+            reward = self._timeout_reward(extra_metrics, exc)
         except Exception as exc:
             # A build failure: the runner errors the cell. After a solve, keep its cost and isolation record.
-            if not extra_metrics and self.mode != "regrade":
+            if not extra_metrics and not self._requires_verdict():
                 raise
             log.write(f"\nERROR: {type(exc).__name__}: {exc}\n")
             extra_metrics["error"] = f"{type(exc).__name__}: {exc}"
@@ -690,7 +690,18 @@ class DockerSolverHarness:
                 raise RuntimeError(f"task container {container} is not running at verify time; see run.log")
         if copy_error:  # a failed or hung copy errors the cell: it is not "no reward file"
             raise RuntimeError(copy_error)
+        if self._requires_verdict():
+            raise RuntimeError(f"verifier exited {proc.returncode} without reward.json or reward.txt; see run.log")
         return exit_code_verdict(proc.returncode)
+
+    def _timeout_reward(self, metrics: dict, exc: subprocess.TimeoutExpired) -> float | None:
+        if self._requires_verdict():
+            metrics["error"] = f"timeout before a verifier verdict: {_describe_timeout(exc)}"
+            return None
+        return 0.0
+
+    def _requires_verdict(self) -> bool:
+        return self.submission_identity is not None or self.replay_files is not None
 
     def _plan(self, task: TaskSpec, record: Optional[Path] = None) -> NetworkPlan:
         return resolve_recorded(task, self.network, agent=self.mode in ("claude", "probe"), record=record)

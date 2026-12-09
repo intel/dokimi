@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from dokimi import process
 from dokimi.artifacts import envelope, load_artifact, save_artifact
 from dokimi.digest_entries import children_matching
 from dokimi.files import InputError
@@ -20,6 +21,7 @@ from .task_identity import checksum, input_digest, task_inputs
 
 if TYPE_CHECKING:
     from .runner import TaskSuiteRunner
+    from .tasks import TaskSpec
 
 
 def _skills(runner: TaskSuiteRunner) -> dict[str, str | None]:
@@ -98,6 +100,16 @@ class TaskJournal:
                 raise InputError(f"corrupt cell receipt: {path}")
             if reusable(row):
                 return row
+        return None
+
+    def recover(self, task: TaskSpec, identity: dict, attempt: Path, runner: process.Runner) -> dict | None:
+        """Retry verification only when a previous attempt already captured the solve."""
+        from .regrade import recover_submission
+
+        for previous in children_matching(self.cell(identity), "attempt-*"):
+            receipt = previous / "submission.json"
+            if receipt.is_file():
+                return recover_submission(receipt, task, identity, attempt, runner)
         return None
 
     def start(self, identity: dict) -> Path:

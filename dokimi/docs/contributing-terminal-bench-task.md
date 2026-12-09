@@ -310,9 +310,12 @@ For a task with a predeclared local Docker image ID (`sha256:` followed by 64 he
 add `--resume` to `dokimi tasks run` on the first invocation and each restart. Use the same
 output directory, harnesses, model, repeats, task contents, skills and network settings. A
 completed numeric verdict, including zero, is reused. Interrupted and errored attempts stay
-in their own directories. The final report contains one selected row per cell. If an eligible submission has a failed verifier, regrade its saved receipt before restarting. A solver or recompilation error leaves the attempt ineligible for submission replay.
-A restart runs unscored cells again. Historical
-attempt costs can be audited separately in their receipts. Ordinary runs continue to write
+in their own directories. A resumable Harbor verifier must write a valid reward file, including
+for a scored zero. When a submission has been captured and verification failed or was
+interrupted, a restart runs only the same verifier on the saved bytes. The new selected row
+links the original solve and the new verification, and includes the original solve cost once.
+Unscored cells without an eligible submission run again, including solver and recompilation
+errors. The final report contains one selected row per cell. Historical attempt costs can be audited separately in their receipts. Ordinary runs continue to write
 their original output layout. Use a fresh directory when switching into or out of resume mode.
 Keep the solver installation, credential route, operator environment and provider deployment
 stable across restarts. Dokimi cannot identify changes made behind a hosted model name.

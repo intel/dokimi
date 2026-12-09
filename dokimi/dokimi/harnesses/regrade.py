@@ -8,6 +8,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
+from dokimi import process
 from dokimi.artifacts import load_artifact, save_artifact
 from dokimi.files import InputError
 
@@ -32,7 +33,7 @@ def _stage(source: Path, dest: Path, files: dict[str, str | None], modes: dict[s
             raise InputError(f"submission digest mismatch: {path}")
 
 
-def regrade(receipt: Path, task: TaskSpec, output: Path) -> dict:
+def regrade(receipt: Path, task: TaskSpec, output: Path, *, runner: process.Runner = process.run) -> dict:
     saved = load_artifact("task_journal", receipt)
     if saved["kind"] != "submission":
         raise InputError("expected a saved submission receipt")
@@ -49,10 +50,40 @@ def regrade(receipt: Path, task: TaskSpec, output: Path) -> dict:
         staged = Path(tmp)
         _stage(receipt.parent / "submission", staged, data["files"], data["modes"])
         output.mkdir(parents=True)
-        harness = DockerSolverHarness("docker-regrade", mode="regrade", replay_files=staged,
+        mode = "null" if original["harness"] == "docker-null" else "regrade"
+        harness = DockerSolverHarness("docker-regrade", mode=mode, replay_files=staged, runner=runner,
                                       network=(*original["network"], "solve=none"))
         result = harness.run(task, output_dir=output)
     return save_artifact("task_journal", {"kind": "regrade", "data": {
         "parent_receipt_sha256": file_sha(receipt), "parent_run_id": saved["run_id"], "identity": original,
         "verifier": inputs["verifier"], "verifier_changed": inputs["verifier"] != original["inputs"]["verifier"],
         "additional_model_calls": 0, "additional_model_usd": 0, "result": result.as_dict()}}, output / "regrade.json")
+
+
+def recover_submission(receipt: Path, task: TaskSpec, identity: dict, attempt: Path, runner: process.Runner) -> dict:
+    """Build a new matrix row from two immutable measurements, charging the original solve once."""
+    original = load_artifact("task_journal", receipt)
+    data = original["data"]
+    if original["kind"] != "submission" or data["identity"] != identity:
+        raise InputError(f"submission belongs to a different cell: {receipt}")
+    if task_inputs(task) != identity["inputs"]:
+        raise InputError(f"verifier or task changed during resume: {task.path}")
+    evidence = regrade(receipt, task, attempt / "verification", runner=runner)["data"]
+    if evidence["verifier_changed"]:
+        raise InputError("verifier changed while recovering a matrix cell")
+    row = evidence["result"].copy()
+    metrics = dict(row["metrics"])
+    metrics.update(data["solver_usage"])
+    metrics.update(original_submission=str(receipt), regrade_receipt=str(attempt / "verification/regrade.json"),
+                   solver_started=identity["harness"].startswith("docker-claude"))
+    original_row = receipt.parent / "row.json"
+    if original_row.exists():
+        first = load_artifact("task_journal", original_row)["data"]["row"]
+        row["elapsed_sec"] += first["elapsed_sec"]
+        # Retain treatment, exploration, and solve telemetry; keep only the new verifier's verdict.
+        verifier_keys = {"error", "null_check", "verifier_scores", "setup_error_code"}
+        metrics.update({k: v for k, v in first["metrics"].items() if k not in verifier_keys})
+        row["operations"] = first["operations"]
+        row["command"] = first["command"]
+    row.update(harness=identity["harness"], model=identity["model"], metrics=metrics, output_dir=str(receipt.parent))
+    return row

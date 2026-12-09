@@ -865,3 +865,55 @@ def test_a_stream_over_the_capture_limit_is_kept_whole(tmp_path, harness):
     assert (tmp_path / "out" / "solver.jsonl").read_text(encoding="utf-8") == stream
     assert "MIDDLE-OF-THE-TEST-LOG" in (tmp_path / "out" / "run.log").read_text(encoding="utf-8")
     assert all(c.capture_limit is None and c.stdout_to is None and c.stderr_to is None for c in cli.calls)
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_resumable_verifier_crash_is_unscored_and_only_replays_captured_solves(tmp_path, declared):
+    from dokimi.harnesses.task_journal import TaskJournal
+
+    task = load_task(_fixture_task(tmp_path))
+    task.environment.update(workdir="/app", docker_image="sha256:" + "1" * 64)
+    task.verifier["submission_files"] = ["answer.txt"] if declared else []
+    def crash(call):
+        if call.argv[-1] == task.verifier_step.command:
+            return reply(stderr="RuntimeError: verifier failed before producing any verdict", returncode=1)
+        if call.argv[1:3] == ("image", "inspect"):
+            return reply(json.dumps({"id": task.docker_image}))
+        if call.argv[1] == "cp" and call.argv[-2].endswith(":/app/answer.txt"):
+            Path(call.argv[-1]).write_text("saved answer")
+    cli = _pipeline(reward=None, usage_json=_CLAUDE_JSON, answer=crash)
+    suite = TaskSuiteRunner([task], ["docker-claude"], output_root=tmp_path / "out", runner=cli)
+    suite.journal = TaskJournal.open(suite)
+    first = suite.run()["results"][0]
+    assert first["reward"] is None and first["returncode"] == 1
+    assert "without reward.json or reward.txt" in first["metrics"]["error"]
+    assert first["metrics"]["cost_usd"] == .0731
+    path = Path(first["output_dir"])
+    original = (path / "row.json").read_bytes()
+    assert (path / "submission.json").exists() is declared
+    assert len(cli.solver_calls()) == 1
+
+    failed_again = suite.run()["results"][0]
+    assert failed_again["reward"] is None
+    assert len(cli.solver_calls()) == (1 if declared else 2)
+    cli.reward = "0"  # An explicit zero from a verifier exiting 1 is a real score.
+    resumed = suite.run()["results"][0]
+    assert resumed["reward"] == 0 and resumed["returncode"] == 0
+    assert resumed["metrics"]["cost_usd"] == .0731
+    if declared:
+        assert resumed["metrics"]["original_submission"] == str(path / "submission.json")
+        assert Path(resumed["metrics"]["regrade_receipt"]).is_file()
+        assert resumed["metrics"]["image"] == first["metrics"]["image"]
+    assert suite.run()["results"][0] == resumed
+    assert len(cli.solver_calls()) == (1 if declared else 3)
+    assert (path / "row.json").read_bytes() == original
+
+
+def test_ordinary_harbor_no_reward_nonzero_exit_keeps_scalar_fallback(tmp_path):
+    task = load_task(_fixture_task(tmp_path))
+    def crash(call):
+        if call.argv[-1] == task.verifier_step.command:
+            return reply(stderr="verifier crashed", returncode=1)
+    result = create_harness("docker-oracle", runner=_pipeline(reward=None, answer=crash)).run(
+        task, output_dir=tmp_path / "out")
+    assert result.reward == 0

@@ -127,7 +127,9 @@ class TaskSuiteRunner:
             return cached
         identity = self.journal.identity(task.name, harness_id, rep)
         attempt = self.journal.start(identity)
-        row = self._run_cell(task, harness_id, rep, attempt, identity)
+        row = self.journal.recover(task, identity, attempt, self.runner)
+        if row is None:
+            row = self._run_cell(task, harness_id, rep, attempt, identity)
         row["repeat"] = rep
         self.journal.record(attempt, identity, row)
         return row
