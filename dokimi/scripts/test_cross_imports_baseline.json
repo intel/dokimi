@@ -91,6 +91,7 @@
  "tests/test_repo_compare_paths.py": 1,
  "tests/test_repo_compare_reading.py": 1,
  "tests/test_repo_compare_tiny_text.py": 1,
+ "tests/test_repo_container_options.py": 2,
  "tests/test_repo_dotdot_link_readers.py": 3,
  "tests/test_repo_dotdot_links.py": 2,
  "tests/test_repo_environment_links.py": 1,
