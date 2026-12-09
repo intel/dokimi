@@ -34,8 +34,9 @@ Action 12 links the current scan and the prior-quarter scan it selected.
 For Action 12, list the product owner's URL prefixes in the Choice answer
 key's `owner_sources` array, for example `["https://example.org/docs",
 "https://github.com/example/project"]`. A citation matches the host or a
-subdomain and the same path or its descendants. A scan without usable owner
-sources leaves Action 12 OPEN.
+subdomain and the same path or its descendants. A live scan refuses invalid
+prefixes before model calls. A saved scan without usable owner sources leaves
+Action 12 OPEN.
 If using `--component`, label Usage tasks with `metadata.component` and Choice
 questions with `component`. The build rejects a component absent from both
 the current agent and Choice evidence. Supply release and coverage files

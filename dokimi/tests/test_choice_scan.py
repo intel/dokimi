@@ -38,7 +38,7 @@ def test_choice_scan_scores_current_path_and_preserves_search_evidence(tmp_path,
     monkeypatch.setattr("dokimi.scorecard.web.httpx.post", post)
     monkeypatch.setattr(LLMClient, "_default_transport", transport)
     key = {"product": "Example Toolkit", "retired": ["Legacy Package"], "competitors": ["Other Toolkit"],
-           "owner_sources": ["https://example.org", "https://example.org/declared-test-secret"],
+           "owner_sources": ["https://example.org"],
            "questions": [{"id": "q", "phrasings": ["How do I install?"], "answer": "Install the current wheel", "page": guide}]}
     report = Scan(key, [("openai", "m")], ("anthropic", "judge"), ["web"], 1,
                   {"openai": "https://example.org/responses"}, {"openai": "WEB_TEST_KEY"}, 1, {}).run()
@@ -580,3 +580,32 @@ def test_scan_dry_run_counts_calls_without_network_or_artifact(tmp_path, monkeyp
     assert output["status"] == "complete"
     assert output["data"]["planned_calls"] == {"training_answers": 132, "web_answers": 66, "judge_calls_at_most": 198}
     assert not out.parent.exists()
+
+
+@pytest.mark.parametrize("owner_sources", [
+    "https://example.org",
+    ["https://example.org/docs?lang=en"],
+    ["https://user@example.org/docs"],
+    ["https://example.org/declared-test-secret"],
+])
+def test_scan_rejects_invalid_owner_sources_before_calls(tmp_path, monkeypatch, capsys, answer_key, owner_sources):
+    monkeypatch.setenv("DOKIMI_TEST_API_KEY", "declared-test-secret")
+    key = tmp_path / "key.json"
+    save_artifact("answer_key", {**answer_key, "owner_sources": owner_sources}, key)
+
+    def unexpected_call(*args, **kwargs):
+        pytest.fail("scan called a model before validating owner sources")
+
+    monkeypatch.setattr(LLMClient, "_default_transport", unexpected_call)
+    out = tmp_path / "choice.json"
+    monkeypatch.setattr("sys.argv", ["dokimi", "scan", "choice", "--answer-key", str(key),
+                                     "--model", "openai/fixture", "--judge", "anthropic/fixture",
+                                     "--mode", "training", "--out", str(out)])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+
+    assert error.value.code == 2
+    message = capsys.readouterr().err
+    assert "owner_sources" in message
+    assert "declared-test-secret" not in message
+    assert not out.exists()
