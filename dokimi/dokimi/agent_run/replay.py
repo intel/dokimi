@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from dokimi.digest_entries import pack_files, unlistable_message
+from dokimi.digest_entries import children_holding, unlistable_message
 from dokimi.files import InputError
 
 from .scoring import usage_summary
@@ -98,7 +98,7 @@ def _toolkit(folder: Path) -> list[dict[str, Any]]:
     rows = {}
     runs_dir = tkm / "runs"
     try:
-        sources = pack_files(runs_dir, "session.json")
+        sources = children_holding(runs_dir, "*", "session.json")
     except OSError as exc:
         raise ValueError(unlistable_message(runs_dir, exc)) from exc
     for source in sources:

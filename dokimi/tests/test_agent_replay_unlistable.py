@@ -43,3 +43,17 @@ def test_a_pilot_archive_without_a_runs_folder_has_no_sessions(tmp_path):
     with pytest.raises(InputError, match="cannot read the toolkit-manager pilot archive") as err:
         replay(folder, "toolkit-manager")
     assert str(err.value.__cause__) == "no eligible pilot sessions"
+
+
+@pytest.mark.parametrize("entry", ["directory", "dangling link"])
+def test_a_pilot_session_entry_that_cannot_be_read_refuses_the_archive(tmp_path, entry):
+    folder = _archive(tmp_path)
+    bad = folder / "tkm" / "runs" / "r2" / "session.json"
+    bad.parent.mkdir()
+    if entry == "directory":
+        bad.mkdir()
+    else:
+        bad.symlink_to(folder / "gone.json")
+    with pytest.raises(InputError, match="cannot read the toolkit-manager pilot archive") as err:
+        replay(folder, "toolkit-manager")
+    assert isinstance(err.value.__cause__, (IsADirectoryError, FileNotFoundError))
