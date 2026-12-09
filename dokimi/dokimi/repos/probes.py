@@ -109,6 +109,7 @@ _ESC = {c: chr(0xE000 + i) for i, c in enumerate("|;&<>$`\\()")}  # stands for a
 _UNESC = {stand: c for c, stand in _ESC.items()} | {chr(ord(_ESC[c]) + 0x100): c for c in ";&|"}  # 0x100 more: the stand-in of ``;&|`` in double quotes, which a ``$( )`` there reads as live
 _ESCAPABLE = frozenset("\"'\\$`|;&<>()")  # a backslash before one of these, outside single quotes, is an escape
 _FD = "\ue0ff"  # stands for a file descriptor digit before a redirection, which is no word
+_MAX_NESTING = 100  # real scripts nest a few levels; each level rescans a text as long as the command, so a deeper nest costs more than it tells
 _PY_VALUE_OPTIONS = frozenset({"-W", "-X"})  # python's own options whose next word is their value
 
 Stage = tuple[str, tuple[str, ...]]  # a simple command's program (normalised) and its words
@@ -242,8 +243,10 @@ def _matching(command: str, probes: Sequence[Probe]) -> list[Probe]:
     return [p for p in dict.fromkeys(probes) if any(_hits(p, pipe) for pipe in pipelines)]
 
 
-def _pipelines(script: str) -> Iterator[list[list[str]]]:
+def _pipelines(script: str, depth: int = 0) -> Iterator[list[list[str]]]:
     """Each pipeline of the script as its stages' words; the commands of its ``$( )`` and backtick substitutions too."""
+    if depth > _MAX_NESTING:  # the matcher's documented give-up: ``runner`` records one ``probe matching failed (RecursionError)`` note (#1476, tests/test_repo_run_probes.py)
+        raise RecursionError(f"the command nests substitutions or shell scripts deeper than the matcher reads ({_MAX_NESTING} levels)")
     status: bool | None = None  # the exit status of the last part that ran; None when it is not known
     before = ""  # the operator before this part
     text = _without_heredocs(script)
@@ -257,7 +260,7 @@ def _pipelines(script: str) -> Iterator[list[list[str]]]:
 
         codes, rest = _substitutions(_mask(part))
         for code in codes:  # the substitutions ran as their own commands
-            yield from _pipelines(_restore(code))
+            yield from _pipelines(_restore(code), depth + 1)
         stages = _stages(rest)
         if stages:
             yield stages
@@ -265,7 +268,7 @@ def _pipelines(script: str) -> Iterator[list[list[str]]]:
             for prog, args in _views(stage):
                 script_arg = _shell_script(prog, args)
                 if script_arg is not None:
-                    yield from _pipelines(script_arg)
+                    yield from _pipelines(script_arg, depth + 1)
 
         if flat and not conditional and not in_subshell and after != "&" and len(stages) == 1 and _ends_shell(rest):
             return

@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import shlex
+
 import pytest
 
 from dokimi.repos import probes
@@ -136,6 +138,42 @@ def test_a_deep_arithmetic_substitution_keeps_the_code_in_its_innermost_body() -
     n = 1500
     assert probes._substitutions("$((" * n + "$(x)" + "))" * n) == (["x"], "")
     assert probes._substitutions("$((" * 5 + "$(x)" + "))" * 5) == _recursive_substitutions("$((" * 5 + "$(x)" + "))" * 5)
+
+
+@pytest.mark.parametrize("extra", [1, 5])
+def test_the_matcher_gives_up_at_once_on_a_command_nested_past_the_limit(extra: int) -> None:
+    n = probes._MAX_NESTING + extra
+    with pytest.raises(RecursionError, match="deeper than the matcher reads"):
+        list(probes._pipelines("echo " + "$(" * n + "x" + ")" * n))
+
+
+def test_the_matcher_still_reads_a_command_nested_up_to_the_limit() -> None:
+    n = probes._MAX_NESTING
+    assert len(list(probes._pipelines("echo " + "$(" * n + "x" + ")" * n))) == n + 1
+
+
+def test_the_matcher_reads_a_command_nested_ten_deep_as_it_always_did() -> None:
+    assert list(probes._pipelines("echo " + "$(" * 3 + "x" + ")" * 3)) == [
+        [["x"]], [["_substitution_"]], [["_substitution_"]], [["echo", "_substitution_"]],
+    ]
+    pipelines = list(probes._pipelines("echo " + "$(" * 10 + "x" + ")" * 10))
+    assert pipelines == [[["x"]]] + [[["_substitution_"]]] * 9 + [[["echo", "_substitution_"]]]
+
+
+def _nested_shells(n: int) -> str:
+    script = "echo x"
+    for _ in range(n):
+        script = "bash -c " + shlex.quote(script)
+    return script
+
+
+def test_the_matcher_counts_the_levels_of_nested_shell_scripts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(probes, "_MAX_NESTING", 3)
+    assert list(probes._pipelines(_nested_shells(3)))[-1] == [["echo", "x"]]
+    with pytest.raises(RecursionError, match="deeper than the matcher reads"):
+        list(probes._pipelines(_nested_shells(4)))
+    with pytest.raises(RecursionError, match="deeper than the matcher reads"):
+        list(probes._pipelines(_nested_shells(6)))
 
 
 @pytest.mark.parametrize("n", [3, 3000])
