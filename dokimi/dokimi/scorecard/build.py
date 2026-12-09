@@ -97,6 +97,10 @@ def _apply(rows: list[dict[str, Any]], n: int, status: str, measurement: str, re
 def _evals(rows: list[dict[str, Any]], evidence: Evidence) -> None:
     if not evidence.data:
         return
+    problems = evidence.data.get("problems")
+    if problems:
+        _apply(rows, 5, "OPEN", f"Invalid coverage evidence ({len(problems)} needs label errors)", evidence.record)
+        return
     from dokimi.eval_coverage import exact_shares
 
     weighted = exact_shares(evidence.data)["weighted"]

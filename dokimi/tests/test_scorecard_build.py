@@ -59,6 +59,23 @@ def test_release_failure_wins_over_choice_and_inconclusive_preserves_open():
     assert incomplete["actions"][0]["status"] == "OPEN"
 
 
+def test_coverage_with_label_errors_keeps_the_release_open():
+    ready = _ready(Evidence(_search(True), "choice.json"))
+    graph = {"artifact_name": "Example", "nodes": [{"id": "n1", "path_class": "core", "text": "Fit"}]}
+    report = coverage_report(graph, [LabelledEval("fit", "task", ("n1", "unknown"))], "fixtures")
+    report["controls"] = ready.coverage.data["controls"]
+    assert report["coverage"]["weighted"] == 1.0
+    assert report["problems"][0]["kind"] == "unknown_need"
+
+    result = build(replace(ready, coverage=Evidence(report, "coverage.json")))
+
+    assert result["release"] == "OPEN"
+    action = result["actions"][4]
+    assert action["status"] == "OPEN"
+    assert "needs label" in action["measurement"]
+    assert action["record"] == "coverage.json"
+
+
 @pytest.mark.parametrize(("previous_date", "previous_rank", "previous_product", "expected"), [
     ("2026-12-31", True, "Example", "PASS"),
     ("2026-12-31", False, "Example", "FAIL"),
