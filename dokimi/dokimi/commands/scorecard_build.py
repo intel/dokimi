@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING
 
 from dokimi import cli_flags, cli_output
 from dokimi.artifacts import load_artifact, save_artifact
-from dokimi.atomic_write import write_text_atomic
-from dokimi.utils import InputError
+from dokimi.commands._output import write_report_text
+from dokimi.files import InputError
 
 if TYPE_CHECKING:
     from dokimi.scorecard.build import Evidence, Inputs
@@ -77,15 +77,20 @@ def _build(args: Namespace) -> None:
     try:
         inputs = _pilot(args) if args.pilot else _recorded(args)
         data = build(inputs)
+        report = markdown(data)
+    except InputError:
+        raise
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise InputError(f"could not build card from the supplied evidence ({type(exc).__name__})") from exc
     _new_output(args.out_dir)
-    if args.pilot:
-        save_artifact("agent_run", inputs.agents.data, args.out_dir / "agent-run.json")
-        save_artifact("choice_scan", inputs.choice.data, args.out_dir / "choice-scan.json")
-    card = save_artifact("ai_ready_scorecard", data, args.out_dir / "scorecard.json")
-    result = args.out_dir / "scorecard.md"
-    write_text_atomic(result, markdown(card))
+    try:
+        if args.pilot:
+            save_artifact("agent_run", inputs.agents.data, args.out_dir / "agent-run.json")
+            save_artifact("choice_scan", inputs.choice.data, args.out_dir / "choice-scan.json")
+        write_report_text(args.out_dir / "scorecard.md", report)
+        card = save_artifact("ai_ready_scorecard", data, args.out_dir / "scorecard.json")
+    except OSError as exc:
+        raise InputError(f"cannot write scorecard in {args.out_dir}") from exc
     if args.json:
         cli_output.emit_leaf("scorecard build", card)
     else:

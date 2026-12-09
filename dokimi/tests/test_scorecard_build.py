@@ -59,6 +59,23 @@ def test_release_failure_wins_over_choice_and_inconclusive_preserves_open():
     assert incomplete["actions"][0]["status"] == "OPEN"
 
 
+@pytest.mark.parametrize(("previous_date", "previous_rank", "previous_product", "expected"), [
+    ("2026-12-31", True, "Example", "PASS"),
+    ("2026-12-31", False, "Example", "FAIL"),
+    ("2026-09-30", True, "Example", "OPEN"),
+    ("2026-12-31", True, "Other", "OPEN"),
+])
+def test_topical_authority_needs_the_same_product_in_the_previous_quarter(previous_date, previous_rank,
+                                                                       previous_product, expected):
+    current = {**_search(True), "observed_at": "2027-01-01T00:00:00Z"}
+    previous = {**_search(previous_rank), "observed_at": previous_date + "T00:00:00Z", "product": previous_product}
+    ready = _ready(Evidence(current, "choice.json"))
+    result = build(replace(ready, past=(Evidence(previous, "previous.json"),)))
+    assert result["actions"][11]["status"] == expected
+    assert result["level"] == (6 if expected == "PASS" else 5)
+    assert result["release"] == "GREEN"
+
+
 def test_scorecard_without_evidence_reports_twelve_unchecked_actions(tmp_path, capsys):
     from dokimi.cli import parse_args
 

@@ -544,10 +544,7 @@ def summary_of(path: tuple[str, ...]) -> str | None:
 
 def _canonical(path: tuple[str, ...]) -> tuple[str, ...]:
     """``path`` with its first word replaced by the root name when that word is an alias."""
-    if not path:
-        return path
-    head = next((root.name for root in ROOTS if path[0] in (root.name, *root.aliases)), path[0])
-    return (head, *path[1:])
+    return _resolve(path) or path
 
 
 def moved_argv(

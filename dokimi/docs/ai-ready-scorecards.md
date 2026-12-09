@@ -11,7 +11,7 @@ starting state. Give each component its own card if the repository ships
 multiple independently tested layers.
 
 1. Run the [four free delivery checks](start/automation.md#ai-ready-release-checks).
-2. [Validate the executable checkers and measure weighted coverage](coding-harnesses.md#validate-the-checker-and-propose-coverage-tasks).
+2. [Validate the executable checkers and measure weighted coverage](coding-harnesses.md#validate-a-usage-checker-free).
 3. [Run the same tasks across the coding agents](coding-harnesses.md#ai-ready-coding-agent-test)
    and [measure each shipping helper](coding-harnesses.md#measure-a-shipping-helper).
 4. [Scan AI recommendations and record cited pages](start/experiments.md#ai-ready-visibility-scans).

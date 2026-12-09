@@ -211,7 +211,7 @@ def markdown(card: dict[str, Any]) -> str:
     lines = [f"# {card['product']}{component}", "", f"**{card['badge']}**", "", card["profile"], "",
              "| Action | Measured | Status | Record |", "|---|---|---|---|"]
     for row in card["actions"]:
-        link = f"[Evidence]({quote(row['record'], safe='/:._-')})" if row["record"] else "—"
+        link = f"[Evidence]({quote(row['record'], safe='/:._-', errors='replace')})" if row["record"] else "—"
         measured = " ".join(row["measurement"].replace("|", r"\|").splitlines())
         lines.append(f"| {row['action']}. {row['name']} | {measured} | {row['status']} | {link} |")
     lines += ["", "## Fixes", ""]
