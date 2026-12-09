@@ -5,11 +5,13 @@
 
 from __future__ import annotations
 
+import re
 import tomllib
 
 import pytest
 
 from dokimi.agent_run.authoring import propose
+from dokimi.agent_run.scoring import GROUP_WEIGHTS
 from dokimi.files import InputError
 
 
@@ -20,7 +22,7 @@ def _graph(node_id: str = "n1") -> dict:
 @pytest.mark.parametrize("group", ['a"b', "a\\b", "a\nb", "a\tb", "a\x7fb", "a\U0001F600b", ""])
 def test_a_group_that_is_not_a_usage_group_is_refused_before_anything_is_written(tmp_path, group):
     """runner.py `_validate_task` accepts only the keys of GROUP_WEIGHTS; propose names them (#1675)."""
-    with pytest.raises(InputError, match="use one of Discover, Install, Core, Integrate, Diagnose, Upgrade"):
+    with pytest.raises(InputError, match=re.escape("use one of " + ", ".join(GROUP_WEIGHTS.keys()))):
         propose(_graph(), [], tmp_path / "drafts", group)
     assert not (tmp_path / "drafts").exists()
 

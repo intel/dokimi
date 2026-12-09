@@ -35,7 +35,7 @@ def propose(graph: dict[str, Any], evals: list[LabelledEval], out: Path, group: 
         except UnicodeEncodeError:
             raise ValueError(f"{value!r} is not valid UTF-8 text; task.toml cannot hold it") from None
     if group not in GROUP_WEIGHTS:
-        raise InputError(f"group {group!r} is not a Usage group; use one of {', '.join(GROUP_WEIGHTS)}")
+        raise InputError(f"group {group!r} is not a Usage group; use one of {', '.join(GROUP_WEIGHTS.keys())}")
     out.mkdir(parents=True, exist_ok=False)
     return [_draft(node, out / f"usage-{index:03d}", group) for index, node in enumerate(nodes, 1)]
 
