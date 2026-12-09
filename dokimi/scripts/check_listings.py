@@ -45,7 +45,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / "dokimi"
 BASELINE = Path(__file__).resolve().parent / "listing_baseline.txt"
-BASELINE_ROWS = 22
+BASELINE_ROWS = 19
 
 LABELS = (
     "handled:",

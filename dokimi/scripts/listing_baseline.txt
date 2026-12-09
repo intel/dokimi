@@ -20,10 +20,7 @@ dokimi/digest.py | _entries | bug: the non-strict mode of `tree_digest` leaves o
 dokimi/harnesses/benchflow.py | remove_rollout_containers | benign (no result changes): the fallback only skips a best-effort container cleanup, and the cell's error already says the directory cannot be listed
 dokimi/harnesses/verifier_reward.py | _remove_tree | handled: the walk only makes directories writable before the removal, and `_remove_tree` raises when the tree is still there
 dokimi/repos/graders/__init__.py | graders_digest | benign (package directory): hashes the built-in grader sources of the package
-dokimi/repos/graders/command.py | _artifact | handled: a file in a directory the grader cannot list does not count as the artifact, so the check fails closed
-dokimi/repos/graders/mutation.py | oracle | benign (own directory): copies `oracle/` from the eval content that this run exported
 dokimi/repos/grading.py | _builtin_entry | benign (own directory): sets modes on the copy of the built-in graders it has just made
-dokimi/repos/grading.py | _mutant_patches | handled: the glob lists one directory, and an empty result raises ContainerError
 dokimi/repos/harness_profile.py | builtin_profiles | benign (package directory): lists the profiles that ship in the package
 dokimi/repos/mutation_workspace.py | overlay_authored | handled: a directory the walk cannot list stays in place, and `overlay_authored` raises ContainerError
 dokimi/repos/source.py | _sweep_stale_partials | benign (no result changes): a best-effort sweep of old partial clones
