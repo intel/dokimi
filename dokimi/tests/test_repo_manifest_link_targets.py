@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.repos import GitTree, WorkTree, check_repo, load_manifest
+from repo_eval_fixture import cli_parser
 from tests.cli_refusal import refusal
 from tests.test_repo_manifest import _git_commit, _repo, _task, _write
 
@@ -52,7 +52,7 @@ def test_scan_with_a_dangling_manifest_link_is_an_error_not_a_default_scan(tmp_p
         pytest.skip("this file system cannot hold a symlink")
     if rev:
         _git_commit(root)
-    args = build_parser().parse_args(["repo", "scan", f"{root}@HEAD" if rev else str(root)])
+    args = cli_parser().parse_args(["repo", "scan", f"{root}@HEAD" if rev else str(root)])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2

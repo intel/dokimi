@@ -38,7 +38,7 @@ printf '%s\n' 'Follow `docs/build.md`.' > "$sample/AGENTS.md"
 dokimi repo scan "$sample"
 ```
 
-The claim summary changes from `ok 0, unresolved 0, fail 1` to `ok 1, unresolved 0, fail 0`. The temporary tree contains `AGENTS.md` and `docs/build.md`, so warnings about other default guidance patterns are expected. You now have evidence that the referenced path resolves. To see whether your coding agent actually receives the instruction, continue with the reach probe below.
+The claim summary changes from `ok 0, unresolved 0, fail 1` to `ok 1, unresolved 0, fail 0`. The temporary tree contains `AGENTS.md` and `docs/build.md`, so the scan reads one guidance file and has nothing to warn about. You now have evidence that the referenced path resolves. To see whether your coding agent actually receives the instruction, continue with the reach probe below.
 
 ### Check the guidance in CI
 

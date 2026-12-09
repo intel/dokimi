@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import gc
+import importlib.metadata
 import json
 import os
 import sys
@@ -153,8 +154,9 @@ def test_a_legacy_task_pins_through_version_and_warns(tmp_path, capsys):
     run = _run(tmp_path, {"pkg/api.py": CLEAN}, legacy)
     assert typecheck.grade(legacy, tmp_path, "", run)["pass"] is True
     assert "deprecated" in capsys.readouterr().err
-    run = _run(tmp_path, {"pkg/api.py": CLEAN}, _task())
-    typecheck.grade(_task(), tmp_path, "", run)
+    # the note comes before mypy starts: a run whose listed file is absent does not start it
+    run = _run(tmp_path / "pinned", {"pkg/__init__.py": ""}, _task())
+    assert typecheck.grade(_task(), tmp_path, "", run)["missing"] == ["pkg/api.py"]
     assert "deprecated" not in capsys.readouterr().err
 
 
@@ -295,8 +297,8 @@ def test_the_reference_directory_repairs_the_workspace_before_grading(tmp_path):
     task_dir = tmp_path / "task"
     (task_dir / "reference" / "pkg").mkdir(parents=True)
     (task_dir / "reference" / "pkg" / "api.py").write_text(CLEAN, encoding="utf-8")
+    # WRONG fails before the oracle: test_listed_file_with_a_type_error_fails_and_names_the_error
     run = _run(tmp_path, {"pkg/__init__.py": "", "pkg/api.py": WRONG}, _task())
-    assert typecheck.grade(_task(), tmp_path, "", run)["pass"] is False
     assert typecheck.oracle(_task(), task_dir, run) == ""
     assert typecheck.grade(_task(), tmp_path, "", run)["pass"] is True
 
@@ -659,6 +661,17 @@ def _install(tmp_path: Path, monkeypatch, *direct_urls: dict | None) -> None:
         if direct_url is not None:
             (info / "direct_url.json").write_text(json.dumps(direct_url), encoding="utf-8")
     monkeypatch.syspath_prepend(str(site))
+
+    def site_distributions() -> dict[str, list[str]]:
+        # packages_distributions() reads every RECORD on sys.path, 0.4 s here; only the site's can claim minipkg
+        # (the scan of the real venv: test_a_workspace_module_shadowing_an_installed_pypi_package_fails_the_grade)
+        found: dict[str, list[str]] = {}
+        for dist in importlib.metadata.distributions(path=[str(site)]):
+            for top in {f.parts[0] for f in dist.files or []}:
+                found.setdefault(top, []).append(dist.metadata["Name"])
+        return found
+
+    monkeypatch.setattr(typecheck.importlib.metadata, "packages_distributions", site_distributions)
     get_path = typecheck.sysconfig.get_path
     monkeypatch.setattr(typecheck.sysconfig, "get_path",
                         lambda key, *a, **k: str(site) if key in ("purelib", "platlib") else get_path(key, *a, **k))

@@ -270,6 +270,31 @@ def test_strict_run_exits_2_when_a_band_metric_is_none(tmp_path, monkeypatch, ca
     assert err.startswith("Error: ") and "coverage" in err and "Traceback" not in err
 
 
+@pytest.mark.parametrize(("value", "code", "message"), [
+    ("0.6", 1, "CRITICAL BAND VIOLATIONS"),
+    (".nan", 2, "critical_bands.fail_on[0].value must be a finite number, got nan"),
+])
+def test_strict_run_refuses_a_band_that_is_not_finite_and_still_enforces_a_finite_one(
+        tmp_path, monkeypatch, capsys, value, code, message):
+    """#1778: a ``.nan`` band exits 2 under ``docs check --strict`` where it used to pass; 0.6 still exits 1."""
+    spec = tmp_path / "spec.yaml"
+    spec.write_text(_STRICT_BANDS.format(condition="coverage_below").replace("value: 0.5", f"value: {value}"),
+                    encoding="utf-8")
+    summary = {"docs": 1, "score": 0.5, "coverage": 0.5, "freshness_lite": 0.5, "readability": 0.5}
+    monkeypatch.setattr("dokimi.commands.run.run_benchmark", lambda root, spec_path: {"summary": summary, "docs": []})
+    monkeypatch.setattr("dokimi.commands.run.save_snapshot", lambda data, path: None)
+    monkeypatch.setattr("dokimi.commands.run.write_run_report", lambda data, path: None)
+
+    exit_code = _main(monkeypatch, "docs", "check", "--strict", "--root", str(tmp_path), "--spec", str(spec),
+                      "--out", str(tmp_path / "o.json"), "--out-md", str(tmp_path / "o.md"))
+
+    err = capsys.readouterr().err
+    assert exit_code == code and message in err
+    if code == 2:
+        assert err.startswith(f"Error: {spec}: critical_bands") and err.count(str(spec)) == 1
+        assert "CRITICAL BAND VIOLATIONS" not in err
+
+
 def test_run_refuses_a_nan_soft_floor_before_scoring(tmp_path, monkeypatch, capsys):
     spec = tmp_path / "spec.yaml"
     spec.write_text(_STRICT_BANDS.format(condition="coverage_below") +

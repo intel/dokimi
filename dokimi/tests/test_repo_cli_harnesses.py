@@ -12,12 +12,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from dokimi.cli import build_parser
 from dokimi.repos.answers import codex_review_findings, convert_answer
 from dokimi.repos.batch_ledger import execution_id
 from dokimi.repos.harness_profile import ProfileError, builtin_profiles, load_profile, parse_profile
 from dokimi.repos.reach import ReachError, probe_files
-from repo_eval_fixture import FakeRunner, make_repo, write
+from repo_eval_fixture import FakeRunner, cli_parser, make_repo, write
 
 # The fake harnesses are `#!/usr/bin/env python3` scripts run through chmod 0o755, and some tests symlink them:
 # neither works on Windows (symlinks need a privilege there).
@@ -393,7 +392,7 @@ def _run_codex_review(tmp_path, monkeypatch, fake, tools="all"):
     runner = FakeRunner()
     monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, **k: runner)
     out = tmp_path / "runs"
-    args = build_parser().parse_args([
+    args = cli_parser().parse_args([
         "repo", "run", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml", "--harness", str(profile),
         "--bin", str(exe), "--model", "gpt-x", "--name", "b1", "--out", str(out),
         "--cache-root", str(out / "caches"), "--agent-network", "host", "--task", "review_add",
@@ -477,7 +476,7 @@ def _run_fake(tmp_path, monkeypatch, *, companion: bool, link: bool = False):
     monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, **k: runner)
     monkeypatch.setenv("FAKE_ACTION", "fix")
     out = tmp_path / "runs"
-    args = build_parser().parse_args([
+    args = cli_parser().parse_args([
         "repo", "run", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml", "--harness", str(profile),
         "--bin", str(exe), "--model", "m", "--name", "b1", "--out", str(out), "--cache-root", str(out / "caches"),
         "--agent-network", "host", "--task", "fix_add", "--arm", "guidance:raw"])

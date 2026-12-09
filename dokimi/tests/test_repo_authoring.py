@@ -17,7 +17,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from dokimi.cli import build_parser
 from dokimi.repos import selfcheck
 from dokimi.repos.container import ContainerError
 from dokimi.repos.graders import hidden_tests, main
@@ -26,7 +25,7 @@ from dokimi.repos.manifest import ManifestError, grade_problems, parse_manifest,
 from dokimi.repos.replay import History, authoring_prompt
 from dokimi.repos.replay.authoring import family, is_test_file, is_test_path
 from dokimi.repos.workspace import Task
-from repo_eval_fixture import FakeRunner, git, write
+from repo_eval_fixture import FakeRunner, cli_parser, git, write
 
 TEST_CMD = "python3 -m pytest -q -p no:cacheprovider --junitxml={out} {tests}"
 MANIFEST = {
@@ -143,7 +142,7 @@ def _pages(*prs):
 def _authoring(root: Path, doc, out: Path, *extra: str, raw: str | None = None, source: str | None = None) -> None:
     path = root.parent / "prs.json"
     path.write_text(raw if raw is not None else json.dumps(doc), encoding="utf-8")
-    args = build_parser().parse_args(["eval", "tasks", "generate", source or str(root), "--from", "prs",
+    args = cli_parser().parse_args(["eval", "tasks", "generate", source or str(root), "--from", "prs",
                                       "--prs", str(path), "--out", str(out), *extra])
     args.func(args)
 
@@ -420,7 +419,7 @@ def test_an_unusable_pr_file_exits_1_with_the_reason(toy, tmp_path, capsys, raw,
     path = tmp_path / "prs.json"
     if raw is not None:
         path.write_text(raw, encoding="utf-8")
-    args = build_parser().parse_args(["eval", "tasks", "generate", str(toy["root"]), "--from", "prs",
+    args = cli_parser().parse_args(["eval", "tasks", "generate", str(toy["root"]), "--from", "prs",
                                       "--prs", str(path), "--out", str(tmp_path / "tasks")])
     with pytest.raises(SystemExit) as exc:
         args.func(args)
@@ -439,7 +438,7 @@ def test_no_task_from_any_pr_exits_1(toy, tmp_path, capsys):
 
 def _check(root: Path, out: Path, monkeypatch, task_id: str) -> dict:
     monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, **k: FakeRunner())
-    args = build_parser().parse_args(["eval", "check", f"{root}@HEAD", "--out-dir", str(out),
+    args = cli_parser().parse_args(["eval", "check", f"{root}@HEAD", "--out-dir", str(out),
                                       "--cache-root", str(out / "caches"), "--task", task_id])
     try:
         args.func(args)
@@ -532,7 +531,7 @@ def test_repo_validate_finds_a_hidden_file_the_task_lacks(toy, tmp_path, capsys)
     (root / ".agent-eval/tasks/authoring_pr1/hidden/tests/data/case.txt").unlink()
     _commit(root, "authoring tasks")
     capsys.readouterr()
-    args = build_parser().parse_args(["eval", "check", "--schema-only", f"{root}@HEAD", "--cache-dir", str(tmp_path / "caches"),
+    args = cli_parser().parse_args(["eval", "check", "--schema-only", f"{root}@HEAD", "--cache-dir", str(tmp_path / "caches"),
                                       "--json"])
     with pytest.raises(SystemExit):
         args.func(args)
@@ -549,7 +548,7 @@ def test_a_hidden_file_that_is_a_link_fails_validate_and_eval_check_grades_the_t
     hidden.symlink_to("does-not-exist.py")
     _commit(root, "authoring tasks")
     capsys.readouterr()
-    args = build_parser().parse_args(["eval", "check", "--schema-only", f"{root}@HEAD", "--cache-dir", str(tmp_path / "caches"),
+    args = cli_parser().parse_args(["eval", "check", "--schema-only", f"{root}@HEAD", "--cache-dir", str(tmp_path / "caches"),
                                       "--json"])
     with pytest.raises(SystemExit):
         args.func(args)

@@ -9,7 +9,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from dokimi.cli import build_parser
+from repo_eval_fixture import cli_parser
 
 MANIFEST = ".github/dokimi/repo.yaml"
 TREE = {
@@ -29,7 +29,7 @@ def _write(root: Path, files: dict[str, str]) -> Path:
 
 
 def _scan(capsys, root: Path, *argv: str, manifest: tuple[str, ...] = ("--manifest", MANIFEST)) -> dict:
-    args = build_parser().parse_args(["repo", "scan", str(root), *manifest, *argv, "--json"])
+    args = cli_parser().parse_args(["repo", "scan", str(root), *manifest, *argv, "--json"])
     try:
         args.func(args)
     except SystemExit:

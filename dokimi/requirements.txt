@@ -14,4 +14,5 @@ scipy>=1.11.0
 # The reference `regex` check runs with a timeout, which `re` lacks.
 regex>=2024.11.6
 markdown-it-py>=4.2,<5
+Pygments>=2.17,<3
 tomli-w>=1.2,<2

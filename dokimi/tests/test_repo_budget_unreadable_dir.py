@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.repos.budget import budget
 from dokimi.repos.source import WorkTree
+from repo_eval_fixture import cli_parser
 
 NAMES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 
@@ -97,7 +97,7 @@ def test_the_skipped_path_is_a_budget_warning_that_fails_the_gate(tmp_path, caps
     mode = _lock(tmp_path / "d")
     try:
         assert budget(WorkTree(tmp_path), NAMES)["warnings"] == ["d/f.txt: Permission denied; the file and anything it leads to are not counted"]
-        args = build_parser().parse_args(["repo", "budget", str(tmp_path), "--fail-on", "warn"])
+        args = cli_parser().parse_args(["repo", "budget", str(tmp_path), "--fail-on", "warn"])
         with pytest.raises(SystemExit) as exc:
             args.func(args)
     finally:
@@ -113,7 +113,7 @@ def test_a_skipped_guidance_file_makes_repo_scan_incomplete(tmp_path, capsys):
     subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], check=True, capture_output=True)
     mode = _lock(tmp_path / "d")
     try:
-        args = build_parser().parse_args(["repo", "scan", str(tmp_path), "--fail-on", "fail", "--json"])
+        args = cli_parser().parse_args(["repo", "scan", str(tmp_path), "--fail-on", "fail", "--json"])
         with pytest.raises(SystemExit) as exc:
             args.func(args)
     finally:
@@ -132,7 +132,7 @@ def test_a_skipped_guidance_file_makes_a_written_manifest_scan_incomplete(tmp_pa
     subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], check=True, capture_output=True)
     mode = _lock(tmp_path / "d")
     try:
-        args = build_parser().parse_args(["repo", "scan", str(tmp_path), "--fail-on", "fail", "--json"])
+        args = cli_parser().parse_args(["repo", "scan", str(tmp_path), "--fail-on", "fail", "--json"])
         with pytest.raises(SystemExit) as exc:
             args.func(args)
     finally:
@@ -152,7 +152,7 @@ def test_a_skipped_data_file_does_not_make_repo_scan_incomplete(tmp_path, writte
         subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], check=True, capture_output=True)
     mode = _lock(tmp_path / "d")
     try:
-        args = build_parser().parse_args(["repo", "scan", str(tmp_path), "--fail-on", "fail", "--json"])
+        args = cli_parser().parse_args(["repo", "scan", str(tmp_path), "--fail-on", "fail", "--json"])
         try:
             args.func(args)
             code: object = 0
@@ -164,7 +164,7 @@ def test_a_skipped_data_file_does_not_make_repo_scan_incomplete(tmp_path, writte
 
 
 def _scan_exit(tmp_path, *extra):
-    args = build_parser().parse_args(["repo", "scan", str(tmp_path), "--fail-on", "fail", "--json", *extra])
+    args = cli_parser().parse_args(["repo", "scan", str(tmp_path), "--fail-on", "fail", "--json", *extra])
     try:
         args.func(args)
     except SystemExit as exc:

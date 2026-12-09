@@ -14,9 +14,9 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.repos.graders import main, review
 from dokimi.repos.report import format_hits, format_report, load_hits, summarize
+from repo_eval_fixture import cli_parser
 from tests.test_repo_builtin_graders import GOLD, _f, fence
 from tests.test_repo_compare import _cell
 from tests.cli_refusal import refusal
@@ -87,7 +87,7 @@ def test_hits_list_each_credited_pair_by_task_arm_and_rep(tmp_path):
 
 
 def _cli(capsys, *argv: str) -> str:
-    args = build_parser().parse_args(["repo", "report", *argv])
+    args = cli_parser().parse_args(["repo", "report", *argv])
     args.func(args)
     return capsys.readouterr().out
 

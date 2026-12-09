@@ -52,6 +52,7 @@ from pathlib import PureWindowsPath
 from typing import Any
 
 from dokimi.context.trace import parse_trace
+from dokimi.measure import is_finite
 
 from .cli_traces import _failed_read, codex_json, copilot_json, failed_search, shell_walked
 from .turn_events import claude_events, usage_remainder
@@ -190,6 +191,13 @@ def _set_num_turns(out: Transcript, turns: Any) -> None:
     out.num_turns = turns if isinstance(turns, int) and not isinstance(turns, bool) else None
     if out.num_turns is None and turns is not None:
         out.errors.append(f"result num_turns {str(turns)[:50]!r} is not an integer; recorded as null")
+
+
+def _set_cost(out: Transcript, cost: Any) -> None:
+    """A cost that is not a finite number of 0 or more is unknown: the batch charges the cell its cap for it."""
+    out.cost_usd = cost if is_finite(cost) and cost >= 0 else None
+    if out.cost_usd is None and cost is not None:
+        out.errors.append(f"result total_cost_usd {str(cost)[:50]!r} is not a finite number of 0 or more; recorded as null")
 
 
 def _deny(stream: _Stream, tool_id: Any) -> None:
@@ -383,7 +391,7 @@ def _apply_assistant(out: Transcript, rec: dict[str, Any], t: float | None, stre
 def _apply_final(out: Transcript, rec: dict[str, Any], stream: _Stream) -> None:
     out.final_record = rec
     out.answer = str(rec.get("result") or "").strip()
-    out.cost_usd = rec.get("total_cost_usd")
+    _set_cost(out, rec.get("total_cost_usd"))
     out.result_seen = True
     _set_num_turns(out, rec.get("num_turns"))
     out.is_error = bool(rec.get("is_error"))
