@@ -9,6 +9,7 @@ where a glob gave nothing and the cell read as one that wrote no result (#1509).
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 from dokimi.digest_entries import children_matching
@@ -34,9 +35,12 @@ def rollout_dirs(jobs_dir: Path) -> list[Path]:
 
 
 def rollout_results(jobs_dir: Path) -> list[Path]:
-    """Every rollout ``result.json`` under a BenchFlow jobs dir, oldest first."""
+    """Every rollout ``result.json`` under a BenchFlow jobs dir, oldest first.
+
+    A link is ordered by its own time, so a dangling one stays in the list for the reader that opens it to name.
+    """
     found = [path for job in children_matching(jobs_dir, "*") for path in result_files(job)]
-    return sorted(found, key=lambda p: p.stat().st_mtime)
+    return sorted(found, key=lambda p: p.lstat().st_mtime)
 
 
 def harbor_results(jobs_dir: Path) -> tuple[list[Path], bool]:
@@ -52,6 +56,16 @@ def look_for_rollouts(jobs_dir: Path) -> tuple[list[Path], int, str | None]:
         return rollout_results(jobs_dir), len(rollout_dirs(jobs_dir)), None
     except OSError as exc:
         return [], 0, f"benchflow: {cannot_list(exc, jobs_dir)}"
+
+
+def unreadable_or(path: Path, otherwise: str) -> str:
+    """``benchflow: cannot read <file>: <reason>`` when ``path`` cannot be opened (a dangling or looping link, no
+    permission), else ``otherwise``. The file is opened, not read, and without waiting for a writer on a pipe."""
+    try:
+        os.close(os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)))
+    except OSError as exc:
+        return f"benchflow: cannot read {exc.filename or path}: {exc.strerror or exc}"
+    return otherwise
 
 
 def cannot_list(exc: OSError, fallback: Path | None) -> str:
