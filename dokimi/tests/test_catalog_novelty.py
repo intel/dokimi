@@ -634,7 +634,7 @@ def test_a_tree_digest_failure_leaves_no_digest_so_resume_runs_the_skill_again(t
     assert [i.sha256 for i in items] == [None, None]
 
 
-@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="Windows and root list a mode 0311 directory")
+@pytest.mark.skipif(os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="Windows and root list a mode 0311 directory")
 def test_a_skill_with_a_directory_that_cannot_be_listed_has_no_digest_so_resume_runs_it_again(tmp_path, capsys):
     from dokimi.commands.catalog_novelty import _items
 
