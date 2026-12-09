@@ -310,7 +310,7 @@ For a task with a predeclared local Docker image ID (`sha256:` followed by 64 he
 add `--resume` to `dokimi tasks run` on the first invocation and each restart. Use the same
 output directory, harnesses, model, repeats, task contents, skills and network settings. A
 completed numeric verdict, including zero, is reused. Interrupted and errored attempts stay
-in their own directories. The final report contains one selected row per cell. If an eligible submission has a failed verifier, regrade its saved receipt before restarting.
+in their own directories. The final report contains one selected row per cell. If an eligible submission has a failed verifier, regrade its saved receipt before restarting. A solver or recompilation error leaves the attempt ineligible for submission replay.
 A restart runs unscored cells again. Historical
 attempt costs can be audited separately in their receipts. Ordinary runs continue to write
 their original output layout. Use a fresh directory when switching into or out of resume mode.
@@ -328,6 +328,6 @@ the attempt directory beside its `submission.json`.
 
 Run `dokimi tasks regrade --receipt PATH --task TASK_DIR --out-dir NEW_DIR` to grade those
 files in a fresh container with the task's verifier. It uses no model calls. The new
-`regrade.json` identifies the original receipt and records whether the verifier files changed.
+`regrade.json` identifies the original receipt and records whether the verifier files changed. A failed Docker measurement records its error and exits nonzero.
 The parent receipt keeps the original solve cost and verdict. Regrading does not replace the
 original result. The `task_journal.v1` receipts are additional to the final `task_runs.v1`.

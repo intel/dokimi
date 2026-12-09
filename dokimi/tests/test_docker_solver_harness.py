@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -604,7 +605,11 @@ def test_api_error_is_recorded_as_a_solver_error(tmp_path):
                           "result": "API Error: request flagged\nDetails: x"})
     task = load_task(_fixture_task(tmp_path))
     cli = _pipeline(reward=0.0, usage_json=flagged)
-    result = create_harness("docker-claude-host", runner=cli).run(task, model="haiku", output_dir=tmp_path / "out")
+    harness = create_harness("docker-claude-host", runner=cli)
+    harness = replace(harness, submission_identity={"task": task.name})
+    task.verifier["submission_files"] = ["answer.txt"]
+    result = harness.run(task, model="haiku", output_dir=tmp_path / "out")
+    assert not (tmp_path / "out" / "submission.json").exists()
     assert result.metrics["solver_error"] == "api_error: API Error: request flagged"
     assert result.passed is False
     (solve,) = cli.solver_calls()

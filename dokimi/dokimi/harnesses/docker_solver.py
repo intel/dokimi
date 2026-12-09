@@ -242,7 +242,7 @@ class DockerSolverHarness:
             reward = 0.0
         except Exception as exc:
             # A build failure: the runner errors the cell. After a solve, keep its cost and isolation record.
-            if not extra_metrics:
+            if not extra_metrics and self.mode != "regrade":
                 raise
             log.write(f"\nERROR: {type(exc).__name__}: {exc}\n")
             extra_metrics["error"] = f"{type(exc).__name__}: {exc}"
@@ -290,7 +290,7 @@ class DockerSolverHarness:
                                        sandbox)
         else:
             self._require_null_mode()
-        if self.submission_identity is not None:
+        if self.submission_identity is not None and not (extra_metrics.get("solver_error") or extra_metrics.get("recompile_failed")):
             capture_submission(task, container, output_dir, self.submission_identity, self._docker, log,
                                _usage_metrics(usage))
         return usage, reward

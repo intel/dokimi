@@ -140,6 +140,7 @@ def test_regrade_uses_captured_bytes_or_absence_and_retains_original_cost(suite,
         assert (self.replay_files / "answer.txt").read_bytes() == b"original"
         assert not (self.replay_files / "missing.txt").exists()
         return HarnessResult(self.harness_id, task.name, [], 0, .5, 1, True)
+    real_run = DockerSolverHarness.run
     monkeypatch.setattr(DockerSolverHarness, "run", verified)
     original = regrade(path, task, attempt / "original")
     assert not original["data"]["verifier_changed"]
@@ -149,6 +150,17 @@ def test_regrade_uses_captured_bytes_or_absence_and_retains_original_cost(suite,
     assert new["data"]["verifier_changed"] and new["data"]["result"]["reward"] == 1
     assert path.read_bytes() == before
     assert load_artifact("task_journal", path)["data"]["solver_usage"]["cost_usd"] == .04
+    with monkeypatch.context() as m:
+        # Enter the real harness while replacing only its image lookup.
+        m.setattr(DockerSolverHarness, "run", real_run)
+        def broken_image(*args):
+            raise RuntimeError("Docker unavailable")
+        m.setattr(DockerSolverHarness, "_ready_image", broken_image)
+        failed = regrade(path, task, attempt / "failed")
+        result = failed["data"]["result"]
+        assert result["reward"] is None and result["returncode"] == 1
+        assert "Docker unavailable" in result["metrics"]["error"]
+        assert load_artifact("task_journal", attempt / "failed/regrade.json") == failed
     (attempt / "submission/answer.txt").write_text("corrupt")
     with pytest.raises(InputError, match="digest mismatch"):
         regrade(path, task, attempt / "corrupt")
