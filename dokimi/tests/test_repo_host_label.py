@@ -14,14 +14,13 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.repos.host import host_facts, log_labelled, match_report, match_summary, probe_host as real_probe_host
 from dokimi.repos.host_fingerprint import Probe
 from dokimi.process import FakeRunner as HostFakeRunner
 from dokimi.process import reply
 from dokimi.repos.report import format_report, summarize
 from dokimi.repos.workspace import Task
-from repo_eval_fixture import git, make_repo
+from repo_eval_fixture import cli_parser, git, make_repo
 from test_repo_host import AMD_CPUINFO, INTEL_CPUINFO, RACE, HostRunner, _probe_out, _run
 
 AVX = dict(RACE, host={"cpu_flags": ["avx512f"]})  # no CPU count, no vendor: a flag is the only requirement
@@ -203,9 +202,9 @@ def test_report_splits_a_batch_by_the_fingerprint_of_the_host_that_ran_each_cell
 
 def test_the_flag_is_unset_by_default_so_the_manifest_decides_and_it_can_be_set_either_way():
     argv = ["repo", "run", "/x@HEAD", "--arm", "guidance:raw", "--model", "m", "--name", "b"]
-    assert build_parser().parse_args(argv).label_host is None
-    assert build_parser().parse_args([*argv, "--label-host"]).label_host is True
-    assert build_parser().parse_args([*argv, "--no-label-host"]).label_host is False
+    assert cli_parser().parse_args(argv).label_host is None
+    assert cli_parser().parse_args([*argv, "--label-host"]).label_host is True
+    assert cli_parser().parse_args([*argv, "--no-label-host"]).label_host is False
 
 
 def test_the_manifest_label_host_runs_the_miss_and_the_flag_overrides_it(tmp_path, monkeypatch):

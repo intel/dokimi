@@ -8,9 +8,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from dokimi.cli import build_parser
 from dokimi.commands.repo import cmd_repo_scan
 from dokimi.report.summary import render_markdown, summarize
+from repo_eval_fixture import cli_parser
 
 GOOD = {"scripts/build.sh": "echo hi\n", "AGENTS.md": "# Notes\n\n- Build with `scripts/build.sh`.\n"}
 BAD = {**GOOD, "src/widget.py": "x = 1\n","AGENTS.md": "# Notes\n\n- Build with `scripts/build.sh`.\n\nThe entry point is `src/gone.py`.\n"}
@@ -25,7 +25,7 @@ def _write(root: Path, files: dict[str, str]) -> Path:
 
 
 def _scan(capsys, *argv: str) -> tuple[int, dict]:
-    args = build_parser().parse_args(["repo", "scan", *argv, "--json"])
+    args = cli_parser().parse_args(["repo", "scan", *argv, "--json"])
     assert args.func is cmd_repo_scan  # imported by name, so scripts/mutate_changed.py picks this file for repo.py
     code = 0
     try:

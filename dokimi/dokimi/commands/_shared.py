@@ -237,6 +237,20 @@ def run_errors():
     return (ArmError, SourceError, ManifestError, ContainerError, PrepError, ProfileError, ValueError, OSError)
 
 
+def stop_if_priced(prompts: list[str], *, label: str, args: argparse.Namespace, sampling_probe: bool = False) -> bool:
+    """True when a judge leaf stops before any judge is built: a `--dry-run` (exit 0) or a plan over `--max-usd`
+    (exit 3). The estimate is printed either way. Only this frontend module ends the process, so the exit is here."""
+    from dokimi.eval.judge_plan import price_plan
+
+    code = price_plan(prompts, label=label, model=args.judge_model, provider=args.judge_provider,
+                      dry_run=args.dry_run, max_usd=args.max_usd, sampling_probe=sampling_probe)
+    if code is None:
+        return False
+    if code:
+        sys.exit(code)
+    return True
+
+
 def pairwise_judges(args: argparse.Namespace) -> list[tuple[str, str]]:
     """``(model, provider)`` of the pairwise judge, then of the escalation judge when one is named."""
     judges = [(args.judge_model, args.judge_provider)]

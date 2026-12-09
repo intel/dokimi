@@ -28,11 +28,12 @@ from typing import Any, Iterable, Mapping
 import yaml
 
 from dokimi.artifacts import ArtifactValidationError, validate_artifact
+from dokimi.yaml_safe import load_no_alias_yaml
 from dokimi.repo_claims import _ancestor_of, _claims, _suite_only_dirs, _suite_prefixes
 from dokimi.repo_glob import glob_links as _glob_links, glob_paths as _glob_paths
 from dokimi.repo_links import _declared_links, _hops, _inside, _real, _under, _walk, _within
 from dokimi.digest_entries import target_digest
-from dokimi.digest import (GitDigestTree, _tracked_modes, file_contents, git_tree, link_text,
+from dokimi.digest import (GitDigestTree, file_contents, git_tree, link_text, tracked_modes,
                            tree_digest)
 
 KIND = "dokimi_config"
@@ -98,7 +99,7 @@ class RepoConfig:
                 _check_links_v1(subject, self.root)
             if not hashes:
                 return resolved
-            modes = _tracked_modes(self.root, ".")  # the index is read once for every subject's suite files
+            modes = tracked_modes(self.root, ".")  # the index is read once for every subject's suite files
             tree = git_tree(self.root)  # likewise the work tree, and what git leaves out of it
             return [_hashed(s, self.root, resolved, modes, tree) for s in resolved]
         except OSError as exc:
@@ -147,29 +148,11 @@ def discover(start: Path | None = None, *, explicit: Path | None = None) -> Path
     return None
 
 
-class _NoAliasLoader(yaml.SafeLoader):
-    """A safe loader that refuses aliases: a few hundred bytes of nested aliases expand to gigabytes in error messages."""
-
-    def compose_node(self, parent: Any, index: Any) -> Any:
-        if self.check_event(yaml.AliasEvent):
-            raise yaml.MarkedYAMLError(None, None, "anchors and aliases are not supported",
-                                         self.peek_event().start_mark)
-        return super().compose_node(parent, index)
-
-    @classmethod
-    def read(cls, text: str) -> Any:
-        loader = cls(text)
-        try:
-            return loader.get_single_data()
-        finally:
-            loader.dispose()
-
-
 def load(path: Path, *, root: Path) -> RepoConfig:
     """Read and schema-validate the config at ``path``; its paths are relative to ``root``."""
     path = Path(path)
     try:
-        data = _NoAliasLoader.read(path.read_text(encoding="utf-8"))
+        data = load_no_alias_yaml(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise ConfigError(f"{path}: cannot read the config: {exc}") from exc
     if not isinstance(data, dict):

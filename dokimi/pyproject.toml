@@ -38,6 +38,8 @@ dependencies = [
   # The reference `regex` check runs with a timeout, which `re` lacks.
   "regex>=2024.11.6",
   "markdown-it-py>=4.2,<5",
+  "Pygments>=2.17,<3",
+  "tomli-w>=1.2,<2",
 ]
 
 [project.optional-dependencies]
@@ -251,6 +253,9 @@ addopts = ["--allow-hosts=127.0.0.1,::1"]
 # threads it started are doing. Without SIGALRM (Windows) it falls back to
 # thread, which dumps the stacks and ends the whole run.
 timeout = 60
+# A test still running after 120 s dumps every thread's stack, so a hang the
+# timeout cannot break (a call blocked in C, a longer own timeout) names its test (#1596).
+faulthandler_timeout = 120
 # A warning is a failure: deprecations surface when they appear, not when the
 # removal breaks the suite, and an unclosed file or socket is a ResourceWarning.
 # A third-party warning gets a narrow ignore (module, category, message) with

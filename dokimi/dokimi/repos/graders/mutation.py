@@ -29,8 +29,9 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 if __package__:
-    from . import run_record
+    from . import listing, run_record
 else:  # a script under -I, loaded by main.py, which put this directory on sys.path
+    listing = importlib.import_module("listing")
     run_record = importlib.import_module("run_record")
 
 # Bump when a result for the same inputs changes (a metric or ``pass``).
@@ -207,7 +208,7 @@ def oracle(task: dict[str, Any], task_dir: Path, run_dir: Path | None = None) ->
     if not src.is_dir():
         raise ValueError("the task has no oracle/ directory")
     ws = Path(run_dir or "/eval/run") / "workspace"
-    for f in src.rglob("*"):
+    for f in listing.matches(src, "**/*"):  # an oracle/ directory it cannot list raises, as the oracle's failure
         if f.is_file():
             rel = f.relative_to(src)
             dst = ws / (rel.with_suffix("") if rel.suffix == ".oracle" else rel)

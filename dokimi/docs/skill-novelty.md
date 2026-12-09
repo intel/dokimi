@@ -415,6 +415,11 @@ Reports the 2×2, `K0`, the five-category content breakdown, the span statistics
 carry no knowledge at all, how many spans are the sole carrier of something, how many are
 protected), and the control arms.
 
+`skill novelty analyze --json` prints one `cli_output.v1` document. `data` holds the estimate on a dry
+run or the measured result, and `artifacts.out` names the saved result or partial sidecar. Exit 0 is
+`complete`, exit 1 reports `partial` when a result was kept or `failed` otherwise, and an exit-3 budget
+stop reports `budget_stopped`.
+
 Read it in this order:
 
 1. **`routing` first.** If the artifact is not selected, content work is unrecoverable
@@ -809,6 +814,10 @@ the absence of detectable corruption — not proof that the wordings are faithfu
 
 ## Can the artifact be selected at all
 
+`catalog routing --json` prints one `cli_output.v1` document with the estimate or routing result
+under `data` and the saved file under `artifacts.out`. Exit 0 is `complete`, exit 1 is `partial`
+when a result was saved or `failed` otherwise, and an exit-3 budget stop is `budget_stopped`.
+
 ```bash
 python cli.py skill routing skill:path/to/skill \
     --competitors skill:sibling-a skill:sibling-b ... \
@@ -1030,7 +1039,7 @@ fewer calls than the printed count. The response cache is opt-in: without `DOKIM
 set to a writable directory nothing is stored, and a rerun pays for every call again. Set it for
 research runs and for any run you may repeat. `--cache-dir` keeps only the retention verdicts.
 
-**A permanent provider error that every call would meet stops a routing run the way the cap does.** An authentication or permission error, an unknown model ID (`not found`), a parameter the provider does not take (every call sends the same ones) or missing credentials (with `claude-cli`: not logged in, a usage limit, no `claude` binary; with AWS: "Unable to locate credentials", a missing config profile or an expired SSO session, whichever class litellm wraps it in) would fail every later call alike, so the run stops at that call, keeps the rows made before it and writes the partial result below, with `"reason": "permanent_error"` and the error text as the message (`--max-usd` is not involved; the exit line gives `calls_done` of `calls_planned`). Any other failure is one failed row and the run goes on: a refusal, a request one query makes too long, an unparseable reply, an error the client does not recognise, a transient error that ran out of retries. Such a failed row or item is a model call that failed and the run went on: `skill routing`, `skill novelty atoms`, `probe` and `analyze` write their result and then exit 1 (an atom extraction call or a probe wording call that raised; a reply that does not parse is not one, and exits 0 as before). `skill novelty atoms`, `probe` and `analyze` and `skill shorten` stop the same way at the first such error in an atom extraction call, the faithfulness check, a probe wording, an answer, a grade, a value or conflict batch or a retention adjudication, and keep what they paid for as they do at the cap, with `"reason": "permanent_error"`; a refusal, an unparseable reply or a request one item makes too long is still one failed item.
+**A permanent provider error that every call would meet stops a routing run the way the cap does.** An authentication or permission error, an unknown model ID (`not found`), a parameter the provider does not take (every call sends the same ones) or missing credentials (with `claude-cli`: not logged in, a usage limit, no `claude` binary; with AWS: "Unable to locate credentials", a missing config profile or an expired SSO session, whichever class litellm wraps it in) would fail every later call alike, so the run stops at that call, keeps the rows made before it and writes the partial result below, with `"reason": "permanent_error"` and the error text as the message (`--max-usd` is not involved; the exit line gives `calls_done` of `calls_planned`). Any other failure is one failed row and the run goes on: a refusal, a request one query makes too long, an unparseable reply, an error the client does not recognise, a transient error that ran out of retries. Such a failed row or item is a model call that failed and the run went on: `skill routing`, `skill novelty atoms`, `probe` and `analyze` write their result and then exit 1 (an atom extraction call, a probe wording call, a probe answer call, a judge grade call, a faithfulness check call or the need-graph call that raised: a probe run whose call raised is still an errored run, left out of the 2×2, an atom whose check raised is still `unchecked` and a need graph is still empty, and the exit message names `N answer/grade call(s) failed` or `N faithfulness/need-graph call(s) failed` and the last error; a reply that does not parse, names no verdict or no node, or is empty is not one, and exits 0 as before). `skill novelty atoms`, `probe` and `analyze` and `skill shorten` stop the same way at the first such error in an atom extraction call, the faithfulness check, a probe wording, an answer, a grade, a value or conflict batch or a retention adjudication, and keep what they paid for as they do at the cap, with `"reason": "permanent_error"`; a refusal, an unparseable reply or a request one item makes too long is still one failed item.
 
 **A routing run stopped by `--max-usd` keeps what it paid for.** `skill routing --model`, single
 artifact or `catalog routing`, writes the result of the calls made before the cap (or a call with no
@@ -1071,9 +1080,10 @@ Three properties worth knowing before quoting either:
 - **The queries must come from outside the artifact**, or it defines both the problem scope
   and its own relevance. `--queries-from-headings` exists for triage, warns, and stamps
   `queries_self_derived: true` into the result; corpus-wide those self-derived queries gave
-  recall@1 0.225, and a skill's own bundled `evals/` questions gave 0.667. Headings inside
-  fenced code blocks are not offered as queries. Only `##` and `###` headings of two or more
-  content words count, and a skill whose headings give none has no self-derived query: its
+  recall@1 0.225, and a skill's own bundled `evals/` questions gave 0.667. A heading inside a
+  fenced code block or an HTML comment is not offered as a query. Only level 2 and 3 headings of
+  two or more content words count: `##` and `###`, also indented up to three spaces, and a line
+  underlined by `---`. A skill whose headings give none has no self-derived query: its
   description is not used as one. `queries_source` (`headings`, `none`, or `null` for `--queries`) says what was used.
   A run with no usable query exits non-zero,
   says why, and still writes the result with `"status": "no_queries"`. Every rate line

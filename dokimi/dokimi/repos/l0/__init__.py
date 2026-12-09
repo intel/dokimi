@@ -14,6 +14,7 @@ from __future__ import annotations
 import posixpath
 from typing import Any
 
+from ..instruction_rules import detect_instructions
 from ..manifest import RepoManifest, match_glob
 from ..source import RepoTree, SourceError
 from ..static import STATUS_CLASSES, check_static, status_class
@@ -39,13 +40,32 @@ def _coverage_warnings(tree: RepoTree, manifest: RepoManifest, files: list[str])
     missing ``also_scan`` file, or no guidance at all, means the scan checked less than it says.
     """
     tree_files = tree.files()
-    warnings = [f"guidance glob matches no file: {p}" for p in manifest.guidance_globs
+    warnings = [f"guidance glob matches no file: {p}" for p in manifest.written_globs
                 if not any(match_glob(p, f) for f in tree_files)]
     reasons = [f"guidance/also_scan matches no file: {p}" for p in manifest.also_scan
                if not any(match_glob(p, f) for f in tree_files)]
     if not files:
         reasons.append("no guidance file to scan")
     return warnings + reasons, reasons
+
+
+def _unscanned_instructions(tree: RepoTree, files: list[str]) -> list[str]:
+    """One warning per tracked instruction file (the ones ``repo inspect`` lists) that is not in ``files``, in tree order.
+
+    A local-private file (``CLAUDE.local.md``) is not listed, nor is a link to a file in ``files`` (``CLAUDE.md`` ->
+    ``AGENTS.md``): its text was checked. It is only a warning: a repository may leave a vendored or generated rule
+    file out on purpose, and no count or ``incomplete`` reason changes.
+    """
+    scanned = set(files)
+    harnesses: dict[str, list[str]] = {}
+    for item in detect_instructions(tree.files()):
+        if item.local_private or item.path in scanned or scanned.intersection(_link_target(tree, item.path)):
+            continue
+        names = harnesses.setdefault(item.path, [])
+        names.extend(h for h in item.harnesses if h not in names)
+    return [f"instruction file not scanned: {p} ({', '.join(harnesses[p])}); "
+            "add it to guidance.globs or set guidance.instructions: all"
+            for p in tree.files() if p in harnesses]
 
 
 def _is_build_input(path: str) -> bool:
@@ -118,6 +138,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     scan_config = apply_config(claims, load_config(tree), scan.files)  # the ignores cover the repository's claims too
 
     warnings, reasons = _coverage_warnings(tree, manifest, files)
+    warnings += _unscanned_instructions(tree, files)
     rc_files = scan.cached("bazel", dict).get("unread", {})  # `.bazelrc` imports, whatever their names
     unread = {f: why for f, why in sorted(scan.unread.items())
               if "bazel" in scan.adapters and f not in skipped and (_is_build_input(f) or f in rc_files)}

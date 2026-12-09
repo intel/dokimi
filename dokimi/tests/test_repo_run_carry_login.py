@@ -11,9 +11,8 @@ import json
 import pytest
 import yaml
 
-from dokimi.cli import build_parser
 from dokimi.repos.login_carry import CARRIED
-from repo_eval_fixture import PROFILE, FakeRunner, fake_harness, make_repo
+from repo_eval_fixture import PROFILE, FakeRunner, cli_parser, fake_harness, make_repo
 from tests.cli_refusal import refusal
 
 LOGIN = '{"tokens": {"access_token": "fake"}}'
@@ -55,7 +54,7 @@ def _run(s, *extra):
     argv = ["repo", "run", f"{s['root']}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml", "--harness",
             str(s["profile"]), "--bin", str(s["exe"]), "--model", "m-1", "--name", "b1", "--out", str(s["out"]),
             "--cache-root", str(s["out"] / "caches"), "--agent-network", "host", "--task", "fix_add", "--arm", "guidance:none", *extra]
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     args.func(args)
 
 

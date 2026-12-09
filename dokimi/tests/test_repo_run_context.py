@@ -13,14 +13,13 @@ from pathlib import Path
 import pytest
 
 from dokimi.artifacts import ArtifactValidationError, stamp, validate_artifact
-from dokimi.cli import build_parser
 from dokimi.repos import run_context
 from dokimi.repos.container import WORKSPACE
 from dokimi.repos.events import convert
 from dokimi.repos.grading import replaced_files
 from dokimi.repos.harness_profile import load_profile
 from dokimi.repos.transcript import Transcript
-from repo_eval_fixture import FakeRunner, fake_harness, make_repo
+from repo_eval_fixture import FakeRunner, cli_parser, fake_harness, make_repo
 
 CLAUDE_INIT = {
     "type": "system", "subtype": "init", "cwd": "/eval/run/workspace", "session_id": "s-1",
@@ -266,7 +265,7 @@ def _run_cell(tmp_path, monkeypatch, *extra: str):
             "--bin", str(exe), "--model", "m-1", "--name", "b1", "--out", str(out),
             "--cache-root", str(out / "caches"), "--agent-network", "host", "--arm", "guidance:raw",
             "--task", "fix_add", *extra]
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     args.func(args)
     (rd,) = (out / "b1").glob("*/result.json")
     return rd.parent, root

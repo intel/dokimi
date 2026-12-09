@@ -196,7 +196,7 @@ def test_analyze_writes_a_lone_surrogate_in_its_markdown_as_a_question_mark(
     artifact = {**_minimal_artifact(), "provider": "openai",
                 "artifact": {"kind": "skill", "ref": ref, "ref_digest": None, "tokens": 10}}
     result = SimpleNamespace(artifact=artifact, attributions=[], partial=False,
-                             measure_result=SimpleNamespace(runs=[]))
+                             measure_result=SimpleNamespace(runs=[], failed_calls=[]))
     monkeypatch.setattr("dokimi.novelty.cost.clients", lambda args: (
         SimpleNamespace(model="extractor", provider="openai"), SimpleNamespace(model=model),
         SimpleNamespace(model="judge")))

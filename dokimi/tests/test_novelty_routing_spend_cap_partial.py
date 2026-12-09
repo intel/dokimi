@@ -134,6 +134,59 @@ def _catalog(tmp_path):
     return tmp_path / "catalog", q
 
 
+def test_catalog_json_cap_overshoot_reports_zero_remaining(tmp_path, monkeypatch, capsys):
+    from dokimi.cli import main
+
+    _provider(monkeypatch, UsageRecord(cost_usd=0.6))
+    root, queries = _catalog(tmp_path)
+    out = tmp_path / "routing.json"
+    monkeypatch.setattr("sys.argv", ["dokimi", "catalog", "routing", str(root), "--queries-by-skill", str(queries),
+                                    "--out", str(out), "--model", "m", "--max-usd", "1", "--json"])
+
+    with pytest.raises(SystemExit) as stop:
+        main()
+
+    doc = json.loads(capsys.readouterr().out)
+    assert stop.value.code == 3
+    assert doc["status"] == "budget_stopped" and doc["artifacts"] == {"out": str(out)}
+    assert doc["cost"] == {"spent_usd": 1.2, "cap_usd": 1.0, "remaining_usd": 0.0,
+                           "estimate_kind": None, "calls": 2, "priced": True}
+    assert doc["data"] == json.loads(out.read_text(encoding="utf-8"))
+    assert doc["reason"] == doc["data"]["partial"]["message"]
+    assert doc["limits"] == [{"code": "max_usd", "text": doc["reason"]}]
+
+
+@pytest.mark.parametrize("save_fails", [False, True])
+def test_catalog_json_keeps_known_subtotal_when_a_call_is_unpriced(tmp_path, monkeypatch, capsys, save_fails):
+    from dokimi import llm
+    from dokimi.commands import novelty_routing
+
+    root, queries = _catalog(tmp_path)
+    out = tmp_path / "routing.json"
+    usage = iter([UsageRecord(cost_usd=0.02), None, UsageRecord(cost_usd=0.01)])
+    monkeypatch.setattr(llm, "llm_call_with_usage", lambda *_args, **_kwargs: ('{"pick": 1}', next(usage)))
+    if save_fails:
+        def disk_full(*_args):
+            raise OSError("disk full")
+        monkeypatch.setattr(novelty_routing, "save_result", disk_full)
+
+    args = _parse("catalog", "routing", str(root), "--queries-by-skill", str(queries),
+                  "--out", str(out), "--model", "m", "--max-usd", "1", "--json")
+    if save_fails:
+        with pytest.raises(OSError, match="disk full"):
+            args.func(args)
+    else:
+        with pytest.raises(SystemExit) as stop:
+            args.func(args)
+        assert stop.value.code == 3
+
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["status"] == ("failed" if save_fails else "budget_stopped")
+    assert doc["cost"] == {"spent_usd": 0.02, "cap_usd": 1.0, "remaining_usd": None,
+                           "estimate_kind": None, "calls": 2, "priced": False}
+    assert out.exists() is not save_fails
+
+
 def test_an_all_vs_all_run_stopped_by_the_cap_scores_the_queries_it_finished(
         tmp_path, monkeypatch, capsys):
     calls = _provider(monkeypatch, UsageRecord(cost_usd=0.6))

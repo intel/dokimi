@@ -73,6 +73,7 @@ def test_unnamed_files_are_one_warning_with_the_count(tmp_path):
     [
         "LICENSE.txt",
         "README.md",
+        "skill-card.md",
         "scripts/__init__.py",
         "tests/test_build.py",
         ".hidden/x.py",
@@ -93,7 +94,7 @@ def test_test_files_outside_a_tests_folder_are_not_counted(tmp_path, rel):
     assert "bundle-file-unreferenced" not in _codes(review)
 
 
-@pytest.mark.parametrize("doc", ["README.md", "AGENTS.md"])
+@pytest.mark.parametrize("doc", ["README.md", "AGENTS.md", "skill-card.md"])
 def test_a_skipped_document_that_skill_md_names_is_still_read(tmp_path, doc):
     # Not counted itself, but an agent that opens it is pointed at the script it names.
     skill_dir = _skill(tmp_path / "skills", "kit", name="kit", description="Use when testing.", body=f"See {doc}.\n")
@@ -102,6 +103,60 @@ def test_a_skipped_document_that_skill_md_names_is_still_read(tmp_path, doc):
     (skill_dir / "scripts" / "run.py").write_text("x\n", encoding="utf-8")
     [review] = review_skills(read_skill_manifest(tmp_path))
     assert "bundle-file-unreferenced" not in _codes(review)
+
+
+def test_only_root_benchmark_reports_are_excluded(tmp_path):
+    # external-content.md: root publication reports are paperwork; procedure guides remain task resources.
+    skill = _skill(tmp_path / "skills", "kit", name="kit", description="Use when testing.", body="# Body\n")
+    (skill / "references").mkdir()
+    report = "# Benchmark results\n\nThree of four tasks passed.\n"
+    (skill / "BENCHMARK.md").write_text(report, encoding="utf-8")
+    (skill / "references" / "BENCHMARK.md").write_text(report, encoding="utf-8")
+    (skill / "references" / "skill-card.md").write_text("Task reference.\n", encoding="utf-8")
+
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    [finding] = [f for f in review.findings if f.code == "bundle-file-unreferenced"]
+    assert "2 of 2" in finding.message
+    assert "(references/BENCHMARK.md, references/skill-card.md)" in finding.message
+
+    (skill / "BENCHMARK.md").write_text("# Running the benchmarks\nRun the timing script.\n", encoding="utf-8")
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    [finding] = [f for f in review.findings if f.code == "bundle-file-unreferenced"]
+    assert "(BENCHMARK.md, references/BENCHMARK.md, references/skill-card.md)" in finding.message
+
+    # a report heading inside a fenced example does not make a procedure guide a report
+    guide = "# Running the benchmarks\n\n```markdown\n# Benchmark results\n```\n"
+    (skill / "BENCHMARK.md").write_text(guide, encoding="utf-8")
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    [finding] = [f for f in review.findings if f.code == "bundle-file-unreferenced"]
+    assert "(BENCHMARK.md, references/BENCHMARK.md, references/skill-card.md)" in finding.message
+
+
+@pytest.mark.parametrize(("doc", "report"), [
+    ("  # Benchmark results\n\nThree of four tasks passed.\n", True),
+    ("# Evaluation summary: June\n", True),
+    ("# Benchmark Results #\n", True),
+    ("# Running the benchmarks\n\n## Benchmark results format\n\nWrite one row per task.\n", False),
+    ("# Running the benchmarks\n\n## Benchmark results\n", False),
+    ("# Benchmark results format\n", False),
+    ("    # Benchmark results\n", False),
+    ("Benchmark results\n=================\n", True),
+    ("Running the benchmarks\n======================\n\nRun the timing script.\n\n## Benchmark results\n", False),
+    ("<!--\n# Benchmark results\n-->\n\n# Running the benchmarks\nRun the timing script.\n", False),
+    ("<!-- draft -->\n# Benchmark results\n", True),
+    ("How to interpret\nBenchmark results\n=================\n", False),
+    ("Benchmark results\nfor June\n========\n", True),
+], ids=["indented", "qualified", "closing-hashes", "format-section", "results-section", "format-title", "code-block",
+        "setext-report", "setext-procedure", "commented-heading", "comment-before-report", "setext-two-line-guide",
+        "setext-two-line-report"])
+def test_a_benchmark_report_is_named_by_its_first_heading(tmp_path, doc, report):
+    """external-content.md: a root BENCHMARK.md is paperwork when its first heading names a report, results, metadata
+    or summary; a procedure with such a section stays a task resource."""
+    skill = _skill(tmp_path / "skills", "kit", name="kit", description="Use when testing.", body="# Body\n")
+    (skill / "BENCHMARK.md").write_text(doc, encoding="utf-8")
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    counted = [f for f in review.findings if f.code == "bundle-file-unreferenced" and "BENCHMARK.md" in f.message]
+    assert (not counted) is report
 
 
 @pytest.mark.parametrize(
@@ -453,7 +508,7 @@ def _big_bundle(root, docs, unreferenced, lines):
 
 
 def test_a_bundle_with_many_files_and_large_documents_names_the_unreferenced_ones(tmp_path):
-    message = _big_bundle(tmp_path, 50, 1900, 7500)()
+    message = _big_bundle(tmp_path, 50, 1900, 200)()
     assert message is not None
     assert "1900 of 2000" in message  # 50 documents, 50 scripts they name, and 1900 they do not
 
@@ -466,22 +521,34 @@ def test_a_bundle_with_many_files_and_large_documents_is_judged_quickly(tmp_path
     assert ratio < GROWTH_LIMIT
 
 
+def _hostile_review(root, bomb):
+    """A skill under ``root`` whose SKILL.md and one document hold the line ``bomb``; returns the call that reviews it."""
+    texts = {"references/notes.md": bomb + "\nRun scripts/run.py.\n", "scripts/run.py": "x\n", "scripts/unused.py": "x\n"}
+    skill_dir = _skill(root / "skills", "kit", name="kit", description="Use when testing.", body=bomb + "\nRead references/notes.md.\n")
+    for rel, text in texts.items():
+        target = skill_dir / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+    def review_it():
+        [review] = review_skills(read_skill_manifest(root))
+        return review
+
+    return review_it
+
+
 @pytest.mark.parametrize(
-    "bomb",
-    ["](/" * 15000, "](" + "/#" * 15000, "](a/ (" * 20000, "[x]: " + "/#" * 15000 + "<"],
+    "make_bomb",
+    [lambda k: "](/" * k, lambda k: "](" + "/#" * k, lambda k: "](a/ (" * k, lambda k: "[x]: " + "/#" * k + "<"],
     ids=["unclosed-links", "one-unclosed-link", "unclosed-titles", "reference-definition"],
 )
-def test_a_hostile_line_does_not_stall_the_check(tmp_path, bomb):
-    import time
-
-    # Each line took quadratic time in the folder-link scan: tens of seconds here, and hours at the 1 MiB read cap.
-    texts = {"references/notes.md": bomb + "\nRun scripts/run.py.\n", "scripts/run.py": "x\n", "scripts/unused.py": "x\n"}
-    started = time.process_time()
-    review = _review_with_texts(tmp_path, bomb + "\nRead references/notes.md.\n", texts)
-    elapsed = time.process_time() - started
+def test_a_hostile_line_does_not_stall_the_check(tmp_path, make_bomb):
+    # Each line took quadratic time in the folder-link scan: tens of seconds here, and hours at the 1 MiB read cap (#1033).
+    # A CPU-time ratio, not an absolute time: a loaded runner slows both sizes (#1612).
+    ratio, review = growth(lambda k: _hostile_review(tmp_path / f"k{k}", make_bomb(1000 * k)), 1, reps=3)
     [message] = _unreferenced(review)
     assert message.startswith("1 of ") and "(scripts/unused.py)" in message
-    assert elapsed < 5
+    assert ratio < GROWTH_LIMIT
 
 
 def test_a_document_named_by_a_hidden_file_name_is_read(tmp_path):

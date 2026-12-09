@@ -37,6 +37,8 @@ requirements:
       - openai >=1.51,<3
       - regex >=2024.11.6
       - markdown-it-py >=4.2,<5
+      - pygments >=2.17,<3
+      - tomli-w >=1.2,<2
 
 test:
     imports:

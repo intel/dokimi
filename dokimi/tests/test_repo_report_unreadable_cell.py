@@ -10,8 +10,8 @@ import math
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.repos.report import _SAFE_MAGNITUDE, CellFileError, refuse_mixed_executions
+from repo_eval_fixture import cli_parser
 from tests.cli_refusal import refusal
 
 
@@ -25,7 +25,7 @@ def _batch(tmp_path, name: str, files: dict[str, bytes]):
 
 
 def _run(*argv: str) -> None:
-    args = build_parser().parse_args(["repo", *argv])
+    args = cli_parser().parse_args(["repo", *argv])
     args.func(args)
 
 

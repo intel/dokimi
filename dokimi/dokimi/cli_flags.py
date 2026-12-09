@@ -101,6 +101,19 @@ CONCEPTS: tuple[Concept, ...] = (
             Flag("--controls-report", "PATH", "path"),
             Flag("--evals", "PATH", "path", meaning="the eval catalog whose need labels are already covered"),
             Flag("--group", "GROUP", "choice", meaning="the checklist Usage group of proposed tasks"),
+            Flag("--helper", "NAME=DIR", repeatable=True, meaning="a shipping helper to measure in a separate arm"),
+        ),
+    ),
+    Concept(
+        name="visibility",
+        help="AI-Ready visibility inputs, web search routes and human sample",
+        canonical=(
+            Flag("--answer-key", "PATH", "path"),
+            Flag("--web-route", "PROVIDER=URL", repeatable=True),
+            Flag("--web-key-env", "PROVIDER=ENV", repeatable=True),
+            Flag("--human-sample", "N", "int"),
+            Flag("--notes", "PATH", "path"),
+            Flag("--context7-index", "ORG/REPO"),
         ),
     ),
     Concept(
@@ -396,6 +409,15 @@ CONCEPTS: tuple[Concept, ...] = (
         help="re-run over existing output",
         canonical=(Flag("--force", kind="flag"),),
         banned=("--force-regen",),
+    ),
+    Concept(
+        name="container",
+        help="the docker containers a repo command starts: the first part of their names and their CPU cap",
+        canonical=(
+            Flag("--container-prefix", "PREFIX", "text",
+                 meaning="the first part of each container's name, in place of dokimi"),
+            Flag("--cpus", "N", "float", meaning="docker --cpus for each container a run starts"),
+        ),
     ),
     Concept(
         name="policy",

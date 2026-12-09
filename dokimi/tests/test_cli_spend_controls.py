@@ -36,21 +36,19 @@ benchmark run
 catalog trigger-probe
 delivery scan
 eval judge agreement
-eval judge validate
-eval judge wording
 eval questions generate
 eval questions refine
 eval redteam
 eval score checklist
 eval score pairwise
 eval score panel
-eval score pointwise
 eval score ragas
 eval score reference
 evaluate
 explore run
 repo reach
 repo skill-reach
+scan choice
 subjects run
 tasks run
 """.split("\n")
