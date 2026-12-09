@@ -3193,7 +3193,7 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
 CI for a repository: `.github/workflows/repo-eval.yml` is a reusable workflow
 that runs the no-LLM checks on the caller's checkout and needs no secret.
 
-- `validate` runs `eval check --schema-only` and gates the other two jobs; `scan` runs `repo scan`
+- `validate` runs `eval check --schema-only` and gates the other jobs; `scan` runs `repo scan`
   (report only by default; `scan-fail-on: fail` passes `--fail-on fail`, so a failed claim or an incomplete scan fails the job after the summary and the artifact are written, and an unresolved claim never does. A gate that passes carries `verdict: pass`, so the summary reads `pass` instead of `report_only`. Report: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary, the
   `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding (an `error` finding under `--fail-on fail`, unless the baseline holds it, then `info`; `--format annotations` emits it as `::error file=...,line=...` and `--format sarif` as `error`) and an unresolved one an `info` finding,
   so `--format annotations` emits an unresolved claim as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
@@ -3203,7 +3203,8 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   cancelled by its `timeout-minutes` before the check finishes, the Summary step
   writes a `check.json` with the verdict `timeout` for the task. With `allow-unsupported`, a job
   whose check.json holds only a host miss (`unsupported` by `host`) passes, with a `::notice` and a
-  summary line `skipped: unsupported on this runner (<reason>)`; `tasks-gate` then fails the run when
+  summary line `skipped: unsupported on this runner (<reason>)`; the `tasks-gate` job, which runs only
+  with `allow-unsupported` and after `tasks-check`, then fails the run when
   no selected task has a verdict other than `unsupported` (`N of M selected task(s) checked`). Without
   the input the job fails, as `eval check` does. Local `eval check --allow-unsupported` is unchanged.
 - `tasks: changed` (the default, also for an empty value) checks, on a pull request, the tasks whose
