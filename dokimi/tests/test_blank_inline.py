@@ -85,6 +85,7 @@ def test_the_blanked_line_is_the_one_the_rebuilding_scan_left(line: str, closes_
     _same(line, closes_ahead, 3, before)
 
 
+@pytest.mark.timeout(150)  # 325,102 differential checks, ~2 s here: past the default 60 s on a runner 50x slower
 def test_the_blanked_line_matches_on_every_short_text_and_seeded_random_ones() -> None:
     for chars in itertools.product("`<!->[]( \\a", repeat=5):
         text = "".join(chars)

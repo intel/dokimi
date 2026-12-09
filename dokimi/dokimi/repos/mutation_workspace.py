@@ -11,6 +11,8 @@ import re
 import shutil
 from pathlib import Path, PurePosixPath
 
+from dokimi.digest_entries import children_matching, unlistable_message
+
 from .container import ContainerError
 
 
@@ -24,6 +26,15 @@ def read_start_sha(run_dir: Path) -> str:
     if not isinstance(start, str) or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", start):
         raise ContainerError("mutation workspace meta.json has no valid start_sha")
     return start
+
+
+def default_patches(task_id: str, task_dir: Path) -> list[str]:
+    """The task's ``mutants/*.patch``, task-relative and sorted. A ``mutants`` directory that cannot be listed is the
+    task's error, not a task with no patch files; a missing one has none."""
+    try:
+        return [p.relative_to(task_dir).as_posix() for p in children_matching(task_dir / "mutants", "*.patch")]
+    except OSError as exc:
+        raise ContainerError(f"task {task_id}: {unlistable_message(task_dir / 'mutants', exc)}") from None
 
 
 def overlay_authored(ws: Path, trial: Path, authored: list[str]) -> None:

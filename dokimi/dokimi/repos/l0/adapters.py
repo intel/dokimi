@@ -17,7 +17,7 @@ import json
 import posixpath
 import re
 import shlex
-from typing import Callable, Iterator
+from typing import Callable
 
 import yaml
 
@@ -25,6 +25,7 @@ from ..project_markers import MAKEFILE_NAMES
 from . import braces, node_files, pytest_files
 from .core import Scan, ancestors, dynamic, glob_regex
 from .markdown import Fence
+from .starlark_tokens import TOKEN as _TOKEN, argument, spans, tokens as _tokens
 
 ADAPTERS = ("bazel", "make", "cmake", "pytest", "pre-commit")
 _DETECT = {
@@ -49,11 +50,6 @@ STARLARK_BUILTINS = frozenset({
     "min", "print", "range", "repr", "reversed", "set", "sorted", "str", "tuple", "type", "zip", "depset", "struct",
     "Label", "existing_rule", "existing_rules", "package_name", "repository_name", "subpackages",
 })
-# One Starlark token: a comment, a string (either quote, a prefix, triple quotes), a word, a line end, or one other
-# character.
-_TOKEN = re.compile(r"""(?P<comment>\#[^\n]*)
-    |(?P<str>[rRbB]{0,2}(?:\"\"\"(?:\\.|[^\\])*?\"\"\"|'''(?:\\.|[^\\])*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'))
-    |(?P<id>[A-Za-z_]\w*)|(?P<nl>\n)|(?P<op>\S)""", re.X | re.S)
 # Greedy, one line per rule: a lazy group beside ``[ \t]*`` is quadratic. Callers split the group.
 _MAKE_RULE = re.compile(r"^([^\s:#=][^:#=\n]*)::?(?!=)", re.M)
 _MAKE_OPT_ARG = frozenset({"-f", "-C", "-I", "-o", "-W", "--file", "--directory", "--makefile"})
@@ -111,25 +107,6 @@ def _bazel_facts(scan: Scan) -> dict:
     return scan.cached("bazel", make)
 
 
-def _tokens(text: str, pos: int = 0) -> Iterator[tuple[str, str, bool]]:
-    """``(kind, value, first_on_line)`` per token of Starlark ``text`` from ``pos``; comments and blanks are skipped.
-
-    The value of a string is its body without the quotes; escapes stay as written.
-    """
-    first = True
-    for m in _TOKEN.finditer(text, pos):
-        kind = m.lastgroup or "op"
-        if kind == "nl":
-            first = True
-        elif kind != "comment":
-            val = m.group()
-            if kind == "str":
-                val = val.lstrip("rRbB")
-                val = val[3:-3] if val[:3] in ('"""', "'''") else val[1:-1]
-            yield kind, val, first
-            first = False
-
-
 def _def_params(text: str, pos: int) -> list[str]:
     """Parameter names of a ``def`` whose ``(`` ends just before ``pos``. Names are taken at the top level only, so
     a comment, a string or a bracketed default (``flags = {"a": 1, "b": 2}``) neither adds nor hides a parameter."""
@@ -160,8 +137,11 @@ def _literal(value: list[tuple[str, str]], list_ok: bool) -> bool:
         k == "str" or v in "[]," for k, v in value)
 
 
-def _build_names(text: str) -> tuple[set[str], bool]:
+def _build_names(text: str, outputs_only: bool = False, lines: dict[str, int] | None = None) -> tuple[set[str], bool]:
     """The target and output names a BUILD file spells out, and whether it also makes names it does not spell out.
+
+    With ``outputs_only``, only the ``out`` and ``outs`` of a call that no builtin encloses (``dict(out = "x")`` is data,
+    and ``lines`` gets the line of each such name's first string).
 
     Spelled out: ``name = "x"`` or ``out = "x"`` (either quote), ``outs = ["x.h", ...]``, and the files of a
     top-level ``exports_files([...])`` (every name of a plain list). Computed: any other value of those arguments
@@ -172,65 +152,49 @@ def _build_names(text: str) -> tuple[set[str], bool]:
     """
     names: set[str] = set()
     computed = False
-    toks = list(_tokens(text))
+    toks = list(spans(text))
     stack: list[str] = []
+    callees: list[str] = []  # the word before each open `(` of the stack, "" for a bracket or a `(` after no word
     comp = False  # inside a `[...]` or `{...}` at the top level that starts a line
-    for i, (kind, val, first) in enumerate(toks):
-        prev = toks[i - 1] if i else ("", "", False)
-        nxt = toks[i + 1] if i + 1 < len(toks) else ("", "", False)
+    for i, (kind, val, first, _) in enumerate(toks):
+        prev = toks[i - 1] if i else ("", "", False, 0)
+        nxt = toks[i + 1] if i + 1 < len(toks) else ("", "", False, 0)
         if kind == "op" and val in "([{":
             comp = comp or (not stack and first and val in "[{")
             stack.append(val)
+            callees.append(prev[1] if val == "(" and prev[0] == "id" else "")
         elif kind == "op" and val in ")]}":
             if stack:
                 stack.pop()
+                callees.pop()
             comp = comp and bool(stack)
         elif kind == "id" and val == "exports_files" and nxt[1] == "(" and not stack:
             found, comp_args = _exports_names(toks, i + 2)
-            names |= found
+            names |= set() if outputs_only else found
             computed = computed or comp_args
         elif kind == "id" and nxt[1] == "(" and nxt[0] == "op" and prev[1] != ".":
             if ((not stack and first) or comp) and val not in BAZEL_NATIVE and val not in STARLARK_BUILTINS:
                 computed = True
-        elif (kind == "op" and val == "=" and prev[0] == "id" and prev[1] in ("name", "out", "outs")
-              and stack[-1:] == ["("] and toks[i - 2][1] in ("(", ",") and nxt[1] != "="):
-            depth, value, j = 0, [], i + 1
-            while j < len(toks):
-                k, v, _ = toks[j]
-                j += 1
-                if k == "op" and v in "([{":
-                    depth += 1
-                elif k == "op" and v in ")]}":
-                    if depth == 0:
-                        break
-                    depth -= 1
-                elif depth == 0 and k == "op" and v == ",":
-                    break
-                value.append((k, v))
-            if _literal(value, prev[1] == "outs"):
-                names.update(v for k, v in value if k == "str")
+        elif (kind == "op" and val == "=" and prev[0] == "id" and prev[1] in (("out", "outs") if outputs_only else ("name", "out", "outs"))
+              and stack[-1:] == ["("] and toks[i - 2][1] in ("(", ",") and nxt[1] != "="
+              and not (outputs_only and STARLARK_BUILTINS.intersection(callees))):
+            value = argument(toks, i + 1)
+            if _literal([(k, v) for k, v, _ in value], prev[1] == "outs"):
+                names.update(v for k, v, _ in value if k == "str")
+                for k, v, line in value:
+                    if k == "str" and lines is not None:
+                        lines.setdefault(v, line)
             else:
                 computed = True
     bare = any(t[:2] == ("op", "%") and n[:2] == ("op", "{") for t, n in zip(toks, toks[1:], strict=False))
     return names, computed or bare or any("%{" in n for n in names)  # `%{...}` code or a name: filled in on rendering
 
 
-def _exports_names(toks: list[tuple[str, str, bool]], start: int) -> tuple[set[str], bool]:
+def _exports_names(toks: list[tuple[str, str, bool, int]], start: int) -> tuple[set[str], bool]:
     """The files of the first argument of ``exports_files(``, whose arguments start at ``toks[start]``: its strings
     when it is a plain list, and ``True`` for anything else (``glob([...])``, a variable, a sum), which exports
     files not spelled out. Later arguments (``visibility``, ``licenses``) are not files."""
-    arg: list[tuple[str, str]] = []
-    depth = 0
-    for kind, val, _ in toks[start:]:
-        if kind == "op" and val in "([{":
-            depth += 1
-        elif kind == "op" and val in ")]}":
-            if depth == 0:
-                break
-            depth -= 1
-        elif depth == 0 and kind == "op" and val == ",":
-            break
-        arg.append((kind, val))
+    arg = [(kind, val) for kind, val, _ in argument(toks, start)]
     if arg[:2] == [("id", "srcs"), ("op", "=")]:
         arg = arg[2:]
     if not arg:

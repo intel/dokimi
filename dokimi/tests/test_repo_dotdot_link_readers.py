@@ -12,7 +12,6 @@ from typing import Any
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.repos import load_manifest, reach as reach_module
 from dokimi.repos.event_format import followed_path
 from dokimi.repos.arms import skill_usage
@@ -27,7 +26,7 @@ from dokimi.repos.uptake import arm_uptake
 from dokimi.repos.useful import first_useful
 from dokimi.repos.useful_spec import Useful
 from dokimi.repos.workspace import Task
-from repo_eval_fixture import SETUP_PATCH, FakeRunner, fake_harness, git, make_repo, write
+from repo_eval_fixture import SETUP_PATCH, FakeRunner, cli_parser, fake_harness, git, make_repo, write
 from test_repo_arms import setup as arms_setup, toy  # noqa: F401  # fixtures
 from test_repo_reach import _commit_links, _profile, _repo
 from test_repo_security import _cell
@@ -219,7 +218,7 @@ def _run(root, exe, profile, out, *arms: str, task: str) -> Path:
             "--bin", str(exe), "--model", "m-1", "--name", "b1", "--out", str(out), "--cache-root",
             str(out / "caches"), "--agent-network", "host", "--task", task, "--reps", "1",
             *[x for a in arms for x in ("--arm", a)]]
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     args.func(args)
     return next((out / "b1").glob(f"{task}__*/result.json"))
 

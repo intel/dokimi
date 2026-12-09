@@ -343,6 +343,13 @@ def test_a_manifest_probes_key_is_read_and_a_bad_one_is_a_manifest_error():
         parse_manifest({**base, "probes": {"disk": ["df"]}})
 
 
+def test_a_manifest_probe_pattern_the_schema_accepts_and_the_compile_refuses_is_a_manifest_error():
+    base = {"schema": "repo_manifest.v1", "id": "x", "guidance": {"globs": ["AGENTS.md"]}}
+    with pytest.raises(ManifestError) as caught:
+        parse_manifest({**base, "probes": {"cpu": ["nproc;lscpu"]}})
+    assert any("separate commands" in e for e in caught.value.errors)
+
+
 @pytest.mark.parametrize(("command", "pattern"), [
     ("python \\\n-c 'import os; print(os.cpu_count())'", "py:os.cpu_count"),
     ("npro\\\nc", "nproc"),

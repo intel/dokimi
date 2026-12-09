@@ -128,6 +128,8 @@ class AnalyzeResult:
     extraction: object | None = None
     #: The wordings (:class:`~dokimi.novelty.probes.ProbeSet`), with the calls that failed to make them.
     probe_set: object | None = None
+    #: The faithfulness and need-graph calls that raised (``Progress.check_calls``).
+    check_calls: list[str] = field(default_factory=list)
 
 
 def kind_agreement_warnings(rows: dict[str, dict]) -> list[str]:
@@ -230,6 +232,8 @@ def analyze(
                         ref_digest=ref_digest, artifact_bundle=artifact_bundle, tier=tier,
                         progress=progress, panel=panel, aggregate=aggregate)
     except SpendCapReached as stop:
+        # A cap in the verify or need-graph stage skips the warning of the failed checks: add it here.
+        _note_failed_checks(progress)
         if ref_digest is None and artifact_bundle is not None:
             ref_digest = artifact_bundle.measured_digest()
         record = stopped_record(
@@ -245,7 +249,21 @@ def analyze(
         return AnalyzeResult(
             artifact=record, atoms=progress.atoms, spans=progress.spans,
             measure_result=progress.measure_result, extracted_atoms=progress.extracted,
-            partial=record["partial"], extraction=progress.extraction, probe_set=progress.probe_set)
+            partial=record["partial"], extraction=progress.extraction, probe_set=progress.probe_set,
+            check_calls=progress.check_calls)
+
+
+def _note_failed_checks(progress: Progress) -> None:
+    """Warn of the faithfulness and need-graph calls that raised, once, in the record a run saves."""
+    if not progress.check_calls:
+        return
+    text = (
+        f"{len(progress.check_calls)} faithfulness/need-graph call(s) failed (last error: "
+        f"{progress.check_calls[-1]}); an atom whose check failed counts as unchecked, and a failed "
+        "need graph is empty"
+    )
+    if text not in progress.warnings:
+        progress.warnings.append(text)
 
 
 def _note_extractor_vendor(extractor_model: str, answerer_model: str, warnings: list[str]) -> None:
@@ -404,7 +422,7 @@ def _verify_and_probe(sampled: _Sampled, config: AnalyzeConfig, *, extractor: LL
     progress.stage = "verify"
     if config.verify_faithfulness and atom_list:
         faithfulness = progress.faithfulness = atoms_mod.verify_atoms(
-            atom_list, span_list, client=extractor)
+            atom_list, span_list, client=extractor, failed=progress.check_calls)
         distorted = faithfulness.get("distorted", 0) + faithfulness.get("unsupported", 0)
         if distorted:
             warnings.append(
@@ -414,8 +432,9 @@ def _verify_and_probe(sampled: _Sampled, config: AnalyzeConfig, *, extractor: LL
 
     progress.stage = "need_graph"
     graph = needs.build_need_graph(
-        config.name or config.artifact_ref, config.description, client=extractor
+        config.name or config.artifact_ref, config.description, client=extractor, failed=progress.check_calls
     )
+    _note_failed_checks(progress)
     if not graph.nodes:
         warnings.append(
             "the need graph is empty, so relevance fell back to a flat weight; `value` and "
@@ -684,6 +703,7 @@ def _assemble(sampled: _Sampled, probed: _Probed, measured: _Measured, classifie
         unchecked=classified.unchecked,
         extraction=sampled.extraction,
         probe_set=probed.probe_set,
+        check_calls=progress.check_calls,
     )
 
 

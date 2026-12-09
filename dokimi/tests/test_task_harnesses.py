@@ -743,16 +743,13 @@ def test_command_harness_leaves_nothing_of_the_agent_running(tmp_path, ends):
         assert (result.returncode, result.reward, result.passed) == (0, 1.0, True)
 
 
-# A `harbor` that, on SIGTERM, takes a second to remove its trial container (here a
-# marker file), as the real one does before it exits.
-_HARBOR_THAT_CLEANS_UP = """import pathlib, signal, sys, time
-def stop(*_):
-    time.sleep(1)
-    pathlib.Path(sys.argv[-1], "removed").write_text("yes")  # argv[-1]: --jobs-dir
-    sys.exit(143)
-signal.signal(signal.SIGTERM, stop)
-print("trial running", flush=True)
-time.sleep(60)
+# A `harbor` that, on SIGTERM, takes a moment to remove its trial container (a marker
+# file) before it exits; sh prints at once, so the 1 s timeout races no interpreter start.
+_HARBOR_THAT_CLEANS_UP = """for a; do last=$a; done
+trap 'sleep 0.2; echo yes > "$last/removed"; exit 143' TERM
+echo "trial running"
+sleep 60 &
+wait $!
 """
 
 
@@ -763,7 +760,7 @@ def test_a_timed_out_harbor_gets_the_grace_to_remove_its_container(tmp_path, mon
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     harbor = bin_dir / "harbor"
-    harbor.write_text(f"#!{sys.executable}\n{_HARBOR_THAT_CLEANS_UP}", encoding="utf-8")
+    harbor.write_text(f"#!/bin/sh\n{_HARBOR_THAT_CLEANS_UP}", encoding="utf-8")
     harbor.chmod(harbor.stat().st_mode | stat.S_IXUSR)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     task = load_task(_fixture_task(tmp_path / "tasks"))
@@ -778,17 +775,17 @@ def test_a_timed_out_harbor_gets_the_grace_to_remove_its_container(tmp_path, mon
 
 
 def test_an_arm_that_hangs_is_not_scored_above_one_that_fails_fast(tmp_path):
-    """Real sweep: two arms identical except that on the hard tasks one hangs
-    past timeout_sec and the other exits 1. Both are failures, so the arms tie
+    """Real sweep: two arms identical except that on the hard task one hangs
+    past its timeout_sec and the other exits 1. Both are failures, so the arms tie
     and the delta is reported (nothing errored)."""
     import sys
 
     root = tmp_path / "tasks"
-    for name in ("easy-1", "easy-2", "hard-1", "hard-2"):
+    for name, timeout in (("easy-1", 60), ("hard-1", 1)):  # the fast arm exits inside hard-1's 1 s
         task = root / name
         task.mkdir(parents=True)
         (task / "instruction.md").write_text("x", encoding="utf-8")
-        (task / "task.toml").write_text("[agent]\ntimeout_sec = 1\n", encoding="utf-8")
+        (task / "task.toml").write_text(f"[agent]\ntimeout_sec = {timeout}\n", encoding="utf-8")
     # The harness id becomes a run directory name; a script path relative to
     # the harness cwd keeps it under Windows' 260-character path limit.
     (tmp_path / "agent.py").write_text(
@@ -815,7 +812,7 @@ def test_an_arm_that_hangs_is_not_scored_above_one_that_fails_fast(tmp_path):
     ph = output["summary"]["per_harness"]
     for h in (hang, fast):
         assert ph[h]["errored"] == 0
-        assert ph[h]["scored"] == 4
+        assert ph[h]["scored"] == 2
         assert ph[h]["pass_rate"] == 0.5
     cmp = output["summary"]["comparisons"][hang]
     assert cmp["pass_rate_delta"] == 0.0

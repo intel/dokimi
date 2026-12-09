@@ -10,9 +10,9 @@ import json
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.repos.budget import budget
 from dokimi.repos.source import WorkTree
+from repo_eval_fixture import cli_parser
 
 NAMES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 
@@ -40,7 +40,7 @@ def _budget(tree, names=NAMES):
 
 
 def _cli_when(tmp_path, capsys, harness):
-    args = build_parser().parse_args(["repo", "budget", str(tmp_path), "--json", "--harness", harness])
+    args = cli_parser().parse_args(["repo", "budget", str(tmp_path), "--json", "--harness", harness])
     args.func(args)
     return _when(json.loads(capsys.readouterr().out)["data"])
 
@@ -58,7 +58,7 @@ def test_a_copilot_budget_keeps_a_nested_agents_md_beside_a_claude_md_lazy(tmp_p
 def test_a_copilot_budget_reads_a_root_agents_md_beside_a_root_claude_md(tmp_path, capsys, harness, root):
     """Copilot CLI 1.0.91 applied both (copilot.yaml's notes): the root rule is Claude Code's, not applied."""
     _tree(tmp_path, {"AGENTS.md": "a", "sub/AGENTS.md": "b", root: "c"})
-    args = build_parser().parse_args(["repo", "budget", str(tmp_path), "--json", "--harness", harness])
+    args = cli_parser().parse_args(["repo", "budget", str(tmp_path), "--json", "--harness", harness])
     args.func(args)
     got = json.loads(capsys.readouterr().out)["data"]
     assert _when(got) == {"AGENTS.md": "start", "sub/AGENTS.md": "lazy", root: "start"}

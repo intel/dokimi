@@ -15,11 +15,11 @@ from typing import Any
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.cli_output import envelope
 from dokimi.commands.repo_scan import scan_subjects
 from dokimi.repos.l0.config import apply_config, parse_config
 from dokimi.report.summary import render, summarize
+from repo_eval_fixture import cli_parser
 
 MANIFEST = ".github/dokimi/repo.yaml"
 MANIFEST_TEXT = ("schema: repo_manifest.v1\nid: ignore-repro\nsource: {url: https://github.com/example/ignore-repro}\n"
@@ -36,7 +36,7 @@ def _scan(capsys, root: Path, files: dict[str, str], scan_toml: str) -> tuple[in
     for rel, text in {**files, ".dokimi/scan.toml": scan_toml, MANIFEST: MANIFEST_TEXT}.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(text, encoding="utf-8")
-    args = build_parser().parse_args(["repo", "scan", str(root), "--manifest", str(root / MANIFEST), "--fail-on", "fail",
+    args = cli_parser().parse_args(["repo", "scan", str(root), "--manifest", str(root / MANIFEST), "--fail-on", "fail",
                                       "--json"])
     code = 0
     try:

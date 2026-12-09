@@ -64,14 +64,18 @@ def cap_refusal(max_usd: float | None, est: dict[str, Any], *, provider: str = "
 
 
 def gate(build_prompts: Callable[[], Sequence[str]], *, model: str, provider: str, reply_tokens: int,
-         dry_run: bool, max_usd: float | None, mid_run_stop_note: str = "a stop mid-run exits 1") -> str | None:
+         dry_run: bool, max_usd: float | None, mid_run_stop_note: str = "a stop mid-run exits 1",
+         into: dict[str, Any] | None = None) -> str | None:
     """None when the run may make its calls; DRY after a dry run's estimate (exit 0); REFUSED when a real run's
     estimate is over ``max_usd``, the model has no list price or the run uses a CLI login.
-    A plain run is not priced at all. ``mid_run_stop_note`` describes the caller's exit on a cap stop."""
+    A plain run is not priced at all. ``mid_run_stop_note`` describes the caller's exit on a cap stop.
+    ``into`` receives the ``estimate`` and the ``refusal`` (or None) when the run is priced, for a --json document."""
     if not dry_run and max_usd is None:
         return None
     est = price_calls(build_prompts(), model, provider, reply_tokens)
     refusal = cap_refusal(max_usd, est, provider=provider)
+    if into is not None:
+        into.update(estimate=est, refusal=refusal)
     if dry_run:
         print(estimate_line(est))
         if max_usd is not None:

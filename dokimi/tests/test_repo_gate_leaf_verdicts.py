@@ -15,9 +15,9 @@ from typing import Any
 
 import yaml
 
-from dokimi.cli import build_parser
 from dokimi.commands.repo import cmd_repo_budget, cmd_repo_inspect, cmd_repo_validate
 from dokimi.report.summary import render_markdown, summarize
+from repo_eval_fixture import cli_parser
 from tests.cli_refusal import refusal
 from tests.test_repo_bases import MANIFEST, _task, _write
 from tests.test_repo_environment import _repo
@@ -31,7 +31,7 @@ def _run(argv: list[str], tmp_path: Path) -> tuple[int, dict[str, Any], dict[str
 
     ``eval check --schema-only`` is `cmd_repo_validate` itself: `cmd_eval_check` only routes to it.
     """
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     command = _COMMANDS[argv[1] if argv[0] == "repo" else argv[0]]
     with refusal() as outcome:
         command(args)
