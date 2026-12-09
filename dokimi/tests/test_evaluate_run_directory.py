@@ -299,3 +299,21 @@ def test_an_out_dir_under_the_runs_root_is_still_one_baseline(offline, monkeypat
 
     out = capsys.readouterr().out
     assert "Comparing against baseline: baseline:main" in out and "Avg delta" in out
+
+
+def test_steps_sharing_a_run_id_take_a_name_each(offline, monkeypatch, capsys):
+    """docs/run-directories.md: "Steps that share one DOKIMI_RUN_ID (a CI job's) take a --name each: the second
+    run of one id is refused (exit 2)"; with --name it is <runs root>/NAME, its run_id still the shared one."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "ci-123")
+    _evaluate(monkeypatch)
+    with pytest.raises(SystemExit) as exit_:
+        _benchmark(monkeypatch, "run", "--library", "first", "--questions-from", "q.json", "--out-dir", "work2")
+    assert exit_.value.code == 2
+    assert "ci-123 already exists" in capsys.readouterr().err
+
+    _evaluate(monkeypatch, "--name", "step-2")
+    _benchmark(monkeypatch, "run", "--library", "first", "--questions-from", "q.json", "--out-dir", "work2",
+               "--name", "step-3")
+    for name, directory in ((None, "ci-123"), ("step-2", "step-2"), ("step-3", "step-3")):
+        record = load_artifact("run", offline / "runs" / directory / "run.json")
+        assert (record["name"], record["run_id"], record["status"]) == (name, "ci-123", "complete")

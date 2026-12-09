@@ -97,7 +97,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
         raise InputError(str(exc)) from exc
 
     target = pipeline_run.Target(args.product, getattr(args, "doc_source", "context7"), args.custom_questions)
-    with open_run(runs_root().path) as run:
+    with open_run(runs_root().path, name=args.run_name) as run:
         print(f"Run directory: {run.path}")
         run.write_plan(pipeline_run.plan([target], model=args.model,
                                          judge=f"{args.judge_provider}/{args.judge_model}"))
@@ -150,6 +150,8 @@ def register(sub, positive_int) -> None:
     eval_p.add_argument("--repo", default=None, help="GitHub repo (e.g., oneapi-src/oneDNN). Optional if --description is given.")
     eval_p.add_argument("--description", default=None, help="Plain-text product description (used when --repo is not available).")
     cli_flags.add(eval_p, "output", "--out-dir", dest="output_dir", default=".", help="Base output directory")
+    cli_flags.add(eval_p, "run_name", "--name", default=None, dest="run_name", metavar="NAME",
+                  help="Name the run directory <runs root>/NAME instead of the run id (docs/run-directories.md)")
     cli_flags.add(eval_p, "inputs", "--questions", dest="custom_questions", default=None,
                   metavar="FILE", help="Optional: path to manual questions JSON")
     eval_p.add_argument("--questions-root", default=None, dest="questions_root",

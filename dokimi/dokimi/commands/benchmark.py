@@ -459,7 +459,7 @@ def _benchmark_run(args: argparse.Namespace, targets: list, reps: int = 1) -> It
     from dokimi.runs.rundir import open_run
     from dokimi.runs.scan import runs_root
 
-    with open_run(runs_root().path) as run:
+    with open_run(runs_root().path, name=getattr(args, "run_name", None)) as run:
         print(f"Run directory: {run.path}")
         run.write_plan(plan(targets, model=args.model, judge=f"{args.judge_provider}/{args.judge_model}", reps=reps))
         yield PipelineRun(run, model=args.model)
@@ -618,6 +618,8 @@ def register(sub, positive_int) -> None:
                              help="Override doc/context source (default: first in registry entry)")
     cli_flags.add(bench_run_p, "output", "--out-dir", default=None, dest="output_dir",
                   help="Output directory (default: results/{target}_final)")
+    cli_flags.add(bench_run_p, "run_name", "--name", default=None, dest="run_name", metavar="NAME",
+                  help="Name the run directory <runs root>/NAME instead of the run id (docs/run-directories.md)")
     add_model_flag(bench_run_p, "--model", dest="model", provider_dest="provider", providers=CALLER_CHOICES,
                    default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER,
                    help="Model under test (MODEL or PROVIDER/MODEL)")
@@ -691,6 +693,8 @@ def register(sub, positive_int) -> None:
                                help="Run for all libraries in registry")
     cli_flags.add(bench_batch_p, "output", "--out-dir", default="results", dest="output_dir",
                   help="Parent directory for each library's results (default: results)")
+    cli_flags.add(bench_batch_p, "run_name", "--name", default=None, dest="run_name", metavar="NAME",
+                  help="Name the run directory <runs root>/NAME instead of the run id (docs/run-directories.md)")
     add_model_flag(bench_batch_p, "--model", dest="model", provider_dest="provider", providers=CALLER_CHOICES,
                    default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER,
                    help="Model under test (MODEL or PROVIDER/MODEL)")

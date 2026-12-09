@@ -176,7 +176,10 @@ When every call fails the command exits 1 and the run is
 ## `evaluate` and `benchmark`
 
 `evaluate`, `benchmark run` and `benchmark batch` run in a run directory
-under the runs root, `<runs root>/<run_id>`. Their `--out-dir` is the
+under the runs root: `<runs root>/NAME` with `--name NAME`, else
+`<runs root>/<run_id>`. Steps that share one `DOKIMI_RUN_ID` (a CI job's)
+take a `--name` each: the second run of one id is refused (exit 2), as
+above. Their `--out-dir` is the
 pipeline's output directory as before, not the run directory: the personas
 and questions cached there for the next run, and the answers, eval and report
 at the same paths (`answers/<target>.json`, ...). Once a pipeline run ends, the
