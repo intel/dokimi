@@ -78,8 +78,10 @@ def write_report_text(path: Path, text: str) -> None:
     write_bytes_in_place_or_atomic(path, text_file_bytes(text))
 
 
-def check_artifact_output(path: str) -> None:
-    """Exit 2 before any probe call when a save to ``path`` would fail, probed with a temp file that is removed."""
+def check_artifact_output(path: str, *, replace_read_only: bool = True) -> None:
+    """Exit 2 before any probe call when a save to ``path`` would fail, probed with a temp file that is removed.
+
+    ``replace_read_only=False`` is for a save that writes the file in place: a read-only file is then refused."""
     from dokimi.artifacts import _write_target
     from dokimi.atomic_write import publishes_by_rename, tmp_sibling
 
@@ -89,7 +91,7 @@ def check_artifact_output(path: str) -> None:
         resolved = _write_target(target)
         if resolved.is_dir():
             raise IsADirectoryError(errno.EISDIR, "Is a directory", path)
-        if not publishes_by_rename(resolved, replace_read_only=True):
+        if not publishes_by_rename(resolved, replace_read_only=replace_read_only):
             # The save writes this file in place, as it writes a file in a read-only directory: the file must take a write.
             if not os.access(resolved, os.W_OK):
                 raise PermissionError(errno.EACCES, "Permission denied", path)

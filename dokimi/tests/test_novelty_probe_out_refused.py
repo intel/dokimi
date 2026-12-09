@@ -86,6 +86,17 @@ def test_an_out_under_a_read_only_parent_is_refused_before_any_model_call(tmp_pa
     assert model_calls == []
 
 
+@pytest.mark.skipif(not MODES_ENFORCED, reason="mode bits are not enforced here")
+def test_an_existing_read_only_out_is_refused_before_any_model_call(tmp_path, probe_argv, model_calls):
+    out = tmp_path / "probes.json"
+    out.write_text("{}", encoding="utf-8")
+    out.chmod(0o444)
+    outcome = _probe(probe_argv, out)
+    assert outcome.code == 2 and f"cannot write {out}" in outcome.err and "Traceback" not in outcome.err
+    assert model_calls == []
+    assert out.read_text(encoding="utf-8") == "{}"
+
+
 def test_a_writable_out_still_receives_the_probe_record(tmp_path, probe_argv, model_calls):
     out = tmp_path / "made" / "probes.json"
     outcome = _probe(probe_argv, out)
