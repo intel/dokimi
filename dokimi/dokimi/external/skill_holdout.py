@@ -51,11 +51,12 @@ def require_disjoint(left: dict[str, str], right: dict[str, str], label: str) ->
 
 
 def _spend(metrics: dict, calls: str, known: str, dollars: str) -> Spend:
+    tokens = metrics.get("paid_tokens", metrics)
     return Spend(
         calls=metrics[calls], replayed_calls=metrics.get("replayed_calls", 0),
         unpriced_calls=metrics[calls] - metrics[known],
-        prompt_tokens=metrics["prompt_tokens"], completion_tokens=metrics["completion_tokens"],
-        total_tokens=metrics["total_tokens"], spent_usd=metrics[dollars] or 0,
+        prompt_tokens=tokens["prompt_tokens"], completion_tokens=tokens["completion_tokens"],
+        total_tokens=tokens["total_tokens"], spent_usd=metrics[dollars] or 0,
     )
 
 

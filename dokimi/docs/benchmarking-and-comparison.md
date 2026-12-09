@@ -837,7 +837,10 @@ pays off mainly for the `baseline` arm, which is identical across treatment runs
 and for re-running a pipeline after changing only the reporting code. The judge
 is covered on every provider. A judge call the cache replays was not paid for by
 this run: `judge_metrics` counts it in `replayed_calls` and adds no tokens and no
-`cost_usd` for it.
+`cost_usd` for it. The per-arm `cost_summary` records replayed answer calls at
+zero cost. Its token and cache-hit totals retain the replayed answers' measured
+usage for comparisons, and `paid_tokens` gives the current run's tokens when a
+replay occurred.
 
 A request can also carry a **draw** index, for when a caller wants a second,
 independent sample of the same prompt: the judge's retry after an unparseable

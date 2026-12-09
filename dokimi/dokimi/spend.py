@@ -8,7 +8,8 @@ Every cost total follows one rule (#229 P2-7). A call replayed from the response
 tokens and no dollars. The dollar total is known only when every paid call has a price; one
 call with no price, or one that returned no usage, makes it unknown, never the priced part.
 
-An arms answer stores its replay flag beside its ``metrics`` row. The arms cost summary reads both.
+The arms cost summary reads the answer's replay flag and keeps recorded tokens for comparisons
+separately from paid usage.
 """
 
 from __future__ import annotations

@@ -83,16 +83,21 @@ def test_holdout_arms_keep_persistent_skill_paths(grading_holdout):
         assert (bundle / "SKILL.md").is_file()
 
 
-@pytest.mark.parametrize("fresh", [False, True])
-def test_run_spend_counts_only_fresh_answer_usage(fresh):
+@pytest.mark.parametrize(("fresh", "cached_calls", "expected_cost"), [
+    (False, 1, 0.0), (True, 1, 0.5), (False, 0, None), (True, 0, 0.5),
+])
+def test_run_spend_counts_only_fresh_answer_usage(fresh, cached_calls, expected_cost):
     metrics = {"total_tokens": 110, "prompt_tokens": 100, "completion_tokens": 10, "cost_usd": 0.5}
-    rows = [{"question_id": "cached", "arms": {"skill": {"answer": "A", "replayed": True, "metrics": metrics}}}]
+    cached = {"answer": "A", "replayed": True, "metrics": {**metrics, "n_calls": cached_calls}}
+    rows = [{"question_id": "cached", "arms": {"skill": cached}}]
     if fresh:
         rows.append({"question_id": "paid", "arms": {"skill": {"answer": "B", "metrics": metrics}}})
     judge = {"calls": 0, "cost_known_calls": 0, "cost_usd": None, "total_tokens": 0,
              "prompt_tokens": 0, "completion_tokens": 0}
     spend = run_spend({"judge_metrics": judge, "cost_summary": cost_summary(rows)})
-    assert spend.usd == (0.5 if fresh else 0)
+    assert spend.usd == expected_cost
     assert spend.total_tokens == (110 if fresh else 0)
-    assert spend.calls == 1 + int(fresh)
-    assert spend.replayed_calls == 1
+    assert spend.prompt_tokens == (100 if fresh else 0)
+    assert spend.completion_tokens == (10 if fresh else 0)
+    assert spend.calls == cached_calls + int(fresh)
+    assert spend.replayed_calls == cached_calls
