@@ -24,6 +24,8 @@ from dokimi.defaults import ANSWERING_METHOD_VERSION, DEFAULT_RETRIEVAL_TOP_K
 # the factory's functions by name, so a first import under a patch would keep the fakes for later tests.
 from dokimi.orchestrator import arm_answering
 
+_real_load_questions = dokimi.questions.artifact.load_questions
+
 
 from tests.cli_refusal import refusal
 
@@ -332,6 +334,20 @@ def test_a_checkpoint_that_cannot_be_named_is_refused_before_any_answer(tmp_path
     assert exc.code == 2
     assert f"Error: cannot write {target}: [Errno 36] File name too long" in exc.err
     assert calls == []
+
+
+@pytest.mark.parametrize("payload", ['{"questions": []}', "[]"])
+def test_an_empty_question_set_is_refused_before_any_answer(tmp_path, monkeypatch, capsys, payload):
+    calls = _stub_generate(monkeypatch, tmp_path)
+    monkeypatch.setattr(dokimi.questions.artifact, "load_questions", _real_load_questions)  # the real loader
+    path = tmp_path / "empty.json"
+    path.write_text(payload, encoding="utf-8")
+    out = tmp_path / "a.json"
+    with refusal() as exc:
+        answers.cmd_answers_generate(_args(questions=str(path), output=str(out)))
+    assert exc.code == 2
+    assert f"Error: No questions to answer: {path} has no questions" in exc.err
+    assert calls == [] and not out.exists()
 
 
 @pytest.mark.parametrize("kind", ["missing", "directory"])

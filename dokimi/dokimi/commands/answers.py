@@ -64,6 +64,8 @@ def cmd_answers_generate(args: argparse.Namespace) -> None:
                              f"got {args.top_k!r}")
 
     questions = _load_questions(args.questions)
+    if not questions:  # as evaluate refuses one: the arms adapter cannot write an answers file of no records
+        raise InputError(f"No questions to answer: {args.questions} has no questions")
     print(f"Loaded {len(questions)} questions from {args.questions}")
 
     output_path = _output_path(args)
