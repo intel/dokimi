@@ -5,11 +5,12 @@
 
 The answerer's temperature was made settable first; the judge kept sampling at
 the provider default, so grading noise stayed uncontrollable. The judge reaches
-litellm through its own transport and a panel through ``llm_call``; both needed it.
+litellm through its own transport and a panel through ``llm_call_with_usage``; both needed it.
 """
 
 import pytest
 
+from tests.panel_llm import with_usage
 from dokimi import caching
 from dokimi.eval import Judge
 from dokimi.llm import LLM, Invoker
@@ -117,7 +118,7 @@ def test_panel_forwards_per_role_sampling_to_the_call(monkeypatch):
         seen.append(kw)
         return _PANEL_PAYLOAD
 
-    monkeypatch.setattr(panel_mod, "llm_call", fake)
+    monkeypatch.setattr(panel_mod, "llm_call_with_usage", with_usage(fake))
     panel = JudgePanel(judges=[
         JudgeConfig(role="technical_expert", model="m", provider="openai",
                     temperature=0.0, seed=7),
@@ -141,7 +142,7 @@ def test_panel_omits_sampling_when_unset(monkeypatch):
         seen.append(kw)
         return _PANEL_PAYLOAD
 
-    monkeypatch.setattr(panel_mod, "llm_call", fake)
+    monkeypatch.setattr(panel_mod, "llm_call_with_usage", with_usage(fake))
     panel = JudgePanel(judges=[
         JudgeConfig(role="technical_expert", model="m", provider="openai"),
     ])
@@ -161,7 +162,7 @@ def test_panel_default_roster_carries_sampling(monkeypatch):
         seen.append(kw)
         return _PANEL_PAYLOAD
 
-    monkeypatch.setattr(panel_mod, "llm_call", fake)
+    monkeypatch.setattr(panel_mod, "llm_call_with_usage", with_usage(fake))
     panel = JudgePanel(default_model="m", default_provider="openai",
                        temperature=0.0)
     panel.score_answer(library_name="L", question="q", answer="a")

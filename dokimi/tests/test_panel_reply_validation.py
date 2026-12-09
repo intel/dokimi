@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 
+from tests.panel_llm import panel_llm
 from dokimi import caching
 from dokimi.eval.panel import SCORE_FIELDS, JudgeConfig, JudgePanel
 
@@ -38,7 +38,7 @@ def _judge():
 @pytest.mark.parametrize("raw", BAD)
 def test_unusable_reply_is_retried_and_not_a_vote(raw):
     panel, cfg = _judge()
-    with patch("dokimi.eval.panel.llm_call", return_value=raw) as m:
+    with panel_llm(return_value=raw) as m:
         vote = panel._call_judge(cfg, "q", "a", "lib", "c")
     assert m.call_count == 3
     assert vote.error and vote.scores == {} and vote.aggregate is None
@@ -67,7 +67,7 @@ def test_unusable_reply_is_not_stored_in_the_response_cache(raw, tmp_path, monke
 
 def test_full_reply_recovers_after_a_truncated_one():
     panel, cfg = _judge()
-    with patch("dokimi.eval.panel.llm_call", side_effect=[BAD[3], GOOD]) as m:
+    with panel_llm(side_effect=[BAD[3], GOOD]) as m:
         vote = panel._call_judge(cfg, "q", "a", "lib", "c")
     assert m.call_count == 2 and vote.error is None and vote.aggregate == 70.0
 
@@ -78,7 +78,7 @@ def test_int_past_the_float_range_is_a_non_finite_score_not_an_overflow():
     huge = "1" + "0" * 400
     raw = "{" + ", ".join(f'"{k}": {huge}' for k in SCORE_FIELDS) + "}"
     panel, cfg = _judge()
-    with patch("dokimi.eval.panel.llm_call", return_value=raw) as m:
+    with panel_llm(return_value=raw) as m:
         vote = panel._call_judge(cfg, "q", "a", "lib", "c")
     assert m.call_count == 3
     assert vote.error.startswith("Judge score 'correctness' is not finite")

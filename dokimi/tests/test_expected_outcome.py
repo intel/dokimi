@@ -16,6 +16,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from tests.panel_llm import with_usage
 from dokimi.eval.grader import GraderUsage
 from dokimi.artifacts import ArtifactValidationError, validate_artifact
 from dokimi.eval.ask_outcome import (
@@ -295,7 +296,7 @@ def _panel(monkeypatch, reply):
         prompts.append(text)
         return reply
 
-    monkeypatch.setattr(panel_mod, "llm_call", fake_llm_call)
+    monkeypatch.setattr(panel_mod, "llm_call_with_usage", with_usage(fake_llm_call))
     panel = JudgePanel(judges=[JudgeConfig(role="technical_expert", model="m", provider="openai")])
     return panel, prompts
 

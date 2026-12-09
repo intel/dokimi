@@ -3,10 +3,10 @@
 
 """Tests for JudgePanel multi-evaluator."""
 import json
-from unittest.mock import patch
 
 import pytest
 
+from tests.panel_llm import panel_llm
 from dokimi.llm_json import extract_json_object
 from dokimi.eval.panel import (
     DEFAULT_PANEL,
@@ -49,7 +49,7 @@ def _vote(role="technical_expert", agg=80.0, correctness=80, completeness=80,
 
 def _patch_llm(responses):
     it = iter(responses)
-    return patch("dokimi.eval.panel.llm_call", side_effect=lambda *a, **kw: next(it))
+    return panel_llm(side_effect=lambda *a, **kw: next(it))
 
 
 # ── the panel's JSON reading (dokimi.llm_json.extract_json_object) ───────────
@@ -164,7 +164,7 @@ def test_call_judge_handles_leading_text_in_response():
 def test_call_judge_llm_error():
     cfg = JudgeConfig(role="technical_expert", model="gpt-6.1-sol", provider="openai")
     panel = JudgePanel(judges=[cfg])
-    with patch("dokimi.eval.panel.llm_call", side_effect=RuntimeError("boom")):
+    with panel_llm(side_effect=RuntimeError("boom")):
         vote = panel._call_judge(cfg, "Q?", "A.", "oneTBB", "")
     assert vote.aggregate is None
     assert vote.error is not None
@@ -229,7 +229,7 @@ def test_evaluate_partial_failure():
               JudgeConfig("developer_advocate", "m", "openai")]
     panel = JudgePanel(judges=judges, concurrency=2)
     it = iter([_llm_response(), "bad json {{{}"])
-    with patch("dokimi.eval.panel.llm_call", side_effect=lambda *a, **kw: next(it)):
+    with panel_llm(side_effect=lambda *a, **kw: next(it)):
         verdict = panel.evaluate("Q?", "A.", "oneTBB", "")
     assert len(verdict.valid_votes) == 1
     # One of two panelists is not a majority: no verdict from it.

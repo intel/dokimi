@@ -58,3 +58,59 @@ def test_panelists_with_different_requests_keep_draw_zero(provider_calls, cache_
                                            temperature=0.0),
                                _expert()])
     assert [j.draw for j in panel.judges] == [0, 0, 0, 0, 1]
+
+
+_ANSWERS = [{
+    "question_id": "q0", "question_text": "How?",
+    "with_docs": {"answer": "Use parallel_for.", "retrieved_docs": [], "doc_source": "context7"},
+    "without_docs": {"answer": "Use a loop."},
+}]
+
+
+def test_the_panel_eval_artifact_carries_every_panelists_usage(provider_calls, tmp_path):
+    # #229 P1-4: the panel "records no usage". Two answers x three roles are six calls, each with
+    # the fake provider's 10 prompt and 5 completion tokens; the artifact says so as a judge's does.
+    out = tmp_path / "panel.json"
+    JudgePanel().evaluate_answers(_ANSWERS, library_name="oneTBB", output_path=out)
+    metrics = json.loads(out.read_text(encoding="utf-8"))["judge_metrics"]
+    assert len(provider_calls.calls) == 6
+    assert metrics == {
+        "calls": 6, "replayed_calls": 0, "cost_known_calls": 0, "cost_usd": None, "prompt_tokens": 60,
+        "completion_tokens": 30, "total_tokens": 90, "redrawn_judgements": 0,
+    }
+
+
+def test_the_arms_record_of_a_panel_has_judge_metrics_and_a_rep_starts_from_zero(provider_calls):
+    from dokimi.commands.arms_reps import _reset_judge_usage
+    from dokimi.eval.arm_runner import ArmRunner
+    from dokimi.treatments import BaselineTreatment
+
+    provider_calls.push("not json", _reply(60))
+    panel = JudgePanel(judges=[_expert()])
+    panel.score_answer(library_name="L", question="q", answer="a")
+    metrics = ArmRunner([BaselineTreatment()]).build_output("oneTBB", [], [], judge=panel)["judge_metrics"]
+    assert (metrics["calls"], metrics["total_tokens"], metrics["redrawn_judgements"]) == (2, 30, 1)
+
+    _reset_judge_usage(panel)  # what `arms run --reps` does between reps
+    assert (panel.usage_metrics()["calls"], panel.usage_metrics()["redrawn_judgements"]) == (0, 0)
+
+
+def test_a_replayed_panel_vote_is_counted_as_replayed_with_no_tokens(provider_calls, cache_dir):
+    provider_calls.push(_reply(60))
+    JudgePanel(judges=[_expert()]).score_answer(library_name="L", question="q", answer="a")
+    rerun = JudgePanel(judges=[_expert()])
+    rerun.score_answer(library_name="L", question="q", answer="a")
+    metrics = rerun.usage_metrics()
+    assert (metrics["calls"], metrics["replayed_calls"], metrics["total_tokens"]) == (1, 1, 0)
+
+
+def test_the_panel_eval_artifact_names_the_models_its_aliases_resolved_to(tmp_path, monkeypatch):
+    # As a single judge's record does (judge_resolved_models), for a CLI panelist's alias.
+    from dokimi.eval import panel as panel_mod
+    from dokimi.metrics.usage import UsageRecord
+
+    monkeypatch.setattr(panel_mod, "llm_call_with_usage",
+                        lambda *a, **k: (_reply(60), UsageRecord(resolved_model="claude-opus-5-5")))
+    out = tmp_path / "panel.json"
+    JudgePanel(judges=[_expert()]).evaluate_answers(_ANSWERS, library_name="oneTBB", output_path=out)
+    assert json.loads(out.read_text(encoding="utf-8"))["judge_resolved_models"] == ["claude-opus-5-5"]

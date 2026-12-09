@@ -26,9 +26,10 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from dokimi.artifacts import save_artifact
-from dokimi.eval.grader import grade, is_pinned, read_scores
+from dokimi.eval.grader import GraderUsage, grade, is_pinned, read_scores
 from dokimi.eval.judge_sampling import check_judge_sampling
-from dokimi.llm import llm_call
+from dokimi.llm import llm_call_with_usage
+from dokimi.metrics.usage import UsageRecord
 from dokimi.defaults import DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
 from dokimi.eval.judge import MAX_GROUND_TRUTH_CHARS, clip_ground_truth
 from dokimi.eval.question_text import require_question_texts
@@ -269,6 +270,8 @@ class JudgePanel:
         ]
         self.judges = _with_draws([_checked_config(config) for config in roster])
         self.concurrency = concurrency
+        # Every panelist's calls, tokens and dollars: the panel's judge_metrics, as a single judge's.
+        self.usage = GraderUsage()
 
     @property
     def model(self) -> str:
@@ -315,6 +318,10 @@ class JudgePanel:
         providers = sorted({j.provider for j in self.judges})
         return providers[0] if len(providers) == 1 else "mixed:" + ",".join(providers)
 
+    def usage_metrics(self) -> Dict[str, Any]:
+        """The ``judge_metrics`` block: every panelist's calls, tokens and dollars (:meth:`GraderUsage.metrics`)."""
+        return self.usage.metrics()
+
     def _build_prompt(self, role: str, question: str, answer: str,
                       library_name: str, context: str,
                       ground_truth: Optional[str] = None, expected_outcome: str = ANSWER) -> str:
@@ -351,15 +358,15 @@ class JudgePanel:
             data = read_scores(raw, dims, dims)
             return data, {k: data[k] for k in dims}
 
-        def send(text: str, *, draw: int, cache_if: Callable[[str], bool]) -> Tuple[str, None]:
-            return llm_call(text, model=config.model, provider=config.provider,
-                            temperature=config.temperature, seed=config.seed,
-                            draw=draw, cache_if=cache_if), None
+        def send(text: str, *, draw: int, cache_if: Callable[[str], bool]) -> Tuple[str, UsageRecord]:
+            return llm_call_with_usage(text, model=config.model, provider=config.provider,
+                                       temperature=config.temperature, seed=config.seed,
+                                       draw=draw, cache_if=cache_if)
 
         try:
             # An unparseable reply is redrawn, as the single judge's is, rather than losing this role's vote.
             data, scores = grade(send, prompt, parse, pinned=is_pinned(config.temperature, config.seed),
-                                 usage=None, label=f"Judge '{config.role}' reply", draw=config.draw)
+                                 usage=self.usage, label=f"Judge '{config.role}' reply", draw=config.draw)
             if asking:  # no figures to check in a clarifying question; the ask aggregate is Python's
                 return JudgeVote(
                     role=config.role, model=config.model, provider=config.provider,
@@ -593,7 +600,7 @@ def _verdict_to_dict(v: Optional[PanelVerdict]) -> Optional[Dict[str, Any]]:
 
 def _save_incremental(results: List[Dict], path: Path, library_name: str,
                       panel: JudgePanel, run_metadata: Optional[Dict[str, Any]] = None) -> None:
-    output = {
+    output: Dict[str, Any] = {
         "evaluated_at": _timestamp(),
         "judge_model": f"panel({len(panel.judges)})",
         "judge_temperature": panel.temperature,
@@ -607,6 +614,9 @@ def _save_incremental(results: List[Dict], path: Path, library_name: str,
         "total_evaluations": len(results),
         "evaluations": results,
     }
+    if resolved := panel.usage.resolved_models():
+        output["judge_resolved_models"] = resolved
+    output["judge_metrics"] = panel.usage_metrics()
     if run_metadata:
         output["run_metadata"] = run_metadata
     # Through save_artifact: the eval.v1 stamp, the run envelope, and a schema check on every save.

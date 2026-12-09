@@ -82,7 +82,7 @@ def is_pinned(temperature: Optional[float], seed: Optional[int]) -> bool:
 
 
 def grade(send: Send, prompt: str, parse: Callable[[str], Optional[T]], *, pinned: bool,
-          usage: Optional[GraderUsage], label: str, draw: int = 0) -> T:
+          usage: GraderUsage, label: str, draw: int = 0) -> T:
     """``parse`` of the first reply to *prompt* that parses, each reply's usage counted in *usage*.
 
     A malformed reply is a formatting failure, not a verdict: it is redrawn (``judged_reply``:
@@ -93,13 +93,12 @@ def grade(send: Send, prompt: str, parse: Callable[[str], Optional[T]], *, pinne
     """
     def ask(text: str, *, draw: int, cache_if: Callable[[str], bool]) -> str:
         reply, row = send(text, draw=draw, cache_if=cache_if)
-        if usage is not None:
-            usage.add(row)
+        usage.add(row)
         return reply
 
     value, _ = judged_reply(ask, prompt, parse, pinned=pinned, draw=draw, label=label,
                             reminder=FORMAT_REMINDER,
-                            on_redraw=usage.note_redraw if usage is not None else None)
+                            on_redraw=usage.note_redraw)
     return value
 
 
