@@ -286,3 +286,18 @@ def test_recorded_replay_badge_uses_measured_usage(tmp_path, monkeypatch):
     assert card["usage"][0]["usage"] is None
     assert "pilot_usage" not in card["usage"][0]
     assert "Usage: Codex INCONCLUSIVE" in card["badge"]
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), None])
+def test_invalid_choice_cannot_greenlight_release_or_pass_authority(value):
+    scan = _search(True)
+    scan["scores"]["web"]["choice"] = value
+    previous = {**_search(True), "observed_at": "2026-09-30T12:00:00Z"}
+    scan["observed_at"] = "2026-10-01T12:00:00Z"
+    ready = _ready(Evidence(scan, "choice.json"))
+
+    card = build(replace(ready, past=(Evidence(previous, "q3.json"),)))
+
+    assert card["release"] == "YELLOW"
+    assert card["choice"] is None
+    assert card["actions"][11]["status"] == "OPEN"

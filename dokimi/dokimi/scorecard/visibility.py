@@ -13,11 +13,17 @@ from urllib.parse import urlsplit
 _VENDORS = {"Intel": ("intel.com", "intel.github.io"), "AMD": ("amd.com",), "Arm": ("arm.com",), "NVIDIA": ("nvidia.com",)}
 
 
+def _choice_score(row: dict[str, Any]) -> float | None:
+    value = row.get("choice")
+    return value if type(value) in (int, float) and 0 <= value <= 10 else None
+
+
 def visibility_actions(data: dict[str, Any], component: str | None, past: list[dict[str, Any]]) -> dict[str, Any]:
     scores = data.get("components", {}).get(component, {}) if component else data.get("scores", {})
-    training = scores.get("training", {}).get("choice")
+    training = _choice_score(scores.get("training", {}))
     web = scores.get("web", {})
-    outcome = {"training": training, "web": web.get("choice"), "actions": []}
+    choice = _choice_score(web)
+    outcome = {"training": training, "web": choice, "actions": []}
     if web.get("status") != "COMPLETE":
         if web.get("status") == "INCONCLUSIVE":
             outcome["actions"].append((8, "OPEN", "Web scan evidence is incomplete"))
@@ -27,7 +33,7 @@ def visibility_actions(data: dict[str, Any], component: str | None, past: list[d
     questions = {r["question"] for r in answers}
     outcome["actions"] = [(8, "PASS", f"{web['answers']}/{web['planned']} web answers"),
                           _pages(data, complete), _coverage(data, questions), _plans(data, complete),
-                          _authority(data, web["choice"], complete, past, component)]
+                          _authority(data, choice, complete, past, component)]
     return outcome
 
 
@@ -58,7 +64,7 @@ def _plans(data: dict[str, Any], rows: list[dict[str, Any]]) -> tuple[int, str, 
     return 11, "PASS" if lost == verified else "OPEN", f"{len(verified)}/{len(lost)} lost questions with re-scanned content plans"
 
 
-def _authority(data: dict[str, Any], choice: float, rows: list[dict[str, Any]],
+def _authority(data: dict[str, Any], choice: float | None, rows: list[dict[str, Any]],
                past: list[dict[str, Any]], component: str | None) -> tuple[int, str, str]:
     counts = Counter(host for r in rows for url in r.get("citations", []) if (host := urlsplit(url).hostname))
     vendors = {label: sum(n for host, n in counts.items() if any(host == d or host.endswith("." + d) for d in domains))
@@ -66,8 +72,8 @@ def _authority(data: dict[str, Any], choice: float, rows: list[dict[str, Any]],
     intel_rank = 1 + sum(count > vendors["Intel"] for count in vendors.values())
     previous = _previous_choice(data, past, component)
     measurement = ", ".join(f"{k} {v}" for k, v in vendors.items())
-    if previous is None or not counts:
-        return 12, "OPEN", f"{measurement}; consecutive quarter or citation evidence unavailable"
+    if previous is None or choice is None or not counts:
+        return 12, "OPEN", f"{measurement}; consecutive-quarter Choice or citation evidence unavailable"
     if min(previous, choice) >= 8.5 and vendors["Intel"] and intel_rank <= 3:
         return 12, "PASS", f"{measurement}; consecutive-quarter Choice {previous:.1f}, {choice:.1f}"
     return 12, "FAIL", f"{measurement}; consecutive-quarter Choice {previous:.1f}, {choice:.1f}"
@@ -81,7 +87,7 @@ def _previous_choice(data: dict[str, Any], past: list[dict[str, Any]], component
         scores = record.get("components", {}).get(component, {}) if component else record.get("scores", {})
         web = scores.get("web", {})
         if web.get("status") == "COMPLETE":
-            return web["choice"]
+            return _choice_score(web)
     return None
 
 
