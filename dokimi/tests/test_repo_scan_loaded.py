@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from dokimi.cli import build_parser
+from repo_eval_fixture import cli_parser
 
 
 def _write(root: Path, files: dict[str, str]) -> Path:
@@ -20,7 +20,7 @@ def _write(root: Path, files: dict[str, str]) -> Path:
 
 
 def _scan(capsys, *argv: str) -> dict:
-    args = build_parser().parse_args(["repo", "scan", *argv, "--json"])
+    args = cli_parser().parse_args(["repo", "scan", *argv, "--json"])
     args.func(args)
     return json.loads(capsys.readouterr().out)["data"]
 
@@ -91,7 +91,7 @@ def test_an_unimported_claude_local_md_is_checked_and_the_note_does_not_call_it_
     # say what it checks, not call the file an @ import or a rule
     root = _write(tmp_path / "r", {"src/real.py": "x = 1\n", "CLAUDE.md": "# g\n",
                                    "CLAUDE.local.md": "The entry point is `src/gone_unimported.py`.\n"})
-    args = build_parser().parse_args(["repo", "scan", str(root), "--json"])
+    args = cli_parser().parse_args(["repo", "scan", str(root), "--json"])
     args.func(args)
     captured = capsys.readouterr()
     assert _fails(json.loads(captured.out)["data"]) == {("CLAUDE.local.md", "src/gone_unimported.py")}
@@ -173,12 +173,13 @@ def test_a_rule_stays_checked_when_claude_local_md_links_to_the_same_file(tmp_pa
     assert _fails(payload) == {(".claude/rules/x.md", "src/gone_shared.py"), ("CLAUDE.local.md", "src/gone_shared.py")}
 
 
-def test_a_default_scan_does_not_check_skills(tmp_path, capsys):
+def test_a_default_scan_checks_a_skill(tmp_path, capsys):
+    """#1739: the default is every instruction file `repo inspect` lists, a Claude Code skill included."""
     root = _write(tmp_path / "r", {"src/real.py": "x = 1\n", "CLAUDE.md": "# guidance\n",
                                    ".claude/skills/s/SKILL.md": "Run `src/gone_skill.py`.\n"})
     payload = _scan(capsys, str(root))
-    assert payload["files"] == ["CLAUDE.md"]
-    assert _fails(payload) == set()
+    assert payload["files"] == [".claude/skills/s/SKILL.md", "CLAUDE.md"]
+    assert _fails(payload) == {(".claude/skills/s/SKILL.md", "src/gone_skill.py")}
 
 
 def test_guidance_frontmatter_is_still_scanned(tmp_path, capsys):
@@ -190,7 +191,7 @@ def test_guidance_frontmatter_is_still_scanned(tmp_path, capsys):
 def test_the_note_counts_only_the_files_the_default_globs_do_not_match(tmp_path, capsys):
     root = _write(tmp_path / "r", {"src/real.py": "x = 1\n", "CLAUDE.md": "@.github/instructions/a.md\n",
                                    ".github/instructions/a.md": "x\n", ".claude/rules/b.md": "y\n"})
-    args = build_parser().parse_args(["repo", "scan", str(root), "--json"])
+    args = cli_parser().parse_args(["repo", "scan", str(root), "--json"])
     args.func(args)
     assert "also checking 1 files" in capsys.readouterr().err
 

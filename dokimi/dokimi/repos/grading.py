@@ -83,7 +83,7 @@ from .graders.mutation import task_problems as mutation_task_problems
 from .graders.mutation import why_not_run as mutation_why_not_run
 from .graders.hidden_tests import task_problems as hidden_task_problems
 from .manifest import RepoManifest
-from .mutation_workspace import linked, overlay_authored, read_start_sha
+from .mutation_workspace import default_patches, linked, overlay_authored, read_start_sha
 from .source import isolated_git_env
 from .shell_words import literal_shell_script
 from .workspace import Task, checkout_tree
@@ -541,8 +541,7 @@ def _mutant_patches(task: Task) -> list[tuple[str, bytes]]:
     problems = mutation_task_problems(task.raw)
     if problems:
         raise ContainerError(f"task {task.id}: {'; '.join(problems)}")
-    rels = task.raw.get("mutants") or [p.relative_to(task.dir).as_posix()
-                                      for p in sorted((task.dir / "mutants").glob("*.patch"))]
+    rels = task.raw.get("mutants") or default_patches(task.id, task.dir)
     if not rels:
         raise ContainerError(f"task {task.id}: no mutant patch files")
     patches = []

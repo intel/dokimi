@@ -22,13 +22,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from dokimi.cli import build_parser
 from dokimi.repos import WorkTree, load_manifest
 from dokimi.repos.cli_traces import shell_reads
 from dokimi.repos.harness_profile import ProfileError, load_profile
 from dokimi.repos.reach import (ASK, ASK_AFTER_BASH, ASK_AFTER_READ, ONLY_COMMAND_ENV, ReachError, run_reach,
                                 scenario_env, scenarios)
 from dokimi.repos.receipt import build_receipt
+from repo_eval_fixture import cli_parser
 from tests.test_repo_reach import _write
 from tests.test_repo_receipt import BUDGET, _record, _sources, _tree
 from tests.test_repo_receipt import _reach as _saved_reach
@@ -182,7 +182,7 @@ def test_only_a_bash_scenario_names_its_command_to_the_harness(tmp_path):
 @pytest.mark.parametrize("harness", ["codex", "copilot"])
 def test_a_profile_without_a_bash_mode_is_a_usage_error(tmp_path, capsys, harness):
     root, _ = _setup(tmp_path)
-    args = build_parser().parse_args(["repo", "reach", str(root), "--manifest", "evals/repo-eval.yaml", "--harness",
+    args = cli_parser().parse_args(["repo", "reach", str(root), "--manifest", "evals/repo-eval.yaml", "--harness",
                                       harness, "--model", "m", "--scenarios", "root,bash", "--dry-run"])
     with refusal() as exc:
         args.func(args)
@@ -201,7 +201,7 @@ def test_run_reach_refuses_bash_for_a_profile_without_it_before_any_run(tmp_path
 
 def test_the_dry_run_plans_the_bash_scenarios(tmp_path, capsys):
     root, profile = _setup(tmp_path)
-    args = build_parser().parse_args(["repo", "reach", str(root), "--manifest", "evals/repo-eval.yaml", "--harness",
+    args = cli_parser().parse_args(["repo", "reach", str(root), "--manifest", "evals/repo-eval.yaml", "--harness",
                                       str(profile), "--model", "m", "--scenarios", "bash", "--only", "bash=sub",
                                       "--dry-run"])
     args.func(args)

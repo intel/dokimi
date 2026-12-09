@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 
 from dokimi.artifacts import validate_artifact
-from dokimi.cli import build_parser
 from dokimi.repos.code_index import CodeIndex
 from dokimi.repos.code_index.scip import DEFINITION, Decoded, Occurrence, decode_index
 from dokimi.commands.repo import _print_structure
@@ -25,6 +24,7 @@ from dokimi.repos.environment import structure
 from dokimi.repos.environment.structure import _assign, analyze, detect_prefix, mentioned, same_tree, tree_of
 from dokimi.repos.errors import CodeIndexError
 from dokimi.repos.source import WorkTree
+from repo_eval_fixture import cli_parser
 from tests.test_repo_environment import _repo
 from tests.cli_refusal import refusal
 
@@ -357,7 +357,7 @@ def _fixture_repo(root: Path) -> None:
 def test_cli_index_maps_a_real_index_onto_the_tree(tmp_path, capsys):
     _fixture_repo(tmp_path / "toy")
     shutil.copy(FIXTURES / "sample.scip", tmp_path / "sample.scip")
-    args = build_parser().parse_args(["repo", "inspect", str(tmp_path / "toy"), "--index",
+    args = cli_parser().parse_args(["repo", "inspect", str(tmp_path / "toy"), "--index",
                                       str(tmp_path / "sample.scip"), "--out", str(tmp_path / "env.json")])
     args.func(args)
     out = capsys.readouterr().out
@@ -380,7 +380,7 @@ def test_cli_reports_tree_files_an_index_cut_short_lacks(tmp_path, capsys):
         except CodeIndexError:
             return 0
     (tmp_path / "cut.scip").write_bytes(data[:next(c for c in range(len(data)) if documents(c) == 1)])
-    args = build_parser().parse_args(["repo", "inspect", str(tmp_path / "toy"), "--index",
+    args = cli_parser().parse_args(["repo", "inspect", str(tmp_path / "toy"), "--index",
                                       str(tmp_path / "cut.scip"), "--out", str(tmp_path / "env.json")])
     args.func(args)
     assert "1/1 index documents in the tree, 2 tree files of the indexed kinds not in it" in capsys.readouterr().out
@@ -402,7 +402,7 @@ def test_cli_exits_2_on_an_unusable_index(tmp_path, capsys, content, error):
     elif content == "fixture":  # a real index of another tree
         shutil.copy(FIXTURES / "sample.scip", index)
     path = "" if content == "" else str(index)
-    args = build_parser().parse_args(["repo", "inspect", str(tmp_path / "toy"), "--index", path])
+    args = cli_parser().parse_args(["repo", "inspect", str(tmp_path / "toy"), "--index", path])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2

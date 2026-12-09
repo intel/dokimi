@@ -177,6 +177,7 @@ Rules:
 
 - Every path is relative to the repository root.
 - A glob of `guidance.globs`, `guidance.also_scan` and `useful.edit` is matched by `match_glob`: `*` and `?` stay inside one path segment, `**/` matches zero or more directories, and a `{a,b}` brace lists alternatives (`**/{AGENTS,CLAUDE}.md`, `src/a.{h,cpp}`; a nested brace and an empty alternative `a{,b}` too). A brace with no comma (`{b}`) or no closing `}` is literal. A glob that would spell more than 16 alternatives reads each such brace as `*`.
+- `guidance.instructions: all` adds every instruction file `repo inspect` lists (`dokimi.repos.instruction_rules.RULES`: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, skills, Copilot, Cursor, Windsurf, Cline and Roo Code files), minus the local-private ones (`CLAUDE.local.md`), as plain globs after `globs`. `globs` may then be omitted; a manifest with neither is refused. On a manifest that also runs tasks the expanded globs are the guidance globs of `repo run` as well (§3, §4.1). The expanded globs give no "matches no file" warning for a kind the tree lacks, and a tree with none of them is still incomplete (`no guidance file to scan`).
 - `eval_dir` and `tasks` come together or not at all, and `entry_points` needs both. Without
   them the manifest is *guidance-only*: `scan` and `reach` run on it and `validate` checks its
   globs, while `eval check` and `run` refuse it. `entry_points` may be left out when every
@@ -353,7 +354,11 @@ Every `guidance:*` arm is made by the framework from `guidance.globs`, the
 harness profile and the source's own history; a repository supplies no arm
 content. The globs are matched against the files the workspace holds after
 step 4, not against git's index: a file a setup patch adds is matched, and one
-it deletes is not.
+it deletes is not. With `guidance.instructions: all` the expanded instruction
+globs are in this list too (`RepoManifest.guidance_globs`), so every reader of it sees them:
+the `guidance:*` arms take out or put back the files they match (a `SKILL.md`
+too, while the skill's scripts stay), `guidance_read` and `guidance_searched`
+count them (§4.1), and a `patch:` arm's `arm_patch.added` leaves them out.
 
 - `none` deletes every file the globs match and every overlay
   `AGENTS.<agent>.md`, which is matched by its name, not by the globs; `as-skill`
@@ -1009,7 +1014,9 @@ strings that the agent's final answer must contain; `oracle_answer` is the answe
 a workspace-relative glob that must match a regular file that resolves inside the run directory. The grader checks
 `artifact` and `root_cause` before the framework restores the staged paths. Before the oracle
 runs, the host applies `oracle_patch` with `git apply`, or reverses the `setup_patch` files when there is none; a
-patch that does not apply fails the oracle.
+patch that does not apply fails the oracle. A workspace directory that `artifact` has to list and that cannot be
+listed leaves the run not graded (`pass: null`, the error `cannot list <dir>: <reason>` in `grade.json`), where it
+would read as a missing artifact.
 
 `dokimi:mutation` grades a test-writing task: the agent's tests must pass on the pristine library and fail on
 each seeded bug (`mutants`). The agent's final answer ends with a fenced block `{"targets": [...]}`. The host
@@ -1024,7 +1031,9 @@ apply is an error in the task. Applicability is checked once the targets pass on
 `eval check` requires at least one mutant patch and reference files under `oracle/`. A mutant that
 does not build is a `build_error`, and one whose test run exits 3 is killed. An unsuccessful apply or
 revert ends the sequence and leaves the grade incomplete. Zero applicable mutants never
-pass. The oracle copies `oracle/` into the workspace and answers with `oracle_targets`.
+pass. The oracle copies `oracle/` into the workspace and answers with `oracle_targets`. A directory under `oracle/`
+that cannot be listed makes the oracle fail with `cannot list <dir>: <reason>`, and a `mutants/` directory that cannot be
+listed is a task error with the same text (`task <id>: cannot list <dir>: <reason>`), neither read as no files.
 
 ### 4.6 Replay tasks from review threads
 
@@ -1565,6 +1574,13 @@ args_if_present:                     # argv added after the "{tools}" element wh
   `repo run` ends it with `✗` and exit 1)
   if a `config_files` name is `.` or `..`, a value uses another placeholder, or
   a value holds a lone surrogate (a `"\ud800"` escape), which no file can hold.
+  A value that uses `{config_dir}` is refused when the run writes it: if the
+  `--work-dir` of `repo reach` or `repo skill-reach` has a name that is not
+  UTF-8, the file would hold a lone surrogate, so the command exits 2 naming the
+  config file, the placeholder and the directory, after the version command and
+  before the sign-in call and any scenario. Pass a `--work-dir` whose name is
+  valid UTF-8; a profile with no placeholder in `config_files` (every built-in
+  one) takes any name.
 - Optional `delegation.none` maps a tool mode to the arguments `repo run
   --delegation none` uses instead, so the agent cannot start a subagent. It
   is an allow-list: list every tool mode the run may use (for `none` and
@@ -1597,7 +1613,10 @@ args_if_present:                     # argv added after the "{tools}" element wh
   commands that only print files (`cat`, `head`, `tail`, `sed -n`, `nl`);
   Copilot's shell commands and Claude Code's Bash calls give them too.
   Neither Codex nor Copilot reports a cost: `cost_usd` is `null` and a batch
-  budget counts each cell's cap.
+  budget counts each cell's cap. A `total_cost_usd` that Claude Code reports as
+  anything but a finite number of 0 or more (`NaN`, an infinity, a negative
+  number, a string) is unknown too: `cost_usd` is `null`, `trace_errors` names
+  the value, and the batch budget counts the cell's cap.
 - `bin_companions` names files the executable starts from its own directory.
   `repo run` mounts the executable alone at `/eval/harness/<name>`, so each
   companion is mounted read-only beside it, from the directory of the file
@@ -1760,7 +1779,8 @@ or not writable, and a write the workspace refuses (a full disk), stop a dry
 run and a run alike with a `✗` line naming the directory and exit 1.
 
 Output: `<out>/reach.json` and `<out>/traces/` (raw stdout and `events.jsonl`
-per scenario).
+per scenario). A `traces/` that cannot be listed stops the run before the first
+scenario with a `✗ cannot list <out>/traces: ...` line and exit 1.
 
 - `findings` in `reach.json`, printed under the matrix as `Findings`: each
   probed file set against the profile's declared loading rules (the start-up
@@ -2169,6 +2189,10 @@ fence or span, and a subshell ends at its closing parenthesis. After a `cd` to a
 directory the tree lacks or to a non-literal one, after `pushd`/`popd`, and
 after a `cd` that follows `||` or `|`, relative paths are `unresolved`.
 
+An example of adding a prefix, such as “For example, `src/a.py` would be referenced as `kit/src/a.py`”,
+contributes no path claims for that pair. The prefix is a directory path: a URL (`https://host/src/a.py`) is not one.
+Other path references on the same line are checked, and a workflow the pair names still anchors the line's
+Python-version claim.
 A path in a code span is tried at the file's directory and each of its
 ancestors. If none has it, the path is `fail` when its parent directory exists
 at one of those bases (a rename or a deleted file), `ok_suffix` when it ends a
@@ -2193,7 +2217,7 @@ the name of any rule (`_skbuild`), which says nothing about the glob. The probe
 tries a few names, not every name the glob matches. `.git/info/exclude` and
 `core.excludesFile` belong to a clone, not the tree,
 and are not read. `gitignored = "ignore"` in `scan.toml` (`.github/dokimi/` or `.dokimi/`) counts such a claim as ignored (see the
-`scan.toml` entry below); the default keeps it `unresolved`. A path no `.gitignore` rule ignores whose
+`scan.toml` entry below); the default keeps it `unresolved`. A build file also settles a missing path (a Meson build writes into the build directory, so its `.gitignore` names no generated file): the scan reads the outputs the tracked build files declare with a literal name, Meson `custom_target(output: ...)` and `configure_file(output: ...)` (a string or a list of strings) in any `meson.build`, CMake `add_custom_command(OUTPUT ...)` (the signature that starts with `OUTPUT`) and `configure_file(<input> <output>)` in `CMakeLists.txt` and `*.cmake`, and the `out` and `outs` names of a Bazel `BUILD` file, relative to its package (a target `name`, an `exports_files` source and an `out` inside a `dict(...)` or another builtin call are no output). In a CMake output a leading `${CMAKE_CURRENT_SOURCE_DIR}/`, `${CMAKE_CURRENT_BINARY_DIR}/` (the directory of that file) or `${CMAKE_SOURCE_DIR}/`, `${CMAKE_BINARY_DIR}/` (the highest directory above that file that holds a `CMakeLists.txt`, the top-level project's directory: `cpp/` for a repository whose only top-level `CMakeLists.txt` is `cpp/CMakeLists.txt`) is resolved to the path relative to the build directory. A `configure_file` output that ends in `/` is a directory, and the output is the input's file name in it. A `*.cmake` file belongs to the directory of the file that includes it, which it does not say, so its outputs are settled by name, except one that starts with `${CMAKE_SOURCE_DIR}/` or `${CMAKE_BINARY_DIR}/` when a `CMakeLists.txt` sits in a directory above the module. A quoted argument that continues over a line end with a backslash is one argument. A bracket argument (`[=[...]=]`) is one argument, so a command written inside it declares nothing, a `${CMAKE_CURRENT_BINARY_DIR}` or another variable in an output written as one is no directory (CMake expands none there) and the output is skipped, and neither does a command written inside the parentheses of another command (`message(STATUS add_custom_command(OUTPUT src/gen.h))`). An escaped character in an unquoted argument (`\(`, `\)`, `\"`, `\#`) is part of that argument, not a parenthesis, a quote or a comment, so `message(STATUS \()` does not hide the commands after it. A `BUILD` file in a directory that also holds a `BUILD.bazel` is not read, since Bazel reads `BUILD.bazel` only. Any other name with `@`, `$`, `<`, `>`, `%`, `;` or a backslash (a variable, `@BASENAME@`, `${...}`), a list element that is not one string alone (`'a' + x`), a name outside the build directory (an absolute path, a drive such as `C:/x`, `..`) and a comment are skipped, and so is a build file the scan cannot read. A missing path that is a bare name equal to a declared output's name, or equal to the output's path relative to the build directory (the build file's directory and the name), is `unresolved` rather than `fail`, with the rule in the reason (`meson.build:146 (`custom_target` `gen_c`) generates it in the build directory`) and as `generated` in the report, as `gitignore` carries a `.gitignore` rule; when a `.gitignore` rule applies too the reason names both and `gitignore` is unchanged. A path in the source tree that the build does not write keeps its own status, and so does a path under a directory the tree holds unless it is equal to a declared output's path (`src/gen.h` for an output `gen.h` of `src/meson.build`, or `include/cfg/config.h` for a root `configure_file(include/cfg/config.h.in include/cfg/config.h)`, is `unresolved` even though `src/` or `include/cfg/` exists; `src/other.h` stays `fail`, a rename reads as a rename; the declared path is looked up at every base the guidance file's directory and its ancestors give, whichever of them holds the directory). A directory claim (a trailing `/`) is not settled. A brace of alternatives is settled only when each alternative that is `unresolved` is declared by a build rule; a path both rules cover counts for both, so a brace is explained by the rules every alternative has in common (`src/{a,b}.h` with `a.h` gitignored and declared and `b.h` only declared is `generated`); a brace that mixes an alternative a build rule declares with one a `.gitignore` rule explains and no alternative has both (`src/{gen,out}.h`) keeps `unresolved` with no `generated` and no `gitignore`, and its reason ends with `its alternatives are explained by different rules, so no one policy settles it`. `generated = "ignore"` in `scan.toml` counts such a claim as ignored; the default keeps it `unresolved`. A path no `.gitignore` rule ignores whose
 first part names no file or directory of the tree (at any base it is tried from) and is a project that
 `pyproject.toml` at the root of the tree declares stays `unresolved`, and its reason ends with `numpy is a dependency declared in
 pyproject.toml ([project].dependencies), so this is likely a path in that package`; the claim carries
@@ -2406,6 +2430,9 @@ read or listed (a directory above it cannot be searched), a Bazel build input (`
 cannot be read, or no guidance file matched
 (`incomplete`). A glob that matches nothing
 does not fail the gate, so a file the gate must see belongs in `also_scan`.
+A tracked instruction file that `repo inspect` lists and no guidance glob or `also_scan` entry matches (local-private
+`CLAUDE.local.md` excepted, and a link to a scanned file, `CLAUDE.md -> AGENTS.md`) is one more warning, `instruction file not scanned: <path> (<harnesses>)`, in tree order
+after the coverage warnings. It changes no count and is no reason for `incomplete`, so `--fail-on fail` exits as before.
 With `--json`, a scan that passes `--fail-on fail` carries `verdict: pass` on the
 document and on every guidance-file subject, so `report summary` reads `pass`; a scan
 without the flag has `verdict: null` and reads `report_only`, and a failed gate keeps
@@ -2482,6 +2509,7 @@ the repository cannot fix:
   judged at its literal directory prefix (`dpctl/**/*.cxx` at `dpctl/`), at the same base the rule is read from: a directory that exists only at another base does not count. Opting in accepts one loss: an unanchored rule also
   matches a wrong base directory that exists (`libsyclinterface/build/` for `build/`). An anchored rule such as
   `doc/reference/generated/` does not match a misspelled path, which keeps its own status, and still matches below a missing parent.
+  `generated = "unresolved"` (the default) leaves a claim a tracked build file declares as an output `unresolved`; `generated = "ignore"` makes each such claim `unresolved_ignored`, so one line settles every generated name. Its reason begins with `ignored by` and the path of the `scan.toml` read, names the build rule by file, line and rule (`meson.build:146`, `custom_target`) and ends with `was:` and the earlier reason. A claim a build rule made `unresolved` carries the rule as `generated` in the report (see the `.gitignore` paragraph of the path claims for what is read). An `[[ignore]]` entry that also matches a claim is applied first, and a claim counts for that rule only; a claim that a `.gitignore` rule and a build rule both cover is counted by `gitignored = "ignore"` when it is set, else by `generated = "ignore"`. The `scan_config` block lists `generated` and `generated_hits`. Any other value is an error, as for `gitignored`.
   `dependencies = "unresolved"` (the default) leaves a path that starts with a declared dependency `unresolved`, with the note;
   `dependencies = "ignore"` makes each such claim `unresolved_ignored`, with a reason that begins `ignored by` and the path of the `scan.toml` read,
   names the dependency and `pyproject.toml`, and ends with `was:` and the earlier reason. The `scan_config` block lists
@@ -2532,13 +2560,29 @@ The report keeps observations apart from findings:
   harness documents; which files a given harness version loads is measured by
   the reach probe (§7).
 - `checks`: ways to build, test, lint and type-check, per project root (the
-  root and every directory below it with a `package.json`, makefile,
+  root and every directory below it with a `package.json`, `tsconfig.json`, makefile,
   `pyproject.toml`, `setup.py`, `setup.cfg`, `Pipfile`, `go.mod` or `Cargo.toml`; Bazel, CMake,
   Gradle, Maven, .NET and Autotools are read tree-wide). `basis: declared`
   means the repository names it: a script, a make target, a config section,
   a pre-commit hook. `basis: toolchain` means the tool offers the command
   whether or not there is anything for it to run (`go test` beside a
-  `go.mod`): a place to start, not evidence of tests.
+  `go.mod`): a place to start, not evidence of tests. A `tsconfig.json`
+  identifies a TypeScript compiler project. Its toolchain record does not
+  verify the configuration, compiler installation or outcome.
+  For each project root with no test check of its own, inspection also checks
+  literal GitHub Actions `run` steps for `node --test`, `python -m unittest`,
+  or a Python script that calls `unittest.main()` in its main guard. A
+  workflow can declare these directly or through `uv run`, with or without
+  `uv run` options before the command (`uv run --frozen --with x python -m unittest`;
+  `--directory`, `--project` and `--script` leave it unread; `uv run -m x` is
+  `python -m x`). Shell quotes are read; a step whose `working-directory` has a
+  `..` segment is not. A step's check belongs to the project root that holds its
+  working directory. If neither a manifest nor
+  a workflow declares a test for that root, a standalone test file under it can identify its own runner
+  through a `unittest.main()` entry point or a literal JavaScript import or
+  require of `node:test` (also a side-effect `import 'node:test'`, and in a file
+  `node --test` runs by default, such as `test.mjs`). A test check in one root does not hide the runner of
+  another. The evidence path identifies the source of each declaration.
 - `capabilities`: what the harness gets from the repository: MCP configs,
   Claude Code hooks of any type (`command`, `http`, `prompt`, `agent`) and
   plugins, settings commands (`statusLine`, `apiKeyHelper`),
@@ -3194,8 +3238,8 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
 
 - `validate` runs `eval check --schema-only` and gates the other two jobs; `scan` runs `repo scan`
   (report only by default; `scan-fail-on: fail` passes `--fail-on fail`, so a failed claim or an incomplete scan fails the job after the summary and the artifact are written, and an unresolved claim never does. A gate that passes carries `verdict: pass`, so the summary reads `pass` instead of `report_only`. Report: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary, the
-  `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding and an unresolved one an `info` finding,
-  so `--format annotations` emits it as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
+  `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding (an `error` finding under `--fail-on fail`, unless the baseline holds it, then `info`; `--format annotations` emits it as `::error file=...,line=...` and `--format sarif` as `error`) and an unresolved one an `info` finding,
+  so `--format annotations` emits an unresolved claim as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
   a claim `unresolved_ignored` by `scan.toml` (`.github/dokimi/` or `.dokimi/`) is no finding, and an unused or redundant `[[ignore]]` entry is an `info` finding); `tasks-check` runs `eval check`
   for each selected task in a job of its own (docker; the image is built from the
   manifest's Dockerfile), and uploads `check.json` and the grade logs. If the job is
@@ -3337,8 +3381,7 @@ python cli.py repo inspect <source> [--index index.scip] [--out environment.json
 `--manifest-file <local.yaml>` on `validate`, `scan` and `reach` reads the manifest
 from outside the tree, for a repository that has not added it yet. `scan` and `reach`
 need only `guidance`; given neither a manifest in the tree nor `--manifest-file`, they
-check the default globs `**/AGENTS.md`, `**/CLAUDE.md`, `.github/copilot-instructions.md`
-and `.github/instructions/*.md`, and say so on stderr. There `scan` also checks the
+check the default, `guidance: {instructions: all}` (every instruction file `repo inspect` lists), and say so on stderr. There `scan` also checks the
 Markdown files Claude Code loads with them, which `repo budget` lists as `rule` and
 `import` for the `claude-code` profile: `.claude/rules/**/*.md` and the files a CLAUDE.md
 `@` import chain reaches. It also checks a committed `CLAUDE.local.md` that nothing imports (a gitignored one is not

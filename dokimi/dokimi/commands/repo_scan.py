@@ -246,10 +246,11 @@ def _ignore_findings(scan_config: object) -> list[dict]:
 
 
 def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
-                  tree_files: Iterable[str] = (), verdict: str | None = None) -> list[dict]:
+                  tree_files: Iterable[str] = (), verdict: str | None = None, gate: bool = False) -> list[dict]:
     """One subject per guidance file, report-only (`verdict` null) unless a passed gate gives `verdict` `pass`.
 
-    A failing claim is a `warn` finding at its file and line.
+    A failing claim is a `warn` finding at its file and line; with `gate` (`--fail-on fail`) one that the gate
+    counts (not `baselined`) is an `error` finding, so the annotation that fails the job points at it.
 
     Every scan warning is a `warn` finding `scan-warning` of one more subject, last, named by the manifest `id`: it exists
     only when it has a finding, guidance file or not, and each finding is at the file its warning is about.
@@ -271,7 +272,12 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
         status = str(claim.get("status", ""))
         cls = status.split("_", 1)[0]
         if cls == "fail":
-            severity = "info" if claim.get("baselined") else "warn"
+            if claim.get("baselined"):
+                severity = "info"
+            elif gate:
+                severity = "error"
+            else:
+                severity = "warn"
         elif cls == "unresolved" and status != "unresolved_ignored":
             severity = "info"
         else:

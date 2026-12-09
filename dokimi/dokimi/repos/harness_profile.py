@@ -28,6 +28,7 @@ import yaml
 
 from dokimi import process
 from dokimi.artifacts import schema_errors
+from dokimi.files import InputError
 from dokimi.process_io import joined_pairs
 from dokimi.repos.login_carry import copy_login, isolation, login_env_names
 
@@ -41,6 +42,13 @@ _VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 
 class ProfileError(ValueError):
     """A harness profile that cannot be loaded or used."""
+
+
+class ConfigDirError(InputError):
+    """A config file would hold a directory name that is not UTF-8: a usage error, refused before any spend.
+
+    An ``InputError``, not a ``ProfileError``: ``repo reach`` and ``repo skill-reach`` let it reach the CLI,
+    which prints the message and exits 2, while a ``ProfileError`` they catch ends as exit 1."""
 
 
 @dataclass(frozen=True)
@@ -188,6 +196,7 @@ class HarnessProfile:
         config_dir.mkdir(parents=True, exist_ok=True)
         for name, content in self.config_files.items():
             text = joined_pairs(_substitute(content, values))  # a YAML "😀" escape loads as two code points
+            _refuse_unencodable_value(self.path, name, content, values)
             (config_dir / name).write_text(text, encoding="utf-8", errors="strict")
         copy_login(self, config_dir)  # nothing unless --carry-login: then the login file alone
         return sorted(self.config_files)
@@ -357,3 +366,16 @@ def parse_profile(raw: Any, path: str = "<profile>") -> HarnessProfile:
 
 def _substitute(element: str, values: dict[str, str]) -> str:
     return _PLACEHOLDER_RE.sub(lambda m: values.get(m.group(1), m.group(0)), element)
+
+
+def _refuse_unencodable_value(path: str, name: str, content: str, values: dict[str, str]) -> None:
+    """The profile's text was checked when it loaded; a value it names (the config dir, from ``--work-dir``) may
+    still hold a lone surrogate, a name that is not UTF-8. docs/repo-evaluation-contract.md, the profile-refusal sentence."""
+    for key in dict.fromkeys(_PLACEHOLDER_RE.findall(content)):
+        try:
+            values.get(key, "").encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            fix = ("pass a --work-dir whose name is valid UTF-8" if key == "config_dir"
+                   else "the framework's support directory is under a path that is not valid UTF-8")
+            raise ConfigDirError(f"{path}: config_files/{name} holds {{{key}}}, {values[key]!r}, which is not valid "
+                                 f"UTF-8 text (a lone surrogate): {fix}") from exc

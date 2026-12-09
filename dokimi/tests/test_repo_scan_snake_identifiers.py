@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.cli import build_parser
+from repo_eval_fixture import cli_parser
 
 MANIFEST = ".github/dokimi/repo.yaml"
 TREE = {
@@ -31,7 +31,7 @@ def _scan(tmp_path: Path, agents: str, capsys) -> dict[str, str]:
         path = tmp_path / "repo" / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-    args = build_parser().parse_args(["repo", "scan", str(tmp_path / "repo"), "--manifest", MANIFEST, "--json"])
+    args = cli_parser().parse_args(["repo", "scan", str(tmp_path / "repo"), "--manifest", MANIFEST, "--json"])
     try:
         args.func(args)
     except SystemExit:

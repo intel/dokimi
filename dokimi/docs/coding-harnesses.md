@@ -298,7 +298,9 @@ formats do not read the key.
   `Dockerfile` or `docker-compose.yaml` are copied into `environment.workdir`,
   else the image's `WORKDIR`, else `/` (Harbor's
   `should_upload_environment_dir`). A top-level
-  `environment/skills` is left out, as it is left out of a build context.
+  `environment/skills` is left out, as it is left out of a build context. An `environment/` that cannot
+  be listed errors the cell (`metrics.error` is `ValueError: cannot list <dir>: <reason>`), after the
+  image is ready and the container started; the container is still removed.
 - `metrics.image` says which image ran: `{"source": "docker_image", "ref",
   "pulled", "id", "repo_digests"}` for a prebuilt one (the id and digests of what
   ran, since a tag moves), `{"source": "build", "ref"}` for a built one.
@@ -790,7 +792,9 @@ claude-agent-acp forwards those when the provider failed, with no model reply.
 Verdicts:
 
 - the verifier's reward, partial credit included (a 0.667 is kept as the
-  reward; `passed` needs `reward >= 1`);
+  reward; `passed` needs `reward >= 1`). The reward is a finite number from 0
+  to 1: another value (`NaN`, an infinity, a 7.5, a negative number) is no
+  reward, and the cell is an error that says which value it read;
 - an agent timeout after an attempt: 0, as for `docker-*`, whatever the
   verifier BenchFlow still runs after the timeout then does. A reward other
   than 0 it reads is kept as `metrics.reward_after_timeout`, not scored; a

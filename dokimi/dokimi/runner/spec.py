@@ -196,6 +196,7 @@ def _walk_matches(root: Path, pattern: str) -> list[Path]:
     later, since an unlistable directory could hold a link to a document the excludes keep.
     """
     root_resolved = root.resolve()
+    root_abs = Path(os.path.abspath(root))
     matches: list[Path] = []
     seen: set[tuple[Path, tuple[str, ...]]] = set()
 
@@ -205,10 +206,12 @@ def _walk_matches(root: Path, pattern: str) -> list[Path]:
         except (RuntimeError, OSError):  # a loop of links leads nowhere
             return
         lists = any(c in parts[0] for c in "*?[")  # a name is only looked up
-        # mutation-ok[drop-clause]: ``seen`` only keeps ``**/**`` from walking a directory twice
-        if (lists and not real.is_relative_to(root_resolved)) or (directory, parts) in seen:
+        # a directory outside the root reached through a link in it is listed, as a link in it may lead back (#1700)
+        if lists and not real.is_relative_to(root_resolved) and not Path(os.path.abspath(directory)).is_relative_to(root_abs):
             return
-        seen.add((directory, parts))  # mutation-ok[delete-statement]: see above
+        if (directory, parts) in seen:  # ``**/**`` reaches a directory twice
+            return
+        seen.add((directory, parts))
         for child, remaining in _next_steps(directory, parts):
             if remaining:
                 walk(child, remaining)

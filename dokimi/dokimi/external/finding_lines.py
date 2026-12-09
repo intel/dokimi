@@ -9,7 +9,7 @@ import ast
 import re
 from typing import Optional
 
-from .skill_markdown import fenced_view
+from .skill_markdown import _DEFINITION_RE, fenced_view
 
 _QUOTED_START = re.compile(r"""^('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")""")
 
@@ -53,7 +53,11 @@ def text_line(text: str, *needles: "str | tuple[str, ...]") -> Optional[int]:
     The arguments are tried in order and the first that is found wins; an argument that is a tuple is one
     group, whose earliest line counts (so ``]: x`` above ``(x)`` is the first occurrence of the same target).
     """
-    view = _body_view(text)
+    return view_line(body_view(text), *needles)
+
+
+def view_line(view: list[tuple[int, str]], *needles: "str | tuple[str, ...]") -> Optional[int]:
+    """Find the first matching source line in an already filtered Markdown body."""
     for group in needles:
         group = (group,) if isinstance(group, str) else group
         for number, line in view:
@@ -62,7 +66,7 @@ def text_line(text: str, *needles: "str | tuple[str, ...]") -> Optional[int]:
     return None
 
 
-def _body_view(text: str) -> list[tuple[int, str]]:
+def body_view(text: str) -> list[tuple[int, str]]:
     """The body lines the check reads (:func:`fenced_view`: no fenced code, no quote markers), each with its 1-based
     line in ``text``, or 0 for the blank line the view puts where a block or a quote ends."""
     lines = _lines(text)
@@ -84,7 +88,7 @@ def link_line(text: str, raw: str) -> Optional[int]:
     returned), and an inline link counts only when its ``)`` comes before the paragraph ends, as the check reads it;
     a line that merely contains ``raw`` is the fallback when no link form matches.
     """
-    view = _body_view(text)
+    view = body_view(text)
     body = "\n".join(line for _, line in view)
     word = re.escape(raw)
     gap = r"[ \t]*(?:\n[ \t]*)?"  # spaces, and at most one line break: a blank line ends the paragraph
@@ -95,11 +99,37 @@ def link_line(text: str, raw: str) -> Optional[int]:
         rf"|^ {{0,3}}\[[^\]]*\]:{gap}(?:<(?P<c>{word})>|(?P<d>{word})(?=\s|$))",
         re.MULTILINE,
     )  # inside <...> only ">" ends it; the destination may sit on a line after its opener
-    found = form.search(body)
-    if found:
+    starts: set[int] | None = None  # the offsets of the definitions the check reads, found once when needed
+    for found in form.finditer(body):
         start = next(found.start(g) for g in "abcd" if found.group(g) is not None)
+        if found.group("a") is None and found.group("b") is None:
+            starts = _definition_starts(body) if starts is None else starts
+            if found.start() in starts:
+                return view[body.count("\n", 0, start)][0]
+            continue  # a definition cannot interrupt a paragraph: that line is prose, as the check reads it
         return view[body.count("\n", 0, start)][0]
     return text_line(text, raw)
+
+
+_BLOCK_BEFORE = re.compile(r"[ \t]*|[ ]{0,3}(?:#{1,6}(?:[ \t].*)?|(?:=+|-+|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*|<!--.*-->.*)")
+
+
+def _definition_starts(body: str) -> set[int]:
+    """The offsets of the reference definitions a reader sees: a run of them (each may span lines) at the start of
+    the body or after a blank line, a heading, a rule or setext underline, or a closed HTML comment. A run under
+    prose is prose."""
+    starts: set[int] = set()
+    pos, block_start = 0, True
+    while pos < len(body):
+        if block_start and (m := _DEFINITION_RE.match(body, pos)) and m.end() > pos:
+            starts.add(pos)
+            pos = m.end()
+            continue
+        eol = body.find("\n", pos)
+        end = len(body) if eol == -1 else eol
+        block_start = _BLOCK_BEFORE.fullmatch(body, pos, end) is not None
+        pos = end + 1
+    return starts
 
 
 def written_path(message: str) -> str:

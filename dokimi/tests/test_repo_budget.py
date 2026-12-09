@@ -11,9 +11,9 @@ from functools import partial
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.repos.budget import budget as _budget
 from dokimi.repos.source import GitTree, SourceError, WorkTree
+from repo_eval_fixture import cli_parser
 from tests.cli_refusal import refusal
 from tests.growth_timing import GROWTH_LIMIT, growth
 
@@ -300,7 +300,7 @@ def test_gate_passes_a_clean_tree(tmp_path, capsys):
 
 
 def _run(argv, capsys):
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     args.func(args)
     return capsys.readouterr()
 

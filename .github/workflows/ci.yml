@@ -149,6 +149,10 @@ jobs:
           path: ${{ runner.temp }}/ratchet-result/result.json
           retention-days: 1
           if-no-files-found: error
+      # Every directory listing in dokimi/dokimi/ reports a directory it cannot list, or has a row in scripts/listing_baseline.txt (#1620).
+      - name: Directory listings
+        if: ${{ !cancelled() }}
+        run: python scripts/check_listings.py
       - name: guidance self-scan (L0)
         if: ${{ !cancelled() }}
         run: python cli.py repo scan .. --manifest-file benchmarks/self-scan.repo-eval.yaml --fail-on fail
@@ -306,6 +310,14 @@ jobs:
             exit 0
           fi
           exit 1
+      # Tells a fix PR that it rewrites lines a fix of the last 14 days wrote (#1707); a notice is exit 0. Exit 2 is a wrong call (a base git does not know), left to fail the job.
+      - name: Fix notice
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python scripts/fix_notice.py --base "origin/$BASE_REF" --head "$PR_HEAD_SHA"
 
   typecheck:
     name: mypy

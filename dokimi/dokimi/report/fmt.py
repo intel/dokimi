@@ -62,6 +62,11 @@ def cell(value: Any) -> str:
     return "".join(parts)
 
 
+def code_cell(value: Any) -> str:
+    """Wrap an identifier in backticks before escaping it as a table cell."""
+    return cell(f"`{value}`")
+
+
 def fixed(value: Any, digits: int = 1, *, missing: str = DASH) -> str:
     """``value`` at ``digits`` decimals."""
     return f"{value:.{digits}f}" if is_number(value) else missing
