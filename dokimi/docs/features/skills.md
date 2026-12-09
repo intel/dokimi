@@ -103,10 +103,12 @@ Use `--json` on `skill propose` for a `cli_output.v1` response with the report p
 
 Use the same `skill propose` command to run GEPA with its native reflector
 (`--engine gepa`) or with SkillOpt generating each proposed patch
-(`--engine hybrid`). Install the tested GEPA release in the Python that runs Dokimi. The hybrid mode also uses the separate SkillOpt interpreter.
+(`--engine hybrid`). Install the `gepa` extra in the Python that runs Dokimi.
+From a checkout, run `python -m pip install -e '.[gepa]'` in the project directory.
+The hybrid mode also uses the separate SkillOpt interpreter.
 
 ```bash
-python -m pip install 'gepa==0.1.4'
+python -m pip install 'dokimi[gepa]'
 common=("$SEED" --train-questions "$TRAIN" --validation-questions "$VALIDATION"
   --holdout-questions "$HOLDOUT"
   --product oneTBB --answerer "$ANSWERER" --judge "$JUDGE_PROVIDER/$JUDGE"

@@ -5,11 +5,11 @@
 
 from __future__ import annotations
 
-import importlib
 import json
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -84,11 +84,18 @@ class _Evaluator:
 
 
 def _gepa():
+    install = "Run `python -m pip install 'dokimi[gepa]'` in the Dokimi environment."
     try:
-        return importlib.import_module("gepa").optimize_anything
-    except ModuleNotFoundError as exc:
-        raise InputError(f"Install GEPA with `python -m pip install gepa=={_GEPA_VERSION}` "
-                         "in the Dokimi environment") from exc
+        installed = version("gepa")
+    except PackageNotFoundError as exc:
+        raise InputError(f"This search engine requires GEPA. {install}") from exc
+    if installed != _GEPA_VERSION:
+        raise InputError(f"Found GEPA {installed}, but this search engine requires {_GEPA_VERSION}. {install}")
+    try:
+        from gepa import optimize_anything
+    except ImportError as exc:
+        raise InputError(f"Cannot load GEPA {installed} ({exc}). {install}") from exc
+    return optimize_anything
 
 
 def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,

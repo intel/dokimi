@@ -75,6 +75,8 @@ ragas = [
 ocr = ["docling>=2.0"]
 mcp = ["mcp>=1.0"]
 embeddings = ["sentence-transformers>=2.2"]
+# `skill propose` supplies its own reflection model to GEPA's core API.
+gepa = ["gepa==0.1.4"]
 # Optional baseline arm for `eval judge validate --scorer typed:...`; floor = measured version
 # (the adapter needs `predict(max_len=)` and `usage.truncated` / `usage.state_tokens_dropped`).
 typed-scorer = ["laya>=0.3.24", "torch>=2.0"]
