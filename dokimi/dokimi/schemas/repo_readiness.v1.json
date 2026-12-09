@@ -102,7 +102,8 @@
           "kind": {"description": "Claim kind, such as link, path, identifier, bazel_label or make_target."},
           "claim": {"description": "The text the guidance claims; a repository claim keeps whatever its static output wrote."},
           "why": {},
-          "ctx": {}
+          "ctx": {},
+          "generated": {"type": "string", "description": "The build rule that declares the missing path as an output, as `meson.build:3 (`custom_target` `gen`)`; present only on a claim such a rule made `unresolved` (#1708)."}
         }
       }
     }

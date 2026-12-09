@@ -5,8 +5,8 @@
 
 from __future__ import annotations
 
-from dokimi.cli import build_parser
 from dokimi.commands.repo_run_reports import cmd_repo_compare
+from repo_eval_fixture import cli_parser
 
 
 def _seen(monkeypatch, tmp_path, *extra):
@@ -18,7 +18,7 @@ def _seen(monkeypatch, tmp_path, *extra):
 
     monkeypatch.setattr("dokimi.repos.compare.compare", fake_compare)
     monkeypatch.setattr("dokimi.repos.compare.format_compare", lambda summary: "")
-    args = build_parser().parse_args(["repo", "compare", str(tmp_path), "--baseline", "guidance:none", *extra])
+    args = cli_parser().parse_args(["repo", "compare", str(tmp_path), "--baseline", "guidance:none", *extra])
     assert args.func is cmd_repo_compare
     cmd_repo_compare(args)
     return seen

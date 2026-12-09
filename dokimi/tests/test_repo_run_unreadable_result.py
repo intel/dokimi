@@ -9,8 +9,7 @@ import json
 
 import pytest
 
-from dokimi.cli import build_parser
-from repo_eval_fixture import FakeRunner, fake_harness, make_repo
+from repo_eval_fixture import FakeRunner, cli_parser, fake_harness, make_repo
 from test_repo_host import AMD_CPUINFO, HostRunner, _probe_out
 from test_repo_host import _repo as _race_repo
 from test_repo_host import _run as _run_on
@@ -31,7 +30,7 @@ def _run(s):
             str(s["profile"]), "--bin", str(s["exe"]), "--model", "m-1", "--name", "b1", "--out", str(s["out"]),
             "--cache-root", str(s["out"] / "caches"), "--agent-network", "host", "--arm", "guidance:raw",
             "--task", "fix_add", "--reps", "3"]
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     args.func(args)
 
 
@@ -119,11 +118,18 @@ def test_a_batch_spend_file_that_cannot_be_written_exits_5(setup, monkeypatch, c
 
 def test_a_harness_that_exits_nonzero_before_any_trace_is_a_crash_exit_5(setup, monkeypatch, capsys):
     """A nonzero exit with no trace is the harness failing, not a verdict on the agent: exit 5, no result.json, so
-    the next run executes the cell again (flipping the CellCrash for it must fail this test)."""
+    the next run executes the cell again (flipping the CellCrash for it must fail this test). Its spend is unknown, so
+    the cell is charged its cap, as for a killed harness; each rerun charges it again."""
     monkeypatch.setenv("FAKE_ACTION", "silent")
+
+    def spent() -> float:
+        return json.loads((setup["out"] / "b1" / "_eval" / "spend.json").read_text(encoding="utf-8"))["spent_usd"]
+
     with pytest.raises(SystemExit) as exit_:
         _run(setup)
     assert exit_.value.code == 5
+    first = spent()
+    assert first == pytest.approx(3 * 2.0)  # three crashed reps, each charged the default cap of $2.0
     assert not list((setup["out"] / "b1").glob("fix_add__*/result.json"))
     out = capsys.readouterr().out
     assert "0 ran, 0 already done, 3 crashed" in out  # the three reps of the cell
@@ -133,22 +139,6 @@ def test_a_harness_that_exits_nonzero_before_any_trace_is_a_crash_exit_5(setup, 
         _run(setup)
     assert again.value.code == 5 and "0 ran, 0 already done, 3 crashed" in capsys.readouterr().out
     assert len([s for s in setup["runner"].specs if "-p" in s.argv]) == 3
-
-
-def test_a_crash_before_the_first_trace_line_charges_its_cap_again_on_every_rerun(setup, monkeypatch):
-    """Its spend is unknown, so the cell is charged its cap, as for a killed harness; each rerun charges it again."""
-    monkeypatch.setenv("FAKE_ACTION", "silent")
-
-    def spent() -> float:
-        return json.loads((setup["out"] / "b1" / "_eval" / "spend.json").read_text(encoding="utf-8"))["spent_usd"]
-
-    with pytest.raises(SystemExit):
-        _run(setup)
-    first = spent()
-    assert first == pytest.approx(3 * 2.0)  # three crashed reps, each charged the default cap of $2.0
-    setup["runner"].specs.clear()
-    with pytest.raises(SystemExit):
-        _run(setup)
     assert spent() == pytest.approx(2 * first)
 
 

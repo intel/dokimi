@@ -12,6 +12,8 @@ from typing import Callable
 
 from dokimi.brace_alternatives import MAX_DEPTH, expand as expand, over_cap as over_cap, pairs as _pairs
 
+from .generated import GENERATES_IT
+
 _EXT = (r"h|hh|hpp|hxx|c|cc|cpp|cxx|cu|i|py|pyx|pxd|pyi|bzl|bazel|md|rst|txt|yml|yaml|json|toml|cfg|ini|"
         r"mk|cmake|in|sh|bat|ps1|ver|js|ts|go|rs|java")
 # A comma is a path character only inside a closed brace (`gone.{h,cpp}`; `a,b/c` is prose); the atomic group
@@ -87,19 +89,22 @@ def starred(path: str) -> str:
 
 
 def judge(alts: list[str], resolve: Callable[[str], tuple[str, str] | None],
-          explain: Callable[[str, str], str] = lambda _s, _w: "") -> tuple[str, str] | None:
+          explain: Callable[[str, str], frozenset[str]] = lambda _s, _w: frozenset()) -> tuple[str, str] | None:
     """:func:`combine` of ``resolve`` on each alternative, or ``None`` when one is no path claim (then none is claimed ``ok``).
 
-    ``explain(status, why)`` names what explains a verdict (``""``: nothing). An explained alternative comes after the
-    others, so the combined verdict names an unexplained one. When the alternatives are explained by two different things,
-    no one of them settles the claim: the combined reason ends with ``MIXED``, for this claim only.
+    ``explain(status, why)`` names what explains a verdict (empty: nothing); a verdict may have several. An explained
+    alternative comes after the others, the one with the fewest explanations first, so the combined verdict names an
+    unexplained one, else one that holds only the explanations all of them share. When the explained alternatives share
+    none, no one rule settles the claim: the combined reason ends with ``MIXED``, for this claim only.
     """
     got = [(a, resolve(a)) for a in alts]
     if any(r is None for _, r in got):
         return None
-    verdicts = sorted(((a, *r) for a, r in got if r), key=lambda v: bool(explain(v[1], v[2])))  # mutation-ok[drop-filter]: no verdict is None here, `if r` only narrows the type
+    why_of = {(a, r[0], r[1]): explain(r[0], r[1]) for a, r in got if r}  # mutation-ok[drop-filter]: no verdict is None here, `if r` only narrows the type
+    verdicts = sorted(why_of, key=lambda v: (bool(why_of[v]), len(why_of[v])))
     status, why = combine(verdicts)
-    if len({k for _, s, w in verdicts if (k := explain(s, w))}) > 1:
+    explained = [k for k in why_of.values() if k]
+    if explained and not frozenset.intersection(*explained):
         return status, f"{why}; {MIXED}"
     return status, why
 
@@ -170,7 +175,8 @@ def combine(verdicts: list[tuple[str, str, str]]) -> tuple[str, str]:
     """One verdict for alternatives' ``(alternative, status, why)``.
 
     Every ``ok*`` gives the first one's status and reason. Otherwise the worst: the first ``fail``, else the first
-    that is not ``ok*``, with the alternative that failed named in the reason. Except that wildcard alternatives
+    that no build rule declares (a reason without ``GENERATES_IT``: the claim is settled only when every alternative
+    is), else the first, with the alternative that failed named in the reason. Except that wildcard alternatives
     that match nothing in a directory that exists (``*.{yml,yaml}`` in a tree of ``.yml``) make ``unresolved``,
     not ``fail``, when no other alternative fails and another is ``ok*``: every alternative is then named.
     An ``unresolved`` alternative is no failure, so it does not stop that.
@@ -181,5 +187,5 @@ def combine(verdicts: list[tuple[str, str, str]]) -> tuple[str, str]:
     failed = [v for v in bad if v[1] == "fail"]
     if failed and len(bad) < len(verdicts) and all(_empty_glob(v) for v in failed):
         return "unresolved", "; ".join(f"{alt}: {why}" for alt, _, why in verdicts)
-    alt, status, why = next((v for v in bad if v[1] == "fail"), bad[0])
+    alt, status, why = next(iter(failed), None) or next((v for v in bad if GENERATES_IT not in v[2]), bad[0])
     return status, f"{alt}: {why}"

@@ -13,12 +13,12 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.eval import sign_flip
 from dokimi.eval.binary_stats import mcnemar_test
 from dokimi.eval.sign_flip import sign_flip_p
 from dokimi.repos import compare as compare_mod
 from dokimi.repos.compare import CompareError, compare, format_compare, parse_selector
+from repo_eval_fixture import cli_parser
 from tests.cli_refusal import refusal
 
 
@@ -553,7 +553,7 @@ def test_a_metric_no_cell_reports_is_refused(tmp_path, capsys):
         compare([b], "guidance:none", metrics=("hits", "typo"))
     with pytest.raises(CompareError, match="--metric label"):  # reported, but not a number
         compare([b], "guidance:none", metrics=("label",))
-    args = build_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:none", "--metric", "typo"])
+    args = cli_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:none", "--metric", "typo"])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2 and "--metric typo" in capsys.readouterr().err
@@ -668,13 +668,13 @@ def test_cli_prints_the_table_and_json(tmp_path, capsys):
     b = tmp_path / "b1"
     for arm in ("guidance:none", "guidance:raw", "guidance:bridge"):
         _cell(b, "fix_a", arm, 1, success=arm != "guidance:none")
-    args = build_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:none",
+    args = cli_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:none",
                                       "--arm", "guidance:raw,guidance:bridge"])
     args.func(args)
     out = capsys.readouterr().out
     assert "guidance:raw vs guidance:none, model m-1" in out and "guidance:bridge vs guidance:none" in out
     assert "gate changed: fix_a +1.00" in out
-    args = build_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:none", "--json"])
+    args = cli_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:none", "--json"])
     args.func(args)
     summary = json.loads(capsys.readouterr().out)["data"]
     assert summary["treatments"] == ["guidance:bridge", "guidance:raw"]
@@ -685,13 +685,13 @@ def test_cli_passes_model_and_metric_and_refuses_a_missing_dir(tmp_path, capsys)
     for model in ("m-1", "m-2"):
         _cell(b, "fix_a", "guidance:none", 1, model=model, metrics={"n_build_fail": 2})
         _cell(b, "fix_a", "guidance:raw", 1, model=model, metrics={"n_build_fail": 0})
-    args = build_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:none", "--model", "m-2",
+    args = cli_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:none", "--model", "m-2",
                                       "--metric", "n_build_fail", "--json"])
     args.func(args)
     rows = json.loads(capsys.readouterr().out)["data"]["comparisons"]
     assert {r["model"] for r in rows} == {"m-2"}
     assert [r["delta"]["mean"] for r in rows if r["measure"] == "metric:n_build_fail"] == [-2.0]
-    args = build_parser().parse_args(["repo", "compare", str(tmp_path / "nope"), "--baseline", "guidance:none"])
+    args = cli_parser().parse_args(["repo", "compare", str(tmp_path / "nope"), "--baseline", "guidance:none"])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2 and "not a directory" in capsys.readouterr().err
@@ -700,7 +700,7 @@ def test_cli_passes_model_and_metric_and_refuses_a_missing_dir(tmp_path, capsys)
 def test_cli_exits_on_a_bad_baseline(tmp_path, capsys):
     b = tmp_path / "b1"
     _cell(b, "fix_a", "guidance:none", 1)
-    args = build_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:raw"])
+    args = cli_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:raw"])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2 and "no finished cell matches the baseline" in capsys.readouterr().err
@@ -725,7 +725,7 @@ def test_an_empty_arm_list_is_refused_not_an_empty_comparison(tmp_path, capsys, 
     _cell(b, "fix_a", "guidance:raw", 1)
     with pytest.raises(CompareError, match="no treatment arms"):
         compare([b], "guidance:none", [])
-    args = build_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:none", "--arm", spec])
+    args = cli_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:none", "--arm", spec])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2 and "no treatment arms" in capsys.readouterr().err
@@ -747,7 +747,7 @@ def test_an_unusable_cost_rejects_the_cell_naming_it(tmp_path, capsys, bad):
     b = tmp_path / "b1"
     _cell(b, "fix_0", "guidance:none", 1, cost=bad)
     _cell(b, "fix_0", "guidance:raw", 1)
-    args = build_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:none"])
+    args = cli_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:none"])
     with refusal() as exc:
         args.func(args)
     err = capsys.readouterr().err
