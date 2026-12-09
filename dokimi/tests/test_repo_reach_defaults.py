@@ -10,12 +10,12 @@ import json
 import pytest
 from tests.test_repo_reach import _repo
 
-from dokimi.cli import build_parser
+from repo_eval_fixture import cli_parser
 
 
 @pytest.mark.outcome("cjm-repo-reach")
 def test_repo_reach_bare_dry_run_plans_the_documented_defaults(tmp_path, capsys):
-    args = build_parser().parse_args(["repo", "reach", str(_repo(tmp_path)), "--manifest", "evals/repo-eval.yaml",
+    args = cli_parser().parse_args(["repo", "reach", str(_repo(tmp_path)), "--manifest", "evals/repo-eval.yaml",
                                       "--model", "m", "--dry-run"])
     args.func(args)
     runs = json.loads(capsys.readouterr().out)["runs"]

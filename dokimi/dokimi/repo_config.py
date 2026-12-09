@@ -33,7 +33,7 @@ from dokimi.repo_claims import _ancestor_of, _claims, _suite_only_dirs, _suite_p
 from dokimi.repo_glob import glob_links as _glob_links, glob_paths as _glob_paths
 from dokimi.repo_links import _declared_links, _hops, _inside, _real, _under, _walk, _within
 from dokimi.digest_entries import target_digest
-from dokimi.digest import (GitDigestTree, _tracked_modes, file_contents, git_tree, link_text,
+from dokimi.digest import (GitDigestTree, file_contents, git_tree, link_text, tracked_modes,
                            tree_digest)
 
 KIND = "dokimi_config"
@@ -99,7 +99,7 @@ class RepoConfig:
                 _check_links_v1(subject, self.root)
             if not hashes:
                 return resolved
-            modes = _tracked_modes(self.root, ".")  # the index is read once for every subject's suite files
+            modes = tracked_modes(self.root, ".")  # the index is read once for every subject's suite files
             tree = git_tree(self.root)  # likewise the work tree, and what git leaves out of it
             return [_hashed(s, self.root, resolved, modes, tree) for s in resolved]
         except OSError as exc:

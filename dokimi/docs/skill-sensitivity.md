@@ -23,6 +23,10 @@ would set the skill's own relevance.
 
 ## Reading the result
 
+`skill sensitivity --json` prints one `cli_output.v1` document with the estimate or ablation
+results under `data` and the saved file under `artifacts.out`. Exit 0 is `complete`, exit 1
+reports `partial` or `failed`, and an exit-3 budget stop is `budget_stopped`.
+
 | Field | Meaning |
 |---|---|
 | `baseline.selection_rate` | The model picks the gold card in this share of calls, with the full description |

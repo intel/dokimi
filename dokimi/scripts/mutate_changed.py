@@ -340,6 +340,7 @@ OPERATORS = frozenset({
     "drop-filter", "return-none", "flip-bool", "bump-int", "swap-addsub", "drop-element", "delete-statement",
 })
 WAIVER = re.compile(r"\bmutation-ok(?:\[([^\]]*)\])?:(.*)")
+_CLI = re.compile(r"\bdokimi\.cli\b")
 CELL = 80  # characters of source text kept per table cell and per field of the comment result
 _LAYOUT = {tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER, tokenize.COMMENT}
 
@@ -388,7 +389,12 @@ def waive(mutants: list[Mutant], sources: dict[str, str], report: dict) -> None:
 def candidate_tests(paths: list[str], tests_dir: Path) -> list[str]:
     """Test files that import a changed module (``dokimi.a.b`` or ``from dokimi.a import b``).
 
-    Files named after a changed module (``test_b*.py``) come first: the coverage pass
+    When a changed module is under ``dokimi/dokimi/commands/``, a file that imports ``dokimi.cli``
+    (``import dokimi.cli`` or ``from dokimi import cli``) also counts: it reaches the command through
+    the parser without naming the module.
+
+    Files named after a changed module (``test_b*.py``) come first, then the other importers of
+    the module, then the files that reach it only through the CLI: the coverage pass
     runs them in this order and stops at its share of the budget.
     """
     specs, leaves = [], []
@@ -397,13 +403,23 @@ def candidate_tests(paths: list[str], tests_dir: Path) -> list[str]:
         parent, _, leaf = dotted.rpartition(".")
         leaves.append(f"test_{leaf}")
         specs.append((re.compile(rf"\b{re.escape(dotted)}\b"), parent, leaf))
+    via_cli = any(p.startswith("dokimi/dokimi/commands/") for p in paths)
+    cli_only = set()
     found = []
     for f in sorted(tests_dir.glob("test_*.py")):
         text = f.read_text(encoding="utf-8", errors="replace")
         froms = _from_imports(text)
         if any(p.search(text) or (parent, leaf) in froms for p, parent, leaf in specs):
             found.append(f"tests/{f.name}")
-    return sorted(found, key=lambda t: not any(Path(t).stem.startswith(leaf) for leaf in leaves))
+        elif via_cli and (_CLI.search(text) or ("dokimi", "cli") in froms):
+            found.append(f"tests/{f.name}")
+            cli_only.add(f"tests/{f.name}")
+    def rank(t: str) -> int:
+        if t in cli_only:
+            return 2
+        return 0 if any(Path(t).stem.startswith(leaf) for leaf in leaves) else 1
+
+    return sorted(found, key=rank)
 
 
 def _from_imports(text: str) -> set[tuple[str, str]]:

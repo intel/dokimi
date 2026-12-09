@@ -1,0 +1,66 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""A task whose ``environment/`` cannot be listed errors its cell with a message that names the directory (#1632).
+
+``TaskSpec.environment_upload`` reads whether ``environment/`` holds files to copy into the started container; a
+directory it cannot list is not an empty one, so the property raises ``ValueError`` and the runner records the cell error.
+"""
+
+from __future__ import annotations
+
+import errno
+import os
+
+import pytest
+
+from dokimi.harnesses import TaskSuiteRunner, load_task
+from dokimi.harnesses.registry import create_harness
+from dokimi.harnesses.task_image import upload_environment
+from tests.test_harbor_docker_image import _daemon, _task
+from tests.unlistable_dir import unlistable
+
+
+def _message(env):
+    return f"cannot list {env}: {os.strerror(errno.EACCES)}"
+
+
+def test_the_upload_of_an_environment_dir_that_cannot_be_listed_is_a_value_error_naming_it(tmp_path):
+    path = _task(tmp_path)
+    spec = load_task(path)
+    with unlistable(path / "environment"), pytest.raises(ValueError) as raised:
+        _ = spec.environment_upload
+    assert str(raised.value) == _message(path / "environment")
+
+
+def test_upload_environment_raises_that_error_before_any_docker_call(tmp_path):
+    path = _task(tmp_path)
+    spec = load_task(path)
+    calls: list[list[str]] = []
+    with unlistable(path / "environment"), pytest.raises(ValueError, match=f"^{_message(path / 'environment')}$"):
+        upload_environment(spec, "c", None, lambda argv, log, **kw: calls.append(argv))
+    assert calls == []
+
+
+def test_a_docker_run_records_the_cell_error_and_still_removes_the_container(tmp_path):
+    path = _task(tmp_path)
+    cli = _daemon()
+    with unlistable(path / "environment"):
+        row = TaskSuiteRunner(tasks=[load_task(path)], harnesses=["docker-oracle"], output_root=tmp_path / "runs",
+                              runner=cli).run()["results"][0]
+    assert row["reward"] is None
+    assert row["metrics"]["error"] == f"ValueError: {_message(path / 'environment')}"
+    run = next(i for i, a in enumerate(cli.args) if a[0] == "run")
+    assert ["rm", "-f", cli.args[run][cli.args[run].index("--name") + 1]] in cli.args[run + 1:]
+
+
+def test_an_environment_dir_with_files_is_still_uploaded_and_an_empty_or_absent_one_is_not(tmp_path):
+    path = _task(tmp_path)
+    assert load_task(path).environment_upload == path / "environment"
+    cli = _daemon()
+    create_harness("docker-oracle", runner=cli).run(load_task(path), output_dir=tmp_path / "out")
+    assert [a for a in cli.args if a[0] == "cp" and a[1] == f"{path / 'environment'}/."]
+    empty = _task(tmp_path / "empty", env_files=())
+    assert load_task(empty).environment_upload is None
+    (empty / "environment").rmdir()
+    assert load_task(empty).environment_upload is None

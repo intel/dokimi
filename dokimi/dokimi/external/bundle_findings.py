@@ -11,12 +11,12 @@ from typing import Optional
 
 from dokimi.skills import Skill
 
-from .bundle_paths import path_missing
-from .finding_lines import link_line, path_needles, text_line
+from .bundle_paths import mask_non_input_paths, path_missing, sibling_input_paths
+from .finding_lines import body_view, link_line, path_needles, text_line, view_line
 from .findings import Finding
 from .link_files import _file_ref
 from .paths import _exists, _in_checkout, _inside, _resolved
-from .skill_markdown import link_pieces, outside_fences
+from .skill_markdown import labelled_paragraphs, link_pieces, outside_fences
 
 
 def _link_finding(raw: str, skill_dir: Path, source_root: Path, real_dir: Path) -> Optional[Finding]:
@@ -44,7 +44,7 @@ def _link_finding(raw: str, skill_dir: Path, source_root: Path, real_dir: Path) 
 def _span_finding(raw: str, skill_dir: Path, source_root: Path, real_dir: Path) -> Optional[Finding]:
     """The finding for a code span that names an existing file outside the skill (``../``), or None."""
     text = _file_ref(raw)
-    if text is None or not raw.startswith("../"):
+    if text is None or not raw.startswith("../") or all(part == ".." for part in Path(raw).parts):
         return None
     target = _in_checkout(skill_dir / text, source_root)
     if target is None or not _exists(target) or target.is_relative_to(real_dir):
@@ -74,11 +74,35 @@ def bundle_findings(skill: Skill, source_root: Path) -> list[Finding]:
     # The line is the first line of SKILL.md that holds the written link or span (its quoted form for a path).
     lines = [link_line(text, raw) for raw in targets] + [text_line(text, f"`{raw}`", raw) for raw in spans]
     located = [replace(f, line=line) for f, line in zip(found, lines, strict=True) if f is not None]
+    view = body_view(mask_non_input_paths(text))
+    sibling_missing = sibling_input_paths(view, skill_dir, source_root)
+    located.extend(Finding("warn", "path-missing", message, line=number) for number, message in sibling_missing)
+    spans = link_pieces([line for _, line in view])[1]
+    # A line is searched only for the spans it has that are checked, so a link's label that names the same path
+    # (``[`templates/a.md`](../templates/a.md)``) does not stand for the instruction that needs the file.
+    missing = path_missing(spans, skill_dir, source_root, real_dir, linked)
+    checked = _without_labels(view) if missing else []
     return located + [
-        Finding("warn", "path-missing", message, line=text_line(text, *path_needles(message)))
-        for message in path_missing(spans, skill_dir, source_root, real_dir, linked)
+        Finding("warn", "path-missing", message,
+                line=view_line(checked, *path_needles(message)) or view_line(view, *path_needles(message)))
+        for message in missing
     ]
 
+
+
+def _without_labels(view: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """``view`` with each link label that describes its destination blanked, read as the whole body is (a reference
+    definition elsewhere, a label wrapped over lines), so a line is found for a span that is checked."""
+    out = list(view)
+    for first, paragraph, labels in labelled_paragraphs([line for _, line in view]):
+        if not labels:
+            continue
+        chars = list(paragraph)
+        for a, b in labels:
+            chars[a:b] = ["\n" if c == "\n" else " " for c in chars[a:b]]  # a wrapped label keeps its lines
+        for offset, line in enumerate("".join(chars).split("\n")):
+            out[first + offset] = (out[first + offset][0], line)
+    return out
 
 
 def _escapes_link(raw: str) -> Finding:

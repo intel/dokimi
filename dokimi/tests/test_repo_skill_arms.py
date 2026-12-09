@@ -15,13 +15,12 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.files import InputError
 from dokimi.repos.arms import ArmError, Skill, check_arms, resolve_skills, skill_usage, tree_sha256
 from dokimi.repos.events import convert
 from dokimi.repos.report import format_report, summarize
 from dokimi.repos.workspace import PrepError, Task, _install_skills, parse_arm
-from repo_eval_fixture import FakeRunner, config_runner, fake_harness, git, make_repo, write
+from repo_eval_fixture import FakeRunner, cli_parser, config_runner, fake_harness, git, make_repo, write
 
 
 def _skill(root: Path, rel: str, name: str) -> None:
@@ -47,7 +46,7 @@ def _run(s, *extra):
     argv = ["repo", "run", f"{s['root']}@HEAD", "--harness", str(s["profile"]), "--bin", str(s["exe"]),
             "--model", "m-1", "--name", "b1", "--out", str(s["out"]), "--cache-root", str(s["out"] / "caches"),
             "--agent-network", "host", *extra]
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     args.func(args)
 
 
@@ -245,7 +244,7 @@ def test_guidance_none_keeps_a_skill_when_the_repo_ships_claude_skills(tmp_path,
     monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, **k: runner)
     monkeypatch.setenv("FAKE_ACTION", "fix")
     out = tmp_path / "runs"
-    args = build_parser().parse_args(["repo", "run", f"{root}@HEAD", "--harness", str(profile), "--bin", str(exe),
+    args = cli_parser().parse_args(["repo", "run", f"{root}@HEAD", "--harness", str(profile), "--bin", str(exe),
                                       "--model", "m-1", "--name", "b1", "--out", str(out),
                                       "--cache-root", str(out / "caches"), "--agent-network", "host",
                                       "--arm", "guidance:none+skill:skills/lint", "--task", "fix_lint"])
@@ -365,7 +364,7 @@ def test_bad_skill_arms_are_refused_before_any_cell(setup, capsys):
 def test_tasks_check_validates_skill_arms(setup, capsys):
     argv = ["eval", "check", f"{setup['root']}@HEAD", "--out-dir", str(setup["out"] / "chk"),
             "--cache-root", str(setup["out"] / "caches"), "--arm", "skill:skills/nope"]
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     with pytest.raises(SystemExit):
         args.func(args)
     assert "no SKILL.md in skills/nope" in capsys.readouterr().err
@@ -530,7 +529,7 @@ def test_claude_code_gets_mcp_config_only_when_the_workspace_has_the_file(tmp_pa
         argv = ["repo", "run", f"{root}@HEAD", "--harness", str(profile), "--bin", str(exe), "--model", "m-1",
                 "--name", "b1", "--out", str(base / "runs"), "--cache-root", str(base / "caches"),
                 "--agent-network", "host", "--arm", "guidance:raw", "--task", "fix_add", "--tools", "all"]
-        args = build_parser().parse_args(argv)
+        args = cli_parser().parse_args(argv)
         args.func(args)
         agent = [s.argv for s in runner.specs if "--strict-mcp-config" in s.argv]
         assert len(agent) == 1
@@ -603,7 +602,7 @@ def test_a_skill_the_task_base_already_ships_is_refused_before_any_cell(tmp_path
     with pytest.raises(ArmError, match="base of task t already has .claude/skills/lint"):
         check_arms([parse_arm("skill:skills/lint")], root / ".agent-eval", [task], root / ".git")
     with pytest.raises(SystemExit):  # `eval check --arm` goes through the same check
-        args = build_parser().parse_args(["eval", "check", f"{root}@HEAD", "--out-dir", str(tmp_path / "chk"),
+        args = cli_parser().parse_args(["eval", "check", f"{root}@HEAD", "--out-dir", str(tmp_path / "chk"),
                                           "--cache-root", str(tmp_path / "caches"), "--arm", "skill:skills/lint"])
         args.func(args)
     assert "already has .claude/skills/lint" in capsys.readouterr().err
@@ -620,7 +619,7 @@ def test_a_cell_records_the_optional_harness_arguments_it_ran_with(tmp_path, mon
     monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, **k: FakeRunner())
     monkeypatch.setenv("FAKE_ACTION", "fix")
     out = tmp_path / "runs"
-    args = build_parser().parse_args(["repo", "run", f"{root}@HEAD", "--harness", str(profile), "--bin", str(exe),
+    args = cli_parser().parse_args(["repo", "run", f"{root}@HEAD", "--harness", str(profile), "--bin", str(exe),
                                       "--model", "m-1", "--name", "b1", "--out", str(out),
                                       "--cache-root", str(out / "caches"), "--agent-network", "host",
                                       "--arm", "guidance:none", "--task", "fix_add"])
@@ -644,7 +643,7 @@ def test_the_recorded_optional_arguments_are_the_ones_the_agent_got(tmp_path, mo
     if unreadable:  # meta.json is rewritten only after the trace converts
         monkeypatch.setattr("dokimi.repos.runner.convert", lambda *a, **k: (_ for _ in ()).throw(ValueError("bad")))
     out = tmp_path / "runs"
-    args = build_parser().parse_args(["repo", "run", f"{root}@HEAD", "--harness", str(profile), "--bin", str(exe),
+    args = cli_parser().parse_args(["repo", "run", f"{root}@HEAD", "--harness", str(profile), "--bin", str(exe),
                                       "--model", "m-1", "--name", "b1", "--out", str(out),
                                       "--cache-root", str(out / "caches"), "--agent-network", "host",
                                       "--arm", "guidance:raw", "--task", "fix_add", "--tools", tools])
@@ -826,7 +825,7 @@ def _claude_run(tmp_path, monkeypatch, mcp_json, *extra, patch=None):
     argv = ["repo", "run", f"{root}@HEAD", "--harness", str(profile), "--bin", str(exe), "--model", "m-1",
             "--name", "b1", "--out", str(tmp_path / "runs"), "--cache-root", str(tmp_path / "caches"),
             "--agent-network", "host", "--task", "fix_add", *extra]
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     try:
         args.func(args)
         code = 0
@@ -983,7 +982,7 @@ def test_tasks_check_refuses_an_as_skill_arm_whose_generated_skill_the_arm_also_
     git(setup["root"], "commit", "-qm", "generated skill")
     argv = ["eval", "check", f"{setup['root']}@HEAD", "--out-dir", str(setup["out"] / "chk"),
             "--cache-root", str(setup["out"] / "caches"), "--arm", "guidance:as-skill+skill:skills/toy-guidance"]
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     with pytest.raises(SystemExit):
         args.func(args)
     assert "its generated guidance skill .claude/skills/toy-guidance is also one of its skills" in capsys.readouterr().err

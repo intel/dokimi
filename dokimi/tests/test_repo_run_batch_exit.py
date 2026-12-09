@@ -7,9 +7,8 @@ from __future__ import annotations
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.commands.repo_run import _exit_of_batch
-from repo_eval_fixture import FakeRunner, fake_harness, make_repo
+from repo_eval_fixture import FakeRunner, cli_parser, fake_harness, make_repo
 
 
 def _summary(**over):
@@ -54,7 +53,7 @@ def test_a_rerun_whose_spent_budget_starts_no_cell_exits_1(tmp_path, monkeypatch
                 "--bin", str(exe), "--model", "m-1", "--name", "b1", "--out", str(out), "--cache-root",
                 str(out / "caches"), "--agent-network", "host", "--arm", arm, "--task", "fix_add", "--timeout", "2",
                 "--max-usd-per-cell", "0.5", "--max-usd", "0.01"]
-        args = build_parser().parse_args(argv)
+        args = cli_parser().parse_args(argv)
         return _exit(args)
 
     assert run("guidance:raw") is None  # the one cell runs and spends the cap

@@ -42,7 +42,8 @@ the source gets the next free name instead. A deleted file's name stays with its
 source while that source exists, and names that differ only in letter case count as one. A directory at
 the record's own name is refused with a message naming it. If the record cannot be read, a
 warning names it, the files stay, and the run writes new numbered ones beside
-them.
+them. A lone surrogate in the converted text, which UTF-8 cannot hold, is
+written as `?`.
 
 If Docling is not installed, the command exits with an install hint and the rest
 of the pipeline is unaffected — the dependency is fully optional.

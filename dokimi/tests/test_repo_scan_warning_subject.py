@@ -9,9 +9,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-from dokimi.cli import build_parser
 from dokimi.commands.repo_scan import scan_subjects
 from dokimi.report.summary import render, summarize
+from repo_eval_fixture import cli_parser
 
 MANIFEST = ".github/dokimi/repo.yaml"
 MANIFEST_TEXT = ("schema: repo_manifest.v1\nid: scan-warnings-repro\n"
@@ -22,7 +22,7 @@ def _scan(capsys, root: Path, files: dict[str, str | bytes]) -> dict[str, Any]:
     for rel, content in {MANIFEST: MANIFEST_TEXT, "README.md": "# repro\n", **files}.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_bytes(content if isinstance(content, bytes) else content.encode())
-    args = build_parser().parse_args(["repo", "scan", str(root), "--manifest", MANIFEST, "--json"])
+    args = cli_parser().parse_args(["repo", "scan", str(root), "--manifest", MANIFEST, "--json"])
     args.func(args)
     return json.loads(capsys.readouterr().out)
 
@@ -80,7 +80,7 @@ def _scan_with_manifest_file(capsys, root: Path, manifest: Path, files: dict[str
         (root / rel).write_bytes(content if isinstance(content, bytes) else content.encode())
     manifest.parent.mkdir(parents=True, exist_ok=True)
     manifest.write_text(MANIFEST_TEXT, encoding="utf-8")
-    args = build_parser().parse_args(["repo", "scan", str(root), "--manifest-file", str(manifest), "--json"])
+    args = cli_parser().parse_args(["repo", "scan", str(root), "--manifest-file", str(manifest), "--json"])
     args.func(args)
     return json.loads(capsys.readouterr().out)
 
