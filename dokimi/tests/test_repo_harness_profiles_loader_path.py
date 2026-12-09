@@ -95,8 +95,8 @@ def test_the_agent_container_gets_no_host_loader_path(monkeypatch, profile_ref):
     assert set(LOADER_VARS) <= set(profile.env_allow)
     for name in LOADER_VARS:
         monkeypatch.setenv(name, "/opt/hostedtoolcache/Python/3.14.0/x64/lib")
-    monkeypatch.setenv(profile.env_allow[-1], "host-value")
+    monkeypatch.setenv("NO_PROXY", "host-value")  # an ordinary forwarded name, for contrast
     env: dict[str, str] = {}
     passed = add_harness_env(profile, env, "/cfg")
-    assert profile.env_allow[-1] in passed
+    assert "NO_PROXY" in passed
     assert not set(LOADER_VARS) & (set(passed) | set(env))
