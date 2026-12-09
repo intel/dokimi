@@ -11,13 +11,13 @@ import statistics
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.eval import sign_flip
 from dokimi.eval.sign_flip import ShiftTest, sign_flip_interval, sign_flip_p
 from dokimi.eval.stats import mean_ci
 from dokimi.repos.compare import sign_flip_summary
 from dokimi.repos.compare_interval import format_interval
 from dokimi.repos.compare_reach import min_detectable
+from repo_eval_fixture import cli_parser
 
 from test_repo_compare import _cell
 
@@ -198,7 +198,7 @@ def test_json_rows_name_the_interval_method_and_open_ends_are_null(tmp_path, cap
     for task in ("fix_a", "fix_b", "fix_c"):
         _cell(b, task, "guidance:none", 1, success=False, turns=10)
         _cell(b, task, "guidance:raw", 1, turns=20)
-    args = build_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:none", "--json"])
+    args = cli_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:none", "--json"])
     args.func(args)
     rows = json.loads(capsys.readouterr().out)["data"]["comparisons"]
     assert {r["measure"] for r in rows} == {"gate", "cost_usd", "turns"}

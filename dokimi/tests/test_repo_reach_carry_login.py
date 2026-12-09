@@ -19,11 +19,11 @@ import pytest
 import yaml
 
 from dokimi.artifacts import validate_artifact
-from dokimi.cli import build_parser
 from dokimi.repos import WorkTree, load_manifest
 from dokimi.repos.harness_profile import load_profile
 from dokimi.repos.login_carry import CARRIED, ISOLATED, LoginError, copy_login, with_login
 from dokimi.repos.reach import run_reach
+from repo_eval_fixture import cli_parser
 from tests.cli_refusal import refusal
 from tests.test_repo_reach import _profile, _repo
 
@@ -150,13 +150,13 @@ def test_a_carried_run_sees_the_login_alone_and_records_it(tmp_path, monkeypatch
 
 
 def test_cli_flag_is_opt_in_and_refused_with_from(tmp_path, capsys):
-    args = build_parser().parse_args(["repo", "reach", ".", "--model", "m"])
+    args = cli_parser().parse_args(["repo", "reach", ".", "--model", "m"])
     assert args.carry_login is False
-    args = build_parser().parse_args(["repo", "skill-reach", "--model", "m", "--carry-login"])
+    args = cli_parser().parse_args(["repo", "skill-reach", "--model", "m", "--carry-login"])
     assert args.carry_login is True
     saved = tmp_path / "reach.json"
     saved.write_text("{}", encoding="utf-8")
-    args = build_parser().parse_args(["repo", "reach", ".", "--from", str(saved), "--carry-login"])
+    args = cli_parser().parse_args(["repo", "reach", ".", "--from", str(saved), "--carry-login"])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2 and "--carry-login" in capsys.readouterr().err
@@ -165,7 +165,7 @@ def test_cli_flag_is_opt_in_and_refused_with_from(tmp_path, capsys):
 def test_cli_refuses_a_missing_login_as_a_usage_error(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "empty"))
     root = _repo(tmp_path)
-    args = build_parser().parse_args(["repo", "reach", str(root), "--manifest", "evals/repo-eval.yaml",
+    args = cli_parser().parse_args(["repo", "reach", str(root), "--manifest", "evals/repo-eval.yaml",
                                       "--harness", "codex", "--model", "m", "--carry-login", "--dry-run"])
     with refusal() as exc:
         args.func(args)

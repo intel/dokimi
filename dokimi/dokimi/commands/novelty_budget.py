@@ -71,14 +71,18 @@ def exit_partial(summary: str, path: Path, note: str = "", *, reason: str, faile
     message = f"{summary}; the partial result is in {path}{note}"
     if failed:
         message, reason = f"{message}; {failed}, so this exits 1", "failed_calls"
-    stop_partial(message, reason)
+    stop_partial(message, reason, path=path)
 
 
 # mutation-ok[bump-int]: n_spans only words the extraction part, which every caller that passes one also gives it
-def failed_calls_note(extraction=None, probe_set=None, n_spans: int = 0) -> str:
+def failed_calls_note(extraction=None, probe_set=None, n_spans: int = 0, *, measure_result=None,
+                      check_calls: list[str] | None = None) -> str:
     """What model calls failed in a run that went on, or ``""``: the extraction calls that left spans unread
-    (``extraction``, an :class:`~dokimi.novelty.atoms.ExtractionReport`) and the wording calls that raised
-    (``probe_set``). A reply that did not parse is not a failed call."""
+    (``extraction``, an :class:`~dokimi.novelty.atoms.ExtractionReport`), the wording calls that raised
+    (``probe_set``), the answer and grade calls that raised (``measure_result``, a
+    :class:`~dokimi.novelty.measure.MeasureResult`) and the faithfulness and need-graph calls that raised
+    (``check_calls``, what ``verify_atoms`` and ``build_need_graph`` put in their ``failed``).
+    A reply that did not parse is not a failed call."""
     parts = []
     if extraction is not None and extraction.failed_spans:
         parts.append(f"{extraction.failed_spans} of {n_spans} spans were lost to extraction calls that "
@@ -86,13 +90,20 @@ def failed_calls_note(extraction=None, probe_set=None, n_spans: int = 0) -> str:
     if probe_set is not None and probe_set.failed_calls:
         parts.append(f"{len(probe_set.failed_calls)} wording call(s) failed "
                      f"(last error: {probe_set.failed_calls[-1]})")
+    if measure_result is not None and measure_result.failed_calls:
+        parts.append(f"{len(measure_result.failed_calls)} answer/grade call(s) failed "
+                     f"(last error: {measure_result.failed_calls[-1]})")
+    if check_calls:
+        parts.append(f"{len(check_calls)} faithfulness/need-graph call(s) failed (last error: {check_calls[-1]})")
     return "; ".join(parts)
 
 
 def analyze_failed_calls(result) -> str:
     """:func:`failed_calls_note` of an :class:`~dokimi.novelty.analyze.AnalyzeResult`."""
     return failed_calls_note(getattr(result, "extraction", None), getattr(result, "probe_set", None),
-                             len(getattr(result, "spans", ())))
+                             len(getattr(result, "spans", ())),
+                             measure_result=getattr(result, "measure_result", None),
+                             check_calls=getattr(result, "check_calls", None))
 
 
 def exit_if_calls_failed(failed: str, path: Path) -> None:
@@ -214,14 +225,14 @@ def save_atoms_run(atoms, spans, out: Path, partial: dict | None, *, failed: str
     exit_partial(partial["message"], dest, reason=partial["reason"], failed=failed)
 
 
-def verify_or_partial(sample, spans, client) -> dict | None:
+def verify_or_partial(sample, spans, client, failed: list[str] | None = None) -> dict | None:
     """Check the sampled atoms' faithfulness; a cap that stops the check keeps every atom,
-    unchecked, as a partial result."""
+    unchecked, as a partial result. The calls that raised are added to ``failed``."""
     from dokimi.novelty.atoms import verify_atoms
     from dokimi.novelty.client import SpendCapReached
 
     try:
-        verify_atoms(sample, spans, client=client)
+        verify_atoms(sample, spans, client=client, failed=failed)
     except SpendCapReached as exc:
         # Extraction may have left spans unread before the check ran: count those as unread.
         read = len(spans) - sum(span.unread for span in spans)
@@ -280,8 +291,8 @@ def print_run_estimate(args: argparse.Namespace, settings, text: str, estimate_u
           file=sys.stderr)
 
 
-def print_estimate_only(args: argparse.Namespace, settings, text: str, estimate_usd) -> None:
-    """The ``--dry-run`` output of ``analyze``: the projection as JSON, and what it rests on."""
+def print_estimate_only(args: argparse.Namespace, settings, text: str, estimate_usd) -> dict:
+    """The ``--dry-run`` output of ``analyze``: the projection as JSON, and what it rests on. Returns the estimate."""
     from dokimi.novelty import cost
     from dokimi.novelty.tiers import FITTED_TOKENS_MAX
 
@@ -308,3 +319,4 @@ def print_estimate_only(args: argparse.Namespace, settings, text: str, estimate_
             "dollar figure.",
             file=sys.stderr,
         )
+    return estimate

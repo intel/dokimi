@@ -9,14 +9,14 @@ import os
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.repos.harness_profile import ProfileError, load_profile
+from repo_eval_fixture import cli_parser
 from tests.cli_refusal import refusal
 from tests import deep_yaml
 
 
 def _run(*argv: str) -> None:
-    args = build_parser().parse_args(["repo", *argv])
+    args = cli_parser().parse_args(["repo", *argv])
     args.func(args)
 
 

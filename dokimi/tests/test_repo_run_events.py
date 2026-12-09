@@ -9,9 +9,8 @@ import json
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.repos.container import WORKSPACE
-from repo_eval_fixture import FakeRunner, fake_harness, make_repo
+from repo_eval_fixture import FakeRunner, cli_parser, fake_harness, make_repo
 
 
 @pytest.fixture
@@ -27,7 +26,7 @@ def _run(s, *extra):
     argv = ["repo", "run", f"{s['root']}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml", "--harness",
             str(s["profile"]), "--bin", str(s["exe"]), "--model", "m-1", "--name", "b1", "--out", str(s["out"]),
             "--cache-root", str(s["out"] / "caches"), "--agent-network", "host", *extra]
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     args.func(args)
 
 

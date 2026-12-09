@@ -24,7 +24,6 @@ import pytest
 import yaml
 
 from dokimi.artifacts import validate_artifact
-from dokimi.cli import build_parser
 from dokimi.repos import RepoSource, SourceError, WorkTree, load_manifest, open_source
 from dokimi.repos.batch_ledger import execution_id
 from dokimi.repos.events import convert
@@ -45,6 +44,7 @@ from dokimi.repos.reach import (
     seed_text,
     token,
 )
+from repo_eval_fixture import cli_parser
 from tests.cli_refusal import refusal
 
 FAKE_HARNESS = r'''
@@ -703,17 +703,17 @@ def test_repo_reach_cli_manifest_file_and_a_failed_scenario(tmp_path, monkeypatc
                                      "entry_points": {"grade": "python3 evals/grade.py {run_dir}"}}))
     base = ["repo", "reach", str(root), "--manifest", "evals/repo-eval.yaml", "--harness",
             str(_profile(tmp_path)), "--model", "m"]
-    args = build_parser().parse_args([*base, "--manifest-file", str(local), "--dry-run"])
+    args = cli_parser().parse_args([*base, "--manifest-file", str(local), "--dry-run"])
     args.func(args)
     assert json.loads(capsys.readouterr().out)["files"] == ["AGENTS.md", "CLAUDE.md", "sub/AGENTS.md", "sub/CLAUDE.md"]
-    args = build_parser().parse_args([*base, "--manifest-file", str(tmp_path / "nope.yaml"), "--dry-run"])
+    args = cli_parser().parse_args([*base, "--manifest-file", str(tmp_path / "nope.yaml"), "--dry-run"])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2 and "nope.yaml" in capsys.readouterr().err
 
     monkeypatch.setenv("FAKE_MODE", "crash")
     (tmp_path / "work").mkdir()
-    args = build_parser().parse_args([*base, "--out-dir", str(tmp_path / "o"), "--work-dir", str(tmp_path / "work"),
+    args = cli_parser().parse_args([*base, "--out-dir", str(tmp_path / "o"), "--work-dir", str(tmp_path / "work"),
                                       "--scenarios", "root"])
     with refusal() as exc:
         args.func(args)
@@ -727,7 +727,7 @@ def test_repo_reach_cli_dry_run_and_run(tmp_path, monkeypatch, capsys):
     profile = _profile(tmp_path)
     base = ["repo", "reach", str(root), "--manifest", "evals/repo-eval.yaml", "--harness", str(profile),
             "--model", "m"]
-    args = build_parser().parse_args([*base, "--dry-run"])
+    args = cli_parser().parse_args([*base, "--dry-run"])
     args.func(args)
     plan = json.loads(capsys.readouterr().out)
     assert len(plan["runs"]) == 5 and plan["runs"][0]["argv"][-2:] == ["--tools", ""]
@@ -735,7 +735,7 @@ def test_repo_reach_cli_dry_run_and_run(tmp_path, monkeypatch, capsys):
     work = tmp_path / "work"
     work.mkdir()
     out = tmp_path / "o"
-    args = build_parser().parse_args([*base, "--out-dir", str(out), "--work-dir", str(work),
+    args = cli_parser().parse_args([*base, "--out-dir", str(out), "--work-dir", str(work),
                                       "--scenarios", "root,read"])
     args.func(args)
     text = capsys.readouterr().out
@@ -746,7 +746,7 @@ def test_repo_reach_cli_dry_run_and_run(tmp_path, monkeypatch, capsys):
 
 @pytest.mark.outcome("cjm-repo-reach")
 def test_repo_reach_dry_run_shows_the_run_budget_and_turns(tmp_path, capsys):
-    args = build_parser().parse_args(["repo", "reach", str(_repo(tmp_path)), "--manifest", "evals/repo-eval.yaml",
+    args = cli_parser().parse_args(["repo", "reach", str(_repo(tmp_path)), "--manifest", "evals/repo-eval.yaml",
                                       "--model", "m", "--dry-run", "--max-usd-per-cell", "0.02", "--max-turns", "2"])
     args.func(args)
     argv = json.loads(capsys.readouterr().out)["runs"][0]["argv"]
@@ -762,7 +762,7 @@ def test_repo_reach_dry_run_shows_the_run_budget_and_turns(tmp_path, capsys):
     (["--max-usd-per-cell", "inf"], "--max-usd-per-cell must be > 0"),
 ])
 def test_repo_reach_rejects_selections_that_would_drop_scenarios(tmp_path, capsys, extra, message):
-    args = build_parser().parse_args(["repo", "reach", str(_repo(tmp_path)), "--manifest", "evals/repo-eval.yaml",
+    args = cli_parser().parse_args(["repo", "reach", str(_repo(tmp_path)), "--manifest", "evals/repo-eval.yaml",
                                       "--model", "m", "--dry-run", *extra])
     with refusal() as exc:
         args.func(args)

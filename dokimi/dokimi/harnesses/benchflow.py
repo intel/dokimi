@@ -43,6 +43,7 @@ from typing import Any, NamedTuple, Optional
 
 from dokimi import docker_cmd, process
 
+from .benchflow_reward import read_reward
 from .command import clear_run_dir
 from .harbor_export import harbor_view
 from .models import HarnessResult, OperationRecord, PreflightError
@@ -449,14 +450,8 @@ def parse_result(result: Optional[dict[str, Any]]) -> tuple[Optional[float], dic
 
     if not result:
         return None, {}
-    rewards = result.get("rewards") or {}
-    raw = rewards.get("reward") if isinstance(rewards, dict) else None
-    reward = float(raw) if isinstance(raw, (int, float)) and not isinstance(raw, bool) else None
-    # BenchFlow's own extract_reward: with integrated review, a result whose
-    # scoring did not complete has no reward, whatever rewards.reward says.
+    reward, bad_reward = read_reward(result)
     scoring = result.get("scoring")
-    if scoring is not None and not (isinstance(scoring, dict) and scoring.get("status") == "complete"):
-        reward = None
     agent = result.get("agent_result") or {}
     metrics: dict[str, Any] = {
         # BenchFlow's n_input_tokens includes cache reads and writes (and 0.7.8
@@ -496,8 +491,10 @@ def parse_result(result: Optional[dict[str, Any]]) -> tuple[Optional[float], dic
         # e.g. "verifier timed out after 20.0s", rather than "no rewards.reward"
         metrics["error"] = (f"benchflow: {metrics.get('verifier_error_category') or 'verifier_error'}: "
                             f"{metrics['verifier_error'][:200]}")
-    elif reward is None and scoring is not None:
+    elif reward is None and scoring is not None and not (isinstance(scoring, dict) and scoring.get("status") == "complete"):
         metrics["error"] = "benchflow: scoring incomplete"
+    if bad_reward:
+        metrics["error"] = bad_reward
     return reward, {k: v for k, v in metrics.items() if v is not None}
 
 

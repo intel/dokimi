@@ -12,8 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from dokimi.cli import build_parser
-from repo_eval_fixture import FakeRunner, fake_harness, git, make_repo
+from repo_eval_fixture import FakeRunner, cli_parser, fake_harness, git, make_repo
 from tests.cli_refusal import refusal
 
 CLOSING = "pass a directory the build caches can be kept in"
@@ -39,7 +38,7 @@ def _argv(s, command, *extra):
 
 
 def _invoke(s, command, *extra):
-    args = build_parser().parse_args(_argv(s, command, *extra))
+    args = cli_parser().parse_args(_argv(s, command, *extra))
     with refusal() as exc:
         args.func(args)
     return exc
@@ -259,7 +258,7 @@ def test_a_bad_cache_path_is_refused_before_a_remote_source_is_cloned(command, f
     extra = ["--cache-root", str(blocker)] if flag == "root" else ["--cache", f"build-cache={blocker}"]
     argv = _argv(setup, command, "--cache-dir", str(setup["tmp"] / "clones"), *extra)
     argv[2] = f"file://{setup['tmp']}/nothere@HEAD"
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     with refusal() as exc:
         args.func(args)
     label = "--cache-root" if flag == "root" else "--cache build-cache"

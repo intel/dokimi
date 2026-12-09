@@ -9,10 +9,10 @@ import os
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.repos.harness_profile import ProfileError, load_profile
 from dokimi.repos.manifest import ManifestError, load_manifest
 from dokimi.repos.source import RepoSource, open_source
+from repo_eval_fixture import cli_parser
 from tests.cli_refusal import refusal
 from tests import deep_yaml
 
@@ -22,7 +22,7 @@ DEEP = "[" * 100000  # for the JSON readers: the YAML ones get tests.deep_yaml
 def _run(*argv: str) -> None:
     head, *rest = argv  # `repo validate` moved to `eval check --schema-only` (#94 M1)
     words = ["eval", "check", "--schema-only"] if head == "validate" else ["repo", head]
-    args = build_parser().parse_args([*words, *rest])
+    args = cli_parser().parse_args([*words, *rest])
     args.func(args)
 
 

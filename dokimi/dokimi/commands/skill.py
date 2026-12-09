@@ -99,6 +99,9 @@ def register_skill(skill_sub, positive_int) -> None:
                   help="novelty.v1 JSON path (default: novelty.json in --out-dir)")
     cli_flags.add(analyze_p, "output", "--format", default="html", choices=["html", "md"],
                   dest="view_format", help="Rendered view format: html or md (default: html)")
+    analyze_p.add_argument("--json", action="store_true",
+                           help="Print cli_output.v1 on stdout (the novelty result under data; the estimate under "
+                                "--dry-run); the summary goes to stderr")
     analyze_p.add_argument("--no-classify", action="store_true", dest="no_classify",
                            help="Skip the judged content categories (cheaper; the artifact "
                                 "records the skip as a warning)")
@@ -122,7 +125,8 @@ def register_skill(skill_sub, positive_int) -> None:
                            help="Print the projected model-call bill and exit without "
                                 "spending anything")
     add_bundle_args(analyze_p, positive_int)
-    analyze_p.set_defaults(func=stops_at_cap(cmd_novelty_analyze))
+    analyze_p.set_defaults(func=stops_at_cap(cmd_novelty_analyze), emits_cli_output=True,
+                           cli_kind="skill novelty analyze")
 
     atoms_p = novelty_sub.add_parser("atoms", help="Extract knowledge atoms and spans only")
     add_common_args(atoms_p, positive_int)

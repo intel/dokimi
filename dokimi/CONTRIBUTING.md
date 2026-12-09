@@ -102,11 +102,25 @@ CI additionally holds a PR to:
   text hashes as before), `errors="replace"` where the text is written or sent (the
   surrogate becomes `?`), and `errors="strict"` where the raise is the guard. It has no
   baseline and no waiver (#1619).
+- **Every directory listing reports a directory it cannot list.** The `Directory listings`
+  step (`python scripts/check_listings.py`, also in `make ci-local`) fails an `os.walk`
+  with no `onerror=` and a call of `.glob`, `.rglob` or `.iglob` in the package that has
+  no row in `scripts/listing_baseline.txt`, and names the file, line and function. Such a
+  call skips a directory it cannot list without an error, so the caller works on a smaller
+  tree. Walk with an `onerror=` that reports, list through the helpers of
+  `dokimi/digest_entries.py` (`listed_entries`, `children_matching`, `pack_files`), or add
+  a row `path | function | reason` for review, where the reason starts with `handled:`,
+  `benign (own directory):`, `benign (no result changes):`, `benign (package directory):`,
+  `unclear:` or `bug:` and says what the code does. The baseline only shrinks: a row whose
+  site is gone fails the check, which names the row to delete, and `BASELINE_ROWS` in the
+  script is lowered with it (#1620).
 - **Three Markdown readers agree with markdown-it-py on code, headings and comments.**
   `tests/test_markdown_reference.py` compares `novelty.spans.segment`,
   `repos.l0.markdown.split` and `novelty.routing.headings_as_queries` with the block tokens
   of `markdown-it-py`: which lines are code, headings and HTML comment blocks. Its inputs
-  are the generated documents of `tests/markdown_constructs.py` and every Markdown file of
+  are the generated documents of `tests/markdown_constructs.py` (blocks in containers and
+  indents, pairs, and a white space axis: tabs, a no-break space and quote markers spelled
+  in several ways) and every Markdown file of
   the repository (a leading front matter block is cut). The known differences are rows of
   `tests/data/markdown_reference_baseline.txt`, which only shrinks; a group kept by design
   carries a `# kept:` line with its reason under its header. For a new discrepancy,
@@ -115,6 +129,20 @@ CI additionally holds a PR to:
   now, delete it and lower `BASELINE_ROWS`. A reader is added as one function and one
   entry in `READERS` in `tests/markdown_reference.py`, its discrepancies as rows. Inline
   structure and the line numbers a reader reports are not compared (#1672).
+- **No gate passes on a NaN.** `tests/test_gate_nonfinite.py` holds each entry of
+  `tests/gate_registry.py` (a comparison that decides a verdict, an exit code, a pass
+  flag or a spend stop) to one property: a NaN as the value or as the threshold gives a
+  fail, a refusal with a named error or "not measured", never a pass, and an infinity
+  passes only where the entry declares it with its reason (`+inf` meets a floor). Under
+  `dokimi/gate/` a test collects every `Check` and fails on one with no entry or no line
+  of `NOT_A_COMPARISON`; elsewhere a PR that adds such a comparison adds its entry. For a
+  failure, make the gate fail, refuse or report "not measured" (`as_number(...,
+  finite=True)` of `dokimi/gate/_numbers.py`, or a validating type of `cli_types`), or
+  declare an infinity that is the plain reading. A pass that stays is a row of
+  `tests/data/gate_nonfinite_baseline.txt`, which only shrinks (`BASELINE_ROWS`), with a
+  reviewer's say; its reason starts with `guarded upstream:` (the entry calls the guard
+  and the test asserts it refuses), `no input reaches it:` or `bug:` with the open
+  issue (#1779).
 - **Tests that fail loudly.** `pytest` fails a test that runs over 60 s
   (`@pytest.mark.timeout(N)` allows more), turns a warning into an error, and
   shuffles the test order (pytest-randomly). The header prints
@@ -173,6 +201,20 @@ CI additionally holds a PR to:
   Python, shell, YAML or TOML file, a Makefile or a Dockerfile fails once the PR adds
   or edits a line in it, so shorten an old block when you edit it. Keep the reason,
   and link an issue or PR for the backstory.
+- **Fix notice** (#1707) — `python scripts/fix_notice.py --base <remote>/main`. On a PR
+  whose title (or, with none, first commit) starts with `fix`, it blames the package lines
+  the PR deletes or rewrites at the merge base. It speaks when the commit that wrote most
+  of them is a fix of the last 14 days and wrote 3 or more: "This PR rewrites 12 lines
+  that #A wrote 3 days ago". It warns, in the job summary and as a notice, and a notice never
+  fails the job (exit 0); exit 2 is a usage error or a base ref git does not know, and fails it;
+  `make ci-local` runs it as `ci.yml:static / Fix notice`. In CI it reads the title the PR has when
+  the run starts and dates the earlier fix against the PR's own head commit, not the merge commit;
+  `ci.yml` does not run on a title edit, so a PR renamed to a fix gets the notice at its next push,
+  reopen or label change. Then name the kind of
+  input your bug belongs to, test the other members of that kind at the code you change,
+  and list the shapes you test and those you leave out, with a reason, in the description.
+  When the class was fixed before, add the class check with a baseline of the remaining
+  sites, or say why no check fits.
 
 **pre-commit.** `.pre-commit-config.yaml` at the repo root runs the fast
 offline checks on the files a commit stages: `ruff check` (the version and
