@@ -466,6 +466,48 @@ def test_cross_imports_reads_nested_test_folders(tmp_path):
     assert list(found) == ["tests/unit/test_new.py"]  # fixture trees are data
 
 
+def test_cross_imports_counts_one_import_once_when_a_symbol_shares_a_module_name(tmp_path):
+    _write(tmp_path / "tests" / "test_a.py", "def test_b():\n    pass\n")
+    _write(tmp_path / "tests" / "test_b.py", "X = 1\n")
+    _write(tmp_path / "tests" / "test_c.py", "from tests.test_a import test_b\n")
+    assert cross.count(tmp_path)["tests/test_c.py"] == [(1, "test_a: test_b")]
+
+
+def test_cross_imports_tells_same_named_modules_in_different_folders_apart(tmp_path):
+    _write(tmp_path / "tests" / "integration" / "test_common.py", "X = 1\n")
+    _write(tmp_path / "tests" / "unit" / "test_common.py", """\
+        from tests.integration.test_common import X
+        from tests.unit.test_common import X
+    """)
+    assert [line for line, _ in cross.count(tmp_path)["tests/unit/test_common.py"]] == [1]
+
+
+def test_cross_imports_reads_a_bare_import_from_another_test_folder(tmp_path):
+    _write(tmp_path / "tests" / "unit" / "test_helper.py", "X = 1\n")
+    _write(tmp_path / "tests" / "test_consumer.py", "def f():\n    from test_helper import X\n")
+    assert cross.count(tmp_path)["tests/test_consumer.py"] == [(2, "test_helper: X")]
+
+
+def test_cross_imports_keeps_searching_past_a_namespace_folder(tmp_path):
+    _write(tmp_path / "tests" / "unit" / "test_helper.py", "X = 1\n")
+    _write(tmp_path / "tests" / "test_helper" / "data.py", "")
+    _write(tmp_path / "tests" / "test_consumer.py", "def f():\n    from test_helper import X\n")
+    assert cross.count(tmp_path)["tests/test_consumer.py"] == [(2, "test_helper: X")]
+
+
+def test_cross_imports_gives_a_package_precedence_over_a_same_named_module(tmp_path):
+    _write(tmp_path / "tests" / "__init__.py", "")
+    _write(tmp_path / "tests" / "unit.py", "")
+    _write(tmp_path / "tests" / "unit" / "__init__.py", "")
+    _write(tmp_path / "tests" / "unit" / "test_helper.py", "X = 1\n")
+    _write(tmp_path / "tests" / "test_consumer.py", """\
+        from tests.unit import test_helper
+        from .unit import test_helper
+    """)
+    assert cross.count(tmp_path)["tests/test_consumer.py"] == [(1, "test_helper: test_helper"),
+                                                                (2, "test_helper: test_helper")]
+
+
 @pytest.mark.parametrize("mode", ["--update", "--init"])
 def test_a_symlinked_baseline_is_never_written_through(tmp_path, mode):
     real = tmp_path / "elsewhere" / "b.json"
