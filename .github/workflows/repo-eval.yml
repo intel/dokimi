@@ -544,7 +544,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      # One directory per task artifact (no merge-multiple): each keeps its own check.json.
+      # Multiple downloads keep a directory per artifact. A single download is extracted at the root.
       - name: Download the check results
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
@@ -560,8 +560,11 @@ jobs:
           import glob, json, os, sys
 
           selected = json.loads(os.environ["SELECTED"])
+          checks = os.path.join(os.environ["RUNNER_TEMP"], "checks")
+          paths = glob.glob(os.path.join(checks, "*", "check.json"))
+          paths.extend(glob.glob(os.path.join(checks, "check.json")))
           verdicts = []
-          for path in glob.glob(os.path.join(os.environ["RUNNER_TEMP"], "checks", "*", "check.json")):
+          for path in paths:
               with open(path, encoding="utf-8") as f:
                   verdicts += [r.get("verdict") for r in json.load(f)["tasks"]]
           # unsupported is the only verdict that checks nothing; a task whose job left no check.json counts as unchecked

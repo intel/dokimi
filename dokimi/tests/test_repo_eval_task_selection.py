@@ -569,6 +569,14 @@ def test_the_gate_passes_when_one_task_was_checked(tmp_path):
 
 @pytest.mark.outcome("cjm-repo-eval-workflow")
 @pytest.mark.skipif(sys.platform == "win32", reason="the step is a bash script")
+def test_the_gate_reads_a_single_download_at_the_root(tmp_path):
+    result, summary = _gate_run(tmp_path, {"": ["ok"]}, ["a"])
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "1 of 1 selected task(s) checked" in summary
+
+
+@pytest.mark.outcome("cjm-repo-eval-workflow")
+@pytest.mark.skipif(sys.platform == "win32", reason="the step is a bash script")
 def test_the_gate_fails_when_no_task_left_a_verdict(tmp_path):
     result, _ = _gate_run(tmp_path, None, ["a"])
     assert result.returncode == 1
