@@ -15,6 +15,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from dokimi.commands.inputs import placebo_text_for_arms_or_exit
 from dokimi.commands.novelty_run import (attach_panel, exit_if_analyze_partial,
@@ -25,6 +26,80 @@ from dokimi.commands.novelty_flags import arms_from_spec, bundle_from_args, sett
 
 
 def cmd_novelty_analyze(args: argparse.Namespace) -> None:
+    """`skill novelty analyze`, and with --json its cli_output.v1 document (the human output then goes to stderr)."""
+    if not getattr(args, "json", False):
+        _novelty_analyze(args, {})
+        return
+    from dokimi import cli_output
+    from dokimi.novelty.client import SpendCapReached
+
+    state: dict = {}
+    stop: SystemExit | None = None
+    try:
+        with cli_output.quiet_stdout():
+            _novelty_analyze(args, state)
+    except SystemExit as exc:
+        stop = exc
+    except SpendCapReached as exc:  # what stops_at_cap says of it, so the document reports the same exit
+        stop = SystemExit(f"{exc}; nothing was written")
+    except Exception as exc:  # keep the recorded spend even if the analysis never built a payload
+        cost = _spent_so_far(args, state)
+        if cost["calls"] or "payload" in state:
+            cli_output.emit(cli_output.write_failure_document(
+                "skill novelty analyze", exc, cost,
+                help_argv=cli_output.input_help_argv(args), subjects=[{"subject": args.artifact, "verdict": None}],
+                artifacts={"out": str(state["out"])} if state.get("saved") else None))
+        raise
+    _emit_analyze(args, state, stop)
+    if stop is not None:
+        raise stop
+
+
+def _spent_so_far(args: argparse.Namespace, state: dict) -> dict:
+    """The cost of the run so far: the calls its clients made (the judge2 regrade included), if they were built."""
+    from dokimi import cli_output
+    from dokimi.novelty.client import total_spend
+
+    if "clients" not in state:
+        return cli_output.cost_of(cap_usd=args.max_usd)
+    return cli_output.cost_from_spend(total_spend(state["clients"]), cap_usd=args.max_usd)
+
+
+def _emit_analyze(args: argparse.Namespace, state: dict, stop: SystemExit | None) -> None:
+    """The document: the estimate under --dry-run, the saved run (complete, or the stop that kept it). An input
+    error has no state: it propagates to cli.py, which writes its document."""
+    from dokimi import cli_output
+    from dokimi.commands.novelty_routing_report import PartialStop
+
+    kind = "skill novelty analyze"
+    if "estimate" in state:
+        cli_output.emit_estimate(kind, {"dry_run": True, "estimate": state["estimate"]}, cap_usd=args.max_usd)
+        return
+    subjects = [{"subject": args.artifact, "verdict": None}]
+    if "payload" not in state:  # nothing was saved: an input error (exit 2) goes to cli.py, which names its next step
+        if stop is not None and stop.code != 2:
+            cli_output.emit(cli_output.envelope(kind, run_id=cli_output.current_run_id(), status="failed",
+                                                reason=str(stop) or type(stop).__name__, subjects=subjects,
+                                                cost=_spent_so_far(args, state)))
+        return
+    payload = state["payload"]
+    spent = payload.get("cost") or {}
+    # the clients' calls, judge2 regrade included (payload["cost"] leaves judge2 out)
+    cost = _spent_so_far(args, state) if "clients" in state else cli_output.cost_of(
+        spent_usd=spent.get("usd"), calls=spent.get("llm_calls", 0), cap_usd=args.max_usd)
+    path = stop.path if isinstance(stop, PartialStop) and state["partial"] else None
+    if not state["partial"]:
+        path = state["out"]
+    fields: dict[str, Any] = {"cost": cost, "artifacts": {"out": str(path)} if path is not None else None,
+                              "subjects": subjects}
+    if stop is None:
+        cli_output.emit_leaf(kind, payload, **fields)
+    else:
+        cli_output.emit(cli_output.stop_document(kind, payload, stop, limit_code=cli_output.limit_code_of(payload),
+                                                 **fields))
+
+
+def _novelty_analyze(args: argparse.Namespace, state: dict) -> None:
     """Run the full pipeline over one artifact and write the novelty artifact + views."""
     from dokimi.novelty import cost
     from dokimi.artifacts import save_artifact
@@ -62,7 +137,7 @@ def cmd_novelty_analyze(args: argparse.Namespace) -> None:
             print(f"  overridden by flags: {sorted(record['overrides'])}", file=sys.stderr)
 
     if args.estimate_only:
-        print_estimate_only(args, settings, artifact_bundle.text, cost.estimate_usd)
+        state["estimate"] = print_estimate_only(args, settings, artifact_bundle.text, cost.estimate_usd)  # --json
         return
     cache_dir = usable_cache_dir(args.cache_dir)
     print_run_estimate(args, settings, artifact_bundle.text, cost.estimate_usd)
@@ -71,6 +146,8 @@ def cmd_novelty_analyze(args: argparse.Namespace) -> None:
     extractor, answerer, judge = cost.clients(args)
     panel = panel_clients(args, cost.client)
     judge2 = judge2_client(args, answerer, judge, cost.client, panel)
+    # The clients are kept for --json: a stop before the payload still reports the calls the run made
+    state["clients"] = [extractor, answerer, judge, *panel, *([judge2] if judge2 is not None else [])]
     config = AnalyzeConfig(
         artifact_ref=args.artifact,
         artifact_kind=artifact_bundle.kind,
@@ -99,9 +176,11 @@ def cmd_novelty_analyze(args: argparse.Namespace) -> None:
         raise SystemExit(str(exc)) from None
     out_dir = Path(args.out_dir) if args.out_dir else default_dir(args.artifact)
     out_json = Path(args.out_json) if args.out_json else out_dir / "novelty.json"
+    state.update(payload=result.artifact, partial=bool(result.partial), out=out_json)  # kept for --json
     exit_if_analyze_partial(result, out_json)  # a run the cap stopped keeps what it paid for
     stamp(result.artifact, args, result.measure_result, answerer=answerer, judge=judge, judge2=judge2)
     save_artifact("novelty", result.artifact, out_json)
+    state["saved"] = True  # novelty.json is this run's from here on (a failed write names no file)
     verdicts_path = save_panel_verdicts(result, out_json)
     atom_verdicts_path = save_atom_verdicts(result, out_json)
     atoms_path = save_run_atoms(result, out_json, extractor=extractor.model,

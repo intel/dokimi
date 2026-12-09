@@ -14,7 +14,7 @@ from typing import Any, Callable, Dict, Optional, Union
 from dokimi import cli_flags, spend_preview
 from dokimi.cli_model_ref import add_model_flag
 from dokimi.cli_types import positive_usd
-from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
@@ -90,8 +90,105 @@ def _panel_questions(questions_data, source: str):
     return [q for q in questions if q], recorded  # drop empty strings
 
 
+def _question_output_error(kind: str, args: argparse.Namespace, state: dict[str, Any],
+                           cost: dict[str, Any] | None) -> dict[str, Any]:
+    from dokimi import cli_output
+
+    doc = cli_output.error_document(kind, "input", "see stderr", run_id=cli_output.current_run_id(),
+                                    reason="exit 2: see stderr", cost=cost)
+    if "data" in state:
+        doc.update(status="partial", data=state["data"], artifacts=state["artifacts"])
+    doc["next"] = cli_output.input_help_steps(cli_output.input_help_argv(args))
+    return doc
+
+
+def _record_question_call_results(state: dict[str, Any], failed: int, total: int) -> None:
+    """Set the envelope status from the result of each paid classification or vote."""
+    state["data"]["failed_calls"] = failed
+    if failed:
+        state["status"] = "failed" if failed == total else "partial"
+        state["reason"] = f"{failed} of {total} model calls failed"
+
+
+def _emit_questions(kind: str, args: argparse.Namespace, state: dict[str, Any], stop: SystemExit | None) -> None:
+    """The cli_output.v1 document of a --json run of ``kind``: the estimate (dry run or refusal), the run's data,
+    or the stop that kept a partial result. A stop before any data still prints here: an input error (exit 2, with its help step) or a failed document."""
+    from dokimi import cli_output
+
+    gate = state.get("gate") or {}
+    verdict = state.get("verdict")
+    meter = state.get("meter")  # the client that made the calls: its spend is read only for the document
+    cost = cli_output.cost_from_spend(meter.spend, cap_usd=args.max_usd) if meter is not None else None
+    if verdict == spend_preview.DRY:
+        cli_output.emit_estimate(kind, {"dry_run": True, "estimate": gate["estimate"]}, cap_usd=args.max_usd)
+    elif verdict == spend_preview.REFUSED:
+        cli_output.emit_estimate(kind, {"dry_run": False, "estimate": gate["estimate"], "refusal": gate["refusal"]},
+                                 cap_usd=args.max_usd, refusal=gate["refusal"])
+    elif stop is not None and stop.code == EXIT_USAGE:
+        cli_output.emit(_question_output_error(kind, args, state, cost))
+    elif stop is not None:
+        cli_output.emit(cli_output.stop_document(kind, state.get("data"), stop, reason=state.get("reason"),
+                                                 cost=cost, artifacts=state.get("artifacts")))
+    elif "data" in state:
+        cli_output.emit_leaf(kind, state["data"], status=state.get("status", "complete"), reason=state.get("reason"),
+                             cost=cost, artifacts=state.get("artifacts"))
+
+
 def cmd_questions_panel_review(args: argparse.Namespace) -> None:
-    """Panel review of question quality with 3 role-differentiated LLM reviewers."""
+    """Panel review of question quality with 3 role-differentiated LLM reviewers.
+
+    With --json the run's human output goes to stderr and one cli_output.v1 document is printed on stdout."""
+    state: dict[str, Any] = {}
+    if not getattr(args, "json", False):
+        _panel_review(args, state)
+        return
+    from dokimi import cli_output
+
+    try:
+        with cli_output.quiet_stdout():
+            _panel_review(args, state)
+    except SystemExit as stop:
+        _emit_questions("eval questions review", args, state, stop)
+        raise
+    except Exception as exc:
+        _emit_question_crash("eval questions review", args, state, exc)
+        raise
+    _emit_questions("eval questions review", args, state, None)
+    if state.get("status") in ("partial", "failed"):
+        sys.exit(EXIT_FAILURE)
+
+
+def _record_review_checkpoint(state: dict[str, Any], product: str, out: Path, reviews_saved: int) -> None:
+    if reviews_saved:
+        state.update(data={"product": product, "output": str(out), "reviews_saved": reviews_saved},
+                     artifacts={"out": str(out)})
+
+
+def _emit_question_crash(kind: str, args: argparse.Namespace, state: dict[str, Any], exc: Exception) -> None:
+    from dokimi import cli_output
+
+    if (meter := state.get("meter")) is not None:
+        cost = cli_output.cost_from_spend(meter.spend, cap_usd=args.max_usd)
+        if cost["calls"]:
+            cli_output.emit(cli_output.write_failure_document(
+                kind, exc, cost, help_argv=cli_output.input_help_argv(args), artifacts=state.get("artifacts")))
+
+
+def _kept_reviews(out: Path, reviews_saved: int) -> int:
+    """An interrupted in-place write can damage the previously saved checkpoint."""
+    from dokimi.artifacts import load_artifact, run_id
+
+    try:
+        if reviews_saved and out.is_file():
+            checkpoint = load_artifact("question_panel", out)
+            if checkpoint.get("run_id") == run_id() and checkpoint["total"] == reviews_saved:
+                return reviews_saved
+    except (InputError, OSError):
+        pass
+    return 0
+
+
+def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
     from dokimi.questions.panel_reviewer import QuestionPanelReviewer, DEFAULT_REVIEWERS
 
     reviewers = [r.strip() for r in args.reviewers.split(",") if r.strip()] if args.reviewers else DEFAULT_REVIEWERS
@@ -107,6 +204,7 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
         reviewers=reviewers, model=args.model,
         provider=args.provider, concurrency=args.concurrency, cap=cap,
     )
+    state["meter"] = reviewer  # the calls this run makes are read for its document, stopped or not
     # Priced and refused before any client is built: a dry run or an over-cap estimate stops here.
     warn_recorded_self_judge(recorded, [(args.model, args.provider)], "eval questions review",
                              roles=("generator", "reviewer"))
@@ -115,7 +213,9 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
                                  provider=args.provider, reply_tokens=REVIEW_REPLY_TOKENS,
                                  dry_run=args.dry_run, max_usd=args.max_usd,
                                  mid_run_stop_note=f"a stop mid-run exits {EXIT_INCONCLUSIVE} with saved reviews "
-                                                   f"or exits {EXIT_FAILURE} before any review is saved")
+                                                   f"or exits {EXIT_FAILURE} before any review is saved",
+                                 into=state.setdefault("gate", {}))
+    state["verdict"] = verdict
     if verdict == spend_preview.DRY:
         return
     if verdict == spend_preview.REFUSED:
@@ -133,7 +233,13 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
         kept = (f"reviews made before the stop are in {output_path}" if reviewer.reviews_saved
                 else "no complete review was saved before the stop")
         print(f"Error: the --max-usd cap was reached: {exc}; {kept}", file=sys.stderr)
+        state.update(reason=f"the --max-usd cap was reached: {exc}; {kept}")
+        _record_review_checkpoint(state, args.product, output_path, reviewer.reviews_saved)
         sys.exit(EXIT_INCONCLUSIVE if reviewer.reviews_saved else EXIT_FAILURE)
+    except (SystemExit, Exception):
+        if getattr(args, "json", False):
+            _record_review_checkpoint(state, args.product, output_path, _kept_reviews(output_path, reviewer.reviews_saved))
+        raise
 
     s = report.summary
     print(f"\n{'─'*55}")
@@ -146,6 +252,11 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
     if s.get("top_flags"):
         print(f"  Top issues     : {', '.join(f'{k}({v})' for k, v in s['top_flags'])}")
     print(f"\n✅ Full report: {output_path}")
+    state.update(data={"product": args.product, "total": report.total, "summary": s},
+                 artifacts={"out": str(output_path)})
+    if getattr(args, "json", False):
+        failed = sum(vote["error"] is not None for q in report.questions for vote in q["votes"])
+        _record_question_call_results(state, failed, report.total * len(reviewers))
 
 
 def cmd_questions_refine(args: argparse.Namespace) -> None:
@@ -224,7 +335,30 @@ def cmd_questions_refine(args: argparse.Namespace) -> None:
 
 
 def cmd_questions_analyze(args: argparse.Namespace) -> None:
-    """Analyze question quality: difficulty distribution and triviality detection."""
+    """Analyze question quality: difficulty distribution and triviality detection.
+
+    With --json the run's human output goes to stderr and one cli_output.v1 document is printed on stdout."""
+    state: dict[str, Any] = {}
+    if not getattr(args, "json", False):
+        _questions_analyze(args, state)
+        return
+    from dokimi import cli_output
+
+    try:
+        with cli_output.quiet_stdout():
+            _questions_analyze(args, state)
+    except SystemExit as stop:
+        _emit_questions("eval questions analyze", args, state, stop)
+        raise
+    except Exception as exc:
+        _emit_question_crash("eval questions analyze", args, state, exc)
+        raise
+    _emit_questions("eval questions analyze", args, state, None)
+    if state.get("status") in ("partial", "failed"):
+        sys.exit(EXIT_FAILURE)
+
+
+def _questions_analyze(args: argparse.Namespace, state: dict[str, Any]) -> None:
     from dokimi.questions.quality_analyzer import QuestionQualityAnalyzer
     from dokimi.questions.normalizer import normalize_questions
 
@@ -243,12 +377,14 @@ def cmd_questions_analyze(args: argparse.Namespace) -> None:
         concurrency=args.concurrency,
         cap=cap,
     )
+    state["meter"] = analyzer  # the calls this run makes are read for its document, stopped or not
     # Priced and refused before any client is built: a dry run or an over-cap estimate stops here.
     warn_recorded_self_judge(questions_data, [(args.model, args.provider)], "eval questions analyze",
                              roles=("generator", "reviewer"))
     verdict = spend_preview.gate(lambda: analyzer.classify_prompts(questions, args.product), model=args.model,
                                  provider=args.provider, reply_tokens=CLASSIFY_REPLY_TOKENS,
-                                 dry_run=args.dry_run, max_usd=args.max_usd)
+                                 dry_run=args.dry_run, max_usd=args.max_usd, into=state.setdefault("gate", {}))
+    state["verdict"] = verdict
     if verdict == spend_preview.DRY:
         return
     if verdict == spend_preview.REFUSED:
@@ -261,6 +397,7 @@ def cmd_questions_analyze(args: argparse.Namespace) -> None:
         report = analyzer.analyze(questions, library_name=args.product)
     except SpendCapReached as exc:  # nothing is written before the report, so a stop here leaves no file
         print(f"Error: the --max-usd cap was reached: {exc}", file=sys.stderr)
+        state["reason"] = f"the --max-usd cap was reached: {exc}; no report was written"
         sys.exit(EXIT_FAILURE)
 
     # Print summary
@@ -286,6 +423,12 @@ def cmd_questions_analyze(args: argparse.Namespace) -> None:
     with exit_on_unwritable(output_path), exit_on_rejected("question_quality"):
         analyzer.save_report(report, output_path)
     print(f"\n✅ Full report saved to {output_path}")
+    state.update(data={"product": args.product, "total": report.total, "trivial_count": report.trivial_count,
+                       "trivial_pct": report.trivial_pct, "diversity_score": report.diversity_score,
+                       "difficulty_distribution": dist, "recommendations": report.recommendations},
+                 artifacts={"out": str(output_path)})
+    if getattr(args, "json", False):
+        _record_question_call_results(state, sum(q["error"] is not None for q in report.questions), report.total)
 
 
 def print_validation_stats(stats: Dict[str, Any]) -> None:
@@ -516,7 +659,10 @@ def register(eval_sub, positive_int) -> None:
     cli_flags.add(analyze_q_p, "dry_run", "--dry-run", action="store_true", dest="dry_run",
                   help="Price the classification calls at list prices and print the estimate; call no model, "
                        "build no client, write nothing")
-    analyze_q_p.set_defaults(func=cmd_questions_analyze)
+    analyze_q_p.add_argument("--json", action="store_true",
+                             help="Print cli_output.v1 on stdout (the quality report under data; the estimate under "
+                                  "a dry run or a refusal); the human output goes to stderr")
+    analyze_q_p.set_defaults(func=cmd_questions_analyze, emits_cli_output=True, cli_kind="eval questions analyze")
 
     # questions refine
     refine_q_p = questions_sub.add_parser("refine", help="Refine question set: normalise, deduplicate, filter trivial, report gaps")
@@ -565,7 +711,10 @@ def register(eval_sub, positive_int) -> None:
     cli_flags.add(panel_q_p, "dry_run", "--dry-run", action="store_true", dest="dry_run",
                   help="Price the review calls at list prices and print the estimate; call no model, "
                        "build no client, write nothing")
-    panel_q_p.set_defaults(func=cmd_questions_panel_review)
+    panel_q_p.add_argument("--json", action="store_true",
+                           help="Print cli_output.v1 on stdout (the review summary under data; the estimate under "
+                                "a dry run or a refusal); the human output goes to stderr")
+    panel_q_p.set_defaults(func=cmd_questions_panel_review, emits_cli_output=True, cli_kind="eval questions review")
 
     from dokimi.commands import answer_formats
 
