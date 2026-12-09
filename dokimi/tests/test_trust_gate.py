@@ -401,6 +401,16 @@ class TestWhatTheChecksCount:
         assert not _check(v, "retrieval_hit_rate").measured
         assert v.not_measured == ["retrieval_hit_rate"]
 
+    def test_a_nan_coverage_floor_is_not_measured_either(self):
+        # One of 20 rows records a retrieval outcome: under a 0.8 floor, and under a NaN one, which reads as above every share.
+        evals = [_row(70, 50, hit=True)] + [_row(70, 50)] * 19
+        for floor in (0.8, float("nan")):
+            v = evaluate_trust(evals, thresholds={"min_retrieval_coverage": floor})
+            check = _check(v, "retrieval_hit_rate")
+            assert (check.measured, check.passed, check.value) == (False, True, None)
+            assert "1 of 20" in check.message
+            assert v.not_measured == ["retrieval_hit_rate"]
+
     def test_legacy_judge_error_rows_leave_a_stored_rate_measured(self):
         # A judge-error row as ``eval score pointwise`` wrote it before error rows carried retrieval_hit.
         legacy_error = {"question_id": "q", "error": "judge failed", "with_docs": None,

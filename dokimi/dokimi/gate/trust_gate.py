@@ -15,6 +15,7 @@ import math
 import statistics
 from typing import Any, Dict, Iterable, List, Optional
 
+from dokimi.gate._numbers import below_floor
 from dokimi.gate.verdict import Check, Verdict
 from dokimi.records import BASELINE, CONTEXT, Record, RecordLike, records
 
@@ -73,7 +74,7 @@ def _retrieval_check(every: List[Record], cfg: Dict[str, Any]) -> Check:
     measured = [h for r in every if (h := r.retrieval_hit) is not None]
     # A legacy judge-error row has no retrieval_hit: left out of the count, as before.
     n_all = sum(1 for r in every if not (r.error is not None and r.retrieval_hit is None))
-    if measured and len(measured) / n_all < cfg["min_retrieval_coverage"]:
+    if measured and below_floor(len(measured) / n_all, cfg["min_retrieval_coverage"]):
         return Check(
             name="retrieval_hit_rate",
             passed=True,

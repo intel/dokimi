@@ -19,7 +19,7 @@ from tests import gate_registry as reg
 
 BASELINE_PATH = Path(__file__).resolve().parent / "data" / "gate_nonfinite_baseline.txt"
 # The row count of the baseline file: lower it when rows are deleted; a new row is a known pass that needs a reviewer's say.
-BASELINE_ROWS = 38
+BASELINE_ROWS = 34
 LABELS = ("guarded upstream:", "no input reaches it:", "bug:")
 CASES = [(entry, name) for entry in reg.ENTRIES for name in reg.inputs_of(entry)]
 
