@@ -83,6 +83,8 @@ class Scan:
         for _ in range(usage.started_calls - (usage.calls - usage.replayed_calls)):
             web_spend.add_call(None)
         data = report(self.key["product"], rows, self.human_sample, self.notes, secrets=secrets)
+        if isinstance(sources := self.key.get("owner_sources"), list):
+            data["owner_sources"] = [url for url in sources if (clean := public_url(url, secrets=secrets)) and clean == url]
         return data, web_spend + usage
 
     def _measure(self, client: LLMClient, judge: LLMClient, mode: str, question: dict[str, Any],
@@ -237,6 +239,8 @@ def review_saved(data: dict[str, Any], notes: dict[str, Any]) -> dict[str, Any]:
     for name, value in data.get("freshness", {}).items():
         if name not in notes.get("freshness", {}):
             freshness[name] = value
+    if "owner_sources" in data:
+        result["owner_sources"] = data["owner_sources"]
     return {**result, "observed_at": data["observed_at"], "human_sample": sample}
 
 

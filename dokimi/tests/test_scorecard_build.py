@@ -31,7 +31,8 @@ def _search(rank):
     row = {"id": "1", "question": "fit", "component": None, "mode": "web", "status": "COMPLETE", "checks": {
         "recall": True, "rank": rank, "current": True, "no_retired": True}, "page": url, "search_results": [url],
         "citations": [url], "competitors": []}
-    return report("Example", [row], 1, {"freshness": {"Context7": {"updated": "2026-06-30"}, "DeepWiki": {"updated": "2026-06-30"}}})
+    scan = report("Example", [row], 1, {"freshness": {"Context7": {"updated": "2026-06-30"}, "DeepWiki": {"updated": "2026-06-30"}}})
+    return {**scan, "owner_sources": ["https://intel.com"]}
 
 
 @pytest.mark.parametrize("rank, expected", [(True, "GREEN"), (False, "YELLOW")])
@@ -301,3 +302,26 @@ def test_invalid_choice_cannot_greenlight_release_or_pass_authority(value):
     assert card["release"] == "YELLOW"
     assert card["choice"] is None
     assert card["actions"][11]["status"] == "OPEN"
+
+
+@pytest.mark.parametrize(("product", "owner_sources", "citations", "expected"), [
+    ("NVIDIA NIM", ["https://nvidia.com"], ["https://docs.nvidia.com/nim"], "PASS"),
+    ("sklearnex", ["https://github.com/intel"], ["https://github.com/intel/scikit-learn-intelex"], "PASS"),
+    ("sklearnex", ["https://uxlfoundation.github.io/scikit-learn-intelex"],
+     ["https://uxlfoundation.github.io/scikit-learn-intelex/quickstart"], "PASS"),
+    ("sklearnex", ["https://github.com/intel"], ["https://github.com/intellectual/tool"], "FAIL"),
+    ("NVIDIA NIM", ["https://nvidia.com"], ["https://www.intel.com/docs"], "FAIL"),
+    ("NVIDIA NIM", None, ["https://www.intel.com/docs"], "OPEN"),
+    ("NVIDIA NIM", ["https://nvidia.com"], ["https://nvidia.com.evil.example/docs"], "FAIL"),
+    ("NVIDIA NIM", ["https://nvidia.com"], ["http://[invalid"], "OPEN"),
+])
+def test_authority_follows_recorded_owner_sources(product, owner_sources, citations, expected):
+    current = {**_search(True), "product": product, "observed_at": "2026-10-01T12:00:00Z"}
+    current["owner_sources"] = owner_sources
+    current["answers"][0]["citations"] = citations
+    previous = {**_search(True), "product": product, "observed_at": "2026-09-30T12:00:00Z"}
+    ready = _ready(Evidence(current, "current.json"))
+
+    card = build(replace(ready, product=product, past=(Evidence(previous, "previous.json"),)))
+
+    assert card["actions"][11]["status"] == expected

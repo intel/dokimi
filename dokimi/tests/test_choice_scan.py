@@ -10,7 +10,7 @@ import pytest
 from dokimi import cli
 from dokimi.artifacts import save_artifact
 from dokimi.novelty.client import LLMClient
-from dokimi.scorecard.choice import Scan, report
+from dokimi.scorecard.choice import Scan, report, review_saved
 from dokimi.scorecard.web import responses_search
 
 
@@ -38,6 +38,7 @@ def test_choice_scan_scores_current_path_and_preserves_search_evidence(tmp_path,
     monkeypatch.setattr("dokimi.scorecard.web.httpx.post", post)
     monkeypatch.setattr(LLMClient, "_default_transport", transport)
     key = {"product": "Example Toolkit", "retired": ["Legacy Package"], "competitors": ["Other Toolkit"],
+           "owner_sources": ["https://example.org", "https://example.org/declared-test-secret"],
            "questions": [{"id": "q", "phrasings": ["How do I install?"], "answer": "Install the current wheel", "page": guide}]}
     report = Scan(key, [("openai", "m")], ("anthropic", "judge"), ["web"], 1,
                   {"openai": "https://example.org/responses"}, {"openai": "WEB_TEST_KEY"}, 1, {}).run()
@@ -45,6 +46,8 @@ def test_choice_scan_scores_current_path_and_preserves_search_evidence(tmp_path,
     assert data["scores"]["web"]["choice"] == (10.0 if good else 3.0)
     assert data["coverage_pages"]["q"][0]["pass"] is True
     assert data["answers"][0]["citations"] == [guide]
+    assert data["owner_sources"] == ["https://example.org"]
+    assert review_saved(data, {})["owner_sources"] == data["owner_sources"]
     assert data["human_sample"] == [data["answers"][0]["id"]]
     assert data["wrong_pages"] == ([] if good else [{"url": guide, "answers": data["human_sample"], "fix": None}])
     assert "declared-test-secret" not in json.dumps(data)

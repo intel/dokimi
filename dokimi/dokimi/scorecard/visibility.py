@@ -8,7 +8,9 @@ from __future__ import annotations
 from collections import Counter
 from datetime import date
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
+
+from .web import public_url
 
 _VENDORS = {"Intel": ("intel.com", "intel.github.io"), "AMD": ("amd.com",), "Arm": ("arm.com",), "NVIDIA": ("nvidia.com",)}
 
@@ -66,17 +68,49 @@ def _plans(data: dict[str, Any], rows: list[dict[str, Any]]) -> tuple[int, str, 
 
 def _authority(data: dict[str, Any], choice: float | None, rows: list[dict[str, Any]],
                past: list[dict[str, Any]], component: str | None) -> tuple[int, str, str]:
-    counts = Counter(host for r in rows for url in r.get("citations", []) if (host := urlsplit(url).hostname))
-    vendors = {label: sum(n for host, n in counts.items() if any(host == d or host.endswith("." + d) for d in domains))
+    sources = data.get("owner_sources")
+    owners = [urlsplit(url) for url in sources if (clean := public_url(url)) and clean == url] if isinstance(sources, list) else []
+    if not owners:
+        return 12, "OPEN", "Product owner citation sources unavailable"
+    owner_count, other_counts = _citation_counts(rows, owners)
+    vendors = {label: sum(n for host, n in other_counts.items() if any(_in_domain(host, d) for d in domains))
                for label, domains in _VENDORS.items()}
-    intel_rank = 1 + sum(count > vendors["Intel"] for count in vendors.values())
+    rank = 1 + sum(count > owner_count for count in vendors.values())
     previous = _previous_choice(data, past, component)
-    measurement = ", ".join(f"{k} {v}" for k, v in vendors.items())
-    if previous is None or choice is None or not counts:
+    other = ", ".join(f"{label} {count}" for label, count in vendors.items())
+    measurement = f"Product owner {owner_count}; other vendor citations: {other}"
+    if previous is None or choice is None or not (owner_count or other_counts):
         return 12, "OPEN", f"{measurement}; consecutive-quarter Choice or citation evidence unavailable"
-    if min(previous, choice) >= 8.5 and vendors["Intel"] and intel_rank <= 3:
-        return 12, "PASS", f"{measurement}; consecutive-quarter Choice {previous:.1f}, {choice:.1f}"
-    return 12, "FAIL", f"{measurement}; consecutive-quarter Choice {previous:.1f}, {choice:.1f}"
+    status = "PASS" if min(previous, choice) >= 8.5 and owner_count and rank <= 3 else "FAIL"
+    return 12, status, f"{measurement}; consecutive-quarter Choice {previous:.1f}, {choice:.1f}"
+
+
+def _citation_counts(rows: list[dict[str, Any]], owners: list[SplitResult]) -> tuple[int, Counter[str]]:
+    owner_count = 0
+    others: Counter[str] = Counter()
+    for row in rows:
+        for raw in row.get("citations") or []:
+            if url := public_url(raw):
+                citation = urlsplit(url)
+                if any(_matches_source(citation, source) for source in owners):
+                    owner_count += 1
+                elif host := citation.hostname:
+                    others[host] += 1
+    return owner_count, others
+
+
+def _in_domain(host: str, domain: str) -> bool:
+    return host == domain or host.endswith("." + domain)
+
+
+def _matches_source(citation: SplitResult, source: SplitResult) -> bool:
+    host, domain = citation.hostname, source.hostname
+    if not host or not domain or not _in_domain(host, domain):
+        return False
+    if source.port is not None and citation.port != source.port:
+        return False
+    path = source.path.rstrip("/")
+    return not path or citation.path == path or citation.path.startswith(path + "/")
 
 
 def _previous_choice(data: dict[str, Any], past: list[dict[str, Any]], component: str | None) -> float | None:

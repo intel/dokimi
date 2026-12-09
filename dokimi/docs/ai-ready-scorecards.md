@@ -30,6 +30,11 @@ time, action records and fixes for a store that retains prior cards. The time
 comes from the supplied Choice scan when available and the build otherwise. Preserve
 the linked records alongside each card. Pass earlier scan records with
 `--previous-choice` to measure topical authority across consecutive quarters.
+For Action 12, list the product owner's URL prefixes in the Choice answer
+key's `owner_sources` array, for example `["https://example.org/docs",
+"https://github.com/example/project"]`. A citation matches the host or a
+subdomain and the same path or its descendants. A scan without usable owner
+sources leaves Action 12 OPEN.
 If using `--component`, label Usage tasks with `metadata.component` and Choice
 questions with `component`. Supply release and coverage files scoped to that
 component.
