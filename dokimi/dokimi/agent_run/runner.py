@@ -27,10 +27,11 @@ from dokimi.harnesses.tasks import TaskSpec
 from dokimi.repos.events import convert
 from dokimi.repos.transcript import Transcript
 
-from .adapters import Adapter, Route, Unavailable, adapter_for
+from .adapters import Adapter, ClaudeCode, Codex, Route, Unavailable, adapter_for
 from .checker import SYSTEM_ENV, check, inconclusive, refuse_workspace_checker, session_env
 from .container import claim, container_evidence, model_activity
 from .controls import check_controls, task_control_digest
+from .helpers import Helper, helper_effects
 from .scoring import GROUP_WEIGHTS, usage_summary
 
 _ENV_ERROR = re.compile(
@@ -41,6 +42,7 @@ _ENV_ERROR = re.compile(
     re.IGNORECASE,
 )
 _SECRET_NAME = re.compile(r"TOKEN|PASSWORD|PASSWD|AUTH|SECRET|KEY|PROXY", re.IGNORECASE)
+_NAMESPACE_ERROR = re.compile(r"(?m)^bwrap: (?:Creating new namespace failed|No permissions to create a new namespace)")
 _HOST_CAPTURE_LIMIT = 16 * 1024 * 1024
 
 
@@ -59,22 +61,36 @@ class Run:
     repeats: int
     output: Path
     runner: process.Runner = process.run
+    helpers: tuple[Helper, ...] | None = None
 
     def execute(self) -> dict[str, Any]:
-        adapters = self.validate()
+        if not self.helpers:
+            return self._execute(())
+        with tempfile.TemporaryDirectory(prefix="dokimi-helpers-", ignore_cleanup_errors=True) as snapshot:
+            return self._execute(self._prepare_helpers(Path(snapshot)))
+
+    def _execute(self, helpers: tuple[Helper, ...]) -> dict[str, Any]:
+        adapters = self._validate(helpers)
         try:
             self.output.mkdir(parents=True, exist_ok=False)
         except FileExistsError as exc:
             raise InputError(f"output directory already exists: {self.output}") from exc
         controls = check_controls(self.tasks, "host" if self.mode == "host" else "docker", runner=self.runner)
         control_rows = {row["task"]: row for row in controls["tasks"]}
-        cells = itertools.product(self.tasks, self.agents, range(1, self.repeats + 1))
-        rows = [self.session(task, agent, rep, adapters.get(agent.name), index, control_rows[task.name])
-                for index, (task, agent, rep) in enumerate(cells, 1)]
-        return {"mode": self.mode, "repeats": self.repeats, "sessions": rows,
-                "usage": usage_summary(rows, self.repeats), "controls": controls}
+        arms = [None, *helpers]
+        cells = itertools.product(self.tasks, self.agents, range(1, self.repeats + 1), arms)
+        rows = [self.session(task, agent, rep, adapters.get(agent.name), index, control_rows[task.name], helper)
+                for index, (task, agent, rep, helper) in enumerate(cells, 1)]
+        result = {"mode": self.mode, "repeats": self.repeats, "sessions": rows,
+                  "usage": usage_summary(rows, self.repeats), "controls": controls}
+        if self.helpers is not None:
+            result["helpers"] = helper_effects(rows, helpers, self.repeats)
+        return result
 
     def validate(self) -> dict[str, Adapter]:
+        return self._validate(self._prepare_helpers())
+
+    def _validate(self, helpers: tuple[Helper, ...]) -> dict[str, Adapter]:
         if len({task.name for task in self.tasks}) != len(self.tasks):
             raise InputError("task names must be unique")
         if self.mode == "docker" and any(agent.name != "claude-code" for agent in self.agents):
@@ -82,7 +98,25 @@ class Run:
         adapters = {a.name: adapter_for(a.name) for a in self.agents} if self.mode == "host" else {}
         for task in self.tasks:
             self._validate_task(task)
+        for name, adapter in adapters.items():
+            if isinstance(adapter, (ClaudeCode, Codex)) and any(name in helper.configs for helper in helpers):
+                try:
+                    route_env = adapter.route_env(self.route)
+                except Unavailable:
+                    continue  # The host session records an unavailable route.
+                for helper in helpers:
+                    helper.check_env_overrides(name, route_env, os.environ, "the model route")
         return adapters
+
+    def _prepare_helpers(self, snapshot: Path | None = None) -> tuple[Helper, ...]:
+        if self.helpers and self.mode != "host":
+            raise InputError("--helper needs --mode host")
+        helpers = self.helpers or ()
+        names = {helper.name for helper in helpers}
+        if "base" in names or len(names) != len(helpers):
+            raise InputError("helper names must be unique and cannot use the reserved name base")
+        return tuple(helper.validate(snapshot / str(i) if snapshot is not None else None)
+                     for i, helper in enumerate(helpers))
 
     def _validate_task(self, task: TaskSpec) -> None:
         group = task.metadata.get("usage_group")
@@ -100,7 +134,7 @@ class Run:
             raise InputError(f"{task.name}: timeouts must be positive finite numbers")
 
     def session(self, task: TaskSpec, agent: Agent, rep: int, adapter: Adapter | None, session_id: int,
-                control: dict[str, Any]) -> dict[str, Any]:
+                control: dict[str, Any], helper: Helper | None = None) -> dict[str, Any]:
         result_dir = self.output / f"session-{session_id:05d}"
         result_dir.mkdir()
         start = time.monotonic()
@@ -111,17 +145,19 @@ class Run:
                     row = inconclusive(_control_failure_reason(control))
                 elif task_control_digest(task.path) != control["task_digest"]:
                     row = inconclusive("task files changed after checker controls")
+                elif helper is not None and not helper.applies_to(agent.name):
+                    row = inconclusive("helper has no configuration for this agent")
                 elif adapter is None:
                     row = self._container(task, agent, tmp, result_dir)
                 else:
-                    row = self._host(task, agent, adapter, tmp, result_dir, control["task_digest"])
+                    row = self._host(task, agent, adapter, tmp, result_dir, control["task_digest"], helper)
         except Unavailable as exc:
             row = inconclusive(str(exc))
         except (OSError, RuntimeError):
             row = inconclusive("runner could not prepare or launch the session")
         evidence = {
             "task": task.name, "group": task.metadata["usage_group"], "source": task.metadata.get("source"),
-            "agent": agent.name, "model": agent.model, "arm": "base", "repeat": rep,
+            "agent": agent.name, "model": agent.model, "arm": helper.name if helper is not None else "base", "repeat": rep,
             "claimed": None, "points": None, "cost_usd": None, "tokens_in": None, "tokens_out": None,
             "transcript": None, "wall_s": round(time.monotonic() - start, 3), **row,
             "false_success": row.get("claimed") is True and row["verdict"] == "FAIL",
@@ -130,11 +166,12 @@ class Run:
         return evidence
 
     def _host(self, task: TaskSpec, agent: Agent, adapter: Adapter, tmp: Path, output: Path,
-              task_digest: str) -> dict[str, Any]:
+              task_digest: str, helper: Helper | None = None) -> dict[str, Any]:
         workspace, config, home = (tmp / name for name in ("workspace", "config", "home"))
         config.mkdir()
         home.mkdir()
         cmd, route_env = adapter.launch(_prompt(task), agent.model, config, self.route)
+        sandbox = shutil.which(cmd[0]) if sys.platform == "linux" and isinstance(adapter, Codex) else None
         seed = task.path / "workspace"
         if seed.is_dir():
             shutil.copytree(seed, workspace)
@@ -142,10 +179,19 @@ class Run:
             workspace.mkdir()
         venv = workspace / ".dokimi-venv"
         plain_env = session_env(home, venv)
+        overrides = {**plain_env, **route_env}
+        helper_env: dict[str, str] = {}
+        if helper is not None:
+            helper_env = helper.install(workspace, config, agent.name, cmd)
+            try:
+                helper.check_env_overrides(agent.name, overrides, helper_env, "the session environment")
+            except InputError as exc:
+                raise Unavailable(str(exc)) from exc
         self._create_venv(workspace, venv, plain_env)
         try:
             proc = self.runner(cmd, cwd=workspace, timeout=task.timeout_sec or 1500,
-                               env=process.Env.only(SYSTEM_ENV, {**plain_env, **route_env}), capture_limit=_HOST_CAPTURE_LIMIT)
+                               env=process.Env.only(SYSTEM_ENV, {**helper_env, **overrides}),
+                               capture_limit=_HOST_CAPTURE_LIMIT)
         except FileNotFoundError:
             raise Unavailable(f"agent executable {Path(cmd[0]).name!r} was not found") from None
         trace_format = adapter.trace_format
@@ -157,14 +203,27 @@ class Run:
             # The kept head and tail still meter the paid session; no claim or verdict is read from them.
             return {**inconclusive("host agent output exceeded the 16 MiB per-stream limit"), **metered,
                     "model_activity": model_activity(trace) or bool(proc.stdout.strip())}
-        secrets = [v for k, v in route_env.items() if _SECRET_NAME.search(k)] + _environment_secrets()
+        secrets = [*helper_env.values(), *(v for k, v in route_env.items() if _SECRET_NAME.search(k)),
+                   *_environment_secrets()]
         trace_path = output / "transcript.jsonl"
         trace_path.write_text(redact(proc.stdout, secrets), encoding="utf-8", errors="replace")
         reason = _unavailable(proc, trace)
         verdict = (inconclusive(reason) if reason else self._host_check(task, workspace, trace_path, task_digest))
+        if sandbox and verdict["verdict"] == "FAIL" and self._sandbox_failed(os.path.abspath(sandbox), trace, tmp, home):
+            verdict = inconclusive("Codex could not create a Linux workspace sandbox")
         activity = model_activity(trace) or (trace_format == "text" and proc.ok and bool(trace.answer))
         return {**verdict, "claimed": claim(trace.answer), **metered,
                 "transcript": trace_path.relative_to(self.output).as_posix(), "model_activity": activity}
+
+    def _sandbox_failed(self, executable: str, trace: Transcript, cwd: Path, home: Path) -> bool:
+        if not any(event.get("kind") in {"command", "edit"} and event.get("rc") not in (None, 0) for event in trace.events):
+            return False
+        try:
+            probe = self.runner([executable, "sandbox", "linux", "--", "/bin/true"], cwd=cwd, timeout=10,
+                                env=process.Env.only(SYSTEM_ENV, {"HOME": str(home)}))
+        except OSError:
+            return False
+        return not probe.ok and bool(_NAMESPACE_ERROR.search(probe.stderr))
 
     def _host_check(self, task: TaskSpec, workspace: Path, trace_path: Path, task_digest: str) -> dict[str, Any]:
         try:

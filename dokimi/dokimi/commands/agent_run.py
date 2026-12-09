@@ -47,10 +47,11 @@ def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
     data = {**data, "generated_at": datetime.now(UTC).isoformat()}
     payload = save_artifact("agent_run", data, path) if path else stamp("agent_run", data)
     rows = payload["sessions"]
-    failed = any(r["verdict"] == "FAIL" for r in rows) or any(
+    helper_status = payload.get("helpers", {}).get("status")
+    failed = helper_status == "FAIL" or any(r["verdict"] == "FAIL" for r in rows) or any(
         r["status"] == "FAIL" for r in data.get("controls", {}).get("tasks", [])
     )
-    incomplete = any(r["verdict"] == "INCONCLUSIVE" for r in rows)
+    incomplete = helper_status == "INCONCLUSIVE" or any(r["verdict"] == "INCONCLUSIVE" for r in rows)
     if args.json:
         verdict = "fail" if failed else None if incomplete else "pass"
         cli_output.emit_leaf(kind, payload, status="partial" if live and incomplete else "complete",
@@ -59,6 +60,8 @@ def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
         for row in payload.get("pilot_usage", payload["usage"]):
             score = "INCONCLUSIVE" if row["usage"] is None else f"{row['usage']:.1f}"
             print(f"{row['agent']}={row['model']} ({row['arm']}) Usage {score}, scored {row['coverage']:.0%}")
+        if helper_status:
+            print(f"Helper effect {helper_status}")
         if path:
             print(f"Evidence written to {path}")
     if live:
@@ -70,6 +73,7 @@ def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
 
 def _run(args: argparse.Namespace) -> None:
     from dokimi.agent_run.adapters import Route
+    from dokimi.agent_run.helpers import Helper
     from dokimi.agent_run.runner import Agent, Run
     from dokimi.harnesses.tasks import discover_tasks, is_task_dir, load_task
 
@@ -86,7 +90,11 @@ def _run(args: argparse.Namespace) -> None:
     if len(set(agents)) != len(agents):
         raise InputError("each agent and model pair can be selected once")
     route = Route(args.route, args.endpoint, args.key_env)
-    run = Run(tasks, agents, route, args.mode, args.reps, args.out_dir.resolve())
+    if args.helper and args.arms != "base,assets":
+        raise InputError("--helper needs --arms base,assets")
+    helpers = tuple(Helper(name, Path(directory).resolve()) for name, directory in (args.helper or []))
+    run = Run(tasks, agents, route, args.mode, args.reps, args.out_dir.resolve(),
+              helpers=helpers if args.arms == "base,assets" else None)
     _publish(args, run.execute(), "agent run")
 
 
@@ -103,11 +111,19 @@ def _agent(value: str) -> tuple[str, str]:
     return name, model
 
 
+def _helper(value: str) -> tuple[str, str]:
+    name, sep, directory = value.partition("=")
+    if not sep or not name or not directory:
+        raise argparse.ArgumentTypeError("expected NAME=DIR")
+    return name, directory
+
+
 def register(sub, positive_int) -> None:
     root = sub.add_parser("agent", help="Measure how coding agents use a product")
     leaves = root.add_subparsers(dest="agent_cmd", required=True)
     run = leaves.add_parser("run", help="Run and independently check coding-agent sessions",
-                            description="[paid] Exit 0 when controls and sessions pass, 1 on a checker or control failure, 2 for invalid input, "
+                            description="[paid] Exit 0 when controls, sessions and any helper gate pass, "
+                            "1 on a checker, control or helper failure, 2 for invalid input, "
                             "and 3 when evidence is inconclusive and no checker failed.")
     cli_flags.add(run, "inputs", "--tasks", required=True, type=Path, help="External directory of executable tasks")
     cli_flags.add(run, "coding_agent", "--agent", action="append", type=_agent, required=True,
@@ -115,6 +131,10 @@ def register(sub, positive_int) -> None:
     cli_flags.add(run, "reps", "--reps", type=positive_int, default=3, help="Sessions per task and agent (default 3)")
     run.add_argument("--mode", choices=("host", "docker", "harbor"), default="host",
                      help="Execute directly, via Dokimi's Docker harness, or via Harbor")
+    run.add_argument("--arms", choices=("base", "base,assets"), default="base",
+                     help="Compare baseline Usage with each shipping helper")
+    cli_flags.add(run, "usage_evidence", "--helper", action="append", type=_helper, metavar="NAME=DIR",
+                  help="Shipping helper overlay for host mode. Repeat for multiple helpers.")
     cli_flags.add(run, "coding_agent", "--route", choices=("litellm", "bedrock"), default="litellm",
                   help="Model route for host mode")
     cli_flags.add(run, "coding_agent", "--endpoint", help="Model API base URL for host mode")

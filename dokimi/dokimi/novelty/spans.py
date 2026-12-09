@@ -194,6 +194,72 @@ def _enter_heading(path: list[str], level: int, chunk: str) -> None:
         path.append(" ".join(rows[:-1]) if setext else _HEADING.sub(r"\2", rows[0]))
 
 
+_QUERY_ATX = re.compile(r"#{2,3}[ \t]+(.+)")
+_LIST_FENCE = re.compile(r"((?:[-*+]|\d+[.)]))([ \t]+)(`{3,}(?!.*`)|~{3,})")
+_MAX_ITEM_PADDING = 4  # columns between a list marker and its text: five or more make the text an indented code block
+
+
+def _columns(text: str, column: int) -> int:
+    """The column after ``text`` written from ``column``, a tab going to the next tab stop of four."""
+    for char in text:
+        column += 4 - column % 4 if char == "\t" else 1
+    return column
+
+
+_LINE_ENDS = r"\n\r\v\f\x1c-\x1e\x85\u2028\u2029"  # the characters ``str.splitlines`` ends a line at
+_LINE = re.compile(rf"[^{_LINE_ENDS}]*(?:\r\n|[{_LINE_ENDS}])|[^{_LINE_ENDS}]+")  # one line of ``splitlines(keepends=True)``
+_LINE_END_CHARS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")  # the same characters, for a walk back along one line
+
+
+def _line_start(body: str, i: int) -> int:
+    """Offset of the first character of the line of ``body`` that holds offset ``i``, lines as ``str.splitlines`` ends them."""
+    while i and body[i - 1] not in _LINE_END_CHARS:
+        i -= 1
+    return i
+
+
+def list_fence_end(body: str, item: Span) -> int | None:
+    """Offset of ``body`` where the fence the list item ``item`` opens on its own line ends, or ``None``.
+
+    :func:`segment` reads that line as the item's text, so the lines of the fence come out as spans of their own.
+    The fence ends after the line that closes it, or at the first unindented line (the item ends there), or at the end of ``body``.
+    A marker followed by more than four columns of space (a tab goes to the next tab stop of four) opens indented code, not a fence.
+    """
+    opener = _LIST_FENCE.match(item.text) if item.kind == "list_item" else None
+    if not opener:
+        return None
+    before = body[_line_start(body, item.start):item.start]
+    marker_end = _columns(opener.group(1), _columns(before, 0))
+    if _columns(opener.group(2), marker_end) - marker_end > _MAX_ITEM_PADDING:
+        return None
+    offset = item.end
+    for found in _LINE.finditer(body, offset):
+        line = found.group()
+        if line[:1].strip():
+            break
+        offset += len(line)
+        if _closes(line, opener.group(3)):
+            break
+    return offset
+
+
+def query_title(chunk: str) -> str | None:
+    """The title of a level 2 or 3 heading in the text of a ``heading`` span, or ``None``.
+
+    A level 2 Setext heading is the lines above a ``-`` underline, joined by a space; an ``=``
+    underline is level 1. An ATX heading is ``##`` or ``###`` and a space or tab. A span's text
+    starts at its marks, so the indent of up to three spaces is ``_HEADING``'s rule. An ATX
+    heading is read from the first line, so lines after it are ignored; the underline is read
+    as written (up to three spaces of indent, as :func:`segment` reads it), never stripped.
+    """
+    lines = chunk.rstrip().splitlines()
+    underline = _SETEXT.match(lines[-1]) if len(lines) > 1 else None
+    if underline:
+        return " ".join(row.strip() for row in lines[:-1]) if underline.group(1).startswith("-") else None
+    atx = _QUERY_ATX.fullmatch(lines[0]) if lines else None
+    return atx.group(1).strip() if atx else None
+
+
 def _setext(lines: list[str], i: int) -> tuple[str, int, int] | None:
     """A Setext heading of one or more lines from ``i``: ``("heading", end line, level)``, or ``None``.
 

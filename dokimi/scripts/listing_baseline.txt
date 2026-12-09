@@ -1,0 +1,31 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+# Directory listings of the package that skip a directory they cannot list (scripts/check_listings.py, issue #1620).
+#
+# One row per site: `path | function | reason`. The path is relative to the directory with cli.py, the function is the
+# dotted names of the classes and defs around the site (`A.run`; `<module>` at module level); a function with two sites has two rows. A reason starts with one of the labels
+# `handled:`, `benign (own directory):`, `benign (no result changes):`, `benign (package directory):`, `unclear:` or `bug:`
+# and then says what the code does. The list only shrinks: a row whose site is gone fails the check, which names the row to
+# delete. A site with no row fails it too: walk with an `onerror=` that reports, list through the helpers of
+# dokimi/digest_entries.py, or add the row with its reason, for review (it changes BASELINE_ROWS in the script).
+
+dokimi/agent_run/container.py | _trace | unclear: a trace under a directory that cannot be listed is not found, so the row has no transcript (the verdict comes from the reward); whether a task container can leave such a directory is not shown
+dokimi/agent_run/replay.py | _toolkit | handled: a session directory that cannot be listed gets an INCONCLUSIVE row for its (agent, task, repeat), and a `runs/` that cannot be listed raises InputError
+dokimi/commands/arms_reps.py | refuse_stale_reps | bug: #1783, in an `--out` directory that can be written but not listed the refusal does not fire, and the earlier repetition files are overwritten
+dokimi/commands/catalog_eval.py | _checker | benign (package directory): hashes dokimi's own installed package
+dokimi/commands/subjects.py | _record_product | benign (own directory): lists the cells directory that the same command's matrix run wrote
+dokimi/commands/subjects.py | _record_product | benign (own directory): lists the product directory that the same command's matrix run wrote
+dokimi/digest.py | walk_entries | bug: #1782, the non-strict mode of `tree_digest` leaves out a directory it cannot list, by its docstring; `catalog novelty` uses it for a skill's identity, so a resumed run keeps a stale row
+dokimi/harnesses/benchflow.py | remove_rollout_containers | benign (no result changes): the fallback only skips a best-effort container cleanup, and the cell's error already says the directory cannot be listed
+dokimi/harnesses/verifier_reward.py | _remove_tree | handled: the walk only makes directories writable before the removal, and `_remove_tree` raises when the tree is still there
+dokimi/repos/graders/__init__.py | graders_digest | benign (package directory): hashes the built-in grader sources of the package
+dokimi/repos/grading.py | _builtin_entry | benign (own directory): sets modes on the copy of the built-in graders it has just made
+dokimi/repos/harness_profile.py | builtin_profiles | benign (package directory): lists the profiles that ship in the package
+dokimi/repos/mutation_workspace.py | overlay_authored | handled: a directory the walk cannot list stays in place, and `overlay_authored` raises ContainerError
+dokimi/repos/source.py | _sweep_stale_partials | benign (no result changes): a best-effort sweep of old partial clones
+dokimi/repos/source.py | _remove_tree | handled: the walk only loosens modes after a failed removal, and the final removal raises when the tree is still there
+dokimi/repos/workspace.py | _forget | benign (own directory): lists the pack directory of the git workspace this run made
+dokimi/runner/spec.py | _outside_links | benign (no result changes): only builds the hint added to a refusal; `_walk_matches` raises for a directory a pattern has to list and cannot
+dokimi/runner/spec.py | select_docs | handled: `_walk_matches`, called for the same pattern, raises DocSelectionError for a directory it cannot list
+dokimi/schema_compat.py | main | benign (package directory): only decides whether to print a warning about the package's own schema directory

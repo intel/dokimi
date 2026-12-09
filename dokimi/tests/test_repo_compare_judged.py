@@ -12,10 +12,10 @@ import pytest
 
 from dokimi import caching, llm
 from dokimi.artifacts import save_artifact
-from dokimi.cli import build_parser
 from dokimi.repos.compare import CompareError, compare, format_compare
 from dokimi.repos.hits_judge import cell_doc
 from dokimi.repos.report import REPLAY
+from repo_eval_fixture import cli_parser
 from tests import test_repo_hits_judge as hits
 from tests.test_repo_compare import _cell, _row
 from tests.cli_refusal import refusal
@@ -94,7 +94,7 @@ def test_credited_pairs_that_changed_with_the_same_recall_make_the_file_stale(tm
 def test_a_regrade_that_rewords_a_credited_thread_makes_the_file_stale(tmp_path, monkeypatch):
     monkeypatch.delenv(caching.RESPONSE_CACHE_ENV, raising=False)
     batch = hits._batch(tmp_path)
-    args = build_parser().parse_args(["repo", "hits", "judge", str(batch), "--judge", hits.JUDGE])
+    args = cli_parser().parse_args(["repo", "hits", "judge", str(batch), "--judge", hits.JUDGE])
     with llm.use_adapter(llm.FakeAdapter(respond=hits._reply)):  # the real writer, a scripted judge
         args.func(args)
     gold = batch / "_eval" / "content" / "tasks" / hits.TASK / "gold.json"
@@ -249,7 +249,7 @@ def test_a_judge_field_other_than_recall_judged_is_refused(tmp_path, capsys, nam
     _judged(b, "t1", RAW, 1, 2)
     with pytest.raises(CompareError, match=f"--metric {name}: .* the only one accepted is judge:recall_judged$"):
         compare([b], NONE, metrics=("recall", name))
-    args = build_parser().parse_args(["repo", "compare", str(b), "--baseline", NONE, "--metric", name])
+    args = cli_parser().parse_args(["repo", "compare", str(b), "--baseline", NONE, "--metric", name])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2 and "only one accepted is judge:recall_judged" in capsys.readouterr().err
@@ -303,7 +303,7 @@ def test_cli_compares_judged_recall_as_json(tmp_path, capsys):
     _judged(b, "t1", NONE, 1, 1)
     _judged(b, "t1", RAW, 1, 3)
     _judged(b, "t1", RAW, 2, 3, write=False)
-    args = build_parser().parse_args(["repo", "compare", str(b), "--baseline", NONE, "--metric", "recall",
+    args = cli_parser().parse_args(["repo", "compare", str(b), "--baseline", NONE, "--metric", "recall",
                                       "--metric", "judge:recall_judged", "--json"])
     args.func(args)
     out = json.loads(capsys.readouterr().out)["data"]
@@ -317,7 +317,7 @@ def test_cli_compares_judged_recall_as_json(tmp_path, capsys):
 def test_cells_repo_hits_judge_never_judges_get_no_rerun_hint(tmp_path, monkeypatch):
     monkeypatch.delenv(caching.RESPONSE_CACHE_ENV, raising=False)
     batch = hits._batch(tmp_path)  # r2: a grader failure (none) and a grade without matches (raw)
-    args = build_parser().parse_args(["repo", "hits", "judge", str(batch), "--judge", hits.JUDGE])
+    args = cli_parser().parse_args(["repo", "hits", "judge", str(batch), "--judge", hits.JUDGE])
     with llm.use_adapter(llm.FakeAdapter(respond=hits._reply)):
         args.func(args)
     s = compare([batch], NONE, metrics=("judge:recall_judged",))

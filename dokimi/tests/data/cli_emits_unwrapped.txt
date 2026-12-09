@@ -23,7 +23,6 @@ catalog list
 catalog novelty
 catalog provenance
 catalog repair-receipt
-catalog routing
 catalog routing-compare
 catalog show
 catalog trigger-probe
@@ -42,10 +41,8 @@ eval judge wording
 eval leak
 eval native-import
 eval personas validate
-eval questions analyze
 eval questions generate
 eval questions refine
-eval questions review
 eval redteam
 eval score checklist
 eval score grounding
@@ -64,7 +61,6 @@ repo hits sheet
 repo reach
 repo run
 repo security
-repo skill-reach
 report eval
 report generate
 report model-compare
@@ -72,16 +68,13 @@ report opportunities
 report summary
 runs export
 skill check
-skill novelty analyze
 skill novelty atoms
 skill novelty ground
 skill novelty items
 skill novelty probe
 skill novelty retest
 skill novelty view
-skill sensitivity
 skill shorten
 subjects evidence
 subjects run
 tasks harnesses
-tasks run

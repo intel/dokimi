@@ -407,3 +407,17 @@ def test_only_cr_and_lf_end_a_line(tmp_path, capsys, separator, in_description):
     _skill(tmp_path, "a", desc=desc, extra="descripton: typo\n", body=f"Intro{sep}more.\n\nSee [n](missing.md).\n")
     assert _one(tmp_path, capsys, "frontmatter-unknown-key")["line"] == 4
     assert _one(tmp_path, capsys, "link-missing")["line"] == 8
+
+
+def test_a_definition_line_inside_a_paragraph_is_not_the_link(tmp_path):
+    """A definition cannot interrupt a paragraph, so the first ``[x]: target`` line under prose is prose; the line
+    is the block-start definition the check reads."""
+    text = "Intro text\n[not-a-link]: references/missing.md\n\n[guide]: references/missing.md\n\nRead [guide].\n"
+    assert link_line(text, "references/missing.md") == 4
+    assert link_line("# Guide\n[guide]: references/missing.md\n", "references/missing.md") == 2
+    assert link_line("[a]: references/a.md\n[guide]: references/missing.md\n", "references/missing.md") == 2
+    # a run of definition-like lines under prose is prose all the way down
+    assert link_line("Intro\n[a]: other.md\n[b]: missing.md\n\n[b]: missing.md\n", "missing.md") == 5
+    # a definition whose destination is on its next line still starts the run
+    text = "missing.md is documented below.\n\n[a]:\n a.md\n[b]: b.md\n[c]: missing.md\n\nSee [c].\n"
+    assert link_line(text, "missing.md") == 6

@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.repos.compare import compare
 from dokimi.repos.ledger import KEEP, REVIEW, INSUFFICIENT, LedgerError, _holm, evaluate, format_ledger, load_ledger
+from repo_eval_fixture import cli_parser
 from tests.cli_refusal import refusal
 
 TODAY = date(2026, 10, 31)
@@ -107,7 +107,7 @@ def test_a_rule_id_with_a_trailing_newline_is_refused_not_a_second_R1(tmp_path):
 def test_an_unreadable_ledger_is_refused(tmp_path):
     path = tmp_path / "ledger.json"
     path.write_text("{not json", encoding="utf-8")
-    with pytest.raises(LedgerError, match="cannot read"):
+    with pytest.raises(LedgerError, match="is not valid JSON"):
         load_ledger(path)
 
 
@@ -281,7 +281,7 @@ def test_compare_with_ledger_adds_the_rule_results_to_the_json(tmp_path, capsys)
     tasks = _ids("t", 8)
     batch = _gate_batch(tmp_path, {t: (False, True) for t in tasks})
     path = _ledger(tmp_path / "ledger.json", [_rule("R1", tasks)])
-    args = build_parser().parse_args(["repo", "compare", str(batch), "--baseline", BASE, "--ledger", str(path),
+    args = cli_parser().parse_args(["repo", "compare", str(batch), "--baseline", BASE, "--ledger", str(path),
                                       "--json"])
     args.func(args)
     data = json.loads(capsys.readouterr().out)["data"]
@@ -293,7 +293,7 @@ def test_compare_text_prints_the_rule_section(tmp_path, capsys):
     tasks = _ids("t", 8)
     batch = _gate_batch(tmp_path, {t: (False, True) for t in tasks})
     path = _ledger(tmp_path / "ledger.json", [_rule("R1", tasks)])
-    args = build_parser().parse_args(["repo", "compare", str(batch), "--baseline", BASE, "--ledger", str(path)])
+    args = cli_parser().parse_args(["repo", "compare", str(batch), "--baseline", BASE, "--ledger", str(path)])
     args.func(args)
     out = capsys.readouterr().out
     assert "rule ledger" in out
@@ -303,7 +303,7 @@ def test_compare_text_prints_the_rule_section(tmp_path, capsys):
 def test_a_bad_ledger_exits_with_usage_error(tmp_path, capsys):
     batch = _gate_batch(tmp_path, {"t1": (False, True)})
     path = _ledger(tmp_path / "ledger.json", [_rule("R1", ["t1"], reviewed="2026-02-30")])
-    args = build_parser().parse_args(["repo", "compare", str(batch), "--baseline", BASE, "--ledger", str(path)])
+    args = cli_parser().parse_args(["repo", "compare", str(batch), "--baseline", BASE, "--ledger", str(path)])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2
@@ -334,7 +334,7 @@ def test_a_linked_case_that_does_not_pair_is_named_on_the_rule(tmp_path):
 
 def test_an_empty_ledger_path_is_refused_not_ignored(tmp_path, capsys):
     batch = _gate_batch(tmp_path, {"t1": (False, True)})
-    args = build_parser().parse_args(["repo", "compare", str(batch), "--baseline", BASE, "--ledger", ""])
+    args = cli_parser().parse_args(["repo", "compare", str(batch), "--baseline", BASE, "--ledger", ""])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2
@@ -556,7 +556,7 @@ def test_compare_with_ledger_and_model_judges_only_that_model(tmp_path, capsys):
         _cell(batch, t, BASE, success=False, model="m-2")
         _cell(batch, t, ARM, success=False, model="m-2")
     path = _ledger(tmp_path / "ledger.json", [_rule("R1", tasks)])
-    args = build_parser().parse_args(["repo", "compare", str(batch), "--baseline", BASE, "--ledger", str(path),
+    args = cli_parser().parse_args(["repo", "compare", str(batch), "--baseline", BASE, "--ledger", str(path),
                                       "--model", "m-1", "--json"])
     args.func(args)
     ledger = json.loads(capsys.readouterr().out)["data"]["ledger"]
@@ -636,7 +636,7 @@ def test_a_rule_whose_arm_also_selects_its_baseline_cells_exits_2_not_a_verdict(
             _cell(tmp_path / name, task, BASE, success=False)
             _cell(tmp_path / name, task, ARM, success=passes)
     path = _ledger(tmp_path / "ledger.json", [_rule("R1", tasks, arm=arm, baseline=baseline)])
-    args = build_parser().parse_args(["repo", "compare", str(tmp_path / "before"), str(tmp_path / "after"),
+    args = cli_parser().parse_args(["repo", "compare", str(tmp_path / "before"), str(tmp_path / "after"),
                                       "--baseline", BASE, "--ledger", str(path)])
     with refusal() as exc:
         args.func(args)
@@ -668,6 +668,6 @@ def test_compare_json_is_printed_even_when_the_text_would_fail(tmp_path, capsys,
     tasks = _ids("t", 8)
     batch = _gate_batch(tmp_path, {t: (False, True) for t in tasks})
     monkeypatch.setattr(compare_module, "format_compare", broken)
-    args = build_parser().parse_args(["repo", "compare", str(batch), "--baseline", BASE, "--json"])
+    args = cli_parser().parse_args(["repo", "compare", str(batch), "--baseline", BASE, "--json"])
     args.func(args)
     assert "comparisons" in json.loads(capsys.readouterr().out)["data"]

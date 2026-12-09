@@ -19,6 +19,7 @@ class Claim:
     why: str
     ctx: str = ""
     gitignore: str = ""  # the rule that made it unresolved, as `.gitignore:1 (`.asv/`)`; empty when none did
+    generated: str = ""  # the build rule that declares it as an output, as `meson.build:3 (`custom_target` `gen`)`
     dependency: dict[str, str] | None = None  # the declared dependency its first part is: name, source, table
 
     def to_dict(self) -> dict[str, Any]:
@@ -26,6 +27,8 @@ class Claim:
                                "status": self.status, "why": self.why, "ctx": self.ctx[:200]}
         if self.gitignore:
             out["gitignore"] = self.gitignore
+        if self.generated:
+            out["generated"] = self.generated
         if self.dependency:
             out["dependency"] = self.dependency
         return out

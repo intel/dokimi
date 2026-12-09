@@ -10,12 +10,12 @@ import json
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.repos.compare import compare, format_compare
 from dokimi.repos.events import convert
 from dokimi.repos.report import format_report, summarize, unmeasured_note
 from dokimi.repos.uptake import arm_uptake, mcp_servers
 from dokimi.repos.workspace import parse_arm
+from repo_eval_fixture import cli_parser
 from test_repo_arms import setup, toy, _prep  # noqa: F401  # fixtures
 
 KIT_PATCH = """diff --git a/tools/fmt b/tools/fmt
@@ -175,7 +175,7 @@ def _run(s, batch, *arms, model="m-1"):
             str(s["profile"]), "--bin", str(s["exe"]), "--model", model, "--name", batch, "--out", str(s["out"]),
             "--cache-root", str(s["out"] / "caches"), "--agent-network", "host", "--task", "fix_add",
             "--reps", "2", *[x for a in arms for x in ("--arm", a)]]
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     args.func(args)
 
 

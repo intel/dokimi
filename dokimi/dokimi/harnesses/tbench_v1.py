@@ -98,7 +98,7 @@ def has_instruction(path: Path, load_yaml: Callable[[str], Any]) -> bool:
 def read(path: Path, load_yaml: Callable[[str], Any]) -> tuple[dict[str, Any], str]:
     """The TaskSpec tables of the task at *path*, and its instruction.
 
-    ``load_yaml`` parses YAML text (the alias-refusing loader of :mod:`.tasks`).
+    ``load_yaml`` parses YAML text (``dokimi.yaml_safe.load_no_alias_yaml`` from the callers).
     Raises ``ValueError`` for a ``task.yaml`` or compose file that does not parse
     or has no instruction.
     """
@@ -129,8 +129,6 @@ def read(path: Path, load_yaml: Callable[[str], Any]) -> tuple[dict[str, Any], s
 def _load(file: Path, load_yaml: Callable[[str], Any]) -> Any:
     try:
         return load_yaml(file.read_text(encoding="utf-8"))
-    except RecursionError as exc:
-        raise ValueError(f"{file.name} is nested too deeply: {file.parent}") from exc
     except Exception as exc:  # yaml.YAMLError and the alias refusal, without importing yaml here
         raise ValueError(f"{file.name} is not valid YAML: {file.parent}: {exc}") from exc
 

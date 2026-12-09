@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from dokimi.cli import build_parser
+from repo_eval_fixture import cli_parser
 
 GITHUB = ".github/dokimi/scan.toml"
 LEGACY = ".dokimi/scan.toml"
@@ -29,7 +29,7 @@ def _scan(capsys, tmp_path: Path, files: dict[str, str], *flags: str) -> tuple[i
     for rel, text in {**TREE, **files}.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(text, encoding="utf-8")
-    args = build_parser().parse_args(["repo", "scan", str(root), *flags, "--json"])
+    args = cli_parser().parse_args(["repo", "scan", str(root), *flags, "--json"])
     code = 0
     try:
         args.func(args)

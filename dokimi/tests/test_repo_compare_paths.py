@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.repos.compare import CompareError, compare
+from repo_eval_fixture import cli_parser
 
 from test_repo_compare import _cell, _row
 
@@ -80,7 +80,7 @@ def test_cli_prints_pass_k_and_path_distance(tmp_path, capsys):
         _cell(b, "t1", "guidance:raw", rep, success=rep == 0)
         for arm in ("none", "guidance:raw"):
             _events(b, "t1", arm, rep, "pytest -q")
-    args = build_parser().parse_args(["repo", "compare", str(b), "--baseline", "none", "--pass-k", "2",
+    args = cli_parser().parse_args(["repo", "compare", str(b), "--baseline", "none", "--pass-k", "2",
                                       "--path-stability"])
     args.func(args)
     out = capsys.readouterr().out

@@ -130,6 +130,18 @@ def test_the_mutation_step_runs_locally_with_its_gate_unset() -> None:
     assert cl.Context("main", PYV, Path(".")).expand(step["env"]["MUTATION_GATE"]) == ""
 
 
+def test_the_fix_notice_step_runs_locally_with_an_empty_title() -> None:
+    """#1707: ci.yml's `Fix notice` step reads the PR title; locally it is empty, so the script falls back to the first commit's subject."""
+    step = next(s for s in dict(cl.load_workflows())["ci.yml"]["jobs"]["static"]["steps"]
+                if s.get("name") == "Fix notice")
+    ctx = cl.Context("main", PYV, Path("."))
+    assert ctx.expand(step["env"]["PR_TITLE"]) == ""
+    assert ctx.expand(step["env"]["BASE_REF"]) == "main"
+    assert ctx.expand(step["env"]["PR_HEAD_SHA"]) == "HEAD"
+    assert '--head "$PR_HEAD_SHA"' in step["run"]
+    assert ctx.condition(str(step["if"])) is True
+
+
 def test_failure_condition_is_false_locally() -> None:
     """A local run has no failed job: pip-audit.yml's `report` job (which opens an issue) is skipped."""
     ctx = cl.Context("main", PYV, Path("."))

@@ -37,6 +37,7 @@ from dokimi.commands import (
     report,
     run,
     runs,
+    scan_choice,
     skill,
     subjects,
     tasks,
@@ -131,8 +132,7 @@ def _usage_document(kind: str, message: str, *, help_argv: list[str] | None = No
     if cli_output.printed():
         return
     doc = cli_output.error_document(kind, "input", message, run_id=cli_output.current_run_id(), reason=message)
-    if help_argv:
-        doc["next"] = [cli_output.free_step(help_argv, "Show the accepted syntax of this command.")]
+    doc["next"] = cli_output.input_help_steps(help_argv)
     cli_output.emit(doc)
 
 
@@ -308,6 +308,7 @@ def build_parser() -> argparse.ArgumentParser:
     explore.register(sub, positive_int)         # explore (ExploreBench)
     skill.register(sub, positive_int)           # skill: novelty, shorten (#94 M2)
     release_check.register(sub)
+    scan_choice.register(sub, positive_int)
     repo.register(sub, positive_int, eval_sub)  # repo; eval check
     tools.register(sub, positive_int)           # tools (tool-choice probes)
     memory.register(sub, positive_int)          # memory: lint (#728)
@@ -435,9 +436,8 @@ def _exit_with_document(args: argparse.Namespace, code: str, message: str) -> No
 
     kind = getattr(args, "cli_kind", args.cmd)  # a group leaf names itself, e.g. "runs list"
     doc = cli_output.error_document(kind, code, message, run_id=cli_output.current_run_id(), reason=message)
-    help_argv = getattr(args, "_leaf_help_argv", None)
-    if code == "input" and help_argv:  # the default (#94 F2): the free --help of this leaf names what it accepts
-        doc["next"] = [cli_output.free_step(help_argv, "Show the arguments and inputs this command accepts.")]
+    if code == "input":  # the default (#94 F2): the free --help of this leaf names what it accepts
+        doc["next"] = cli_output.input_help_steps(cli_output.input_help_argv(args))
     cli_output.emit(doc)
     sys.exit(cli_output.EXIT_OF_ERROR[code])
 
@@ -451,9 +451,11 @@ def _document_on_exit(args: argparse.Namespace, code: int) -> None:
         return
     kind = getattr(args, "cli_kind", args.cmd)  # a group leaf names itself, e.g. "runs list"
     reason = f"exit {code}: see stderr"
-    if code in (2, 5):
-        doc = cli_output.error_document(kind, "input" if code == 2 else "infra", "see stderr",
+    if code in (EXIT_USAGE, EXIT_INFRA):
+        doc = cli_output.error_document(kind, "input" if code == EXIT_USAGE else "infra", "see stderr",
                                         run_id=cli_output.current_run_id(), reason=reason)
+        if code == EXIT_USAGE:
+            doc["next"] = cli_output.input_help_steps(cli_output.input_help_argv(args))
     else:
         doc = cli_output.envelope(kind, run_id=cli_output.current_run_id(), status="failed", reason=reason)
     cli_output.emit(doc)
@@ -484,7 +486,7 @@ def main() -> None:
     except Exception as exc:  # noqa: BLE001 - printed with its traceback, exit 5
         # A crash is an infra failure, exit 5 for every command (§2.6): it never reads as a failed verdict.
         traceback.print_exc()
-        if _emits_cli_output(args):  # a --json leaf still prints its one document on a crash
+        if _emits_cli_output(args) and not cli_output.printed():  # a leaf that printed its document keeps it
             _exit_with_document(args, "infra", f"{type(exc).__name__}: {exc}")
         sys.exit(EXIT_INFRA)
     except SystemExit as exc:  # every exit code of a --json leaf carries its document (§2.7)

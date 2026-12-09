@@ -234,16 +234,16 @@ def _exec_env(argv: list[str], client_env: dict | None = None) -> dict[str, str]
 
 def test_sandbox_env_points_at_the_proxy_and_drops_host_paths(tmp_path):
     sb = _sandbox(tmp_path)
-    env = sb.env({"PATH": "/host/bin", "HTTPS_PROXY": "http://corp:912", "NO_PROXY": "intel.com",
-                  "AWS_BEARER_TOKEN_BEDROCK": "tok", "AWS_CONFIG_FILE": "/home/op/.aws/config",
-                  "GITHUB_TOKEN": "ghp", "ALL_PROXY": "http://corp:8080", "ftp_proxy": "http://corp:8080"})
+    env = sb.env({"PATH": "/host/bin", "LD_LIBRARY_PATH": "/host/lib", "DYLD_LIBRARY_PATH": "/host/lib",
+                  "HTTPS_PROXY": "http://corp:912", "NO_PROXY": "intel.com", "AWS_BEARER_TOKEN_BEDROCK": "tok",
+                  "AWS_CONFIG_FILE": "/home/op/.aws/config", "GITHUB_TOKEN": "ghp", "ALL_PROXY": "http://corp:8080", "ftp_proxy": "http://corp:8080"})
     assert env["HTTPS_PROXY"] == env["http_proxy"] == "http://egress:3128"
     # Whatever the Docker client injected must not reach the agent either.
     assert {env[n] for n in ("ALL_PROXY", "all_proxy", "FTP_PROXY", "ftp_proxy")} == {"http://egress:3128"}
     # The host's NO_PROXY is replaced, never dropped: Docker's own proxies.default
     # NO_PROXY would otherwise reach the agent and send an LLM host around egress.
     assert env["NO_PROXY"] == env["no_proxy"] == "localhost,127.0.0.1,::1"
-    assert "PATH" not in env and "AWS_CONFIG_FILE" not in env
+    assert not {"PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "AWS_CONFIG_FILE"} & set(env)
     assert "GITHUB_TOKEN" not in env
     assert env["AWS_BEARER_TOKEN_BEDROCK"] == "tok"
     assert env["HOME"] == AGENT_HOME

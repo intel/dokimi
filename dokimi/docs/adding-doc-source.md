@@ -47,6 +47,10 @@ IDs look like `uxlfoundation/oneTBB` (a GitHub repo) or
 `intelpython_github_io_dpnp` (a documentation website). `local:`, `url:` and
 `okf:` sources need no id at all.
 
+For AI-Ready visibility evidence, `scan choice --context7-index` records the
+published update date for the exact Context7 library page. Use its path, such
+as `uxlfoundation/oneTBB` or `websites/intelpython_github_io_dpnp`.
+
 The `mcp:<ref>` form is `<transport>=<target>[;opt=val...]`, e.g.
 `mcp:cmd=npx -y @upstash/context7-mcp`,
 `mcp:http=https://mcp.context7.com/mcp;tool=get-library-docs`, or

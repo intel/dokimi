@@ -91,6 +91,11 @@ egress:
   - api.anthropic.com
 endpoint_env: ANTHROPIC_BASE_URL
 trace: claude-stream-json
+# An @import from outside the cwd waits for a one-time per-project approval (code.claude.com/docs/en/memory);
+# the flags are those the 2.1.333 CLI reads. repo reach --approve-external-imports writes them.
+external_import_approval:
+  file: .claude.json
+  flags: [hasClaudeMdExternalIncludesApproved, hasClaudeMdExternalIncludesWarningShown]
 guidance:
   names: [CLAUDE.md, CLAUDE.local.md, AGENTS.md]
   resolution: ancestors-of-cwd + lazy-on-subtree-access
@@ -112,7 +117,10 @@ guidance:
     below the root does not, and a root CLAUDE* file (CLAUDE.local.md included)
     turns every AGENTS.md off for the whole session. 2.1.241 and 2.1.250 read no
     AGENTS.md beside a root CLAUDE.md; without one they were not measured. The
-    reach probe measures this per version.
+    reach probe measures this per version. An @import of a file outside the
+    working directory (CLAUDE.md importing @AGENTS.md, the session started in a
+    subfolder) waits for a one-time per-project approval (memory docs); reach
+    reports it `held` unless run with --approve-external-imports.
 skills:
   project_dirs: [.claude/skills]
   user_dirs: ["config:skills"]
