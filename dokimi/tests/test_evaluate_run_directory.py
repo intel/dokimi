@@ -280,3 +280,22 @@ def test_an_out_dir_in_a_run_directory_is_refused_before_the_run(offline, monkey
     assert "is in a run directory" in capsys.readouterr().err
     assert not (offline / "runs" / "eval-2").exists()
     assert sorted(p.name for p in (offline / "runs" / "eval-1").iterdir()) == before
+
+
+def test_an_out_dir_under_the_runs_root_is_still_one_baseline(offline, monkeypatch, capsys):
+    """benchmark's default --out-dir (results/<key>_final) is under the default runs root, so the run's eval is
+    there twice; `baseline:NAME` reads the one its run.json lists (docs/runs.md, "Reading a baseline")."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "r1")
+    _benchmark(monkeypatch, "run", "--library", "first", "--questions-from", "q.json", "--out-dir", "runs/first_final")
+    capsys.readouterr()
+
+    _main(monkeypatch, "runs", "show", "r1", "--json")
+    shown = json.loads(capsys.readouterr().out)["data"]
+    assert sorted(a["path"] for a in shown["artifacts"] if a["kind"] == "eval") == [
+        "first_final/eval/first.json", "r1/eval.v1.json"]
+    _main(monkeypatch, "runs", "baseline", "save", "main", "r1")
+    monkeypatch.setenv("DOKIMI_RUN_ID", "r2")
+    _main(monkeypatch, "baseline", "compare", "--baseline", "baseline:main", "--eval", "runs/r1/eval.v1.json")
+
+    out = capsys.readouterr().out
+    assert "Comparing against baseline: baseline:main" in out and "Avg delta" in out

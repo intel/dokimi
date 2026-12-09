@@ -331,7 +331,9 @@ $ python cli.py arms plugin-delta --baseline baseline:main --plugin-json results
   names it), or the pointer cannot be read or holds no run id. It exits 2 as well when
   the run has no artifact of that kind (removed since the save, say) or more than one:
   the message names up to three of them, and the one to compare against is then given
-  by its path.
+  by its path. A run with a run directory whose `run.json` lists one artifact of the kind
+  reads that one, as `--eval RUN` does: `evaluate` and `benchmark` keep a copy of their
+  files in `--out-dir` too, under the root by default ([run-directories.md](run-directories.md#evaluate-and-benchmark)).
 - A value without the prefix is a path, as before; a file whose name starts with
   `baseline:` is given as `./baseline:...`.
 - A run id (`--baseline RUN`, the registry's `RUN|baseline:NAME|FILE`) is not read yet.

@@ -181,7 +181,11 @@ pipeline's output directory as before, not the run directory: the personas
 and questions cached there for the next run, and the answers, eval and report
 at the same paths (`answers/<target>.json`, ...). Once a pipeline run ends, the
 files it wrote there are copied into the run directory; a file it did not
-write (one an earlier run left) is not. An `--out-dir` in a run directory (in
+write (one an earlier run left) is not. `benchmark`'s default `--out-dir`,
+`results/<target>_final`, is under the default runs root, so `runs show` lists
+both copies of the run's answers and eval, and `runs rm` removes both, as it
+removed the output directory's files before; `baseline:NAME` reads the one in
+the run directory. An `--out-dir` in a run directory (in
 or under a directory holding a `run.json`) is refused (exit 2) before the run
 starts.
 
