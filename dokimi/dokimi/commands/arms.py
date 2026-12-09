@@ -410,7 +410,7 @@ def register(sub, positive_int) -> None:
                             help="Answers in flight at once")
     cli_flags.add(arms_run_p, "reps", "--reps", type=positive_int, default=1, metavar="N",
                   help="Answer and judge the question set N times (N times the calls). Each rep is saved as "
-                       "<out stem>.rep<k>.json; --out then holds the arms_reps.v1 pooled comparison: per-question "
+                       "arms.v1.rep<k>.json in the run directory; --out then holds the arms_reps.v1 pooled comparison: per-question "
                        "paired deltas, the noise floor across reps and a verdict. One run gives no verdict (default 1)")
     _add_run_dir_args(arms_run_p, "the arms.v1 comparison (arms_reps.v1 with --reps)")
     cli_flags.add(arms_run_p, "checkpoint", "--resume-from", metavar="FILE",
