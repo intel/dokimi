@@ -159,7 +159,7 @@ results/20261207T101500Z-1a2b3c4d/       arms run
   arms_reps.v1.json, arms_reps.v1.md     with --reps N, the pooled comparison
 results/oneTBB-matrix/                   arms matrix-run --name oneTBB-matrix
   run.json, plan.v1.json, result.v1.json
-  cells/<cell>.json, cells/<cell>.md     one arms.v1 per matrix cell; a stopped one's <cell>.partial.json
+  cells/<cell>.json, cells/<cell>.md     one arms.v1 per matrix cell
   matrix-rollup.json, matrix-rollup.md   the rollup
   plugin-delta-<cell>-to-<cell>.json     per no-plugin/plugin pair, with its report
 ```
