@@ -39,6 +39,10 @@ def _recorded(args: Namespace) -> Inputs:
     agents = _evidence("agent_run", args.agents)
     if agents.data.get("profile", args.profile) != args.profile:
         raise InputError("profile does not match the agent evidence")
+    if args.component is not None and args.component not in choice.data.get("components", {}) and not any(
+        row.get("component") == args.component for row in agents.data.get("sessions", [])
+    ):
+        raise InputError(f"component {args.component!r} not found in the supplied evidence")
     return Inputs(args.product, args.profile, args.component, release, _evidence("eval_coverage", args.coverage),
                   agents, choice, tuple(_evidence("choice_scan", p) for p in args.previous_choice))
 

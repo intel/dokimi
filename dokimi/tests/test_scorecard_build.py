@@ -247,3 +247,29 @@ def test_recorded_scorecard_rejects_mismatched_agent_profile(tmp_path, monkeypat
     assert error.value.code == 2
     assert "profile does not match the agent evidence" in capsys.readouterr().err
     assert not (tmp_path / "output").exists()
+
+
+def test_recorded_scorecard_rejects_unknown_component(tmp_path, monkeypatch, capsys):
+    agents = _replayed_agents(tmp_path)
+
+    with pytest.raises(SystemExit) as error:
+        _cli_card(tmp_path, monkeypatch, "--agents", str(agents), "--component", "typo", profile="sklearnex")
+
+    assert error.value.code == 2
+    assert "component 'typo' not found" in capsys.readouterr().err
+    assert not (tmp_path / "output").exists()
+
+
+@pytest.mark.parametrize("source", ["agents", "choice"])
+def test_recorded_scorecard_accepts_component_from_either_evidence_source(tmp_path, monkeypatch, source):
+    if source == "agents":
+        path = _replayed_agents(tmp_path, profile="wheel")
+    else:
+        data = _search(True)
+        data["components"] = {"fit": data["scores"]}
+        path = tmp_path / "choice.json"
+        save_artifact("choice_scan", data, path)
+
+    out = _cli_card(tmp_path, monkeypatch, f"--{source}", str(path), "--component", "fit")
+
+    assert load_artifact("ai_ready_scorecard", out / "scorecard.json")["component"] == "fit"
