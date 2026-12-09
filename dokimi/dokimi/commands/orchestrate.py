@@ -30,9 +30,11 @@ from dokimi.files import InputError
 
 def cmd_evaluate(args: argparse.Namespace) -> None:
     """Run full evaluation pipeline (orchestrator)."""
-    from dokimi.commands.arms import pipeline_checkpoint
+    from dokimi.commands import pipeline_run
     from dokimi.mcp.factory import require_local_doc_source
     from dokimi.orchestrator import EvaluationPipeline, EvaluationSettings
+    from dokimi.runs.rundir import open_run
+    from dokimi.runs.scan import runs_root
 
     if not getattr(args, "repo", None) and not getattr(args, "description", None):
         raise InputError("either --repo or --description must be provided.")
@@ -64,6 +66,8 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
 
     # #1368: before the pipeline creates the output directories, one of which may be the source path
     require_local_doc_source(getattr(args, "doc_source", "context7"))
+    pipeline_run.refuse_out_dir_in_a_run(args.output_dir)
+    cell = pipeline_run.PipelineCell()  # the pipeline takes its checkpoint; the run directory opens below
     # Create pipeline; it checks --questions and creates the output directories
     try:
         pipeline = EvaluationPipeline(settings=EvaluationSettings(
@@ -87,14 +91,26 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
             debug_retrieval=args.debug_retrieval,
             doc_source=getattr(args, "doc_source", "context7"),
             context7_id=getattr(args, "context7_id", None),
-            checkpoint=pipeline_checkpoint,  # the answered questions, until the answers file is saved (#1004)
+            checkpoint=cell.checkpoint,  # the answered questions, until the answers file is saved (#1004)
         ))
     except OSError as exc:  # a missing --questions file, an unusable --out-dir
         raise InputError(str(exc)) from exc
 
-    # Run pipeline
+    target = pipeline_run.Target(args.product, getattr(args, "doc_source", "context7"), args.custom_questions)
+    with open_run(runs_root().path) as run:
+        print(f"Run directory: {run.path}")
+        run.write_plan(pipeline_run.plan([target], model=args.model,
+                                         judge=f"{args.judge_provider}/{args.judge_model}"))
+        cell.dest = run.path
+        _run_pipeline(pipeline, pipeline_run.PipelineRun(run, model=args.model), cell, args.product)
+
+
+def _run_pipeline(pipeline, cells, cell, product: str) -> None:
+    """Run the pipeline as the run's one cell and print where its files went; a failure exits 1."""
     try:
-        results = pipeline.run()
+        with cells.measure(cell, product):
+            cell.watch(pipeline)
+            cell.results = results = pipeline.run()
 
         print("\n" + "="*80)
         print("✅ Pipeline completed successfully!")
@@ -106,6 +122,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
         print(f"  Answers:    {results['steps']['answers']['path']}")
         print(f"  Evaluation: {results['steps']['evaluation']['path']}")
         print(f"  Report:     {results['steps']['report']['path']}")
+        print(f"  Run:        {cell.dest} (copies, with run.json)")
 
         if "summary" in results["steps"]["evaluation"]:
             summary = results["steps"]["evaluation"]["summary"]

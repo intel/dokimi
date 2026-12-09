@@ -122,6 +122,13 @@ def provider_calls(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _runs_root_of_the_test(tmp_path, monkeypatch):
+    """`evaluate` and `benchmark` write a run directory under the runs root (docs/run-directories.md): one root per
+    test, so none lands in dokimi/results or meets another test's on the process's one run_id."""
+    monkeypatch.setenv("DOKIMI_RUNS_DIR", str(tmp_path / "runs"))
+
+
+@pytest.fixture(autouse=True)
 def _no_sign_in_preflight(monkeypatch):
     """A fake harness counts its runs: the sign-in preflight call is off unless a test turns it on
     (tests/test_sign_in_preflight.py removes the variable)."""

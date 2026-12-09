@@ -1,0 +1,282 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""`evaluate` and `benchmark run|batch` write a run directory (#94 R2, R-5; docs/run-directories.md)."""
+
+from __future__ import annotations
+
+import io
+import json
+import tarfile
+from pathlib import Path
+
+import pytest
+
+from dokimi import cli
+from dokimi.artifacts import load_artifact
+from dokimi.eval import arm_runner as arm_runner_mod
+from dokimi.orchestrator import pipeline as pipeline_mod
+from dokimi.runner.plan import completeness
+
+USAGE = {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}
+TWO = [{"id": "q1", "question": "How do I parallelize a loop?"},
+       {"id": "q2", "question": "How do I sum an array in parallel?"}]
+REGISTRY = ("products:\n  first:\n    name: First\n    description: d\n"
+            "  second:\n    name: Second\n    description: d\n")
+
+
+class _Docs:
+    def resolve_library_id(self, product):
+        return "lib/id"
+
+    def get_library_docs(self, library_id, query, **kwargs):
+        return [{"source": "docs/a.md", "content": f"About {query}: use parallel_for."}]
+
+
+class _Judge:
+    """Scores an answer given documents 70, one without 50."""
+
+    def __init__(self, **kwargs):
+        self.model, self.provider = kwargs["model"], kwargs["provider"]
+
+    def score_answer(self, **kwargs):
+        return {"aggregate": 50.0 if kwargs["context"].startswith("(No documentation") else 70.0}
+
+
+@pytest.fixture
+def offline(tmp_path, monkeypatch) -> Path:
+    """No network and no model: one doc for every question, answers numbered, the judge above; no personas or
+    generated questions, so a run answers the --questions / --questions-from file."""
+    from dokimi.eval import reranker as reranker_mod
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DOKIMI_RUNS_DIR", str(tmp_path / "runs"))
+    monkeypatch.setenv("OPENAI_API_KEY", "k")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    monkeypatch.setattr(reranker_mod, "SENTENCE_TRANSFORMERS_AVAILABLE", False)
+    monkeypatch.setattr(pipeline_mod, "create_doc_source_client", lambda source: _Docs())
+    monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "_discover_personas", lambda self: {"personas": []})
+    monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "_generate_questions", lambda self, personas: [])
+    monkeypatch.setattr("dokimi.eval.Judge", _Judge)
+    monkeypatch.setattr("dokimi.questions.QuestionValidator._deduplicate", lambda self, qs, protect=None: (qs, []))
+    _answers_until(monkeypatch, crash_on_call=0)
+    (tmp_path / "q.json").write_text(json.dumps({"product": "lib", "questions": TWO}), encoding="utf-8")
+    (tmp_path / "products.yaml").write_text(REGISTRY, encoding="utf-8")
+    return tmp_path
+
+
+def _answers_until(monkeypatch, crash_on_call: int) -> None:
+    """Every answer call returns an answer, until call *crash_on_call*, which is interrupted (Ctrl-C)."""
+    calls = []
+
+    def call(**kwargs):
+        calls.append(kwargs)
+        if len(calls) == crash_on_call:
+            raise KeyboardInterrupt
+        return f"answer {len(calls)}", USAGE
+
+    monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", call)
+
+
+def _main(monkeypatch, *argv: str) -> None:
+    monkeypatch.setattr("sys.argv", ["dokimi", *argv])
+    cli.main()
+
+
+def _evaluate(monkeypatch, *extra: str) -> None:
+    _main(monkeypatch, "evaluate", "--product", "lib", "--description", "d", "--questions", "q.json",
+          "--out-dir", "work", *extra)
+
+
+def _benchmark(monkeypatch, command: str, *extra: str) -> None:
+    _main(monkeypatch, "benchmark", command, "--registry", "products.yaml", *extra)
+
+
+def _ended(run_dir: Path) -> tuple[dict, dict, dict]:
+    return (load_artifact("run", run_dir / "run.json"), load_artifact("plan", run_dir / "plan.v1.json"),
+            load_artifact("result", run_dir / "result.v1.json"))
+
+
+def _listed(record: dict) -> dict[str, str]:
+    return {a["path"]: a["kind"] for a in record["artifacts"]}
+
+
+def test_evaluate_keeps_its_files_in_a_run_directory_and_where_they_were(offline, monkeypatch, capsys):
+    """docs/run-directories.md, `evaluate` and `benchmark`: the output directory is as before, and the run
+    directory under the runs root gets the questions, answers, eval and report this run wrote."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "eval-1")
+    _evaluate(monkeypatch)
+
+    run_dir = offline / "runs" / "eval-1"
+    record, plan, result = _ended(run_dir)
+    assert (record["status"], record["stop"]) == ("complete", None)
+    assert _listed(record) == {"plan.v1.json": "plan", "result.v1.json": "result", "questions.v2.json": "questions",
+                               "answers.v1.json": "answers", "eval.v1.json": "eval"}
+    work = offline / "work"
+    for name, kept in (("questions.v2.json", "questions/lib.json"), ("answers.v1.json", "answers/lib.json"),
+                       ("eval.v1.json", "eval/lib.json"), ("report.md", "reports/lib.md")):
+        assert (run_dir / name).read_bytes() == (work / kept).read_bytes(), name
+    assert load_artifact("eval", run_dir / "eval.v1.json")["run_id"] == "eval-1"
+    # one pipeline run: its baseline and docs arm, scored but with no verdict
+    assert [(c["arm"], c["task"], c["rep"]) for c in plan["cells"]] == [("baseline", "lib", 1), ("docs", "lib", 1)]
+    assert [(c["status"], c["detail"]) for c in result["cells"]] == [
+        ("inconclusive", "average score 50.0"), ("inconclusive", "average score 70.0")]
+    assert completeness(plan, result).complete
+    assert plan["grader"]["id"].startswith("judge:") and plan["subjects"][0]["id"] == "context7"
+    out = capsys.readouterr().out
+    assert f"Run directory: {run_dir}" in out and f"Run:        {run_dir}" in out
+
+
+def test_each_run_gets_its_own_directory_and_copies_only_what_it_wrote(offline, monkeypatch):
+    """"A run never writes into another run's directory": a second run, on the same output directory, is a
+    directory of its own; a file it did not write (a stale eval a failed run left in place) is not its."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "eval-1")
+    _evaluate(monkeypatch)
+    monkeypatch.setenv("DOKIMI_RUN_ID", "eval-2")
+
+    def fail(self, *args, **kwargs):
+        raise RuntimeError("no answers today")
+
+    monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "_generate_answers", fail)
+    with pytest.raises(SystemExit) as exit_:
+        _evaluate(monkeypatch)
+
+    assert exit_.value.code == 1
+    record, plan, result = _ended(offline / "runs" / "eval-2")
+    # exit 1 ends the run by its cells, as a verdict's would: a failed pipeline run is infra_error, not measured
+    assert (record["status"], record["stop"]) == ("incomplete", None)
+    assert _listed(record) == {"plan.v1.json": "plan", "result.v1.json": "result", "questions.v2.json": "questions"}
+    assert {(c["status"], c["detail"]) for c in result["cells"]} == {("infra_error", "RuntimeError: no answers today")}
+    assert (offline / "work" / "eval" / "lib.json").is_file()  # eval-1's, left where it was
+    assert _ended(offline / "runs" / "eval-1")[0]["status"] == "complete"
+
+
+def test_ctrl_c_leaves_the_run_incomplete_with_a_result_and_the_answered_questions(offline, monkeypatch):
+    """docs/run-directories.md, "How a run ends": Ctrl-C is `incomplete`, `interrupted`, the cells left
+    `not_run`; the checkpoint with the questions answered so far is kept in the run directory."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "stopped")
+    _answers_until(monkeypatch, crash_on_call=3)
+
+    with pytest.raises(KeyboardInterrupt):
+        _evaluate(monkeypatch)
+
+    run_dir = offline / "runs" / "stopped"
+    record, plan, result = _ended(run_dir)
+    assert (record["status"], record["stop"]["reason"]) == ("incomplete", "interrupted")
+    assert {c["status"] for c in result["cells"]} == {"not_run"}
+    assert not completeness(plan, result).complete
+    assert _listed(record)["answers.partial.json"] == "arms"
+    kept = json.loads((run_dir / "answers.partial.json").read_text(encoding="utf-8"))
+    assert kept["schema_version"] == "arms.v1" and kept["partial"] == {"questions_requested": 2, "questions_recorded": 1}
+
+
+def test_a_run_directory_is_one_run_for_runs_list_export_show_and_rm(offline, monkeypatch, capsysbinary):
+    """runs list groups it as one run, runs export moves it whole, runs show and rm take its artifacts and no
+    other (docs/runs.md)."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "eval-1")
+    _evaluate(monkeypatch)
+    monkeypatch.delenv("DOKIMI_RUN_ID")
+    capsysbinary.readouterr()
+
+    def out(*argv: str) -> bytes:
+        _main(monkeypatch, "runs", *argv)
+        return capsysbinary.readouterr().out
+
+    assert [r["run_id"] for r in json.loads(out("list", "--json"))["data"]["runs"]] == ["eval-1"]
+    with tarfile.open(fileobj=io.BytesIO(out("export", "eval-1")), mode="r:gz") as bundle:
+        names = sorted(n for n in bundle.getnames() if n.startswith("run/"))
+    assert names == ["run/answers.v1.json", "run/eval.v1.json", "run/plan.v1.json", "run/questions.v2.json",
+                     "run/result.v1.json", "run/run.json"]
+    shown = json.loads(out("show", "eval-1", "--json"))["data"]
+    assert {a["kind"] for a in shown["artifacts"]} == {"run", "plan", "result", "answers", "eval"}
+    out("rm", "eval-1")
+    # questions are an input kind, with no run_id, so no run's (docs/runs.md); the report has no kind
+    assert sorted(p.name for p in (offline / "runs" / "eval-1").iterdir()) == ["questions.v2.json", "report.md"]
+
+
+def test_report_eval_reads_the_eval_of_a_run(offline, monkeypatch):
+    """`--eval RUN` (docs/runs.md): the run's one eval artifact, read as the file itself would be."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "eval-1")
+    _evaluate(monkeypatch)
+    monkeypatch.delenv("DOKIMI_RUN_ID")
+
+    _main(monkeypatch, "report", "eval", "--eval", "eval-1", "--product", "lib", "--out", "from-run.md")
+    _main(monkeypatch, "report", "eval", "--eval", "work/eval/lib.json", "--product", "lib", "--out", "from-file.md")
+
+    # past the heading, which names the product by the eval's file name (eval.v1 for a run's)
+    from_run, from_file = ((offline / name).read_text(encoding="utf-8").split("\n")[1:]
+                           for name in ("from-run.md", "from-file.md"))
+    assert from_run == from_file
+    # the answers beside the run's eval reach the Q&A sidecar, as the answers/ file beside eval/ does
+    assert "answer 1" in (offline / "from-run.qa.json").read_text(encoding="utf-8")
+    assert "answer 1" in (offline / "from-file.qa.json").read_text(encoding="utf-8")
+
+
+def test_benchmark_batch_is_one_run_with_a_directory_per_library(offline, monkeypatch, capsys):
+    """One run for the batch: each library's files under `<key>/`; a library that fails is `infra_error`, the
+    batch goes on and exits 1, and the run ends `incomplete` by its cells."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "batch")
+    real = pipeline_mod.EvaluationPipeline._generate_answers
+
+    def first_fails(self, *args, **kwargs):
+        if self.product_key == "first":
+            raise RuntimeError("first is down")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "_generate_answers", first_fails)
+    monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "_read_question_inputs", lambda self: None)
+    monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "_questions_step",
+                        lambda self, personas, reused, results: (list(TWO), False))
+    with pytest.raises(SystemExit) as exit_:
+        _benchmark(monkeypatch, "batch", "--libraries", "first,second", "--out-dir", "work")
+
+    assert exit_.value.code == 1
+    record, plan, result = _ended(offline / "runs" / "batch")
+    assert (record["status"], record["stop"]) == ("incomplete", None)
+    statuses = {(c["task"], c["arm"]): s["status"] for c, s in zip(plan["cells"], result["cells"], strict=True)}
+    assert statuses == {("first", "baseline"): "infra_error", ("first", "docs"): "infra_error",
+                        ("second", "baseline"): "inconclusive", ("second", "docs"): "inconclusive"}
+    listed = _listed(record)
+    assert listed["second/eval.v1.json"] == "eval" and listed["second/answers.v1.json"] == "answers"
+    assert not any(path.startswith("first/") and kind in ("answers", "eval") for path, kind in listed.items())
+    assert (offline / "runs" / "batch" / "second" / "report.md").read_bytes() == \
+        (offline / "work" / "second_final" / "reports" / "second.md").read_bytes()
+
+
+def test_benchmark_run_reps_keeps_each_pass_in_its_own_subdirectory(offline, monkeypatch):
+    """`--reps N`: N planned passes, each in `rep<i>/` of the run directory, as each is in `<out>_run<i>`."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "reps")
+    _benchmark(monkeypatch, "run", "--library", "first", "--questions-from", "q.json", "--reps", "2",
+               "--out-dir", "work")
+
+    record, plan, result = _ended(offline / "runs" / "reps")
+    assert record["status"] == "complete"
+    assert sorted((c["rep"], c["arm"]) for c in plan["cells"]) == [(1, "baseline"), (1, "docs"),
+                                                                   (2, "baseline"), (2, "docs")]
+    for i in (1, 2):
+        assert (offline / "runs" / "reps" / f"rep{i}" / "eval.v1.json").read_bytes() == \
+            (offline / f"work_run{i}" / "eval" / "first.json").read_bytes()
+    assert plan["suites"][0]["reasons"] == ["questions from q.json"]
+
+
+@pytest.mark.parametrize("where", ["eval-1", "eval-1/work"])
+@pytest.mark.parametrize("command", ["evaluate", "benchmark"])
+def test_an_out_dir_in_a_run_directory_is_refused_before_the_run(offline, monkeypatch, capsys, command, where):
+    """"A run never writes into another run's directory": an --out-dir that is one, or is in one, exits 2, and
+    no run starts."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "eval-1")
+    _evaluate(monkeypatch)
+    monkeypatch.setenv("DOKIMI_RUN_ID", "eval-2")
+    inside = str(offline / "runs" / where)
+    before = sorted(p.name for p in (offline / "runs" / "eval-1").iterdir())
+
+    with pytest.raises(SystemExit) as exit_:
+        if command == "evaluate":
+            _main(monkeypatch, "evaluate", "--product", "lib", "--description", "d", "--out-dir", inside)
+        else:
+            _benchmark(monkeypatch, "run", "--library", "first", "--out-dir", inside)
+
+    assert exit_.value.code == 2
+    assert "is in a run directory" in capsys.readouterr().err
+    assert not (offline / "runs" / "eval-2").exists()
+    assert sorted(p.name for p in (offline / "runs" / "eval-1").iterdir()) == before

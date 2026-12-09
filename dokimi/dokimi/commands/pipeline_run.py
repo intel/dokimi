@@ -1,0 +1,195 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""The run directory of ``evaluate`` and ``benchmark run|batch`` (#94 R2, R-5; docs/run-directories.md).
+
+The pipeline writes into its output directory as before: the cached personas and questions, the answers,
+the eval and the report. Each pipeline run, one target and rep, is two planned cells, its baseline and its
+docs arm; once it ends, the files it wrote there are copied into the run directory, which lists them.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import shutil
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Iterator
+
+from dokimi.artifacts import SCHEMA_VERSIONS, safe_file_name
+from dokimi.files import InputError
+from dokimi.orchestrator.arm_answering import BASELINE_ARM, DOCS_ARM, Checkpoint
+from dokimi.runner.plan import cell_id
+from dokimi.runs.rundir import RUN_FILE, RunDir
+
+#: The pipeline's files a run directory gets, by kind: the attribute of ``EvaluationPipeline`` naming each.
+_KEPT = (("questions", "questions_path"), ("answers", "answers_path"), ("eval", "eval_path"))
+#: The report is markdown, of no artifact kind: copied, not listed in run.json (a bundle moves listed kinds).
+REPORT_NAME = "report.md"
+#: The answers a stopped run kept in its checkpoint (``arms.v1``, #1004).
+PARTIAL_NAME = "answers.partial.json"
+
+
+@dataclass(frozen=True)
+class Target:
+    """One target the run evaluates: its key (the plan's task), doc source and the question source given."""
+
+    key: str
+    doc_source: str
+    questions: str | None = None
+
+
+def refuse_out_dir_in_a_run(out_dir: Path | str) -> None:
+    """The pipeline's output directory must not be (or be under) a run directory: it would write into that run
+    (docs/run-directories.md: a run never writes into another run's directory).
+
+    Raises:
+        InputError: a directory on the way holds a ``run.json``, or the path cannot be resolved.
+    """
+    try:
+        real = Path(out_dir).resolve()
+        inside = any((parent / RUN_FILE).exists() for parent in (real, *real.parents))
+    # A symlink loop raises RuntimeError before Python 3.13.
+    except (OSError, RuntimeError) as exc:
+        raise InputError(f"cannot resolve --out-dir {out_dir}: {exc}") from exc
+    if inside:
+        raise InputError(f"--out-dir {out_dir} is in a run directory, where the pipeline would write over that "
+                         "run's files: give a directory outside every run directory (docs/run-directories.md)")
+
+
+def plan(targets: list[Target], *, model: str, judge: str, reps: int = 1) -> dict[str, Any]:
+    """The plan.v1 of a run: the baseline and docs cells of every target and rep, in the order they run.
+
+    The question set is made or read during the run, so a suite's hash pins its source as given; the set's
+    own hash is the questions file's ``question_set_hash``."""
+    cells = [_cell(arm, model, t.key, rep) for t in targets for rep in range(1, reps + 1)
+             for arm in (BASELINE_ARM, DOCS_ARM)]
+    return {
+        "subjects": [{"id": source, "kind": "doc_source", "sha": None, "fingerprint": None}
+                     for source in dict.fromkeys(t.doc_source for t in targets)],
+        "suites": [{"id": t.key, "hash": _source_digest(t), "reasons": [_reason(t)]} for t in targets],
+        "models": [model],
+        "harnesses": ["pipeline"],
+        "grader": {"id": f"judge:{judge}", "digest": None},
+        "varied_variable": "context",
+        "cells": cells,
+        "budget": {"cells": len(cells)},
+    }
+
+
+def _cell(arm: str, model: str, task: str, rep: int) -> dict[str, Any]:
+    return {"cell_id": cell_id(arm, model, task, rep), "arm": arm, "model": model, "task": task, "rep": rep}
+
+
+def _source_digest(target: Target) -> str:
+    key = json.dumps([target.key, target.doc_source, target.questions])
+    return "sha256:" + hashlib.sha256(key.encode("utf-8", errors="surrogatepass")).hexdigest()
+
+
+def _reason(target: Target) -> str:
+    return f"questions from {target.questions}" if target.questions else "questions of the output directory"
+
+
+class PipelineRun:
+    """The cells of one ``evaluate`` or ``benchmark`` run in its run directory."""
+
+    def __init__(self, run: RunDir, *, model: str) -> None:
+        self.run = run
+        self.model = model
+
+    def new_cell(self, sub: str | None = None) -> PipelineCell:
+        """A cell whose files go to ``sub/`` in the run directory, or to the run directory itself."""
+        return PipelineCell(self.run.path / safe_file_name(sub) if sub else self.run.path)
+
+    @contextlib.contextmanager
+    def measure(self, cell: PipelineCell, key: str, rep: int = 1) -> Iterator[PipelineCell]:
+        """``cell``, one pipeline run of target ``key``, runs in the block.
+
+        A run that returns is ``inconclusive`` in both arms (scores, no verdict); one that raises an error is
+        ``infra_error``; a stop (Ctrl-C, a signal) leaves both ``not_run``. The files it wrote are kept in
+        each case, and the exception goes on."""
+        try:
+            yield cell
+        except Exception as exc:
+            self._keep(cell)
+            self._record(key, rep, "infra_error", f"{type(exc).__name__}: {exc}")
+            raise
+        except BaseException:
+            self._keep(cell)
+            raise
+        self._keep(cell)
+        summary = ((cell.results or {}).get("steps") or {}).get("evaluation", {}).get("summary") or {}
+        self._record(key, rep, "inconclusive", None, summary)
+
+    def _record(self, key: str, rep: int, status: str, detail: str | None,
+                summary: dict[str, Any] | None = None) -> None:
+        for arm, avg in ((BASELINE_ARM, "without_avg"), (DOCS_ARM, "with_avg")):
+            said = detail if summary is None or summary.get(avg) is None else f"average score {summary[avg]}"
+            self.run.record_cell(cell_id(arm, self.model, key, rep), status, model=self.model, detail=said)
+
+    def _keep(self, cell: PipelineCell) -> None:
+        """Copy what the cell wrote; a copy that fails is warned about, so it never hides how the cell ended."""
+        try:
+            for kind, src, dest in cell.written():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, dest)
+                if kind is not None:
+                    self.run.add_artifact(kind, dest)
+        except OSError as exc:
+            print(f"Warning: cannot copy the pipeline's files into the run directory {self.run.path}: {exc}",
+                  file=sys.stderr)
+
+
+class PipelineCell:
+    """What one pipeline run wrote: the files named by the pipeline that changed while it ran, and its checkpoint."""
+
+    def __init__(self, dest: Path | None = None) -> None:
+        self.dest = dest  # set once the run directory is open, when the pipeline is made before it
+        self.results: dict[str, Any] | None = None  # what EvaluationPipeline.run returned
+        self._before: dict[Path, tuple[int, int, int] | None] = {}
+        self._kinds: dict[Path, tuple[str | None, str]] = {}  # source -> (kind, name in the run directory)
+        self._checkpoints: list[Checkpoint] = []
+
+    def checkpoint(self, answers_path: Path) -> Checkpoint:
+        """``EvaluationSettings.checkpoint``: the one ``evaluate`` and ``benchmark`` use, kept to copy on a stop."""
+        from dokimi.commands.arms import pipeline_checkpoint
+
+        made = pipeline_checkpoint(answers_path)
+        self._checkpoints.append(made)
+        return made
+
+    def watch(self, pipeline: Any) -> None:
+        """Note the pipeline's files as they are before it runs: only a file that changes is this run's.
+        A file the pipeline does not name (a stand-in for it) is not kept."""
+        named = [(kind, attr, f"{SCHEMA_VERSIONS[kind]}.json") for kind, attr in _KEPT]
+        for kind, attr, name in [*named, (None, "report_path", REPORT_NAME)]:
+            if (path := getattr(pipeline, attr, None)) is not None:
+                self._kinds[Path(path)] = (kind, name)
+        self._before = {path: _stamp(path) for path in self._kinds}
+
+    def written(self) -> list[tuple[str | None, Path, Path]]:
+        """``(kind, source, destination)`` of each file the run wrote; a checkpoint left by a stop as ``arms``."""
+        dest = self.dest
+        if dest is None:  # no run directory was opened for it
+            return []
+        found = [(kind, src, dest / name) for src, (kind, name) in self._kinds.items()
+                 if (now := _stamp(src)) is not None and now != self._before[src]]
+        for made in self._checkpoints:
+            with contextlib.suppress(InputError):  # none can be named: nothing was saved there
+                src = made.name()
+                if _stamp(src) is not None:
+                    found.append(("arms", src, dest / PARTIAL_NAME))
+        return found
+
+
+def _stamp(path: Path) -> tuple[int, int, int] | None:
+    """The file's inode, size and mtime, to tell a rewrite; None when it is not there."""
+    try:
+        found = os.stat(path)
+    except OSError:
+        return None
+    return found.st_ino, found.st_size, found.st_mtime_ns
