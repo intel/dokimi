@@ -12,7 +12,7 @@ from dokimi import llm
 from dokimi.eval import leakgate
 from dokimi.eval.arm_summary import cost_summary
 from dokimi.eval.arms_run import ArmsRunConfig
-from dokimi.external.skill_holdout import Holdout, _references, run_spend
+from dokimi.external.skill_holdout import Holdout, proposal_references, run_spend
 
 TRUTH = "Time travel requires a flux capacitor and enough energy to drive the modified vehicle."
 GRADING = "Explain how the auxiliary electric motor supplies current to the backup battery during startup."
@@ -25,7 +25,7 @@ def test_holdout_overlap_checks_judge_ground_truth_alongside_grading(from_topics
         "grading": {"checks": [{"type": "judge", "reference": GRADING}]},
         **({"expected_topics": [TRUTH]} if from_topics else {"ground_truth_chunk": TRUTH}),
     }
-    prepared = _references(question, from_topics)
+    prepared = proposal_references(question, from_topics)
     for reference in (TRUTH, GRADING):
         assert leakgate.run({"SKILL.md": reference}, [prepared])["status"] == leakgate.BLOCKED
     assert len(question["grading"]["checks"]) == 1

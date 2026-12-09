@@ -82,7 +82,7 @@ def _scores(raw: dict, arm: str, ids: list[str]) -> list[float] | None:
     return [scores[key] for key in ids] if scores.keys() == set(ids) else None
 
 
-def _references(question: dict, from_topics: bool) -> dict:
+def proposal_references(question: dict, from_topics: bool) -> dict:
     reference = question.get("ground_truth_chunk")
     if not reference and from_topics:
         reference = ground_truth_from_topics(question)
@@ -135,7 +135,7 @@ class Holdout:
         record(frozen + "- Outcome: evaluation pending\n")
         evidence = {}
         leak_status = {}
-        cases = [_references(q, self.arms.grounded_from_topics) for q in cases]
+        cases = [proposal_references(q, self.arms.grounded_from_topics) for q in cases]
         targets = (
             ("seed", seed, seed_source, self.arms, ["baseline", f"skill:{seed}"]),
             ("draft", draft, out / draft.name, replace(self.arms, baseline_arm=arm), [f"skill:{draft}"]),

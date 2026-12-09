@@ -293,3 +293,26 @@ def test_cli_search_parses_roles_and_reports_json(setup, monkeypatch, capsys, en
     ])
     main()
     assert json.loads(capsys.readouterr().out)["data"] == {"candidate": False}
+
+
+def test_search_grading_references_reach_only_the_judge(setup, monkeypatch):
+    root, _, _ = setup
+    skill = load_skill(root)
+    arms = ArmsRunConfig(product="oneTBB", model="claude-haiku-5-5", provider="anthropic", judge=True,
+                         judge_model="gpt-6.2-sol", judge_provider="openai", judge_context="baseline")
+    references = {"train": "Name the flux capacitor.", "val": "Name the auxiliary battery."}
+    cases = {key: {"id": key, "question": f"Question {key}?", "grading": {"checks": [
+        {"type": "judge", "reference": reference},
+    ]}} for key, reference in references.items()}
+    evaluator = skill_search._Evaluator(skill, skill.path.read_text(encoding="utf-8"), arms, cases, {"train"})
+    verdict = json.dumps({key: 80 for key in (
+        "correctness", "completeness", "specificity", "code_quality", "actionability", "factual_grounding", "aggregate",
+    )})
+    fake = llm.FakeAdapter(respond=lambda req: verdict if req.model == arms.judge_model else "An answer")
+    monkeypatch.setenv("DOKIMI_RESPONSE_CACHE", "")
+    with llm.use_adapter(fake):
+        scores = evaluator([(skill.body, key) for key in cases])
+    for key, reference in references.items():
+        prompts = [(req.model, llm.prompt_text(req)) for req in fake.requests if f"Question {key}?" in llm.prompt_text(req)]
+        assert [model for model, prompt in prompts if reference in prompt] == [arms.judge_model]
+    assert scores[1] == (0.8, {})

@@ -18,7 +18,7 @@ from dokimi.digest import digest_text
 from dokimi.eval.arms_run import ArmsRunConfig
 from dokimi.external import skillopt
 from dokimi.external.skill_arms import prepare, run_arms
-from dokimi.external.skill_holdout import load_examples, question_texts, require_disjoint, run_spend
+from dokimi.external.skill_holdout import load_examples, proposal_references, question_texts, require_disjoint, run_spend
 from dokimi.files import InputError
 from dokimi.llm import LLM
 from dokimi.skills.loader import Skill, load_skill
@@ -45,7 +45,7 @@ class _Evaluator:
         self.skill = skill
         self.seed = seed
         self.config = replace(config, baseline_arm=f"skill:{skill.name}")
-        self.questions = questions
+        self.questions = {key: proposal_references(q, config.grounded_from_topics) for key, q in questions.items()}
         self.train_ids = train_ids
         self.spend = Spend()
 
