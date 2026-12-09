@@ -386,6 +386,16 @@ def test_every_kept_line_of_the_baseline_sits_under_a_group_header_and_gives_a_r
         assert lines[k][len("# kept:"):].strip(), f"line {k + 1}: no reason after the colon"
 
 
+def test_every_group_of_the_baseline_is_kept_with_a_reason_or_open_with_its_issue() -> None:
+    """#1672: a group header is followed by a `# kept:` reason or an `# open:` issue, so no group is left unexplained."""
+    lines = ref.DATA.read_text(encoding="utf-8").splitlines()
+    headers = [k for k, line in enumerate(lines) if re.fullmatch(r"# \S+ \| \S+ \| \S+: \d+ rows", line)]
+    assert headers
+    for k in headers:
+        below = lines[k + 1]
+        assert below.startswith("# kept:") or re.match(r"# open: #\d+ \S", below), f"line {k + 1}: no kept or open line"
+
+
 def test_the_generated_set_is_stable() -> None:
     """#1672: the generator returns the same documents, with unique ids that carry no sequence number."""
     first = documents()

@@ -8,7 +8,8 @@
 # a row whose discrepancy is gone fails the test, which names the row to delete. A discrepancy with no row fails it
 # too: fix the reader, or, where dokimi differs from CommonMark by design, add the row with a reviewer's say
 # (it changes BASELINE_ROWS and BASELINE_DIGEST in tests/markdown_reference.py).
-# A group that stays by design has a `# kept:` line under its header, with the reason.
+# A group that stays by design has a `# kept:` line under its header, with the reason; a group still to fix has an
+# `# open:` line with its issue.
 # Rows are ordered by reader, kind, then place (the container, `indent`, `pair`, then the white space axis: `wsindent`,
 # `wsquote`, `wsnested`, `wsitem`, `wsclose`), so a group can be triaged at once.
 
@@ -217,6 +218,7 @@ novelty.spans.segment | wsquote:space5:fence_tilde | 2 | code-read-as-text
 novelty.spans.segment | wsquote:space5:fence_tilde | 3 | code-read-as-text
 
 # novelty.spans.segment | code-read-as-text | wsnested_tab: 6 rows
+# open: #1812 (a tab between nested quote markers).
 novelty.spans.segment | wsnested:tab_between:fence3 | 2 | code-read-as-text
 novelty.spans.segment | wsnested:tab_between:fence3 | 3 | code-read-as-text
 novelty.spans.segment | wsnested:tab_between:fence_tilde | 2 | code-read-as-text
@@ -243,6 +245,7 @@ novelty.spans.segment | wsclose:top_tab:fence3 | 5 | code-read-as-text
 novelty.spans.segment | wsclose:top_tab:fence_tilde | 4 | code-read-as-text
 
 # novelty.spans.segment | code-read-as-text | wsclose_nbsp_after: 6 rows
+# open: #1812 (a no-break space after the closing run).
 novelty.spans.segment | wsclose:nested_nbsp_after:fence3 | 5 | code-read-as-text
 novelty.spans.segment | wsclose:nested_nbsp_after:fence_tilde | 4 | code-read-as-text
 novelty.spans.segment | wsclose:quote_nbsp_after:fence3 | 5 | code-read-as-text
@@ -387,6 +390,7 @@ novelty.spans.segment | pair:html_div+fence_tilde:adjacent | 5 | prose-read-as-c
 novelty.spans.segment | pair:html_div+fence_tilde:adjacent | 6 | prose-read-as-code
 
 # novelty.spans.segment | prose-read-as-code | wsindent_nbsp: 7 rows
+# open: #1812 (a no-break space before the fence run).
 novelty.spans.segment | wsindent:nbsp:fence3 | 1 | prose-read-as-code
 novelty.spans.segment | wsindent:nbsp:fence3 | 2 | prose-read-as-code
 novelty.spans.segment | wsindent:nbsp:fence3 | 3 | prose-read-as-code
@@ -396,6 +400,7 @@ novelty.spans.segment | wsindent:nbsp:fence_tilde | 2 | prose-read-as-code
 novelty.spans.segment | wsindent:nbsp:fence_tilde | 3 | prose-read-as-code
 
 # novelty.spans.segment | prose-read-as-code | wsquote_nbsp: 7 rows
+# open: #1812 (a no-break space after the quote marker).
 novelty.spans.segment | wsquote:space_nbsp:fence3 | 1 | prose-read-as-code
 novelty.spans.segment | wsquote:space_nbsp:fence3 | 2 | prose-read-as-code
 novelty.spans.segment | wsquote:space_nbsp:fence3 | 3 | prose-read-as-code
@@ -405,6 +410,7 @@ novelty.spans.segment | wsquote:space_nbsp:fence_tilde | 2 | prose-read-as-code
 novelty.spans.segment | wsquote:space_nbsp:fence_tilde | 3 | prose-read-as-code
 
 # novelty.spans.segment | prose-read-as-code | wsnested_tab: 2 rows
+# open: #1812 (a tab between nested quote markers).
 novelty.spans.segment | wsnested:tab_second_line:fence3 | 5 | prose-read-as-code
 novelty.spans.segment | wsnested:tab_second_line:fence_tilde | 4 | prose-read-as-code
 
@@ -472,6 +478,7 @@ repos.l0.markdown.split | quote_in_bullet:fence_unclosed | 2 | fence-line-missed
 repos.l0.markdown.split | quote_in_bullet:fence_unclosed | 3 | fence-line-missed
 
 # repos.l0.markdown.split | fence-line-missed | wsnested_tab: 6 rows
+# open: #1812 (a tab between nested quote markers).
 repos.l0.markdown.split | wsnested:tab_between:fence3 | 2 | fence-line-missed
 repos.l0.markdown.split | wsnested:tab_between:fence3 | 3 | fence-line-missed
 repos.l0.markdown.split | wsnested:tab_between:fence_tilde | 2 | fence-line-missed
@@ -495,6 +502,7 @@ repos.l0.markdown.split | wsclose:top_tab:fence_tilde | 3 | fence-line-missed
 repos.l0.markdown.split | wsclose:top_tab:fence_tilde | 4 | fence-line-missed
 
 # repos.l0.markdown.split | fence-line-missed | wsclose_nbsp_after: 12 rows
+# open: #1812 (a no-break space after the closing run).
 repos.l0.markdown.split | wsclose:nested_nbsp_after:fence3 | 4 | fence-line-missed
 repos.l0.markdown.split | wsclose:nested_nbsp_after:fence3 | 5 | fence-line-missed
 repos.l0.markdown.split | wsclose:nested_nbsp_after:fence_tilde | 3 | fence-line-missed
@@ -542,15 +550,18 @@ repos.l0.markdown.split | wsindent:tab:fence3 | 3 | not-fenced-read-as-fenced
 repos.l0.markdown.split | wsindent:tab:fence_tilde | 2 | not-fenced-read-as-fenced
 
 # repos.l0.markdown.split | not-fenced-read-as-fenced | wsindent_nbsp: 3 rows
+# open: #1812 (a no-break space before the fence run).
 repos.l0.markdown.split | wsindent:nbsp:fence3 | 2 | not-fenced-read-as-fenced
 repos.l0.markdown.split | wsindent:nbsp:fence3 | 3 | not-fenced-read-as-fenced
 repos.l0.markdown.split | wsindent:nbsp:fence_tilde | 2 | not-fenced-read-as-fenced
 
 # repos.l0.markdown.split | not-fenced-read-as-fenced | wsquote_nbsp: 3 rows
+# open: #1812 (a no-break space after the quote marker).
 repos.l0.markdown.split | wsquote:space_nbsp:fence3 | 2 | not-fenced-read-as-fenced
 repos.l0.markdown.split | wsquote:space_nbsp:fence3 | 3 | not-fenced-read-as-fenced
 repos.l0.markdown.split | wsquote:space_nbsp:fence_tilde | 2 | not-fenced-read-as-fenced
 
 # repos.l0.markdown.split | not-fenced-read-as-fenced | wsnested_tab: 2 rows
+# open: #1812 (a tab between nested quote markers).
 repos.l0.markdown.split | wsnested:tab_second_line:fence3 | 5 | not-fenced-read-as-fenced
 repos.l0.markdown.split | wsnested:tab_second_line:fence_tilde | 4 | not-fenced-read-as-fenced
