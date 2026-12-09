@@ -37,25 +37,31 @@ def _call_name(c: ast.Call) -> tuple[str, str] | None:
     return None
 
 
-def _handler_names(h: ast.ExceptHandler) -> set[str]:
+def _names_in(expr: ast.AST, tuples: dict[str, ast.AST], seen: frozenset[str] = frozenset()) -> set[str]:
+    """The class names an ``except`` expression lists; a module-level name bound to a tuple is read through."""
     out: set[str] = set()
-    if h.type is None:
-        out.add("BaseException")
-    else:
-        for n in ast.walk(h.type):
-            if isinstance(n, ast.Name):
-                out.add(n.id)
-            elif isinstance(n, ast.Attribute):
-                out.add(n.attr)
+    for n in ast.walk(expr):
+        if isinstance(n, ast.Name):
+            out.add(n.id)
+            if n.id in tuples and n.id not in seen:
+                out |= _names_in(tuples[n.id], tuples, seen | {n.id})
+        elif isinstance(n, ast.Attribute):
+            out.add(n.attr)
     return out
+
+
+def _handler_names(h: ast.ExceptHandler, tuples: dict[str, ast.AST] | None = None) -> set[str]:
+    if h.type is None:
+        return {"BaseException"}
+    return _names_in(h.type, tuples or {})
 
 
 # RecursionError and the built-in classes above it: a handler for any of them stops the traceback
 CATCHES_RECURSION = {"RecursionError", "RuntimeError", "Exception", "BaseException"}
 
 
-def _catches_recursion(t: ast.Try) -> bool:
-    return any(CATCHES_RECURSION & _handler_names(h) for h in t.handlers)
+def _catches_recursion(t: ast.Try, tuples: dict[str, ast.AST] | None = None) -> bool:
+    return any(CATCHES_RECURSION & _handler_names(h, tuples) for h in t.handlers)
 
 
 def _runs_now(node: ast.AST) -> list[ast.AST] | None:
@@ -85,6 +91,13 @@ def sites(path: Path) -> list[int]:
     text = path.read_text(encoding="utf-8")
     lines = text.splitlines()
     found: set[int] = set()
+    tree = ast.parse(text)
+    bound = [n.id for n in ast.walk(tree) if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del))]
+    bound += [a.arg for a in ast.walk(tree) if isinstance(a, ast.arg)]
+    # ``ERRORS = (ValueError, RecursionError)``, read through only when the name is bound once in the file: a local
+    # binding of the same name elsewhere may be the tuple a handler really sees
+    tuples = {t.id: stmt.value for stmt in tree.body if isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Tuple)
+              for t in stmt.targets if isinstance(t, ast.Name) and bound.count(t.id) == 1}
 
     def visit(node: ast.AST, in_try: bool, protected: bool) -> None:
         if isinstance(node, ast.Call) and _call_name(node) in PARSERS and in_try and not protected \
@@ -98,7 +111,7 @@ def sites(path: Path) -> list[int]:
                 visit(part, False, False)
             return
         if isinstance(node, (ast.Try, ast.TryStar)):
-            inner = protected or _catches_recursion(node)
+            inner = protected or _catches_recursion(node, tuples)
             for stmt in node.body:
                 visit(stmt, True, inner)
             for part in (*node.handlers, *node.orelse, *node.finalbody):
@@ -107,7 +120,7 @@ def sites(path: Path) -> list[int]:
         for child in ast.iter_child_nodes(node):
             visit(child, in_try, protected)
 
-    visit(ast.parse(text), False, False)
+    visit(tree, False, False)
     return sorted(found)
 
 

@@ -117,6 +117,14 @@ def test_check_fails_when_the_branch_raised_its_baseline_against_the_base(tmp_pa
     ("try:\n    def f():\n        json.loads(s)\nexcept RecursionError:\n    pass\n", []),
     ("try:\n    json.loads(s)  # deep-ok: our own cache\nexcept ValueError:\n    pass\n", []),
     ("try:\n    json.loads(s)\nexcept BaseException:\n    pass\n", []),
+    # a module-level tuple of classes is read through: protected only while it lists RecursionError
+    ("E = (ValueError, RecursionError)\ntry:\n    json.loads(s)\nexcept E:\n    pass\n", []),
+    # a local binding of the same name may be what the handler sees: not read through
+    ("E = (ValueError, RecursionError)\ndef f(s):\n    E = (ValueError,)\n    try:\n        json.loads(s)\n"
+     "    except E:\n        pass\n", [5]),
+    ("E = (ValueError, RecursionError)\ndef f(s, E):\n    try:\n        json.loads(s)\n    except E:\n"
+     "        pass\n", [4]),
+    ("E = (ValueError, KeyError)\ntry:\n    json.loads(s)\nexcept E:\n    pass\n", [3]),
 ])
 def test_deep_parse_sites(tmp_path, src, expected):
     assert deep.sites(_write(tmp_path / "m.py", src)) == expected
