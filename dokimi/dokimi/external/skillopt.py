@@ -41,12 +41,19 @@ class Example(TypedDict):
     score: float
 
 
-class RejectedPatch(InputError):
+class UnusableProposal(InputError):
+    """A paid reply that cannot supply a candidate body."""
+
+    def __init__(self, reason: str, usage: UsageRecord) -> None:
+        super().__init__(reason)
+        self.usage = usage
+
+
+class RejectedPatch(UnusableProposal):
     """A paid proposal whose edits cannot all be applied to the seed."""
 
     def __init__(self, usage: UsageRecord) -> None:
-        super().__init__("SkillOpt could not apply every edit")
-        self.usage = usage
+        super().__init__("SkillOpt could not apply every edit", usage)
 
 
 class FailedEvaluation(InputError):
@@ -130,13 +137,18 @@ def _reflect(python: Path, model: LLM, body: str, examples: list[Example],
         raise InputError("SkillOpt prompt exceeds the input budget or is invalid; reduce --max-examples")
     reply = model.complete(user, system=system)
     if reply.truncated or not reply.text or not reply.text.strip():
-        raise InputError("Optimizer reply was empty or truncated; check --max-output-tokens")
+        raise UnusableProposal("Optimizer reply was empty or truncated; check --max-output-tokens", reply.usage)
     result = _worker(python, {**request, "response": reply.text})
+    if reason := result.get("invalid_reply"):
+        raise UnusableProposal(reason, reply.usage)
     edited, statuses = result.get("body"), result.get("statuses")
     if (not isinstance(edited, str) or not isinstance(statuses, list) or len(statuses) > budget
             or not all(isinstance(status, str) and status in _APPLIED for status in statuses)):
         raise RejectedPatch(reply.usage)
-    validate_body(edited)
+    try:
+        validate_body(edited)
+    except InputError as exc:
+        raise UnusableProposal(str(exc), reply.usage) from exc
     return edited, statuses, reply.usage
 
 

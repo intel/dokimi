@@ -141,7 +141,7 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
         failures.sort(key=lambda example: (example["score"], example["id"]))
         try:
             updated, _, usage = skillopt._reflect(python, model, body, failures, config.edit_budget)
-        except skillopt.RejectedPatch as exc:
+        except skillopt.UnusableProposal as exc:
             updated, usage = body, exc.usage
             rejected_patches += 1
         spend.add(usage)

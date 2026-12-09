@@ -68,6 +68,45 @@ def mock_gepa(optimize):
     )
 
 
+@pytest.mark.parametrize("failure", ["truncated", "empty", "parse", "invalid_patch", "oversized"])
+def test_hybrid_keeps_parent_and_usage_for_unusable_reply(setup, monkeypatch, failure):
+    seed, config, out = setup
+
+    def analyze(body, items, directory, edit_budget):
+        response, _ = analyst.chat_optimizer(system="system", user="propose changes")
+        if response == "parse":
+            return None
+        return {"patch": None if response == "invalid_patch" else {"edits": []}}
+
+    analyst = SimpleNamespace(run_error_analyst_minibatch=analyze)
+    modules = {"skillopt": SimpleNamespace(__version__="0.2.0"), "skillopt.gradient.reflect": analyst,
+               "skillopt.optimizer.skill": SimpleNamespace(apply_patch_with_report=lambda *_: ("x" * 12_001, []))}
+    monkeypatch.setattr(skillopt.skillopt_worker, "import_module", modules.__getitem__)
+
+    def worker(*args, input, **kwargs):
+        raw = skillopt.skillopt_worker.reflect(json.loads(input))
+        return skillopt.process.Completed(("python",), 0, json.dumps(raw).encode())
+
+    monkeypatch.setattr(skillopt.process, "run", worker)
+
+    def optimize(*, seed_candidate, config, **kwargs):
+        evidence = {"id": "train1", "question": "Q", "answer": "A", "score": 70, "feedback": "F"}
+        proposal = config.reflection.custom_candidate_proposer({"skill": seed_candidate},
+                                                              {"skill": [{"dokimi": evidence}]}, ["skill"])
+        assert proposal == {"skill": seed_candidate}
+        return SimpleNamespace(best_candidate=seed_candidate, best_idx=0, val_aggregate_scores=[0.7],
+                               total_metric_calls=2, candidates=[seed_candidate])
+
+    monkeypatch.setattr(skill_search, "_gepa", lambda: mock_gepa(optimize))
+    usage = UsageRecord(total_tokens=13, cost_usd=0.014, truncated=failure == "truncated")
+    reply = llm.Reply(" " if failure == "empty" else failure, usage)
+    with llm.use_adapter(llm.FakeAdapter(reply)):
+        changed, spend = skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"),
+                                            replace(config, skillopt_python=Path(sys.executable)))
+    assert not changed and spend.calls == 1 and spend.total_tokens == 13 and spend.usd == 0.014
+    assert "Inapplicable SkillOpt patches: 1" in (out / "proposal.md").read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize(("failure", "reason"), [
     ("truncated", "truncated"), ("answer_error", "answer"), ("judge_error", "judgment"),
     ("incomplete", "judgment"), ("invalid_score", "aggregate"),

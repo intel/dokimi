@@ -50,13 +50,15 @@ def reflect(request: dict[str, Any]) -> dict[str, Any]:
         result = analyst.run_error_analyst_minibatch(
             request["body"], items, directory, edit_budget=request["edit_budget"],
         )
-    if result is None or not prompt:
+    if not prompt:
         return {"error": "SkillOpt could not interpret the proposal"}
     if response is None:
         return {"version": VERSION, **prompt}
-    patch = result["patch"]
+    if result is None:
+        return {"version": VERSION, "invalid_reply": "SkillOpt could not interpret the proposal"}
+    patch = result.get("patch")
     if not isinstance(patch, dict) or not isinstance(patch.get("edits"), list):
-        return {"error": "SkillOpt returned an invalid patch"}
+        return {"version": VERSION, "invalid_reply": "SkillOpt returned an invalid patch"}
     body, edit_reports = patcher.apply_patch_with_report(request["body"], patch)
     return {"version": VERSION, "body": body, "statuses": [edit["status"] for edit in edit_reports]}
 
