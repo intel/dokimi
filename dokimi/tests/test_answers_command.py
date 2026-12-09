@@ -233,6 +233,21 @@ def test_generate_writes_answers_to_output_path(tmp_path, monkeypatch, capsys,
     assert not list(tmp_path.glob("*.partial.json"))  # the checkpoint is dropped once the file is saved
 
 
+@pytest.mark.parametrize("debug", [True, False])
+def test_debug_retrieval_writes_the_docs_arms_retrieval_counts(tmp_path, monkeypatch, debug):
+    _stub_generate(monkeypatch, tmp_path)
+    out = tmp_path / "out.json"
+
+    answers.cmd_answers_generate(_args(output=str(out), debug_retrieval=debug, rerank_threshold=0.0))
+
+    metas = [r["with_docs"].get("retrieval_metadata") for r in _read(out)["answers"]]
+    if not debug:
+        assert metas == [None, None]
+        return
+    # one doc came back per question and passed the rerank: no fallback
+    assert [(m["raw_count"], m["after_rerank"], m["fallback_triggered"]) for m in metas] == [(1, 1, False)] * 2
+
+
 def test_doc_source_none_asks_the_baseline_without_a_doc_client(tmp_path, monkeypatch, capsys):
     calls = _stub_generate(monkeypatch, tmp_path)
 
