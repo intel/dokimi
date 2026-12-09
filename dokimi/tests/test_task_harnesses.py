@@ -781,7 +781,7 @@ def test_an_arm_that_hangs_is_not_scored_above_one_that_fails_fast(tmp_path):
     import sys
 
     root = tmp_path / "tasks"
-    for name, timeout in (("easy-1", 60), ("hard-1", 1)):  # only the hang is timed: the easy agent exits at once
+    for name, timeout in (("easy-1", 60), ("hard-1", 1)):  # the fast arm exits inside hard-1's 1 s
         task = root / name
         task.mkdir(parents=True)
         (task / "instruction.md").write_text("x", encoding="utf-8")
