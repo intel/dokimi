@@ -19,6 +19,7 @@ import json
 import logging
 import re
 import statistics
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -223,6 +224,21 @@ class JudgeConfig:
     temperature: Optional[float] = None
     seed: Optional[int] = None
     unsupported_seed: Optional[int] = field(default=None, init=False)
+    #: Which sample of its request this panelist is: 0, or k for the k-th earlier panelist with the same one.
+    draw: int = field(default=0, init=False)
+
+
+def _with_draws(configs: List[JudgeConfig]) -> List[JudgeConfig]:
+    """Number the panelists that send one request (role, provider, model, sampling) as its samples 0, 1, ...
+
+    Without it they share a response-cache entry, and a rerun replays one reply as all of their votes.
+    """
+    seen: Counter = Counter()
+    for config in configs:
+        request = (config.role, config.provider, config.model, config.temperature, config.seed)
+        config.draw = seen[request]
+        seen[request] += 1
+    return configs
 
 
 def _checked_config(config: JudgeConfig) -> JudgeConfig:
@@ -251,7 +267,7 @@ class JudgePanel:
                        temperature=temperature, seed=seed)
             for role in DEFAULT_PANEL
         ]
-        self.judges = [_checked_config(config) for config in roster]
+        self.judges = _with_draws([_checked_config(config) for config in roster])
         self.concurrency = concurrency
 
     @property
@@ -343,7 +359,7 @@ class JudgePanel:
         try:
             # An unparseable reply is redrawn, as the single judge's is, rather than losing this role's vote.
             data, scores = grade(send, prompt, parse, pinned=is_pinned(config.temperature, config.seed),
-                                 usage=None, label=f"Judge '{config.role}' reply")
+                                 usage=None, label=f"Judge '{config.role}' reply", draw=config.draw)
             if asking:  # no figures to check in a clarifying question; the ask aggregate is Python's
                 return JudgeVote(
                     role=config.role, model=config.model, provider=config.provider,
