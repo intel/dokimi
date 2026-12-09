@@ -95,10 +95,11 @@ def test_a_run_of_double_stars_matches_no_empty_path(tmp_path: Path, monkeypatch
     (tmp_path / "empty" / ".keep").unlink()
     os.symlink(tmp_path / "pkg", tmp_path / "link")
     monkeypatch.chdir(tmp_path)
-    assert "" not in expand(pattern)
-    assert expand(pattern) == sorted(set(glob.glob(pattern, recursive=True)))
+    got = expand(pattern)
+    assert "" not in got
+    assert got == sorted(set(glob.glob(pattern, recursive=True)))
     if pattern == "**/**":
-        assert expand(pattern) == ["empty", "empty/", "link", "link/", "link/a.py", "pkg", "pkg/", "pkg/a.py", "x.py"]
+        assert got == ["empty", "empty/", "link", "link/", "link/a.py", "pkg", "pkg/", "pkg/a.py", "x.py"]
 
 
 def test_a_link_that_loops_or_dangles_is_no_directory_and_lists_nothing(tmp_path: Path):
