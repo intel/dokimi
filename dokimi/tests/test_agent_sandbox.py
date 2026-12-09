@@ -38,6 +38,7 @@ from dokimi.harnesses.docker_solver import _host_plugin_dir
 from dokimi.harnesses.registry import create_harness
 from dokimi.process import reply
 from docker_cli_fake import DockerCLI
+from tests.loader_path import LOADER_VARS, needs_the_loader_path, posix_stand_in
 from tests.test_process import _fire_timeout_once_written
 from tests.waiting import poll_until
 
@@ -354,6 +355,8 @@ def test_claude_solve_runs_in_scratch_with_sealed_env(tmp_path, monkeypatch, arm
     task = load_task(_content_checkout(tmp_path))
     skill = tmp_path / "content" / "skills" / "demo"
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_secret")
+    for name in LOADER_VARS:  # a setup-python interpreter the agent's Bash tool starts needs them (#1616)
+        monkeypatch.setenv(name, "/opt/python/lib")
     config = Path(sandbox.os.environ["CLAUDE_CONFIG_DIR"])
     config.mkdir(parents=True, exist_ok=True)
     (config / "settings.json").write_text(json.dumps({"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}}),
@@ -387,6 +390,7 @@ def test_claude_solve_runs_in_scratch_with_sealed_env(tmp_path, monkeypatch, arm
     assert seen["env"]["HOME"] == str(cwd.parent / "home")
     assert "GITHUB_TOKEN" not in seen["env"]
     assert seen["env"]["CLAUDE_CODE_USE_BEDROCK"] == "1"  # the operator's settings env block
+    assert [seen["env"][name] for name in LOADER_VARS] == ["/opt/python/lib"] * 2
     assert "--tools" in seen["cmd"] and "--allowedTools" not in seen["cmd"]
     # The skill is a plugin beside the work tree, never inside it.
     assert seen["skill_seen"] is True and seen["manifest"]["name"] == "demo"
@@ -697,7 +701,7 @@ def test_registry_rejects_a_missing_or_empty_skill_path(harness):
 
 def test_a_probe_timeout_kills_the_hung_child_not_only_the_shell(tmp_path, monkeypatch):
     pid_file = tmp_path / "child.pid"
-    # Plain sh and sleep: the probe env has no LD_LIBRARY_PATH, so a toolcache python may not start.
+    # Plain sh and sleep: a child of the probe's shell writes its pid and hangs.
     monkeypatch.setattr(sandbox, "_PROBE_SH", 'sh -c \'echo $$ > "$DOKIMI_PID"; exec sleep 60\' & wait')
     _fire_timeout_once_written(monkeypatch, pid_file)  # the timeout fires once the child has written its pid
     ws = AgentWorkspace.create()
@@ -919,6 +923,21 @@ def test_run_probe_timeout_raises_and_runs_with_exactly_the_agent_env(tmp_path, 
     assert call.argv[:2] == ("sh", "-c") and call.timeout == 5 and call.cwd == ws.work
     assert "DOKIMI_TEST_ONLY_TOKEN" not in call.env and call.env["PATH"] == "/usr/bin:/bin"
     assert "PARENT_ONLY_SECRET" not in call.env
+
+
+@posix_stand_in
+def test_the_probes_python_fallbacks_start_a_python_that_needs_the_loader_path(tmp_path):
+    # without curl, wget and getent the probe fetches and resolves with python3, which the host agent runs too (#1616)
+    lib, bindir = str(tmp_path / "lib"), tmp_path / "bin"
+    needs_the_loader_path(bindir / "python3", lib, "exit 0")
+    for name in ("sh", "dirname"):  # dirname ends the probe's walk up from its cwd
+        (bindir / name).symlink_to(shutil.which(name, path="/usr/bin:/bin"))
+    ws = AgentWorkspace.create()
+    try:
+        result = run_probe(ws, {"PATH": str(bindir), **dict.fromkeys(LOADER_VARS, lib)}, url=_CLOSED_URL, timeout=30)
+    finally:
+        ws.cleanup()
+    assert result["network"] == result["dns"] == "open"
 
 
 def test_missing_raw_socket_tools_cannot_certify_network_closed(tmp_path):

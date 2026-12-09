@@ -1,0 +1,3 @@
+### Fixed
+
+- **A BenchFlow rollout whose `result.json` is a dangling or looping link is named as a result that cannot be read.** The cell's `metrics.error` was `benchflow: cannot list <job>/<trial>/result.json: No such file or directory`, a listing error naming a file the listing had found, and the lookup returned no rollout at all, so the other rollouts under the jobs directory were dropped with it. The link is now listed, ordered by its own time, and a cell that reads it gives `benchflow: cannot read <job>/<trial>/result.json: <reason>`; any `result.json` that cannot be opened gets the same message in place of `BenchFlow result.json has no rewards.reward`. A link to a directory or to a file is listed as before ([#1671](https://github.com/intel/dokimi/issues/1671)).
