@@ -16,7 +16,6 @@ import pytest
 import yaml
 
 from dokimi import process
-
 from dokimi.repos import container as container_mod
 from dokimi.repos.container import CONTENT_DIR, GRADERS_DIR, SOURCE_DIR, ContainerError, ContainerResult
 from dokimi.repos.graders import HOST_DIR, builtin_name, main, review
@@ -407,7 +406,7 @@ def test_repo_validate_finds_a_builtin_task_without_its_data_file_or_a_wrong_nam
     root = _repo(tmp_path, {"nodata": {**REVIEW, "grader": "dokimi:review_seeds"},  # no manifest.json
                             "typo": {**REVIEW, "grader": "dokimi:review_seed"}})
     args = cli_parser().parse_args(["eval", "check", "--schema-only", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml",
-                                      "--cache-dir", str(tmp_path / "caches"), "--json"])
+                                    "--cache-dir", str(tmp_path / "caches"), "--json"])
     with pytest.raises(SystemExit):
         args.func(args)
     errors = json.loads(capsys.readouterr().out)["data"]["errors"]
@@ -643,7 +642,7 @@ def test_entry_point_handles_halt_without_invalidating_an_active_grader_mount(tm
 def test_a_replay_window_that_is_not_a_positive_number_is_an_authoring_error(tmp_path, capsys):
     root = _repo(tmp_path, {"replay_mul": {**TASKS["replay_mul"], "window": "5"}})  # its gold.json is in DATA
     args = cli_parser().parse_args(["eval", "check", "--schema-only", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml",
-                                      "--cache-dir", str(tmp_path / "caches"), "--json"])
+                                    "--cache-dir", str(tmp_path / "caches"), "--json"])
     with pytest.raises(SystemExit):
         args.func(args)
     errors = json.loads(capsys.readouterr().out)["data"]["errors"]
@@ -673,7 +672,7 @@ def test_a_replay_window_is_checked_only_for_replay_and_defaults_to_five(tmp_pat
     git(root, "add", "-A")
     git(root, "commit", "-qm", "window cases")
     args = cli_parser().parse_args(["eval", "check", "--schema-only", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml",
-                                      "--cache-dir", str(tmp_path / "caches"), "--json"])
+                                    "--cache-dir", str(tmp_path / "caches"), "--json"])
     try:
         args.func(args)
     except SystemExit:
@@ -741,7 +740,7 @@ def _commit_manifest_without_entry_points(root, drop=()):
 
 def _schema_errors(root, tmp_path, capsys):
     args = cli_parser().parse_args(["eval", "check", "--schema-only", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml",
-                                      "--cache-dir", str(tmp_path / "caches"), "--json"])
+                                    "--cache-dir", str(tmp_path / "caches"), "--json"])
     exit_code = 0
     try:
         args.func(args)
