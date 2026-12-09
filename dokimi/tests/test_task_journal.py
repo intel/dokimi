@@ -169,3 +169,26 @@ def test_undeclared_and_unsupported_submission(suite):
     task.environment["workdir"] = "/other"
     with pytest.raises(InputError, match="workdir"):
         declared_files(task)
+
+
+def test_resume_after_network_exhaustion_includes_already_scored_later_cells(suite, monkeypatch):
+    from dokimi.harnesses.models import DockerAddressPoolExhausted
+
+    suite.journal = TaskJournal.open(suite)
+    calls = []
+    def solve(self, task, *, output_dir, **kwargs):
+        calls.append(output_dir)
+        if len(calls) == 1:
+            raise RuntimeError("temporary setup failure")
+        if len(calls) == 4:
+            raise DockerAddressPoolExhausted("no networks available")
+        return HarnessResult(self.harness_id, task.name, [], 0, .5, 1, True, output_dir=str(output_dir))
+
+    monkeypatch.setattr(DockerSolverHarness, "run", solve)
+    first = suite.run()
+    assert [r["reward"] for r in first["results"]] == [None, 1, 1]
+    again = suite.run()
+    assert len(calls) == 4
+    assert again["results"][0]["metrics"]["setup_error_code"] == DockerAddressPoolExhausted.code
+    assert again["results"][1:] == first["results"][1:]
+    assert not again.get("unattempted")
