@@ -19,6 +19,8 @@ from typing import Dict, List, Optional
 
 import yaml
 
+from dokimi.registry import lookup_key
+
 logger = logging.getLogger(__name__)
 
 # Default registry bundled with the package
@@ -93,11 +95,7 @@ class IntentRegistry:
 
     def get(self, key: str) -> IntentDomain:
         """Return domain by key (case-insensitive). Raises KeyError if not found."""
-        domain = self._domains.get(key.lower())
-        if domain is None:
-            available = ", ".join(sorted(self._domains))
-            raise KeyError(f"Intent domain '{key}' not found. Available: {available}")
-        return domain
+        return lookup_key(self._domains, key, "Intent domain '{key}' not found")
 
     def list(self) -> List[IntentDomain]:
         return list(self._domains.values())
