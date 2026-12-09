@@ -68,6 +68,28 @@ def mock_gepa(optimize):
     )
 
 
+def test_search_scores_ask_validation_case(setup, monkeypatch):
+    seed, config, out = setup
+    config.validation.write_text(json.dumps({"questions": [
+        {"id": "ask", "text": "Which version?", "expected_outcome": "ask"},
+    ]}), encoding="utf-8")
+
+    def judged_ask(config, specs, questions):
+        raw = mock_arms(config, specs, questions)
+        raw["answers"][0]["expected_outcome"] = questions[0]["expected_outcome"]
+        return raw
+
+    def optimize(*, seed_candidate, batch_evaluator, valset, **kwargs):
+        assert batch_evaluator([(seed_candidate, valset[0])]) == [(0.7, {})]
+        return SimpleNamespace(best_candidate=seed_candidate, best_idx=0, val_aggregate_scores=[0.7],
+                               total_metric_calls=1, candidates=[seed_candidate])
+
+    monkeypatch.setattr(skill_search, "run_arms", judged_ask)
+    monkeypatch.setattr(skill_search, "_gepa", lambda: mock_gepa(optimize))
+    changed, spend = skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config)
+    assert not changed and spend.calls == 2
+
+
 @pytest.mark.parametrize("hybrid", [False, True])
 def test_search_reuses_dokimi_judge_and_saves_validation_winner(setup, monkeypatch, hybrid):
     seed, config, out = setup

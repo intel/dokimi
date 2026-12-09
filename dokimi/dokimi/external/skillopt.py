@@ -59,8 +59,6 @@ def _example(row: records.Record, arm: str, context_hash: str, *, include_passin
     if (not isinstance(metadata, dict) or metadata.get("arm_kind") != "skill"
             or metadata.get("skill_truncated") is not False or metadata.get("skill_context_sha256") != context_hash):
         raise InputError(f"--training question {row.key!r} must use the exact untruncated seed; rerun `arms run`")
-    if row.expected_outcome != records.ANSWER or not row.question_text.strip():
-        raise InputError(f"--training question {row.key!r} must be an answer task with nonempty question text")
     aggregate = score.aggregate
     if aggregate is None or not math.isfinite(aggregate) or not 0 <= aggregate <= 100:
         raise InputError(f"--training question {row.key!r} has an invalid aggregate score")
@@ -83,6 +81,8 @@ def _training(training: Path, skill: Skill, max_examples: int, *,
     context_hash = digest_text(skill.as_context())
     failures = []
     for row in run:
+        if row.expected_outcome != records.ANSWER or not row.question_text.strip():
+            raise InputError(f"--training question {row.key!r} must be an answer task with nonempty question text")
         example = _example(row, arm, context_hash)
         if example is not None:
             failures.append(example)
