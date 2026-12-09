@@ -355,3 +355,28 @@ def test_agent_run_v1_accepts_preexisting_component_annotations(tmp_path):
     artifact.write_text(json.dumps(legacy), encoding="utf-8")
 
     assert load_artifact("agent_run", artifact)["sessions"][0]["component"] == 42
+
+
+def test_empty_component_cannot_select_an_unscoped_card(tmp_path, monkeypatch, capsys):
+    agents = _replayed_agents(tmp_path)
+    data = load_artifact("agent_run", agents)
+    data["sessions"][0]["component"] = ""
+    save_artifact("agent_run", data, agents)
+
+    with pytest.raises(SystemExit) as error:
+        _cli_card(tmp_path, monkeypatch, "--agents", str(agents), "--component", "", profile="sklearnex")
+
+    assert error.value.code == 2
+    assert "component label must be non-empty" in capsys.readouterr().err
+
+
+def test_pilot_can_display_historical_choice_without_a_green_release():
+    scan = _search(True)
+    scan["scores"]["training"] = scan["scores"]["web"]
+    scan["scores"]["web"] = {**scan["scores"]["web"], "status": "NOT RUN", "choice": None}
+    ready = _ready(Evidence(scan, "choice.json"))
+
+    card = build(replace(ready, pilot=True))
+
+    assert card["choice"] == 10
+    assert card["release"] == "YELLOW"

@@ -72,7 +72,7 @@ def build(inputs: Inputs) -> dict[str, Any]:
         if rows[n - 1]["status"] == "NOT RUN":
             _apply(rows, n, status, measurement, record)
     selected_choice = choice["web"] if choice["web"] is not None or not inputs.pilot else choice["training"]
-    release = _release_flag(rows, selected_choice)
+    release = _release_flag(rows, choice["web"])
     level = _level(rows)
     badge = _badge(level, release, usage, selected_choice)
     return {

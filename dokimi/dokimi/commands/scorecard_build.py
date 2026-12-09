@@ -81,6 +81,8 @@ def _new_output(path: Path) -> None:
 def _build(args: Namespace) -> None:
     from dokimi.scorecard.build import build, markdown
 
+    if args.component == "":
+        raise InputError("component label must be non-empty")
     try:
         inputs = _pilot(args) if args.pilot else _recorded(args)
         data = build(inputs)
