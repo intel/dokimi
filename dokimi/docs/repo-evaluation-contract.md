@@ -2728,7 +2728,17 @@ the `dokimi:typecheck` grader above.
 `eval check` and `repo run` need docker. Both export `eval_dir` from the
 eval tree to `<out>/_eval/content`, and build the image from the eval tree
 without its tasks directory (tag `dokimi/<id>:<sha>`) unless
-`--image` names one. Cache directories default to
+`--image` names one. `--container-prefix PREFIX` (default `dokimi`) is the first part of
+each generated container name (`PREFIX-<cell>-<kind>-<hex>`), so callers can identify their
+containers. `--cpus N` passes `docker --cpus N` to each container a run starts. Before building
+the image, Dokimi checks the prefix syntax. An invalid CPU limit is a usage error (exit 2) before
+Dokimi opens the source. The limit must be finite and at least `0.01`. Docker checks the maximum against the daemon's available CPUs when a container starts.
+Cells record the requested cap in `meta.json` (`container_cpus`) and `result.json` (`agent.cpus`).
+A batch pins the cap and refuses a resume with a different limit. An older pin without a cap is uncapped.
+The default `host.min_cpus` of 1 leaves CPU count unconstrained. A fractional `--cpus` limit bounds the
+effective count for higher requirements, so `--cpus 3.5` falls short of a four-CPU requirement even when
+the probed cgroup count rounds up.
+Cache directories default to
 `~/.cache/dokimi/caches/<id>/<name>`; `--cache-root` moves them all and
 `--cache NAME=DIR` points one elsewhere. A `--cache-root` or `--cache NAME=DIR` that is a regular file or
 below one (checked before a remote source is cloned), or a `--cache-root` that holds a regular file named after a
