@@ -329,3 +329,18 @@ def test_an_out_dir_in_this_runs_own_directory_is_refused(offline, monkeypatch, 
     assert exit_.value.code == 2
     assert "is in a run directory" in capsys.readouterr().err
     assert not (offline / "runs").exists()
+
+
+def test_a_library_named_twice_in_a_batch_runs_once(offline, monkeypatch):
+    """docs/run-directories.md: "a library named twice in --libraries runs once": one plan cell per id, and
+    a batch whose libraries all ran is complete."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "twice")
+    monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "_read_question_inputs", lambda self: None)
+    monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "_questions_step",
+                        lambda self, personas, reused, results: (list(TWO), False))
+    _benchmark(monkeypatch, "batch", "--libraries", "first, first,second", "--out-dir", "work")
+
+    record, plan, result = _ended(offline / "runs" / "twice")
+    assert [(c["task"], c["arm"]) for c in plan["cells"]] == [
+        ("first", "baseline"), ("first", "docs"), ("second", "baseline"), ("second", "docs")]
+    assert plan["budget"] == {"cells": 4} and record["status"] == "complete"

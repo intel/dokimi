@@ -547,7 +547,8 @@ def cmd_benchmark_batch(args: argparse.Namespace) -> None:
     if args.all_libraries or not args.libraries:
         entries = registry.list()
     else:
-        keys = [k.strip() for k in args.libraries.split(",") if k.strip()]
+        # a key named twice runs once: a plan's cell ids are unique (docs/run-directories.md)
+        keys = list(dict.fromkeys(k.strip() for k in args.libraries.split(",") if k.strip()))
         entries = []
         for k in keys:
             try:
