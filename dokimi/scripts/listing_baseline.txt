@@ -16,7 +16,7 @@ dokimi/commands/arms_reps.py | refuse_stale_reps | bug: #1783, in an `--out` dir
 dokimi/commands/catalog_eval.py | _checker | benign (package directory): hashes dokimi's own installed package
 dokimi/commands/subjects.py | _record_product | benign (own directory): lists the cells directory that the same command's matrix run wrote
 dokimi/commands/subjects.py | _record_product | benign (own directory): lists the product directory that the same command's matrix run wrote
-dokimi/digest.py | _entries | bug: #1782, the non-strict mode of `tree_digest` leaves out a directory it cannot list, by its docstring; `catalog novelty` uses it for a skill's identity, so a resumed run keeps a stale row
+dokimi/digest.py | walk_entries | bug: #1782, the non-strict mode of `tree_digest` leaves out a directory it cannot list, by its docstring; `catalog novelty` uses it for a skill's identity, so a resumed run keeps a stale row
 dokimi/harnesses/benchflow.py | remove_rollout_containers | benign (no result changes): the fallback only skips a best-effort container cleanup, and the cell's error already says the directory cannot be listed
 dokimi/harnesses/verifier_reward.py | _remove_tree | handled: the walk only makes directories writable before the removal, and `_remove_tree` raises when the tree is still there
 dokimi/repos/graders/__init__.py | graders_digest | benign (package directory): hashes the built-in grader sources of the package
