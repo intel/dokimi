@@ -9,6 +9,7 @@ import argparse
 from contextlib import suppress
 import json
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -266,7 +267,11 @@ def _is_saved(path: Path) -> bool:
     """Whether a matrix cell saved ``path``, and can be read. A file the user cannot stat or open is a refusal
     naming it, not a traceback; opening it here keeps that refusal ahead of any run.json write for the product."""
     try:
-        if not path.is_file():
+        try:
+            mode = path.stat().st_mode  # Path.is_file() suppresses permission errors on Python 3.14.
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        if not stat.S_ISREG(mode):
             return False
         with path.open("rb"):  # a file mode 000 is stat-able but not readable
             return True
