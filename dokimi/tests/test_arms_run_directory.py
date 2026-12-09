@@ -125,6 +125,24 @@ def test_the_plan_pins_the_arms_content_and_the_questions(calls, tmp_path, monke
     assert (first["grader"]["id"], first["harnesses"], first["varied_variable"]) == ("unjudged", ["arms-runner"], "context")
 
 
+@pytest.mark.parametrize("source", ["local", "okf"])
+def test_the_plan_pins_a_doc_source_by_its_files(source, tmp_path, monkeypatch):
+    """docs/run-directories.md: each arm spec is "pinned by the digest of the content it reads": the
+    files of an okf: bundle as those of a local: directory."""
+    from dokimi.runs.arms_plan import arms_plan
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "d").mkdir()
+    spec = f"docs:{source}:./d"
+
+    def fingerprint(text: str) -> str:
+        (tmp_path / "d" / "a.md").write_text(text, encoding="utf-8")
+        plan = arms_plan(specs=[spec], questions="q.json", product="p", cells=[], harnesses=[], judge=None)
+        return plan["subjects"][0]["fingerprint"]
+
+    assert fingerprint("old") != fingerprint("new")
+
+
 def test_name_names_the_directory_and_out_gets_copies(calls, tmp_path, monkeypatch):
     """docs/run-directories.md: "<runs root>/NAME with --name NAME"; "--out FILE and --out-md FILE also get
     copies ... --out alone puts the report's copy beside it, as .md"."""

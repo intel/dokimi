@@ -5,3 +5,7 @@
 ### Changed
 
 - **`arms run` and `arms matrix-run` no longer write to `results/arms/` by default.** The default `results/arms/<product>.{json,md}` of `arms run` and `results/arms/<product>-matrix/` of `arms matrix-run` are gone: the output is in the run directory, and `--out` / `--out-md` are copies written only when given. A script that reads a fixed path passes `--out FILE` (and `--out-md FILE`). `arms matrix-run --out-dir DIR` is now the run directory, which must be new or empty (exit 2 otherwise): give each run a new `--out-dir`, or a `--name`. The `--reps` refusals of leftover `.rep<k>` files beside `--out` are gone, since the repetitions are in the run directory ([#94](https://github.com/intel/dokimi/issues/94)).
+
+### Fixed
+
+- **An `okf:` doc source is pinned by its files.** The fingerprint of an arm spec such as `docs:okf:./bundle`, in a run's `plan.v1.json` and in a subject scorecard's `baseline_digest`, now changes when a file in the bundle does, as it does for a `local:` directory; it was the digest of the spec's text alone ([#94](https://github.com/intel/dokimi/issues/94)).
