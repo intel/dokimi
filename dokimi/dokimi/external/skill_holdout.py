@@ -110,7 +110,7 @@ class Holdout:
         initial = report.read_text(encoding="utf-8")
 
         def record(lines: str) -> None:
-            write_bytes_in_place_or_atomic(report, (initial + lines).encode("utf-8"))
+            write_bytes_in_place_or_atomic(report, (initial + lines).encode("utf-8", errors="replace"))
 
         if draft is None:
             record("\n## Held-out evaluation\n\n- Outcome: no candidate\n")
@@ -160,7 +160,9 @@ class Holdout:
         no_skill = _scores(results["seed"], "baseline", ids)
         original = _scores(results["seed"], arm, ids)
         candidate = _scores(results["draft"], arm, ids)
-        frozen += f"- Evaluation usage: {spend.calls} calls, {spend.total_tokens} tokens, {spend.usd} USD\n"
+        dollars = spend.usd
+        frozen += (f"- Evaluation usage: {spend.calls} calls, {spend.total_tokens} tokens, "
+                   f"{dollars if dollars is not None else 'unknown'} USD\n")
         if no_skill is None or original is None or candidate is None:
             record(frozen + "- Outcome: inconclusive (incomplete holdout results)\n")
             return HoldoutResult("inconclusive", spend, evidence)
