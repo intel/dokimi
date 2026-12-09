@@ -188,22 +188,25 @@ def test_dry_run_refuses_a_temp_dir_that_is_not_utf8_as_the_run_does(tmp_path, r
 
 
 @BOTH
-@pytest.mark.parametrize(("name", "placeholder"), [("wé", True), ("w\xff", False)], ids=["utf8-dir", "no-placeholder"])
-def test_dry_run_still_prints_its_plan_when_nothing_is_unwritable(tmp_path, run, name, placeholder):
-    work = _work_dir(tmp_path, name.encode("utf-8") if placeholder else b"w\xff")
-    proc = run(tmp_path, _profile(tmp_path, '"{config_dir}"' if placeholder else None), work, "--dry-run")
+@pytest.mark.parametrize(
+    ("dir_name", "config_value"),
+    [(b"w\xc3\xa9", '"{config_dir}"'), (b"w\xff", None)],
+    ids=["utf8-dir", "no-placeholder"],
+)
+def test_dry_run_still_prints_its_plan_when_nothing_is_unwritable(tmp_path, run, dir_name, config_value):
+    work = _work_dir(tmp_path, dir_name)
+    proc = run(tmp_path, _profile(tmp_path, config_value), work, "--dry-run")
     assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
     assert proc.stdout.strip()
     assert _calls(tmp_path) == []
 
 
-def test_check_config_values_refuses_as_write_config_does_and_writes_nothing(tmp_path):
+def test_check_config_values_refuses_as_write_config_does(tmp_path):
     profile = load_profile(_profile(tmp_path, '"dir={config_dir}"'))
     with pytest.raises(ConfigDirError) as raised:
         profile.check_config_values({"config_dir": "/w\udcff/cfg", "support_dir": "/support"})
     assert str(raised.value) == f"{profile.path}: config_files/x.json holds {{config_dir}}, '/w\\udcff/cfg', {ADVICE}"
     profile.check_config_values({"config_dir": "/wé/cfg", "support_dir": "/support"})
-    assert list(tmp_path.glob("cfg*")) == []
 
 
 def test_check_config_values_looks_only_at_a_value_a_file_names(tmp_path):

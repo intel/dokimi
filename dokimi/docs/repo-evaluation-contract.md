@@ -1580,9 +1580,8 @@ args_if_present:                     # argv added after the "{tools}" element wh
   config file, the placeholder and the directory, after the version command and
   before the sign-in call and any scenario. `--dry-run` of either command
   refuses the same work dir with the same message and exit 2, before any
-  harness call. Pass a `--work-dir` whose name is
-  valid UTF-8; a profile with no placeholder in `config_files` (every built-in
-  one) takes any name.
+  harness call. Pass a `--work-dir` whose name is valid UTF-8; a profile with
+  no placeholder in `config_files` (every built-in one) takes any name.
 - Optional `delegation.none` maps a tool mode to the arguments `repo run
   --delegation none` uses instead, so the agent cannot start a subagent. It
   is an allow-list: list every tool mode the run may use (for `none` and
@@ -1777,10 +1776,12 @@ refuse, with the same message and exit code: a selection that leaves no
 scenario, a receipt that would replace the probe, and the checks of steps 1
 and 2. For those it builds the workspace, in `--work-dir` when given, and
 removes it, `--keep` or not. It also refuses a `--work-dir` whose name the
-profile's `config_files` cannot hold (see the profile-refusal rule above),
-which a run refuses after its version command. A `--work-dir` that is missing, not a directory
-or not writable, and a write the workspace refuses (a full disk), stop a dry
-run and a run alike with a `✗` line naming the directory and exit 1.
+profile's `config_files` cannot hold (see the `config_files` item of the
+harness profile's field list, which says a value using `{config_dir}` is
+refused when the run writes it), which a run refuses after its version
+command. A `--work-dir` that is missing, not a directory or not writable, and
+a write the workspace refuses (a full disk), stop a dry run and a run alike
+with a `✗` line naming the directory and exit 1.
 
 Output: `<out>/reach.json` and `<out>/traces/` (raw stdout and `events.jsonl`
 per scenario). A `traces/` that cannot be listed stops the run before the first
