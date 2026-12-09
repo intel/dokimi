@@ -13,7 +13,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from statistics import mean
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .task_journal import TaskJournal
 
 from dokimi import process
 from dokimi.eval import binary_stats
@@ -51,6 +54,8 @@ class TaskSuiteRunner:
     # Called with each results[] row once its cell ends, so a caller keeps the verdicts of a sweep that stops.
     on_row: Callable[[dict[str, Any]], None] = field(default=lambda row: None, repr=False)
 
+    journal: TaskJournal | None = field(default=None, repr=False)
+
     def validate_harnesses(self) -> None:
         """Build every harness id once; a bad id (e.g. a missing skill path)
         raises ``ValueError`` before any cell has run and been paid for."""
@@ -84,7 +89,7 @@ class TaskSuiteRunner:
                     preflight()
         cells = product(self.tasks, self.harnesses, range(1, repeats + 1))
         for task, harness_id, rep in cells:
-            row = self._run_cell(task, harness_id, rep)
+            row = self._cell_with_receipt(task, harness_id, rep)
             if repeats > 1:
                 row["repeat"] = rep
             rows.append(row)
@@ -92,8 +97,15 @@ class TaskSuiteRunner:
             if row["metrics"].get("setup_error_code") == DockerAddressPoolExhausted.code:
                 break
 
+        unattempted = []
+        for task, harness_id, rep in cells:
+            cached = self.journal.completed(task.name, harness_id, rep) if self.journal else None
+            if cached is None:
+                unattempted.append({"task": task.name, "harness": harness_id, "repeat": rep})
+            else:
+                rows.append(cached)
+                self.on_row(cached)
         summary = summarize_task_results(rows, baseline_harness=self.baseline_harness)
-        unattempted = [{"task": t.name, "harness": h, "repeat": r} for t, h, r in cells]
         return {
             **({"unattempted": unattempted} if unattempted else {}),
             "schema_version": "task_runs.v1",
@@ -107,7 +119,21 @@ class TaskSuiteRunner:
             "summary": summary,
         }
 
-    def _run_cell(self, task: TaskSpec, harness_id: str, rep: int) -> dict[str, Any]:
+    def _cell_with_receipt(self, task: TaskSpec, harness_id: str, rep: int) -> dict[str, Any]:
+        if self.journal is None:
+            return self._run_cell(task, harness_id, rep)
+        cached = self.journal.completed(task.name, harness_id, rep)
+        if cached is not None:
+            return cached
+        identity = self.journal.identity(task.name, harness_id, rep)
+        attempt = self.journal.start(identity)
+        row = self._run_cell(task, harness_id, rep, attempt, identity)
+        row["repeat"] = rep
+        self.journal.record(attempt, identity, row)
+        return row
+
+    def _run_cell(self, task: TaskSpec, harness_id: str, rep: int, output_dir: Path | None = None,
+                  identity: dict | None = None) -> dict[str, Any]:
         harness = self._create(harness_id)
         solver_started: bool | None = None
 
@@ -117,7 +143,9 @@ class TaskSuiteRunner:
 
         if isinstance(harness, DockerSolverHarness) and harness.mode == "claude":
             harness = replace(harness, on_solver_state=observe_solver)
-        output_dir = cell_output_dir(self.output_root, task.name, harness_id, rep)
+        if identity is not None:
+            harness = replace(harness, submission_identity=identity)
+        output_dir = output_dir or cell_output_dir(self.output_root, task.name, harness_id, rep)
         try:
             result = harness.run(task, model=self.model, output_dir=output_dir, dry_run=self.dry_run)
         except Exception as exc:  # noqa: BLE001 - a bad cell leaves the rest of the sweep running

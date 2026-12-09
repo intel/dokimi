@@ -48,7 +48,6 @@ import json
 import os
 import posixpath
 import re
-import shlex
 import shutil
 import subprocess
 import tempfile
@@ -56,7 +55,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any, Optional
 
 from dokimi import docker_cmd, process, process_io
 from dokimi.container_policy import task_container_policy
@@ -75,10 +74,13 @@ from .agent_sandbox import (
 )
 from .claude_json import _last_json_object, _parse_claude_json  # noqa: F401
 from .container_agent import AGENT_BIN, DOCKER_STEP_TIMEOUT, FILES_DIR, ContainerSandbox, Docker
+from .docker_step import _describe_timeout, _docker
+from .network_policy import redact as _redact  # noqa: F401 - retained import for Docker consumers
+from .submission import capture_submission
 from .models import HarnessResult, OperationRecord
 from .refusal import _AGENT_TREE, _refuse_unrunnable, _require_agent_workdir
 from .network_policy import (DEFAULTS, NetworkPlan, PhasePolicy, build_args, enter_phase, needs_sandbox,
-                             resolve_recorded, skill_needs, start_network, redact as _redact)
+                             resolve_recorded, skill_needs, start_network)
 from .null_check import NULL_FAIL, null_status, pytest_counts
 from .skill_treatment import Treatment, build_plugin, check_skill, skill_listing, treatment_notice
 from .solver_stream import record_solver, run_solver
@@ -133,6 +135,9 @@ class DockerSolverHarness:
     skill_notice: bool = True
     on_solver_state: Callable[[bool], None] = field(default=lambda _started: None, compare=False, repr=False)
 
+    submission_identity: dict | None = field(default=None, repr=False)
+    replay_files: Path | None = field(default=None, repr=False)
+
     def run(
         self,
         task: TaskSpec,
@@ -159,7 +164,7 @@ class DockerSolverHarness:
         ]
 
         # Refuse unforwarded host env before the build or a paid solve. Probes skip both steps.
-        steps = {"oracle": ("verifier", "oracle"), "claude": ("verifier",), "null": ("verifier",)}.get(self.mode, ())
+        steps = {"oracle": ("verifier", "oracle"), "claude": ("verifier",), "null": ("verifier",), "regrade": ("verifier",)}.get(self.mode, ())
         unresolved = {t: names for t in steps if (names := unresolved_env(task, t))}
         if unresolved:
             return HarnessResult(
@@ -220,19 +225,8 @@ class DockerSolverHarness:
                 bridged = self._start_container(task, image, container, log, sandbox, plan)
                 try:
                     upload_environment(task, container, log, self._docker)
-                    if self.mode == "oracle":
-                        self._solve_oracle(task, container, log, plan.solve, timeout=solve_timeout)
-                    elif self.mode == "claude":
-                        self.on_solver_state(True)
-                        usage = self._solve_claude(
-                            task, container, output_dir, model, solve_timeout,
-                            operations, log, extra_metrics, sandbox,
-                        )
-                    elif self.mode == "probe":
-                        reward = self._solve_probe(task, container, output_dir, log, extra_metrics,
-                                                   sandbox)
-                    else:
-                        self._require_null_mode()
+                    usage, reward = self._solve_and_capture(task, container, output_dir, model, solve_timeout,
+                                                           operations, log, extra_metrics, sandbox, plan)
                     if self.mode != "probe":  # the probe's reward is its own verdict
                         reward = self._verify_phase(task, plan.verify, container, output_dir, log,
                                                     sandbox, bridged, network, verifier)
@@ -276,6 +270,39 @@ class DockerSolverHarness:
             operations=operations,
             metrics=metrics,
         )
+
+    def _solve_and_capture(self, task: TaskSpec, container: str, output_dir: Path, model: str | None,
+                           solve_timeout: float, operations: list[OperationRecord], log, extra_metrics: dict,
+                           sandbox: ContainerSandbox | None, plan: NetworkPlan) -> tuple[UsageRecord | None, float | None]:
+        usage, reward = None, None
+        if self.replay_files is not None:
+            self._restore_submission(task, container, log, self.replay_files)
+        elif self.mode == "oracle":
+            self._solve_oracle(task, container, log, plan.solve, timeout=solve_timeout)
+        elif self.mode == "claude":
+            self.on_solver_state(True)
+            usage = self._solve_claude(
+                task, container, output_dir, model, solve_timeout,
+                operations, log, extra_metrics, sandbox,
+            )
+        elif self.mode == "probe":
+            reward = self._solve_probe(task, container, output_dir, log, extra_metrics,
+                                       sandbox)
+        else:
+            self._require_null_mode()
+        if self.submission_identity is not None:
+            capture_submission(task, container, output_dir, self.submission_identity, self._docker, log,
+                               _usage_metrics(usage))
+        return usage, reward
+
+    def _restore_submission(self, task: TaskSpec, container: str, log, files: Path) -> None:
+        from .submission import declared_files
+
+        for name in declared_files(task):
+            path = files / name
+            self._docker(["exec", "-u", "root", container, "rm", "-f", "--", f"/app/{name}"], log)
+            if path.exists():
+                self._docker(["cp", str(path), f"{container}:/app/{name}"], log)
 
     def _require_null_mode(self) -> None:
         if self.mode != "null":
@@ -637,7 +664,7 @@ class DockerSolverHarness:
         _copy_into(step, container, log, self._docker)
         # After an in-container agent the verifier runs its /app code as root: no
         # proxy credentials then (the sidecar kept them from the agent; see :func:`exec_env_file`).
-        agent_code = self.mode == "claude" and self.agent_location == "container"
+        agent_code = self.replay_files is not None or (self.mode == "claude" and self.agent_location == "container")
         with exec_env_file(task, "verifier", net, credentials=not agent_code) as (flags, values):
             proc = self._docker(["exec", *_user(step), *flags, container, "bash", "-lc", step.command],
                                 log, check=False, timeout=_task_verify_timeout(task), env=values)
@@ -664,10 +691,10 @@ class DockerSolverHarness:
         return exit_code_verdict(proc.returncode)
 
     def _plan(self, task: TaskSpec, record: Optional[Path] = None) -> NetworkPlan:
-        return resolve_recorded(task, self.network, agent=self.mode not in ("oracle", "null"), record=record)
+        return resolve_recorded(task, self.network, agent=self.mode in ("claude", "probe"), record=record)
 
     def _solve_in_container(self) -> bool:
-        return self.mode == "oracle" or (self.mode != "null" and self.agent_location == "container")
+        return self.mode == "oracle" or (self.mode in ("claude", "probe") and self.agent_location == "container")
 
     def _network_metrics(self, plan: NetworkPlan) -> dict[str, Any]:  # a host agent's solve is not ours
         skill = skill_needs(self._resolve_skill_dir(), plan) if self.mode == "claude" else None
@@ -675,7 +702,7 @@ class DockerSolverHarness:
 
     def _open_sandbox(self, plan: NetworkPlan, container: str, log) -> Optional[ContainerSandbox]:
         """The internal network and sidecar: always for an in-container agent, else when a phase needs one."""
-        agent = self.mode not in ("oracle", "null") and self.agent_location == "container"
+        agent = self.mode in ("claude", "probe") and self.agent_location == "container"
         if not (agent or needs_sandbox(plan, solve_in_container=self._solve_in_container())):
             return None
         return ContainerSandbox.open(container, self._docker, log, source_env=operator_source_env(),
@@ -735,44 +762,6 @@ def _copy_into(step: ContainerStep, container: str, log, docker: "Docker") -> No
 
 def _user(step: ContainerStep) -> list[str]:
     return ["-u", step.user] if step.user else []
-
-
-def _describe_timeout(exc: subprocess.TimeoutExpired) -> str:
-    """``TimeoutExpired`` for run.log: its ``str()`` holds the raw argv."""
-    cmd = exc.cmd if isinstance(exc.cmd, (list, tuple)) else [str(exc.cmd)]
-    return (f"after {exc.timeout}s: "
-            + " ".join(shlex.quote(_redact(str(a))) for a in cmd))
-
-
-def _docker(args: list[str], log, *, check: bool = True, timeout: Optional[float] = None,
-            runner: process.Runner = process.run, env: Optional[Mapping[str, str]] = None) -> process.Completed:
-    """Run a ``docker`` subcommand, tee-ing output (also a killed step's) to the run log.
-
-    ``timeout`` is a step's own budget (build, solve, verify): running out raises
-    :class:`subprocess.TimeoutExpired`, and the caller decides what the cell is.
-    Any other step gets :data:`DOCKER_STEP_TIMEOUT`; running out is exit 124,
-    which ``check`` raises like any failure (an errored cell). The CLI keeps the
-    caller's environment: its context, ``DOCKER_HOST`` and ``~/.docker``. Its output
-    is kept whole, in memory: callers parse it (the sidecar's decision log), and it is
-    redacted before run.log gets all of it. ``env`` joins the CLI's environment (see ``exec_env_file``).
-    """
-    argv = docker_cmd.argv(*args)
-    budget = timeout if timeout is not None else DOCKER_STEP_TIMEOUT
-    proc = runner(argv, timeout=budget, env=process.Env.inherit(env), capture_limit=None)
-    log.write(f"$ docker {' '.join(shlex.quote(_redact(a)) for a in args)}\n")
-    # The output too: a verifier or a build step can echo a proxy URL it was given.
-    if proc.stdout:
-        log.write(_redact(proc.stdout))
-    if proc.stderr:
-        log.write(_redact(proc.stderr))
-    if proc.timed_out:
-        log.write(f"[killed after {budget:g}s]\n")
-        if timeout is not None:
-            raise subprocess.TimeoutExpired(argv, timeout, proc.stdout_bytes, proc.stderr_bytes)
-    if check and proc.returncode != 0:
-        why = f"timed out after {budget:g}s" if proc.timed_out else f"exit {proc.returncode}"
-        raise RuntimeError(f"docker {args[0]} failed ({why}); see run.log")
-    return proc
 
 
 def _rmtree(path: Path) -> None:

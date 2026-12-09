@@ -303,3 +303,31 @@ pinned public catalog, scans it, and drives one of its tasks through
 `docker-oracle`, asserting the pass rate. It deliberately does not enumerate
 individual tasks — verifying a task catalog is the content repository's job, and
 this format spec is what the two sides share.
+
+## Resumable Docker runs and file submissions
+
+For a task with a predeclared local Docker image ID (`sha256:` followed by 64 hex digits),
+add `--resume` to `dokimi tasks run` on the first invocation and each restart. Use the same
+output directory, harnesses, model, repeats, task contents, skills and network settings. A
+completed numeric verdict, including zero, is reused. Interrupted and errored attempts stay
+in their own directories. The final report contains one selected row per cell. If an eligible submission has a failed verifier, regrade its saved receipt before restarting.
+A restart runs unscored cells again. Historical
+attempt costs can be audited separately in their receipts. Ordinary runs continue to write
+their original output layout. Use a fresh directory when switching into or out of resume mode.
+Keep the solver installation, credential route, operator environment and provider deployment
+stable across restarts. Dokimi cannot identify changes made behind a hosted model name.
+
+A Harbor task with `environment.workdir = "/app"` can opt into verifier-only regrading by
+listing every file which constitutes the submission under `[verifier]`, for example
+`submission_files = ["answer.txt"]`. Declare top-level regular filenames relative to
+`/app`. Missing files are recorded, so an untouched task can be reproduced. This contract
+suits verifiers whose inputs are fully determined by the declared files, the pinned image and
+the task environment. Tasks that need additional mutable process, filesystem or service state
+should omit the declaration. Each resumable run captures these files before verification in
+the attempt directory beside its `submission.json`.
+
+Run `dokimi tasks regrade --receipt PATH --task TASK_DIR --out-dir NEW_DIR` to grade those
+files in a fresh container with the task's verifier. It uses no model calls. The new
+`regrade.json` identifies the original receipt and records whether the verifier files changed.
+The parent receipt keeps the original solve cost and verdict. Regrading does not replace the
+original result. The `task_journal.v1` receipts are additional to the final `task_runs.v1`.

@@ -1,0 +1,171 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from dokimi.artifacts import load_artifact
+from dokimi.commands.tasks_checkpoint import locked_run
+from dokimi.files import InputError
+from dokimi.harnesses.docker_solver import DockerSolverHarness
+from dokimi.harnesses.models import HarnessResult
+from dokimi.harnesses.regrade import regrade
+from dokimi.harnesses.runner import TaskSuiteRunner
+from dokimi.harnesses.submission import capture_submission, declared_files
+from dokimi.harnesses.task_journal import TaskJournal, reusable
+from dokimi.harnesses.tasks import load_task
+
+
+@pytest.fixture
+def suite(tmp_path):
+    task = tmp_path / "book"
+    (task / "tests").mkdir(parents=True)
+    (task / "solution").mkdir()
+    (task / "instruction.md").write_text("Write answer.txt")
+    (task / "tests/test.sh").write_text("exit 1")
+    (task / "solution/solve.sh").write_text("echo answer >/app/answer.txt")
+    (task / "task.toml").write_text(f'[environment]\nworkdir="/app"\ndocker_image="sha256:{"1" * 64}"\n'
+                                    '[verifier]\nsubmission_files=["answer.txt"]\n')
+    return TaskSuiteRunner([load_task(task)], ["docker-oracle"], output_root=tmp_path / "output", repeats=3)
+
+
+def test_resume_after_two_rows_reuses_zero_and_one_without_replacing_evidence(suite, monkeypatch):
+    suite.journal = TaskJournal.open(suite)
+    calls = []
+    def solve(self, task, *, output_dir, **kw):
+        calls.append(output_dir)
+        reward = int(len(calls) > 1)
+        return HarnessResult(self.harness_id, task.name, [], 0, .5, reward, bool(reward), output_dir=str(output_dir))
+    monkeypatch.setattr(DockerSolverHarness, "run", solve)
+    def interrupt(row):
+        if row["repeat"] == 2:
+            raise KeyboardInterrupt
+    suite.on_row = interrupt
+    with pytest.raises(KeyboardInterrupt):
+        suite.run()
+    first = [(p / "row.json").read_bytes() for p in calls]
+    resumed = replace(suite, on_row=lambda r: None)
+    resumed.journal = TaskJournal.open(resumed)
+    output = resumed.run()
+    assert [r["reward"] for r in output["results"]] == [0, 1, 1]
+    assert [r["repeat"] for r in output["results"]] == [1, 2, 3]
+    assert len(calls) == 3
+    assert first == [(p / "row.json").read_bytes() for p in calls[:2]]
+    path = calls[0] / "row.json"
+    saved = json.loads(path.read_text())
+    saved["data"]["row"]["reward"] = 1
+    path.write_text(json.dumps(saved))
+    with pytest.raises(InputError, match="corrupt cell"):
+        resumed.run()
+
+
+@pytest.mark.parametrize("changed", ["model", "network", "verifier", "skill", "routing"])
+def test_mismatched_plan_refused_before_execution(suite, tmp_path, monkeypatch, changed):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
+    skill = tmp_path / "seed"
+    skill.mkdir()
+    (skill / "SKILL.md").write_text("# Seed")
+    suite.harnesses = [f"docker-claude-skill:{skill}"]
+    TaskJournal.open(suite)
+    if changed == "model":
+        suite.model = "other"
+    elif changed == "network":
+        suite.network = ("none",)
+    elif changed == "routing":
+        monkeypatch.setenv("AWS_REGION", "changed")
+    elif changed == "verifier":
+        (suite.tasks[0].tests_dir / "test.sh").write_text("exit 0")
+    else:
+        (skill / "tool.py").write_text("print(1)")
+    with pytest.raises(InputError, match="identity differs"):
+        TaskJournal.open(suite)
+
+
+def test_lock_rejects_concurrent_writer_and_releases_on_interrupt(tmp_path):
+    with pytest.raises(KeyboardInterrupt), locked_run(tmp_path):
+        with pytest.raises(InputError, match="in use"), locked_run(tmp_path):
+            pytest.fail("two active writers")
+        raise KeyboardInterrupt
+    with locked_run(tmp_path):
+        assert tmp_path.exists()
+
+
+@pytest.mark.parametrize("conflict", ["dry", "unpinned", "nested", "invalid", "symlink", "template", "orphan"])
+def test_refused_plan(suite, conflict):
+    if conflict == "dry":
+        suite.dry_run = True
+    elif conflict == "unpinned":
+        suite.tasks[0].environment.update(docker_image="latest")
+    elif conflict == "nested":
+        suite.output_root = suite.tasks[0].path
+    elif conflict == "invalid":
+        suite.tasks[0].verifier.update(submission_files=["../outside"])
+    elif conflict == "symlink":
+        (suite.tasks[0].path / "link").symlink_to(__file__)
+    elif conflict == "template":
+        suite.command_template = "echo {task}"
+    else:
+        (suite.output_root / "journal/lost").mkdir(parents=True)
+    with pytest.raises(InputError):
+        TaskJournal.open(suite)
+
+
+@pytest.mark.parametrize("returncode,reward,metrics", [
+    (124, 0, {}), (0, None, {}), (0, True, {}), (0, 0, {"solver_error": "stopped"}),
+    (0, 1, {"recompile_failed": ["cc"]}), (0, 0, {"error": "no verifier"}),
+])
+def test_failed_attempt_is_not_reused(returncode, reward, metrics):
+    assert not reusable({"returncode": returncode, "reward": reward, "metrics": metrics})
+
+
+def test_regrade_uses_captured_bytes_or_absence_and_retains_original_cost(suite, monkeypatch):
+    task = suite.tasks[0]
+    task.verifier["submission_files"] += ["missing.txt"]
+    journal = TaskJournal.open(suite)
+    identity = journal.identity(task.name, "docker-oracle", 1)
+    attempt = journal.start(identity)
+    from dokimi import process
+    def docker(argv, log, **kw):
+        if argv[0] == "cp":
+            Path(argv[-1]).write_bytes(b"original")
+        return process.Completed((), 42 if argv[-1] == "/app/missing.txt" else 0)
+    capture_submission(task, "container", attempt, identity, docker, None, {"cost_usd": .04})
+    path = attempt / "submission.json"
+    before = path.read_bytes()
+    def verified(self, task, *, output_dir):
+        assert self.mode == "regrade"
+        assert (self.replay_files / "answer.txt").read_bytes() == b"original"
+        assert not (self.replay_files / "missing.txt").exists()
+        return HarnessResult(self.harness_id, task.name, [], 0, .5, 1, True)
+    monkeypatch.setattr(DockerSolverHarness, "run", verified)
+    original = regrade(path, task, attempt / "original")
+    assert not original["data"]["verifier_changed"]
+    (task.tests_dir / "test.sh").write_text("exit 0")
+    new = regrade(path, task, attempt / "new")
+    assert new["data"]["additional_model_calls"] == new["data"]["additional_model_usd"] == 0
+    assert new["data"]["verifier_changed"] and new["data"]["result"]["reward"] == 1
+    assert path.read_bytes() == before
+    assert load_artifact("task_journal", path)["data"]["solver_usage"]["cost_usd"] == .04
+    (attempt / "submission/answer.txt").write_text("corrupt")
+    with pytest.raises(InputError, match="digest mismatch"):
+        regrade(path, task, attempt / "corrupt")
+    assert not (attempt / "corrupt").exists()
+    (task.path / "instruction.md").write_text("different question")
+    with pytest.raises(InputError, match="task identity"):
+        regrade(path, task, attempt / "different")
+
+
+def test_undeclared_and_unsupported_submission(suite):
+    task = suite.tasks[0]
+    task.verifier.clear()
+    assert declared_files(task) == []
+    task.verifier.update(submission_files=["file", "file"])
+    with pytest.raises(InputError, match="duplicate"):
+        declared_files(task)
+    task.verifier.update(submission_files=["file"])
+    task.environment["workdir"] = "/other"
+    with pytest.raises(InputError, match="workdir"):
+        declared_files(task)
