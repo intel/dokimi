@@ -141,12 +141,9 @@ def run_reps(reps: int, prepared: PreparedArms, config: ArmsRunConfig, questions
 
 def _reset_judge_usage(judge: Any) -> None:
     """Zero a judge's call, token and cost counters, so the next rep's ``judge_metrics`` hold its own spend."""
-    spend = getattr(judge, "_spend", None)
-    if spend is None:
-        return
-    with judge._usage_lock:
-        judge._spend = type(spend)()
-        judge._redrawn_judgements = 0
+    usage = getattr(judge, "usage", None)
+    if usage is not None:
+        usage.reset()
 
 
 def print_pooled(pooled: dict) -> None:

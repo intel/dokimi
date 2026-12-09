@@ -17,16 +17,15 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import math
 import re
 import statistics
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from dokimi.artifacts import save_artifact
-from dokimi.judged import judged_reply
+from dokimi.eval.grader import grade, is_pinned, read_scores
 from dokimi.eval.judge_sampling import check_judge_sampling
 from dokimi.llm import llm_call
 from dokimi.defaults import DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
@@ -43,7 +42,7 @@ from dokimi.eval.ask_outcome import (
 # significant, and reported, not hidden.
 from dokimi.eval.rubric import (
     NUMERIC_CLAIMS, NUMERIC_INSTRUCTION, NUMERIC_OUTPUT, SCORE_ANCHORS,
-    FORMAT_REMINDER, cap_for_wrong_figures,
+    cap_for_wrong_figures,
 )
 from dokimi.records import BASELINE, CONTEXT, Answer, RecordLike, records
 
@@ -153,14 +152,6 @@ _PLACEHOLDER = re.compile(r"__(LIBRARY|QUESTION|ANSWER|CONTEXT|GROUND_TRUTH)__")
 
 DEFAULT_PANEL = ["technical_expert", "developer_advocate", "doc_reviewer"]
 
-
-def _finite_after_float(value: Any) -> bool:
-    """``float(value)`` is finite. An integer past the float range raises OverflowError in ``float()``, and that
-    is no finite score either: NaN and Infinity read the same way, as a formatting failure."""
-    try:
-        return math.isfinite(float(value))
-    except OverflowError:  # an int too large for a float
-        return False
 
 #: Panel std above this flags disagreement.
 DISAGREEMENT_STD = 15.0
@@ -332,11 +323,6 @@ class JudgePanel:
         weighted_sum = sum(scores.get(k, 0.0) * weights.get(k, 1.0) for k in SCORE_FIELDS)
         return round(weighted_sum / total_weight, 1)
 
-    @staticmethod
-    def _extract_json(text: str) -> Dict:
-        from dokimi.llm import extract_json_object
-        return extract_json_object(text)
-
     def _call_judge(self, config: JudgeConfig, question: str, answer: str,
                     library_name: str, context: str,
                     ground_truth: Optional[str] = None, expected_outcome: str = ANSWER) -> JudgeVote:
@@ -346,32 +332,18 @@ class JudgePanel:
         dims = ASK_DIMS if asking else SCORE_FIELDS
 
         def parse(raw: str) -> "tuple[Dict[str, Any], Dict[str, float]]":
-            data = self._extract_json(raw)
-            if not isinstance(data, dict):
-                raise ValueError("judge reply is not a JSON object")
-            missing = [k for k in dims if k not in data]
-            if missing:
-                raise ValueError(f"Missing keys in judge response: {missing}")
-            # A non-numeric ("N/A"), boolean or non-finite dimension is a
-            # formatting failure too; the clamp alone would turn NaN into 100.
-            raw_scores = {k: data[k] for k in dims}
-            if any(isinstance(v, bool) or not _finite_after_float(v)
-                   for v in raw_scores.values()):
-                raise ValueError("judge reply has a non-numeric or non-finite score")
-            scores = {k: max(0.0, min(100.0, float(v))) for k, v in raw_scores.items()}
-            return data, scores
+            data = read_scores(raw, dims, dims)
+            return data, {k: data[k] for k in dims}
 
-        def send(text: str, *, draw: int, cache_if: Callable[[str], bool]) -> str:
+        def send(text: str, *, draw: int, cache_if: Callable[[str], bool]) -> Tuple[str, None]:
             return llm_call(text, model=config.model, provider=config.provider,
                             temperature=config.temperature, seed=config.seed,
-                            draw=draw, cache_if=cache_if)
+                            draw=draw, cache_if=cache_if), None
 
         try:
-            # Retry an unparseable reply, as ``Judge.score_answer`` does, rather than
-            # losing this role's vote. judged_reply does the redraw and the replay.
-            (data, scores), _ = judged_reply(
-                send, prompt, parse, pinned=config.temperature is not None or config.seed is not None,
-                label=f"Judge '{config.role}' reply", reminder=FORMAT_REMINDER)
+            # An unparseable reply is redrawn, as the single judge's is, rather than losing this role's vote.
+            data, scores = grade(send, prompt, parse, pinned=is_pinned(config.temperature, config.seed),
+                                 usage=None, label=f"Judge '{config.role}' reply")
             if asking:  # no figures to check in a clarifying question; the ask aggregate is Python's
                 return JudgeVote(
                     role=config.role, model=config.model, provider=config.provider,

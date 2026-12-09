@@ -81,5 +81,5 @@ def test_int_past_the_float_range_is_a_non_finite_score_not_an_overflow():
     with patch("dokimi.eval.panel.llm_call", return_value=raw) as m:
         vote = panel._call_judge(cfg, "q", "a", "lib", "c")
     assert m.call_count == 3
-    assert vote.error == "judge reply has a non-numeric or non-finite score"
+    assert vote.error.startswith("Judge score 'correctness' is not finite")
     assert vote.scores == {} and vote.aggregate is None

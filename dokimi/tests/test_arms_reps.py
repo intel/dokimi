@@ -361,21 +361,19 @@ def test_a_row_without_n_shows_zero():
 
 def test_each_rep_judges_with_a_fresh_context_store_and_its_own_usage(monkeypatch, tmp_path):
     from dokimi.eval.judge_context import JudgeContextStore
-    from dokimi.spend import Spend
+    from dokimi.eval.grader import GraderUsage
 
     monkeypatch.delenv("DOKIMI_RESPONSE_CACHE", raising=False)
-    import threading
-
-    judge = SimpleNamespace(_spend=Spend(), _redrawn_judgements=0, _usage_lock=threading.Lock())
+    judge = SimpleNamespace(usage=GraderUsage())
     stores, calls_at_start, redrawn_at_start = [], [], []
 
     def hook(prepared):
         stores.append(prepared.runner.judge_context)
-        calls_at_start.append(judge._spend.calls)
-        redrawn_at_start.append(judge._redrawn_judgements)
+        calls_at_start.append(judge.usage.metrics()["calls"])
+        redrawn_at_start.append(judge.usage.metrics()["redrawn_judgements"])
         for _ in range(20):
-            judge._spend.add_call(None)
-        judge._redrawn_judgements += 1
+            judge.usage.add(None)
+        judge.usage.note_redraw()
 
     runner, _ = _stub_run(monkeypatch, [_output(REP1), _output(REP2), _output(REP3)], judge=judge, run_hook=hook)
     args = _args(tmp_path, "--reps", "3")

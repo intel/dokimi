@@ -102,8 +102,9 @@ def test_a_role_that_made_no_call_adds_nothing_to_the_roll_up():
 def _judge(*rows: object, redrawn: int = 0) -> Judge:
     judge = Judge(model="m", provider="openai")
     for row in rows:
-        judge._accumulate_usage(row)
-    judge._redrawn_judgements = redrawn
+        judge.usage.add(row)
+    for _ in range(redrawn):
+        judge.usage.note_redraw()
     return judge
 
 

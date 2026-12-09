@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
+from dokimi.llm_json import extract_json_object
 from dokimi.eval.panel import (
     DEFAULT_PANEL,
     JudgeConfig,
@@ -51,28 +52,28 @@ def _patch_llm(responses):
     return patch("dokimi.eval.panel.llm_call", side_effect=lambda *a, **kw: next(it))
 
 
-# ── _extract_json ─────────────────────────────────────────────────────────────
+# ── the panel's JSON reading (dokimi.llm_json.extract_json_object) ───────────
 
 def test_extract_json_plain():
-    data = JudgePanel._extract_json('{"correctness": 80}')
+    data = extract_json_object('{"correctness": 80}')
     assert data["correctness"] == 80
 
 
 def test_extract_json_with_leading_text():
     raw = 'Here is my evaluation:\n{"correctness": 75, "completeness": 80}'
-    data = JudgePanel._extract_json(raw)
+    data = extract_json_object(raw)
     assert data["correctness"] == 75
 
 
 def test_extract_json_markdown_fence():
     raw = "```json\n{\"correctness\": 70}\n```"
-    data = JudgePanel._extract_json(raw)
+    data = extract_json_object(raw)
     assert data["correctness"] == 70
 
 
 def test_extract_json_no_json_raises():
     with pytest.raises((ValueError, Exception)):
-        JudgePanel._extract_json("no json here at all")
+        extract_json_object("no json here at all")
 
 
 # ── _compute_aggregate ────────────────────────────────────────────────────────

@@ -26,8 +26,8 @@ def test_the_judge_record_names_the_resolved_models_it_was_judged_by():
 
     j = Judge(model="sonnet", provider="claude-cli")
     assert "judge_resolved_models" not in j._build_evaluation_output([])
-    j._accumulate_usage(UsageRecord(resolved_model="claude-sonnet-5-5"))
-    j._accumulate_usage(UsageRecord(resolved_model="claude-sonnet-5-5"))
+    j.usage.add(UsageRecord(resolved_model="claude-sonnet-5-5"))
+    j.usage.add(UsageRecord(resolved_model="claude-sonnet-5-5"))
     assert j._build_evaluation_output([])["judge_resolved_models"] == ["claude-sonnet-5-5"]
 
 
@@ -39,7 +39,7 @@ def test_the_arms_judge_record_names_the_resolved_models_too():
 
     runner, j = ArmRunner([BaselineTreatment()]), Judge(model="opus", provider="claude-cli")
     assert "judge_resolved_models" not in runner.build_output("oneTBB", [], [], judge=j)
-    j._accumulate_usage(UsageRecord(resolved_model="claude-opus-5-5"))
+    j.usage.add(UsageRecord(resolved_model="claude-opus-5-5"))
     out = runner.build_output("oneTBB", [], [], judge=j)
     assert out["judge_resolved_models"] == ["claude-opus-5-5"]
 
