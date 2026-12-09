@@ -37,11 +37,36 @@ def test_a_trace_under_a_directory_that_cannot_be_listed_is_an_error_naming_it(t
     assert str(err.value).startswith(f"cannot list {root / 'sub'}: ")
 
 
+def test_a_found_trace_stands_beside_a_directory_that_cannot_be_listed(tmp_path):
+    root = tmp_path / "root"
+    (root / "work" / "x").mkdir(parents=True)
+    (root / "solver.jsonl").write_text(_DONE)
+    out = _out(tmp_path)
+    with unlistable(root / "work" / "x"):
+        assert _trace(root, out, [])[:2] == ("solver.jsonl", True)
+    assert (out / "solver.jsonl").read_text() == _DONE
+
+
+def test_no_trace_beside_several_unlistable_directories_is_an_error_naming_one_of_them(tmp_path):
+    root = tmp_path / "root"
+    (root / "a").mkdir(parents=True)
+    (root / "b").mkdir()
+    (root / "c").mkdir()
+    (root / "c" / "claude-code.txt").write_text(_DONE)
+    out = _out(tmp_path)
+    with unlistable(root / "a"), unlistable(root / "b"):
+        assert _trace(root, out, [])[:2] == ("claude-code.txt", True)
+        (root / "c" / "claude-code.txt").unlink()
+        with pytest.raises(Unavailable) as err:
+            _trace(root, out, [])
+    assert str(err.value).startswith((f"cannot list {root / 'a'}: ", f"cannot list {root / 'b'}: "))
+
+
 def test_a_listing_error_that_names_no_path_is_reported_against_the_root(tmp_path, monkeypatch):
     root = tmp_path / "root"
     root.mkdir()
 
-    def refuse(_root):
+    def refuse(_root, drop=None):
         raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr("dokimi.agent_run.container.listed_entries", refuse)

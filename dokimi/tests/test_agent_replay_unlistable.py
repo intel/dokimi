@@ -12,7 +12,7 @@ import pytest
 
 from dokimi.agent_run.replay import replay
 from dokimi.files import InputError
-from tests.unlistable_dir import unlistable
+from tests.unlistable_dir import unlistable, unsearchable
 
 
 def _archive(tmp_path: Path) -> Path:
@@ -33,6 +33,15 @@ def test_a_pilot_runs_folder_that_cannot_be_listed_is_an_input_error_naming_it(t
         replay(folder, "toolkit-manager")
     assert isinstance(err.value.__cause__, ValueError)
     assert str(err.value.__cause__).startswith(f"cannot list {folder / 'tkm' / 'runs'}: ")
+
+
+def test_a_pilot_run_folder_that_cannot_be_searched_beside_a_readable_one_refuses_the_archive(tmp_path):
+    folder = _archive(tmp_path)
+    (folder / "tkm" / "runs" / "r2").mkdir()
+    with unsearchable(folder / "tkm" / "runs" / "r2"), pytest.raises(InputError, match="cannot read the toolkit-manager pilot archive") as err:
+        replay(folder, "toolkit-manager")
+    assert isinstance(err.value.__cause__, ValueError)
+    assert str(err.value.__cause__).startswith(f"cannot list {folder / 'tkm' / 'runs' / 'r2'}: ")
 
 
 def test_a_pilot_archive_without_a_runs_folder_has_no_sessions(tmp_path):

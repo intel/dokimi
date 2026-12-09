@@ -107,10 +107,18 @@ def _rubric(rewards: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _trace(root: Path, output: Path, secrets: list[str]) -> tuple[str | None, bool | None, bool]:
-    try:
-        entries = sorted(listed_entries(root))
-    except OSError as exc:
-        raise Unavailable(unlistable_message(Path(os.fsdecode(exc.filename)) if exc.filename is not None else root, exc)) from exc
+    skipped: set[Path] = set()
+    refusal: Unavailable | None = None
+    while True:
+        try:
+            entries = sorted(listed_entries(root, drop=skipped.__contains__))
+            break
+        except OSError as exc:
+            failed = Path(os.fsdecode(exc.filename)) if exc.filename is not None else root
+            if failed == root or failed in skipped:
+                raise Unavailable(unlistable_message(failed, exc)) from exc
+            refusal = refusal or Unavailable(unlistable_message(failed, exc))
+            skipped.add(failed)
     for name in ("solver.jsonl", "claude-code.txt", "trajectory.json"):
         trace = next((entry for entry in entries if entry.name == name), None)
         if trace is None:
@@ -123,6 +131,8 @@ def _trace(root: Path, output: Path, secrets: list[str]) -> tuple[str | None, bo
             return dest.name, claim(message) if message is not None else None, activity
         parsed = convert("claude-stream-json", raw)
         return dest.name, claim(parsed.answer), model_activity(parsed)
+    if refusal is not None:
+        raise refusal
     return None, None, False
 
 
