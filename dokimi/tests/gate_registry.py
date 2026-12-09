@@ -42,6 +42,7 @@ from dokimi.metrics.usage import UsageRecord
 from dokimi.records import records
 from dokimi.repos import ledger
 from dokimi.repos.grading import gate_ok
+from dokimi.scorecard.visibility import meets_choice_threshold
 from dokimi.spend import Spend, SpendCap, SpendCapReached
 from dokimi.spend_preview import cap_refusal
 
@@ -471,6 +472,8 @@ def _entries() -> list[Entry]:
                       "threshold:nan": lambda: refused_by(lambda: positive_usd("nan"), argparse.ArgumentTypeError)}),
         Entry("spend_preview.cap_refusal", "dokimi.spend_preview.cap_refusal (--max-usd before the first call)", "ceiling",
               _cap_refusal, 0.5, 3.0, 1.0),
+        Entry("scorecard.choice_threshold", "dokimi.scorecard.visibility.meets_choice_threshold (Choice of 8.5)", "floor",
+              lambda value, _: of_flag(meets_choice_threshold(value)), 8.5, 8.4, None),
         Entry("grounding.threshold", "dokimi.eval.grounding.evaluate_grounding (grounded flag)", "floor",
               _grounded, 0.9, 0.1, 0.5),
         Entry("comparison_verdict.eps", "dokimi.eval.comparison_verdict.decide (|delta| above eps)", "floor",

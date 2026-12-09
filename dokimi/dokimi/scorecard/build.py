@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 from dokimi.agent_run.scoring import usage_summary
 
-from .visibility import visibility_actions
+from .visibility import meets_choice_threshold, visibility_actions
 
 _NAMES = (
     "Install and run as pasted", "Retire loudly", "Listings point home", "Put the answer up front",
@@ -192,9 +192,7 @@ def _release_flag(rows: list[dict[str, Any]], choice: float | None) -> str:
         return "RED"
     if release_statuses != {"PASS"}:
         return "OPEN"
-    if choice is None or choice < 8.5:
-        return "YELLOW"
-    return "GREEN"
+    return "GREEN" if meets_choice_threshold(choice) else "YELLOW"
 
 
 def _badge(level: int, release: str, usage: list[dict[str, Any]], choice: float | None) -> str:

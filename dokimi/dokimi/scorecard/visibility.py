@@ -20,6 +20,10 @@ def _choice_score(row: dict[str, Any]) -> float | None:
     return value if type(value) in (int, float) and 0 <= value <= 10 else None
 
 
+def meets_choice_threshold(value: float | None) -> bool:
+    return value is not None and 8.5 <= value <= 10
+
+
 def visibility_actions(data: dict[str, Any], component: str | None, past: list[dict[str, Any]]) -> dict[str, Any]:
     scores = data.get("components", {}).get(component, {}) if component else data.get("scores", {})
     training = _choice_score(scores.get("training", {}))
@@ -83,7 +87,8 @@ def _authority(data: dict[str, Any], choice: float | None, rows: list[dict[str, 
     measurement = f"Product owner {owner_count}; other vendor citations: {other}"
     if previous is None or choice is None or not (owner_count or other_counts):
         return 12, "OPEN", f"{measurement}; consecutive-quarter Choice or citation evidence unavailable"
-    status = "PASS" if min(previous, choice) >= 8.5 and owner_count and rank <= 3 else "FAIL"
+    passes = meets_choice_threshold(previous) and meets_choice_threshold(choice) and owner_count and rank <= 3
+    status = "PASS" if passes else "FAIL"
     return 12, status, f"{measurement}; consecutive-quarter Choice {previous:.1f}, {choice:.1f}"
 
 

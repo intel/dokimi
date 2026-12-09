@@ -37,8 +37,10 @@ key's `owner_sources` array, for example `["https://example.org/docs",
 subdomain and the same path or its descendants. A scan without usable owner
 sources leaves Action 12 OPEN.
 If using `--component`, label Usage tasks with `metadata.component` and Choice
-questions with `component`. Supply release and coverage files scoped to that
-component.
+questions with `component`. The build rejects a component absent from both
+the current agent and Choice evidence. Supply release and coverage files
+scoped to that component. If the agent artifact names a profile, it must match
+the card's profile.
 
 A level is reached when every action through that level has passing evidence.
 Coverage reports with invalid `needs` labels leave Action 5 OPEN.
