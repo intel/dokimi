@@ -1,0 +1,3 @@
+### Fixed
+
+- **`data import docling` writes a lone surrogate of the converted Markdown as `?` instead of ending in a traceback and exit 5** — `materialize_markdown` wrote the text with `write_text_atomic`, which opened its file with the strict UTF-8 handler, so a `UnicodeEncodeError` (a `ValueError`, not caught as an `OSError`) stopped the command after the first documents were written. `write_text_atomic` takes a keyword-only `errors` (default `"strict"`, as `open`, so its other callers raise as before) and `materialize_markdown` passes `errors="replace"`; the file of a text that encodes is unchanged, and the `.dokimi-docling.json` record is written as for any run.

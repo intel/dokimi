@@ -1565,6 +1565,13 @@ args_if_present:                     # argv added after the "{tools}" element wh
   `repo run` ends it with `✗` and exit 1)
   if a `config_files` name is `.` or `..`, a value uses another placeholder, or
   a value holds a lone surrogate (a `"\ud800"` escape), which no file can hold.
+  A value that uses `{config_dir}` is refused when the run writes it: if the
+  `--work-dir` of `repo reach` or `repo skill-reach` has a name that is not
+  UTF-8, the file would hold a lone surrogate, so the command exits 2 naming the
+  config file, the placeholder and the directory, after the version command and
+  before the sign-in call and any scenario. Pass a `--work-dir` whose name is
+  valid UTF-8; a profile with no placeholder in `config_files` (every built-in
+  one) takes any name.
 - Optional `delegation.none` maps a tool mode to the arguments `repo run
   --delegation none` uses instead, so the agent cannot start a subagent. It
   is an allow-list: list every tool mode the run may use (for `none` and

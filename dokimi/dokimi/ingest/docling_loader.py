@@ -98,7 +98,7 @@ def materialize_markdown(inputs, out_dir) -> list[Path]:
         # Recorded before the write: a file is never left that no record names (a rerun would write a -2).
         owners = {name: s for name, s in owners.items() if s != source} | {dest.name: source}
         _save_owners(record, owners)
-        write_text_atomic(dest, markdown)
+        write_text_atomic(dest, markdown, errors="replace")  # a lone surrogate is written as ?, not a traceback
         written.append(dest)
     return written
 
