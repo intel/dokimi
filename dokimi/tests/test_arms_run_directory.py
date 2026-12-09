@@ -463,13 +463,16 @@ def test_runs_rm_frees_a_named_run_directory_for_the_next_run(command, calls, tm
     monkeypatch.setenv("DOKIMI_RUN_ID", "run-a")
     _run(monkeypatch, *command("--name", "nightly"))
     nightly = tmp_path / "results" / "nightly"
-    (nightly / "notes.txt").write_text("mine", encoding="utf-8")
+    mine = ["notes.txt", "plan.v1.md", "result.v1.md", "run.md"]  # no report is written beside the records
+    for name in mine:
+        (nightly / name).write_text("mine", encoding="utf-8")
     capsys.readouterr()
 
     _run(monkeypatch, "runs", "rm", "run-a")
-    assert [p.name for p in nightly.iterdir()] == ["notes.txt"]
+    assert sorted(p.name for p in nightly.iterdir()) == mine
     assert " and " + ("3 reports" if command is _matrix else "1 report") + "," in capsys.readouterr().out
-    (nightly / "notes.txt").unlink()
+    for name in mine:
+        (nightly / name).unlink()
     monkeypatch.setenv("DOKIMI_RUN_ID", "run-b")
     _run(monkeypatch, *command("--name", "nightly"))
     assert load_artifact("run", nightly / "run.json")["run_id"] == "run-b"

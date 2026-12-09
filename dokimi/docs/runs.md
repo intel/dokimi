@@ -184,7 +184,8 @@ before the envelope) is in no run: only `runs rm PATH` removes it. Neither comma
 touches a path outside the root. A run with a directory of its own
 ([#94](https://github.com/intel/dokimi/issues/94) R2, docs/run-directories.md) also
 takes the report beside each of its artifacts there (`arms.v1.md` beside
-`arms.v1.json`, `cells/c1.md`) and the subdirectories it leaves empty, so the
+`arms.v1.json`, `cells/c1.md`; none beside `run.json`, `plan.v1.json` or
+`result.v1.json`) and the subdirectories it leaves empty, so the
 directory is empty and its name free for the next run; a file of yours in it stays,
 and so does the directory itself.
 

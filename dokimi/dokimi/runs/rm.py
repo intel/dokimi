@@ -6,7 +6,7 @@
 A run is the artifacts that carry one ``run_id``, as ``runs list`` groups them: a file that is not
 an artifact, or an artifact with no ``run_id``, belongs to no run, and only ``runs rm PATH``
 removes it. Directories stay. A run with a directory of its own (#94 R2, a ``run.json`` among its
-artifacts) also takes the report beside each of its artifacts there and the subdirectories it
+artifacts) also takes the report beside each of its artifacts there (not beside its own records) and the subdirectories it
 leaves empty, so the directory's name is free again. Nothing here prints or exits.
 """
 
@@ -40,6 +40,8 @@ from dokimi.runs.show import contained, find_run
 from dokimi.files import InputError
 
 _AGE = re.compile(r"(\d{1,5})d")
+#: The run directory's own records: no command writes a report beside them, so a ``run.md`` there is the user's.
+_NO_REPORT = ("run", "plan", "result")
 
 
 @dataclass
@@ -121,7 +123,7 @@ def _with_reports(removal: Removal) -> Removal:
         homes = _homes(run)
         for artifact in run:
             report = artifact.path.with_suffix(".md")
-            if not homes.intersection(report.parents):
+            if artifact.kind in _NO_REPORT or not homes.intersection(report.parents):
                 continue
             found = lookup(removal.root / report, follow_symlinks=False)
             if found is not None and stat.S_ISREG(found.st_mode):
