@@ -15,6 +15,7 @@ from dokimi import cli, process
 from dokimi.artifacts import save_artifact
 from dokimi.scorecard.release import checks
 from dokimi.scorecard.release_sources import page_lead
+from tests.fast_venv import without_pip
 
 
 @pytest.fixture
@@ -193,7 +194,15 @@ def test_as_pasted_quickstart_preserves_shell_state(tmp_path, spec, expected):
         '# Quick start\n\nInstall example now.\n\n```sh\nexport EXAMPLE_READY=ready\n```\n'
         f'\n```sh\ntest "$EXAMPLE_READY" = {expected}\n```\n', encoding="utf-8",
     )
-    assert checks(spec, tmp_path)["actions"]["1"] == ("PASS" if expected == "ready" else "FAIL")
+    assert checks(spec, tmp_path, runner=without_pip)["actions"]["1"] == ("PASS" if expected == "ready" else "FAIL")
+
+
+@pytest.mark.skipif(not shutil.which("sh"), reason="this quickstart documents a POSIX shell")
+def test_as_pasted_install_runs_the_pip_of_its_own_venv(tmp_path, spec):
+    spec["retirements"] = []
+    (tmp_path / "guide.md").write_text("```sh\npython -m pip --version\n```\n\n```sh\ntrue\n```\n", encoding="utf-8")
+    # A pasted install pip-installs the product; the venv has no system or user site-packages (#1596 I).
+    assert checks(spec, tmp_path)["actions"]["1"] == "PASS"
 
 
 @pytest.mark.parametrize("shell, name, check", [
@@ -490,6 +499,7 @@ def test_release_cli_writes_machine_readable_evidence_and_exit_codes(tmp_path, s
     else:
         save_artifact("release_check_spec", spec, specfile)
     out = tmp_path / "release-check.json"
+    monkeypatch.setattr("dokimi.scorecard.release.checks", partial(checks, runner=without_pip))
     monkeypatch.setattr("sys.argv", ["dokimi", "release", "check", str(specfile), "--out", str(out), "--json"])
     if exit_code:
         with pytest.raises(SystemExit) as caught:
@@ -670,7 +680,7 @@ def test_quickstart_does_not_pick_up_host_venv_commands(tmp_path, spec, monkeypa
     monkeypatch.setenv("PATH", str(host_bin) + os.pathsep + os.environ.get("PATH", ""))
     spec["retirements"] = []
     (tmp_path / "guide.md").write_text("```sh\ntrue\n```\n\n```sh\nhost-only-release-tool\n```\n", encoding="utf-8")
-    assert checks(spec, tmp_path)["actions"]["1"] == "FAIL"
+    assert checks(spec, tmp_path, runner=without_pip)["actions"]["1"] == "FAIL"
 
 
 @pytest.mark.skipif(os.name == "nt" or not shutil.which("sh"), reason="requires a POSIX shell")
@@ -694,7 +704,7 @@ def test_quickstart_keeps_host_tools_outside_conda_environments(tmp_path, spec, 
         monkeypatch.setenv("CONDA_PREFIX", str(root))
     spec["retirements"] = []
     (tmp_path / "guide.md").write_text("```sh\ntrue\n```\n\n```sh\nrelease-helper\n```\n", encoding="utf-8")
-    assert checks(spec, tmp_path)["actions"]["1"] == expected
+    assert checks(spec, tmp_path, runner=without_pip)["actions"]["1"] == expected
 
 
 def test_retirement_install_and_import_use_the_fresh_interpreter(tmp_path, spec):
@@ -778,7 +788,7 @@ def test_quickstart_cannot_hide_product_errors_or_skip_the_run(tmp_path, spec, i
         f'```sh\n{install}\n```\n\n```sh\necho "Error: connection refused while calling the product server" >&2\nexit 1\n```\n',
         encoding="utf-8",
     )
-    report = checks(spec, tmp_path)
+    report = checks(spec, tmp_path, runner=without_pip)
     assert report["actions"]["1"] == "FAIL"
     expected = "documented quickstart exited 1" if install == "true" else "ended before the documented quickstart ran"
     assert expected in report["items"][0]["reason"]

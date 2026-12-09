@@ -166,6 +166,18 @@ def check_options(profile: HarnessProfile, reps: int, approve: bool, confirm: bo
                           f"{profile.name} declares {profile.guidance.get('resolution')!r}")
 
 
+def clear_old_traces(trace_dir: Path) -> None:
+    """Remove the earlier run's trace files: traces/ is the record of this run only. A directory that cannot be listed
+    is an OptionError naming it (run_reach turns it into a ReachError)."""
+    try:
+        old_traces = list(trace_dir.iterdir())
+    except OSError as exc:
+        raise OptionError(f"cannot list {trace_dir}: {exc.strerror or exc}") from exc
+    for old in old_traces:
+        if re.match(r"^\d{2,}-.*\.(stdout|events\.jsonl)$", old.name) and old.is_file():
+            old.unlink()
+
+
 def check_approval(profile: HarnessProfile, approve: bool) -> None:
     """Refuse ``--approve-external-imports`` for a profile without ``external_import_approval`` (it would change
     nothing and still read as approved), or whose approval file is the login file --carry-login copies (the approval

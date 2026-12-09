@@ -153,7 +153,7 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
                              reason=scan_reason(payload, static_errors, gate) if failed else None,
                              next_steps=[] if failed else [_budget_step(args)],
                              verdict=passed,
-                             subjects=scan_subjects(payload, manifest_files, tree.files(), verdict=passed),
+                             subjects=scan_subjects(payload, manifest_files, tree.files(), verdict=passed, gate=gate),
                              summary={"claims": dict(payload["counts"]), "files": len(payload["files"]),
                                       "adapters": ", ".join(payload.get("adapters") or []) or "none"})
     else:
