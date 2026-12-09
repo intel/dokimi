@@ -187,6 +187,15 @@ Review your diff against [REVIEW.md](REVIEW.md). For the commands below, set
   `../.venv/bin/python scripts/mutate_changed.py --base "$base_ref" --max-mutants 80`.
 - For a bug fix, find every other site with the same bug class. Fix the ones
   within this PR's scope; list the rest in the description or an issue.
+- Inputs: a fix names the kind of input its bug belongs to ("a JSON value of
+  the wrong type", "a directory that cannot be listed") and tests the other
+  members of that kind at the code it changes, not only the reported one. The
+  description lists the shapes it tests and the ones it leaves out, with a reason.
+- The second fix of a class: when the same class has been fixed before, at
+  this code or at a sibling site, the PR adds the class check with a baseline
+  of the remaining sites, or its description says why no check fits. From
+  `dokimi/`, `python scripts/fix_notice.py --base "$base_ref"` says when a fix
+  rewrites lines that a fix of the last 14 days wrote.
 - Where it applies, run the changed command on a bad input: missing file,
   empty file, wrong shape, `None` where a value is expected, a Windows path.
   Say in the description what you could not run.
