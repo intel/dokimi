@@ -6,15 +6,18 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
 
+from dokimi.digest_entries import unlistable_message
 from dokimi.harnesses.models import HarnessResult
 from dokimi.harnesses.solver_stream import redact
 from dokimi.repos.events import convert
 from dokimi.repos.transcript import Transcript
 
+from .adapters import Unavailable
 from .checker import inconclusive, score
 from .scoring import PROCESS_POINTS
 
@@ -104,8 +107,13 @@ def _rubric(rewards: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _trace(root: Path, output: Path, secrets: list[str]) -> tuple[str | None, bool | None, bool]:
+    # One walk that collects the folders it cannot list: restarting per folder costs their number times the tree.
+    errors: list[OSError] = []
+    entries = sorted(Path(top) / name for top, dirs, files in os.walk(root, onerror=errors.append)
+                     for name in dirs + files)
+    failures = [(Path(os.fsdecode(exc.filename)) if exc.filename is not None else root, exc) for exc in errors]
     for name in ("solver.jsonl", "claude-code.txt", "trajectory.json"):
-        trace = next(root.rglob(name), None)
+        trace = next((entry for entry in entries if entry.name == name), None)
         if trace is None:
             continue
         raw = trace.read_text(encoding="utf-8", errors="replace")
@@ -116,6 +124,9 @@ def _trace(root: Path, output: Path, secrets: list[str]) -> tuple[str | None, bo
             return dest.name, claim(message) if message is not None else None, activity
         parsed = convert("claude-stream-json", raw)
         return dest.name, claim(parsed.answer), model_activity(parsed)
+    if failures:
+        failed, exc = failures[0]
+        raise Unavailable(unlistable_message(failed, exc)) from exc
     return None, None, False
 
 

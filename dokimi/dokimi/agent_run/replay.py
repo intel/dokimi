@@ -11,6 +11,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+from dokimi.digest_entries import children_holding, unlistable_message
 from dokimi.files import InputError
 
 from .scoring import usage_summary
@@ -95,7 +96,12 @@ def _toolkit(folder: Path) -> list[dict[str, Any]]:
     tkm = folder / "tkm"
     tasks = _manifest(tkm / "tasks.py")
     rows = {}
-    for source in sorted((tkm / "runs").glob("*/session.json")):
+    runs_dir = tkm / "runs"
+    try:
+        sources = children_holding(runs_dir, "*", "session.json")
+    except OSError as exc:
+        raise ValueError(unlistable_message(runs_dir, exc)) from exc
+    for source in sources:
         data = _load(source)
         label = str(data["run"])
         if label not in {"0", "1", "2"}:
