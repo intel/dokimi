@@ -70,7 +70,7 @@ def max_nesting(text: str) -> int:
 def _nest(text: str, j: int, found: dict[int, int]) -> tuple[int, int]:
     """:func:`close_of`, and the most ``$(`` open at once inside the code."""
     quote, depth, most = "", 0, 0
-    outer = [(j, "", 0, 0)]  # where each ``$(`` still open starts, innermost last, with the quote and depth around it and its level
+    outer = [(j, "", 0, 0)]  # where each ``$(`` still open starts, innermost last, with the quote and depth around it and its level  # mutation-ok[bump-int]: the outermost frame's quote and depth are restored only before the return, which reads neither
     while j < len(text):
         c = text[j]
         if quote == "'":

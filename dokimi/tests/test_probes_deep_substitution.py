@@ -263,6 +263,39 @@ def test_a_hash_that_starts_no_comment_leaves_the_substitutions_after_it_counted
         list(probes._pipelines(command))
 
 
+def test_a_substitution_and_the_shell_script_inside_it_count_their_levels_together(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(probes, "_MAX_NESTING", 2)
+    assert len(list(probes._pipelines("echo $(echo $(x))"))) == 3
+    with pytest.raises(RecursionError, match="deeper than the matcher reads"):
+        list(probes._pipelines("echo $(bash -c 'echo $(x)')"))
+
+
+def test_a_backtick_substitution_ends_at_its_closing_backtick() -> None:
+    assert probes._substitutions("`a`b `c`d") == (["a", "c"], "_substitution_b _substitution_d")
+
+
+def test_max_nesting_reads_on_right_after_a_stray_closer() -> None:
+    assert shell_split.max_nesting("x)$(a $(b))") == 2
+
+
+def test_close_of_skips_an_escaped_closer_and_a_single_quote_inside_double_quotes() -> None:
+    assert shell_split.close_of("a \\) b)", 0) == 6
+    assert shell_split.close_of('"it\'s" )', 0) == 7
+
+
+def test_close_of_records_where_each_nested_substitution_closes() -> None:
+    found: dict[int, int] = {}
+    assert shell_split.close_of("$(a $(b))", 2, found) == 8
+    assert found == {6: 7, 2: 8}
+
+
+def test_a_substitution_inside_arithmetic_is_paired_by_the_scan_of_the_arithmetic(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = {"_close_of": 0}
+    monkeypatch.setattr(probes, "_close_of", _counting(shell_split.close_of, calls, "_close_of"))
+    assert probes._substitutions("$((" * 3 + "$(x)" + "))" * 3) == (["x"], "")
+    assert calls["_close_of"] == 1
+
+
 def test_the_matcher_reads_a_command_nested_ten_deep_as_it_always_did() -> None:
     assert list(probes._pipelines("echo " + "$(" * 3 + "x" + ")" * 3)) == [
         [["x"]], [["_substitution_"]], [["_substitution_"]], [["echo", "_substitution_"]],
