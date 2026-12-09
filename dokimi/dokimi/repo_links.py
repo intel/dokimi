@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from dokimi.digest import _plain_path
+from dokimi.digest import strip_extended_prefix
 from dokimi.files import is_symlink_loop
 
 
@@ -105,7 +105,7 @@ def _hops(path: Path, root: Path, root_real: Path) -> list[tuple[str, ...]]:
             break
         if link.is_relative_to(root_real):
             found[tuple(link.relative_to(root_real).parts)] = None
-        target = _plain_path(os.readlink(link))  # Windows reads an absolute target back as \\?\C:\...
+        target = strip_extended_prefix(os.readlink(link))  # Windows reads an absolute target back as \\?\C:\...
         if os.path.isabs(target):
             anchor, *names = Path(target).parts  # walked from the filesystem root, as the kernel walks it
             pending = [*names, *pending]
