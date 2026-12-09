@@ -16,14 +16,14 @@ import pytest
 import yaml
 
 from dokimi import process
-from dokimi.cli import build_parser
+
 from dokimi.repos import container as container_mod
 from dokimi.repos.container import CONTENT_DIR, GRADERS_DIR, SOURCE_DIR, ContainerError, ContainerResult
 from dokimi.repos.graders import HOST_DIR, builtin_name, main, review
 from dokimi.repos.grading import EvalContext, check_grade, run_entry
 from dokimi.repos.manifest import parse_manifest
 from dokimi.repos.workspace import Task
-from repo_eval_fixture import MANIFEST, FakeRunner, fake_harness, git, make_repo, write
+from repo_eval_fixture import MANIFEST, FakeRunner, cli_parser, fake_harness, git, make_repo, write
 
 SEEDS = {"seeds": [{"id": "s_op", "class": "correctness", "file": "src/calc.py", "lines": [5], "kw": "mul.*(add|plus|\\+)"},
                    {"id": "s_name", "class": "convention", "file": "src/calc.py", "lines": [4], "kw": "naming"}],
@@ -350,7 +350,7 @@ def _check(root, out, runner, monkeypatch, *tasks):
             "--out", str(out), "--cache-root", str(out / "caches")]
     for t in tasks:
         argv += ["--task", t]
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     try:
         args.func(args)
     except SystemExit:
@@ -406,7 +406,7 @@ def test_tasks_check_runs_builtin_graders_not_the_repository_grade(tmp_path, mon
 def test_repo_validate_finds_a_builtin_task_without_its_data_file_or_a_wrong_name(tmp_path, capsys):
     root = _repo(tmp_path, {"nodata": {**REVIEW, "grader": "dokimi:review_seeds"},  # no manifest.json
                             "typo": {**REVIEW, "grader": "dokimi:review_seed"}})
-    args = build_parser().parse_args(["eval", "check", "--schema-only", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml",
+    args = cli_parser().parse_args(["eval", "check", "--schema-only", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml",
                                       "--cache-dir", str(tmp_path / "caches"), "--json"])
     with pytest.raises(SystemExit):
         args.func(args)
@@ -448,7 +448,7 @@ def test_an_image_without_python3_is_a_grader_failure_with_the_reason(tmp_path, 
     for runner, check in ((no_python_runner, "none on PATH"), (FakeRunner(), None)):
         out = tmp_path / ("runs-np" if check else "runs")
         monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, r=runner, **k: r)
-        args = build_parser().parse_args([
+        args = cli_parser().parse_args([
             "repo", "run", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml", "--harness", str(profile),
             "--bin", str(exe), "--model", "m-1", "--name", "b1", "--out", str(out), "--cache-root",
             str(out / "caches"), "--agent-network", "host", "--arm", "guidance:raw", "--task", "clean_mul"])
@@ -642,7 +642,7 @@ def test_entry_point_handles_halt_without_invalidating_an_active_grader_mount(tm
 
 def test_a_replay_window_that_is_not_a_positive_number_is_an_authoring_error(tmp_path, capsys):
     root = _repo(tmp_path, {"replay_mul": {**TASKS["replay_mul"], "window": "5"}})  # its gold.json is in DATA
-    args = build_parser().parse_args(["eval", "check", "--schema-only", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml",
+    args = cli_parser().parse_args(["eval", "check", "--schema-only", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml",
                                       "--cache-dir", str(tmp_path / "caches"), "--json"])
     with pytest.raises(SystemExit):
         args.func(args)
@@ -672,7 +672,7 @@ def test_a_replay_window_is_checked_only_for_replay_and_defaults_to_five(tmp_pat
               json.dumps(GOLD if task_id.startswith("replay") else {"seeds": [], "decoys": []}))
     git(root, "add", "-A")
     git(root, "commit", "-qm", "window cases")
-    args = build_parser().parse_args(["eval", "check", "--schema-only", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml",
+    args = cli_parser().parse_args(["eval", "check", "--schema-only", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml",
                                       "--cache-dir", str(tmp_path / "caches"), "--json"])
     try:
         args.func(args)
@@ -700,7 +700,7 @@ def test_a_cell_graded_by_a_builtin_grader_needs_no_grade_entry_point(tmp_path, 
     monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, **k: runner)
     monkeypatch.setenv("FAKE_ACTION", "fix")
     out = tmp_path / "runs"
-    args = build_parser().parse_args(
+    args = cli_parser().parse_args(
         ["repo", "run", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml", "--harness", str(profile),
          "--bin", str(exe), "--model", "m-1", "--name", "b1", "--out", str(out), "--cache-root", str(out / "caches"),
          "--agent-network", "host", "--arm", "guidance:raw", "--task", "seeds_mul"])
@@ -720,7 +720,7 @@ def test_a_repository_grader_without_a_grade_entry_point_is_refused_before_any_a
     runner = FakeRunner()
     monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, **k: runner)
     out = tmp_path / "runs"
-    args = build_parser().parse_args(
+    args = cli_parser().parse_args(
         ["repo", "run", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml", "--harness", str(profile),
          "--bin", str(exe), "--model", "m-1", "--name", "b1", "--out", str(out), "--cache-root", str(out / "caches"),
          "--agent-network", "host", "--arm", "guidance:raw", "--task", "fix_add"])
@@ -740,7 +740,7 @@ def _commit_manifest_without_entry_points(root, drop=()):
 
 
 def _schema_errors(root, tmp_path, capsys):
-    args = build_parser().parse_args(["eval", "check", "--schema-only", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml",
+    args = cli_parser().parse_args(["eval", "check", "--schema-only", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml",
                                       "--cache-dir", str(tmp_path / "caches"), "--json"])
     exit_code = 0
     try:
