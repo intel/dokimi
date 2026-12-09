@@ -174,7 +174,6 @@ def test_all_passing_skips_worker_and_optimizer(inputs, monkeypatch):
 
 @pytest.mark.parametrize("body,statuses,expected", [
     ("  Old guide.", [], None),
-    ("Different", ["skipped_replace_target_not_found"], "could not apply"),
     ("  \n", ["applied_delete"], "empty body"),
     ("x" * 12_001, ["applied_append"], "12,000-character cap"),
     ("invalid \ud800", ["applied_append"], "written as UTF-8"),
@@ -190,6 +189,17 @@ def test_handles_empty_and_invalid_patches(inputs, monkeypatch, body, statuses, 
         else:
             assert not _proposal(root, training, out)
             assert not (out / "proposal.diff").exists()
+
+
+def test_unusable_patch_keeps_seed_and_reports_paid_attempt(inputs, monkeypatch):
+    root, training, out, _ = inputs
+    _worker(monkeypatch, body="Partial edit", statuses=["applied_append", "skipped_replace_target_not_found"])
+    with llm.use_adapter(llm.FakeAdapter("optimizer reply")):
+        assert not _proposal(root, training, out)
+    assert sorted(path.name for path in out.iterdir()) == ["proposal.md"]
+    report = (out / "proposal.md").read_text(encoding="utf-8")
+    assert "SkillOpt could not apply every edit" in report and "1 reply, 10 input and 5 output" in report
+    assert (root / "SKILL.md").read_bytes() == SEED
 
 
 def test_stops_after_truncated_optimizer_reply(inputs, monkeypatch):

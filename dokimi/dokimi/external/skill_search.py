@@ -114,6 +114,7 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
     gepa = _gepa()
     evaluator = _Evaluator(skill, seed, config.arms, train | validation, set(train))
     spend = Spend()
+    rejected_patches = 0
 
     def reflect(prompt: str) -> str:
         reply = model.complete(prompt)
@@ -123,6 +124,7 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
         return reply.text
 
     def patch(candidate, dataset, components):
+        nonlocal rejected_patches
         python = config.skillopt_python
         assert python is not None
         component, = components
@@ -132,9 +134,11 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
         if not failures:
             return {component: body}
         failures.sort(key=lambda example: (example["score"], example["id"]))
-        updated, _, usage = skillopt._reflect(
-            python, model, body, failures, config.edit_budget,
-        )
+        try:
+            updated, _, usage = skillopt._reflect(python, model, body, failures, config.edit_budget)
+        except skillopt.RejectedPatch as exc:
+            updated, usage = body, exc.usage
+            rejected_patches += 1
         spend.add(usage)
         return {component: updated}
 
@@ -157,6 +161,7 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
         raise InputError("GEPA returned an invalid skill body")
     skillopt.validate_body(body)
     mode = "hybrid" if config.skillopt_python is not None else "gepa"
+    rejections = f"- Inapplicable SkillOpt patches: {rejected_patches}\n" if mode == "hybrid" else ""
     totals = spend + evaluator.spend
     report = (
         f"# {mode} proposal for {skill.name}\n\n"
@@ -170,6 +175,7 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
         f"{100 * result.val_aggregate_scores[result.best_idx]:.2f} selected\n"
         f"- Evaluations: {result.total_metric_calls} (GEPA stop threshold {config.max_evals})\n"
         f"- Validated candidates including seed: {len(result.candidates)}\n"
+        f"{rejections}"
         f"- Calls: {spend.calls} optimizer, {evaluator.spend.calls} evaluator\n"
         f"- Recorded tokens: {spend.total_tokens} optimizer, {evaluator.spend.total_tokens} evaluator\n"
         f"- Optimization cost USD: {totals.usd if totals.usd is not None else 'unknown'}\n"

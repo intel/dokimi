@@ -41,6 +41,14 @@ class Example(TypedDict):
     score: float
 
 
+class RejectedPatch(InputError):
+    """A paid proposal whose edits cannot all be applied to the seed."""
+
+    def __init__(self, usage: UsageRecord) -> None:
+        super().__init__("SkillOpt could not apply every edit")
+        self.usage = usage
+
+
 def _example(row: records.Record, arm: str, context_hash: str, *, include_passing: bool = False) -> Example | None:
     answer = row.answer(arm)
     score = row.scores.get(arm)
@@ -119,7 +127,7 @@ def _reflect(python: Path, model: LLM, body: str, examples: list[Example],
     edited, statuses = result.get("body"), result.get("statuses")
     if (not isinstance(edited, str) or not isinstance(statuses, list) or len(statuses) > budget
             or not all(isinstance(status, str) and status in _APPLIED for status in statuses)):
-        raise InputError("SkillOpt could not apply every edit; no candidate was written")
+        raise RejectedPatch(reply.usage)
     validate_body(edited)
     return edited, statuses, reply.usage
 
@@ -206,10 +214,15 @@ def propose(skill_path: Path, training: Path, out: Path, *, python: Path, model:
     examples, training_hash = _training(training, skill, max_examples, check_training=check_training)
     if len(json.dumps(examples, ensure_ascii=False)) + len(skill.body) > _PROMPT_CHARS:
         raise InputError("Training evidence exceeds the input budget; reduce --max-examples")
-    body, statuses, usage = (
-        _reflect(python, model, skill.body, examples, edit_budget)
-        if examples else (skill.body, [], UsageRecord(n_calls=0))
-    )
+    rejection = ""
+    try:
+        body, statuses, usage = (
+            _reflect(python, model, skill.body, examples, edit_budget)
+            if examples else (skill.body, [], UsageRecord(n_calls=0))
+        )
+    except RejectedPatch as exc:
+        body, statuses, usage = skill.body, [], exc.usage
+        rejection = f"- Rejected patch: {exc}\n"
     cost_text = f"{usage.cost_usd:.6g}" if usage.cost_usd is not None else "unknown"
     report = (
         f"# SkillOpt proposal for {skill.name}\n\n"
@@ -223,6 +236,7 @@ def propose(skill_path: Path, training: Path, out: Path, *, python: Path, model:
         f"- Seed SKILL.md SHA-256: `{digest_text(seed)}`\n"
         f"- Sampled training question IDs: `{json.dumps([example['id'] for example in examples])}`\n"
         f"- Applied edits: {len(statuses)} of a budget of {edit_budget}\n"
+        f"{rejection}"
     )
     try:
         return _write(out, skill, seed, body, report), usage

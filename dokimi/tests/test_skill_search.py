@@ -94,6 +94,12 @@ def test_search_reuses_dokimi_judge_and_saves_validation_winner(setup, monkeypat
             assert proposer({"skill": seed_candidate}, {"skill": [evidence]}, ["skill"]) == {"skill": "Revised guide."}
             passed = {"dokimi": {**evidence["dokimi"], "score": 90}}
             assert proposer({"skill": seed_candidate}, {"skill": [passed]}, ["skill"]) == {"skill": seed_candidate}
+
+            def reject(*args):
+                raise skillopt.RejectedPatch(UsageRecord(total_tokens=7))
+
+            monkeypatch.setattr(skillopt, "_reflect", reject)
+            assert proposer({"skill": seed_candidate}, {"skill": [evidence]}, ["skill"]) == {"skill": seed_candidate}
         else:
             assert config.reflection.reflection_lm("GEPA prompt") == "Revised guide."
         assert batch_evaluator([("Revised guide.", valset[0])]) == [(0.9, {})]
@@ -105,10 +111,12 @@ def test_search_reuses_dokimi_judge_and_saves_validation_winner(setup, monkeypat
     monkeypatch.setattr(skill_search, "_gepa", lambda: mock_gepa(optimize_anything))
     with llm.use_adapter(llm.FakeAdapter("Revised guide.")):
         changed, spend = skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config)
-    assert changed and spend.calls == 7 and spend.usd is None
+    assert changed and spend.calls == (8 if hybrid else 7) and spend.usd is None
     assert (out / "quickstart" / "resource.txt").read_text(encoding="utf-8") == "reference"
     assert "Revised guide." in (out / "proposal.diff").read_text(encoding="utf-8")
     assert "70.00 seed, 90.00 selected" in (out / "proposal.md").read_text(encoding="utf-8")
+    if hybrid:
+        assert "Inapplicable SkillOpt patches: 1" in (out / "proposal.md").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("error", ["overlap-id", "overlap-text", "budget", "empty"])
