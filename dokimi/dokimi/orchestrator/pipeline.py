@@ -97,7 +97,7 @@ class EvaluationPipeline:
     6. Generate report
     """
     
-    def __init__(self, settings: EvaluationSettings):
+    def __init__(self, *, settings: EvaluationSettings):
         """
         Initialize pipeline from the run's inputs.
 

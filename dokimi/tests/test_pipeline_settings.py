@@ -19,6 +19,7 @@ def test_the_constructor_takes_settings_and_nothing_else():
     params = list(inspect.signature(EvaluationPipeline.__init__).parameters.values())
     assert [p.name for p in params] == ["self", "settings"]
     assert params[1].annotation in (EvaluationSettings, "EvaluationSettings")
+    assert params[1].kind is inspect.Parameter.KEYWORD_ONLY
 
 
 def test_settings_build_the_pipeline(tmp_path):
@@ -51,8 +52,13 @@ def test_positional_fields_are_refused(tmp_path):
         EvaluationPipeline("oneTBB", tmp_path, "oneapi-src/oneTBB", None)
 
 
+def test_positional_settings_are_refused(tmp_path):
+    with pytest.raises(TypeError, match="positional argument"):
+        EvaluationPipeline(EvaluationSettings(product="oneTBB", output_dir=tmp_path, description="d"))
+
+
 def test_settings_is_required():
-    with pytest.raises(TypeError, match="missing 1 required positional argument: 'settings'"):
+    with pytest.raises(TypeError, match="missing 1 required keyword-only argument: 'settings'"):
         EvaluationPipeline()
 
 
