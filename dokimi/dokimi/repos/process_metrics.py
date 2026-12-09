@@ -75,6 +75,20 @@ def parse_counter(name: str, value: Any) -> Counter:
         raise ValueError(f"process_metrics/{name}: not a valid regex: {exc}") from exc
 
 
+def parse_counters(raw: dict[Any, Any], errors: list[str]) -> dict[str, Counter]:
+    """``process_metrics`` compiled; each one that does not compile adds to ``errors``."""
+    counters: dict[str, Counter] = {}
+    for name, value in raw.items():
+        if not isinstance(name, str):  # the schema's name pattern skips a non-string key
+            errors.append(f"process_metrics/{name!r}: a name is a string; YAML reads a bare 404, on or yes as another type")
+            continue
+        try:
+            counters[name] = parse_counter(name, value)
+        except ValueError as exc:
+            errors.append(str(exc))
+    return counters
+
+
 def _workspace_path(path: str, resolve: Callable[[str], str | None] | None = None) -> str | None:
     """``path`` normalized (``./a``, ``a//b``, ``a/./b``), or None when it is not inside the workspace.
 

@@ -15,13 +15,12 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.repos import RepoSource, load_manifest, open_source
 from dokimi.repos.compare import compare, parse_selector
 from dokimi.repos.report import summarize
 from dokimi.repos.runner import cell_name
 from dokimi.repos.workspace import PrepError, _apply_rev, load_tasks, parse_arm, pin_arm, prepare_workspace, source_git_dir
-from repo_eval_fixture import FakeRunner, fake_harness, git, make_repo, write
+from repo_eval_fixture import FakeRunner, cli_parser, fake_harness, git, make_repo, write
 
 TOOLING_PATCH = """diff --git a/Makefile b/Makefile
 new file mode 100644
@@ -232,7 +231,7 @@ def _run(s, *arms):
             str(s["profile"]), "--bin", str(s["exe"]), "--model", "m-1", "--name", "b1", "--out", str(s["out"]),
             "--cache-root", str(s["out"] / "caches"), "--agent-network", "host", "--task", "fix_add",
             *[x for a in arms for x in ("--arm", a)]]
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     args.func(args)
 
 

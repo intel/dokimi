@@ -20,7 +20,9 @@ from dokimi.metrics.example_runner import (
     score_examples,
 )
 from dokimi import process
+from dokimi.metrics import example_runner
 from dokimi.process import FakeRunner, Limits, reply
+from tests.loader_path import add_to_the_loader_path, needs_the_loader_path, posix_stand_in
 
 
 # Trusted snippets opt out only on macOS; default-cap refusal has dedicated tests.
@@ -132,6 +134,18 @@ def test_subprocess_gets_its_own_home_and_no_parent_secrets(monkeypatch, tmp_pat
         "sys.exit(0 if home == os.path.realpath(os.getcwd()) and 'OPENAI_API_KEY' not in os.environ else 1)"
     )
     res = run_example("python", code, ExecutionPolicy(backend="subprocess", allow_host=True, mem_mb=HOST_MEMORY_MB, timeout=10))
+    assert res.status == "passed", res.error
+
+
+@posix_stand_in
+def test_a_host_python_that_needs_the_loader_path_runs_the_snippet(tmp_path, monkeypatch):
+    # a setup-python interpreter finds libpython through LD_LIBRARY_PATH (macOS: DYLD_LIBRARY_PATH), #1616
+    lib = str(tmp_path / "lib")
+    add_to_the_loader_path(monkeypatch, lib)
+    python = needs_the_loader_path(tmp_path / "relocatable-python", lib, f'exec "{sys.executable}" "$@"')
+    monkeypatch.setitem(example_runner._HOST_ARGV, "python", [str(python)])
+    res = run_example("python", "print('ok')",
+                      ExecutionPolicy(backend="subprocess", allow_host=True, mem_mb=HOST_MEMORY_MB, timeout=10))
     assert res.status == "passed", res.error
 
 

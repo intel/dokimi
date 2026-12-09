@@ -20,9 +20,10 @@ if TYPE_CHECKING:
 
 from dokimi.atomic_write import write_text_atomic
 from dokimi import cli_flags
-from dokimi.cli_types import positive_usd
+from dokimi.cli_types import docker_cpus, positive_usd
 from dokimi import docker_cmd
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INFRA
+from dokimi.repos.container import DEFAULT_NAME_PREFIX
 from dokimi.repos.harness_profile import DELEGATION_MODES
 from dokimi.repos.source import SourceArgumentError, tree_path
 from dokimi.repos.task_source import (
@@ -101,7 +102,9 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
     _check_exported_task_json_links(staged, manifest)
     _require_grade(staged, manifest, args.task)  # before the pin and the image build
     suite = _suite_bases(args, tree, staged, manifest, cache_dir_from_args(args))  # its pins go in the batch pin
-    runner = DockerRunner(args.docker)
+    cpus = getattr(args, "cpus", None)
+    prefix = getattr(args, "container_prefix", DEFAULT_NAME_PREFIX)
+    runner = DockerRunner(args.docker, name_prefix=prefix, cpus=cpus)
     image, ctx_dir = args.image, None
     if not image:
         sha = getattr(tree, "sha", None)
@@ -114,7 +117,7 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
     elif not runner.image_exists(image):
         raise ValueError(f"--image {image} does not exist")
     if pin:
-        stamp: dict[str, Any] = {"tree": tree.label, "eval_dir": tree_digest(staged), "image": image}
+        stamp: dict[str, Any] = {"tree": tree.label, "eval_dir": tree_digest(staged), "image": image, "cpus": cpus}
         stamp.update(_suite_pin(suite))
         if _uses_builtin_graders(staged, manifest):  # else no score depends on them: an upgrade keeps the batch
             stamp["graders"] = graders_digest()
@@ -198,7 +201,7 @@ def _uses_builtin_graders(content: Path, manifest: RepoManifest) -> bool:
 _SUITE_KEYS = ("suite", "suite_plan")
 
 
-def _pin_batch(batch_dir: Path, pin: dict[str, str]) -> None:
+def _pin_batch(batch_dir: Path, pin: dict[str, Any]) -> None:
     path = batch_dir / "_eval" / "batch.json"
     if path.exists():
         try:
@@ -215,7 +218,8 @@ def _pin_batch(batch_dir: Path, pin: dict[str, str]) -> None:
             raise ValueError(f"batch {batch_dir.name} was run from {was}, not {now}; use another --name")
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_text_atomic(path, json.dumps(pin) + "\n")
+    stored = {k: v for k, v in pin.items() if k != "cpus" or v is not None}
+    write_text_atomic(path, json.dumps(stored) + "\n")
 
 
 def _pair(text: str) -> tuple[str, str]:
@@ -600,6 +604,11 @@ def _common(p: argparse.ArgumentParser, source_help: str, cache_help: str, posit
     p.add_argument("--build-network", default=None, dest="build_network",
                    help="docker build --network (for example host, behind a local proxy)")
     _timeout_flag(p, timeout_phases, positive_int)
+    cli_flags.add(p, "container", "--container-prefix", default=DEFAULT_NAME_PREFIX, dest="container_prefix",
+                  metavar="PREFIX", help="The first part of each container's name (default dokimi), so a wrapper "
+                                         "around docker can name its own containers")
+    cli_flags.add(p, "container", "--cpus", type=docker_cpus, default=None, metavar="N",
+                  help="docker --cpus for each container a run starts: a cap on the CPUs a shared host gives it")
     p.add_argument("--cache", action="append", default=None, metavar="NAME=DIR",
                    help="Host directory for the manifest cache NAME; repeatable")
     p.add_argument("--cache-root", default=None, dest="cache_root",

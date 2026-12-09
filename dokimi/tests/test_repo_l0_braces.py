@@ -299,14 +299,23 @@ def test_judge_makes_no_verdict_when_an_alternative_is_no_path_claim_and_names_a
     assert braces.judge(["a", "b"], lambda a: None if a == "b" else ("unresolved", "x")) is None
     unresolved = {"a": ("unresolved", "why a"), "b": ("unresolved", "why b"), "c": ("ok", "c")}
     assert braces.judge(["a", "b", "c"], unresolved.get) == ("unresolved", "a: why a")
-    assert braces.judge(["a", "b", "c"], unresolved.get, lambda _s, why: "x" if why == "why a" else "") == ("unresolved", "b: why b")
+    assert braces.judge(["a", "b", "c"], unresolved.get, lambda _s, why: frozenset("x") if why == "why a" else frozenset()) == ("unresolved", "b: why b")
 
 
 def test_judge_marks_the_reason_of_a_claim_that_two_different_explanations_share():
     verdicts = {"a": ("unresolved", "why a"), "b": ("unresolved", "why b"), "c": ("ok", "c")}
-    assert braces.judge(["a", "b", "c"], verdicts.get, lambda _s, why: why[-1]) == ("unresolved", f"a: why a; {braces.MIXED}")
-    assert braces.judge(["a", "b", "c"], verdicts.get, lambda _s, _w: "x") == ("unresolved", "a: why a")
-    assert braces.judge(["a", "b", "c"], verdicts.get, lambda _s, why: "x" if why == "why a" else "") == ("unresolved", "b: why b")
+    assert braces.judge(["a", "b", "c"], verdicts.get, lambda _s, why: frozenset(why[-1])) == ("unresolved", f"a: why a; {braces.MIXED}")
+    assert braces.judge(["a", "b", "c"], verdicts.get, lambda _s, _w: frozenset("x")) == ("unresolved", "a: why a")
+    assert braces.judge(["a", "b", "c"], verdicts.get, lambda _s, why: frozenset("x") if why == "why a" else frozenset()) == ("unresolved", "b: why b")
+
+
+def test_judge_names_the_alternative_that_holds_only_the_explanations_all_share():
+    verdicts = {"a": ("unresolved", "why a"), "b": ("unresolved", "why b")}
+    both = {"why a": frozenset("xy"), "why b": frozenset("y")}
+    assert braces.judge(["a", "b"], verdicts.get, lambda _s, why: both[why]) == ("unresolved", "b: why b")
+    assert braces.judge(["b", "a"], verdicts.get, lambda _s, why: both[why]) == ("unresolved", "b: why b")
+    apart = {"why a": frozenset("xy"), "why b": frozenset("z")}
+    assert braces.judge(["a", "b"], verdicts.get, lambda _s, why: apart[why]) == ("unresolved", f"b: why b; {braces.MIXED}")
 
 
 def test_a_wildcard_alternative_that_matches_nothing_beside_one_that_matches_is_unresolved(tmp_path):

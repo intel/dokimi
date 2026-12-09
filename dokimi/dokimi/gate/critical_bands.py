@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 
+from dokimi.gate._numbers import as_number
 from dokimi.gate.verdict import Check, Verdict
 
 
@@ -61,7 +62,7 @@ def check_critical_bands(summary: dict, spec: dict) -> Verdict:
 
     checks: list[Check] = []
 
-    for band in bands:
+    for index, band in enumerate(bands):
         if not isinstance(band, dict):
             raise ValueError("critical_bands.fail_on entries must be mappings/dicts")
 
@@ -71,7 +72,7 @@ def check_critical_bands(summary: dict, spec: dict) -> Verdict:
         if condition not in _BAND_KEYS:
             raise ValueError(f"Unknown critical_bands condition: {condition} (known: {', '.join(sorted(_BAND_KEYS))})")
 
-        threshold = float(band.get("value", 0.0))
+        threshold = as_number(band.get("value", 0.0), f"critical_bands.fail_on[{index}].value", finite=True)
         key = _BAND_KEYS[condition]
         actual = _metric(summary, key, condition)
         checks.append(_band_check(condition, threshold, actual, _below(actual, threshold),

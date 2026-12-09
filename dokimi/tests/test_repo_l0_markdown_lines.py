@@ -93,3 +93,49 @@ def test_code_after_a_separator_on_the_opening_line_is_claimed_on_that_line(code
 
     _claims(Scan(), "mypy", [("AGENTS.md", fence, "")], {0: [(code_line, "boom")]}, set())
     assert [c[1] for c in added] == [claimed]
+
+
+def test_path_notation_example_preserves_actual_claims(tmp_path):
+    """Contract §8 exempts a hypothetical prefix illustration and checks the other paths."""
+    from tests.test_repo_l0_cases import _scan
+
+    text = ("For example, the kit `scripts/demo.py` would be referenced as `kit/scripts/demo.py`. "
+            "Open `scripts/demo.py`.\n"
+            "For instance, run `scripts/also-missing.py`.\n"
+            "For example, `scripts/input.py` could be written as `elsewhere/output.py`.\n")
+    result = _scan(tmp_path, text, {"scripts/exists.py": ""})
+    claims = [(c["line"], c["claim"]) for c in result["claims"] if c["kind"] == "path"]
+    assert claims == [(1, "scripts/demo.py"), (2, "scripts/also-missing.py"),
+                      (3, "scripts/input.py"), (3, "elsewhere/output.py")]
+
+
+def test_a_code_span_of_only_spaces_is_no_path_claim():
+    """repo-evaluation-contract.md: a blank code span names no path."""
+    assert [span for _, span, _ in split("Run ` ` then `src/a.py`.\n").spans] == ["src/a.py"]
+
+
+def test_path_notation_example_needs_the_same_case_after_the_prefix():
+    """``Input.py`` written as ``kit/scripts/input.py`` is a different path on a case-sensitive filesystem."""
+    text = "For example, `scripts/Input.py` would be referenced as `kit/scripts/input.py`.\n"
+    assert [span for _, span, _ in split(text).spans] == ["scripts/Input.py", "kit/scripts/input.py"]
+    same = "For example, `scripts/input.py` would be referenced as `kit/scripts/input.py`.\n"
+    assert split(same).spans == []
+
+
+def test_path_notation_example_needs_a_directory_prefix_not_a_url():
+    """contract §8: the example adds a directory prefix; a deployed URL of the path is no such example, so the local
+    path stays a claim."""
+    text = "For example, `docs/guide.md` would be referenced as `https://docs.example.com/docs/guide.md`.\n"
+    assert [span for _, span, _ in split(text).spans] == ["docs/guide.md", "https://docs.example.com/docs/guide.md"]
+
+
+def test_path_notation_example_still_names_the_workflow_of_a_version_claim(tmp_path):
+    """contract §8 exempts the pair from path claims only: the line's Python range is still checked against the
+    workflow the example names."""
+    from tests.test_repo_l0_cases import _scan, _verdicts, _wf
+
+    agents = ("For example, `.github/workflows/ci.yml` would be referenced as `kit/.github/workflows/ci.yml`; "
+              "this workflow tests Python 3.11-3.13.\n")
+    got = _verdicts(_scan(tmp_path, agents, _wf("{python: ['3.12']}")))
+    assert got.get(("python_versions", "Python 3.11-3.13")) == "fail"
+    assert not any(kind == "path" and "ci.yml" in claim for kind, claim in got)

@@ -838,14 +838,17 @@ def reap():
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="POSIX process groups")
 def test_run_bench_kills_the_process_group_on_timeout(tmp_path, reap):
-    """A real child that outlives its parent is gone after the group kill."""
+    """A real child that outlives its parent is gone after the group kill; bench gets a SIGTERM it can act on
+    before the SIGKILL."""
     import dokimi.harnesses.benchflow as mod
 
     marker = tmp_path / "child.pid"
+    term = tmp_path / "term"
     reap(marker)
-    script = f"sleep 30 & echo $! > {marker}; wait"
+    script = f"trap 'echo got > {term}; exit 0' TERM; sleep 30 & echo $! > {marker}; wait"
     run = mod._run_bench(["bash", "-c", script], 1.0, dict(os.environ))
     assert run.returncode == mod._TIMEOUT_RC and run.timed_out
+    assert term.read_text().strip() == "got"
     pid = int(marker.read_text())
 
     def gone() -> bool:
@@ -855,17 +858,6 @@ def test_run_bench_kills_the_process_group_on_timeout(tmp_path, reap):
             return True
         return False
     wait_until(gone, 5, what="the child of the timed-out bench process to be gone", interval=0.1)
-
-
-@pytest.mark.skipif(not hasattr(os, "killpg"), reason="POSIX process groups")
-def test_run_bench_sends_sigterm_first(tmp_path):
-    """bench gets a SIGTERM it can act on before the SIGKILL."""
-    import dokimi.harnesses.benchflow as mod
-
-    marker = tmp_path / "term"
-    script = f"trap 'echo got > {marker}; exit 0' TERM; sleep 60 & wait"
-    run = mod._run_bench(["bash", "-c", script], 1.0, dict(os.environ))
-    assert run.timed_out and marker.read_text().strip() == "got"
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="POSIX process groups")

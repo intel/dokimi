@@ -16,10 +16,14 @@ from __future__ import annotations
 
 import re
 import shlex
+from itertools import pairwise
 from pathlib import Path
 from typing import Optional
 
+from dokimi.code_spans import LINE_BREAK, CodeSpan, iter_code_spans, replace_code_spans
+
 from .paths import _exists, _in_checkout, _resolved
+from .skill_markdown import labelled_paragraphs
 
 SKILL_DIR_VAR = "${CLAUDE_SKILL_DIR}/"
 # After a file, a line or a symbol (``run.py:42``, ``run.py:main``): read as the file's name.
@@ -37,6 +41,37 @@ PLACEHOLDER_PARTS = frozenset({"x", "xx", "xxx", "n/a", "na", "foo", "bar", "you
 PLACEHOLDER_FOLDERS = PLACEHOLDER_PARTS | {"example", "file", "filename", "name"}
 # A file the user makes for their own machine (``secrets.local.md``): the skill names it, the bundle never has it.
 USER_LOCAL_SUFFIX = ".local.md"
+
+# Only the path right after the cue is an output or absent, also on the paragraph's next line (not after a heading).
+# A negated output verb (``never generates``, ``Do not write``) declares nothing (external-content.md).
+_NON_INPUT = re.compile(
+    r"\b(?:(?:does not|doesn't) (?:ship|include|bundle)|(?:writes?|emits?|generates?)(?: advisory)?|"
+    r"(?:write|save) (?:it |the result )?to)(?:[ \t]+|[ \t]*\r?\n[ \t]*(?:>[ \t]*)*)(?=`)", re.IGNORECASE,
+)
+# The negation may sit before a line break of the paragraph or more than one space (``never\ngenerates``).
+_NEGATED = re.compile(r"(?:not|n't|\bnever|\bno longer)[ \t]*(?:\r?\n[ \t]*(?:>[ \t]*)*)?$", re.IGNORECASE)
+_HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)", re.MULTILINE)
+_BARE_FILE = re.compile(r"(?:\./)?(?:" + "|".join(BUNDLE_DIRS) + r")/[\w./-]+\.\w+")
+
+
+def mask_non_input_paths(text: str) -> str:
+    """Blank a bare bundle path directly described as absent or as an output, keeping line numbers and Markdown delimiters.
+    A code span stays on one line; the cue before it may end the line above (a soft line break)."""
+    # mutation-ok[take-branch]: a text without a backtick has no code span to mask; the test only skips the work
+    if "`" not in text:
+        return text
+    starts = {m.end() for m in _NON_INPUT.finditer(text)
+              if not _NEGATED.search(text, max(0, m.start() - 40), m.start())
+              and ("\n" not in m.group() or not _HEADING.match(text, text.rfind("\n", 0, m.start()) + 1))}
+    if not starts:
+        return text
+
+    def mask(span: CodeSpan) -> str:
+        if span.start() in starts and _BARE_FILE.fullmatch(span.group(2)):
+            return span.group(1) + " " * len(span.group(2)) + span.group(1)
+        return span.group()
+
+    return replace_code_spans(text, mask, stop=LINE_BREAK, not_after="\\")
 
 
 def _bundle_path(word: str, anchor: bool = True) -> Optional[str]:
@@ -162,3 +197,56 @@ def path_missing(
                 f"{text!r} (in {raw!r}) names no file in the skill directory{from_root}; add the file or fix the path"
             )
     return findings
+
+
+_SIBLING_OWNER = re.compile(r"\s+skill(?:[’']s|\s*,\s+its)\s+", re.I)
+_SKILL_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+def _sibling_file(skill_dir: Path, root: Path, owner: str, ref: str) -> tuple[bool, Optional[Path]]:
+    """Whether ``owner`` is a verified in-checkout sibling skill, and the target it holds for ``ref`` (None when the
+    target leaves the sibling's folder, as a symlink out of it does: it is not followed, and it is no file there)."""
+    if len(owner) > 64 or not _SKILL_NAME.fullmatch(owner) or not _BARE_FILE.fullmatch(ref) or not _bundle_path(ref):
+        return False, None
+    sibling = _in_checkout(skill_dir.parent / owner, root)
+    if sibling is None:
+        return False, None
+    marker = _in_checkout(sibling / "SKILL.md", sibling)
+    if marker is None or not marker.is_file():
+        return False, None
+    return True, _in_checkout(sibling / ref, sibling)
+
+
+def sibling_input_paths(view: list[tuple[int, str]], skill_dir: Path, root: Path) -> list[tuple[int, str]]:
+    """Remove explicitly sibling-owned file spans from the local check and return missing sibling files by line.
+
+    The owner and the path may be on two lines of one paragraph. A span in the label of a link to a URL describes
+    that link and names no file, so it is neither removed nor checked."""
+    missing: dict[tuple[str, str], tuple[int, str]] = {}
+    for first, paragraph, labels in labelled_paragraphs([line for _, line in view]):
+        if "skill" not in paragraph.lower():
+            # mutation-ok[delete-statement]: a fast path; an owner needs the word "skill" after it
+            continue
+        pieces: list[str] = []
+        end = 0
+        for owner, path in pairwise(iter_code_spans(paragraph, not_after="\\")):
+            if not _SIBLING_OWNER.fullmatch(paragraph[owner.end():path.start()]):
+                continue
+            if any(a <= owner.start() < b or a <= path.start() < b for a, b in labels):
+                continue
+            name, ref = owner.group(2), path.group(2)
+            verified, target = _sibling_file(skill_dir, root, name, ref)
+            if not verified:
+                continue
+            pieces.append(paragraph[end:path.start()])
+            # mutation-ok[delete-statement,swap-addsub]: the blank only keeps the text's length; spans are read from text, not columns
+            pieces.append(" " * (path.end() - path.start()))
+            end = path.end()
+            if target is None or not _exists(target):
+                number = view[first + paragraph.count("\n", 0, path.start())][0]
+                missing.setdefault((name, ref), (number, f"{ref!r} names no file in the referenced sibling skill {name!r}; fix the path"))
+        if pieces:
+            blanked = ("".join(pieces) + paragraph[end:]).split("\n")
+            for offset, line in enumerate(blanked):
+                view[first + offset] = (view[first + offset][0], line)
+    return list(missing.values())

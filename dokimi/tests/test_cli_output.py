@@ -452,6 +452,13 @@ def test_a_json_leaf_exit_without_its_document_pins_status_error_and_retryable(m
         assert doc["error"] is None
     else:
         assert doc["error"]["code"] == error_code and doc["error"]["retryable"] is retryable
+    if code == 2:
+        [step] = doc["next"]
+        assert step["argv"] == ["dokimi", "backends", "--help"]
+        assert step["why"] == "Show the arguments and inputs this command accepts."
+        assert (step["spends"], step["est_usd"]) == (False, 0)
+    else:
+        assert doc["next"] == []
     assert schema_errors("cli_output.v1", doc) == []
 
 
@@ -674,6 +681,9 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
     ("eval", "personas", "discover"), ("eval", "skill-coverage"), ("tools", "preference"),
     ("repo", "skill-reach"), ("tasks", "run"),
+    # F2 slice 2 (#94): paid leaves; a success prints no `next`, an input error prints the help step
+    ("catalog", "routing"), ("eval", "questions", "analyze"), ("eval", "questions", "review"),
+    ("skill", "novelty", "analyze"), ("skill", "sensitivity"),
 }
 
 

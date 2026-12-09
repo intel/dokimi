@@ -495,17 +495,17 @@ def _routed_skill(tmp_path, dirname="a-dir", name="a"):
     return d, c
 
 
-_COST = {"usd": 0.25, "llm_calls": 2, "input_tokens": 9, "output_tokens": 2, "cache_read_tokens": 0,
-         "cache_write_tokens": 0, "replayed_calls": 0}
 _ARM = {"selection_rate": 0.5, "selection_rate_among_answered": 0.5, "n_queries": 1, "n_calls": 2, "n_abstained": 0,
         "n_failed": 0, "repeats": 1, "model": "m", "noise": None}
 
 
-def _routing_with_model(tmp_path, d, c, model_arm, artifact=None):
-    class Client:
-        pass
-    with patch("dokimi.novelty.cost.client", return_value=Client()), \
-            patch("dokimi.novelty.client.roll_up_cost", return_value=_COST), \
+def _routing_with_model(tmp_path, d, c, model_arm, artifact=None, *, unpriced=False):
+    from dokimi.metrics.usage import UsageRecord
+    from dokimi.novelty.client import LLMClient
+
+    usage = [UsageRecord(cost_usd=0.25), UsageRecord(cost_usd=None if unpriced else 0.0)]
+    client = LLMClient(model="m", provider="openai", role="selector", usage=usage, calls=len(usage))
+    with patch("dokimi.novelty.cost.client", return_value=client), \
             patch("dokimi.novelty.routing.model_routing", return_value=model_arm):
         return _main("skill", "routing", artifact or str(d), "--competitors", str(c), "--queries-from-headings",
                      "--model", "m", "--max-usd", "1", "--out", str(tmp_path / "r.json"), "--json")
@@ -635,14 +635,10 @@ def test_an_unpriced_spend_is_not_shown_as_an_amount_or_added_to_the_total(tmp_p
 
 def test_skill_routing_json_leaves_no_remainder_for_an_unpriced_run(tmp_path):
     d, c = _routed_skill(tmp_path)
-    cost = {**_COST, "usd": None}
-    with patch("dokimi.novelty.cost.client", return_value=object()), \
-            patch("dokimi.novelty.client.roll_up_cost", return_value=cost), \
-            patch("dokimi.novelty.routing.model_routing", return_value=_ARM):
-        _, out, _ = _main("skill", "routing", str(d), "--competitors", str(c), "--queries-from-headings",
-                          "--model", "m", "--max-usd", "1", "--out", str(tmp_path / "r.json"), "--json")
+    code, out, _ = _routing_with_model(tmp_path, d, c, _ARM, unpriced=True)
     doc = json.loads(out)
-    assert doc["cost"]["priced"] is False and doc["cost"]["remaining_usd"] is None
+    assert code == 0 and doc["cost"]["priced"] is False and doc["cost"]["remaining_usd"] is None
+    assert doc["cost"]["spent_usd"] == 0.25 and doc["cost"]["calls"] == 2
 
 
 def test_markdown_lists_each_finding_with_its_location_and_escapes_html(tmp_path):

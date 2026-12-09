@@ -12,9 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.repos.compare import CompareError, _inconclusive_note, _round, compare, format_compare, min_detectable, sign_flip_summary
 from dokimi.repos.runner import cell_name
+from repo_eval_fixture import cli_parser
 
 from test_repo_compare import _cell, _row
 from tests.cli_refusal import refusal
@@ -89,7 +89,7 @@ def test_task_compares_only_the_named_tasks_and_says_so(tmp_path):
 def test_cli_task_is_repeatable_and_lands_in_the_json(tmp_path, capsys):
     b = tmp_path / "b"
     _three_tasks(b)
-    args = build_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:none",
+    args = cli_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:none",
                                       "--task", "t3", "--task", "t4", "--json"])
     args.func(args)
     out = json.loads(capsys.readouterr().out)["data"]
@@ -178,7 +178,7 @@ def test_task_refuses_an_id_no_cell_has(tmp_path, capsys):
     _three_tasks(b)
     with pytest.raises(CompareError, match=r"has --task t9, fix_x$"):
         compare([b], "guidance:none", tasks=["t1", "t9", "fix_x"])
-    args = build_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:none", "--task", "t9"])
+    args = cli_parser().parse_args(["repo", "compare", str(b), "--baseline", "guidance:none", "--task", "t9"])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2 and "no finished cell of the compared batches has --task t9" in capsys.readouterr().err
