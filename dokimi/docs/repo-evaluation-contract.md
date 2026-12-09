@@ -1563,8 +1563,8 @@ args_if_present:                     # argv added after the "{tools}" element wh
   substituted again. `invoke` holds the element `"{tools}"` exactly once.
 - The child gets only the `env_allow` names, then `env_set`, then
   `config_dir_env`. User settings, memory and unrelated credentials stay out.
-  In a container the host's `PATH` and `HOME` are dropped: the image's `PATH`
-  and the per-run `HOME` apply.
+  In a container the host's `PATH`, `HOME` and loader path (`LD_LIBRARY_PATH`,
+  `DYLD_LIBRARY_PATH`) are dropped: the image's `PATH` and the per-run `HOME` apply.
 - Optional `prompt_suffix` is appended to every task prompt, and optional
   `config_files` (name → content) are written into the per-run config
   directory, with `{config_dir}` and `{support_dir}` (the framework's helper

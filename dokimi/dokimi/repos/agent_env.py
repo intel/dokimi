@@ -10,8 +10,8 @@ from pathlib import Path
 
 from .harness_profile import HarnessProfile
 
-# Host values that mean nothing inside the image: the image's PATH and the per-run HOME win.
-HOST_ONLY_ENV = frozenset({"PATH", "HOME", "SYSTEMROOT"})
+# Host values that mean nothing inside the image: the image's PATH, loader path and the per-run HOME win.
+HOST_ONLY_ENV = frozenset({"PATH", "HOME", "SYSTEMROOT", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"})
 
 
 def add_harness_env(profile: HarnessProfile, env: dict[str, str], config_dir: str) -> tuple[str, ...]:
