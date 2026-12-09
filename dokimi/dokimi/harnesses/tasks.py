@@ -149,11 +149,22 @@ class TaskSpec:
 
         Harbor does so for a :attr:`docker_image` task whose non-empty ``environment/`` has no
         ``Dockerfile`` or ``docker-compose.yaml`` (``should_upload_environment_dir``, same file).
+
+        Raises:
+            ValueError: ``cannot list <dir>: <reason>`` when ``environment/`` cannot be listed, since an
+                upload of what cannot be told from nothing would start the task without its files.
         """
         env = self.path / "environment"
         if self.docker_image is None or any((env / n).exists() for n in ("Dockerfile", "docker-compose.yaml")):
             return None
-        return env if env.is_dir() and any(env.iterdir()) else None
+        if not env.is_dir():
+            return None
+        try:
+            return env if any(env.iterdir()) else None
+        except OSError as exc:
+            from dokimi.digest_entries import unlistable_message
+
+            raise ValueError(unlistable_message(env, exc)) from exc
 
     @property
     def container_env(self) -> dict[str, str]:

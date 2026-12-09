@@ -236,6 +236,8 @@ def test_a_merged_pr_becomes_a_task_with_gold_from_the_reviewers_line_threads(hi
         ("pr7-t6", "src/long.py", 30, False), ("pr7-t16", "src/long.py", 21, False),
         ("pr7-t17", "src/moved.py", 3, False), ("pr7-t18", "src/long.py", 38, False),
         ("pr7-t19", "src/nonl.py", 2, False), ("pr7-t20", "src/[x].py", 3, False)]
+    # t2 is not addressed: main changed line 21 and the PR merged main in; only the PR's own commits count
+    assert near(22, History(hist["root"] / ".git").hunks(hist["rev"], hist["merge7"], "src/long.py", "src/long.py"), 5)
     assert gold[0]["reply"] == "fixed" and gold[1]["reply"] == "it's intended" and gold[3]["reply"] is None
     assert gold[0]["kind"] == "unknown" and gold[0]["comment"] == "please check"
     assert gold[0]["url"] == "https://example.invalid/r/src/long.py#10"
@@ -310,16 +312,6 @@ def test_a_task_whose_gold_threads_have_no_time_has_no_public_at(hist, tmp_path,
     task, gold, _ = _load(out, 7)
     assert [g["id"] for g in gold] == ["pr7-t1", "pr7-t2"] and "public_at" not in task
     assert "no public_at: no first-comment createdAt with an offset on pr7-t1, pr7-t2" in capsys.readouterr().out
-
-
-def test_addressed_counts_only_the_prs_own_commits_not_main_merged_in(hist, tmp_path):
-    """t2: main changed line 21 and the PR merged main in. The diff from the reviewed revision to
-    the merge commit has that change next to the thread; the PR's own commits do not."""
-    _replay(hist["root"], _pages(_pr7(hist)), tmp_path / "tasks")
-    _, gold, _ = _load(tmp_path / "tasks", 7)
-    h = History(hist["root"] / ".git")
-    assert near(22, h.hunks(hist["rev"], hist["merge7"], "src/long.py", "src/long.py"), 5)
-    assert gold[1]["id"] == "pr7-t2" and gold[1]["addressed"] is False
 
 
 def test_the_tasks_pass_the_self_check_and_apply_under_guidance_none(hist, tmp_path, monkeypatch):

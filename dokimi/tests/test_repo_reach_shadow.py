@@ -22,13 +22,13 @@ import yaml
 from tests.test_repo_reach import _can_symlink, _write
 
 from dokimi.artifacts import ArtifactValidationError, validate_artifact
-from dokimi.cli import build_parser
 from dokimi.repos import WorkTree, load_manifest
 from dokimi.repos import reach
 from dokimi.repos.harness_profile import ProfileError, load_profile, parse_profile
 from dokimi.repos.reach import (ReachError, SeededFile, Shadow, distinct_salt, followable, format_matrix, run_reach,
                                 scenarios, shadow_for, token)
 from dokimi.repos.source import SourceArgumentError
+from repo_eval_fixture import cli_parser
 from tests.cli_refusal import refusal
 
 HARNESS = r'''
@@ -230,7 +230,7 @@ def test_an_ignored_looping_link_at_the_shadow_path_is_no_traceback(tmp_path, lo
 
 def test_repo_reach_dry_run_over_an_ignored_looping_link_exits_cleanly(tmp_path, capsys, looping_link_tree):
     _, raises = looping_link_tree
-    args = build_parser().parse_args(_cli(tmp_path, "--scenarios", "shadow", shadow_file="CLAUDE.local.md"))
+    args = cli_parser().parse_args(_cli(tmp_path, "--scenarios", "shadow", shadow_file="CLAUDE.local.md"))
     assert args.func(args) in (None, 0)
     ids = [r["scenario"] for r in json.loads(capsys.readouterr().out)["runs"]]
     assert ids == (["shadow=sub"] if raises else ["shadow=.", "shadow=sub"])
@@ -412,10 +412,10 @@ def _cli(tmp_path: Path, *extra: str, **guidance) -> list[str]:
 
 
 def test_repo_reach_dry_run_lists_shadow_scenarios_only_when_asked(tmp_path, capsys):
-    args = build_parser().parse_args(_cli(tmp_path, shadow_file="CLAUDE.local.md"))
+    args = cli_parser().parse_args(_cli(tmp_path, shadow_file="CLAUDE.local.md"))
     args.func(args)
     assert [r["scenario"] for r in json.loads(capsys.readouterr().out)["runs"]] == ["cwd=.", "cwd=sub", "read=sub"]
-    args = build_parser().parse_args(_cli(tmp_path, "--scenarios", "shadow", shadow_file="CLAUDE.local.md"))
+    args = cli_parser().parse_args(_cli(tmp_path, "--scenarios", "shadow", shadow_file="CLAUDE.local.md"))
     args.func(args)
     runs = json.loads(capsys.readouterr().out)["runs"]
     assert [(r["scenario"], r["shadow"]) for r in runs] == [("shadow=.", "CLAUDE.local.md"),
@@ -430,10 +430,10 @@ def test_repo_reach_dry_run_plans_no_scenario_for_a_link_a_run_drops(tmp_path, c
     agents = tmp_path / "repo" / "sub" / "AGENTS.md"
     agents.unlink()
     agents.symlink_to("nowhere.md")  # a run lists it in unresolved and probes nothing in sub/
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     args.func(args)
     assert [r["scenario"] for r in json.loads(capsys.readouterr().out)["runs"]] == ["cwd=.", "shadow=."]
-    args = build_parser().parse_args([*argv, "--only", "read=sub"])
+    args = cli_parser().parse_args([*argv, "--only", "read=sub"])
     with refusal() as exc:  # --only checks against the same list
         args.func(args)
     assert exc.code == 2 and "--only read=sub matches no scenario" in capsys.readouterr().err
@@ -466,7 +466,7 @@ def test_repo_reach_dry_run_refuses_a_tree_of_unfollowable_links_as_a_run_does(t
     (repo / "AGENTS.md").symlink_to("nowhere.md")  # the only guidance: a link a run cannot follow
     seen = []
     for run in (argv, [a for a in argv if a != "--dry-run"]):
-        args = build_parser().parse_args(run)
+        args = cli_parser().parse_args(run)
         with refusal() as exc:
             args.func(args)
         out, err = capsys.readouterr()
@@ -478,7 +478,7 @@ def test_repo_reach_dry_run_refuses_a_tree_of_unfollowable_links_as_a_run_does(t
 
 
 def test_repo_reach_refuses_shadow_for_a_profile_without_a_shadow_file(tmp_path, capsys):
-    args = build_parser().parse_args(_cli(tmp_path, "--scenarios", "root,shadow"))
+    args = cli_parser().parse_args(_cli(tmp_path, "--scenarios", "root,shadow"))
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2
@@ -490,7 +490,7 @@ def test_repo_reach_reports_a_shadow_file_the_workspace_refuses(tmp_path, monkey
     (tmp_path / "work").mkdir()
     argv = [a for a in _cli(tmp_path, "--scenarios", "shadow", "--work-dir", str(tmp_path / "work"), "--out",
                             str(tmp_path / "out"), shadow_file="REACH_PROBE.txt/x.md") if a != "--dry-run"]
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     with refusal() as exc:
         args.func(args)
     assert exc.code == 1
@@ -505,7 +505,7 @@ def _both_modes(tmp_path: Path, capsys, argv: list[str]) -> list[tuple[int, str,
     """The exit code, stdout and last stderr line of a dry run and of the same command run, and no harness call."""
     seen = []
     for run in (argv, [a for a in argv if a != "--dry-run"]):
-        args = build_parser().parse_args(run)
+        args = cli_parser().parse_args(run)
         with refusal() as exc:
             args.func(args)
         out, err = capsys.readouterr()
@@ -575,7 +575,7 @@ def test_repo_reach_guards_the_shadow_file_path_above_the_workspace(tmp_path, mo
 def test_repo_reach_guards_no_shadow_file_name_its_path_does_not_name(tmp_path, capsys):
     (tmp_path / "work").mkdir()
     (tmp_path / "work" / "MEM.md").write_text("# above\n", encoding="utf-8")  # the profile loads .claude/MEM.md only
-    args = build_parser().parse_args(_cli(tmp_path, "--scenarios", "root,shadow", "--work-dir", str(tmp_path / "work"),
+    args = cli_parser().parse_args(_cli(tmp_path, "--scenarios", "root,shadow", "--work-dir", str(tmp_path / "work"),
                                           names=["AGENTS.md"], shadow_file=".claude/MEM.md"))
     args.func(args)
     assert [r["scenario"] for r in json.loads(capsys.readouterr().out)["runs"]] == ["cwd=.", "shadow=.", "shadow=sub"]
@@ -584,7 +584,7 @@ def test_repo_reach_guards_no_shadow_file_name_its_path_does_not_name(tmp_path, 
 def test_repo_reach_guards_no_shadow_file_name_without_a_shadow_scenario(tmp_path, capsys):
     (tmp_path / "work").mkdir()
     (tmp_path / "work" / "MEMORY.md").write_text("# above\n", encoding="utf-8")
-    args = build_parser().parse_args(_cli(tmp_path, "--work-dir", str(tmp_path / "work"), names=["AGENTS.md"],
+    args = cli_parser().parse_args(_cli(tmp_path, "--work-dir", str(tmp_path / "work"), names=["AGENTS.md"],
                                           shadow_file="MEMORY.md"))
     args.func(args)  # root,cwd,read writes no MEMORY.md: the guard is the one a profile without it gets
     assert [r["scenario"] for r in json.loads(capsys.readouterr().out)["runs"]] == ["cwd=.", "cwd=sub", "read=sub"]

@@ -1,0 +1,3 @@
+### Fixed
+
+- **A docker run of a task whose `environment/` cannot be listed errors its cell with the directory named.** `TaskSpec.environment_upload` tested `any(env.iterdir())`, so a directory without list permission raised a bare `PermissionError` after the image was built and the container started. It now raises `ValueError: cannot list <dir>: <reason>`, which the runner records as the cell's `metrics.error` (the container is still removed). The directory is read only for a task with a `docker_image` and no `Dockerfile`, as before; a missing or empty `environment/` is still nothing to upload ([#1632](https://github.com/intel/dokimi/issues/1632)).

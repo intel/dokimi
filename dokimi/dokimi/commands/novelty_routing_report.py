@@ -316,7 +316,7 @@ def drop_queries_left_out(queries_by_skill: dict[str, list[str]], field: list[Ca
 
 
 def _print_estimate(args: argparse.Namespace, candidates: list, sent: list[str],
-                    estimate: dict) -> None:
+                    estimate: dict) -> dict:
     """The estimate as JSON, with the list-price USD of the calls ``sent`` makes; nothing is sent."""
     from dokimi.novelty.routing_estimate import (
         SELECTION_CHARS_PER_TOKEN,
@@ -328,10 +328,10 @@ def _print_estimate(args: argparse.Namespace, candidates: list, sent: list[str],
     if args.model and estimate["n_calls"]:
         usd = estimate_routing_usd(args.model, args.provider,
                                    selection_prompt_tokens(candidates, sent), args.repeats)
-    print(json.dumps({"estimate_only": True, "artifact": args.artifact, "model": args.model,
-                      "provider": args.provider if args.model else None,
-                      "n_candidates": len(candidates), **estimate,
-                      "expected_usd": usd}, indent=2))
+    doc = {"estimate_only": True, "artifact": args.artifact, "model": args.model,
+           "provider": args.provider if args.model else None,
+           "n_candidates": len(candidates), **estimate, "expected_usd": usd}
+    print(json.dumps(doc, indent=2))
     print("Estimate only, nothing was measured. Input is the selection prompt at "
           f"{SELECTION_CHARS_PER_TOKEN} characters per token (chars_per_input_token); output is "
           f"{SELECTION_REPLY_TOKENS} tokens a call (output_tokens_per_call), inside the 114 to 193 "
@@ -341,10 +341,11 @@ def _print_estimate(args: argparse.Namespace, candidates: list, sent: list[str],
     if args.model and estimate["n_calls"] and usd is None:
         print(f"expected_usd is null: {args.model} has no list price in the litellm price map",
               file=sys.stderr)
+    return doc
 
 
-def print_routing_estimate(args: argparse.Namespace, candidates: list, queries: list[str]) -> None:
-    """The model arm's calls, tokens and list-price USD, as JSON; nothing is sent.
+def print_routing_estimate(args: argparse.Namespace, candidates: list, queries: list[str]) -> dict:
+    """The model arm's calls, tokens and list-price USD, as JSON; nothing is sent. Returns the estimate.
 
     No client is built. Without ``--model`` the run is lexical only, so the bill is zero.
     """
@@ -353,11 +354,11 @@ def print_routing_estimate(args: argparse.Namespace, candidates: list, queries: 
     # Without --model there is no selector, so no call is made, whatever --reps says.
     estimate = selection_estimate(candidates, queries,
                                   repeats=args.repeats if args.model else 0)
-    _print_estimate(args, candidates, queries, estimate)
+    return _print_estimate(args, candidates, queries, estimate)
 
 
 def print_all_vs_all_estimate(args: argparse.Namespace, field: list[Candidate],
-                              queries_by_skill: dict[str, list[str]]) -> None:
+                              queries_by_skill: dict[str, list[str]]) -> dict:
     """The all-vs-all run's calls, priced as :func:`print_routing_estimate` prices one artifact's.
 
     The model arm sends each query with a content word, every skill's queries with the whole field
@@ -369,7 +370,7 @@ def print_all_vs_all_estimate(args: argparse.Namespace, field: list[Candidate],
     sent = [query for queries in queries_by_skill.values() for query in queries if tokenize(query)]
     estimate = selection_estimate(field, sent, repeats=args.repeats if args.model else 0)
     estimate["n_queries"] = sum(len(queries) for queries in queries_by_skill.values())
-    _print_estimate(args, field, sent, estimate)
+    return _print_estimate(args, field, sent, estimate)
 
 
 def print_routing_summary(payload: dict, n_competitors: int, self_derived: bool) -> None:
@@ -683,9 +684,10 @@ class PartialStop(SystemExit):
     """A stop that kept its partial result: ``code`` is the exit code (:func:`partial_exit_code`), ``str()`` the
     message, which :func:`stop_partial` has already printed (an int ``code`` is not printed by the interpreter)."""
 
-    def __init__(self, message: str, code: int) -> None:
+    def __init__(self, message: str, code: int, *, path: Path | None = None) -> None:
         super().__init__(message)
         self.code = code
+        self.path = path
 
 
 def partial_exit_code(reason: str) -> int:
@@ -694,10 +696,10 @@ def partial_exit_code(reason: str) -> int:
     return EXIT_INCONCLUSIVE if reason in ("spend_cap", "call_cap", "no_price") else EXIT_FAILURE
 
 
-def stop_partial(message: str, reason: str) -> NoReturn:
+def stop_partial(message: str, reason: str, *, path: Path | None = None) -> NoReturn:
     """Print ``message`` on stderr and exit with the code of ``reason``."""
     print(message, file=sys.stderr)
-    raise PartialStop(message, partial_exit_code(reason))
+    raise PartialStop(message, partial_exit_code(reason), path=path)
 
 
 def warn_blind_skills(result: dict, queries_by_skill: dict[str, list[str]]) -> None:

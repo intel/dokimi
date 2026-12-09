@@ -307,17 +307,11 @@ def cmd_repo_budget(args: argparse.Namespace) -> None:
         sys.exit(EXIT_FAILURE)
 
 
-# The guidance `scan` and `reach` check in a repository that has no manifest yet.
-DEFAULT_GUIDANCE_GLOBS = (
-    "**/AGENTS.md", "**/CLAUDE.md", ".github/copilot-instructions.md", ".github/instructions/*.md",
-)
-
-
 def manifest_for_tree(tree, args: argparse.Namespace, *, guidance_default: bool = False):
     """The manifest from the tree, or from --manifest-file for a repository not aligned yet.
 
     With ``guidance_default`` (the commands that only read guidance), a tree with neither
-    falls back to a guidance-only manifest over :data:`DEFAULT_GUIDANCE_GLOBS`, said on
+    falls back to a guidance-only manifest with ``guidance: {instructions: all}``, said on
     stderr, so a first scan needs no manifest written by hand.
     """
     import yaml
@@ -331,12 +325,11 @@ def manifest_for_tree(tree, args: argparse.Namespace, *, guidance_default: bool 
     path = args.manifest or DEFAULT_MANIFEST_PATH
     if not args.manifest_file:
         if guidance_default and args.manifest is None and not tree.is_file(path) and path not in tree.files():
-            print(f"note: no {path} in {tree.label}; checking the default guidance "
-                  f"globs {', '.join(DEFAULT_GUIDANCE_GLOBS)} (pass --manifest-file to choose)",
-                  file=sys.stderr)
+            print(f"note: no {path} in {tree.label}; checking the default guidance: every instruction "
+                  "file repo inspect lists (pass --manifest-file to choose)", file=sys.stderr)
             return parse_manifest({
                 "schema": "repo_manifest.v1", "id": _manifest_id(tree.label),
-                "guidance": {"globs": list(DEFAULT_GUIDANCE_GLOBS)},
+                "guidance": {"instructions": "all"},
             }, "<default>")
         return load_manifest(tree, path)
     try:
@@ -451,8 +444,8 @@ def register(sub, positive_int, eval_sub) -> None:
     scan_p.add_argument("--manifest", default=None,
                         help="Manifest path relative to the repository root (default: "
                         ".agent-eval/repo-eval.yaml). With this flag, --manifest-file and the default path "
-                        "all absent, the default guidance globs (AGENTS.md, CLAUDE.md, Copilot instructions) "
-                        "are checked")
+                        "all absent, every instruction file `repo inspect` lists (AGENTS.md, CLAUDE.md, GEMINI.md, "
+                        "Copilot, Cursor, ...) is checked")
     scan_p.add_argument("--manifest-file", default=None, dest="manifest_file",
                         help="Read the manifest from this local file instead of from the tree, as if it were "
                         "at --manifest (for a repository that has not added it yet)")

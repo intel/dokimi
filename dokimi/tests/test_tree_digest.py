@@ -213,12 +213,12 @@ def test_a_root_link_through_a_subdirectory_to_the_root_digests_differently_from
 
 def test_a_windows_extended_path_prefix_is_read_as_the_plain_path():
     # os.readlink on Windows returns the \\?\ form of an absolute link target; the containment check needs the plain one
-    from dokimi.digest import _plain_path
+    from dokimi.digest import strip_extended_prefix
 
-    assert _plain_path("\\\\?\\C:\\checkout\\tree\\q.json") == "C:\\checkout\\tree\\q.json"
-    assert _plain_path("\\\\?\\UNC\\srv\\share\\q.json") == "\\\\srv\\share\\q.json"
-    assert _plain_path("C:\\checkout\\tree\\q.json") == "C:\\checkout\\tree\\q.json"
-    assert _plain_path("q.json") == "q.json"
+    assert strip_extended_prefix("\\\\?\\C:\\checkout\\tree\\q.json") == "C:\\checkout\\tree\\q.json"
+    assert strip_extended_prefix("\\\\?\\UNC\\srv\\share\\q.json") == "\\\\srv\\share\\q.json"
+    assert strip_extended_prefix("C:\\checkout\\tree\\q.json") == "C:\\checkout\\tree\\q.json"
+    assert strip_extended_prefix("q.json") == "q.json"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="the extended-path prefix is what Windows reads an absolute link back as")

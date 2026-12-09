@@ -24,8 +24,10 @@ from dokimi.repos.l0.core import Scan
 from dokimi.repos.project_markers import MAKEFILE_NAMES, PROJECT_MARKERS, PYTHON_PROJECT_MARKERS
 
 from .files import is_generated
+from .workflow_tests import test_runners
 
 KINDS = ("build", "test", "lint", "typecheck")
+_INSPECT_PROJECT_MARKERS = PROJECT_MARKERS | {"tsconfig.json"}
 
 _NODE_LINT_NAME = re.compile(r"(^|[:/_-])lints?([:/_-]|$)", re.I)
 _NODE_LINT_TOOL = re.compile(r"\b(?:eslint|prettier|xo|biome|standard|tslint|oxlint|rome)\b(?!-)")
@@ -258,7 +260,7 @@ def project_roots(scan: Scan) -> list[str]:
     """The root and every directory below it with a project manifest, outside generated and test trees."""
     roots = {"."}
     for f in scan.files:
-        if posixpath.basename(f) in PROJECT_MARKERS and "/" in f and not is_generated(f) and not _TEST_DIR.search(f):
+        if posixpath.basename(f) in _INSPECT_PROJECT_MARKERS and "/" in f and not is_generated(f) and not _TEST_DIR.search(f):
             roots.add(posixpath.dirname(f))
     return sorted(roots, key=lambda r: (r != ".", r))
 
@@ -271,11 +273,16 @@ def detect_checks(scan: Scan) -> list[Check]:
     scan.preload([_at(r, m) for r in roots for m in sorted(PROJECT_MARKERS)])
     for root in roots:
         found += (_node(scan, root) + _make(scan, root)
+                  + _toolchain(scan, root, "node", "tsconfig.json", ("typecheck",))
                   + _toolchain(scan, root, "go", "go.mod", ("build", "test", "lint"))
                   + _toolchain(scan, root, "rust", "Cargo.toml", ("build", "test", "lint", "typecheck"))
                   + _python(scan, root))
     # these read the whole tree: one build graph, wherever its files are
     found += _cmake(scan) + _bazel(scan) + _gradle(scan) + _maven(scan) + _dotnet(scan) + _autotools(scan)
     found += _pre_commit(scan)
+    # a root with no test check of its own gets the runner its workflow steps or test modules name (§8.1)
+    covered = frozenset(check.directory for check in found if check.kind == "test")
+    found.extend(Check(ecosystem, "test", "declared", evidence, name, directory)
+                 for ecosystem, evidence, name, directory in test_runners(scan, roots, covered))
     return sorted(dict.fromkeys(found), key=lambda c: (c.directory != ".", c.directory, ECOSYSTEMS.index(c.ecosystem),
                                                         KINDS.index(c.kind), c.evidence, c.name or ""))

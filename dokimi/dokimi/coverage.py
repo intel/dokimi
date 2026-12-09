@@ -39,11 +39,15 @@ Awareness and work are never blended into one scalar.
 from __future__ import annotations
 
 import argparse
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
 
+from dokimi.digest_entries import children_matching, unlistable_message
+from dokimi.exit_codes import EXIT_USAGE
+from dokimi.files import InputError
 from dokimi.harnesses.tasks import is_task_dir, read_task_config
 
 
@@ -100,12 +104,17 @@ def _task_product_tags(tasks_dir: Path) -> dict[str, set[str]]:
     """Map each task dir name -> set of lowercased tags from its metadata.
 
     Either task layout counts (``task.toml`` or ``task.md``); tags live under
-    ``metadata``. A task that does not parse is skipped, not fatal.
+    ``metadata``. A task that does not parse is skipped, not fatal. A missing root has no tasks; a root
+    that cannot be listed raises :class:`InputError` naming it, not a smaller task set.
     """
     out: dict[str, set[str]] = {}
     if not tasks_dir.is_dir():
         return out
-    for task_dir in sorted(p for p in tasks_dir.iterdir() if is_task_dir(p)):
+    try:
+        children = children_matching(tasks_dir, "*")
+    except OSError as exc:
+        raise InputError(unlistable_message(tasks_dir, exc)) from exc
+    for task_dir in (p for p in children if is_task_dir(p)):  # mutation-ok[drop-filter]: a non-task raises OSError below, skipped
         try:
             meta = read_task_config(task_dir)
         except (ValueError, OSError):
@@ -328,9 +337,19 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def main(argv: list[str] | None = None) -> int:
+    """Print the matrix; exit 2 (``EXIT_USAGE``) when a root cannot be listed, as the input error it is."""
+    args = _parse_args(argv)
+    try:
+        _print_matrix(
+            tasks_dir=Path(args.tasks_root) if args.tasks_root else None,
+            questions_dir=Path(args.questions_root) if args.questions_root else None,
+        )
+    except InputError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    return 0
+
+
 if __name__ == "__main__":
-    _args = _parse_args()
-    _print_matrix(
-        tasks_dir=Path(_args.tasks_root) if _args.tasks_root else None,
-        questions_dir=Path(_args.questions_root) if _args.questions_root else None,
-    )
+    raise SystemExit(main(sys.argv[1:]))

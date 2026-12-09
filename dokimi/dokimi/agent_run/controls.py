@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from dokimi import process
-from dokimi.digest import _plain_path, tree_digest
+from dokimi.digest import strip_extended_prefix, tree_digest
 from dokimi.files import InputError
 from dokimi.harnesses.registry import create_harness
 from dokimi.harnesses.tasks import FORMAT_TBENCH_V1, TaskSpec, load_task
@@ -52,7 +52,7 @@ def _control_links(task: Path) -> Iterator[Path]:
 
 def _control_link_target(path: Path) -> Path:
     target = path.readlink()
-    return Path(_plain_path(os.fspath(target))) if os.name == "nt" else target
+    return Path(strip_extended_prefix(os.fspath(target))) if os.name == "nt" else target
 
 
 def _absolute_control_suffix(target: Path, task: Path) -> Path:

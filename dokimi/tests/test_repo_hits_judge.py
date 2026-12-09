@@ -15,11 +15,11 @@ import pytest
 
 from dokimi import caching, llm
 from dokimi.artifacts import ArtifactValidationError, load_artifact, schema_errors, validate_artifact
-from dokimi.cli import build_parser
 from dokimi.metrics.usage import UsageRecord
 from dokimi.repos.graders import main, review
 from dokimi.repos.hits_calibration import calibrate, cohen_kappa, sheet
 from dokimi.repos.hits_judge import HITS_JUDGED, BudgetSpent, Meter, Pair, pair_key, prompt_for, read_pairs
+from repo_eval_fixture import cli_parser
 from tests.test_repo_compare import _cell
 from tests.cli_refusal import refusal
 
@@ -95,7 +95,7 @@ def judge_llm(monkeypatch):
 
 
 def _run(capsys, *argv: str) -> tuple[int, str, str]:
-    args = build_parser().parse_args(["repo", "hits", *argv])
+    args = cli_parser().parse_args(["repo", "hits", *argv])
     with refusal() as outcome:
         args.func(args)
     out = capsys.readouterr()
@@ -984,6 +984,6 @@ def test_a_rerun_rewrites_the_file_from_the_response_cache(tmp_path, capsys, mon
 def test_judge_takes_provider_slash_model_only(tmp_path, capsys):
     for bad in ("claude-opus-5-5", "nowhere/model", "anthropic/"):
         with pytest.raises(SystemExit) as stopped:
-            build_parser().parse_args(["repo", "hits", "judge", str(tmp_path), "--judge", bad])
+            cli_parser().parse_args(["repo", "hits", "judge", str(tmp_path), "--judge", bad])
         assert stopped.value.code == 2
         assert "takes PROVIDER/MODEL" in capsys.readouterr().err
