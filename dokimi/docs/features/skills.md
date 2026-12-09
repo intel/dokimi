@@ -136,8 +136,10 @@ runs the same answer model without a skill, with the original skill, and
 with the draft. The same judge scores all three with the skill context
 withheld. The two `holdout-*.json` arms runs preserve the per-question data.
 
-The overlap check uses grading checks or ground truth. With
-`--grounded-from-topics` it can also use substantive expected topics.
+The overlap check includes both the grading checks and the judge's ground
+truth. The judge uses the ground-truth chunk when supplied, then substantive
+expected topics if `--grounded-from-topics` is set. Otherwise it uses the
+expected answers from positive literal and judge checks as its reference.
 A flagged match blocks the holdout calls. A holdout with unchecked
 references or incomplete scores is inconclusive. Dokimi reports
 `supported` when the two overlap checks pass and the 95% paired sign-flip

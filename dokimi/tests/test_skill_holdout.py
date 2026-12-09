@@ -3,10 +3,15 @@
 
 """Regression tests for the evidence a skill proposal's holdout uses."""
 
+import json
+import shutil
+
 import pytest
 
+from dokimi import llm
 from dokimi.eval import leakgate
-from dokimi.external.skill_holdout import _references
+from dokimi.eval.arms_run import ArmsRunConfig
+from dokimi.external.skill_holdout import Holdout, _references
 
 TRUTH = "Time travel requires a flux capacitor and enough energy to drive the modified vehicle."
 GRADING = "Explain how the auxiliary electric motor supplies current to the backup battery during startup."
@@ -23,3 +28,46 @@ def test_holdout_overlap_checks_judge_ground_truth_alongside_grading(from_topics
     for reference in (TRUTH, GRADING):
         assert leakgate.run({"SKILL.md": reference}, [prepared])["status"] == leakgate.BLOCKED
     assert len(question["grading"]["checks"]) == 1
+
+
+@pytest.fixture
+def grading_holdout(tmp_path, monkeypatch):
+    """Exercise the real arms and judge paths with a scripted model."""
+    monkeypatch.setenv("DOKIMI_RESPONSE_CACHE", "")
+    question = {"id": "q1", "question": "What enables time travel?", "grading": {"checks": [
+        {"type": "judge", "reference": GRADING}, {"type": "judge", "reference": TRUTH},
+        {"type": "judge", "reference": "Excluded text", "negate": True},
+    ]}}
+    arms = ArmsRunConfig(product="oneTBB", provider="anthropic", model="claude-haiku-5-5",
+                         judge=True, judge_model="gpt-6.2-sol", judge_provider="openai", judge_context="baseline")
+    holdout = Holdout(tmp_path / "questions.json", {"q1": question}, arms)
+    source = tmp_path / "original"
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "proposal.md").write_text("Proposal\n", encoding="utf-8")
+    frozen = tmp_path / "frozen"
+    seed, draft = (frozen / variant / "guide" for variant in ("seed", "draft"))
+    for bundle, body in ((source, "Original"), (out / "guide", "Draft")):
+        bundle.mkdir()
+        (bundle / "SKILL.md").write_text(
+            f"---\nname: guide\ndescription: Use the guide\n---\n\n{body} instructions.\n", encoding="utf-8",
+        )
+    shutil.copytree(source, seed)
+    shutil.copytree(out / "guide", draft)
+    verdict = json.dumps({key: 80 for key in (
+        "correctness", "completeness", "specificity", "code_quality", "actionability", "factual_grounding", "aggregate",
+    )})
+    fake = llm.FakeAdapter(respond=lambda req: verdict if req.model == arms.judge_model else "An answer")
+    with llm.use_adapter(fake):
+        holdout.evaluate(seed, draft, out, seed_source=source)
+    shutil.rmtree(frozen)
+    return fake.requests, arms, out, source
+
+
+def test_grading_only_holdout_references_reach_judge(grading_holdout):
+    requests, arms, _, _ = grading_holdout
+    judge = [llm.prompt_text(req) for req in requests if req.model == arms.judge_model]
+    answerer = [llm.prompt_text(req) for req in requests if req.model == arms.model]
+    assert len(judge) == len(answerer) == 3
+    assert all(TRUTH in prompt and GRADING in prompt and "Excluded text" not in prompt for prompt in judge)
+    assert all(TRUTH not in prompt and GRADING not in prompt for prompt in answerer)

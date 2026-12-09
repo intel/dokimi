@@ -85,7 +85,10 @@ def _references(question: dict, from_topics: bool) -> dict:
     reference = question.get("ground_truth_chunk")
     if not reference and from_topics:
         reference = ground_truth_from_topics(question)
-    if not reference or reference in leakgate.expected_texts(question):
+    expected = leakgate.expected_texts(question)
+    if not reference:
+        return {**question, "ground_truth_chunk": "\n".join(expected)} if expected else question
+    if reference in expected:
         return question
     grading = question.get("grading") or {}
     checks = [*(grading.get("checks") or []), {"type": "judge", "reference": reference}]
@@ -131,10 +134,10 @@ class Holdout:
         record(frozen + "- Outcome: evaluation pending\n")
         evidence = {}
         leak_status = {}
-        references = [_references(q, self.arms.grounded_from_topics) for q in cases]
+        cases = [_references(q, self.arms.grounded_from_topics) for q in cases]
         for variant, bundle, source in (("seed", seed, seed_source), ("draft", draft, out / draft.name)):
             warnings: list[str] = []
-            result = leakgate.run(leakgate.read_skill(bundle, skipped=warnings), references)
+            result = leakgate.run(leakgate.read_skill(bundle, skipped=warnings), cases)
             path = out / f"holdout-{variant}-leak.json"
             save_artifact("leak", {**result, "skill_path": str(source), "questions_path": str(self.path),
                                    "split_path": None, "lock_path": None, "warnings": warnings}, path)
