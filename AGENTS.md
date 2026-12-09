@@ -62,6 +62,10 @@ CI also holds a PR to:
 - Keep touched comment blocks to two lines and link to any backstory.
   Catch expected exceptions, log unexpected ones with their traceback, or
   re-raise. Explain a necessary broad catch in `# noqa: BLE001 - <reason>`.
+- An entry in `tests/gate_registry.py` for each new comparison that decides a
+  verdict, an exit code, a pass flag or a spend stop. `tests/test_gate_nonfinite.py`
+  holds it to "no pass on a NaN" and to its declared infinities; under `gate/` it
+  finds a `Check` with no entry itself. Its baseline only shrinks.
 - Keep outcome tests and their documented promises in sync. `pytest --outcomes`
   checks `tests/outcomes/`, including enforced journey criteria that require
   passing `cjm-*` evidence. See [CONTRIBUTING.md](dokimi/CONTRIBUTING.md).

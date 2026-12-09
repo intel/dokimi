@@ -117,6 +117,20 @@ CI additionally holds a PR to:
   now, delete it and lower `BASELINE_ROWS`. A reader is added as one function and one
   entry in `READERS` in `tests/markdown_reference.py`, its discrepancies as rows. Inline
   structure and the line numbers a reader reports are not compared (#1672).
+- **No gate passes on a NaN.** `tests/test_gate_nonfinite.py` holds each entry of
+  `tests/gate_registry.py` (a comparison that decides a verdict, an exit code, a pass
+  flag or a spend stop) to one property: a NaN as the value or as the threshold gives a
+  fail, a refusal with a named error or "not measured", never a pass, and an infinity
+  passes only where the entry declares it with its reason (`+inf` meets a floor). Under
+  `dokimi/gate/` a test collects every `Check` and fails on one with no entry or no line
+  of `NOT_A_COMPARISON`; elsewhere a PR that adds such a comparison adds its entry. For a
+  failure, make the gate fail, refuse or report "not measured" (`as_number(...,
+  finite=True)` of `dokimi/gate/_numbers.py`, or a validating type of `cli_types`), or
+  declare an infinity that is the plain reading. A pass that stays is a row of
+  `tests/data/gate_nonfinite_baseline.txt`, which only shrinks (`BASELINE_ROWS`), with a
+  reviewer's say; its reason starts with `guarded upstream:` (the entry calls the guard
+  and the test asserts it refuses), `no input reaches it:` or `bug:` with the open
+  issue (#1779).
 - **Tests that fail loudly.** `pytest` fails a test that runs over 60 s
   (`@pytest.mark.timeout(N)` allows more), turns a warning into an error, and
   shuffles the test order (pytest-randomly). The header prints
