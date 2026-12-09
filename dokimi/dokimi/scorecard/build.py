@@ -51,6 +51,7 @@ class Inputs:
     past: tuple[Evidence, ...] = ()
     historical: dict[int, tuple[str, str, str]] = field(default_factory=dict)
     notes: tuple[str, ...] = ()
+    pilot: bool = False
 
 
 def build(inputs: Inputs) -> dict[str, Any]:
@@ -60,7 +61,7 @@ def build(inputs: Inputs) -> dict[str, Any]:
         fails = [item["item"] for item in inputs.release.data.get("items", []) if item["action"] == n and item["status"] == status]
         _apply(rows, n, status, ", ".join(fails) or status, inputs.release.record)
     _evals(rows, inputs.coverage)
-    usage = _usage(rows, inputs.agents, inputs.component)
+    usage = _usage(rows, inputs.agents, inputs.component, pilot=inputs.pilot)
     _helpers(rows, inputs.agents, inputs.component)
     choice = visibility_actions(inputs.choice.data, inputs.component, [record.data for record in inputs.past])
     for n, status, measurement in choice["actions"]:
@@ -68,7 +69,7 @@ def build(inputs: Inputs) -> dict[str, Any]:
     for n, (status, measurement, record) in inputs.historical.items():
         if rows[n - 1]["status"] == "NOT RUN":
             _apply(rows, n, status, measurement, record)
-    selected_choice = choice["web"] if choice["web"] is not None or not inputs.historical else choice["training"]
+    selected_choice = choice["web"] if choice["web"] is not None or not inputs.pilot else choice["training"]
     release = _release_flag(rows, selected_choice)
     level = _level(rows)
     badge = _badge(level, release, usage, selected_choice)
@@ -117,7 +118,7 @@ def _evals(rows: list[dict[str, Any]], evidence: Evidence) -> None:
     _apply(rows, 5, status, measurement, evidence.record)
 
 
-def _usage(rows: list[dict[str, Any]], evidence: Evidence, component: str | None) -> list[dict[str, Any]]:
+def _usage(rows: list[dict[str, Any]], evidence: Evidence, component: str | None, *, pilot: bool) -> list[dict[str, Any]]:
     if not evidence.data:
         return []
     sessions = evidence.data["sessions"]
@@ -128,7 +129,7 @@ def _usage(rows: list[dict[str, Any]], evidence: Evidence, component: str | None
     baselines = [r for r in current if r["arm"] == "base"]
     if baselines:
         _apply(rows, 6, _usage_status(baselines), _usage_measurement(baselines), evidence.record)
-    if evidence.data["mode"] == "replay":
+    if pilot and evidence.data["mode"] == "replay":
         history = [r for r in usage_summary(sessions, repeats, pilot=True) if r["arm"] == "base"]
         by_agent = {(r["agent"], r["model"]): r["usage"] for r in history}
         baselines = [{**r, "pilot_usage": by_agent[r["agent"], r["model"]]} for r in baselines]

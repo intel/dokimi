@@ -66,7 +66,7 @@ def _pilot(args: Namespace) -> Inputs:
     profile = ("scikit-learn-intelex 2026.2.0 wheel, Windows x64 CPU" if args.profile == "sklearnex"
                else "toolkit-manager main 07081b1, Windows x64 workstation")
     return Inputs(args.profile, profile, args.component, agents=Evidence(agents, "agent-run.json"),
-                  choice=Evidence(choice, "choice-scan.json"), historical=historical, notes=notes)
+                  choice=Evidence(choice, "choice-scan.json"), historical=historical, notes=notes, pilot=True)
 
 
 def _new_output(path: Path) -> None:

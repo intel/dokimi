@@ -161,6 +161,7 @@ def test_saved_pilot_build_is_offline_and_links_the_replayed_records(tmp_path, c
     card = evidence["data"]
     assert evidence["cost"]["calls"] == 0
     assert card["release"] == "RED" and card["choice"] == pytest.approx(6.1)
+    assert "Usage: Claude Code 10.0" in card["badge"]
     assert [row["status"] for row in card["actions"][:6]] == ["FAIL", "NOT RUN", "NOT RUN", "NOT RUN", "PASS", "PASS"]
     assert load_artifact("agent_run", out / "agent-run.json")["pilot_usage"][0]["usage"] == 10.0
     assert load_artifact("choice_scan", out / "choice-scan.json")["scores"]["web"]["status"] == "NOT RUN"
@@ -273,3 +274,15 @@ def test_recorded_scorecard_accepts_component_from_either_evidence_source(tmp_pa
     out = _cli_card(tmp_path, monkeypatch, f"--{source}", str(path), "--component", "fit")
 
     assert load_artifact("ai_ready_scorecard", out / "scorecard.json")["component"] == "fit"
+
+
+def test_recorded_replay_badge_uses_measured_usage(tmp_path, monkeypatch):
+    agents = _replayed_agents(tmp_path)
+
+    out = _cli_card(tmp_path, monkeypatch, "--agents", str(agents), "--component", "fit", profile="sklearnex")
+    card = load_artifact("ai_ready_scorecard", out / "scorecard.json")
+
+    assert card["actions"][5]["status"] == "OPEN"
+    assert card["usage"][0]["usage"] is None
+    assert "pilot_usage" not in card["usage"][0]
+    assert "Usage: Codex INCONCLUSIVE" in card["badge"]
