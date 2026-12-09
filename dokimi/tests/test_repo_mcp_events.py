@@ -12,12 +12,12 @@ from dokimi.repos.events import convert
 @pytest.mark.parametrize("outcome", ["success", "error", "hook_denial", "final_denial", "missing"])
 def test_mcp_event_proves_arguments_and_result(outcome):
     """Claude Code MCP evidence contract in docs/events-format.md."""
-    name = "mcp__catalog__get_release"
+    name = "mcp__catalog-api__get_release"
     call = {"type": "tool_use", "id": "m1", "name": name, "input": {"package": "café", "channel": "stable"}}
     records = [{"type": "assistant", "message": {"content": [call]}}]
     if outcome != "missing":
         response = {"type": "tool_result", "tool_use_id": "m1", "is_error": outcome in {"error", "hook_denial"}}
-        response["content"] = "PreToolUse:Bash hook error" if outcome == "hook_denial" else "tool output"
+        response["content"] = f"PreToolUse:{name} hook error: blocked" if outcome == "hook_denial" else "tool output"
         records.append({"type": "user", "message": {"content": [response]}})
     if outcome == "final_denial":
         records.append({"type": "result", "permission_denials": [{"tool_use_id": "m1"}]})

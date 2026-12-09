@@ -68,7 +68,7 @@ _READ_TOOLS = {"Read"}
 _EDIT_TOOLS = {"Edit", "MultiEdit", "Write", "NotebookEdit"}
 _AGENT_TOOLS = {"Agent", "Task"}
 _MCP_TOOL_PREFIX = "mcp__"
-_HOOK_DENIAL = re.compile(r"\s*PreToolUse:\w+ hook error")
+_HOOK_DENIAL = re.compile(r"\s*PreToolUse:[\w.-]+ hook error")
 
 
 def convert(fmt: str, raw: str, workdir: str | None = None, cwd: str = "") -> Transcript:
