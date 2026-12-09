@@ -44,6 +44,9 @@
         "null"
       ]
     },
+    "unattempted": {
+      "description": "After the daemon exhausts its network address pools, identities of the remaining unscheduled cells, each with task, harness and one-based repeat. They have no results row."
+    },
     "harnesses": {
       "type": "array",
       "items": {

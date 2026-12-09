@@ -745,6 +745,14 @@ declared hosts this run did not grant; pass them with `--network solve=...`
 so every arm gets them. A value that does not parse is recorded as it is, with
 `error` and `missing: null`, and the arm still runs.
 
+When Docker reports that all predefined address pools have been fully subnetted during
+isolated network creation, `tasks run` stops scheduling cells and exits 1 after saving
+the artifact. Completed rows retain their original grades. The setup failure records
+`metrics.setup_error_code = "docker_address_pool_exhausted"`, `solver_started = false`
+and a null reward. Remaining task, harness and repeat identities appear in the top-level
+`unattempted` array and have no result or price. Inspect the daemon's
+`default-address-pools` and other jobs' concurrent isolated networks before retrying.
+
 ## BenchFlow Cells
 
 Skills are not bind-mounted: BenchFlow copies the `--skills-dir` root into the

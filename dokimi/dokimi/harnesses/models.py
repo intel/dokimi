@@ -17,6 +17,12 @@ class PreflightError(RuntimeError):
     """
 
 
+class DockerAddressPoolExhausted(RuntimeError):
+    """The daemon could not allocate the isolated network before the solve."""
+
+    code = "docker_address_pool_exhausted"
+
+
 @dataclass(frozen=True)
 class OperationRecord:
     """One observed harness operation.

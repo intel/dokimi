@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hashlib
+from itertools import product
 import re
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -21,7 +22,7 @@ from dokimi.measure import as_float
 from dokimi.digest import key_bytes
 
 from .docker_solver import DockerSolverHarness
-from .models import HarnessResult, OperationRecord, TaskRunResult
+from .models import DockerAddressPoolExhausted, HarnessResult, OperationRecord, TaskRunResult
 from .network_policy import parse_override
 from .registry import create_harness, find_with_skill_arm
 from .tasks import TaskSpec
@@ -81,17 +82,20 @@ class TaskSuiteRunner:
                 if callable(preflight) and type(harness) not in checked:
                     checked.add(type(harness))
                     preflight()
-        for task in self.tasks:
-            for harness_id in self.harnesses:
-                for rep in range(1, repeats + 1):
-                    row = self._run_cell(task, harness_id, rep)
-                    if repeats > 1:
-                        row["repeat"] = rep
-                    rows.append(row)
-                    self.on_row(row)
+        cells = product(self.tasks, self.harnesses, range(1, repeats + 1))
+        for task, harness_id, rep in cells:
+            row = self._run_cell(task, harness_id, rep)
+            if repeats > 1:
+                row["repeat"] = rep
+            rows.append(row)
+            self.on_row(row)
+            if row["metrics"].get("setup_error_code") == DockerAddressPoolExhausted.code:
+                break
 
         summary = summarize_task_results(rows, baseline_harness=self.baseline_harness)
+        unattempted = [{"task": t.name, "harness": h, "repeat": r} for t, h, r in cells]
         return {
+            **({"unattempted": unattempted} if unattempted else {}),
             "schema_version": "task_runs.v1",
             "generated_at": generated_at,
             "model": self.model,
@@ -570,6 +574,10 @@ def _error_result(harness_id: str, task: TaskSpec, output_dir: Path, exc: Except
     """Build a failed result for a cell whose harness raised, so the sweep
     survives. ``reward`` is ``None`` (the cell did not produce a verdict —
     distinct from a verified 0), and ``metrics.error`` carries the cause."""
+    error = f"{type(exc).__name__}: {exc}"
+    metrics: dict[str, Any] = {"error": error}
+    if isinstance(exc, DockerAddressPoolExhausted):
+        metrics.update(setup_error_code=exc.code, solver_started=False)
     return HarnessResult(
         harness=harness_id,
         task=task.name,
@@ -578,11 +586,11 @@ def _error_result(harness_id: str, task: TaskSpec, output_dir: Path, exc: Except
         elapsed_sec=0.0,
         reward=None,
         passed=False,
-        stderr_tail=f"{type(exc).__name__}: {exc}",
+        stderr_tail=error,
         output_dir=str(output_dir),
         operations=[OperationRecord(type="harness", name=harness_id, status="error",
                                     metadata={"task": task.name})],
-        metrics={"error": f"{type(exc).__name__}: {exc}"},
+        metrics=metrics,
     )
 
 

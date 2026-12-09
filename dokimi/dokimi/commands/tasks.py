@@ -187,6 +187,10 @@ def _select_tasks(args: argparse.Namespace) -> list:
 
 
 def _print_summary(output: dict) -> None:
+    for row in output["results"]:
+        if row.get("metrics", {}).get("setup_error_code"):
+            print(f"{row['task']} / {row['harness']}: {row['metrics']['error']} "
+                  f"({len(output.get('unattempted', []))} unattempted cells)", file=sys.stderr)
     for harness, stats in output["summary"]["per_harness"].items():
         rate = stats["pass_rate"]
         rate_s = "n/a" if rate is None else f"{rate:.2%}"
