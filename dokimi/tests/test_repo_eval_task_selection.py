@@ -525,7 +525,7 @@ def test_a_check_that_wrote_no_verdict_fails_its_job_even_with_allow_unsupported
 
 
 def _gate_run(tmp_path: Path, artifacts: dict[str, list[str]] | None,
-              selected: list[str]) -> tuple[subprocess.CompletedProcess, str]:
+              selected: list[str], *, runner_python: bool = True) -> tuple[subprocess.CompletedProcess, str]:
     """Run the gate step over downloaded per-task artifacts: ``{artifact: [verdict]}`` (None: none downloaded)."""
     job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["tasks-gate"]
     step = next(s for s in job["steps"] if s.get("id") == "gate")
@@ -538,13 +538,18 @@ def _gate_run(tmp_path: Path, artifacts: dict[str, list[str]] | None,
         (art / "check.json").write_text(json.dumps({"tasks": tasks}), encoding="utf-8")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "python3").symlink_to(sys.executable)  # the gate runs on the runner's python3
+    before_gate = job["steps"][:job["steps"].index(step)]
+    setup_python = any(s.get("uses", "").startswith("actions/setup-python@") for s in before_gate)
+    if runner_python or setup_python:
+        (bin_dir / "python3").symlink_to(sys.executable)
     summary = tmp_path / "summary.md"
     env = {**os.environ, "RUNNER_TEMP": str(temp), "GITHUB_STEP_SUMMARY": str(summary),
-           "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+           "PATH": str(bin_dir)}
     for key, value in step["env"].items():
         env[key] = json.dumps(selected) if str(value) == "${{ needs.validate.outputs.tasks }}" else str(value)
-    result = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env, capture_output=True,
+    bash = shutil.which("bash")
+    assert bash is not None
+    result = subprocess.run([bash, "-eo", "pipefail", "-c", step["run"]], env=env, capture_output=True,
                             text=True, check=False)
     return result, summary.read_text(encoding="utf-8") if summary.exists() else ""
 
@@ -573,6 +578,13 @@ def test_the_gate_reads_a_single_download_at_the_root(tmp_path):
     result, summary = _gate_run(tmp_path, {"": ["ok"]}, ["a"])
     assert result.returncode == 0, result.stdout + result.stderr
     assert "1 of 1 selected task(s) checked" in summary
+
+
+@pytest.mark.outcome("cjm-repo-eval-workflow")
+@pytest.mark.skipif(sys.platform == "win32", reason="the step is a bash script")
+def test_the_gate_provisions_python_on_a_runner_without_it(tmp_path):
+    result, _ = _gate_run(tmp_path, {"": ["ok"]}, ["a"], runner_python=False)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.mark.outcome("cjm-repo-eval-workflow")
