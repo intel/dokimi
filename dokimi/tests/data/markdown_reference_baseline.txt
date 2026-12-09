@@ -236,7 +236,7 @@ novelty.spans.segment | wsitem:after_text_then_outer:fence3 | 4 | code-read-as-t
 novelty.spans.segment | wsitem:after_text_then_outer:fence_tilde | 3 | code-read-as-text
 
 # novelty.spans.segment | code-read-as-text | wsclose_top_closer: 6 rows
-# kept: a top-level fence run is read at any indentation: the four-column rule is for a quote only (tests/test_repo_l0_markdown_quotes.py, test_the_four_column_rule_is_for_a_quote_only_a_top_level_run_reads_as_before), so a run indented four columns or more closes one.
+# kept: a closing run is read at any indentation: `_closes` in dokimi/novelty/spans.py strips the line first, so a run indented four columns or more closes the block.
 novelty.spans.segment | wsclose:top_space2_tab:fence3 | 5 | code-read-as-text
 novelty.spans.segment | wsclose:top_space2_tab:fence_tilde | 4 | code-read-as-text
 novelty.spans.segment | wsclose:top_space4:fence3 | 5 | code-read-as-text
