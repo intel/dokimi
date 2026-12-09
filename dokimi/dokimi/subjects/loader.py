@@ -104,7 +104,7 @@ def _load_mapping(path: Path) -> dict[str, Any]:
 
 
 def _read_toml(path: Path) -> Any:
-    """The TOML at ``path``. A file that is not UTF-8, or nested past the parser's limit, is an InputError naming it."""
+    """The TOML at ``path``. A file that is not UTF-8, not valid TOML or nested past the parser's limit is an InputError naming it."""
     try:
         text = path.read_text(encoding="utf-8")
     except UnicodeDecodeError as exc:
@@ -114,7 +114,7 @@ def _read_toml(path: Path) -> Any:
         raise InputError(f"cannot read {path}: {reason}") from exc
     try:
         return tomllib.loads(text)
-    except RecursionError as exc:  # a value nested too deeply for tomllib, as a deep JSON file is for json
+    except (tomllib.TOMLDecodeError, RecursionError) as exc:  # RecursionError: nested too deeply for tomllib, as a deep JSON file is for json
         raise InputError(f"{path} is not valid TOML: {exc}") from exc
 
 

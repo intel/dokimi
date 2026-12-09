@@ -321,6 +321,17 @@ def test_subject_toml_refuses_a_deeply_nested_descriptor_naming_it(tmp_path):
     assert str(path) in str(exc.value) and "Traceback" not in str(exc.value)
 
 
+def test_subject_toml_refuses_a_malformed_descriptor_naming_it(tmp_path):
+    from dokimi.files import InputError
+    from dokimi.subjects.loader import load_subject
+
+    path = tmp_path / "subject.toml"
+    path.write_text("id = \n", encoding="utf-8")
+    with pytest.raises(InputError, match="is not valid TOML") as exc:
+        load_subject(path)
+    assert str(path) in str(exc.value)
+
+
 def test_subject_toml_refuses_an_unreadable_descriptor_naming_it(tmp_path, monkeypatch):
     from dokimi.files import InputError
     from dokimi.subjects.loader import load_subject
