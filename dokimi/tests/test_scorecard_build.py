@@ -177,3 +177,11 @@ def test_unmeasured_false_success_rate_keeps_action_six_open():
     assert card["usage"][0]["false_success_rate"] is None
     assert card["actions"][5]["status"] == "OPEN"
     assert card["release"] == "OPEN"
+
+
+def test_recorded_scorecard_keeps_choice_observation_time():
+    scan = {**_search(True), "observed_at": "2026-09-30T12:00:00Z"}
+
+    card = build(_ready(Evidence(scan, "q3.json")))
+
+    assert card["observed_at"] == scan["observed_at"]

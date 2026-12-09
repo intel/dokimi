@@ -74,7 +74,7 @@ def build(inputs: Inputs) -> dict[str, Any]:
     badge = _badge(level, release, usage, selected_choice)
     return {
         "product": inputs.product, "profile": inputs.profile, "component": inputs.component,
-        "observed_at": inputs.choice.data.get("observed_at") if inputs.historical else datetime.now(timezone.utc).isoformat(),
+        "observed_at": inputs.choice.data.get("observed_at") or datetime.now(timezone.utc).isoformat(),
         "level": level, "release": release, "usage": usage, "choice": selected_choice,
         "choice_modes": {key: choice[key] for key in ("training", "web")}, "badge": badge, "actions": rows,
         "points": sum(row["status"] == "PASS" for row in rows), "notes": list(inputs.notes),

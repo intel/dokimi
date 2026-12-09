@@ -26,7 +26,8 @@ dokimi scorecard build Example --profile '1.0 wheel Linux x64 CPU' \
 
 The Markdown card links all twelve actions to the available evidence. The
 `ai_ready_scorecard.v1` artifact includes the profile, component, observation
-time, action records and fixes for a store that retains prior cards. Preserve
+time, action records and fixes for a store that retains prior cards. The time
+comes from the supplied Choice scan when available and the build otherwise. Preserve
 the linked records alongside each card. Pass earlier scan records with
 `--previous-choice` to measure topical authority across consecutive quarters.
 If using `--component`, label Usage tasks with `metadata.component` and Choice
