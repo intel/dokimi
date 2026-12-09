@@ -227,3 +227,23 @@ def test_missing_or_malformed_content_plan_keeps_action_eleven_open(plan):
     card = build(_ready(Evidence(scan, "choice.json")))
 
     assert card["actions"][10]["status"] == "OPEN"
+
+
+def _replayed_agents(tmp_path, profile="sklearnex"):
+    sessions = _ready(Evidence()).agents.data["sessions"]
+    for session in sessions:
+        session.update(component="fit", points=None, false_success=False, transcript=None)
+    path = tmp_path / "agents.json"
+    save_artifact("agent_run", {"mode": "replay", "profile": profile, "repeats": 3, "sessions": sessions, "usage": []}, path)
+    return path
+
+
+def test_recorded_scorecard_rejects_mismatched_agent_profile(tmp_path, monkeypatch, capsys):
+    agents = _replayed_agents(tmp_path)
+
+    with pytest.raises(SystemExit) as error:
+        _cli_card(tmp_path, monkeypatch, "--agents", str(agents), profile="toolkit-manager")
+
+    assert error.value.code == 2
+    assert "profile does not match the agent evidence" in capsys.readouterr().err
+    assert not (tmp_path / "output").exists()

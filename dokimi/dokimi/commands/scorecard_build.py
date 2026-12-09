@@ -36,8 +36,11 @@ def _recorded(args: Namespace) -> Inputs:
             raise InputError("product does not match the evidence")
     if release.data and release.data["profile"] != args.profile:
         raise InputError("profile does not match the release evidence")
+    agents = _evidence("agent_run", args.agents)
+    if agents.data.get("profile", args.profile) != args.profile:
+        raise InputError("profile does not match the agent evidence")
     return Inputs(args.product, args.profile, args.component, release, _evidence("eval_coverage", args.coverage),
-                  _evidence("agent_run", args.agents), choice, tuple(_evidence("choice_scan", p) for p in args.previous_choice))
+                  agents, choice, tuple(_evidence("choice_scan", p) for p in args.previous_choice))
 
 
 def _pilot(args: Namespace) -> Inputs:
