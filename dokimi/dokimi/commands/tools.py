@@ -6,9 +6,7 @@
 from __future__ import annotations
 
 import argparse
-import errno
 import json
-import os
 import sys
 import time
 from dataclasses import dataclass, field
@@ -22,6 +20,8 @@ from dokimi.cli_types import positive_usd
 from dokimi.defaults import DEFAULT_ANSWER_PROVIDER
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.files import InputError, read_json_input
+
+from ._output import check_artifact_output as _check_out_json_writable
 
 PROVIDERS = list(API_PROVIDERS)  # tool calling: no CLI backend
 #: Where the artifact goes without --out or --out-dir.
@@ -130,30 +130,6 @@ def _write_items(path: str, items: list) -> None:
         Path(path).write_text(checked_json_text(json.dumps(items, indent=1)), encoding="utf-8", errors="replace")
     except (OSError, ValueError) as exc:  # a ValueError is two equal keys once read back (#1163)
         raise InputError(f"cannot write --items-out {path}: {exc}") from exc
-
-
-def _check_out_json_writable(path: str) -> None:
-    """Exit 2 before any probe call when a save to ``path`` would fail, probed with a temp file that is removed."""
-    from dokimi.artifacts import _write_target
-    from dokimi.atomic_write import publishes_by_rename, tmp_sibling
-
-    target = Path(path)
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        resolved = _write_target(target)
-        if resolved.is_dir():
-            raise IsADirectoryError(errno.EISDIR, "Is a directory", path)
-        if not publishes_by_rename(resolved, replace_read_only=True):
-            # The save writes this file in place, as it writes a file in a read-only directory: the file must take a write.
-            if not os.access(resolved, os.W_OK):
-                raise PermissionError(errno.EACCES, "Permission denied", path)
-            return
-        tmp = tmp_sibling(resolved)  # the save's tmp name
-        with tmp.open("xb"):
-            pass
-        tmp.unlink()
-    except (OSError, ValueError) as exc:
-        raise InputError(f"cannot write {path}: {exc}") from exc
 
 
 def _preference(args: argparse.Namespace) -> _PreferenceResult:

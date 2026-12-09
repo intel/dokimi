@@ -168,6 +168,20 @@ def test_codex_style_stderr_and_a_timeout(monkeypatch):
     check_signed_in(profile, process.Env.only(()), "gpt-x", runner=hangs)  # no verdict: the run goes on
 
 
+@pytest.mark.parametrize("cost", [0.03, None])
+def test_timed_out_preflight_keeps_captured_cost_without_refusing_sign_in(monkeypatch, cost):
+    monkeypatch.delenv("DOKIMI_NO_PREFLIGHT", raising=False)
+    profile = load_profile("claude-code")
+    result = {"type": "result", "result": "Not logged in", "is_error": True, "total_cost_usd": cost}
+    charges = []
+
+    def hangs(argv, **_kwargs):
+        return process.Completed(tuple(argv), process.TIMEOUT_RC, json.dumps(result).encode(), timed_out=True)
+
+    check_signed_in(profile, process.Env.only(()), "m", runner=hangs, on_cost=charges.append)
+    assert charges == [cost]
+
+
 def test_not_signed_in_is_a_profile_error_and_names_the_builtin_credentials():
     assert issubclass(NotSignedIn, ProfileError)
     assert "ANTHROPIC_API_KEY" in credential_names(load_profile("claude-code"))

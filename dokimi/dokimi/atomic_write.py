@@ -24,8 +24,12 @@ class _OwnerRefused(PermissionError):
     """Root could not give a new inode the owner, group or mode of the file it replaces, so the file is left as it was."""
 
 
-def write_text_atomic(path: Path | str, text: str, *, encoding: str = "utf-8", new_mode: int = 0o666) -> None:
+def write_text_atomic(path: Path | str, text: str, *, encoding: str = "utf-8", new_mode: int = 0o666,
+                      errors: str = "strict") -> None:
     """Write ``text`` to ``path`` through a random-named ``.tmp`` sibling, then ``os.replace``.
+
+    ``errors`` is the encoding error handler of ``open``: ``"strict"`` (the default) raises ``UnicodeEncodeError``
+    for a lone surrogate and leaves the file at ``path`` as it was; ``"replace"`` writes it as ``?``.
 
     The tmp name keeps at most 32 characters of the file name, so it stays under 170 bytes
     however long the file name is. The tmp file is created new (``O_EXCL``), so a link planted
@@ -34,7 +38,7 @@ def write_text_atomic(path: Path | str, text: str, *, encoding: str = "utf-8", n
     leaves the file at ``path`` as it was. Missing parent directories are created.
     A file that did not exist, or a symlink at ``path`` (replaced, its target untouched), is created with ``new_mode`` cut by the umask (``0o666`` by default; ``0o600`` for a private one).
     """
-    _publish(Path(path), lambda fd: os.fdopen(fd, "w", encoding=encoding), text, new_mode=new_mode)
+    _publish(Path(path), lambda fd: os.fdopen(fd, "w", encoding=encoding, errors=errors), text, new_mode=new_mode)
 
 
 def write_bytes_atomic(path: Path | str, data: bytes) -> None:

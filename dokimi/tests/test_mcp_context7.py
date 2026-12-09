@@ -5,12 +5,46 @@
 
 import os
 
+import httpx
 import pytest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from dokimi.mcp.context7 import Context7Client, create_context7_client
+from dokimi.mcp.context7 import Context7Client, create_context7_client, index_observation
 from dokimi.mcp import MCPConnectionError, MCPLibraryNotFoundError
+
+
+@pytest.mark.parametrize(("status", "row", "expected"), [
+    (200, {"id": "/org/widget", "state": "finalized", "lastUpdateDate": "2026-01-12T05:30:00Z"}, "COMPLETE"),
+    (200, {"id": "/org/widget-fork", "state": "finalized", "lastUpdateDate": "2026-01-12T05:30:00Z"}, "exact index"),
+    (200, {"id": "/org/widget", "state": "pending"}, "not finalized"),
+    (200, {"id": "/org/widget", "state": "finalized", "lastUpdateDate": "not a timestamp"}, "timestamp"),
+    (200, {"id": "/org/widget", "state": "finalized", "lastUpdateDate": "2099-01-01T00:00:00Z"}, "future"),
+    (429, {}, "HTTP 429"),
+])
+def test_index_date_comes_only_from_an_exact_finalized_context7_match(monkeypatch, status, row, expected):
+    def get(url, **kwargs):
+        assert url == "https://context7.com/api/v2/libs/search"
+        assert kwargs["params"]["libraryName"] == "org/widget"
+        return httpx.Response(status, json={"results": [
+            {"id": "/websites/org_widget", "state": "finalized", "lastUpdateDate": "2026-02-12T05:30:00Z"}, row,
+        ]})
+
+    monkeypatch.setattr(httpx, "get", get)
+    record = index_observation("/ORG/Widget")
+    assert record["record"] == "https://context7.com/org/widget"
+    if expected == "COMPLETE":
+        assert record["status"] == "COMPLETE" and record["updated"] == "2026-01-12" and record["age_days"] >= 0
+    else:
+        assert record["status"] == "INCONCLUSIVE" and expected in record["reason"] and "updated" not in record
+
+
+def test_index_observation_reports_proxy_failure_without_copying_the_error(monkeypatch):
+    def get(*args, **kwargs):
+        raise httpx.ConnectError("proxy URL could contain credentials")
+
+    monkeypatch.setattr(httpx, "get", get)
+    assert index_observation("org/widget")["reason"] == "could not reach Context7"
 
 
 class TestContext7Client:

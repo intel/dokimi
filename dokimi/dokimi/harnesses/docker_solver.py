@@ -53,6 +53,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Optional
@@ -130,6 +131,7 @@ class DockerSolverHarness:
     network: tuple[str, ...] = ()  # --network [PHASE=]MODE overrides (see :mod:`.network_policy`)
     runner: process.Runner = field(default=process.run, compare=False, repr=False)
     skill_notice: bool = True
+    on_solver_state: Callable[[bool], None] = field(default=lambda _started: None, compare=False, repr=False)
 
     def run(
         self,
@@ -140,6 +142,7 @@ class DockerSolverHarness:
         timeout_sec: Optional[float] = None,
         dry_run: bool = False,
     ) -> HarnessResult:
+        self.on_solver_state(False)
         _refuse_unrunnable(task, self.mode, self.agent_location)
         output_dir = Path(output_dir) if output_dir else None
         plan = self._plan(task, record=None if dry_run else output_dir)
@@ -155,10 +158,7 @@ class DockerSolverHarness:
             )
         ]
 
-        # Steps that would run with a host-env value we do not forward. The cell
-        # is missing data whatever its reward, so it is decided from the task
-        # file alone, before the build and before a paid solve. A probe runs no
-        # verifier or oracle, so it has nothing to miss.
+        # Refuse unforwarded host env before the build or a paid solve. Probes skip both steps.
         steps = {"oracle": ("verifier", "oracle"), "claude": ("verifier",), "null": ("verifier",)}.get(self.mode, ())
         unresolved = {t: names for t in steps if (names := unresolved_env(task, t))}
         if unresolved:
@@ -223,6 +223,7 @@ class DockerSolverHarness:
                     if self.mode == "oracle":
                         self._solve_oracle(task, container, log, plan.solve, timeout=solve_timeout)
                     elif self.mode == "claude":
+                        self.on_solver_state(True)
                         usage = self._solve_claude(
                             task, container, output_dir, model, solve_timeout,
                             operations, log, extra_metrics, sandbox,

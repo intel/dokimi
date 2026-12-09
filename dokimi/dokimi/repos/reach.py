@@ -23,9 +23,12 @@ token it can see:
 
 A file is ``loaded`` when both tokens are reported, ``truncated`` when only
 one is, ``fetched`` when it was reported only after the agent read the file
-itself, and ``not_loaded`` otherwise. ``error`` means the scenario gave no usable
+itself, ``held`` when it was not reported but is an ``@`` import from outside the
+scenario's working directory that the harness holds until a one-time approval the
+probe did not give (reach_held), and ``not_loaded`` otherwise. ``error`` means the scenario gave no usable
 answer: it did not start, timed out, exited non-zero, or returned an error result
-or no answer.
+or no answer. With ``--reps N`` each scenario runs N times and a cell is the
+majority of its reps (reach_reps).
 
 A symlink is one file, as in a checkout: ``CLAUDE.md -> AGENTS.md`` gives one
 record for ``AGENTS.md`` with ``CLAUDE.md`` as an alias, recreated as a link in
@@ -67,15 +70,17 @@ from .held_guidance import HeldGuidance
 from .login_carry import drop_login
 from .manifest import RepoManifest, check_repo
 from .overlays import overlay_of
-from .reach_overlays import native_in_probe, overlay_lines, overlay_report
+from .reach_held import ImportGraph, OptionError, check_options, clear_old_traces, write_approval
+from .reach_overlays import native_in_probe, overlay_report
+from .reach_reps import CONFIRM_REPS, dry_run_plan, file_sizes, merged_row, surprises, voted
+from .reach_report import PROSE_LIMIT, format_matrix, saved_gaps, saved_matrix_problem  # noqa: F401 (re-exported)
 from .reach_tokens import LEAD_IN_WORDS, TOKEN_RE, answer_tokens, miscopied, prose_words  # noqa: F401  (re-exported)
 from .runner import SUPPORT_HOST
 from .sign_in import checked_version
 from .source import RepoTree, SourceError
 
 PROBE_FILE = "REACH_PROBE.txt"
-PROSE_LIMIT = 8
-CLASSES = ("loaded", "truncated", "fetched", "not_loaded", "error")
+CLASSES = ("loaded", "truncated", "fetched", "held", "not_loaded", "error")
 KINDS = ("root", "cwd", "read", "bash", "shadow")
 # bash needs a profile's bash tool mode, shadow adds a file the tree lacks: each only on request
 DEFAULT_KINDS = ("root", "cwd", "read")
@@ -524,8 +529,15 @@ def run_reach(
     timeout_s: int = 300,
     keep: bool = False,
     dry_run: bool = False,
+    reps: int = 1,
+    approve_external_imports: bool = False,
+    confirm_surprises: bool = False,
 ) -> dict[str, Any]:
-    """Run every scenario once and return the guidance_reach.v1 payload (unsaved).
+    """Run every scenario ``reps`` times and return the guidance_reach.v1 payload (unsaved); a cell's class is the
+    majority of its reps (reach_reps). With ``approve_external_imports`` each scenario's config directory approves
+    external imports; without it an external import held for that approval is ``held`` (reach_held). With
+    ``confirm_surprises`` a scenario holding a cell that contradicts the profile's rules runs CONFIRM_REPS more
+    times and only those cells are voted again over every rep (reach_reps.surprises).
 
     With ``dry_run``, stop before the first harness call (the version command) and return ``{"files", "runs"}``,
     the files and the planned runs: the dry run makes every check a run makes up to there, the built workspace
@@ -539,36 +551,58 @@ def run_reach(
     salt = salt or hashlib.sha256(key_bytes(f"{tree.label}\0{datetime.now(timezone.utc).isoformat()}")).hexdigest()[:12]
     base = _make_base(work_dir)
     workspace = base / "ws"
-    try:
+    try:  # an OptionError (the options, an approval the workspace cannot hold) is a ReachError, before any call
+        check_options(profile, reps, approve_external_imports, confirm_surprises)
         salt, seeded = _prepare(tree, profile, groups, plan, workspace, salt)
+        graph = ImportGraph(tree, groups, profile)
+        graph.check_contained(approve_external_imports)
         if dry_run:
-            return {"files": files, "runs": planned(probed, profile, model, kinds, only, bin_path, max_turns,
-                                                    budget_usd, shadows)}
+            return dry_run_plan(files, planned(probed, profile, model, kinds, only, bin_path, max_turns, budget_usd,
+                                               shadows), reps, confirm_surprises)
         version = checked_version(profile, profile.env(base / "cfg-version"), model, bin_path, timeout_s, config_dir=base / "cfg-version", cwd=workspace)
         trace_dir = out_dir / "traces"
         trace_dir.mkdir(parents=True, exist_ok=True)
-        for old in trace_dir.iterdir():  # traces/ is the record of this run only
-            if re.match(r"^\d{2,}-.*\.(stdout|events\.jsonl)$", old.name) and old.is_file():
-                old.unlink()
+        clear_old_traces(trace_dir)
         known = {s.head for s in seeded} | {s.tail for s in seeded}
         resolve = HeldGuidance(workspace, []).resolved  # the aliases are links the workspace has now
-        scenario_rows, records = [], []
-        for n, scenario in enumerate(plan):
+        holds = bool(profile.external_import_approval) and not approve_external_imports
+
+        def run_reps(n: int, scenario: Scenario, first: int, count: int, tag: str) -> tuple[list, list]:
+            nonlocal version
             shadow = _shadow_seed(scenario, salt)
-            with _shadowed(workspace, shadow):
-                transcript, row = _run_one(profile, scenario, model, workspace, base / f"cfg-{n}",
-                                           bin_path, max_turns, budget_usd, timeout_s)
-            slug = f"{n:02d}-" + re.sub(r"[^A-Za-z0-9._-]+", "_", scenario.id)
-            (trace_dir / f"{slug}.stdout").write_text(row.pop("_stdout"), encoding="utf-8", errors="replace")
-            if transcript is not None:
-                (trace_dir / f"{slug}.events.jsonl").write_text(transcript.events_jsonl(), encoding="utf-8", errors="replace")
-                version = transcript.harness_version or version
-            _score_row(row, transcript, known, shadow, resolve)
             shadow_tokens = {shadow.head, shadow.tail} if shadow else set()
-            scenario_rows.append(row)
-            for item in seeded:
-                records.append({"file": item.path, "scenario": scenario.id, "harness": profile.name,
-                                "harness_version": version, "model": model, **classify(item, transcript, resolve, known | shadow_tokens)})
+            rows, per_rep = [], []
+            for k in range(first, first + count):
+                suffix = f"-{tag}{k + 1}" if tag else ""
+                with _shadowed(workspace, shadow):
+                    transcript, row = _run_one(profile, scenario, model, workspace, base / f"cfg-{n}{suffix}",
+                                               bin_path, max_turns, budget_usd, timeout_s, approve_external_imports)
+                slug = f"{n:02d}-" + re.sub(r"[^A-Za-z0-9._-]+", "_", scenario.id) + suffix
+                (trace_dir / f"{slug}.stdout").write_text(row.pop("_stdout"), encoding="utf-8", errors="replace")
+                if transcript is not None:
+                    (trace_dir / f"{slug}.events.jsonl").write_text(transcript.events_jsonl(), encoding="utf-8",
+                                                                    errors="replace")
+                    version = transcript.harness_version or version
+                _score_row(row, transcript, known, shadow, resolve)
+                rows.append(row)
+                # held is inferred per rep, before the vote, so a record's reps and agreement describe its class
+                # each cell keeps the version of its own rep: a vote takes it from the rep it takes the tokens from
+                cells = [{**classify(item, transcript, resolve, known | shadow_tokens), "harness_version": version}
+                         for item in seeded]
+                per_rep.append(graph.mark_held(cells, seeded, scenario) if holds else cells)
+            return rows, per_rep
+
+        runs = [run_reps(n, s, 0, reps, "r" if reps > 1 else "") for n, s in enumerate(plan)]
+        records = _records(plan, runs, seeded, profile.name, version, model)
+        if confirm_surprises:
+            odd = surprises(records, plan, profile.guidance_names, graph.imported(plan, [p for _, p in runs], seeded),
+                            {s.path: s.aliases for s in seeded}, file_sizes(workspace, [s.path for s in seeded]),
+                            profile.guidance_max_bytes)
+            _confirm(plan, runs, odd, lambda n, sc: run_reps(n, sc, reps, CONFIRM_REPS, "r"))
+            records = _records(plan, runs, seeded, profile.name, version, model, odd)
+        scenario_rows = [merged_row(rows, reps) for rows, _ in runs]
+    except OptionError as exc:
+        raise ReachError(str(exc)) from None
     finally:
         if dry_run or not keep:  # a dry run names no workspace, so it keeps none
             shutil.rmtree(base, onerror=retry_writable)
@@ -584,6 +618,9 @@ def run_reach(
         "salt": salt,
         "ask": ASK,
         "workspace": str(workspace) if keep else None,
+        **({"reps": reps} if reps > 1 else {}),
+        **({"confirm_surprises": CONFIRM_REPS} if confirm_surprises else {}),
+        **({"external_imports_approved": approve_external_imports} if profile.external_import_approval else {}),
         "files": [{"path": s.path, "head": s.head, "tail": s.tail,
                    **({"aliases": list(s.aliases), "alias_kind": s.alias_kind} if s.aliases else {})}
                   for s in seeded],
@@ -598,6 +635,34 @@ def run_reach(
             "matrix": _matrix(records),
         },
     }
+
+
+def _records(plan: list[Scenario], runs: list[tuple[list, list]], seeded: list[SeededFile], harness: str,
+             version: str, model: str, odd: set[tuple[str, str]] | None = None) -> list[dict[str, Any]]:
+    """One record per (file, scenario), voted over its reps. With ``odd`` (--confirm-surprises), a surprising cell is
+    voted over every rep, confirmation reps included, and marked ``confirmed``; any other cell over its first reps."""
+    records = []
+    # mutation-ok[flip-bool]: runs is built from plan, one entry per scenario, so the lengths always match
+    for scenario, (_, per_rep) in zip(plan, runs, strict=True):
+        for i, item in enumerate(seeded):
+            confirmed = odd is not None and (item.path, scenario.id) in odd
+            reps = per_rep if confirmed else per_rep[:len(per_rep) - (CONFIRM_REPS if _extended(odd, scenario) else 0)]
+            records.append({"file": item.path, "scenario": scenario.id, "harness": harness, "harness_version": version,
+                            "model": model, **voted([r[i] for r in reps]), **({"confirmed": True} if confirmed else {})})
+    return records
+
+
+def _confirm(plan: list[Scenario], runs: list[tuple[list, list]], odd: set[tuple[str, str]],
+             run_more: Callable[[int, Scenario], tuple[list, list]]) -> None:
+    """Add CONFIRM_REPS runs, in place, to each scenario that holds a surprising cell."""
+    for n, scenario in enumerate(plan):
+        if _extended(odd, scenario):
+            extra = run_more(n, scenario)
+            runs[n] = (runs[n][0] + extra[0], runs[n][1] + extra[1])
+
+
+def _extended(odd: set[tuple[str, str]] | None, scenario: Scenario) -> bool:
+    return any(sid == scenario.id for _, sid in odd or ())
 
 
 def _make_base(work_dir: Path | None) -> Path:
@@ -636,20 +701,22 @@ def _guarded(profile: HarnessProfile, plan: list[Scenario]) -> tuple[str, ...]:
 
 def _run_one(profile: HarnessProfile, scenario: Scenario, model: str, workspace: Path,
              config_dir: Path, bin_path: str | None, max_turns: int, budget_usd: float,
-             timeout_s: int) -> tuple[Transcript | None, dict[str, Any]]:
+             timeout_s: int, approve: bool) -> tuple[Transcript | None, dict[str, Any]]:
     try:
         return _run_scenario(profile, scenario, model, workspace, config_dir, bin_path, max_turns, budget_usd,
-                             timeout_s)
+                             timeout_s, approve)
     finally:  # --keep leaves the config dir behind: a carried login must not stay in it, however the run ended
         drop_login(profile, config_dir)
 
 
 def _run_scenario(profile: HarnessProfile, scenario: Scenario, model: str, workspace: Path,
                   config_dir: Path, bin_path: str | None, max_turns: int, budget_usd: float,
-                  timeout_s: int) -> tuple[Transcript | None, dict[str, Any]]:
+                  timeout_s: int, approve: bool) -> tuple[Transcript | None, dict[str, Any]]:
     config_dir.mkdir()
     # As repo run does: a profile's config files (a Codex provider, a Claude Code hook) apply to the probe too.
     profile.write_config(config_dir, {"config_dir": config_dir.as_posix(), "support_dir": SUPPORT_HOST.as_posix()})
+    if approve:  # after the config files: one of them may be the approval file, whose settings it merges into
+        write_approval(profile, config_dir, workspace, scenario.cwd)  # an ApprovalError: run_reach's ReachError
     argv = profile.argv(prompt=scenario.prompt, model=model, tools=scenario.tools,
                         max_turns=max_turns, budget_usd=budget_usd, bin_path=bin_path)
     row: dict[str, Any] = {"id": scenario.id, "cwd": scenario.cwd, "tools": scenario.tools,
@@ -699,69 +766,6 @@ def _matrix(records: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
     for r in records:
         matrix.setdefault(r["file"], {})[r["scenario"]] = r["class"]
     return matrix
-
-
-def saved_gaps(payload: dict[str, Any], fmt: str) -> list[str]:
-    """The fields a saved probe must carry to be rendered as ``fmt``: the schema leaves them optional."""
-    if fmt == "receipt":
-        return [key for key in ("salt", "generated_at") if key not in payload]
-    return [] if "matrix" in payload["summary"] else ["summary.matrix"]
-
-
-_SHORT = {"loaded": "L", "truncated": "T", "fetched": "F", "not_loaded": ".", "error": "E"}  # a cell -> its letter
-
-
-def saved_matrix_problem(payload: dict[str, Any]) -> str | None:
-    """What keeps a saved ``summary.matrix`` from rendering: a row that is not an object, or a cell that is not one of
-    the classes the table shows (format_matrix would raise on either). None when every cell can be shown."""
-    matrix = payload["summary"]["matrix"]
-    if not isinstance(matrix, dict):
-        return "summary.matrix is not an object"
-    for path, row in matrix.items():
-        if not isinstance(row, dict):
-            return f"summary.matrix[{path!r}] is not an object"
-        for scenario, cell in row.items():
-            if not isinstance(cell, str) or cell not in _SHORT:
-                return f"summary.matrix[{path!r}][{scenario!r}] is {cell!r}, not a reach class"
-    return None
-
-
-def format_matrix(payload: dict[str, Any]) -> str:
-    """A plain-text table: one row per guidance file, one column per scenario."""
-    short = _SHORT
-    ids = [s["id"] for s in payload["scenarios"]]
-    label = {f["path"]: " = ".join([f["path"], ", ".join(f["aliases"])]) if f.get("aliases") else f["path"]
-             for f in payload["files"]}
-    width = max([len(v) for v in label.values()] + [4])
-    lines = [f"{payload['harness']['name']} {payload['harness']['version']}  model={payload['model']}"
-             f"  cost=${payload['summary']['cost_usd']:.4f}"]
-    lines += [f"  [{i}] {sid}" for i, sid in enumerate(ids)]
-    lines.append(" " * (width + 2) + " ".join(f"{i:>2}" for i in range(len(ids))))
-    for f in payload["files"]:
-        row = payload["summary"]["matrix"].get(f["path"], {})
-        lines.append(f"{label[f['path']]:<{width}}  " + " ".join(f"{short[row.get(s, 'error')]:>2}" for s in ids))
-    lines.append("L loaded  T truncated  F fetched (after a tool read)  . not loaded  E error")
-    lines += overlay_lines(payload, PROSE_LIMIT)
-    if any(f.get("alias_kind") == "copy" for f in payload["files"]):
-        lines.append("note: the paths after = are copies, not links (this OS refused a symlink); "
-                     "a harness that skips symlinks would still load them")
-    for u in payload.get("unresolved", []):
-        lines.append(f"not probed: {u['path']} ({u['reason']})")
-    for s in payload["scenarios"]:
-        if s.get("shadow"):  # schema-optional: only a shadow scenario has one
-            lines.append(f"shadow file of {s['id']}: {s['shadow']['path']} (written for this scenario only) "
-                         f"{s['shadow']['class']}")
-        if s["error"]:
-            lines.append(f"error in {s['id']}: {s['error']}")
-        if (s.get("prose") or 0) > PROSE_LIMIT:
-            lines.append(f"warning: {s['id']} answered with {s['prose']} words besides tokens; "
-                         "read its trace before trusting its not_loaded cells")
-        if s.get("recovered"):  # schema-optional
-            lines.append(f"miscopied tokens in {s['id']}, matched to their file: "
-                         + ", ".join(f"{seen!r} as {t}" for t, seen in s["recovered"].items()))
-        if s.get("unknown"):  # schema-optional: a scenario saved without it reports no unknown tokens
-            lines.append(f"unknown tokens in {s['id']}: {', '.join(s['unknown'])}")
-    return "\n".join(lines)
 
 
 def planned(files: list[str], profile: HarnessProfile, model: str, kinds: tuple[str, ...],

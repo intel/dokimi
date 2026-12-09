@@ -218,6 +218,26 @@ def test_a_none_metric_raises_naming_the_metric(condition, key):
         check_critical_bands({key: None}, spec)
 
 
+@pytest.mark.parametrize("value", [float("nan"), "nan", float("inf"), "-inf", "1e999", True, "high", None, [0.5]])
+def test_a_band_that_is_not_a_finite_number_is_refused_with_its_key(value):
+    """#1778: a NaN band is below nothing, so no metric ever violated it: the band is refused, not read."""
+    spec = {"critical_bands": {"fail_on": [
+        {"condition": "score_below", "value": 0.5}, {"condition": "coverage_below", "value": value}]}}
+
+    with pytest.raises(ValueError, match=r"critical_bands\.fail_on\[1\]\.value must be a (finite )?number"):
+        check_critical_bands({"score": 0.9, "coverage": 0.9}, spec)
+
+
+@pytest.mark.parametrize(("value", "violated"), [(0.6, True), ("0.6", True), (0, False), (1, True), (0.0, False)])
+def test_a_finite_band_is_still_compared(value, violated):
+    """#1778: the refusal of a non-finite band leaves a finite one compared as before."""
+    spec = {"critical_bands": {"fail_on": [{"condition": "score_below", "value": value}]}}
+
+    result = check_critical_bands({"score": 0.5}, spec)
+
+    assert (not result.checks[0].passed, result.checks[0].threshold) == (violated, float(value))
+
+
 @pytest.mark.parametrize(("condition", "key"), _CONDITION_KEYS)
 def test_a_missing_metric_is_listed_not_measured(condition, key):
     """The 0.0 default is not a measurement: the band says so, so the verdict is not read as a measured PASS."""
