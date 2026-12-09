@@ -25,7 +25,7 @@ def visibility_actions(data: dict[str, Any], component: str | None, past: list[d
     training = _choice_score(scores.get("training", {}))
     web = scores.get("web", {})
     choice = _choice_score(web)
-    outcome = {"training": training, "web": choice, "actions": []}
+    outcome = {"training": training, "web": choice, "actions": [], "previous_index": None}
     if web.get("status") != "COMPLETE":
         if web.get("status") == "INCONCLUSIVE":
             outcome["actions"].append((8, "OPEN", "Web scan evidence is incomplete"))
@@ -33,9 +33,12 @@ def visibility_actions(data: dict[str, Any], component: str | None, past: list[d
     answers = [r for r in data.get("answers", []) if r["mode"] == "web" and (not component or r.get("component") == component)]
     complete = [r for r in answers if r["status"] == "COMPLETE"]
     questions = {r["question"] for r in answers}
+    previous = _previous_choice(data, past, component)
+    if previous is not None:
+        outcome["previous_index"] = previous[0]
     outcome["actions"] = [(8, "PASS", f"{web['answers']}/{web['planned']} web answers"),
                           _pages(data, complete), _coverage(data, questions), _plans(data, complete),
-                          _authority(data, choice, complete, past, component)]
+                          _authority(data, choice, complete, previous[1] if previous is not None else None)]
     return outcome
 
 
@@ -67,7 +70,7 @@ def _plans(data: dict[str, Any], rows: list[dict[str, Any]]) -> tuple[int, str, 
 
 
 def _authority(data: dict[str, Any], choice: float | None, rows: list[dict[str, Any]],
-               past: list[dict[str, Any]], component: str | None) -> tuple[int, str, str]:
+               previous: float | None) -> tuple[int, str, str]:
     sources = data.get("owner_sources")
     owners = [urlsplit(url) for url in sources if (clean := public_url(url)) and clean == url] if isinstance(sources, list) else []
     if not owners:
@@ -76,7 +79,6 @@ def _authority(data: dict[str, Any], choice: float | None, rows: list[dict[str, 
     vendors = {label: sum(n for host, n in other_counts.items() if any(_in_domain(host, d) for d in domains))
                for label, domains in _VENDORS.items()}
     rank = 1 + sum(count > owner_count for count in vendors.values())
-    previous = _previous_choice(data, past, component)
     other = ", ".join(f"{label} {count}" for label, count in vendors.items())
     measurement = f"Product owner {owner_count}; other vendor citations: {other}"
     if previous is None or choice is None or not (owner_count or other_counts):
@@ -113,15 +115,17 @@ def _matches_source(citation: SplitResult, source: SplitResult) -> bool:
     return not path or citation.path == path or citation.path.startswith(path + "/")
 
 
-def _previous_choice(data: dict[str, Any], past: list[dict[str, Any]], component: str | None) -> float | None:
+def _previous_choice(data: dict[str, Any], past: list[dict[str, Any]],
+                     component: str | None) -> tuple[int, float] | None:
     expected = _quarter(data["observed_at"]) - 1
-    for record in sorted(past, key=lambda r: r["observed_at"], reverse=True):
+    for index, record in sorted(enumerate(past), key=lambda pair: pair[1]["observed_at"], reverse=True):
         if record.get("product") != data["product"] or _quarter(record["observed_at"]) != expected:
             continue
         scores = record.get("components", {}).get(component, {}) if component else record.get("scores", {})
         web = scores.get("web", {})
         if web.get("status") == "COMPLETE":
-            return _choice_score(web)
+            choice = _choice_score(web)
+            return (index, choice) if choice is not None else None
     return None
 
 

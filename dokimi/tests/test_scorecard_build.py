@@ -325,3 +325,24 @@ def test_authority_follows_recorded_owner_sources(product, owner_sources, citati
     card = build(replace(ready, product=product, past=(Evidence(previous, "previous.json"),)))
 
     assert card["actions"][11]["status"] == expected
+
+
+def test_action_twelve_links_the_prior_scan_used_for_its_verdict(tmp_path):
+    current = {**_search(True), "observed_at": "2026-10-01T12:00:00Z"}
+    prior = {**_search(True), "observed_at": "2026-09-30T12:00:00Z"}
+    older = {**prior, "observed_at": "2026-07-01T12:00:00Z"}
+    unrelated = {**prior, "product": "Other"}
+    ready = _ready(Evidence(current, "q4.json"))
+
+    card = build(replace(ready, past=(Evidence(older, "older.json"), Evidence(unrelated, "other.json"),
+                                     Evidence(prior, "q3.json"))))
+    path = tmp_path / "scorecard.json"
+    save_artifact("ai_ready_scorecard", card, path)
+
+    action = load_artifact("ai_ready_scorecard", path)["actions"][11]
+    assert action["status"] == "PASS"
+    assert action["record"] == "q4.json"
+    assert action["related_records"] == ["q3.json"]
+    assert "[Evidence](q4.json), [Previous evidence](q3.json)" in markdown(card)
+    assert "other.json" not in markdown(card)
+    assert "older.json" not in markdown(card)

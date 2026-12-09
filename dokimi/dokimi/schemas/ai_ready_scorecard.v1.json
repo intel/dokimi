@@ -42,7 +42,8 @@
       "type": "object", "required": ["action", "name", "status", "measurement", "record"],
       "properties": {"action": {"type": "integer", "minimum": 1, "maximum": 12}, "name": {"type": "string"},
                      "status": {"$ref": "#/$defs/status"}, "measurement": {"type": "string"},
-                     "record": {"type": ["string", "null"]}}
+                     "record": {"type": ["string", "null"]},
+                     "related_records": {"type": "array", "items": {"type": "string"}}}
     }
   }
 }

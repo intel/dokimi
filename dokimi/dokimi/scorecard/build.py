@@ -66,6 +66,8 @@ def build(inputs: Inputs) -> dict[str, Any]:
     choice = visibility_actions(inputs.choice.data, inputs.component, [record.data for record in inputs.past])
     for n, status, measurement in choice["actions"]:
         _apply(rows, n, status, measurement, inputs.choice.record)
+    if (previous_index := choice["previous_index"]) is not None and (record := inputs.past[previous_index].record):
+        rows[11]["related_records"] = [record]
     for n, (status, measurement, record) in inputs.historical.items():
         if rows[n - 1]["status"] == "NOT RUN":
             _apply(rows, n, status, measurement, record)
@@ -230,7 +232,9 @@ def markdown(card: dict[str, Any]) -> str:
     lines = [f"# {card['product']}{component}", "", f"**{card['badge']}**", "", card["profile"], "",
              "| Action | Measured | Status | Record |", "|---|---|---|---|"]
     for row in card["actions"]:
-        link = f"[Evidence]({_record_url(row['record'])})" if row["record"] else "—"
+        links = [f"[Evidence]({_record_url(row['record'])})"] if row["record"] else []
+        links.extend(f"[Previous evidence]({_record_url(record)})" for record in row.get("related_records", []))
+        link = ", ".join(links) or "—"
         measured = " ".join(row["measurement"].replace("|", r"\|").splitlines())
         lines.append(f"| {row['action']}. {row['name']} | {measured} | {row['status']} | {link} |")
     lines += ["", "## Fixes", ""]

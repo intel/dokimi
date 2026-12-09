@@ -30,6 +30,7 @@ time, action records and fixes for a store that retains prior cards. The time
 comes from the supplied Choice scan when available and the build otherwise. Preserve
 the linked records alongside each card. Pass earlier scan records with
 `--previous-choice` to measure topical authority across consecutive quarters.
+Action 12 links the current scan and the prior-quarter scan it selected.
 For Action 12, list the product owner's URL prefixes in the Choice answer
 key's `owner_sources` array, for example `["https://example.org/docs",
 "https://github.com/example/project"]`. A citation matches the host or a
