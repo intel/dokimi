@@ -17,7 +17,7 @@ def below_floor(value: Any, floor: Any) -> bool:
     ``value < nan`` is False, so a guard written as ``share < floor`` never fires for a NaN floor and the
     check it guards is judged on a share it should have reported as not measured.
     """
-    return bool(value < floor or floor != floor)
+    return bool(value < floor or math.isnan(floor))
 
 
 def as_number(value: Any, where: str, *, finite: bool = False) -> float:
