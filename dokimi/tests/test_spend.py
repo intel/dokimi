@@ -159,7 +159,7 @@ def test_the_arm_cost_summary_sums_every_field():
         {"question_id": "no-metrics", "arms": {"skill": {"answer": "a"}}},
     ]
     assert cost_summary(rows) == {"skill": {
-        "n": 2, "total_cost_usd": 0.5, "cost_known_n": 3, "total_llm_calls": 3,
+        "n": 2, "total_cost_usd": 0.5, "cost_known_n": 3, "total_llm_calls": 3, "replayed_calls": 0,
         "prompt_tokens": 20, "completion_tokens": 4, "total_tokens": 24,
         "mean_latency_sec": 1.5, "mean_ttft_sec": 0.5, "cache_hit_ratio": 0.2,
     }}

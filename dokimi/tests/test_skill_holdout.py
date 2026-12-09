@@ -10,8 +10,9 @@ import pytest
 
 from dokimi import llm
 from dokimi.eval import leakgate
+from dokimi.eval.arm_summary import cost_summary
 from dokimi.eval.arms_run import ArmsRunConfig
-from dokimi.external.skill_holdout import Holdout, _references
+from dokimi.external.skill_holdout import Holdout, _references, run_spend
 
 TRUTH = "Time travel requires a flux capacitor and enough energy to drive the modified vehicle."
 GRADING = "Explain how the auxiliary electric motor supplies current to the backup battery during startup."
@@ -80,3 +81,18 @@ def test_holdout_arms_keep_persistent_skill_paths(grading_holdout):
         metadata = artifact["answers"][0]["arms"]["skill:guide"]["metadata"]
         assert metadata["skill_path"] == str(bundle / "SKILL.md")
         assert (bundle / "SKILL.md").is_file()
+
+
+@pytest.mark.parametrize("fresh", [False, True])
+def test_run_spend_counts_only_fresh_answer_usage(fresh):
+    metrics = {"total_tokens": 110, "prompt_tokens": 100, "completion_tokens": 10, "cost_usd": 0.5}
+    rows = [{"question_id": "cached", "arms": {"skill": {"answer": "A", "replayed": True, "metrics": metrics}}}]
+    if fresh:
+        rows.append({"question_id": "paid", "arms": {"skill": {"answer": "B", "metrics": metrics}}})
+    judge = {"calls": 0, "cost_known_calls": 0, "cost_usd": None, "total_tokens": 0,
+             "prompt_tokens": 0, "completion_tokens": 0}
+    spend = run_spend({"judge_metrics": judge, "cost_summary": cost_summary(rows)})
+    assert spend.usd == (0.5 if fresh else 0)
+    assert spend.total_tokens == (110 if fresh else 0)
+    assert spend.calls == 1 + int(fresh)
+    assert spend.replayed_calls == 1

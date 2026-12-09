@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import math
 import time
+from dataclasses import replace
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from dokimi.measure import as_float
@@ -275,7 +276,7 @@ def cost_summary(records: Iterable[RecordLike]) -> Dict[str, Any]:
                 "n": 0, "spend": Spend(), "latency_sec": 0.0, "ttft_sec_sum": 0.0, "ttft_n": 0,
             })
             acc["n"] += 1
-            acc["spend"].add(to_record(m))
+            acc["spend"].add(replace(to_record(m), replayed=answer.replayed))
             acc["latency_sec"] += m.get("latency_sec", 0.0) or 0.0
             if m.get("ttft_sec") is not None:
                 acc["ttft_sec_sum"] += m["ttft_sec"]
@@ -288,6 +289,7 @@ def cost_summary(records: Iterable[RecordLike]) -> Dict[str, Any]:
         out[arm_name] = {
             "n": acc["n"],
             **spend_fields(spend),
+            "replayed_calls": spend.replayed_calls,
             "mean_latency_sec": round(acc["latency_sec"] / n, 4),
             "mean_ttft_sec": (round(acc["ttft_sec_sum"] / acc["ttft_n"], 4)
                               if acc["ttft_n"] else None),
@@ -358,7 +360,7 @@ def empty_reply_cell(rec: Any, metadata: Any, started: float, **extra: Any) -> D
     The call was paid for, so its usage (*rec*) is still recorded. *started* is the ``time.time()``
     at the start of the arm; *extra* carries what the agent loop adds to a cell.
     """
-    return {"error": "empty_reply", "answer": None, "token_usage": rec.as_token_usage_dict(),
+    return {"error": "empty_reply", "answer": None, "replayed": rec.replayed, "token_usage": rec.as_token_usage_dict(),
             "metrics": rec.as_metrics_dict(), "metadata": metadata,
             "elapsed_sec": round(time.time() - started, 2), **extra}
 
