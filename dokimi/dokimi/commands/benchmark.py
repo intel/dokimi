@@ -547,14 +547,18 @@ def cmd_benchmark_batch(args: argparse.Namespace) -> None:
     if args.all_libraries or not args.libraries:
         entries = registry.list()
     else:
-        # a key named twice runs once: a plan's cell ids are unique (docs/run-directories.md)
-        keys = list(dict.fromkeys(k.strip() for k in args.libraries.split(",") if k.strip()))
-        entries = []
+        keys = [k.strip() for k in args.libraries.split(",") if k.strip()]
+        found: dict[str, Any] = {}
         for k in keys:
             try:
-                entries.append(registry.get(k))
+                entry = registry.get(k)
             except KeyError as exc:
                 print(f"Warning: {exc}", file=sys.stderr)
+                continue
+            # a library named twice (in any case: the registry's lookup ignores it) runs once: a plan's
+            # cell ids are unique (docs/run-directories.md)
+            found.setdefault(entry.key, entry)
+        entries = list(found.values())
 
     if not entries:
         raise InputError("No libraries to run.")

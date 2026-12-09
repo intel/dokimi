@@ -338,7 +338,7 @@ def test_a_library_named_twice_in_a_batch_runs_once(offline, monkeypatch):
     monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "_read_question_inputs", lambda self: None)
     monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "_questions_step",
                         lambda self, personas, reused, results: (list(TWO), False))
-    _benchmark(monkeypatch, "batch", "--libraries", "first, first,second", "--out-dir", "work")
+    _benchmark(monkeypatch, "batch", "--libraries", "first, FIRST,second,first", "--out-dir", "work")
 
     record, plan, result = _ended(offline / "runs" / "twice")
     assert [(c["task"], c["arm"]) for c in plan["cells"]] == [
