@@ -58,3 +58,23 @@ def test_only_regular_cell_files_are_saved(tmp_path):
     cell.write_text("{}", encoding="utf-8")
     assert subjects._is_saved(cell)
     assert not subjects._is_saved(cell / "missing.json")
+
+
+@pytest.mark.parametrize(("content", "reason"), [(b"{trunc", "is not valid JSON"), (b"\xff{}", "is not UTF-8 text")])
+def test_a_cell_file_that_is_not_json_is_an_input_error_naming_it(tmp_path, monkeypatch, content, reason):
+    product_dir = tmp_path / "prod"
+    cell_file = product_dir / "cells" / f"{safe_file_name('c1')}.json"
+    cell_file.parent.mkdir(parents=True)
+    cell_file.write_bytes(content)
+    recorded: list[tuple] = []
+    monkeypatch.setattr(
+        dokimi.subjects.run_plan, "record_awareness", lambda *args: recorded.append(args)
+    )
+    run = types.SimpleNamespace(add_artifact=lambda *args: recorded.append(args))
+
+    with pytest.raises(InputError, match=reason) as info:
+        subjects._record_product(
+            run, "prod", [types.SimpleNamespace(name="c1")], [], product_dir
+        )
+    assert str(cell_file) in str(info.value)
+    assert recorded == []  # refused before run.json is written for the product
