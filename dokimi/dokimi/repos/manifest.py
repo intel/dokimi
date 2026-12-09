@@ -37,8 +37,9 @@ from .graders import DATA_FILES, NAMES as BUILTIN_NAMES, PREFIX as BUILTIN_PREFI
 from .graders.hidden_tests import HIDDEN_DIR, hidden_files, hidden_source
 from .graders.mutation import file_problems as mutation_file_problems
 from .host_spec import HostSpecError, parse_host
-from .process_metrics import Counter, parse_counter
-from .probes import validate_config
+from .instruction_rules import instruction_globs
+from .process_metrics import Counter, parse_counters
+from .probes import parse_probes
 from .source import GitTree, LinkLoopError, RepoTree, SourceArgumentError, SourceError, _NoSuchPath
 from .useful_spec import UsefulSpecError, parse_useful
 
@@ -147,6 +148,14 @@ class RepoManifest:
     process_metrics: dict[str, Counter] = field(default_factory=dict)
     probes: dict[str, tuple[str, ...]] = field(default_factory=dict)  # target -> patterns (repos/probes.py)
     label_host: bool = False  # `repo run` runs a task the host misses, and records the miss (contract §4.3)
+    # `guidance.instructions: all`: guidance_globs then holds `declared_globs` and the instruction globs after them
+    instructions_all: bool = False
+    declared_globs: tuple[str, ...] = ()
+
+    @property
+    def written_globs(self) -> tuple[str, ...]:
+        """The globs the manifest spells itself: the ones a glob that matches no file is reported for."""
+        return self.declared_globs if self.instructions_all else self.guidance_globs
 
     @property
     def runnable(self) -> bool:
@@ -172,7 +181,11 @@ class RepoManifest:
             "manifest": self.path,
             "source_url": self.source_url,
             "eval_dir": self.eval_dir,
-            "guidance": {"globs": list(self.guidance_globs), "also_scan": list(self.also_scan)},
+            "guidance": {
+                **({"instructions": "all"} if self.instructions_all else {}),
+                **({"globs": list(self.written_globs)} if self.written_globs or not self.instructions_all else {}),
+                "also_scan": list(self.also_scan),
+            },
             "image": None if self.image is None else {
                 "dockerfile": self.image.dockerfile,
                 "caches": [c.__dict__ for c in self.image.caches],
@@ -292,7 +305,7 @@ def parse_manifest(raw: Any, path: str = "<manifest>") -> RepoManifest:
     if needs_eval:
         raise ManifestError(path, [f"{', '.join(needs_eval)} without eval_dir and tasks: "
                                    "only a manifest that runs tasks uses them"])
-    errors = schema_errors(SCHEMA_VERSION, raw)
+    errors = schema_errors(SCHEMA_VERSION, raw) or _guidance_problems(raw)
     if errors:
         raise ManifestError(path, errors)
 
@@ -324,8 +337,8 @@ def parse_manifest(raw: Any, path: str = "<manifest>") -> RepoManifest:
     duplicates = sorted({n for n in cache_names if cache_names.count(n) > 1})
     if duplicates:
         errors.append(f"image/caches: duplicate cache name(s) {duplicates}")
-    counters = _parse_counters(raw.get("process_metrics") or {}, errors)
-    probes = _parse_probes(raw.get("probes"), errors)
+    counters = parse_counters(raw.get("process_metrics") or {}, errors)
+    probes = parse_probes(raw.get("probes"), errors)
     if errors:
         raise ManifestError(path, errors)
 
@@ -333,7 +346,7 @@ def parse_manifest(raw: Any, path: str = "<manifest>") -> RepoManifest:
         path=path,
         id=raw["id"],
         eval_dir=_norm(raw["eval_dir"]) if "eval_dir" in raw else None,
-        guidance_globs=tuple(raw["guidance"]["globs"]),
+        **_guidance_fields(raw["guidance"]),
         also_scan=tuple(raw["guidance"].get("also_scan") or ()),
         entry_points=dict(raw.get("entry_points") or {}),
         tasks=_norm(raw["tasks"]) if "tasks" in raw else None,
@@ -352,13 +365,18 @@ def parse_manifest(raw: Any, path: str = "<manifest>") -> RepoManifest:
     )
 
 
-def _parse_probes(raw: Any, errors: list[str]) -> dict[str, tuple[str, ...]]:
-    """The manifest's ``probes`` (repos/probes.py); a bad one is appended to ``errors``."""
-    try:
-        return validate_config(raw, "probes")
-    except ValueError as exc:
-        errors.append(str(exc))
-        return {}
+def _guidance_problems(raw: dict[str, Any]) -> list[str]:
+    """The schema leaves ``globs`` optional, so a version widened in place stays valid: one of the two is needed here."""
+    return [] if {"globs", "instructions"} & raw["guidance"].keys() else ["guidance: give globs, or instructions: all (contract §2)"]
+
+
+def _guidance_fields(guidance: dict[str, Any]) -> dict[str, Any]:
+    """The manifest fields of ``guidance``: with ``instructions: all`` the instruction globs follow the declared ones."""
+    declared = tuple(guidance.get("globs") or ())
+    if guidance.get("instructions") != "all":
+        return {"guidance_globs": declared}
+    return {"guidance_globs": (*declared, *(g for g in instruction_globs() if g not in declared)),
+            "instructions_all": True, "declared_globs": declared}
 
 
 def _test_entry_problems(key: str, found: set[str]) -> list[str]:
@@ -367,20 +385,6 @@ def _test_entry_problems(key: str, found: set[str]) -> list[str]:
         return [f"{key}: {{tests}} is only for entry_points.test"] if "tests" in found else []
     return [f"{key}: must name {{{p}}} ({why})" for p, why in
             (("tests", "the hidden test files"), ("out", "the JUnit XML report it writes")) if p not in found]
-
-
-def _parse_counters(raw: dict[Any, Any], errors: list[str]) -> dict[str, Counter]:
-    """``process_metrics`` compiled; each one that does not compile adds to ``errors``."""
-    counters: dict[str, Counter] = {}
-    for name, value in raw.items():
-        if not isinstance(name, str):  # the schema's name pattern skips a non-string key
-            errors.append(f"process_metrics/{name!r}: a name is a string; YAML reads a bare 404, on or yes as another type")
-            continue
-        try:
-            counters[name] = parse_counter(name, value)
-        except ValueError as exc:
-            errors.append(str(exc))
-    return counters
 
 
 def check_repo(tree: RepoTree, manifest: RepoManifest,
@@ -479,9 +483,10 @@ def _check_guidance(tree: RepoTree, manifest: RepoManifest, report: RepoCheckRep
     """Fill ``report.guidance_files``; return the globs that matched nothing."""
     files = tree.files()
     unmatched = []
+    written = manifest.written_globs
     for pattern in manifest.guidance_globs:
         matched = [f for f in files if match_glob(pattern, f)]
-        if not matched:
+        if not matched and pattern in written:
             unmatched.append(pattern)
         for m in matched:
             if m in report.guidance_files:
@@ -771,7 +776,7 @@ def _path_fields(raw: dict[str, Any]) -> list[tuple[str, str]]:
     if raw.get("image"):
         fields.append(("image/dockerfile", raw["image"]["dockerfile"]))
     guidance = raw["guidance"]
-    fields += [(f"guidance/globs/{i}", g) for i, g in enumerate(guidance["globs"])]
+    fields += [(f"guidance/globs/{i}", g) for i, g in enumerate(guidance.get("globs") or [])]
     fields += [(f"guidance/also_scan/{i}", g) for i, g in enumerate(guidance.get("also_scan") or [])]
     return fields
 

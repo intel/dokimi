@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from dokimi.repos.environment.instructions import detect_instructions
+from dokimi.repos.instruction_rules import detect_instructions
 
 INSTRUCTION_TABLE = [
     (".claude/CLAUDE.md", ('claude-code',), "root", "always", False),

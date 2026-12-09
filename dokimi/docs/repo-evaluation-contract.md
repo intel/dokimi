@@ -177,6 +177,7 @@ Rules:
 
 - Every path is relative to the repository root.
 - A glob of `guidance.globs`, `guidance.also_scan` and `useful.edit` is matched by `match_glob`: `*` and `?` stay inside one path segment, `**/` matches zero or more directories, and a `{a,b}` brace lists alternatives (`**/{AGENTS,CLAUDE}.md`, `src/a.{h,cpp}`; a nested brace and an empty alternative `a{,b}` too). A brace with no comma (`{b}`) or no closing `}` is literal. A glob that would spell more than 16 alternatives reads each such brace as `*`.
+- `guidance.instructions: all` adds every instruction file `repo inspect` lists (`dokimi.repos.instruction_rules.RULES`: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, skills, Copilot, Cursor, Windsurf, Cline and Roo Code files), minus the local-private ones (`CLAUDE.local.md`), as plain globs after `globs`. `globs` may then be omitted; a manifest with neither is refused. On a manifest that also runs tasks the expanded globs are the guidance globs of `repo run` as well (§3, §4.1). The expanded globs give no "matches no file" warning for a kind the tree lacks, and a tree with none of them is still incomplete (`no guidance file to scan`).
 - `eval_dir` and `tasks` come together or not at all, and `entry_points` needs both. Without
   them the manifest is *guidance-only*: `scan` and `reach` run on it and `validate` checks its
   globs, while `eval check` and `run` refuse it. `entry_points` may be left out when every
@@ -353,7 +354,11 @@ Every `guidance:*` arm is made by the framework from `guidance.globs`, the
 harness profile and the source's own history; a repository supplies no arm
 content. The globs are matched against the files the workspace holds after
 step 4, not against git's index: a file a setup patch adds is matched, and one
-it deletes is not.
+it deletes is not. With `guidance.instructions: all` the expanded instruction
+globs are in this list too (`RepoManifest.guidance_globs`), so every reader of it sees them:
+the `guidance:*` arms take out or put back the files they match (a `SKILL.md`
+too, while the skill's scripts stay), `guidance_read` and `guidance_searched`
+count them (§4.1), and a `patch:` arm's `arm_patch.added` leaves them out.
 
 - `none` deletes every file the globs match and every overlay
   `AGENTS.<agent>.md`, which is matched by its name, not by the globs; `as-skill`
@@ -2417,6 +2422,9 @@ read or listed (a directory above it cannot be searched), a Bazel build input (`
 cannot be read, or no guidance file matched
 (`incomplete`). A glob that matches nothing
 does not fail the gate, so a file the gate must see belongs in `also_scan`.
+A tracked instruction file that `repo inspect` lists and no guidance glob or `also_scan` entry matches (local-private
+`CLAUDE.local.md` excepted, and a link to a scanned file, `CLAUDE.md -> AGENTS.md`) is one more warning, `instruction file not scanned: <path> (<harnesses>)`, in tree order
+after the coverage warnings. It changes no count and is no reason for `incomplete`, so `--fail-on fail` exits as before.
 With `--json`, a scan that passes `--fail-on fail` carries `verdict: pass` on the
 document and on every guidance-file subject, so `report summary` reads `pass`; a scan
 without the flag has `verdict: null` and reads `report_only`, and a failed gate keeps
@@ -3348,8 +3356,7 @@ python cli.py repo inspect <source> [--index index.scip] [--out environment.json
 `--manifest-file <local.yaml>` on `validate`, `scan` and `reach` reads the manifest
 from outside the tree, for a repository that has not added it yet. `scan` and `reach`
 need only `guidance`; given neither a manifest in the tree nor `--manifest-file`, they
-check the default globs `**/AGENTS.md`, `**/CLAUDE.md`, `.github/copilot-instructions.md`
-and `.github/instructions/*.md`, and say so on stderr. There `scan` also checks the
+check the default, `guidance: {instructions: all}` (every instruction file `repo inspect` lists), and say so on stderr. There `scan` also checks the
 Markdown files Claude Code loads with them, which `repo budget` lists as `rule` and
 `import` for the `claude-code` profile: `.claude/rules/**/*.md` and the files a CLAUDE.md
 `@` import chain reaches. It also checks a committed `CLAUDE.local.md` that nothing imports (a gitignored one is not
