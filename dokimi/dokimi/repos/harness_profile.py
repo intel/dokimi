@@ -199,8 +199,8 @@ class HarnessProfile:
 
     def write_config(self, config_dir: Path, values: dict[str, str]) -> list[str]:
         """Write ``config_files`` into ``config_dir``; ``values`` fills {config_dir} and {support_dir}."""
-        config_dir.mkdir(parents=True, exist_ok=True)
         self.check_config_values(values)
+        config_dir.mkdir(parents=True, exist_ok=True)
         for name, content in self.config_files.items():
             text = joined_pairs(_substitute(content, values))  # a YAML "😀" escape loads as two code points
             (config_dir / name).write_text(text, encoding="utf-8", errors="strict")

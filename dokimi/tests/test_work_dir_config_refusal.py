@@ -143,7 +143,7 @@ def test_write_config_names_the_file_and_the_placeholder_and_leaves_no_file(tmp_
         profile.write_config(config, {"config_dir": "/w\udcff/cfg", "support_dir": "/support"})
     assert isinstance(raised.value, InputError) and not isinstance(raised.value, ProfileError)
     assert str(raised.value) == (f"{profile.path}: config_files/x.json holds {{config_dir}}, '/w\\udcff/cfg', {ADVICE}")
-    assert list(config.iterdir()) == []  # no empty file where the write began
+    assert not config.exists()  # the refusal comes before the directory is made: no directory, no file
 
 
 def test_write_config_refuses_only_a_value_the_file_names(tmp_path):
@@ -183,7 +183,7 @@ def test_dry_run_refuses_a_temp_dir_that_is_not_utf8_as_the_run_does(tmp_path, r
     tmpdir = _work_dir(tmp_path, b"w\xff")
     profile = _profile(tmp_path, '"{config_dir}"')
     assert run(tmp_path, profile, None, tmpdir=tmpdir).returncode == 2
-    (tmp_path / "log dir" / "calls").unlink()
+    (tmp_path / "log dir" / "calls").unlink(missing_ok=True)
     _dry_refused(run(tmp_path, profile, None, "--dry-run", tmpdir=tmpdir), tmp_path)
 
 
@@ -209,7 +209,7 @@ def test_check_config_values_refuses_as_write_config_does(tmp_path):
     profile.check_config_values({"config_dir": "/wé/cfg", "support_dir": "/support"})
 
 
-def test_check_config_values_looks_only_at_a_value_a_file_names(tmp_path):
+def test_check_config_values_looks_only_at_values_the_file_names(tmp_path):
     profile = load_profile(_profile(tmp_path, '"{support_dir}"'))
     profile.check_config_values({"config_dir": "/w\udcff", "support_dir": "/support"})
     with pytest.raises(ConfigDirError, match=r"holds \{support_dir\}, '/s\\udcff'.*support directory is under") as raised:
