@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -66,10 +67,11 @@ def test_a_listing_error_that_names_no_path_is_reported_against_the_root(tmp_pat
     root = tmp_path / "root"
     root.mkdir()
 
-    def refuse(_root, drop=None):
-        raise PermissionError(13, "Permission denied")
+    def refuse(_root, onerror=None):
+        onerror(PermissionError(13, "Permission denied"))
+        return iter(())
 
-    monkeypatch.setattr("dokimi.agent_run.container.listed_entries", refuse)
+    monkeypatch.setattr("dokimi.agent_run.container.os.walk", refuse)
     with pytest.raises(Unavailable) as err:
         _trace(root, _out(tmp_path), [])
     assert str(err.value).startswith(f"cannot list {root}: ")
@@ -97,3 +99,21 @@ def test_a_trace_behind_a_linked_directory_is_not_found(tmp_path):
     (tmp_path / "real" / "solver.jsonl").write_text(_DONE)
     (root / "link").symlink_to(tmp_path / "real", target_is_directory=True)
     assert _trace(root, _out(tmp_path), []) == (None, None, False)
+
+
+def test_the_tree_is_walked_once_however_many_directories_cannot_be_listed(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    for i in range(5):
+        (root / f"d{i}").mkdir(parents=True)
+    (root / "solver.jsonl").write_text(_DONE)
+    calls: list[str] = []
+    real = os.scandir
+
+    def counted(path):
+        calls.append(os.fspath(path))
+        return real(path)
+
+    monkeypatch.setattr(os, "scandir", counted)
+    with unlistable(root / "d0"), unlistable(root / "d1"), unlistable(root / "d2"):
+        assert _trace(root, _out(tmp_path), [])[:2] == ("solver.jsonl", True)
+    assert calls.count(os.fspath(root)) == 1

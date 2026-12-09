@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from dokimi.digest_entries import listed_entries, unlistable_message
+from dokimi.digest_entries import unlistable_message
 from dokimi.harnesses.models import HarnessResult
 from dokimi.harnesses.solver_stream import redact
 from dokimi.repos.events import convert
@@ -107,18 +107,14 @@ def _rubric(rewards: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _trace(root: Path, output: Path, secrets: list[str]) -> tuple[str | None, bool | None, bool]:
-    skipped: set[Path] = set()
-    refusal: Unavailable | None = None
-    while True:
-        try:
-            entries = sorted(listed_entries(root, drop=skipped.__contains__))
-            break
-        except OSError as exc:
-            failed = Path(os.fsdecode(exc.filename)) if exc.filename is not None else root
-            if failed == root or failed in skipped:
-                raise Unavailable(unlistable_message(failed, exc)) from exc
-            refusal = refusal or Unavailable(unlistable_message(failed, exc))
-            skipped.add(failed)
+    # One walk that collects the folders it cannot list: restarting per folder costs their number times the tree.
+    errors: list[OSError] = []
+    entries = sorted(Path(top) / name for top, dirs, files in os.walk(root, onerror=errors.append)
+                     for name in dirs + files)
+    failures = [(Path(os.fsdecode(exc.filename)) if exc.filename is not None else root, exc) for exc in errors]
+    for failed, exc in failures:
+        if failed == root:
+            raise Unavailable(unlistable_message(failed, exc)) from exc
     for name in ("solver.jsonl", "claude-code.txt", "trajectory.json"):
         trace = next((entry for entry in entries if entry.name == name), None)
         if trace is None:
@@ -131,8 +127,9 @@ def _trace(root: Path, output: Path, secrets: list[str]) -> tuple[str | None, bo
             return dest.name, claim(message) if message is not None else None, activity
         parsed = convert("claude-stream-json", raw)
         return dest.name, claim(parsed.answer), model_activity(parsed)
-    if refusal is not None:
-        raise refusal
+    if failures:
+        failed, exc = failures[0]
+        raise Unavailable(unlistable_message(failed, exc)) from exc
     return None, None, False
 
 
