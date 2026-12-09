@@ -1,0 +1,56 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+#
+# The passes on a NaN or an undeclared infinity that tests/test_gate_nonfinite.py knows (#1779). It only shrinks.
+# One row per known pass: `gate | input | reason`. `gate` is an entry of tests/gate_registry.py, `input` one of
+# value:nan, threshold:nan, value:+inf, value:-inf, threshold:+inf, threshold:-inf. A pass with a row does not fail the
+# test; a row whose pass is gone fails it and names the row to delete; BASELINE_ROWS in the test module is the row count,
+# so a new row needs a reviewer's say. A pass that is the plain reading (`+inf` meets a floor) is not a row: it is
+# declared in the entry's `infinity`, with its reason.
+# The reason starts with one of three labels:
+#   guarded upstream:     a caller or a type refuses this input before the gate sees it, and the reason names the guard.
+#                         The entry carries a call of that guard with the input and the test asserts that it refuses. That
+#                         shows the guard refuses the input, not that every caller goes through it.
+#   no input reaches it:  the value is computed, and the reason says from what.
+#   bug:                  an input reaches it; the reason carries the number of the open issue.
+trust.inter_rater_agreement | value:nan | bug: #1799, the check is left out when every agreement_score is NaN or infinite, and the verdict passes
+trust.inter_rater_agreement | value:+inf | bug: #1799, the check is left out when every agreement_score is NaN or infinite, and the verdict passes
+trust.inter_rater_agreement | value:-inf | bug: #1799, the check is left out when every agreement_score is NaN or infinite, and the verdict passes
+trust.min_retrieval_coverage | threshold:nan | bug: #1816, a NaN coverage floor is never above the share of evaluations that record a retrieval outcome, so retrieval_hit_rate is measured and passes
+novelty.min_frac_read | threshold:nan | bug: #1816, a NaN floor is never above the share read, so dead_tokens is judged on a remnant and passes
+novelty.min_atoms_for_kind_agreement | threshold:nan | bug: #1816, no row is thin against a NaN, so probe_kind_agreement is measured and passes on a one-atom sample
+novelty.min_conflict_coverage | threshold:nan | bug: #1816, a NaN floor is never above the share of pairs compared, so harmful_atoms clears a count of 0 read from a fraction of the pairs
+trust.score_cv | value:nan | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.score_cv | value:+inf | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.score_cv | value:-inf | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.zero_score_fraction | value:nan | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.zero_score_fraction | value:+inf | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.zero_score_fraction | value:-inf | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.min_with_docs_avg | value:nan | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.min_with_docs_avg | value:+inf | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.min_with_docs_avg | value:-inf | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.min_delta | value:nan | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.min_delta | value:+inf | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.min_delta | value:-inf | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+novelty.added_floor | value:+inf | guarded upstream: novelty.v1 gives paired.*.added a maximum of 1, which validate_artifact (load_artifact) refuses
+novelty.probe_kind_agreement | value:+inf | guarded upstream: novelty.v1 gives agreement a maximum of 1, which validate_artifact (load_artifact) refuses
+novelty.span_citations_confirmed | value:+inf | guarded upstream: novelty.v1 gives frac_located a maximum of 1, which validate_artifact (load_artifact) refuses
+novelty.dead_tokens | value:-inf | no input reaches it: spans.py computes frac_carrying_nothing as empty_tokens / read_tokens, two counts of 0 or more
+novelty.protection_invariant | value:nan | no input reaches it: shorten.py computes protection as the kept share of the protected spans, or 1.0 with none
+novelty.protection_invariant | value:+inf | no input reaches it: shorten.py computes protection as the kept share of the protected spans, or 1.0 with none
+eval.judge_accuracy | value:+inf | no input reaches it: judge_validity.py computes gate_accuracy as the share of correct pairs
+eval.coverage_floor | value:nan | no input reaches it: exact_shares divides counts and weights of the report, and gives None when the divisor is 0
+eval.coverage_floor | value:+inf | no input reaches it: exact_shares divides counts and weights of the report, and gives None when the divisor is 0
+eval.coverage_floor | threshold:nan | guarded upstream: the --min type eval_coverage._floor refuses a floor outside 0 to 1, and a NaN is outside
+spend.cap | value:nan | guarded upstream: Spend.add counts a call whose cost is not a finite number of 0 or more as unpriced and adds no dollars, so spent_usd never holds it
+spend.cap | value:-inf | guarded upstream: Spend.add counts a call whose cost is not a finite number of 0 or more as unpriced and adds no dollars, so spent_usd never holds it
+spend.cap | threshold:nan | guarded upstream: the --max-usd type cli_types.positive_usd refuses a NaN
+spend_preview.cap_refusal | value:-inf | no input reaches it: price_calls sums list prices, which are token counts times rates of 0 or more
+grounding.threshold | value:+inf | no input reaches it: grounding_score is the share of the answer's tokens found in the context, rounded to 4 places
+comparison_verdict.eps | value:+inf | guarded upstream: describe_deltas gives no p and no significant verdict for a delta that is not finite, so no caller asks decide for one
+comparison_verdict.eps | value:-inf | guarded upstream: describe_deltas gives no p and no significant verdict for a delta that is not finite, so no caller asks decide for one
+arms_reps.noise_floor | value:nan | guarded upstream: rep_scores leaves out a cell whose score is not finite, so no rep delta or noise floor is made from one
+arms_reps.noise_floor | value:+inf | guarded upstream: rep_scores leaves out a cell whose score is not finite, so no rep delta or noise floor is made from one
+arms_reps.noise_floor | value:-inf | guarded upstream: rep_scores leaves out a cell whose score is not finite, so no rep delta or noise floor is made from one
+arms_reps.noise_floor | threshold:nan | guarded upstream: the floor is the spread of the rep deltas, and rep_scores leaves out a cell whose score is not finite
+ledger.alpha | value:-inf | no input reaches it: p_holm is adjust_pvalues of the exact sign-flip p values, which are probabilities

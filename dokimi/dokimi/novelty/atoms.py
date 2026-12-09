@@ -34,7 +34,7 @@ from dokimi.files import InputError, read_json_input
 
 from .atoms_refusal import partial_atoms_refusal
 from .batching import or_stop, retry_wording
-from .client import LLMClient, OutputTruncated, SpendCapReached, accepting
+from .client import LLMClient, OutputTruncated, SpendCapReached, accepting, note_failed_call
 from .spans import Span
 from .verify_context import VERIFY_PROMPT, context_for
 
@@ -551,11 +551,15 @@ def verify_atoms(
     *,
     client: LLMClient,
     max_atoms: int | None = None,
+    failed: list[str] | None = None,
 ) -> dict[str, int]:
     """Label each atom's faithfulness against its own spans (in place).
 
     Returns a tally of the verdicts. This bounds *distortion*, not *omission*: an atom
     set can be fully ``supported`` and still miss half the document.
+
+    An atom whose call raised counts as ``unchecked``, and ``failed`` (when given) gets a
+    ``faithfulness call: Type: message`` for it; a reply with no verdict, or no JSON, does not.
     """
     by_id = {span.id: span for span in spans}
     tally = {"supported": 0, "distorted": 0, "unsupported": 0, "unchecked": 0}
@@ -572,7 +576,8 @@ def verify_atoms(
                 client.json_object, prompt,
                 usable=_names_a_faithfulness_verdict,
             ).get("verdict", "")).strip()
-        except Exception:  # noqa: BLE001 - an unverified atom is counted as unchecked
+        except Exception as exc:  # noqa: BLE001 - an unverified atom is counted as unchecked
+            note_failed_call(failed, "faithfulness call", exc)
             verdict = ""
         atom.faithfulness = verdict if verdict in tally and verdict != "unchecked" else "unchecked"
         tally[atom.faithfulness] += 1

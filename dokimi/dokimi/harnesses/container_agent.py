@@ -98,7 +98,8 @@ AGENT_NO_PROXY = "localhost,127.0.0.1,::1"
 CONTAINER_FORBIDDEN = ["/solution", "/oracle", "/tests", "/verifier", "/logs/verifier"]
 
 # Host-path or host-shape variables that mean nothing inside the container.
-_HOST_ONLY = frozenset({"PATH", "SHELL", "USER", "LOGNAME", "TMPDIR", "SSL_CERT_DIR", *_FILE_VARS})
+_HOST_ONLY = frozenset({"PATH", "SHELL", "USER", "LOGNAME", "TMPDIR", "SSL_CERT_DIR", "LD_LIBRARY_PATH",
+                        "DYLD_LIBRARY_PATH", *_FILE_VARS})
 # The proxy variables the Docker client may inject (proxies.default), in both cases.
 _PROXY_NAMES = tuple(n for base in ("HTTPS", "HTTP", "ALL", "FTP", "NO")
                      for n in (f"{base}_PROXY", f"{base.lower()}_proxy"))

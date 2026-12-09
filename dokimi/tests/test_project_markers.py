@@ -6,6 +6,10 @@
 The expected sets are the literal lists the readers carried before ``dokimi/repos/project_markers.py``.
 """
 
+import json
+
+import pytest
+
 from dokimi.repos import project_markers
 from dokimi.repos.environment import checks
 from dokimi.repos.l0 import adapters, core
@@ -87,3 +91,31 @@ def test_make_target_scan_reads_a_lowercase_makefile(tmp_path):
 
     (tmp_path / "makefile").write_text("onlylower:\n", encoding="utf-8")
     assert "onlylower" in adapters._make_facts(Scan(WorkTree(tmp_path), frozenset()))["targets"]
+
+
+def _scan(tmp_path, files):
+    from dokimi.repos.l0.core import Scan
+    from dokimi.repos.source import WorkTree
+
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    return Scan(WorkTree(tmp_path), frozenset())
+
+
+def test_project_roots_are_folders_with_a_manifest(tmp_path):
+    """repo-evaluation-contract.md §8.1: generated and test trees are not project roots."""
+    scan = _scan(tmp_path, {"package.json": "{}", "docs/readme.md": "x\n", "pkg/pyproject.toml": "[project]\n",
+                            "node_modules/dep/package.json": "{}", "tests/app/package.json": "{}", "vendor/lib/package.json": "{}"})
+    assert checks.project_roots(scan) == [".", "pkg"]
+
+
+@pytest.mark.parametrize(("package", "names"), [
+    ({}, ["node --test"]),  # no declared test: the runner the workflow calls is the check
+    ({"scripts": {"test": "jest"}}, ["test"]),  # a declared test script wins
+])
+def test_a_workflow_runner_is_read_only_without_a_declared_test(tmp_path, package, names):
+    """repo-evaluation-contract.md §8.1."""
+    workflow = {"jobs": {"check": {"steps": [{"run": "node --test"}]}}}
+    scan = _scan(tmp_path, {"package.json": json.dumps(package), ".github/workflows/check.yml": json.dumps(workflow)})
+    assert [c.name for c in checks.detect_checks(scan) if c.kind == "test"] == names

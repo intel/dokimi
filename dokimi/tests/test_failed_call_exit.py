@@ -160,7 +160,7 @@ def test_novelty_atoms_with_a_failed_extraction_call_writes_atoms_json_and_exits
 
 def test_novelty_atoms_without_a_failed_call_exits_0(tmp_path, monkeypatch):
     argv, _ = _atoms_argv(tmp_path, SETTINGS)
-    assert _run(monkeypatch, argv, _respond(nth=99)) == 0
+    assert _run(monkeypatch, argv, _respond(nth=10_000)) == 0  # more than the 99 calls the 200 spans make
 
 
 def _probe_argv(tmp_path, monkeypatch):

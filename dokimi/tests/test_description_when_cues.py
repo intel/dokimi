@@ -672,3 +672,17 @@ def test_applies_to_in_the_middle_of_a_sentence_is_not_a_cue(description):
 def test_applies_to_in_emphasis_at_a_sentence_start_is_a_cue(description):
     """#1330: ``**Applies to**`` starts the sentence as ``Applies to`` does."""
     assert when_clause_found(description) is True
+
+
+
+@pytest.mark.parametrize("description", [
+    "Ideal for React apps and custom layouts.", "Use as the top-level router for rendering tasks.",
+    "Select a backend when 'Hydrogen' is mentioned.",
+    "It runs only on `/review` or an explicit ask.",
+])
+def test_explicit_audience_or_quoted_condition_is_a_when_cue(description):
+    assert when_clause_found(description) is True
+
+
+def test_an_unrelated_ideal_for_in_prose_is_not_a_cue():
+    assert when_clause_found("Reads build logs. The output is ideal for printing.") is False

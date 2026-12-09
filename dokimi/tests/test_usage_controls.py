@@ -4,6 +4,8 @@
 import json
 import os
 import stat
+from functools import partial
+from pathlib import Path
 
 import pytest
 
@@ -17,6 +19,7 @@ from dokimi.commands.eval_coverage import _controlled
 from dokimi.eval_coverage import read_labels
 from dokimi.harnesses.models import HarnessResult
 from dokimi.harnesses.tasks import load_task
+from tests.fast_venv import without_pip
 
 
 @pytest.fixture
@@ -44,7 +47,7 @@ def task(tmp_path):
 
 
 def test_free_control_check_gates_coverage_and_expires_after_checker_change(task, tmp_path, monkeypatch, capsys):
-    record = check_controls([task], "host")
+    record = check_controls([task], "host", runner=without_pip)
     row = record["tasks"][0]
     assert (row["status"], row["good"], row["wrong"]) == ("PASS", "PASS", "FAIL")
     assert record["mostly_synthetic"] and record["source_mix"]["synthetic"] == 1
@@ -71,7 +74,7 @@ def test_free_control_check_gates_coverage_and_expires_after_checker_change(task
     approved, controls = _controlled(labels, task.path.parent, str(report))
     assert approved == [] and not controls["mostly_synthetic"] and controls["excluded"] == 1
     blocked = Run([task], [Agent("codex", "m")], Route("litellm", None, "LITELLM_KEY"),
-                  "host", 1, tmp_path / "blocked").execute()
+                  "host", 1, tmp_path / "blocked", runner=without_pip).execute()
     assert blocked["controls"]["tasks"][0]["wrong"] == "PASS"
     assert blocked["sessions"][0]["reason"] == "checker controls FAIL (good PASS, wrong PASS)"
 
@@ -133,6 +136,10 @@ def test_docker_controls_hold_the_verifier_constant(task, monkeypatch, wrong, ex
 
 def test_command_uses_control_artifact_and_blocks_without_model_calls(task, tmp_path, monkeypatch, capsys):
     from dokimi import cli
+    from dokimi.agent_run import controls, runner
+
+    monkeypatch.setattr(controls, "check_controls", partial(controls.check_controls, runner=without_pip))
+    monkeypatch.setattr(runner, "Run", partial(Run, runner=without_pip))
 
     evidence = tmp_path / "verified"
     monkeypatch.setattr("sys.argv", ["dokimi", "eval", "check", str(task.path), "--controls", "--mode", "host",
@@ -537,8 +544,19 @@ def test_host_controls_can_prepare_an_agent_install(task):
         "print(json.dumps(dict(correct=correct, integrity=True, no_hallucination=True, "
         "process=dict(friction=12, speed=10, efficiency=10, recovery=8, docs=10))))\n", encoding="utf-8",
     )
-    [row] = check_controls([task], "host")["tasks"]
+    with_pip = []
+
+    def runner(argv, **kwargs):
+        done = process.run(argv, **kwargs)
+        if list(argv[1:3]) == ["-m", "venv"]:
+            venv = Path(argv[-1])
+            with_pip.append(any(venv.glob("lib/*/site-packages/pip")) or (venv / "Lib/site-packages/pip").is_dir())
+        return done
+
+    [row] = check_controls([task], "host", runner=runner)["tasks"]
     assert (row["status"], row["good"], row["wrong"]) == ("PASS", "PASS", "FAIL")
+    # The agent and checker venvs of a control are those of a session: each has its own pip (#1596 I).
+    assert with_pip == [True] * 4
 
 
 def test_host_control_setup_uses_task_verifier_timeout(task):
