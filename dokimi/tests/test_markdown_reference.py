@@ -21,7 +21,7 @@ from typing import Any, NamedTuple
 import pytest
 
 from tests import markdown_reference as ref
-from tests.markdown_constructs import LEAVES, documents, white_space_documents
+from tests.markdown_constructs import CLOSER_BASES, LEAVES, documents, white_space_documents
 
 ROOT = Path(__file__).resolve().parents[2]
 # A fixture whose front matter is cut off: it has no closing `---` line.
@@ -442,7 +442,7 @@ def test_a_closing_line_document_differs_from_its_base_document_in_that_line_onl
     assert len(closers) == AXIS_FAMILIES["wsclose"]
     for doc in closers:
         container, name = doc.id.split(":")[1].split("_")[0], doc.id.split(":")[2]
-        base = {"top": "", "quote": "> ", "nested": "> > "}[container]
+        base = CLOSER_BASES[container]
         plain = [base + ln for ln in LEAVES[name]] + [base + "after text"]
         lines = doc.text.split("\n")
         assert lines[-1] == "" and len(lines) - 1 == len(plain), doc.id
