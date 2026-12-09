@@ -485,7 +485,7 @@ def _run_check_step(tmp_path: Path, *, allow: bool, results: list[dict[str, Any]
     bin_dir.mkdir()
     if results is not None:
         (tmp_path / "in.json").write_text(json.dumps({"tasks": results}), encoding="utf-8")
-    write = (f'mkdir -p "$RUNNER_TEMP/repo-check/check" && cp {tmp_path}/in.json '
+    write = ('mkdir -p "$RUNNER_TEMP/repo-check/check" && cp "$RUNNER_TEMP/in.json" '
              '"$RUNNER_TEMP/repo-check/check/check.json"\n') if results is not None else ""
     stub = bin_dir / "dokimi"
     stub.write_text(f'#!/bin/sh\n{write}echo "✗ incomplete: no task passed the self-check" >&2\nexit {rc}\n',
@@ -501,7 +501,9 @@ def _run_check_step(tmp_path: Path, *, allow: bool, results: list[dict[str, Any]
 @pytest.mark.outcome("cjm-repo-eval-workflow")
 @pytest.mark.skipif(sys.platform == "win32", reason="the step is a bash script")
 def test_a_task_only_the_host_misses_passes_its_job_with_a_notice(tmp_path):
-    result, summary = _run_check_step(tmp_path, allow=True, results=[_host_unsupported()])
+    runner_temp = tmp_path / "runner temp"
+    runner_temp.mkdir()
+    result, summary = _run_check_step(runner_temp, allow=True, results=[_host_unsupported()])
     assert result.returncode == 0, result.stderr
     assert "::notice title=skipped::t1: unsupported on this runner (cpus 2 < min_cpus 4)" in result.stdout
     assert "skipped: unsupported on this runner (cpus 2 < min_cpus 4)" in summary
