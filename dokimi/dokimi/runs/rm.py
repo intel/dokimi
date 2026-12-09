@@ -43,6 +43,8 @@ from dokimi.files import InputError
 _AGE = re.compile(r"(\d{1,5})d")
 #: The run directory's own records: no command writes a report beside them, so a ``run.md`` there is the user's.
 _NO_REPORT = ("run", "plan", "result")
+#: The subdirectories a run makes in its directory before it saves a file there (matrix-run's ``cells/``).
+_RUN_SUBDIRS = ("cells",)
 
 
 @dataclass
@@ -219,6 +221,7 @@ def _prune(removal: Removal) -> None:
         homes = _homes(run)
         below = {parent for a in run for parent in a.path.parents
                  if any(home in parent.parents for home in homes)}
+        below |= {home / name for home in homes for name in _RUN_SUBDIRS}  # also one no file was saved in
         for directory in sorted(below, key=lambda p: len(p.parts), reverse=True):
             try:
                 (removal.root / directory).rmdir()

@@ -154,6 +154,23 @@ def test_name_names_the_directory_and_out_gets_copies(calls, tmp_path, monkeypat
     assert (tmp_path / "copies" / "arms.md").read_bytes() == (run_dir / "arms.v1.md").read_bytes()
 
 
+def test_runs_rm_frees_a_matrix_run_stopped_before_its_first_answer(calls, tmp_path, monkeypatch):
+    """docs/run-directories.md: a directory "runs rm or runs gc emptied, so its name can be used again", also
+    one whose matrix run was stopped before any cell saved a file, which leaves cells/ empty."""
+    def stop(prompt, model, provider="openai", **kw):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", stop)
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-a")
+    with pytest.raises(KeyboardInterrupt):
+        _run(monkeypatch, *_matrix("--name", "nightly"))
+    nightly = tmp_path / "results" / "nightly"
+    assert (nightly / "cells").is_dir() and not any((nightly / "cells").iterdir())
+
+    _run(monkeypatch, "runs", "rm", "run-a")
+    assert list(nightly.iterdir()) == []
+
+
 def test_a_stopped_run_leaves_run_json_incomplete_the_answers_and_a_result(tmp_path, monkeypatch, calls):
     """docs/run-directories.md: "gets Ctrl-C (KeyboardInterrupt) | incomplete | interrupted | the cells left are
     not_run"; arms.v1.partial.json holds "the answers so far, left by a stop or a crash"."""
