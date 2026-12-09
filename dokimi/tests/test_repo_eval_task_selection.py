@@ -458,3 +458,130 @@ def test_the_tasks_check_step_forwards_warm_and_allow_unsupported(tmp_path, warm
     assert argv[:5] == ["eval", "check", ".", "--manifest", "m.yml"]
     assert ("--warm" in argv) is warm
     assert ("--allow-unsupported" in argv) is allow
+
+
+def _host_unsupported(task: str = "t1", reason: str = "cpus 2 < min_cpus 4") -> dict[str, Any]:
+    return {"task": task, "verdict": "unsupported", "unsupported_by": "host", "problems": [f"host: {reason}"]}
+
+
+def _run_check_step(tmp_path: Path, *, allow: bool, results: list[dict[str, Any]] | None, rc: int = 1):
+    """Run the ``eval check`` step with a stub ``dokimi`` that writes ``results`` as check.json and exits ``rc``."""
+    step = next(s for s in _steps() if s.get("name") == "eval check")
+    values = {"inputs.allow-unsupported": str(allow).lower(), "inputs.warm": "false",
+              "inputs.manifest": "m.yml", "matrix.task": "t1"}
+    env = {**os.environ, "RUNNER_TEMP": str(tmp_path), "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md")}
+    for key, value in step["env"].items():
+        ref = re.fullmatch(r"\$\{\{ ([\w.-]+) \}\}", str(value))
+        env[key] = values[ref.group(1)] if ref else str(value)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    if results is not None:
+        (tmp_path / "in.json").write_text(json.dumps({"tasks": results}), encoding="utf-8")
+    write = (f'mkdir -p "$RUNNER_TEMP/repo-check/check" && cp {tmp_path}/in.json '
+             '"$RUNNER_TEMP/repo-check/check/check.json"\n') if results is not None else ""
+    stub = bin_dir / "dokimi"
+    stub.write_text(f'#!/bin/sh\n{write}echo "✗ incomplete: no task passed the self-check" >&2\nexit {rc}\n',
+                    encoding="utf-8")
+    stub.chmod(0o755)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
+    result = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env, capture_output=True,
+                            text=True, check=False)
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8") if (tmp_path / "summary.md").exists() else ""
+    return result, summary
+
+
+@pytest.mark.outcome("cjm-repo-eval-workflow")
+@pytest.mark.skipif(sys.platform == "win32", reason="the step is a bash script")
+def test_a_task_only_the_host_misses_passes_its_job_with_a_notice(tmp_path):
+    result, summary = _run_check_step(tmp_path, allow=True, results=[_host_unsupported()])
+    assert result.returncode == 0, result.stderr
+    assert "::notice title=skipped::t1: unsupported on this runner (cpus 2 < min_cpus 4)" in result.stdout
+    assert "skipped: unsupported on this runner (cpus 2 < min_cpus 4)" in summary
+
+
+@pytest.mark.outcome("cjm-repo-eval-workflow")
+@pytest.mark.skipif(sys.platform == "win32", reason="the step is a bash script")
+def test_without_allow_unsupported_a_host_miss_still_fails_its_job(tmp_path):
+    result, _ = _run_check_step(tmp_path, allow=False, results=[_host_unsupported()])
+    assert result.returncode == 1
+
+
+@pytest.mark.outcome("cjm-repo-eval-workflow")
+@pytest.mark.skipif(sys.platform == "win32", reason="the step is a bash script")
+@pytest.mark.parametrize("other", [
+    {"task": "t1", "verdict": "unsupported", "unsupported_by": "egress", "problems": ["needs egress"]},
+    {"task": "t1", "verdict": "broken", "problems": ["null passed"]},
+])
+def test_a_task_that_is_not_only_a_host_miss_fails_its_job(tmp_path, other):
+    result, _ = _run_check_step(tmp_path, allow=True, results=[other])
+    assert result.returncode == 1
+
+
+@pytest.mark.outcome("cjm-repo-eval-workflow")
+@pytest.mark.skipif(sys.platform == "win32", reason="the step is a bash script")
+def test_a_check_that_wrote_no_verdict_fails_its_job_even_with_allow_unsupported(tmp_path):
+    result, _ = _run_check_step(tmp_path, allow=True, results=None)
+    assert result.returncode == 1
+
+
+def _gate_run(tmp_path: Path, artifacts: dict[str, list[str]] | None,
+              selected: list[str]) -> tuple[subprocess.CompletedProcess, str]:
+    """Run the gate step over downloaded per-task artifacts: ``{artifact: [verdict]}`` (None: none downloaded)."""
+    job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["tasks-gate"]
+    step = next(s for s in job["steps"] if s.get("id") == "gate")
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    for name, verdicts in (artifacts or {}).items():
+        art = temp / "checks" / name
+        art.mkdir(parents=True)
+        tasks = [{"task": name.rsplit("-", 1)[-1], "verdict": v} for v in verdicts]
+        (art / "check.json").write_text(json.dumps({"tasks": tasks}), encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "python3").symlink_to(sys.executable)  # the gate runs on the runner's python3
+    summary = tmp_path / "summary.md"
+    env = {**os.environ, "RUNNER_TEMP": str(temp), "GITHUB_STEP_SUMMARY": str(summary),
+           "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    for key, value in step["env"].items():
+        env[key] = json.dumps(selected) if str(value) == "${{ needs.validate.outputs.tasks }}" else str(value)
+    result = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], env=env, capture_output=True,
+                            text=True, check=False)
+    return result, summary.read_text(encoding="utf-8") if summary.exists() else ""
+
+
+@pytest.mark.outcome("cjm-repo-eval-workflow")
+@pytest.mark.skipif(sys.platform == "win32", reason="the step is a bash script")
+def test_the_gate_fails_when_every_task_was_only_a_host_miss(tmp_path):
+    result, summary = _gate_run(tmp_path, {"repo-eval-check-fix-a": ["unsupported"],
+                                           "repo-eval-check-fix-b": ["unsupported"]}, ["a", "b"])
+    assert result.returncode == 1
+    assert "no task was checked" in result.stdout + result.stderr + summary
+
+
+@pytest.mark.outcome("cjm-repo-eval-workflow")
+@pytest.mark.skipif(sys.platform == "win32", reason="the step is a bash script")
+def test_the_gate_passes_when_one_task_was_checked(tmp_path):
+    result, summary = _gate_run(tmp_path, {"repo-eval-check-fix-a": ["unsupported"],
+                                           "repo-eval-check-fix-b": ["ok"]}, ["a", "b"])
+    assert result.returncode == 0, result.stderr
+    assert "1 of 2 selected task(s) checked" in summary
+
+
+@pytest.mark.outcome("cjm-repo-eval-workflow")
+@pytest.mark.skipif(sys.platform == "win32", reason="the step is a bash script")
+def test_the_gate_fails_when_no_task_left_a_verdict(tmp_path):
+    result, _ = _gate_run(tmp_path, None, ["a"])
+    assert result.returncode == 1
+
+
+def test_the_gate_job_runs_only_with_allow_unsupported_and_downloads_the_check_artifacts():
+    doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    gate = doc["jobs"]["tasks-gate"]
+    assert set(gate["needs"]) == {"validate", "tasks-check"}
+    assert "inputs.allow-unsupported" in gate["if"] and "!cancelled()" in gate["if"]
+    download = next(s for s in gate["steps"] if "download-artifact" in str(s.get("uses", "")))
+    upload = next(s for s in _steps() if "Upload the check results" in str(s.get("name", "")))
+    # the pattern is the upload's name with the task as a wildcard
+    expected = upload["with"]["name"].replace("${{ matrix.task }}", "*")
+    assert download["with"]["pattern"] == expected
+    assert "merge-multiple" not in download["with"]  # one directory per task: each check.json keeps its own

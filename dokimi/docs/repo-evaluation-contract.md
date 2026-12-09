@@ -3200,7 +3200,11 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   for each selected task in a job of its own (docker; the image is built from the
   manifest's Dockerfile), and uploads `check.json` and the grade logs. If the job is
   cancelled by its `timeout-minutes` before the check finishes, the Summary step
-  writes a `check.json` with the verdict `timeout` for the task.
+  writes a `check.json` with the verdict `timeout` for the task. With `allow-unsupported`, a job
+  whose check.json holds only a host miss (`unsupported` by `host`) passes, with a `::notice` and a
+  summary line `skipped: unsupported on this runner (<reason>)`; `tasks-gate` then fails the run when
+  no selected task has a verdict other than `unsupported` (`N of M selected task(s) checked`). Without
+  the input the job fails, as `eval check` does. Local `eval check --allow-unsupported` is unchanged.
 - `tasks: changed` (the default, also for an empty value) checks, on a pull request, the tasks whose
   directories it touches, plus `smoke-tasks` (empty: every task) when it changes
   the eval directory outside its tasks (Markdown there is excepted, unless it is the manifest,

@@ -88,8 +88,9 @@ on:
         default: false
       allow-unsupported:
         description: >-
-          Pass --allow-unsupported to `eval check`: a task this runner misses the task.json
-          `host` requirements of passes its job (the reason is still in the log and summary)
+          A task this runner misses the task.json `host` requirements of passes its job and
+          is reported as skipped with the reason (log, summary, notice). The `tasks-gate` job
+          still fails when no selected task was checked at all
         required: false
         type: boolean
         default: false
@@ -465,7 +466,29 @@ jobs:
           flags=()
           if [ "$WARM" = true ]; then flags+=(--warm); fi
           if [ "$ALLOW_UNSUPPORTED" = true ]; then flags+=(--allow-unsupported); fi
-          dokimi eval check . --manifest "$MANIFEST" --task "$TASK" --out-dir "$RUNNER_TEMP/repo-check" "${flags[@]}"
+          status=0
+          dokimi eval check . --manifest "$MANIFEST" --task "$TASK" --out-dir "$RUNNER_TEMP/repo-check" "${flags[@]}" || status=$?
+          # eval check exits 1 when no task of its run passed: a job whose only task this runner misses
+          # passes here when check.json holds only that miss (tasks-gate fails a run that checked nothing).
+          if [ "$status" -ne 0 ] && [ "$ALLOW_UNSUPPORTED" = true ] && python - "$RUNNER_TEMP/repo-check/check/check.json" <<'PY'
+          import json, os, sys
+
+          try:
+              tasks = json.load(open(sys.argv[1], encoding="utf-8"))["tasks"]
+          except (OSError, ValueError, KeyError, TypeError):
+              sys.exit(1)  # no verdict: the job fails with the check's own exit status
+          if len(tasks) != 1 or tasks[0].get("verdict") != "unsupported" or tasks[0].get("unsupported_by") != "host":
+              sys.exit(1)
+          task = tasks[0]["task"]
+          reason = "; ".join(p.removeprefix("host: ") for p in tasks[0].get("problems", [])) or "host requirements not met"
+          print(f"::notice title=skipped::{task}: unsupported on this runner ({reason})")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write(f"\nskipped: unsupported on this runner ({reason}): `{task}`\n")
+          PY
+          then
+            status=0
+          fi
+          exit "$status"
       # always(): a hung oracle ends in the job timeout, which cancels the job; a
       # cancelled job still runs these steps, so the run leaves a verdict.
       - name: Summary
@@ -509,3 +532,45 @@ jobs:
             ${{ runner.temp }}/repo-check/check/*/*.log
             ${{ runner.temp }}/repo-check/check/*/*.err
           if-no-files-found: ignore
+
+  # With allow-unsupported, a task job passes when its only task is a host miss, so the matrix as a whole could
+  # pass with nothing checked. This job fails that case, as `eval check` fails a run that checked nothing.
+  tasks-gate:
+    name: repo tasks gate
+    needs: [validate, tasks-check]
+    if: ${{ !cancelled() && inputs.allow-unsupported && needs.tasks-check.result != 'skipped' }}
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # One directory per task artifact (no merge-multiple): each keeps its own check.json.
+      - name: Download the check results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: repo-eval-check-${{ needs.validate.outputs.id }}-*
+          path: ${{ runner.temp }}/checks
+      - name: Fail when no task was checked
+        id: gate
+        env:
+          SELECTED: ${{ needs.validate.outputs.tasks }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, json, os, sys
+
+          selected = json.loads(os.environ["SELECTED"])
+          verdicts = []
+          for path in glob.glob(os.path.join(os.environ["RUNNER_TEMP"], "checks", "*", "check.json")):
+              with open(path, encoding="utf-8") as f:
+                  verdicts += [r.get("verdict") for r in json.load(f)["tasks"]]
+          # unsupported is the only verdict that checks nothing; a task whose job left no check.json counts as unchecked
+          checked = sum(v != "unsupported" for v in verdicts)
+          line = f"{checked} of {len(selected)} selected task(s) checked"
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+              f.write(f"\n### repo tasks gate\n\n{line}\n")
+          if not checked:
+              print("::error title=incomplete::no task was checked: every selected task is unsupported on this runner or left no verdict")
+              sys.exit(1)
+          print(line)
+          PY
