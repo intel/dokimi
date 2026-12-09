@@ -27,4 +27,5 @@ jobs:
       manifest: .agent-eval/repo-eval.yaml
       tasks: review-clean-diff
       allow-unsupported: true
-      timeout-minutes: 15
+      runs-on: ${{ github.repository_owner == 'intel' && github.event_name == 'pull_request' && vars.LINUX_RUNNER_OFF != 'true' && 'dokimi-ec2' || 'ubuntu-latest' }}
+      timeout-minutes: 60
