@@ -356,16 +356,18 @@ def test_an_interrupt_waits_for_a_helper_that_outlives_its_leader(tmp_path, monk
               f"subprocess.Popen([sys.executable, '-c', {helper!r}, sys.argv[1], sys.argv[2]])\n"
               "time.sleep(60)\n")
 
+    at = []
+
     def interrupted(*args, **kwargs):
         _wait_for(up)
+        at.append(time.monotonic())  # the start-up of leader and helper is not the grace's
         raise KeyboardInterrupt
 
     monkeypatch.setattr(process, "_collect", interrupted)
-    start = time.monotonic()
     with pytest.raises(KeyboardInterrupt):
         _py(leader, str(done), str(up), timeout=30, term_grace=5)
     assert done.read_text() == "done"  # the group got the grace, not only the leader
-    assert time.monotonic() - start < 5
+    assert time.monotonic() - at[0] < 5
 
 
 @_POSIX_ONLY
@@ -832,15 +834,17 @@ def test_term_grace_is_honoured_then_killed_when_the_output_closed_first(tmp_pat
 def test_term_grace_is_honoured_then_killed_on_an_interrupt(tmp_path, monkeypatch):
     log = tmp_path / "term"
 
+    at = []
+
     def interrupted(*args, **kwargs):
         _wait_for(Path(str(log) + ".pid"))
+        at.append(time.monotonic())  # the grace runs from the interrupt, not from the child's start-up
         raise KeyboardInterrupt
 
     monkeypatch.setattr(process, "_collect", interrupted)
-    start = time.monotonic()
     with pytest.raises(KeyboardInterrupt):
         _py(_IGNORE_TERM_CLOSED, str(log), timeout=30, term_grace=1.5)
-    elapsed = time.monotonic() - start
+    elapsed = time.monotonic() - at[0]
     assert 1.5 - 0.3 < elapsed < 1.5 + 5
     assert log.read_text() == "T"
     assert _gone_soon(int(Path(str(log) + ".pid").read_text()))

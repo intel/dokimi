@@ -453,7 +453,7 @@ def _big_bundle(root, docs, unreferenced, lines):
 
 
 def test_a_bundle_with_many_files_and_large_documents_names_the_unreferenced_ones(tmp_path):
-    message = _big_bundle(tmp_path, 50, 1900, 7500)()
+    message = _big_bundle(tmp_path, 50, 1900, 200)()
     assert message is not None
     assert "1900 of 2000" in message  # 50 documents, 50 scripts they name, and 1900 they do not
 

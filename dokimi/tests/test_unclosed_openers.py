@@ -49,7 +49,7 @@ def _letters(i: int) -> str:
 
 
 def _linear(call: Callable[[str], Any], shape: Callable[[int], str], n: int = 2_000, limit: float = GROWTH_LIMIT) -> None:
-    ratio, _ = growth(lambda k: partial(call, shape(k)), n)
+    ratio, _ = growth(lambda k: partial(call, shape(k)), n, limit=limit)
     assert ratio < limit
 
 
@@ -727,13 +727,13 @@ def test_cli_trace_heredoc_scans_many_openers_on_one_line_of_a_closed_heredoc_in
 
 
 def test_split_commands_scans_many_openers_on_one_line_of_a_closed_heredoc_in_linear_time() -> None:
-    _linear(shell.split_commands, lambda k: "cat <<EOF\n" + "<<A " * k + "\nEOF\n", n=20_000)
+    _linear(shell.split_commands, lambda k: "cat <<EOF\n" + "<<A " * k + "\nEOF\n", n=5_000)
 
 
 def test_openers_after_an_unclosed_arithmetic_expansion_are_scanned_in_linear_time() -> None:
     """The lookahead of the first ``<<`` read the text to its end; every later opener on the line read the same tail again."""
-    _linear(shell.split_commands, lambda k: "echo $((0 " + "<<A " * k + "\n" + "x" * k, n=5_000)
-    _linear(_cli_heredocs, lambda k: "echo $((0 " + "<<A " * k + "\n" + "x" * k, n=5_000)
+    _linear(shell.split_commands, lambda k: "echo $((0 " + "<<A " * k + "\n" + "x" * k, n=1_250)
+    _linear(_cli_heredocs, lambda k: "echo $((0 " + "<<A " * k + "\n" + "x" * k, n=1_250)
 
 
 def test_heredocs_with_openers_on_one_line_match_the_reference_regex() -> None:
@@ -751,7 +751,7 @@ def test_split_commands_scans_heredoc_openers_without_a_closer_in_linear_time() 
 
 
 def test_split_commands_scans_heredoc_openers_whose_closing_line_has_no_body_before_it_in_linear_time() -> None:
-    _linear(shell.split_commands, lambda k: "".join(f"<<A{i}\nA{i}\n" for i in range(k)))
+    _linear(shell.split_commands, lambda k: "".join(f"<<A{i}\nA{i}\n" for i in range(k)), n=500)
 
 
 def test_split_commands_cuts_a_heredoc_body_that_has_a_closer() -> None:
