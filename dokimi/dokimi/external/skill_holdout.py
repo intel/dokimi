@@ -84,9 +84,11 @@ def _references(question: dict, from_topics: bool) -> dict:
     reference = question.get("ground_truth_chunk")
     if not reference and from_topics:
         reference = ground_truth_from_topics(question)
-    if not reference or question.get("grading"):
+    if not reference or reference in leakgate.expected_texts(question):
         return question
-    return {**question, "grading": {"checks": [{"type": "judge", "reference": reference}]}}
+    grading = question.get("grading") or {}
+    checks = [*(grading.get("checks") or []), {"type": "judge", "reference": reference}]
+    return {**question, "grading": {**grading, "checks": checks}}
 
 
 @dataclass
