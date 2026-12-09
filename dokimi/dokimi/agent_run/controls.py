@@ -39,7 +39,7 @@ def task_control_digest(task: Path) -> str:
     task = task.resolve(strict=True)
     for path in _control_links(task):
         _check_control_link(path, task)
-    return tree_digest(task, strict=True, tracked={})
+    return tree_digest(task, tracked={})
 
 
 def _control_links(task: Path) -> Iterator[Path]:

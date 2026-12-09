@@ -20,7 +20,7 @@ def listed_entries(root: Path, drop: Callable[[Path], bool] | None = None) -> li
     """Every entry under ``root`` as ``root.rglob("*")`` lists them (directories included, a symlink as itself and not
     followed), in no set order; a directory that cannot be listed raises its OSError where ``rglob`` skips it. An
     entry ``drop`` names is left out and, when a directory, not listed, so it cannot raise."""
-    return walk_entries(root, (), strict=True, drop=drop)
+    return walk_entries(root, (), drop=drop)
 
 
 def children_matching(directory: Path, pattern: str) -> list[Path]:

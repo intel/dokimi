@@ -763,5 +763,5 @@ def _hashed(subject: Subject, root: Path, all_subjects: list[Subject], modes: Ma
     # A skill directory that is a symlink is its target's content (a suite match is hashed by its link instead).
     base = (root / subject.path).resolve()
     emptied = _suite_only_dirs(base, inside, _suite_prefixes(subject.suite_globs, subject.path))
-    skill_sha = "sha256:" + tree_digest(base, exclude=[*inside, *nested, *emptied], strict=True, git=tree)
+    skill_sha = "sha256:" + tree_digest(base, exclude=[*inside, *nested, *emptied], git=tree)
     return replace(subject, skill_sha=skill_sha, suite_hash=_digest_files(files, root, modes, tree))

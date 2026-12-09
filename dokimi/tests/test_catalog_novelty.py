@@ -634,6 +634,27 @@ def test_a_tree_digest_failure_leaves_no_digest_so_resume_runs_the_skill_again(t
     assert [i.sha256 for i in items] == [None, None]
 
 
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="Windows and root list a mode 0311 directory")
+def test_a_skill_with_a_directory_that_cannot_be_listed_has_no_digest_so_resume_runs_it_again(tmp_path, capsys):
+    from dokimi.commands.catalog_novelty import _items
+
+    root, out = _root(tmp_path, names=("accel-tuning",)), tmp_path / "out"
+    refs = root / "accel-tuning" / "refs"
+    refs.mkdir()
+    (refs / "a.md").write_text("v1\n", encoding="utf-8")
+    assert [i.sha256 is not None for i in _items(root, None)] == [True]
+    _sweep(root, out, "--max-usd", "5")
+    capsys.readouterr()
+    refs.chmod(0o311)  # enterable, not listable: a file under it can change unseen
+    try:
+        assert [i.sha256 for i in _items(root, None)] == [None]
+        with pytest.raises(SystemExit):  # the run takes the skill on again; the unlistable directory leaves it unmeasured
+            _sweep(root, out, "--max-usd", "5", "--resume")
+        assert "0 measured and kept, 1 to run" in capsys.readouterr().err
+    finally:
+        refs.chmod(0o700)  # so tmp_path can be removed
+
+
 def test_resume_runs_again_the_rows_measured_under_another_placebo_text(tmp_path, capsys):
     root, out = _root(tmp_path), tmp_path / "out"
     placebo = tmp_path / "placebo.txt"
