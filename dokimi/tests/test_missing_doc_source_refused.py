@@ -62,6 +62,23 @@ def test_answers_generate_exits_2_on_a_missing_doc_source_before_the_answerer(tm
     assert f"Error: doc source path does not exist: {prefix}:{missing}" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("out", ["newdir/sub/a.json", None])
+def test_answers_generate_refused_on_a_missing_doc_source_makes_no_out_directory(tmp_path, monkeypatch, capsys, out):
+    """The refusal leaves the working directory as it was: no --out parents, no default answers/."""
+    _stub_answers(monkeypatch, tmp_path, _unreached("the answering arms"))
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    missing = tmp_path / "nope"
+
+    code = _main(monkeypatch, "answers", "generate", "--product", "Lib", "--questions", "q.json",
+                 "--doc-source", f"local:{missing}", *(["--out", out] if out else []))
+
+    assert code == 2
+    assert f"Error: doc source path does not exist: local:{missing}" in capsys.readouterr().err
+    assert list(work.iterdir()) == []
+
+
 @pytest.mark.parametrize("prefix", PREFIXES)
 def test_answers_generate_runs_on_an_existing_doc_source(tmp_path, monkeypatch, prefix):
     from tests.test_answers_command import _Docs, _args, _stub_generate

@@ -68,14 +68,13 @@ def cmd_answers_generate(args: argparse.Namespace) -> None:
         raise InputError(f"No questions to answer: {args.questions} has no questions")
     print(f"Loaded {len(questions)} questions from {args.questions}")
 
+    mcp_client, library_id = _doc_source(args)
     output_path = _output_path(args)
-    # The answers file is written once, at the end: an --out it cannot take, or a checkpoint that cannot be
-    # named beside it, is refused before any answer is paid for (as evaluate's _open_checkpoint does).
+    # The answers file is saved only at the end, so a bad --out or checkpoint name is refused before any answer is
+    # paid for (as evaluate's _open_checkpoint); after the doc source, whose refusal must not leave --out's dirs.
     check_artifact_output(str(output_path))
     checkpoint = pipeline_checkpoint(output_path)  # the answered questions, until the answers file is saved (#1004)
     checkpoint.name()
-
-    mcp_client, library_id = _doc_source(args)
     print(f"Generating answers for {args.product} (library_id={library_id})")
     print(f"Using model: {args.provider}/{args.model}")
 
