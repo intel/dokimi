@@ -6,6 +6,7 @@ import json
 
 import pytest
 
+from dokimi.artifacts import schema_errors
 from dokimi.repos.events import convert
 
 
@@ -31,6 +32,7 @@ def test_mcp_event_proves_arguments_and_result(outcome):
     if outcome in {"success", "error"}:
         expected["rc"] = int(outcome == "error")
     assert event == expected
+    assert schema_errors("repo_event.v2", {"v": 2, **event}) == []
 
 
 @pytest.mark.parametrize(("name", "arguments", "content", "expected"), [
@@ -47,3 +49,10 @@ def test_mcp_result_recording_preserves_other_tool_events(name, arguments, conte
     transcript = convert("claude-stream-json", "\n".join(map(json.dumps, records)))
     assert transcript.events == [{"t": None, **expected}]
     assert transcript.dropped_lines == 0
+
+
+@pytest.mark.parametrize("digest", [123, "sha256:short", "sha256:" + "g" * 64, "sha256:" + "a" * 64 + "\n"])
+def test_event_schema_rejects_a_malformed_mcp_digest(digest):
+    event = {"kind": "tool", "name": "mcp__catalog__get_release", "t": None, "v": 2}
+    errors = schema_errors("repo_event.v2", {**event, "mcp_arguments_sha256": digest})
+    assert any("mcp_arguments_sha256" in error for error in errors)
