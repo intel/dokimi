@@ -45,7 +45,7 @@ The CLI never emits `not-loaded` (only `review_skill_dir` does), so `--ignore no
 | `bundle-file-unchecked` | note | the search for unreferenced bundled files could not see every name (over 2000 files, over 50 named documents, or a named document that is over 1 MiB, not UTF-8, a symlink or a FIFO), so no count is given; or the command, content or script check could not list a folder, so its files are not checked | yes |
 | `bundle-file-unreferenced` | warn | bundled scripts and documents that neither `SKILL.md` nor a document it names mentions; the message gives the count and three example paths | yes |
 | `description-near-duplicate` | warn | the description overlaps another skill's (Jaccard similarity at least 0.5 and at least 3 shared words) | yes |
-| `description-no-when` | warn | the description has no "when" clause (the cues are in `when_cues.py`) | yes |
+| `description-no-when` | warn | the description has no recognized trigger phrase (cues in `when_cues.py`); review whether its intended use is clear | yes |
 | `description-too-long` | error | the description is over 1024 characters | yes |
 | `description-when-not-checked` | note | the description is in a script no when-cue covers, so it is not checked | yes |
 | `duplicate` | warn | the SKILL.md is identical to another copy; the copy is counted twice | yes |

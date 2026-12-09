@@ -54,6 +54,11 @@ CI also holds a PR to:
   `open` in `dokimi/dokimi/`: `errors="surrogatepass"` into a hash, `"replace"` for
   written or sent text, `"strict"` where the raise is the guard
   (`scripts/check_encoding_errors.py`, no baseline).
+- Report a directory a listing cannot list: walk with an `onerror=` that reports, or
+  list through the helpers of `dokimi/dokimi/digest_entries.py` (`listed_entries`,
+  `children_matching`, `pack_files`), instead of `os.walk` with no `onerror`,
+  `glob`, `rglob` or `iglob`, which skip it and return a smaller tree
+  (`scripts/check_listings.py`; its baseline `scripts/listing_baseline.txt` only shrinks).
 - Tests assert observable behavior. Mock network and LLM calls. Wait on
   conditions with `tests/waiting.py` and measure complexity by counting work
   or using `tests/growth_timing.py`. See `scripts/check_test_timing.py` for
@@ -62,6 +67,10 @@ CI also holds a PR to:
 - Keep touched comment blocks to two lines and link to any backstory.
   Catch expected exceptions, log unexpected ones with their traceback, or
   re-raise. Explain a necessary broad catch in `# noqa: BLE001 - <reason>`.
+- An entry in `tests/gate_registry.py` for each new comparison that decides a
+  verdict, an exit code, a pass flag or a spend stop. `tests/test_gate_nonfinite.py`
+  holds it to "no pass on a NaN" and to its declared infinities; under `gate/` it
+  finds a `Check` with no entry itself. Its baseline only shrinks.
 - Keep outcome tests and their documented promises in sync. `pytest --outcomes`
   checks `tests/outcomes/`, including enforced journey criteria that require
   passing `cjm-*` evidence. See [CONTRIBUTING.md](dokimi/CONTRIBUTING.md).
