@@ -16,10 +16,10 @@
 trust.inter_rater_agreement | value:nan | bug: #1799, the check is left out when every agreement_score is NaN or infinite, and the verdict passes
 trust.inter_rater_agreement | value:+inf | bug: #1799, the check is left out when every agreement_score is NaN or infinite, and the verdict passes
 trust.inter_rater_agreement | value:-inf | bug: #1799, the check is left out when every agreement_score is NaN or infinite, and the verdict passes
-trust.min_retrieval_coverage | threshold:nan | bug: #{{issue:f1}}, a NaN coverage floor is never above the share of evaluations that record a retrieval outcome, so retrieval_hit_rate is measured and passes
-novelty.min_frac_read | threshold:nan | bug: #{{issue:f1}}, a NaN floor is never above the share read, so dead_tokens is judged on a remnant and passes
-novelty.min_atoms_for_kind_agreement | threshold:nan | bug: #{{issue:f1}}, no row is thin against a NaN, so probe_kind_agreement is measured and passes on a one-atom sample
-novelty.min_conflict_coverage | threshold:nan | bug: #{{issue:f1}}, a NaN floor is never above the share of pairs compared, so harmful_atoms clears a count of 0 read from a fraction of the pairs
+trust.min_retrieval_coverage | threshold:nan | bug: #1816, a NaN coverage floor is never above the share of evaluations that record a retrieval outcome, so retrieval_hit_rate is measured and passes
+novelty.min_frac_read | threshold:nan | bug: #1816, a NaN floor is never above the share read, so dead_tokens is judged on a remnant and passes
+novelty.min_atoms_for_kind_agreement | threshold:nan | bug: #1816, no row is thin against a NaN, so probe_kind_agreement is measured and passes on a one-atom sample
+novelty.min_conflict_coverage | threshold:nan | bug: #1816, a NaN floor is never above the share of pairs compared, so harmful_atoms clears a count of 0 read from a fraction of the pairs
 trust.score_cv | value:nan | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
 trust.score_cv | value:+inf | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
 trust.score_cv | value:-inf | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others

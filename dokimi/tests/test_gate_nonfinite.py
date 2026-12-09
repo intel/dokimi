@@ -102,7 +102,7 @@ def test_every_baseline_row_names_an_entry_an_input_and_a_reason_with_a_label() 
             stale.append(f"{row}: names no entry or no input the entry runs")
         elif not reason.startswith(LABELS):
             stale.append(f"{row}: the reason starts with none of {', '.join(LABELS)}")
-        elif reason.startswith("bug:") and not re.search(r"#(\d+|\{\{issue:f\d+\}\})", reason):
+        elif reason.startswith("bug:") and not re.search(r"#\d+", reason):
             stale.append(f"{row}: a bug row carries the number of its open issue")
     assert not stale, "\n".join(stale)
 
