@@ -122,6 +122,9 @@ class Run:
         group = task.metadata.get("usage_group")
         if not isinstance(group, str) or group not in GROUP_WEIGHTS:
             raise InputError(f"{task.name}: metadata.usage_group must be one of {', '.join(GROUP_WEIGHTS)}")
+        component = task.metadata.get("component")
+        if component is not None and not isinstance(component, str):
+            raise InputError(f"{task.name}: metadata.component must be a string")
         if self.output.resolve().is_relative_to(task.path.resolve()):
             raise InputError("--out-dir must be outside the task directories")
         if self.mode == "host":
