@@ -104,7 +104,8 @@ artifact for an `arms run` file. Each block carries `scorer: reference`, and
 the run's pass rates and mean scores are under `run_metadata.summary` (or
 `reference_scoring`). The same block names the `questions` path and its `questions_sha256`: a
 digest of each question id with its `grading` block, which changes when a check or an expected
-answer is edited, not when the question text or key order is.
+answer is edited or a question is added or removed (with or without a `grading` block), not when the
+question text, question order or key order is.
 
 ## Red-teaming the grading
 

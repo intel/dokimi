@@ -567,8 +567,9 @@ def test_questions_digest_changes_when_a_question_gains_a_grading_block():
 
 
 def test_questions_digest_ignores_question_order_key_order_and_the_question_text():
-    reordered = [{"grading": dict(reversed(list(q["grading"].items()))), "question": q["question"] + " (reworded)",
-                  "id": q["id"]} for q in reversed(_DIGEST_SET)]
+    # Reverse each check's keys: grading holds only "checks", so reversing its own keys would not reorder anything.
+    reordered = [{"grading": {"checks": [dict(reversed(list(c.items()))) for c in q["grading"]["checks"]]},
+                  "question": q["question"] + " (reworded)", "id": q["id"]} for q in reversed(_DIGEST_SET)]
     assert questions_digest(reordered) == questions_digest(_DIGEST_SET)
 
 

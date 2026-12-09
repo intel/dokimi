@@ -771,6 +771,39 @@ def test_command_names_the_path_not_an_edit_when_stamped_scorings_name_two_quest
     assert "(its scorer or questions file differ)" in exc.err and "edited" not in exc.err
 
 
+@pytest.mark.parametrize("stamped_first", [False, True])
+def test_command_counts_a_legacy_and_a_stamped_copy_of_one_run_once(tmp_path, capsys, stamped_first):
+    # docs/evaluating-treatments.md, Headroom: a file holding the same content as an earlier one is one run (#356)
+    legacy = _reference_file(tmp_path / "legacy.json", "x1.json", 90)
+    stamped = _reference_file(tmp_path / "stamped.json", "x1.json", 90, digest="a" * 64)
+    out = tmp_path / "headroom.json"
+    cmd_eval_headroom(_args([stamped, legacy] if stamped_first else [legacy, stamped], output=out))
+    written = json.loads(out.read_text(encoding="utf-8"))
+    assert written["runs"] == 1 and written["inputs"] == [str(stamped)]
+    assert f"skipped {legacy}: same content as {stamped}, counted once" in capsys.readouterr().err
+
+
+def test_command_compares_the_stamp_of_a_copy_that_replaced_a_legacy_run(tmp_path):
+    # The kept stamped copy carries its digest into the scoring check, which refuses another grading (#356).
+    legacy = _reference_file(tmp_path / "legacy.json", "x1.json", 90)
+    copy = _reference_file(tmp_path / "copy.json", "x1.json", 90, digest="a" * 64)
+    other = _reference_file(tmp_path / "other.json", "x1.json", 10, digest="b" * 64)
+    with refusal() as exc:
+        cmd_eval_headroom(_args([legacy, copy, other]))
+    assert exc.code == 2
+    assert f"{other} was scored by eval score reference against different grading than {copy} (the questions" in exc.err
+
+
+def test_command_refuses_copies_of_one_run_that_stamp_different_grading(tmp_path):
+    # Same answers and scores, but graded against two versions of the file: two measurements, not one (#356).
+    first = _reference_file(tmp_path / "first.json", "x1.json", 90, digest="a" * 64)
+    second = _reference_file(tmp_path / "second.json", "x1.json", 90, digest="b" * 64)
+    with refusal() as exc:
+        cmd_eval_headroom(_args([first, second]))
+    assert exc.code == 2
+    assert f"{second} was scored by eval score reference against different grading than {first}" in exc.err
+
+
 def test_a_baseline_a_hair_below_the_ceiling_at_any_score_precision_is_not_a_ceiling():
     # 89.99999999995 on 0-100 is exactly 5e-13 below 0.9; the reader keeps the score, so it is not a ceiling.
     run = _run([("1", {"baseline": 89.99999999995, "skill": 95})])

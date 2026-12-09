@@ -5,8 +5,8 @@
 
 Reads one or more ``arms.v1`` files of the same question set (one per repetition) and writes a
 ``headroom.v1`` artifact with ``--out``, always printing the human table. A file repeated on the
-command line, or holding the same JSON content as an earlier one (its run envelope aside), is one run: the
-repeats are skipped with a note on stderr. See :mod:`dokimi.eval.headroom` for the rules.
+command line, or holding the same JSON content as an earlier one (its run envelope and grading digest aside),
+is one run: the repeats are skipped with a note on stderr. See :mod:`dokimi.eval.headroom` for the rules.
 """
 
 from __future__ import annotations
@@ -122,6 +122,23 @@ def _questions_digest(meta) -> Any:
     """The grading digest a reference scoring stamps, or None for a file scored before the stamp (#356)."""
     scoring = meta.get("reference_scoring")
     return scoring.get(_QUESTIONS_DIGEST) if isinstance(scoring, dict) else None
+
+
+def _unstamped(data: Any) -> Any:
+    """``data`` without its ``questions_sha256`` stamp, so a copy of one run scored before the stamp is the same content."""
+    scoring = data.get("reference_scoring") if isinstance(data, dict) else None
+    if not isinstance(scoring, dict) or _QUESTIONS_DIGEST not in scoring:
+        return data
+    return {**data, "reference_scoring": {k: v for k, v in scoring.items() if k != _QUESTIONS_DIGEST}}
+
+
+def _repeated_run(kept: int | None, run, runs) -> int | None:
+    """``kept``, the index of the run ``run`` has the same content as, unless both stamp a different grading
+    digest: those are two measurements, which the scoring check refuses (#356)."""
+    if kept is None:
+        return None
+    stamps = (_questions_digest(runs[kept].meta), _questions_digest(run.meta))
+    return None if None not in stamps and stamps[0] != stamps[1] else kept
 
 
 def _first_mismatch(indices, values) -> int | None:
@@ -261,24 +278,30 @@ def cmd_eval_headroom(args: argparse.Namespace) -> None:
     runs: list[records.Run] = []
     inputs: list[str] = []
     pins: list[dict[str, set[str]]] = []
-    first_seen: dict[str, str] = {}
+    first_seen: dict[str, int] = {}  # content digest -> index of the kept run
     for path in args.arms:
         try:
             run = records.load(path)
             data = _read_json(path)
-            digest = _content_digest(data)
+            digest = _content_digest(_unstamped(data))
         except (records.RecordError, OSError, RecursionError) as e:  # RecursionError: nesting too deep for json
             raise InputError(str(e)) from e
         _exit_unless_metadata_shaped(run, path)
         _exit_unless_pinnable(data, run, path)
-        if digest in first_seen:
-            print(f"note: skipped {path}: same content as {first_seen[digest]}, counted once", file=sys.stderr)
+        kept = _repeated_run(first_seen.get(digest), run, runs)
+        if kept is not None:
+            if _questions_digest(runs[kept].meta) is None and _questions_digest(run.meta) is not None:
+                # Keep the stamped copy of the run, so its digest is compared with the other inputs' (#356).
+                print(f"note: skipped {inputs[kept]}: same content as {path}, counted once", file=sys.stderr)
+                runs[kept], inputs[kept], pins[kept] = run, str(path), _prompt_pins(data, run)
+            else:
+                print(f"note: skipped {path}: same content as {inputs[kept]}, counted once", file=sys.stderr)
             continue
         dupes = repeated_ids(run)
         if dupes:
             raise InputError(f"{path}: question_id {dupes[0]!r} appears more than once; "
                   "a file holds each question once")
-        first_seen[digest] = str(path)
+        first_seen[digest] = len(runs)
         runs.append(run)
         inputs.append(str(path))
         pins.append(_prompt_pins(data, run))

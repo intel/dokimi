@@ -984,7 +984,8 @@ python cli.py eval headroom run1/arms.json run2/arms.json run3/arms.json \
 
 A run is one file. A file repeated on the command line, or holding the same JSON content as
 an earlier one (whitespace and key order do not count), is skipped with a note, so it does
-not add a rep. Numbers are compared as numbers: `95.0` and `95` are the same content. A question id repeated within one
+not add a rep. A reference scoring's `questions_sha256` does not count either: one run scored before
+the stamp and again after it is one run, and the stamped copy is kept. Numbers are compared as numbers: `95.0` and `95` are the same content. A question id repeated within one
 file is an error (exit 2): it would count as two runs.
 
 A cached replay is not a fresh rep. With `DOKIMI_RESPONSE_CACHE` set, a repeated `arms run` replays
