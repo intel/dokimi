@@ -31,9 +31,10 @@ from pathlib import Path
 from typing import Any
 
 if __package__:
-    from . import hidden_tests, run_record
+    from . import hidden_tests, listing, run_record
 else:  # a script under -I, loaded by main.py, which put this directory on sys.path
     hidden_tests = importlib.import_module("hidden_tests")
+    listing = importlib.import_module("listing")
     run_record = importlib.import_module("run_record")
 
 # Bump when a result for the same inputs changes (a metric or ``pass``).
@@ -138,9 +139,10 @@ def _inside(path: Path, root: Path) -> bool:
 
 
 def _artifact(run_dir: Path, pattern: str) -> str | None:
-    """The first match of the workspace glob that is a regular file inside the run directory, as a relative path."""
+    """The first match of the workspace glob that is a regular file inside the run directory, as a relative path. A
+    directory the glob lists and cannot list raises its ``OSError``: the grade is an error, not a missing artifact."""
     workspace = run_dir / "workspace"
-    for hit in sorted(workspace.glob(pattern)):
+    for hit in listing.matches(workspace, pattern):
         if hit.is_file() and _inside(hit, run_dir):
             return hit.relative_to(workspace).as_posix()
     return None

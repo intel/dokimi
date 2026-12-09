@@ -58,6 +58,25 @@ class OutputTruncated(ValueError):
         self.reply = reply[:2000]
 
 
+class UnparseableReply(ValueError):
+    """The call returned, and its reply is no JSON object (:meth:`LLMClient.json_object`): not a failed call."""
+
+
+class EmptyReply(ValueError):
+    """The call returned an empty reply: a missing datum, not a failed call."""
+
+
+def note_failed_call(failed: list[str] | None, stage: str, exc: Exception) -> None:
+    """Add ``stage: Type: message`` to ``failed``, when given, if ``exc`` is a model call failing.
+
+    A reply that came back unusable (cut at the output ceiling, empty, or no JSON object) is not: the call and
+    the parse of its reply are separate steps, so a transport's own ``ValueError`` is a failed call.
+    """
+    if failed is not None and not isinstance(exc, (OutputTruncated, UnparseableReply, EmptyReply)):
+        message = " ".join(str(exc).split())  # one line: the note goes to stderr and into a warning
+        failed.append(f"{stage}: {type(exc).__name__}: {message[:120]}")
+
+
 @dataclass(kw_only=True, init=False)
 class NestedSpendCap(SpendCap):
     """A cap for one unit of a larger run (one skill of a sweep), that also charges ``parent``.
@@ -196,7 +215,11 @@ class LLMClient:
                 raise ValueError("unusable reply")
             return value
 
-        return parse_json_object(self.text(prompt, system=system, accept=accepting(shaped)), strict=strict)
+        reply = self.text(prompt, system=system, accept=accepting(shaped))
+        try:
+            return parse_json_object(reply, strict=strict)
+        except ValueError as exc:
+            raise UnparseableReply(str(exc)) from exc
 
     def json_array(self, prompt: str, *, system: str | None = None) -> list[Any]:
         """Return the model's reply parsed as a JSON array; raise ``ValueError`` otherwise."""

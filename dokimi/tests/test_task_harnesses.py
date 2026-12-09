@@ -942,15 +942,11 @@ def test_clear_run_dir_does_not_chmod_through_a_symlink(tmp_path):
     cell = tmp_path / "cell"
     cell.mkdir()
     (cell / "link").symlink_to(outside)
-    cell.chmod(0o555)  # the link cannot be unlinked, so the retry hook sees it
-    try:
-        with pytest.raises(RuntimeError, match="could not clear"):
-            clear_run_dir(cell)
-        # The retry only adds the write bit: what is left stays listable.
-        assert stat.S_IMODE(cell.stat().st_mode) & 0o555 == 0o555
-    finally:
-        cell.chmod(0o755)
+    # Test-narrowed: the read-only cell is now repaired and cleared, not refused; the target of the link stays untouched.
+    cell.chmod(0o555)
+    clear_run_dir(cell)
 
+    assert not cell.exists()
     assert stat.S_IMODE(outside.stat().st_mode) == 0o444
     assert outside.read_text() == "keep"
 
@@ -958,8 +954,11 @@ def test_clear_run_dir_does_not_chmod_through_a_symlink(tmp_path):
 @pytest.mark.skipif(
     not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs POSIX modes that bind"
 )
-def test_clear_run_dir_on_an_unreadable_dir_is_a_clean_cell_error(tmp_path):
-    """rmtree reports a failed os.open on a mode-000 dir; the retry hook must not raise TypeError."""
+def test_clear_run_dir_on_an_unreadable_dir_is_a_clean_cell_error(tmp_path, monkeypatch):
+    """rmtree reports a failed os.open on a mode-000 dir; with the repair failing, the cell is refused, no TypeError."""
+    from dokimi.harnesses import command
+
+    monkeypatch.setattr(command, "remove_tree", lambda path: None)
     cell = tmp_path / "cell"
     (cell / "job").mkdir(parents=True)
     (cell / "job" / "reward.txt").write_text("1.0")

@@ -173,9 +173,8 @@ def _run_subprocess(lang: str, code: str, policy: ExecutionPolicy,
 
     suffix, argv_prefix = EXECUTORS[lang]
     argv_prefix = _HOST_ARGV.get(lang, argv_prefix)
-    # Minimal environment — do not leak the parent's secrets/API keys. LD_LIBRARY_PATH
-    # is preserved (not secret) because relocatable Python builds — e.g. actions/setup-python's
-    # hostedtoolcache installs — need it so the dynamic loader can find libpython*.so.
+    # Minimal environment — do not leak the parent's secrets/API keys. The loader path (not secret) stays: a relocatable
+    # Python (actions/setup-python's) finds libpython*.so by LD_LIBRARY_PATH, on macOS DYLD_LIBRARY_PATH (#1616).
     memory_bytes = None if policy.mem_mb is None else policy.mem_mb * 1024 * 1024
     limits = process.Limits(cpu_sec=max(1, policy.timeout), memory_bytes=memory_bytes)
     if memory_bytes is not None and memory_bytes <= 0:
@@ -187,7 +186,7 @@ def _run_subprocess(lang: str, code: str, policy: ExecutionPolicy,
         return None, f"not run: {exc}{hint}"
     with tempfile.TemporaryDirectory() as tmp:
         # HOME points at the per-run temp dir rather than a shared /tmp.
-        env = process.Env.only(("LD_LIBRARY_PATH",),
+        env = process.Env.only(("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"),
                                {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tmp})
         script = Path(tmp) / f"snippet{suffix}"
         script.write_text(code, encoding="utf-8", errors="replace")

@@ -7,7 +7,7 @@ Usage:
     python -m dokimi.config_check
     python -m dokimi.config_check --tasks-root <dir> --questions-root <dir>
 
-Exits non-zero if ``config/products.yaml`` and ``products.yaml`` disagree on
+Exits 2 (an input error, with the message on stderr) when ``--tasks-root`` cannot be listed. Exits 1 if ``config/products.yaml`` and ``products.yaml`` disagree on
 the GitHub repo of any shared product, or if ``intents.yaml`` references a
 product key that is not registered in ``products.yaml``, or if a product's
 coverage declaration is broken (``coverage_status: covered`` with no
@@ -29,7 +29,8 @@ from pathlib import Path
 from dokimi.config import detect_registry_drift
 from dokimi.console import tolerate_console_encoding
 from dokimi.coverage import add_roots_args, coverage_issues
-from dokimi.exit_codes import EXIT_FAILURE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
+from dokimi.files import InputError
 from dokimi.intents import IntentRegistry
 
 
@@ -54,10 +55,14 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv or [])
     issues = detect_registry_drift()
     issues += IntentRegistry().validate()
-    issues += coverage_issues(
-        tasks_dir=Path(args.tasks_root) if args.tasks_root else None,
-        questions_dir=Path(args.questions_root) if args.questions_root else None,
-    )
+    try:
+        issues += coverage_issues(
+            tasks_dir=Path(args.tasks_root) if args.tasks_root else None,
+            questions_dir=Path(args.questions_root) if args.questions_root else None,
+        )
+    except InputError as exc:  # a --tasks-root that cannot be listed: not a registry drift
+        print(f"Error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
     if issues:
         print("✗ registry drift detected:", file=sys.stderr)
         for issue in issues:

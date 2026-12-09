@@ -17,6 +17,8 @@ so the user's own settings and memory cannot leak into a run.
 
 from __future__ import annotations
 
+import json
+
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +28,7 @@ import yaml
 
 from dokimi import process
 from dokimi.artifacts import schema_errors
+from dokimi.files import InputError
 from dokimi.process_io import joined_pairs
 from dokimi.repos.login_carry import copy_login, isolation, login_env_names
 
@@ -39,6 +42,13 @@ _VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
 
 class ProfileError(ValueError):
     """A harness profile that cannot be loaded or used."""
+
+
+class ConfigDirError(InputError):
+    """A config file would hold a directory name that is not UTF-8: a usage error, refused before any spend.
+
+    An ``InputError``, not a ``ProfileError``: ``repo reach`` and ``repo skill-reach`` let it reach the CLI,
+    which prints the message and exits 2, while a ``ProfileError`` they catch ends as exit 1."""
 
 
 @dataclass(frozen=True)
@@ -65,6 +75,8 @@ class HarnessProfile:
     answer_format: str | None = None  # answers.convert_answer applies it before grading
     delegation: dict[str, dict[str, tuple[str, ...]]] = field(default_factory=dict)
     args_if_present: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # where a run pre-approves external @imports (repo reach --approve-external-imports, repos/reach_held.py)
+    external_import_approval: dict[str, Any] | None = None
     path: str = "<profile>"
     carry_login: bool = False  # set by --carry-login (repos/login_carry.py), never by the YAML
 
@@ -78,6 +90,12 @@ class HarnessProfile:
         """Hops the harness follows ``@`` imports (``guidance.import_max_depth``); None: unlimited."""
         depth = self.guidance.get("import_max_depth")
         return int(depth) if depth is not None else None
+
+    @property
+    def guidance_max_bytes(self) -> int | None:
+        """The size past which the harness cuts a guidance file (``guidance.max_bytes``); None: no limit declared."""
+        limit = self.guidance.get("max_bytes")
+        return int(limit) if limit is not None else None
 
     @property
     def reads_claude_rules(self) -> bool:
@@ -178,6 +196,7 @@ class HarnessProfile:
         config_dir.mkdir(parents=True, exist_ok=True)
         for name, content in self.config_files.items():
             text = joined_pairs(_substitute(content, values))  # a YAML "😀" escape loads as two code points
+            _refuse_unencodable_value(self.path, name, content, values)
             (config_dir / name).write_text(text, encoding="utf-8", errors="strict")
         copy_login(self, config_dir)  # nothing unless --carry-login: then the login file alone
         return sorted(self.config_files)
@@ -264,6 +283,32 @@ def _check_overlay(raw: dict[str, Any], path: str) -> None:
         raise ProfileError(f"{path}: overlay {overlay!r} is not an agent name (lower case, digits, dashes)")
 
 
+def _check_approval_gate(raw: dict[str, Any], path: str) -> None:
+    """``external_import_approval`` is written into the per-run config dir: the harness must be pointed there
+    (``config_dir_env``), and no folder on the approval file's path may be one of the ``config_files``."""
+    gate = raw.get("external_import_approval")
+    if not gate:
+        return
+    if not raw.get("config_dir_env"):
+        raise ProfileError(f"{path}: external_import_approval needs config_dir_env, or the harness never reads the "
+                           "approval written into the per-run config dir")
+    names = {name.casefold(): name for name in raw.get("config_files") or {}}  # one file on a case-insensitive disk
+    shared = (raw.get("config_files") or {}).get(names.get(gate["file"].casefold(), gate["file"]))
+    if shared is not None:  # the approval is merged into it: it must be a JSON object already
+        try:
+            ok = isinstance(json.loads(_substitute(shared, {"config_dir": "", "support_dir": ""})), dict)
+        except ValueError:
+            ok = False
+        if not ok:
+            raise ProfileError(f"{path}: config_files {gate['file']!r} is also external_import_approval.file, so it "
+                               "must be a JSON object the approval can be merged into")
+    folders = gate["file"].split("/")[:-1]
+    clash = [f for i in range(len(folders)) if (f := "/".join(folders[:i + 1])).casefold() in names]
+    if clash:
+        raise ProfileError(f"{path}: external_import_approval.file {gate['file']!r} lies under {clash[0]!r}, "
+                           "which config_files writes as a file")
+
+
 def parse_profile(raw: Any, path: str = "<profile>") -> HarnessProfile:
     errors = schema_errors("harness_profile.v1", raw)
     if errors:
@@ -289,6 +334,7 @@ def parse_profile(raw: Any, path: str = "<profile>") -> HarnessProfile:
                            "uses its own)")
     _check_tools_element(raw, path)
     _check_overlay(raw, path)
+    _check_approval_gate(raw, path)
     return HarnessProfile(
         name=raw["name"],
         bin=raw["bin"],
@@ -313,9 +359,23 @@ def parse_profile(raw: Any, path: str = "<profile>") -> HarnessProfile:
         delegation={mode: {t: tuple(args) for t, args in by_tools.items()}
                     for mode, by_tools in (raw.get("delegation") or {}).items()},
         args_if_present={name: tuple(args) for name, args in (raw.get("args_if_present") or {}).items()},
+        external_import_approval=raw.get("external_import_approval"),
         path=path,
     )
 
 
 def _substitute(element: str, values: dict[str, str]) -> str:
     return _PLACEHOLDER_RE.sub(lambda m: values.get(m.group(1), m.group(0)), element)
+
+
+def _refuse_unencodable_value(path: str, name: str, content: str, values: dict[str, str]) -> None:
+    """The profile's text was checked when it loaded; a value it names (the config dir, from ``--work-dir``) may
+    still hold a lone surrogate, a name that is not UTF-8. docs/repo-evaluation-contract.md, the profile-refusal sentence."""
+    for key in dict.fromkeys(_PLACEHOLDER_RE.findall(content)):
+        try:
+            values.get(key, "").encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            fix = ("pass a --work-dir whose name is valid UTF-8" if key == "config_dir"
+                   else "the framework's support directory is under a path that is not valid UTF-8")
+            raise ConfigDirError(f"{path}: config_files/{name} holds {{{key}}}, {values[key]!r}, which is not valid "
+                                 f"UTF-8 text (a lone surrogate): {fix}") from exc

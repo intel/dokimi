@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .atoms import Atom
-from .client import LLMClient
+from .client import LLMClient, note_failed_call
 from .retention import lexical_overlap
 
 NODE_TYPES = ("intent", "evidence", "action", "constraint", "decision")
@@ -162,11 +162,14 @@ class NeedGraph:
         )
 
 
-def build_need_graph(name: str, description: str, *, client: LLMClient, strict: bool = False) -> NeedGraph:
+def build_need_graph(name: str, description: str, *, client: LLMClient, strict: bool = False,
+                     failed: list[str] | None = None) -> NeedGraph:
     """Build a need graph from an artifact's name and description **only**.
 
     The signature is the guarantee: there is no parameter through which the body could
     reach the graph author. A failed call builds an empty graph, or raises when ``strict``.
+    A call that raised adds ``need graph call: Type: message`` to ``failed``, when given; a reply
+    that is no JSON or holds no usable node does not.
     """
     graph = NeedGraph(artifact_name=name, description=description)
     try:
@@ -179,9 +182,10 @@ def build_need_graph(name: str, description: str, *, client: LLMClient, strict: 
             usable=_has_a_node,
             strict=False,
         )
-    except Exception:
+    except Exception as exc:
         if strict:
             raise
+        note_failed_call(failed, "need graph call", exc)
         return graph
     return graph_from_reply(name, description, data)
 

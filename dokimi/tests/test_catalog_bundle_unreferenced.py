@@ -466,22 +466,34 @@ def test_a_bundle_with_many_files_and_large_documents_is_judged_quickly(tmp_path
     assert ratio < GROWTH_LIMIT
 
 
+def _hostile_review(root, bomb):
+    """A skill under ``root`` whose SKILL.md and one document hold the line ``bomb``; returns the call that reviews it."""
+    texts = {"references/notes.md": bomb + "\nRun scripts/run.py.\n", "scripts/run.py": "x\n", "scripts/unused.py": "x\n"}
+    skill_dir = _skill(root / "skills", "kit", name="kit", description="Use when testing.", body=bomb + "\nRead references/notes.md.\n")
+    for rel, text in texts.items():
+        target = skill_dir / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+    def review_it():
+        [review] = review_skills(read_skill_manifest(root))
+        return review
+
+    return review_it
+
+
 @pytest.mark.parametrize(
-    "bomb",
-    ["](/" * 15000, "](" + "/#" * 15000, "](a/ (" * 20000, "[x]: " + "/#" * 15000 + "<"],
+    "make_bomb",
+    [lambda k: "](/" * k, lambda k: "](" + "/#" * k, lambda k: "](a/ (" * k, lambda k: "[x]: " + "/#" * k + "<"],
     ids=["unclosed-links", "one-unclosed-link", "unclosed-titles", "reference-definition"],
 )
-def test_a_hostile_line_does_not_stall_the_check(tmp_path, bomb):
-    import time
-
-    # Each line took quadratic time in the folder-link scan: tens of seconds here, and hours at the 1 MiB read cap.
-    texts = {"references/notes.md": bomb + "\nRun scripts/run.py.\n", "scripts/run.py": "x\n", "scripts/unused.py": "x\n"}
-    started = time.process_time()
-    review = _review_with_texts(tmp_path, bomb + "\nRead references/notes.md.\n", texts)
-    elapsed = time.process_time() - started
+def test_a_hostile_line_does_not_stall_the_check(tmp_path, make_bomb):
+    # Each line took quadratic time in the folder-link scan: tens of seconds here, and hours at the 1 MiB read cap (#1033).
+    # A CPU-time ratio, not an absolute time: a loaded runner slows both sizes (#1612).
+    ratio, review = growth(lambda k: _hostile_review(tmp_path / f"k{k}", make_bomb(1000 * k)), 1, reps=3)
     [message] = _unreferenced(review)
     assert message.startswith("1 of ") and "(scripts/unused.py)" in message
-    assert elapsed < 5
+    assert ratio < GROWTH_LIMIT
 
 
 def test_a_document_named_by_a_hidden_file_name_is_read(tmp_path):

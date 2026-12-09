@@ -21,9 +21,10 @@ from .arms import (
     SkillCatalogTreatment,
     AgentProfileTreatment,
     SkillTreatment,
+    CodeModeTreatment,
     CombinedTreatment,
 )
-from .specs import ArmPart, parse_arm_spec
+from .specs import CODE_MODE_KIND, ArmPart, parse_arm_spec
 
 
 def create_treatment(
@@ -45,6 +46,10 @@ def create_treatment(
             (an ``InputError`` is a ``ValueError``; #1368).
     """
     parts = parse_arm_spec(spec)
+    if parts[0].kind is CODE_MODE_KIND:
+        inner = create_treatment(parts[0].arg, top_k=top_k, rerank_threshold=rerank_threshold,
+                                 cache_dir=cache_dir)
+        return CodeModeTreatment(inner, name=parts[0].arm_name(inner.name))
     built = [_build(p, top_k=top_k, rerank_threshold=rerank_threshold, cache_dir=cache_dir)
              for p in parts]
     return built[0] if len(built) == 1 else CombinedTreatment(built)

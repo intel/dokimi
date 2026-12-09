@@ -37,6 +37,7 @@ from dokimi.commands import (
     report,
     run,
     runs,
+    scan_choice,
     skill,
     subjects,
     tasks,
@@ -131,8 +132,7 @@ def _usage_document(kind: str, message: str, *, help_argv: list[str] | None = No
     if cli_output.printed():
         return
     doc = cli_output.error_document(kind, "input", message, run_id=cli_output.current_run_id(), reason=message)
-    if help_argv:
-        doc["next"] = [cli_output.free_step(help_argv, "Show the accepted syntax of this command.")]
+    doc["next"] = cli_output.input_help_steps(help_argv)
     cli_output.emit(doc)
 
 
@@ -308,6 +308,7 @@ def build_parser() -> argparse.ArgumentParser:
     explore.register(sub, positive_int)         # explore (ExploreBench)
     skill.register(sub, positive_int)           # skill: novelty, shorten (#94 M2)
     release_check.register(sub)
+    scan_choice.register(sub, positive_int)
     repo.register(sub, positive_int, eval_sub)  # repo; eval check
     tools.register(sub, positive_int)           # tools (tool-choice probes)
     memory.register(sub, positive_int)          # memory: lint (#728)
@@ -435,9 +436,8 @@ def _exit_with_document(args: argparse.Namespace, code: str, message: str) -> No
 
     kind = getattr(args, "cli_kind", args.cmd)  # a group leaf names itself, e.g. "runs list"
     doc = cli_output.error_document(kind, code, message, run_id=cli_output.current_run_id(), reason=message)
-    help_argv = getattr(args, "_leaf_help_argv", None)
-    if code == "input" and help_argv:  # the default (#94 F2): the free --help of this leaf names what it accepts
-        doc["next"] = [cli_output.free_step(help_argv, "Show the arguments and inputs this command accepts.")]
+    if code == "input":  # the default (#94 F2): the free --help of this leaf names what it accepts
+        doc["next"] = cli_output.input_help_steps(cli_output.input_help_argv(args))
     cli_output.emit(doc)
     sys.exit(cli_output.EXIT_OF_ERROR[code])
 

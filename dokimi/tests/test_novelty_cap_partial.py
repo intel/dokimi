@@ -137,7 +137,7 @@ def test_run_measurement_keeps_the_answers_paid_for_and_counts_the_rest(monkeypa
         return "an answer", None
 
     monkeypatch.setattr(measure, "_answer", answer)
-    monkeypatch.setattr(measure, "_grade", lambda probe, response, judge: "correct_complete")
+    monkeypatch.setattr(measure, "_grade", lambda probe, response, judge, failed=None: "correct_complete")
     cap = SpendCap(limit_usd=1.0)
     paid = LLMClient(model="a", role="answerer", cap=cap, transport=lambda p, system=None:
                      ("x", UsageRecord(cost_usd=0.6)))
@@ -329,7 +329,7 @@ def test_the_faithfulness_check_counts_the_spans_extraction_left_unread(monkeypa
     for span in spans[:25]:
         span.unread = True  # the first batch of 25 spans was never read
 
-    def capped(sample, spans, client):
+    def capped(sample, spans, client, failed=None):
         raise SpendCapReached("cap")
 
     monkeypatch.setattr(atoms_mod, "verify_atoms", capped)

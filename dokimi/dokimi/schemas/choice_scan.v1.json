@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/choice_scan.v1.json",
+  "title": "AI-Ready Choice and visibility scan evidence",
+  "type": "object",
+  "required": ["schema_version", "product", "observed_at", "scores", "answers"],
+  "properties": {
+    "schema_version": {"const": "choice_scan.v1"},
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])",
+      "description": "The envelope: the id of the run that saved this file (dokimi.artifacts.run_id). Absent from files saved before the envelope."
+    },
+    "dokimi_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The envelope: the dokimi version that saved this file. Absent from files saved before the envelope."
+    },
+    "dokimi_commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}(?![\\s\\S])", "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."},
+    "product": {"type": "string", "minLength": 1},
+    "observed_at": {"type": "string", "format": "date-time"},
+    "scores": {
+      "type": "object", "required": ["training", "web"],
+      "additionalProperties": {"$ref": "#/$defs/score"}
+    },
+    "answers": {"type": "array", "items": {
+      "type": "object", "required": ["id", "question", "mode", "status"],
+      "properties": {
+        "id": {"type": "string"}, "question": {"type": "string"},
+        "mode": {"enum": ["training", "web"]}, "status": {"$ref": "#/$defs/status"},
+        "prompt": {"type": "string"}, "answer": {"type": "string"}, "reason": {"type": "string"}
+      }
+    }}
+  },
+  "$defs": {
+    "status": {"enum": ["COMPLETE", "INCONCLUSIVE", "NOT RUN"]},
+    "score": {
+      "type": "object", "required": ["status", "choice", "answers", "planned", "coverage", "counts"],
+      "properties": {
+        "status": {"$ref": "#/$defs/status"},
+        "choice": {"type": ["number", "null"], "minimum": 0, "maximum": 10},
+        "answers": {"type": "integer", "minimum": 0}, "planned": {"type": "integer", "minimum": 0},
+        "coverage": {"type": "number", "minimum": 0, "maximum": 1},
+        "counts": {"type": "object", "required": ["recall", "rank", "current", "no_retired"],
+                   "additionalProperties": {"type": "integer", "minimum": 0}}
+      }
+    }
+  }
+}

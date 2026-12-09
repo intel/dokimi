@@ -144,6 +144,15 @@ def validate_config(raw: Any, where: str) -> dict[str, tuple[str, ...]]:
     return config
 
 
+def parse_probes(raw: Any, errors: list[str]) -> dict[str, tuple[str, ...]]:
+    """The manifest's ``probes`` through :func:`validate_config`; a bad one is appended to ``errors``."""
+    try:
+        return validate_config(raw, "probes")
+    except ValueError as exc:
+        errors.append(str(exc))
+        return {}
+
+
 def load_probe_file(path: str) -> dict[str, tuple[str, ...]]:
     """A run's ``--probes`` file (YAML, or JSON, which is YAML) through :func:`validate_config`."""
     try:
