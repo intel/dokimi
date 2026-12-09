@@ -94,12 +94,12 @@ def render(evals: Sequence[Record], meta: Dict[str, Any], library: str, generate
         "|---|---|",
         f'| Answer model | {fmt.cell(meta.get("answer_model", "—"))} ({fmt.cell(meta.get("answer_provider", "—"))}) |',
         f"| Questions | {len(evals)} ({len(scored)} scored) |",
-        f"| Conditions | one: `{fmt.cell(cond)}` |",
+        f"| Conditions | one: {fmt.code_cell(cond)} |",
         "",
         "## Summary",
         "| Condition | Questions | Scored | Mean | Lowest | Highest |",
         "|---|---:|---:|---:|---:|---:|",
-        _condition_row(f"`{fmt.cell(cond)}` (knowledge)", evals, cond),
+        _condition_row(f"{fmt.code_cell(cond)} (knowledge)", evals, cond),
         "",
     ]
     lines += _unscored_note(evals, cond)

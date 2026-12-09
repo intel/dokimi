@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import re
 
+import pytest
+from markdown_it import MarkdownIt
+
 from dokimi.records import records
 from dokimi.report import single_condition_report
 from dokimi.report.arms_report import render_arms_report
@@ -57,6 +60,18 @@ def test_arms_report_arm_names():
     md = render_arms_report(data)
     _assert_rows_whole(md)
     assert r"`do\|cs`" in md
+
+
+@pytest.mark.parametrize("arm", [r"do\|cs", r"do\\|cs"])
+def test_arms_report_preserves_backslashes_in_code_cells(arm):
+    data = {
+        "library_name": "lib", "model": "m", "provider": "p",
+        "arms": [arm], "baseline_arm": arm, "total_questions": 0, "answers": [], "evaluations": [],
+        "summary": {"per_arm": {arm: {"avg_aggregate": 75.0, "n": 1}}},
+    }
+    md = render_arms_report(data)
+    html = MarkdownIt("commonmark").enable("table").render(md)
+    assert f'<td><code>{arm}</code></td>\n<td style="text-align:right">75.0</td>' in html
 
 
 def test_plugin_delta_arm_names():

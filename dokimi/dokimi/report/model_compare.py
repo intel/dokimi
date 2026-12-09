@@ -783,7 +783,7 @@ def _models_compared_lines(
         provider = run_data.get("provider", "unknown")
         judge = f"{run_data.get('judge_model', 'same')} ({run_data.get('judge_provider', provider)})"
         run_arms = sorted({s["treatment_arm"] for s in all_run_scores.get(run_id, []) if s.get("treatment_arm")})
-        arm_cell = ", ".join(f"`{fmt.cell(a)}`" for a in run_arms) if run_arms else "— (baseline only)"
+        arm_cell = ", ".join(f"{fmt.code_cell(a)}" for a in run_arms) if run_arms else "— (baseline only)"
         lines.append(f"| **{fmt.cell(run_id)}** | {fmt.cell(run_data.get('model', 'unknown'))} "
                      f"({fmt.cell(provider)}) | {fmt.cell(judge)} | {arm_cell} |")
     return lines + [
