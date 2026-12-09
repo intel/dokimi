@@ -227,6 +227,8 @@ def test_a_run_wide_failure_is_an_infra_error_and_the_run_ends_incomplete(calls,
         return "answer", {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
 
     monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", limit)
+    (tmp_path / "q.json").write_text(json.dumps([{"id": f"q{i}", "question": f"How do I do {i}?"} for i in range(5)]),
+                                     encoding="utf-8")
     with refusal() as out:
         _run(monkeypatch, *_arms("--out-dir", "out"))
 
@@ -235,7 +237,7 @@ def test_a_run_wide_failure_is_an_infra_error_and_the_run_ends_incomplete(calls,
     assert (record["status"], record["stop"]) == ("incomplete", None)
     assert _cells(tmp_path / "out") == [(arm, 1, "infra_error") for arm in ARM_NAMES]
     assert load_artifact("result", tmp_path / "out" / "result.v1.json")["cells"][0]["detail"] == (
-        "1 of 2 questions answered; the cell stopped: usage limit exceeded")
+        "1 of 5 questions answered; the cell stopped: usage limit exceeded")  # of the questions asked, not recorded
     assert ("arms", "arms.v1.json") in _listed(tmp_path / "out")
 
 

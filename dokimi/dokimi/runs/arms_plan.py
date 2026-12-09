@@ -66,7 +66,8 @@ def record_arms(run: RunDir, data: dict[str, Any], source: str, cells: dict[str,
     for arm, cid in cells.items():
         answered = sum(1 for rec in answers if (a := rec.answer(arm)) is not None and a.text and not a.error)
         status = "inconclusive" if answered and not stopped else "infra_error"
-        detail = f"{answered} of {len(answers)} questions answered; " + (
+        total = stopped.get("questions_requested", len(answers)) if stopped else len(answers)  # rows so far on a stop
+        detail = f"{answered} of {total} questions answered; " + (
             f"the cell stopped: {stopped.get('reason')}" if stopped else no_verdict)
         run.record_cell(cid, status, model=data.get("model"), detail=detail)
 
