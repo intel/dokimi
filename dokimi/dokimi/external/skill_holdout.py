@@ -135,7 +135,11 @@ class Holdout:
         evidence = {}
         leak_status = {}
         cases = [_references(q, self.arms.grounded_from_topics) for q in cases]
-        for variant, bundle, source in (("seed", seed, seed_source), ("draft", draft, out / draft.name)):
+        targets = (
+            ("seed", seed, seed_source, self.arms, ["baseline", f"skill:{seed}"]),
+            ("draft", draft, out / draft.name, replace(self.arms, baseline_arm=arm), [f"skill:{draft}"]),
+        )
+        for variant, bundle, source, _, _ in targets:
             warnings: list[str] = []
             result = leakgate.run(leakgate.read_skill(bundle, skipped=warnings), cases)
             path = out / f"holdout-{variant}-leak.json"
@@ -148,14 +152,14 @@ class Holdout:
             record(frozen + "- Outcome: blocked by overlap check\n")
             return HoldoutResult("blocked", artifacts=evidence)
 
-        targets = (
-            ("seed", self.arms, ["baseline", f"skill:{seed}"]),
-            ("draft", replace(self.arms, baseline_arm=arm), [f"skill:{draft}"]),
-        )
         results = {}
         spend = Spend()
-        for variant, config, specs in targets:
+        for variant, _, source, config, specs in targets:
             raw = run_arms(config, specs, cases)
+            for row in raw["answers"]:
+                answer = row.get("arms", {}).get(arm)
+                if answer and "skill_path" in answer.get("metadata", {}):
+                    answer["metadata"]["skill_path"] = str((source / "SKILL.md").resolve())
             path = out / f"holdout-{variant}.json"
             save_artifact("arms", raw, path)
             evidence[f"holdout_{variant}"] = str(path)

@@ -71,3 +71,12 @@ def test_grading_only_holdout_references_reach_judge(grading_holdout):
     assert len(judge) == len(answerer) == 3
     assert all(TRUTH in prompt and GRADING in prompt and "Excluded text" not in prompt for prompt in judge)
     assert all(TRUTH not in prompt and GRADING not in prompt for prompt in answerer)
+
+
+def test_holdout_arms_keep_persistent_skill_paths(grading_holdout):
+    _, _, out, source = grading_holdout
+    for variant, bundle in (("seed", source), ("draft", out / "guide")):
+        artifact = json.loads((out / f"holdout-{variant}.json").read_text(encoding="utf-8"))
+        metadata = artifact["answers"][0]["arms"]["skill:guide"]["metadata"]
+        assert metadata["skill_path"] == str(bundle / "SKILL.md")
+        assert (bundle / "SKILL.md").is_file()
