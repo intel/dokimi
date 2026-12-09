@@ -346,3 +346,12 @@ def test_action_twelve_links_the_prior_scan_used_for_its_verdict(tmp_path):
     assert "[Evidence](q4.json), [Previous evidence](q3.json)" in markdown(card)
     assert "other.json" not in markdown(card)
     assert "older.json" not in markdown(card)
+
+
+def test_agent_run_v1_accepts_preexisting_component_annotations(tmp_path):
+    artifact = _replayed_agents(tmp_path)
+    legacy = json.loads(artifact.read_text(encoding="utf-8"))
+    legacy["sessions"][0]["component"] = 42
+    artifact.write_text(json.dumps(legacy), encoding="utf-8")
+
+    assert load_artifact("agent_run", artifact)["sessions"][0]["component"] == 42
