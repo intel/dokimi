@@ -26,6 +26,7 @@ GENERATES_IT = " generates it in the build directory"  # ends the reason of a pa
 _MESON_TOKEN = re.compile(r"'''[\s\S]*?'''|'(?:\\.|[^'\\\n])*'|#[^\n]*|[A-Za-z_]\w*|\S")
 _CMAKE_TOKEN = re.compile(r'#\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*|\[(=*)\[[\s\S]*?\]\2\]|"(?:\\[\s\S]|[^"\\])*"|[()]|(?:\\[\s\S]|[^\s()"#\\])+')  # an unquoted argument: `\(`, `\)`, `\"` and `\#` are escaped characters, not syntax
 _CMAKE_BRACKET = re.compile(r"\[(=*)\[\n?([\s\S]*?)\]\1\]")  # a bracket argument: its first newline is not part of it
+_CMAKE_CONTINUATION = re.compile(r"\\\r?\n")  # a line continuation of a quoted argument
 _CMAKE_DIR = re.compile(r"\$\{CMAKE_(CURRENT_)?(?:SOURCE|BINARY)_DIR\}/")
 _DRIVE = re.compile(r"[A-Za-z]:")  # `C:/x`: an absolute Windows path, outside the build directory
 _CMAKE_KEYWORDS = frozenset({
@@ -162,9 +163,15 @@ def _cmake_commands(text: str) -> list[tuple[str, list[Token]]]:
 
 
 def _cmake_arg(tok: str) -> str:
-    """The text of a quoted argument or of a bracket argument (``[=[...]=]``); any other token as written."""
+    """The text of a quoted argument or of a bracket argument (``[=[...]=]``); any other token as written.
+
+    A quoted argument loses its backslash-newline (a line continuation). CMake expands no variable in a bracket
+    argument, so its ``$`` is escaped (``\\$``): a ``${CMAKE_CURRENT_BINARY_DIR}`` there is no directory (:func:`_cmake_path`).
+    """
     bracket = _CMAKE_BRACKET.fullmatch(tok)
-    return bracket.group(2) if bracket else tok[1:-1] if tok[:1] == '"' else tok
+    if bracket:
+        return bracket.group(2).replace("$", "\\$")
+    return _CMAKE_CONTINUATION.sub("", tok[1:-1]) if tok[:1] == '"' else tok
 
 
 def _source_root(files: Any, file: str) -> str | None:

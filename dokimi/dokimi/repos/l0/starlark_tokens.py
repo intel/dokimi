@@ -46,7 +46,8 @@ def tokens(text: str, pos: int = 0) -> Iterator[tuple[str, str, bool]]:
 def argument(toks: list[tuple[str, str, bool, int]], start: int) -> list[tuple[str, str, int]]:
     """``(kind, value, line)`` of the tokens from ``toks[start]`` to the ``,`` or closing bracket that ends the argument."""
     depth, value = 0, []
-    for k, v, _, line in toks[start:]:
+    for j in range(start, len(toks)):  # by index: a slice of the rest copies it for every argument
+        k, v, _, line = toks[j]
         if k == "op" and v in "([{":
             depth += 1
         elif k == "op" and v in ")]}":

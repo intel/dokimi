@@ -601,3 +601,29 @@ def test_a_flat_meson_file_is_read_in_time_proportional_to_its_calls():
     ratio, found = growth(lambda k: lambda: generated._meson("meson.build", "configure_file(output: 'a.h')\n" * k), 500)
     assert ratio < GROWTH_LIMIT
     assert len(found) == 500 * 16
+
+
+def test_a_flat_bazel_file_is_read_in_time_proportional_to_its_rules():
+    # contract: "a build file declares the outputs of its commands": reading an argument must not copy the rest of the file
+    ratio, found = growth(lambda k: lambda: _build_names('genrule(outs = ["g.h"])\n' * k, outputs_only=True)[0], 500)
+    assert ratio < GROWTH_LIMIT
+    assert found == {"g.h"}
+
+
+@pytest.mark.parametrize("cmake", [
+    "add_custom_command(OUTPUT [=[${CMAKE_CURRENT_BINARY_DIR}/src/ghost.h]=] COMMAND tool)\n",
+    "add_custom_command(OUTPUT [[${CMAKE_SOURCE_DIR}/src/ghost.h]] COMMAND tool)\n",
+    "configure_file(a.in [=[${CMAKE_CURRENT_BINARY_DIR}/src/ghost.h]=])\n",
+])
+def test_a_variable_in_a_cmake_bracket_argument_is_no_directory(tmp_path, capsys, cmake):
+    # contract: "Any other computed name (a variable, `${...}`, any string with `@` or `$`) is skipped": CMake expands nothing in a bracket argument
+    got = _rule({"CMakeLists.txt": cmake, "src/live.c": ""}, "src/ghost.h", tmp_path, capsys)
+    assert got["status"] == "fail" and "generated" not in got
+
+
+def test_a_quoted_cmake_output_continued_over_a_line_end_is_one_name(tmp_path, capsys):
+    # contract: "A quoted argument that continues over a line end with a backslash is one argument": CMake joins its two lines
+    cmake = 'add_custom_command(OUTPUT "src/gen\\\n.h" COMMAND tool)\nadd_custom_command(OUTPUT "src/a\\\r\n.h" COMMAND tool)\n'
+    assert [o.path for o in generated._cmake("CMakeLists.txt", cmake, "")] == ["src/gen.h", "src/a.h"]
+    assert _rule({"CMakeLists.txt": cmake, "src/live.c": ""}, "src/gen.h", tmp_path, capsys)["generated"] == "CMakeLists.txt:1 (`add_custom_command`)"
+
