@@ -30,7 +30,7 @@ from dokimi.eval.comparison_verdict import ComparisonVerdict, decide
 from dokimi.eval.judge_validity import _variant_passes
 from dokimi.eval.stats import describe_deltas
 from dokimi.files import InputError
-from dokimi.gate.critical_bands import check_critical_bands
+from dokimi.gate.critical_bands import _BAND_KEYS, check_critical_bands
 from dokimi.gate.novelty_gate import evaluate_novelty
 from dokimi.gate.regression import detect_regressions
 from dokimi.gate.score_gate import check_gate
@@ -382,8 +382,7 @@ def _entries() -> list[Entry]:
         Entry(f"critical_bands.{condition}", f"dokimi.gate.critical_bands.check_critical_bands, {condition}", "floor",
               _band(condition, key), passing=0.9, failing=0.1, threshold=0.5, refuses=refuse, infinity=plus_inf_value,
               checks=("_band_check",))
-        for condition, key in (("score_below", "score"), ("coverage_below", "coverage"),
-                               ("freshness_below", "freshness_lite"), ("readability_below", "readability"))]
+        for condition, key in _BAND_KEYS.items()]
     trust = [
         Entry("trust.min_questions", "dokimi.gate.trust_gate.evaluate_trust, min_questions", "floor",
               _trust("min_questions", lambda v: _rows(n=int(v)), "min_questions"), 20, 5, 10, value_side=False,
