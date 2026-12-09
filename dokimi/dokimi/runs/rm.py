@@ -5,8 +5,9 @@
 
 A run is the artifacts that carry one ``run_id``, as ``runs list`` groups them: a file that is not
 an artifact, or an artifact with no ``run_id``, belongs to no run, and only ``runs rm PATH``
-removes it. Directories stay. Once a run has a directory of its own (#94 R2), that directory is
-what a run removes. Nothing here prints or exits.
+removes it. Directories stay. A run with a directory of its own (#94 R2, a ``run.json`` among its
+artifacts) also takes the report beside each of its artifacts there and the subdirectories it
+leaves empty, so the directory's name is free again. Nothing here prints or exits.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from dokimi.runs.scan import (
     scan,
     timestamp,
 )
+from dokimi.runs.rundir import RUN_FILE
 from dokimi.runs.show import contained, find_run
 from dokimi.files import InputError
 
@@ -54,14 +56,15 @@ class Removal:
     not_removed: list[Unreadable] = field(default_factory=list)  # filled by apply
     changed: list[Path] = field(default_factory=list)  # filled by apply: replaced, so kept
     file_identity: tuple[int, int, int, int] | None = None
+    reports: dict[Path, int] = field(default_factory=dict)  # a run directory's reports -> their size
 
     @property
     def paths(self) -> list[Path]:
-        return [a.path for run in self.runs for a in run] + ([self.file] if self.file else [])
+        return [a.path for run in self.runs for a in run] + list(self.reports) + ([self.file] if self.file else [])
 
     @property
     def size_bytes(self) -> int:
-        return sum(a.size_bytes for run in self.runs for a in run) + self.file_bytes
+        return sum(a.size_bytes for run in self.runs for a in run) + sum(self.reports.values()) + self.file_bytes
 
 
 def parse_age(text: str) -> timedelta:
@@ -103,7 +106,27 @@ def plan_rm(root: Path, address: str) -> Removal:
     run = find_run(root, address)
     if run is None:
         return _one_file(root, address)
-    return Removal(root=root, runs=[run.artifacts], unreadable=run.unreadable)
+    return _with_reports(Removal(root=root, runs=[run.artifacts], unreadable=run.unreadable))
+
+
+def _homes(run: list[Artifact]) -> set[Path]:
+    """The run's own directories: those holding a ``run.json`` among its artifacts."""
+    return {a.path.parent for a in run if a.path.name == RUN_FILE and a.kind == "run"}
+
+
+def _with_reports(removal: Removal) -> Removal:
+    """``removal`` with the report (``<stem>.md``, a regular file) beside each artifact of a run in that
+    run's own directory: the run wrote it there (docs/run-directories.md), and nothing else names it."""
+    for run in removal.runs:
+        homes = _homes(run)
+        for artifact in run:
+            report = artifact.path.with_suffix(".md")
+            if not homes.intersection(report.parents):
+                continue
+            found = lookup(removal.root / report, follow_symlinks=False)
+            if found is not None and stat.S_ISREG(found.st_mode):
+                removal.reports[report] = found.st_size
+    return removal
 
 
 def baseline_runs(entries: list[dict]) -> dict[str, str]:
@@ -152,7 +175,7 @@ def plan_gc(root: Path, cutoff: float, held: Mapping[str, str]) -> Removal:
             removal.kept[run_id] = held[run_id]
         else:
             removal.runs.append(run)
-    return removal
+    return _with_reports(removal)
 
 
 def _replaced(removal: Removal, path: Path, read: Mapping[Path, tuple | None]) -> bool:
@@ -161,7 +184,7 @@ def _replaced(removal: Removal, path: Path, read: Mapping[Path, tuple | None]) -
     if path == removal.file:
         expected, found = removal.file_identity, lookup(removal.root / path, follow_symlinks=False)
     else:
-        expected, found = read[path], lookup(removal.root / path)
+        expected, found = read.get(path), lookup(removal.root / path)  # a report: not read, so not checked
     return found is not None and expected is not None and identity(found) != expected
 
 
@@ -179,6 +202,22 @@ def apply(removal: Removal) -> None:
         except OSError as exc:
             removal.not_removed.append(Unreadable(path, f"cannot remove: {exc.strerror or exc}"))
     left = {u.path for u in removal.not_removed} | set(removal.changed)
+    _prune(removal)
+    removal.reports = {path: size for path, size in removal.reports.items() if path not in left}
     removal.runs = [kept for run in removal.runs if (kept := [a for a in run if a.path not in left])]
     if removal.file in left:
         removal.file, removal.file_bytes = None, 0
+
+
+def _prune(removal: Removal) -> None:
+    """Remove the subdirectories of a run's own directory (``cells/``) that its removal left empty; the
+    directory itself stays (docs/run-directories.md: an emptied one can be used again)."""
+    for run in removal.runs:
+        homes = _homes(run)
+        below = {parent for a in run for parent in a.path.parents
+                 if any(home in parent.parents for home in homes)}
+        for directory in sorted(below, key=lambda p: len(p.parts), reverse=True):
+            try:
+                (removal.root / directory).rmdir()
+            except OSError:  # not empty (a file of the user's), or already gone
+                pass

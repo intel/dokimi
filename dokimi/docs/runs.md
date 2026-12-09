@@ -177,13 +177,16 @@ so. `--json` prints one `cli_output.v1` document (`kind` `runs show`) whose
 ## Removing runs: `runs rm` and `runs gc`
 
 A run is what `runs list` groups: the artifacts that carry one `run_id`. Removing a
-run removes those files and nothing else. Files that are not artifacts (the
-`onetbb.md` report beside an arms run) stay, and so do the directories, empty or not.
+run removes those files and, in a run directory (below), their reports. Other files that
+are not artifacts (a report saved with `--out`) stay, and so do the directories, empty or not.
 An artifact with no `run_id` (an input kind such as a question set, or a file saved
 before the envelope) is in no run: only `runs rm PATH` removes it. Neither command
-touches a path outside the root. Once a run has a directory of its own
-([#94](https://github.com/intel/dokimi/issues/94) R2), that directory is what a run
-removes.
+touches a path outside the root. A run with a directory of its own
+([#94](https://github.com/intel/dokimi/issues/94) R2, docs/run-directories.md) also
+takes the report beside each of its artifacts there (`arms.v1.md` beside
+`arms.v1.json`, `cells/c1.md`) and the subdirectories it leaves empty, so the
+directory is empty and its name free for the next run; a file of yours in it stays,
+and so does the directory itself.
 
 ```text
 $ python cli.py runs rm 20261028T093512Z-77c2e0b4

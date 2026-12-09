@@ -272,11 +272,11 @@ def _rows(artifacts: list[Artifact], with_run: bool) -> list[str]:
 
 
 def _artifacts(removed: int, removal: Removal) -> str:
-    """``2 artifacts``; ``1 of 2 artifacts`` when some could not be removed or were replaced."""
-    left = len(removal.not_removed) + len(removal.changed)
-    if not left:
-        return _count(removed, "artifact")
-    return f"{removed} of {_count(removed + left, 'artifact')}"
+    """``2 artifacts``; ``1 of 2 artifacts`` when some could not be removed or were replaced; then the
+    reports of a run directory, ``2 artifacts and 1 report``."""
+    left = len([u for u in removal.not_removed if u.path.suffix != ".md"]) + len(removal.changed)  # a report is no artifact
+    text = _count(removed, "artifact") if not left else f"{removed} of {_count(removed + left, 'artifact')}"
+    return text + (f" and {_count(len(removal.reports), 'report')}" if removal.reports else "")
 
 
 def _rm_text(removal: Removal, verb: str, run_id: str | None) -> list[str]:

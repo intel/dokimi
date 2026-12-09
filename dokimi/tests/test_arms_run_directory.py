@@ -450,6 +450,26 @@ def test_runs_list_show_rm_and_gc_treat_the_directory_as_one_run(calls, tmp_path
     _run(monkeypatch, "runs", "show", "run-a", "--json")
     assert sorted(a["path"] for a in json.loads(capsys.readouterr().out)["data"]["artifacts"]) == written
     _run(monkeypatch, "runs", "rm", "run-a")
-    assert list(run_a.glob("*.json")) == []
+    assert list(run_a.iterdir()) == []  # its report too: the directory is free again
     _run(monkeypatch, "runs", "gc", "--older-than", "0d")
-    assert list((tmp_path / "results" / "run-b").glob("*.json")) == []
+    assert list((tmp_path / "results" / "run-b").iterdir()) == []
+
+
+@pytest.mark.parametrize("command", [_arms, _matrix])
+def test_runs_rm_frees_a_named_run_directory_for_the_next_run(command, calls, tmp_path, monkeypatch, capsys):
+    """docs/runs.md: a run with a directory of its own also takes "the report beside each of its artifacts
+    there" and the subdirectories it leaves empty; docs/run-directories.md: a directory "runs rm or runs gc
+    emptied, so its name can be used again". A file of the user's in it stays."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-a")
+    _run(monkeypatch, *command("--name", "nightly"))
+    nightly = tmp_path / "results" / "nightly"
+    (nightly / "notes.txt").write_text("mine", encoding="utf-8")
+    capsys.readouterr()
+
+    _run(monkeypatch, "runs", "rm", "run-a")
+    assert [p.name for p in nightly.iterdir()] == ["notes.txt"]
+    assert " and " + ("3 reports" if command is _matrix else "1 report") + "," in capsys.readouterr().out
+    (nightly / "notes.txt").unlink()
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-b")
+    _run(monkeypatch, *command("--name", "nightly"))
+    assert load_artifact("run", nightly / "run.json")["run_id"] == "run-b"

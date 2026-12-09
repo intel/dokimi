@@ -9,3 +9,4 @@
 ### Fixed
 
 - **An `okf:` doc source is pinned by its files.** The fingerprint of an arm spec such as `docs:okf:./bundle`, in a run's `plan.v1.json` and in a subject scorecard's `baseline_digest`, now changes when a file in the bundle does, as it does for a `local:` directory; it was the digest of the spec's text alone ([#94](https://github.com/intel/dokimi/issues/94)).
+- **`runs rm` and `runs gc` empty a run directory.** Removing a run that has a directory of its own also removes the report beside each of its artifacts there (`arms.v1.md`, `cells/<cell>.md`, `matrix-rollup.md`) and the subdirectories it leaves empty, so `--name NAME` can be used again; the count reads `5 artifacts and 1 report` ([#94](https://github.com/intel/dokimi/issues/94)).
