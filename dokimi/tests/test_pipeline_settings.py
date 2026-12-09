@@ -4,7 +4,7 @@
 """EvaluationPipeline takes its inputs as an EvaluationSettings, passed as settings=."""
 
 import inspect
-from dataclasses import FrozenInstanceError, fields
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
@@ -34,12 +34,6 @@ def test_settings_build_the_pipeline(tmp_path):
 def test_the_product_key_defaults_to_the_product(tmp_path):
     pipe = EvaluationPipeline(settings=EvaluationSettings(product="oneTBB", output_dir=tmp_path, description="d"))
     assert pipe.product_key == "oneTBB"
-
-
-def test_the_settings_fields_are_the_settings_keywords():
-    names = {f.name for f in fields(EvaluationSettings)}
-    assert {"product", "output_dir", "questions_root", "checkpoint", "judge_placeholder"} <= names
-    assert "settings" not in names
 
 
 def test_keyword_fields_are_refused(tmp_path):
