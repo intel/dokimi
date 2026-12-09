@@ -113,6 +113,41 @@ def _retrieval_check(every: List[Record], cfg: Dict[str, Any]) -> Check:
     )
 
 
+def _agreement_check(valid: List[Record], cfg: Dict[str, Any]) -> Optional[Check]:
+    """The mean panel agreement over the rows that carry one; ``None`` when no row has a panel.
+
+    A row with an ``agreement_score`` that is not ``null`` but is not a finite number was scored by a panel, so
+    a mean of the readable rows would describe a subset: the check fails with no value, as
+    ``probe_wording_fidelity`` does for an unreadable malformed rate.
+    """
+    scores = [r.scores[CONTEXT] for r in valid]
+    unreadable = [s.raw["agreement_score"] for s in scores if s.agreement_given and s.agreement is None]
+    if unreadable:
+        return Check(
+            name="inter_rater_agreement",
+            passed=False,
+            value=None,
+            threshold=cfg["min_agreement"],
+            message=(
+                f"{len(unreadable)} of {len(valid)} questions carry an agreement_score that is not a finite number "
+                f"(first: {unreadable[0]!r}): the check cannot be read"
+            ),
+            severity="warn",
+        )
+    agreements = [a for s in scores if (a := s.agreement) is not None]
+    if not agreements:
+        return None
+    mean_agree = statistics.mean(agreements)
+    return Check(
+        name="inter_rater_agreement",
+        passed=mean_agree >= cfg["min_agreement"],
+        value=round(mean_agree, 3),
+        threshold=cfg["min_agreement"],
+        message=f"Mean inter-rater agreement = {mean_agree:.2f} (min {cfg['min_agreement']})",
+        severity="warn",
+    )
+
+
 def evaluate_trust(
     evaluations: Iterable[RecordLike],
     thresholds: Optional[Dict[str, Any]] = None,
@@ -239,17 +274,9 @@ def evaluate_trust(
         ))
 
     # ── 6. Inter-rater agreement (panel judge) ────────────────────────────
-    agreement_scores = [a for r in valid if (a := r.scores[CONTEXT].agreement) is not None]
-    if agreement_scores:
-        mean_agree = statistics.mean(agreement_scores)
-        checks.append(Check(
-            name="inter_rater_agreement",
-            passed=mean_agree >= cfg["min_agreement"],
-            value=round(mean_agree, 3),
-            threshold=cfg["min_agreement"],
-            message=f"Mean inter-rater agreement = {mean_agree:.2f} (min {cfg['min_agreement']})",
-            severity="warn",
-        ))
+    agreement = _agreement_check(valid, cfg)
+    if agreement is not None:
+        checks.append(agreement)
 
     # ── 7. Retrieval hit rate ─────────────────────────────────────────────
     checks.append(_retrieval_check(every, cfg))

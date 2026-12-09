@@ -13,9 +13,6 @@
 #                         shows the guard refuses the input, not that every caller goes through it.
 #   no input reaches it:  the value is computed, and the reason says from what.
 #   bug:                  an input reaches it; the reason carries the number of the open issue.
-trust.inter_rater_agreement | value:nan | bug: #1799, the check is left out when every agreement_score is NaN or infinite, and the verdict passes
-trust.inter_rater_agreement | value:+inf | bug: #1799, the check is left out when every agreement_score is NaN or infinite, and the verdict passes
-trust.inter_rater_agreement | value:-inf | bug: #1799, the check is left out when every agreement_score is NaN or infinite, and the verdict passes
 trust.min_retrieval_coverage | threshold:nan | bug: #1816, a NaN coverage floor is never above the share of evaluations that record a retrieval outcome, so retrieval_hit_rate is measured and passes
 novelty.min_frac_read | threshold:nan | bug: #1816, a NaN floor is never above the share read, so dead_tokens is judged on a remnant and passes
 novelty.min_atoms_for_kind_agreement | threshold:nan | bug: #1816, no row is thin against a NaN, so probe_kind_agreement is measured and passes on a one-atom sample

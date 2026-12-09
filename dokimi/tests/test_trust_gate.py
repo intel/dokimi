@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tests for trust gate — 'Can we trust this run?' check."""
+import pytest
+
 from dokimi.gate.trust_gate import (
     evaluate_trust,
     format_trust_block,
@@ -344,6 +346,40 @@ class TestEveryThresholdIsInclusive:
                            multirun_with_averages=[50.0, 50.0])
         check = _check(v, "multirun_variance")
         assert (check.value, check.passed) == (0.0, True)
+
+
+class TestAnAgreementScoreThatIsNotANumber:
+    """A row whose panel wrote an agreement_score that cannot be read fails the check (#1799), as an unreadable
+    malformed rate fails ``probe_wording_fidelity``; a row with no panel (no key, or null) stays left out."""
+
+    @staticmethod
+    def _rows_with(agree, n=20):
+        rows = [_row(70, 50) for _ in range(n)]
+        for row in rows:
+            row["with_docs"]["agreement_score"] = agree
+        return rows
+
+    @pytest.mark.parametrize("agree", [float("nan"), float("inf"), float("-inf"), "0.7", True])
+    def test_every_row_unreadable_fails_the_check(self, agree):
+        v = evaluate_trust(self._rows_with(agree))
+        check = _check(v, "inter_rater_agreement")
+        assert (check.passed, check.value, check.measured) == (False, None, True)
+        assert check.threshold == 0.5 and check.severity == "warn"
+        assert f"{agree!r}" in check.message and "20 of 20" in check.message
+        assert [c.name for c in v.warnings] == ["inter_rater_agreement"]
+        assert v.status == "WARN"
+
+    def test_one_unreadable_row_among_finite_ones_fails_the_check(self):
+        rows = self._rows_with(0.9, n=19) + self._rows_with(float("nan"), n=1)
+        check = _check(evaluate_trust(rows), "inter_rater_agreement")
+        assert (check.passed, check.value) == (False, None)
+        assert "1 of 20" in check.message
+
+    def test_null_and_a_missing_key_are_rows_with_no_panel(self):
+        assert "inter_rater_agreement" not in [c.name for c in evaluate_trust(self._rows_with(None)).checks]
+        assert "inter_rater_agreement" not in [c.name for c in evaluate_trust([_row(70, 50)] * 20).checks]
+        rows = [_row(70, 50)] * 10 + self._rows_with(None, n=10) + self._rows_with(0.1, n=1)
+        assert (_check(evaluate_trust(rows), "inter_rater_agreement").value) == 0.1
 
 
 class TestWhatTheChecksCount:
