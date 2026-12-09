@@ -16,9 +16,10 @@ from dokimi.artifacts import save_artifact
 from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.digest import digest_text, tree_digest
 from dokimi.eval import leakgate
-from dokimi.eval.arms_run import ArmsRunConfig, run_arms
+from dokimi.eval.arms_run import ArmsRunConfig
 from dokimi.eval.question_text import ground_truth_from_topics, require_question_text
 from dokimi.eval.stats import paired_test
+from dokimi.external.skill_arms import run_arms
 from dokimi.files import InputError
 from dokimi.questions.artifact import load_questions
 from dokimi.spend import Spend

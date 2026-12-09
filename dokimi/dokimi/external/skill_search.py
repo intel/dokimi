@@ -15,8 +15,9 @@ from tempfile import TemporaryDirectory
 
 from dokimi import records
 from dokimi.digest import digest_text
-from dokimi.eval.arms_run import ArmsRunConfig, run_arms
+from dokimi.eval.arms_run import ArmsRunConfig
 from dokimi.external import skillopt
+from dokimi.external.skill_arms import prepare, run_arms
 from dokimi.external.skill_holdout import load_examples, question_texts, require_disjoint, run_spend
 from dokimi.files import InputError
 from dokimi.llm import LLM
@@ -111,8 +112,9 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
         check_training(train_texts | validation_texts)
     if config.max_evals < len(validation) + 2 * min(config.max_examples, len(train)):
         raise InputError("--max-evals must cover seed validation and two training minibatches")
-    gepa = _gepa()
     evaluator = _Evaluator(skill, seed, config.arms, train | validation, set(train))
+    prepare(evaluator.config, [f"skill:{skill.path}"], list(evaluator.questions.values()))
+    gepa = _gepa()
     spend = Spend()
     rejected_patches = 0
 

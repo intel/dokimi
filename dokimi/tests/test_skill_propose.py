@@ -379,3 +379,35 @@ def test_holdout_rejects_overlap_with_any_training_question(inputs, monkeypatch,
     assert exc.value.code == 2
     assert "disjoint by ID and text" in json.loads(capsys.readouterr().out)["error"]["message"]
     assert not out.exists() and not worker_calls
+
+
+@pytest.mark.parametrize("engine", ["skillopt", "gepa", "hybrid"])
+def test_cli_checks_arm_setup_before_optimizer(inputs, monkeypatch, capsys, engine):
+    from dokimi.eval import arms_run
+    from dokimi.external import skill_search
+
+    root, training, out, _ = inputs
+    holdout = out.parent / "holdout.json"
+    holdout.write_text(json.dumps({"questions": [{"id": "held", "question": "Held?"}]}), encoding="utf-8")
+    argv = _holdout_args(root, training, out, holdout)
+    if engine != "skillopt":
+        train = out.parent / "search.json"
+        train.write_text(json.dumps({"questions": [{"id": "train", "question": "Train?"}]}), encoding="utf-8")
+        argv[argv.index("--training"):argv.index("--training") + 2] = ["--train-questions", str(train)]
+        argv[argv.index("--holdout-questions")] = "--validation-questions"
+        argv.extend(["--engine", engine])
+        if engine == "gepa":
+            del argv[argv.index("--skillopt-python"):argv.index("--skillopt-python") + 2]
+        monkeypatch.setattr(skill_search, "_gepa", lambda: pytest.fail("started search with invalid arms"))
+    calls = _worker(monkeypatch)
+
+    def refuse(_providers):
+        raise ValueError("answerer sign-in required")
+
+    monkeypatch.setattr(arms_run, "check_clis_signed_in", refuse)
+    monkeypatch.setattr(sys, "argv", argv)
+    with llm.use_adapter(llm.FakeAdapter(respond=lambda _: "optimizer reply")) as fake, pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 2
+    assert "answerer sign-in required" in json.loads(capsys.readouterr().out)["error"]["message"]
+    assert not calls and not fake.requests and not out.exists()

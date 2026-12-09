@@ -123,6 +123,7 @@ def _generate(args: argparse.Namespace, *,
 
 
 def _with_holdout(args: argparse.Namespace) -> tuple[bool, Spend, HoldoutResult]:
+    from dokimi.external.skill_arms import prepare
     from dokimi.external.skill_holdout import Holdout, load_examples
     from dokimi.external.skillopt import _load_seed, write_bundle
 
@@ -135,6 +136,7 @@ def _with_holdout(args: argparse.Namespace) -> tuple[bool, Spend, HoldoutResult]
             seed = root / "seed" / skill.name
             seed.parent.mkdir()
             write_bundle(seed, skill, source)
+            prepare(config, ["baseline", f"skill:{seed}"], list(holdout.questions.values()))
             generated = argparse.Namespace(**(vars(args) | {"skill": seed}))
             candidate, spend = _generate(generated, check_training=holdout.check_training)
             draft = None
