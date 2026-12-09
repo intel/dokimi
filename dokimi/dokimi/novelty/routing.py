@@ -49,6 +49,7 @@ from .catalog_keep import check_keep_copies_under, keep_past_broken_copies, reso
 from .client import LLMClient, OutputTruncated, SpendCapReached, parse_json_object
 from .noise import partial_record, repeat_noise
 from .routing_stop import PERMANENT_STOP, is_run_wide
+from .spans import list_fence_end, query_title, segment
 
 if TYPE_CHECKING:
     from dokimi.external.validate import SkillReview
@@ -410,40 +411,26 @@ def model_routing(
     return result
 
 
-# Only spaces indent a fence (a tab is four columns, so it makes indented code), and a
-# backtick opener may not carry a backtick in its info string; both are CommonMark rules.
-_FENCE = re.compile(r" {0,3}(`{3,}(?!.*`)|~{3,})")
-
-
-def _outside_fences(body: str) -> str:
-    """``body`` with its fenced code blocks removed, so a ``## comment`` in a shell block is
-    not read as a heading. A fence closes on the same character, at least as long, alone on
-    its line; an unclosed fence runs to the end of the body, as CommonMark has it.
-    """
-    kept: list[str] = []
-    opening: str | None = None
-    for line in body.splitlines():
-        fence = _FENCE.match(line)
-        if opening is None:
-            if fence:
-                opening = fence.group(1)
-            else:
-                kept.append(line)
-        elif (fence and fence.group(1)[0] == opening[0] and len(fence.group(1)) >= len(opening)
-              and not line.strip()[len(fence.group(1)):]):
-            opening = None
-    return "\n".join(kept)
-
-
 def headings_as_queries(body: str, *, limit: int = 40) -> list[str]:
     """Section headings of an artifact, for triage only.
 
     Queries taken from the artifact let it define both the problem scope and its own
     relevance. Callers must stamp ``queries_self_derived`` on any result built from these.
-    Headings inside fenced code blocks are not headings, so they are not offered.
+    A heading is a ``heading`` span of :func:`~dokimi.novelty.spans.segment`: level 2 or 3
+    (``##``, ``###``, indented up to three spaces) or a level 2 Setext heading (a ``---``
+    underline). A heading inside a fenced code block (also one opened on a list marker's line) or an HTML comment is not one.
     """
-    headings = [h.strip() for h in re.findall(r"^#{2,3}[ \t]+(.+)$", _outside_fences(body), re.M)]
-    return [h for h in headings if len(tokenize(h)) >= 2][:limit]
+    queries: list[str] = []
+    code_end = 0  # offset where the fence opened on a list marker's line closes
+    for s in segment(body):
+        if s.start >= code_end and (end := list_fence_end(body, s)) is not None:
+            code_end = end
+        elif s.kind == "heading" and s.start >= code_end:
+            if (title := query_title(s.text)) and len(tokenize(title)) >= 2:
+                queries.append(title)
+                if len(queries) == limit:
+                    break
+    return queries
 
 
 def non_skill_reason(ref: str) -> str | None:

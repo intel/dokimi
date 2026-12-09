@@ -21,7 +21,7 @@ from typing import Any, NamedTuple
 import pytest
 
 from tests import markdown_reference as ref
-from tests.markdown_constructs import documents
+from tests.markdown_constructs import CLOSER_BASES, LEAVES, documents, white_space_documents
 
 ROOT = Path(__file__).resolve().parents[2]
 # A fixture whose front matter is cut off: it has no closing `---` line.
@@ -288,6 +288,62 @@ def test_the_check_matches_offered_headings_one_for_one(monkeypatch: pytest.Monk
     assert excess == [("not-a-heading-offered", "Alpha beta")]
 
 
+def test_a_title_offered_on_one_line_matches_a_setext_title_of_two_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1672: runs of white space, a line break included, are one space on both sides; a title that differs in a word is not equal."""
+    from dokimi.novelty import routing
+
+    text = "Alpha beta\ngamma delta\n---\n"
+    reader = "novelty.routing.headings_as_queries"
+    monkeypatch.setattr(routing, "headings_as_queries", lambda body, limit=0: ["Alpha beta gamma delta"])
+    assert ref.discrepancies(reader, text) == []
+    monkeypatch.setattr(routing, "headings_as_queries", lambda body, limit=0: ["Alpha beta gamma omega"])
+    assert ref.discrepancies(reader, text) == [("h2-h3-missed", 1), ("not-a-heading-offered", "Alpha beta gamma omega")]
+
+
+HEADING_SPELLINGS = {
+    "atx_tab_after": "##\tAlpha beta\n",
+    "atx_nbsp_after": "##\u00a0Alpha beta\n",
+    "atx_two_spaces": "##  Alpha beta\n",
+    "atx_empty": "##\n",
+    "atx_empty_closed": "## ##\n",
+    "atx_trailing_spaces": "## Alpha beta   \n",
+    "atx_closed_no_space": "## Alpha beta##\n",
+    "atx_escaped": "\\## Alpha beta\n",
+    "atx_indent4": "    ## Alpha beta\n",
+    "atx_tab": "\t## Alpha beta\n",
+    "atx_after_para": "alpha beta\n## Alpha beta\n",
+    "atx_seven": "####### Alpha beta\n",
+    "atx_crlf": "## Alpha beta\r\n\r\ntext\r\n",
+    "atx_in_comment": "<!--\n## Alpha beta\n-->\n",
+    "atx_in_div": "<div>\n\n## Alpha beta\n\n</div>\n",
+    "atx_after_table": "| a | b |\n|---|---|\n| 1 | 2 |\n## Alpha beta\n",
+    "atx_frontmatter_like": "---\ntitle: x\n---\n## Alpha beta\n",
+    "atx3_trailing_hash_text": "### Alpha beta #1\n",
+    "setext_one_dash": "Alpha beta\n-\n",
+    "setext_two_dashes": "Alpha beta\n--\n",
+    "setext_trailing_spaces": "Alpha beta\n---   \n",
+    "setext_trailing_tab": "Alpha beta\n---\t\n",
+    "setext_indented_underline": "Alpha beta\n   ---\n",
+    "setext_underline_indent4": "Alpha beta\n    ---\n",
+    "setext_spaced_dashes": "Alpha beta\n- - -\n",
+    "setext_text_indent3": "   Alpha beta\n---\n",
+    "setext_after_blank_rule": "alpha beta\n\n---\nAlpha beta\n",
+    "setext_lazy_quote": "> alpha beta\nAlpha beta\n---\n",
+    "setext_list_then_dashes": "- alpha beta\n---\n",
+    "setext_crlf": "Alpha beta\r\n---\r\n",
+    "setext_after_fence": "```\ncode\n```\nAlpha beta\n---\n",
+    "setext_in_comment": "<!--\nAlpha beta\n---\n-->\n",
+    "setext_table_like": "Alpha | beta\n---\n",
+    "setext_equals_then_dashes": "Alpha beta\n===\n---\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(HEADING_SPELLINGS))
+def test_the_heading_reader_agrees_with_markdown_it_on_a_spelling_of_a_heading(name: str) -> None:
+    """#1672: the headings offered are the level 2 and 3 headings of markdown-it, for each spelling."""
+    assert ref.discrepancies("novelty.routing.headings_as_queries", HEADING_SPELLINGS[name]) == []
+
+
 def _raises(text: str, reference: dict[str, Any]) -> list[ref.Discrepancy]:
     raise ValueError("boom")
 
@@ -330,11 +386,68 @@ def test_every_kept_line_of_the_baseline_sits_under_a_group_header_and_gives_a_r
         assert lines[k][len("# kept:"):].strip(), f"line {k + 1}: no reason after the colon"
 
 
+def test_every_group_of_the_baseline_is_kept_with_a_reason_or_open_with_its_issue() -> None:
+    """#1672: a group header is followed by a `# kept:` reason or an `# open:` issue, so no group is left unexplained."""
+    lines = ref.DATA.read_text(encoding="utf-8").splitlines()
+    headers = [k for k, line in enumerate(lines) if re.fullmatch(r"# \S+ \| \S+ \| \S+: \d+ rows", line)]
+    assert headers
+    for k in headers:
+        below = lines[k + 1]
+        assert below.startswith("# kept:") or re.match(r"# open: #\d+ \S", below), f"line {k + 1}: no kept or open line"
+
+
 def test_the_generated_set_is_stable() -> None:
     """#1672: the generator returns the same documents, with unique ids that carry no sequence number."""
     first = documents()
-    assert len(first) == 36 * 6 + 36 * 3 + 11 * 11 * 2
+    assert len(first) == 36 * 6 + 36 * 3 + 11 * 11 * 2 + 5 * 11 + 13 * 2 + (5 * 2 + 2) + 4 * 2 + 3 * 4 * 2
     assert len({d.id for d in first}) == len(first)
     assert first == documents()
     ids = {d.id for d in first}
-    assert {"top:atx2", "quote:fence3", "indent2:setext1", "pair:para+atx2:blank", "pair:para+atx2:adjacent"} <= ids
+    assert {"top:atx2", "quote:fence3", "indent2:setext1", "pair:para+atx2:blank", "pair:para+atx2:adjacent",
+            "wsindent:tab:fence3", "wsquote:space_tab:fence_tilde", "wsnested:tab_between:fence3",
+            "wsitem:after_blank_then_outer:fence3", "wsclose:quote_space4:fence_tilde"} <= ids
+
+
+AXIS_FAMILIES = {"wsindent": 5 * 11, "wsquote": 13 * 2, "wsnested": 5 * 2 + 2, "wsitem": 4 * 2, "wsclose": 3 * 4 * 2}
+AXIS_DOCUMENTS = 125
+
+
+def test_the_white_space_axis_has_the_documents_of_each_family() -> None:
+    """#1672: five families of generated documents follow the 566 of the first set, each with its count."""
+    assert sum(AXIS_FAMILIES.values()) == AXIS_DOCUMENTS
+    everything = documents()
+    for family, count in AXIS_FAMILIES.items():
+        assert sum(d.id.startswith(f"{family}:") for d in everything) == count, family
+    assert [d.id for d in everything[566:]] == [d.id for d in white_space_documents()]
+
+
+def test_the_no_break_space_and_tab_spellings_of_the_axis_hold_their_character() -> None:
+    """#1672: an editor that normalises white space cannot empty the axis unseen: a spelling named nbsp or tab holds it."""
+    axis = white_space_documents()
+    assert len(axis) == AXIS_DOCUMENTS
+    for doc in axis:
+        spelling = doc.id.split(":")[1]
+        assert ("\u00a0" in doc.text) == ("nbsp" in spelling), doc.id
+        assert ("\t" in doc.text) == ("tab" in spelling), doc.id
+    assert sum("nbsp" in d.id.split(":")[1] for d in axis) == 11 + 2 + 3 * 2
+
+
+def _squeezed(line: str) -> str:
+    return "".join(line.split())
+
+
+def test_a_closing_line_document_differs_from_its_base_document_in_that_line_only() -> None:
+    """#1672: `wsclose` respells the closing line of a fence and nothing else; the line after it is the same text."""
+    closers = [d for d in white_space_documents() if d.id.startswith("wsclose:")]
+    assert len(closers) == AXIS_FAMILIES["wsclose"]
+    for doc in closers:
+        container, name = doc.id.split(":")[1].split("_")[0], doc.id.split(":")[2]
+        base = CLOSER_BASES[container]
+        plain = [base + ln for ln in LEAVES[name]] + [base + "after text"]
+        lines = doc.text.split("\n")
+        assert lines[-1] == "" and len(lines) - 1 == len(plain), doc.id
+        closing = len(plain) - 2
+        assert lines[:closing] == plain[:closing], doc.id
+        assert lines[closing] != plain[closing], doc.id
+        assert _squeezed(lines[closing]) == _squeezed(plain[closing]), doc.id
+        assert lines[closing + 1] == plain[closing + 1], doc.id

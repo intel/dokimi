@@ -24,13 +24,13 @@ from typing import Callable, Iterable
 
 IGNORES_IT = " ignores it, so it is likely generated rather than tracked"  # ends the reason of a path a rule ignores
 
-def rule_of(seen: dict[str, str], why: str) -> str:
+def rule_of(seen: dict[str, str], why: str, marker: str = IGNORES_IT) -> str:
     """The rule ``seen`` recorded for the reason ``why``, or ``""`` when no rule made it unresolved.
 
-    The reason ends at ``IGNORES_IT`` (a note may follow). ``braces.combine`` may put an alternative before it
+    The reason ends at ``marker`` (a note may follow). ``braces.combine`` may put an alternative before it
     (``out/a.bin: tried ...``): that miss takes the longest recorded reason the text ends in after a ``": "``, one lookup per ``": "``.
     """
-    end = why[:why.find(IGNORES_IT) + len(IGNORES_IT)] if IGNORES_IT in why else ""
+    end = why[:why.find(marker) + len(marker)] if marker in why else ""
     if not end or end in seen:
         return seen.get(end, "")
     for at in (m.end() for m in re.finditer(": ", end)):  # the longest tail first, one lookup each
