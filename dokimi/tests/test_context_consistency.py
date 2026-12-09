@@ -152,6 +152,11 @@ def test_each_element_of_a_list_pattern_must_be_a_valid_regex_on_its_own(value):
 @pytest.mark.parametrize("value", [
     [r"(x)", r"(a)\1"], [r"(a)\1", "b"], [r"(?P<n>a)(?P=n)", "b"], [r"(a)(b)\2"], [r"(a)\1"],
     [r"(x)", r"(a)(?(1)b|c)"],
+    [r"(x)", r"(?# [)(a)\1"],
+    [r"(x)", "(?x:# [\n(a)\\1)"],
+    [r"(x)", r"(?x:(?-x:(a)#\1))"],
+    [r"(x)", r"(?x:\#(a)\1)"],
+    [r"(x)", r"(?x:[#](a)\1)"],
 ])
 def test_a_backreference_in_a_list_pattern_is_refused(value):
     """Joined, the elements get new group numbers: `(a)\\1` after `(x)` refers to `(x)`, so the alternation
@@ -179,6 +184,21 @@ def test_a_digit_that_is_not_a_backreference_is_allowed_in_a_list(element, text)
     c = parse_contract({"actions": {"test": {"tool": "Bash", "command": [element, "b"]}},
                         "rules": [{"requires": "test"}]})
     assert check_contract(_run("r", ("Bash", {"command": text})), c) == []
+
+
+@pytest.mark.parametrize("element, text", [
+    (r"(?# \1)a", "a"),
+    (r"(?# \) \1)a", "a"),
+    ("(?x:# \\1\n a)", "a"),
+    ("(?x:# comment\\\n\\1\n a)", "a"),
+    ("(?x:(?-x:a)# \\1\n b)", "ab"),
+    ("(?x:(?P<n>a)(?(n)b|c)# \\1\n)", "ab"),
+    (r"(?x:a)(?-i:#)b", "a#b"),
+])
+def test_a_list_pattern_ignores_references_in_regex_comments(element, text):
+    contract = parse_contract({"actions": {"test": {"command": [element, "z"]}}, "rules": []})
+    pattern = contract["actions"]["test"].patterns["command"]
+    assert pattern.fullmatch(text)
 
 
 def test_a_backreference_in_a_single_string_pattern_still_matches():

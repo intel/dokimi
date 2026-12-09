@@ -18,7 +18,22 @@ if TYPE_CHECKING:
     from dokimi.context.consistency import Event, Run
 
 _WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
-_NUMBERED_REFERENCE = re.compile(r"(?![0-7]{3})[1-9]")
+# The input is already compiled, so each token only needs to locate a reference or a scope boundary.
+_REGEX_TOKEN = re.compile(
+    r"""
+    (?P<numbered> \\ (?![0-7]{3}) [1-9] )
+    | (?P<named> \(\?P= )
+    | \(\?\# (?: \\[\s\S] | [^\\)] )* \)
+    | \[ \^? \]? (?: \\[\s\S] | [^\\\]] )* \]
+    | \\[\s\S]
+    | (?P<hash> \# )
+    | (?P<flags> \(\? (?P<enable>[aiLmsux]*) (?: - (?P<disable>[imsx]+) )? [):] )
+    | (?P<open> \(\?\( (?P<condition>[^)]+) \) | \( )
+    | (?P<close> \) )
+    """,
+    re.VERBOSE,
+)
+_VERBOSE_COMMENT_END = re.compile(r"(?<!\\)(?:\\\\)*\n")
 CHANGES = ("add", "modify")
 RULES = ("requires", "forbids", "before", "after_last", "last_ok")
 
@@ -75,31 +90,32 @@ def _names(value: Any, where: str) -> tuple[str, ...]:
 
 
 def _backreference_kind(source: str) -> str | None:
-    """The first group reference in a regex: "numbered" (`\\1`-`\\99` or `(?(1)...)`), "named" (`(?P=name)`), or None.
-    Skip escaped backslashes, three-digit octal escapes, and character classes, where `\\1` is also an octal escape."""
-    i, in_class = 0, False
-    while i < len(source):
-        c = source[i]
-        if c == "\\":
-            if not in_class and _NUMBERED_REFERENCE.match(source, i + 1):
+    """Find the first reference in a valid regex, skipping escaped text, classes and comments."""
+    verbose = [False]
+    offset = 0
+    while match := _REGEX_TOKEN.search(source, offset):
+        offset = match.end()
+        token = match.lastgroup
+        if token in ("numbered", "named"):
+            return token
+        if token == "hash" and verbose[-1]:
+            newline = _VERBOSE_COMMENT_END.search(source, offset)
+            if newline is None:
+                break
+            offset = newline.end()
+        elif token == "flags":
+            active = (verbose[-1] or "x" in match["enable"]) and "x" not in (match["disable"] or "")
+            if match[0].endswith(":"):
+                verbose.append(active)
+            else:
+                verbose[-1] = active
+        elif token == "open":
+            condition = match["condition"]
+            if condition and not condition.isidentifier():
                 return "numbered"
-            i += 2
-        elif in_class:
-            in_class = c != "]"
-            i += 1
-        elif c == "[":
-            in_class = True
-            i += 1
-            if source.startswith("^", i):
-                i += 1
-            if source.startswith("]", i):  # a `]` first in the class is a literal
-                i += 1
-        elif source.startswith("(?P=", i):
-            return "named"
-        elif source.startswith("(?(", i) and source[i + 3:i + 4].isdigit():
-            return "numbered"
-        else:
-            i += 1
+            verbose.append(verbose[-1])
+        elif token == "close":
+            verbose.pop()
     return None
 
 

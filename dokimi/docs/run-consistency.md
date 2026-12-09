@@ -161,7 +161,8 @@ list element cannot refer to a group of another element. A list element also can
 carry a backreference (`\1`-`\99`, `(?P=name)` or `(?(1)...)`). Joined, a group number
 shifts, so `(a)\1` after `(x)` would refer to `(x)`. A name does not shift, but a
 `(?P=name)` is refused too: it goes wrong when its group is in another element or
-another element reuses the name. A single string keeps its backreferences.
+another element reuses the name. Text in `(?#...)` comments and active verbose-mode
+comments is ignored. A single string keeps its backreferences.
 
 ### Added files and changed files
 
