@@ -365,6 +365,9 @@ _DROP_SKIP = ("`+inf` limit skips that grade for finite drops: detect_regression
               "\"Callers can use ``+inf`` to skip the grade for finite drops\"")
 
 
+_NO_SCORE_GUARDS = {f"value:{name}": _read_as_no_score(number) for name, number in SPELLINGS.items()}
+
+
 def _entries() -> list[Entry]:
     refuse = (InputError,)
     plus_inf_value = {"value:+inf": _PLUS_INF_FLOOR}
@@ -386,17 +389,16 @@ def _entries() -> list[Entry]:
               _trust("min_questions", lambda v: _rows(n=int(v)), "min_questions"), 20, 5, 10, value_side=False,
               checks=("min_questions",)),
         Entry("trust.zero_score_fraction", "dokimi.gate.trust_gate.evaluate_trust, zero_score_fraction", "ceiling",
-              _trust("zero_score_fraction", lambda v: _rows(with_s=v), "max_zero_fraction"), 70.0, 0.0, 0.2,
-              checks=("zero_score_fraction",)),
+              _trust("zero_score_fraction", _every_second, "max_zero_fraction"), 70.0, 0.0, 0.2,
+              checks=("zero_score_fraction",), guards=_NO_SCORE_GUARDS),
         Entry("trust.min_with_docs_avg", "dokimi.gate.trust_gate.evaluate_trust, min_with_docs_avg", "floor",
-              _trust("min_with_docs_avg", lambda v: _rows(with_s=v), "min_with_docs_avg"), 70.0, 10.0, 30.0,
-              checks=("min_with_docs_avg",)),
+              _trust("min_with_docs_avg", _every_second, "min_with_docs_avg"), 70.0, 10.0, 50.0,
+              checks=("min_with_docs_avg",), guards=_NO_SCORE_GUARDS),
         Entry("trust.min_delta", "dokimi.gate.trust_gate.evaluate_trust, min_delta", "floor",
-              _trust("min_delta", lambda v: _rows(with_s=v, without_s=50.0), "min_delta"), 70.0, 20.0, -5.0,
-              checks=("min_delta",)),
+              _trust("min_delta", _every_second, "min_delta"), 70.0, 0.0, -5.0,
+              checks=("min_delta",), guards=_NO_SCORE_GUARDS),
         Entry("trust.score_cv", "dokimi.gate.trust_gate.evaluate_trust, score_cv", "ceiling",
-              _trust("score_cv", _every_second, "max_cv"), 70.0, 5.0, 0.6, checks=("score_cv",),
-              guards={f"value:{name}": _read_as_no_score(number) for name, number in SPELLINGS.items()}),
+              _trust("score_cv", _every_second, "max_cv"), 70.0, 5.0, 0.6, checks=("score_cv",), guards=_NO_SCORE_GUARDS),
         Entry("trust.inter_rater_agreement", "dokimi.gate.trust_gate.evaluate_trust, inter_rater_agreement", "floor",
               _trust("inter_rater_agreement", lambda v: _rows(agree=v), "min_agreement"), 0.9, 0.1, 0.5,
               checks=("inter_rater_agreement",)),

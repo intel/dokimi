@@ -23,6 +23,15 @@ novelty.min_conflict_coverage | threshold:nan | bug: #1816, a NaN floor is never
 trust.score_cv | value:nan | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
 trust.score_cv | value:+inf | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
 trust.score_cv | value:-inf | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.zero_score_fraction | value:nan | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.zero_score_fraction | value:+inf | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.zero_score_fraction | value:-inf | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.min_with_docs_avg | value:nan | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.min_with_docs_avg | value:+inf | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.min_with_docs_avg | value:-inf | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.min_delta | value:nan | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.min_delta | value:+inf | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
+trust.min_delta | value:-inf | guarded upstream: records reads an aggregate that is not finite as no score, so evaluate_trust leaves that row out of every score check and judges the others
 novelty.added_floor | value:+inf | guarded upstream: novelty.v1 gives paired.*.added a maximum of 1, which validate_artifact (load_artifact) refuses
 novelty.probe_kind_agreement | value:+inf | guarded upstream: novelty.v1 gives agreement a maximum of 1, which validate_artifact (load_artifact) refuses
 novelty.span_citations_confirmed | value:+inf | guarded upstream: novelty.v1 gives frac_located a maximum of 1, which validate_artifact (load_artifact) refuses
