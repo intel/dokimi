@@ -448,10 +448,17 @@ def copy_tree(dest: Path) -> None:
             shutil.copy2(src, target)
 
 
+# The plugins pyproject's options need and hypothesis's (loaded before hypothesis is), in file order: autoloading every
+# installed one costs ~0.15 s a start (#1596). A flag, since PYTEST_DISABLE_PLUGIN_AUTOLOAD would reach a test's own pytest.
+PLUGINS = ["--disable-plugin-autoload", "-p", "pytest_socket", "-p", "pytest_timeout", "-p", "_hypothesis_pytestplugin",
+           "-p", "no:randomly"]
+
+
 def _pytest(
     cwd: Path, args: list[str], timeout: float, env: dict[str, str] | None = None
 ) -> tuple[int, str]:
-    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-o", "console_output_style=classic", *args]
+    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *PLUGINS, "-o", "console_output_style=classic",
+           *args]
     # process.run kills the whole process tree on exit or timeout: no test's child outlives its mutant.
     # capture_limit=None: the coverage pass parses every FAILED/PASSED line, a truncated summary would lose some.
     done = process.run(cmd, timeout=timeout, env=process.Env.inherit(env), cwd=cwd, capture_limit=None)
@@ -519,7 +526,8 @@ def covering_tests(
             return by_file, failing, tests[i:]
         data_file.unlink(missing_ok=True)
         rc, log = _pytest(
-            work / "dokimi", ["-rfEp", "--cov=dokimi", "--cov-context=test", "--cov-report=", test], left,
+            work / "dokimi",
+            ["-rfEp", "-p", "pytest_cov.plugin", "--cov=dokimi", "--cov-context=test", "--cov-report=", test], left,
             # -rp lists PASSED ids too (without the captured output of passing tests): a test that reads an import-time value has no context on the file's lines.
             # sys.monitoring (the default core on 3.14+) records no per-test contexts.
             env={"COVERAGE_CORE": "ctrace"},
