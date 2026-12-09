@@ -177,6 +177,7 @@ Rules:
 
 - Every path is relative to the repository root.
 - A glob of `guidance.globs`, `guidance.also_scan` and `useful.edit` is matched by `match_glob`: `*` and `?` stay inside one path segment, `**/` matches zero or more directories, and a `{a,b}` brace lists alternatives (`**/{AGENTS,CLAUDE}.md`, `src/a.{h,cpp}`; a nested brace and an empty alternative `a{,b}` too). A brace with no comma (`{b}`) or no closing `}` is literal. A glob that would spell more than 16 alternatives reads each such brace as `*`.
+- `guidance.instructions: all` adds every instruction file `repo inspect` lists (`dokimi.repos.instruction_rules.RULES`: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, skills, Copilot, Cursor, Windsurf, Cline and Roo Code files), minus the local-private ones (`CLAUDE.local.md`), as plain globs after `globs`. `globs` may then be omitted; a manifest with neither is refused. On a manifest that also runs tasks the expanded globs are the guidance globs of `repo run` as well (§3, §4.1). The expanded globs give no "matches no file" warning for a kind the tree lacks, and a tree with none of them is still incomplete (`no guidance file to scan`).
 - `eval_dir` and `tasks` come together or not at all, and `entry_points` needs both. Without
   them the manifest is *guidance-only*: `scan` and `reach` run on it and `validate` checks its
   globs, while `eval check` and `run` refuse it. `entry_points` may be left out when every
@@ -353,7 +354,11 @@ Every `guidance:*` arm is made by the framework from `guidance.globs`, the
 harness profile and the source's own history; a repository supplies no arm
 content. The globs are matched against the files the workspace holds after
 step 4, not against git's index: a file a setup patch adds is matched, and one
-it deletes is not.
+it deletes is not. With `guidance.instructions: all` the expanded instruction
+globs are in this list too (`RepoManifest.guidance_globs`), so every reader of it sees them:
+the `guidance:*` arms take out or put back the files they match (a `SKILL.md`
+too, while the skill's scripts stay), `guidance_read` and `guidance_searched`
+count them (§4.1), and a `patch:` arm's `arm_patch.added` leaves them out.
 
 - `none` deletes every file the globs match and every overlay
   `AGENTS.<agent>.md`, which is matched by its name, not by the globs; `as-skill`
@@ -1009,7 +1014,9 @@ strings that the agent's final answer must contain; `oracle_answer` is the answe
 a workspace-relative glob that must match a regular file that resolves inside the run directory. The grader checks
 `artifact` and `root_cause` before the framework restores the staged paths. Before the oracle
 runs, the host applies `oracle_patch` with `git apply`, or reverses the `setup_patch` files when there is none; a
-patch that does not apply fails the oracle.
+patch that does not apply fails the oracle. A workspace directory that `artifact` has to list and that cannot be
+listed leaves the run not graded (`pass: null`, the error `cannot list <dir>: <reason>` in `grade.json`), where it
+would read as a missing artifact.
 
 `dokimi:mutation` grades a test-writing task: the agent's tests must pass on the pristine library and fail on
 each seeded bug (`mutants`). The agent's final answer ends with a fenced block `{"targets": [...]}`. The host
@@ -1024,7 +1031,9 @@ apply is an error in the task. Applicability is checked once the targets pass on
 `eval check` requires at least one mutant patch and reference files under `oracle/`. A mutant that
 does not build is a `build_error`, and one whose test run exits 3 is killed. An unsuccessful apply or
 revert ends the sequence and leaves the grade incomplete. Zero applicable mutants never
-pass. The oracle copies `oracle/` into the workspace and answers with `oracle_targets`.
+pass. The oracle copies `oracle/` into the workspace and answers with `oracle_targets`. A directory under `oracle/`
+that cannot be listed makes the oracle fail with `cannot list <dir>: <reason>`, and a `mutants/` directory that cannot be
+listed is a task error with the same text (`task <id>: cannot list <dir>: <reason>`), neither read as no files.
 
 ### 4.6 Replay tasks from review threads
 
@@ -1565,6 +1574,13 @@ args_if_present:                     # argv added after the "{tools}" element wh
   `repo run` ends it with `✗` and exit 1)
   if a `config_files` name is `.` or `..`, a value uses another placeholder, or
   a value holds a lone surrogate (a `"\ud800"` escape), which no file can hold.
+  A value that uses `{config_dir}` is refused when the run writes it: if the
+  `--work-dir` of `repo reach` or `repo skill-reach` has a name that is not
+  UTF-8, the file would hold a lone surrogate, so the command exits 2 naming the
+  config file, the placeholder and the directory, after the version command and
+  before the sign-in call and any scenario. Pass a `--work-dir` whose name is
+  valid UTF-8; a profile with no placeholder in `config_files` (every built-in
+  one) takes any name.
 - Optional `delegation.none` maps a tool mode to the arguments `repo run
   --delegation none` uses instead, so the agent cannot start a subagent. It
   is an allow-list: list every tool mode the run may use (for `none` and
@@ -1597,7 +1613,10 @@ args_if_present:                     # argv added after the "{tools}" element wh
   commands that only print files (`cat`, `head`, `tail`, `sed -n`, `nl`);
   Copilot's shell commands and Claude Code's Bash calls give them too.
   Neither Codex nor Copilot reports a cost: `cost_usd` is `null` and a batch
-  budget counts each cell's cap.
+  budget counts each cell's cap. A `total_cost_usd` that Claude Code reports as
+  anything but a finite number of 0 or more (`NaN`, an infinity, a negative
+  number, a string) is unknown too: `cost_usd` is `null`, `trace_errors` names
+  the value, and the batch budget counts the cell's cap.
 - `bin_companions` names files the executable starts from its own directory.
   `repo run` mounts the executable alone at `/eval/harness/<name>`, so each
   companion is mounted read-only beside it, from the directory of the file
@@ -1760,7 +1779,8 @@ or not writable, and a write the workspace refuses (a full disk), stop a dry
 run and a run alike with a `✗` line naming the directory and exit 1.
 
 Output: `<out>/reach.json` and `<out>/traces/` (raw stdout and `events.jsonl`
-per scenario).
+per scenario). A `traces/` that cannot be listed stops the run before the first
+scenario with a `✗ cannot list <out>/traces: ...` line and exit 1.
 
 - `findings` in `reach.json`, printed under the matrix as `Findings`: each
   probed file set against the profile's declared loading rules (the start-up
@@ -1829,9 +1849,70 @@ per scenario).
       no shell: the scripts venv, virtualenv and uv write set variables and
       `PATH` and run no `cd`. Any other `source` (`source env.sh`, a computed
       `source $V/bin/activate`, `bin/activate.fish`) may;
+    - `held`: not reported, and an `@` import from outside the scenario's
+      working directory that the harness holds until a one-time per-project
+      approval (Claude Code's external imports). Only for a profile that
+      declares `external_import_approval`, and only when the run did not give
+      the approval: a `not_loaded` cell becomes `held` when a file that loaded
+      in that scenario (or a held file) imports it and the file lies outside
+      the cwd (a held file's own imports are held wherever they lie, but only
+      along the route that crossed the gate). Imports are followed as `repo
+      budget` follows them: only for a profile with an import syntax
+      (`guidance.imports`), each `@path` relative to the path the importing
+      file was read at (a link's own folder for a link), no more than
+      `guidance.import_max_depth` hops from a guidance file loaded in the cwd,
+      its ancestors or the read path, and only through `loaded` or `truncated`
+      files: a `fetched` file was read with a tool, which follows no import.
+      Held is decided per rep, before the `--reps` vote.
+      A profile with the gate needs `config_dir_env` (the approval is written
+      into the per-run config dir), and the approval file may not lie under a
+      `config_files` name nor be the login file `--carry-login` copies (in any
+      letter case); a `config_files` entry at the approval file must be a JSON
+      object. A probed file that imports a path outside the repository
+      (absolute, `~` or escaping) refuses the flag, dry run included: approved,
+      the harness would read that host file.
+      `--approve-external-imports` writes the profile's per-project flags into
+      each scenario's config directory for the workspace and the cwd (merged
+      into that file when a profile config file has the same name), so both
+      states can be measured; `external_imports_approved` records which. A
+      receipt reads a held cell `unknown`, with an `unknowns` line naming it;
     - `not_loaded`;
     - `error`: the scenario produced no usable answer: no answer, a non-zero
       exit, or an error result.
+- With `--reps N` (N > 1) each scenario runs N times, each with its own
+  config directory and traces (`NN-<id>-rK.*`). A record's `class` is the
+  majority of its reps; `reps` lists each rep's class and `agreement` the share
+  of usable reps that gave the voted class. An errored rep does not vote (all
+  errored: `error`); a tie goes to the class seen first. The scenario row sums
+  the cost, keeps every rep's row under `reps`, and errs only when every rep
+  did; its `prose` and shadow vote come from the `--reps` runs only, not from
+  `--confirm-surprises` runs. `--from` refuses a scenario `reps` that is not a
+  list of rows. The payload carries `reps`, and the matrix prints a `split:` line for
+  each cell whose reps disagreed and an `error in <id> rep K/N` line for each
+  errored rep of a scenario that still had a usable one. `--dry-run` prints
+  `reps` and `calls` (planned runs times reps), and with `--confirm-surprises`
+  `max_calls`.
+- With `--confirm-surprises` (profiles whose `guidance.resolution` starts from
+  the cwd's ancestors: claude-code, codex) a cell that contradicts the
+  declared rules is a surprise: a `truncated` cell (unless the files loaded or
+  truncated in that scenario, tool reads aside, together exceed the profile's
+  `guidance.max_bytes`, Codex's 32 KiB for the joined chain), or a `loaded`
+  file with a path named like the harness's guidance (the file or one of its
+  links; a file with no such path is not judged) none of which lies in the cwd, an
+  ancestor of it or on the path to the file the scenario read (a `CLAUDE.md`
+  in a `.claude` folder counts as its parent folder's), and that the harness
+  did not reach as an import in that scenario, by the walk `held` uses from
+  a guidance file loaded there, in a rep where the file itself loaded (no
+  import counts for a profile without an import syntax).
+  Each scenario holding one runs 2 more times; only its surprising cells are
+  voted again over every rep and marked `confirmed`, the others keep their
+  first vote. The payload carries `confirm_surprises: 2`. `--max-usd-per-cell`
+  caps each harness call for a profile that passes `{budget}` (claude-code;
+  codex and copilot take no cap, and the run's first line says so), so a
+  confirmed scenario may cost `--reps` + 2 times it; the first line counts
+  those calls. A confirmed `not_loaded` cell of a scenario whose confirmation
+  run answered in prose is no finding, and the matrix warns of it. `run_reach` makes the option
+  checks the CLI makes, before it builds the workspace.
 
 - A model can miscopy a token (`RC FD1CA3`, `RC3E71A` for `RCB3E71A`, leading
   characters dropped). A miscopy that is one edit from exactly one unreported
@@ -1918,7 +1999,7 @@ hold, and the receipt describes the tree as committed. Their results stay in
 | `sha256` | the text dokimi reads (LF-normalised UTF-8) | null when the file is not readable as text |
 | `scope` | path | `repo` for a root-level file and for `.claude/CLAUDE.md` and `.claude/AGENTS.md` only; `subtree` for a nested AGENTS.md, CLAUDE.md or CLAUDE.local.md (`.claude/CLAUDE.local.md` included); else `unknown` (a skill, for one) |
 | `expected` | budget `when` | see the table below |
-| `observed` | reach class | `loaded` → loaded, `fetched` → fetched, `not_loaded` → not_loaded, `truncated` and `error` → unknown |
+| `observed` | reach class | `loaded` → loaded, `fetched` → fetched, `not_loaded` → not_loaded, `truncated`, `held` and `error` → unknown |
 | `observation_method` | | `unknown` for every source: the thread vocabulary's method, since no runtime event, prompt capture or hook backs the probe |
 | `dokimi_method` | | `marker_self_report` for a source the probe recorded; null for a start-up file budget found and reach did not probe |
 | `states.accessed` | the harness's read events | `true` if the trace has a read event of the file, neither denied nor failed (a read tool, or a shell read §7 lists, under all three harnesses); for a probed source `false` with tools off, else `unknown`; always `unknown` for a start-up file budget found and reach did not probe |
@@ -2345,6 +2426,9 @@ read or listed (a directory above it cannot be searched), a Bazel build input (`
 cannot be read, or no guidance file matched
 (`incomplete`). A glob that matches nothing
 does not fail the gate, so a file the gate must see belongs in `also_scan`.
+A tracked instruction file that `repo inspect` lists and no guidance glob or `also_scan` entry matches (local-private
+`CLAUDE.local.md` excepted, and a link to a scanned file, `CLAUDE.md -> AGENTS.md`) is one more warning, `instruction file not scanned: <path> (<harnesses>)`, in tree order
+after the coverage warnings. It changes no count and is no reason for `incomplete`, so `--fail-on fail` exits as before.
 With `--json`, a scan that passes `--fail-on fail` carries `verdict: pass` on the
 document and on every guidance-file subject, so `report summary` reads `pass`; a scan
 without the flag has `verdict: null` and reads `report_only`, and a failed gate keeps
@@ -3133,8 +3217,8 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
 
 - `validate` runs `eval check --schema-only` and gates the other two jobs; `scan` runs `repo scan`
   (report only by default; `scan-fail-on: fail` passes `--fail-on fail`, so a failed claim or an incomplete scan fails the job after the summary and the artifact are written, and an unresolved claim never does. A gate that passes carries `verdict: pass`, so the summary reads `pass` instead of `report_only`. Report: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary, the
-  `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding and an unresolved one an `info` finding,
-  so `--format annotations` emits it as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
+  `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding (an `error` finding under `--fail-on fail`, unless the baseline holds it, then `info`; `--format annotations` emits it as `::error file=...,line=...` and `--format sarif` as `error`) and an unresolved one an `info` finding,
+  so `--format annotations` emits an unresolved claim as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
   a claim `unresolved_ignored` by `scan.toml` (`.github/dokimi/` or `.dokimi/`) is no finding, and an unused or redundant `[[ignore]]` entry is an `info` finding); `tasks-check` runs `eval check`
   for each selected task in a job of its own (docker; the image is built from the
   manifest's Dockerfile), and uploads `check.json` and the grade logs. If the job is
@@ -3276,8 +3360,7 @@ python cli.py repo inspect <source> [--index index.scip] [--out environment.json
 `--manifest-file <local.yaml>` on `validate`, `scan` and `reach` reads the manifest
 from outside the tree, for a repository that has not added it yet. `scan` and `reach`
 need only `guidance`; given neither a manifest in the tree nor `--manifest-file`, they
-check the default globs `**/AGENTS.md`, `**/CLAUDE.md`, `.github/copilot-instructions.md`
-and `.github/instructions/*.md`, and say so on stderr. There `scan` also checks the
+check the default, `guidance: {instructions: all}` (every instruction file `repo inspect` lists), and say so on stderr. There `scan` also checks the
 Markdown files Claude Code loads with them, which `repo budget` lists as `rule` and
 `import` for the `claude-code` profile: `.claude/rules/**/*.md` and the files a CLAUDE.md
 `@` import chain reaches. It also checks a committed `CLAUDE.local.md` that nothing imports (a gitignored one is not

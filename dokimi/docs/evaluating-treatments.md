@@ -424,6 +424,28 @@ artifact per cell, a `matrix_rollup.v1` JSON/Markdown report, and paired
   copy of `skills/`) is offered once. Questions that carry `expected_skill` are scored
   on the skill loaded first; see
   [Skill selection](#skill-selection-does-the-agent-load-the-right-skill).
+- **`code-mode:<spec>`** — the inner arm's tools, offered through one `run_code`
+  tool instead of directly. The model writes Python; inside it each tool is a function
+  (`echo(x=...)`, or `call_tool(name, ...)`), and only what the code prints goes back to
+  the model. The inner `<spec>` must offer tools (`agent`, `skill-agent`, `skill-catalog`,
+  or a `+` combination that includes one); any other spec is refused. Budgets are fixed in
+  `CodeLimits`: 20 s per snippet, 50 inner calls, 4000 characters of output, 30 s CPU,
+  1 GiB memory. The snippet runs in a fresh `python -I` child with an empty environment
+  and a temporary working directory. Inner calls are recorded with `via: "code"`, and
+  `reached_model` says whether the result text was in what the model saw. Counts are over
+  the inner calls: `run_code` itself is not a tool call, and a skill read in code counts as
+  loaded only when its text appears in the snippet's retained output (its first 60
+  characters are matched). A timed-out snippet returns the output captured before
+  it was stopped. An inner call already running at the time limit finishes before the
+  run returns, so a snippet can run past 20 s. The local tool bridge
+  admits eight simultaneous requests with a 1 MiB body limit per request. Linux Landlock
+  restricts ordinary filesystem writes and entry changes to the temporary directory.
+  Code Mode requires Linux x86-64 or ARM64 with Landlock ABI 3 or later. The arm
+  probes this requirement and its process limits before asking any questions. The child
+  retains host filesystem read and network access, so run Code Mode in an externally
+  isolated environment and use read-only tools.
+  `code-mode:` must lead the spec and wraps the whole rest of it, so it cannot be
+  combined with `+`.
 - **`<spec1>+<spec2>`** — combined treatment. Merges multiple treatments into a
   single arm by concatenating their contexts. Example:
   `docs+skill:<content-checkout>/skills/onetbb-quickstart`
@@ -439,7 +461,7 @@ report and `--baseline-arm` use arm *names*: `docs:<source>` is named `docs`,
 `skill:` and `skill-agent:` arms are named after the content they load —
 `profile:<frontmatter id>`, `skill:<skill name>`, `skill_agent:<skill name>` (note
 the underscore); a `skill-catalog:<dir>` arm is named `skill_catalog:<dir>`, after
-its argument, so two catalogs of one size can run side by side. A combined arm is named by joining its parts' names with `+`.
+its argument, so two catalogs of one size can run side by side. A combined arm is named by joining its parts' names with `+`. A `code-mode:<spec>` arm is named `code_mode:<inner arm name>`.
 The grammar lives in
 [`treatments/specs.py`](../dokimi/treatments/specs.py).
 

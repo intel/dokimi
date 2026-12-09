@@ -32,7 +32,7 @@ from typing import Any
 from dokimi.eval.correlation import pearson
 from dokimi.files import InputError
 from .atoms import Atom
-from .client import LLMClient, SpendCapReached, parse_json_object, same_client
+from .client import EmptyReply, LLMClient, SpendCapReached, note_failed_call, parse_json_object, same_client
 from .controls import (REPEAT_ARM, clustered_ci, control_fields, reversal_by_arm,
                        reversal_paired)
 from .panel_grade import check_judges, grade_panel
@@ -186,6 +186,8 @@ class MeasureResult:
     # The probes answered, kept so a second judge can regrade a subset (``judge2``).
     probes: list[Probe] = field(default_factory=list)
     judges: tuple[str, ...] = ()  # configured judges, judge first (a stopped panel may not vote all)
+    #: ``answer call: Type: message`` or ``grade call: ...`` per call that raised; in memory only, like ``ProbeSet``'s.
+    failed_calls: list[str] = field(default_factory=list)
 
     def paired(self, scoring: str) -> dict:
         """The 2×2 for one scoring (see :func:`paired_outcomes`)."""
@@ -378,9 +380,11 @@ def run_measurement(
 
     stops: list[SpendCapReached] = []
     ungraded: list[ProbeRun] = []
+    failed_by_job: dict[int, list[str]] = {id(job): [] for job in jobs}  # joined in job order, not timing's
 
     def one(job: tuple[Probe, str]) -> ProbeRun:
         probe, arm = job
+        failed = failed_by_job[id(job)]
         by_judge: dict[str, str] | None = None
         answered = True
         try:
@@ -392,13 +396,15 @@ def run_measurement(
             return _unpriced_answer_run(probe, arm, exc, stops, ungraded)
         except Exception as exc:  # noqa: BLE001 - a provider failure is a missing datum, not a wrong answer
             stop_if_run_wide(exc)  # but one every later call meets stops the measurement (#708)
+            note_failed_call(failed, "answer call", exc)
             response, confidence = f"<error: {exc}>", None
             verdict = ERRORED
             answered = False
         else:
             try:
                 verdict, by_judge = grade_panel(
-                    lambda m: _grade_unless_stopped(stops, probe, response, m), judges, aggregate, ERRORED)
+                    lambda m: _grade_unless_stopped(stops, probe, response, m, failed),
+                    judges, aggregate, ERRORED)
             except SpendCapReached as exc:
                 return _capped_grade_run(probe, arm, response, confidence, exc, stops, ungraded)
         run = ProbeRun(
@@ -423,7 +429,8 @@ def run_measurement(
     stop = (stops[0].reason, str(stops[0])) if stops else None
     return MeasureResult(runs=runs, arms=tuple(arms), with_arm="full",
                          not_run=len(jobs) - len(runs), ungraded=len(ungraded), stop=stop,
-                         probes=list(probes), judges=tuple(j.model for j in judges))
+                         probes=list(probes), judges=tuple(j.model for j in judges),
+                         failed_calls=[msg for job in jobs for msg in failed_by_job[id(job)]])
 
 
 def _held_permanent_stop(stops: list[SpendCapReached]) -> SpendCapReached | None:
@@ -431,12 +438,13 @@ def _held_permanent_stop(stops: list[SpendCapReached]) -> SpendCapReached | None
     return next((held for held in stops if held.reason == PERMANENT_REASON), None)
 
 
-def _grade_unless_stopped(stops: list[SpendCapReached], probe: Probe, response: str, judge: LLMClient) -> str:
+def _grade_unless_stopped(stops: list[SpendCapReached], probe: Probe, response: str, judge: LLMClient,
+                          failed: list[str]) -> str:
     """:func:`_grade`, unless another worker met a run-wide error while this answer was in flight:
     then that stop is raised and the caller keeps the answer ungraded, with no more judge calls (#708)."""
     if (held := _held_permanent_stop(stops)) is not None:
         raise held
-    return _grade(probe, response, judge)
+    return _grade(probe, response, judge, failed)
 
 
 def _not_after_permanent_stop(stops: list[SpendCapReached], job: Callable[[Any], Any]) -> Callable[[Any], Any]:
@@ -539,7 +547,7 @@ def _answer(
     if not reply.strip():
         # No answer is no datum: graded, it would read as a wrong one. A reasoning model
         # that spends its output ceiling before answering returns this.
-        raise ValueError("the answerer returned an empty reply; raise --max-output-tokens")
+        raise EmptyReply("the answerer returned an empty reply; raise --max-output-tokens")
     return reply, _parse_confidence(reply)
 
 
@@ -555,12 +563,13 @@ def _is_complete_answer(reply: str) -> bool:
     return isinstance(reply, str) and bool(reply.strip()) and _parse_confidence(reply) is not None
 
 
-def _grade(probe: Probe, response: str, judge: LLMClient) -> str:
+def _grade(probe: Probe, response: str, judge: LLMClient, failed: list[str] | None = None) -> str:
     """The judge's verdict, or ``ERRORED`` when its reply names none.
 
     A named verdict outside the scale is read as ``wrong_other``, as before; a reply with
     no verdict at all (``{"verdict": null}``, no key, an empty string) is a failed grade,
-    so the pair is dropped rather than scored wrong. Neither is cached.
+    so the pair is dropped rather than scored wrong. Neither is cached. A call that raised
+    is ``ERRORED`` too, and is added to ``failed`` when given (a reply that did not parse is not).
     """
     template = _JUDGE_REFUSAL_PROMPT if probe.expect_refusal else _JUDGE_PROMPT
     prompt = template.format(
@@ -568,8 +577,9 @@ def _grade(probe: Probe, response: str, judge: LLMClient) -> str:
     )
     try:
         raw = judge.json_object(prompt, usable=_names_a_verdict).get("verdict")
-    except Exception:  # noqa: BLE001 - a failed judge call is the ERRORED verdict, not a wrong one
+    except Exception as exc:  # noqa: BLE001 - a failed judge call is the ERRORED verdict, not a wrong one
         stop_if_run_wide()  # raises a permanent stop; any other failure is an ERRORED grade
+        note_failed_call(failed, "grade call", exc)
         return ERRORED
     verdict = raw.strip() if isinstance(raw, str) else ""
     if not verdict:

@@ -185,6 +185,20 @@ CI additionally holds a PR to:
   Python, shell, YAML or TOML file, a Makefile or a Dockerfile fails once the PR adds
   or edits a line in it, so shorten an old block when you edit it. Keep the reason,
   and link an issue or PR for the backstory.
+- **Fix notice** (#1707) — `python scripts/fix_notice.py --base <remote>/main`. On a PR
+  whose title (or, with none, first commit) starts with `fix`, it blames the package lines
+  the PR deletes or rewrites at the merge base. It speaks when the commit that wrote most
+  of them is a fix of the last 14 days and wrote 3 or more: "This PR rewrites 12 lines
+  that #A wrote 3 days ago". It warns, in the job summary and as a notice, and a notice never
+  fails the job (exit 0); exit 2 is a usage error or a base ref git does not know, and fails it;
+  `make ci-local` runs it as `ci.yml:static / Fix notice`. In CI it reads the title the PR has when
+  the run starts and dates the earlier fix against the PR's own head commit, not the merge commit;
+  `ci.yml` does not run on a title edit, so a PR renamed to a fix gets the notice at its next push,
+  reopen or label change. Then name the kind of
+  input your bug belongs to, test the other members of that kind at the code you change,
+  and list the shapes you test and those you leave out, with a reason, in the description.
+  When the class was fixed before, add the class check with a baseline of the remaining
+  sites, or say why no check fits.
 
 **pre-commit.** `.pre-commit-config.yaml` at the repo root runs the fast
 offline checks on the files a commit stages: `ruff check` (the version and

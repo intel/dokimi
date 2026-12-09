@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from dokimi import process
@@ -56,10 +57,11 @@ def sign_in_failure(text: str) -> str | None:
 
 def check_signed_in(profile: HarnessProfile, env: process.Env, model: str, bin_path: str | None = None, *,
                     runner: process.Runner = process.run, timeout: int = TIMEOUT_SEC,
-                    cwd: Path | None = None) -> None:
+                    cwd: Path | None = None, on_cost: Callable[[float | None], None] | None = None) -> None:
     """Make one zero-tool call under ``env`` in ``cwd``; raise :class:`NotSignedIn` when it fails for want of a sign-in.
 
-    ``cwd`` is the run's own workspace: the caller's directory would let its project settings reach the call."""
+    ``cwd`` is the run's own workspace. ``on_cost`` receives the price of a started call, or ``None``
+    when the price is unknown."""
     if skipped():
         return
     tools = "none" if "none" in profile.tools else next(iter(profile.tools))  # the fewest tools the profile has
@@ -68,9 +70,13 @@ def check_signed_in(profile: HarnessProfile, env: process.Env, model: str, bin_p
         proc = runner(argv, env=env, timeout=timeout, cwd=cwd)
     except OSError:
         return  # a binary that cannot start is the version command's error to report
-    if proc.timed_out:
+    if proc.timed_out and on_cost is None:
         return
     transcript = convert(profile.trace, proc.stdout or "")
+    if on_cost is not None:
+        on_cost(transcript.cost_usd)
+    if proc.timed_out:
+        return
     if proc.returncode == 0 and not transcript.is_error and transcript.answer:
         return
     marker = sign_in_failure(f"{proc.stdout or ''}\n{proc.stderr or ''}\n{transcript.answer}")
@@ -80,7 +86,8 @@ def check_signed_in(profile: HarnessProfile, env: process.Env, model: str, bin_p
 
 
 def checked_version(profile: HarnessProfile, env: process.Env, model: str, bin_path: str | None = None,
-                    timeout_s: int = TIMEOUT_SEC, *, config_dir: Path, cwd: Path) -> str:
+                    timeout_s: int = TIMEOUT_SEC, *, config_dir: Path, cwd: Path,
+                    on_preflight_cost: Callable[[float | None], None] | None = None) -> str:
     """The harness version, then the sign-in preflight under the same environment: what a run checks first.
 
     The profile's ``config_files`` are written into ``config_dir`` (the one ``env`` points at) and the call
@@ -93,7 +100,8 @@ def checked_version(profile: HarnessProfile, env: process.Env, model: str, bin_p
         if not skipped():
             profile.write_config(config_dir,
                                  {"config_dir": config_dir.as_posix(), "support_dir": SUPPORT_HOST.as_posix()})
-        check_signed_in(profile, env, model, bin_path, timeout=min(TIMEOUT_SEC, timeout_s), cwd=cwd)
+        check_signed_in(profile, env, model, bin_path, timeout=min(TIMEOUT_SEC, timeout_s), cwd=cwd,
+                        on_cost=on_preflight_cost)
     finally:
         drop_login(profile, config_dir)
     return version

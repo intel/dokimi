@@ -876,7 +876,7 @@ Worth knowing before you read a suspiciously clean result:
 
 `eval tasks list` is the trap for an existing directory: an empty listing and a correct listing
 both exit 0, so an empty checkout looks like a correct one. A missing root is refused with exit 2,
-not a silent success. `eval tasks list --format localization` refuses an empty root with exit 2. The `coverage` matrix is explicit about it instead:
+not a silent success; a root that exists but cannot be listed is refused the same way (`Error: [Errno 13] Permission denied: '<path>'`, exit 2). `eval tasks list --format localization` refuses an empty root with exit 2. The `coverage` matrix is explicit about it instead:
 
 ```console
 $ python -m dokimi.coverage
@@ -886,7 +886,9 @@ Note: no --questions-root given; the awareness half is unresolved.
 ```
 
 Use `config_check` as the CI-friendly form of the same question; it validates
-the registries and, when given roots, the coverage contract:
+the registries and, when given roots, the coverage contract. A `--tasks-root` that cannot be listed
+is an input error for both commands (`Error: cannot list <dir>: <reason>`, exit 2), not a root with no
+tasks; `config_check` exits 1 for a drift:
 
 ```console
 $ python -m dokimi.config_check \

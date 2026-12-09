@@ -50,7 +50,7 @@ def cmd_tasks_list(args: argparse.Namespace) -> None:
     root = _tasks_root(args)
     try:
         tasks = discover_tasks(root)
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:  # no root given, or a root (or a task file) that cannot be read
         raise InputError(str(exc)) from exc
     for task in tasks:
         tags = task.metadata.get("tags") or []
@@ -259,7 +259,80 @@ def _print_null_check(output: dict) -> bool:
     return ok
 
 
+TASKS_RUN_KIND = "tasks run"  # the cli_output.v1 kind of this leaf
+
+
 def cmd_tasks_run(args: argparse.Namespace) -> None:
+    from dokimi import cli_output
+
+    result: dict = {}  # what the run produced, kept so a --json document can say what happened when it stops early
+    if not args.json:
+        _run_tasks(args, result)
+        return
+    try:
+        with cli_output.quiet_stdout():  # stdout holds only the one document; the run's own lines go to stderr
+            _run_tasks(args, result)
+    except InputError as exc:
+        if "output" in result:
+            _emit_tasks_document(args, result, complete=False, input_error=str(exc))
+        raise
+    except SystemExit as exc:  # the completion check or the null check exits 1 once the run's output is known
+        if "output" in result:
+            _emit_tasks_document(args, result, complete=False)
+        elif isinstance(exc.code, str):  # a preflight refusal (a missing bench or Compose): no output, one reason
+            cli_output.emit_leaf(TASKS_RUN_KIND, None, status="failed", reason=exc.code)
+        raise
+    _emit_tasks_document(args, result, complete=True)
+
+
+def _emit_tasks_document(args: argparse.Namespace, result: dict, *, complete: bool,
+                         input_error: str | None = None) -> None:
+    """The --json document: the run's output under data, its files under artifacts, its cost from the harness rows."""
+    from dokimi import cli_output
+
+    output = result["output"]
+    reason = input_error
+    error, next_steps = None, []
+    if input_error is not None:
+        error = cli_output.error_object("input", input_error)
+        next_steps = cli_output.input_help_steps(cli_output.input_help_argv(args))
+    elif not complete:
+        reason = "the run is incomplete or a null check failed; see stderr"
+    elif args.dry_run:
+        reason = "dry run: no model was called; the artifact and report were written"
+    cost = cli_output.cost_of() if args.dry_run else _tasks_cost(output, command_template=args.command_template)
+    cli_output.emit_leaf(TASKS_RUN_KIND, output, status="complete" if complete else "failed", reason=reason,
+                         cost=cost, artifacts=result.get("artifacts") or None, error=error, next_steps=next_steps)
+
+
+def _tasks_cost(output: dict, *, command_template: str | None):
+    """Sum the known spend and count model-backed cells, including custom command overrides."""
+    from dokimi import cli_output
+    from dokimi.harnesses.registry import is_model_free
+
+    per_harness = output["summary"]["per_harness"]
+    model_harnesses = {name for name in per_harness if command_template or not is_model_free(name)}
+    calls = sum(
+        1 for row in output["results"]
+        if row["harness"] in model_harnesses and (
+            command_template or not _refused_before_solve(row.get("metrics", {}))
+        )
+    )
+    if not calls:
+        return cli_output.cost_of()
+
+    rows = [row for name, row in per_harness.items() if name in model_harnesses]
+    spent = round(sum((row.get("cost", {}).get("total_cost_usd") or 0.0) for row in rows), 6)
+    priced = sum(row.get("cost", {}).get("cost_known_n", 0) for row in rows) == calls
+    return cli_output.cost_of(spent_usd=spent, calls=calls, priced=priced)
+
+
+def _refused_before_solve(metrics: dict) -> bool:
+    """Use explicit Docker phase evidence, retaining the legacy unresolved-env marker."""
+    return metrics.get("solver_started") is False or bool(metrics.get("unresolved_env"))
+
+
+def _run_tasks(args: argparse.Namespace, result: dict) -> None:
     from dokimi.harnesses import PreflightError, TaskSuiteRunner
 
     tasks = _select_tasks(args)
@@ -297,6 +370,8 @@ def cmd_tasks_run(args: argparse.Namespace) -> None:
     except PreflightError as exc:
         # A missing tool (bench, Compose v2): one line, not a traceback.
         raise SystemExit(f"Error: {exc}") from None
+    artifacts: dict[str, str] = {}
+    result.update(output=output, artifacts=artifacts)
 
     out_json = Path(args.out_json) if args.out_json else Path(args.output_dir) / "task_runs.json"
     from dokimi.artifacts import save_artifact
@@ -306,6 +381,7 @@ def cmd_tasks_run(args: argparse.Namespace) -> None:
     except OSError as exc:
         raise InputError(f"cannot write {out_json}: {exc}") from exc
     print(f"Saved task run artifact: {out_json}")
+    artifacts["task_runs"] = str(out_json)
 
     out_md = Path(args.out_md) if args.out_md else out_json.with_suffix(".md")
     from dokimi.commands._output import write_report_text
@@ -317,6 +393,7 @@ def cmd_tasks_run(args: argparse.Namespace) -> None:
     except OSError as exc:
         raise InputError(f"cannot write {out_md}: {exc} (the artifact is saved at {out_json})") from exc
     print(f"Saved task run report:   {out_md}")
+    artifacts["report"] = str(out_md)
 
     _print_summary(output)
     null_ok = _print_null_check(output) if "docker-null" in harnesses and not args.dry_run else True
@@ -415,4 +492,6 @@ def register(sub, positive_int, eval_sub) -> None:
     run_p.add_argument(
         "--dry-run", action="store_true", help="Build artifact without invoking agents"
     )
-    run_p.set_defaults(func=cmd_tasks_run)
+    cli_flags.add(run_p, "output", "--json", action="store_true",
+                  help="Print cli_output.v1 on stdout (the run's output under data)")
+    run_p.set_defaults(func=cmd_tasks_run, emits_cli_output=True, cli_kind=TASKS_RUN_KIND)
