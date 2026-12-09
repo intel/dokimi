@@ -19,7 +19,7 @@ from typing import Dict, List, Optional
 
 import yaml
 
-from dokimi.registry import lookup_key
+from dokimi.registry import ProductRegistry, lookup_key
 
 logger = logging.getLogger(__name__)
 
@@ -117,8 +117,6 @@ class IntentRegistry:
 
     def validate(self, product_registry=None) -> List[str]:
         """Return issues for product keys not present in the product registry."""
-        from dokimi.registry import ProductRegistry
-
         product_registry = product_registry or ProductRegistry()
         issues: List[str] = []
         for domain in self._domains.values():
