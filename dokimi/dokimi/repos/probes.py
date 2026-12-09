@@ -109,7 +109,7 @@ _ESC = {c: chr(0xE000 + i) for i, c in enumerate("|;&<>$`\\()")}  # stands for a
 _UNESC = {stand: c for c, stand in _ESC.items()} | {chr(ord(_ESC[c]) + 0x100): c for c in ";&|"}  # 0x100 more: the stand-in of ``;&|`` in double quotes, which a ``$( )`` there reads as live
 _ESCAPABLE = frozenset("\"'\\$`|;&<>()")  # a backslash before one of these, outside single quotes, is an escape
 _FD = "\ue0ff"  # stands for a file descriptor digit before a redirection, which is no word
-_MAX_NESTING = 100  # real scripts nest a few levels; each level rescans a text as long as the command, so a deeper nest costs more than it tells
+_MAX_NESTING = 500  # real scripts nest a few levels and 500 keeps every nesting main read that a real script could have; the limit makes a deeper one give up in well under a second, not after a slow descent to Python's recursion limit
 _PY_VALUE_OPTIONS = frozenset({"-W", "-X"})  # python's own options whose next word is their value
 
 Stage = tuple[str, tuple[str, ...]]  # a simple command's program (normalised) and its words
