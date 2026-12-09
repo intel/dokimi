@@ -302,6 +302,9 @@ def cmd_catalog_scan(args: argparse.Namespace) -> None:
     try:
         with os.scandir(root):  # a root that cannot be listed: Path.is_file() under it raises before Python 3.14
             pass
+        os.stat(root / "skills.yaml")  # a root that cannot be searched: listable, but its children cannot be statted
+    except FileNotFoundError:
+        pass
     except OSError as exc:
         raise InputError(f"cannot read --root {root}: {exc.strerror or exc}") from exc
     _check_scan_flags(args)

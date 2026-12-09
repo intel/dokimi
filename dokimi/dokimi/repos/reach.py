@@ -51,7 +51,7 @@ import shlex
 import shutil
 import tempfile
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -264,15 +264,15 @@ def _shadow_scenarios(files: list[str], shadow: Shadow | None) -> list[Scenario]
 
 
 def check_ancestors(workspace: Path, names: tuple[str, ...] = ANCESTOR_GUARD) -> None:
-    found = []
-    for parent in workspace.resolve().parents:
-        for name in names:
-            try:
-                if (parent / name).exists():
-                    found.append(str(parent / name))
-            except OSError as exc:
-                raise ReachError(f"cannot check {parent} for guidance files above the workspace: {exc}"
-                                 " (use a --work-dir under a directory you can read)") from exc
+    found, at = [], workspace
+    try:
+        for at in workspace.resolve().parents:
+            for name in names:
+                with suppress(FileNotFoundError, NotADirectoryError):  # Path.exists() hides a PermissionError from 3.14
+                    os.stat(at / name)
+                    found.append(str(at / name))
+    except OSError as exc:
+        raise ReachError(f"cannot check {at} for guidance files above the workspace: {exc} (use a --work-dir you can read)") from exc
     if found:
         raise ReachError("guidance files above the workspace would leak into every scenario: "
                          + ", ".join(found) + " (use --work-dir outside that tree)")

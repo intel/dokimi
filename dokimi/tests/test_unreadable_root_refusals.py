@@ -19,12 +19,12 @@ from tests.cli_refusal import refusal
 pytestmark = pytest.mark.skipif(not MODES_ENFORCED, reason="mode bits are not enforced here (root, or a file system without them)")
 
 
-@pytest.fixture
-def unreadable_root(tmp_path):
+@pytest.fixture(params=[0, 0o400], ids=["no-access", "read-without-search"])
+def unreadable_root(tmp_path, request):
     root = tmp_path / "root"
     root.mkdir()
     (root / "skills.yaml").write_text("skills: []\n", encoding="utf-8")
-    root.chmod(0)
+    root.chmod(request.param)
     try:
         yield root
     finally:
@@ -77,6 +77,44 @@ def test_the_ancestor_guard_names_a_parent_it_cannot_search(tmp_path):
     finally:
         sealed.chmod(0o700)
     assert str(sealed.resolve()) in str(err.value) and "use a --work-dir" in str(err.value)
+
+
+def test_the_ancestor_guard_does_not_read_a_permission_error_as_absent(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from dokimi.repos.reach import ReachError, check_ancestors
+
+    def exists_as_python_3_14(self, **kwargs):  # Path.exists() there returns False for every OSError
+        try:
+            self.stat()
+        except OSError:
+            return False
+        return True
+
+    monkeypatch.setattr(Path, "exists", exists_as_python_3_14)
+    sealed = tmp_path / "sealed"
+    (sealed / "w").mkdir(parents=True)
+    workspace = (sealed / "w").resolve()
+    sealed.chmod(0)
+    try:
+        with pytest.raises(ReachError, match="cannot check"):
+            check_ancestors(workspace)
+    finally:
+        sealed.chmod(0o700)
+
+
+def test_the_ancestor_guard_names_a_workspace_it_cannot_resolve(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from dokimi.repos.reach import ReachError, check_ancestors
+
+    def cannot_resolve(self, strict=False):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(Path, "resolve", cannot_resolve)
+    with pytest.raises(ReachError, match=f"cannot check {tmp_path / 'w'} for guidance files") as err:
+        check_ancestors(tmp_path / "w")
+    assert "Input/output error" in str(err.value)
 
 
 def test_a_readable_root_is_still_scanned(tmp_path):

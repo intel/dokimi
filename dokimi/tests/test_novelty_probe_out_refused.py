@@ -91,4 +91,4 @@ def test_a_writable_out_still_receives_the_probe_record(tmp_path, probe_argv, mo
     outcome = _probe(probe_argv, out)
     assert outcome.code == 0 and f"probe runs: {out}" in outcome.out
     assert json.loads(out.read_text(encoding="utf-8"))["paired"] and model_calls
-    assert [p.name for p in out.parent.iterdir()] == ["probes.json"]  # the writability probe left nothing behind
+    assert {p.name for p in out.parent.iterdir()} == {"probes.json"}  # the writability probe left nothing behind
