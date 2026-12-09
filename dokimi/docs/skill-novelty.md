@@ -1071,9 +1071,10 @@ Three properties worth knowing before quoting either:
 - **The queries must come from outside the artifact**, or it defines both the problem scope
   and its own relevance. `--queries-from-headings` exists for triage, warns, and stamps
   `queries_self_derived: true` into the result; corpus-wide those self-derived queries gave
-  recall@1 0.225, and a skill's own bundled `evals/` questions gave 0.667. Headings inside
-  fenced code blocks are not offered as queries. Only `##` and `###` headings of two or more
-  content words count, and a skill whose headings give none has no self-derived query: its
+  recall@1 0.225, and a skill's own bundled `evals/` questions gave 0.667. A heading inside a
+  fenced code block or an HTML comment is not offered as a query. Only level 2 and 3 headings of
+  two or more content words count: `##` and `###`, also indented up to three spaces, and a line
+  underlined by `---`. A skill whose headings give none has no self-derived query: its
   description is not used as one. `queries_source` (`headings`, `none`, or `null` for `--queries`) says what was used.
   A run with no usable query exits non-zero,
   says why, and still writes the result with `"status": "no_queries"`. Every rate line

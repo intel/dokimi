@@ -288,6 +288,62 @@ def test_the_check_matches_offered_headings_one_for_one(monkeypatch: pytest.Monk
     assert excess == [("not-a-heading-offered", "Alpha beta")]
 
 
+def test_a_title_offered_on_one_line_matches_a_setext_title_of_two_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1672: runs of white space, a line break included, are one space on both sides; a title that differs in a word is not equal."""
+    from dokimi.novelty import routing
+
+    text = "Alpha beta\ngamma delta\n---\n"
+    reader = "novelty.routing.headings_as_queries"
+    monkeypatch.setattr(routing, "headings_as_queries", lambda body, limit=0: ["Alpha beta gamma delta"])
+    assert ref.discrepancies(reader, text) == []
+    monkeypatch.setattr(routing, "headings_as_queries", lambda body, limit=0: ["Alpha beta gamma omega"])
+    assert ref.discrepancies(reader, text) == [("h2-h3-missed", 1), ("not-a-heading-offered", "Alpha beta gamma omega")]
+
+
+HEADING_SPELLINGS = {
+    "atx_tab_after": "##\tAlpha beta\n",
+    "atx_nbsp_after": "##\u00a0Alpha beta\n",
+    "atx_two_spaces": "##  Alpha beta\n",
+    "atx_empty": "##\n",
+    "atx_empty_closed": "## ##\n",
+    "atx_trailing_spaces": "## Alpha beta   \n",
+    "atx_closed_no_space": "## Alpha beta##\n",
+    "atx_escaped": "\\## Alpha beta\n",
+    "atx_indent4": "    ## Alpha beta\n",
+    "atx_tab": "\t## Alpha beta\n",
+    "atx_after_para": "alpha beta\n## Alpha beta\n",
+    "atx_seven": "####### Alpha beta\n",
+    "atx_crlf": "## Alpha beta\r\n\r\ntext\r\n",
+    "atx_in_comment": "<!--\n## Alpha beta\n-->\n",
+    "atx_in_div": "<div>\n\n## Alpha beta\n\n</div>\n",
+    "atx_after_table": "| a | b |\n|---|---|\n| 1 | 2 |\n## Alpha beta\n",
+    "atx_frontmatter_like": "---\ntitle: x\n---\n## Alpha beta\n",
+    "atx3_trailing_hash_text": "### Alpha beta #1\n",
+    "setext_one_dash": "Alpha beta\n-\n",
+    "setext_two_dashes": "Alpha beta\n--\n",
+    "setext_trailing_spaces": "Alpha beta\n---   \n",
+    "setext_trailing_tab": "Alpha beta\n---\t\n",
+    "setext_indented_underline": "Alpha beta\n   ---\n",
+    "setext_underline_indent4": "Alpha beta\n    ---\n",
+    "setext_spaced_dashes": "Alpha beta\n- - -\n",
+    "setext_text_indent3": "   Alpha beta\n---\n",
+    "setext_after_blank_rule": "alpha beta\n\n---\nAlpha beta\n",
+    "setext_lazy_quote": "> alpha beta\nAlpha beta\n---\n",
+    "setext_list_then_dashes": "- alpha beta\n---\n",
+    "setext_crlf": "Alpha beta\r\n---\r\n",
+    "setext_after_fence": "```\ncode\n```\nAlpha beta\n---\n",
+    "setext_in_comment": "<!--\nAlpha beta\n---\n-->\n",
+    "setext_table_like": "Alpha | beta\n---\n",
+    "setext_equals_then_dashes": "Alpha beta\n===\n---\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(HEADING_SPELLINGS))
+def test_the_heading_reader_agrees_with_markdown_it_on_a_spelling_of_a_heading(name: str) -> None:
+    """#1672: the headings offered are the level 2 and 3 headings of markdown-it, for each spelling."""
+    assert ref.discrepancies("novelty.routing.headings_as_queries", HEADING_SPELLINGS[name]) == []
+
+
 def _raises(text: str, reference: dict[str, Any]) -> list[ref.Discrepancy]:
     raise ValueError("boom")
 
