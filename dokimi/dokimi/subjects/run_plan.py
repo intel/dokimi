@@ -128,6 +128,8 @@ def record_awareness(run: RunDir, product: str, cells: list[MatrixCellDescriptor
             raise InputError(f"cannot read {path}: {reason}") from exc
         except RecursionError as exc:  # nested past the parser's limit: named; a malformed file keeps its error
             raise InputError(f"{path} is not valid JSON: {exc}") from exc
+        if not isinstance(data, dict):
+            raise InputError(f"{path}: expected a JSON object, got {type(data).__name__}")
         answers = list(read(data, source=str(path), section="answers"))
         stopped = data.get("terminated")
         for arm in arms:

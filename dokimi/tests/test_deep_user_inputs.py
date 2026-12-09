@@ -243,6 +243,18 @@ def test_awareness_record_refuses_a_deeply_nested_arms_file_naming_it(tmp_path):
     assert str(path) in str(exc.value)
 
 
+def test_awareness_record_requires_a_json_object_naming_the_arms_file(tmp_path):
+    from types import SimpleNamespace
+
+    from dokimi.files import InputError
+    from dokimi.subjects.run_plan import record_awareness
+
+    path = _deep(tmp_path, "arms.v1.json", text="[]")
+    with pytest.raises(InputError, match="expected a JSON object") as exc:
+        record_awareness(None, "product", [SimpleNamespace(name="cell")], ["arm"], {"cell": path})
+    assert str(path) in str(exc.value)
+
+
 def test_awareness_record_refuses_a_non_utf8_arms_file_naming_it(tmp_path):
     from types import SimpleNamespace
 
