@@ -43,8 +43,10 @@ For a Claude Code MCP tool, `rc` is 0 on a successful tool result and 1 on a
 tool error. It is absent for a denied call or a call with no result.
 `mcp_arguments_sha256` hashes the UTF-8 bytes of
 `json.dumps(arguments, sort_keys=True, separators=(",", ":"), ensure_ascii=True)`
-and prefixes the hex digest with `sha256:`. Graders can compare it to the digest
-of expected arguments. The raw trace still contains the original arguments.
+and prefixes the hex digest with `sha256:`. A grader needs the complete
+expected argument object and must reproduce Python’s JSON serialization,
+including its numeric spelling. An extra optional argument or a change from
+`1` to `1.0` changes the digest. The raw trace retains the original arguments.
 
 A `turn` is one model call, so a Claude run's trace has one per call. A call
 whose assistant record has no `usage` object writes no `turn`; a `compaction`
