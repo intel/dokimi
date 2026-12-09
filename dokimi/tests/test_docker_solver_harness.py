@@ -421,6 +421,44 @@ def test_eight_turn_session_receipt_survives_verifier_failure(tmp_path, quoted, 
     }
 
 
+@pytest.mark.parametrize("quoted,status", [(0.012, "complete"), (0.0, "complete"), (None, "unknown")])
+def test_saved_submission_keeps_session_price_coverage_after_verifier_failure(tmp_path, quoted, status):
+    from dokimi.artifacts import load_artifact
+    from dokimi.harnesses.task_journal import TaskJournal
+    from dokimi.runs.show import show
+
+    path = _fixture_task(tmp_path)
+    with (path / "task.toml").open("a") as config:
+        config.write(f'[environment]\nworkdir="/app"\ndocker_image="sha256:{"1" * 64}"\n'
+                     '[verifier]\nsubmission_files=["answer.txt"]\n')
+    task = load_task(path)
+    event = {"type": "result", "num_turns": 5, "total_cost_usd": quoted}
+
+    def missing_submission(call):
+        if call.argv[:3] == ("docker", "image", "inspect"):
+            return reply(json.dumps({"id": task.docker_image, "repo_digests": []}))
+        if call.argv[:2] == ("docker", "exec") and call.argv[-1] == "/app/answer.txt":
+            return reply(returncode=42)
+        return None
+
+    cli = DockerCLI(reward=None, reward_json='{"reward": "invalid"}', solver=json.dumps(event),
+                    answer=missing_submission)
+    suite = TaskSuiteRunner([task], ["docker-claude"], model="haiku", runner=cli, output_root=tmp_path / "runs")
+    suite.journal = TaskJournal.open(suite)
+    row, = suite.run()["results"]
+    assert row["returncode"] != 0 and row["reward"] is None
+    receipt = Path(row["output_dir"]) / "submission.json"
+    projection = show(tmp_path, str(receipt.relative_to(tmp_path)))
+    assert projection.contents == {"data.files": 1}
+    assert (projection.artifact.subject, projection.artifact.model) == (task.name, "haiku")
+    saved = load_artifact("task_journal", receipt)
+    usage = saved["data"]["solver_usage"]
+    assert usage["cost_usd"] == quoted and usage["n_calls"] == 5
+    assert usage["cost_coverage"] == row["metrics"]["cost_coverage"] == {
+        "source": "claude_result.total_cost_usd", "scope": "session", "status": status,
+    }
+
+
 def test_docker_oracle_run_has_no_llm_cost(tmp_path, monkeypatch):
     task = load_task(_fixture_task(tmp_path))
     cli = _pipeline(reward=0.0, usage_json=None)

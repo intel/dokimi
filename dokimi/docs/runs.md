@@ -12,6 +12,10 @@ SPDX-License-Identifier: Apache-2.0
 
 # The runs root: `runs list`, `runs show`, `runs rm`, `runs gc`, `runs baseline`, `runs export`, `runs import` and `--eval RUN`
 
+For resumable task journals, `runs list` reads the task names and model from the plan
+or saved cell identity. `runs show` counts the tasks and harnesses in a plan and
+the declared files in a submission.
+
 Catalog static receipts (`catalog_eval.v1`) are supported too: the subject is the
 catalog root, and `runs show` counts skill rows and problems. Point `DOKIMI_RUNS_DIR`
 at the dedicated `catalog eval` output directory to inspect those receipts. Their

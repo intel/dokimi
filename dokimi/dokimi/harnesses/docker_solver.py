@@ -291,8 +291,10 @@ class DockerSolverHarness:
         else:
             self._require_null_mode()
         if self.submission_identity is not None and not (extra_metrics.get("solver_error") or extra_metrics.get("recompile_failed")):
-            capture_submission(task, container, output_dir, self.submission_identity, self._docker, log,
-                               _usage_metrics(usage))
+            solver_usage = _usage_metrics(usage)
+            if "cost_coverage" in extra_metrics:
+                solver_usage.update(cost_usd=extra_metrics["cost_usd"], cost_coverage=extra_metrics["cost_coverage"])
+            capture_submission(task, container, output_dir, self.submission_identity, self._docker, log, solver_usage)
         return usage, reward
 
     def _restore_submission(self, task: TaskSpec, container: str, log, files: Path) -> None:
