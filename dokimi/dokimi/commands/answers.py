@@ -51,6 +51,7 @@ def cmd_answers_generate(args: argparse.Namespace) -> None:
     """Generate context-arm and baseline answers for questions, through ``ArmRunner`` (#228 step 6)."""
     if getattr(args, "ragas", False):
         require_ragas()
+    from dokimi.commands._output import check_artifact_output
     from dokimi.commands.arms import pipeline_checkpoint
     from dokimi.orchestrator.arm_answering import PipelineArms
 
@@ -65,6 +66,13 @@ def cmd_answers_generate(args: argparse.Namespace) -> None:
     questions = _load_questions(args.questions)
     print(f"Loaded {len(questions)} questions from {args.questions}")
 
+    output_path = _output_path(args)
+    # The answers file is written once, at the end: an --out it cannot take, or a checkpoint that cannot be
+    # named beside it, is refused before any answer is paid for (as evaluate's _open_checkpoint does).
+    check_artifact_output(str(output_path))
+    checkpoint = pipeline_checkpoint(output_path)  # the answered questions, until the answers file is saved (#1004)
+    checkpoint.name()
+
     mcp_client, library_id = _doc_source(args)
     print(f"Generating answers for {args.product} (library_id={library_id})")
     print(f"Using model: {args.provider}/{args.model}")
@@ -72,8 +80,6 @@ def cmd_answers_generate(args: argparse.Namespace) -> None:
     # The baseline arm, and the docs arm unless --doc-source none: evaluate's answering, as an answers.v1 file.
     arms = PipelineArms(mcp_client, library_id, product=args.product, model=args.model, provider=args.provider,
                         top_k=args.top_k, rerank_threshold=args.rerank_threshold, retrieval_tokens=args.max_tokens)
-    output_path = _output_path(args)
-    checkpoint = pipeline_checkpoint(output_path)  # the answered questions, until the answers file is saved (#1004)
     try:
         output = arms.save_answers(questions, args.concurrency, output_path, checkpoint=checkpoint,
                                    debug_retrieval=args.debug_retrieval)

@@ -262,7 +262,7 @@ def test_generate_output_that_cannot_be_written_exits_2_naming_the_path(tmp_path
         answers.cmd_answers_generate(_args(output=str(target)))
     assert exc.code == 2
     assert f"Error: cannot write {target}: " in exc.err
-    assert len(calls) == 2  # the checkpoint beside it fails after the first question: the rest are not asked
+    assert calls == []  # refused before any answer is paid for
 
 
 def test_generate_final_save_that_fails_exits_2_naming_the_path(tmp_path, monkeypatch, capsys):
@@ -310,11 +310,28 @@ def test_generate_output_that_is_a_directory_exits_2_naming_the_path(tmp_path, m
     target = tmp_path / "outdir"
     target.mkdir()
 
-    _stub_generate(monkeypatch, tmp_path)
+    calls = _stub_generate(monkeypatch, tmp_path)
     with refusal() as exc:
         answers.cmd_answers_generate(_args(output=str(target)))
     assert exc.code == 2
     assert f"Error: cannot write {target}: " in exc.err
+    assert calls == []  # refused before any answer is paid for
+
+
+def test_a_checkpoint_that_cannot_be_named_is_refused_before_any_answer(tmp_path, monkeypatch, capsys):
+    import dokimi.commands.arms
+
+    def no_name(out):
+        raise OSError(36, "File name too long")
+
+    calls = _stub_generate(monkeypatch, tmp_path)
+    monkeypatch.setattr(dokimi.commands.arms, "fresh_partial_destination", no_name)
+    target = tmp_path / "a.json"
+    with refusal() as exc:
+        answers.cmd_answers_generate(_args(output=str(target)))
+    assert exc.code == 2
+    assert f"Error: cannot write {target}: [Errno 36] File name too long" in exc.err
+    assert calls == []
 
 
 @pytest.mark.parametrize("kind", ["missing", "directory"])
