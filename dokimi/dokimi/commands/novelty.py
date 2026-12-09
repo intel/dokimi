@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from dokimi.commands._output import check_artifact_output
 from dokimi.commands.inputs import placebo_text_for_arms_or_exit
 from dokimi.commands.novelty_run import (attach_panel, exit_if_analyze_partial,
                                          judge2_client, panel_clients, save_panel_verdicts, stamp,
@@ -277,6 +278,8 @@ def cmd_novelty_probe(args: argparse.Namespace) -> None:
         print(note, file=sys.stderr)
     settings = settings_from_args(args)
     placebo_text = placebo_text_for_arms_or_exit(args.placebo_text, arms_from_spec(args.arms))
+    out = Path(args.out) if args.out else default_dir(args.artifact) / "probes.json"
+    check_artifact_output(str(out))  # exit 2 before the first paid call, not after the last one
     extractor, answerer, judge = cost.clients(args)
     panel = panel_clients(args, cost.client)
     warn_answer_key(saved, answerer, judge)
@@ -316,7 +319,6 @@ def cmd_novelty_probe(args: argparse.Namespace) -> None:
     )
     attach_panel(payload, result, args.judge_aggregate, answerer.model)
     stamp(payload, args, result, answerer=answerer, judge=judge, judge2=judge2)
-    out = Path(args.out) if args.out else default_dir(args.artifact) / "probes.json"
     # A run the cap stopped keeps the answers it paid for, as a partial result (and exits).
     failed = failed_calls_note(probe_set=probe_set, measure_result=result)
     save_probe_measure(payload, out, result, failed)
