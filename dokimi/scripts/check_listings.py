@@ -7,15 +7,18 @@
 an error, so the caller works on a smaller tree. This walks every ``*.py`` under the package and finds
 a site, which is a call of one of these shapes:
 
-* ``os.walk(...)`` with no ``onerror`` (keyword, or the third positional argument) or a literal ``None``
-  there (a name that only holds ``None`` at run time is not seen);
+* ``os.walk(...)`` or ``os.fwalk(...)`` with no ``onerror`` (keyword, or the third positional argument) or a
+  literal ``None`` there (a name that only holds ``None`` at run time is not seen); the call is also seen
+  through ``import os as x`` and through ``from os import walk`` or ``fwalk`` (``as`` included);
 * a method call named ``glob``, ``rglob`` or ``iglob`` on anything (``Path(...).glob(...)``,
   ``root.rglob("*")``, ``glob.glob(...)``, ``glob.iglob(...)``), except on the names ``fnmatch`` and ``re``,
   whose attributes of those names list nothing.
 
-Each site is keyed by its file and its innermost enclosing function (``<module>`` at module level). A site
-passes when ``scripts/listing_baseline.txt`` has a row ``path | function | reason`` for it; a function with
-two sites needs two rows. A new site passes by one of these ways out:
+Each site is keyed by its file and the dotted names of the classes and functions around it (``A.run`` for
+a method, ``outer.inner`` for a nested function, ``<module>`` at module level). A site passes when
+``scripts/listing_baseline.txt`` has a row ``path | scope | reason`` for it; a scope with two sites needs
+two rows. When a scope has more sites than rows, the baseline cannot tell which one is new, so the check
+prints every site of the scope with ``N row(s) for M sites``. A new site passes by one of these ways out:
 
 * walk with an ``onerror=`` that reports the directory;
 * list through the helpers of ``dokimi/digest_entries.py`` (``listed_entries``, ``children_matching``,
@@ -27,8 +30,9 @@ A reason starts with one of the labels ``handled:``, ``benign (own directory):``
 the code does. The list only shrinks: a row whose site is gone fails the check, which names the row to
 delete, and ``BASELINE_ROWS`` below is lowered with it (raised, in plain sight, with a new row).
 
-Not covered: ``iterdir`` and ``scandir``, a directory without search permission, an ``except OSError:
-return False`` around a listing, and ``shutil.rmtree(..., ignore_errors=True)``::
+Not covered: ``iterdir`` and ``scandir``, ``Path.walk()`` (Python 3.12 and later, and the package supports
+3.11, and a ``.walk(`` method name is also ``ast.walk``), a directory without search permission, an
+``except OSError: return False`` around a listing, and ``shutil.rmtree(..., ignore_errors=True)``::
 
     python scripts/check_listings.py [PATH ...]   # default: the dokimi package; exit 1 on a finding
 """
@@ -56,6 +60,7 @@ LABELS = (
     "bug:",
 )
 _LISTING_NAMES = frozenset({"glob", "rglob", "iglob"})
+_WALK_NAMES = frozenset({"walk", "fwalk"})
 _NOT_LISTINGS = frozenset({"fnmatch", "re"})
 _ADVICE = (
     "Walk with an onerror= that reports the directory, list through the helpers of dokimi/digest_entries.py "
@@ -66,32 +71,50 @@ _ADVICE = (
 Site = tuple[str, int, str, str]
 
 
-def _is_site(call: ast.Call) -> bool:
+def _os_names(tree: ast.AST) -> tuple[set[str], set[str]]:
+    """The names bound to the ``os`` module and the names bound to its ``walk`` or ``fwalk`` by an import."""
+    modules = {"os"}
+    walks: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules |= {alias.asname for alias in node.names if alias.name == "os" and alias.asname}
+        elif isinstance(node, ast.ImportFrom) and node.module == "os" and not node.level:
+            walks |= {alias.asname or alias.name for alias in node.names if alias.name in _WALK_NAMES}
+    return modules, walks
+
+
+def _is_site(call: ast.Call, os_modules: set[str], os_walks: set[str]) -> bool:
     func = call.func
-    if not isinstance(func, ast.Attribute):
-        return False
-    if func.attr == "walk" and isinstance(func.value, ast.Name) and func.value.id == "os":
+    walks = (
+        isinstance(func, ast.Attribute)
+        and func.attr in _WALK_NAMES
+        and isinstance(func.value, ast.Name)
+        and func.value.id in os_modules
+    ) or (isinstance(func, ast.Name) and func.id in os_walks)
+    if walks:
         handlers = [call.args[2]] if len(call.args) >= 3 else []
         handlers += [kw.value for kw in call.keywords if kw.arg == "onerror"]
         return not handlers or any(isinstance(h, ast.Constant) and h.value is None for h in handlers)
-    if func.attr in _LISTING_NAMES:
+    if isinstance(func, ast.Attribute) and func.attr in _LISTING_NAMES:
         return not (isinstance(func.value, ast.Name) and func.value.id in _NOT_LISTINGS)
     return False
 
 
-def _sites(node: ast.AST, function: str) -> Iterator[tuple[int, str, str]]:
+def _sites(node: ast.AST, scope: str, names: tuple[set[str], set[str]]) -> Iterator[tuple[int, str, str]]:
     for child in ast.iter_child_nodes(node):
-        inner = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else function
-        if isinstance(child, ast.Call) and _is_site(child):
+        inner = scope
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            inner = child.name if scope == "<module>" else f"{scope}.{child.name}"
+        if isinstance(child, ast.Call) and _is_site(child, *names):
             text = ast.unparse(child).splitlines()[0]
-            yield child.lineno, function, text if len(text) <= 100 else text[:97] + "..."
-        yield from _sites(child, inner)
+            yield child.lineno, scope, text if len(text) <= 100 else text[:97] + "..."
+        yield from _sites(child, inner, names)
 
 
 def findings(path: Path) -> Iterator[tuple[int, str, str]]:
-    """``(line, function, call text)`` for each site in one file; the function is the innermost ``def``."""
+    """``(line, scope, call text)`` for each site in one file; the scope is the dotted ``class`` and ``def`` names around it."""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    yield from _sites(tree, "<module>")
+    yield from _sites(tree, "<module>", _os_names(tree))
 
 
 def _files(paths: Sequence[Path]) -> Iterator[tuple[Path, str]]:
@@ -138,8 +161,13 @@ def check(paths: Sequence[Path], baseline: Path, *, full: bool) -> list[str]:
             found.setdefault((shown, function), []).append((line, text))
     wanted = Counter((path, function) for _, path, function, _ in rows)
     for (shown, function), sites in sorted(found.items()):
-        for line, text in sites[wanted[(shown, function)] :]:
-            failures.append(f"{shown}:{line}: {function}: {text}")
+        rows_here = wanted[(shown, function)]
+        if len(sites) <= rows_here:
+            continue
+        # The baseline has no line numbers, so with fewer rows than sites the new one cannot be told: name them all.
+        ratio = f" ({rows_here} row(s) for {len(sites)} sites)" if rows_here else ""
+        for line, text in sites:
+            failures.append(f"{shown}:{line}: {function}: {text}{ratio}")
     for (shown, function), count in sorted(wanted.items()):
         if (full or shown in scanned) and count > len(found.get((shown, function), [])):
             surplus = count - len(found.get((shown, function), []))

@@ -79,8 +79,9 @@ def test_the_key_is_the_innermost_function_or_module(tree: Path) -> None:
     """#1620: a site in a nested ``def`` is keyed by it, a module level one by ``<module>``."""
     source = "ROOT.glob('*')\n\n\ndef outer(root):\n    def inner():\n        return root.rglob('*')\n    return root.glob('*')\n"
     failures = _run(tree, source)
-    assert [f.split(": ")[1] for f in failures] == ["<module>", "inner", "outer"]
-    assert _run(tree, source, "mod.py | <module> | handled: a", "mod.py | inner | handled: b", "mod.py | outer | handled: c") == []
+    assert [f.split(": ")[1] for f in failures] == ["<module>", "outer", "outer.inner"]
+    rows = ("mod.py | <module> | handled: a", "mod.py | outer.inner | handled: b", "mod.py | outer | handled: c")
+    assert _run(tree, source, *rows) == []
 
 
 def test_a_new_site_names_file_line_function_and_the_ways_out(tree: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -114,9 +115,57 @@ def test_two_sites_in_one_function_need_two_rows(tree: Path) -> None:
     """#1620: the count per ``path | function`` must match: one row for two sites fails."""
     source = "def f(root):\n    a = root.glob('*')\n    b = root.rglob('*')\n    return a, b\n"
     failures = _run(tree, source, "mod.py | f | handled: first")
-    assert len(failures) == 1
-    assert failures[0].startswith("mod.py:3: f: ")
+    assert len(failures) == 2
     assert _run(tree, source, "mod.py | f | handled: first", "mod.py | f | handled: second") == []
+
+
+def test_a_scope_with_more_sites_than_rows_names_every_site(tree: Path) -> None:
+    """#1785: the baseline has no lines, so a new site above a baselined one is named with the old one."""
+    source = "def f(root):\n    a = root.rglob('*')\n    b = root.glob('x')\n    return a, b\n"
+    failures = _run(tree, source, "mod.py | f | handled: first")
+    assert [f.split(": ")[0] for f in failures] == ["mod.py:2", "mod.py:3"]
+    assert all(f.endswith("(1 row(s) for 2 sites)") for f in failures)
+    assert _run(tree, "def f(root):\n    return root.glob('x')\n") == ["mod.py:2: f: root.glob('x')"]
+
+
+def test_a_method_is_keyed_by_its_class(tree: Path) -> None:
+    """#1785: a site moved to a method of the same name in another class has no row."""
+    moved = "class A:\n    def run(self, root):\n        return root\n\n\nclass B:\n    def run(self, root):\n        return root.glob('*')\n"
+    failures = _run(tree, moved, "mod.py | A.run | handled: lists a directory")
+    assert failures[0].startswith("mod.py:8: B.run: ")
+    assert "delete 1 row(s) `mod.py | A.run`" in failures[1]
+    assert len(failures) == 2
+    assert _run(tree, moved, "mod.py | B.run | handled: lists a directory") == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import os\n\n\ndef f(root):\n    return os.fwalk(root)\n",
+        "from os import walk\n\n\ndef f(root):\n    return walk(root)\n",
+        "from os import fwalk\n\n\ndef f(root):\n    return fwalk(root, True, None)\n",
+        "from os import walk as w\n\n\ndef f(root):\n    return w(root)\n",
+        "import os as o\n\n\ndef f(root):\n    return o.walk(root)\n",
+    ],
+)
+def test_other_spellings_of_the_silent_walk_are_sites(source: str, tree: Path) -> None:
+    """#1785: ``fwalk``, a ``walk`` imported from ``os`` and an aliased ``os`` are sites too."""
+    failures = _run(tree, source)
+    assert len(failures) == 1
+    assert ": f: " in failures[0]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from os import walk\n\n\ndef f(root):\n    return walk(root, onerror=report)\n",
+        "def f(root):\n    def walk(x):\n        return x\n    return walk(root)\n",
+        "import ast\n\n\ndef f(tree):\n    return ast.walk(tree)\n",
+    ],
+)
+def test_a_walk_with_an_onerror_or_not_from_os_is_not_a_site(source: str, tree: Path) -> None:
+    """#1785: a reporting walk, a local ``walk`` and ``ast.walk`` are not sites."""
+    assert _run(tree, source) == []
 
 
 @pytest.mark.parametrize(

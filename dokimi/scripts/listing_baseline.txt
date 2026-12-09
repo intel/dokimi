@@ -4,7 +4,7 @@
 # Directory listings of the package that skip a directory they cannot list (scripts/check_listings.py, issue #1620).
 #
 # One row per site: `path | function | reason`. The path is relative to the directory with cli.py, the function is the
-# innermost def (`<module>` at module level); a function with two sites has two rows. A reason starts with one of the labels
+# dotted names of the classes and defs around the site (`A.run`; `<module>` at module level); a function with two sites has two rows. A reason starts with one of the labels
 # `handled:`, `benign (own directory):`, `benign (no result changes):`, `benign (package directory):`, `unclear:` or `bug:`
 # and then says what the code does. The list only shrinks: a row whose site is gone fails the check, which names the row to
 # delete. A site with no row fails it too: walk with an `onerror=` that reports, list through the helpers of
@@ -12,11 +12,11 @@
 
 dokimi/agent_run/container.py | _trace | unclear: a trace under a directory that cannot be listed is not found, so the row has no transcript (the verdict comes from the reward); whether a task container can leave such a directory is not shown
 dokimi/agent_run/replay.py | _toolkit | handled: a session directory that cannot be listed gets an INCONCLUSIVE row for its (agent, task, repeat), and a `runs/` that cannot be listed raises InputError
-dokimi/commands/arms_reps.py | refuse_stale_reps | bug: in an `--out` directory that can be written but not listed the refusal does not fire, and the earlier repetition files are overwritten
+dokimi/commands/arms_reps.py | refuse_stale_reps | bug: #1783, in an `--out` directory that can be written but not listed the refusal does not fire, and the earlier repetition files are overwritten
 dokimi/commands/catalog_eval.py | _checker | benign (package directory): hashes dokimi's own installed package
 dokimi/commands/subjects.py | _record_product | benign (own directory): lists the cells directory that the same command's matrix run wrote
 dokimi/commands/subjects.py | _record_product | benign (own directory): lists the product directory that the same command's matrix run wrote
-dokimi/digest.py | _entries | bug: the non-strict mode of `tree_digest` leaves out a directory it cannot list, by its docstring; `catalog novelty` uses it for a skill's identity, so a resumed run keeps a stale row
+dokimi/digest.py | _entries | bug: #1782, the non-strict mode of `tree_digest` leaves out a directory it cannot list, by its docstring; `catalog novelty` uses it for a skill's identity, so a resumed run keeps a stale row
 dokimi/harnesses/benchflow.py | remove_rollout_containers | benign (no result changes): the fallback only skips a best-effort container cleanup, and the cell's error already says the directory cannot be listed
 dokimi/harnesses/verifier_reward.py | _remove_tree | handled: the walk only makes directories writable before the removal, and `_remove_tree` raises when the tree is still there
 dokimi/repos/graders/__init__.py | graders_digest | benign (package directory): hashes the built-in grader sources of the package
