@@ -52,7 +52,7 @@ def answerer_subject(provider: str, model: str | None, harness: str, plugins: st
 
     specs = [spec.strip() for spec in plugins.split(",") if spec.strip()]
     return {"id": "answerer", "kind": "answerer", "sha": None,
-            "fingerprint": _digest_values((provider, model, harness, *specs))}
+            "fingerprint": _digest_values((provider, model or "", harness, *specs))}
 
 
 def arms_plan(*, specs: list[str], questions: str, product: str, cells: list[dict[str, Any]],

@@ -99,7 +99,8 @@ def test_arms_run_exits_1_and_names_the_stop_when_the_artifact_is_terminated(mon
     monkeypatch.setattr(arms_cmd, "_parse_arm_specs", lambda s: [])
     monkeypatch.setattr(arms_cmd, "_load_questions", lambda p: [])
     monkeypatch.setattr(arms_cmd, "run_config_from_args",
-                        lambda a: SimpleNamespace(product="lib", harness="arms-runner", judge=False))
+                        lambda a: SimpleNamespace(product="lib", harness="arms-runner", judge=False, provider="openai",
+                                                  plugins=""))
     monkeypatch.setattr(arms_cmd, "_with_named_cell", lambda cfg, cells, cell: cfg)
     prepared = SimpleNamespace(runner=SimpleNamespace(arm_names=["baseline"], model="m"))
     monkeypatch.setattr(arms_run, "prepare_arms", lambda cfg, specs, questions, **kwargs: prepared)
