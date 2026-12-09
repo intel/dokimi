@@ -150,6 +150,20 @@ def test_candidate_tests_match_dotted_and_from_imports(tmp_path: Path) -> None:
     assert mc.candidate_tests(["dokimi/dokimi/subjects/scorecard.py"], tmp_path)[0] == "tests/test_scorecard_x.py"
 
 
+def test_candidate_tests_reach_a_command_through_the_cli(tmp_path: Path) -> None:
+    """tests/test_repo_scan_gate_verdict.py drove ``repo scan`` through dokimi.cli alone and was never a candidate."""
+    (tmp_path / "test_from.py").write_text("from dokimi import cli\n", encoding="utf-8")
+    (tmp_path / "test_dotted.py").write_text("import dokimi.cli\n", encoding="utf-8")
+    (tmp_path / "test_direct.py").write_text("from dokimi.commands import repo\n", encoding="utf-8")
+    (tmp_path / "test_none.py").write_text("import dokimi.report.summary\n", encoding="utf-8")
+    assert mc.candidate_tests(["dokimi/dokimi/commands/repo.py"], tmp_path) == [
+        "tests/test_direct.py", "tests/test_dotted.py", "tests/test_from.py"]
+    assert mc.candidate_tests(["dokimi/dokimi/subjects/scorecard.py"], tmp_path) == []
+    (tmp_path / "test_repo_named.py").write_text("import dokimi.cli\nimport dokimi.commands.repo\n", encoding="utf-8")
+    assert mc.candidate_tests(["dokimi/dokimi/commands/repo.py"], tmp_path)[:2] == [
+        "tests/test_repo_named.py", "tests/test_direct.py"]
+
+
 def _git(cwd: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
 
