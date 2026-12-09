@@ -146,7 +146,8 @@ def _candidate_text(seed: str, old_body: str, new_body: str) -> str:
     leading = original[:len(original) - len(original.lstrip("\r\n"))]
     trailing = original[len(original.rstrip("\r\n")):]
     ending = "\r\n" if lines[closing].endswith("\r\n") else "\n"
-    return "".join(lines[:closing + 1]) + leading + new_body.rstrip("\r\n").replace("\n", ending) + trailing
+    normalized = new_body.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
+    return "".join(lines[:closing + 1]) + leading + normalized.replace("\n", ending) + trailing
 
 
 def write_bundle(bundle: Path, skill: Skill, candidate: str) -> None:

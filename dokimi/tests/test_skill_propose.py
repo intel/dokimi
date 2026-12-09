@@ -124,6 +124,21 @@ def test_cli_packages_candidate_and_limits_optimizer_evidence(inputs, monkeypatc
         _proposal(root, training, out)
 
 
+@pytest.mark.parametrize("ending", [b"\r\n", b"\n"])
+def test_mixed_draft_newlines_preserve_lines_when_bundle_reloads(inputs, monkeypatch, ending):
+    root, training, out, _ = inputs
+    entry = root / "SKILL.md"
+    seed = SEED.replace(b"\r\n", ending)
+    entry.write_bytes(seed)
+    _worker(monkeypatch, body="New guide.\r\nSecond line.\rThird line.\nFourth line.")
+    with llm.use_adapter(llm.FakeAdapter("optimizer reply")):
+        assert _proposal(root, training, out)
+    bundle = out / "quickstart"
+    lines = ["New guide.", "Second line.", "Third line.", "Fourth line."]
+    assert (bundle / "SKILL.md").read_bytes() == seed.replace(b"  Old guide.", ending.join(s.encode() for s in lines))
+    assert load_skill(bundle).body == "\n".join(lines)
+
+
 @pytest.mark.parametrize("cause", ["truncated", "stale", "unjudged", "partial", "ask", "invalid score"])
 def test_refuses_bad_evidence_before_worker(inputs, monkeypatch, cause):
     root, training, out, artifact = inputs
