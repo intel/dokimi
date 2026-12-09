@@ -144,7 +144,7 @@ def test_saved_pilot_build_is_offline_and_links_the_replayed_records(tmp_path, c
     r2 = archive / "axpilot" / "r2"
     r2.mkdir(parents=True)
     (r2 / "tasks.json").write_text('{"skx-fit":{"group":"Core"}}', encoding="utf-8")
-    passed = {"task": "skx-fit", "agent": "claude", "arm": "base", "pts": 90, "ok_c": True, "ok_i": True,
+    passed = {"task": "skx-fit", "agent": "claude", "arm": "base", "pts": 90, "ok_c": True, "ok_i": True, "claimed": True,
               "wall": 1, "cost": 0.01, "tok": 20}
     (r2 / "scored2.json").write_text(json.dumps([{**passed, "run": f"run{i}"} for i in range(1, 4)]), encoding="utf-8")
     (archive / "pilot-sklearnex-dokimi-2026-11.md").write_text(
@@ -164,3 +164,16 @@ def test_saved_pilot_build_is_offline_and_links_the_replayed_records(tmp_path, c
     assert [row["status"] for row in card["actions"][:6]] == ["FAIL", "NOT RUN", "NOT RUN", "NOT RUN", "PASS", "PASS"]
     assert load_artifact("agent_run", out / "agent-run.json")["pilot_usage"][0]["usage"] == 10.0
     assert load_artifact("choice_scan", out / "choice-scan.json")["scores"]["web"]["status"] == "NOT RUN"
+
+
+def test_unmeasured_false_success_rate_keeps_action_six_open():
+    ready = _ready(Evidence(_search(True), "choice.json"))
+    for session in ready.agents.data["sessions"]:
+        session["claimed"] = False
+
+    card = build(ready)
+
+    assert card["usage"][0]["usage"] == 9
+    assert card["usage"][0]["false_success_rate"] is None
+    assert card["actions"][5]["status"] == "OPEN"
+    assert card["release"] == "OPEN"

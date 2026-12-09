@@ -138,7 +138,7 @@ def _usage(rows: list[dict[str, Any]], evidence: Evidence, component: str | None
 def _usage_status(rows: list[dict[str, Any]]) -> str:
     if any((r["false_success_rate"] or 0) > 0.1 or (r["usage"] is not None and r["usage"] < 8.0) for r in rows):
         return "FAIL"
-    return "OPEN" if any(r["usage"] is None for r in rows) else "PASS"
+    return "OPEN" if any(r["usage"] is None or r["false_success_rate"] is None for r in rows) else "PASS"
 
 
 def _usage_measurement(rows: list[dict[str, Any]]) -> str:
