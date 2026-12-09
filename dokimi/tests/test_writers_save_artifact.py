@@ -126,10 +126,11 @@ def test_a_persona_the_model_gives_other_types_is_saved_with_the_schemas_types(
 def test_an_evaluate_run_goes_on_past_a_persona_the_model_gives_other_types(tmp_path, persona_reply):
     """The pipeline's personas step saves the same way, so the run is not stopped by the schema."""
     from dokimi.orchestrator.pipeline import EvaluationPipeline
+    from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 
     persona_reply["personas"] = [{**PERSONA, "id": 7}]
-    pipeline = EvaluationPipeline(product="lib", description="A library", product_key="lib",
-                                  output_dir=tmp_path / "run")
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(product="lib", description="A library", product_key="lib",
+                                  output_dir=tmp_path / "run"))
     assert pipeline._discover_personas()["personas"][0]["id"] == "7"
     assert _saved(tmp_path / "run" / "personas" / "lib.json", "personas")["personas"][0]["id"] == "7"
 

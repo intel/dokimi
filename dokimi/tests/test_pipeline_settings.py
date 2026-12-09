@@ -1,9 +1,10 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""EvaluationPipeline takes its inputs as an EvaluationSettings, or as the same fields as keywords."""
+"""EvaluationPipeline takes its inputs as an EvaluationSettings, passed as settings=."""
 
-from dataclasses import FrozenInstanceError, fields
+import inspect
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
@@ -14,62 +15,61 @@ from dokimi.defaults import (DEFAULT_ANSWER_MODEL, DEFAULT_ANSWER_PROVIDER, DEFA
 from dokimi.orchestrator import EvaluationPipeline, EvaluationSettings
 
 
-def _attrs(pipe):
-    return {k: v for k, v in sorted(vars(pipe).items()) if not callable(v)}
+def test_the_constructor_takes_settings_and_nothing_else():
+    params = list(inspect.signature(EvaluationPipeline.__init__).parameters.values())
+    assert [p.name for p in params] == ["self", "settings"]
+    assert params[1].annotation in (EvaluationSettings, "EvaluationSettings")
+    assert params[1].kind is inspect.Parameter.KEYWORD_ONLY
 
 
-def test_settings_and_keywords_build_the_same_pipeline(tmp_path):
-    kwargs = dict(product="oneTBB", output_dir=tmp_path / "run", description="d", model="m", top_k=7)
-    by_keywords = EvaluationPipeline(**kwargs)
-    by_settings = EvaluationPipeline(settings=EvaluationSettings(**kwargs))
-    assert _attrs(by_settings) == _attrs(by_keywords)
+def test_settings_build_the_pipeline(tmp_path):
+    pipe = EvaluationPipeline(settings=EvaluationSettings(product="oneTBB", output_dir=tmp_path / "run",
+                                                          repo="oneapi-src/oneTBB", description=None, top_k=7))
+    assert pipe.product == "oneTBB"
+    assert pipe.repo == "oneapi-src/oneTBB"
+    assert pipe.output_dir == tmp_path / "run"
+    assert pipe.top_k == 7
 
 
-def test_positional_arguments_fill_the_fields_in_order(tmp_path):
-    by_position = EvaluationPipeline("oneTBB", tmp_path / "run", "oneapi-src/oneTBB", description=None)
-    by_keyword = EvaluationPipeline(product="oneTBB", output_dir=tmp_path / "run", repo="oneapi-src/oneTBB",
-                                    description=None)
-    assert _attrs(by_position) == _attrs(by_keyword)
+def test_the_product_key_defaults_to_the_product(tmp_path):
+    pipe = EvaluationPipeline(settings=EvaluationSettings(product="oneTBB", output_dir=tmp_path, description="d"))
+    assert pipe.product_key == "oneTBB"
 
 
-def test_a_positional_argument_repeated_as_a_keyword_is_refused(tmp_path):
-    with pytest.raises(TypeError) as exc:
-        EvaluationPipeline("oneTBB", tmp_path, product="x", description="d")
-    assert str(exc.value) == "EvaluationPipeline.__init__() got multiple values for argument 'product'"
+def test_keyword_fields_are_refused(tmp_path):
+    with pytest.raises(TypeError, match="unexpected keyword argument 'product'"):
+        EvaluationPipeline(product="oneTBB", output_dir=tmp_path, description="d")
 
 
-@pytest.mark.parametrize(("kwargs", "message"), [
-    ({"product": "other"}, "got multiple values for argument 'product'"),
-    ({"bogus": True}, "got an unexpected keyword argument 'bogus'"),
+def test_positional_fields_are_refused(tmp_path):
+    with pytest.raises(TypeError, match="positional argument"):
+        EvaluationPipeline("oneTBB", tmp_path, "oneapi-src/oneTBB", None)
+
+
+def test_positional_settings_are_refused(tmp_path):
+    with pytest.raises(TypeError, match="positional argument"):
+        EvaluationPipeline(EvaluationSettings(product="oneTBB", output_dir=tmp_path, description="d"))
+
+
+def test_settings_is_required():
+    with pytest.raises(TypeError, match="missing 1 required keyword-only argument: 'settings'"):
+        EvaluationPipeline()
+
+
+@pytest.mark.parametrize(("value", "type_name"), [
+    ({"product": "oneTBB", "output_dir": "run", "description": "d"}, "dict"),
+    (None, "NoneType"),
 ])
-def test_constructor_reports_bad_keywords_before_excess_positional_arguments(kwargs, message):
+def test_settings_that_is_not_an_evaluation_settings_is_refused(value, type_name):
     with pytest.raises(TypeError) as exc:
-        EvaluationPipeline(*([None] * 26), **kwargs)
-    assert str(exc.value) == f"EvaluationPipeline.__init__() {message}"
+        EvaluationPipeline(settings=value)
+    assert str(exc.value) == (f"EvaluationPipeline.__init__() settings must be an EvaluationSettings, "
+                              f"not {type_name}")
 
 
-def test_the_settings_fields_are_the_constructor_keywords():
-    names = {f.name for f in fields(EvaluationSettings)}
-    assert {"product", "output_dir", "questions_root", "checkpoint", "judge_placeholder"} <= names
-    assert "settings" not in names
-
-
-def test_settings_and_keywords_together_are_refused(tmp_path):
-    settings = EvaluationSettings(product="oneTBB", output_dir=tmp_path, description="d")
-    with pytest.raises(TypeError, match="takes settings or keyword arguments, not both"):
-        EvaluationPipeline(settings=settings, model="m")
-
-
-def test_an_unknown_keyword_is_refused_under_the_pipeline_name(tmp_path):
-    with pytest.raises(TypeError) as exc:
-        EvaluationPipeline(product="oneTBB", output_dir=tmp_path, description="d", bogus=1)
-    assert str(exc.value) == "EvaluationPipeline.__init__() got an unexpected keyword argument 'bogus'"
-
-
-def test_a_missing_required_field_is_refused_under_the_pipeline_name(tmp_path):
-    with pytest.raises(TypeError) as exc:
-        EvaluationPipeline(output_dir=tmp_path, description="d")
-    assert str(exc.value) == "EvaluationPipeline.__init__() missing 1 required positional argument: 'product'"
+def test_a_run_with_neither_repo_nor_description_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="Either 'repo' or 'description' must be provided"):
+        EvaluationPipeline(settings=EvaluationSettings(product="oneTBB", output_dir=Path(tmp_path)))
 
 
 def test_the_settings_are_not_stored_on_the_pipeline(tmp_path):
@@ -88,12 +88,6 @@ def test_settings_keep_the_previous_constructor_defaults(tmp_path):
         "force_regen": False, "questions_from": None, "product_key": None, "questions_root": None,
         "registry": None, "judge_placeholder": False, "checkpoint": None,
     }
-
-
-def test_settings_and_positional_arguments_together_are_refused(tmp_path):
-    settings = EvaluationSettings(product="oneTBB", output_dir=tmp_path)
-    with pytest.raises(TypeError, match="takes settings or keyword arguments, not both"):
-        EvaluationPipeline("other", settings=settings)
 
 
 def test_settings_are_frozen(tmp_path):

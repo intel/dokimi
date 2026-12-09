@@ -13,6 +13,7 @@ import pytest
 from dokimi.cli import build_parser
 from dokimi.commands import benchmark
 from dokimi.orchestrator.pipeline import EvaluationPipeline
+from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 from dokimi.registry import ProductEntry
 from tests.cli_refusal import refusal
 
@@ -43,13 +44,13 @@ def test_an_empty_question_set_fails_the_run_before_any_model_call(tmp_path, mon
 
     monkeypatch.setattr(EvaluationPipeline, "_generate_questions", no_questions)
     monkeypatch.setattr(EvaluationPipeline, "_generate_answers", no_answers)
-    pipeline = EvaluationPipeline(
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(
         product="DemoProduct",
         product_key="demo",
         output_dir=output_dir,
         description="A demo product",
         questions_from=questions_from,
-    )
+    ))
 
     with pytest.raises(ValueError, match="No questions to answer"):
         pipeline.run(concurrency=1)
