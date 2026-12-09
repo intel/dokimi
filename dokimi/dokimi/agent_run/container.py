@@ -112,9 +112,6 @@ def _trace(root: Path, output: Path, secrets: list[str]) -> tuple[str | None, bo
     entries = sorted(Path(top) / name for top, dirs, files in os.walk(root, onerror=errors.append)
                      for name in dirs + files)
     failures = [(Path(os.fsdecode(exc.filename)) if exc.filename is not None else root, exc) for exc in errors]
-    for failed, exc in failures:
-        if failed == root:
-            raise Unavailable(unlistable_message(failed, exc)) from exc
     for name in ("solver.jsonl", "claude-code.txt", "trajectory.json"):
         trace = next((entry for entry in entries if entry.name == name), None)
         if trace is None:

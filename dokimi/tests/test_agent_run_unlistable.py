@@ -77,6 +77,15 @@ def test_a_listing_error_that_names_no_path_is_reported_against_the_root(tmp_pat
     assert str(err.value).startswith(f"cannot list {root}: ")
 
 
+def test_a_root_that_cannot_be_listed_is_an_error_naming_it(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "solver.jsonl").write_text(_DONE)
+    with unlistable(root), pytest.raises(Unavailable) as err:
+        _trace(root, _out(tmp_path), [])
+    assert str(err.value).startswith(f"cannot list {root}: ")
+
+
 def test_a_listable_tree_gives_the_same_trace_and_a_missing_trace_gives_none(tmp_path):
     root = tmp_path / "root"
     (root / "a" / "b").mkdir(parents=True)
