@@ -196,7 +196,7 @@ def _answer(run: RunDir, prepared: PreparedArms, config: ArmsRunConfig, question
     from dokimi.commands.arms_reps import rep_path, run_reps
     from dokimi.eval.arms_run import run_prepared
     from dokimi.eval.question_text import EmptyQuestionError
-    from dokimi.runs.arms_plan import arms_cell, arms_plan, record_arms
+    from dokimi.runs.arms_plan import answerer_subject, arms_cell, arms_plan, record_arms
 
     runner = prepared.runner
     arms, product = runner.arm_names, config.product
@@ -205,8 +205,10 @@ def _answer(run: RunDir, prepared: PreparedArms, config: ArmsRunConfig, question
         return {arm: arms_cell(arm, runner.model, product, rep)["cell_id"] for arm in arms}
 
     planned = [arms_cell(arm, runner.model, product, rep) for rep in range(1, reps + 1) for arm in arms]
-    run.write_plan(arms_plan(specs=specs, questions=questions[1], product=product, cells=planned,
-                             harnesses=[config.harness], judge=_judge(config)))
+    plan = arms_plan(specs=specs, questions=questions[1], product=product, cells=planned,
+                     harnesses=[config.harness], judge=_judge(config))
+    plan["subjects"].append(answerer_subject(config.provider, runner.model, config.harness, config.plugins))
+    run.write_plan(plan)
     arms_json = run.artifact_path("arms")
     if reps > 1:
         pooled = run.artifact_path("arms_reps")

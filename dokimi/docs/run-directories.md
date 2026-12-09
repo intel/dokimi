@@ -167,8 +167,9 @@ results/oneTBB-matrix/                   arms matrix-run --name oneTBB-matrix
 A planned cell is one arm over the question set, its task the product: arm `<arm>` for
 `arms run` (one cell per rep with `--reps N`), `<matrix cell>/<arm>` for `arms matrix-run`, as in
 `subjects run`. The plan's subjects are the arm specs, each pinned by the digest of the
-content it reads, and for `matrix-run` each matrix cell, pinned by its provider, model, harness
-and plugins; its suite is the question file. An arm has no verdict of its own, so a
+content it reads, and what the arms answer under, pinned by its provider, model, harness and
+plugins: for `arms run` one `answerer` subject, for `matrix-run` each matrix cell; its suite is
+the question file. An arm has no verdict of its own, so a
 cell whose arm answered a question is `inconclusive` (its detail `N of M questions answered`),
 and one whose arm answered none, or whose run stopped on a run-wide failure (a usage limit, no
 login), is `infra_error`. A cell is recorded once its `arms.v1` file is saved (the run, a

@@ -118,8 +118,8 @@ def test_the_plan_pins_the_arms_content_and_the_questions(calls, tmp_path, monke
     _run(monkeypatch, *_arms("--out-dir", "b", arms=arms))
 
     first, second = (load_artifact("plan", tmp_path / d / "plan.v1.json") for d in ("a", "b"))
-    assert [s["id"] for s in first["subjects"]] == ["baseline", f"profile:{profile}"]
-    assert first["subjects"][0] == second["subjects"][0]
+    assert [s["id"] for s in first["subjects"]] == ["baseline", f"profile:{profile}", "answerer"]
+    assert first["subjects"][0] == second["subjects"][0] and first["subjects"][2] == second["subjects"][2]
     assert first["subjects"][1]["fingerprint"] != second["subjects"][1]["fingerprint"]
     assert first["suites"] == second["suites"] and first["suites"][0]["id"] == "onedal"
     assert (first["grader"]["id"], first["harnesses"], first["varied_variable"]) == ("unjudged", ["arms-runner"], "context")
@@ -290,6 +290,18 @@ def test_a_matrix_run_lands_in_one_directory(calls, tmp_path, monkeypatch):
                                 ("arms", "cells/c1.json"), ("arms", "cells/c2.json")}
     assert (tmp_path / "rollup.json").read_bytes() == (run_dir / "matrix-rollup.json").read_bytes()
     assert (tmp_path / "rollup.md").is_file()
+
+
+@pytest.mark.parametrize("change", [("--plugins", "plugin:truncate:800"), ("--model", "anthropic/m")],
+                         ids=["plugins", "provider"])
+def test_an_arms_runs_plugins_and_provider_are_in_the_plan(change, calls, tmp_path, monkeypatch):
+    """docs/run-directories.md: the plan of an ``arms run`` pins its provider, model, harness and plugins, so a
+    result of a run under other plugins or another provider does not match its plan."""
+    _run(monkeypatch, *_arms("--out-dir", "a", "--model", "openai/m"))
+    _run(monkeypatch, *_arms("--out-dir", "b", "--model", "openai/m", *change))
+
+    digests = [load_artifact("result", tmp_path / d / "result.v1.json")["plan_digest"] for d in ("a", "b")]
+    assert digests[0] != digests[1]
 
 
 @pytest.mark.parametrize("change", [{"plugins": ["plugin:truncate:800"]}, {"provider": "anthropic"}],

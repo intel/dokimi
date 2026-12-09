@@ -45,6 +45,16 @@ def matrix_subjects(cells: list[MatrixCellDescriptor]) -> list[dict[str, Any]]:
             for cell in cells]
 
 
+def answerer_subject(provider: str, model: str | None, harness: str, plugins: str) -> dict[str, Any]:
+    """What an ``arms run`` answers under beyond its arms (provider, model, harness, plugins) as a subject of
+    the plan: a plugin keeps the arm's name and a cell id names no provider, so a change shows in the digest here."""
+    from dokimi.subjects.scorecard import _digest_values
+
+    specs = [spec.strip() for spec in plugins.split(",") if spec.strip()]
+    return {"id": "answerer", "kind": "answerer", "sha": None,
+            "fingerprint": _digest_values((provider, model, harness, *specs))}
+
+
 def arms_plan(*, specs: list[str], questions: str, product: str, cells: list[dict[str, Any]],
               harnesses: list[str], judge: str | None) -> dict[str, Any]:
     """The plan of an arms run: each arm spec is a subject, pinned by the content it reads, and the
