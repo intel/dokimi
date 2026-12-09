@@ -1,0 +1,50 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Recording a product whose saved cell file cannot be stat'ed or read is a refusal that names the file, not a traceback."""
+
+from __future__ import annotations
+
+import types
+from pathlib import Path
+
+import pytest
+
+import dokimi.commands.subjects as subjects
+import dokimi.subjects.run_plan
+from dokimi.artifacts import safe_file_name
+from dokimi.files import InputError
+
+
+@pytest.mark.parametrize("failing", ["is_file", "open"])
+def test_an_unreadable_cell_file_is_an_input_error_naming_it(tmp_path, monkeypatch, failing):
+    product_dir = tmp_path / "prod"
+    cell_file = product_dir / "cells" / f"{safe_file_name('c1')}.json"
+    cell_file.parent.mkdir(parents=True)
+    cell_file.write_text("{}", encoding="utf-8")
+    real_is_file = Path.is_file
+    real_open = Path.open
+    recorded: list[tuple] = []
+
+    def is_file(self, *args, **kwargs):  # a parent directory the user cannot search makes stat raise EACCES
+        if self == cell_file and failing == "is_file":
+            raise PermissionError(13, "Permission denied")
+        return real_is_file(self, *args, **kwargs)
+
+    def open_(self, *args, **kwargs):  # a file mode 000 can be stat'ed but not read
+        if self == cell_file and failing == "open":
+            raise PermissionError(13, "Permission denied")
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_file", is_file)
+    monkeypatch.setattr(Path, "open", open_)
+    monkeypatch.setattr(
+        dokimi.subjects.run_plan, "record_awareness", lambda *args: recorded.append(args)
+    )
+
+    with pytest.raises(InputError, match="cannot read .*c1.*Permission denied") as info:
+        subjects._record_product(
+            object(), "prod", [types.SimpleNamespace(name="c1")], [], product_dir
+        )
+    assert str(cell_file) in str(info.value)
+    assert recorded == []  # refused before run.json is written for the product
