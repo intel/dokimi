@@ -249,16 +249,16 @@ def _pipelines(script: str, depth: int = 0) -> Iterator[list[list[str]]]:
     status: bool | None = None  # the exit status of the last part that ran; None when it is not known
     before = ""  # the operator before this part
     text = _without_heredocs(script)
-    if depth + max_nesting(masked := _mask(text)) > _MAX_NESTING:  # the matcher's documented give-up: ``runner`` records one ``probe matching failed (RecursionError)`` note (#1476, tests/test_repo_run_probes.py)
-        raise RecursionError(f"the command nests substitutions or shell scripts deeper than the matcher reads ({_MAX_NESTING} levels)")
-    flat = not _GROUPED.search(_substitutions(masked)[1])  # a group or a block may hold an exit that does not run: then nothing ends the scan
+    flat = not _GROUPED.search(_substitutions(_mask(text))[1])  # a group or a block may hold an exit that does not run: then nothing ends the scan
     for part, after, in_subshell, _outer in split_script(text):
         conditional = before in ("||", "&&") and status is None  # the part runs only if the one before it did, or did not, succeed
         skipped, before = (before == "||" and status is True) or (before == "&&" and status is False), after
         if skipped:  # a part after ``||`` that succeeded, or after ``&&`` that failed, never runs
             continue
         status = {"true": True, ":": True, "false": False}.get(part.strip())
-        codes, rest = _substitutions(_mask(part))
+        if depth + max_nesting(masked := _mask(part)) > _MAX_NESTING:  # a part that runs, so a ``$(`` in a comment, which ``split_script`` drops, counts for nothing; the matcher's documented give-up: ``runner`` records one ``probe matching failed (RecursionError)`` note (#1476, tests/test_repo_run_probes.py)
+            raise RecursionError(f"the command nests substitutions or shell scripts deeper than the matcher reads ({_MAX_NESTING} levels)")
+        codes, rest = _substitutions(masked)
         for code in codes:  # the substitutions ran as their own commands
             yield from _pipelines(_restore(code), depth + 1)
         stages = _stages(rest)
@@ -416,13 +416,13 @@ def _substitutions(part: str) -> tuple[list[str], str]:
     """The code of each ``$( )`` (balanced parentheses, a ``case`` pattern's ``)`` not counted) and backtick substitution of a masked part, and the part without them: a substitution is no word of this one."""
     codes: list[str] = []
     closes: dict[int, int] = {}  # ``_close_of(part, j)`` by ``j``: one scan finds the ``)`` of each ``$(`` it reads
-    frames: list[tuple[int, int, list[str], int]] = [(0, len(part), [], 0)]  # where the parts being read start and end, their pieces and where each goes on: the body of a ``$((`` is read, and its codes taken, before the rest of its part
+    frames: list[tuple[int, int, list[str], int, str | None]] = [(0, len(part), [], 0, None)]  # where the parts being read start and end, their pieces, where each goes on and its padded text (None: not built yet): the body of a ``$((`` is read, and its codes taken, before the rest of its part, which keeps the padded text it had
     while frames:
-        lo, hi, out, i = frames.pop()
-        padded = part[lo:hi].translate({ord(_ESC[c]) + 0x100: c for c in ";&|"}) + ")" if part.find("case", lo, hi) >= 0 else ""  # only a part holding ``case`` asks ``substitution_end``; a ``;`` in double quotes is masked, but ``esac`` follows a ``;`` (one a quote or a backslash makes literal stays masked); a ``$(`` that only the added ``)`` closes ends at ``hi``  # mutation-ok[take-branch]: only saves building the text, which ``substitution_end`` reads when a body holds ``case``
+        lo, hi, out, i, kept = frames.pop()
+        padded = kept if kept is not None else part[lo:hi].translate({ord(_ESC[c]) + 0x100: c for c in ";&|"}) + ")" if part.find("case", lo, hi) >= 0 else ""  # only a part holding ``case`` asks ``substitution_end``; a ``;`` in double quotes is masked, but ``esac`` follows a ``;`` (one a quote or a backslash makes literal stays masked); a ``$(`` that only the added ``)`` closes ends at ``hi``  # mutation-ok[take-branch]: only saves building the text, which ``substitution_end`` reads when a body holds ``case``
         while i < hi:
             if part.startswith("$((", i):
-                frames += [(lo, hi, out, (end := min(closes.get(i + 3) or _close_of(part, i + 3, closes), hi)) + 2), (i + 3, end, [], i + 3)]
+                frames += [(lo, hi, out, (end := min(closes.get(i + 3) or _close_of(part, i + 3, closes), hi)) + 2, padded), (i + 3, end, [], i + 3, None)]
                 break
             elif part.startswith("$(", i):
                 end = min(closes.get(i + 2) or _close_of(part, i + 2, closes), hi)  # counts parentheses (fast); a body holding ``case`` asks ``substitution_end``, which skips a pattern's ``)``

@@ -208,7 +208,7 @@ def _counting(real: Callable[..., Any], calls: dict[str, int], name: str) -> Cal
 
 
 @pytest.mark.parametrize("shell", [False, True])
-def test_the_give_up_reads_no_substitution_whatever_the_depth(monkeypatch: pytest.MonkeyPatch, shell: bool) -> None:
+def test_the_give_up_reads_the_substitutions_in_one_scan_whatever_the_depth(monkeypatch: pytest.MonkeyPatch, shell: bool) -> None:
     calls: dict[str, int] = {"_mask": 0, "_close_of": 0}
     for name in calls:
         monkeypatch.setattr(probes, name, _counting(getattr(probes, name), calls, name))
@@ -219,7 +219,48 @@ def test_the_give_up_reads_no_substitution_whatever_the_depth(monkeypatch: pytes
             list(probes._pipelines(f"bash -c '{nest}'" if shell else f"echo {nest}"))
         seen.append(dict(calls))
         calls.update({"_mask": 0, "_close_of": 0})
-    assert seen == [{"_mask": 3 if shell else 1, "_close_of": 0}] * 2
+    assert seen == [{"_mask": 4 if shell else 2, "_close_of": 1}] * 2  # the ``flat`` scan pairs every level in one ``_close_of``; the same counts at 1500 and 3000 levels
+
+
+class _Counted(str):
+    """A string that adds the length of each text it translates to ``translated``."""
+
+    translated = 0
+
+    def __getitem__(self, key: Any) -> Any:
+        item = super().__getitem__(key)
+        return _Counted(item) if isinstance(key, slice) else item
+
+    def translate(self, table: Any) -> str:
+        _Counted.translated += len(self)
+        return super().translate(table)
+
+
+@pytest.mark.parametrize("n", [500, 1000])
+def test_sibling_arithmetic_substitutions_prepare_the_padded_text_of_their_part_once(n: int) -> None:
+    command = "echo case " + "$((1)) " * n
+    _Counted.translated = 0
+    codes, rest = probes._substitutions(_Counted(command))
+    assert (codes, rest) == ([], command.replace("$((1))", ""))
+    assert _Counted.translated == len(command)
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("nproc # " + "$(" * 51, [[["nproc"]]]),
+        ("nproc # " + "$(" * 3000 + "\nnproc", [[["nproc"]], [["nproc"]]]),
+        ("nproc;# " + "$(" * 51, [[["nproc"]]]),
+    ],
+)
+def test_a_substitution_in_a_comment_does_not_count_toward_the_give_up(command: str, expected: list[list[list[str]]]) -> None:
+    assert list(probes._pipelines(command)) == expected
+
+
+@pytest.mark.parametrize("command", ['echo "# " ' + "$(" * 51, "echo a#" + "$(" * 51, "echo '#' " + "$(" * 51 + "x" + ")" * 51])
+def test_a_hash_that_starts_no_comment_leaves_the_substitutions_after_it_counted(command: str) -> None:
+    with pytest.raises(RecursionError, match="deeper than the matcher reads"):
+        list(probes._pipelines(command))
 
 
 def test_the_matcher_reads_a_command_nested_ten_deep_as_it_always_did() -> None:
