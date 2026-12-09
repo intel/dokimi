@@ -293,7 +293,7 @@ Each of these commands accepts `--json` and prints one `cli_output.v1` document 
 `eval questions analyze` puts the quality summary in `data` and the saved report path in `artifacts.out`.
 `eval questions review` puts the panel summary or saved checkpoint count in `data` and its report path in `artifacts.out`.
 A dry run puts the estimate in `data` and exits 0. A clean measurement is `complete` and exits 0.
-After saving a report with failed model calls, either command exits 1 with `partial` if any calls succeeded or
+With `--json`, after saving a report with failed model calls, either command exits 1 with `partial` if any calls succeeded or
 `failed` if every call failed. An exit-3 budget stop reports `budget_stopped`.
 
 `eval judge agreement` with a repeated `--judge` and `eval score pairwise` exit 1, not 2, when
