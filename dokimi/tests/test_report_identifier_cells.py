@@ -149,11 +149,14 @@ def test_subject_scorecard_product_cell_and_harness_names():
                    "artifact": "a|b"}],
         "work": {"summary": {"per_harness": {"h|1": {"pass_rate": 1.0, "passed": 1, "scored": 1,
                                                      "errored": 0}}}},
+        "novelty": {"cells": [{"artifact": {"ref": "a\\|b"}, "model": "m|1"}]},
     }
     md = render_subject_scorecard(scorecard)
     _assert_rows_whole(md)
     assert r"| pr\|od |" in md
     assert r"`h\|1`" in md
+    html = MarkdownIt("commonmark").enable("table").render(md)
+    assert "<td><code>a\\|b</code></td>\n<td><code>m|1</code></td>" in html
 
 
 def test_delivery_arm_names():

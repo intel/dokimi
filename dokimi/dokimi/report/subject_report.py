@@ -51,7 +51,7 @@ def _novelty_section(novelty: dict) -> list[str]:
             share = unread / tokens
             dead_s += f" ({share:.0%} unread)" if share >= 0.01 else " (<1% unread)"
         lines.append(
-            f"| `{fmt.cell((cell.get('artifact') or {}).get('ref', '?'))}` | {fmt.code_cell(cell.get('model', '?'))} | "
+            f"| {fmt.code_cell((cell.get('artifact') or {}).get('ref', '?'))} | {fmt.code_cell(cell.get('model', '?'))} | "
             f"{fmt.plain(lenient.get('added'), 3, missing=_MISSING)} / {fmt.plain(strict.get('added'), 3, missing=_MISSING)} | "
             f"{fmt.plain(k0.get('lenient'), 3, missing=_MISSING)} / {fmt.plain(k0.get('strict'), 3, missing=_MISSING)} | "
             f"{lenient.get('n_paired', 'n/a')} | {dead_s} | "
