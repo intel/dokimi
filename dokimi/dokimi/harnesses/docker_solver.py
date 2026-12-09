@@ -242,7 +242,7 @@ class DockerSolverHarness:
             reward = self._timeout_reward(extra_metrics, exc)
         except Exception as exc:
             # A build failure: the runner errors the cell. After a solve, keep its cost and isolation record.
-            if not extra_metrics and not self._requires_verdict():
+            if not extra_metrics and self.replay_files is None:
                 raise
             log.write(f"\nERROR: {type(exc).__name__}: {exc}\n")
             extra_metrics["error"] = f"{type(exc).__name__}: {exc}"
