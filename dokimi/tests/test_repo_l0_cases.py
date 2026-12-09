@@ -15,10 +15,10 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.cli import build_parser
 from dokimi.repos import parse_manifest
 from dokimi.repos.l0 import scan_repo
 from dokimi.repos.source import READ_MANY_LIMIT, GitTree, WorkTree
+from repo_eval_fixture import cli_parser
 from tests import cli_refusal, deep_yaml
 
 FENCE = "```"
@@ -834,7 +834,7 @@ def _cli(tmp_path, root: Path, *extra: str) -> int:
     manifest.write_text(json.dumps({
         "schema": "repo_manifest.v1", "id": "case", "eval_dir": "ev", "guidance": {"globs": ["**/AGENTS.md"]},
         "entry_points": {"grade": "true"}, "tasks": "ev/tasks"}), encoding="utf-8")
-    args = build_parser().parse_args(["repo", "scan", str(root), "--manifest-file", str(manifest), *extra])
+    args = cli_parser().parse_args(["repo", "scan", str(root), "--manifest-file", str(manifest), *extra])
     with cli_refusal.refusal() as outcome:
         args.func(args)
     return outcome.code
@@ -868,7 +868,7 @@ def test_scan_exits_2_with_a_message_on_a_file_that_is_not_utf8(tmp_path, capsys
 
     manifest = tmp_path / "m.yaml"
     manifest.write_bytes(b"id: \xff\xfe\n")
-    args = build_parser().parse_args(["repo", "scan", str(root), "--manifest-file", str(manifest)])
+    args = cli_parser().parse_args(["repo", "scan", str(root), "--manifest-file", str(manifest)])
     with cli_refusal.refusal() as exc:
         args.func(args)
     assert exc.code == 2
@@ -944,7 +944,7 @@ def test_gate_fails_when_globbed_guidance_deleted(tmp_path, monkeypatch, capsys)
 
     monkeypatch.setattr(repos, "open_source", lambda source, cache=None: WithoutAgentsMd(source.location))
     manifest = framework / "benchmarks" / "self-scan.repo-eval.yaml"
-    args = build_parser().parse_args(["repo", "scan", str(framework.parent), "--manifest-file", str(manifest),
+    args = cli_parser().parse_args(["repo", "scan", str(framework.parent), "--manifest-file", str(manifest),
                                       "--fail-on", "fail"])
     with cli_refusal.refusal() as exc:
         args.func(args)

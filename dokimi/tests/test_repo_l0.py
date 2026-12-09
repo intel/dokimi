@@ -15,10 +15,10 @@ from pathlib import Path
 import pytest
 
 from dokimi.artifacts import load_artifact
-from dokimi.cli import build_parser
 from dokimi.repos import parse_manifest
 from dokimi.repos.l0 import branches, scan_repo
 from dokimi.repos.source import READ_MANY_LIMIT, GitTree, WorkTree
+from repo_eval_fixture import cli_parser
 from tests.growth_timing import GROWTH_LIMIT, growth
 
 MANIFEST = {
@@ -234,14 +234,14 @@ def test_scan_command_writes_a_valid_artifact(toy, tmp_path, capsys):
     manifest_file.write_text(json.dumps(MANIFEST), encoding="utf-8")
     out = tmp_path / "readiness.json"
     argv = ["repo", "scan", f"{root}@{sha}", "--manifest-file", str(manifest_file), "--out", str(out)]
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     args.func(args)
     printed = capsys.readouterr().out
     assert "toy: 2 guidance files" in printed and "FAIL AGENTS.md:" in printed
     data = load_artifact("repo_readiness", out)
     assert data["schema_version"] == "repo_readiness.v1" and data["repo"]["sha"] == sha
 
-    args = build_parser().parse_args(argv + ["--fail-on", "fail"])
+    args = cli_parser().parse_args(argv + ["--fail-on", "fail"])
     with pytest.raises(SystemExit) as exc:
         args.func(args)
     assert exc.value.code == 1
@@ -261,7 +261,7 @@ def test_fail_on_fail_follows_the_result_not_the_flag(tmp_path, capsys, files, e
     sha = _repo(root, files)
     manifest_file = tmp_path / "m.json"
     manifest_file.write_text(json.dumps(MANIFEST), encoding="utf-8")
-    args = build_parser().parse_args(["repo", "scan", f"{root}@{sha}", "--manifest-file", str(manifest_file),
+    args = cli_parser().parse_args(["repo", "scan", f"{root}@{sha}", "--manifest-file", str(manifest_file),
                                       "--fail-on", "fail"])
     if err:
         with pytest.raises(SystemExit) as exc:
@@ -285,7 +285,7 @@ def _scan_argv(tmp_path: Path, files: dict[str, str]) -> list[str]:
 
 
 def _exit_code(argv: list[str]) -> int | str | None:
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     try:
         args.func(args)
     except SystemExit as exc:

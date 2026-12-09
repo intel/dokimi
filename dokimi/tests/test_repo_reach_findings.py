@@ -18,11 +18,11 @@ import pytest
 import yaml
 
 from dokimi.artifacts import ArtifactValidationError, validate_artifact
-from dokimi.cli import build_parser
 from dokimi.repos import WorkTree, load_manifest
 from dokimi.repos.harness_profile import load_profile
 from dokimi.repos.reach import run_reach
 from dokimi.repos.reach_findings import format_findings, reach_findings
+from repo_eval_fixture import cli_parser
 
 FAKE = r'''
 import json, os, re, sys
@@ -236,7 +236,7 @@ def test_the_cli_prints_findings_and_writes_them_to_reach_json(tmp_path, monkeyp
     root = _repo(tmp_path, {"CLAUDE.md": "Read AGENTS.md first.\n", "AGENTS.md": "# a\n"})
     work, out = tmp_path / "work", tmp_path / "out"
     work.mkdir()
-    args = build_parser().parse_args([
+    args = cli_parser().parse_args([
         "repo", "reach", str(root), "--manifest", "evals/repo-eval.yaml", "--harness", str(_profile(tmp_path)),
         "--model", "m", "--out-dir", str(out), "--work-dir", str(work), "--salt", "s", "--scenarios", "root"])
     args.func(args)
@@ -263,7 +263,7 @@ def test_replay_prints_only_the_findings_the_probe_saved(tmp_path, monkeypatch, 
     work, out = tmp_path / "work", tmp_path / "out"
     work.mkdir()
     common = ["--manifest", "evals/repo-eval.yaml", "--harness", str(_profile(tmp_path))]
-    args = build_parser().parse_args(["repo", "reach", str(root), *common, "--model", "m", "--out-dir", str(out),
+    args = cli_parser().parse_args(["repo", "reach", str(root), *common, "--model", "m", "--out-dir", str(out),
                                       "--work-dir", str(work), "--salt", "s", "--scenarios", "root"])
     args.func(args)
     saved = json.loads((out / "reach.json").read_text())
@@ -271,7 +271,7 @@ def test_replay_prints_only_the_findings_the_probe_saved(tmp_path, monkeypatch, 
     (out / "reach.json").write_text(json.dumps(saved))
     _write(root, "CLAUDE.md", "# c\n")  # added after the probe: AGENTS.md loaded then, and is no news now
     capsys.readouterr()
-    args = build_parser().parse_args(["repo", "reach", str(root), *common, "--from", str(out / "reach.json")])
+    args = cli_parser().parse_args(["repo", "reach", str(root), *common, "--from", str(out / "reach.json")])
     args.func(args)
     assert "unexpected" not in capsys.readouterr().out
 
@@ -353,7 +353,7 @@ def test_a_finding_kind_outside_the_closed_set_does_not_validate(tmp_path, monke
     root = _repo(tmp_path, {"CLAUDE.md": "# claude\n", "AGENTS.md": "# agents\n"})
     work, out = tmp_path / "work", tmp_path / "out"
     work.mkdir()
-    args = build_parser().parse_args([
+    args = cli_parser().parse_args([
         "repo", "reach", str(root), "--manifest", "evals/repo-eval.yaml", "--harness", str(_profile(tmp_path)),
         "--model", "m", "--out-dir", str(out), "--work-dir", str(work), "--salt", "s", "--scenarios", "root"])
     args.func(args)
