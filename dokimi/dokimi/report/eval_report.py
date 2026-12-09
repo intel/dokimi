@@ -516,7 +516,7 @@ def _qa_table_section(title: str, qs: list[Record]) -> list[str]:
         "| QID | Difficulty | Context | Baseline | Delta | Question |",
         "|---|---|---:|---:|---:|---|",
     ]
-    for e in sorted(qs, key=lambda x: (difficulty(x, "") or "", x.key)):
+    for e in sorted(qs, key=lambda x: (str(difficulty(x, "") or ""), x.key)):
         delta = e.delta
         rounded = round(delta, 1) if isinstance(delta, float) else delta
         lines.append(

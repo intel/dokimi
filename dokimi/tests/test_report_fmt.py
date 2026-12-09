@@ -409,10 +409,11 @@ def test_the_eval_report_has_every_section_in_order_with_its_rows(tmp_path):
     assert [(rec["question_id"], rec["source"]) for rec in records] == [("lib-Q001", "static"), ("gen-1", "dynamic")]
 
 
-def test_eval_report_qa_table_sorts_null_difficulty_before_easy(tmp_path):
-    """A ``difficulty: null`` record sorts with the easy one instead of crashing (#1538)."""
+@pytest.mark.parametrize("level", ["easy", 2], ids=["text", "integer"])
+def test_eval_report_qa_table_sorts_null_difficulty_before_easy(tmp_path, level):
+    """A ``difficulty: null`` record sorts before a text or integer one instead of crashing (#1538)."""
     rows = [
-        {"question_id": "gen-easy", "question_text": "Easy?", "difficulty": "easy", "delta": -10.0,
+        {"question_id": "gen-easy", "question_text": "Easy?", "difficulty": level, "delta": -10.0,
          "with_docs": {"aggregate": 40.0}, "without_docs": {"aggregate": 50.0},
          "diagnosis": {"label": "low_relevance"}},
         {"question_id": "gen-null", "question_text": "Null difficulty?", "difficulty": None, "delta": 20.0,
