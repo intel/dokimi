@@ -119,7 +119,8 @@ dokimi skill propose "${common[@]}" --engine hybrid   --skillopt-python .skillop
 
 The search uses the standard single-turn Dokimi skill arm and judge. GEPA
 scores proposed bodies on training cases and tracks candidates on a separate
-validation set. Only training trajectories reach the optimizer. Validation
+validation set. A failed or truncated answer or incomplete judgment scores zero for
+that case. The report includes its usage. Only training trajectories reach the optimizer. Validation
 can retain the seed, in which case the output contains a report. The report
 records the seed and selected validation scores, metric calls and usage.
 `--max-evals` is a GEPA stopping threshold and a batch can cross it.

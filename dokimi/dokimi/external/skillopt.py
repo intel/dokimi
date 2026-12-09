@@ -49,21 +49,26 @@ class RejectedPatch(InputError):
         self.usage = usage
 
 
-def _example(row: records.Record, arm: str, context_hash: str, *, include_passing: bool = False) -> Example | None:
+class FailedEvaluation(InputError):
+    """An individual answer or judgment failed to produce a usable score."""
+
+
+def _example(row: records.Record, arm: str, context_hash: str) -> Example:
     answer = row.answer(arm)
     score = row.scores.get(arm)
-    if (row.error or not answer or answer.error or not answer.text or answer.raw.get("truncated") is not False
-            or not score or score.error or score.incomplete):
-        raise InputError(f"--training question {row.key!r} must have a successful answer and complete judgment")
+    if row.error or not answer or answer.error or not answer.text:
+        raise FailedEvaluation("Missing or failed answer")
+    if answer.raw.get("truncated") is not False:
+        raise FailedEvaluation("Incomplete or truncated answer")
+    if not score or score.error or score.incomplete:
+        raise FailedEvaluation("Missing, failed or incomplete judgment")
     metadata = answer.raw.get("metadata")
     if (not isinstance(metadata, dict) or metadata.get("arm_kind") != "skill"
             or metadata.get("skill_truncated") is not False or metadata.get("skill_context_sha256") != context_hash):
-        raise InputError(f"--training question {row.key!r} must use the exact untruncated seed; rerun `arms run`")
+        raise InputError(f"Question {row.key!r} must use the exact untruncated skill; rerun `arms run`")
     aggregate = score.aggregate
     if aggregate is None or not math.isfinite(aggregate) or not 0 <= aggregate <= 100:
-        raise InputError(f"--training question {row.key!r} has an invalid aggregate score")
-    if aggregate >= _PASS_SCORE and not include_passing:
-        return None
+        raise FailedEvaluation("Invalid aggregate score")
     feedback = json.dumps(score.raw.get("reasoning", {}), ensure_ascii=False)
     return {"id": row.key, "question": row.question_text, "answer": answer.text,
             "feedback": feedback, "score": aggregate}
@@ -83,8 +88,11 @@ def _training(training: Path, skill: Skill, max_examples: int, *,
     for row in run:
         if row.expected_outcome != records.ANSWER or not row.question_text.strip():
             raise InputError(f"--training question {row.key!r} must be an answer task with nonempty question text")
-        example = _example(row, arm, context_hash)
-        if example is not None:
+        try:
+            example = _example(row, arm, context_hash)
+        except InputError as exc:
+            raise InputError(f"--training question {row.key!r}: {exc}") from exc
+        if example["score"] < _PASS_SCORE:
             failures.append(example)
     failures.sort(key=lambda example: (example["score"], example["id"]))
     return failures[:max_examples], hashlib.sha256(raw).hexdigest()

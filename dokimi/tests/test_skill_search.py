@@ -68,6 +68,45 @@ def mock_gepa(optimize):
     )
 
 
+@pytest.mark.parametrize(("failure", "reason"), [
+    ("truncated", "truncated"), ("answer_error", "answer"), ("judge_error", "judgment"),
+    ("incomplete", "judgment"), ("invalid_score", "aggregate"),
+])
+def test_search_retains_failed_cell_and_its_usage(setup, monkeypatch, failure, reason):
+    seed, config, out = setup
+
+    def one_failed(config, specs, questions):
+        raw = mock_arms(config, specs, questions)
+        arm = "skill:quickstart"
+        answer = raw["answers"][0]["arms"][arm]
+        score = raw["evaluations"][0]["scores"][arm]
+        if failure == "truncated":
+            answer["truncated"] = True
+        elif failure == "answer_error":
+            answer["error"] = "call failed"
+        elif failure == "judge_error":
+            score["error"] = "judge failed"
+        elif failure == "incomplete":
+            score["votes"] = [{"error": "missing vote"}]
+        else:
+            score["aggregate"] = 101
+        return raw
+
+    def optimize(*, seed_candidate, batch_evaluator, dataset, valset, **kwargs):
+        failed, good = batch_evaluator([(seed_candidate, dataset[0]), (seed_candidate, valset[0])])
+        assert good == (0.7, {}) and failed[0] == 0
+        feedback = failed[1]["dokimi"]["feedback"]
+        assert reason in feedback and "--training" not in feedback
+        return SimpleNamespace(best_candidate=seed_candidate, best_idx=0, val_aggregate_scores=[0.7],
+                               total_metric_calls=2, candidates=[seed_candidate])
+
+    monkeypatch.setattr(skill_search, "run_arms", one_failed)
+    monkeypatch.setattr(skill_search, "_gepa", lambda: mock_gepa(optimize))
+    changed, spend = skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config)
+    assert not changed and spend.calls == 4
+    assert "4 evaluator" in (out / "proposal.md").read_text(encoding="utf-8")
+
+
 def test_search_scores_ask_validation_case(setup, monkeypatch):
     seed, config, out = setup
     config.validation.write_text(json.dumps({"questions": [

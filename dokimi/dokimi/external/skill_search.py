@@ -57,11 +57,14 @@ class _Evaluator:
             raw = run_arms(self.config, [f"skill:{bundle}"], [self.questions[key] for key in identifiers])
             context_hash = digest_text(load_skill(bundle).as_context())
         arm = f"skill:{self.skill.name}"
-        rows = {}
+        rows: dict[str, skillopt.Example] = {}
         for row in records.read(raw):
-            example = skillopt._example(row, arm, context_hash, include_passing=True)
-            assert example is not None
-            rows[str(row.key)] = example
+            try:
+                rows[row.key] = skillopt._example(row, arm, context_hash)
+            except skillopt.FailedEvaluation as exc:
+                answer = row.answer(arm)
+                rows[row.key] = {"id": row.key, "question": row.question_text, "answer": (answer and answer.text) or "",
+                                 "feedback": str(exc), "score": 0}
         if set(rows) != set(identifiers):
             raise InputError("GEPA evaluation returned incomplete question scores")
         self.spend += run_spend(raw)
