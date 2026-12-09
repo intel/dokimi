@@ -812,3 +812,175 @@ def test_missing_span_is_reported_when_the_destination_is_not_a_url(tmp_path, bo
     """#1089: a label is skipped only for a real URL link; these four forms are not one."""
     review, _ = _review(tmp_path, body, files=("notes.md",))
     assert "scripts/deploy.sh" in " ".join(f.message for f in _path_findings(review))
+
+@pytest.mark.parametrize("phrase", ["does not ship", "emits", "writes advisory", "write it to"])
+def test_non_input_path_is_skipped_but_missing_input_on_same_line_remains(tmp_path, phrase):
+    """external-content.md: a directly described output or absent file is not a bundled input."""
+    review, _ = _review(tmp_path, f"The runner {phrase} `resources/plan.json`; read `references/guide.md`.\n")
+    [finding] = _path_findings(review)
+    assert "'references/guide.md'" in finding.message
+
+
+@pytest.mark.parametrize("phrase", ["does not ship", "emits", "writes advisory", "write it to"])
+@pytest.mark.parametrize("wrap", ["\n", " \n  ", "\r\n", "\n> "], ids=["newline", "indented", "crlf", "quote"])
+def test_non_input_cue_reaches_a_path_wrapped_onto_the_next_line(tmp_path, phrase, wrap):
+    """A soft line break between the cue and its path is read as one line: wrapping the Markdown does not bring
+    back the ``path-missing`` the one-line form suppresses."""
+    from dokimi.external.bundle_paths import mask_non_input_paths
+
+    text = f"The runner {phrase}{wrap}`resources/plan.json`.\n"
+    masked = mask_non_input_paths(text)
+    assert "resources/plan.json" not in masked
+    assert len(masked) == len(text) and masked.count("\n") == text.count("\n")
+    review, _ = _review(tmp_path, f"The runner {phrase}\n`resources/plan.json`; read `references/guide.md`.\n")
+    [finding] = _path_findings(review)
+    assert "'references/guide.md'" in finding.message
+
+
+def test_non_input_cue_does_not_reach_past_a_blank_line(tmp_path):
+    """A blank line ends the paragraph, so a path after it is an input again."""
+    review, _ = _review(tmp_path, "The runner emits\n\n`resources/plan.json`.\n")
+    [finding] = _path_findings(review)
+    assert "'resources/plan.json'" in finding.message
+
+
+def test_missing_input_points_to_the_use_after_a_negated_mention(tmp_path):
+    review, _ = _review(tmp_path, "This skill does not ship `scripts/run.py`.\nRun `scripts/run.py`.\n")
+    [finding] = _path_findings(review)
+    assert "'scripts/run.py'" in finding.message
+    assert finding.line == 6
+
+
+def test_output_cue_does_not_hide_a_command_reference(tmp_path):
+    review, _ = _review(tmp_path, "The tool emits `resources/plan.json; python scripts/format.py` as its suggestion.\n")
+    assert len(_path_findings(review)) == 2
+
+
+
+@pytest.mark.parametrize("link", [
+    "[`templates/ledger.md`](../../templates/ledger.md)",
+    "[``templates/ledger.md``](<../templates/ledger.md#record>)",
+    "[`templates/ledger.md`][ledger]\n\n[ledger]: ../../templates/ledger.md",
+])
+def test_parent_relative_target_and_its_exact_path_label_are_one_claim(tmp_path, link):
+    """external-content.md: shortened path labels do not add a second skill-root path."""
+    review, _ = _review(tmp_path, link)
+    assert not _path_findings(review)
+    assert any(f.code == "link-escapes-skill" and "templates/ledger.md" in f.message for f in review.findings)
+
+
+@pytest.mark.parametrize("body", [
+    "[`templates/ledger.md`](../../references/ledger.md)",
+    "[read `templates/ledger.md`](../../templates/ledger.md)",
+    "[`templates/ledger.md`](../../templates/ledger.md). Also read `templates/ledger.md`.",
+])
+def test_different_parent_relative_label_or_separate_mention_keeps_its_check(tmp_path, body):
+    review, _ = _review(tmp_path, body)
+    [finding] = _path_findings(review)
+    assert "'templates/ledger.md'" in finding.message
+
+
+def test_explicit_sibling_owner_does_not_hide_a_local_missing_path(tmp_path):
+    """external-content.md: an explicitly named sibling owns only the following reference."""
+    root = tmp_path / "skills"
+    doc = "Use the `engine` skill, its `references/types.md`.\nRead `references/types.md` here.\n"
+    _skill(root, "router", name="router", body=doc)
+    other = _skill(root, "engine", name="engine")
+    (other / "references").mkdir()
+    (other / "references/types.md").write_text("## Types\n")
+    entries = read_skill_manifest(tmp_path)
+    review = next(r for e, r in zip(entries, review_skills(entries), strict=True) if e.name == "router")
+    assert [(f.line, f.message) for f in _path_findings(review)] == [
+        (6, "'references/types.md' (in 'references/types.md') names no file in the skill directory; add the file or fix the path")
+    ]
+
+
+def test_missing_sibling_target_is_reported_even_if_local_copy_exists(tmp_path):
+    """external-content.md: verify the referenced skill rather than satisfying its path from the current skill."""
+    root = tmp_path / "skills"
+    here = _skill(root, "router", name="router", body="Use the `engine` skill's `references/types.md`.\n"
+                  "See the `engine` skill, its `references/types.md`, and the `engine` skill's `references/x.py`.\n")
+    _skill(root, "engine", name="engine")
+    (here / "references").mkdir()
+    (here / "references/types.md").write_text("## Local types\n")
+    entries = read_skill_manifest(tmp_path)
+    review = next(r for e, r in zip(entries, review_skills(entries), strict=True) if e.name == "router")
+    assert [(f.line, f.message) for f in _path_findings(review)] == [
+        (5, "'references/types.md' names no file in the referenced sibling skill 'engine'; fix the path")
+    ]
+
+
+def _router_review(tmp_path, doc, sibling="engine", marker=True):
+    root = tmp_path / "skills"
+    _skill(root, "router", name="router", body=doc)
+    other = root / sibling
+    if marker == "outside":  # its SKILL.md is a link out of the folder: no verified skill
+        other.mkdir(parents=True)
+        (tmp_path / "SKILL.md").write_text(f"---\nname: {sibling}\ndescription: Use it.\n---\n", encoding="utf-8")
+        (other / "SKILL.md").symlink_to(tmp_path / "SKILL.md")
+    elif marker:
+        other = _skill(root, sibling, name=sibling)
+    (other / "references").mkdir(parents=True, exist_ok=True)
+    entries = read_skill_manifest(tmp_path)
+    return next(r for e, r in zip(entries, review_skills(entries), strict=True) if e.name == "router")
+
+
+@pytest.mark.parametrize(("sibling", "marker", "ref", "between"), [
+    ("Engine", True, "references/types.md", " skill's "),
+    ("engine", False, "references/types.md", " skill's "),
+    ("engine", "outside", "references/types.md", " skill's "),
+    ("engine", True, "references/types.md", " skill reads "),  # not "<name> skill's" or "<name> skill, its"
+    ("engine", True, "references/types.md#intro", " skill's "),  # not a bare file
+    ("e" * 65, True, "references/types.md", " skill's "),  # longer than a skill name may be
+])
+def test_an_owner_that_is_not_a_sibling_skill_leaves_the_path_local(tmp_path, sibling, marker, ref, between):
+    """external-content.md: only a lowercase skill name whose folder holds its own SKILL.md owns the path."""
+    review = _router_review(tmp_path, f"Use the `{sibling}`{between}`{ref}`.\n", sibling, marker)
+    [finding] = _path_findings(review)
+    assert "names no file in the skill directory" in finding.message and "sibling" not in finding.message
+
+
+def test_a_sibling_name_of_the_longest_allowed_length_owns_its_path(tmp_path):
+    """external-content.md: a skill name is at most 64 characters."""
+    review = _router_review(tmp_path, f"Use the `{'e' * 64}` skill's `references/types.md`.\n", "e" * 64)
+    [finding] = _path_findings(review)
+    assert "referenced sibling skill" in finding.message
+
+
+def test_a_local_path_before_a_sibling_reference_on_one_line_is_still_checked(tmp_path):
+    """external-content.md: a sibling owns only the reference after its name."""
+    review = _router_review(tmp_path, "`scripts/run.py` then the `engine` skill's `references/types.md`.\n")
+    assert sorted(f.message.split(" ")[0] for f in _path_findings(review)) == ["'references/types.md'", "'scripts/run.py'"]
+    assert any("sibling skill 'engine'" in f.message for f in _path_findings(review))
+
+
+@pytest.mark.parametrize("doc", [
+    "Use the `engine` skill's\n`references/types.md`.\n",
+    "Use the `engine`\nskill's `references/types.md`.\n",
+    "> Use the `engine` skill,\n> its `references/types.md`.\n",
+], ids=["path-on-next-line", "skill-on-next-line", "quoted"])
+def test_a_sibling_reference_wrapped_over_lines_is_read_as_one(tmp_path, doc):
+    """A soft line break in a paragraph does not separate the owner from its path."""
+    review = _router_review(tmp_path, doc)
+    [finding] = _path_findings(review)
+    assert "referenced sibling skill 'engine'" in finding.message and finding.line == 6
+
+
+def test_a_wrapped_sibling_reference_to_an_existing_file_is_not_missing(tmp_path):
+    root = tmp_path / "skills"
+    _skill(root, "router", name="router", body="Use the `engine` skill's\n`references/types.md`.\n")
+    other = _skill(root, "engine", name="engine")
+    (other / "references").mkdir()
+    (other / "references/types.md").write_text("## Types\n")
+    entries = read_skill_manifest(tmp_path)
+    review = next(r for e, r in zip(entries, review_skills(entries), strict=True) if e.name == "router")
+    assert _path_findings(review) == []
+
+
+@pytest.mark.parametrize("doc", [
+    "See [the `engine` skill's `references/types.md`](https://example.com/types.md).\n",
+    "See [the `engine` skill's `references/types.md`][types].\n\n[types]: https://example.com/types.md\n",
+], ids=["inline", "reference"])
+def test_a_sibling_path_in_the_label_of_a_url_link_is_not_checked(tmp_path, doc):
+    """external-content.md: the label of a link to a URL describes the link and names no file."""
+    assert _path_findings(_router_review(tmp_path, doc)) == []
