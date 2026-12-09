@@ -160,6 +160,8 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--update", action="store_true", help="drop entries no longer found; never adds one")
     mode.add_argument("--init", action="store_true", help="write the current candidates (no baseline file yet)")
     args = ap.parse_args(argv)
+    if (args.init or args.update) and args.baseline.is_symlink():  # the write would go through it to another file
+        ap.error(f"{args.baseline} is a symlink; a baseline must be a regular file")
     found = find(args.root, skip=(args.baseline,))
     if args.init and args.baseline.exists():
         ap.error(f"{args.baseline} exists; --init is only for a ratchet with no baseline yet, use --update")
@@ -181,20 +183,20 @@ def main(argv: list[str] | None = None) -> int:
     found_keys = {_key(s) for s in found}
     findings += [Finding(args.baseline.name, 0, f"The list of known old problems still names {k}, which is "
                          "gone or now used by production code", "run this check with --update to drop it, and "
-                         "commit the list", baseline=True) for k in sorted(base_keys - found_keys)]
+                         "commit the list", baseline="stale") for k in sorted(base_keys - found_keys)]
     try:
         old = base_text(args.baseline)
     except BaselineError as e:
-        findings.append(Finding(args.baseline.name, 0, str(e), "make it a regular file", baseline=True))
+        findings.append(Finding(args.baseline.name, 0, str(e), "make it a regular file", baseline="invalid"))
         old = None
     if old is not None and not args.baseline.exists():
         findings.append(Finding(args.baseline.name, 0, "The list of known old problems exists on the base branch "
                                 "and this branch deletes it", "keep the file, even with only its header, so a "
-                                "later list cannot start over", baseline=True))
+                                "later list cannot start over", baseline="deleted"))
     added = sorted(base_keys - {_key(b) for b in _entries(old)}) if old is not None else []
     findings += [Finding(args.baseline.name, 0, f"The list of known old problems was edited to allow a new one "
                          f"({k}: added to the baseline)", "delete the function or call it from production code "
-                         "instead; the list may only shrink", baseline=True) for k in added]
+                         "instead; the list may only shrink", baseline="raised") for k in added]
     publish("test_only_code", len(found), findings)
     return 1 if findings else 0
 

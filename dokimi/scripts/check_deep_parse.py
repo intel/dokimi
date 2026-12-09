@@ -58,6 +58,24 @@ def _catches_recursion(t: ast.Try) -> bool:
     return any(CATCHES_RECURSION & _handler_names(h) for h in t.handlers)
 
 
+def _runs_now(node: ast.AST) -> list[ast.AST] | None:
+    """The children of a def, lambda or generator expression that run where it stands (None for any other node).
+
+    A def's decorators, defaults and annotations run where the def is, and its body later, outside this try;
+    a generator runs only its first ``in`` when it is made and the rest when it is consumed, which may be under
+    another try. A class body runs where the class statement is, so it is not listed here."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+        body = node.body if isinstance(node.body, list) else [node.body]
+        return [c for c in ast.iter_child_nodes(node) if c not in body]
+    if isinstance(node, ast.GeneratorExp):
+        return [node.generators[0].iter]
+    return None
+
+
+def _later(node: ast.AST, now: list[ast.AST]) -> list[ast.AST]:
+    return [c for c in ast.iter_child_nodes(node) if c not in now]
+
+
 def sites(path: Path) -> list[int]:
     """Parse calls inside at least one ``try`` body where no enclosing ``try`` catches RecursionError.
 
@@ -72,15 +90,12 @@ def sites(path: Path) -> list[int]:
         if isinstance(node, ast.Call) and _call_name(node) in PARSERS and in_try and not protected \
                 and not WAIVER.search(lines[node.lineno - 1]):
             found.add(node.lineno)
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-            # decorators, defaults and annotations run where the def is; only the body runs later, outside
-            # this try. A class body runs where the class statement is, so it keeps the context.
-            body = node.body if isinstance(node.body, list) else [node.body]
-            for child in ast.iter_child_nodes(node):
-                if child in body:
-                    visit(child, False, False)
-                else:
-                    visit(child, in_try, protected)
+        now = _runs_now(node)
+        if now is not None:
+            for part in now:  # a generator's first ``in`` is a grandchild, so these are visited by name
+                visit(part, in_try, protected)
+            for part in _later(node, now):  # runs later, outside this try
+                visit(part, False, False)
             return
         if isinstance(node, (ast.Try, ast.TryStar)):
             inner = protected or _catches_recursion(node)

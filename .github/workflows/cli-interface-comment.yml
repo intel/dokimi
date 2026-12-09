@@ -294,7 +294,13 @@ jobs:
               test_cross_imports: ["Test imports from another test", "a test imports from another test", "When one test file borrows from another, renaming or editing either one can break the other.", "Move the shared helper to `tests/support/<topic>.py`, or the fixture to `tests/conftest.py`, and import it from there."],
               suppression_reasons: ["Warning switched off with no reason", "a code warning is switched off without a reason", "A `noqa`, `type: ignore` or `nosec` comment tells the linter, type checker or security scanner to stay quiet on that line; with no reason written, nobody can tell later whether it is still needed.", "Write the reason after it, for example `# noqa: E731 - <why the rule does not apply here>`."],
             };
-            const RATCHET_BASELINE_ROW = "The list of known old problems (the \"baseline\", `scripts/<check>_baseline.json`) was edited to allow a new one. It may only shrink: fix the new site instead.";
+            // a problem with the baseline file itself, by its kind (scripts/ratchet_common.py BASELINE_KINDS)
+            const RATCHET_BASELINE_ROWS = {
+              raised: "The list of known old problems (the \"baseline\", `scripts/<check>_baseline.json`) was edited to allow a new one. It may only shrink: fix the new site instead.",
+              stale: "The list of known old problems (the \"baseline\", `scripts/<check>_baseline.json`) still allows more than the check now finds, so a fixed problem could come back. Run the check with `--update` and commit the list.",
+              deleted: "The list of known old problems (the \"baseline\", `scripts/<check>_baseline.json`) exists on the base branch and this change deletes it. Keep the file, even when it is empty.",
+              invalid: "The list of known old problems (the \"baseline\", `scripts/<check>_baseline.json`) is not a regular file of whole-number counts. Restore the copy the check last wrote.",
+            };
             const RATCHET_BASELINE_NOTE = "Old cases are already on record (the \"baseline\", a file in `scripts/`), so only new ones fail; fixing old ones lowers the count.";
             const RATCHET_ROWS_PER_CHECK = 10;  // the step summary lists more
             const RATCHET_MAX_ROWS = 50;
@@ -313,7 +319,9 @@ jobs:
               if (!Array.isArray(r.rows) || r.rows.length > RATCHET_MAX_ROWS) return 'rows is not a short list';
               for (const e of r.rows) {
                 if (!isObject(e) || !Object.hasOwn(RATCHET_CHECKS, e.check) || typeof e.path !== 'string' ||
-                    !isCount(e.line) || typeof e.baseline !== 'boolean') return 'rows has a malformed entry';
+                    !isCount(e.line) || !(e.baseline === '' || Object.hasOwn(RATCHET_BASELINE_ROWS, e.baseline))) {
+                  return 'rows has a malformed entry';
+                }
               }
               return null;
             }
@@ -341,7 +349,7 @@ jobs:
                 const [title, , why, fix] = RATCHET_CHECKS[c];
                 const rows = r.rows.filter((e) => e.check === c);
                 const shown = rows.slice(0, RATCHET_ROWS_PER_CHECK).map((e) =>
-                  `- ${cell(e.line ? `${e.path}:${e.line}` : e.path, 200)}${e.baseline ? ': ' + RATCHET_BASELINE_ROW : ''}`);
+                  `- ${cell(e.line ? `${e.path}:${e.line}` : e.path, 200)}${e.baseline ? ': ' + RATCHET_BASELINE_ROWS[e.baseline] : ''}`);
                 const more = r.counts[c] - shown.length;
                 if (more > 0) shown.push(`- and ${more} more: see the ${runLink} summary.`);
                 parts.push(`<details><summary>${title} (${r.counts[c]})</summary>\n`, `**Why it matters:** ${why}\n`,

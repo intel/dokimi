@@ -45,15 +45,19 @@ class BaselineError(Exception):
     """A baseline the base comparison cannot trust."""
 
 
+# what can be wrong with a baseline file; ratchet_report.py and the comment workflow word each kind
+BASELINE_KINDS = ("raised", "stale", "deleted", "invalid")
+
+
 class Finding(NamedTuple):
-    """One new problem. ``line`` is 0 for a problem with a whole file; ``baseline`` marks one about the
-    baseline file itself (raised, deleted or a symlink) rather than a site in the code."""
+    """One new problem. ``line`` is 0 for a problem with a whole file; ``baseline`` names the kind of a problem
+    with the baseline file itself rather than a site in the code (``BASELINE_KINDS``), and is empty otherwise."""
 
     path: str
     line: int
     what: str
     fix: str
-    baseline: bool = False
+    baseline: str = ""
 
     def annotation(self) -> str:
         where = f"file={self.path},line={self.line}" if self.line else f"file={self.path}"
@@ -159,16 +163,17 @@ def against_base(baseline: Path, current: Mapping[str, int]) -> list[Finding]:
         old = base_text(baseline)
         before = load_counts(old, f"{baseline.name} on the base branch") if old is not None else {}
     except BaselineError as e:
-        return [Finding(baseline.name, 0, str(e), "make it a regular file of whole-number counts", baseline=True)]
+        return [Finding(baseline.name, 0, str(e), "make it a regular file of whole-number counts",
+                        baseline="invalid")]
     if old is None:
         return []
     if not baseline.exists():
         return [Finding(baseline.name, 0, "The list of known old problems exists on the base branch and this "
                         "branch deletes it", "keep the file, even when it is empty ({}), so a later list cannot "
-                        "start over", baseline=True)]
+                        "start over", baseline="deleted")]
     return [Finding(baseline.name, 0, f"The list of known old problems was edited to allow a new one ({line})",
                     "fix the new site (or use this check's in-line waiver, where it has one) instead of raising "
-                    "the entry; the list may only shrink", baseline=True)
+                    "the entry; the list may only shrink", baseline="raised")
             for line in grown_past_base(current, before)]
 
 
@@ -176,8 +181,28 @@ def stale(base: Mapping[str, int], found: Mapping[str, Sequence]) -> list[Findin
     """Baseline entries above what the scan finds: left in place, they would let a fixed problem come back."""
     return [Finding(f"{PROJECT_DIR}/{file}", 0, f"The list of known old problems still allows {allowed} here and "
                     f"the check now finds {len(found.get(file, ()))}",
-                    "run this check with --update to lower the list, and commit it", baseline=True)
+                    "run this check with --update to lower the list, and commit it", baseline="stale")
             for file, allowed in sorted(base.items()) if len(found.get(file, ())) < allowed]
+
+
+def _write_baseline(ap: argparse.ArgumentParser, args: argparse.Namespace,
+                    found: Mapping[str, Sequence]) -> None:
+    """``--init``: write the current counts; ``--update``: lower or drop entries, never raise or add one."""
+    if args.baseline.is_symlink():  # the write would go through it to another file
+        ap.error(f"{args.baseline} is a symlink; a baseline must be a regular file")
+    if args.init:
+        if args.baseline.exists():
+            ap.error(f"{args.baseline} exists; --init is only for a ratchet with no baseline yet, use --update")
+        new = {f: len(v) for f, v in found.items()}
+    else:
+        if not args.baseline.exists():
+            ap.error(f"{args.baseline} does not exist; write the first one with --init")
+        try:
+            base = load_counts(args.baseline.read_text(), args.baseline.name)
+        except BaselineError as e:
+            ap.error(str(e))
+        new = {f: min(len(v), base[f]) for f, v in found.items() if f in base}
+    args.baseline.write_text(json.dumps(dict(sorted(new.items())), indent=1) + "\n")
 
 
 def ratchet_main(
@@ -196,26 +221,14 @@ def ratchet_main(
     mode.add_argument("--init", action="store_true", help="write the current counts (no baseline file yet)")
     args = ap.parse_args(argv)
     found = scan(args.root)
-    if args.init:
-        if args.baseline.exists():
-            ap.error(f"{args.baseline} exists; --init is only for a ratchet with no baseline yet, use --update")
-        new = {f: len(v) for f, v in found.items()}
-    elif args.update:
-        if not args.baseline.exists():
-            ap.error(f"{args.baseline} does not exist; write the first one with --init")
-        try:
-            base = load_counts(args.baseline.read_text(), args.baseline.name)
-        except BaselineError as e:
-            ap.error(str(e))
-        new = {f: min(len(v), base[f]) for f, v in found.items() if f in base}
     if args.init or args.update:
-        args.baseline.write_text(json.dumps(dict(sorted(new.items())), indent=1) + "\n")
+        _write_baseline(ap, args, found)
         return 0
     try:
         base = load_counts(args.baseline.read_text(), args.baseline.name) if args.baseline.exists() else {}
     except BaselineError as e:
         publish(baseline_name.removesuffix("_baseline.json"), sum(len(v) for v in found.values()),
-                [Finding(args.baseline.name, 0, str(e), "restore the count the check last wrote", baseline=True)])
+                [Finding(args.baseline.name, 0, str(e), "restore the count the check last wrote", baseline="invalid")])
         return 1
     findings: list[Finding] = []
     for file, hits in found.items():

@@ -327,7 +327,10 @@ def test_the_comment_workflow_carries_the_same_check_texts_as_the_report():
     for fields in report.CHECKS.values():
         for field in fields:
             assert json.dumps(field) in text
-    assert json.dumps(report.BASELINE_ROW) in text and json.dumps(report.BASELINE_NOTE) in text
+    assert json.dumps(report.BASELINE_NOTE) in text
+    assert set(report.BASELINE_ROWS) == set(rc.BASELINE_KINDS)
+    for kind, row in report.BASELINE_ROWS.items():
+        assert f"{kind}: {json.dumps(row)}," in text
 
 
 @pytest.mark.parametrize("handler", ["RuntimeError", "Exception", "(ValueError, RuntimeError)"])
@@ -418,3 +421,96 @@ def test_a_baseline_count_that_is_not_a_whole_number_fails(tmp_path, text, capsy
     assert "b.json" in capsys.readouterr().out
     with pytest.raises(SystemExit):
         rc.ratchet_main("x", _scan_two, _describe, ["--baseline", str(base), "--update"])
+
+
+def test_a_parse_a_generator_defers_is_judged_where_it_runs(tmp_path):
+    src = """\
+        def f(texts):
+            try:
+                rows = (json.loads(s) for s in texts)
+            except OSError:
+                return None
+            try:
+                return list(rows)
+            except (ValueError, RecursionError):
+                return None
+    """
+    assert deep.sites(_write(tmp_path / "m.py", src)) == []
+    # the first ``in`` runs where the generator is made, inside that try
+    eager = "try:\n    rows = (x for x in json.loads(s))\nexcept OSError:\n    pass\n"
+    assert deep.sites(_write(tmp_path / "n.py", eager)) == [2]
+
+
+@pytest.mark.parametrize("src, expected", [
+    ("import os  # fmt: skip  # noqa: F401\n", [1]),                   # a later suppression in the comment
+    ("x = 1  # noqa: E731 # pragma: no cover\n", [1]),                  # a coverage pragma is not a reason
+    ("x = 1  # noqa: E731 # pragma: no cover - kept for the old API\n", []),
+    ("x = 1  # fmt: skip\n", []),                                       # no suppression at all
+])
+def test_suppression_reasons_finds_a_suppression_anywhere_in_the_comment(tmp_path, src, expected):
+    assert supp.bare(_write(tmp_path / "m.py", src)) == expected
+
+
+def test_cross_imports_reads_nested_test_folders(tmp_path):
+    _write(tmp_path / "tests" / "test_a.py", "X = 1\n")
+    _write(tmp_path / "tests" / "unit" / "test_c.py", "Y = 1\n")
+    _write(tmp_path / "tests" / "unit" / "test_new.py", """\
+        from tests.test_a import X
+        from ..test_a import X
+        from tests.unit import test_c
+        from tests.unit.test_c import Y
+    """)
+    _write(tmp_path / "tests" / "fixtures" / "task" / "test_outputs.py", "from tests.test_a import X\n")
+    found = cross.count(tmp_path)
+    assert [line for line, _ in found["tests/unit/test_new.py"]] == [1, 2, 3, 4]
+    assert list(found) == ["tests/unit/test_new.py"]  # fixture trees are data
+
+
+@pytest.mark.parametrize("mode", ["--update", "--init"])
+def test_a_symlinked_baseline_is_never_written_through(tmp_path, mode):
+    real = tmp_path / "elsewhere" / "b.json"
+    _write(real, '{"a.py": 5}\n')
+    link = tmp_path / "b.json"
+    link.symlink_to(real)
+    with pytest.raises(SystemExit):
+        rc.ratchet_main("x", _scan_two, _describe, ["--baseline", str(link), mode])
+    _only_tree(tmp_path)
+    only_link = tmp_path / "only.txt"
+    only_real = tmp_path / "elsewhere" / "only.txt"
+    _write(only_real, only.HEADER)
+    only_link.symlink_to(only_real)
+    with pytest.raises(SystemExit):
+        only.main(["--root", str(tmp_path), "--baseline", str(only_link), mode])
+    assert real.read_text() == '{"a.py": 5}\n' and only_real.read_text() == only.HEADER
+
+
+def test_a_dangling_symlink_is_not_created_by_init(tmp_path):
+    link = tmp_path / "b.json"
+    link.symlink_to(tmp_path / "target.json")
+    with pytest.raises(SystemExit):
+        rc.ratchet_main("x", _scan_two, _describe, ["--baseline", str(link), "--init"])
+    assert not (tmp_path / "target.json").exists()
+
+
+@pytest.mark.parametrize("kind, says, never", [
+    ("stale", "--update", "fix the new site"),
+    ("raised", "fix the new site", "--update"),
+    ("deleted", "Keep the file", "fix the new site"),
+    ("invalid", "Restore the copy", "fix the new site"),
+])
+def test_each_baseline_problem_gets_its_own_explanation(kind, says, never):
+    new = [{"path": "dokimi/a.py", "line": 0, "what": "w", "fix": "f", "baseline": kind}]
+    md = report.markdown({"tree_walks": {"new": new}}, [])
+    row = next(line for line in md.splitlines() if line.startswith("- `dokimi/a.py`"))
+    assert says in row and never not in row
+    assert report.comment_result({"tree_walks": {"new": new}}, [])["rows"][0]["baseline"] == kind
+
+
+def test_a_stale_entry_reaches_the_report_as_stale(tmp_path, monkeypatch):
+    monkeypatch.setenv("RATCHET_RESULTS", str(tmp_path / "out"))
+    base = tmp_path / "x_baseline.json"
+    base.write_text('{"a.py": 3}\n')
+    assert rc.ratchet_main("x_baseline.json", _scan_two, _describe,
+                           ["--root", str(tmp_path), "--baseline", str(base)]) == 1
+    rows = json.loads((tmp_path / "out" / "x.json").read_text())["new"]
+    assert [r["baseline"] for r in rows if r["baseline"]] == ["stale"]

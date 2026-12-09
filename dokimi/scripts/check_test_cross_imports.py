@@ -22,34 +22,47 @@ from ratchet_common import ratchet_main  # noqa: E402 - scripts/ is not a packag
 
 
 def _targets(node: ast.AST) -> list[tuple[str, str]]:
-    """``(test module, what is imported)`` for each test-module import ``node`` makes."""
-    if isinstance(node, ast.Import):  # import test_x / import tests.test_x
+    """``(test module, what is imported)`` for each test-module import ``node`` makes; the caller keeps the ones
+    that name a test module that exists."""
+    if isinstance(node, ast.Import):  # import test_x / import tests[.sub].test_x
         return [(_local(a.name), a.name) for a in node.names if _local(a.name)]
-    if not isinstance(node, ast.ImportFrom) or node.level > 1:
+    if not isinstance(node, ast.ImportFrom):
         return []
-    if node.module == "tests" or (node.level and not node.module):  # from tests import test_x / from . import
-        return [(a.name, a.name) for a in node.names]
-    if not node.module:
-        return []
-    target = _local(node.module)  # from test_x import ... / from tests.test_x import ...
-    return [(target, ", ".join(a.name for a in node.names))] if target else []
+    package = node.level or (node.module or "").split(".")[0] == "tests"
+    out = []
+    if node.module:  # from test_x import ... / from tests[.sub].test_x import ... / from ..test_x import ...
+        target = node.module.split(".")[-1] if node.level else _local(node.module)
+        if target:
+            out.append((target, ", ".join(a.name for a in node.names)))
+    if package:  # from tests[.sub] import test_x / from . import test_x
+        out += [(a.name, a.name) for a in node.names]
+    return out
 
 
 def _local(dotted: str) -> str:
-    """The test module ``dotted`` names when it is ``test_x`` or ``tests.test_x``; ``vendor.test_x`` is not ours."""
+    """The test module ``dotted`` names when it is ``test_x`` or ``tests[.sub].test_x``; ``vendor.test_x`` is not
+    ours."""
     parts = dotted.split(".")
-    return parts[-1] if len(parts) == 1 or parts[:-1] == ["tests"] else ""
+    return parts[-1] if len(parts) == 1 or parts[0] == "tests" else ""
+
+
+def _test_files(tests: Path) -> list[Path]:
+    """Every ``.py`` under ``tests/`` that pytest collects or imports, nested folders included; the fixture
+    trees are data, not tests."""
+    return sorted(p for p in tests.rglob("*.py") if "fixtures" not in p.relative_to(tests).parts)
 
 
 def count(root: Path) -> dict[str, list[tuple[int, str]]]:
     tests = root / "tests"
-    modules = {p.stem for p in tests.glob("test_*.py")}
+    files = _test_files(tests)
+    modules = {p.stem for p in files if p.name.startswith("test_")}
     found: dict[str, list[tuple[int, str]]] = {}
-    for path in sorted(tests.glob("*.py")):
+    for path in files:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             for target, names in _targets(node):
                 if target in modules and target != path.stem:
-                    found.setdefault(f"tests/{path.name}", []).append((node.lineno, f"{target}: {names}"))
+                    found.setdefault(path.relative_to(root).as_posix(), []).append(
+                        (node.lineno, f"{target}: {names}"))
     return found
 
 

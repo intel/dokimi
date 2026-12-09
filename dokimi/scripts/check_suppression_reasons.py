@@ -30,7 +30,10 @@ DIRECTIVE = (r"(?:(?:ruff|flake8)\s*:\s*)?(?i:noqa)\b(?:\s*:\s*" + _CODES + r")?
              r"|type:\s*ignore(?:\[[\w, -]+\])?"
              r"|nosec\b(?:\s*:?\s*" + _CODES + r")?")
 SUPPRESSION = re.compile(r"#\s*(?:" + DIRECTIVE + r")(.*)$")
-OTHER_DIRECTIVE = re.compile(r"#\s*(?:" + DIRECTIVE + r")")
+# directives that may share the comment and are not a reason: another suppression, a coverage pragma, a
+# formatter's or import sorter's switch
+OTHER_DIRECTIVE = re.compile(r"#\s*(?:" + DIRECTIVE + r"|pragma:\s*no\s*(?:cover|branch)\b|fmt:\s*(?:skip|off|on)\b"
+                             r"|isort:\s*(?:skip|off|on)\w*)")
 REASON = re.compile(r"\S{3,}")
 SKIP = ("benchmarks/", "data/", "tests/fixtures/")
 
@@ -41,7 +44,8 @@ def bare(path: Path) -> list[int]:
     for tok in tokenize.generate_tokens(io.StringIO(text).readline):
         if tok.type != tokenize.COMMENT:
             continue
-        m = SUPPRESSION.match(tok.string)
+        # ruff honours a suppression anywhere in the comment, also after a formatter switch, not only first
+        m = SUPPRESSION.search(tok.string)
         if not m:
             continue
         # a following second suppression (another noqa or type-ignore on the same line) is not a reason;

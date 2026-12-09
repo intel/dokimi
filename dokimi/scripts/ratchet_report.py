@@ -59,8 +59,15 @@ CHECKS = {
         "quiet on that line; with no reason written, nobody can tell later whether it is still needed.",
         "Write the reason after it, for example `# noqa: E731 - <why the rule does not apply here>`."),
 }
-BASELINE_ROW = ("The list of known old problems (the \"baseline\", `scripts/<check>_baseline.json`) was edited to "
-                "allow a new one. It may only shrink: fix the new site instead.")
+# a problem with the baseline file itself, by its kind (ratchet_common.BASELINE_KINDS)
+_LIST = "The list of known old problems (the \"baseline\", `scripts/<check>_baseline.json`)"
+BASELINE_ROWS = {
+    "raised": f"{_LIST} was edited to allow a new one. It may only shrink: fix the new site instead.",
+    "stale": f"{_LIST} still allows more than the check now finds, so a fixed problem could come back. Run the "
+             "check with `--update` and commit the list.",
+    "deleted": f"{_LIST} exists on the base branch and this change deletes it. Keep the file, even when it is empty.",
+    "invalid": f"{_LIST} is not a regular file of whole-number counts. Restore the copy the check last wrote.",
+}
 BASELINE_NOTE = ("Old cases are already on record (the \"baseline\", a file in `scripts/`), so only new ones fail; "
                  "fixing old ones lowers the count.")
 ROWS_PER_CHECK = 20  # in the step summary; the PR comment shows fewer and links here
@@ -94,7 +101,7 @@ def load(results: Path) -> tuple[dict[str, dict], list[str]]:
 
 
 def comment_result(data: dict[str, dict], missing: list[str]) -> dict:
-    rows = [{"check": c, "path": n["path"], "line": n["line"], "baseline": bool(n.get("baseline"))}
+    rows = [{"check": c, "path": n["path"], "line": n["line"], "baseline": n.get("baseline") or ""}
             for c in CHECKS for n in data.get(c, {}).get("new", [])]
     counts = {c: len(data[c]["new"]) for c in CHECKS if c in data}
     return {"total": len(rows), "counts": counts, "rows": rows[:MAX_ROWS],
@@ -112,7 +119,8 @@ def markdown(data: dict[str, dict], missing: list[str]) -> str:
                   f"**Why it matters:** {why}", "", f"**Fix:** {fix}", "", BASELINE_NOTE, ""]
         for n in new[:ROWS_PER_CHECK]:
             where = f"{n['path']}:{n['line']}" if n["line"] else n["path"]
-            parts.append(f"- `{where}`" + (f": {BASELINE_ROW}" if n.get("baseline") else f": {n['what']}"))
+            kind = n.get("baseline")
+            parts.append(f"- `{where}`: " + (BASELINE_ROWS.get(kind, n["what"]) if kind else n["what"]))
         if len(new) > ROWS_PER_CHECK:
             parts.append(f"- and {len(new) - ROWS_PER_CHECK} more: see this check's step log.")
         parts += ["", "</details>", ""]
