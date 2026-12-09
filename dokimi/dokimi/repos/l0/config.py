@@ -132,6 +132,8 @@ def parse_config(text: str, source: str = CONFIG_PATH) -> ScanConfig:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         return ScanConfig(source=source, errors=(f"{source}: {exc}",))
+    except RecursionError:  # deep nesting
+        return ScanConfig(source=source, errors=(f"{source}: nested too deeply to parse",))
     errors: list[str] = []
     identifiers = data.get("identifiers", "unresolved")
     if identifiers not in IDENTIFIER_POLICIES:
