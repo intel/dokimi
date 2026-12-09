@@ -178,7 +178,8 @@ so. `--json` prints one `cli_output.v1` document (`kind` `runs show`) whose
 
 A run is what `runs list` groups: the artifacts that carry one `run_id`. Removing a
 run removes those files and, in a run directory (below), their reports. Other files that
-are not artifacts (a report saved with `--out`) stay, and so do the directories, empty or not.
+are not artifacts (a report saved with `--out`) stay, and so do the directories, bar the
+subdirectories of a run directory that its removal leaves empty (below).
 An artifact with no `run_id` (an input kind such as a question set, or a file saved
 before the envelope) is in no run: only `runs rm PATH` removes it. Neither command
 touches a path outside the root. A run with a directory of its own

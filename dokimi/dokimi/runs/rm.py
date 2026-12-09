@@ -5,9 +5,10 @@
 
 A run is the artifacts that carry one ``run_id``, as ``runs list`` groups them: a file that is not
 an artifact, or an artifact with no ``run_id``, belongs to no run, and only ``runs rm PATH``
-removes it. Directories stay. A run with a directory of its own (#94 R2, a ``run.json`` among its
-artifacts) also takes the report beside each of its artifacts there (not beside its own records) and the subdirectories it
-leaves empty, so the directory's name is free again. Nothing here prints or exits.
+removes it. Directories stay, bar those below. A run with a directory of its own (#94 R2, a
+``run.json`` among its artifacts) also takes the report beside each of its artifacts there (not
+beside its own records) and the subdirectories it leaves empty, so the directory's name is free
+again. Nothing here prints or exits.
 """
 
 from __future__ import annotations
