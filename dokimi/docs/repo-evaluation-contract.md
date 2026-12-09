@@ -1760,7 +1760,8 @@ or not writable, and a write the workspace refuses (a full disk), stop a dry
 run and a run alike with a `✗` line naming the directory and exit 1.
 
 Output: `<out>/reach.json` and `<out>/traces/` (raw stdout and `events.jsonl`
-per scenario).
+per scenario). A `traces/` that cannot be listed stops the run before the first
+scenario with a `✗ cannot list <out>/traces: ...` line and exit 1.
 
 - `findings` in `reach.json`, printed under the matrix as `Findings`: each
   probed file set against the profile's declared loading rules (the start-up
