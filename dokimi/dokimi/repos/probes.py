@@ -32,7 +32,8 @@ from typing import Any
 import yaml
 
 from ..text_spans import HEREDOC_WORD, dequote_word
-from .shell_split import split_script, substitution_end
+from .shell_split import close_of as _close_of
+from .shell_split import max_nesting, split_script, substitution_end
 from .shell_words import ASSIGN, DOTTED, PIP, PYTHON, program_name
 
 TARGETS = ("cpu", "gpu", "os", "memory", "packages", "env", "network")
@@ -109,7 +110,7 @@ _ESC = {c: chr(0xE000 + i) for i, c in enumerate("|;&<>$`\\()")}  # stands for a
 _UNESC = {stand: c for c, stand in _ESC.items()} | {chr(ord(_ESC[c]) + 0x100): c for c in ";&|"}  # 0x100 more: the stand-in of ``;&|`` in double quotes, which a ``$( )`` there reads as live
 _ESCAPABLE = frozenset("\"'\\$`|;&<>()")  # a backslash before one of these, outside single quotes, is an escape
 _FD = "\ue0ff"  # stands for a file descriptor digit before a redirection, which is no word
-_MAX_NESTING = 200  # real scripts nest a few levels; a deeper command gives up at once, before a descent to Python's recursion limit that rescans the text at each level
+_MAX_NESTING = 50  # real scripts nest a few levels; ``max_nesting`` finds a deeper ``$(`` nest in one pass over the text, so the give-up costs that pass, and the levels of nested ``bash -c`` scripts count too
 _PY_VALUE_OPTIONS = frozenset({"-W", "-X"})  # python's own options whose next word is their value
 
 Stage = tuple[str, tuple[str, ...]]  # a simple command's program (normalised) and its words
@@ -245,12 +246,12 @@ def _matching(command: str, probes: Sequence[Probe]) -> list[Probe]:
 
 def _pipelines(script: str, depth: int = 0) -> Iterator[list[list[str]]]:
     """Each pipeline of the script as its stages' words; the commands of its ``$( )`` and backtick substitutions too."""
-    if depth > _MAX_NESTING:  # the matcher's documented give-up: ``runner`` records one ``probe matching failed (RecursionError)`` note (#1476, tests/test_repo_run_probes.py)
-        raise RecursionError(f"the command nests substitutions or shell scripts deeper than the matcher reads ({_MAX_NESTING} levels)")
     status: bool | None = None  # the exit status of the last part that ran; None when it is not known
     before = ""  # the operator before this part
     text = _without_heredocs(script)
-    flat = not _GROUPED.search(_substitutions(_mask(text))[1])  # a group or a block may hold an exit that does not run: then nothing ends the scan
+    if depth + max_nesting(masked := _mask(text)) > _MAX_NESTING:  # the matcher's documented give-up: ``runner`` records one ``probe matching failed (RecursionError)`` note (#1476, tests/test_repo_run_probes.py)
+        raise RecursionError(f"the command nests substitutions or shell scripts deeper than the matcher reads ({_MAX_NESTING} levels)")
+    flat = not _GROUPED.search(_substitutions(masked)[1])  # a group or a block may hold an exit that does not run: then nothing ends the scan
     for part, after, in_subshell, _outer in split_script(text):
         conditional = before in ("||", "&&") and status is None  # the part runs only if the one before it did, or did not, succeed
         skipped, before = (before == "||" and status is True) or (before == "&&" and status is False), after
@@ -411,55 +412,31 @@ def _mask(part: str) -> str:
     return "".join(out)
 
 
-def _close_of(part: str, j: int) -> int:
-    """The index of the ``)`` that closes a ``$(`` whose code starts at ``j``: parentheses count, a quote is read as the shell reads it (so a ``)`` in quotes does not close it), and a nested ``$( )`` is skipped whole."""
-    quote, depth, outer = "", 0, [("", 0)]  # ``outer`` keeps the quote and depth of each ``$(`` still open around the one being read
-    while j < len(part):
-        c = part[j]
-        if quote == "'":
-            quote = "" if c == "'" else quote
-        elif c == "\\":
-            j += 1
-        elif c == "'" and not quote:
-            quote = "'"
-        elif c == '"':
-            quote = "" if quote == '"' else '"'
-        elif part.startswith("$(", j):
-            outer.append((quote, depth))
-            quote, depth, j = "", 0, j + 1
-        elif not quote and c in "()":
-            depth += 1 if c == "(" else -1
-            if depth < 0:
-                if len(outer) < 2:
-                    return j
-                quote, depth = outer.pop()
-        j += 1
-    return len(part)
-
-
 def _substitutions(part: str) -> tuple[list[str], str]:
     """The code of each ``$( )`` (balanced parentheses, a ``case`` pattern's ``)`` not counted) and backtick substitution of a masked part, and the part without them: a substitution is no word of this one."""
     codes: list[str] = []
-    frames: list[tuple[str, list[str], int]] = [(part, [], 0)]  # the parts being read and where each goes on: the body of a ``$((`` is read, and its codes taken, before the rest of its part
+    closes: dict[int, int] = {}  # ``_close_of(part, j)`` by ``j``: one scan finds the ``)`` of each ``$(`` it reads
+    frames: list[tuple[int, int, list[str], int]] = [(0, len(part), [], 0)]  # where the parts being read start and end, their pieces and where each goes on: the body of a ``$((`` is read, and its codes taken, before the rest of its part
     while frames:
-        text, out, i = frames.pop()
-        padded = text.translate({ord(_ESC[c]) + 0x100: c for c in ";&|"}) + ")" if "case" in text else ""  # only a part holding ``case`` asks ``substitution_end``; a ``;`` in double quotes is masked, but ``esac`` follows a ``;`` (one a quote or a backslash makes literal stays masked); a ``$(`` that only the added ``)`` closes ends at ``len(text)``  # mutation-ok[take-branch]: only saves building the text, which ``substitution_end`` reads when a body holds ``case``
-        while i < len(text):
-            if text.startswith("$((", i):
-                frames += [(text, out, (end := _close_of(text, i + 3)) + 2), (text[i + 3:end], [], 0)]
+        lo, hi, out, i = frames.pop()
+        padded = part[lo:hi].translate({ord(_ESC[c]) + 0x100: c for c in ";&|"}) + ")" if part.find("case", lo, hi) >= 0 else ""  # only a part holding ``case`` asks ``substitution_end``; a ``;`` in double quotes is masked, but ``esac`` follows a ``;`` (one a quote or a backslash makes literal stays masked); a ``$(`` that only the added ``)`` closes ends at ``hi``  # mutation-ok[take-branch]: only saves building the text, which ``substitution_end`` reads when a body holds ``case``
+        while i < hi:
+            if part.startswith("$((", i):
+                frames += [(lo, hi, out, (end := min(closes.get(i + 3) or _close_of(part, i + 3, closes), hi)) + 2), (i + 3, end, [], i + 3)]
                 break
-            elif text.startswith("$(", i):
-                end = substitution_end(padded, i + 2) - 1 if "case" in text[i + 2:(end := _close_of(text, i + 2))] else end  # counts parentheses (fast); a body holding ``case`` asks ``substitution_end``, which skips a pattern's ``)``
-                codes.append(text[i + 2:end])
+            elif part.startswith("$(", i):
+                end = min(closes.get(i + 2) or _close_of(part, i + 2, closes), hi)  # counts parentheses (fast); a body holding ``case`` asks ``substitution_end``, which skips a pattern's ``)``
+                end = lo + substitution_end(padded, i + 2 - lo) - 1 if part.find("case", i + 2, end) >= 0 else end
+                codes.append(part[i + 2:end])
                 out.append("_substitution_")
                 i = end + 1
-            elif text[i] == "`":
-                j = len(text) if (j := text.find("`", i + 1)) < 0 else j
-                codes.append(text[i + 1:j])
+            elif part[i] == "`":
+                j = hi if (j := part.find("`", i + 1, hi)) < 0 else j
+                codes.append(part[i + 1:j])
                 out.append("_substitution_")
                 i = j + 1
             else:
-                out.append(text[i])
+                out.append(part[i])
                 i += 1
     return codes, "".join(out)  # the last part read is the first, whose pieces are the rest
 

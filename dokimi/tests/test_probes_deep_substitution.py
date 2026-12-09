@@ -1,14 +1,17 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""``probes._substitutions`` reads a deeply nested ``$(`` and ``$((`` without recursing (#1476)."""
+"""``probes._substitutions`` reads a deeply nested ``$(`` and ``$((`` without recursing, and the matcher gives up on a command
+nested past 50 levels after one pass over its text (#1476)."""
 
 from __future__ import annotations
 
 import shlex
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
-from dokimi.repos import probes
+from dokimi.repos import probes, shell_split
 
 
 def _recursive_close_of(part: str, j: int) -> int:
@@ -76,6 +79,10 @@ def _nestings(n: int) -> list[str]:
         "$(a $(b)" * n,
         "$(a `b $(" * n + "c" + ")" * n,
         "$(" * n + '"' + ")" * n + "'",
+        "$(( $(a " * n + "))",
+        '$(( "' * n + ")) $(b)",
+        "$((" * n + "(" + "))" * n + ") `c`",
+        "$(( ' $(a ' " * n + ")) b)" * n,
     ]
 
 
@@ -140,16 +147,79 @@ def test_a_deep_arithmetic_substitution_keeps_the_code_in_its_innermost_body() -
     assert probes._substitutions("$((" * 5 + "$(x)" + "))" * 5) == _recursive_substitutions("$((" * 5 + "$(x)" + "))" * 5)
 
 
-@pytest.mark.parametrize("extra", [1, 5])
-def test_the_matcher_gives_up_at_once_on_a_command_nested_past_the_limit(extra: int) -> None:
-    n = probes._MAX_NESTING + extra
+def test_an_arithmetic_substitution_is_paired_with_its_closer_in_one_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    counts = []
+    for n in (500, 1000):
+        calls = {"_close_of": 0}
+        monkeypatch.setattr(probes, "_close_of", _counting(shell_split.close_of, calls, "_close_of"))
+        probes._substitutions("$((" * n)
+        counts.append(calls["_close_of"])
+    assert counts == [1, 1]  # one scan pairs every level, from the first ``$((``
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("echo x", 0),
+        ("echo $(a) $(b)", 1),
+        ("echo $(a $(b) $(c))", 2),
+        ("$(($((1))))", 2),
+        ("echo $(( (1) + $(a) ))", 2),
+        ("echo '$($($(' $(a)", 1),
+        ('echo "$(a "$(b)")"', 2),
+        ("echo $(a ')' $(b))", 2),
+        ("echo $(a) ) $(b $(c", 2),
+        ("echo $(a $(b $(c", 3),
+        ("echo \\$(a)", 0),
+    ],
+)
+def test_max_nesting_counts_the_substitutions_open_at_once(text: str, expected: int) -> None:
+    assert shell_split.max_nesting(probes._mask(text)) == expected
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo " + "$(" * 51 + "x" + ")" * 51,
+        "echo " + '"$( ' * 2000,
+        "echo " + "$((" * 1500,
+        "pwsh -Command " * 51 + "nproc",
+        "bash -c '" + "$(" * 50 + "x" + ")" * 50 + "'",
+    ],
+)
+def test_the_matcher_gives_up_past_50_levels(command: str) -> None:
     with pytest.raises(RecursionError, match="deeper than the matcher reads"):
-        list(probes._pipelines("echo " + "$(" * n + "x" + ")" * n))
+        list(probes._pipelines(command))
 
 
-def test_the_matcher_still_reads_a_command_nested_up_to_the_limit() -> None:
-    n = probes._MAX_NESTING
-    assert len(list(probes._pipelines("echo " + "$(" * n + "x" + ")" * n))) == n + 1
+def test_the_matcher_still_reads_a_command_nested_50_levels() -> None:
+    assert len(list(probes._pipelines("echo " + "$(" * 50 + "x" + ")" * 50))) == 51
+    assert list(probes._pipelines("pwsh -Command " * 50 + "nproc"))[-1] == [["nproc"]]
+    assert list(probes._pipelines("bash -c '" + "$(" * 49 + "x" + ")" * 49 + "'"))[:2] == [
+        [["bash", "-c", "$(" * 49 + "x" + ")" * 49]], [["x"]],
+    ]
+
+
+def _counting(real: Callable[..., Any], calls: dict[str, int], name: str) -> Callable[..., Any]:
+    def counted(*args: Any) -> Any:
+        calls[name] += 1
+        return real(*args)
+    return counted
+
+
+@pytest.mark.parametrize("shell", [False, True])
+def test_the_give_up_reads_no_substitution_whatever_the_depth(monkeypatch: pytest.MonkeyPatch, shell: bool) -> None:
+    calls: dict[str, int] = {"_mask": 0, "_close_of": 0}
+    for name in calls:
+        monkeypatch.setattr(probes, name, _counting(getattr(probes, name), calls, name))
+    seen = []
+    for n in (1500, 3000):
+        nest = "$(" * n + "x" + ")" * n
+        with pytest.raises(RecursionError, match="deeper than the matcher reads"):
+            list(probes._pipelines(f"bash -c '{nest}'" if shell else f"echo {nest}"))
+        seen.append(dict(calls))
+        calls.update({"_mask": 0, "_close_of": 0})
+    assert seen == [{"_mask": 3 if shell else 1, "_close_of": 0}] * 2
 
 
 def test_the_matcher_reads_a_command_nested_ten_deep_as_it_always_did() -> None:
