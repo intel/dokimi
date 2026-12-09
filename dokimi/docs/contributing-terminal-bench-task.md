@@ -329,5 +329,6 @@ the attempt directory beside its `submission.json`.
 Run `dokimi tasks regrade --receipt PATH --task TASK_DIR --out-dir NEW_DIR` to grade those
 files in a fresh container with the task's verifier. It uses no model calls. The new
 `regrade.json` identifies the original receipt and records whether the verifier files changed. A failed Docker measurement records its error and exits nonzero.
+Add `--json` for a `cli_output.v1` document containing the measurement, artifact path, and zero additional model cost.
 The parent receipt keeps the original solve cost and verdict. Regrading does not replace the
 original result. The `task_journal.v1` receipts are additional to the final `task_runs.v1`.

@@ -8,9 +8,10 @@ import argparse
 import errno
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
+from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
 
 
@@ -41,17 +42,27 @@ def run_matrix(runner, resume: bool) -> dict:
 
 
 def cmd_regrade(args: argparse.Namespace) -> None:
+    from dokimi import cli_output
     from dokimi.harnesses.regrade import regrade
     from dokimi.harnesses.task_journal import reusable
     from dokimi.harnesses.tasks import load_task
 
     try:
-        result = regrade(Path(args.receipt), load_task(Path(args.task)), Path(args.out_dir))
+        with cli_output.quiet_stdout() if args.json else nullcontext():
+            result = regrade(Path(args.receipt), load_task(Path(args.task)), Path(args.out_dir))
     except (OSError, ValueError) as exc:
         raise InputError(f"cannot regrade submission: {exc}") from exc
-    print(f"Saved verifier-only measurement: {args.out_dir}/regrade.json")
-    if not reusable(result["data"]["result"]):
-        raise SystemExit(1)
+    row = result["data"]["result"]
+    complete = reusable(row)
+    artifact = str(Path(args.out_dir) / "regrade.json")
+    if args.json:
+        cli_output.emit_leaf("tasks regrade", result, status="complete" if complete else "failed",
+                             reason=None if complete else "verifier-only measurement failed",
+                             artifacts={"regrade": artifact})
+    else:
+        print(f"Saved verifier-only measurement: {artifact}")
+    if not complete:
+        raise SystemExit(EXIT_FAILURE)
 
 
 def add_regrade(sub) -> None:
@@ -59,4 +70,5 @@ def add_regrade(sub) -> None:
     parser.add_argument("--receipt", required=True, help="submission.json from a resumable attempt")
     parser.add_argument("--task", required=True, help="Task directory, optionally with revised verifier files")
     parser.add_argument("--out-dir", required=True, help="New directory for the verifier-only measurement")
-    parser.set_defaults(func=cmd_regrade)
+    parser.add_argument("--json", action="store_true", help="Print the verifier measurement as JSON")
+    parser.set_defaults(func=cmd_regrade, emits_cli_output=True, cli_kind="tasks regrade")
