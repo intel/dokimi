@@ -176,8 +176,8 @@ def _apply_result(out: Transcript, block: dict[str, Any], stream: _Stream) -> No
 
 
 def _record_result(event: dict[str, Any], output: str | None, failed: bool, denied: bool) -> None:
-    kind, name = event["kind"], event.get("name")
-    if not denied and (kind in {"read", "edit", "command"} or name == "Skill" or "mcp_arguments_sha256" in event):
+    kind, name = event["kind"], event.get("name", "")
+    if not denied and (kind in {"read", "edit", "command"} or name == "Skill" or name.startswith(_MCP_TOOL_PREFIX)):
         event["rc"] = int(failed)
     # mutation-ok[drop-clause]: Only Grep can have searched before Bash events are settled.
     if name == _GREP_TOOL and (failed or (output or "").strip() in _NO_GREP_LINES):
@@ -204,7 +204,7 @@ def _deny(stream: _Stream, tool_id: Any) -> None:
     event = stream.by_id[tool_id]
     event["denied"] = True
     event.pop("searched", None)  # a refused Grep call showed no line
-    if "mcp_arguments_sha256" in event:
+    if event.get("name", "").startswith(_MCP_TOOL_PREFIX):
         event.pop("rc", None)
     if id(event) in stream.bash:
         stream.bash[id(event)].result = "denied"
