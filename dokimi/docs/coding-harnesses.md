@@ -790,7 +790,9 @@ claude-agent-acp forwards those when the provider failed, with no model reply.
 Verdicts:
 
 - the verifier's reward, partial credit included (a 0.667 is kept as the
-  reward; `passed` needs `reward >= 1`);
+  reward; `passed` needs `reward >= 1`). The reward is a finite number from 0
+  to 1: another value (`NaN`, an infinity, a 7.5, a negative number) is no
+  reward, and the cell is an error that says which value it read;
 - an agent timeout after an attempt: 0, as for `docker-*`, whatever the
   verifier BenchFlow still runs after the timeout then does. A reward other
   than 0 it reads is kept as `metrics.reward_after_timeout`, not scored; a
