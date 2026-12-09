@@ -42,6 +42,7 @@ from typing import Any
 import yaml
 
 from dokimi.provenance import ProvenanceError, parse_provenance, parse_version
+from dokimi.yaml_safe import YamlRefused, load_no_alias_yaml
 
 from . import tbench_v1
 
@@ -236,7 +237,7 @@ def not_a_task(path: Path) -> str | None:
         return "not a task directory"
     if fmt == FORMAT_TASK_MD and not _has_frontmatter(path / "task.md"):
         return "task.md has no YAML frontmatter"
-    if fmt == FORMAT_TBENCH_V1 and not tbench_v1.has_instruction(path, _load_yaml):
+    if fmt == FORMAT_TBENCH_V1 and not tbench_v1.has_instruction(path, load_no_alias_yaml):
         return "task.yaml has no instruction"
     return None
 
@@ -336,7 +337,7 @@ def _read_tables(path: Path, fmt: str) -> tuple[dict[str, Any], str]:
     if fmt == FORMAT_TASK_MD:
         return _read_task_md(path / "task.md")
     if fmt == FORMAT_TBENCH_V1:
-        return tbench_v1.read(path, _load_yaml)
+        return tbench_v1.read(path, load_no_alias_yaml)
     instruction_path = path / "instruction.md"
     if not instruction_path.is_file():
         raise FileNotFoundError(f"Task has no instruction.md: {path}")
@@ -435,7 +436,7 @@ def read_task_config(path: Path) -> dict[str, Any]:
     if fmt == FORMAT_HARBOR:
         return _read_task_toml(path)
     if fmt == FORMAT_TBENCH_V1:
-        return tbench_v1.read(path, _load_yaml)[0]
+        return tbench_v1.read(path, load_no_alias_yaml)[0]
     raise FileNotFoundError(f"Task has no task.toml, task.md or task.yaml: {path}")
 
 
@@ -611,46 +612,18 @@ def _split_frontmatter(path: Path) -> tuple[dict[str, Any], str]:
     else:
         raise ValueError(f"task.md frontmatter is not closed with '---': {path}")
     try:
-        data = _load_yaml("".join(lines[1:end]))
-    except _AliasRefused as exc:
+        data = load_no_alias_yaml("".join(lines[1:end]))
+    except YamlRefused as exc:
+        if exc.too_deep:
+            raise ValueError(f"task.md frontmatter is nested too deeply: {path}") from exc
         raise ValueError(f"task.md frontmatter uses a YAML alias, which is refused: {path}: {exc}") from exc
     except yaml.YAMLError as exc:
         raise ValueError(f"task.md frontmatter is not valid YAML: {path}: {exc}") from exc
-    except RecursionError as exc:
-        raise ValueError(f"task.md frontmatter is nested too deeply: {path}") from exc
     if data is None:  # empty or comment-only frontmatter
         data = {}
     if not isinstance(data, dict):
         raise ValueError(f"task.md frontmatter must be a mapping: {path}")
     return data, "".join(lines[end + 1:]).lstrip("\n")
-
-
-class _AliasRefused(yaml.YAMLError):
-    pass
-
-
-class _NoAliasLoader(yaml.SafeLoader):
-    """``SafeLoader`` that refuses aliases.
-
-    Task content comes from third-party catalogs, and a few hundred bytes of
-    nested aliases expand to exponential time and memory; a self-referencing
-    one recurses without end. BenchFlow's own loader resolves them, but no
-    SkillsBench task uses one.
-    """
-
-    def compose_node(self, parent: yaml.Node | None, index: Any) -> yaml.Node | None:
-        if self.check_event(yaml.AliasEvent):
-            raise _AliasRefused(f"alias {self.peek_event().start_mark}")
-        return super().compose_node(parent, index)
-
-
-def _load_yaml(text: str) -> Any:
-    loader = _NoAliasLoader(text)
-    try:
-        return loader.get_single_data()
-    finally:
-        loader.dispose()
-
 
 
 # BenchFlow's reserved body headings (benchflow.task._document_parse). Only

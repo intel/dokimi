@@ -123,10 +123,11 @@ def test_command_checks_the_recorded_model(module, words, tmp_path, monkeypatch)
         seen.append((context, list(judges), roles, data))
         raise Stop
 
+    # Build the parser first so lazy command imports bind the real warning.
+    args = parse_args(argv)
     monkeypatch.setattr(importlib.import_module(module), "warn_recorded_self_judge", stop)
     if words == ("eval", "score", "ragas"):
         monkeypatch.setattr("dokimi.commands.evaluate.require_ragas", lambda: None)
-    args = parse_args(argv)
     with pytest.raises(Stop):
         args.func(args)
     assert seen[0][0] == " ".join(words)
@@ -239,9 +240,10 @@ def test_questions_review_on_an_answers_file_does_not_take_the_answer_model_as_g
     (["--scorer", "nope"], ("eval", "judge", "validate")),
     (["--context", "stored"], ("eval", "judge", "validate")),
 ], ids=["wording-wordings", "wording-variants", "validate-variants", "validate-scorer", "validate-stored"])
-def test_a_refused_run_does_not_warn(argv_tail, words, tmp_path, capsys):
+@pytest.mark.parametrize("plan", [[], ["--dry-run"]], ids=["run", "plan"])
+def test_a_refused_run_does_not_warn(argv_tail, words, tmp_path, capsys, plan):
     argv = next(a for argvs in _judge_argv(tmp_path).values() for a in argvs if tuple(a[:3]) == words)
-    args = parse_args([*argv, *argv_tail])
+    args = parse_args([*argv, *argv_tail, *plan])
     with pytest.raises((SystemExit, ValueError)):  # InputError is a ValueError; main turns it into exit 2
         args.func(args)
     assert WARN not in capsys.readouterr().err

@@ -261,7 +261,8 @@ def test_eval_score_exits_cleanly_on_a_record_without_question_text(tmp_path, ca
             raise RecordError("answers[2]: question 'q2' has no question_text")
 
     args = argparse.Namespace(answers=str(path), judge_provider="openai", judge_model="j", judge_temperature=0.0,
-                              output=str(tmp_path / "eval.json"), product="lib", concurrency=1, run_id=None)
+                              output=str(tmp_path / "eval.json"), product="lib", concurrency=1, run_id=None,
+                              dry_run=False, max_usd=None)
     with patch("dokimi.eval.Judge", StubJudge), refusal() as exit_:
         cmd_eval_score(args)
     assert exit_.code == 2  # bad input, as every RecordError

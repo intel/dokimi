@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from tests import deep_yaml
+
 DEEP = "[" * 200000 + "]" * 200000  # balanced: the parsers recurse on the nesting before they reach the end
 
 
@@ -28,7 +30,17 @@ def test_load_ledger_refuses_a_deeply_nested_ledger_naming_it(tmp_path):
     path = _deep(tmp_path, "ledger.json")
     with pytest.raises(LedgerError) as exc:
         load_ledger(path)
-    assert "cannot read the ledger" in str(exc.value) and str(path) in str(exc.value)
+    assert str(exc.value).startswith(f"ledger: {path} is not valid JSON")
+
+
+def test_load_ledger_reports_a_missing_file_once(tmp_path):
+    from dokimi.repos.ledger import LedgerError, load_ledger
+
+    path = tmp_path / "missing.json"
+    with pytest.raises(LedgerError) as exc:
+        load_ledger(path)
+    assert str(exc.value).startswith(f"ledger: cannot read {path}:")
+    assert str(exc.value).count("cannot read") == 1
 
 
 def test_repo_compare_ledger_deeply_nested_exits_2_naming_it(tmp_path, monkeypatch, capsys):
@@ -41,7 +53,7 @@ def test_repo_compare_ledger_deeply_nested_exits_2_naming_it(tmp_path, monkeypat
     with refusal() as outcome:
         args.func(args)
     assert outcome.code == 2
-    assert f"cannot read the ledger: {path} is not valid JSON" in outcome.err and "Traceback" not in outcome.err
+    assert f"ledger: {path} is not valid JSON" in outcome.err and "Traceback" not in outcome.err
 
 
 def test_batch_stamp_reads_a_deeply_nested_stamp_as_no_stamp(tmp_path):
@@ -55,7 +67,7 @@ def test_batch_stamp_reads_a_deeply_nested_stamp_as_no_stamp(tmp_path):
 def test_load_expectations_refuses_a_deeply_nested_yaml_naming_it(tmp_path):
     from dokimi.repos.conformance import ConformanceError, load_expectations
 
-    path = _deep(tmp_path, "expectations.yaml")
+    path = _deep(tmp_path, "expectations.yaml", deep_yaml.CLOSED)
     with pytest.raises(ConformanceError, match="expectations.yaml"):
         load_expectations(path)
 
@@ -139,12 +151,27 @@ def test_skill_manifest_reports_a_deeply_nested_manifest_as_unreadable(tmp_path)
     assert pkg.problems and pkg.problems[0].startswith("unreadable JSON")
 
 
+def test_skill_manifest_reports_a_deeply_nested_marketplace_as_unreadable(tmp_path):
+    from dokimi.skills.formats import FORMAT_CLAUDE_PLUGIN, _manifest
+
+    plugin_dir = tmp_path / ".claude-plugin"
+    plugin_dir.mkdir()
+    plugin = _deep(plugin_dir, "plugin.json", '{"name": "sample"}')
+    _deep(plugin_dir, "marketplace.json")
+
+    pkg = _manifest(plugin, FORMAT_CLAUDE_PLUGIN)
+
+    assert pkg.details["skills"] == 0
+    assert len(pkg.problems) == 1
+    assert pkg.problems[0].startswith("marketplace.json: unreadable JSON:")
+
+
 def test_context7_settings_refuses_a_deeply_nested_runtime_config_naming_it(tmp_path, monkeypatch):
     import dokimi.config
     from dokimi.files import InputError
     from dokimi.mcp.factory import _context7_settings
 
-    path = _deep(tmp_path, "config.yaml")
+    path = _deep(tmp_path, "config.yaml", deep_yaml.CLOSED)
     monkeypatch.setattr(dokimi.config, "runtime_config_path", lambda: path)
     with pytest.raises(InputError, match="cannot read the runtime config"):
         _context7_settings()

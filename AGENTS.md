@@ -67,6 +67,7 @@ CI also holds a PR to:
   passing `cjm-*` evidence. See [CONTRIBUTING.md](dokimi/CONTRIBUTING.md).
 
 `dokimi release check --help` describes the executable Level 1 release checks and their exit codes.
+Use `dokimi scan choice --help` for training-only and web-search visibility scans.
 
 ## Before changing a subsystem, read its doc
 
@@ -99,6 +100,8 @@ Registries, bundled in the package (`dokimi/dokimi/`) so they ship in the wheel:
 `dokimi/docs/coding-harnesses.md` describes the external task and checker contract of `dokimi agent run`. `dokimi agent replay --help` describes the offline November pilot replay.
 
 For AI-Ready tasks, tag the source and run `dokimi eval check ./evals --controls --mode host --json` before including them in Usage or weighted coverage.
+
+Measure each shipping helper on the same tasks and agents with `dokimi agent run --arms base,assets`.
 
 ## Persisted formats
 

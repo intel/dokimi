@@ -195,6 +195,39 @@ def clip_ground_truth(ground_truth: Optional[str], limit: int = MAX_GROUND_TRUTH
     return "\n".join(kept) + "\n…" if kept else text[:limit] + "…"
 
 
+def judge_prompt(library_name: str, question: str, answer: str, context: str,
+                 ground_truth: Optional[str] = None, template: Optional[str] = None) -> str:
+    """The answer-mode judge prompt for one answer: grounded when there is a ground truth, else the ungrounded
+    prompt (``template`` replaces it). A pure function, so a plan can be priced with no judge client built."""
+    if ground_truth:
+        return (
+            JUDGE_PROMPT_GROUNDED
+            .replace("__QUESTION__", question)
+            .replace("__ANSWER__", answer)
+            .replace("__CONTEXT__", context)
+            .replace("__LIBRARY_NAME__", library_name)
+            .replace("__GROUND_TRUTH__", clip_ground_truth(ground_truth))
+        )
+    return (
+        (template or JUDGE_PROMPT)
+        .replace("__QUESTION__", question)
+        .replace("__ANSWER__", answer)
+        .replace("__CONTEXT__", context)
+        .replace("__LIBRARY_NAME__", library_name)
+    )
+
+
+def judged_sides(answer: Record, judge_placeholder: bool) -> tuple[bool, bool]:
+    """(judge the context answer, judge the baseline answer) for one pair: the rule `_evaluate_answer_pair` applies.
+    The no-retrieval placeholder is not an answer unless ``judge_placeholder``."""
+    context_answer = answer.answer(CONTEXT)
+    baseline_answer = answer.answer(BASELINE)
+    placeholder = context_answer is not None and context_answer.doc_source in NO_RETRIEVAL_SOURCES
+    with_docs = context_answer is not None and bool(context_answer.text) and (judge_placeholder or not placeholder)
+    without_docs = baseline_answer is not None and bool(baseline_answer.text)
+    return with_docs, without_docs
+
+
 class Judge:
     """
     Evaluate answer quality using LLM-as-judge.
@@ -393,8 +426,8 @@ class Judge:
         # Evaluate context arm. The no-retrieval placeholder is not an answer: it is
         # left unjudged unless the caller opted in with judge_placeholder.
         with_docs_eval = None
-        placeholder = context_answer is not None and context_answer.doc_source in NO_RETRIEVAL_SOURCES
-        if context_answer is not None and context_answer.text and (self.judge_placeholder or not placeholder):
+        judge_with_docs, judge_without_docs = judged_sides(answer, self.judge_placeholder)
+        if judge_with_docs and context_answer is not None and context_answer.text:  # as judged_sides
             with_docs_eval = self._judge_answer(
                 library_name=library_name,
                 question=question_text,
@@ -406,7 +439,7 @@ class Judge:
 
         # Evaluate baseline
         without_docs_eval = None
-        if baseline_answer is not None and baseline_answer.text:
+        if judge_without_docs and baseline_answer is not None and baseline_answer.text:  # as judged_sides
             without_docs_eval = self._judge_answer(
                 library_name=library_name,
                 question=question_text,
@@ -526,24 +559,8 @@ class Judge:
             return self._judge_ask(library_name, question, answer, context, draw=draw)
 
         grounded = bool(ground_truth)
-
-        if grounded:
-            prompt = (
-                JUDGE_PROMPT_GROUNDED
-                .replace("__QUESTION__", question)
-                .replace("__ANSWER__", answer)
-                .replace("__CONTEXT__", context)
-                .replace("__LIBRARY_NAME__", library_name)
-                .replace("__GROUND_TRUTH__", clip_ground_truth(ground_truth))
-            )
-        else:
-            prompt = (
-                (getattr(self, "prompt_template", None) or JUDGE_PROMPT)
-                .replace("__QUESTION__", question)
-                .replace("__ANSWER__", answer)
-                .replace("__CONTEXT__", context)
-                .replace("__LIBRARY_NAME__", library_name)
-            )
+        prompt = judge_prompt(library_name, question, answer, context, ground_truth,
+                              template=getattr(self, "prompt_template", None))
 
         required = self._GROUNDED_DIMS if grounded else self._STANDARD_DIMS
         weights = self._GROUNDED_WEIGHTS if grounded else self._STANDARD_WEIGHTS

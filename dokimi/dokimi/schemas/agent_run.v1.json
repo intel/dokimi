@@ -27,7 +27,17 @@
     "repeats": {"type": "integer", "minimum": 1},
     "sessions": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/session"}},
     "usage": {"type": "array", "items": {"$ref": "#/$defs/usage"}},
-    "pilot_usage": {"type": "array", "items": {"$ref": "#/$defs/usage"}}
+    "pilot_usage": {"type": "array", "items": {"$ref": "#/$defs/usage"}},
+    "helpers": {
+      "type": "object",
+      "required": ["status", "qualifying_helpers", "comparisons"],
+      "properties": {
+        "status": {"enum": ["PASS", "FAIL", "INCONCLUSIVE"]},
+        "reason": {"type": "string"},
+        "qualifying_helpers": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "comparisons": {"type": "array", "items": {"$ref": "#/$defs/helper_comparison"}}
+      }
+    }
   },
   "$defs": {
     "session": {
@@ -52,6 +62,19 @@
         "wall_s": {"type": ["number", "null"], "minimum": 0},
         "tokens_in": {"type": ["integer", "null"], "minimum": 0},
         "tokens_out": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "helper_comparison": {
+      "type": "object",
+      "required": ["helper", "agent", "model", "base_usage", "helper_usage", "effect", "coverage"],
+      "properties": {
+        "helper": {"type": "string", "minLength": 1},
+        "agent": {"type": "string", "minLength": 1},
+        "model": {"type": "string", "minLength": 1},
+        "base_usage": {"type": ["number", "null"], "minimum": 0, "maximum": 10},
+        "helper_usage": {"type": ["number", "null"], "minimum": 0, "maximum": 10},
+        "effect": {"type": ["number", "null"], "minimum": -10, "maximum": 10},
+        "coverage": {"type": "number", "minimum": 0, "maximum": 1}
       }
     },
     "usage": {
