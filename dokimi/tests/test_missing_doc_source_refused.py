@@ -23,6 +23,7 @@ from dokimi.orchestrator import pipeline as pipeline_mod
 from dokimi.treatments import create_treatment
 from dokimi.treatments.arms import DocTreatment, MCPAgentTreatment
 from dokimi.files import InputError
+from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 
 PREFIXES = ["local", "okf"]
 
@@ -131,8 +132,8 @@ def test_evaluate_refuses_a_missing_doc_source_that_the_output_directory_would_c
 def test_pipeline_run_refuses_a_missing_doc_source_before_any_step(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "_read_question_inputs", _unreached("the first step"))
     missing = tmp_path / "nope"
-    pipeline = pipeline_mod.EvaluationPipeline(product="Lib", description="d", output_dir=tmp_path / "run",
-                                               doc_source=f"local:{missing}")
+    pipeline = pipeline_mod.EvaluationPipeline(settings=EvaluationSettings(product="Lib", description="d", output_dir=tmp_path / "run",
+                                               doc_source=f"local:{missing}"))
 
     with pytest.raises(InputError, match=re.escape(f"doc source path does not exist: local:{missing}")):
         pipeline.run(concurrency=1)
@@ -180,8 +181,8 @@ def test_evaluate_runs_its_first_step_on_an_existing_doc_source(tmp_path, monkey
     monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "_read_question_inputs", first_step)
     docs = tmp_path / "docs"
     docs.mkdir()
-    pipeline = pipeline_mod.EvaluationPipeline(product="Lib", description="d", output_dir=tmp_path / "run",
-                                               doc_source=f"local:{docs}")
+    pipeline = pipeline_mod.EvaluationPipeline(settings=EvaluationSettings(product="Lib", description="d", output_dir=tmp_path / "run",
+                                               doc_source=f"local:{docs}"))
 
     with pytest.raises(Reached):
         pipeline.run(concurrency=1)

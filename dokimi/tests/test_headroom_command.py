@@ -649,12 +649,15 @@ def test_command_pools_legacy_runs_without_a_top_level_arms_list_whose_arms_agre
     assert json.loads(out.read_text(encoding="utf-8"))["runs"] == 2
 
 
-def _reference_file(path, questions, scores, ungraded=0):
-    """An arms file rescored by ``eval score reference`` against ``questions``: a summary per run, as the real artifact has."""
+def _reference_file(path, questions, scores, ungraded=0, digest=None):
+    """An arms file rescored by ``eval score reference`` against ``questions``: a summary per run, as the real artifact has.
+    ``digest`` is the ``questions_sha256`` stamp; a file scored before #356 has none."""
     data = json.loads(_arms_file(path, {"1": {"baseline": scores, "skill": scores}}).read_text(encoding="utf-8"))
     data["reference_scoring"] = {"scorer": "reference", "questions": questions,
                                  "summary": {"baseline": {"correct": int(scores >= 50)}},
                                  "ungraded_questions": ungraded}
+    if digest is not None:
+        data["reference_scoring"]["questions_sha256"] = digest
     path.write_text(json.dumps(data), encoding="utf-8")
     return path
 
@@ -692,6 +695,113 @@ def test_command_checks_every_reference_scored_file_not_only_the_second(tmp_path
         cmd_eval_headroom(_args([first, second, third]))
     assert exc.code == 2
     assert f"{third} was scored by eval score reference against different grading than {first}" in exc.err
+
+
+def test_command_refuses_reference_scorings_of_one_questions_path_whose_grading_was_edited(tmp_path, capsys):
+    # docs/evaluating-treatments.md, Headroom: a questions file edited at the same path is not pooled (#356)
+    first = _reference_file(tmp_path / "first.json", "x1.json", 90, digest="a" * 64)
+    second = _reference_file(tmp_path / "second.json", "x1.json", 10, digest="b" * 64)
+    with refusal() as exc:
+        cmd_eval_headroom(_args([first, second]))
+    assert exc.code == 2
+    assert (f"{second} was scored by eval score reference against different grading than {first} (the questions "
+            "file at that path held other grading: it was edited between the two scorings, or the path names "
+            "another file)") in exc.err
+
+
+def test_command_pools_reference_scorings_of_one_path_that_stamp_the_same_grading(tmp_path):
+    first = _reference_file(tmp_path / "first.json", "x1.json", 90, digest="a" * 64)
+    second = _reference_file(tmp_path / "second.json", "x1.json", 10, digest="a" * 64)
+    out = tmp_path / "headroom.json"
+    cmd_eval_headroom(_args([first, second], output=out))
+    assert json.loads(out.read_text(encoding="utf-8"))["runs"] == 2
+
+
+def test_command_pools_a_digest_stamped_scoring_with_a_legacy_one_of_the_same_path(tmp_path):
+    # a file scored before the stamp keeps the scorer and path check only (#356)
+    first = _reference_file(tmp_path / "first.json", "x1.json", 90)
+    second = _reference_file(tmp_path / "second.json", "x1.json", 10, digest="a" * 64)
+    out = tmp_path / "headroom.json"
+    cmd_eval_headroom(_args([first, second], output=out))
+    assert json.loads(out.read_text(encoding="utf-8"))["runs"] == 2
+
+
+@pytest.mark.parametrize("legacy_at", [0, 1, 2])
+def test_command_refuses_two_disagreeing_stamps_even_beside_a_legacy_scoring(tmp_path, legacy_at):
+    # CHANGELOG fragment: exit 2 when two stamped inputs disagree; the legacy input gets the scorer and path check (#356)
+    digests = ["a" * 64, "b" * 64]
+    digests.insert(legacy_at, None)
+    files = [_reference_file(tmp_path / f"run{i}.json", "x1.json", 50, digest=d) for i, d in enumerate(digests)]
+    stamped = [f for f, d in zip(files, digests, strict=True) if d is not None]
+    with refusal() as exc:
+        cmd_eval_headroom(_args(files))
+    assert exc.code == 2
+    assert (f"{stamped[1]} was scored by eval score reference against different grading than {stamped[0]} "
+            "(the questions file at that path held other grading") in exc.err
+
+
+def test_command_refuses_a_legacy_scoring_of_another_path_beside_stamped_ones(tmp_path):
+    # docs/evaluating-treatments.md, Headroom: a file scored before the stamp is checked on scorer and path (#356)
+    first = _reference_file(tmp_path / "first.json", "x1.json", 90, digest="a" * 64)
+    legacy = _reference_file(tmp_path / "legacy.json", "x2.json", 10)
+    with refusal() as exc:
+        cmd_eval_headroom(_args([first, legacy]))
+    assert exc.code == 2
+    assert f"{legacy} was scored by eval score reference against different grading than {first} (its scorer" in exc.err
+
+
+def test_command_pools_reference_scorings_whose_block_is_not_an_object_as_the_base_did(tmp_path):
+    # The schema leaves the block's shape open: a non-object one is compared as it is, with no digest (#356).
+    files = [_reference_file(tmp_path / f"run{i}.json", "x1.json", score) for i, score in enumerate((90, 10))]
+    for path in files:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["reference_scoring"] = "reference"
+        path.write_text(json.dumps(data), encoding="utf-8")
+    out = tmp_path / "headroom.json"
+    cmd_eval_headroom(_args(files, output=out))
+    assert json.loads(out.read_text(encoding="utf-8"))["runs"] == 2
+
+
+def test_command_names_the_path_not_an_edit_when_stamped_scorings_name_two_questions_files(tmp_path, capsys):
+    first = _reference_file(tmp_path / "first.json", "x1.json", 90, digest="a" * 64)
+    second = _reference_file(tmp_path / "second.json", "x2.json", 10, digest="b" * 64)
+    with refusal() as exc:
+        cmd_eval_headroom(_args([first, second]))
+    assert exc.code == 2
+    assert "(its scorer or questions file differ)" in exc.err and "edited" not in exc.err
+
+
+@pytest.mark.parametrize("stamped_first", [False, True])
+def test_command_counts_a_legacy_and_a_stamped_copy_of_one_run_once(tmp_path, capsys, stamped_first):
+    # docs/evaluating-treatments.md, Headroom: a file holding the same content as an earlier one is one run (#356)
+    legacy = _reference_file(tmp_path / "legacy.json", "x1.json", 90)
+    stamped = _reference_file(tmp_path / "stamped.json", "x1.json", 90, digest="a" * 64)
+    out = tmp_path / "headroom.json"
+    cmd_eval_headroom(_args([stamped, legacy] if stamped_first else [legacy, stamped], output=out))
+    written = json.loads(out.read_text(encoding="utf-8"))
+    assert written["runs"] == 1 and written["inputs"] == [str(stamped)]
+    assert f"skipped {legacy}: same content as {stamped}, counted once" in capsys.readouterr().err
+
+
+def test_command_compares_the_stamp_of_a_copy_that_replaced_a_legacy_run(tmp_path):
+    # The kept stamped copy carries its digest into the scoring check, which refuses another grading (#356).
+    legacy = _reference_file(tmp_path / "legacy.json", "x1.json", 90)
+    copy = _reference_file(tmp_path / "copy.json", "x1.json", 90, digest="a" * 64)
+    other = _reference_file(tmp_path / "other.json", "x1.json", 10, digest="b" * 64)
+    with refusal() as exc:
+        cmd_eval_headroom(_args([legacy, copy, other]))
+    assert exc.code == 2
+    assert f"{other} was scored by eval score reference against different grading than {copy} (the questions" in exc.err
+
+
+def test_command_refuses_copies_of_one_run_that_stamp_different_grading(tmp_path):
+    # Same answers and scores, but graded against two versions of the file: two measurements, not one (#356).
+    first = _reference_file(tmp_path / "first.json", "x1.json", 90, digest="a" * 64)
+    second = _reference_file(tmp_path / "second.json", "x1.json", 90, digest="b" * 64)
+    with refusal() as exc:
+        cmd_eval_headroom(_args([first, second]))
+    assert exc.code == 2
+    assert f"{second} was scored by eval score reference against different grading than {first}" in exc.err
 
 
 def test_a_baseline_a_hair_below_the_ceiling_at_any_score_precision_is_not_a_ceiling():

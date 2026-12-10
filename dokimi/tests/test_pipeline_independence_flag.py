@@ -10,6 +10,7 @@ import json
 import pytest
 
 from dokimi.orchestrator.pipeline import EvaluationPipeline
+from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 
 
 @pytest.mark.parametrize("provider, model, judge_provider, judge_model, expected", [
@@ -34,9 +35,9 @@ def test_the_stored_flag_follows_the_same_model_rule(tmp_path, monkeypatch, prov
     monkeypatch.setattr("dokimi.eval.arm_runner.llm_call_with_usage", lambda **kw: ("an answer", usage))
     monkeypatch.setattr("dokimi.orchestrator.pipeline.create_doc_source_client", lambda source: EmptyDocClient())
     monkeypatch.setattr("dokimi.eval.Judge", FakeJudge)
-    pipeline = EvaluationPipeline(product="oneTBB", output_dir=tmp_path, description="d", model=model,
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(product="oneTBB", output_dir=tmp_path, description="d", model=model,
                                   provider=provider,
-                                  judge_model=judge_model, judge_provider=judge_provider)
+                                  judge_model=judge_model, judge_provider=judge_provider))
 
     pipeline._evaluate_answers(pipeline._generate_answers(QUESTIONS, concurrency=1))
 

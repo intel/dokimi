@@ -13,14 +13,15 @@ import stat
 from pathlib import Path
 from typing import Callable, Mapping
 
-from dokimi.digest import _entries, _tracked_modes, file_digest, link_text
+from dokimi.digest import file_digest, link_text, tracked_modes, walk_entries
 
 
 def listed_entries(root: Path, drop: Callable[[Path], bool] | None = None) -> list[Path]:
-    """Every entry under ``root`` as ``root.rglob("*")`` lists them (directories included, a symlink as itself and not
-    followed), in no set order; a directory that cannot be listed raises its OSError where ``rglob`` skips it. An
-    entry ``drop`` names is left out and, when a directory, not listed, so it cannot raise."""
-    return _entries(root, (), strict=True, drop=drop)
+    """Every entry under ``root``, as :func:`dokimi.digest.walk_entries` lists them with ``os.scandir`` (directories
+    included, a symlink as itself and not followed), in no set order; a directory that cannot be listed raises its
+    OSError at once, where ``root.rglob("*")`` would skip it. An entry ``drop`` names is left out and, when a directory,
+    not listed, so it cannot raise."""
+    return walk_entries(root, (), drop=drop)
 
 
 def children_matching(directory: Path, pattern: str) -> list[Path]:
@@ -100,7 +101,7 @@ def exec_bit(target: Path, root_real: Path, modes: Mapping[str, bool] | None) ->
     when it was not read), else the disk bit of a file the index does not hold."""
     tracked = file_modes(target, root_real, modes)
     if tracked is None:
-        tracked = _tracked_modes(target.parent, target.name)
+        tracked = tracked_modes(target.parent, target.name)
     if target.name in tracked:
         return tracked[target.name]
     return bool(os.lstat(target).st_mode & stat.S_IXUSR)

@@ -363,3 +363,11 @@ def test_online_checks_touches_the_text_in_linear_work(shape: Callable[[int], st
     text_growth = len(shape(25 * FACTOR)) / len(shape(25))
     assert 0 < small_chars and large_chars <= 4 * text_growth * small_chars, (small_chars, large_chars)
     assert large_calls <= 2 * small_calls, (small_calls, large_calls)
+
+
+@pytest.mark.parametrize(("destination", "kept"), [
+    ("https://example.com/a", False), ("/go/https://example.com/a", True), ("templates/a.md", True),
+])
+def test_a_code_label_describes_only_a_url_destination(destination, kept):
+    """external-content.md: a label of an absolute path that holds ``://`` still names a bundled file."""
+    assert ("templates/a.md" in link_pieces([f"[`templates/a.md`]({destination})"])[1]) is kept

@@ -415,6 +415,11 @@ Reports the 2×2, `K0`, the five-category content breakdown, the span statistics
 carry no knowledge at all, how many spans are the sole carrier of something, how many are
 protected), and the control arms.
 
+`skill novelty analyze --json` prints one `cli_output.v1` document. `data` holds the estimate on a dry
+run or the measured result, and `artifacts.out` names the saved result or partial sidecar. Exit 0 is
+`complete`, exit 1 reports `partial` when a result was kept or `failed` otherwise, and an exit-3 budget
+stop reports `budget_stopped`.
+
 Read it in this order:
 
 1. **`routing` first.** If the artifact is not selected, content work is unrecoverable
@@ -808,6 +813,10 @@ confirmed for three of them. Above
 the absence of detectable corruption — not proof that the wordings are faithful.
 
 ## Can the artifact be selected at all
+
+`catalog routing --json` prints one `cli_output.v1` document with the estimate or routing result
+under `data` and the saved file under `artifacts.out`. Exit 0 is `complete`, exit 1 is `partial`
+when a result was saved or `failed` otherwise, and an exit-3 budget stop is `budget_stopped`.
 
 ```bash
 python cli.py skill routing skill:path/to/skill \
@@ -1390,7 +1399,8 @@ each finishes, so a killed sweep keeps what it paid for. An `ok` skill also gets
   A directory under ROOT that cannot be listed is an `error` row (`reason` `not_loaded`) keyed by its path under ROOT: the skills under it may be missing, so the sweep does not read a smaller tree without saying so.
 - **Resume.** `--resume` keeps the `ok` rows whose skill directory digest, measurement settings
   and dokimi version are unchanged, rewrites the JSONL with them and with the rows of skills this
-  run does not select (a narrower `--limit`), and runs the other skills. Set
+  run does not select (a narrower `--limit`), and runs the other skills. A skill with a directory
+  under it that cannot be listed has no digest, so `--resume` runs it again. Set
   `DOKIMI_RESPONSE_CACHE` so the calls already paid replay at $0. Without `--resume`, an existing
   `--jsonl` is refused rather than overwritten. A `--resume` whose settings differ from those of an `ok` row of a
   selected skill (or whose dokimi version does) is refused and names the fields, since rewriting the file would

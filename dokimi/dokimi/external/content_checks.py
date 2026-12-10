@@ -38,6 +38,7 @@ import yaml
 from dokimi.skills import Skill
 from dokimi.skills.loader import VENDORED_DIR_NAMES
 
+from .js_bindings import js_bindings as _js_bindings
 from .lookalikes import fold, readings
 from .skill_folder import holds_skill_md
 from .unlisted import recorder
@@ -62,6 +63,8 @@ INVISIBLE_FORMAT = frozenset(range(0x2061, 0x2065)) | frozenset(range(0x206A, 0x
 VARIATION_SELECTORS = frozenset(range(0xFE00, 0xFE10)) | frozenset(range(0xE0100, 0xE01F0))
 KEYCAP_BASES = frozenset("#*0123456789")  # an ASCII character a selector may follow (keycap sequences)
 BLANK_FILLERS = frozenset({0x034F, 0x180E, 0x115F, 0x1160, 0x3164, 0xFFA0, 0x2800})  # draw nothing
+# Non-symbol, non-ASCII bases in Unicode emoji/emoji-variation-sequences.txt.
+EMOJI_PRESENTATION_BASES = frozenset("‼⁉ℹ〰〽")
 JOINERS = frozenset({0x200C, 0x200D})  # ZWNJ, ZWJ: exempt in emoji and Arabic or Indic text
 
 Hit = tuple[str, str]  # (finding code, message)
@@ -122,7 +125,9 @@ def _legacy_hits(where: str, text: str) -> list[Hit]:
     hits: list[Hit] = []
     seen: set[str] = set()
     # Every reading but the joined one has the length of the text, so the line is the line of the original.
-    found = [(m.start(), m.end(), m.group()) for reading in readings(text) for m in pattern.finditer(reading)]
+    plain = [m for reading in readings(text) for m in pattern.finditer(reading)]
+    found = [(m.start(), m.end(), m.group()) for m in plain]
+    bindings = _js_bindings(where, text, plain)
     # Each reading again with the joins removed, its matches mapped back to the text; one counts only where the
     # letters-folded text (superscripts kept) ends the ID too: ``gpt-\n4.１`` is gpt-4.1, not gpt-4 (#1298).
     folded = fold(text, nfkc="letters")
@@ -156,7 +161,7 @@ def _legacy_hits(where: str, text: str) -> list[Hit]:
     end = 0
     # First occurrence first, whichever reading found it; of matches at one place the longest, and none inside it.
     for start, stop, model_id in sorted(found, key=lambda m: (m[0], -m[1])):
-        if start < end:
+        if start < end or start in bindings:
             continue
         end = stop
         if model_id in seen:
@@ -205,10 +210,12 @@ def _bidi_mark_exempt(text: str) -> set[int]:
 
 def _selector_stray(text: str, index: int) -> bool:
     """A variation selector at the start, after another selector, or after a base that takes none: ASCII that is not
-    a keycap base, or a non-ASCII character that is not a symbol (``S*``) or an ideograph."""
+    a keycap base, or a non-ASCII base outside the supported symbol, ideograph and emoji sequences."""
     if index == 0 or ord(text[index - 1]) in VARIATION_SELECTORS:
         return True
     before = text[index - 1]
+    if before in EMOJI_PRESENTATION_BASES:
+        return text[index] not in "\ufe0e\ufe0f"
     if before.isascii():
         return before not in KEYCAP_BASES
     return not (unicodedata.category(before).startswith("S") or unicodedata.name(before, "").startswith("CJK"))

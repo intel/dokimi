@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import os
 import re
 import threading
@@ -62,6 +63,8 @@ HARNESS_DIR = "/eval/harness"
 SUPPORT_DIR = "/eval/support"
 GRADERS_DIR = "/eval/graders"  # the built-in graders, mounted read-only into the grading container only
 NETWORKS = ("none", "bridge", "host")
+DEFAULT_NAME_PREFIX = "dokimi"  # the first part of every container name; --container-prefix replaces it
+NAME_PREFIX_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")  # what docker accepts in a container name
 
 # The named containers a run has started and not yet returned: the kill of each, and whether a halt spares it
 # (a grading container, contract §9). Ctrl-C reaches only the main thread, so a batch kills them by name.
@@ -243,21 +246,30 @@ def _run_tracked(name: str | None, stop: Callable[[], None], argv: list[str], *,
 class DockerRunner:
     """Run containers with the docker CLI."""
 
-    def __init__(self, docker: str = docker_cmd.BINARY, runner: process.Runner = process.run):
+    def __init__(self, docker: str = docker_cmd.BINARY, runner: process.Runner = process.run, *,
+                 name_prefix: str = DEFAULT_NAME_PREFIX, cpus: float | None = None):
+        if not NAME_PREFIX_RE.fullmatch(name_prefix):
+            raise ContainerError(f"container prefix {name_prefix!r} is not a docker name: use letters, digits, "
+                                 "'_', '.' or '-', starting with a letter or digit")
+        # Docker uses a 100,000 µs period and requires a quota of at least 1,000 µs.
+        if cpus is not None and not (math.isfinite(cpus) and cpus >= 0.01):
+            raise ContainerError(f"--cpus must be finite and at least 0.01, got {cpus!r}")
         self.docker = docker
         self.runner = runner
+        self.name_prefix = name_prefix  # every container this runner starts is named with it
+        self.cpus = cpus  # docker --cpus: caps each container's CPU time, so a shared host is not starved
 
     def argv(self, spec: ContainerSpec, *, detach: bool = False) -> list[str]:
         if spec.network not in NETWORKS:
             raise ContainerError(f"unknown network {spec.network!r} (known: {', '.join(NETWORKS)})")
-        policy = repo_container_policy(spec.network)
+        policy = repo_container_policy(spec.network, cpus=self.cpus)
         user = spec.user or host_user()
         try:
             mounts = docker_cmd.mount_args((m.host, m.container, m.read_only) for m in spec.mounts)
         except ValueError as exc:
             raise ContainerError(str(exc)) from exc
         layout: list[Group | list[str]] = [
-            ["-d"] if detach else [], ["--rm"], "init", "hardening", "pids", "network",
+            ["-d"] if detach else [], ["--rm"], "init", "hardening", "pids", "resource", "network",
             ["-w", spec.workdir],
             ["--name", spec.name] if spec.name else [],
             ["--user", user] if user else [],
@@ -267,10 +279,17 @@ class DockerRunner:
         ]
         return [self.docker, *docker_cmd.run_spec(policy, layout, spec.image, spec.argv)]
 
+    def _named(self, name: str | None) -> str | None:
+        """``name`` with the default prefix replaced by this runner's, so the kill by name finds the container."""
+        if name is None or not name.startswith(DEFAULT_NAME_PREFIX + "-"):
+            return name
+        return self.name_prefix + name[len(DEFAULT_NAME_PREFIX):]
+
     def run(self, spec: ContainerSpec, *, stdout: Path, stderr: Path, timeout_s: float) -> ContainerResult:
         for m in spec.mounts:
             if not m.host.exists():  # the container cannot start without it (a scratch dir that vanished): infra
                 raise DockerError(f"mount source does not exist: {m.host}")
+        spec = replace(spec, name=self._named(spec.name))
 
         def stop() -> None:
             if spec.name:
@@ -303,7 +322,7 @@ class DockerRunner:
         for m in spec.mounts:
             if not m.host.exists():
                 raise DockerError(f"mount source does not exist: {m.host}")
-        name = spec.name or f"dokimi-session-{uuid.uuid4().hex[:12]}"
+        name = self._named(spec.name) or f"{self.name_prefix}-session-{uuid.uuid4().hex[:12]}"
 
         def stop() -> None:
             self._kill(name)

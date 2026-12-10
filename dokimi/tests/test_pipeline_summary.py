@@ -10,6 +10,7 @@ import json
 import pytest
 
 from dokimi.orchestrator.pipeline import EvaluationPipeline
+from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 
 
 def _evaluation(qid, with_score, without_score):
@@ -35,7 +36,7 @@ def _run(tmp_path, monkeypatch: pytest.MonkeyPatch, evaluations):
     questions = [{"id": e["question_id"], "question": e["question_text"], "source_type": "manual"}
                  for e in evaluations]
     (output_dir / "questions" / "oneTBB.json").write_text(json.dumps({"questions": questions}), encoding="utf-8")
-    pipeline = EvaluationPipeline(product="oneTBB", output_dir=output_dir, description="Threading Building Blocks")
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(product="oneTBB", output_dir=output_dir, description="Threading Building Blocks"))
     return pipeline.run(concurrency=1)
 
 

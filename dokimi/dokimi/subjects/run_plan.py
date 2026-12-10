@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from dokimi.files import InputError
 from dokimi.runner.plan import cell_id
 
 from .models import SubjectArtifact, SubjectDescriptor
@@ -118,7 +119,17 @@ def record_awareness(run: RunDir, product: str, cells: list[MatrixCellDescriptor
         path = saved.get(cell.name)
         if path is None:
             continue
-        data = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except UnicodeDecodeError as exc:
+            raise InputError(f"{path} is not UTF-8 text: {exc}") from exc
+        except OSError as exc:  # unreadable, as the TOML descriptor is named
+            reason = getattr(exc, "strerror", None) or exc
+            raise InputError(f"cannot read {path}: {reason}") from exc
+        except RecursionError as exc:  # nested past the parser's limit: named; a malformed file keeps its error
+            raise InputError(f"{path} is not valid JSON: {exc}") from exc
+        if not isinstance(data, dict):
+            raise InputError(f"{path}: expected a JSON object, got {type(data).__name__}")
         answers = list(read(data, source=str(path), section="answers"))
         stopped = data.get("terminated")
         for arm in arms:

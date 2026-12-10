@@ -71,7 +71,7 @@ def exit_partial(summary: str, path: Path, note: str = "", *, reason: str, faile
     message = f"{summary}; the partial result is in {path}{note}"
     if failed:
         message, reason = f"{message}; {failed}, so this exits 1", "failed_calls"
-    stop_partial(message, reason)
+    stop_partial(message, reason, path=path)
 
 
 # mutation-ok[bump-int]: n_spans only words the extraction part, which every caller that passes one also gives it
@@ -291,8 +291,8 @@ def print_run_estimate(args: argparse.Namespace, settings, text: str, estimate_u
           file=sys.stderr)
 
 
-def print_estimate_only(args: argparse.Namespace, settings, text: str, estimate_usd) -> None:
-    """The ``--dry-run`` output of ``analyze``: the projection as JSON, and what it rests on."""
+def print_estimate_only(args: argparse.Namespace, settings, text: str, estimate_usd) -> dict:
+    """The ``--dry-run`` output of ``analyze``: the projection as JSON, and what it rests on. Returns the estimate."""
     from dokimi.novelty import cost
     from dokimi.novelty.tiers import FITTED_TOKENS_MAX
 
@@ -319,3 +319,4 @@ def print_estimate_only(args: argparse.Namespace, settings, text: str, estimate_
             "dollar figure.",
             file=sys.stderr,
         )
+    return estimate

@@ -1578,9 +1578,10 @@ args_if_present:                     # argv added after the "{tools}" element wh
   `--work-dir` of `repo reach` or `repo skill-reach` has a name that is not
   UTF-8, the file would hold a lone surrogate, so the command exits 2 naming the
   config file, the placeholder and the directory, after the version command and
-  before the sign-in call and any scenario. Pass a `--work-dir` whose name is
-  valid UTF-8; a profile with no placeholder in `config_files` (every built-in
-  one) takes any name.
+  before the sign-in call and any scenario. `--dry-run` of either command
+  refuses the same work dir with the same message and exit 2, before any
+  harness call. Pass a `--work-dir` whose name is valid UTF-8; a profile with
+  no placeholder in `config_files` (every built-in one) takes any name.
 - Optional `delegation.none` maps a tool mode to the arguments `repo run
   --delegation none` uses instead, so the agent cannot start a subagent. It
   is an allow-list: list every tool mode the run may use (for `none` and
@@ -1774,9 +1775,13 @@ harness call (the harness's version command), so it refuses what a run would
 refuse, with the same message and exit code: a selection that leaves no
 scenario, a receipt that would replace the probe, and the checks of steps 1
 and 2. For those it builds the workspace, in `--work-dir` when given, and
-removes it, `--keep` or not. A `--work-dir` that is missing, not a directory
-or not writable, and a write the workspace refuses (a full disk), stop a dry
-run and a run alike with a `✗` line naming the directory and exit 1.
+removes it, `--keep` or not. It also refuses a `--work-dir` whose name the
+profile's `config_files` cannot hold (see the `config_files` item of the
+harness profile's field list, which says a value using `{config_dir}` is
+refused when the run writes it), which a run refuses after its version
+command. A `--work-dir` that is missing, not a directory or not writable, and
+a write the workspace refuses (a full disk), stop a dry run and a run alike
+with a `✗` line naming the directory and exit 1.
 
 Output: `<out>/reach.json` and `<out>/traces/` (raw stdout and `events.jsonl`
 per scenario). A `traces/` that cannot be listed stops the run before the first
@@ -2189,6 +2194,10 @@ fence or span, and a subshell ends at its closing parenthesis. After a `cd` to a
 directory the tree lacks or to a non-literal one, after `pushd`/`popd`, and
 after a `cd` that follows `||` or `|`, relative paths are `unresolved`.
 
+An example of adding a prefix, such as “For example, `src/a.py` would be referenced as `kit/src/a.py`”,
+contributes no path claims for that pair. The prefix is a directory path: a URL (`https://host/src/a.py`) is not one.
+Other path references on the same line are checked, and a workflow the pair names still anchors the line's
+Python-version claim.
 A path in a code span is tried at the file's directory and each of its
 ancestors. If none has it, the path is `fail` when its parent directory exists
 at one of those bases (a rename or a deleted file), `ok_suffix` when it ends a
@@ -2556,13 +2565,29 @@ The report keeps observations apart from findings:
   harness documents; which files a given harness version loads is measured by
   the reach probe (§7).
 - `checks`: ways to build, test, lint and type-check, per project root (the
-  root and every directory below it with a `package.json`, makefile,
+  root and every directory below it with a `package.json`, `tsconfig.json`, makefile,
   `pyproject.toml`, `setup.py`, `setup.cfg`, `Pipfile`, `go.mod` or `Cargo.toml`; Bazel, CMake,
   Gradle, Maven, .NET and Autotools are read tree-wide). `basis: declared`
   means the repository names it: a script, a make target, a config section,
   a pre-commit hook. `basis: toolchain` means the tool offers the command
   whether or not there is anything for it to run (`go test` beside a
-  `go.mod`): a place to start, not evidence of tests.
+  `go.mod`): a place to start, not evidence of tests. A `tsconfig.json`
+  identifies a TypeScript compiler project. Its toolchain record does not
+  verify the configuration, compiler installation or outcome.
+  For each project root with no test check of its own, inspection also checks
+  literal GitHub Actions `run` steps for `node --test`, `python -m unittest`,
+  or a Python script that calls `unittest.main()` in its main guard. A
+  workflow can declare these directly or through `uv run`, with or without
+  `uv run` options before the command (`uv run --frozen --with x python -m unittest`;
+  `--directory`, `--project` and `--script` leave it unread; `uv run -m x` is
+  `python -m x`). Shell quotes are read; a step whose `working-directory` has a
+  `..` segment is not. A step's check belongs to the project root that holds its
+  working directory. If neither a manifest nor
+  a workflow declares a test for that root, a standalone test file under it can identify its own runner
+  through a `unittest.main()` entry point or a literal JavaScript import or
+  require of `node:test` (also a side-effect `import 'node:test'`, and in a file
+  `node --test` runs by default, such as `test.mjs`). A test check in one root does not hide the runner of
+  another. The evidence path identifies the source of each declaration.
 - `capabilities`: what the harness gets from the repository: MCP configs,
   Claude Code hooks of any type (`command`, `http`, `prompt`, `agent`) and
   plugins, settings commands (`statusLine`, `apiKeyHelper`),
@@ -2708,7 +2733,17 @@ the `dokimi:typecheck` grader above.
 `eval check` and `repo run` need docker. Both export `eval_dir` from the
 eval tree to `<out>/_eval/content`, and build the image from the eval tree
 without its tasks directory (tag `dokimi/<id>:<sha>`) unless
-`--image` names one. Cache directories default to
+`--image` names one. `--container-prefix PREFIX` (default `dokimi`) is the first part of
+each generated container name (`PREFIX-<cell>-<kind>-<hex>`), so callers can identify their
+containers. `--cpus N` passes `docker --cpus N` to each container a run starts. Before building
+the image, Dokimi checks the prefix syntax. An invalid CPU limit is a usage error (exit 2) before
+Dokimi opens the source. The limit must be finite and at least `0.01`. Docker checks the maximum against the daemon's available CPUs when a container starts.
+Cells record the requested cap in `meta.json` (`container_cpus`) and `result.json` (`agent.cpus`).
+A batch pins the cap and refuses a resume with a different limit. An older pin without a cap is uncapped.
+The default `host.min_cpus` of 1 leaves CPU count unconstrained. A fractional `--cpus` limit bounds the
+effective count for higher requirements, so `--cpus 3.5` falls short of a four-CPU requirement even when
+the probed cgroup count rounds up.
+Cache directories default to
 `~/.cache/dokimi/caches/<id>/<name>`; `--cache-root` moves them all and
 `--cache NAME=DIR` points one elsewhere. A `--cache-root` or `--cache NAME=DIR` that is a regular file or
 below one (checked before a remote source is cloned), or a `--cache-root` that holds a regular file named after a
@@ -3216,7 +3251,7 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
 CI for a repository: `.github/workflows/repo-eval.yml` is a reusable workflow
 that runs the no-LLM checks on the caller's checkout and needs no secret.
 
-- `validate` runs `eval check --schema-only` and gates the other two jobs; `scan` runs `repo scan`
+- `validate` runs `eval check --schema-only` and gates the other jobs; `scan` runs `repo scan`
   (report only by default; `scan-fail-on: fail` passes `--fail-on fail`, so a failed claim or an incomplete scan fails the job after the summary and the artifact are written, and an unresolved claim never does. A gate that passes carries `verdict: pass`, so the summary reads `pass` instead of `report_only`. Report: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary, the
   `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding (an `error` finding under `--fail-on fail`, unless the baseline holds it, then `info`; `--format annotations` emits it as `::error file=...,line=...` and `--format sarif` as `error`) and an unresolved one an `info` finding,
   so `--format annotations` emits an unresolved claim as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
@@ -3224,7 +3259,12 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   for each selected task in a job of its own (docker; the image is built from the
   manifest's Dockerfile), and uploads `check.json` and the grade logs. If the job is
   cancelled by its `timeout-minutes` before the check finishes, the Summary step
-  writes a `check.json` with the verdict `timeout` for the task.
+  writes a `check.json` with the verdict `timeout` for the task. With `allow-unsupported`, a job
+  whose check.json holds only a host miss (`unsupported` by `host`) passes, with a `::notice` and a
+  summary line `skipped: unsupported on this runner (<reason>)`; the `tasks-gate` job, which runs only
+  with `allow-unsupported` and after `tasks-check`, then fails the run when
+  no selected task has a verdict other than `unsupported` (`N of M selected task(s) checked`). Without
+  the input the job fails, as `eval check` does. Local `eval check --allow-unsupported` is unchanged.
 - `tasks: changed` (the default, also for an empty value) checks, on a pull request, the tasks whose
   directories it touches, plus `smoke-tasks` (empty: every task) when it changes
   the eval directory outside its tasks (Markdown there is excepted, unless it is the manifest,

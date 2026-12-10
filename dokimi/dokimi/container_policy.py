@@ -86,10 +86,11 @@ class ContainerPolicy:
         return ["--read-only"] if self.read_only else []
 
 
-def repo_container_policy(network: str | None) -> ContainerPolicy:
-    """The repo container's hardening: ``--init``, ``--cap-drop ALL``, no-new-privileges, a pids limit."""
+def repo_container_policy(network: str | None, cpus: float | None = None) -> ContainerPolicy:
+    """The repo container's hardening: ``--init``, ``--cap-drop ALL``, no-new-privileges, a pids limit, and
+    ``--cpus`` when the caller caps the CPU."""
     return ContainerPolicy(network=network, init=True, no_new_privileges=True, cap_drop_all=True,
-                           pids_limit=PIDS_LIMIT)
+                           pids_limit=PIDS_LIMIT, cpus=cpus)
 
 
 def task_container_policy(*, network: str | None, cpus: str, memory: str) -> ContainerPolicy:
