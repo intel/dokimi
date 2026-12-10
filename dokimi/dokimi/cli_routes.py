@@ -8,10 +8,8 @@ can spend money, and which old paths are tombstones.
 labels, and ``dokimi data schema show cli_routes`` prints it. Help text stays with each
 command's parser; the table gives a one-line help only for a route whose parser has none.
 
-Cost: ``paid`` means the route can make a model call (an LLM, or an agent harness) in some
-flag combination, and ``free`` means it never does. A root is ``paid`` when any leaf under
-it is. The sections follow issue #94 §2.1. The table describes today's routes: a root sits in
-the section of the operation it will hold once the renames of #94 §4 land.
+A ``paid`` route can call a model or agent harness with some flags. A ``free`` route never does.
+A root is ``paid`` if any of its leaves is paid. The sections follow issue #94 §2.1.
 """
 
 from __future__ import annotations
