@@ -448,9 +448,11 @@ def copy_tree(dest: Path) -> None:
             shutil.copy2(src, target)
 
 
-# The plugins pyproject's options need and hypothesis's (loaded before hypothesis is), in file order, and any whose
-# fixture a test needs (`mocker`). Autoload costs ~0.15 s a start (#1596); a flag, as its env var would reach a test's pytest.
+# The plugins pyproject's options need and hypothesis's (loaded before hypothesis is), in file order: autoloading every
+# installed one costs ~0.15 s a start (#1596). A flag, since PYTEST_DISABLE_PLUGIN_AUTOLOAD would reach a test's own pytest.
 PLUGINS = ["--disable-plugin-autoload", "-p", "pytest_socket", "-p", "pytest_timeout", "-p", "_hypothesis_pytestplugin",
+           # Add one whose fixture a test needs (pytest_mock for `mocker`; none does today): unlisted, that test errors
+           # in the coverage pass and is left out as failing unmutated.
            "-p", "no:randomly"]
 
 
