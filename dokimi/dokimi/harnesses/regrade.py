@@ -23,7 +23,9 @@ def _stage(source: Path, dest: Path, files: dict[str, str | None], modes: dict[s
         raise InputError(f"missing submission directory: {source}")
     for name, expected in files.items():
         path = source / name
-        if expected is None and not path.exists() and not path.is_symlink():
+        if expected is None:
+            if path.exists() or path.is_symlink():
+                raise InputError(f"submission file is unexpectedly present: {path}")
             continue
         if path.is_symlink() or not path.is_file():
             raise InputError(f"submission is missing or not a regular file: {path}")

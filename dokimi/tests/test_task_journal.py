@@ -161,6 +161,12 @@ def test_regrade_uses_captured_bytes_or_absence_and_retains_original_cost(suite,
         assert result["reward"] is None and result["returncode"] == 1
         assert "Docker unavailable" in result["metrics"]["error"]
         assert load_artifact("task_journal", attempt / "failed/regrade.json") == failed
+    unexpected = attempt / "submission/missing.txt"
+    unexpected.write_text("added after capture")
+    with pytest.raises(InputError, match="unexpectedly present.*missing.txt"):
+        regrade(path, task, attempt / "unexpected")
+    assert not (attempt / "unexpected").exists()
+    unexpected.unlink()
     (attempt / "submission/answer.txt").write_text("corrupt")
     with pytest.raises(InputError, match="digest mismatch"):
         regrade(path, task, attempt / "corrupt")
