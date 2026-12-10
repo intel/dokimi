@@ -38,8 +38,8 @@ report summary | inputs | empty | exit 0, nothing on stderr
 report summary | inputs | invalid-utf8 | exit 0, nothing on stderr
 report summary | inputs | truncated-json | exit 0, nothing on stderr
 skill check | --root | unreadable | python <3.14: exit 5 with a traceback (PermissionError)
-skill novelty probe | --out | directory | exit 5 with a traceback (IsADirectoryError)
-skill novelty probe | --out | unwritable-parent | exit 5 with a traceback (PermissionError)
+content novelty probe | --out | directory | exit 5 with a traceback (IsADirectoryError)
+content novelty probe | --out | unwritable-parent | exit 5 with a traceback (PermissionError)
 
 # Commands none of whose path parameters the harness reaches yet.
 catalog repair-receipt | * | unreached | needs a `catalog check --format json` report as its input
@@ -52,4 +52,4 @@ eval score ragas | * | unreached | needs the ragas extra
 evaluate | * | unreached | needs --repo or --description
 runs rm | * | unreached | needs a runs root holding the run named
 runs show | * | unreached | needs a runs root holding the run named
-skill novelty ground | * | unreached | --header and --shared-lib need --prefix, and a real tool, header or library
+content novelty ground | * | unreached | --header and --shared-lib need --prefix, and a real tool, header or library

@@ -171,7 +171,7 @@ def test_write_items_writes_the_items_for_distinct_keys(tmp_path):
 
 
 def _items_out(tmp_path, monkeypatch, sources):
-    """Run ``skill novelty items --out`` on a canned analysis; returns the analysis and the file it is saved to."""
+    """Run ``content novelty items --out`` on a canned analysis; returns the analysis and the file it is saved to."""
     monkeypatch.setattr("dokimi.novelty.items.load_probe_cells", lambda probes: ([], []))
     unmeasured = {"measured": False, "reason": "no cells"}
     analysis = {"sources": sources, "kind_agreement": {}, "discrimination": {"lenient": unmeasured, "strict": unmeasured}}

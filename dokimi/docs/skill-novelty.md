@@ -2,6 +2,7 @@
 depends_on:
   - dokimi/dokimi/novelty/**
   - dokimi/dokimi/metrics/bundle_coverage.py
+  - dokimi/dokimi/commands/content.py
   - dokimi/dokimi/commands/novelty.py
   - dokimi/dokimi/commands/novelty_flags.py
   - dokimi/dokimi/commands/novelty_routing*.py
@@ -13,16 +14,22 @@ Copyright (C) 2026 Intel Corporation
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Content novelty: what does this skill actually *add*?
+# What does this content add to a model?
 
-Before editing a long skill, find one passage worth investigating. Dokimi asks a model the same question with and without the skill, grades both answers, and traces the probe back to the passage that supplied it.
+Dokimi asks a model the same question with and without the artifact, grades both answers, and traces the result back to the source passage. You can measure a skill, a documentation page or another local text file.
 
 ## Plan a first measurement
 
 From the `dokimi/` project directory in a source checkout, estimate a run on the bundled `fastcontext` skill. This step needs no provider credentials.
 
 ```bash
-python cli.py skill novelty analyze --artifact skill:data/skills/fastcontext --tier triage --include-resources --dry-run
+python cli.py content novelty analyze --artifact skill:data/skills/fastcontext --tier triage --include-resources --dry-run
+```
+
+For a single UTF-8 file such as a runbook or `AGENTS.md`, use `text:` with its path. The novelty measurement uses the same paired probes. Relevance is estimated from the file name because a plain text artifact has no skill description.
+
+```bash
+python cli.py content novelty analyze --artifact text:docs/what-it-measures.md --tier triage --dry-run
 ```
 
 Read `estimate.paired_probes` for the planned comparisons and `estimate.by_role` for the calls the extractor, answerer and judge would make. The triage tier samples claims and skips shortening. If the estimate fits your budget, [configure the measurement and its spending cap](skill-novelty-walkthrough.md). Once you have graded answers, use [the four outcomes](#the-four-outcomes) to choose a passage. For a degraded answer, inspect the question, both answers and the source wording before proposing an edit. Re-run the same probes on the revision and check important edits on representative tasks.
@@ -307,7 +314,7 @@ write the atoms file again with another `atoms --extract-model PROVIDER/MODEL`. 
 extractor is Anthropic's, the judge OpenAI's:
 
 ```bash
-python cli.py skill novelty analyze --artifact skill:path/to/skill \
+python cli.py content novelty analyze --artifact skill:path/to/skill \
     --model anthropic/claude-opus-5-5 \
     --judge openai/gpt-6.1-sol \
     --extract-model anthropic/claude-haiku-5-5
@@ -325,7 +332,7 @@ With an OAuth token for `claude-cli` and no API key, only Claude models are reac
 all three roles to different models, in place of six provider and model flags:
 
 ```bash
-python cli.py skill novelty analyze --artifact skill:path/to/skill --cli-preset claude
+python cli.py content novelty analyze --artifact skill:path/to/skill --cli-preset claude
 ```
 
 The answerer is `claude-cli/haiku`, the extractor `claude-cli/opus` and the judge `claude-cli/sonnet`.
@@ -350,7 +357,7 @@ original single judge was the most lenient of all, so its added shares sat at or
 bottom of the panel's range. `analyze` and `probe` take a panel:
 
 ```bash
-python cli.py skill novelty probe --artifact skill:path/to/skill --atoms atoms.json     --model openrouter/grok-4.6     --judge openrouter/openai/gpt-6-luna --judge openrouter/anthropic/claude-sonnet-5     --judge openrouter/moonshotai/kimi-k3 --judge-aggregate median
+python cli.py content novelty probe --artifact skill:path/to/skill --atoms atoms.json     --model openrouter/grok-4.6     --judge openrouter/openai/gpt-6-luna --judge openrouter/anthropic/claude-sonnet-5     --judge openrouter/moonshotai/kimi-k3 --judge-aggregate median
 ```
 
 - `--judge PROVIDER/MODEL`, repeated, is the panel. It replaces `--judge-model` and
@@ -395,7 +402,7 @@ for what each output means.
 ### 1. Whole-artifact triage
 
 ```bash
-python cli.py skill novelty analyze --artifact skill:path/to/skill \
+python cli.py content novelty analyze --artifact skill:path/to/skill \
     --model anthropic/claude-opus-5-5 \
     --judge openai/gpt-6.1-sol [--include-resources]
 ```
@@ -415,7 +422,7 @@ Reports the 2×2, `K0`, the five-category content breakdown, the span statistics
 carry no knowledge at all, how many spans are the sole carrier of something, how many are
 protected), and the control arms.
 
-`skill novelty analyze --json` prints one `cli_output.v1` document. `data` holds the estimate on a dry
+`content novelty analyze --json` prints one `cli_output.v1` document. `data` holds the estimate on a dry
 run or the measured result, and `artifacts.out` names the saved result or partial sidecar. Exit 0 is
 `complete`, exit 1 reports `partial` when a result was kept or `failed` otherwise, and an exit-3 budget
 stop reports `budget_stopped`.
@@ -423,7 +430,7 @@ stop reports `budget_stopped`.
 Read it in this order:
 
 1. **`routing` first.** If the artifact is not selected, content work is unrecoverable
-   spend. In the study six of thirteen skills routed below 0.50, one at 0.146. `skill novelty
+   spend. In the study six of thirteen skills routed below 0.50, one at 0.146. `content novelty
    analyze` holds the frontmatter fixed so the two are never confounded — selection is its
    own command, [below](#can-the-artifact-be-selected-at-all).
 2. **`harmful_conflicting` next.** Conflicts are the only category that can make the artifact worse
@@ -441,7 +448,7 @@ Read it in this order:
 
 ### Per-atom verdicts: `<out stem>.atom_verdicts.json`
 
-`novelty.json` holds totals. Beside it `analyze` writes `novelty.atom_verdicts.json` (the output's stem plus `.atom_verdicts.json`), a `novelty_atoms` artifact with one row per atom the run probed (a capped run's sample), and `novelty.atoms.json` (the stem plus `.atoms.json`), the atoms and spans that run extracted, in the format of the `atoms.json` that `skill novelty atoms` writes. The verdict rows:
+`novelty.json` holds totals. Beside it `analyze` writes `novelty.atom_verdicts.json` (the output's stem plus `.atom_verdicts.json`), a `novelty_atoms` artifact with one row per atom the run probed (a capped run's sample), and `novelty.atoms.json` (the stem plus `.atoms.json`), the atoms and spans that run extracted, in the format of the `atoms.json` that `content novelty atoms` writes. The verdict rows:
 
 - `id`, `statement`, `question`, `answer`, `kind`, `tags`, `span_ids` and `faithfulness` (`supported`, `distorted`, `unsupported` or `unchecked`), as in `atoms.json`.
 - `needed`, `scaffolding`, `conflict` and `conflict_why`: the value judge's verdict and the conflict check. `needed` and `scaffolding` are `null` for an atom the value judge gave no answer, even when a detected conflict names it (`conflict` and the category `harmful_conflicting` stay). All four are `null` for an atom with no verdict, and for every atom of a run with `--no-classify` or a tier without classification. `conflict` and `conflict_why` are also `null` for an atom the conflict check never compared with anything (the "not checked for conflicts" warning in `novelty.json`, with `conflict_coverage.pairs_compared` below `pairs_total`): `null` is "not checked", `false` is "checked, no conflict".
@@ -450,7 +457,7 @@ Read it in this order:
 
 Top level: `artifact_ref`, `ref_digest` (the artifact revision), `model`, `with_arm` and `conflicts` (the pairs, as `a`, `b`, `why` with atom ids). To check the grader, filter the rows on `outcome.lenient` and `category`, for example `redundant` outcomes with category `known_inert`, and read each row's `statement` and `span_ids` against the spans. The file is always written, so a file left by an earlier run into the same output is replaced.
 
-`skill novelty view --novelty novelty.json --atoms novelty.atoms.json --atom-verdicts novelty.atom_verdicts.json` re-renders the annotated view with outcome and category colours and no model call. Pass the `novelty.atoms.json` of the same run: atom ids hash the statement, so an `atoms.json` from a separate `skill novelty atoms` call holds the same ids only when the extractor worded every atom the same. It exits 2 when the file's `artifact_ref`, `ref_digest`, `model`, `run_id` or `analysis_digest` differs from the `--novelty` artifact's (a `novelty.json` with no `run_id` differs from a file that has one; `analysis_digest` is the digest of the `novelty.json` payload without `schema_version`, `run_id`, `dokimi_version` and `dokimi_commit`, so two analyses that share a `DOKIMI_RUN_ID` still differ), or when it names an atom `--atoms` does not hold or cites other `span_ids` for an atom than `--atoms` does (an atoms file extracted again from an edited source keeps the ids and moves the spans). It also exits 2 when the `--atoms` file's `bundle.measured_digest` differs from the `--novelty` artifact's `ref_digest`; an atoms file that records no such digest is not checked against it.
+`content novelty view --novelty novelty.json --atoms novelty.atoms.json --atom-verdicts novelty.atom_verdicts.json` re-renders the annotated view with outcome and category colours and no model call. Pass the `novelty.atoms.json` of the same run: atom ids hash the statement, so an `atoms.json` from a separate `content novelty atoms` call holds the same ids only when the extractor worded every atom the same. It exits 2 when the file's `artifact_ref`, `ref_digest`, `model`, `run_id` or `analysis_digest` differs from the `--novelty` artifact's (a `novelty.json` with no `run_id` differs from a file that has one; `analysis_digest` is the digest of the `novelty.json` payload without `schema_version`, `run_id`, `dokimi_version` and `dokimi_commit`, so two analyses that share a `DOKIMI_RUN_ID` still differ), or when it names an atom `--atoms` does not hold or cites other `span_ids` for an atom than `--atoms` does (an atoms file extracted again from an edited source keeps the ids and moves the spans). It also exits 2 when the `--atoms` file's `bundle.measured_digest` differs from the `--novelty` artifact's `ref_digest`; an atoms file that records no such digest is not checked against it.
 
 Add `--atom-labels labels.csv` (it needs `--atom-verdicts`) to see the known and new shares per label of your own. The file has one row per atom: `skill` (the artifact ref, its `skill:` prefix optional), `atom_id` (the `id` of an atom of `--atoms`, as in the verdicts file) and `label`; it is JSON lines, or CSV with a header when the name ends in `.csv`. A JSON label can be a string or a finite number. Numbers use the parsed numeric value as text (`1.10` becomes `1.1` and `1e2` becomes `100.0`). Quote the label to preserve its spelling. The reserved labels `all` and `unlabelled` are matched case-insensitively. The table escapes embedded line breaks. An atom with no label row is counted under `unlabelled`, and labels that match no atom of the run are counted in a `WARNING`. `known` is a category starting `known_`, `new` one starting `novel_`, `other` the rest (`scaffolding`, `harmful_conflicting`); the shares are over the atoms that have a category, and `uncat.` counts the atoms with none: the probed atoms that got no category and, in a capped run, the atoms of `--atoms` outside the sample (a label on one of those raises no warning). The table is printed after the view is saved; nothing is written back to the artifacts.
 
@@ -506,10 +513,10 @@ the highlight is load-bearing. Three measured constraints ship with it:
 ### 3. Shortening, with five separate scores
 
 ```bash
-python cli.py skill shorten --artifact skill:path/to/skill --atoms atoms.json --token-budgets 0.75 0.5
+python cli.py content shorten --artifact skill:path/to/skill --atoms atoms.json --token-budgets 0.75 0.5
 ```
 
-`skill novelty analyze` scores the same candidates at its `--token-budgets` unless you pass `--no-shorten`
+`content novelty analyze` scores the same candidates at its `--token-budgets` unless you pass `--no-shorten`
 (`--tier triage` skips them too).
 
 Never one "retention" number, because a single score hides the one failure that matters. A measured
@@ -670,7 +677,7 @@ entry point alone would judge that skill on 1.2% of itself, and its "dead tokens
 would be dominated by spans whose only job is to name a file nobody read.
 
 ```bash
-python cli.py skill novelty analyze --artifact skill:path/to/skill --model openai/gpt-6.1-sol --judge anthropic/claude-sonnet-5-5 \
+python cli.py content novelty analyze --artifact skill:path/to/skill --model openai/gpt-6.1-sol --judge anthropic/claude-sonnet-5-5 \
     --include-resources                       # measure the bundle
     # --resource-roles reference pattern      # or only some of it
     # --max-file-words 4000 --max-resource-words 20000
@@ -1039,7 +1046,7 @@ fewer calls than the printed count. The response cache is opt-in: without `DOKIM
 set to a writable directory nothing is stored, and a rerun pays for every call again. Set it for
 research runs and for any run you may repeat. `--cache-dir` keeps only the retention verdicts.
 
-**A permanent provider error that every call would meet stops a routing run the way the cap does.** An authentication or permission error, an unknown model ID (`not found`), a parameter the provider does not take (every call sends the same ones) or missing credentials (with `claude-cli`: not logged in, a usage limit, no `claude` binary; with AWS: "Unable to locate credentials", a missing config profile or an expired SSO session, whichever class litellm wraps it in) would fail every later call alike, so the run stops at that call, keeps the rows made before it and writes the partial result below, with `"reason": "permanent_error"` and the error text as the message (`--max-usd` is not involved; the exit line gives `calls_done` of `calls_planned`). Any other failure is one failed row and the run goes on: a refusal, a request one query makes too long, an unparseable reply, an error the client does not recognise, a transient error that ran out of retries. Such a failed row or item is a model call that failed and the run went on: `skill routing`, `skill novelty atoms`, `probe` and `analyze` write their result and then exit 1 (an atom extraction call, a probe wording call, a probe answer call, a judge grade call, a faithfulness check call or the need-graph call that raised: a probe run whose call raised is still an errored run, left out of the 2×2, an atom whose check raised is still `unchecked` and a need graph is still empty, and the exit message names `N answer/grade call(s) failed` or `N faithfulness/need-graph call(s) failed` and the last error; a reply that does not parse, names no verdict or no node, or is empty is not one, and exits 0 as before). `skill novelty atoms`, `probe` and `analyze` and `skill shorten` stop the same way at the first such error in an atom extraction call, the faithfulness check, a probe wording, an answer, a grade, a value or conflict batch or a retention adjudication, and keep what they paid for as they do at the cap, with `"reason": "permanent_error"`; a refusal, an unparseable reply or a request one item makes too long is still one failed item.
+**A permanent provider error that every call would meet stops a routing run the way the cap does.** An authentication or permission error, an unknown model ID (`not found`), a parameter the provider does not take (every call sends the same ones) or missing credentials (with `claude-cli`: not logged in, a usage limit, no `claude` binary; with AWS: "Unable to locate credentials", a missing config profile or an expired SSO session, whichever class litellm wraps it in) would fail every later call alike, so the run stops at that call, keeps the rows made before it and writes the partial result below, with `"reason": "permanent_error"` and the error text as the message (`--max-usd` is not involved; the exit line gives `calls_done` of `calls_planned`). Any other failure is one failed row and the run goes on: a refusal, a request one query makes too long, an unparseable reply, an error the client does not recognise, a transient error that ran out of retries. Such a failed row or item is a model call that failed and the run went on: `skill routing`, `content novelty atoms`, `probe` and `analyze` write their result and then exit 1 (an atom extraction call, a probe wording call, a probe answer call, a judge grade call, a faithfulness check call or the need-graph call that raised: a probe run whose call raised is still an errored run, left out of the 2×2, an atom whose check raised is still `unchecked` and a need graph is still empty, and the exit message names `N answer/grade call(s) failed` or `N faithfulness/need-graph call(s) failed` and the last error; a reply that does not parse, names no verdict or no node, or is empty is not one, and exits 0 as before). `content novelty atoms`, `probe` and `analyze` and `content shorten` stop the same way at the first such error in an atom extraction call, the faithfulness check, a probe wording, an answer, a grade, a value or conflict batch or a retention adjudication, and keep what they paid for as they do at the cap, with `"reason": "permanent_error"`; a refusal, an unparseable reply or a request one item makes too long is still one failed item.
 
 **A routing run stopped by `--max-usd` keeps what it paid for.** `skill routing --model`, single
 artifact or `catalog routing`, writes the result of the calls made before the cap (or a call with no
@@ -1067,7 +1074,7 @@ between repeats keeps its picks but is left out of `noise`. The lexical arm is c
 Treat a `partial` file as a prefix of the run, not a measurement of the whole field: the skills
 and queries reached first are over-represented. To finish, raise `--max-usd` and rerun with
 `DOKIMI_RESPONSE_CACHE` set (it must also have been set on the capped run), which replays the
-calls already paid for at no cost. `skill shorten` still writes nothing when the cap stops it
+calls already paid for at no cost. `content shorten` still writes nothing when the cap stops it
 (it keeps its verdicts in `--cache-dir`, below); `atoms`, `probe` and `analyze` keep the calls they made as a partial result.
 
 Three properties worth knowing before quoting either:
@@ -1124,15 +1131,15 @@ containing the item correlates it with itself, which at three respondents is eno
 report a perfect `r` on no evidence.
 
 ```bash
-python cli.py skill novelty probe --artifact skill:s --atoms atoms.json --model M1 --out m1.json
-python cli.py skill novelty probe --artifact skill:s --atoms atoms.json --model M2 --out m2.json
-python cli.py skill novelty probe --artifact skill:s --atoms atoms.json --model M3 --out m3.json
-python cli.py skill novelty items --probes m1.json m2.json m3.json
+python cli.py content novelty probe --artifact skill:s --atoms atoms.json --model M1 --out m1.json
+python cli.py content novelty probe --artifact skill:s --atoms atoms.json --model M2 --out m2.json
+python cli.py content novelty probe --artifact skill:s --atoms atoms.json --model M3 --out m3.json
+python cli.py content novelty items --probes m1.json m2.json m3.json
 ```
 
 **Program checks.** An atom may carry `meta.grading`, the `grading.checks` block of
 [reference checks](answer-formats.md); every probe built from it except the reversal gets it,
-and its non-judge checks run on each answer next to the judge. `skill novelty ground --atoms
+and its non-judge checks run on each answer next to the judge. `content novelty ground --atoms
 atoms.json --tool "perf report"` writes one such check: a veto that fails an answer naming a
 `perf report --flag` the tool's own `--help` does not list. With `--header` and `--shared-lib` and a
 `--prefix` (`cblas_`), it vetoes a C API name no header declares and no library exports. The judge's verdict is kept on
@@ -1196,10 +1203,10 @@ abstention is caused by the prompt. In the rerun the framing did not move the `f
 any model (±0.02). With the placebo, one model's abstention fell from 0.845 to 0.703. The
 framing is recorded as `context_framing` in each probe record and in the run config (absent
 there for `reference`). `prompts_sha256` covers the text of both preambles, not which one
-was used. `skill novelty items` refuses probe records of different framings.
+was used. `content novelty items` refuses probe records of different framings.
 
 ```bash
-python cli.py skill novelty analyze --artifact skill:s --model M \
+python cli.py content novelty analyze --artifact skill:s --model M \
   --arms no_artifact,full,placebo,no_artifact_repeat \
   --placebo-text other-domain.md \
   --context-framing neutral
@@ -1214,13 +1221,13 @@ compare:
 
 ```bash
 # run 1: the usual sweep
-python cli.py skill novelty analyze --artifact skill:$S --tier triage --seed 0 --out-dir runs/a/$S ...
+python cli.py content novelty analyze --artifact skill:$S --tier triage --seed 0 --out-dir runs/a/$S ...
 # run 2: the retest, another seed, a fresh --cache-dir (the retention verdicts) and no response
 # cache: DOKIMI_RESPONSE_CACHE=0 (or unset) so that no answer is replayed
-DOKIMI_RESPONSE_CACHE=0 python cli.py skill novelty analyze --artifact skill:$S --tier triage --seed 2 \
+DOKIMI_RESPONSE_CACHE=0 python cli.py content novelty analyze --artifact skill:$S --tier triage --seed 2 \
   --cache-dir runs/cache-retest --out-dir runs/b/$S ...
 # the floor, pairwise comparisons, no model calls
-python cli.py skill novelty retest --baseline runs/a --retest runs/b --out-dir runs/retest
+python cli.py content novelty retest --baseline runs/a --retest runs/b --out-dir runs/retest
 ```
 
 `retest` pairs the baseline run and the retest by artifact ref and writes `retest.md` and `retest.json` (`novelty_retest.v1`). Its
@@ -1270,7 +1277,7 @@ the sweep again; there is no default, because it is a choice of spend.
 
 ## Provenance, judge vendors, a second judge, reversal both ways
 
-Every `novelty analyze` and `novelty probe` JSON carries a `provenance` block, so a quoted
+Every `content novelty analyze` and `content novelty probe` JSON carries a `provenance` block, so a quoted
 number can be traced to what produced it:
 
 - `dokimi_version`, and `git_commit` when dokimi runs from a git checkout (`null` otherwise).
@@ -1298,7 +1305,7 @@ inversion probe across the two arms: `resisted_only_with`, `resisted_only_withou
 ([§10.2](skill-novelty-evidence.md)).
 
 ```bash
-python cli.py skill novelty analyze --artifact skill:s --model M --judge2 gpt-6-luna \
+python cli.py content novelty analyze --artifact skill:s --model M --judge2 gpt-6-luna \
   --judge2-provider openai --judge2-frac 0.2
 ```
 
@@ -1353,7 +1360,7 @@ being asked at all.
 
 A novelty run is attached to a subject run, not produced by one — the measurement is
 `atoms × probes × arms × (answer + grade)` and would dominate a subject's cost. Produce it with
-`skill novelty analyze`, then name the artifacts by path:
+`content novelty analyze`, then name the artifacts by path:
 
 ```bash
 python cli.py subjects run subject.toml \
@@ -1383,7 +1390,7 @@ scorecard's top-level `warnings`.
 
 ## Corpus sweep: `catalog novelty`
 
-`catalog novelty ROOT --out-dir DIR --max-usd USD` runs `skill novelty analyze` on every
+`catalog novelty ROOT --out-dir DIR --max-usd USD` runs `content novelty analyze` on every
 `SKILL.md` under ROOT and writes one row per skill to `--jsonl` (default `DIR/sweep.jsonl`) as
 each finishes, so a killed sweep keeps what it paid for. An `ok` skill also gets
 `DIR/<skill>/novelty.json` and `novelty.md`. The calls are paid: `--max-usd` is required.
@@ -1407,7 +1414,7 @@ each finishes, so a killed sweep keeps what it paid for. An `ok` skill also gets
   delete that paid row before its rerun; pass `--rerun-changed` to measure those skills again on purpose.
 - **Settings.** The sweep takes the measurement flags it needs (`--model`, `--judge-model`,
   `--tier`, `--max-atoms`, `--token-budgets`, `--arms`, `--include-resources`, ...); the rest keep their
-  `skill novelty analyze` defaults. `--judge2` and a judge panel (`--judge` more than once, `--judge-aggregate`) are not part of
+  `content novelty analyze` defaults. `--judge2` and a judge panel (`--judge` more than once, `--judge-aggregate`) are not part of
   the sweep, which refuses them: run them on one skill.
 - **Summary.** The first line of the summary is the count of measured, partial and error skills
   and the spend. The second line is the share the model already knew without the
@@ -1477,8 +1484,8 @@ content, not on the tier.
 | `study` | 120 | direct + paraphrase + reversal | all | **1,078** |
 
 ```bash
-python cli.py skill novelty analyze --artifact skill:s --tier triage          # ~10x cheaper
-python cli.py skill novelty analyze --artifact skill:s --tier study --dry-run
+python cli.py content novelty analyze --artifact skill:s --tier triage          # ~10x cheaper
+python cli.py content novelty analyze --artifact skill:s --tier study --dry-run
 ```
 
 `--dry-run` prints the projected bill and exits without constructing a client, so
@@ -1511,7 +1518,7 @@ the `runs` (probe answers and judgments) so far; it has no `paired`, `arms`, `k0
 how to get the paid calls back: with `DOKIMI_RESPONSE_CACHE` set to a writable directory on the capped run, a rerun with a
 higher `--max-usd` and the same cache replays them at $0 (a reply that was cut off or unusable is
 asked again; after a `no_price` stop the message says to price the model or drop `--max-usd`
-instead, since a higher cap does not help); without it, or when it could not be written, the message says the calls were not cached. `skill novelty view`, `subjects`
+instead, since a higher cap does not help); without it, or when it could not be written, the message says the calls were not cached. `content novelty view`, `subjects`
 (`--novelty-artifact`) and every other reader of a `novelty.json` refuse a partial file by name,
 and `runs list` does not list it (it opens with `status`, not `schema_version`). A record
 with `status: "partial"` but no `partial` block is refused too, and so is saving one with
@@ -1609,8 +1616,8 @@ reply lists a batch's atoms in its own order; it is stable, so atoms citing the 
 that order, and with M ≤ n nothing is sorted and every atom is probed in extraction order. A
 stride needs no seed: the same extracted atom list gives the same sample. A fresh extraction is new model calls, so the
 same text can give other atoms and so another sample; to probe identical atoms across runs or
-models, extract once with `skill novelty atoms` and pass its `atoms.json` to `skill novelty probe --atoms`
-(and `skill shorten --atoms`), which measure the sample it records without sampling again. The input
+models, extract once with `content novelty atoms` and pass its `atoms.json` to `content novelty probe --atoms`
+(and `content shorten --atoms`), which measure the sample it records without sampling again. The input
 is the text that was segmented: the entry point, plus on a bundle run the files its roles and
 budgets selected, in that order. The stride runs over the concatenated atom list of those
 files, so a file's expected share of the probes is its share of the atoms, but a file with few
@@ -1630,7 +1637,7 @@ those (a stride of 12.5 atoms in document order; 25 of the input's spans were no
 extraction.unread_span_ids): ...`. The `novelty.md` header says the same, and the headline's
 `coverage:` line says the words went into the input and the cap probed 25 of the input's 61
 atoms, or of the atoms extracted from the spans that were read (the warning under that line,
-when half or less of the words went in, says "went into the input" too). `skill novelty atoms` prints
+when half or less of the words went in, says "went into the input" too). `content novelty atoms` prints
 the same warning on stderr and records the same sample in `atoms.json`; `probe` and `shorten`,
 which read it, do not repeat the warning.
 
@@ -1641,23 +1648,23 @@ shortening oracle run on the n sampled atoms, so the bill stays at the cap. The 
 dead weight, sole carriers and shortening's structure come from all M: a span whose atoms fell
 outside the sample reads `unscored` (or `protected`), not `empty`. `atoms.json` holds all M atoms,
 the ones outside the sample with `faithfulness: "unchecked"`, and `sampled_atom_ids` lists the
-sample's ids in probe order (`null` when the cap kept every atom). `skill novelty probe` and `skill
+sample's ids in probe order (`null` when the cap kept every atom). `content novelty probe` and `content
 shorten` measure only those atoms by default, say so on stderr (`NOTE probe measures the 60 atoms
 atoms.json records as the cap's sample, of its 200`), and index spans from all of them;
 `--all-atoms` measures every atom in the file, reusing the extraction instead of paying for a new
 one. Those outside the sample were never checked for faithfulness, so when any of them reads
-`unchecked`, `--all-atoms` prints a `WARNING` with how many, and that `skill novelty atoms --all-atoms`
-(a new, uncapped extraction) verifies every atom it extracts. On a bundle, `skill shorten` keeps only the entry point's atoms; when none of the sample is
+`unchecked`, `--all-atoms` prints a `WARNING` with how many, and that `content novelty atoms --all-atoms`
+(a new, uncapped extraction) verifies every atom it extracts. On a bundle, `content shorten` keeps only the entry point's atoms; when none of the sample is
 among them it would score nothing, so it exits 2 and asks for `--all-atoms`.
-`skill novelty view` colours spans from every atom. An `atoms.json` with no `sampled_atom_ids`,
+`content novelty view` colours spans from every atom. An `atoms.json` with no `sampled_atom_ids`,
 written before the record existed, held only the atoms its run probed, and is read as all of them
 sampled; one whose `sampled_atom_ids` names an atom the file does not hold, or names one twice,
 is refused (exit 2).
 When such an older file's record shows a cap that bound (`extraction.sampled` set, or `cap` set
 with any `extraction.reached` object, which a document-order cap wrote only when it bound),
-`skill novelty probe`, `skill shorten` and `skill novelty view` print a `WARNING` on stderr: the file holds
+`content novelty probe`, `content shorten` and `content novelty view` print a `WARNING` on stderr: the file holds
 only the atoms its run probed, so spans whose atoms fell outside them read as carrying nothing and
-a shortening can cut them; re-run `skill novelty atoms` to index every atom. A document-order cap whose
+a shortening can cut them; re-run `content novelty atoms` to index every atom. A document-order cap whose
 `reached` is the input's last span (`spans` equal to `of`) may still have cut atoms from that last
 reply, so the warning says the file *may* hold only the atoms its run probed. A file from before
 `extraction.reached` existed (#299), with `cap` set, no `reached` key and at least `cap` atoms, gets
@@ -1680,10 +1687,10 @@ Two further savings are orthogonal to the tier. Atoms are model-independent, so 
 amortizes across models:
 
 ```bash
-python cli.py skill novelty atoms --artifact skill:path/to/skill --extract-model E \
+python cli.py content novelty atoms --artifact skill:path/to/skill --extract-model E \
     [--include-resources] --out atoms.json        # once
-python cli.py skill novelty probe --artifact skill:path/to/skill --atoms atoms.json --model M1
-python cli.py skill novelty probe --artifact skill:path/to/skill --atoms atoms.json --model M2
+python cli.py content novelty probe --artifact skill:path/to/skill --atoms atoms.json --model M1
+python cli.py content novelty probe --artifact skill:path/to/skill --atoms atoms.json --model M2
 ```
 
 `atoms.json` records which files it was extracted from, and `probe` rebuilds exactly that

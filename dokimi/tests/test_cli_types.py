@@ -23,7 +23,7 @@ _BEFORE = {
     "--min-fraction": ["eval", "leak", "skill", "q.json"],
     "--max-usd": ["tools", "preference", "--groups", "g.json"],
     "skill-coverage --max-usd": ["eval", "skill-coverage", "SKILL.md", "evals.json"],
-    "novelty --max-usd": ["skill", "novelty", "analyze", "--artifact", "skill:x"],
+    "novelty --max-usd": ["content", "novelty", "analyze", "--artifact", "skill:x"],
     "repo run --max-usd": ["repo", "run", "src", "--arm", "guidance:none", "--model", "m", "--name", "b"],
     "--max-usd-per-cell": ["repo", "run", "src", "--arm", "guidance:none", "--model", "m", "--name", "b"],
     "--reps": ["repo", "run", "src", "--arm", "guidance:none", "--model", "m", "--name", "b"],

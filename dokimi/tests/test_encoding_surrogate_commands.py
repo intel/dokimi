@@ -59,7 +59,7 @@ def test_report_opportunities_reads_a_file_whose_name_is_not_utf8(tmp_path):
 
 
 def test_skill_shorten_lexical_only_writes_a_lone_surrogate_of_a_span_as_a_question_mark(tmp_path, capsys):
-    """#1617, `skill shorten --lexical-only` row."""
+    """#1617, `content shorten --lexical-only` row."""
     skill = tmp_path / "sk"
     skill.mkdir()
     body = "# H\n\nDo not enable the legacy driver.\n\nUse the new driver.\n"
@@ -74,7 +74,7 @@ def test_skill_shorten_lexical_only_writes_a_lone_surrogate_of_a_span_as_a_quest
     (tmp_path / "bad.json").write_text(json.dumps(doc), encoding="utf-8")
     out = tmp_path / "short.md"
     with refusal() as exit_info:
-        _run("skill", "shorten", "--artifact", f"skill:{skill}", "--atoms", str(tmp_path / "bad.json"),
+        _run("content", "shorten", "--artifact", f"skill:{skill}", "--atoms", str(tmp_path / "bad.json"),
              "--lexical-only", "--out", str(out))
     assert exit_info.code == 0
     text = out.read_text(encoding="utf-8")
@@ -93,12 +93,12 @@ def _retest_runs(root: Path, name: str, seed: int, column: int, ref_suffix: str)
 
 
 def test_skill_novelty_retest_writes_the_markdown_with_a_question_mark_and_the_json_as_before(tmp_path):
-    """#1617, `skill novelty retest` row."""
+    """#1617, `content novelty retest` row."""
     _retest_runs(tmp_path, "a", 0, 0, "\ud800")
     _retest_runs(tmp_path, "b", 2, 1, "\ud800")
     out = tmp_path / "out"
     with refusal() as exit_info:
-        _run("skill", "novelty", "retest", "--baseline", str(tmp_path / "a"), "--retest", str(tmp_path / "b"),
+        _run("content", "novelty", "retest", "--baseline", str(tmp_path / "a"), "--retest", str(tmp_path / "b"),
              "--out-dir", str(out))
     assert exit_info.code == 0
     text = (out / "retest.md").read_text(encoding="utf-8")

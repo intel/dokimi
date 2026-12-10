@@ -69,8 +69,8 @@ def bundle_from_args(args: argparse.Namespace):
 def add_bundle_args(parser: argparse.ArgumentParser, positive_int) -> None:
     """Flags that decide *which files of the artifact* are measured.
 
-    On `atoms` as well as `analyze`: the cheap path is `skill novelty atoms` once and
-    `skill novelty probe --atoms` per model, so the bundle decision has to be makeable at
+    On `atoms` as well as `analyze`: the cheap path is `content novelty atoms` once and
+    `content novelty probe --atoms` per model, so the bundle decision has to be makeable at
     extraction time or the reuse path can only ever see the entry point.
     """
     parser.add_argument("--include-resources", action="store_true", dest="include_resources",

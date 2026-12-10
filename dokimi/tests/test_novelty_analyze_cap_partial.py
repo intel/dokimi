@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""`skill novelty analyze` stopped by --max-usd keeps what it paid for, beside the finished file.
+"""`content novelty analyze` stopped by --max-usd keeps what it paid for, beside the finished file.
 
 The cap is hit in extraction, in the faithfulness check, in the measurement and in the paid
 classify stage; each leaves ``<out stem>.partial.json`` with ``status: partial``, the extracted

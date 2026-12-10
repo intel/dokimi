@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""``skill novelty ground``: identifier vetoes from a tool's own ``--help``."""
+"""``content novelty ground``: identifier vetoes from a tool's own ``--help``."""
 
 from __future__ import annotations
 

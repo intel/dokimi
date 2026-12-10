@@ -6,7 +6,7 @@
 A label file has one row per atom: ``skill`` (the artifact ref; its ``skill:`` prefix is optional),
 ``atom_id`` and ``label``. It is JSON lines, or CSV with a header when the name ends in ``.csv``.
 The labels are joined to the per-atom verdicts of ``analyze`` (``<stem>.atom_verdicts.json``) when
-``skill novelty view --atom-labels`` reads them. Nothing is written back: the artifacts do not
+``content novelty view --atom-labels`` reads them. Nothing is written back: the artifacts do not
 change.
 """
 

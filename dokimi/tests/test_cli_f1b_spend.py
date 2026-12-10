@@ -30,8 +30,8 @@ def _tombstone(argv: list[str], capsys) -> str:
     # dry-run: an estimate, no paid call
     (["catalog", "routing", "--estimate-only"], ["catalog", "routing", "--dry-run"]),
     (["skill", "routing", "--estimate-only"], ["skill", "routing", "--dry-run"]),
-    (["skill", "novelty", "analyze", "--artifact", "skill:x", "--estimate-only"],
-     ["skill", "novelty", "analyze", "--artifact", "skill:x", "--dry-run"]),
+    (["content", "novelty", "analyze", "--artifact", "skill:x", "--estimate-only"],
+     ["content", "novelty", "analyze", "--artifact", "skill:x", "--dry-run"]),
 ])
 def test_an_old_spelling_tombstones_with_the_new_argv(old, new, capsys):
     text = _tombstone(old, capsys)
@@ -45,7 +45,7 @@ def test_an_old_spelling_tombstones_with_the_new_argv(old, new, capsys):
     ["repo", "run", "src", "--max-usd-per-cell", "2"],
     ["repo", "run", "src", "--max-usd", "5", "--budget-ledger", "l.json"],  # a longer flag is not the old one
     ["subjects", "run", "--dry-run"],
-    ["skill", "novelty", "analyze", "--artifact", "skill:x", "--dry-run"],
+    ["content", "novelty", "analyze", "--artifact", "skill:x", "--dry-run"],
     ["repo", "run", "--", "--budget", "1"],  # after `--` every token is a positional, not a flag
     ["catalog", "granularity", "--budget", "4"],  # `--budget` keeps no meaning here, but only the listed leaves move
 ])
@@ -68,7 +68,7 @@ def test_a_moved_spend_flag_parses_to_the_same_value_as_its_new_spelling():
 
 
 def test_a_moved_dry_run_flag_parses_to_the_same_destination_as_its_new_spelling():
-    old = ["skill", "novelty", "analyze", "--artifact", "skill:x", "--estimate-only"]
+    old = ["content", "novelty", "analyze", "--artifact", "skill:x", "--estimate-only"]
     new = cli_routes.moved_flags_argv(old)
     assert new is not None
     assert build_parser().parse_args(new).estimate_only is True
@@ -82,9 +82,9 @@ def test_a_moved_dry_run_flag_parses_to_the_same_destination_as_its_new_spelling
     (["tools", "preference"], ["--max-usd"]),
     # add_spend_cap: one --max-usd for the leaves that share it
     (["skill", "routing"], ["--max-usd"]),
-    (["skill", "novelty", "analyze"], ["--max-usd"]),
-    (["skill", "novelty", "atoms"], ["--max-usd"]),
-    (["skill", "shorten"], ["--max-usd"]),
+    (["content", "novelty", "analyze"], ["--max-usd"]),
+    (["content", "novelty", "atoms"], ["--max-usd"]),
+    (["content", "shorten"], ["--max-usd"]),
     (["eval", "graph"], ["--max-usd"]),
 ])
 def test_the_help_shows_a_spend_flag_with_the_registry_metavar(leaf, flags, capsys):

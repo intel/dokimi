@@ -545,7 +545,7 @@
     },
     "status": {
       "const": "partial",
-      "description": "Present only on a partial record: `skill novelty analyze` stopped by --max-usd (or a call with no known price) keeps what it paid for in <out stem>.partial.json. Every reader of a finished novelty.json refuses it."
+      "description": "Present only on a partial record: `content novelty analyze` stopped by --max-usd (or a call with no known price) keeps what it paid for in <out stem>.partial.json. Every reader of a finished novelty.json refuses it."
     },
     "partial": {
       "type": "object",
@@ -565,7 +565,7 @@
     "extracted_atoms": {
       "type": "array",
       "items": {"type": "object"},
-      "description": "Partial record only: every atom extracted before the stop, as `skill novelty atoms` writes them."
+      "description": "Partial record only: every atom extracted before the stop, as `content novelty atoms` writes them."
     },
     "source_spans": {
       "type": "array",
@@ -575,7 +575,7 @@
     "runs": {
       "type": "array",
       "items": {"type": "object"},
-      "description": "Partial record only: the probe answers and judgments made before the stop, as `skill novelty probe` writes them."
+      "description": "Partial record only: the probe answers and judgments made before the stop, as `content novelty probe` writes them."
     }
   },
   "$defs": {

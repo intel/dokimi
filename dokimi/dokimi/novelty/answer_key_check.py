@@ -158,12 +158,12 @@ def check_answer_key(ref: str, record: Mapping[str, Any] | AnswerKeyRecord | Non
             return AnswerKeyVerdict(problem="unloadable", message=f"cannot load {ref}: {exc}")
         return AnswerKeyVerdict(text=body, notes=(
             f"WARNING: {source} predates bundle provenance; assuming the entry point only. "
-            "Re-run `skill novelty atoms` if the atoms came from bundled files.",))
+            "Re-run `content novelty atoms` if the atoms came from bundled files.",))
 
     rows = key.files
     if not key.usable_files:
         return AnswerKeyVerdict(problem="no_file_rows", message=(
-            f"{source} records a bundle without usable file rows; re-run `skill novelty atoms` "
+            f"{source} records a bundle without usable file rows; re-run `content novelty atoms` "
             "rather than probing against an answer key whose provenance cannot be checked"))
     try:
         now = load_bundle(ref, **_replay_selection(key))
@@ -182,7 +182,7 @@ def check_answer_key(ref: str, record: Mapping[str, Any] | AnswerKeyRecord | Non
     # malformed list changes neither an unloadable nor a wrong-artifact verdict.
     if not key.excluded_ok:
         return AnswerKeyVerdict(problem="no_file_rows", message=(
-            f"{source} records a bundle without a usable excluded list; re-run `skill novelty "
+            f"{source} records a bundle without a usable excluded list; re-run `content novelty "
             "atoms` rather than probing against an answer key whose provenance cannot be checked"))
 
     recorded = [row.path for row in rows]
@@ -195,7 +195,7 @@ def check_answer_key(ref: str, record: Mapping[str, Any] | AnswerKeyRecord | Non
             message=(
                 "the artifact's files changed since these atoms were extracted "
                 f"({source}: {recorded}; now: {rebuilt}; edited: {edited}; "
-                f"added: {added}). Re-run `skill novelty atoms`; probing a different file set "
+                f"added: {added}). Re-run `content novelty atoms`; probing a different file set "
                 "against this answer key would mis-score every moved atom."),
             recorded=tuple(recorded), rebuilt=tuple(rebuilt), edited=tuple(edited),
             added=tuple(added))

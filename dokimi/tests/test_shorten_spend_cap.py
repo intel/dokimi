@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""`skill shorten` at the `--max-usd` cap: no file is written, and the message says what a rerun reuses."""
+"""`content shorten` at the `--max-usd` cap: no file is written, and the message says what a rerun reuses."""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def _run(tmp_path, monkeypatch, *flags, prices=1.0, reply=_VERDICT):
     monkeypatch.setattr(novelty_cost, "client", lambda model, provider, role, args: replace(
         real_client(model, provider, role, args), transport=transport))
     args = build_parser().parse_args([
-        "skill", "shorten", "--artifact", f"text:{tmp_path / 'rows.md'}",
+        "content", "shorten", "--artifact", f"text:{tmp_path / 'rows.md'}",
         "--atoms", str(tmp_path / "atoms.json"), "--model", "o", "--out", str(tmp_path / "short.md"),
         *flags])
     try:
@@ -86,7 +86,7 @@ def test_a_stop_before_any_verdict_does_not_promise_a_replay(tmp_path, monkeypat
 
     monkeypatch.setattr(novelty_cost, "client", spent)
     args = build_parser().parse_args([
-        "skill", "shorten", "--artifact", f"text:{tmp_path / 'rows.md'}",
+        "content", "shorten", "--artifact", f"text:{tmp_path / 'rows.md'}",
         "--atoms", str(tmp_path / "atoms.json"), "--model", "o", "--out", str(tmp_path / "short.md"),
         "--max-usd", "0.05", "--cache-dir", str(tmp_path / "cache")])
     with pytest.raises(SystemExit) as stop:
@@ -108,7 +108,7 @@ def test_a_cap_spent_before_any_call_without_a_cache_dir_does_not_claim_lost_ver
 
     monkeypatch.setattr(novelty_cost, "client", spent)
     args = build_parser().parse_args([
-        "skill", "shorten", "--artifact", f"text:{tmp_path / 'rows.md'}",
+        "content", "shorten", "--artifact", f"text:{tmp_path / 'rows.md'}",
         "--atoms", str(tmp_path / "atoms.json"), "--model", "o", "--max-usd", "0.05"])
     with pytest.raises(SystemExit) as stop:
         args.func(args)

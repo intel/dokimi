@@ -3,7 +3,7 @@
 
 """The per-call token profile of ``novelty/tiers.py`` against 17 measured paid runs (#1217).
 
-The runs are 17 paid ``skill novelty analyze`` runs of 2026-11-28 at dokimi 26e30838, on seven
+The runs are 17 paid ``content novelty analyze`` runs of 2026-11-28 at dokimi 26e30838, on seven
 skill entry points of 640 to 5,954 tokens: ``us.anthropic.claude-sonnet-5-5`` extracts and
 judges, ``us.anthropic.claude-haiku-5-5`` answers, both on amazon-bedrock. Two arms
 (``no_artifact``, ``full``), budgets (0.75, 0.5), ``--seed 0``, a fresh response cache. The halves

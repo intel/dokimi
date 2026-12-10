@@ -220,7 +220,7 @@ def test_skills_card_says_novelty_view_has_no_outcome_colours():
     assert "span structure only" in para
     assert "category colouring" in para
     assert "span and category only" not in para
-    assert "skill novelty analyze" in para
+    assert "content novelty analyze" in para
 
 
 

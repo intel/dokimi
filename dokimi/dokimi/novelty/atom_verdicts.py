@@ -80,7 +80,7 @@ def save_atom_verdicts(result, out: Path) -> Path:
 def save_run_atoms(result, out: Path, **record) -> Path:
     """Write the atoms and spans the run extracted beside ``out`` as ``<stem>.atoms.json``.
 
-    The file ``skill novelty atoms`` writes, from the run's own extraction, so the ids in the
+    The file ``content novelty atoms`` writes, from the run's own extraction, so the ids in the
     verdicts file are in it: ``view --atom-verdicts`` needs no second extraction.
     """
     from dokimi.novelty.atoms import save_atoms

@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""#94 M2: the `skill`, `catalog`, `trace` and `data` commands moved; each old path now tombstones.
+"""Content and #94 M2 moves print the new command for every retired path.
 
 Every old path answers with ``moved: dokimi <new argv>`` and exits 2 without running anything.
 Every new path is a live parser, and the route table lists it.
@@ -19,15 +19,18 @@ import pytest
 from dokimi import cli_routes
 from dokimi.cli import build_parser, parse_args
 
-# (old argv, new argv): the moves of #94 §4 that M2 makes.
+# (old argv, new argv): the content and #94 M2 moves.
 # `library list|show`, `subjects list|show` and `repo tasks replay` moved in M3 (see test_cli_m3_moves.py).
 MOVES = [
-    (("novelty", "analyze"), ("skill", "novelty", "analyze")),
-    (("novelty", "atoms"), ("skill", "novelty", "atoms")),
-    (("novelty", "probe"), ("skill", "novelty", "probe")),
-    (("novelty", "items"), ("skill", "novelty", "items")),
-    (("novelty", "view"), ("skill", "novelty", "view")),
-    (("novelty", "shorten"), ("skill", "shorten")),
+    (("novelty", "analyze"), ("content", "novelty", "analyze")),
+    (("novelty", "atoms"), ("content", "novelty", "atoms")),
+    (("novelty", "probe"), ("content", "novelty", "probe")),
+    (("novelty", "items"), ("content", "novelty", "items")),
+    (("novelty", "view"), ("content", "novelty", "view")),
+    (("novelty", "shorten"), ("content", "shorten")),
+    (("skill", "shorten"), ("content", "shorten")),
+    *[(("skill", "novelty", leaf), ("content", "novelty", leaf))
+      for leaf in ("analyze", "atoms", "probe", "ground", "items", "view", "retest")],
     (("catalog", "scan"), ("catalog", "check")),
     (("library", "intents"), ("catalog", "intents")),
     (("context", "trace"), ("trace", "inspect")),
@@ -37,8 +40,9 @@ MOVES = [
     (("ingest", "docling"), ("data", "import", "docling")),
 ]
 
-# The retired roots: a bare root (or its help) names the new group.
-ROOT_MOVES = [
+# A retired group name points at the new group.
+GROUP_MOVES = [
+    (("skill", "novelty"), ("content", "novelty")),
     (("context",), ("trace",)),
     (("dataset",), ("data", "export")),
     (("ingest",), ("data", "import")),
@@ -62,7 +66,7 @@ def _parser_at(path: tuple[str, ...]) -> argparse.ArgumentParser | None:
     return parser
 
 
-@pytest.mark.parametrize(("old", "new"), MOVES + ROOT_MOVES)
+@pytest.mark.parametrize(("old", "new"), MOVES + GROUP_MOVES)
 def test_old_path_tombstones_with_the_new_argv(old, new, capsys):
     argv = [*old, "some-arg", "--flag"]
     with pytest.raises(SystemExit) as exc:
@@ -75,7 +79,7 @@ def test_old_path_tombstones_with_the_new_argv(old, new, capsys):
     assert err.startswith("moved: dokimi " + shlex.join([*new, *rest])), err
 
 
-@pytest.mark.parametrize(("old", "new"), MOVES + ROOT_MOVES)
+@pytest.mark.parametrize(("old", "new"), MOVES + GROUP_MOVES)
 def test_old_path_is_not_a_live_route(old, new):
     assert _parser_at(old) is None
 
@@ -137,7 +141,7 @@ def test_the_retired_roots_are_gone_from_the_parser():
 
 @pytest.mark.parametrize(
     "argv",
-    [["skill"], ["skill", "novelty"], ["trace"], ["data"], ["data", "import"]],
+    [["skill"], ["content"], ["content", "novelty"], ["trace"], ["data"], ["data", "import"]],
     ids=lambda argv: " ".join(argv),
 )
 def test_the_new_groups_require_a_subcommand(argv):
@@ -149,6 +153,7 @@ def test_the_new_groups_require_a_subcommand(argv):
 def test_new_roots_sit_in_their_sections():
     sections = {root.name: root.section for root in cli_routes.ROOTS}
     assert sections["skill"] == "Subjects"
+    assert sections["content"] == "Analysis and data"
     assert sections["trace"] == "Analysis and data"
     assert sections["data"] == "Analysis and data"
 

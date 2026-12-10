@@ -67,19 +67,19 @@ def test_an_uncapped_client_ignores_missing_prices():
 
 @pytest.mark.outcome("cjm-novelty-spend-cap")
 def test_every_role_shares_one_cap():
-    args = _parse("skill", "novelty", "analyze", "--artifact", "skill:x", "--max-usd", "2")
+    args = _parse("content", "novelty", "analyze", "--artifact", "skill:x", "--max-usd", "2")
     caps = {id(client.cap) for client in novelty_cost.clients(args)}
     assert len(caps) == 1
     assert novelty_cost.clients(args)[0].cap.limit_usd == 2.0
 
 
 def test_without_the_flag_there_is_no_cap():
-    args = _parse("skill", "novelty", "analyze", "--artifact", "skill:x")
+    args = _parse("content", "novelty", "analyze", "--artifact", "skill:x")
     assert all(client.cap is None for client in novelty_cost.clients(args))
 
 
 def test_the_extractor_runs_on_the_named_provider_and_every_role_gets_max_tokens():
-    args = _parse("skill", "novelty", "analyze", "--artifact", "skill:x",
+    args = _parse("content", "novelty", "analyze", "--artifact", "skill:x",
                   "--model", "anthropic/claude-haiku-4-5",
                   "--judge-model", "claude-sonnet-5-5", "--extract-model", "openai/gpt-4o", "--max-output-tokens", "777")
     extractor, answerer, judge = novelty_cost.clients(args)
@@ -91,7 +91,7 @@ def test_the_extractor_runs_on_the_named_provider_and_every_role_gets_max_tokens
 @pytest.mark.parametrize("value", ["0", "-1", "nan", "inf"])
 def test_a_cap_that_could_never_trip_is_refused(value):
     with pytest.raises(SystemExit):
-        _parse("skill", "novelty", "analyze", "--artifact", "skill:x", "--max-usd", value)
+        _parse("content", "novelty", "analyze", "--artifact", "skill:x", "--max-usd", value)
 
 
 @pytest.mark.parametrize("sub", ["analyze", "atoms", "probe", "shorten", "routing"])
@@ -125,7 +125,7 @@ def test_the_cap_gets_through_a_stage_that_absorbs_failed_calls(tmp_path, monkey
     monkeypatch.setattr(novelty_cost, "client", lambda model, provider, role, args: replace(
         real_client(model, provider, role, args), transport=transport))
     out = tmp_path / "atoms.json"
-    args = _parse("skill", "novelty", "atoms", "--artifact", f"skill:{skill}", "--out", str(out),
+    args = _parse("content", "novelty", "atoms", "--artifact", f"skill:{skill}", "--out", str(out),
                   "--max-usd", "1")
     with pytest.raises(SystemExit, match="partial") as stop:
         args.func(args)
@@ -141,7 +141,7 @@ def test_the_estimate_points_at_the_cap(tmp_path, capsys):
     skill = tmp_path / "s" / "SKILL.md"
     skill.parent.mkdir(parents=True)
     skill.write_text("---\nname: s\ndescription: d\n---\n\n# H\n\nText.\n", encoding="utf-8")
-    args = _parse("skill", "novelty", "analyze", "--artifact", f"skill:{skill}", "--dry-run")
+    args = _parse("content", "novelty", "analyze", "--artifact", f"skill:{skill}", "--dry-run")
     args.func(args)
     assert "--max-usd" in capsys.readouterr().err
 

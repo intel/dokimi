@@ -15,7 +15,7 @@ provenance and the 2×2 can be cut by *which file* carried the knowledge — the
 author needs to decide what belongs in the body and what can stay a reference.
 
 It also owns the bundle **record** (``Bundle.summary()``), which every later reader
-consumes: ``atoms.json`` carries it so ``skill novelty probe`` can replay the selection, the
+consumes: ``atoms.json`` carries it so ``content novelty probe`` can replay the selection, the
 ``novelty.v1`` artifact carries it so the gate and the report can say how much of the
 artifact was read. Readers do not interpret the record themselves:
 
@@ -443,7 +443,7 @@ def entry_point_only(record: Mapping[str, Any] | AnswerKeyRecord | None, spans: 
         return spans, atoms, None
     if not key.files or not key.files[0].is_object:
         raise ValueError("the atoms record a bundle run without file rows; re-run "
-                         "`skill novelty atoms`")
+                         "`content novelty atoms`")
     entry = key.files[0]
     if entry.end is ABSENT:
         raise ValueError(f"the atoms record no span range for {shown(entry.path)}")

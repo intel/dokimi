@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Known identifiers of a C library's API, from its headers and its exported symbols.
 
-``skill novelty ground --header`` and ``--shared-lib`` pin the names a C API declares, so an answer
+``content novelty ground --header`` and ``--shared-lib`` pin the names a C API declares, so an answer
 that names ``cblas_dgemmx`` (not in the library) is vetoed the way an invented ``--option`` is.
 Only names with a prefix from ``--prefix`` are read, so an ordinary word is never checked.
 """

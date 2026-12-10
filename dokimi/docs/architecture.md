@@ -204,7 +204,7 @@ whose absolute calibration is poor.
    annotated HTML view of the artifact; `dokimi/gate/novelty_gate.py`
    turns the numbers into soft gates (the novelty track's use of `gate/`).
 
-Entry points: `python cli.py skill novelty {analyze,atoms,probe,items,view}`, `python cli.py skill shorten`, and `python cli.py subjects run` to attach the result to the subject scorecard it builds for that run.
+Entry points: `python cli.py content novelty {analyze,atoms,probe,items,view}`, `python cli.py content shorten`, and `python cli.py subjects run` to attach the result to the subject scorecard it builds for that run.
 
 Novelty is a property of the (artifact, model) pair, not of the file — the same
 skill is worth very different amounts to a frontier and to a small model, so the
@@ -489,7 +489,7 @@ deterministic checks on it; `dokimi memory lint`. Guide: [memory.md](memory.md).
   the verdict of a gate. `tests/test_import_architecture.py` allows an exit only in the
   frontend.
 - `dokimi/pattern_glob.py` — `expand(pattern)`, the one expansion of a path pattern the user gives (`trace
-  consistency --arm`, the session paths of `trace prefilter`, `skill novelty ground --header` and
+  consistency --arm`, the session paths of `trace prefilter`, `content novelty ground --header` and
   `--shared-lib`). It matches as `glob.glob(pattern, recursive=True)` does, sorted, but a directory the pattern
   has to list and cannot raises its `OSError` where `glob` skips it; the commands turn that into an `InputError`.
   `match_posix_glob(pattern, path)` is the match of a manifest glob, a `{a,b}` brace listing alternatives.

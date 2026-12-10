@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""``skill novelty analyze --dry-run`` splits its dollars by role and names the least sure one (#631)."""
+"""``content novelty analyze --dry-run`` splits its dollars by role and names the least sure one (#631)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def _estimate(tmp_path, capsys, *flags):
                        "production host without a rollback plan." for i in range(60))
     (tmp_path / "SKILL.md").write_text(f"---\nname: s\ndescription: d\n---\n\n# S\n\n{body}\n",
                                        encoding="utf-8")
-    args = build_parser().parse_args(["skill", "novelty", "analyze", "--artifact",
+    args = build_parser().parse_args(["content", "novelty", "analyze", "--artifact",
                                       f"skill:{tmp_path}", "--dry-run", *flags])
     args.func(args)
     out = capsys.readouterr()

@@ -335,7 +335,7 @@ $ python cli.py arms plugin-delta --baseline baseline:main --plugin-json results
 - A value without the prefix is a path, as before; a file whose name starts with
   `baseline:` is given as `./baseline:...`.
 - A run id (`--baseline RUN`, the registry's `RUN|baseline:NAME|FILE`) is not read yet.
-- `skill novelty retest --baseline` does not take it yet: it reads a directory of
+- `content novelty retest --baseline` does not take it yet: it reads a directory of
   `novelty.json` files, not one artifact of the run.
 
 ## Reading a run: `--eval RUN`
