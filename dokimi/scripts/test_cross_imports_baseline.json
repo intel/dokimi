@@ -152,6 +152,7 @@
  "tests/test_session_subagents_unlistable.py": 1,
  "tests/test_sign_in_preflight.py": 1,
  "tests/test_skill_links_unlistable.py": 1,
+ "tests/test_skill_reach_config_files.py": 1,
  "tests/test_spend_consumers.py": 1,
  "tests/test_task_environment_unlistable.py": 1,
  "tests/test_task_run_layout.py": 1,

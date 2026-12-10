@@ -288,10 +288,10 @@ jobs:
             // [title, what the top line says, why it matters, the fix]. Text here is the base repository's own: the
             // artifact only says which checks found something, where, and how many.
             const RATCHET_CHECKS = {
-              tree_walks: ["Folder scan can skip unreadable folders", "a folder scan can skip folders it can't open", "When a scan meets a folder it is not allowed to open and skips it quietly, its result describes a smaller tree than the one that exists.", "Pass `onerror=dokimi.files.raise_unlistable`, or use `dokimi.files.walk_tree(root)`, so an unreadable folder is reported. If skipping is intended, end the line with `# walk-ok: <reason>`."],
-              deep_parse: ["File read can crash on deeply nested JSON or YAML", "a file read can crash on a deeply nested file", "A JSON or YAML file nested very deeply makes the parser fail with a `RecursionError` (Python's \"too deeply nested\" error), which reaches the user as a crash instead of a clear message.", "Read the file with `dokimi.files.read_json_input(path)`, or catch `RecursionError` next to the parse and turn it into a clear refusal. If it is safe, end the line with `# deep-ok: <reason>`."],
+              tree_walks: ["Second copy of the unreadable-folder helper", "a function copies dokimi's unreadable-folder helper", "A folder scan that must report a folder it cannot open passes a one-line helper that raises the error; each private copy of it is one more place to keep in step.", "Delete the copy and pass `onerror=dokimi.files.raise_unlistable`. If the copy must stay, end its `def` line with `# walk-ok: <reason>`."],
+              deep_parse: ["File read can crash on deeply nested JSON, YAML or TOML", "a file read can crash on a deeply nested file", "A JSON, YAML or TOML file nested very deeply makes the parser fail with a `RecursionError` (Python's \"too deeply nested\" error), which reaches the user as a crash instead of a clear message.", "Read a JSON file with `dokimi.files.read_json_input(path)`; otherwise catch `RecursionError` next to the parse and turn it into a clear refusal. If it is safe, end the line with `# deep-ok: <reason>`."],
               test_only_code: ["Function that only tests use", "a function is used only by tests", "Code that only tests call is dead weight in the product that still has to be maintained.", "Delete it and the tests that only exercise it, call it from product code, or list it in the module's `__all__` if it is a public API."],
-              test_cross_imports: ["Test imports from another test", "a test imports from another test", "When one test file borrows from another, renaming or editing either one can break the other.", "Move the shared helper to `tests/support/<topic>.py`, or the fixture to `tests/conftest.py`, and import it from there."],
+              test_cross_imports: ["Test imports from another test", "a test imports from another test", "When one test file borrows from another, renaming or editing either one can break the other.", "Move the shared helper to a module in `tests/` whose name does not start with `test_` (like `tests/cli_inprocess.py`), or the fixture to `tests/conftest.py`, and import it from there."],
               suppression_reasons: ["Warning switched off with no reason", "a code warning is switched off without a reason", "A `noqa`, `type: ignore` or `nosec` comment tells the linter, type checker or security scanner to stay quiet on that line; with no reason written, nobody can tell later whether it is still needed.", "Write the reason after it, for example `# noqa: E731 - <why the rule does not apply here>`."],
             };
             // a problem with the baseline file itself, by its kind (scripts/ratchet_common.py BASELINE_KINDS)
@@ -317,6 +317,10 @@ jobs:
                 return 'missing is not a list of known checks';
               }
               if (!Array.isArray(r.rows) || r.rows.length > RATCHET_MAX_ROWS) return 'rows is not a short list';
+              if (!isObject(r.listed) || typeof r.listed_all_stale !== 'boolean' || !Object.entries(r.listed).every(
+                ([k, v]) => Object.hasOwn(r.counts, k) && isCount(v) && v <= r.counts[k])) {
+                return 'listed is not a count per reported check, each within its count';
+              }
               for (const e of r.rows) {
                 if (!isObject(e) || !Object.hasOwn(RATCHET_CHECKS, e.check) || typeof e.path !== 'string' ||
                     !isCount(e.line) || !(e.baseline === '' || Object.hasOwn(RATCHET_BASELINE_ROWS, e.baseline))) {
@@ -335,12 +339,19 @@ jobs:
               }
               const r = res.result;
               const found = Object.keys(RATCHET_CHECKS).filter((c) => (r.counts[c] || 0) > 0);
-              const total = found.reduce((n, c) => n + r.counts[c], 0);
-              if (!total && !r.missing.length && !existing) return;
+              const all = found.reduce((n, c) => n + r.counts[c], 0);
+              if (!all && !r.missing.length && !existing) return;
+              // rows about a list of known old problems (r.listed, per check) are not new problems in the code
+              const listed = Object.values(r.listed).reduce((n, v) => n + v, 0);
+              const total = all - listed;
               const plural = (n, one, many) => (n === 1 ? one : many);
-              const phrases = found.map((c) => RATCHET_CHECKS[c][1]);
+              const phrases = found.filter((c) => r.counts[c] > (r.listed[c] || 0)).map((c) => RATCHET_CHECKS[c][1]);
               const said = phrases.length === 1 ? phrases[0] : `${phrases.slice(0, -1).join(', ')}, and ${phrases.at(-1)}`;
-              const total_line = total ? `${total} new ${plural(total, 'problem', 'problems')}: ${said}.`
+              const listLine = `${listed} ${plural(listed, 'entry', 'entries')} of the lists of known old problems ` +
+                `${plural(listed, 'needs', 'need')} ${r.listed_all_stale ? '--update' : 'fixing'}`;
+              const total_line = total ? `${total} new ${plural(total, 'problem', 'problems')}: ${said}` +
+                  (listed ? `; ${listLine}.` : '.')
+                : listed ? `No new problems, but ${listLine}.`
                 : r.missing.length ? `No new problems found, but ${r.missing.length} of the ${Object.keys(RATCHET_CHECKS).length} ` +
                   'gardening checks did not report.'
                 : `No new problems; the ${Object.keys(RATCHET_CHECKS).length} gardening checks passed.`;

@@ -3,7 +3,8 @@
 """The command line and baseline file the per-file ratchets in ``scripts/`` share.
 
 A ratchet keeps a JSON baseline of per-file counts that may only shrink: ``--update`` lowers or drops
-entries and never raises or adds one, and the check fails when a file's count is above its baseline, or below
+entries and never raises or adds one (a file renamed since the fork point, as ``git diff -M`` sees it, takes over
+the entry of its old name), and the check fails when a file's count is above its baseline, or below
 it (a stale entry would let a fixed problem come back: lower it with ``--update``).
 ``--init`` writes the current counts; it is for a ratchet that has no baseline file yet.
 
@@ -42,6 +43,15 @@ from check_growth import base_ref  # noqa: E402 - scripts/ is not a package; imp
 
 ANNOTATIONS_PER_CHECK = 5
 PROJECT_DIR = Path(__file__).resolve().parents[1].name  # annotation paths are relative to the repository root
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def repo_path(path: Path) -> str:
+    """``path`` as an annotation names it: relative to the repository root, else its bare name."""
+    try:
+        return path.resolve().relative_to(REPO_ROOT).as_posix()
+    except (OSError, ValueError):
+        return path.name
 
 
 def py_files(top: Path) -> list[Path]:
@@ -101,6 +111,30 @@ class Finding(NamedTuple):
 def _fork_point(cwd: Path, ref: str) -> str:
     fork = subprocess.run(["git", "merge-base", "HEAD", ref], cwd=cwd, capture_output=True, text=True, check=False)
     return fork.stdout.strip() if fork.returncode == 0 else ref
+
+
+def moved_from(root: Path) -> dict[str, str]:
+    """``{new: old}`` for the files under ``root`` the working tree renamed since the commit HEAD forked from the
+    base, both relative to ``root`` (empty when git or the ref is missing). A renamed file keeps its baseline count."""
+    try:
+        diff = subprocess.run(["git", "diff", "-M", "--name-status", "--diff-filter=R", "--relative",
+                               _fork_point(root, base_ref()), "--", "."], cwd=root, capture_output=True, text=True,
+                              check=False)
+    except OSError:
+        return {}
+    if diff.returncode != 0:
+        return {}
+    out: dict[str, str] = {}
+    for line in diff.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3 and parts[0].startswith("R"):
+            out[parts[2]] = parts[1]
+    return out
+
+
+def allowed(base: Mapping[str, int], file: str, moves: Mapping[str, str]) -> int:
+    """What ``base`` allows ``file``: its own entry, else the entry of the file it was renamed from."""
+    return base.get(file, base.get(moves.get(file, ""), 0))
 
 
 def added_lines(root: Path, rel: str) -> set[int]:
@@ -180,48 +214,54 @@ def load_counts(text: str, name: str) -> dict[str, int]:
     return data
 
 
-def grown_past_base(current: Mapping[str, int], base: Mapping[str, int]) -> list[str]:
-    """Entries of ``current`` that are absent from ``base`` or above it."""
+def grown_past_base(current: Mapping[str, int], base: Mapping[str, int],
+                    moves: Mapping[str, str] | None = None) -> list[str]:
+    """Entries of ``current`` that are absent from ``base`` or above it; a renamed file is compared with the entry
+    of the file it was renamed from (``moves``: ``{new: old}``)."""
     out = []
     for f, n in sorted(current.items()):
-        if f not in base:
+        old = f if f in base else (moves or {}).get(f)
+        if old not in base:
             out.append(f"{f}: added to the baseline at {n}")
-        elif n > base[f]:
-            out.append(f"{f}: raised in the baseline from {base[f]} to {n}")
+        elif n > base[old]:
+            out.append(f"{f}: raised in the baseline from {base[old]} to {n}")
     return out
 
 
-def against_base(baseline: Path, current: Mapping[str, int]) -> list[Finding]:
+def against_base(baseline: Path, current: Mapping[str, int],
+                 moves: Mapping[str, str] | None = None) -> list[Finding]:
     """What this branch did to ``baseline`` against the base: deleted it, added to it or raised it."""
+    where = repo_path(baseline)
     try:
         old = base_text(baseline)
         before = load_counts(old, f"{baseline.name} on the base branch") if old is not None else {}
     except BaselineError as e:
-        return [Finding(baseline.name, 0, str(e), "make it a regular file of whole-number counts",
+        return [Finding(where, 0, str(e), "make it a regular file of whole-number counts",
                         baseline="invalid")]
     if old is None:
         return []
     if not baseline.exists():
-        return [Finding(baseline.name, 0, "The list of known old problems exists on the base branch and this "
+        return [Finding(where, 0, "The list of known old problems exists on the base branch and this "
                         "branch deletes it", "keep the file, even when it is empty ({}), so a later list cannot "
                         "start over", baseline="deleted")]
-    return [Finding(baseline.name, 0, f"The list of known old problems was edited to allow a new one ({line})",
+    return [Finding(where, 0, f"The list of known old problems was edited to allow a new one ({line})",
                     "fix the new site (or use this check's in-line waiver, where it has one) instead of raising "
                     "the entry; the list may only shrink", baseline="raised")
-            for line in grown_past_base(current, before)]
+            for line in grown_past_base(current, before, moves)]
 
 
 def stale(base: Mapping[str, int], found: Mapping[str, Sequence]) -> list[Finding]:
     """Baseline entries above what the scan finds: left in place, they would let a fixed problem come back."""
-    return [Finding(f"{PROJECT_DIR}/{file}", 0, f"The list of known old problems still allows {allowed} here and "
+    return [Finding(f"{PROJECT_DIR}/{file}", 0, f"The list of known old problems still allows {n} here and "
                     f"the check now finds {len(found.get(file, ()))}",
                     "run this check with --update to lower the list, and commit it", baseline="stale")
-            for file, allowed in sorted(base.items()) if len(found.get(file, ())) < allowed]
+            for file, n in sorted(base.items()) if len(found.get(file, ())) < n]
 
 
 def _write_baseline(ap: argparse.ArgumentParser, args: argparse.Namespace,
-                    found: Mapping[str, Sequence]) -> None:
-    """``--init``: write the current counts; ``--update``: lower or drop entries, never raise or add one."""
+                    found: Mapping[str, Sequence], moves: Mapping[str, str]) -> None:
+    """``--init``: write the current counts; ``--update``: lower or drop entries, never raise or add one. A renamed
+    file takes over the entry of the file it was renamed from."""
     if args.baseline.is_symlink():  # the write would go through it to another file
         ap.error(f"{args.baseline} is a symlink; a baseline must be a regular file")
     if args.init:
@@ -235,7 +275,7 @@ def _write_baseline(ap: argparse.ArgumentParser, args: argparse.Namespace,
             base = load_counts(args.baseline.read_text(), args.baseline.name)
         except BaselineError as e:
             ap.error(str(e))
-        new = {f: min(len(v), base[f]) for f, v in found.items() if f in base}
+        new = {f: min(len(v), allowed(base, f, moves)) for f, v in found.items() if allowed(base, f, moves)}
     args.baseline.write_text(json.dumps(dict(sorted(new.items())), indent=1) + "\n")
 
 
@@ -256,25 +296,26 @@ def ratchet_main(
     args = ap.parse_args(argv)
     try:
         found = scan(args.root)
-    except OSError as e:  # a partial scan must not be checked against, or written as, a baseline
+    except (OSError, SyntaxError) as e:  # a partial scan must not be checked against, or written as, a baseline
         print(f"::error::{baseline_name}: cannot scan {args.root}: {e}", file=sys.stderr)
         return 2
+    moves = moved_from(args.root)
     if args.init or args.update:
-        _write_baseline(ap, args, found)
+        _write_baseline(ap, args, found, moves)
         return 0
     try:
         base = load_counts(args.baseline.read_text(), args.baseline.name) if args.baseline.exists() else {}
     except BaselineError as e:
         publish(baseline_name.removesuffix("_baseline.json"), sum(len(v) for v in found.values()),
-                [Finding(args.baseline.name, 0, str(e), "restore the count the check last wrote", baseline="invalid")])
+                [Finding(repo_path(args.baseline), 0, str(e), "restore the count the check last wrote", baseline="invalid")])
         return 1
     findings: list[Finding] = []
     for file, hits in found.items():
-        excess = len(hits) - base.get(file, 0)
+        excess = len(hits) - allowed(base, file, moves)
         if excess > 0:
             described = [Finding(f"{PROJECT_DIR}/{file}", *describe(file, h)) for h in hits]
             findings += pick_new(args.root, file, described, excess)
     findings += stale(base, found)
-    findings += against_base(args.baseline, base)
+    findings += against_base(args.baseline, base, moves)
     publish(baseline_name.removesuffix("_baseline.json"), sum(len(v) for v in found.values()), findings)
     return 1 if findings else 0

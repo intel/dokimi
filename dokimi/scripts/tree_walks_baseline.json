@@ -1,18 +1,10 @@
 {
- "dokimi/agent_run/container.py": 1,
  "dokimi/agent_run/controls.py": 1,
- "dokimi/commands/catalog_eval.py": 1,
  "dokimi/commands/subjects.py": 1,
- "dokimi/digest.py": 1,
  "dokimi/harnesses/agent_sandbox.py": 1,
- "dokimi/harnesses/verifier_reward.py": 1,
  "dokimi/repos/arms.py": 1,
  "dokimi/repos/graders/typecheck.py": 1,
- "dokimi/repos/grading.py": 1,
  "dokimi/repos/held_guidance.py": 1,
- "dokimi/repos/mutation_workspace.py": 1,
- "dokimi/repos/source.py": 1,
- "dokimi/runner/spec.py": 1,
  "dokimi/skills/loader.py": 1,
  "dokimi/subjects/scorecard.py": 1
 }

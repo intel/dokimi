@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """No new test module imports from another test module.
 
-A helper or fixture two test files need goes in ``tests/support/<topic>.py`` (plain helper) or
-``tests/conftest.py`` (fixture). Importing it from ``test_repo_run.py`` couples every importer to that
+A helper or fixture two test files need goes in a module of ``tests/`` whose name does not start with ``test_``
+(plain helper, like ``tests/cli_inprocess.py``) or in ``tests/conftest.py`` (fixture). Importing it from ``test_repo_run.py`` couples every importer to that
 file's name and private ``_helpers``, and a re-imported fixture needs ``# noqa: F811`` where a test uses it.
 
 Counts ``from test_x import ...``, ``from tests.test_x import ...``, ``from tests import test_x`` and
@@ -156,7 +156,7 @@ def count(root: Path) -> dict[str, list[tuple[int, str]]]:
 def describe(file: str, hit: tuple[int, str]) -> tuple[int, str, str]:
     line, what = hit
     return (line, f"This test file imports {what} from another test file",
-            "move the helper to tests/support/<topic>.py, or the fixture to tests/conftest.py, and import it from there")
+            "move the helper to a module in tests/ whose name does not start with test_ (like tests/cli_inprocess.py), or the fixture to tests/conftest.py, and import it from there")
 
 
 def main(argv: list[str] | None = None) -> int:

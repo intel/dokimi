@@ -313,12 +313,12 @@ def test_the_report_says_the_result_in_one_plain_sentence():
     clean = report.markdown(_result({}), [])
     assert clean.startswith("**No new problems; the 5 gardening checks passed.**")
     two = report.markdown(_result({"tree_walks": 1, "test_cross_imports": 1}), [])
-    assert two.startswith("**2 new problems: a folder scan can skip folders it can't open, and a test imports from "
-                          "another test.**")
+    assert two.startswith("**2 new problems: a function copies dokimi's unreadable-folder helper, and a test imports "
+                          "from another test.**")
     top = two.split("\n")[0]
     for jargon in ("ratchet", "baseline", "RecursionError", "noqa"):
         assert jargon not in top
-    assert "<details><summary>Folder scan can skip unreadable folders (1)</summary>" in two
+    assert "<details><summary>Second copy of the unreadable-folder helper (1)</summary>" in two
     assert "<details><summary>Passed (3)</summary>" in two
     assert "Function that only tests use (0)" not in two  # a check with nothing to report is only in Passed
 
@@ -350,17 +350,17 @@ def test_a_handler_for_a_class_above_recursion_error_protects_a_parse(tmp_path, 
 walks = _load("check_tree_walks")
 
 
-@pytest.mark.parametrize("call, flagged", [
-    ("os.walk(root)", True),
-    ("os.walk(root, onerror=None)", True),                  # an explicit None is no handler
-    ("os.walk(root, True, None)", True),
-    ("os.walk(root, onerror=raise_unlistable)", False),
-    ("os.walk(root, True, raise_unlistable)", False),       # the handler passed by position
-    ("os.walk(root, **opts)", False),
+@pytest.mark.parametrize("src, flagged", [
+    ("def _fail(error):\n    raise error\n", True),
+    ("def _fail(error):\n    \"\"\"Raise it.\"\"\"\n    raise error\n", True),   # a docstring is not a body
+    ("def _fail(error):\n    raise OSError(error)\n", False),
+    ("def _fail(error):\n    log(error)\n    raise error\n", False),
+    ("def _fail(a, b):\n    raise a\n", False),
+    # the listings themselves are check_listings.py's, not this check's
+    ("import os\nfor x in os.walk(root):\n    pass\nroot.rglob('*')\n", False),
 ])
-def test_tree_walk_reads_the_effective_onerror(tmp_path, call, flagged):
-    found = walks.sites(_write(tmp_path / "m.py", f"import os\nfor x in {call}:\n    pass\n"))
-    assert (found == [(2, "walk")]) is flagged
+def test_tree_walks_flags_only_a_private_copy_of_the_raising_onerror(tmp_path, src, flagged):
+    assert (walks.sites(_write(tmp_path / "m.py", src)) == [1]) is flagged
 
 
 def test_a_stale_baseline_entry_fails_until_it_is_lowered(tmp_path, capsys):
@@ -566,17 +566,18 @@ def test_a_stale_entry_reaches_the_report_as_stale(tmp_path, monkeypatch):
     assert [r["baseline"] for r in rows if r["baseline"]] == ["stale"]
 
 
-def test_a_waiver_in_a_string_does_not_waive_a_parse_or_a_walk(tmp_path):
-    src = 'import json, os\ndef f(text, root):\n    try:\n        json.loads(text); label = "# deep-ok: example"\n' \
-          '    except ValueError:\n        pass\n    return os.walk(root / "# walk-ok: example")\n'
+def test_a_waiver_in_a_string_does_not_waive_a_parse_or_a_copy(tmp_path):
+    src = 'import json\ndef f(text):\n    try:\n        json.loads(text); label = "# deep-ok: example"\n' \
+          '    except ValueError:\n        pass\ndef _fail(e="# walk-ok: example"):\n    raise e\n'
     path = _write(tmp_path / "m.py", src)
     assert deep.sites(path) == [4]
-    assert walks.sites(path) == [(7, "walk")]
+    assert walks.sites(path) == [7]
 
 
 def test_a_waiver_comment_still_waives(tmp_path):
-    src = 'import json, os\ndef f(text, root):\n    try:\n        json.loads(text)  # deep-ok: a cache\n' \
-          '    except ValueError:\n        pass\n    return os.walk(root)  # walk-ok: our own tree\n'
+    src = 'import json\ndef f(text):\n    try:\n        json.loads(text)  # deep-ok: a cache\n' \
+          '    except ValueError:\n        pass\ndef _fail(e):  # walk-ok: a script run before dokimi is importable\n' \
+          '    raise e\n'
     path = _write(tmp_path / "m.py", src)
     assert deep.sites(path) == []
     assert walks.sites(path) == []
@@ -690,3 +691,134 @@ def test_a_py_file_with_an_upper_case_suffix_is_scanned_where_the_file_system_ig
     path = _write(tmp_path / "dokimi" / "module.PY", "import os\nos.walk('.')\n")
     monkeypatch.setattr(rc.os.path, "normcase", lambda n: n.lower())  # what ntpath does on Windows
     assert path in rc.py_files(tmp_path / "dokimi")
+
+
+# --- the review of 2026-12-10 -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("src, expected", [
+    ("x = 1  # noqa: E731 # pragma: no cover\n", [1]),
+    ("x = 1  # noqa: E731 # PRAGMA: NO COVER\n", [1]),       # coverage.py reads the pragma in either case
+    ("x = 1  # noqa: E731 # Pragma no branch\n", [1]),
+    ("x = 1  # noqa: E731 - a lambda reads better here # PRAGMA: NO COVER\n", []),  # a reason, then a pragma
+])
+def test_suppression_reasons_does_not_take_a_coverage_pragma_in_any_case_for_a_reason(tmp_path, src, expected):
+    assert supp.bare(_write(tmp_path / "m.py", src)) == expected
+
+
+@pytest.mark.parametrize("call", ["tomllib.loads(text)", "tomllib.load(handle)"])
+def test_deep_parse_flags_a_toml_parse(tmp_path, call):
+    src = f"import tomllib\ntry:\n    {call}\nexcept tomllib.TOMLDecodeError:\n    pass\n"
+    assert deep.sites(_write(tmp_path / "m.py", src)) == [3]
+
+
+def test_a_toml_parse_of_a_deeply_nested_document_raises_recursion_error():
+    tomllib = pytest.importorskip("tomllib")
+    with pytest.raises(RecursionError):
+        tomllib.loads("a=" + "[" * 100_000 + "]" * 100_000)
+
+
+def test_test_only_code_stops_on_a_module_it_cannot_parse(tmp_path, capsys):
+    _only_tree(tmp_path)
+    base = tmp_path / "b.txt"
+    base.write_text(only.HEADER + "dokimi/dokimi/m.py:1:helper\n")
+    _write(tmp_path / "dokimi" / "dokimi" / "m.py", "def helper():\n    return 1\ndef broken(:\n")
+    argv = ["--root", str(tmp_path), "--baseline", str(base)]
+    assert only.main([*argv, "--update"]) == 2
+    assert base.read_text() == only.HEADER + "dokimi/dokimi/m.py:1:helper\n"  # the entry is not dropped
+    assert only.main(argv) == 2
+    assert "cannot scan" in capsys.readouterr().err
+
+
+def test_a_per_file_ratchet_stops_on_a_module_it_cannot_parse(tmp_path, capsys):
+    _write(tmp_path / "dokimi" / "m.py", "def _fail(e):\n    raise e\ndef broken(:\n")
+    base = tmp_path / "b.json"
+    base.write_text('{"dokimi/m.py": 1}\n')
+    assert walks.main(["--root", str(tmp_path), "--baseline", str(base), "--update"]) == 2
+    assert base.read_text() == '{"dokimi/m.py": 1}\n'
+
+
+def _renamed_repo(tmp_path: Path, monkeypatch) -> Path:
+    """A repository whose branch renamed tests/test_old.py, which has one site on record, to tests/test_new.py."""
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _write(tmp_path / "tests" / "test_old.py", "x = 1\n")
+    base = tmp_path / "b.json"
+    base.write_text('{"tests/test_old.py": 1}\n')
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-qm", "base")
+    _git(tmp_path, "checkout", "-qb", "topic")
+    _git(tmp_path, "mv", "tests/test_old.py", "tests/test_new.py")
+    monkeypatch.setenv("DOKIMI_GROWTH_BASE", "main")
+    return base
+
+
+def test_a_renamed_file_keeps_its_baseline_entry(tmp_path, monkeypatch, capsys):
+    base = _renamed_repo(tmp_path, monkeypatch)
+    assert rc.moved_from(tmp_path) == {"tests/test_new.py": "tests/test_old.py"}
+    argv = ["--root", str(tmp_path), "--baseline", str(base)]
+    scan = lambda _r: {"tests/test_new.py": [1]}  # noqa: E731 - a one-line stand-in scan
+    assert rc.ratchet_main("x", scan, _describe, argv) == 1    # the old entry is stale until --update moves it
+    out = capsys.readouterr().out
+    assert "test_old.py" in out and "test_new.py:1" not in out  # the renamed file's site is not new
+    assert rc.ratchet_main("x", scan, _describe, [*argv, "--update"]) == 0
+    assert json.loads(base.read_text()) == {"tests/test_new.py": 1}
+    _git(tmp_path, "commit", "-qam", "rename")
+    assert rc.ratchet_main("x", scan, _describe, argv) == 0    # not "added to the baseline" against the base
+    more = lambda _r: {"tests/test_new.py": [1, 2]}  # noqa: E731 - a one-line stand-in scan
+    assert rc.ratchet_main("x", more, _describe, argv) == 1    # a rename carries the count, not more
+
+
+def test_test_only_code_follows_a_renamed_module(tmp_path, monkeypatch):
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _only_tree(tmp_path)
+    base = tmp_path / "b.txt"
+    base.write_text(only.HEADER + "dokimi/dokimi/m.py:1:helper\n")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-qm", "base")
+    _git(tmp_path, "checkout", "-qb", "topic")
+    _git(tmp_path, "mv", "dokimi/dokimi/m.py", "dokimi/dokimi/n.py")
+    _write(tmp_path / "dokimi" / "tests" / "test_m.py", "from dokimi.n import helper\nhelper()\n")
+    monkeypatch.setenv("DOKIMI_GROWTH_BASE", "main")
+    argv = ["--root", str(tmp_path), "--baseline", str(base)]
+    assert only.main([*argv, "--update"]) == 0
+    assert base.read_text() == only.HEADER + "dokimi/dokimi/n.py:1:helper\n"
+    assert only.main(argv) == 0
+
+
+def test_a_finding_about_a_baseline_names_it_from_the_repository_root(tmp_path):
+    assert rc.repo_path(SCRIPTS / "tree_walks_baseline.json") == f"{rc.PROJECT_DIR}/scripts/tree_walks_baseline.json"
+    assert rc.repo_path(tmp_path / "b.json") == "b.json"  # outside the repository: its bare name
+
+
+def test_the_report_counts_list_entries_apart_from_new_problems():
+    data = _result({"test_cross_imports": 1})
+    data["tree_walks"]["new"] = [{"path": f"dokimi/scripts/x{i}.json", "line": 0, "what": "w", "fix": "f",
+                                  "baseline": "stale"} for i in range(4)]
+    assert report.markdown(data, []).startswith(
+        "**1 new problem: a test imports from another test; 4 entries of the lists of known old problems need "
+        "--update.**")
+    only_list = _result({})
+    only_list["deep_parse"]["new"] = [{"path": "p", "line": 0, "what": "w", "fix": "f", "baseline": "raised"}]
+    assert report.markdown(only_list, []).startswith(
+        "**No new problems, but 1 entry of the lists of known old problems needs fixing.**")
+    result = report.comment_result(data, [])
+    assert result["listed"]["tree_walks"] == 4 and result["listed_all_stale"] is True
+
+
+def test_raise_unlistable_makes_a_walk_raise_for_a_folder_it_cannot_list(tmp_path):
+    import os
+
+    from dokimi.files import raise_unlistable
+
+    if os.name != "posix" or os.geteuid() == 0:
+        pytest.skip("needs a POSIX user that a mode of 0 locks out")
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        with pytest.raises(PermissionError) as raised:
+            list(os.walk(tmp_path, onerror=raise_unlistable))
+        assert raised.value.filename == str(locked)
+        assert [d for d, _, _ in os.walk(tmp_path)] == [str(tmp_path)]  # without it the folder is left out quietly
+    finally:
+        locked.chmod(0o755)

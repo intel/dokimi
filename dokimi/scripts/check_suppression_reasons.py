@@ -32,10 +32,10 @@ DIRECTIVE = (r"(?:(?:ruff|flake8)\s*:\s*)?(?i:noqa)\b(?:\s*:\s*" + _CODES + r")?
 SUPPRESSION = re.compile(r"#\s*(?:" + DIRECTIVE + r")(.*)$")
 # directives that may share the comment and are not a reason: another suppression, a coverage pragma, a
 # formatter's or import sorter's switch
-OTHER_DIRECTIVE = re.compile(r"#\s*(?:" + DIRECTIVE + r"|pragma:\s*no\s*(?:cover|branch)\b|fmt:\s*(?:skip|off|on)\b"
+OTHER_DIRECTIVE = re.compile(r"#\s*(?:" + DIRECTIVE + r"|(?i:pragma[:\s]?\s*no\s*(?:cover|branch))\b|fmt:\s*(?:skip|off|on)\b"
                              r"|isort:\s*(?:skip|off|on)\w*)")
 REASON = re.compile(r"\S{3,}")
-SKIP = ("benchmarks/", "data/", "tests/fixtures/")
+SKIP = ("tests/fixtures/",)
 
 
 def bare(path: Path) -> list[int]:

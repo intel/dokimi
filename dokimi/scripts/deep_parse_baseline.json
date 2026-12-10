@@ -3,7 +3,7 @@
  "dokimi/agent_run/helpers.py": 1,
  "dokimi/artifacts.py": 1,
  "dokimi/caching.py": 1,
- "dokimi/dokimi_commit.py": 1,
+ "dokimi/dokimi_commit.py": 2,
  "dokimi/eval/agent_runner.py": 1,
  "dokimi/eval/leakgate.py": 1,
  "dokimi/external/eval_naming.py": 1,
@@ -19,6 +19,7 @@
  "dokimi/harnesses/skill_treatment.py": 1,
  "dokimi/harnesses/trigger_probe.py": 1,
  "dokimi/llm_cli.py": 3,
+ "dokimi/novelty/cli_preset.py": 1,
  "dokimi/novelty/retention.py": 1,
  "dokimi/questions/ragas_seed.py": 1,
  "dokimi/report/summary.py": 1,
@@ -32,7 +33,6 @@
  "dokimi/repos/grading.py": 1,
  "dokimi/repos/harness_profile.py": 1,
  "dokimi/repos/host.py": 1,
- "dokimi/repos/l0/adapters.py": 1,
  "dokimi/repos/l0/typecheck.py": 4,
  "dokimi/repos/mutation_workspace.py": 1,
  "dokimi/repos/reach_held.py": 1,
@@ -40,6 +40,5 @@
  "dokimi/repos/uptake.py": 1,
  "dokimi/runs/rundir.py": 1,
  "dokimi/schema_compat.py": 1,
- "dokimi/scorecard/release.py": 1,
- "dokimi/task_formats/imports/promptfoo.py": 1
+ "dokimi/scorecard/release.py": 1
 }

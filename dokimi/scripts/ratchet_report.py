@@ -27,19 +27,19 @@ from pathlib import Path
 # only in the folded part, and explained there
 CHECKS = {
     "tree_walks": (
-        "Folder scan can skip unreadable folders",
-        "a folder scan can skip folders it can't open",
-        "When a scan meets a folder it is not allowed to open and skips it quietly, its result describes a smaller "
-        "tree than the one that exists.",
-        "Pass `onerror=dokimi.files.raise_unlistable`, or use `dokimi.files.walk_tree(root)`, so an unreadable "
-        "folder is reported. If skipping is intended, end the line with `# walk-ok: <reason>`."),
+        "Second copy of the unreadable-folder helper",
+        "a function copies dokimi's unreadable-folder helper",
+        "A folder scan that must report a folder it cannot open passes a one-line helper that raises the error; "
+        "each private copy of it is one more place to keep in step.",
+        "Delete the copy and pass `onerror=dokimi.files.raise_unlistable`. If the copy must stay, end its `def` "
+        "line with `# walk-ok: <reason>`."),
     "deep_parse": (
-        "File read can crash on deeply nested JSON or YAML",
+        "File read can crash on deeply nested JSON, YAML or TOML",
         "a file read can crash on a deeply nested file",
-        "A JSON or YAML file nested very deeply makes the parser fail with a `RecursionError` (Python's "
+        "A JSON, YAML or TOML file nested very deeply makes the parser fail with a `RecursionError` (Python's "
         "\"too deeply nested\" error), which reaches the user as a crash instead of a clear message.",
-        "Read the file with `dokimi.files.read_json_input(path)`, or catch `RecursionError` next to the parse and "
-        "turn it into a clear refusal. If it is safe, end the line with `# deep-ok: <reason>`."),
+        "Read a JSON file with `dokimi.files.read_json_input(path)`; otherwise catch `RecursionError` next to the "
+        "parse and turn it into a clear refusal. If it is safe, end the line with `# deep-ok: <reason>`."),
     "test_only_code": (
         "Function that only tests use",
         "a function is used only by tests",
@@ -50,8 +50,8 @@ CHECKS = {
         "Test imports from another test",
         "a test imports from another test",
         "When one test file borrows from another, renaming or editing either one can break the other.",
-        "Move the shared helper to `tests/support/<topic>.py`, or the fixture to `tests/conftest.py`, and import "
-        "it from there."),
+        "Move the shared helper to a module in `tests/` whose name does not start with `test_` (like "
+        "`tests/cli_inprocess.py`), or the fixture to `tests/conftest.py`, and import it from there."),
     "suppression_reasons": (
         "Warning switched off with no reason",
         "a code warning is switched off without a reason",
@@ -78,12 +78,27 @@ def _one(n: int, single: str, many: str) -> str:
     return single if n == 1 else many
 
 
-def headline(new_by_check: dict[str, int], missing: list[str]) -> str:
+def _list_rows(new: list[dict]) -> list[dict]:
+    """The rows about a baseline file itself (stale, raised, ...), which are not new problems in the code."""
+    return [n for n in new if n.get("baseline")]
+
+
+def list_phrase(n: int, all_stale: bool) -> str:
+    """What the headline says about ``n`` rows that are problems with the lists of known old problems."""
+    need = "--update" if all_stale else "fixing"
+    return f"{n} {_one(n, 'entry', 'entries')} of the lists of known old problems {_one(n, 'needs', 'need')} {need}"
+
+
+def headline(new_by_check: dict[str, int], missing: list[str], listed: int = 0, all_stale: bool = True) -> str:
+    """``new_by_check`` counts new problems in the code only; ``listed`` counts the rows about a baseline file."""
     total = sum(new_by_check.values())
     if total:
         phrases = [CHECKS[c][1] for c in CHECKS if new_by_check.get(c)]
         said = phrases[0] if len(phrases) == 1 else ", ".join(phrases[:-1]) + ", and " + phrases[-1]
-        text = f"{total} new {_one(total, 'problem', 'problems')}: {said}."
+        text = f"{total} new {_one(total, 'problem', 'problems')}: {said}"
+        text += f"; {list_phrase(listed, all_stale)}." if listed else "."
+    elif listed:
+        text = f"No new problems, but {list_phrase(listed, all_stale)}."
     elif missing:
         text = f"No new problems found, but {len(missing)} of the {len(CHECKS)} gardening checks did not report."
     else:
@@ -104,13 +119,16 @@ def comment_result(data: dict[str, dict], missing: list[str]) -> dict:
     rows = [{"check": c, "path": n["path"], "line": n["line"], "baseline": n.get("baseline") or ""}
             for c in CHECKS for n in data.get(c, {}).get("new", [])]
     counts = {c: len(data[c]["new"]) for c in CHECKS if c in data}
+    listed = {c: _list_rows(data[c]["new"]) for c in CHECKS if c in data}
     return {"total": len(rows), "counts": counts, "rows": rows[:MAX_ROWS],
-            "missing": [c for c in CHECKS if c not in data]}
+            "missing": [c for c in CHECKS if c not in data], "listed": {c: len(v) for c, v in listed.items()},
+            "listed_all_stale": all(n["baseline"] == "stale" for v in listed.values() for n in v)}
 
 
 def markdown(data: dict[str, dict], missing: list[str]) -> str:
-    new_by_check = {c: len(d["new"]) for c, d in data.items()}
-    parts = [headline(new_by_check, missing), ""]
+    listed = [n for d in data.values() for n in _list_rows(d["new"])]
+    new_by_check = {c: len(d["new"]) - len(_list_rows(d["new"])) for c, d in data.items()}
+    parts = [headline(new_by_check, missing, len(listed), all(n["baseline"] == "stale" for n in listed)), ""]
     for check, (title, _, why, fix) in CHECKS.items():
         new = data.get(check, {}).get("new", [])
         if not new:

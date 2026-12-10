@@ -1,13 +1,13 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""A JSON or YAML parse of a file is not left to raise RecursionError.
+"""A JSON, YAML or TOML parse of a file is not left to raise RecursionError.
 
-``json.loads`` and ``yaml.safe_load`` raise RecursionError (not a ValueError) on input nested past the
+``json.loads``, ``yaml.safe_load`` and ``tomllib.loads`` raise RecursionError (not a ValueError) on input nested past the
 interpreter's limit, so a reader whose ``try`` catches only ValueError / OSError / YAMLError ends in a traceback
 and exit 5 (#1645, merged #1650, open #1666, #1685; #1681 does the same for YAML). ``dokimi.files.read_json_input``
 already refuses it for a file; text already read needs its own ``except RecursionError``.
 
-Flags, in ``dokimi/dokimi/``, a call of ``json.load(s)`` or ``yaml.safe_load/load/full_load`` inside a ``try``
+Flags, in ``dokimi/dokimi/``, a call of ``json.load(s)``, ``yaml.safe_load/load/full_load`` or ``tomllib.load(s)`` inside a ``try``
 when no enclosing ``try`` (up to its function) has a handler naming ``RecursionError`` or a class above it
 (``RuntimeError``, ``Exception``, ``BaseException``). A parse with no enclosing ``try`` at all is not seen
 (known limit). Ratchet: a file's count may only shrink. An in-memory or trusted document
@@ -25,9 +25,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ratchet_common import py_files, ratchet_main, waived_lines  # noqa: E402 - scripts/ is not a package; the shared ratchet is imported by path
 
-PARSERS = {("json", "loads"), ("json", "load"), ("yaml", "safe_load"), ("yaml", "load"), ("yaml", "full_load")}
+PARSERS = {("json", "loads"), ("json", "load"), ("yaml", "safe_load"), ("yaml", "load"), ("yaml", "full_load"),
+           ("tomllib", "loads"), ("tomllib", "load")}
 WAIVER = re.compile(r"#\s*deep-ok:\s*\S")
-NAME = "scripts/deep_parse_baseline.json"
 
 
 def _call_name(c: ast.Call) -> tuple[str, str] | None:
@@ -138,8 +138,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def describe(file: str, hit: int) -> tuple[int, str, str]:
-    return (hit, "This reads JSON or YAML and would crash on a file nested very deeply",
-            "read the file with dokimi.files.read_json_input(path); for text already read, catch RecursionError "
+    return (hit, "This reads JSON, YAML or TOML and would crash on a file nested very deeply",
+            "read a JSON file with dokimi.files.read_json_input(path); otherwise catch RecursionError "
             "next to the parse and turn it into this caller's own refusal, as it does for a malformed document")
 
 

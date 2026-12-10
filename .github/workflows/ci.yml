@@ -94,8 +94,8 @@ jobs:
       - name: Encoding error handlers
         if: ${{ !cancelled() }}
         run: python scripts/check_encoding_errors.py
-      # No new os.walk without onerror, rglob, or private copy of the raise-on-unlistable callback, past
-      # scripts/tree_walks_baseline.json; dokimi.files.walk_tree / raise_unlistable is the one guarded walk.
+      # No new private copy of the raise-on-unlistable onerror past scripts/tree_walks_baseline.json:
+      # dokimi.files.raise_unlistable is the one copy (the listings themselves are check_listings.py's).
       - name: Tree walk ratchet
         if: ${{ !cancelled() }}
         env:

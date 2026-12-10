@@ -74,10 +74,7 @@ def _definitions(root: Path) -> tuple[dict[str, list[tuple[str, int]]], set[str]
     defs: dict[str, list[tuple[str, int]]] = defaultdict(list)
     exported: set[str] = set()
     for p in py_files(root / "dokimi" / "dokimi"):
-        try:
-            tree = ast.parse(p.read_text(encoding="utf-8"))
-        except SyntaxError:
-            continue
+        tree = ast.parse(p.read_text(encoding="utf-8"))  # a SyntaxError stops the scan: see main()
         rel = p.relative_to(root).as_posix()
         for node in tree.body:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target] \
@@ -152,9 +149,15 @@ def _key(s: str) -> str:
     return f"{f}:{name}"
 
 
+def _known(key: str, keys: set[str], moves: dict[str, str]) -> bool:
+    """``key`` is in ``keys`` under its own file or the file it was renamed from (``moves``: ``{new: old}``)."""
+    f, name = key.split(":")
+    return key in keys or f"{moves.get(f)}:{name}" in keys
+
+
 def main(argv: list[str] | None = None) -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from ratchet_common import BaselineError, Finding, base_text, publish
+    from ratchet_common import BaselineError, Finding, base_text, moved_from, publish, repo_path
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", type=Path, default=REPO_ROOT_DEFAULT)
@@ -167,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
         ap.error(f"{args.baseline} is a symlink; a baseline must be a regular file")
     try:
         found = find(args.root, skip=(args.baseline,))
-    except OSError as e:  # a partial scan must not be checked against, or written as, a baseline
+    except (OSError, SyntaxError) as e:  # a partial scan must not be checked against, or written as, a baseline
         print(f"::error::{BASELINE_NAME}: cannot scan {args.root}: {e}", file=sys.stderr)
         return 2
     if args.init and args.baseline.exists():
@@ -176,32 +179,35 @@ def main(argv: list[str] | None = None) -> int:
         ap.error(f"{args.baseline} does not exist; write the first one with --init")
     base = _entries(args.baseline.read_text()) if args.baseline.exists() else set()
     base_keys = {_key(b) for b in base}
+    moves = moved_from(args.root)
+    where = repo_path(args.baseline)
     if args.init or args.update:
-        keep = found if args.init else [s for s in found if _key(s) in base_keys]
+        keep = found if args.init else [s for s in found if _known(_key(s), base_keys, moves)]
         args.baseline.write_text(HEADER + "".join(s + "\n" for s in sorted(keep)))
         return 0
     findings: list[Finding] = []
     for s in found:
-        if _key(s) not in base_keys:
+        if not _known(_key(s), base_keys, moves):
             f, n, name = s.split(":")
             findings.append(Finding(f, int(n), f"{name}() is used only by tests",
                                     "delete it (and the tests that only exercise it), or call it from production "
                                     "code; if it is a public API, list it in the module's __all__"))
     found_keys = {_key(s) for s in found}
-    findings += [Finding(args.baseline.name, 0, f"The list of known old problems still names {k}, which is "
+    findings += [Finding(where, 0, f"The list of known old problems still names {k}, which is "
                          "gone or now used by production code", "run this check with --update to drop it, and "
                          "commit the list", baseline="stale") for k in sorted(base_keys - found_keys)]
     try:
         old = base_text(args.baseline)
     except BaselineError as e:
-        findings.append(Finding(args.baseline.name, 0, str(e), "make it a regular file", baseline="invalid"))
+        findings.append(Finding(where, 0, str(e), "make it a regular file", baseline="invalid"))
         old = None
     if old is not None and not args.baseline.exists():
-        findings.append(Finding(args.baseline.name, 0, "The list of known old problems exists on the base branch "
+        findings.append(Finding(where, 0, "The list of known old problems exists on the base branch "
                                 "and this branch deletes it", "keep the file, even with only its header, so a "
                                 "later list cannot start over", baseline="deleted"))
-    added = sorted(base_keys - {_key(b) for b in _entries(old)}) if old is not None else []
-    findings += [Finding(args.baseline.name, 0, f"The list of known old problems was edited to allow a new one "
+    old_keys = {_key(b) for b in _entries(old)} if old is not None else set()
+    added = sorted(k for k in base_keys if not _known(k, old_keys, moves)) if old is not None else []
+    findings += [Finding(where, 0, f"The list of known old problems was edited to allow a new one "
                          f"({k}: added to the baseline)", "delete the function or call it from production code "
                          "instead; the list may only shrink", baseline="raised") for k in added]
     publish("test_only_code", len(found), findings)
