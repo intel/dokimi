@@ -48,6 +48,8 @@ class _Evaluator:
         self.questions = {key: proposal_references(q, config.grounded_from_topics) for key, q in questions.items()}
         self.train_ids = train_ids
         self.spend = Spend()
+        self.evaluated_cells = 0
+        self.failed_cells = 0
 
     def _evaluate(self, body: str, identifiers: list[str]) -> dict[str, skillopt.Example]:
         with TemporaryDirectory(prefix="dokimi-gepa-") as temp:
@@ -62,11 +64,13 @@ class _Evaluator:
             try:
                 rows[row.key] = skillopt._example(row, arm, context_hash)
             except skillopt.FailedEvaluation as exc:
+                self.failed_cells += 1
                 answer = row.answer(arm)
                 rows[row.key] = {"id": row.key, "question": row.question_text, "answer": (answer and answer.text) or "",
                                  "feedback": str(exc), "score": 0}
         if set(rows) != set(identifiers):
             raise InputError("GEPA evaluation returned incomplete question scores")
+        self.evaluated_cells += len(rows)
         self.spend += run_spend(raw)
         return rows
 
@@ -179,6 +183,8 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
         f"- Validation question IDs: `{json.dumps(list(validation))}`\n"
         f"- Validation mean (0–100): {100 * result.val_aggregate_scores[0]:.2f} seed, "
         f"{100 * result.val_aggregate_scores[result.best_idx]:.2f} selected\n"
+        f"- Failed cells: {evaluator.failed_cells} of {evaluator.evaluated_cells} "
+        "evaluated training and validation cells (scored as zero)\n"
         f"- Evaluations: {result.total_metric_calls} (GEPA stop threshold {config.max_evals})\n"
         f"- Validated candidates including seed: {len(result.candidates)}\n"
         f"{rejections}"

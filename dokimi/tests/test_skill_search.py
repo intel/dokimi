@@ -143,7 +143,9 @@ def test_search_retains_failed_cell_and_its_usage(setup, monkeypatch, failure, r
     monkeypatch.setattr(skill_search, "_gepa", lambda: mock_gepa(optimize))
     changed, spend = skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config)
     assert not changed and spend.calls == 4
-    assert "4 evaluator" in (out / "proposal.md").read_text(encoding="utf-8")
+    report = (out / "proposal.md").read_text(encoding="utf-8")
+    assert "4 evaluator" in report
+    assert "Failed cells: 1 of 2" in report
 
 
 def test_search_scores_ask_validation_case(setup, monkeypatch):
