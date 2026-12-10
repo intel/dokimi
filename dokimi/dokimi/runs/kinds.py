@@ -124,6 +124,7 @@ FIELDS: dict[str, KindFields] = {
                             time=("generated_at",), counts=("products",)),
     "baseline_manifest": KindFields(subject=("baselines[].product",), counts=("baselines",)),
     "opportunities": KindFields(subject=("items[].target",), counts=("inputs", "items")),
+    "ai_ready_scorecard": KindFields(subject=("component", "product"), time=("observed_at",), counts=("actions", "fixes")),
 }
 
 #: Every schema_version an artifact may carry (current and superseded) -> its kind.
