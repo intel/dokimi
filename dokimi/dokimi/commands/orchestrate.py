@@ -112,7 +112,8 @@ def _run_pipeline(pipeline, cells, cell, product: str) -> None:
     try:
         with cells.measure(cell, product):
             cell.watch(pipeline)
-            cell.results = results = pipeline.run()
+            results = pipeline.run()
+            cell.returned(results)
 
         print("\n" + "="*80)
         print("✅ Pipeline completed successfully!")

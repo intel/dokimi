@@ -5,7 +5,8 @@
 
 The pipeline writes into its output directory as before: the cached personas and questions, the answers,
 the eval and the report. Each pipeline run, one target and rep, is two planned cells, its baseline and its
-docs arm; once it ends, the files it wrote there are copied into the run directory, which lists them.
+docs arm; once it ends, the files it wrote there are copied into the run directory, which lists them: as
+they were when the pipeline returned, if it did.
 """
 
 from __future__ import annotations
@@ -162,7 +163,7 @@ class PipelineRun:
         try:
             for kind, src, dest in cell.written():
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(src, dest)
+                cell.copy(src, dest)
                 if kind is not None:
                     self.run.add_artifact(kind, dest)
         except OSError as exc:
@@ -178,6 +179,7 @@ class PipelineCell:
         self.results: dict[str, Any] | None = None  # what EvaluationPipeline.run returned
         self._before: dict[Path, tuple[int, int, int] | None] = {}
         self._kinds: dict[Path, tuple[str | None, str]] = {}  # source -> (kind, name in the run directory)
+        self._taken: dict[Path, bytes] = {}  # what each file held when the pipeline returned
         self._checkpoints: list[Checkpoint] = []
 
     def checkpoint(self, answers_path: Path) -> Checkpoint:
@@ -197,13 +199,28 @@ class PipelineCell:
                 self._kinds[Path(path)] = (kind, name)
         self._before = {path: _stamp(path) for path in self._kinds}
 
+    def returned(self, results: dict[str, Any]) -> None:
+        """What the pipeline returned. The files it wrote are read now, so the run keeps them as the pipeline
+        left them, not as another process writing the same output directory may leave them by the copy."""
+        self.results = results
+        for _, src, _ in self.written():
+            with contextlib.suppress(OSError):  # copied from the file at the end, as a stopped run's are
+                self._taken[src] = src.read_bytes()
+
+    def copy(self, src: Path, dest: Path) -> None:
+        """Copy ``src`` to ``dest``: what it held when the pipeline returned, if it was read then."""
+        if (taken := self._taken.get(src)) is not None:
+            dest.write_bytes(taken)
+        else:
+            shutil.copyfile(src, dest)
+
     def written(self) -> list[tuple[str | None, Path, Path]]:
         """``(kind, source, destination)`` of each file the run wrote; a checkpoint left by a stop as ``arms``."""
         dest = self.dest
         if dest is None:  # no run directory was opened for it
             return []
         found = [(kind, src, dest / name) for src, (kind, name) in self._kinds.items()
-                 if (now := _stamp(src)) is not None and now != self._before[src]]
+                 if src in self._taken or ((now := _stamp(src)) is not None and now != self._before[src])]
         for made in self._checkpoints:
             with contextlib.suppress(InputError):  # none can be named: nothing was saved there
                 src = made.name()

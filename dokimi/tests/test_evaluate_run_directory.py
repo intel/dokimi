@@ -425,3 +425,31 @@ def test_one_model_on_two_providers_is_two_plans(offline, monkeypatch):
         assert {c["model"] for c in result["cells"]} == {f"{provider}/m-1"}
         plans.append(plan)
     assert {c["cell_id"] for c in plans[0]["cells"]}.isdisjoint(c["cell_id"] for c in plans[1]["cells"])
+
+
+@pytest.mark.parametrize("command", ["evaluate", "benchmark"])
+def test_the_run_keeps_what_its_pipeline_wrote_not_a_later_writers_file(offline, monkeypatch, command):
+    """Another process writing the same output directory replaces the eval after this run's pipeline returned,
+    before the copy: the run directory keeps the eval this run wrote, whose scores its cells record."""
+    from dokimi.commands import pipeline_run
+
+    keep = pipeline_run.PipelineRun._keep
+    ours = []
+
+    def another_writer_first(self, cell):
+        for kind, src, _ in cell.written():
+            if kind == "eval":
+                ours.append(src.read_bytes())
+                src.write_text('{"theirs": true}', encoding="utf-8")
+        keep(self, cell)
+
+    monkeypatch.setattr(pipeline_run.PipelineRun, "_keep", another_writer_first)
+    monkeypatch.setenv("DOKIMI_RUN_ID", "ours")
+    if command == "evaluate":
+        _evaluate(monkeypatch)
+    else:
+        _benchmark(monkeypatch, "run", "--library", "first", "--questions-from", "q.json", "--out-dir", "work")
+
+    kept = offline / "runs" / "ours" / "eval.v1.json"
+    assert len(ours) == 1 and kept.read_bytes() == ours[0]
+    assert load_artifact("eval", kept)["run_id"] == "ours"

@@ -183,7 +183,9 @@ above. Their `--out-dir` is the
 pipeline's output directory as before, not the run directory: the personas
 and questions cached there for the next run, and the answers, eval and report
 at the same paths (`answers/<target>.json`, ...). Once a pipeline run ends, the
-files it wrote there are copied into the run directory; a file it did not
+files it wrote there are copied into the run directory, as they were when it
+returned (another process writing the same `--out-dir` later does not change
+the copy); a file it did not
 write (one an earlier run left) is not. `benchmark`'s default `--out-dir`,
 `results/<target>_final`, is under the default runs root, so `runs show` lists
 both copies of the run's answers and eval, and `runs rm` removes both, as it

@@ -103,7 +103,7 @@ def _run_single_library(entry, output_dir: str, model: str, provider: str, judge
         cell.watch(pipeline)
     result = pipeline.run(concurrency=concurrency)
     if cell is not None:
-        cell.results = result
+        cell.returned(result)
     return {"library": entry.key, "name": entry.name, "status": "ok", "result": result}
 
 
