@@ -683,7 +683,7 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("repo", "skill-reach"), ("tasks", "run"),
     # F2 slice 2 (#94): paid leaves; a success prints no `next`, an input error prints the help step
     ("catalog", "routing"), ("eval", "questions", "analyze"), ("eval", "questions", "review"),
-    ("skill", "novelty", "analyze"), ("skill", "sensitivity"),
+    ("content", "novelty", "analyze"), ("skill", "sensitivity"),
 }
 
 

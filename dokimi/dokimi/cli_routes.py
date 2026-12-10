@@ -90,6 +90,7 @@ ROOTS: tuple[Root, ...] = (
     Root("scan", "Subjects"),
     Root("memory", "Subjects"),
     Root("eval", "Evals"),
+    Root("content", "Analysis and data"),
     Root("tools", "Analysis and data"),
     Root("trace", "Analysis and data"),
     Root("runs", "Analysis and data"),
@@ -136,14 +137,14 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("docs", "check"), FREE, "Run the static benchmark spec and save a snapshot"),
     Leaf(("docs", "compare"), FREE, "Compare two saved benchmark snapshots"),
     Leaf(("docs", "llms-txt"), FREE, "Check an llms.txt file: structure, positioning sections, size"),
-    Leaf(("skill", "novelty", "analyze"), PAID),
-    Leaf(("skill", "novelty", "atoms"), PAID),
-    Leaf(("skill", "novelty", "probe"), PAID),
-    Leaf(("skill", "novelty", "ground"), FREE),
-    Leaf(("skill", "novelty", "items"), FREE),
-    Leaf(("skill", "novelty", "view"), FREE),
-    Leaf(("skill", "novelty", "retest"), FREE),
-    Leaf(("skill", "shorten"), PAID),
+    Leaf(("content", "novelty", "analyze"), PAID),
+    Leaf(("content", "novelty", "atoms"), PAID),
+    Leaf(("content", "novelty", "probe"), PAID),
+    Leaf(("content", "novelty", "ground"), FREE),
+    Leaf(("content", "novelty", "items"), FREE),
+    Leaf(("content", "novelty", "view"), FREE),
+    Leaf(("content", "novelty", "retest"), FREE),
+    Leaf(("content", "shorten"), PAID),
     Leaf(("skill", "check"), FREE),
     Leaf(("skill", "routing"), PAID),
     Leaf(("skill", "sensitivity"), PAID),
@@ -455,7 +456,7 @@ def _legacy_competitor(ref: str) -> str:
     return _legacy_artifact(ref)
 
 
-# The moves of #94 M1-M3 and D11. `novelty view` waits for L5 as `report $RUN`; until then it is `skill novelty view`.
+# Retired commands point directly to their current paths.
 # A bare retired root comes last: the first match wins, and a root matches every path under it.
 TOMBSTONES: tuple[Tombstone, ...] = (
     Tombstone(("tasks", "inspect"), ("eval", "inspect")),
@@ -481,13 +482,15 @@ TOMBSTONES: tuple[Tombstone, ...] = (
     Tombstone(("eval", "judge-validity"), ("eval", "judge", "validate")),
     Tombstone(("eval", "judge-wording"), ("eval", "judge", "wording")),
     Tombstone(("eval", "cross-judge"), ("eval", "judge", "agreement")),
-    Tombstone(("novelty", "analyze"), ("skill", "novelty", "analyze")),
-    Tombstone(("novelty", "atoms"), ("skill", "novelty", "atoms")),
-    Tombstone(("novelty", "probe"), ("skill", "novelty", "probe")),
-    Tombstone(("novelty", "items"), ("skill", "novelty", "items")),
-    Tombstone(("novelty", "shorten"), ("skill", "shorten")),
+    Tombstone(("novelty", "analyze"), ("content", "novelty", "analyze")),
+    Tombstone(("novelty", "atoms"), ("content", "novelty", "atoms")),
+    Tombstone(("novelty", "probe"), ("content", "novelty", "probe")),
+    Tombstone(("novelty", "items"), ("content", "novelty", "items")),
+    Tombstone(("novelty", "shorten"), ("content", "shorten")),
     Tombstone(("novelty", "routing"), ("skill", "routing"), rewrite=_novelty_routing_argv),
-    Tombstone(("novelty", "view"), ("skill", "novelty", "view")),
+    Tombstone(("novelty", "view"), ("content", "novelty", "view")),
+    Tombstone(("skill", "novelty"), ("content", "novelty")),
+    Tombstone(("skill", "shorten"), ("content", "shorten")),
     Tombstone(("catalog", "scan"), ("catalog", "check")),
     Tombstone(("library", "intents"), ("catalog", "intents")),
     Tombstone(("library", "list"), ("catalog", "list"), ("--kind", "product")),
@@ -513,7 +516,7 @@ TOMBSTONES: tuple[Tombstone, ...] = (
     Tombstone(("product",), ("catalog",)),
     Tombstone(("dataset",), ("data", "export")),
     Tombstone(("ingest",), ("data", "import")),
-    Tombstone(("novelty",), ("skill", "novelty")),
+    Tombstone(("novelty",), ("content", "novelty")),
 )
 
 SCHEMA_VERSION = "cli_routes.v1"

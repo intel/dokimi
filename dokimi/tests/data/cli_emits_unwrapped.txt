@@ -26,6 +26,13 @@ catalog repair-receipt
 catalog routing-compare
 catalog show
 catalog trigger-probe
+content novelty atoms
+content novelty ground
+content novelty items
+content novelty probe
+content novelty retest
+content novelty view
+content shorten
 dashboard generate
 data export
 data import docling
@@ -68,13 +75,6 @@ report opportunities
 report summary
 runs export
 skill check
-skill novelty atoms
-skill novelty ground
-skill novelty items
-skill novelty probe
-skill novelty retest
-skill novelty view
-skill shorten
 subjects evidence
 subjects run
 tasks harnesses

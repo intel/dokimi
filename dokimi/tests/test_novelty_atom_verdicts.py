@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""`skill novelty analyze` saves each atom's judged and measured verdicts beside the artifact (#1005).
+"""`content novelty analyze` saves each atom's judged and measured verdicts beside the artifact (#1005).
 
 The runs go through the CLI with the journey test's scripted models, bent so the two atoms
 differ: one the model already knew, one the skill adds under lenient grading only.
@@ -70,7 +70,7 @@ def conflicting_models(monkeypatch):
 
 def _analyze(tmp_path, skill, name="run", *extra):
     out_dir = tmp_path / name
-    _run("skill", "novelty", "analyze", "--artifact", f"skill:{skill}", "--tier", "study",
+    _run("content", "novelty", "analyze", "--artifact", f"skill:{skill}", "--tier", "study",
          "--model", "model-a", "--judge-model", "judge-m", "--out-dir", str(out_dir),
          "--format", "md", *extra)
     return out_dir
@@ -215,7 +215,7 @@ def test_view_with_the_flag_colours_spans_as_analyze_did_and_without_it_does_not
 
     def view(name, *extra):
         out = tmp_path / name
-        _run("skill", "novelty", "view", "--novelty", str(out_dir / "novelty.json"), "--atoms",
+        _run("content", "novelty", "view", "--novelty", str(out_dir / "novelty.json"), "--atoms",
              str(atoms_out), "--format", "md", "--out", str(out), *extra)
         return out, capsys.readouterr().out
 
@@ -231,7 +231,7 @@ def test_view_with_the_flag_colours_spans_as_analyze_did_and_without_it_does_not
 
 
 def _view_args(out_dir, atoms_out, sidecar, tmp_path):
-    return ["skill", "novelty", "view", "--novelty", str(out_dir / "novelty.json"), "--atoms",
+    return ["content", "novelty", "view", "--novelty", str(out_dir / "novelty.json"), "--atoms",
             str(atoms_out), "--atom-verdicts", str(sidecar), "--out", str(tmp_path / "v.html")]
 
 

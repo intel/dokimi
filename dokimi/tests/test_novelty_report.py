@@ -158,7 +158,7 @@ def test_a_cap_met_on_the_last_span_leaves_the_zero_uncleared_without_naming_an_
 def _novelty_cmd_args(*argv):
     from dokimi.cli import build_parser
 
-    return build_parser().parse_args(["skill", "novelty", *argv])
+    return build_parser().parse_args(["content", "novelty", *argv])
 
 
 @pytest.mark.parametrize("fmt", ["md", "html"])

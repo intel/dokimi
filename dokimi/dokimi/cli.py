@@ -23,6 +23,7 @@ from dokimi.commands import (
     baseline,
     benchmark,
     catalog,
+    content,
     context,
     dashboard,
     data,
@@ -306,7 +307,8 @@ def build_parser() -> argparse.ArgumentParser:
     tasks.register(sub, positive_int, eval_sub)  # tasks; eval tasks list, eval inspect
     catalog.register(sub, positive_int, eval_sub)  # catalog; eval triggers generate; catalog intents
     explore.register(sub, positive_int)         # explore (ExploreBench)
-    skill.register(sub, positive_int)           # skill: novelty, shorten (#94 M2)
+    skill.register(sub, positive_int)           # skill: check, routing, sensitivity
+    content.register(sub, positive_int)         # content: novelty, shorten
     release_check.register(sub)
     scan_choice.register(sub, positive_int)
     repo.register(sub, positive_int, eval_sub)  # repo; eval check
@@ -382,7 +384,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     args.judge_provider_named = bool(getattr(args, "judge_provider_named", False)) or any(
         _names_judge_provider(t) for t in raw)
     args.model_named = any(_names_model(t) for t in raw)
-    separate_judge_flags = args.cmd in {"arms", "subjects", "skill", "catalog"}
+    separate_judge_flags = args.cmd in {"arms", "subjects", "skill", "catalog", "content"}
     # A command that reads its answerer from a descriptor (subjects run) resolves the judge itself, once it is loaded.
     _fill_default_judge(parser, args, separate_flags=separate_judge_flags)
     # An explicit --judge-model on a CLI answerer judges on its CLI too, unless --judge-provider names one.

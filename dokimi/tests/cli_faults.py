@@ -55,7 +55,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("arms run", "--arm"),
     ("report eval", "--name"),
     ("runs export", "run"),
-    ("skill novelty analyze", "--model"),
+    ("content novelty analyze", "--model"),
     ("tasks run", "--command-template"),
     ("tasks run", "--tasks"),
     ("trace consistency", "--arm"),
@@ -71,10 +71,10 @@ PATHS: set[tuple[str, str]] = {
 ROLES: dict[tuple[str, str], str] = {
     ("eval inspect", "path"): "dir-reader",
     ("scan review", "scan"): "file-reader",
-    ("skill novelty analyze", "--artifact"): "file-reader",
-    ("skill novelty atoms", "--artifact"): "file-reader",
-    ("skill novelty probe", "--artifact"): "file-reader",
-    ("skill shorten", "--artifact"): "file-reader",
+    ("content novelty analyze", "--artifact"): "file-reader",
+    ("content novelty atoms", "--artifact"): "file-reader",
+    ("content novelty probe", "--artifact"): "file-reader",
+    ("content shorten", "--artifact"): "file-reader",
 }
 
 # What a good file of a reader holds when `{}` is refused first: (command, option) -> text.
@@ -85,7 +85,7 @@ GOOD_CONTENT: dict[tuple[str, str], str] = {
     ("report eval", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
     ("report generate", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
     ("report generate", "--questions"): "[]",
-    ("skill novelty probe", "--atoms"): '{"atoms": []}',
+    ("content novelty probe", "--atoms"): '{"atoms": []}',
 }
 
 # Files a good directory of a reader must hold to be accepted: (command, option) -> {file name: text}.

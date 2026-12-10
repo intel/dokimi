@@ -874,7 +874,7 @@ that never hits.
 
 A replayed entry reports the **stored** usage record — tokens, cost and latency
 as measured when the call was really made, not `$0`/`0s`, so cost stays
-comparable across runs. The run's `cost` totals (`skill novelty analyze`, `novelty
+comparable across runs. The run's `cost` totals (`content novelty analyze`, `novelty
 routing --model`) are what this run spent, so they leave replayed records out of
 the token and `usd` sums and count them in `replayed_calls`; `llm_calls` still
 counts them. The flip side: latency from a cached run is a recording,
@@ -1006,7 +1006,7 @@ An artifact of a registered run kind carries the run's envelope right after its
   from when it is 40 digits (the `git_commit` of a `novelty` provenance block records any HEAD, so a
   `--object-format=sha256` checkout has one there and `null` here), else `null`: an install from an
   index (PyPI) names none. The key is never required, so a
-  file written before it is valid. `plan_digest`, `headroom` and `novelty view` leave it out as they
+  file written before it is valid. `plan_digest`, `headroom` and `content novelty view` leave it out as they
   leave out `run_id`. `--json` documents carry it as `summary.dokimi_commit`, and `report summary`
   shows its first 12 digits above the table.
 

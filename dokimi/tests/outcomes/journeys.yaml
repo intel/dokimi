@@ -367,7 +367,7 @@ criteria:
     delivery: available
     enforce: true
     capability: novelty
-    surfaces: ["skill novelty analyze --max-usd", "skill novelty probe --max-usd", "skill routing --max-usd"]
+    surfaces: ["content novelty analyze --max-usd", "content novelty probe --max-usd", "skill routing --max-usd"]
     refs: [docs/skill-novelty.md#cost-and-how-it-is-kept-down, dokimi/commands/novelty.py, dokimi/commands/novelty_routing.py, dokimi/novelty/cost.py]
     evidence:
       - {id: cjm-novelty-spend-cap, kind: unit, stubs: [model client prices]}
@@ -375,7 +375,7 @@ criteria:
     delivery: available
     enforce: true
     capability: novelty
-    surfaces: ["skill novelty analyze --dry-run"]
+    surfaces: ["content novelty analyze --dry-run"]
     evidence:
       - {id: cjm-novelty-estimate, kind: integration, stubs: []}
     gaps: ["the estimate is a call count and price; its error against actual spend is not measured"]
@@ -389,11 +389,11 @@ criteria:
         kind: cli_scenario
         invokes:
           - "skill routing --competitors --queries"
-          - "skill novelty analyze --dry-run"
-          - "skill novelty atoms --extract-model --out"
-          - "skill novelty probe --atoms --model --judge-model"
-          - "skill shorten --atoms"
-          - "skill novelty view --novelty"
+          - "content novelty analyze --dry-run"
+          - "content novelty atoms --extract-model --out"
+          - "content novelty probe --atoms --model --judge-model"
+          - "content shorten --atoms"
+          - "content novelty view --novelty"
         stubs: [every model client (scripted transport)]
     scope: the CLI path and its intermediate artifacts on scripted models; novelty figures here are not measurements
   AC-J14-004:
@@ -403,7 +403,7 @@ criteria:
     evidence:
       - id: cjm-novelty-stale-inventory
         kind: cli_scenario
-        invokes: ["skill novelty atoms --out", "skill novelty probe --atoms"]
+        invokes: ["content novelty atoms --out", "content novelty probe --atoms"]
         stubs: [every model client (scripted transport)]
   AC-J14-005:
     delivery: available
@@ -441,7 +441,7 @@ criteria:
   AC-J14-007:
     delivery: partial
     enforce: false
-    surfaces: ["skill novelty view --novelty", "repo report --json"]
+    surfaces: ["content novelty view --novelty", "repo report --json"]
     gaps: ["no common re-render for benchmark or arms runs"]
   AC-J02-001:
     delivery: available
@@ -450,7 +450,7 @@ criteria:
     evidence:
       - id: cjm-novelty-remeasure
         kind: cli_scenario
-        invokes: ["skill novelty probe --atoms --artifact"]
+        invokes: ["content novelty probe --atoms --artifact"]
         stubs: [every model client (scripted transport)]
   AC-J02-002:
     delivery: available
@@ -459,7 +459,7 @@ criteria:
     evidence:
       - id: cjm-novelty-stale-inventory
         kind: cli_scenario
-        invokes: ["skill novelty atoms --out"]
+        invokes: ["content novelty atoms --out"]
         stubs: [every model client (scripted transport)]
   AC-J02-004:
     delivery: partial
@@ -496,7 +496,7 @@ criteria:
     delivery: available
     enforce: false
     capability: novelty
-    surfaces: ["skill novelty analyze --artifact"]
+    surfaces: ["content novelty analyze --artifact"]
     gaps: ["covered for any skill by the J14 novelty criteria; no test runs it on a draft written from a transcript"]
   AC-J15-004:
     delivery: partial

@@ -15,9 +15,9 @@ from dokimi.cli import parse_args
      "--model", "anthropic/claude-opus-5-5", "gpt-6.1-sol", ("model", "provider")),
     (["tools", "preference", "--groups", "groups.json"],
      "--model", "anthropic/claude-haiku-5-5", "gpt-6.1-sol", ("model", "provider")),
-    (["skill", "novelty", "analyze", "--artifact", "skill:s"],
+    (["content", "novelty", "analyze", "--artifact", "skill:s"],
      "--model", "anthropic/claude-haiku-5-5", "gpt-4o", ("model", "provider")),
-    (["skill", "novelty", "analyze", "--artifact", "skill:s"],
+    (["content", "novelty", "analyze", "--artifact", "skill:s"],
      "--extract-model", "openai/gpt-4o", "claude-haiku-5-5", ("extract_model", "extract_provider")),
 ])
 def test_a_later_bare_reference_uses_the_leaf_defaults(argv, option, first, last, dests):
@@ -35,9 +35,9 @@ def test_a_later_bare_reference_uses_the_leaf_defaults(argv, option, first, last
      "--model", "openai/ ", "--model openai/ has no model"),
     (["eval", "score", "pointwise", "--answers", "a.json", "--product", "p"],
      "--judge", "openai/ ", "--judge openai/ has no model"),
-    (["skill", "novelty", "analyze", "--artifact", "skill:s"],
+    (["content", "novelty", "analyze", "--artifact", "skill:s"],
      "--extract-model", "anthropic/", "--extract-model anthropic/ has no model"),
-    (["skill", "novelty", "probe", "--artifact", "skill:s", "--atoms", "atoms.json"],
+    (["content", "novelty", "probe", "--artifact", "skill:s", "--atoms", "atoms.json"],
      "--extract-model", "openai/ ", "--extract-model openai/ has no model"),
     (["catalog", "novelty", "catalog", "--out-dir", "out/sweep"],
      "--extract-model", "openai/", "--extract-model openai/ has no model"),
@@ -84,7 +84,7 @@ def test_delivery_scan_keeps_its_adapter_choices(adapter, model, provider, fixtu
 def test_openrouter_judge_warns_about_an_ambiguous_extractor_ref(ref, model, provider, warning, judge_args, capsys):
     from dokimi.novelty.cost import role_models
 
-    args = parse_args(["skill", "novelty", "analyze", "--artifact", "skill:x",
+    args = parse_args(["content", "novelty", "analyze", "--artifact", "skill:x",
                        *judge_args, "--extract-model", ref])
     assert role_models(args)["extractor"] == (model, provider)
     stderr = capsys.readouterr().err
@@ -110,6 +110,6 @@ def test_only_the_first_panel_judge_controls_the_extractor_warning(reverse, caps
     judges = ["anthropic/claude-sonnet-4", "openrouter/anthropic/claude-sonnet-4"]
     if reverse:
         judges.reverse()
-    parse_args(["skill", "novelty", "analyze", "--artifact", "skill:x", "--judge", judges[0],
+    parse_args(["content", "novelty", "analyze", "--artifact", "skill:x", "--judge", judges[0],
                 "--judge", judges[1], "--extract-model", "anthropic/claude-haiku-4"])
     assert ("selects anthropic" in capsys.readouterr().err) == reverse

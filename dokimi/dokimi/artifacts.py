@@ -352,7 +352,7 @@ def save_artifact(kind: str, data: dict, path: Path | str, *, ensure_ascii: bool
         raise KeyError(f"Unknown artifact kind: {kind!r}")
     if _is_partial_novelty(kind, data):  # `runs` would list it as a finished run
         raise InputError(f"not written to {path}: a partial novelty record (`status` or `partial` "
-                         "set) is not a finished analysis; `skill novelty analyze` keeps it in "
+                         "set) is not a finished analysis; `content novelty analyze` keeps it in "
                          "<out stem>.partial.json")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -398,7 +398,7 @@ def _write_target(path: Path) -> Path:
 
 
 def _is_partial_novelty(kind: str, data: dict) -> bool:
-    """Whether ``data`` is what `skill novelty analyze` keeps when --max-usd stops it: not a finished
+    """Whether ``data`` is what `content novelty analyze` keeps when --max-usd stops it: not a finished
     analysis. Either marker alone is enough: the schema lets a record carry one without the other."""
     return kind == "novelty" and ("partial" in data or data.get("status") == "partial")
 

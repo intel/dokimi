@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""A faithfulness or need-graph call that raised makes `skill novelty atoms` and `analyze` exit 1 after the result is written (#1599).
+"""A faithfulness or need-graph call that raised makes `content novelty atoms` and `analyze` exit 1 after the result is written (#1599).
 
 docs/quickstart.md, exit codes: exit 1 is "a model call that failed and the run went on". The atom stays
 `unchecked` and the graph stays empty, as before; a reply that names no verdict or no node is not a failed call.

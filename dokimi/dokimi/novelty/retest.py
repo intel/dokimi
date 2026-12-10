@@ -3,7 +3,7 @@
 
 """Test-retest noise of the novelty score: the same items, run again with another seed.
 
-A retest runs ``skill novelty analyze`` again on each item with a different ``--seed`` and a
+A retest runs ``content novelty analyze`` again on each item with a different ``--seed`` and a
 fresh ``--cache-dir``, then compares the headline ``k0`` scores of the two runs. The
 differences give the noise floor: a difference between two single-run scores smaller than
 the floor is not evidence of a difference. The floor is ``NOISE_Z`` times the spread of the
@@ -88,7 +88,7 @@ def load_runs(path: Path) -> dict[str, dict]:
     keyed by the artifact ref. A ref that appears twice is ambiguous and refused."""
     files = [path] if path.is_file() else _artifact_files(path)
     if not files:
-        raise InputError(f"no {FILE_NAME} under {path}; point at `skill novelty analyze` output")
+        raise InputError(f"no {FILE_NAME} under {path}; point at `content novelty analyze` output")
     runs: dict[str, dict] = {}
     for file in files:
         try:

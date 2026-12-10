@@ -28,7 +28,7 @@ def _codex(signed_in: bool | None):
 
 
 def _args(*extra: str):
-    return cli.parse_args(["skill", "novelty", "analyze", "--artifact", "skill:x", *extra])
+    return cli.parse_args(["content", "novelty", "analyze", "--artifact", "skill:x", *extra])
 
 
 def _home(tmp_path, text: str | None):
@@ -113,7 +113,7 @@ def test_without_the_flag_nothing_changes(monkeypatch):
 
 
 def test_probe_takes_the_flag():
-    args = cli.parse_args(["skill", "novelty", "probe", "--artifact", "skill:x", "--atoms", "a.json",
+    args = cli.parse_args(["content", "novelty", "probe", "--artifact", "skill:x", "--atoms", "a.json",
                            "--cli-preset", "claude"])
     assert args.cli_preset == "claude"
 
@@ -148,7 +148,7 @@ def test_analyze_and_probe_apply_the_preset_before_anything_else(monkeypatch, su
     from dokimi.commands import novelty
 
     monkeypatch.setattr(cli_preset, "codex_signed_in", lambda runner=None: pytest.fail("checked a CLI"))
-    args = cli.parse_args(["skill", "novelty", sub, "--artifact", "skill:missing", *extra,
+    args = cli.parse_args(["content", "novelty", sub, "--artifact", "skill:missing", *extra,
                            "--cli-preset", "claude", "--judge-model", "opus"])
     with pytest.raises(InputError, match="leave out --judge-model"):
         getattr(novelty, f"cmd_novelty_{sub}")(args)

@@ -143,7 +143,7 @@ def cmd_subjects_run(args: argparse.Namespace) -> None:
     if descriptor.subject.kind == "repo":
         raise InputError("repo subjects are not run by `subjects run` yet; check them with `eval check --schema-only`")
     resolve_judge(args, descriptor)
-    # Attached, not produced: `skill novelty analyze` makes it, so a bad path fails here,
+    # Attached, not produced: `content novelty analyze` makes it, so a bad path fails here,
     # before any cell runs.
     try:
         novelty_artifacts, novelty_sources = load_novelty_artifacts(
@@ -491,7 +491,7 @@ def register(sub, positive_int) -> None:
     run_p.add_argument(
         "--novelty-artifact", action="append", default=None, dest="novelty_artifact",
         metavar="PATH",
-        help="Attach a novelty.v1 artifact from `skill novelty analyze` (repeatable, one per "
+        help="Attach a novelty.v1 artifact from `content novelty analyze` (repeatable, one per "
              "(artifact, model) pair). Reported per cell and never averaged: novelty is a property "
              "of a pair, and ranking artifacts by `added` inside one model correlated with the "
              "measured task delta at -0.446. All novelty checks are soft and never block",

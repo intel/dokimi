@@ -364,12 +364,12 @@ def test_old_and_new_spellings_parse_to_the_same_value():
      ["answers", "generate", "--product", "p", "--retrieval-tokens", "8"]),
     (["benchmark", "preflight", "--library", "x", "--max-tokens", "8"],
      ["benchmark", "preflight", "--library", "x", "--retrieval-tokens", "8"]),
-    (["skill", "novelty", "atoms", "--max-tokens", "8"], ["skill", "novelty", "atoms", "--max-output-tokens", "8"]),
+    (["content", "novelty", "atoms", "--max-tokens", "8"], ["content", "novelty", "atoms", "--max-output-tokens", "8"]),
     (["tools", "preference", "--max-tokens", "8"], ["tools", "preference", "--max-output-tokens", "8"]),
-    (["skill", "shorten", "--max-tokens", "8"], ["skill", "shorten", "--max-output-tokens", "8"]),
+    (["content", "shorten", "--max-tokens", "8"], ["content", "shorten", "--max-output-tokens", "8"]),
     # a retired command and a moved flag in one argv: the printed line is the final command
     (["novelty", "routing", "--max-tokens", "9"], ["skill", "routing", "--max-output-tokens", "9"]),
-    (["skill", "shorten", "--budgets", "0.5"], ["skill", "shorten", "--token-budgets", "0.5"]),
+    (["content", "shorten", "--budgets", "0.5"], ["content", "shorten", "--token-budgets", "0.5"]),
 ])
 def test_an_old_token_spelling_tombstones_with_the_new_argv(old, new, capsys):
     text = _tombstone(old, capsys)
@@ -378,9 +378,9 @@ def test_an_old_token_spelling_tombstones_with_the_new_argv(old, new, capsys):
 
 @pytest.mark.parametrize(("argv", "dest", "value"), [
     (["answers", "generate", "--product", "p", "--questions", "q", "--retrieval-tokens", "8"], "max_tokens", 8),
-    (["skill", "novelty", "atoms", "--artifact", "skill:s", "--max-output-tokens", "8"],
+    (["content", "novelty", "atoms", "--artifact", "skill:s", "--max-output-tokens", "8"],
      "max_tokens", 8),
-    (["skill", "shorten", "--artifact", "skill:s", "--atoms", "a.json", "--token-budgets", "0.5", "0.25"],
+    (["content", "shorten", "--artifact", "skill:s", "--atoms", "a.json", "--token-budgets", "0.5", "0.25"],
      "budgets", [0.5, 0.25]),
 ])
 def test_the_token_spellings_parse_to_the_same_value(argv, dest, value):
@@ -555,9 +555,9 @@ def test_each_fail_on_leaf_takes_only_the_level_it_gates_on():
      ["eval", "judge", "agreement", "--answers", "a.json", "--out", "cj.json"]),
     (["report", "generate", "--product", "p", "--eval", "e.json", "--output", "r.md"],
      ["report", "generate", "--product", "p", "--eval", "e.json", "--out", "r.md"]),
-    # `--view-format` is the render of the view file skill novelty analyze writes into --out-dir
-    (["skill", "novelty", "analyze", "--artifact", "skill:s", "--view-format", "md"],
-     ["skill", "novelty", "analyze", "--artifact", "skill:s", "--format", "md"]),
+    # `--view-format` is the render of the view file content novelty analyze writes into --out-dir
+    (["content", "novelty", "analyze", "--artifact", "skill:s", "--view-format", "md"],
+     ["content", "novelty", "analyze", "--artifact", "skill:s", "--format", "md"]),
 ])
 def test_the_output_and_view_spellings_tombstone_with_the_new_argv(old, new, capsys):
     text = _tombstone(old, capsys)
@@ -577,7 +577,7 @@ def test_view_format_is_not_moved_on_a_leaf_that_has_no_view_file():
 
 
 def test_the_format_of_the_view_parses_as_the_registry_spelling():
-    args = cli.build_parser().parse_args(["skill", "novelty", "analyze", "--artifact", "skill:s", "--format", "md"])
+    args = cli.build_parser().parse_args(["content", "novelty", "analyze", "--artifact", "skill:s", "--format", "md"])
     assert args.view_format == "md"
 
 

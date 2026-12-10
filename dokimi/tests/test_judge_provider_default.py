@@ -27,7 +27,7 @@ def _judge_commands() -> dict[str, list[str]]:
 
     def walk(parser: argparse.ArgumentParser, path: list[str]) -> None:
         dests = {a.dest for a in parser._actions} | set(parser._defaults)  # add_model_flag sets judge_provider as a default
-        if ("judge_provider" in dests and path[0] != "novelty" and path[:2] != ["skill", "novelty"]
+        if ("judge_provider" in dests and path[0] != "novelty" and path[:2] != ["content", "novelty"]
                 and path[:2] != ["catalog", "novelty"]):
             argv = list(path)
             for action in parser._actions:
@@ -408,7 +408,7 @@ def test_a_named_cli_judge_refusal_uses_the_separate_flags(command, capsys):
 
 
 @pytest.mark.parametrize("command", [
-    ["skill", "novelty", "analyze", "--artifact", "skill:x"],
+    ["content", "novelty", "analyze", "--artifact", "skill:x"],
     ["catalog", "novelty", "x", "--out-dir", "out"],
 ])
 def test_novelty_cli_judge_refusal_uses_the_separate_flags(command, capsys):

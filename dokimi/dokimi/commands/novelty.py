@@ -3,9 +3,9 @@
 
 """novelty subcommand group: what does this artifact add to this model?
 
-Standalone by design. `skill novelty analyze` needs an artifact and a model — no question set,
+Standalone by design. `content novelty analyze` needs an artifact and a model — no question set,
 no task suite, no benchmark run — because the first user is an author editing a skill,
-not a CI job. The pieces (`skill novelty atoms|probe`, `skill shorten`, `view`) exist so an
+not a CI job. The pieces (`content novelty atoms|probe`, `content shorten`, `view`) exist so an
 expensive stage can be paid for once and reused.
 """
 
@@ -26,7 +26,7 @@ from dokimi.commands.novelty_flags import arms_from_spec, bundle_from_args, sett
 
 
 def cmd_novelty_analyze(args: argparse.Namespace) -> None:
-    """`skill novelty analyze`, and with --json its cli_output.v1 document (the human output then goes to stderr)."""
+    """`content novelty analyze`, and with --json its cli_output.v1 document (the human output then goes to stderr)."""
     if not getattr(args, "json", False):
         _novelty_analyze(args, {})
         return
@@ -46,7 +46,7 @@ def cmd_novelty_analyze(args: argparse.Namespace) -> None:
         cost = _spent_so_far(args, state)
         if cost["calls"] or "payload" in state:
             cli_output.emit(cli_output.write_failure_document(
-                "skill novelty analyze", exc, cost,
+                "content novelty analyze", exc, cost,
                 help_argv=cli_output.input_help_argv(args), subjects=[{"subject": args.artifact, "verdict": None}],
                 artifacts={"out": str(state["out"])} if state.get("saved") else None))
         raise
@@ -71,7 +71,7 @@ def _emit_analyze(args: argparse.Namespace, state: dict, stop: SystemExit | None
     from dokimi import cli_output
     from dokimi.commands.novelty_routing_report import PartialStop
 
-    kind = "skill novelty analyze"
+    kind = "content novelty analyze"
     if "estimate" in state:
         cli_output.emit_estimate(kind, {"dry_run": True, "estimate": state["estimate"]}, cap_usd=args.max_usd)
         return

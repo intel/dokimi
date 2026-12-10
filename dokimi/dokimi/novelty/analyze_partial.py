@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""What ``skill novelty analyze`` keeps when ``--max-usd`` (or a call with no price) stops it.
+"""What ``content novelty analyze`` keeps when ``--max-usd`` (or a call with no price) stops it.
 
 :func:`stopped_record` builds a partial ``novelty.v1`` record from the stages that finished: the
 extracted atoms and the spans always, the probe set once it was built, and the probe answers and
