@@ -278,8 +278,6 @@ def cmd_novelty_probe(args: argparse.Namespace) -> None:
         print(note, file=sys.stderr)
     settings = settings_from_args(args)
     placebo_text = placebo_text_for_arms_or_exit(args.placebo_text, arms_from_spec(args.arms))
-    out = Path(args.out) if args.out else default_dir(args.artifact) / "probes.json"
-    check_artifact_output(str(out), replace_read_only=False)  # exit 2 before the first paid call; the record is written in place
     extractor, answerer, judge = cost.clients(args)
     panel = panel_clients(args, cost.client)
     warn_answer_key(saved, answerer, judge)
@@ -289,6 +287,8 @@ def cmd_novelty_probe(args: argparse.Namespace) -> None:
         judge2 = judge2_client(args, answerer, judge, cost.client, panel)
     except SelfJudgeError as exc:
         raise InputError(str(exc)) from exc
+    out = Path(args.out) if args.out else default_dir(args.artifact) / "probes.json"
+    check_artifact_output(str(out), replace_read_only=False)  # exit 2 before the first paid call; the record is written in place
     paraphrases, reversals = settings.values["paraphrases"], settings.values["reversals"]
     probe_set = build_probe_set(
         atoms, client=extractor if paraphrases or reversals else None,
