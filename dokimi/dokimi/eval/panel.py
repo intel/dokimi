@@ -226,9 +226,9 @@ class JudgeConfig:
     seed: Optional[int] = None
     unsupported_seed: Optional[int] = field(default=None, init=False)
     #: Which sample of its request this panelist is: 0, or k for the k-th earlier panelist with the same one.
-    draw: int = field(default=0, init=False)
+    draw: int = field(default=0, init=False)  # mutation-ok[bump-int,flip-bool]: set by _with_draws
     #: The same for an ask question, whose prompt (the ask rubric) is one for every role.
-    ask_draw: int = field(default=0, init=False)
+    ask_draw: int = field(default=0, init=False)  # mutation-ok[bump-int,flip-bool]: set by _with_draws
 
 
 def _with_draws(configs: List[JudgeConfig]) -> List[JudgeConfig]:
