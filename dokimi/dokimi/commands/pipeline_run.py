@@ -28,6 +28,8 @@ from dokimi.runs.rundir import RUN_FILE, RunDir
 
 #: The pipeline's files a run directory gets, by kind: the attribute of ``EvaluationPipeline`` naming each.
 _KEPT = (("questions", "questions_path"), ("answers", "answers_path"), ("eval", "eval_path"))
+#: The subdirectories the pipeline writes in its output directory (``EvaluationPipeline``'s paths).
+_PIPELINE_DIRS = ("personas", "questions", "answers", "eval", "reports")
 #: The report is markdown, of no artifact kind: copied, not listed in run.json (a bundle moves listed kinds).
 REPORT_NAME = "report.md"
 #: The answers a stopped run kept in its checkpoint (``arms.v1``, #1004).
@@ -44,21 +46,24 @@ class Target:
 
 
 def refuse_out_dir_in_a_run(out_dir: Path | str, name: str | None) -> None:
-    """The pipeline's output directory must not be (or be in) a run directory, this run's included: its files
-    would land among that run's own (docs/run-directories.md: a run never writes into another run's directory).
-    ``name`` is the run's ``--name``; without one its directory is ``<runs root>/<run_id>``.
+    """The pipeline's output directory, and each subdirectory it writes there, must not be (or be in) a run
+    directory, this run's included: its files would land among that run's own (docs/run-directories.md: a run
+    never writes into another run's directory). ``name`` is the run's ``--name``; without one its directory is
+    ``<runs root>/<run_id>``.
 
     Raises:
-        InputError: the directory is in this run's directory or in one holding a ``run.json``, or the path
-            cannot be resolved.
+        InputError: the directory or one of its pipeline subdirectories is in this run's directory or in one
+            holding a ``run.json``, or a path cannot be resolved.
     """
     from dokimi.artifacts import run_id
     from dokimi.runs.rundir import in_a_run
     from dokimi.runs.scan import runs_root
 
     path = Path(out_dir)
+    home = runs_root().path / (name or run_id())
     try:
-        inside = in_a_run(path, runs_root().path / (name or run_id())) or (path / RUN_FILE).exists()
+        inside = any(in_a_run(where, home) or (where / RUN_FILE).exists()
+                     for where in (path, *(path / sub for sub in _PIPELINE_DIRS)))
     # A symlink loop raises RuntimeError before Python 3.13.
     except (OSError, RuntimeError) as exc:
         raise InputError(f"cannot resolve --out-dir {out_dir}: {exc}") from exc

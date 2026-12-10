@@ -189,8 +189,9 @@ write (one an earlier run left) is not. `benchmark`'s default `--out-dir`,
 both copies of the run's answers and eval, and `runs rm` removes both, as it
 removed the output directory's files before; `baseline:NAME` reads the one in
 the run directory. An `--out-dir` in a run directory (in
-or under a directory holding a `run.json`) is refused (exit 2) before the run
-starts.
+or under a directory holding a `run.json`), or one whose `personas/`,
+`questions/`, `answers/`, `eval/` or `reports/` is one, is refused (exit 2)
+before the run starts.
 
 ```text
 results/20261209T101500Z-1a2b3c4d/

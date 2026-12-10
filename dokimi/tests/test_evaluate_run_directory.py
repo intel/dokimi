@@ -372,3 +372,26 @@ def test_a_blank_product_is_refused_before_the_run(offline, monkeypatch, capsys,
     assert exit_.value.code == 2
     assert "--product must not be empty" in capsys.readouterr().err
     assert not (offline / "work").exists() and not (offline / "runs").exists()
+
+
+
+@pytest.mark.parametrize("sub", ["eval", "reports"])
+def test_an_out_dir_whose_pipeline_subdirectory_is_a_run_is_refused(offline, monkeypatch, capsys, sub):
+    """The pipeline writes <out-dir>/eval/<key>.json and <out-dir>/reports/<key>.md: a run directory there would
+    get the pipeline's files among its own, so the --out-dir is refused (exit 2) before the run, and the run
+    there is left as it was."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "first")
+    monkeypatch.setenv("DOKIMI_RUNS_DIR", str(offline / "work"))  # the run directory work/<sub>
+    _evaluate(monkeypatch, "--out-dir", "elsewhere", "--name", sub)
+    before = sorted(p.name for p in (offline / "work" / sub).iterdir())
+    monkeypatch.setenv("DOKIMI_RUNS_DIR", str(offline / "runs"))
+    monkeypatch.setenv("DOKIMI_RUN_ID", "trial")
+    capsys.readouterr()
+
+    with pytest.raises(SystemExit) as exit_:
+        _evaluate(monkeypatch)  # --out-dir work
+
+    assert exit_.value.code == 2
+    assert "is in a run directory" in capsys.readouterr().err
+    assert not (offline / "runs").exists()
+    assert sorted(p.name for p in (offline / "work" / sub).iterdir()) == before
