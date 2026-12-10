@@ -530,7 +530,7 @@ jobs:
         if: ${{ always() }}
         run: |
           python - <<'PY'
-          import json, os, uuid
+          import json, os, stat, uuid
           from pathlib import Path
 
           KEEP = 200 * 1024  # bytes of each command log the artifact keeps: the tail, where a build's error ends up
@@ -543,24 +543,29 @@ jobs:
           def logs_of(grade_dir):
               """The logs the artifact uploads from one grade directory."""
               patterns = ("*.log", "*.err")
-              if not (grade_dir / "commands").is_symlink():
-                  patterns += ("commands/*.out", "commands/*.err")
-              return [p for pat in patterns for p in sorted(grade_dir.glob(pat))
-                      if p.is_file() and not p.is_symlink()]
+              try:
+                  if not (grade_dir / "commands").is_symlink():
+                      patterns += ("commands/*.out", "commands/*.err")
+              except OSError as error:
+                  log_warning("list logs under", grade_dir, error)
+              return [p for pat in patterns for p in sorted(grade_dir.glob(pat))]
 
 
           def keep_tail(path):
-              size = path.stat().st_size
-              if size <= KEEP:
-                  return
-              with path.open("rb") as f:
-                  f.seek(size - KEEP)
-                  tail = f.read()
-              _, _, complete_lines = tail.partition(b"\n")
-              if complete_lines:  # retain the byte tail if even the last line exceeds KEEP
-                  tail = complete_lines
-              head = f"[{size - len(tail)} bytes cut: the artifact keeps the last {len(tail)}]\n".encode()
-              path.write_bytes(head + tail)
+              try:
+                  info = path.lstat()
+                  if not stat.S_ISREG(info.st_mode) or info.st_size <= KEEP:
+                      return
+                  with path.open("rb") as f:
+                      f.seek(info.st_size - KEEP)
+                      tail = f.read(KEEP)
+                  _, _, complete_lines = tail.partition(b"\n")
+                  if complete_lines:  # retain the byte tail if even the last line exceeds KEEP
+                      tail = complete_lines
+                  head = f"[{info.st_size - len(tail)} bytes cut: the artifact keeps the last {len(tail)}]\n".encode()
+                  path.write_bytes(head + tail)
+              except OSError as error:
+                  log_warning("cap", path, error)
 
 
           def one_line(text):
@@ -568,10 +573,25 @@ jobs:
               return " ".join(str(text).splitlines()).replace("::", ": ")
 
 
+          def log_warning(action, path, error):
+              print(f"Could not {action} {one_line(path.relative_to(check))}: {error.strerror}")
+
+
           def tail_lines(path):
-              if path is None or not path.is_file() or path.is_symlink():
+              if path is None:
                   return []
-              return path.read_text(encoding="utf-8", errors="replace").splitlines()[-SHOWN:]
+              try:
+                  info = path.lstat()
+                  if not stat.S_ISREG(info.st_mode):
+                      return []
+                  with path.open("rb") as f:
+                      f.seek(max(0, info.st_size - KEEP))
+                      return f.read(KEEP).decode("utf-8", errors="replace").splitlines()[-SHOWN:]
+              except FileNotFoundError:
+                  return []  # a command may write only one stream
+              except OSError as error:
+                  log_warning("read", path, error)
+                  return []
 
 
           def diagnostic(lines):
@@ -614,14 +634,13 @@ jobs:
               """(name, stderr file, stdout file) of each failing command, or of every non-empty stderr file."""
               return list(failed_commands(grade_dir, grade)) or [
                   (p.name, p, None) for p in sorted(grade_dir.glob("*.err"))
-                  if p.is_file() and not p.is_symlink() and p.stat().st_size
               ]
 
 
           def read_record(path):
-              if path.is_symlink() or not path.is_file():
-                  return {}
               try:
+                  if not stat.S_ISREG(path.lstat().st_mode):
+                      return {}
                   record = json.loads(path.read_text(encoding="utf-8"))
               except (OSError, ValueError, RecursionError):
                   return {}
@@ -673,6 +692,8 @@ jobs:
               for name, err, out in sources(grade_dir, grade):
                   label = one_line(f"{grade_dir.name}: {name}")
                   stderr, stdout = tail_lines(err), tail_lines(out)
+                  if out is None and not stderr:
+                      continue
                   for stream, lines in (("stderr", stderr), ("stdout", stdout)):
                       if lines:
                           print_stream(label, stream, lines)

@@ -165,6 +165,43 @@ def test_uploaded_logs_are_capped_even_if_the_grade_is_unavailable(tmp_path, gra
         assert log.read_bytes().endswith(b"FINAL LINE\n")
 
 
+def test_a_read_only_oversized_log_does_not_stop_the_check(tmp_path):
+    check = tmp_path / "runner" / "repo-check" / "check"
+    oracle = _grade(check, "build__oracle", passed=True)
+    oversized = "x" * (3 * KEEP) + "ERROR: final failure\n"
+    extra, other = oracle / "extra.log", oracle / "other.log"
+    extra.write_text(oversized, encoding="utf-8")
+    other.write_text(oversized, encoding="utf-8")
+    extra.chmod(0o444)
+    if os.access(extra, os.W_OK):
+        pytest.skip("this user can write to read-only files")
+
+    result, summary, _ = _run(tmp_path)
+
+    assert "extra.log" in result.stdout
+    assert summary == ""
+    assert extra.read_text(encoding="utf-8") == oversized
+    assert other.stat().st_size < KEEP + 200
+
+
+def test_an_inaccessible_check_directory_does_not_stop_other_checks(tmp_path):
+    check = tmp_path / "runner" / "repo-check" / "check"
+    blocked = _grade(check, "aaaa__oracle", passed=False)
+    oracle = _grade(check, "build__oracle", passed=False)
+    (oracle / "grade.err").write_text("ERROR: usable grade log\n", encoding="utf-8")
+    blocked.chmod(0o000)
+    try:
+        if os.access(blocked, os.X_OK):
+            pytest.skip("this user can bypass directory permissions")
+
+        result, summary, _ = _run(tmp_path)
+
+        assert "aaaa__oracle" in result.stdout
+        assert "ERROR: usable grade log" in result.stdout and "ERROR: usable grade log" in summary
+    finally:
+        blocked.chmod(0o700)
+
+
 @pytest.mark.outcome("cjm-repo-eval-workflow")
 def test_a_failing_grade_without_commands_shows_its_non_empty_stderr_files(tmp_path):
     check = tmp_path / "runner" / "repo-check" / "check"
@@ -307,6 +344,26 @@ def test_the_command_shows_both_streams_and_summarizes_the_failure_once(tmp_path
     assert "line 251\n" in result.stdout and "line 250\n" not in result.stdout
     assert summary.count("`build__oracle` failed at `build-release`:") == 1
     assert "FAILED: missing target" in summary
+
+
+def test_an_unreadable_stream_leaves_a_bounded_tail_from_the_other_stream(tmp_path):
+    check = tmp_path / "runner" / "repo-check" / "check"
+    oracle = _grade(check, "build__oracle", passed=False, commands=[_failed()])
+    (oracle / "commands").mkdir()
+    err, out = oracle / "commands" / "commands-0.err", oracle / "commands" / "commands-0.out"
+    err.write_text("cannot read this\n", encoding="utf-8")
+    out.write_text("should not appear " + "x" * (3 * KEEP) + "FAILED: final failure\n", encoding="utf-8")
+    err.chmod(0o000)
+    out.chmod(0o444)
+    if os.access(err, os.R_OK) or os.access(out, os.W_OK):
+        pytest.skip("this user can bypass file permissions")
+
+    result, summary, _ = _run(tmp_path)
+
+    assert "commands-0.err" in result.stdout
+    assert "cannot read this" not in result.stdout and "should not appear" not in result.stdout
+    assert len(result.stdout) < KEEP + 1024
+    assert "FAILED: final failure" in result.stdout and "FAILED: final failure" in summary
 
 
 @pytest.mark.outcome("cjm-repo-eval-workflow")
