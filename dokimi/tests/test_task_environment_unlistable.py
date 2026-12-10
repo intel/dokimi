@@ -18,7 +18,7 @@ from dokimi.harnesses import TaskSuiteRunner, load_task
 from dokimi.harnesses.registry import create_harness
 from dokimi.harnesses.task_image import upload_environment
 from tests.test_harbor_docker_image import _daemon, _task
-from tests.unlistable_dir import unlistable
+from tests.unlistable_dir import unlistable, unsearchable
 
 
 def _message(env):
@@ -42,16 +42,46 @@ def test_upload_environment_raises_that_error_before_any_docker_call(tmp_path):
     assert calls == []
 
 
-def test_a_docker_run_records_the_cell_error_and_still_removes_the_container(tmp_path):
+@pytest.mark.parametrize("guard", [unlistable, unsearchable], ids=["mode-111", "mode-000"])
+def test_a_docker_run_records_the_cell_error_before_any_pull_build_or_container(tmp_path, guard):
     path = _task(tmp_path)
     cli = _daemon()
-    with unlistable(path / "environment"):
+    with guard(path / "environment"):
         row = TaskSuiteRunner(tasks=[load_task(path)], harnesses=["docker-oracle"], output_root=tmp_path / "runs",
                               runner=cli).run()["results"][0]
     assert row["reward"] is None
     assert row["metrics"]["error"] == f"ValueError: {_message(path / 'environment')}"
-    run = next(i for i, a in enumerate(cli.args) if a[0] == "run")
-    assert ["rm", "-f", cli.args[run][cli.args[run].index("--name") + 1]] in cli.args[run + 1:]
+    assert not [a for a in cli.args if a[0] in ("pull", "build", "run", "rm", "create", "start", "cp")]
+
+
+@pytest.mark.parametrize("mode", ["docker-null", "docker-probe"])
+def test_the_probe_and_null_modes_refuse_an_unlistable_environment_dir_before_docker_too(tmp_path, mode):
+    path = _task(tmp_path)
+    cli = _daemon()
+    with unlistable(path / "environment"):
+        row = TaskSuiteRunner(tasks=[load_task(path)], harnesses=[mode], output_root=tmp_path / "runs",
+                              runner=cli).run()["results"][0]
+    assert row["metrics"]["error"] == f"ValueError: {_message(path / 'environment')}"
+    assert not [a for a in cli.args if a[0] in ("pull", "build", "run")]
+
+
+def test_a_task_with_a_dockerfile_is_built_though_its_environment_dir_cannot_be_listed(tmp_path):
+    path = _task(tmp_path, image=None, dockerfile=True)
+    cli = _daemon()
+    with unlistable(path / "environment"):
+        assert load_task(path).environment_upload is None
+        TaskSuiteRunner(tasks=[load_task(path)], harnesses=["docker-oracle"], output_root=tmp_path / "runs",
+                        runner=cli).run()
+    assert [a for a in cli.args if a[0] == "build"]
+
+
+def test_a_nested_unlistable_subdirectory_is_not_read_by_the_early_check(tmp_path):
+    path = _task(tmp_path, env_files=("sub/a.txt",))
+    with unlistable(path / "environment" / "sub"):
+        assert load_task(path).environment_upload == path / "environment"
+        cli = _daemon()
+        create_harness("docker-oracle", runner=cli).run(load_task(path), output_dir=tmp_path / "out")
+    assert [a for a in cli.args if a[0] == "run"]
 
 
 def test_an_environment_dir_with_files_is_still_uploaded_and_an_empty_or_absent_one_is_not(tmp_path):
