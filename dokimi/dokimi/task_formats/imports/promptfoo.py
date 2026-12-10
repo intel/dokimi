@@ -31,6 +31,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
+from dokimi.files import InputError
 from dokimi.task_formats.configs import PROMPTFOO_CODE_SUFFIXES
 from dokimi.task_formats.imports.common import (
     Imported, as_list, judge, match, question, render_chat, render_template, unsupported,
@@ -73,6 +74,8 @@ def _code_config(path: Path) -> Any:
             raise ValueError(f"{path}: node could not read the config: {named.group(0) if named else 'no error text'}")
         try:
             return json.loads(out.read_text(encoding="utf-8"))
+        except RecursionError as exc:  # a config nested past the parser's limit: named, not a traceback
+            raise InputError(f"{path}: node wrote a config nested too deeply to read") from exc
         except (OSError, ValueError) as exc:
             raise ValueError(f"{path}: node wrote no JSON for the config ({exc})") from exc
 

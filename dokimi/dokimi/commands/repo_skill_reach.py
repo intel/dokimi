@@ -178,8 +178,12 @@ def _refuse_what_a_run_would_refuse(args: argparse.Namespace, profile, selected:
     if args.work_dir and not Path(args.work_dir).is_dir():
         raise SkillReachError(f"--work-dir {args.work_dir} is not a directory")
     # run_skill_reach checks a fixture under a temp dir made inside --work-dir: the same ancestors as this path
-    check_skill_ancestors(Path(args.work_dir or tempfile.gettempdir()).resolve() / "_", profile.guidance_names)
-    if args.dry_run:
+    parent = Path(args.work_dir or tempfile.gettempdir()).resolve()
+    check_skill_ancestors(parent / "_", profile.guidance_names)
+    if args.dry_run:  # a run refuses a work dir its config files cannot hold after its version command
+        from dokimi.repos.runner import host_config_values
+
+        profile.check_config_values(host_config_values(parent / "skill-reach-x" / "cfg-version"))
         return
     existing = Path(args.out) / "skill-traces"
     while not existing.exists() and existing != existing.parent:

@@ -298,6 +298,7 @@ def _topics_cache_dir(tmp_path, monkeypatch, doc_source: str) -> Path:
     """The ``cache_dir`` the pipeline's question step hands the topic extractor for ``doc_source``."""
     import dokimi.questions as questions
     from dokimi.orchestrator.pipeline import EvaluationPipeline
+    from dokimi.orchestrator.pipeline_settings import EvaluationSettings
     from dokimi.registry import ProductRegistry
 
     seen = {}
@@ -320,8 +321,8 @@ def _topics_cache_dir(tmp_path, monkeypatch, doc_source: str) -> Path:
     registry_path = tmp_path / "products.yaml"
     registry_path.write_text("products:\n  my_lib:\n    name: My Lib\n    description: d\n    context7_id: org/lib\n",
                              encoding="utf-8")
-    pipeline = EvaluationPipeline(product="My Lib", description="d", product_key="my_lib", output_dir=tmp_path / "run",
-                                  registry=ProductRegistry(path=registry_path), doc_source=doc_source)
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(product="My Lib", description="d", product_key="my_lib", output_dir=tmp_path / "run",
+                                  registry=ProductRegistry(path=registry_path), doc_source=doc_source))
     with pytest.raises(_StopHere):
         pipeline._generate_questions({})
     return seen["cache_dir"]

@@ -43,6 +43,8 @@ def _tokens(
     its comma is the value's). ``raw`` is ``rest`` before folding, of the same length: each character the lexer keeps
     in a word is tracked to its place in ``raw``, so a quote, an escape or a separator that folding made does not
     shift the words (#1303). Without ``raw`` the word is its own spelling."""
+    # a ``<placeholder>/`` path is one word: its ``<`` and ``>`` are not redirects (same length, so ``raw`` still lines up)
+    rest = re.sub(r"(?<!\S)<[A-Za-z][\w-]*>(?=/)", lambda m: "_" * len(m.group()), rest)
     tracked = raw is not None and len(raw) == len(rest) <= HALF * HALF
     # a private-use character of the text is encoded like any other, so it never reads as a placeholder
     text = "".join(

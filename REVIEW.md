@@ -65,6 +65,9 @@ review.
   forwards calls.
 - Code nobody asked for: an option or case the issue and docs do not name, a
   stub or placeholder return, scaffolding left half-done.
+- A new comparison of a number with a threshold that decides a verdict, an exit
+  code, a pass flag or a spend stop, with no entry in `tests/gate_registry.py`:
+  a NaN passes it unless it is written so that a NaN fails.
 
 ## How to raise a finding
 

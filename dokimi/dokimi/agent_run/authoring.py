@@ -10,6 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from dokimi.eval_coverage import LabelledEval, coverage_report
+from dokimi.files import InputError
+
+from .scoring import GROUP_WEIGHTS
 
 _STUB = '''# Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
@@ -31,8 +34,15 @@ def propose(graph: dict[str, Any], evals: list[LabelledEval], out: Path, group: 
             value.encode("utf-8", "strict")
         except UnicodeEncodeError:
             raise ValueError(f"{value!r} is not valid UTF-8 text; task.toml cannot hold it") from None
+    if group not in GROUP_WEIGHTS:
+        raise InputError(f"group {group!r} is not a Usage group; use one of {', '.join(GROUP_WEIGHTS.keys())}")
     out.mkdir(parents=True, exist_ok=False)
     return [_draft(node, out / f"usage-{index:03d}", group) for index, node in enumerate(nodes, 1)]
+
+
+def _toml_string(value: str) -> str:
+    """A TOML basic string: JSON's escapes, plus DEL, which JSON writes raw and TOML refuses."""
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def _draft(node: dict[str, Any], task: Path, group: str) -> dict[str, str]:
@@ -45,9 +55,9 @@ def _draft(node: dict[str, Any], task: Path, group: str) -> dict[str, str]:
     (task / "instruction.md").write_text(
         f"Use the product to address this customer need.\n\n{node['text']}\n", encoding="utf-8", errors="replace",
     )
-    node_id = json.dumps(node["id"], ensure_ascii=False)
+    node_id = _toml_string(node["id"])
     (task / "task.toml").write_text(
-        f'[metadata]\nsource = "synthetic"\nusage_group = "{group}"\nneeds = [{node_id}]\n'
+        f'[metadata]\nsource = "synthetic"\nusage_group = {_toml_string(group)}\nneeds = [{node_id}]\n'
         '[verifier]\nhost_command = ["{python}", "{checker}"]\n', encoding="utf-8", errors="replace",
     )
     (task / "check.py").write_text(_STUB, encoding="utf-8", errors="replace")

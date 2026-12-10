@@ -276,6 +276,7 @@ def _topics_dir(monkeypatch, doc_source: str) -> Path:
     """The cache directory the question step hands the topics extractor for ``doc_source``."""
     import dokimi.questions as questions
     from dokimi.orchestrator.pipeline import EvaluationPipeline
+    from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 
     seen = {}
 
@@ -288,8 +289,8 @@ def _topics_dir(monkeypatch, doc_source: str) -> Path:
 
     monkeypatch.setattr("dokimi.orchestrator.pipeline.create_doc_source_client", lambda source: object())
     monkeypatch.setattr(questions, "RagasSeedExtractor", _Extractor)
-    pipeline = EvaluationPipeline(product="P", description="d", output_dir=Path("run"), doc_source=doc_source,
-                                  context7_id="org/x")
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(product="P", description="d", output_dir=Path("run"), doc_source=doc_source,
+                                  context7_id="org/x"))
     with pytest.raises(_Stop):
         pipeline._generate_questions({})
     return seen["dir"]

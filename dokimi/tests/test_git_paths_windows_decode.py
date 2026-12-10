@@ -91,7 +91,7 @@ def colliding_repo(tmp_path) -> Path:
 
 
 def test_a_name_that_collides_after_replacement_does_not_set_the_mode_of_a_real_file(colliding_repo, windows_decoding):
-    assert digest._tracked_modes(colliding_repo, ".") == {REPLACED: False}
+    assert digest.tracked_modes(colliding_repo, ".") == {REPLACED: False}
 
 
 def test_the_digest_ignores_the_mode_of_a_name_that_collides_after_replacement(colliding_repo, windows_decoding):
@@ -170,7 +170,7 @@ def test_the_index_readers_skip_a_name_that_is_not_utf8(windows_decoding):
 
 
 def test_tracked_modes_keeps_a_path_that_is_not_utf8(repo, windows_decoding):
-    assert digest._tracked_modes(repo, ".") == {"skill/SKILL.md": False}
+    assert digest.tracked_modes(repo, ".") == {"skill/SKILL.md": False}
 
 
 def test_catalog_paths_report_a_path_that_is_not_utf8(repo, windows_decoding):
@@ -262,7 +262,7 @@ def test_tracked_modes_keeps_the_mode_of_a_name_with_an_encoded_surrogate(tmp_pa
     root.mkdir()
     _git(root, "init", "-q")
     _index_entry(root, "100755", b"skill/\xed\xa0\x80.sh")
-    assert digest._tracked_modes(root, ".") == {"skill/\ud800.sh": True}
+    assert digest.tracked_modes(root, ".") == {"skill/\ud800.sh": True}
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX keeps the byte; Windows replaces it")

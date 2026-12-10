@@ -12,7 +12,7 @@ from __future__ import annotations
 import argparse
 import math
 
-__all__ = ["non_negative_int", "positive_fraction", "positive_int", "positive_usd", "unit_interval"]
+__all__ = ["docker_cpus", "non_negative_int", "positive_fraction", "positive_int", "positive_usd", "unit_interval"]
 
 
 def _int_at_least(value: str, least: int) -> int:
@@ -45,6 +45,18 @@ def positive_usd(value: str) -> float:
     if not math.isfinite(usd) or usd <= 0:
         raise refused
     return usd
+
+
+def docker_cpus(value: str) -> float:
+    """A finite Docker CPU quota of at least 0.01."""
+    refused = argparse.ArgumentTypeError(f"must be finite and at least 0.01, got {value!r}")
+    try:
+        cpus = float(value)
+    except ValueError:
+        raise refused from None
+    if not math.isfinite(cpus) or cpus < 0.01:
+        raise refused
+    return cpus
 
 
 def positive_fraction(value: str) -> float:
