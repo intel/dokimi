@@ -72,6 +72,21 @@ def refuse_out_dir_in_a_run(out_dir: Path | str, name: str | None) -> None:
                          "run's files: give a directory outside every run directory (docs/run-directories.md)")
 
 
+def refuse_shared_cell_dirs(keys: list[str]) -> None:
+    """Each target of a batch writes to ``<key>/`` of the run directory under its file-safe name: two keys of one
+    name (``foo+bar`` and ``foo-bar``, or two in another case, one directory on a case-insensitive file system)
+    would write over each other's files.
+
+    Raises:
+        InputError: two keys share a directory name.
+    """
+    seen: dict[str, str] = {}
+    for key in keys:
+        if (other := seen.setdefault(safe_file_name(key).casefold(), key)) != key:
+            raise InputError(f"targets {other!r} and {key!r} would share the directory {safe_file_name(key)}/ of "
+                             "the run directory: run them in separate batches")
+
+
 def plan(targets: list[Target], *, model: str, judge: str, reps: int = 1) -> dict[str, Any]:
     """The plan.v1 of a run: the baseline and docs cells of every target and rep, in the order they run.
 

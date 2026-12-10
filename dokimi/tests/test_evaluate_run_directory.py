@@ -395,3 +395,18 @@ def test_an_out_dir_whose_pipeline_subdirectory_is_a_run_is_refused(offline, mon
     assert "is in a run directory" in capsys.readouterr().err
     assert not (offline / "runs").exists()
     assert sorted(p.name for p in (offline / "work" / sub).iterdir()) == before
+
+
+def test_a_batch_of_two_libraries_with_one_directory_name_is_refused(offline, monkeypatch, capsys):
+    """`foo+bar` and `foo-bar` would both write to foo-bar/ of the run directory, one over the other: the batch is
+    refused (exit 2) before a run directory opens."""
+    (offline / "clash.yaml").write_text("products:\n  foo+bar:\n    name: A\n    description: d\n"
+                                        "  foo-bar:\n    name: B\n    description: d\n", encoding="utf-8")
+    monkeypatch.setenv("DOKIMI_RUN_ID", "clash")
+    with pytest.raises(SystemExit) as exit_:
+        _main(monkeypatch, "benchmark", "batch", "--registry", "clash.yaml", "--libraries", "foo+bar,foo-bar",
+              "--out-dir", "work")
+
+    assert exit_.value.code == 2
+    assert "'foo+bar' and 'foo-bar' would share the directory foo-bar/" in capsys.readouterr().err
+    assert not (offline / "runs").exists() and not (offline / "work").exists()

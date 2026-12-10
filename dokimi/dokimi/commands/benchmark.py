@@ -539,7 +539,7 @@ def _run_reps(entry, args: argparse.Namespace, registry, cells, output_dir: str,
 
 def cmd_benchmark_batch(args: argparse.Namespace) -> None:
     """Run evaluation pipeline for multiple registered libraries, in one run directory."""
-    from dokimi.commands.pipeline_run import refuse_out_dir_in_a_run
+    from dokimi.commands.pipeline_run import refuse_out_dir_in_a_run, refuse_shared_cell_dirs
 
     _refuse_judge_sampling(args)
     registry = load_registry(args)
@@ -562,6 +562,7 @@ def cmd_benchmark_batch(args: argparse.Namespace) -> None:
 
     if not entries:
         raise InputError("No libraries to run.")
+    refuse_shared_cell_dirs([entry.key for entry in entries])
 
     _refuse_missing_credentials(args)
     for entry in entries:
