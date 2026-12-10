@@ -374,7 +374,6 @@ def test_a_blank_product_is_refused_before_the_run(offline, monkeypatch, capsys,
     assert not (offline / "work").exists() and not (offline / "runs").exists()
 
 
-
 @pytest.mark.parametrize("sub", ["eval", "reports"])
 def test_an_out_dir_whose_pipeline_subdirectory_is_a_run_is_refused(offline, monkeypatch, capsys, sub):
     """The pipeline writes <out-dir>/eval/<key>.json and <out-dir>/reports/<key>.md: a run directory there would
