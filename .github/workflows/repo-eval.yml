@@ -525,8 +525,7 @@ jobs:
               for p in r["problems"]:
                   print(f"- problem: {p}")
           PY
-      # Keeps the tail of each command log for the artifact, and shows the output of each failing grade: the stderr
-      # of its failing commands in a group of the job log, and one line in the summary. A grade that passes is silent.
+      # Keeps the tail of each uploaded log and shows diagnostics for failing check steps.
       - name: Command output
         if: ${{ always() }}
         run: |
@@ -618,14 +617,42 @@ jobs:
               return record if isinstance(record, dict) else {}
 
 
+          def failed_check_dirs():
+              tasks = read_record(check / "check.json").get("tasks")
+              if not isinstance(tasks, list):
+                  return None
+              failed = set()
+              for task in tasks:
+                  if not isinstance(task, dict) or not isinstance(task.get("task"), str):
+                      continue
+                  problems = task.get("problems")
+                  if not isinstance(problems, list):
+                      continue
+                  # selfcheck records the problems for each stage, including the null and score-only
+                  # expectations. The raw grade's pass field does not capture those or custom gates.
+                  for problem in problems:
+                      if not isinstance(problem, str):
+                          continue
+                      if problem.startswith("null:"):
+                          failed.add(f"{task['task']}__null")
+                      if problem.startswith(("oracle:", "oracle exited ", "oracle timed out;")):
+                          failed.add(f"{task['task']}__oracle")
+              return failed
+
+
           grade_dirs = [p for p in sorted(check.glob("*")) if p.is_dir() and not p.is_symlink()]
           for grade_dir in grade_dirs:
               for log in logs_of(grade_dir):
                   keep_tail(log)
 
+          failed = failed_check_dirs()
           for grade_dir in grade_dirs:
               grade = read_record(grade_dir / "grade.json")
-              if not grade or grade.get("pass") is True:
+              if failed is None:
+                  # An interrupted check may still have left a grade without a check report.
+                  if not grade or grade.get("pass") is True:
+                      continue
+              elif grade_dir.name not in failed:
                   continue
               for name, err, out in sources(grade_dir, grade):
                   lines = tail_lines(err) or tail_lines(out)

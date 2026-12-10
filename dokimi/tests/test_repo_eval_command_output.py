@@ -59,6 +59,11 @@ def _failed(rc: int = 1) -> dict[str, Any]:
     return {"name": "build-release", "argv": ["bazel", "build", "//:release"], "rc": rc, "timed_out": False}
 
 
+def _check_report(check: Path, kind: str, problems: list[str], **outcome: Any) -> None:
+    record = {"task": "build", "verdict": "broken" if problems else "ok", "problems": problems, kind: outcome}
+    (check / "check.json").write_text(json.dumps({"tasks": [record]}), encoding="utf-8")
+
+
 def _run(tmp_path: Path) -> tuple[subprocess.CompletedProcess, str, Path]:
     temp = tmp_path / "runner"
     summary = tmp_path / "summary.md"
@@ -196,6 +201,56 @@ def test_non_command_records_fall_back_to_grade_stderr(tmp_path, grader, run):
     assert "::group::build__oracle: grade.err" in result.stdout
     assert "ERROR: custom grader details" in result.stdout
     assert "ERROR: custom grader details" in summary
+
+
+def test_the_actual_strict_gate_failure_shows_the_failed_regression(tmp_path):
+    check = tmp_path / "runner" / "repo-check" / "check"
+    oracle = _grade(check, "build__oracle", passed=True, commands=[_failed(rc=0)])
+    grade_path = oracle / "grade.json"
+    grade = json.loads(grade_path.read_text(encoding="utf-8"))
+    grade["metrics"]["strict_pass"] = False
+    grade["details"]["run"]["regression"] = [{**_failed(), "name": "run-regression"}]
+    grade_path.write_text(json.dumps(grade), encoding="utf-8")
+    (oracle / "commands").mkdir()
+    (oracle / "commands" / "regression-0.err").write_text("ERROR: regression failed\n", encoding="utf-8")
+    _check_report(check, "oracle", ["oracle: the reference solution does not pass the gate"],
+                  status="graded", success=False, score=None, score_only=False, **{"pass": True})
+
+    result, summary, _ = _run(tmp_path)
+
+    assert "::group::build__oracle: run-regression" in result.stdout
+    assert "`build__oracle` failed at `run-regression`: ERROR: regression failed" in summary
+
+
+@pytest.mark.parametrize(
+    ("kind", "passed", "success", "score"),
+    [("null", False, False, None), ("null", None, None, 0.5), ("oracle", None, None, 1.0),
+     ("oracle", False, True, None)],
+    ids=["expected-null-failure", "null-below-max", "oracle-at-max", "oracle-alternate-gate"],
+)
+def test_successful_check_steps_are_silent_using_the_recorded_verdict(tmp_path, kind, passed, success, score):
+    check = tmp_path / "runner" / "repo-check" / "check"
+    grade_dir = _grade(check, f"build__{kind}", passed=passed)
+    (grade_dir / "grade.err").write_text("unneeded grading noise\n", encoding="utf-8")
+    _check_report(check, kind, [], status="graded", success=success, score=score, score_only=passed is None,
+                  **{"pass": passed})
+
+    result, summary, _ = _run(tmp_path)
+
+    assert result.stdout == "" and summary == ""
+
+
+def test_a_null_grade_reaching_score_max_shows_its_diagnostics(tmp_path):
+    check = tmp_path / "runner" / "repo-check" / "check"
+    null = _grade(check, "build__null", passed=None)
+    (null / "grade.err").write_text("ERROR: unexpected null score\n", encoding="utf-8")
+    _check_report(check, "null", ["null: the untouched workspace reaches score.max 1.0"],
+                  status="graded", success=None, score=1.0, score_only=True, **{"pass": None})
+
+    result, summary, _ = _run(tmp_path)
+
+    assert "ERROR: unexpected null score" in result.stdout
+    assert "ERROR: unexpected null score" in summary
 
 
 @pytest.mark.outcome("cjm-repo-eval-workflow")
