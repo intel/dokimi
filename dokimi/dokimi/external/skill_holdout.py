@@ -127,8 +127,8 @@ class Holdout:
         frozen = (
             "\n## Held-out evaluation\n\n"
             f"- Question set SHA-256 (normalized records): `{digest_text(json.dumps(cases, sort_keys=True))}`\n"
-            f"- Seed bundle SHA-256: `{tree_digest(seed, strict=True, tracked={})}`\n"
-            f"- Draft bundle SHA-256: `{tree_digest(draft, strict=True, tracked={})}`\n"
+            f"- Seed bundle SHA-256: `{tree_digest(seed, tracked={})}`\n"
+            f"- Draft bundle SHA-256: `{tree_digest(draft, tracked={})}`\n"
             f"- Models: `{self.arms.provider}/{self.arms.model}` answerer, "
             f"`{self.arms.judge_provider}/{self.arms.judge_model}` judge\n"
         )
