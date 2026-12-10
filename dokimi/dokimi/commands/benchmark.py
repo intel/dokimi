@@ -461,8 +461,9 @@ def _benchmark_run(args: argparse.Namespace, targets: list, reps: int = 1) -> It
 
     with open_run(runs_root().path, name=getattr(args, "run_name", None)) as run:
         print(f"Run directory: {run.path}")
-        run.write_plan(plan(targets, model=args.model, judge=f"{args.judge_provider}/{args.judge_model}", reps=reps))
-        yield PipelineRun(run, model=args.model)
+        model = f"{args.provider}/{args.model}"  # as the judge: one model on two providers is two cells
+        run.write_plan(plan(targets, model=model, judge=f"{args.judge_provider}/{args.judge_model}", reps=reps))
+        yield PipelineRun(run, model=model)
 
 
 def _target(entry, args: argparse.Namespace, questions_from=None):

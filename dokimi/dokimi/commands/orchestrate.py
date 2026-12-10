@@ -101,10 +101,10 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
     target = pipeline_run.Target(args.product, getattr(args, "doc_source", "context7"), args.custom_questions)
     with open_run(runs_root().path, name=getattr(args, "run_name", None)) as run:
         print(f"Run directory: {run.path}")
-        run.write_plan(pipeline_run.plan([target], model=args.model,
-                                         judge=f"{args.judge_provider}/{args.judge_model}"))
+        model = f"{args.provider}/{args.model}"  # as the judge: one model on two providers is two cells
+        run.write_plan(pipeline_run.plan([target], model=model, judge=f"{args.judge_provider}/{args.judge_model}"))
         cell.dest = run.path
-        _run_pipeline(pipeline, pipeline_run.PipelineRun(run, model=args.model), cell, args.product)
+        _run_pipeline(pipeline, pipeline_run.PipelineRun(run, model=model), cell, args.product)
 
 
 def _run_pipeline(pipeline, cells, cell, product: str) -> None:

@@ -208,7 +208,9 @@ make one directory name (`foo+bar` and `foo-bar`: other characters than letters,
 digits, `-`, `_` and `.` become `-`) are refused (exit 2) before the run.
 
 A planned cell is one arm, `baseline` or `docs`, of one pipeline run: one
-target (task: the `--product` or registry key) and rep. A pipeline run has
+target (task: the `--product` or registry key) and rep; its model is
+`PROVIDER/MODEL` of `--model`, as the grader is of `--judge`, so one model on
+two providers makes two plans. A pipeline run has
 scores and no verdict, so both cells of one that ends are `inconclusive`, their
 detail the arm's average score; both are `infra_error` when it raises an
 error. `evaluate` then exits 1, `benchmark batch` goes on to the next library
