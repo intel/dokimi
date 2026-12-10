@@ -1203,8 +1203,9 @@ python cli.py tasks run --tasks <task-name> \
   or `reward.json` is errored and a non-zero exit scores 0.0. A terminal-bench
   v1 verifier keeps its pytest summary as the verdict. As in Harbor 0.24.0, a
   `reward.json` is read when there is one, else `reward.txt`; it is a JSON
-  object of numbers, and the reward is its `reward` key, or its only key (the
-  other keys are copied into `metrics.verifier_scores` and remain in the raw file). A `docker-*` `reward.txt`
+  object of finite numbers and optional boolean flags. The score is its numeric
+  `reward` key or its only key. Additional numeric scores are copied into
+  `metrics.verifier_scores`. Boolean flags remain in the raw file. A `docker-*` `reward.txt`
   with no number between 0 and 1 in it (`PASS`, empty, `75`), a `reward.json`
   that is not such an object or whose reward is not between 0 and 1, or a
   `docker cp` of either that fails or times out, errors the cell. Either file

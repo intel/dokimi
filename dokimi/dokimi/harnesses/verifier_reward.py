@@ -5,8 +5,8 @@
 
 Harbor's rules, as of Harbor 0.24.0 (``harbor/verifier/verifier.py``, ``Verifier.verify``):
 ``reward.json`` is read when it exists, else ``reward.txt``. ``reward.json`` is a JSON object
-whose values are all finite numbers, one per named reward; the trial's reward is its
-``reward`` key, or its only key (``harbor/cli/jobs.py`` ``_primary_reward``,
+whose values are finite numbers or auxiliary boolean flags; the trial's numeric reward is
+its ``reward`` key, or its only key (``harbor/cli/jobs.py`` ``_primary_reward``,
 ``harbor/metrics/base.py`` ``aggregate_reward_dicts``). A reward outside [0, 1] is no reward
 here, as in a Harbor trial file (:func:`dokimi.harnesses.command._harbor_reward`).
 """
@@ -61,16 +61,9 @@ def primary_reward(rewards: Mapping[str, Any]) -> Any:
     return next(iter(rewards.values())) if len(rewards) == 1 else None
 
 
-def _unique_rewards(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    rewards = dict(pairs)
-    if len(rewards) != len(pairs):
-        raise ValueError("duplicate reward name")
-    return rewards
-
-
 def _json_reward(text: str, scores: dict[str, float] | None) -> float:
     try:
-        rewards = json.loads(text, object_pairs_hook=_unique_rewards)
+        rewards = json.loads(text)
     except (ValueError, RecursionError) as exc:
         raise ValueError(f"is not JSON ({exc})") from None
     if not isinstance(rewards, dict):
@@ -80,14 +73,14 @@ def _json_reward(text: str, scores: dict[str, float] | None) -> float:
     if isinstance(value, bool):
         raise ValueError(f"has a reward that is not between 0 and 1: {value!r}")
     for key, number in rewards.items():
-        if not is_finite(number):
+        if not isinstance(number, bool) and not is_finite(number):
             raise ValueError(f"has a reward {key!r} that is not a finite number: {number!r}")
     if value is None:
         raise ValueError(f"has no 'reward' key among {len(rewards)} rewards")
     if not 0.0 <= value <= 1.0:
         raise ValueError(f"has a reward that is not between 0 and 1: {value!r}")
     if scores is not None:
-        scores.update((key, number) for key, number in rewards.items() if key != "reward")
+        scores.update((key, number) for key, number in rewards.items() if key != "reward" and not isinstance(number, bool))
     return float(value)
 
 

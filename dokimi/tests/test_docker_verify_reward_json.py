@@ -84,13 +84,19 @@ def test_a_reward_json_with_one_key_of_another_name_is_that_reward(tmp_path):
     assert _verify(tmp_path, DockerCLI(reward=None, reward_json='{"accuracy": 1}')) == 1.0
 
 
+def test_auxiliary_booleans_and_duplicate_keys_keep_the_existing_json_verdict(tmp_path):
+    cli = DockerCLI(reward=None, reward_json='{"reward": 0, "reward": 1, "all_passed": true, "count": 2}')
+    result = DockerSolverHarness(harness_id="docker-oracle", mode="oracle", runner=cli).run(
+        load_task(_harbor(tmp_path)), output_dir=tmp_path / "out")
+    assert result.reward == 1
+    assert result.metrics["verifier_scores"] == {"count": 2}
+
+
 def test_reward_txt_alone_is_read_as_before(tmp_path):
     assert _verify(tmp_path, DockerCLI(reward="0.75\n")) == 0.75
 
 
 @pytest.mark.parametrize(("text", "why"), [
-    ('{"reward": 0, "n": true}', "'n' that is not a finite number"),
-    ('{"reward": 0, "n": 1, "n": 2}', "duplicate reward name"),
     ('{"reward": 0, "n": Infinity}', "'n' that is not a finite number"),
     ("", "is not JSON"),
     ("reward: 0.5", "is not JSON"),
