@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from dokimi.harnesses.agent_sandbox import _can_unlock
 from dokimi.repos import WorkTree, load_manifest
 from dokimi.repos.harness_profile import load_profile
 from dokimi.repos.reach import SeededFile, _shadowed, run_reach
@@ -22,7 +23,9 @@ pytestmark = pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0 
                                 reason="a directory at mode 0 is listable by root, and by Windows")
 
 #: Each case: what the agent leaves in its working directory (and where the shadow file's directory is).
-MODES = [0o000, 0o111, 0o555, "readonly-file"]
+_UNLOCK = pytest.mark.skipif(not _can_unlock(), reason="the repair needs O_NOFOLLOW, O_DIRECTORY and /proc/self/fd")
+MODES = [pytest.param(0o000, id="0o000", marks=_UNLOCK), pytest.param(0o111, id="0o111", marks=_UNLOCK),
+         pytest.param(0o555, id="0o555", marks=_UNLOCK), pytest.param("readonly-file", id="readonly-file")]
 
 #: Answers NONE after leaving ``locked/deep/f`` (the two directories at the mode in FAKE_LOCK) in its cwd and,
 #: when FAKE_LOCK is ``readonly-file``, ``locked/f`` at 0o444 in a writable directory.
@@ -75,7 +78,7 @@ def _mode_text(mode: int | str) -> str:
     return mode if isinstance(mode, str) else format(mode, "o")
 
 
-@pytest.mark.parametrize("mode", MODES, ids=["0o000", "0o111", "0o555", "readonly-file"])
+@pytest.mark.parametrize("mode", MODES)
 def test_reach_removes_a_probe_base_the_agent_left_unlistable(tmp_path, monkeypatch, mode):
     monkeypatch.setenv("FAKE_LOCK", _mode_text(mode))
     root = tmp_path / "repo"
@@ -96,7 +99,7 @@ def test_reach_removes_a_probe_base_the_agent_left_unlistable(tmp_path, monkeypa
     assert list(work.iterdir()) == []
 
 
-@pytest.mark.parametrize("mode", MODES, ids=["0o000", "0o111", "0o555", "readonly-file"])
+@pytest.mark.parametrize("mode", MODES)
 def test_skill_reach_removes_a_probe_base_the_agent_left_unlistable(tmp_path, monkeypatch, mode):
     from dokimi.repos import skill_reach
     monkeypatch.setenv("FAKE_LOCK", _mode_text(mode))
@@ -110,7 +113,7 @@ def test_skill_reach_removes_a_probe_base_the_agent_left_unlistable(tmp_path, mo
     assert list(work.iterdir()) == []
 
 
-@pytest.mark.parametrize("mode", MODES, ids=["0o000", "0o111", "0o555", "readonly-file"])
+@pytest.mark.parametrize("mode", MODES)
 def test_reach_removes_the_shadow_directory_the_agent_left_unlistable(tmp_path, mode):
     workspace = tmp_path / "ws"
     workspace.mkdir()
