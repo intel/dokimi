@@ -24,7 +24,7 @@ def checksum(value: Any) -> str:
 def input_digest(path: Path, exclude: tuple[str, ...] = ()) -> str:
     if path.is_symlink() or any(p.is_symlink() for p in listed_entries(path)):
         raise InputError(f"resumable task inputs must be self-contained regular files: {path}")
-    return tree_digest(path, strict=True, exclude=exclude, tracked={})
+    return tree_digest(path, exclude=exclude, tracked={})
 
 
 def task_inputs(task: TaskSpec) -> dict[str, Any]:
