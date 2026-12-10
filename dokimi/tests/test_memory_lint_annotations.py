@@ -80,6 +80,17 @@ def test_a_store_outside_the_working_directory_is_annotated_at_its_absolute_path
     assert f"::error file={expected},line=1," in annotations
 
 
+def test_a_parent_component_after_a_symlink_is_resolved_on_the_filesystem(tmp_path):
+    _store(tmp_path / "real", "- [Gone](gone.md) — a dead link\n")
+    (tmp_path / "real" / "sub").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real" / "sub")
+    code, doc, annotations = _lint("link/..", "fail", tmp_path)
+    assert code == 1
+    assert [f["file"] for s in doc["subjects"] for f in s["findings"]] == ["real/MEMORY.md"]
+    assert doc["data"]["findings"][0]["file"] == "MEMORY.md"
+    assert "::error file=real/MEMORY.md,line=1," in annotations
+
+
 def test_a_passing_store_has_subjects_without_an_error_finding(tmp_path):
     source = _store(tmp_path / "m", "", body="fact")  # a top-level file the index never links: an index-orphan warning
     code, doc, annotations = _lint(source, "fail", tmp_path)

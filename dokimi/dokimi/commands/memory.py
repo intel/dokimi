@@ -16,7 +16,8 @@ from dokimi.files import InputError
 
 def _located(store_dir: str, name: str) -> str:
     """``name`` (a path in the store) as a path from the working directory where the store is under it, else absolute."""
-    root = Path(os.path.abspath(store_dir))
+    # a ``..`` after a symlink names the link target's parent, which only the filesystem knows (abspath folds it textually)
+    root = Path(os.path.realpath(store_dir) if ".." in Path(store_dir).parts else os.path.abspath(store_dir))
     try:
         root = root.relative_to(Path.cwd())
     except ValueError:
