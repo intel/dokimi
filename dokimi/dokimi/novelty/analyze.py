@@ -132,6 +132,8 @@ class AnalyzeResult:
     check_calls: list[str] = field(default_factory=list)
     #: The value-judgment and conflict-check calls that raised (``Progress.classify_calls``).
     classify_calls: list[str] = field(default_factory=list)
+    #: The retention adjudication calls that raised (``RetentionOracle.failed_calls``).
+    retention_calls: list[str] = field(default_factory=list)
 
 
 def kind_agreement_warnings(rows: dict[str, dict]) -> list[str]:
@@ -252,7 +254,8 @@ def analyze(
             artifact=record, atoms=progress.atoms, spans=progress.spans,
             measure_result=progress.measure_result, extracted_atoms=progress.extracted,
             partial=record["partial"], extraction=progress.extraction, probe_set=progress.probe_set,
-            check_calls=progress.check_calls, classify_calls=progress.classify_calls)
+            check_calls=progress.check_calls, classify_calls=progress.classify_calls,
+            retention_calls=progress.retention_calls)
 
 
 def _note_failed_checks(progress: Progress) -> None:
@@ -551,6 +554,7 @@ def _classify_and_attribute(sampled: _Sampled, probed: _Probed, measured: _Measu
         span_list, sampled.extracted, outcomes=measured.outcomes, categories=categories
     )
     oracle = RetentionOracle(client=extractor, cache_dir=config.cache_dir)
+    progress.retention_calls = oracle.failed_calls  # one list: a stop in the shortening stage reads it too
     return _Classified(categories=categories, verdicts=verdicts, conflicts=conflicts,
                        conflict_coverage=conflict_coverage, unchecked=unchecked,
                        attributions=attributions, oracle=oracle)
@@ -707,6 +711,7 @@ def _assemble(sampled: _Sampled, probed: _Probed, measured: _Measured, classifie
         probe_set=probed.probe_set,
         check_calls=progress.check_calls,
         classify_calls=progress.classify_calls,
+        retention_calls=progress.retention_calls,
     )
 
 
