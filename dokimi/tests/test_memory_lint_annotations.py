@@ -12,18 +12,27 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from dokimi.report.summary import render, summarize
 from tests.cli_inprocess import run_main
 
 _ENTRY = "---\nname: a\ndescription: about a\ntype: project\n---\n\n{body}\n"
 
 
+@pytest.fixture(autouse=True)
+def _in_tmp(tmp_path, monkeypatch):
+    """Run from ``tmp_path``, the checkout the stores sit in."""
+    monkeypatch.chdir(tmp_path)
+
+
 def _store(root: Path, index: str, body: str | None = None) -> str:
-    root.mkdir()
+    """Create the store at ``root`` and return its path from the working directory (``tmp_path``)."""
+    root.mkdir(parents=True)
     (root / "MEMORY.md").write_text(index, encoding="utf-8")
     if body is not None:
         (root / "a.md").write_text(_ENTRY.format(body=body), encoding="utf-8")
-    return str(root)
+    return root.relative_to(Path.cwd()).as_posix()
 
 
 def _lint(source: str, fail_on: str, tmp_path: Path) -> tuple[int, dict[str, Any], str]:
@@ -44,7 +53,18 @@ def test_a_dead_link_is_an_error_annotation_at_its_index_line(tmp_path):
     assert code == 1 and doc["verdict"] is None
     assert _levels(doc) == {"MEMORY.md": [("error", "index-dead-link", 1)]}
     assert [s["verdict"] for s in doc["subjects"]] == [None]
-    assert "::error file=MEMORY.md,line=1,title=memory lint index-dead-link::MEMORY.md: " in annotations
+    assert "::error file=m/MEMORY.md,line=1,title=memory lint index-dead-link::MEMORY.md: " in annotations
+
+
+@pytest.mark.parametrize("typed", ["docs/memory", "./docs/memory/", "{abs}"])
+def test_a_nested_store_annotates_its_file_from_the_checkout_root(tmp_path, typed):
+    _store(tmp_path / "docs" / "memory", "- [Gone](gone.md) — a dead link\n")
+    code, doc, annotations = _lint(typed.format(abs=tmp_path / "docs" / "memory"), "fail", tmp_path)
+    assert code == 1
+    assert _levels(doc) == {"MEMORY.md": [("error", "index-dead-link", 1)]}
+    assert [f["file"] for s in doc["subjects"] for f in s["findings"]] == ["docs/memory/MEMORY.md"]
+    assert doc["data"]["findings"][0]["file"] == "MEMORY.md"
+    assert "::error file=docs/memory/MEMORY.md,line=1," in annotations
 
 
 def test_a_passing_store_has_subjects_without_an_error_finding(tmp_path):
@@ -53,7 +73,7 @@ def test_a_passing_store_has_subjects_without_an_error_finding(tmp_path):
     assert (code, doc["verdict"]) == (0, "pass")
     assert _levels(doc) == {"a.md": [("warn", "index-orphan", None)]}
     assert [s["verdict"] for s in doc["subjects"]] == ["pass"]
-    assert "::warning file=a.md,title=memory lint index-orphan::" in annotations and "::error" not in annotations
+    assert "::warning file=m/a.md,title=memory lint index-orphan::" in annotations and "::error" not in annotations
 
 
 def test_a_clean_store_has_no_subjects(tmp_path):
@@ -67,7 +87,7 @@ def test_a_warning_is_an_error_annotation_under_fail_on_warn(tmp_path):
     code, doc, annotations = _lint(source, "warn", tmp_path)
     assert (code, doc["verdict"]) == (1, None)
     assert _levels(doc) == {"a.md": [("error", "index-orphan", None)]}
-    assert "::error file=a.md,title=memory lint index-orphan::" in annotations and "::warning file=" not in annotations
+    assert "::error file=m/a.md,title=memory lint index-orphan::" in annotations and "::warning file=" not in annotations
 
 
 def test_a_note_does_not_fail_the_gate_and_is_an_info_finding(tmp_path):
@@ -76,4 +96,4 @@ def test_a_note_does_not_fail_the_gate_and_is_an_info_finding(tmp_path):
         code, doc, annotations = _lint(source, fail_on, tmp_path)
         assert (code, doc["verdict"], doc["data"]["counts"]) == (0, "pass", {"fail": 0, "warn": 0, "note": 1})
         assert _levels(doc) == {"a.md": [("info", "wikilink-dangling", 7)]}
-        assert "::notice file=a.md,line=7,title=memory lint wikilink-dangling::" in annotations
+        assert "::notice file=m/a.md,line=7,title=memory lint wikilink-dangling::" in annotations

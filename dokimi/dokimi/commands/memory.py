@@ -6,14 +6,30 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
+from pathlib import Path
 
 from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
 
 
-def _subjects(doc: dict, verdict: str | None, warn_gated: bool) -> list[dict]:
+def _located(store_dir: str, name: str) -> str:
+    """``name`` (a path in the store) as a path from the working directory, where the store is under it."""
+    root = Path(store_dir)
+    if root.is_absolute():
+        try:
+            root = root.relative_to(Path.cwd())
+        except ValueError:
+            pass
+    return (Path(os.path.normpath(root)) / name).as_posix()
+
+
+def _subjects(doc: dict, verdict: str | None, warn_gated: bool, store_dir: str) -> list[dict]:
     """One subject per memory file with a finding, named by its path in the store, at its findings' file and line.
+
+    A finding's ``file`` is that path under ``store_dir`` (relative to the working directory when the store is
+    inside it), so an annotation lands on the file in a checkout.
 
     ``fail`` is an ``error`` finding, ``warn`` one too under ``--fail-on warn`` (the gate counts it) and a ``warn``
     otherwise, ``note`` an ``info``. The subject's verdict is the run's: ``pass`` only when the gate passed.
@@ -24,7 +40,7 @@ def _subjects(doc: dict, verdict: str | None, warn_gated: bool) -> list[dict]:
     by_file: dict[str, list[dict]] = {}
     for f in doc["findings"]:
         by_file.setdefault(f["file"], []).append(
-            cli_output.finding(level[f["severity"]], f["rule"], f["message"], f["file"], f["line"]))
+            cli_output.finding(level[f["severity"]], f["rule"], f["message"], _located(store_dir, f["file"]), f["line"]))
     return [{"subject": name, "verdict": verdict, "findings": found} for name, found in by_file.items()]
 
 
@@ -44,7 +60,7 @@ def cmd_memory_lint(args: argparse.Namespace) -> None:
         reason = f"{doc['counts']['fail']} fail, {doc['counts']['warn']} warn under --fail-on {args.fail_on}" if bad else None
         verdict = None if bad else "pass"
         cli_output.emit_leaf("memory lint", doc, status="failed" if bad else "complete", reason=reason,
-                             verdict=verdict, subjects=_subjects(doc, verdict, args.fail_on == "warn"))
+                             verdict=verdict, subjects=_subjects(doc, verdict, args.fail_on == "warn", args.memory_dir))
     else:
         print(render_text(doc))
     if bad:
