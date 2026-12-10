@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, TypeVar, cast
 
 from .client import LLMClient, OutputTruncated, SpendCapReached, accepting, note_failed_call
 from .routing_stop import is_run_wide, permanent_stop, stop_if_run_wide
@@ -88,6 +88,7 @@ class BatchResult(Generic[T]):
             ended the run at its first call that met it: ``reason`` ``permanent_error``. The
             chunks answered before it stay in ``answered``; the chunk that met it and those not
             yet asked are in ``failed``, with no ``last_error``. A caller raises it, as a cap stop is.
+            A :class:`~dokimi.spend.SpendCapReached` met by a call is kept here the same way, so ``raised`` survives it.
     """
 
     answered: list[tuple[list[T], Any]] = field(default_factory=list)
@@ -151,9 +152,10 @@ def ask_in_batches(
                 raise ValueError("the model returned an empty reply")
             replied = True
             result.answered.append((chunk, read(chunk, reply)))
-        except Exception as exc:  # noqa: BLE001 - re-asked in halves or recorded as the chunk's error
-            if is_run_wide(exc):  # every later call meets it too: stop, the rest is unanswered
-                result.stop = permanent_stop(exc)
+        except (Exception, SpendCapReached) as exc:  # noqa: BLE001 - re-asked in halves or recorded as the chunk's error
+            stop = _stop_of(exc)
+            if stop:  # a cap or an error every later call meets too: stop, the rest is unanswered
+                result.stop = stop
                 result.failed.extend(item for rest in [chunk, *pending] for item in rest)
                 break
             half = len(chunk) // 2
@@ -167,8 +169,17 @@ def ask_in_batches(
                 if isinstance(exc, UnusableReply):
                     result.unusable.extend(chunk)
                 else:
-                    _record_error(result, exc, stage, read_reply=replied or empty)
+                    _record_error(result, cast(Exception, exc), stage, read_reply=replied or empty)
     return result
+
+
+def _stop_of(exc: Exception | SpendCapReached) -> SpendCapReached | None:
+    """The stop a call's error ends the run with: the cap itself, or a run-wide provider error as a permanent stop.
+
+    Keeping a cap here, rather than letting it escape, leaves ``raised`` for the caller to copy first."""
+    if isinstance(exc, SpendCapReached):
+        return exc
+    return permanent_stop(exc) if is_run_wide(exc) else None
 
 
 def _record_error(result: BatchResult, exc: Exception, stage: str, *, read_reply: bool) -> None:

@@ -19,7 +19,7 @@ from dokimi import llm
 from dokimi.novelty.atoms import Atom
 from dokimi.novelty.batching import ask_in_batches
 from dokimi.novelty.classify import ClassifyReport, detect_conflicts, judge_value
-from dokimi.novelty.client import LLMClient
+from dokimi.novelty.client import LLMClient, SpendCapReached
 from tests.test_failed_call_exit import Unforeseen, _analyze_argv, _respond, _run
 
 BROKEN = Unforeseen("the provider broke")
@@ -117,6 +117,46 @@ def test_classify_reports_keep_the_raised_calls_of_both_stages():
     detect_conflicts(_atoms(), client=_client(_boom(BROKEN)), report=report)
     assert report.failed_calls == ["value call: Unforeseen: the provider broke",
                                    "conflict call: Unforeseen: the provider broke"]
+
+
+def _raise_then_cap(error: Exception):
+    calls: list[str] = []
+
+    def transport(prompt, system):
+        calls.append(prompt)
+        if len(calls) == 1:
+            raise error
+        raise SpendCapReached("the cap was reached")
+
+    return transport
+
+
+@pytest.mark.parametrize("stage, run, note", [
+    ("value", lambda atoms, client, report: judge_value(atoms, client=client, task="t", batch=2, report=report),
+     "value call: Unforeseen: the provider broke"),
+    ("conflict", lambda atoms, client, report: detect_conflicts(atoms, client=client, batch=2, report=report),
+     "conflict call: Unforeseen: the provider broke"),
+])
+def test_a_cap_after_a_raised_batch_call_keeps_the_raised_note_and_still_stops(stage, run, note):
+    shared: list[str] = []
+    report = ClassifyReport(failed_calls=shared)
+    with pytest.raises(SpendCapReached, match="the cap was reached"):
+        run(_atoms(6), _client(_raise_then_cap(BROKEN)), report)
+    assert shared == [note]
+
+
+def test_ask_in_batches_returns_a_cap_stop_with_the_raised_notes_and_the_unasked_items():
+    out = ask_in_batches(_client(_raise_then_cap(BROKEN)), _atoms(6), size=2, prompt=lambda chunk: "p",
+                         parse=json.loads, stage="value call")
+    assert isinstance(out.stop, SpendCapReached) and out.calls == 2
+    assert out.raised == ["value call: Unforeseen: the provider broke"]
+    assert len(out.failed) == 6 and out.answered == []
+
+
+def test_a_long_batch_error_is_kept_to_120_characters():
+    out = ask_in_batches(_client(_boom(Unforeseen("x" * 300))), _atoms(1), size=1, prompt=lambda chunk: "p",
+                         parse=json.loads)
+    assert out.last_error == "Unforeseen: " + "x" * 120
 
 
 def test_the_failed_calls_note_names_the_value_and_conflict_calls():

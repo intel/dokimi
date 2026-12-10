@@ -10,6 +10,8 @@ in `judge2.n_errored` and out of the agreement figures; a reply that names no ve
 from __future__ import annotations
 
 import json
+import re
+import threading
 
 import pytest
 
@@ -17,6 +19,7 @@ from dokimi import llm
 from dokimi.novelty.judge2 import regrade
 from dokimi.novelty.client import LLMClient
 from dokimi.novelty.measure import MeasureResult, Probe, ProbeRun
+from tests.waiting import poll_until
 from tests.test_failed_call_exit import Unforeseen, _analyze_argv, _probe_argv, _respond, _run
 
 BROKEN = Unforeseen("the second judge broke")
@@ -56,6 +59,49 @@ def test_regrade_keeps_the_second_judge_call_that_raised_and_its_record_as_it_wa
     assert (out["n_sampled"], out["n_errored"], out["n_compared"]) == (1, 1, 0)
     assert failed == ["grade call: RuntimeError: boom"]
     assert "failed" not in out and "failed_calls" not in out
+
+
+def _many(n: int) -> MeasureResult:
+    probes = [Probe(atom_id=f"a{i}", kind="direct", question=f"q{i}", expected="e") for i in range(n)]
+    runs = [ProbeRun(atom_id=f"a{i}", probe_kind="direct", arm="full", question=f"q{i}", response="r", verdict=RIGHT)
+            for i in range(n)]
+    return MeasureResult(runs=runs, arms=("no_artifact", "full"), probes=probes)
+
+
+def _asked(measured: MeasureResult, **kwargs) -> set[str]:
+    asked: set[str] = set()
+
+    def transport(prompt, system):
+        asked.update(re.findall(r"\bq\d+\b", prompt))
+        return '{"verdict": "correct_complete"}', None
+
+    regrade(measured, LLMClient(model="j2", transport=transport), **kwargs)
+    return asked
+
+
+def test_regrade_samples_with_seed_0_unless_told_otherwise():
+    measured = _many(12)
+    by_default = _asked(measured, frac=0.5)
+    assert len(by_default) == 6
+    assert by_default == _asked(measured, frac=0.5, seed=0)
+    assert by_default != _asked(measured, frac=0.5, seed=1)
+
+
+def test_regrade_asks_five_calls_at_a_time_unless_told_otherwise():
+    lock = threading.Lock()
+    state = {"now": 0, "peak": 0}
+
+    def transport(prompt, system):
+        with lock:
+            state["now"] += 1
+            state["peak"] = max(state["peak"], state["now"])
+        poll_until(lambda: state["now"] >= 6, 0.5)  # a sixth worker, if the pool has one, joins within this
+        with lock:
+            state["now"] -= 1
+        return '{"verdict": "correct_complete"}', None
+
+    regrade(_many(6), LLMClient(model="j2", transport=transport), frac=1)
+    assert state["peak"] == 5
 
 
 def test_regrade_without_a_list_still_counts_the_errored_run():
