@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -22,9 +23,17 @@ def checksum(value: Any) -> str:
 
 
 def input_digest(path: Path, exclude: tuple[str, ...] = ()) -> str:
-    if path.is_symlink() or any(p.is_symlink() for p in listed_entries(path)):
-        raise InputError(f"resumable task inputs must be self-contained regular files: {path}")
+    if stat.S_ISDIR(_require_regular_input(path)):
+        for entry in listed_entries(path):
+            _require_regular_input(entry)
     return tree_digest(path, exclude=exclude, tracked={})
+
+
+def _require_regular_input(path: Path) -> int:
+    mode = path.lstat().st_mode
+    if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+        raise InputError(f"resumable task inputs must be self-contained regular files: {path}")
+    return mode
 
 
 def task_inputs(task: TaskSpec) -> dict[str, Any]:

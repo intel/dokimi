@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from dokimi.harnesses.models import HarnessResult
 from dokimi.harnesses.regrade import recover_submission, regrade
 from dokimi.harnesses.runner import TaskSuiteRunner
 from dokimi.harnesses.submission import capture_submission, declared_files
+from dokimi.harnesses.task_identity import input_digest
 from dokimi.harnesses.task_journal import TaskJournal, reusable
 from dokimi.harnesses.tasks import load_task
 from docker_cli_fake import DockerCLI, reply
@@ -113,6 +115,15 @@ def test_refused_plan(suite, conflict):
         (suite.output_root / "journal/lost").mkdir(parents=True)
     with pytest.raises(InputError):
         TaskJournal.open(suite)
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs a FIFO")
+@pytest.mark.parametrize("fifo_is_root", [False, True])
+def test_input_digest_rejects_fifos(tmp_path, fifo_is_root):
+    fifo = tmp_path / "pipe"
+    os.mkfifo(fifo)
+    with pytest.raises(InputError, match=r"self-contained regular files: .*pipe"):
+        input_digest(fifo if fifo_is_root else tmp_path)
 
 
 @pytest.mark.parametrize("returncode,reward,metrics", [
