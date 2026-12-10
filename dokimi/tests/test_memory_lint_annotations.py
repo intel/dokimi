@@ -67,6 +67,19 @@ def test_a_nested_store_annotates_its_file_from_the_checkout_root(tmp_path, type
     assert "::error file=docs/memory/MEMORY.md,line=1," in annotations
 
 
+@pytest.mark.parametrize("typed", ["../memory", "../memory/../memory/"])
+def test_a_store_outside_the_working_directory_is_annotated_at_its_absolute_path(tmp_path, monkeypatch, typed):
+    _store(tmp_path / "memory", "- [Gone](gone.md) — a dead link\n")
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    code, doc, annotations = _lint(typed, "fail", tmp_path)
+    expected = (tmp_path / "memory" / "MEMORY.md").as_posix()
+    assert code == 1
+    assert [f["file"] for s in doc["subjects"] for f in s["findings"]] == [expected]
+    assert f"::error file={expected},line=1," in annotations
+
+
 def test_a_passing_store_has_subjects_without_an_error_finding(tmp_path):
     source = _store(tmp_path / "m", "", body="fact")  # a top-level file the index never links: an index-orphan warning
     code, doc, annotations = _lint(source, "fail", tmp_path)

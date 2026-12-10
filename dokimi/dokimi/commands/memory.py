@@ -15,21 +15,21 @@ from dokimi.files import InputError
 
 
 def _located(store_dir: str, name: str) -> str:
-    """``name`` (a path in the store) as a path from the working directory, where the store is under it."""
-    root = Path(store_dir)
-    if root.is_absolute():
-        try:
-            root = root.relative_to(Path.cwd())
-        except ValueError:
-            pass
-    return (Path(os.path.normpath(root)) / name).as_posix()
+    """``name`` (a path in the store) as a path from the working directory where the store is under it, else absolute."""
+    root = Path(os.path.abspath(store_dir))
+    try:
+        root = root.relative_to(Path.cwd())
+    except ValueError:
+        pass
+    return (root / name).as_posix()
 
 
 def _subjects(doc: dict, verdict: str | None, warn_gated: bool, store_dir: str) -> list[dict]:
     """One subject per memory file with a finding, named by its path in the store, at its findings' file and line.
 
     A finding's ``file`` is that path under ``store_dir`` (relative to the working directory when the store is
-    inside it), so an annotation lands on the file in a checkout.
+    inside it, else absolute), so an annotation lands on the file in a checkout and never depends on the directory
+    it is rendered from.
 
     ``fail`` is an ``error`` finding, ``warn`` one too under ``--fail-on warn`` (the gate counts it) and a ``warn``
     otherwise, ``note`` an ``info``. The subject's verdict is the run's: ``pass`` only when the gate passed.
