@@ -18,6 +18,21 @@ if TYPE_CHECKING:
     from dokimi.context.consistency import Event, Run
 
 _WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+# The input is already compiled, so each token only needs to locate a reference or a scope boundary.
+_REGEX_TOKEN = re.compile(
+    r"""
+    (?P<numbered> \\ (?![0-7]{3}) [1-9] )
+    | \(\?\# (?: \\[\s\S] | [^\\)] )* \)
+    | \[ \^? \]? (?: \\[\s\S] | [^\\\]] )* \]
+    | \\[\s\S]
+    | (?P<hash> \# )
+    | (?P<flags> \(\? (?P<enable>[aiLmsux]*) (?: - (?P<disable>[imsx]+) )? [):] )
+    | (?P<open> \(\?\( (?P<condition>[^)]+) \) | \( )
+    | (?P<close> \) )
+    """,
+    re.VERBOSE,
+)
+_VERBOSE_COMMENT_END = re.compile(r"(?<!\\)(?:\\\\)*\n")
 CHANGES = ("add", "modify")
 RULES = ("requires", "forbids", "before", "after_last", "last_ok")
 
@@ -73,11 +88,43 @@ def _names(value: Any, where: str) -> tuple[str, ...]:
     raise ValueError(f"{where} wants a name or a list of names, got {value!r}")
 
 
+def _has_numbered_backreference(source: str) -> bool:
+    """Find a numbered reference in a valid regex, skipping escapes, classes and comments."""
+    verbose = [False]
+    offset = 0
+    while match := _REGEX_TOKEN.search(source, offset):
+        offset = match.end()
+        token = match.lastgroup
+        if token == "numbered":
+            return True
+        if token == "hash" and verbose[-1]:
+            newline = _VERBOSE_COMMENT_END.search(source, offset)
+            if newline is None:
+                break
+            offset = newline.end()
+        elif token == "flags":
+            active = (verbose[-1] or "x" in match["enable"]) and "x" not in (match["disable"] or "")
+            if match[0].endswith(":"):
+                verbose.append(active)
+            else:
+                verbose[-1] = active
+        elif token == "open":
+            condition = match["condition"]
+            if condition and not condition.isidentifier():
+                return True
+            verbose.append(verbose[-1])
+        elif token == "close":
+            verbose.pop()
+    return False
+
+
 def _pattern(value: Any, where: str) -> str:
     """A regex, or a list of them as one alternation; anything else (a number, a mapping) is refused,
     so that `[pytest, tox]` is not read as the character class `['pytest', 'tox']`. Each element must be a regex
     on its own: joined, `a)|(?:b` would compile as two groups and pass. So a list element cannot refer to a group
-    of another element (`["(a)", "\\1"]`), though the joined pattern compiled before."""
+    of another element (`["(a)", "\\1"]`), though the joined pattern compiled before. Nor can it carry a
+    numbered backreference of its own: joined after another element, group numbers shift, so `(a)\\1` after `(x)` refers
+    to `(x)`. A named backreference can refer to a group defined in the same element."""
     if isinstance(value, list) and value:
         parts = []
         for p in _names(value, where):
@@ -85,6 +132,9 @@ def _pattern(value: Any, where: str) -> str:
                 compile_user_regex(p)
             except ValueError as exc:
                 raise ValueError(f"{where}: element {p!r}: bad regex ({exc})") from exc
+            if _has_numbered_backreference(p):
+                raise ValueError(f"{where}: element {p!r}: a backreference is refused in a list pattern, "
+                                 "since group numbers can shift when the elements are joined")
             parts.append(f"(?:{p})")
         return "|".join(parts)
     if isinstance(value, str):
