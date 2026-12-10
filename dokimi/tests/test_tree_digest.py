@@ -321,6 +321,18 @@ def test_a_readable_link_to_an_unreadable_target_digests_by_its_text(tmp_path):
         os.chmod(private, 0o700)  # owner access back so tmp_path can be removed
 
 
+@pytest.mark.skipif(os.name == "nt", reason="a directory's mode bits do not stop listing on Windows")
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root lists any directory: the test cannot fail there")
+def test_a_directory_that_can_be_entered_but_not_listed_raises_and_is_never_left_out(tmp_path):
+    root = _write(tmp_path / "t", {"a.md": "a\n", "refs/b.md": "v1\n"})
+    (root / "refs").chmod(0o311)  # enterable, not listable
+    try:
+        with pytest.raises(PermissionError):
+            tree_digest(root, tracked={})
+    finally:
+        (root / "refs").chmod(0o700)  # so tmp_path can be removed
+
+
 
 @symlinks
 def test_an_absolute_link_that_leaves_the_tree_and_comes_back_digests_the_same_at_another_path(tmp_path):

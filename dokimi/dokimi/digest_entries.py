@@ -17,10 +17,11 @@ from dokimi.digest import file_digest, link_text, tracked_modes, walk_entries
 
 
 def listed_entries(root: Path, drop: Callable[[Path], bool] | None = None) -> list[Path]:
-    """Every entry under ``root`` as ``root.rglob("*")`` lists them (directories included, a symlink as itself and not
-    followed), in no set order; a directory that cannot be listed raises its OSError where ``rglob`` skips it. An
-    entry ``drop`` names is left out and, when a directory, not listed, so it cannot raise."""
-    return walk_entries(root, (), strict=True, drop=drop)
+    """Every entry under ``root``, as :func:`dokimi.digest.walk_entries` lists them with ``os.scandir`` (directories
+    included, a symlink as itself and not followed), in no set order; a directory that cannot be listed raises its
+    OSError at once, where ``root.rglob("*")`` would skip it. An entry ``drop`` names is left out and, when a directory,
+    not listed, so it cannot raise."""
+    return walk_entries(root, (), drop=drop)
 
 
 def children_matching(directory: Path, pattern: str) -> list[Path]:

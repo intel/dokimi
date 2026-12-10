@@ -62,25 +62,30 @@ def _work_dir(tmp_path: Path, name: bytes) -> str:
     return os.fsdecode(work)
 
 
-def _env() -> dict[str, str]:
+def _env(tmpdir: str | None = None) -> dict[str, str]:
     """The sign-in preflight is on: the test session sets DOKIMI_NO_PREFLIGHT, and the refusal comes before the call."""
-    return {k: v for k, v in os.environ.items() if k != SKIP_ENV}
+    env = {k: v for k, v in os.environ.items() if k != SKIP_ENV}
+    if tmpdir is not None:
+        env["TMPDIR"] = tmpdir
+    return env
 
 
-def _reach(tmp_path: Path, profile: Path, work: str, *extra: str) -> subprocess.CompletedProcess:
+def _reach(tmp_path: Path, profile: Path, work: str | None, *extra: str, tmpdir: str | None = None) -> subprocess.CompletedProcess:
+    """``work`` None passes no --work-dir; ``tmpdir`` is the TMPDIR the run's base is then made under."""
     repo = tmp_path / "repo"
     repo.mkdir(exist_ok=True)
     (repo / "AGENTS.md").write_text("# Guide\n", encoding="utf-8")
     argv = [sys.executable, str(CLI), "repo", "reach", str(repo), "--harness", str(profile), "--model", "m",
-            "--bin", str(_fake_bin(tmp_path)), "--work-dir", work, "--out-dir", str(tmp_path / "out"), *extra]
-    return subprocess.run(argv, capture_output=True, check=False, env=_env())
+            "--bin", str(_fake_bin(tmp_path)), *(["--work-dir", work] if work else []),
+            "--out-dir", str(tmp_path / "out"), *extra]
+    return subprocess.run(argv, capture_output=True, check=False, env=_env(tmpdir))
 
 
-def _skill_reach(tmp_path: Path, profile: Path, work: str, *extra: str) -> subprocess.CompletedProcess:
+def _skill_reach(tmp_path: Path, profile: Path, work: str | None, *extra: str, tmpdir: str | None = None) -> subprocess.CompletedProcess:
     argv = [sys.executable, str(CLI), "repo", "skill-reach", "--harness", str(profile), "--model", "m",
-            "--bin", str(_fake_bin(tmp_path)), "--work-dir", work, "--out-dir", str(tmp_path / "out"),
-            "--only", "project-client", *extra]
-    return subprocess.run(argv, capture_output=True, check=False, env=_env())
+            "--bin", str(_fake_bin(tmp_path)), *(["--work-dir", work] if work else []),
+            "--out-dir", str(tmp_path / "out"), "--only", "project-client", *extra]
+    return subprocess.run(argv, capture_output=True, check=False, env=_env(tmpdir))
 
 
 def _refused(proc: subprocess.CompletedProcess, tmp_path: Path, work: str) -> None:
@@ -138,7 +143,7 @@ def test_write_config_names_the_file_and_the_placeholder_and_leaves_no_file(tmp_
         profile.write_config(config, {"config_dir": "/w\udcff/cfg", "support_dir": "/support"})
     assert isinstance(raised.value, InputError) and not isinstance(raised.value, ProfileError)
     assert str(raised.value) == (f"{profile.path}: config_files/x.json holds {{config_dir}}, '/w\\udcff/cfg', {ADVICE}")
-    assert list(config.iterdir()) == []  # no empty file where the write began
+    assert not config.exists()  # the refusal comes before the directory is made: no directory, no file
 
 
 def test_write_config_refuses_only_a_value_the_file_names(tmp_path):
@@ -149,6 +154,67 @@ def test_write_config_refuses_only_a_value_the_file_names(tmp_path):
     with pytest.raises(ConfigDirError, match=r"holds \{support_dir\}, '/s\\udcff'.*support directory is under") as raised:
         profile.write_config(tmp_path / "cfg2", {"config_dir": "/w", "support_dir": "/s\udcff"})
     assert "--work-dir" not in str(raised.value)  # the work dir is not what to change
+
+
+BOTH = pytest.mark.parametrize("run", [_reach, _skill_reach], ids=["repo-reach", "skill-reach"])
+
+
+def _dry_refused(proc: subprocess.CompletedProcess, tmp_path: Path) -> None:
+    """The dry run refuses as the run does (#1780), before any harness call, and leaves nothing behind."""
+    err = proc.stderr.decode("utf-8", "replace")
+    assert proc.returncode == 2, err
+    assert "Traceback" not in err
+    assert f"Error: {tmp_path / 'p.yaml'}: {REFUSAL}" in err
+    assert "w\\udcff" in err and ADVICE in err
+    assert proc.stdout == b""  # no plan
+    assert _calls(tmp_path) == []  # not even the version command
+
+
+@BOTH
+def test_dry_run_refuses_a_work_dir_that_is_not_utf8_as_the_run_does(tmp_path, run):
+    work = _work_dir(tmp_path, b"w\xff")
+    _dry_refused(run(tmp_path, _profile(tmp_path, '"{config_dir}"'), work, "--dry-run"), tmp_path)
+    assert os.listdir(work) == []  # repo reach's dry run removes its base again; skill-reach's makes none
+
+
+@BOTH
+def test_dry_run_refuses_a_temp_dir_that_is_not_utf8_as_the_run_does(tmp_path, run):
+    """No --work-dir: the run's base is made under TMPDIR, and the run refuses it (exit 2) as well."""
+    tmpdir = _work_dir(tmp_path, b"w\xff")
+    profile = _profile(tmp_path, '"{config_dir}"')
+    assert run(tmp_path, profile, None, tmpdir=tmpdir).returncode == 2
+    (tmp_path / "log dir" / "calls").unlink(missing_ok=True)
+    _dry_refused(run(tmp_path, profile, None, "--dry-run", tmpdir=tmpdir), tmp_path)
+
+
+@BOTH
+@pytest.mark.parametrize(
+    ("dir_name", "config_value"),
+    [(b"w\xc3\xa9", '"{config_dir}"'), (b"w\xff", None)],
+    ids=["utf8-dir", "no-placeholder"],
+)
+def test_dry_run_still_prints_its_plan_when_nothing_is_unwritable(tmp_path, run, dir_name, config_value):
+    work = _work_dir(tmp_path, dir_name)
+    proc = run(tmp_path, _profile(tmp_path, config_value), work, "--dry-run")
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+    assert proc.stdout.strip()
+    assert _calls(tmp_path) == []
+
+
+def test_check_config_values_refuses_as_write_config_does(tmp_path):
+    profile = load_profile(_profile(tmp_path, '"dir={config_dir}"'))
+    with pytest.raises(ConfigDirError) as raised:
+        profile.check_config_values({"config_dir": "/w\udcff/cfg", "support_dir": "/support"})
+    assert str(raised.value) == f"{profile.path}: config_files/x.json holds {{config_dir}}, '/w\\udcff/cfg', {ADVICE}"
+    profile.check_config_values({"config_dir": "/wé/cfg", "support_dir": "/support"})
+
+
+def test_check_config_values_looks_only_at_values_the_file_names(tmp_path):
+    profile = load_profile(_profile(tmp_path, '"{support_dir}"'))
+    profile.check_config_values({"config_dir": "/w\udcff", "support_dir": "/support"})
+    with pytest.raises(ConfigDirError, match=r"holds \{support_dir\}, '/s\\udcff'.*support directory is under") as raised:
+        profile.check_config_values({"config_dir": "/w", "support_dir": "/s\udcff"})
+    assert "--work-dir" not in str(raised.value)
 
 
 def test_write_config_writes_a_utf8_config_dir_as_before(tmp_path):
