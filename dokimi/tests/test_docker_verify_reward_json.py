@@ -81,7 +81,11 @@ def test_reward_json_comes_before_reward_txt_as_in_harbor(tmp_path):
 
 
 def test_a_reward_json_with_one_key_of_another_name_is_that_reward(tmp_path):
-    assert _verify(tmp_path, DockerCLI(reward=None, reward_json='{"accuracy": 1}')) == 1.0
+    cli = DockerCLI(reward=None, reward_json='{"accuracy": 1}')
+    result = DockerSolverHarness(harness_id="docker-oracle", mode="oracle", runner=cli).run(
+        load_task(_harbor(tmp_path)), output_dir=tmp_path / "out")
+    assert result.reward == 1
+    assert "verifier_scores" not in result.metrics
 
 
 def test_auxiliary_booleans_and_duplicate_keys_keep_the_existing_json_verdict(tmp_path):

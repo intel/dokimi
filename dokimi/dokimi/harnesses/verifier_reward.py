@@ -79,7 +79,7 @@ def _json_reward(text: str, scores: dict[str, float] | None) -> float:
         raise ValueError(f"has no 'reward' key among {len(rewards)} rewards")
     if not 0.0 <= value <= 1.0:
         raise ValueError(f"has a reward that is not between 0 and 1: {value!r}")
-    if scores is not None:
+    if scores is not None and len(rewards) > 1:
         scores.update((key, number) for key, number in rewards.items() if key != "reward" and not isinstance(number, bool))
     return float(value)
 
