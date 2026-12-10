@@ -22,6 +22,7 @@ an empty list turns the target off. See ``docs/repo-evaluation-contract.md`` §2
 from __future__ import annotations
 
 import ast
+import bisect
 import re
 import shlex
 from collections.abc import Iterator, Mapping, Sequence
@@ -32,7 +33,8 @@ from typing import Any
 import yaml
 
 from ..text_spans import HEREDOC_WORD, dequote_word
-from .shell_split import split_script, substitution_end
+from .shell_split import close_of as _close_of
+from .shell_split import max_nesting, split_script, substitution_end
 from .shell_words import ASSIGN, DOTTED, PIP, PYTHON, program_name
 
 TARGETS = ("cpu", "gpu", "os", "memory", "packages", "env", "network")
@@ -109,6 +111,7 @@ _ESC = {c: chr(0xE000 + i) for i, c in enumerate("|;&<>$`\\()")}  # stands for a
 _UNESC = {stand: c for c, stand in _ESC.items()} | {chr(ord(_ESC[c]) + 0x100): c for c in ";&|"}  # 0x100 more: the stand-in of ``;&|`` in double quotes, which a ``$( )`` there reads as live
 _ESCAPABLE = frozenset("\"'\\$`|;&<>()")  # a backslash before one of these, outside single quotes, is an escape
 _FD = "\ue0ff"  # stands for a file descriptor digit before a redirection, which is no word
+_MAX_NESTING = 50  # real scripts nest a few levels; ``max_nesting`` finds a deeper plain ``$(`` nest in one pass; a nest it cannot count (a ``case`` pattern's ``)`` in each ``$(``, nested ``bash -c`` scripts) gives up through the depth count, a pass per level
 _PY_VALUE_OPTIONS = frozenset({"-W", "-X"})  # python's own options whose next word is their value
 
 Stage = tuple[str, tuple[str, ...]]  # a simple command's program (normalised) and its words
@@ -242,7 +245,7 @@ def _matching(command: str, probes: Sequence[Probe]) -> list[Probe]:
     return [p for p in dict.fromkeys(probes) if any(_hits(p, pipe) for pipe in pipelines)]
 
 
-def _pipelines(script: str) -> Iterator[list[list[str]]]:
+def _pipelines(script: str, depth: int = 0) -> Iterator[list[list[str]]]:
     """Each pipeline of the script as its stages' words; the commands of its ``$( )`` and backtick substitutions too."""
     status: bool | None = None  # the exit status of the last part that ran; None when it is not known
     before = ""  # the operator before this part
@@ -254,10 +257,11 @@ def _pipelines(script: str) -> Iterator[list[list[str]]]:
         if skipped:  # a part after ``||`` that succeeded, or after ``&&`` that failed, never runs
             continue
         status = {"true": True, ":": True, "false": False}.get(part.strip())
-
-        codes, rest = _substitutions(_mask(part))
+        if depth + max_nesting(masked := _mask(part)) > _MAX_NESTING:  # a part that runs, so a ``$(`` in a comment, which ``split_script`` drops, counts for nothing; the matcher's documented give-up: ``runner`` records one ``probe matching failed (RecursionError)`` note (#1476, tests/test_repo_run_probes.py)
+            raise RecursionError(f"the command nests substitutions or shell scripts deeper than the matcher reads ({_MAX_NESTING} levels)")
+        codes, rest = _substitutions(masked)
         for code in codes:  # the substitutions ran as their own commands
-            yield from _pipelines(_restore(code))
+            yield from _pipelines(_restore(code), depth + 1)
         stages = _stages(rest)
         if stages:
             yield stages
@@ -265,8 +269,7 @@ def _pipelines(script: str) -> Iterator[list[list[str]]]:
             for prog, args in _views(stage):
                 script_arg = _shell_script(prog, args)
                 if script_arg is not None:
-                    yield from _pipelines(script_arg)
-
+                    yield from _pipelines(script_arg, depth + 1)
         if flat and not conditional and not in_subshell and after != "&" and len(stages) == 1 and _ends_shell(rest):
             return
 
@@ -410,58 +413,35 @@ def _mask(part: str) -> str:
     return "".join(out)
 
 
-def _close_of(part: str, j: int) -> int:
-    """The index of the ``)`` that closes a ``$(`` whose code starts at ``j``: parentheses count, and a quote inside the
-    code is read as the shell reads it, so a ``)`` in quotes does not close it; a nested ``$( )`` is skipped whole."""
-    quote, depth = "", 0
-    while j < len(part):
-        c = part[j]
-        if quote == "'":
-            quote = "" if c == "'" else quote
-        elif c == "\\":
-            j += 1
-        elif c == "'" and not quote:
-            quote = "'"
-        elif c == '"':
-            quote = "" if quote == '"' else '"'
-        elif quote != "'" and part.startswith("$(", j):
-            j = _close_of(part, j + 2)
-        elif not quote and c == "(":
-            depth += 1
-        elif not quote and c == ")":
-            if depth == 0:
-                return j
-            depth -= 1
-        j += 1
-    return len(part)
-
-
 def _substitutions(part: str) -> tuple[list[str], str]:
     """The code of each ``$( )`` (balanced parentheses, a ``case`` pattern's ``)`` not counted) and backtick substitution of a masked part, and the part without them: a substitution is no word of this one."""
     codes: list[str] = []
-    rest: list[str] = []
-    i, padded = 0, part.translate({ord(_ESC[c]) + 0x100: c for c in ";&|"}) + ")" if "case" in part else ""  # only a part holding ``case`` asks ``substitution_end``; a ``;`` in double quotes is masked, but ``esac`` follows a ``;`` (one a quote or a backslash makes literal stays masked); a ``$(`` that only the added ``)`` closes ends at ``len(part)``  # mutation-ok[take-branch]: only saves building the text, which ``substitution_end`` reads when a body holds ``case``
-    while i < len(part):
-        if part.startswith("$((", i):
-            end = _close_of(part, i + 3)
-            codes.extend(_substitutions(part[i + 3:end])[0])
-            i = end + 2
-        elif part.startswith("$(", i):
-            end = _close_of(part, i + 2)  # counts parentheses: fast, stops at too deep a nesting
-            end = substitution_end(padded, i + 2) - 1 if "case" in part[i + 2:end] else end  # skips a ``case`` pattern's ``)``, so only a body holding ``case`` asks it
-            codes.append(part[i + 2:end])
-            rest.append("_substitution_")
-            i = end + 1
-        elif part[i] == "`":
-            j = part.find("`", i + 1)
-            j = len(part) if j < 0 else j
-            codes.append(part[i + 1:j])
-            rest.append("_substitution_")
-            i = j + 1
-        else:
-            rest.append(part[i])
-            i += 1
-    return codes, "".join(rest)
+    closes: dict[int, int] = {}  # ``_close_of(part, j)`` by ``j``: one scan finds the ``)`` of each ``$(`` it reads
+    cases = [m.start() for m in re.finditer("case", part)]  # found once: a lookup per ``$((`` frame would read its whole body
+    padded = part.translate({ord(_ESC[c]) + 0x100: c for c in ";&|"}) + ")" if cases else ""  # built once for the whole part: only a part holding ``case`` asks ``substitution_end``; a ``;`` in double quotes is masked, but ``esac`` follows a ``;`` (one a quote or a backslash makes literal stays masked); a ``$(`` that only the added ``)`` closes ends at the end  # mutation-ok[take-branch]: only saves building the text, which ``substitution_end`` reads only when a body holds ``case``
+    frames: list[tuple[int, list[str], int]] = [(len(part), [], 0)]  # where the parts being read end, their pieces and where each goes on: the body of a ``$((`` is read, and its codes taken, before the rest of its part
+    while frames:
+        hi, out, i = frames.pop()
+        while i < hi:
+            if part.startswith("$((", i):
+                frames += [(hi, out, (end := min(closes.get(i + 3) or _close_of(part, i + 3, closes), hi)) + 2), (end, [], i + 3)]
+                break
+            elif part.startswith("$(", i):
+                end = min(closes.get(i + 2) or _close_of(part, i + 2, closes), hi)  # counts parentheses (fast); a body holding ``case`` asks ``substitution_end``, which skips a pattern's ``)``
+                k = bisect.bisect_left(cases, i + 2)  # mutation-ok[swap-addsub]: no ``case`` starts in the ``$(`` at ``i``, so ``i - 2`` finds the same one
+                end = min(substitution_end(padded, i + 2) - 1, hi) if k < len(cases) and cases[k] + 4 <= end else end  # a ``$(`` still open at ``hi`` ends there
+                codes.append(part[i + 2:end])
+                out.append("_substitution_")
+                i = end + 1
+            elif part[i] == "`":
+                j = hi if (j := part.find("`", i + 1, hi)) < 0 else j
+                codes.append(part[i + 1:j])
+                out.append("_substitution_")
+                i = j + 1
+            else:
+                out.append(part[i])
+                i += 1
+    return codes, "".join(out)  # the last part read is the first, whose pieces are the rest
 
 
 def _restore(text: str) -> str:

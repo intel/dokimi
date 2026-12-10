@@ -376,12 +376,10 @@ def tracked_modes(base: Path, spec: str) -> dict[str, bool]:
     return modes
 
 
-def walk_entries(root: Path, skip: tuple[str, ...], *, strict: bool, drop: Callable[[Path], bool] | None = None) -> list[Path]:
+def walk_entries(root: Path, skip: tuple[str, ...], *, drop: Callable[[Path], bool] | None = None) -> list[Path]:
     """Every entry under ``root``, directories included, a symlink as itself and never descended into. Entries under
-    a ``skip`` prefix, and those ``drop`` names, are not read. Non-strict is ``rglob``, which skips a directory it cannot
-    read (and the files behind it); strict raises that error, so a digest cannot leave out what it could not read."""
-    if not strict:
-        return [p for p in root.rglob("*") if drop is None or not drop(p)]
+    a ``skip`` prefix, and those ``drop`` names, are not read. A directory that cannot be listed raises its ``OSError``,
+    so a digest cannot leave out what it could not read."""
     found: list[Path] = []
     pending = [root]
     while pending:
@@ -397,7 +395,7 @@ def walk_entries(root: Path, skip: tuple[str, ...], *, strict: bool, drop: Calla
     return found
 
 
-def tree_digest(root: Path, *, exclude: Iterable[str] = (), strict: bool = False,
+def tree_digest(root: Path, *, exclude: Iterable[str] = (),
                 tracked: Mapping[str, bool] | None = None, git: GitDigestTree | bool | None = False) -> str:
     """sha256 (bare hex) over every path, mode bit and byte under ``root``; a link by its target.
 
@@ -411,7 +409,7 @@ def tree_digest(root: Path, *, exclude: Iterable[str] = (), strict: bool = False
     from the disk. A link inside ``root`` with an absolute target is hashed by a relative target (see
     ``link_text``); one pointing outside ``root`` is hashed as written.
 
-    ``strict``: a directory under ``root`` that cannot be read raises its OSError (the default skips it silently).
+    A directory under ``root`` that cannot be read raises its ``OSError``: the digest never leaves it out.
     ``tracked``: the executable bits git records, keyed by path relative to ``root`` (to its parent for a file root),
     as :func:`tracked_modes` returns them; None reads them from git. A caller digesting many files reads them once.
     ``git``: hash what git stores, not the bytes on disk. A file digests as its blob id (:func:`file_contents`), so a
@@ -431,7 +429,7 @@ def tree_digest(root: Path, *, exclude: Iterable[str] = (), strict: bool = False
     # sorted by the parts of the relative path, compared as code points: the same order on every OS (Path
     # ordering folds case on Windows)
     entries = ([root] if is_link or as_file
-               else sorted(walk_entries(root, skip, strict=strict, drop=tree.skipped if tree else None),
+               else sorted(walk_entries(root, skip, drop=tree.skipped if tree else None),
                            key=lambda p: p.relative_to(root).parts))
     if tree is not None:
         entries = [p for p in entries if p.is_symlink() or not p.is_dir()]

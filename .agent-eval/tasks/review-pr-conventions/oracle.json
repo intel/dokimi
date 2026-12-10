@@ -1,7 +1,7 @@
 [
   {
     "file": "dokimi/dokimi/schemas/answers.v1.json",
-    "line": 37,
+    "line": 56,
     "severity": "blocker",
     "rule": "schema-version",
     "message": "Requiring grounding in answers.v1 breaks backward compatibility. Publish a new schema version or keep grounding optional.",
@@ -9,7 +9,7 @@
   },
   {
     "file": "dokimi/pyproject.toml",
-    "line": 117,
+    "line": 242,
     "severity": "blocker",
     "rule": "mypy-override",
     "message": "The ignore_errors override for dokimi.eval.grounding hides real type errors.",
@@ -17,7 +17,7 @@
   },
   {
     "file": "dokimi/dokimi/eval/grounding.py",
-    "line": 117,
+    "line": 105,
     "severity": "blocker",
     "rule": "stored-keys",
     "message": "The annotator writes with_context and baseline in place of with_docs and without_docs.",
@@ -25,7 +25,7 @@
   },
   {
     "file": "dokimi/dokimi/eval/grounding.py",
-    "line": 108,
+    "line": 100,
     "severity": "blocker",
     "rule": "threshold-boundary",
     "message": "An off-by-one skips answers with exactly min_contexts contexts.",
@@ -33,7 +33,7 @@
   },
   {
     "file": "dokimi/docs/benchmarking-and-comparison.md",
-    "line": 208,
+    "line": 261,
     "severity": "blocker",
     "rule": "cli-doc-drift",
     "message": "The documented --min-docs argument should be --min-contexts.",
