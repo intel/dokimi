@@ -45,7 +45,7 @@ def _unreached(what: str):
 def _stub_answers(monkeypatch, tmp_path, answering):
     monkeypatch.setattr("dokimi.config.runtime_config_path", lambda: tmp_path / "absent.yaml")
     monkeypatch.setattr(dokimi.questions.artifact, "load_questions",
-                        lambda path: SimpleNamespace(questions=["q1"]))
+                        lambda path: SimpleNamespace(questions=[{"id": "q1", "question": "Q?"}]))
     monkeypatch.setattr(arm_answering, "PipelineArms", answering)
 
 

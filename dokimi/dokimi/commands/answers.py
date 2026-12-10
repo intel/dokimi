@@ -46,12 +46,14 @@ def _load_questions(path: str) -> list:
 def _refuse_two_texts(q: dict, path: str, index: int) -> None:
     """A row whose ``question`` and ``question_text`` differ: the arms runner answers ``question_text``, the
     question set's ``question`` may be the revised text, and nothing says which one the row means."""
-    texts = [q.get(k) for k in ("question", "question_text")]
-    if all(isinstance(t, str) and t.strip() for t in texts) and texts[0].strip() != texts[1].strip():
+    question, text = q.get("question"), q.get("question_text")
+    if not (isinstance(question, str) and isinstance(text, str) and question.strip() and text.strip()):
+        return
+    if question.strip() != text.strip():
         qid = question_id(q)
         where = f"question {qid!r}" if qid is not None else f"question #{index}"
-        raise InputError(f"{path}: {where} has a question {texts[0]!r} and a different question_text "
-                         f"{texts[1]!r}; keep the one to answer")
+        raise InputError(f"{path}: {where} has a question {question!r} and a different question_text "
+                         f"{text!r}; keep the one to answer")
 
 
 def _output_path(args: argparse.Namespace) -> Path:
