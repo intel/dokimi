@@ -488,16 +488,21 @@ class DockerSolverHarness:
         argv, client_env = sandbox.exec_argv(container, env, [AGENT_BIN, *self._claude_args(
             task, treatment, _CONTAINER_PLUGIN if treatment else None, model, output_dir)])
         t0 = time.time()
+        budget_timeout = None
         try:
             proc = run_solver(argv, output_dir, extra_metrics, treatment, secrets, timeout=timeout,
                               env=client_env, runner=self.runner)
             # Before the cleanup: a stuck cleanup step must not lose the solve's stream and cost.
             usage = record_solver(proc, task.name, model, time.time() - t0, output_dir,
                                   operations, log, extra_metrics, treatment, secrets)
+        except TaskBudgetTimeout as exc:
+            budget_timeout = exc
         finally:  # also on a timeout: stop the agent, keep its tree for debugging
             stuck = self._stop_container_agent(container, output_dir, sandbox, log)
-            if stuck is not None:  # a cleanup failure takes precedence over a solver timeout
-                raise stuck
+        if budget_timeout is not None and (stuck is None or not self._requires_verdict()):
+            raise budget_timeout
+        if stuck is not None:  # a resumed verdict requires working Docker cleanup
+            raise stuck
         failed = self._recompile(task, container, log)
         if failed:
             extra_metrics["recompile_failed"] = failed
@@ -694,13 +699,14 @@ class DockerSolverHarness:
             raise RuntimeError(f"verifier exited {proc.returncode} without reward.json or reward.txt; see run.log")
         return exit_code_verdict(proc.returncode)
 
-    @staticmethod
-    def _timeout_reward(metrics: dict, exc: subprocess.TimeoutExpired) -> float | None:
+    def _timeout_reward(self, metrics: dict, exc: subprocess.TimeoutExpired) -> float | None:
         if isinstance(exc, TaskBudgetTimeout):
             metrics["task_budget_timeout"] = True
             return 0.0
-        metrics["error"] = f"Docker step timed out: {_describe_timeout(exc)}"
-        return None
+        if self._requires_verdict():
+            metrics["error"] = f"Docker step timed out: {_describe_timeout(exc)}"
+            return None
+        return 0.0
 
     def _requires_verdict(self) -> bool:
         return self.submission_identity is not None or self.replay_files is not None

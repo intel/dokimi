@@ -355,7 +355,9 @@ def _is_verifier_timeout(info: Any) -> bool:
 def _step_usage(steps: list[dict[str, Any]]) -> dict[str, Any]:
     """Usage summed over the steps whose agent ran; a key one of them lacks is unknown."""
     usages = [harbor_usage(s.get("agent_result")) for s in steps if isinstance(s.get("agent_result"), dict)]
-    keys = set.intersection(*(set(u) for u in usages)) if usages else set()
+    if not usages:
+        return {}
+    keys = set.intersection(*(set(u) for u in usages))
     metrics = {key: sum(u[key] for u in usages) for key in keys}
     prices = [u["cost_usd"] for u in usages if "cost_usd" in u]
     subtotal = as_float(sum(prices)) if prices else None

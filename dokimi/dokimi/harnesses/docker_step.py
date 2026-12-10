@@ -27,7 +27,7 @@ def _docker(args: list[str], log, *, check: bool = True, timeout: Optional[float
     """Run a ``docker`` subcommand, tee-ing output (also a killed step's) to the run log.
 
     ``timeout`` is a step's own budget (build, solve, verify): running out raises
-    :class:`subprocess.TimeoutExpired`, and the caller decides what the cell is.
+    :class:`TaskBudgetTimeout`, and the caller decides what the cell is.
     Any other step gets :data:`DOCKER_STEP_TIMEOUT`; running out is exit 124,
     which ``check`` raises like any failure (an errored cell). The CLI keeps the
     caller's environment: its context, ``DOCKER_HOST`` and ``~/.docker``. Its output

@@ -909,7 +909,7 @@ def test_resumable_verifier_crash_is_unscored_and_only_replays_captured_solves(t
     assert (path / "row.json").read_bytes() == original
 
 
-@pytest.mark.parametrize("phase", ["solve", "verify", "recover", "cleanup"])
+@pytest.mark.parametrize("phase", ["solve", "verify", "recover", "cleanup", "interrupt"])
 def test_resumable_timeouts_keep_task_misses_and_retry_docker_errors(tmp_path, phase):
     from dokimi.harnesses.container_agent import FILES_DIR
     from dokimi.harnesses.task_journal import TaskJournal
@@ -931,15 +931,22 @@ def test_resumable_timeouts_keep_task_misses_and_retry_docker_errors(tmp_path, p
             if phase == "recover" and verification_calls == 1:
                 return reply(returncode=1)
             return reply(timed_out=True)
-        if phase in {"solve", "cleanup"} and DockerCLI.is_solver(call.argv):
-            return reply(timed_out=True)
-        if phase == "cleanup" and call.argv[-3:] == ("rm", "-rf", FILES_DIR):
+        if DockerCLI.is_solver(call.argv):
+            if phase == "interrupt":
+                raise KeyboardInterrupt
+            if phase in {"solve", "cleanup"}:
+                return reply(timed_out=True)
+        if phase in {"cleanup", "interrupt"} and call.argv[-3:] == ("rm", "-rf", FILES_DIR):
             return reply(timed_out=True)
         return None
 
     cli = _pipeline(reward=None, usage_json=_CLAUDE_JSON, answer=timed_out)
     suite = TaskSuiteRunner([task], ["docker-claude"], output_root=tmp_path / "out", runner=cli)
     suite.journal = TaskJournal.open(suite)
+    if phase == "interrupt":
+        with pytest.raises(KeyboardInterrupt):
+            suite.run()
+        return
     if phase == "recover":
         interrupted, = suite.run()["results"]
         assert interrupted["reward"] is None

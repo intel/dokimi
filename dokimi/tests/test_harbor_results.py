@@ -539,7 +539,7 @@ def test_a_multi_step_trial_with_no_agent_result_has_no_usage_and_no_crash(tmp_p
 
     assert reward == 1.0
     assert "error" not in metrics
-    assert not {"prompt_tokens", "cost_usd", "total_tokens"} & metrics.keys()
+    assert not {"prompt_tokens", "cost_usd", "total_tokens", "cost_coverage"} & metrics.keys()
 
 
 def test_a_non_object_step_is_skipped_not_a_crash(tmp_path):

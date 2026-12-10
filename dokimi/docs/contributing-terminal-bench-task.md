@@ -311,8 +311,8 @@ add `--resume` to `dokimi tasks run` on the first invocation and each restart. U
 output directory, harnesses, model, repeats, task contents, skills and network settings. A
 completed numeric verdict, including zero, is reused. Interrupted and errored attempts stay
 in their own directories. A resumable Harbor verifier must write a valid reward file. A solver
-or verifier that hits its time budget scores zero and is reused. Docker setup and cleanup
-timeouts are errors. When a submission has been captured and verification failed or was
+or verifier that hits its time budget scores zero and is reused. Under resume, Docker cleanup
+timeouts are retryable errors. When a submission has been captured and verification failed or was
 interrupted, a restart runs only the same verifier on the saved bytes. The new selected row
 links the original solve and the new verification, and includes the original solve cost once.
 Unscored cells without an eligible submission run again, including solver and recompilation
