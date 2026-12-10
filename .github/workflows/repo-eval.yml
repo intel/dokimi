@@ -648,8 +648,10 @@ jobs:
                           failed.add(f"{task['task']}__null")
                       if problem.startswith(("oracle:", "oracle exited ", "oracle timed out;")):
                           failed.add(f"{task['task']}__oracle")
+                  flaky = task.get("flaky")
+                  if isinstance(flaky, list):
                       for kind in ("null", "oracle"):
-                          if problem.startswith(f"flaky: the two {kind} runs differ:"):
+                          if any(isinstance(p, str) and p.startswith(f"the two {kind} runs differ:") for p in flaky):
                               failed.add(f"{task['task']}__{kind}2")
               return failed
 

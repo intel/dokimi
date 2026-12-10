@@ -258,15 +258,17 @@ def test_a_null_grade_reaching_score_max_shows_its_diagnostics(tmp_path):
     assert "ERROR: unexpected null score" in summary
 
 
-def test_the_repeated_oracle_shows_diagnostics_when_its_verdict_differs(tmp_path):
+@pytest.mark.parametrize("null_problem", [False, True], ids=["flaky-only", "also-broken"])
+def test_the_repeated_oracle_shows_diagnostics_when_its_verdict_differs(tmp_path, null_problem):
     check = tmp_path / "runner" / "repo-check" / "check"
     oracle = _grade(check, "build__oracle", passed=True)
     repeat = _grade(check, "build__oracle2", passed=False)
     (oracle / "test.err").write_text("harmless warning\n", encoding="utf-8")
     (repeat / "test.err").write_text("ERROR: repeat failed\n", encoding="utf-8")
     flake = "the two oracle runs differ: graded, pass True then graded, pass False"
+    problems = ["null: the untouched workspace passes the gate"] if null_problem else [f"flaky: {flake}"]
     _check_report(
-        check, [f"flaky: {flake}"], verdict="flaky", flaky=[flake],
+        check, problems, verdict="broken" if null_problem else "flaky", flaky=[flake],
         oracle={"status": "graded", "success": True, "pass": True},
         oracle_again={"status": "graded", "success": False, "pass": False},
     )
