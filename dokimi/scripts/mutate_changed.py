@@ -199,7 +199,22 @@ def _text_default(node: ast.BoolOp) -> bool:
     return isinstance(node.op, ast.Or) and isinstance(last, ast.Constant) and isinstance(last.value, str)
 
 
+def _inert_nodes(node: ast.AST) -> Iterator[ast.AST]:
+    """Values no test can tell from their mutants: ``flush=`` of a log call or ``print``, and what is assigned to ``__all__``."""
+    if isinstance(node, ast.Call) and _is_log_call(node):
+        for keyword in node.keywords:
+            if keyword.arg == "flush":
+                yield keyword.value
+    elif isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
+        yield node.value
+    elif isinstance(node, (ast.AnnAssign, ast.AugAssign)) and isinstance(node.target, ast.Name) and node.target.id == "__all__":
+        if node.value is not None:
+            yield node.value
+
+
 def _value_edits(node: ast.AST, src: str) -> Iterator[tuple[str, ast.AST, str]]:
+    if getattr(node, "_inert", False):  # marked by mutants_for
+        return
     if isinstance(node, (ast.Tuple, ast.List, ast.Set)) and isinstance(getattr(node, "ctx", ast.Load()), ast.Load):
         yield from _element_drops(node, src)
     if isinstance(node, ast.Return) and node.value is not None:
@@ -266,6 +281,9 @@ def mutants_for(path: str, src: str, lines: set[int]) -> list[Mutant]:
         if isinstance(node, ast.comprehension):  # a comprehension has no line of its own; its filters do
             for condition in node.ifs:
                 condition._is_filter = True  # type: ignore[attr-defined]
+        for inert in _inert_nodes(node):
+            if isinstance(inert, (ast.Constant, ast.Tuple, ast.List, ast.Set)):
+                inert._inert = True  # type: ignore[union-attr]
     for node in ast.walk(tree):
         line = getattr(node, "lineno", None)
         if line is None or line not in lines or line in skip:
