@@ -15,6 +15,7 @@ for the manifest formats understood.
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import sys
@@ -306,7 +307,9 @@ def cmd_catalog_scan(args: argparse.Namespace) -> None:
     except FileNotFoundError:
         pass
     except OSError as exc:
-        raise InputError(f"cannot read --root {root}: {exc.strerror or exc}") from exc
+        if exc.errno in (errno.EACCES, errno.EPERM):
+            raise InputError(f"cannot read --root {root}: {exc.strerror or exc}") from exc
+        raise InputError(f"cannot read {exc.filename or root}: {exc.strerror or exc}") from exc  # e.g. a skills.yaml symlink loop
     _check_scan_flags(args)
 
     as_json = args.format == "json" or getattr(args, "json", False)

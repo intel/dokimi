@@ -97,6 +97,22 @@ def test_an_existing_read_only_out_is_refused_before_any_model_call(tmp_path, pr
     assert out.read_text(encoding="utf-8") == "{}"
 
 
+@pytest.mark.skipif(not MODES_ENFORCED, reason="mode bits are not enforced here")
+def test_a_writable_out_in_a_directory_that_takes_no_sidecar_is_refused_before_any_model_call(tmp_path, probe_argv, model_calls):
+    parent = tmp_path / "ro"
+    parent.mkdir()
+    out = parent / "probes.json"
+    out.write_text("{}", encoding="utf-8")
+    parent.chmod(0o500)  # the record could be written in place, but a capped run's probes.partial.json could not be created
+    try:
+        outcome = _probe(probe_argv, out)
+    finally:
+        parent.chmod(0o700)
+    assert outcome.code == 2 and f"cannot write {parent / 'probes.partial.json'}" in outcome.err and "Traceback" not in outcome.err
+    assert model_calls == []
+    assert out.read_text(encoding="utf-8") == "{}"
+
+
 def test_a_writable_out_still_receives_the_probe_record(tmp_path, probe_argv, model_calls):
     out = tmp_path / "made" / "probes.json"
     outcome = _probe(probe_argv, out)

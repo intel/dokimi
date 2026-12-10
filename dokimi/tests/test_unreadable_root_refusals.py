@@ -44,6 +44,17 @@ def test_a_root_that_cannot_be_listed_is_refused_with_exit_2_naming_it(unreadabl
     assert "Traceback" not in out.err
 
 
+def test_a_skills_yaml_that_cannot_be_read_in_a_readable_root_is_named(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "skills.yaml").symlink_to("skills.yaml")  # a loop: ELOOP, not a permission error
+    with refusal() as out:
+        args = cli.parse_args(["catalog", "check", "--root", str(root)])
+        args.func(args)
+    assert out.code == 2 and out.err.startswith(f"Error: cannot read {root / 'skills.yaml'}: ")
+    assert "--root" not in out.err and "Traceback" not in out.err
+
+
 @pytest.fixture
 def sealed_work_dir(tmp_path):
     work = tmp_path / "work"
