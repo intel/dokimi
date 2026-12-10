@@ -84,7 +84,9 @@ def test_a_bad_container_prefix_is_refused_at_parse_time(prefix, command, tmp_pa
     with pytest.raises(SystemExit) as exc:
         build_parser().parse_args([*command, str(tmp_path), "--out-dir", str(out), f"--container-prefix={prefix}"])
     assert exc.value.code == 2
-    assert "--container-prefix" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "--container-prefix" in err and "is not a docker name" in err
+    assert not out.exists()
 
 
 @pytest.mark.parametrize("name, prefix", [("dokimi-cell-grade-1", "ab-ci-cell-grade-1"), (None, "ab-ci-session-")])
