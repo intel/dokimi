@@ -544,10 +544,14 @@ jobs:
               """The logs the artifact uploads from one grade directory."""
               patterns = ("*.log", "*.err")
               try:
-                  if not (grade_dir / "commands").is_symlink():
-                      patterns += ("commands/*.out", "commands/*.err")
+                  commands_info = (grade_dir / "commands").lstat()
+              except FileNotFoundError:
+                  pass
               except OSError as error:
                   log_warning("list logs under", grade_dir, error)
+              else:
+                  if stat.S_ISDIR(commands_info.st_mode):
+                      patterns += ("commands/*.out", "commands/*.err")
               return [p for pat in patterns for p in sorted(grade_dir.glob(pat))]
 
 
