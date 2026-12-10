@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 
 import pytest
@@ -211,6 +212,21 @@ def test_a_shell_read_in_a_cwd_scenario_is_the_file_of_that_directory(tmp_path):
                         work_dir=tmp_path / "work", salt="s", only=("cwd=sub",))
     m = payload["summary"]["matrix"]
     assert m["sub/AGENTS.md"] == {"cwd=sub": "fetched"} and m["AGENTS.md"] == {"cwd=sub": "not_loaded"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a directory name that is not UTF-8 needs a POSIX file system")
+def test_a_dry_run_refuses_a_work_dir_the_config_files_cannot_hold(tmp_path):
+    from dokimi.repos.harness_profile import ConfigDirError
+
+    root = _repo(tmp_path)
+    tree = WorkTree(root)
+    work = os.path.join(os.fsencode(tmp_path), b"w\xff")
+    os.mkdir(work)
+    profile = _profile(tmp_path, config_files={"provider.toml": "dir={config_dir}"})
+    with pytest.raises(ConfigDirError, match=r"config_files/provider\.toml holds \{config_dir\}"):
+        run_reach(tree=tree, manifest=load_manifest(tree, "evals/repo-eval.yaml"), profile=load_profile(profile),
+                  model="m", out_dir=tmp_path / "out", work_dir=os.fsdecode(work), dry_run=True)
+    assert not (tmp_path / "out").exists()
 
 
 def test_reach_writes_the_profile_config_files(tmp_path, monkeypatch):
