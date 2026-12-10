@@ -110,7 +110,7 @@ _ESC = {c: chr(0xE000 + i) for i, c in enumerate("|;&<>$`\\()")}  # stands for a
 _UNESC = {stand: c for c, stand in _ESC.items()} | {chr(ord(_ESC[c]) + 0x100): c for c in ";&|"}  # 0x100 more: the stand-in of ``;&|`` in double quotes, which a ``$( )`` there reads as live
 _ESCAPABLE = frozenset("\"'\\$`|;&<>()")  # a backslash before one of these, outside single quotes, is an escape
 _FD = "\ue0ff"  # stands for a file descriptor digit before a redirection, which is no word
-_MAX_NESTING = 50  # real scripts nest a few levels; ``max_nesting`` finds a deeper ``$(`` nest in one pass over the text, so the give-up costs that pass, and the levels of nested ``bash -c`` scripts count too
+_MAX_NESTING = 50  # real scripts nest a few levels; ``max_nesting`` finds a deeper plain ``$(`` nest in one pass; a nest it cannot count (a ``case`` pattern's ``)`` in each ``$(``, nested ``bash -c`` scripts) gives up through the depth count, a pass per level
 _PY_VALUE_OPTIONS = frozenset({"-W", "-X"})  # python's own options whose next word is their value
 
 Stage = tuple[str, tuple[str, ...]]  # a simple command's program (normalised) and its words
