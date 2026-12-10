@@ -102,6 +102,24 @@ def test_a_command_log_the_artifact_keeps_is_cut_to_its_last_bytes(tmp_path):
     assert b"line 0\n" not in kept  # the head is what was cut
 
 
+@pytest.mark.parametrize("ending", ["", "\n"], ids=["unterminated", "newline-terminated"])
+def test_a_single_oversized_log_line_retains_its_final_diagnostic(tmp_path, ending):
+    check = tmp_path / "runner" / "repo-check" / "check"
+    oracle = _grade(check, "build__oracle", passed=False, commands=[_failed()])
+    (oracle / "commands").mkdir()
+    log = oracle / "commands" / "commands-0.err"
+    diagnostic = "ERROR: final failure"
+    log.write_text("x" * (KEEP + 1) + diagnostic + ending, encoding="utf-8")
+
+    result, summary, _ = _run(tmp_path)
+
+    kept = log.read_text(encoding="utf-8")
+    assert len(kept) <= KEEP + 200
+    assert kept.endswith(diagnostic + ending)
+    assert diagnostic in result.stdout
+    assert diagnostic in summary
+
+
 @pytest.mark.outcome("cjm-repo-eval-workflow")
 def test_a_passing_grade_is_silent_but_its_log_is_still_capped(tmp_path):
     check = tmp_path / "runner" / "repo-check" / "check"

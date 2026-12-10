@@ -555,7 +555,9 @@ jobs:
               with path.open("rb") as f:
                   f.seek(size - KEEP)
                   tail = f.read()
-              tail = tail[tail.find(b"\n") + 1:]  # from a whole line; no newline in it: the bytes as they are
+              _, _, complete_lines = tail.partition(b"\n")
+              if complete_lines:  # retain the byte tail if even the last line exceeds KEEP
+                  tail = complete_lines
               head = f"[{size - len(tail)} bytes cut: the artifact keeps the last {len(tail)}]\n".encode()
               path.write_bytes(head + tail)
 
@@ -569,6 +571,14 @@ jobs:
               if path is None or not path.is_file() or path.is_symlink():
                   return []
               return path.read_text(encoding="utf-8", errors="replace").splitlines()[-SHOWN:]
+
+
+          def diagnostic(lines):
+              for line in reversed(lines):
+                  start = max(line.rfind("ERROR"), line.rfind("FAILED"))
+                  if start >= 0:
+                      return line[start:start + 300]
+              return lines[-1][-300:] if lines else "no output"
 
 
           def sources(grade_dir, grade):
@@ -611,8 +621,7 @@ jobs:
                   print(*lines, sep="\n")
                   print(f"::{token}::")
                   print("::endgroup::")
-                  shown = [ln for ln in lines if "ERROR" in ln or "FAILED" in ln] or lines[-1:]
-                  last = (shown[-1] if shown else "no output").replace("`", "'")[:300]
+                  last = diagnostic(lines).replace("`", "'")
                   with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
                       f.write(f"\n`{one_line(grade_dir.name)}` failed at `{one_line(name)}`: {last} (the output is in the job log "
                               "and the check artifact)\n")
