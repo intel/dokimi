@@ -245,6 +245,15 @@ def test_sibling_arithmetic_substitutions_prepare_the_padded_text_of_their_part_
     assert _Counted.translated == len(command)
 
 
+@pytest.mark.parametrize("n", [500, 1000])
+def test_a_deep_arithmetic_nest_holding_case_prepares_the_padded_text_once(n: int) -> None:
+    command = "echo " + "$((" * n + "$(nproc) case" + "))" * n
+    _Counted.translated = 0
+    codes, rest = probes._substitutions(_Counted(command))
+    assert (codes, rest) == (["nproc"], "echo ")
+    assert _Counted.translated == len(command)  # not once per ``$((`` frame, which made a deep nest quadratic
+
+
 @pytest.mark.parametrize(
     ("command", "expected"),
     [

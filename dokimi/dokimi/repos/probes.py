@@ -22,6 +22,7 @@ an empty list turns the target off. See ``docs/repo-evaluation-contract.md`` §2
 from __future__ import annotations
 
 import ast
+import bisect
 import re
 import shlex
 from collections.abc import Iterator, Mapping, Sequence
@@ -416,17 +417,19 @@ def _substitutions(part: str) -> tuple[list[str], str]:
     """The code of each ``$( )`` (balanced parentheses, a ``case`` pattern's ``)`` not counted) and backtick substitution of a masked part, and the part without them: a substitution is no word of this one."""
     codes: list[str] = []
     closes: dict[int, int] = {}  # ``_close_of(part, j)`` by ``j``: one scan finds the ``)`` of each ``$(`` it reads
-    frames: list[tuple[int, int, list[str], int, str | None]] = [(0, len(part), [], 0, None)]  # where the parts being read start and end, their pieces, where each goes on and its padded text (None: not built yet): the body of a ``$((`` is read, and its codes taken, before the rest of its part, which keeps the padded text it had
+    cases = [m.start() for m in re.finditer("case", part)]  # found once: a lookup per ``$((`` frame would read its whole body
+    padded = part.translate({ord(_ESC[c]) + 0x100: c for c in ";&|"}) + ")" if cases else ""  # built once for the whole part: only a part holding ``case`` asks ``substitution_end``; a ``;`` in double quotes is masked, but ``esac`` follows a ``;`` (one a quote or a backslash makes literal stays masked); a ``$(`` that only the added ``)`` closes ends at the end
+    frames: list[tuple[int, int, list[str], int]] = [(0, len(part), [], 0)]  # where the parts being read start and end, their pieces and where each goes on: the body of a ``$((`` is read, and its codes taken, before the rest of its part
     while frames:
-        lo, hi, out, i, kept = frames.pop()
-        padded = kept if kept is not None else part[lo:hi].translate({ord(_ESC[c]) + 0x100: c for c in ";&|"}) + ")" if part.find("case", lo, hi) >= 0 else ""  # only a part holding ``case`` asks ``substitution_end``; a ``;`` in double quotes is masked, but ``esac`` follows a ``;`` (one a quote or a backslash makes literal stays masked); a ``$(`` that only the added ``)`` closes ends at ``hi``  # mutation-ok[take-branch]: only saves building the text, which ``substitution_end`` reads when a body holds ``case``
+        lo, hi, out, i = frames.pop()
         while i < hi:
             if part.startswith("$((", i):
-                frames += [(lo, hi, out, (end := min(closes.get(i + 3) or _close_of(part, i + 3, closes), hi)) + 2, padded), (i + 3, end, [], i + 3, None)]
+                frames += [(lo, hi, out, (end := min(closes.get(i + 3) or _close_of(part, i + 3, closes), hi)) + 2), (i + 3, end, [], i + 3)]
                 break
             elif part.startswith("$(", i):
                 end = min(closes.get(i + 2) or _close_of(part, i + 2, closes), hi)  # counts parentheses (fast); a body holding ``case`` asks ``substitution_end``, which skips a pattern's ``)``
-                end = lo + substitution_end(padded, i + 2 - lo) - 1 if part.find("case", i + 2, end) >= 0 else end
+                k = bisect.bisect_left(cases, i + 2)
+                end = min(substitution_end(padded, i + 2) - 1, hi) if k < len(cases) and cases[k] + 4 <= end else end  # a ``$(`` still open at ``hi`` ends there
                 codes.append(part[i + 2:end])
                 out.append("_substitution_")
                 i = end + 1
