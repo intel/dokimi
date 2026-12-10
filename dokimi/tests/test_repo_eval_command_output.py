@@ -141,6 +141,24 @@ def test_a_passing_grade_is_silent_but_its_log_is_still_capped(tmp_path):
     assert log.stat().st_size <= KEEP + 200  # the artifact is capped whatever the verdict
 
 
+@pytest.mark.parametrize("grade_text", [None, "invalid JSON"], ids=["absent", "invalid"])
+def test_uploaded_logs_are_capped_even_if_the_grade_is_unavailable(tmp_path, grade_text):
+    check = tmp_path / "runner" / "repo-check" / "check"
+    oracle = check / "build__oracle"
+    (oracle / "commands").mkdir(parents=True)
+    if grade_text is not None:
+        (oracle / "grade.json").write_text(grade_text, encoding="utf-8")
+    logs = (oracle / "oracle.log", oracle / "commands" / "commands-0.out")
+    for log in logs:
+        log.write_text(_numbered(60_000, "FINAL LINE"), encoding="utf-8")
+
+    _run(tmp_path)
+
+    for log in logs:
+        assert log.stat().st_size <= KEEP + 200
+        assert log.read_bytes().endswith(b"FINAL LINE\n")
+
+
 @pytest.mark.outcome("cjm-repo-eval-workflow")
 def test_a_failing_grade_without_commands_shows_its_non_empty_stderr_files(tmp_path):
     check = tmp_path / "runner" / "repo-check" / "check"

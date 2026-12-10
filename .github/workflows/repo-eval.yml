@@ -543,7 +543,9 @@ jobs:
 
           def logs_of(grade_dir):
               """The logs the artifact uploads from one grade directory."""
-              patterns = ("*.log", "*.err", "commands/*.out", "commands/*.err")
+              patterns = ("*.log", "*.err")
+              if not (grade_dir / "commands").is_symlink():
+                  patterns += ("commands/*.out", "commands/*.err")
               return [p for pat in patterns for p in sorted(grade_dir.glob(pat))
                       if p.is_file() and not p.is_symlink()]
 
@@ -606,19 +608,24 @@ jobs:
               ]
 
 
-          grades = []
-          for grade_path in sorted(check.glob("*/grade.json")):
+          def read_record(path):
+              if path.is_symlink() or not path.is_file():
+                  return {}
               try:
-                  grade = json.loads(grade_path.read_text(encoding="utf-8"))
-              except (OSError, ValueError):
-                  continue
-              grades.append((grade_path.parent, grade))
-          for grade_dir, _ in grades:
+                  record = json.loads(path.read_text(encoding="utf-8"))
+              except (OSError, ValueError, RecursionError):
+                  return {}
+              return record if isinstance(record, dict) else {}
+
+
+          grade_dirs = [p for p in sorted(check.glob("*")) if p.is_dir() and not p.is_symlink()]
+          for grade_dir in grade_dirs:
               for log in logs_of(grade_dir):
                   keep_tail(log)
 
-          for grade_dir, grade in grades:
-              if grade.get("pass") is True:
+          for grade_dir in grade_dirs:
+              grade = read_record(grade_dir / "grade.json")
+              if not grade or grade.get("pass") is True:
                   continue
               for name, err, out in sources(grade_dir, grade):
                   lines = tail_lines(err) or tail_lines(out)
