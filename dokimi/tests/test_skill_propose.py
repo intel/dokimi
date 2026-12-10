@@ -282,7 +282,9 @@ def test_reports_worker_failure_after_paid_reply(inputs, monkeypatch):
 def test_candidate_allows_existing_bad_examples_and_counts_normalized_lines():
     original = "```python\nimport dpnp\n  bad_indent()\n```"
     skillopt.validate_body(original + "\n\nAdded prose.\n", original=original)
-    skillopt.validate_body("a\r\n" * 5_999 + "aa")
+    at_cap = "a\r\n" * 5_999 + "aa"
+    assert skillopt.body_chars(at_cap) == 12_000
+    skillopt.validate_body(at_cap)
 
 
 @pytest.mark.parametrize("result,error", [
