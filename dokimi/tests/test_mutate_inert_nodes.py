@@ -50,6 +50,12 @@ def test_the_names_assigned_to_all_are_not_dropped(line: str) -> None:
     assert _after(line + "\n", "drop-element") == set()
 
 
+def test_a_collection_shared_with_another_target_of_a_chained_assignment_still_loses_an_element() -> None:
+    assert _after('__all__ = names = ["a", "b"]\n', "drop-element") == {'__all__ = names = ["b"]', '__all__ = names = ["a"]'}
+    assert _after('names = __all__ = ["a", "b"]\n', "drop-element") == {'names = __all__ = ["b"]', 'names = __all__ = ["a"]'}
+    assert _after('__all__ = __all__ = ["a", "b"]\n', "drop-element") == set()
+
+
 def test_a_collection_assigned_to_another_name_still_loses_an_element() -> None:
     assert _after('ALL = ["a", "b"]\n', "drop-element") == {'ALL = ["b"]', 'ALL = ["a"]'}
     assert _after('__all__ = sorted(["a", "b"])\n', "drop-element") == {'__all__ = sorted(["b"])', '__all__ = sorted(["a"])'}

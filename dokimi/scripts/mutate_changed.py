@@ -205,7 +205,7 @@ def _inert_nodes(node: ast.AST) -> Iterator[ast.AST]:
         for keyword in node.keywords:
             if keyword.arg == "flush":
                 yield keyword.value
-    elif isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
+    elif isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
         yield node.value
     elif isinstance(node, (ast.AnnAssign, ast.AugAssign)) and isinstance(node.target, ast.Name) and node.target.id == "__all__":
         if node.value is not None:
