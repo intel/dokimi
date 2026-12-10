@@ -124,7 +124,7 @@ def _fails(monkeypatch, capsys, *argv: str) -> str:
 
 
 @pytest.mark.parametrize("kind", sorted(kinds.FIELDS))
-def test_every_count_is_a_collection_in_the_kinds_schema(kind):
+def test_every_count_is_a_top_level_list_of_the_kinds_schema(kind):
     schema = json.loads((SCHEMA_DIR / f"{SCHEMA_VERSIONS[kind]}.json").read_text("utf-8"))
     for key in kinds.FIELDS[kind].counts:
         if kind == "task_journal":
