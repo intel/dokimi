@@ -130,14 +130,16 @@ def _matching(directory: str, pattern: str, dironly: bool) -> list[str]:
 
 
 def expand(pattern: str) -> list[str]:
-    """The paths ``pattern`` matches, sorted: what ``sorted(glob.glob(pattern, recursive=True))`` gives, with ``**``
-    matching zero or more directories and a wildcard leaving out a name that starts with a dot.
+    """The paths ``pattern`` matches, sorted and without duplicates: what ``sorted(set(glob.glob(pattern, recursive=True)))``
+    gives, with ``**`` matching zero or more directories and a wildcard leaving out a name that starts with a dot.
 
     Raises:
         OSError: A directory the pattern has to list cannot be listed (``filename`` names it). A directory that a
             literal segment only passes through is not listed, so it does not raise.
     """
-    return sorted(set(_expand(pattern, False)))
+    # The working directory itself is no match (``**/**`` joins the two empty names of its ``**`` runs); the empty
+    # directory of a leading ``**/`` is only a step inside ``_expand``, kept there for ``**/x``.
+    return sorted(set(_expand(pattern, False)) - {""})
 
 
 def match_posix_glob(pattern: str, path: str) -> bool:
