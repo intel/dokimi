@@ -10,6 +10,7 @@ import pytest
 from dokimi.artifacts import load_artifact
 from dokimi.commands.tasks_checkpoint import locked_run
 from dokimi.files import InputError
+from dokimi.harnesses import container_agent, docker_solver, task_journal
 from dokimi.harnesses.docker_solver import DockerSolverHarness
 from dokimi.harnesses.models import HarnessResult
 from dokimi.harnesses.regrade import regrade
@@ -17,6 +18,7 @@ from dokimi.harnesses.runner import TaskSuiteRunner
 from dokimi.harnesses.submission import capture_submission, declared_files
 from dokimi.harnesses.task_journal import TaskJournal, reusable
 from dokimi.harnesses.tasks import load_task
+from docker_cli_fake import DockerCLI, reply
 
 
 @pytest.fixture
@@ -210,3 +212,101 @@ def test_resume_after_network_exhaustion_includes_already_scored_later_cells(sui
     assert again["results"][0]["metrics"]["setup_error_code"] == DockerAddressPoolExhausted.code
     assert again["results"][1:] == first["results"][1:]
     assert not again.get("unattempted")
+
+
+@pytest.fixture
+def claude_resume(suite, tmp_path, monkeypatch):
+    def operator_env():
+        return {"ANTHROPIC_API_KEY": "test-key"}
+
+    monkeypatch.setattr(docker_solver, "operator_source_env", operator_env)
+    monkeypatch.setattr(task_journal, "operator_source_env", operator_env)
+    monkeypatch.setattr(container_agent, "claude_binary", lambda: tmp_path / "claude")
+    suite.harnesses = ["docker-claude"]
+    suite.repeats = 1
+    suite.journal = TaskJournal.open(suite)
+    task = suite.tasks[0]
+
+    def submission_io(call):
+        if call.argv[1:3] == ("image", "inspect"):
+            return reply(json.dumps({"id": task.docker_image}))
+        if call.argv[1] == "cp" and call.argv[-2].endswith(":/app/answer.txt"):
+            Path(call.argv[-1]).write_text("saved answer")
+        return None
+
+    suite.runner = DockerCLI(
+        reward=None, solver=json.dumps({"type": "result", "total_cost_usd": .0731}), answer=submission_io,
+    )
+    return suite, suite.runner, submission_io
+
+
+@pytest.mark.parametrize("phase", ["solve", "verify", "recover"])
+def test_resumable_task_timeouts_score_zero_without_rerunning_the_solver(claude_resume, phase):
+    suite, cli, submission_io = claude_resume
+    verify_command = suite.tasks[0].verifier_step.command
+    verification_calls = 0
+
+    def timed_out(call):
+        nonlocal verification_calls
+        if phase == "solve" and DockerCLI.is_solver(call.argv):
+            return reply(timed_out=True)
+        if call.argv[-1] == verify_command:
+            verification_calls += 1
+            if phase == "recover" and verification_calls == 1:
+                return reply(returncode=1)
+            return reply(timed_out=True)
+        return submission_io(call)
+
+    cli.answer = timed_out
+    if phase == "recover":
+        interrupted, = suite.run()["results"]
+        assert interrupted["reward"] is None
+
+    run = suite.run()
+    row, = run["results"]
+    summary = run["summary"]["per_harness"]["docker-claude"]
+    assert row["returncode"] == 124
+    assert row["reward"] == summary["pass_rate"] == 0
+    assert "error" not in row["metrics"]
+    assert suite.run()["results"] == [row]
+    assert len(cli.solver_calls()) == 1
+    if phase in {"verify", "recover"}:
+        assert (Path(row["output_dir"]) / "submission.json").is_file()
+        assert row["metrics"]["cost_usd"] == .0731
+        assert verification_calls == (2 if phase == "recover" else 1)
+    if phase == "recover":
+        assert Path(row["metrics"]["regrade_receipt"]).is_file()
+
+
+def _cleanup_timeout(call):
+    if call.argv[-3:] == ("rm", "-rf", container_agent.FILES_DIR):
+        return reply(timed_out=True)
+    return None
+
+
+def test_resumable_docker_cleanup_timeout_leaves_a_retryable_error(claude_resume):
+    suite, cli, submission_io = claude_resume
+    cli.answer = lambda call: _cleanup_timeout(call) or submission_io(call)
+    cli.solver = lambda call: reply(timed_out=True)
+
+    run = suite.run()
+    row, = run["results"]
+    summary = run["summary"]["per_harness"]["docker-claude"]
+    assert row["returncode"] == 124
+    assert row["reward"] is None
+    assert "error" in row["metrics"]
+    assert summary["errored"] == 1
+    suite.run()
+    assert len(cli.solver_calls()) == 2
+
+
+def test_docker_cleanup_timeout_does_not_mask_interrupt(claude_resume):
+    suite, cli, submission_io = claude_resume
+    cli.answer = lambda call: _cleanup_timeout(call) or submission_io(call)
+
+    def interrupt(call):
+        raise KeyboardInterrupt
+
+    cli.solver = interrupt
+    with pytest.raises(KeyboardInterrupt):
+        suite.run()

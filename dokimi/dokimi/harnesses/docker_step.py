@@ -1,18 +1,20 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Docker subprocess logging, timeouts and credential redaction for task harnesses."""
+"""Docker subprocess helpers for task harnesses."""
 from __future__ import annotations
 
+import posixpath
 import shlex
 import subprocess
 from typing import Mapping, Optional
 
 from dokimi import docker_cmd, process
 
-from .container_agent import DOCKER_STEP_TIMEOUT
+from .container_agent import DOCKER_STEP_TIMEOUT, Docker
 from .models import TaskBudgetTimeout
 from .network_policy import redact as _redact
+from .tasks import ContainerStep
 
 
 def _describe_timeout(exc: subprocess.TimeoutExpired) -> str:
@@ -20,6 +22,30 @@ def _describe_timeout(exc: subprocess.TimeoutExpired) -> str:
     cmd = exc.cmd if isinstance(exc.cmd, (list, tuple)) else [str(exc.cmd)]
     return (f"after {exc.timeout}s: "
             + " ".join(shlex.quote(_redact(str(a))) for a in cmd))
+
+
+def _timeout_reward(metrics: dict, exc: subprocess.TimeoutExpired, *, requires_verdict: bool) -> float | None:
+    if isinstance(exc, TaskBudgetTimeout):
+        metrics["task_budget_timeout"] = True
+        return 0.0
+    if requires_verdict:
+        metrics["error"] = f"Docker step timed out: {_describe_timeout(exc)}"
+        return None
+    return 0.0
+
+
+def _copy_into(step: ContainerStep, container: str, log, docker: Docker) -> None:
+    """Copy a step's files in. A directory's contents go to its dest: ``docker cp src c:dest``
+    nests ``src`` inside a dest the image already has (``RUN mkdir -p /tests/...``), so the
+    entry script would be missing. Same as BenchFlow: ``mkdir -p``, then ``src/.``."""
+    dirs = [d if src.is_dir() else posixpath.dirname(d) for src, d in step.copies]
+    docker(["exec", "-u", "root", container, "mkdir", "-p", *dict.fromkeys(dirs)], log)
+    for src, dest in step.copies:
+        docker(["cp", f"{src}/." if src.is_dir() else str(src), f"{container}:{dest}"], log)
+
+
+def _user(step: ContainerStep) -> list[str]:
+    return ["-u", step.user] if step.user else []
 
 
 def _docker(args: list[str], log, *, check: bool = True, timeout: Optional[float] = None,

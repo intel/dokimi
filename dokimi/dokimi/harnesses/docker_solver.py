@@ -73,8 +73,8 @@ from .agent_sandbox import (
     solver_cli_flags,
 )
 from .claude_json import _last_json_object, _parse_claude_json  # noqa: F401
-from .container_agent import AGENT_BIN, DOCKER_STEP_TIMEOUT, FILES_DIR, ContainerSandbox, Docker
-from .docker_step import _describe_timeout, _docker
+from .container_agent import AGENT_BIN, DOCKER_STEP_TIMEOUT, FILES_DIR, ContainerSandbox
+from .docker_step import _copy_into, _describe_timeout, _docker, _timeout_reward, _user
 from .network_policy import redact as _redact  # noqa: F401 - retained import for Docker consumers
 from .submission import capture_submission
 from .models import DockerAddressPoolExhausted, HarnessResult, OperationRecord, TaskBudgetTimeout
@@ -239,7 +239,7 @@ class DockerSolverHarness:
         except subprocess.TimeoutExpired as exc:
             log.write(f"\nTIMEOUT: {_describe_timeout(exc)}\n")
             returncode = 124
-            reward = self._timeout_reward(extra_metrics, exc)
+            reward = _timeout_reward(extra_metrics, exc, requires_verdict=self._requires_verdict())
         except Exception as exc:
             # A build failure: the runner errors the cell. After a solve, keep its cost and isolation record.
             if not extra_metrics and self.replay_files is None:
@@ -699,15 +699,6 @@ class DockerSolverHarness:
             raise RuntimeError(f"verifier exited {proc.returncode} without reward.json or reward.txt; see run.log")
         return exit_code_verdict(proc.returncode)
 
-    def _timeout_reward(self, metrics: dict, exc: subprocess.TimeoutExpired) -> float | None:
-        if isinstance(exc, TaskBudgetTimeout):
-            metrics["task_budget_timeout"] = True
-            return 0.0
-        if self._requires_verdict():
-            metrics["error"] = f"Docker step timed out: {_describe_timeout(exc)}"
-            return None
-        return 0.0
-
     def _requires_verdict(self) -> bool:
         return self.submission_identity is not None or self.replay_files is not None
 
@@ -775,20 +766,6 @@ def _record_run_error(metrics: dict[str, Any], exc: Exception) -> None:
     metrics["error"] = f"{type(exc).__name__}: {exc}"
     if isinstance(exc, DockerAddressPoolExhausted):
         metrics["setup_error_code"] = exc.code
-
-
-def _copy_into(step: ContainerStep, container: str, log, docker: "Docker") -> None:
-    """Copy a step's files in. A directory's contents go to its dest: ``docker cp src c:dest``
-    nests ``src`` inside a dest the image already has (``RUN mkdir -p /tests/...``), so the
-    entry script would be missing. Same as BenchFlow: ``mkdir -p``, then ``src/.``."""
-    dirs = [d if src.is_dir() else posixpath.dirname(d) for src, d in step.copies]
-    docker(["exec", "-u", "root", container, "mkdir", "-p", *dict.fromkeys(dirs)], log)
-    for src, dest in step.copies:
-        docker(["cp", f"{src}/." if src.is_dir() else str(src), f"{container}:{dest}"], log)
-
-
-def _user(step: ContainerStep) -> list[str]:
-    return ["-u", step.user] if step.user else []
 
 
 def _rmtree(path: Path) -> None:
