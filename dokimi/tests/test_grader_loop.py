@@ -80,6 +80,18 @@ def test_the_panel_eval_artifact_carries_every_panelists_usage(provider_calls, t
     }
 
 
+def test_each_panel_eval_artifact_counts_its_own_batch_only(provider_calls, tmp_path):
+    # PR #1818 review: a second batch on one panel wrote the first batch's calls into its own
+    # judge_metrics too. One panelist on one answer is two calls (with and without docs) per batch.
+    panel = JudgePanel(judges=[_expert()])
+    first, second = tmp_path / "first.json", tmp_path / "second.json"
+    panel.evaluate_answers(_ANSWERS, library_name="oneTBB", output_path=first)
+    panel.evaluate_answers(_ANSWERS, library_name="oneTBB", output_path=second)
+    calls = [json.loads(p.read_text(encoding="utf-8"))["judge_metrics"]["calls"] for p in (first, second)]
+    assert len(provider_calls.calls) == 4
+    assert calls == [2, 2]
+
+
 def test_the_arms_record_of_a_panel_has_judge_metrics_and_a_rep_starts_from_zero(provider_calls):
     from dokimi.commands.arms_reps import _reset_judge_usage
     from dokimi.eval.arm_runner import ArmRunner

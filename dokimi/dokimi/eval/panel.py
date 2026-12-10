@@ -514,6 +514,7 @@ class JudgePanel:
                          run_metadata: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         if limit:
             answers = answers[:limit]
+        self.usage.reset()  # the artifact's judge_metrics are this batch's, not every earlier one's too
         results = []
         n = len(answers)
         recs = records(answers, source="answers", kind="answers")
