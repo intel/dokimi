@@ -12,6 +12,22 @@ from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
 
 
+def _subjects(doc: dict, verdict: str | None, warn_gated: bool) -> list[dict]:
+    """One subject per memory file with a finding, named by its path in the store, at its findings' file and line.
+
+    ``fail`` is an ``error`` finding, ``warn`` one too under ``--fail-on warn`` (the gate counts it) and a ``warn``
+    otherwise, ``note`` an ``info``. The subject's verdict is the run's: ``pass`` only when the gate passed.
+    """
+    from dokimi import cli_output
+
+    level = {"fail": "error", "warn": "error" if warn_gated else "warn", "note": "info"}
+    by_file: dict[str, list[dict]] = {}
+    for f in doc["findings"]:
+        by_file.setdefault(f["file"], []).append(
+            cli_output.finding(level[f["severity"]], f["rule"], f["message"], f["file"], f["line"]))
+    return [{"subject": name, "verdict": verdict, "findings": found} for name, found in by_file.items()]
+
+
 def cmd_memory_lint(args: argparse.Namespace) -> None:
     """Deterministic checks of a memory directory; exit 1 when a finding is ``fail`` (or ``warn`` with --fail-on warn)."""
     from dokimi import cli_output
@@ -26,8 +42,9 @@ def cmd_memory_lint(args: argparse.Namespace) -> None:
     bad = doc["counts"]["fail"] or (args.fail_on == "warn" and doc["counts"]["warn"])
     if args.json:
         reason = f"{doc['counts']['fail']} fail, {doc['counts']['warn']} warn under --fail-on {args.fail_on}" if bad else None
+        verdict = None if bad else "pass"
         cli_output.emit_leaf("memory lint", doc, status="failed" if bad else "complete", reason=reason,
-                             verdict=None if bad else "pass")
+                             verdict=verdict, subjects=_subjects(doc, verdict, args.fail_on == "warn"))
     else:
         print(render_text(doc))
     if bad:
