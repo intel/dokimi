@@ -48,4 +48,4 @@ def test_regrade_human_output_identifies_artifact(tmp_path, monkeypatch, capsys)
     monkeypatch.setattr("sys.argv", ["dokimi", "tasks", "regrade", "--task", str(_harbor(tmp_path)),
                                     "--receipt", str(tmp_path / "submission.json"), "--out-dir", str(output)])
     cli.main()
-    assert f"Saved verifier-only measurement: {output}/regrade.json" in capsys.readouterr().out
+    assert f"Saved verifier-only measurement: {output / 'regrade.json'}" in capsys.readouterr().out
