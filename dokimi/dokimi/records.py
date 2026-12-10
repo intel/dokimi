@@ -161,6 +161,11 @@ class Score:
         return _number(self.raw.get("agreement_score"))
 
     @property
+    def agreement_given(self) -> bool:
+        """Whether the record carries an ``agreement_score`` that is not ``null``, readable as a number or not."""
+        return self.raw.get("agreement_score") is not None
+
+    @property
     def incomplete(self) -> bool:
         """Whether a panel judge's vote failed or carries no score (``votes`` or ``panel.votes``)."""
         panel = self.raw.get("panel")

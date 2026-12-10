@@ -12,6 +12,7 @@ import pytest
 
 from dokimi.cli import build_parser
 from dokimi.orchestrator.pipeline import EvaluationPipeline
+from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 from dokimi.report.markdown_report import write_compare_report, write_run_report
 
 NAMES = pytest.mark.parametrize(
@@ -100,7 +101,7 @@ def test_model_compare_writes_the_run_id(tmp_path, name, written):
 @NAMES
 def test_pipeline_report_step_writes_the_question_text(tmp_path, name, written):
     output_dir = tmp_path / "run"
-    pipeline = EvaluationPipeline(product="oneTBB", output_dir=output_dir, description="Threading Building Blocks")
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(product="oneTBB", output_dir=output_dir, description="Threading Building Blocks"))
     text = f"Q {name}"
     pipeline.eval_path.write_text(
         json.dumps({"evaluations": [{**_EVALUATION, "question_text": text}]}), encoding="utf-8")

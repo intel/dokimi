@@ -525,6 +525,48 @@ def test_the_coverage_floor_is_a_threshold():
     assert "7139 of 7140 atom pairs were compared" in loose.message
 
 
+NAN = float("nan")
+
+
+def test_a_nan_conflict_coverage_floor_is_not_a_cleared_check():
+    # 1 of 10 pairs compared: a floor of 0.5 reports a count of 0 as not measured, and so does a NaN one.
+    artifact = _artifact(conflict_coverage={"pairs_compared": 1, "pairs_total": 10})
+    for floor in (0.5, NAN):
+        check = _named(evaluate_novelty(artifact, {"min_conflict_coverage": floor}), "harmful_atoms")
+        assert check.measured is False and check.value is None
+        assert "compared 1 of 10 atom pairs" in check.message
+        assert "not a cleared check" in (uncleared_conflicts(artifact, {"min_conflict_coverage": floor}) or "")
+
+
+def test_a_nan_frac_read_floor_does_not_judge_dead_tokens_on_a_remnant():
+    spans = {"frac_carrying_nothing": 0.0, "capped_atom_set": False, "tokens": 100,
+             "n_unread": 49, "tokens_unread": 98}
+    for floor in (0.8, NAN):
+        verdict = evaluate_novelty(_artifact(spans=spans), {"min_frac_read": floor})
+        check = _named(verdict, "dead_tokens")
+        assert not check.measured and check.passed and check.value == 0.0
+        assert "figure about the read remnant" in check.message
+        assert "dead_tokens" in verdict.not_measured
+
+
+def test_a_nan_kind_agreement_floor_reports_the_worst_arm_as_thin():
+    rows = {"seed0.json": {"arm": "full", "n_atoms_multi_kind": 1, "n_agree": 0, "agreement": 0.0, "disagreeing": []},
+            "seed1.json": {"arm": "full", "n_atoms_multi_kind": 20, "n_agree": 19, "agreement": 0.95, "disagreeing": []}}
+    finite = _named(evaluate_novelty(_artifact(items={"kind_agreement": rows}),
+                                     {"min_atoms_for_kind_agreement": 5}), "probe_kind_agreement")
+    # Against a finite floor the one-atom row is thin and ranks after the wide one, which is judged.
+    assert finite.measured is True and finite.value == 0.95
+    check = _named(evaluate_novelty(_artifact(items={"kind_agreement": rows}),
+                                    {"min_atoms_for_kind_agreement": NAN}), "probe_kind_agreement")
+    # Against a NaN one every row is thin, so the rank falls back to agreement and the worse row is reported, not judged.
+    assert check.measured is False and check.passed is True and check.value == 0.0
+    assert "fewer than nan multi-kind atoms" in check.message
+    one = {"a": {"arm": "a", "n_atoms_multi_kind": 1, "n_agree": 1, "agreement": 1.0, "disagreeing": []}}
+    check = _named(evaluate_novelty(_artifact(items={"kind_agreement": one}),
+                                    {"min_atoms_for_kind_agreement": NAN}), "probe_kind_agreement")
+    assert check.measured is False and check.passed is True
+
+
 def test_a_capped_atom_set_does_not_clear_harmful_atoms():
     spans = {**_artifact()["spans"], "capped_atom_set": True, "n_atoms_indexed": 30}
     full = {"pairs_compared": 435, "pairs_total": 435}

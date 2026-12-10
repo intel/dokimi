@@ -18,7 +18,7 @@ from dokimi.orchestrator.arm_answering import Checkpoint
 class EvaluationSettings:
     """
     The inputs of one pipeline run. ``EvaluationPipeline(settings=...)`` takes this
-    object; ``EvaluationPipeline(**fields)`` builds it from the same fields.
+    object.
 
     Fields:
         product: Product name (e.g., "oneDNN")

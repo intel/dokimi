@@ -40,7 +40,7 @@ _NON_ANSWER_SETTINGS = frozenset({
 
 def _skill_identity(skill: Skill) -> str:
     # Include untracked skill files and the loaded body. Git's metadata is outside the treatment.
-    files = tree_digest(skill.path.parent.resolve(), exclude=(".git",), strict=True, tracked={})
+    files = tree_digest(skill.path.parent.resolve(), exclude=(".git",), tracked={})
     return digest_text(json.dumps([skill.name, skill.description, skill.body, files]))
 
 

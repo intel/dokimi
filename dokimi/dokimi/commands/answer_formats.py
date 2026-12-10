@@ -43,7 +43,7 @@ def _ask(args: argparse.Namespace):
 
 def cmd_eval_reference(args: argparse.Namespace) -> None:
     from dokimi.artifacts import save_artifact
-    from dokimi.eval.reference_run import artifact, score
+    from dokimi.eval.reference_run import artifact, questions_digest, score
     from dokimi.questions.artifact import load_questions
 
     data = read_json_input(args.answers, flag="--answers")
@@ -64,7 +64,7 @@ def cmd_eval_reference(args: argparse.Namespace) -> None:
     judge_model = None if args.no_judge else args.judge_model
     judge_provider = None if args.no_judge else args.judge_provider
     kind, payload = artifact(result, data, judge_model=judge_model, judge_provider=judge_provider,
-                             questions_path=str(args.questions))
+                             questions_path=str(args.questions), questions_sha256=questions_digest(questions))
     save_artifact(kind, payload, args.output)
     for name, tally in result.tally.items():
         print(f"{name}: {json.dumps(tally.as_dict())}")

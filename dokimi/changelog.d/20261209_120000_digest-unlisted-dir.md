@@ -1,0 +1,3 @@
+### Fixed
+
+- **`catalog novelty --resume` analyses a skill again when a directory under it cannot be listed.** A skill's digest was taken by `tree_digest`, whose default mode left out a directory it could not list (mode 0311: it can be entered, not listed), so a file under it could change and the digest stayed the same, and a resumed run kept the row of the old content. A directory digest now always raises the `OSError` of a directory it cannot list: the skill has no digest, and `--resume` runs it again. The `strict` keyword of `tree_digest` is gone, since no mode may leave a directory out. The digest of a listable tree is the same ([#1782](https://github.com/intel/dokimi/issues/1782)).
