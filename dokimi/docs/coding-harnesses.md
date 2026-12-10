@@ -1231,8 +1231,9 @@ python cli.py tasks run --tasks <task-name> \
   a price of zero. A missing or invalid quote yields status `unknown` and a null
   price. An absent block means this writer or harness supplied no coverage information.
   A multi-step Harbor trial with per-step usage records uses scope `steps` and
-  reports `priced_steps`, `total_steps` and `known_subtotal_usd`. Missing step
-  prices can leave a known subtotal and status `partial`. Only `complete` confirms
+  reports `priced_steps`, `total_steps` and `known_subtotal_usd`. Only steps with an
+  agent result count toward these totals. Missing prices for those steps can leave
+  a known subtotal and status `partial`. Only `complete` confirms
   coverage of the indicated scope. The scope excludes infrastructure and optimizer costs.
 - `summary.per_harness`: pass rate with a `pass_rate_ci{}` interval, elapsed
   time, operation totals, `skill_invocation_rate` / `skill_invocation_n`, a

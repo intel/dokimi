@@ -603,12 +603,16 @@ def test_harbor_reports_covered_steps_and_known_subtotal(tmp_path, costs, status
 
 
 def test_a_step_without_an_agent_result_does_not_erase_the_other_steps_usage(tmp_path):
-    steps = [{"exception_info": None, "agent_result": {"n_input_tokens": 100, "n_output_tokens": 1}},
-             {"exception_info": None, "agent_result": None}]
+    steps = [{"exception_info": None, "agent_result": {
+        "n_input_tokens": 100, "n_output_tokens": 1, "cost_usd": 0.42,
+    }}, {"exception_info": None, "agent_result": None}]
     reward, metrics = _read_trial(tmp_path, {"verifier_result": {"rewards": PASS_REWARDS}, "step_results": steps})
 
     assert reward == 1.0
     assert metrics["prompt_tokens"] == 100
+    assert metrics["cost_usd"] == 0.42
+    assert metrics["cost_coverage"]["status"] == "complete"
+    assert metrics["cost_coverage"]["total_steps"] == metrics["cost_coverage"]["priced_steps"] == 1
 
 
 def test_an_exception_with_no_reward_keeps_no_reward_after_exception(tmp_path):

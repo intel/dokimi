@@ -359,13 +359,13 @@ def _step_usage(steps: list[dict[str, Any]]) -> dict[str, Any]:
     metrics = {key: sum(u[key] for u in usages) for key in keys}
     prices = [u["cost_usd"] for u in usages if "cost_usd" in u]
     subtotal = as_float(sum(prices)) if prices else None
-    complete = len(prices) == len(steps) and subtotal is not None
+    complete = len(prices) == len(usages) and subtotal is not None
     if not complete:
         metrics.pop("cost_usd", None)
     metrics["cost_coverage"] = {
         "source": "harbor.step_results.agent_result.cost_usd", "scope": "steps",
         "status": "complete" if complete else "partial" if subtotal is not None else "unknown",
-        "priced_steps": len(prices), "total_steps": len(steps),
+        "priced_steps": len(prices), "total_steps": len(usages),
         "known_subtotal_usd": subtotal,
     }
     return metrics
