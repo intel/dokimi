@@ -93,13 +93,12 @@ def checked_version(profile: HarnessProfile, env: process.Env, model: str, bin_p
     The profile's ``config_files`` are written into ``config_dir`` (the one ``env`` points at) and the call
     runs in ``cwd``, the run's workspace, as a scenario does. The preflight waits no longer than one
     scenario may (``timeout_s``)."""
-    from .runner import SUPPORT_HOST
+    from .runner import host_config_values
 
     version = profile.version(env, bin_path)
     try:  # the dir may be kept: a carried login must not stay in it, and a refreshed one is written back
         if not skipped():
-            profile.write_config(config_dir,
-                                 {"config_dir": config_dir.as_posix(), "support_dir": SUPPORT_HOST.as_posix()})
+            profile.write_config(config_dir, host_config_values(config_dir))
         check_signed_in(profile, env, model, bin_path, timeout=min(TIMEOUT_SEC, timeout_s), cwd=cwd,
                         on_cost=on_preflight_cost)
     finally:

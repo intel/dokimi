@@ -1399,7 +1399,8 @@ each finishes, so a killed sweep keeps what it paid for. An `ok` skill also gets
   A directory under ROOT that cannot be listed is an `error` row (`reason` `not_loaded`) keyed by its path under ROOT: the skills under it may be missing, so the sweep does not read a smaller tree without saying so.
 - **Resume.** `--resume` keeps the `ok` rows whose skill directory digest, measurement settings
   and dokimi version are unchanged, rewrites the JSONL with them and with the rows of skills this
-  run does not select (a narrower `--limit`), and runs the other skills. Set
+  run does not select (a narrower `--limit`), and runs the other skills. A skill with a directory
+  under it that cannot be listed has no digest, so `--resume` runs it again. Set
   `DOKIMI_RESPONSE_CACHE` so the calls already paid replay at $0. Without `--resume`, an existing
   `--jsonl` is refused rather than overwritten. A `--resume` whose settings differ from those of an `ok` row of a
   selected skill (or whose dokimi version does) is refused and names the fields, since rewriting the file would

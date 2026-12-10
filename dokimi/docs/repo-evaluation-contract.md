@@ -494,8 +494,10 @@ base commit date against the model's cutoff where the cutoff is known.
 
 Graders must not parse a harness-specific trace. A grader that needs "did the
 agent run `bazel`?" reads the `command` events in `events.jsonl`. A grader
-reads the upstream base (`base_sha`) and the workspace start commit
-(`start_sha`) from `meta.json` and does not derive either from the workspace.
+that requires a Claude Code MCP call can match its normalized tool name,
+`mcp_arguments_sha256` and `rc` using the [events format](events-format.md).
+Read the upstream base (`base_sha`) and the workspace start commit
+(`start_sha`) from `meta.json`.
 
 ### 4.1 `events.jsonl`
 
@@ -1578,9 +1580,10 @@ args_if_present:                     # argv added after the "{tools}" element wh
   `--work-dir` of `repo reach` or `repo skill-reach` has a name that is not
   UTF-8, the file would hold a lone surrogate, so the command exits 2 naming the
   config file, the placeholder and the directory, after the version command and
-  before the sign-in call and any scenario. Pass a `--work-dir` whose name is
-  valid UTF-8; a profile with no placeholder in `config_files` (every built-in
-  one) takes any name.
+  before the sign-in call and any scenario. `--dry-run` of either command
+  refuses the same work dir with the same message and exit 2, before any
+  harness call. Pass a `--work-dir` whose name is valid UTF-8; a profile with
+  no placeholder in `config_files` (every built-in one) takes any name.
 - Optional `delegation.none` maps a tool mode to the arguments `repo run
   --delegation none` uses instead, so the agent cannot start a subagent. It
   is an allow-list: list every tool mode the run may use (for `none` and
@@ -1774,9 +1777,13 @@ harness call (the harness's version command), so it refuses what a run would
 refuse, with the same message and exit code: a selection that leaves no
 scenario, a receipt that would replace the probe, and the checks of steps 1
 and 2. For those it builds the workspace, in `--work-dir` when given, and
-removes it, `--keep` or not. A `--work-dir` that is missing, not a directory
-or not writable, and a write the workspace refuses (a full disk), stop a dry
-run and a run alike with a `✗` line naming the directory and exit 1.
+removes it, `--keep` or not. It also refuses a `--work-dir` whose name the
+profile's `config_files` cannot hold (see the `config_files` item of the
+harness profile's field list, which says a value using `{config_dir}` is
+refused when the run writes it), which a run refuses after its version
+command. A `--work-dir` that is missing, not a directory or not writable, and
+a write the workspace refuses (a full disk), stop a dry run and a run alike
+with a `✗` line naming the directory and exit 1.
 
 Output: `<out>/reach.json` and `<out>/traces/` (raw stdout and `events.jsonl`
 per scenario). A `traces/` that cannot be listed stops the run before the first
@@ -2728,7 +2735,17 @@ the `dokimi:typecheck` grader above.
 `eval check` and `repo run` need docker. Both export `eval_dir` from the
 eval tree to `<out>/_eval/content`, and build the image from the eval tree
 without its tasks directory (tag `dokimi/<id>:<sha>`) unless
-`--image` names one. Cache directories default to
+`--image` names one. `--container-prefix PREFIX` (default `dokimi`) is the first part of
+each generated container name (`PREFIX-<cell>-<kind>-<hex>`), so callers can identify their
+containers. `--cpus N` passes `docker --cpus N` to each container a run starts. Before building
+the image, Dokimi checks the prefix syntax. An invalid CPU limit is a usage error (exit 2) before
+Dokimi opens the source. The limit must be finite and at least `0.01`. Docker checks the maximum against the daemon's available CPUs when a container starts.
+Cells record the requested cap in `meta.json` (`container_cpus`) and `result.json` (`agent.cpus`).
+A batch pins the cap and refuses a resume with a different limit. An older pin without a cap is uncapped.
+The default `host.min_cpus` of 1 leaves CPU count unconstrained. A fractional `--cpus` limit bounds the
+effective count for higher requirements, so `--cpus 3.5` falls short of a four-CPU requirement even when
+the probed cgroup count rounds up.
+Cache directories default to
 `~/.cache/dokimi/caches/<id>/<name>`; `--cache-root` moves them all and
 `--cache NAME=DIR` points one elsewhere. A `--cache-root` or `--cache NAME=DIR` that is a regular file or
 below one (checked before a remote source is cloned), or a `--cache-root` that holds a regular file named after a
@@ -3236,7 +3253,7 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
 CI for a repository: `.github/workflows/repo-eval.yml` is a reusable workflow
 that runs the no-LLM checks on the caller's checkout and needs no secret.
 
-- `validate` runs `eval check --schema-only` and gates the other two jobs; `scan` runs `repo scan`
+- `validate` runs `eval check --schema-only` and gates the other jobs; `scan` runs `repo scan`
   (report only by default; `scan-fail-on: fail` passes `--fail-on fail`, so a failed claim or an incomplete scan fails the job after the summary and the artifact are written, and an unresolved claim never does. A gate that passes carries `verdict: pass`, so the summary reads `pass` instead of `report_only`. Report: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary, the
   `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding (an `error` finding under `--fail-on fail`, unless the baseline holds it, then `info`; `--format annotations` emits it as `::error file=...,line=...` and `--format sarif` as `error`) and an unresolved one an `info` finding,
   so `--format annotations` emits an unresolved claim as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
@@ -3244,7 +3261,12 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   for each selected task in a job of its own (docker; the image is built from the
   manifest's Dockerfile), and uploads `check.json` and the grade logs. If the job is
   cancelled by its `timeout-minutes` before the check finishes, the Summary step
-  writes a `check.json` with the verdict `timeout` for the task.
+  writes a `check.json` with the verdict `timeout` for the task. With `allow-unsupported`, a job
+  whose check.json holds only a host miss (`unsupported` by `host`) passes, with a `::notice` and a
+  summary line `skipped: unsupported on this runner (<reason>)`; the `tasks-gate` job, which runs only
+  with `allow-unsupported` and after `tasks-check`, then fails the run when
+  no selected task has a verdict other than `unsupported` (`N of M selected task(s) checked`). Without
+  the input the job fails, as `eval check` does. Local `eval check --allow-unsupported` is unchanged.
 - `tasks: changed` (the default, also for an empty value) checks, on a pull request, the tasks whose
   directories it touches, plus `smoke-tasks` (empty: every task) when it changes
   the eval directory outside its tasks (Markdown there is excepted, unless it is the manifest,
