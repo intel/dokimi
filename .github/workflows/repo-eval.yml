@@ -579,7 +579,16 @@ jobs:
                   start = max(line.rfind("ERROR"), line.rfind("FAILED"))
                   if start >= 0:
                       return line[start:start + 300]
-              return lines[-1][-300:] if lines else "no output"
+
+
+          def print_stream(label, stream, lines):
+              # The output is the command's: nothing in it runs as a workflow command.
+              token = uuid.uuid4().hex
+              print(f"::group::{label} ({stream}, last {len(lines)} lines)")
+              print(f"::stop-commands::{token}")
+              print(*lines, sep="\n")
+              print(f"::{token}::")
+              print("::endgroup::")
 
 
           def failed_commands(grade_dir, grade):
@@ -655,17 +664,13 @@ jobs:
               elif grade_dir.name not in failed:
                   continue
               for name, err, out in sources(grade_dir, grade):
-                  lines = tail_lines(err) or tail_lines(out)
-                  stream = "stderr" if tail_lines(err) else "stdout"
-                  # the output is the command's, not the workflow's: nothing in it runs as a workflow command
-                  token = uuid.uuid4().hex
                   label = one_line(f"{grade_dir.name}: {name}")
-                  print(f"::group::{label} ({stream}, last {len(lines)} lines)")
-                  print(f"::stop-commands::{token}")
-                  print(*lines, sep="\n")
-                  print(f"::{token}::")
-                  print("::endgroup::")
-                  last = diagnostic(lines).replace("`", "'")
+                  stderr, stdout = tail_lines(err), tail_lines(out)
+                  for stream, lines in (("stderr", stderr), ("stdout", stdout)):
+                      if lines:
+                          print_stream(label, stream, lines)
+                  last = diagnostic(stderr) or diagnostic(stdout) or ((stderr or stdout or ["no output"])[-1][-300:])
+                  last = last.replace("`", "'")
                   with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
                       f.write(f"\n`{one_line(grade_dir.name)}` failed at `{one_line(name)}`: {last} (the output is in the job log "
                               "and the check artifact)\n")

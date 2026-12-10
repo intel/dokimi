@@ -264,13 +264,32 @@ def test_the_stdout_is_shown_when_the_command_wrote_no_stderr(tmp_path):
     assert "FAILED: Build did NOT complete" in result.stdout
 
 
+def test_the_command_shows_both_streams_and_summarizes_the_failure_once(tmp_path):
+    check = tmp_path / "runner" / "repo-check" / "check"
+    oracle = _grade(check, "build__oracle", passed=False, commands=[_failed()])
+    (oracle / "commands").mkdir()
+    (oracle / "commands" / "commands-0.err").write_text("warning: incomplete build\n", encoding="utf-8")
+    (oracle / "commands" / "commands-0.out").write_text(_numbered(300, "FAILED: missing target"), encoding="utf-8")
+
+    result, summary, _ = _run(tmp_path)
+
+    assert "warning: incomplete build" in result.stdout
+    assert "FAILED: missing target" in result.stdout
+    assert "(stderr, last 1 lines)" in result.stdout
+    assert "(stdout, last 50 lines)" in result.stdout
+    assert "line 251\n" in result.stdout and "line 250\n" not in result.stdout
+    assert summary.count("`build__oracle` failed at `build-release`:") == 1
+    assert "FAILED: missing target" in summary
+
+
 @pytest.mark.outcome("cjm-repo-eval-workflow")
-def test_command_output_cannot_issue_a_workflow_command(tmp_path):
+@pytest.mark.parametrize("suffix", ["err", "out"])
+def test_command_output_cannot_issue_a_workflow_command(tmp_path, suffix):
     check = tmp_path / "runner" / "repo-check" / "check"
     oracle = _grade(check, "build__oracle", passed=False, commands=[_failed()])
     (oracle / "commands").mkdir()
     hostile = "::error title=injected::from the build"
-    (oracle / "commands" / "commands-0.err").write_text(hostile + "\n", encoding="utf-8")
+    (oracle / "commands" / f"commands-0.{suffix}").write_text(hostile + "\n", encoding="utf-8")
     result, _, _ = _run(tmp_path)
     token = re.search(r"::stop-commands::([0-9a-f]+)", result.stdout)
     assert token, result.stdout
