@@ -980,3 +980,16 @@ def test_an_untracked_root_without_a_base_has_no_selection_note(tmp_path):
     done = _run(root, out)
     assert done.returncode == 0, done.stderr
     assert "selection_note" not in json.loads((out / "catalog.json").read_text())
+
+
+def test_json_evaluation_counts_separately_packaged_skills_with_the_same_name(tmp_path):
+    root = tmp_path / "catalog"
+    for plugin in ("first", "second"):
+        skill = root / plugin / "skills" / "setup"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(f"---\nname: setup\ndescription: Use when configuring {plugin}.\n---\nDo it.\n")
+    result = json.loads(_run(root, tmp_path / "out", "--json").stdout)
+    assert result["summary"]["evaluation"] == {"no_tasks": 2}
+    assert {row["path"] for row in result["data"]["evaluation_rows"]} == {
+        "first/skills/setup", "second/skills/setup"}
+    assert result["data"]["evaluation"] == {"setup": "no_tasks"}

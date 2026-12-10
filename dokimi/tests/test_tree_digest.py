@@ -213,12 +213,12 @@ def test_a_root_link_through_a_subdirectory_to_the_root_digests_differently_from
 
 def test_a_windows_extended_path_prefix_is_read_as_the_plain_path():
     # os.readlink on Windows returns the \\?\ form of an absolute link target; the containment check needs the plain one
-    from dokimi.digest import _plain_path
+    from dokimi.digest import strip_extended_prefix
 
-    assert _plain_path("\\\\?\\C:\\checkout\\tree\\q.json") == "C:\\checkout\\tree\\q.json"
-    assert _plain_path("\\\\?\\UNC\\srv\\share\\q.json") == "\\\\srv\\share\\q.json"
-    assert _plain_path("C:\\checkout\\tree\\q.json") == "C:\\checkout\\tree\\q.json"
-    assert _plain_path("q.json") == "q.json"
+    assert strip_extended_prefix("\\\\?\\C:\\checkout\\tree\\q.json") == "C:\\checkout\\tree\\q.json"
+    assert strip_extended_prefix("\\\\?\\UNC\\srv\\share\\q.json") == "\\\\srv\\share\\q.json"
+    assert strip_extended_prefix("C:\\checkout\\tree\\q.json") == "C:\\checkout\\tree\\q.json"
+    assert strip_extended_prefix("q.json") == "q.json"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="the extended-path prefix is what Windows reads an absolute link back as")
@@ -319,6 +319,18 @@ def test_a_readable_link_to_an_unreadable_target_digests_by_its_text(tmp_path):
         assert tree_digest(root)
     finally:
         os.chmod(private, 0o700)  # owner access back so tmp_path can be removed
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a directory's mode bits do not stop listing on Windows")
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root lists any directory: the test cannot fail there")
+def test_a_directory_that_can_be_entered_but_not_listed_raises_and_is_never_left_out(tmp_path):
+    root = _write(tmp_path / "t", {"a.md": "a\n", "refs/b.md": "v1\n"})
+    (root / "refs").chmod(0o311)  # enterable, not listable
+    try:
+        with pytest.raises(PermissionError):
+            tree_digest(root, tracked={})
+    finally:
+        (root / "refs").chmod(0o700)  # so tmp_path can be removed
 
 
 

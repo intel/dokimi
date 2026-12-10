@@ -189,6 +189,9 @@ def probe_host(ctx: EvalContext, work_dir: Path, probe: Probe | None = None) -> 
     facts = _container_facts(ctx, work_dir)
     if "error" in facts:  # one retry, as for the collectors: a transient failure must not split the host's id
         facts = _container_facts(ctx, work_dir)
+    cpu_cap = getattr(ctx.runner, "cpus", None)
+    if cpu_cap is not None and facts.get("cpus") is not None:
+        facts["cpus"] = min(facts["cpus"], cpu_cap)
     return {**facts, **collect(probe)}
 
 
@@ -317,7 +320,7 @@ def shortfall_kinds(task: Task, facts: dict[str, Any] | None) -> set[str]:
 
 def _shortfalls(need: HostRequirements, facts: dict[str, Any]) -> list[tuple[str, str]]:
     short = []
-    if facts["cpus"] < need.min_cpus:
+    if need.min_cpus > 1 and facts["cpus"] < need.min_cpus:
         short.append(("cpus", f"{facts['cpus']} CPU(s) < min_cpus {need.min_cpus}"))
     if need.cpu_vendors and (facts.get("cpu_vendor") or "").lower() not in {v.lower() for v in need.cpu_vendors}:
         short.append(("vendor", f"vendor {facts.get('cpu_vendor')} not in {', '.join(need.cpu_vendors)}"))

@@ -102,6 +102,18 @@ CI additionally holds a PR to:
   text hashes as before), `errors="replace"` where the text is written or sent (the
   surrogate becomes `?`), and `errors="strict"` where the raise is the guard. It has no
   baseline and no waiver (#1619).
+- **Every directory listing reports a directory it cannot list.** The `Directory listings`
+  step (`python scripts/check_listings.py`, also in `make ci-local`) fails an `os.walk`
+  with no `onerror=` and a call of `.glob`, `.rglob` or `.iglob` in the package that has
+  no row in `scripts/listing_baseline.txt`, and names the file, line and function. Such a
+  call skips a directory it cannot list without an error, so the caller works on a smaller
+  tree. Walk with an `onerror=` that reports, list through the helpers of
+  `dokimi/digest_entries.py` (`listed_entries`, `children_matching`, `pack_files`), or add
+  a row `path | function | reason` for review, where the reason starts with `handled:`,
+  `benign (own directory):`, `benign (no result changes):`, `benign (package directory):`,
+  `unclear:` or `bug:` and says what the code does. The baseline only shrinks: a row whose
+  site is gone fails the check, which names the row to delete, and `BASELINE_ROWS` in the
+  script is lowered with it (#1620).
 - **Three Markdown readers agree with markdown-it-py on code, headings and comments.**
   `tests/test_markdown_reference.py` compares `novelty.spans.segment`,
   `repos.l0.markdown.split` and `novelty.routing.headings_as_queries` with the block tokens

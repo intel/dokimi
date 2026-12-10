@@ -40,6 +40,27 @@ def test_cli_json_prints_the_stamped_payload(tmp_path, capsys):
     validate_artifact("repo_environment", data)
 
 
+def test_inspect_reports_typescript_projects_outside_fixtures(tmp_path, capsys):
+    """Contract §8.1: tsconfig.json is compiler project evidence, including below the checkout root."""
+    _repo(tmp_path, {
+        "package.json": '{"scripts":{"test":"node --test"}}',
+        "packages/build/tsconfig.json": '{"compilerOptions":{"strict":true}}',
+        "tsconfig.json": '{"references":[{"path":"packages/build"}]}',
+        "tests/fixtures/demo/tsconfig.json": "{}",
+        "node_modules/demo/tsconfig.json": "{}",
+        "templates/tsconfig.example.json": "{}",
+    })
+    args = build_parser().parse_args(["repo", "inspect", str(tmp_path), "--json"])
+    args.func(args)
+    payload = json.loads(capsys.readouterr().out)["data"]
+    assert [c for c in payload["checks"] if c["kind"] == "typecheck"] == [
+        {"ecosystem": "node", "kind": "typecheck", "basis": "toolchain", "directory": directory,
+         "evidence": path, "name": None}
+        for directory, path in ((".", "tsconfig.json"), ("packages/build", "packages/build/tsconfig.json"))
+    ]
+    assert "checks.typecheck.missing" not in {f["rule"] for f in payload["findings"]}
+
+
 @pytest.mark.outcome("cjm-repo-inspect")
 @pytest.mark.parametrize("case", ["missing source", "unwritable out"])
 def test_cli_exits_2_when_it_cannot_read_or_write(tmp_path, capsys, case):

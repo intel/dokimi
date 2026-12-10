@@ -6,6 +6,7 @@
 import pytest
 
 from dokimi.orchestrator.pipeline import EvaluationPipeline
+from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 from dokimi.registry import ProductRegistry
 
 REGISTRY = """\
@@ -39,9 +40,9 @@ def registry(tmp_path):
 
 
 def _pipeline(tmp_path, registry, **kwargs):
-    return EvaluationPipeline(
+    return EvaluationPipeline(settings=EvaluationSettings(
         product="My Lib", description="d", product_key="my_lib", output_dir=tmp_path / "run", registry=registry, **kwargs
-    )
+    ))
 
 
 def test_an_explicit_id_wins_over_the_registry_entry(tmp_path, registry):
@@ -86,9 +87,9 @@ def test_the_registry_key_not_the_display_name_finds_the_declared_id(tmp_path, r
 def test_an_unregistered_product_asks_the_client_for_its_key(tmp_path, registry):
     """A key that is not in the registry goes to the client, by its key and not its display name."""
     client = _RecordingClient()
-    pipeline = EvaluationPipeline(
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(
         product="Other Lib", description="d", product_key="other_lib", output_dir=tmp_path / "run", registry=registry
-    )
+    ))
 
     library_id = pipeline._library_id(client)
 

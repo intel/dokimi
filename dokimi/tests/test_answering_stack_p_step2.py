@@ -22,7 +22,7 @@ def _provider_keys(monkeypatch):
 
 
 class _FakePipeline:
-    """Stands in for EvaluationPipeline: keeps the kwargs ``benchmark run`` builds it with."""
+    """Stands in for EvaluationPipeline: records the settings ``benchmark run`` builds it with."""
 
     built: list = []
 

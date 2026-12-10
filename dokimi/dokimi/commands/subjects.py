@@ -9,6 +9,7 @@ import argparse
 from contextlib import suppress
 import json
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -25,7 +26,7 @@ from dokimi.defaults import (
     JUDGE_MODEL_HELP,
 )
 from dokimi.judge_rule import apply_default_judge, follow_answerer_cli, refuse_judge_model
-from dokimi.files import InputError
+from dokimi.files import InputError, read_json_input
 
 # The work's task_runs artifact and its report, in --work-output-dir (else <run directory>/work).
 TASK_RUNS_FILE = "task-runs.json"
@@ -254,12 +255,29 @@ def _record_product(run, product: str, cells: list, arms: list[str], product_dir
     from dokimi.subjects.run_plan import record_awareness
 
     saved = {cell.name: product_dir / "cells" / f"{safe_file_name(cell.name)}.json" for cell in cells}
-    record_awareness(run, product, cells, arms, {name: path for name, path in saved.items() if path.is_file()})
+    record_awareness(run, product, cells, arms, {name: path for name, path in saved.items() if _is_saved(path)})
     run.add_artifact("matrix_rollup", product_dir / "matrix-rollup.json")
     for path in sorted((product_dir / "cells").glob("*.json")):  # finished cells and a stopped one's partial file
         run.add_artifact("arms", path)
     for path in sorted(product_dir.glob("plugin-delta-*.json")):
         run.add_artifact("plugin_delta", path)
+
+
+def _is_saved(path: Path) -> bool:
+    """Whether a matrix cell saved ``path``, and can be read. A file the user cannot stat or read, or one that
+    is not UTF-8 JSON, is a refusal naming it, not a traceback; reading it here keeps that refusal ahead of any
+    run.json write for the product."""
+    try:
+        mode = path.stat().st_mode  # Path.is_file() suppresses permission errors on Python 3.14.
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:  # e.g. a parent directory the user cannot search
+        reason = getattr(exc, "strerror", None) or exc
+        raise InputError(f"cannot read {path}: {reason}") from exc
+    if not stat.S_ISREG(mode):
+        return False
+    read_json_input(path)  # a file mode 000 is stat-able but not readable; a truncated one is not JSON
+    return True
 
 
 def _refuse_copies_into_a_run(args: argparse.Namespace) -> None:

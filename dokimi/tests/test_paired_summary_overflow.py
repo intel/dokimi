@@ -16,6 +16,7 @@ import pytest
 from dokimi.eval import stats
 from dokimi.gate.trust_gate import evaluate_trust
 from dokimi.orchestrator.pipeline import EvaluationPipeline
+from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 from dokimi.report.eval_report import generate_report
 from dokimi.report.generator import ReportGenerator
 
@@ -65,7 +66,7 @@ def _run_pipeline(tmp_path, monkeypatch, evaluations):
     (output_dir / "personas" / "oneTBB.json").write_text(json.dumps({"personas": []}), encoding="utf-8")
     questions = [{"id": e["question_id"], "question": e["question_text"], "source_type": "manual"} for e in evaluations]
     (output_dir / "questions" / "oneTBB.json").write_text(json.dumps({"questions": questions}), encoding="utf-8")
-    pipeline = EvaluationPipeline(product="oneTBB", output_dir=output_dir, description="Threading Building Blocks")
+    pipeline = EvaluationPipeline(settings=EvaluationSettings(product="oneTBB", output_dir=output_dir, description="Threading Building Blocks"))
     return pipeline.run(concurrency=1)
 
 

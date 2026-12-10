@@ -585,3 +585,68 @@ def test_a_placeholder_link_in_a_code_span_or_fence_is_not_checked(tmp_path, bod
 
     [review] = review_skills(read_skill_manifest(tmp_path))
     assert review.findings == []
+
+
+def test_type_signatures_inside_a_paragraph_are_not_reference_definitions(tmp_path):
+    """CommonMark §4.7 allows reference definitions only at a block boundary."""
+    body = "interface Fields {\n[key: string]: string\n}\n\n[guide]: references/missing.md\n"
+    _skill(tmp_path / "skills", "types", name="types", description="Use for types.", body=body)
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    [finding] = review.findings
+    assert finding.code == "link-missing" and "references/missing.md" in finding.message
+
+
+def test_parent_notation_without_a_named_target_is_not_a_bundle_reference(tmp_path):
+    """A parent-directory escape warning needs a named file or directory outside the skill."""
+    _skill(tmp_path, "sample", name="sample", body="Avoid `../` or `../../` paths. Read `../notes.md`.")
+    (tmp_path / "notes.md").touch()
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    [warning] = review.findings
+    assert warning.code == "path-escapes-skill"
+    assert "'../notes.md'" in warning.message
+
+
+@pytest.mark.parametrize(("raw", "escapes"), [
+    ("../notes.md", True),
+    ("../${OTHER}/notes.md", False),  # a template variable names no file to check
+    ("sub/../../notes.md", False),  # only a span that starts with ``../`` is read as leaving the skill
+])
+def test_a_span_escapes_the_skill_only_from_a_leading_parent_to_a_named_file(tmp_path, raw, escapes):
+    from dokimi.external.bundle_findings import _span_finding
+    skill_dir = _skill(tmp_path, "sample", name="sample")
+    (tmp_path / "notes.md").touch()
+    finding = _span_finding(raw, skill_dir, tmp_path, skill_dir.resolve())
+    assert (finding is not None and finding.code == "path-escapes-skill") is escapes
+
+
+@pytest.mark.parametrize("before", ["Guide\n=====", "Guide\n--", "Guide\n==  ", "Guide\n-", "<!-- Guide links -->",
+                                    "<!--\nGuide links\n-->"],
+                         ids=["equals", "two-dashes", "trailing-space", "one-dash", "comment", "comment-lines"])
+def test_a_definition_after_a_setext_heading_is_checked(tmp_path, before):
+    """A setext underline (a lone ``-`` too: an empty list item cannot interrupt a paragraph) or an HTML comment
+    block ends the block above, so the definition under it is a block of its own (CommonMark §4.3, §4.6, §4.7)."""
+    body = f"{before}\n[guide]: references/missing.md\n\nRead [guide].\n"
+    _skill(tmp_path / "skills", "setext", name="setext", description="Use for guides.", body=body)
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    [finding] = review.findings
+    assert finding.code == "link-missing" and "references/missing.md" in finding.message
+
+
+def test_a_double_backtick_label_spelling_its_parent_relative_destination_is_one_claim(tmp_path):
+    """A label read as one code span by the span reader (a backtick inside a double-backtick span) that spells the
+    destination after its ``../`` describes the link, so only the destination is checked (external-content.md)."""
+    body = "Read [``templates/release`draft.md``](../templates/release%60draft.md).\n"
+    _skill(tmp_path / "skills", "kit", name="kit", description="Use for guides.", body=body)
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    assert [f.code for f in review.findings if f.code in ("path-missing", "link-escapes-skill")] == ["link-escapes-skill"]
+
+
+def test_a_setext_heading_ends_at_its_underline(tmp_path):
+    """A lone ``-`` underline ends the heading, so a backtick in the heading does not pair with one in the next
+    paragraph and the path there is still checked (CommonMark §4.3)."""
+    from dokimi.external.skill_markdown import link_pieces
+    assert link_pieces(["Heading `", "-", "See `scripts/missing.py`."])[1] == ["scripts/missing.py"]
+    _skill(tmp_path / "skills", "kit", name="kit", description="Use for guides.",
+           body="Heading `\n-\nSee `scripts/missing.py`.\n")
+    [review] = review_skills(read_skill_manifest(tmp_path))
+    assert [f.code for f in review.findings if f.code == "path-missing"] == ["path-missing"]

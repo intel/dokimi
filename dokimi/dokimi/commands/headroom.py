@@ -5,8 +5,8 @@
 
 Reads one or more ``arms.v1`` files of the same question set (one per repetition) and writes a
 ``headroom.v1`` artifact with ``--out``, always printing the human table. A file repeated on the
-command line, or holding the same JSON content as an earlier one (its run envelope aside), is one run: the
-repeats are skipped with a note on stderr. See :mod:`dokimi.eval.headroom` for the rules.
+command line, or holding the same JSON content as an earlier one (its run envelope and grading digest aside),
+is one run: the repeats are skipped with a note on stderr. See :mod:`dokimi.eval.headroom` for the rules.
 """
 
 from __future__ import annotations
@@ -106,12 +106,55 @@ def _exit_unless_replicates(runs, inputs) -> None:
 _RUN_TALLIES = ("summary", "ungraded_questions")
 
 
+# The grading content of the questions file; a file scored before it was stamped has none (#356).
+_QUESTIONS_DIGEST = "questions_sha256"
+
+
 def _grading_identity(meta) -> Any:
-    """What a reference scoring graded against (its scorer and questions file, say), without the tallies."""
+    """What a reference scoring graded against (its scorer and questions file), without the tallies or digest."""
     scoring = meta.get("reference_scoring")
     if isinstance(scoring, dict):
-        scoring = {key: value for key, value in scoring.items() if key not in _RUN_TALLIES}
+        scoring = {key: value for key, value in scoring.items() if key not in (*_RUN_TALLIES, _QUESTIONS_DIGEST)}
     return _canonical(scoring)
+
+
+def _questions_digest(meta) -> Any:
+    """The grading digest a reference scoring stamps, or None for a file scored before the stamp (#356)."""
+    scoring = meta.get("reference_scoring")
+    return scoring.get(_QUESTIONS_DIGEST) if isinstance(scoring, dict) else None
+
+
+def _unstamped(data: Any) -> Any:
+    """``data`` without its ``questions_sha256`` stamp, so a copy of one run scored before the stamp is the same content."""
+    scoring = data.get("reference_scoring") if isinstance(data, dict) else None
+    if not isinstance(scoring, dict) or _QUESTIONS_DIGEST not in scoring:
+        return data
+    return {**data, "reference_scoring": {k: v for k, v in scoring.items() if k != _QUESTIONS_DIGEST}}
+
+
+def _repeated_run(kept: int | None, run, runs) -> int | None:
+    """``kept``, the index of the run ``run`` has the same content as, unless both stamp a different grading
+    digest: those are two measurements, which the scoring check refuses (#356)."""
+    if kept is None:
+        return None
+    stamps = (_questions_digest(runs[kept].meta), _questions_digest(run.meta))
+    return None if None not in stamps and stamps[0] != stamps[1] else kept
+
+
+def _keep_once(path, data: Any, run, kept: int, runs, inputs, pins) -> None:
+    """Count ``run``, a repeat of ``runs[kept]``, once, with a note on stderr."""
+    if _questions_digest(runs[kept].meta) is None and _questions_digest(run.meta) is not None:
+        # Keep the stamped copy of the run, so its digest is compared with the other inputs' (#356).
+        print(f"note: skipped {inputs[kept]}: same content as {path}, counted once", file=sys.stderr)
+        runs[kept], inputs[kept], pins[kept] = run, str(path), _prompt_pins(data, run)
+    else:
+        print(f"note: skipped {path}: same content as {inputs[kept]}, counted once", file=sys.stderr)
+
+
+def _first_mismatch(indices, values) -> int | None:
+    """The first index in ``indices[1:]`` whose value differs from the first one's."""
+    # mutation-ok[flip-bool]: the callers build ``values`` from ``indices``, so the lengths always match
+    return next((i for i, value in zip(indices[1:], values[1:], strict=True) if value != values[0]), None)
 
 
 def _exit_on_mixed_scoring(runs, inputs) -> None:
@@ -124,13 +167,21 @@ def _exit_on_mixed_scoring(runs, inputs) -> None:
         raise InputError(f"{inputs[odd]} was scored by the {kinds[odd]} and {inputs[0]} by the {kinds[0]}: "
               "the two scorings are different measurements, and are not pooled")
     references = [i for i, kind in enumerate(kinds) if kind == "reference"]
-    if references:
-        first = references[0]
-        odd = next((i for i in references[1:] if _grading_identity(runs[i].meta) != _grading_identity(runs[first].meta)),
-                   None)
-        if odd is not None:
-            raise InputError(f"{inputs[odd]} was scored by eval score reference against different grading than {inputs[first]} "
-                  "(its scorer or questions file differ): the two scorings are different measurements, and are not pooled")
+    odd = _first_mismatch(references, [_grading_identity(runs[i].meta) for i in references])
+    if odd is not None:
+        _refuse_other_grading(inputs[odd], inputs[references[0]], "its scorer or questions file differ")
+    # Every input shares scorer and path; the digests are compared among the stamped ones only (#356).
+    stamped = [i for i in references if _questions_digest(runs[i].meta) is not None]
+    odd = _first_mismatch(stamped, [_questions_digest(runs[i].meta) for i in stamped])
+    if odd is not None:
+        _refuse_other_grading(inputs[odd], inputs[stamped[0]], "the questions file at that path held other grading: "
+                              "it was edited between the two scorings, or the path names another file")
+
+
+def _refuse_other_grading(odd, first, why: str) -> None:
+    """Exit 2 on reference scorings of other grading (docs/evaluating-treatments.md, Headroom; #356)."""
+    raise InputError(f"{odd} was scored by eval score reference against different grading than {first} "
+                     f"({why}): the two scorings are different measurements, and are not pooled")
 
 
 def _exit_on_mixed_grounding(runs, inputs) -> None:
@@ -237,24 +288,25 @@ def cmd_eval_headroom(args: argparse.Namespace) -> None:
     runs: list[records.Run] = []
     inputs: list[str] = []
     pins: list[dict[str, set[str]]] = []
-    first_seen: dict[str, str] = {}
+    first_seen: dict[str, int] = {}  # content digest -> index of the kept run
     for path in args.arms:
         try:
             run = records.load(path)
             data = _read_json(path)
-            digest = _content_digest(data)
+            digest = _content_digest(_unstamped(data))
         except (records.RecordError, OSError, RecursionError) as e:  # RecursionError: nesting too deep for json
             raise InputError(str(e)) from e
         _exit_unless_metadata_shaped(run, path)
         _exit_unless_pinnable(data, run, path)
-        if digest in first_seen:
-            print(f"note: skipped {path}: same content as {first_seen[digest]}, counted once", file=sys.stderr)
+        kept = _repeated_run(first_seen.get(digest), run, runs)
+        if kept is not None:
+            _keep_once(path, data, run, kept, runs, inputs, pins)
             continue
         dupes = repeated_ids(run)
         if dupes:
             raise InputError(f"{path}: question_id {dupes[0]!r} appears more than once; "
                   "a file holds each question once")
-        first_seen[digest] = str(path)
+        first_seen[digest] = len(runs)
         runs.append(run)
         inputs.append(str(path))
         pins.append(_prompt_pins(data, run))
