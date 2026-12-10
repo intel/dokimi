@@ -77,7 +77,7 @@ from .container_agent import AGENT_BIN, DOCKER_STEP_TIMEOUT, FILES_DIR, Containe
 from .docker_step import _describe_timeout, _docker
 from .network_policy import redact as _redact  # noqa: F401 - retained import for Docker consumers
 from .submission import capture_submission
-from .models import DockerAddressPoolExhausted, HarnessResult, OperationRecord
+from .models import DockerAddressPoolExhausted, HarnessResult, OperationRecord, TaskBudgetTimeout
 from .refusal import _AGENT_TREE, _refuse_unrunnable, _require_agent_workdir
 from .network_policy import (DEFAULTS, NetworkPlan, PhasePolicy, build_args, enter_phase, needs_sandbox,
                              resolve_recorded, skill_needs, start_network)
@@ -245,9 +245,7 @@ class DockerSolverHarness:
             if not extra_metrics and self.replay_files is None:
                 raise
             log.write(f"\nERROR: {type(exc).__name__}: {exc}\n")
-            extra_metrics["error"] = f"{type(exc).__name__}: {exc}"
-            if isinstance(exc, DockerAddressPoolExhausted):
-                extra_metrics["setup_error_code"] = exc.code
+            _record_run_error(extra_metrics, exc)
             returncode = 1
             reward = None
         finally:
@@ -498,8 +496,8 @@ class DockerSolverHarness:
                                   operations, log, extra_metrics, treatment, secrets)
         finally:  # also on a timeout: stop the agent, keep its tree for debugging
             stuck = self._stop_container_agent(container, output_dir, sandbox, log)
-        if stuck is not None:  # the agent may still run, or its credentials remain: no verdict
-            raise stuck
+            if stuck is not None:  # a cleanup failure takes precedence over a solver timeout
+                raise stuck
         failed = self._recompile(task, container, log)
         if failed:
             extra_metrics["recompile_failed"] = failed
@@ -696,11 +694,13 @@ class DockerSolverHarness:
             raise RuntimeError(f"verifier exited {proc.returncode} without reward.json or reward.txt; see run.log")
         return exit_code_verdict(proc.returncode)
 
-    def _timeout_reward(self, metrics: dict, exc: subprocess.TimeoutExpired) -> float | None:
-        if self._requires_verdict():
-            metrics["error"] = f"timeout before a verifier verdict: {_describe_timeout(exc)}"
-            return None
-        return 0.0
+    @staticmethod
+    def _timeout_reward(metrics: dict, exc: subprocess.TimeoutExpired) -> float | None:
+        if isinstance(exc, TaskBudgetTimeout):
+            metrics["task_budget_timeout"] = True
+            return 0.0
+        metrics["error"] = f"Docker step timed out: {_describe_timeout(exc)}"
+        return None
 
     def _requires_verdict(self) -> bool:
         return self.submission_identity is not None or self.replay_files is not None
@@ -763,6 +763,12 @@ class DockerSolverHarness:
             if not self.skill_notice and self.mode == "claude":
                 parts.append("--no-skill-notice")
         return parts
+
+
+def _record_run_error(metrics: dict[str, Any], exc: Exception) -> None:
+    metrics["error"] = f"{type(exc).__name__}: {exc}"
+    if isinstance(exc, DockerAddressPoolExhausted):
+        metrics["setup_error_code"] = exc.code
 
 
 def _copy_into(step: ContainerStep, container: str, log, docker: "Docker") -> None:

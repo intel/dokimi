@@ -11,6 +11,7 @@ from typing import Mapping, Optional
 from dokimi import docker_cmd, process
 
 from .container_agent import DOCKER_STEP_TIMEOUT
+from .models import TaskBudgetTimeout
 from .network_policy import redact as _redact
 
 
@@ -45,7 +46,7 @@ def _docker(args: list[str], log, *, check: bool = True, timeout: Optional[float
     if proc.timed_out:
         log.write(f"[killed after {budget:g}s]\n")
         if timeout is not None:
-            raise subprocess.TimeoutExpired(argv, timeout, proc.stdout_bytes, proc.stderr_bytes)
+            raise TaskBudgetTimeout(argv, timeout, proc.stdout_bytes, proc.stderr_bytes)
     if check and proc.returncode != 0:
         why = f"timed out after {budget:g}s" if proc.timed_out else f"exit {proc.returncode}"
         raise RuntimeError(f"docker {args[0]} failed ({why}); see run.log")

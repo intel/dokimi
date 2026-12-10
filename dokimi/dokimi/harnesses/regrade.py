@@ -83,7 +83,7 @@ def recover_submission(receipt: Path, task: TaskSpec, identity: dict, attempt: P
         first = load_artifact("task_journal", original_row)["data"]["row"]
         row["elapsed_sec"] += first["elapsed_sec"]
         # Retain treatment, exploration, and solve telemetry; keep only the new verifier's verdict.
-        verifier_keys = {"error", "null_check", "verifier_scores", "setup_error_code"}
+        verifier_keys = {"error", "null_check", "verifier_scores", "setup_error_code", "task_budget_timeout"}
         metrics.update({k: v for k, v in first["metrics"].items() if k not in verifier_keys})
         row["operations"] = first["operations"]
         row["command"] = first["command"]

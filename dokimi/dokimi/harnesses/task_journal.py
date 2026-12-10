@@ -124,5 +124,9 @@ class TaskJournal:
 
 def reusable(row: dict) -> bool:
     reward = as_float(row["reward"], bound=1)
-    return (row["returncode"] == 0 and reward is not None and reward >= 0
-            and not any(row["metrics"].get(k) for k in ("error", "solver_error", "recompile_failed")))
+    metrics = row["metrics"]
+    completed = row["returncode"] == 0 or (
+        row["returncode"] == 124 and reward == 0 and metrics.get("task_budget_timeout") is True
+    )
+    return (completed and reward is not None and reward >= 0
+            and not any(metrics.get(k) for k in ("error", "solver_error", "recompile_failed")))
