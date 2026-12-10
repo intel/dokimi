@@ -21,6 +21,7 @@ from tests.cli_refusal import refusal
 
 from dokimi.cli import build_parser
 from dokimi.orchestrator.pipeline import EvaluationPipeline, load_questions_payload
+from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 from dokimi.files import InputError
 
 
@@ -81,8 +82,8 @@ def test_an_unparseable_custom_questions_file_exits_2_before_any_output_director
 
 
 def _pipeline(tmp_path, bad, out="out", **kw):
-    return EvaluationPipeline(product="Demo", product_key="demo", output_dir=tmp_path / out,
-                              description="A demo product", custom_questions_path=bad, **kw)
+    return EvaluationPipeline(settings=EvaluationSettings(product="Demo", product_key="demo", output_dir=tmp_path / out,
+                              description="A demo product", custom_questions_path=bad, **kw))
 
 
 def test_a_custom_questions_file_the_run_never_reads_does_not_stop_it(tmp_path):
@@ -123,8 +124,8 @@ def test_an_unparseable_questions_from_file_names_the_flag(tmp_path):
     source.write_text("not json", encoding="utf-8")
 
     with pytest.raises(InputError, match=rf"^--questions-from {re.escape(str(source))}: "):
-        EvaluationPipeline(product="Demo", product_key="demo", output_dir=tmp_path / "out",
-                           description="A demo product", questions_from=source)
+        EvaluationPipeline(settings=EvaluationSettings(product="Demo", product_key="demo", output_dir=tmp_path / "out",
+                           description="A demo product", questions_from=source))
     assert not (tmp_path / "out").exists()
 
 
@@ -139,8 +140,8 @@ def test_a_named_pipe_as_custom_questions_or_questions_from_is_not_read_up_front
     os.mkfifo(fifo)
 
     pipeline._check_custom_questions(fifo)
-    EvaluationPipeline(product="Demo", product_key="demo", output_dir=tmp_path / "out",
-                       description="A demo product", questions_from=fifo)
+    EvaluationPipeline(settings=EvaluationSettings(product="Demo", product_key="demo", output_dir=tmp_path / "out",
+                       description="A demo product", questions_from=fifo))
 
     assert read == []
 

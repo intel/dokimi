@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi.defaults import DEFAULT_ANSWER_MODEL, DEFAULT_ANSWER_PROVIDER
-from dokimi.files import read_json_input
+from dokimi.files import InputError, read_json_input
 from dokimi.treatments.specs import combine_specs
 
 from .models import NON_ARM_KINDS, SUBJECT_KINDS, SubjectArtifact, SubjectDescriptor, SubjectMember, SubjectSuite
@@ -97,10 +97,25 @@ def _load_mapping(path: Path) -> dict[str, Any]:
     if suffix == ".json":
         raw = read_json_input(path)  # the shared reader: a deeply nested descriptor is an InputError, not a RecursionError
     elif suffix == ".toml":
-        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+        raw = _read_toml(path)
     else:
         raise ValueError(f"subject descriptor must be .json or .toml, got {path}")
     return _mapping(raw, "descriptor")
+
+
+def _read_toml(path: Path) -> Any:
+    """The TOML at ``path``. A file that is not UTF-8, not valid TOML or nested past the parser's limit is an InputError naming it."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise InputError(f"{path} is not UTF-8 text: {exc}") from exc
+    except OSError as exc:  # unreadable, as read_json_input names it
+        reason = getattr(exc, "strerror", None) or exc
+        raise InputError(f"cannot read {path}: {reason}") from exc
+    try:
+        return tomllib.loads(text)
+    except (tomllib.TOMLDecodeError, RecursionError) as exc:  # RecursionError: nested too deeply for tomllib, as a deep JSON file is for json
+        raise InputError(f"{path} is not valid TOML: {exc}") from exc
 
 
 def _mapping(raw: Any, name: str) -> dict[str, Any]:
