@@ -578,7 +578,8 @@ jobs:
               for line in reversed(lines):
                   start = max(line.rfind("ERROR"), line.rfind("FAILED"))
                   if start >= 0:
-                      return line[start:start + 300]
+                      offset = max(0, min(start - 100, len(line) - 300))
+                      return line[offset:offset + 300]
 
 
           def print_stream(label, stream, lines):
@@ -596,7 +597,8 @@ jobs:
               if grade.get("grader") != "dokimi:command" or not isinstance(details, dict):
                   return
               run = details.get("run")
-              if not isinstance(run, dict):
+              commands_dir = grade_dir / "commands"
+              if not isinstance(run, dict) or commands_dir.is_symlink():
                   return
               for group in GROUPS:
                   entries = run.get(group)
@@ -604,7 +606,7 @@ jobs:
                       continue
                   for k, entry in enumerate(entries):
                       if isinstance(entry, dict) and (entry.get("rc") != 0 or entry.get("timed_out")):
-                          stem = grade_dir / "commands" / f"{group}-{k}"
+                          stem = commands_dir / f"{group}-{k}"
                           yield entry.get("name") or f"{group}-{k}", stem.with_suffix(".err"), stem.with_suffix(".out")
 
 
@@ -646,6 +648,9 @@ jobs:
                           failed.add(f"{task['task']}__null")
                       if problem.startswith(("oracle:", "oracle exited ", "oracle timed out;")):
                           failed.add(f"{task['task']}__oracle")
+                      for kind in ("null", "oracle"):
+                          if problem.startswith(f"flaky: the two {kind} runs differ:"):
+                              failed.add(f"{task['task']}__{kind}2")
               return failed
 
 

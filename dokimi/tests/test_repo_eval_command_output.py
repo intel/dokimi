@@ -59,8 +59,8 @@ def _failed(rc: int = 1) -> dict[str, Any]:
     return {"name": "build-release", "argv": ["bazel", "build", "//:release"], "rc": rc, "timed_out": False}
 
 
-def _check_report(check: Path, kind: str, problems: list[str], **outcome: Any) -> None:
-    record = {"task": "build", "verdict": "broken" if problems else "ok", "problems": problems, kind: outcome}
+def _check_report(check: Path, problems: list[str], **stages: Any) -> None:
+    record = {"task": "build", "verdict": "broken" if problems else "ok", "problems": problems, **stages}
     (check / "check.json").write_text(json.dumps({"tasks": [record]}), encoding="utf-8")
 
 
@@ -88,7 +88,8 @@ def test_a_failing_command_shows_the_tail_of_its_stderr_in_a_group_and_the_summa
     check = tmp_path / "runner" / "repo-check" / "check"
     oracle = _grade(check, "build__oracle", passed=False, commands=[_failed()])
     (oracle / "commands").mkdir()
-    (oracle / "commands" / "commands-0.err").write_text(_numbered(300, "ERROR: missing header"), encoding="utf-8")
+    diagnostic = "src/parser.c:42: ERROR: missing header"
+    (oracle / "commands" / "commands-0.err").write_text(_numbered(300, diagnostic), encoding="utf-8")
     (oracle / "commands" / "commands-0.out").write_text("stdout line\n", encoding="utf-8")
 
     result, summary, _ = _run(tmp_path)
@@ -97,7 +98,7 @@ def test_a_failing_command_shows_the_tail_of_its_stderr_in_a_group_and_the_summa
     assert "ERROR: missing header" in result.stdout
     assert "line 251\n" in result.stdout and "line 249\n" not in result.stdout  # the last 50 lines, no more
     assert "::endgroup::" in result.stdout
-    assert "`build__oracle` failed at `build-release`: ERROR: missing header" in summary
+    assert f"`build__oracle` failed at `build-release`: {diagnostic}" in summary
 
 
 @pytest.mark.outcome("cjm-repo-eval-workflow")
@@ -213,8 +214,10 @@ def test_the_actual_strict_gate_failure_shows_the_failed_regression(tmp_path):
     grade_path.write_text(json.dumps(grade), encoding="utf-8")
     (oracle / "commands").mkdir()
     (oracle / "commands" / "regression-0.err").write_text("ERROR: regression failed\n", encoding="utf-8")
-    _check_report(check, "oracle", ["oracle: the reference solution does not pass the gate"],
-                  status="graded", success=False, score=None, score_only=False, **{"pass": True})
+    _check_report(
+        check, ["oracle: the reference solution does not pass the gate"],
+        oracle={"status": "graded", "success": False, "score": None, "score_only": False, "pass": True},
+    )
 
     result, summary, _ = _run(tmp_path)
 
@@ -232,8 +235,8 @@ def test_successful_check_steps_are_silent_using_the_recorded_verdict(tmp_path, 
     check = tmp_path / "runner" / "repo-check" / "check"
     grade_dir = _grade(check, f"build__{kind}", passed=passed)
     (grade_dir / "grade.err").write_text("unneeded grading noise\n", encoding="utf-8")
-    _check_report(check, kind, [], status="graded", success=success, score=score, score_only=passed is None,
-                  **{"pass": passed})
+    outcome = {"status": "graded", "success": success, "score": score, "score_only": passed is None, "pass": passed}
+    _check_report(check, [], **{kind: outcome})
 
     result, summary, _ = _run(tmp_path)
 
@@ -244,13 +247,35 @@ def test_a_null_grade_reaching_score_max_shows_its_diagnostics(tmp_path):
     check = tmp_path / "runner" / "repo-check" / "check"
     null = _grade(check, "build__null", passed=None)
     (null / "grade.err").write_text("ERROR: unexpected null score\n", encoding="utf-8")
-    _check_report(check, "null", ["null: the untouched workspace reaches score.max 1.0"],
-                  status="graded", success=None, score=1.0, score_only=True, **{"pass": None})
+    _check_report(
+        check, ["null: the untouched workspace reaches score.max 1.0"],
+        null={"status": "graded", "success": None, "score": 1.0, "score_only": True, "pass": None},
+    )
 
     result, summary, _ = _run(tmp_path)
 
     assert "ERROR: unexpected null score" in result.stdout
     assert "ERROR: unexpected null score" in summary
+
+
+def test_the_repeated_oracle_shows_diagnostics_when_its_verdict_differs(tmp_path):
+    check = tmp_path / "runner" / "repo-check" / "check"
+    oracle = _grade(check, "build__oracle", passed=True)
+    repeat = _grade(check, "build__oracle2", passed=False)
+    (oracle / "test.err").write_text("harmless warning\n", encoding="utf-8")
+    (repeat / "test.err").write_text("ERROR: repeat failed\n", encoding="utf-8")
+    flake = "the two oracle runs differ: graded, pass True then graded, pass False"
+    _check_report(
+        check, [f"flaky: {flake}"], verdict="flaky", flaky=[flake],
+        oracle={"status": "graded", "success": True, "pass": True},
+        oracle_again={"status": "graded", "success": False, "pass": False},
+    )
+
+    result, summary, _ = _run(tmp_path)
+
+    assert "harmless warning" not in result.stdout
+    assert "ERROR: repeat failed" in result.stdout
+    assert "`build__oracle2` failed at `test.err`: ERROR: repeat failed" in summary
 
 
 @pytest.mark.outcome("cjm-repo-eval-workflow")
