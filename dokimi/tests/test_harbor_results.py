@@ -591,6 +591,7 @@ def test_a_non_string_exception_type_is_kept_as_text_in_the_label(tmp_path):
 @pytest.mark.parametrize(("costs", "status", "subtotal"), [
     ([0, 0.5], "complete", 0.5), ([None, 0.5], "partial", 0.5),
     ([None, 0], "partial", 0.0), ([None, None], "unknown", None),
+    ([1e308, 1e308], "unknown", None),
 ])
 def test_harbor_reports_covered_steps_and_known_subtotal(tmp_path, costs, status, subtotal):
     steps = [{"agent_result": {"cost_usd": amount}} for amount in costs]
