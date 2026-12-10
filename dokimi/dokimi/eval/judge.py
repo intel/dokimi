@@ -325,6 +325,7 @@ class Judge:
         recs = records(answers, source="answers", kind="answers")
         # Before any judge call: refuse, do not grade against "".
         require_question_texts(r.raw for r in recs)
+        self.usage.reset()  # the artifact's judge_metrics are this batch's, not every earlier one's too
         n = len(recs)
         results: Dict[int, Dict] = {}
         lock = threading.Lock()

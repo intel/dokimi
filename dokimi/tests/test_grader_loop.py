@@ -92,6 +92,19 @@ def test_each_panel_eval_artifact_counts_its_own_batch_only(provider_calls, tmp_
     assert calls == [2, 2]
 
 
+def test_each_judge_eval_artifact_counts_its_own_batch_only(provider_calls, tmp_path):
+    # The single judge kept every earlier batch's calls in judge_metrics too, as the panel did.
+    from dokimi.eval.judge import Judge
+
+    judge = Judge(model="gpt-x", provider="openai")
+    first, second = tmp_path / "first.json", tmp_path / "second.json"
+    judge.evaluate_answers("oneTBB", _ANSWERS, output_path=first)
+    judge.evaluate_answers("oneTBB", _ANSWERS, output_path=second)
+    calls = [json.loads(p.read_text(encoding="utf-8"))["judge_metrics"]["calls"] for p in (first, second)]
+    assert len(provider_calls.calls) == 4
+    assert calls == [2, 2]
+
+
 def test_the_arms_record_of_a_panel_has_judge_metrics_and_a_rep_starts_from_zero(provider_calls):
     from dokimi.commands.arms_reps import _reset_judge_usage
     from dokimi.eval.arm_runner import ArmRunner
