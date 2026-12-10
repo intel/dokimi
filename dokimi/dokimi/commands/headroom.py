@@ -141,6 +141,16 @@ def _repeated_run(kept: int | None, run, runs) -> int | None:
     return None if None not in stamps and stamps[0] != stamps[1] else kept
 
 
+def _keep_once(path, data: Any, run, kept: int, runs, inputs, pins) -> None:
+    """Count ``run``, a repeat of ``runs[kept]``, once, with a note on stderr."""
+    if _questions_digest(runs[kept].meta) is None and _questions_digest(run.meta) is not None:
+        # Keep the stamped copy of the run, so its digest is compared with the other inputs' (#356).
+        print(f"note: skipped {inputs[kept]}: same content as {path}, counted once", file=sys.stderr)
+        runs[kept], inputs[kept], pins[kept] = run, str(path), _prompt_pins(data, run)
+    else:
+        print(f"note: skipped {path}: same content as {inputs[kept]}, counted once", file=sys.stderr)
+
+
 def _first_mismatch(indices, values) -> int | None:
     """The first index in ``indices[1:]`` whose value differs from the first one's."""
     # mutation-ok[flip-bool]: the callers build ``values`` from ``indices``, so the lengths always match
@@ -290,12 +300,7 @@ def cmd_eval_headroom(args: argparse.Namespace) -> None:
         _exit_unless_pinnable(data, run, path)
         kept = _repeated_run(first_seen.get(digest), run, runs)
         if kept is not None:
-            if _questions_digest(runs[kept].meta) is None and _questions_digest(run.meta) is not None:
-                # Keep the stamped copy of the run, so its digest is compared with the other inputs' (#356).
-                print(f"note: skipped {inputs[kept]}: same content as {path}, counted once", file=sys.stderr)
-                runs[kept], inputs[kept], pins[kept] = run, str(path), _prompt_pins(data, run)
-            else:
-                print(f"note: skipped {path}: same content as {inputs[kept]}, counted once", file=sys.stderr)
+            _keep_once(path, data, run, kept, runs, inputs, pins)
             continue
         dupes = repeated_ids(run)
         if dupes:
