@@ -38,6 +38,8 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
 
     if not getattr(args, "repo", None) and not getattr(args, "description", None):
         raise InputError("either --repo or --description must be provided.")
+    if not (args.product or "").strip():  # the plan's suite id: refused here, before a run directory opens
+        raise InputError("--product must not be empty.")
     model = getattr(args, "judge_model", None)
     check_bedrock_model(args.judge_provider, model or "")
     try:  # before any persona, question or answer is paid for; the judge would refuse later

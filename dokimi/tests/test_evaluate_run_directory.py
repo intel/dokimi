@@ -360,3 +360,15 @@ def test_an_input_the_pipeline_refuses_ends_the_run_failed(offline, monkeypatch,
     assert (record["status"], record["stop"]["reason"]) == ("failed", "error")
     assert "InputError" in record["stop"]["detail"]
     assert {c["status"] for c in result["cells"]} == {"infra_error"}
+
+
+@pytest.mark.parametrize("product", ["", "  "])
+def test_a_blank_product_is_refused_before_the_run(offline, monkeypatch, capsys, product):
+    """A blank --product exits 2, as on main, and neither the output directory nor a run directory is made."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "blank")
+    with pytest.raises(SystemExit) as exit_:
+        _main(monkeypatch, "evaluate", "--product", product, "--description", "d", "--out-dir", "work")
+
+    assert exit_.value.code == 2
+    assert "--product must not be empty" in capsys.readouterr().err
+    assert not (offline / "work").exists() and not (offline / "runs").exists()
