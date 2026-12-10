@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -363,6 +365,27 @@ def test_an_empty_question_set_is_refused_before_any_answer(tmp_path, monkeypatc
     assert exc.code == 2
     assert f"Error: No questions to answer: {path} has no questions" in exc.err
     assert calls == [] and not out.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="POSIX permission bits; root ignores them")
+def test_an_answers_file_in_a_directory_that_takes_no_new_file_is_refused_before_any_answer(tmp_path, monkeypatch,
+                                                                                             capsys):
+    """The answers file takes a write in place, but its checkpoint cannot be created beside it."""
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    target = locked / "answers.json"
+    target.write_text("{}", encoding="utf-8")
+    calls = _stub_generate(monkeypatch, tmp_path)
+    locked.chmod(0o555)
+    try:
+        with refusal() as exc:
+            answers.cmd_answers_generate(_args(output=str(target)))
+    finally:
+        locked.chmod(0o755)
+    assert exc.code == 2
+    assert f"Error: cannot write {target}: {locked} takes no new file for the checkpoint" in exc.err
+    assert calls == []
+    assert target.read_text(encoding="utf-8") == "{}"
 
 
 @pytest.mark.parametrize("kind", ["missing", "directory"])

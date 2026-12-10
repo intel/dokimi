@@ -26,6 +26,7 @@ from dokimi.defaults import (
     DEFAULT_RETRIEVAL_TOP_K,
 )
 from dokimi.files import InputError
+from dokimi.write_probe import can_write
 
 
 def _load_questions(path: str) -> list:
@@ -74,7 +75,8 @@ def cmd_answers_generate(args: argparse.Namespace) -> None:
     # paid for (as evaluate's _open_checkpoint); after the doc source, whose refusal must not leave --out's dirs.
     check_artifact_output(str(output_path))
     checkpoint = pipeline_checkpoint(output_path)  # the answered questions, until the answers file is saved (#1004)
-    checkpoint.name()
+    if not can_write(output_path.parent, child=checkpoint.name().name):  # an answers file written in place passes above
+        raise InputError(f"cannot write {output_path}: {output_path.parent} takes no new file for the checkpoint")
     print(f"Generating answers for {args.product} (library_id={library_id})")
     print(f"Using model: {args.provider}/{args.model}")
 
