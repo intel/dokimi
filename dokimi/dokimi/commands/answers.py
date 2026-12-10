@@ -14,7 +14,7 @@ from dokimi import cli_flags
 from dokimi.llm import CALLER_CHOICES
 from dokimi.commands._shared import load_runtime_config, require_ragas, run_ragas_eval
 from dokimi.eval.arms_refusals import refuse_knowledge_provider
-from dokimi.records import BASELINE, CONTEXT, records
+from dokimi.records import BASELINE, CONTEXT, question_id, records
 from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.defaults import (
     DEFAULT_ANSWER_MODEL,
@@ -33,11 +33,25 @@ def _load_questions(path: str) -> list:
     from dokimi.questions.artifact import load_questions
 
     try:
-        return load_questions(path).questions
+        questions = load_questions(path).questions
     except ValueError as exc:  # ArtifactValidationError: names the record and the fix
         raise InputError(str(exc)) from exc
     except OSError as exc:
         raise InputError(f"cannot read {path}: {exc.strerror or exc}") from exc
+    for i, q in enumerate(questions):
+        _refuse_two_texts(q, path, i)
+    return questions
+
+
+def _refuse_two_texts(q: dict, path: str, index: int) -> None:
+    """A row whose ``question`` and ``question_text`` differ: the arms runner answers ``question_text``, the
+    question set's ``question`` may be the revised text, and nothing says which one the row means."""
+    texts = [q.get(k) for k in ("question", "question_text")]
+    if all(isinstance(t, str) and t.strip() for t in texts) and texts[0].strip() != texts[1].strip():
+        qid = question_id(q)
+        where = f"question {qid!r}" if qid is not None else f"question #{index}"
+        raise InputError(f"{path}: {where} has a question {texts[0]!r} and a different question_text "
+                         f"{texts[1]!r}; keep the one to answer")
 
 
 def _output_path(args: argparse.Namespace) -> Path:

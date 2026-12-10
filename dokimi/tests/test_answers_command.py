@@ -423,3 +423,24 @@ def test_top_k_flag_below_one_is_refused(capsys, value):
                                    "--questions", "q.json", "--top-k", value])
     assert exc.code == 2
     assert "--top-k" in exc.err
+
+
+def test_a_row_with_a_question_and_a_different_question_text_is_refused_before_any_answer(tmp_path, monkeypatch,
+                                                                                           capsys):
+    row = {"id": "q1", "question": "How do I split a loop revised?", "question_text": "How do I split a loop?"}
+    calls = _stub_generate(monkeypatch, tmp_path, questions=[row])
+    with refusal() as exc:
+        answers.cmd_answers_generate(_args(output=str(tmp_path / "a.json")))
+    assert exc.code == 2
+    assert ("q.json: question 'q1' has a question 'How do I split a loop revised?' and a different "
+            "question_text 'How do I split a loop?'") in exc.err
+    assert calls == []
+
+
+def test_a_row_with_the_same_text_in_question_and_question_text_is_answered(tmp_path, monkeypatch, capsys):
+    row = {"id": "q1", "question": "How do I split a loop?", "question_text": "How do I split a loop? "}
+    _stub_generate(monkeypatch, tmp_path, questions=[row])
+    answers.cmd_answers_generate(_args(output=str(tmp_path / "a.json")))
+    (record,) = json.loads((tmp_path / "a.json").read_text(encoding="utf-8"))["answers"]
+    assert record["question_text"].strip() == "How do I split a loop?"
+    assert record["with_docs"]["answer"]
