@@ -334,6 +334,8 @@ $ python cli.py arms plugin-delta --baseline baseline:main --plugin-json results
   by its path. A run with a run directory whose `run.json` lists one artifact of the kind
   reads that one, as `--eval RUN` does: `evaluate` and `benchmark` keep a copy of their
   files in `--out-dir` too, under the root by default ([run-directories.md](run-directories.md#evaluate-and-benchmark)).
+  The listed file wins over every unlisted one with the same run id, also one that differs
+  from it, and those are not named: the run's `run.json` says which file is its result.
 - A value without the prefix is a path, as before; a file whose name starts with
   `baseline:` is given as `./baseline:...`.
 - A run id (`--baseline RUN`, the registry's `RUN|baseline:NAME|FILE`) is not read yet.
