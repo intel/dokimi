@@ -171,10 +171,12 @@ class _OptionScan:
         while (keyword := self.start.search(code, at)) is not None:
             at = end = keyword.end()
             seen = [end]
+            # mutation-ok[drop-clause]: a ``pnpx`` that fails the rule is followed by a word character, so it reads no option; one that matches ignores what was read
             while keyword.group("run") and end not in dead and (option := self.option.match(code, end)):
                 end = option.end()
                 seen.append(end)
             if keyword.group("run") and end in dead:
+                # mutation-ok[delete-statement]: positions this run read lead to a dead one; leaving them unmarked only makes a later start read on to it, with the same matches
                 dead.update(seen)
             elif (found := self.pattern.match(code, keyword.start())) is not None:
                 yield found

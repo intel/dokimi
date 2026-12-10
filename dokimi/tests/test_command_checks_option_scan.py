@@ -6,13 +6,12 @@
 from __future__ import annotations
 
 import random
-import re
 from functools import partial
 
 import pytest
 
 from dokimi.external import command_checks
-from dokimi.external.command_checks import _unpinned_at
+from dokimi.external.command_checks import _findings_in, _unpinned_at
 from tests.growth_timing import GROWTH_LIMIT, growth
 
 SCANS = {
@@ -52,12 +51,13 @@ CASES = [
     "(pnpm --filter x) pnpm -F install",
     "npm i npm i npm i",
     "npm --a npm --b npm --c install d",
+    "pnpm -p --filter pnpm dlx",
+    "pnpm --package -p pnpm dlx",
 ]
 
 
 def _reference(scan: command_checks._OptionScan, text: str) -> list[tuple[tuple[int, int], tuple[str | None, ...]]]:
-    old = re.compile(scan.pattern.pattern)  # the rule as it was: finditer over every keyword
-    return [(m.span(), m.groups()) for m in old.finditer(text)]
+    return [(m.span(), m.groups()) for m in scan.pattern.finditer(text)]  # the rule itself: finditer over every keyword
 
 
 def _now(scan: command_checks._OptionScan, text: str) -> list[tuple[tuple[int, int], tuple[str | None, ...]]]:
@@ -92,6 +92,17 @@ def test_the_scan_matches_finditer_on_random_lines(name):
 def test_a_start_inside_a_quoted_value_is_not_skipped():
     [m] = SCANS["NPM"].finditer("npm --registry 'a npm install x'")
     assert m.span() == (18, 32) and m.group(0) == "npm install x'"
+
+
+@pytest.mark.parametrize(("script", "covered"), [
+    ("npm install -w pkg typescript@5.9.3", False),  # npm's -w names a workspace: the install is elsewhere
+    ("pnpm add -w typescript@5.9.3", True),  # pnpm's -w is the workspace root flag: the install is here
+    ("npm install typescript@5.9.3\nnpm uninstall -w pkg typescript", True),  # the removal is elsewhere
+    ("npm install typescript@5.9.3\npnpm remove -w typescript", False),  # the removal is here
+])
+def test_the_scans_tell_npm_from_pnpm_when_a_later_npx_is_covered(script, covered):
+    found = any("npx tsc" in msg for _, msg in _findings_in([("run.sh", script + "\nnpx tsc\n")]))
+    assert found is not covered
 
 
 @pytest.mark.parametrize("phrase", PHRASES)
