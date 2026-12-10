@@ -570,7 +570,7 @@ def _cmake_facts(scan: Scan) -> dict:
         for name in ("CMakePresets.json", "CMakeUserPresets.json"):
             try:
                 doc = json.loads(scan.text(name) or "{}")
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):  # ValueError: bad JSON or a number over the digit limit; RecursionError: deep nesting
                 continue
             for key, value in (doc.items() if isinstance(doc, dict) else ()):
                 if key.endswith("Presets") and isinstance(value, list):
