@@ -199,17 +199,29 @@ def _text_default(node: ast.BoolOp) -> bool:
     return isinstance(node.op, ast.Or) and isinstance(last, ast.Constant) and isinstance(last.value, str)
 
 
-def _inert_nodes(node: ast.AST) -> Iterator[ast.AST]:
-    """Values no test can tell from their mutants: ``flush=`` of a log call or ``print``, and what is assigned to ``__all__``."""
+def _all_is_aliased(tree: ast.AST) -> bool:
+    """``__all__ = names``: a later ``__all__ += [...]`` extends ``names`` in place, which application code can read."""
+    literal = (ast.List, ast.Tuple, ast.Set)
+    return any(
+        isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None and not isinstance(n.value, literal)
+        and any(isinstance(t, ast.Name) and t.id == "__all__" for t in (n.targets if isinstance(n, ast.Assign) else [n.target]))
+        for n in ast.walk(tree)
+    )
+
+
+def _inert_nodes(node: ast.AST, aliased: bool = False) -> Iterator[ast.AST]:
+    """Values no test can tell from their mutants: ``flush=`` of a log call or ``print``, what is assigned to ``__all__`` (``+=`` unless ``aliased``)."""
     if isinstance(node, ast.Call) and _is_log_call(node):
         for keyword in node.keywords:
             if keyword.arg == "flush":
                 yield keyword.value
     elif isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
         yield node.value
-    elif isinstance(node, (ast.AnnAssign, ast.AugAssign)) and isinstance(node.target, ast.Name) and node.target.id == "__all__":
+    elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "__all__":
         if node.value is not None:
             yield node.value
+    elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and node.target.id == "__all__" and not aliased:
+        yield node.value
 
 
 def _value_edits(node: ast.AST, src: str) -> Iterator[tuple[str, ast.AST, str]]:
@@ -277,11 +289,12 @@ def mutants_for(path: str, src: str, lines: set[int]) -> list[Mutant]:
     tree = ast.parse(src)
     skip = _docstring_lines(tree)
     out: list[Mutant] = []
+    aliased = _all_is_aliased(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.comprehension):  # a comprehension has no line of its own; its filters do
             for condition in node.ifs:
                 condition._is_filter = True  # type: ignore[attr-defined]
-        for inert in _inert_nodes(node):
+        for inert in _inert_nodes(node, aliased):
             if isinstance(inert, (ast.Constant, ast.Tuple, ast.List, ast.Set)):
                 inert._inert = True  # type: ignore[union-attr]
     for node in ast.walk(tree):

@@ -56,6 +56,12 @@ def test_a_collection_shared_with_another_target_of_a_chained_assignment_still_l
     assert _after('__all__ = __all__ = ["a", "b"]\n', "drop-element") == set()
 
 
+def test_an_augmented_all_of_an_aliased_list_still_loses_an_element() -> None:
+    src = 'names = ["a"]\n__all__ = names\n__all__ += ["b", "c"]\n'
+    assert _after(src, "drop-element") == {'__all__ += ["c"]', '__all__ += ["b"]'}
+    assert _after('__all__ = ["a"]\n__all__ += ["b", "c"]\n', "drop-element") == set()
+
+
 def test_a_collection_assigned_to_another_name_still_loses_an_element() -> None:
     assert _after('ALL = ["a", "b"]\n', "drop-element") == {'ALL = ["b"]', 'ALL = ["a"]'}
     assert _after('__all__ = sorted(["a", "b"])\n', "drop-element") == {'__all__ = sorted(["b"])', '__all__ = sorted(["a"])'}
