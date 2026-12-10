@@ -304,8 +304,10 @@ def _emit_preference(args: argparse.Namespace, result: _PreferenceResult) -> Non
     error = None
     if result.exit_code == EXIT_USAGE and result.reason is not None:
         error = cli_output.error_object("input", result.reason)
+    # A refused path after the calls exits 2 from here, so its document names the help step itself (#94 F2).
+    next_steps = cli_output.input_help_steps(cli_output.input_help_argv(args)) if error is not None else None
     cli_output.emit_leaf(kind, result.payload, status=status, reason=result.reason, error=error,
-                         cost=cost, limits=limits, artifacts=result.artifacts or None)
+                         cost=cost, limits=limits, artifacts=result.artifacts or None, next_steps=next_steps)
 
 
 def cmd_tools_preference(args: argparse.Namespace) -> None:

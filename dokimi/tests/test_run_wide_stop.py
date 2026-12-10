@@ -22,6 +22,7 @@ from dokimi.eval.answerer import Answerer
 from dokimi.eval.arm_runner import ArmRunner
 from dokimi.treatments import BaselineTreatment
 from tests.test_answers_command import _args, _stub_generate
+from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 
 QUESTIONS = [{"id": "q1", "question": "How do I parallelize a loop?"},
              {"id": "q2", "question": "How do I sum an array in parallel?"}]
@@ -203,8 +204,8 @@ def test_a_stopped_answers_run_is_not_judged_or_reported_as_whole(monkeypatch, t
 
     calls = _usage_stop(monkeypatch, arm_runner_module, stop_on_call=3)  # q1's two arms, then q2's first
     monkeypatch.setattr(pipeline_mod, "create_doc_source_client", lambda source: EmptyDocClient())
-    pipe = pipeline_mod.EvaluationPipeline(product="lib", output_dir=tmp_path, description="d", model="m",
-                                           provider="claude-cli")
+    pipe = pipeline_mod.EvaluationPipeline(settings=EvaluationSettings(product="lib", output_dir=tmp_path, description="d", model="m",
+                                           provider="claude-cli"))
     with pytest.raises(RuntimeError, match="stopped after 2 of 2 questions: usage limit exceeded"):
         pipe._generate_answers(QUESTIONS, concurrency=1)
 

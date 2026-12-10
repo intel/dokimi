@@ -987,7 +987,8 @@ python cli.py eval headroom run1/arms.json run2/arms.json run3/arms.json \
 
 A run is one file. A file repeated on the command line, or holding the same JSON content as
 an earlier one (whitespace and key order do not count), is skipped with a note, so it does
-not add a rep. Numbers are compared as numbers: `95.0` and `95` are the same content. A question id repeated within one
+not add a rep. A reference scoring's `questions_sha256` does not count either: one run scored before
+the stamp and again after it is one run, and the stamped copy is kept. Numbers are compared as numbers: `95.0` and `95` are the same content. A question id repeated within one
 file is an error (exit 2): it would count as two runs.
 
 A cached replay is not a fresh rep. With `DOKIMI_RESPONSE_CACHE` set, a repeated `arms run` replays
@@ -1005,7 +1006,10 @@ and shown rounded down to up to nine decimal places, so 0.89996 prints as 0.8999
 prints as the threshold. Without `--baseline-arm`, the runs must
 declare the same baseline; the default is that baseline. The runs must also be repetitions of one
 configuration: a file whose model, judge, run config (the seed aside), harness, arms or library
-differs from the first file's exits 2. So does a file scored by `eval score reference` next to a judged one, an arm whose
+differs from the first file's exits 2. So does a file scored by `eval score reference` next to a judged one, or
+two such files graded by another scorer, another questions path, or another `questions_sha256` (the
+grading of the questions file, so an edit at the same path is caught; a file scored before the stamp
+is checked on scorer and path only), an arm whose
 recorded profile prompt digest differs between files (an edited profile keeps its name), and a question
 id judged grounded in one file and ungrounded in another (a file with no `grounded_questions` count is not
 compared). With `--baseline-arm`, the arm must

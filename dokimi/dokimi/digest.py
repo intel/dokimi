@@ -49,7 +49,7 @@ def key_bytes(text: str) -> bytes:
         return b"\0sp" + text.encode("utf-8", "surrogatepass")
 
 
-def _plain_path(text: str) -> str:
+def strip_extended_prefix(text: str) -> str:
     r"""A Windows absolute path without its extended-length prefix. os.readlink gives an absolute link target as
     \\?\C:\... (or \\?\UNC\...), while the anchors are plain: the two read as different drives.
     Any other text is returned unchanged."""
@@ -315,7 +315,7 @@ def link_text(link: Path, root: Path) -> str:
     target = os.readlink(link)
     if not os.path.isabs(target):
         return _posix_separators(target)
-    target = _plain_path(target)
+    target = strip_extended_prefix(target)
     if link == root:  # the root is hashed by its target, not walked: kept as written, so a loop through it stays a loop
         return target
     # the tree may be named by a path with links in it: match the target under the name as given and as resolved
@@ -352,7 +352,7 @@ def link_text(link: Path, root: Path) -> str:
     return target  # outside the tree: as written
 
 
-def _tracked_modes(base: Path, spec: str) -> dict[str, bool]:
+def tracked_modes(base: Path, spec: str) -> dict[str, bool]:
     """The executable bit git records (mode 100755) for each file ``spec`` names under ``base``, keyed by the path
     relative to ``base``. Empty when git cannot say (no git, or ``base`` is not in a repository)."""
     from dokimi.process import Env, run
@@ -376,12 +376,10 @@ def _tracked_modes(base: Path, spec: str) -> dict[str, bool]:
     return modes
 
 
-def _entries(root: Path, skip: tuple[str, ...], *, strict: bool, drop: Callable[[Path], bool] | None = None) -> list[Path]:
+def walk_entries(root: Path, skip: tuple[str, ...], *, drop: Callable[[Path], bool] | None = None) -> list[Path]:
     """Every entry under ``root``, directories included, a symlink as itself and never descended into. Entries under
-    a ``skip`` prefix, and those ``drop`` names, are not read. Non-strict is ``rglob``, which skips a directory it cannot
-    read (and the files behind it); strict raises that error, so a digest cannot leave out what it could not read."""
-    if not strict:
-        return [p for p in root.rglob("*") if drop is None or not drop(p)]
+    a ``skip`` prefix, and those ``drop`` names, are not read. A directory that cannot be listed raises its ``OSError``,
+    so a digest cannot leave out what it could not read."""
     found: list[Path] = []
     pending = [root]
     while pending:
@@ -397,7 +395,7 @@ def _entries(root: Path, skip: tuple[str, ...], *, strict: bool, drop: Callable[
     return found
 
 
-def tree_digest(root: Path, *, exclude: Iterable[str] = (), strict: bool = False,
+def tree_digest(root: Path, *, exclude: Iterable[str] = (),
                 tracked: Mapping[str, bool] | None = None, git: GitDigestTree | bool | None = False) -> str:
     """sha256 (bare hex) over every path, mode bit and byte under ``root``; a link by its target.
 
@@ -411,9 +409,9 @@ def tree_digest(root: Path, *, exclude: Iterable[str] = (), strict: bool = False
     from the disk. A link inside ``root`` with an absolute target is hashed by a relative target (see
     ``link_text``); one pointing outside ``root`` is hashed as written.
 
-    ``strict``: a directory under ``root`` that cannot be read raises its OSError (the default skips it silently).
+    A directory under ``root`` that cannot be read raises its ``OSError``: the digest never leaves it out.
     ``tracked``: the executable bits git records, keyed by path relative to ``root`` (to its parent for a file root),
-    as :func:`_tracked_modes` returns them; None reads them from git. A caller digesting many files reads them once.
+    as :func:`tracked_modes` returns them; None reads them from git. A caller digesting many files reads them once.
     ``git``: hash what git stores, not the bytes on disk. A file digests as its blob id (:func:`file_contents`), so a
     CRLF checkout with core.autocrlf matches the LF one; what git leaves out (ignored paths, by a nested repository's
     own rules too, and a nested ``.git``) is skipped, and so are directories, which git does not store. A ``GitDigestTree``
@@ -431,14 +429,14 @@ def tree_digest(root: Path, *, exclude: Iterable[str] = (), strict: bool = False
     # sorted by the parts of the relative path, compared as code points: the same order on every OS (Path
     # ordering folds case on Windows)
     entries = ([root] if is_link or as_file
-               else sorted(_entries(root, skip, strict=strict, drop=tree.skipped if tree else None),
+               else sorted(walk_entries(root, skip, drop=tree.skipped if tree else None),
                            key=lambda p: p.relative_to(root).parts))
     if tree is not None:
         entries = [p for p in entries if p.is_symlink() or not p.is_dir()]
     base, spec = (root.parent, root.name) if as_file else (root, ".")
     modes: Mapping[str, bool]
     if tracked is None:
-        modes = _tracked_modes(base, spec) if any(not p.is_symlink() and p.is_file() for p in entries) else {}
+        modes = tracked_modes(base, spec) if any(not p.is_symlink() and p.is_file() for p in entries) else {}
     else:  # the caller read the index already: keyed as below, by the path relative to ``base``
         modes = tracked
     holds = file_contents([p for p in entries if not p.is_symlink() and p.is_file()], tree)

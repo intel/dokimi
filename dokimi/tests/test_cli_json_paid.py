@@ -434,7 +434,9 @@ def test_tools_preference_a_write_failure_after_the_calls_keeps_their_cost(monke
 
     assert code == 2 and doc["status"] == "failed" and doc["error"]["code"] == "input"
     assert doc["cost"]["calls"] == 40 and doc["cost"]["spent_usd"] == pytest.approx(0.04)
-    assert doc["next"] == []
+    assert len(doc["next"]) == 1 and doc["next"][0]["argv"] == ["dokimi", "tools", "preference", "--help"]
+    assert doc["next"][0]["why"] == "Show the arguments and inputs this command accepts."
+    assert doc["next"][0]["spends"] is False and doc["next"][0]["est_usd"] == 0
 
 
 def test_tools_preference_a_run_whose_calls_all_fail_json_exits_1_with_the_payload(monkeypatch, capsys, tmp_path):

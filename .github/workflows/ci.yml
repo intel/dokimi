@@ -94,6 +94,10 @@ jobs:
       - name: Encoding error handlers
         if: ${{ !cancelled() }}
         run: python scripts/check_encoding_errors.py
+      # Every directory listing in dokimi/dokimi/ reports a directory it cannot list, or has a row in scripts/listing_baseline.txt (#1620).
+      - name: Directory listings
+        if: ${{ !cancelled() }}
+        run: python scripts/check_listings.py
       - name: guidance self-scan (L0)
         if: ${{ !cancelled() }}
         run: python cli.py repo scan .. --manifest-file benchmarks/self-scan.repo-eval.yaml --fail-on fail

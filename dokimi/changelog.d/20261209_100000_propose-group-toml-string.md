@@ -1,0 +1,3 @@
+### Fixed
+
+- **`eval tasks propose --group` and a need id with a DEL character no longer write a `task.toml` that does not parse** — `propose` wrote `usage_group = "{group}"` raw, so a group with a double quote or a backslash broke the file, and wrote the need id with `json.dumps`, which leaves DEL (U+007F) raw where TOML refuses it. A group that is not one of the Usage groups (`Discover`, `Install`, `Core`, `Integrate`, `Diagnose`, `Upgrade`) is now refused up front, before any directory is written, as `agent run` already refuses it in `metadata.usage_group`; the group and the need id are both written as TOML basic strings that escape DEL. The file of a valid group and an ordinary need id is byte-identical.

@@ -75,7 +75,7 @@ from .reach_overlays import native_in_probe, overlay_report
 from .reach_reps import CONFIRM_REPS, dry_run_plan, file_sizes, merged_row, surprises, voted
 from .reach_report import PROSE_LIMIT, format_matrix, saved_gaps, saved_matrix_problem  # noqa: F401 (re-exported)
 from .reach_tokens import LEAD_IN_WORDS, TOKEN_RE, answer_tokens, miscopied, prose_words  # noqa: F401  (re-exported)
-from .runner import SUPPORT_HOST
+from .runner import host_config_values
 from .sign_in import checked_version
 from .source import RepoTree, SourceError
 
@@ -541,7 +541,8 @@ def run_reach(
 
     With ``dry_run``, stop before the first harness call (the version command) and return ``{"files", "runs"}``,
     the files and the planned runs: the dry run makes every check a run makes up to there, the built workspace
-    included, so it refuses what the run would refuse."""
+    included, so it refuses what the run would refuse. It also refuses a work dir whose name the profile's
+    ``config_files`` cannot hold (ConfigDirError), which a run refuses after its version command."""
     check_kinds(profile, kinds)
     files = probe_files(tree, manifest, profile)
     check_files(files, profile, tree, manifest)
@@ -557,6 +558,7 @@ def run_reach(
         graph = ImportGraph(tree, groups, profile)
         graph.check_contained(approve_external_imports)
         if dry_run:
+            profile.check_config_values(host_config_values(base / "cfg-version"))
             return dry_run_plan(files, planned(probed, profile, model, kinds, only, bin_path, max_turns, budget_usd,
                                                shadows), reps, confirm_surprises)
         version = checked_version(profile, profile.env(base / "cfg-version"), model, bin_path, timeout_s, config_dir=base / "cfg-version", cwd=workspace)
@@ -714,7 +716,7 @@ def _run_scenario(profile: HarnessProfile, scenario: Scenario, model: str, works
                   timeout_s: int, approve: bool) -> tuple[Transcript | None, dict[str, Any]]:
     config_dir.mkdir()
     # As repo run does: a profile's config files (a Codex provider, a Claude Code hook) apply to the probe too.
-    profile.write_config(config_dir, {"config_dir": config_dir.as_posix(), "support_dir": SUPPORT_HOST.as_posix()})
+    profile.write_config(config_dir, host_config_values(config_dir))
     if approve:  # after the config files: one of them may be the approval file, whose settings it merges into
         write_approval(profile, config_dir, workspace, scenario.cwd)  # an ApprovalError: run_reach's ReachError
     argv = profile.argv(prompt=scenario.prompt, model=model, tools=scenario.tools,

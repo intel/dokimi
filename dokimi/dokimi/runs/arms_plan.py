@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from dokimi.files import InputError
 from dokimi.runner.plan import cell_id
 
 if TYPE_CHECKING:
@@ -99,5 +100,21 @@ def record_matrix(run: RunDir, product: str, cells: list[MatrixCellDescriptor], 
     for cell in cells:
         path = saved.get(cell.name)
         if path is not None:
-            record_arms(run, json.loads(path.read_text(encoding="utf-8")), str(path),
+            record_arms(run, _read_arms(path), str(path),
                         {arm: matrix_cell(cell, arm, product)["cell_id"] for arm in arms}, no_verdict=no_verdict)
+
+
+def _read_arms(path: Path) -> dict[str, Any]:
+    """The ``arms.v1`` object a matrix cell saved at ``path``, or :class:`InputError` naming it."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except UnicodeDecodeError as exc:
+        raise InputError(f"{path} is not UTF-8 text: {exc}") from exc
+    except OSError as exc:  # unreadable, as the TOML descriptor is named
+        reason = getattr(exc, "strerror", None) or exc
+        raise InputError(f"cannot read {path}: {reason}") from exc
+    except RecursionError as exc:  # nested past the parser's limit: named; a malformed file keeps its error
+        raise InputError(f"{path} is not valid JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise InputError(f"{path}: expected a JSON object, got {type(data).__name__}")
+    return data

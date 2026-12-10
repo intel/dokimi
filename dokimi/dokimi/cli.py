@@ -451,9 +451,11 @@ def _document_on_exit(args: argparse.Namespace, code: int) -> None:
         return
     kind = getattr(args, "cli_kind", args.cmd)  # a group leaf names itself, e.g. "runs list"
     reason = f"exit {code}: see stderr"
-    if code in (2, 5):
-        doc = cli_output.error_document(kind, "input" if code == 2 else "infra", "see stderr",
+    if code in (EXIT_USAGE, EXIT_INFRA):
+        doc = cli_output.error_document(kind, "input" if code == EXIT_USAGE else "infra", "see stderr",
                                         run_id=cli_output.current_run_id(), reason=reason)
+        if code == EXIT_USAGE:
+            doc["next"] = cli_output.input_help_steps(cli_output.input_help_argv(args))
     else:
         doc = cli_output.envelope(kind, run_id=cli_output.current_run_id(), status="failed", reason=reason)
     cli_output.emit(doc)
@@ -484,7 +486,7 @@ def main() -> None:
     except Exception as exc:  # noqa: BLE001 - printed with its traceback, exit 5
         # A crash is an infra failure, exit 5 for every command (§2.6): it never reads as a failed verdict.
         traceback.print_exc()
-        if _emits_cli_output(args):  # a --json leaf still prints its one document on a crash
+        if _emits_cli_output(args) and not cli_output.printed():  # a leaf that printed its document keeps it
             _exit_with_document(args, "infra", f"{type(exc).__name__}: {exc}")
         sys.exit(EXIT_INFRA)
     except SystemExit as exc:  # every exit code of a --json leaf carries its document (§2.7)

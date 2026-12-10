@@ -115,6 +115,38 @@ def test_eval_score_reference_grades_the_single_arm_of_an_arms_run(fake_llm, tmp
     assert summary["baseline"]["pass_rate"] == pytest.approx(0.5)  # q1 names parallel_for, q2 names no header
 
 
+def test_headroom_refuses_two_reference_scorings_of_one_questions_path_edited_in_between(fake_llm, tmp_path):
+    # docs/evaluating-treatments.md, Headroom: an edit to the questions file at the same path is not pooled (#356)
+    fake_llm.respond = _respond
+    config = ArmsRunConfig(product="oneTBB", model="claude-haiku-5-5", provider="amazon-bedrock")
+    arms_path = tmp_path / "arms.json"
+    arms_path.write_text(json.dumps(run_arms(config, ["baseline"], QUESTIONS)), encoding="utf-8")
+    questions_path = _write_questions(tmp_path)
+
+    def scored(name):
+        out = tmp_path / name
+        args = build_parser().parse_args(["eval", "score", "reference", "--answers", str(arms_path),
+                                          "--questions", str(questions_path), "-o", str(out), "--no-judge"])
+        args.func(args)
+        return out
+
+    before = scored("before.json")
+    edited = json.loads(json.dumps(QUESTIONS))
+    edited[1]["grading"]["checks"][0]["values"] = ["oneTBB"]  # q2 now passes: 100 where it was 0
+    questions_path.write_text(json.dumps({"questions": edited}), encoding="utf-8")
+    after = scored("after.json")
+    stamps = [json.loads(p.read_text(encoding="utf-8"))["reference_scoring"] for p in (before, after)]
+    assert stamps[0]["questions"] == stamps[1]["questions"]
+    assert stamps[0]["questions_sha256"] != stamps[1]["questions_sha256"]
+
+    args = build_parser().parse_args(["eval", "headroom", str(before), str(after)])
+    with refusal() as exc:
+        args.func(args)
+    assert exc.code == 2
+    assert f"{after} was scored by eval score reference against different grading than {before}" in exc.err
+    assert "it was edited between the two scorings" in exc.err
+
+
 # --- a plain answers file: answers generate --doc-source none has no context arm -----------------
 
 

@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import stat
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from dokimi.exit_codes import EXIT_FAILURE
-from dokimi.files import InputError
+from dokimi.files import InputError, read_json_input
 from dokimi.runs.arms_plan import NO_VERDICT
 
 if TYPE_CHECKING:  # mutation-ok[negate-condition]: type-only names; annotations are strings under `from __future__ import annotations`
@@ -291,10 +292,27 @@ def record_matrix_dir(run: RunDir, product: str, cells: list[MatrixCellDescripto
     from dokimi.runs.arms_plan import record_matrix
 
     saved = {cell.name: out_dir / "cells" / f"{safe_file_name(cell.name)}.json" for cell in cells}
-    record_matrix(run, product, cells, arms, {name: path for name, path in saved.items() if path.is_file()},
+    record_matrix(run, product, cells, arms, {name: path for name, path in saved.items() if _is_saved(path)},
                   no_verdict=no_verdict)
     run.add_artifact("matrix_rollup", rollup)
     for path in sorted((out_dir / "cells").glob("*.json")):  # finished cells and a stopped one's partial file
         run.add_artifact("arms", path)
     for path in sorted(out_dir.glob("plugin-delta-*.json")):
         run.add_artifact("plugin_delta", path)
+
+
+def _is_saved(path: Path) -> bool:
+    """Whether a matrix cell saved ``path``, and can be read. A file the user cannot stat or read, or one that
+    is not UTF-8 JSON, is a refusal naming it, not a traceback; reading it here keeps that refusal ahead of any
+    run.json write for the product."""
+    try:
+        mode = path.stat().st_mode  # Path.is_file() suppresses permission errors on Python 3.14.
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:  # e.g. a parent directory the user cannot search
+        reason = getattr(exc, "strerror", None) or exc
+        raise InputError(f"cannot read {path}: {reason}") from exc
+    if not stat.S_ISREG(mode):
+        return False
+    read_json_input(path)  # a file mode 000 is stat-able but not readable; a truncated one is not JSON
+    return True
