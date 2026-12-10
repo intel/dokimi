@@ -412,14 +412,18 @@ def test_a_batch_of_two_libraries_with_one_directory_name_is_refused(offline, mo
     assert not (offline / "runs").exists() and not (offline / "work").exists()
 
 
-def test_one_model_on_two_providers_is_two_plans(offline, monkeypatch):
+@pytest.mark.parametrize("command", ["evaluate", "benchmark"])
+def test_one_model_on_two_providers_is_two_plans(offline, monkeypatch, command):
     """The plan's model carries its provider, as its judge does: the same model through two providers
     gets other cell ids and another plan."""
     plans = []
     for provider in ("anthropic", "openai"):
         monkeypatch.setenv("DOKIMI_RUN_ID", provider)
-        _benchmark(monkeypatch, "run", "--library", "first", "--questions-from", "q.json", "--out-dir", provider,
-                   "--model", f"{provider}/m-1")
+        if command == "evaluate":
+            _evaluate(monkeypatch, "--out-dir", provider, "--model", f"{provider}/m-1")
+        else:
+            _benchmark(monkeypatch, "run", "--library", "first", "--questions-from", "q.json", "--out-dir", provider,
+                       "--model", f"{provider}/m-1")
         _, plan, result = _ended(offline / "runs" / provider)
         assert plan["models"] == [f"{provider}/m-1"]
         assert {c["model"] for c in result["cells"]} == {f"{provider}/m-1"}
