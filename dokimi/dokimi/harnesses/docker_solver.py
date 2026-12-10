@@ -77,7 +77,7 @@ from .container_agent import AGENT_BIN, DOCKER_STEP_TIMEOUT, FILES_DIR, Containe
 from .docker_step import _describe_timeout, _docker
 from .network_policy import redact as _redact  # noqa: F401 - retained import for Docker consumers
 from .submission import capture_submission
-from .models import HarnessResult, OperationRecord
+from .models import DockerAddressPoolExhausted, HarnessResult, OperationRecord
 from .refusal import _AGENT_TREE, _refuse_unrunnable, _require_agent_workdir
 from .network_policy import (DEFAULTS, NetworkPlan, PhasePolicy, build_args, enter_phase, needs_sandbox,
                              resolve_recorded, skill_needs, start_network)
@@ -246,6 +246,8 @@ class DockerSolverHarness:
                 raise
             log.write(f"\nERROR: {type(exc).__name__}: {exc}\n")
             extra_metrics["error"] = f"{type(exc).__name__}: {exc}"
+            if isinstance(exc, DockerAddressPoolExhausted):
+                extra_metrics["setup_error_code"] = exc.code
             returncode = 1
             reward = None
         finally:

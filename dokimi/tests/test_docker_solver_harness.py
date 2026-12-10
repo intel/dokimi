@@ -909,6 +909,48 @@ def test_resumable_verifier_crash_is_unscored_and_only_replays_captured_solves(t
     assert (path / "row.json").read_bytes() == original
 
 
+def test_address_pool_exhaustion_during_recovery_stops_sweep_and_keeps_usage(tmp_path):
+    from dokimi.harnesses.task_journal import TaskJournal
+
+    task = load_task(_fixture_task(tmp_path))
+    task.environment.update(workdir="/app", docker_image="sha256:" + "1" * 64)
+    task.verifier["submission_files"] = ["answer.txt"]
+    recovering = False
+
+    def answer(call):
+        if call.argv[1:3] == ("image", "inspect"):
+            return reply(json.dumps({"id": task.docker_image}))
+        if call.argv[1] == "cp" and call.argv[-2].endswith(":/app/answer.txt"):
+            Path(call.argv[-1]).write_text("saved answer")
+        if call.argv[-1] == task.verifier_step.command:
+            return reply(returncode=1)
+        if recovering and call.argv[1:3] == ("network", "create"):
+            return reply(stderr="all predefined address pools have been fully subnetted", returncode=1)
+        return None
+
+    def interrupt(row):
+        assert Path(row["output_dir"], "submission.json").is_file()
+        raise KeyboardInterrupt
+
+    cli = _pipeline(reward=None, usage_json=_CLAUDE_JSON, answer=answer)
+    suite = TaskSuiteRunner(
+        [task], ["docker-claude"], output_root=tmp_path / "out", runner=cli,
+        network=("verify=allowlist:example.com",), repeats=2, on_row=interrupt)
+    suite.journal = TaskJournal.open(suite)
+    with pytest.raises(KeyboardInterrupt):
+        suite.run()
+
+    recovering = True
+    suite.on_row = lambda row: None
+    result = suite.run()
+    recovered, = result["results"]
+    assert recovered["reward"] is None
+    assert recovered["metrics"]["setup_error_code"] == "docker_address_pool_exhausted"
+    assert recovered["metrics"]["cost_usd"] == .0731
+    assert result["unattempted"] == [{"task": task.name, "harness": "docker-claude", "repeat": 2}]
+    assert len(cli.solver_calls()) == 1
+
+
 def test_ordinary_harbor_no_reward_nonzero_exit_keeps_scalar_fallback(tmp_path):
     task = load_task(_fixture_task(tmp_path))
     def crash(call):
