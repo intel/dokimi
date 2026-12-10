@@ -37,12 +37,20 @@ def _script() -> str:
     return match.group(1)
 
 
-def _grade(check: Path, name: str, *, passed: bool, commands: list[dict[str, Any]] | None = None) -> Path:
+def _grade(check: Path, name: str, *, passed: bool | None, commands: list[dict[str, Any]] | None = None) -> Path:
     """A grade directory as ``eval check`` leaves it: a ``grade.json`` and the logs beside it."""
     directory = check / name
     directory.mkdir(parents=True)
     run = {"commands": commands or [], "regression": [], "cleanup": []}
-    doc = {"schema": "repo_grade.v1", "task": name.split("__")[0], "pass": passed, "details": {"run": run}}
+    doc = {
+        "schema": "repo_grade.v1",
+        "task": name.split("__")[0],
+        "grader": "dokimi:command",
+        "pass": passed,
+        "details": {"run": run},
+        "metrics": {},
+        "errors": [],
+    }
     (directory / "grade.json").write_text(json.dumps(doc), encoding="utf-8")
     return directory
 
@@ -144,6 +152,32 @@ def test_a_failing_grade_without_commands_shows_its_non_empty_stderr_files(tmp_p
     assert "Traceback: the grader broke" in result.stdout
     assert "grade.log" not in result.stdout  # an empty file has nothing to show
     assert "`viz__null` failed at `grade.err`: Traceback: the grader broke" in summary
+
+
+@pytest.mark.parametrize(
+    ("grader", "run"),
+    [
+        ("custom", "completed"),
+        ("custom", {"commands": [_failed()]}),
+        ("dokimi:command", {"commands": "completed"}),
+        ("dokimi:command", {"commands": ["build-release"]}),
+    ],
+    ids=["custom-score", "custom-command-data", "non-list-group", "non-object-entry"],
+)
+def test_non_command_records_fall_back_to_grade_stderr(tmp_path, grader, run):
+    check = tmp_path / "runner" / "repo-check" / "check"
+    oracle = _grade(check, "build__oracle", passed=None)
+    grade_path = oracle / "grade.json"
+    grade = json.loads(grade_path.read_text(encoding="utf-8"))
+    grade.update(grader=grader, details={"run": run}, metrics={"score": 0.5})
+    grade_path.write_text(json.dumps(grade), encoding="utf-8")
+    (oracle / "grade.err").write_text("ERROR: custom grader details\n", encoding="utf-8")
+
+    result, summary, _ = _run(tmp_path)
+
+    assert "::group::build__oracle: grade.err" in result.stdout
+    assert "ERROR: custom grader details" in result.stdout
+    assert "ERROR: custom grader details" in summary
 
 
 @pytest.mark.outcome("cjm-repo-eval-workflow")

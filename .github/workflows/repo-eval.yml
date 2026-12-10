@@ -581,19 +581,29 @@ jobs:
               return lines[-1][-300:] if lines else "no output"
 
 
+          def failed_commands(grade_dir, grade):
+              details = grade.get("details")
+              if grade.get("grader") != "dokimi:command" or not isinstance(details, dict):
+                  return
+              run = details.get("run")
+              if not isinstance(run, dict):
+                  return
+              for group in GROUPS:
+                  entries = run.get(group)
+                  if not isinstance(entries, list):
+                      continue
+                  for k, entry in enumerate(entries):
+                      if isinstance(entry, dict) and (entry.get("rc") != 0 or entry.get("timed_out")):
+                          stem = grade_dir / "commands" / f"{group}-{k}"
+                          yield entry.get("name") or f"{group}-{k}", stem.with_suffix(".err"), stem.with_suffix(".out")
+
+
           def sources(grade_dir, grade):
               """(name, stderr file, stdout file) of each failing command, or of every non-empty stderr file."""
-              run = (grade.get("details") or {}).get("run") or {}
-              out = []
-              for group in GROUPS:
-                  for k, entry in enumerate(run.get(group) or []):
-                      if entry.get("rc") != 0 or entry.get("timed_out"):
-                          stem = grade_dir / "commands" / f"{group}-{k}"
-                          out.append((entry.get("name") or f"{group}-{k}", stem.with_suffix(".err"),
-                                      stem.with_suffix(".out")))
-              if out:
-                  return out
-              return [(p.name, p, None) for p in sorted(grade_dir.glob("*.err")) if p.stat().st_size]
+              return list(failed_commands(grade_dir, grade)) or [
+                  (p.name, p, None) for p in sorted(grade_dir.glob("*.err"))
+                  if p.is_file() and not p.is_symlink() and p.stat().st_size
+              ]
 
 
           grades = []
