@@ -75,6 +75,20 @@ def test_a_task_with_a_dockerfile_is_built_though_its_environment_dir_cannot_be_
     assert [a for a in cli.args if a[0] == "build"]
 
 
+def test_a_task_with_a_compose_file_only_is_not_uploaded_though_its_environment_dir_cannot_be_listed(tmp_path):
+    path = _task(tmp_path, env_files=())
+    (path / "environment" / "docker-compose.yaml").write_text("services: {}\n", encoding="utf-8")
+    assert load_task(path).environment_upload is None
+    with unlistable(path / "environment"):
+        assert load_task(path).environment_upload is None
+
+
+def test_an_absent_environment_dir_is_not_uploaded_and_not_an_error(tmp_path):
+    path = _task(tmp_path, env_files=())
+    (path / "environment").rmdir()
+    assert load_task(path).environment_upload is None
+
+
 def test_a_nested_unlistable_subdirectory_is_not_read_by_the_early_check(tmp_path):
     path = _task(tmp_path, env_files=("sub/a.txt",))
     with unlistable(path / "environment" / "sub"):
