@@ -95,7 +95,7 @@ dokimi skill propose "$SEED" --training results/train.json \
   --out-dir results/proposal
 ```
 
-The engine samples the lowest judged aggregates below 80 (up to six by default). The optimizer provider receives the skill body, selected training questions, answers and judge feedback. Use training data approved for that provider. Proposal generation takes judged single-turn Q&A from an injected skill arm. The input artifact must identify the exact injected seed and confirm answers completed within their token budgets. An empty or inapplicable patch keeps the seed and records the attempt. Review the diff before applying a draft.
+The engine samples the lowest judged aggregates below 80 (up to six by default). The optimizer provider receives the skill body, selected training questions, answers and judge feedback. Use training data approved for that provider. Proposal generation takes judged single-turn Q&A from an injected skill arm. The input artifact must identify the exact injected seed and confirm answers completed within their token budgets. An unusable SkillOpt proposal keeps the seed and records the reason and optimizer usage. Review the diff before applying a draft.
 
 Use `--json` on `skill propose` for a `cli_output.v1` response with the report path and, when generated, the diff path.
 

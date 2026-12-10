@@ -240,9 +240,9 @@ def propose(skill_path: Path, training: Path, out: Path, *, python: Path, model:
             _reflect(python, model, skill.body, examples, edit_budget)
             if examples else (skill.body, [], UsageRecord(n_calls=0))
         )
-    except RejectedPatch as exc:
+    except UnusableProposal as exc:
         body, statuses, usage = skill.body, [], exc.usage
-        rejection = f"- Rejected patch: {exc}\n"
+        rejection = f"- Rejected proposal: {exc}\n"
     candidate = _candidate_text(seed, skill.body, body)
     cost_text = f"{usage.cost_usd:.6g}" if usage.cost_usd is not None else "unknown"
     report = (

@@ -66,7 +66,7 @@ def _proposal(root, training, out, **kwargs):
     return candidate
 
 
-def _worker(monkeypatch, *, body="  Revised guide.", statuses=None):
+def _worker(monkeypatch, *, body="  Revised guide.", statuses=None, invalid_reply=None):
     received = []
 
     def run(argv, *, input, env, timeout, capture_limit):
@@ -77,7 +77,10 @@ def _worker(monkeypatch, *, body="  Revised guide.", statuses=None):
         assert timeout > 0 and capture_limit > 0
         if "response" in call:
             assert call["response"] == "optimizer reply"
-            payload = {"body": body, "statuses": statuses if statuses is not None else ["applied_replace"]}
+            payload = (
+                {"invalid_reply": invalid_reply} if invalid_reply is not None
+                else {"body": body, "statuses": statuses if statuses is not None else ["applied_replace"]}
+            )
         else:
             payload = {"system": "Analyst", "user": json.dumps(call)}
         return process.Completed(tuple(map(str, argv)), 0, json.dumps({"version": "0.2.0", **payload}).encode())
@@ -187,25 +190,25 @@ def test_all_passing_skips_worker_and_optimizer(inputs, monkeypatch):
     assert "Sampled training question IDs: `[]`" in (out / "proposal.md").read_text()
 
 
-@pytest.mark.parametrize("body,statuses,expected", [
-    ("  Old guide.", [], None),
-    ("  Old guide.\r\n", ["applied_append"], None),
-    ("  \n", ["applied_delete"], "empty body"),
-    ("x" * 12_001, ["applied_append"], "12,000-character cap"),
-    ("invalid \ud800", ["applied_append"], "written as UTF-8"),
+@pytest.mark.parametrize("body,statuses", [
+    ("  Old guide.", []),
+    ("  Old guide.\r\n", ["applied_append"]),
 ])
-def test_handles_empty_and_invalid_patches(inputs, monkeypatch, body, statuses, expected):
+def test_patch_with_no_content_change_writes_only_the_report(inputs, monkeypatch, body, statuses):
     root, training, out, _ = inputs
     _worker(monkeypatch, body=body, statuses=statuses)
     with llm.use_adapter(llm.FakeAdapter("optimizer reply")):
-        if expected:
-            with pytest.raises(InputError, match=expected):
-                _proposal(root, training, out)
-            assert not out.exists()
-        else:
-            assert not _proposal(root, training, out)
-            assert sorted(p.name for p in out.iterdir()) == ["proposal.md"]
-            assert "Outcome: no change" in (out / "proposal.md").read_text()
+        assert not _proposal(root, training, out)
+    assert sorted(p.name for p in out.iterdir()) == ["proposal.md"]
+    assert "Outcome: no change" in (out / "proposal.md").read_text(encoding="utf-8")
+
+
+def test_unencodable_candidate_refuses_and_cleans_output(inputs, monkeypatch):
+    root, training, out, _ = inputs
+    _worker(monkeypatch, body="invalid \ud800")
+    with llm.use_adapter(llm.FakeAdapter("optimizer reply")), pytest.raises(InputError, match="written as UTF-8"):
+        _proposal(root, training, out)
+    assert not out.exists()
 
 
 def test_unusable_patch_keeps_seed_and_reports_paid_attempt(inputs, monkeypatch):
@@ -219,13 +222,27 @@ def test_unusable_patch_keeps_seed_and_reports_paid_attempt(inputs, monkeypatch)
     assert (root / "SKILL.md").read_bytes() == SEED
 
 
-def test_stops_after_truncated_optimizer_reply(inputs, monkeypatch):
+@pytest.mark.parametrize(("failure", "reason"), [
+    ("truncated", "reply was empty or truncated"),
+    ("empty", "reply was empty or truncated"),
+    ("unparseable", "Could not interpret the optimizer reply"),
+    ("blank_body", "empty body"),
+    ("oversized", "12,000-character cap"),
+])
+def test_unusable_optimizer_reply_keeps_seed_and_reports_usage(inputs, monkeypatch, failure, reason):
     root, training, out, _ = inputs
-    calls = _worker(monkeypatch)
-    reply = llm.Reply("incomplete", UsageRecord(truncated=True))
-    with llm.use_adapter(llm.FakeAdapter(reply)), pytest.raises(InputError, match="reply was empty or truncated"):
-        _proposal(root, training, out)
-    assert len(calls) == 1 and not out.exists()
+    body = {"blank_body": "  \n", "oversized": "x" * 12_001}.get(failure, "Revised guide.")
+    calls = _worker(monkeypatch, body=body, invalid_reply=reason if failure == "unparseable" else None)
+    usage = UsageRecord(prompt_tokens=8, completion_tokens=4, cost_usd=0.014, truncated=failure == "truncated")
+    reply = llm.Reply(" " if failure == "empty" else "optimizer reply", usage)
+    with llm.use_adapter(llm.FakeAdapter(reply)):
+        assert not _proposal(root, training, out)
+    assert len(calls) == (1 if failure in {"empty", "truncated"} else 2)
+    assert sorted(path.name for path in out.iterdir()) == ["proposal.md"]
+    report = (out / "proposal.md").read_text(encoding="utf-8")
+    assert "Rejected proposal:" in report and reason in report
+    assert "8 input and 4 output tokens, cost 0.014 USD" in report
+    assert (root / "SKILL.md").read_bytes() == SEED
 
 
 @pytest.mark.parametrize("result,error", [
