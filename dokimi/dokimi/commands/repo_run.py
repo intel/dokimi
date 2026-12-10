@@ -23,7 +23,7 @@ from dokimi import cli_flags
 from dokimi.cli_types import docker_cpus, positive_usd
 from dokimi import docker_cmd
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INFRA
-from dokimi.repos.container import DEFAULT_NAME_PREFIX
+from dokimi.repos.container import DEFAULT_NAME_PREFIX, NAME_PREFIX_RE
 from dokimi.repos.harness_profile import DELEGATION_MODES
 from dokimi.repos.source import SourceArgumentError, tree_path
 from dokimi.repos.task_source import (
@@ -584,6 +584,13 @@ def _timeout_flag(p: argparse.ArgumentParser, phases: tuple[str, ...], positive_
     p.set_defaults(build_timeout=docker_cmd.BUILD_TIMEOUT_S, grade_timeout=3600)
 
 
+def _container_prefix(value: str) -> str:
+    if not NAME_PREFIX_RE.fullmatch(value):
+        raise argparse.ArgumentTypeError(f"{value!r} is not a docker name: use letters, digits, '_', '.' or '-', "
+                                         "starting with a letter or digit")
+    return value
+
+
 def _common(p: argparse.ArgumentParser, source_help: str, cache_help: str, positive_int,
             timeout_phases: tuple[str, ...], store_action: str | type[argparse.Action] = "store") -> None:
     p.add_argument("source", help=source_help)
@@ -604,7 +611,8 @@ def _common(p: argparse.ArgumentParser, source_help: str, cache_help: str, posit
     p.add_argument("--build-network", default=None, dest="build_network",
                    help="docker build --network (for example host, behind a local proxy)")
     _timeout_flag(p, timeout_phases, positive_int)
-    cli_flags.add(p, "container", "--container-prefix", default=DEFAULT_NAME_PREFIX, dest="container_prefix",
+    cli_flags.add(p, "container", "--container-prefix", type=_container_prefix, default=DEFAULT_NAME_PREFIX,
+                  dest="container_prefix",
                   metavar="PREFIX", help="The first part of each container's name (default dokimi), so a wrapper "
                                          "around docker can name its own containers")
     cli_flags.add(p, "container", "--cpus", type=docker_cpus, default=None, metavar="N",
