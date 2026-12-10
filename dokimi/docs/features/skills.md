@@ -102,7 +102,9 @@ truncated, the patch cannot be interpreted or applied, or the edited body is
 empty or exceeds the skill arm’s context cap. In these cases, the seed stays in
 place.
 
-Use `--json` on `skill propose` for a `cli_output.v1` response with the report path and, when generated, the diff path.
+All engines tell the optimizer to keep the final Markdown body within the skill arm's 12,000-character cap. SkillOpt also supplies how much the current body can grow. Before judging a candidate, Dokimi checks its length and parses new or changed fenced Python examples for syntax. For compiled examples such as C++, compare the seed and draft with the same [task verifier](../coding-harnesses.md#plan-one-run-from-a-source-checkout) and pinned library headers when that verifier exists.
+
+Use `--json` on `skill propose` for a `cli_output.v1` response with the report path and, when generated, the diff path. The payload includes `proposal_tokens` for generation and search before holdout and `rejections` when a proposal was rejected.
 
 ### Search with GEPA and compare proposal modes
 
@@ -129,7 +131,7 @@ for that case. Only training trajectories reach the optimizer. Validation can
 retain the seed and write a report without a draft. The report records the seed
 and selected validation scores, failed-cell counts, metric calls and usage.
 In hybrid mode, an unusable SkillOpt reply keeps the parent bundle and counts
-as a rejected proposal with its recorded usage.
+as a rejected proposal with its reason and recorded usage.
 `--max-evals` is a GEPA stopping threshold and a batch can cross it.
 `--max-proposals` limits proposal attempts. `--max-output-tokens` caps each
 optimizer reply. `--answer-max-output-tokens` caps each search answer.

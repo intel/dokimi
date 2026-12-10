@@ -50,6 +50,7 @@ class _Evaluator:
         self.spend = Spend()
         self.evaluated_cells = 0
         self.failed_cells = 0
+        self.rejections: dict[str, str] = {}
 
     def _evaluate(self, body: str, identifiers: list[str]) -> dict[str, skillopt.Example]:
         with TemporaryDirectory(prefix="dokimi-gepa-") as temp:
@@ -81,8 +82,9 @@ class _Evaluator:
         scored: dict[tuple[str, str], tuple[float, dict]] = {}
         for body, ids in grouped.items():
             try:
-                skillopt.validate_body(body)
-            except InputError:
+                skillopt.validate_body(body, original=self.skill.body)
+            except InputError as exc:
+                self.rejections.setdefault(body, str(exc))
                 scored.update({(body, key): (-1.0, {}) for key in ids})
                 continue
             for key, example in self._evaluate(body, list(ids)).items():
@@ -107,7 +109,7 @@ def _gepa():
 
 
 def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
-           check_training: Callable[[dict[str, str]], None] | None = None) -> tuple[bool, Spend]:
+           check_training: Callable[[dict[str, str]], None] | None = None) -> skillopt.ProposalResult:
     """Run native or SkillOpt-powered GEPA search and return a validation-selected draft."""
     skillopt._validate_limits(config.max_examples, config.edit_budget)
     skill, seed = skillopt._load_seed(skill_path, out)
@@ -123,17 +125,18 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
     prepare(evaluator.config, [f"skill:{skill.path}"], list(evaluator.questions.values()))
     gepa = _gepa()
     spend = Spend()
-    rejected_patches = 0
+    rejected_patches: list[str] = []
 
     def reflect(prompt: str) -> str:
         reply = model.complete(prompt)
-        if not reply.text or reply.truncated:
-            raise InputError("GEPA reflection returned an empty or truncated reply")
         spend.add(reply.usage)
+        if reply.truncated or not reply.text or not reply.text.strip():
+            evaluator.rejections[""] = "Optimizer reply was empty or truncated; check --max-output-tokens"
+            # GEPA's reflector extracts an empty body, which the evaluator rejects.
+            return ""
         return reply.text
 
     def patch(candidate, dataset, components):
-        nonlocal rejected_patches
         python = config.skillopt_python
         assert python is not None
         component, = components
@@ -147,7 +150,7 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
             updated, _, usage = skillopt._reflect(python, model, body, failures, config.edit_budget)
         except skillopt.UnusableProposal as exc:
             updated, usage = body, exc.usage
-            rejected_patches += 1
+            rejected_patches.append(str(exc))
         spend.add(usage)
         return {component: updated}
 
@@ -162,15 +165,17 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
         seed_candidate=skill.body, batch_evaluator=evaluator, dataset=list(train), valset=list(validation),
         objective="Improve the Markdown body of an agent skill for new questions.",
         background="Return the skill body. Preserve the skill's purpose. Training questions are examples "
-                   "of general problems. Technical claims should be grounded in the evidence.",
+                   "of general problems. Technical claims should be grounded in the evidence. "
+                   + skillopt.BODY_BUDGET_GUIDANCE,
         config=gepa.GEPAConfig(engine=engine, reflection=reflection),
     )
     body = result.best_candidate
     if not isinstance(body, str):
         raise InputError("GEPA returned an invalid skill body")
-    skillopt.validate_body(body)
+    skillopt.validate_body(body, original=skill.body)
     mode = "hybrid" if config.skillopt_python is not None else "gepa"
-    rejections = f"- Rejected SkillOpt proposals: {rejected_patches}\n" if mode == "hybrid" else ""
+    rejections = (*rejected_patches, *evaluator.rejections.values())
+    hybrid_report = f"- Rejected SkillOpt proposals: {len(rejected_patches)}\n" if mode == "hybrid" else ""
     candidate = skillopt._candidate_text(seed, skill.body, body)
     totals = spend + evaluator.spend
     report = (
@@ -187,12 +192,14 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
         "evaluated training and validation cells (scored as zero)\n"
         f"- Evaluations: {result.total_metric_calls} (GEPA stop threshold {config.max_evals})\n"
         f"- Validated candidates including seed: {len(result.candidates)}\n"
-        f"{rejections}"
+        f"{hybrid_report}"
+        f"{skillopt.rejection_report(rejections)}"
         f"- Calls: {spend.calls} optimizer, {evaluator.spend.calls} evaluator\n"
         f"- Recorded tokens: {spend.total_tokens} optimizer, {evaluator.spend.total_tokens} evaluator\n"
         f"- Optimization cost USD: {totals.usd if totals.usd is not None else 'unknown'}\n"
     )
     try:
-        return skillopt._write(out, skill, seed, candidate, report), totals
+        changed = skillopt._write(out, skill, seed, candidate, report)
     except (OSError, UnicodeEncodeError) as exc:
         raise InputError(f"Cannot write proposal to {out}: {exc}") from exc
+    return skillopt.ProposalResult(changed, totals, rejections)

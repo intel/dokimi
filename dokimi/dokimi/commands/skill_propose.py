@@ -18,11 +18,11 @@ from dokimi.defaults import DEFAULT_ANSWER_PROVIDER, DEFAULT_JUDGE_PROVIDER, JUD
 from dokimi.files import InputError
 from dokimi.llm import ANSWER_PROVIDERS, LLM
 from dokimi.llm_providers import CALLER_CHOICES
-from dokimi.spend import Spend
 
 if TYPE_CHECKING:
     from dokimi.eval.arms_run import ArmsRunConfig
     from dokimi.external.skill_holdout import HoldoutResult
+    from dokimi.external.skillopt import ProposalResult
 
 
 def register_propose(sub, positive_int) -> None:
@@ -86,7 +86,7 @@ def _arms_config(args: argparse.Namespace) -> ArmsRunConfig:
 
 
 def _search(args: argparse.Namespace, model: LLM,
-            check_training: Callable[[dict[str, str]], None] | None) -> tuple[bool, Spend]:
+            check_training: Callable[[dict[str, str]], None] | None) -> ProposalResult:
     from dokimi.external.skill_search import SearchConfig, search
 
     if args.training is not None:
@@ -103,7 +103,7 @@ def _search(args: argparse.Namespace, model: LLM,
 
 
 def _generate(args: argparse.Namespace, *,
-              check_training: Callable[[dict[str, str]], None] | None = None) -> tuple[bool, Spend]:
+              check_training: Callable[[dict[str, str]], None] | None = None) -> ProposalResult:
     from dokimi.external.skillopt import propose
 
     if args.engine != "gepa" and args.skillopt_python is None:
@@ -115,14 +115,13 @@ def _generate(args: argparse.Namespace, *,
         raise InputError("--engine skillopt requires --training")
     if args.train_questions is not None or args.validation_questions is not None:
         raise InputError("--engine skillopt reads its evidence from --training; run a separate held-out assessment")
-    candidate, usage = propose(
+    return propose(
         args.skill, args.training, args.out_dir, python=args.skillopt_python,
         model=model, max_examples=args.max_examples, edit_budget=args.max_edits, check_training=check_training,
     )
-    return candidate, Spend.of((usage,))
 
 
-def _with_holdout(args: argparse.Namespace) -> tuple[bool, Spend, HoldoutResult]:
+def _with_holdout(args: argparse.Namespace) -> tuple[ProposalResult, HoldoutResult]:
     from dokimi.external.skill_arms import prepare
     from dokimi.external.skill_holdout import Holdout, load_examples
     from dokimi.external.skillopt import _load_seed, write_bundle
@@ -138,9 +137,9 @@ def _with_holdout(args: argparse.Namespace) -> tuple[bool, Spend, HoldoutResult]
             write_bundle(seed, skill, source)
             prepare(config, ["baseline", f"skill:{seed}"], list(holdout.questions.values()))
             generated = argparse.Namespace(**(vars(args) | {"skill": seed}))
-            candidate, spend = _generate(generated, check_training=holdout.check_training)
+            proposal = _generate(generated, check_training=holdout.check_training)
             draft = None
-            if candidate:
+            if proposal.candidate:
                 draft = root / "draft" / skill.name
                 draft.parent.mkdir()
                 bundle, text = _load_seed(args.out_dir / skill.name, root / "unused")
@@ -148,28 +147,33 @@ def _with_holdout(args: argparse.Namespace) -> tuple[bool, Spend, HoldoutResult]
             result = holdout.evaluate(seed, draft, args.out_dir, seed_source=skill.path.parent)
     except OSError as exc:
         raise InputError(f"Cannot prepare or save holdout evaluation: {exc}") from exc
-    return candidate, spend + result.spend, result
+    return proposal, result
 
 
 def cmd_skill_propose(args: argparse.Namespace) -> None:
     holdout = None
     with cli_output.quiet_stdout() if args.json else nullcontext():
         if args.holdout_questions is not None:
-            candidate, spend, holdout = _with_holdout(args)
+            proposal, holdout = _with_holdout(args)
         else:
-            candidate, spend = _generate(args)
+            proposal = _generate(args)
     report = str(args.out_dir / "proposal.md")
     if args.json:
         artifacts = {"report": report}
-        data: dict[str, bool | str] = {"candidate": candidate}
-        if candidate:
+        data: dict[str, bool | str | int | tuple[str, ...]] = {
+            "candidate": proposal.candidate, "proposal_tokens": proposal.spend.total_tokens,
+        }
+        if proposal.rejections:
+            data["rejections"] = proposal.rejections
+        if proposal.candidate:
             artifacts["diff"] = str(args.out_dir / "proposal.diff")
         if holdout is not None:
             artifacts.update(holdout.artifacts)
             data["holdout_status"] = holdout.status
+        spend = proposal.spend + holdout.spend if holdout is not None else proposal.spend
         cli_output.emit_leaf("skill propose", data,
                              artifacts=artifacts, cost=cli_output.cost_of(spent_usd=spend.usd, calls=spend.calls))
     else:
-        print(f"{'Candidate' if candidate else 'No candidate'}: {report}")
+        print(f"{'Candidate' if proposal.candidate else 'No candidate'}: {report}")
         if holdout is not None:
             print(f"Held-out evaluation: {holdout.status}")

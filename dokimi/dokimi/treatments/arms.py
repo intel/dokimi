@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from dokimi.agent_profiles import AgentProfile
 from dokimi.skills import Skill
+from dokimi.skills.loader import SKILL_CONTEXT_MAX_CHARS
 from dokimi.digest import digest_text
 
 from .base import AgentConfig, Treatment
@@ -331,7 +332,7 @@ class SkillTreatment(Treatment):
 
     arm_kind = "skill"
 
-    def __init__(self, skill: Skill, name: Optional[str] = None, max_chars: int = 12_000):
+    def __init__(self, skill: Skill, name: Optional[str] = None, max_chars: int = SKILL_CONTEXT_MAX_CHARS):
         self.skill = skill
         self.max_chars = max_chars
         self.name = name or f"skill:{skill.name}"

@@ -55,7 +55,9 @@ source repository or input.
    `--product`, `--answerer`, and `--judge` for the frozen comparison.
    Inspect `proposal.diff` and the holdout outcome in `proposal.md`, verify
    new technical claims against the source, and review the evidence before
-   adopting a draft. Keep the original source
+   adopting a draft. When the source checkout supplies a verifier for a changed
+   compilable example, run the same verifier with the pinned dependencies on
+   the original and the draft before adopting the change. Keep the original source
    path for the before-and-after comparison. If no edit is adopted, report the
    draft or the absence of a proposal. The same command supports
    `--engine gepa` and `--engine hybrid` when the user requests a search.

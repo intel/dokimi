@@ -59,11 +59,11 @@ def inputs(tmp_path):
 
 
 def _proposal(root, training, out, **kwargs):
-    candidate, _ = skillopt.propose(
+    result = skillopt.propose(
         root, training, out, python=Path(sys.executable),
         model=llm.LLM("gpt-6.1-sol"), **{"max_examples": 6, "edit_budget": 4, **kwargs},
     )
-    return candidate
+    return result.candidate
 
 
 def _worker(monkeypatch, *, body="  Revised guide.", statuses=None, invalid_reply=None):
@@ -104,7 +104,7 @@ def test_cli_packages_candidate_and_limits_optimizer_evidence(inputs, monkeypatc
     if json_mode:
         doc = json.loads(stdout)
         assert doc["schema_version"] == "cli_output.v1"
-        assert doc["data"] == {"candidate": True}
+        assert doc["data"] == {"candidate": True, "proposal_tokens": 15}
         assert doc["artifacts"]["report"] == str(out / "proposal.md")
     else:
         assert "Candidate:" in stdout
@@ -113,6 +113,7 @@ def test_cli_packages_candidate_and_limits_optimizer_evidence(inputs, monkeypatc
     assert "Feedback second" in fake.prompts[0]
     assert "Private full reference" not in fake.prompts[0]
     assert "Question first" not in fake.prompts[0]
+    assert "11,990 characters of growth" in str(fake.requests[0])
     assert (root / "SKILL.md").read_bytes() == SEED
     bundle = out / "quickstart"
     assert (bundle / "SKILL.md").read_bytes() == SEED.replace(b"Old", b"Revised")
@@ -203,14 +204,6 @@ def test_patch_with_no_content_change_writes_only_the_report(inputs, monkeypatch
     assert "Outcome: no change" in (out / "proposal.md").read_text(encoding="utf-8")
 
 
-def test_unencodable_candidate_refuses_and_cleans_output(inputs, monkeypatch):
-    root, training, out, _ = inputs
-    _worker(monkeypatch, body="invalid \ud800")
-    with llm.use_adapter(llm.FakeAdapter("optimizer reply")), pytest.raises(InputError, match="written as UTF-8"):
-        _proposal(root, training, out)
-    assert not out.exists()
-
-
 def test_unusable_patch_keeps_seed_and_reports_paid_attempt(inputs, monkeypatch):
     root, training, out, _ = inputs
     _worker(monkeypatch, body="Partial edit", statuses=["applied_append", "skipped_replace_target_not_found"])
@@ -228,10 +221,17 @@ def test_unusable_patch_keeps_seed_and_reports_paid_attempt(inputs, monkeypatch)
     ("unparseable", "Could not interpret the optimizer reply"),
     ("blank_body", "empty body"),
     ("oversized", "12,000-character cap"),
+    ("utf8", "is not valid UTF-8"),
+    ("python", "unexpected indent"),
 ])
 def test_unusable_optimizer_reply_keeps_seed_and_reports_usage(inputs, monkeypatch, failure, reason):
     root, training, out, _ = inputs
-    body = {"blank_body": "  \n", "oversized": "x" * 12_001}.get(failure, "Revised guide.")
+    body = {
+        "blank_body": "  \n",
+        "oversized": "x" * 12_001,
+        "utf8": "invalid \ud800",
+        "python": "```python\nimport dpnp\n  bad_indent()\n```",
+    }.get(failure, "Revised guide.")
     calls = _worker(monkeypatch, body=body, invalid_reply=reason if failure == "unparseable" else None)
     usage = UsageRecord(prompt_tokens=8, completion_tokens=4, cost_usd=0.014, truncated=failure == "truncated")
     reply = llm.Reply(" " if failure == "empty" else "optimizer reply", usage)
@@ -243,6 +243,46 @@ def test_unusable_optimizer_reply_keeps_seed_and_reports_usage(inputs, monkeypat
     assert "Rejected proposal:" in report and reason in report
     assert "8 input and 4 output tokens, cost 0.014 USD" in report
     assert (root / "SKILL.md").read_bytes() == SEED
+
+
+def test_cli_reports_rejected_proposal_usage(inputs, monkeypatch, capsys):
+    root, training, out, _ = inputs
+    _worker(monkeypatch, body="x" * 12_001)
+    monkeypatch.setattr(sys, "argv", [
+        "dokimi", "skill", "propose", str(root), "--training", str(training),
+        "--out-dir", str(out), "--skillopt-python", sys.executable,
+        "--model", "openai/gpt-6.1-sol", "--json",
+    ])
+    with llm.use_adapter(llm.FakeAdapter("optimizer reply")):
+        main()
+    result = json.loads(capsys.readouterr().out)
+    assert result["data"]["candidate"] is False
+    assert result["data"]["proposal_tokens"] == 15
+    assert "12,000-character cap" in result["data"]["rejections"][0]
+    assert result["cost"]["calls"] == 1
+    assert not (out / "proposal.diff").exists()
+
+
+def test_reports_worker_failure_after_paid_reply(inputs, monkeypatch):
+    root, training, out, _ = inputs
+
+    def worker(python, request):
+        if "response" in request:
+            raise InputError("SkillOpt worker failed")
+        return {"system": "Analyst", "user": "Review the skill"}
+
+    monkeypatch.setattr(skillopt, "_worker", worker)
+    with llm.use_adapter(llm.FakeAdapter("optimizer reply")):
+        assert not _proposal(root, training, out)
+    report = (out / "proposal.md").read_text()
+    assert "Could not process the paid reply (SkillOpt worker failed)" in report
+    assert "1 reply, 10 input and 5 output" in report
+
+
+def test_candidate_allows_existing_bad_examples_and_counts_normalized_lines():
+    original = "```python\nimport dpnp\n  bad_indent()\n```"
+    skillopt.validate_body(original + "\n\nAdded prose.\n", original=original)
+    skillopt.validate_body("a\r\n" * 5_999 + "aa")
 
 
 @pytest.mark.parametrize("result,error", [
@@ -367,7 +407,7 @@ def test_cli_holdout_freezes_arms_and_scores_only_unseen_questions(inputs, monke
     with llm.use_adapter(llm.FakeAdapter(respond=respond)) as fake:
         main()
     result = json.loads(capsys.readouterr().out)
-    assert result["data"] == {"candidate": scenario != "no_draft", "holdout_status": status}
+    assert result["data"] == {"candidate": scenario != "no_draft", "holdout_status": status, "proposal_tokens": 15}
     assert len(worker_calls) == 2
     assert (root / "SKILL.md").read_bytes() == SEED
     if scenario not in {"copied_reference", "no_draft"}:

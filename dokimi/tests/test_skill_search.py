@@ -68,7 +68,7 @@ def mock_gepa(optimize):
     )
 
 
-@pytest.mark.parametrize("failure", ["truncated", "empty", "parse", "invalid_patch", "oversized"])
+@pytest.mark.parametrize("failure", ["truncated", "empty", "parse", "invalid_patch", "oversized", "python"])
 def test_hybrid_keeps_parent_and_usage_for_unusable_reply(setup, monkeypatch, failure):
     seed, config, out = setup
 
@@ -79,8 +79,9 @@ def test_hybrid_keeps_parent_and_usage_for_unusable_reply(setup, monkeypatch, fa
         return {"patch": None if response == "invalid_patch" else {"edits": []}}
 
     analyst = SimpleNamespace(run_error_analyst_minibatch=analyze)
+    body = "```python\nimport dpnp\n  bad_indent()\n```" if failure == "python" else "x" * 12_001
     modules = {"skillopt": SimpleNamespace(__version__="0.2.0"), "skillopt.gradient.reflect": analyst,
-               "skillopt.optimizer.skill": SimpleNamespace(apply_patch_with_report=lambda *_: ("x" * 12_001, []))}
+               "skillopt.optimizer.skill": SimpleNamespace(apply_patch_with_report=lambda *_: (body, []))}
     monkeypatch.setattr(skillopt.skillopt_worker, "import_module", modules.__getitem__)
 
     def worker(*args, input, **kwargs):
@@ -101,10 +102,38 @@ def test_hybrid_keeps_parent_and_usage_for_unusable_reply(setup, monkeypatch, fa
     usage = UsageRecord(total_tokens=13, cost_usd=0.014, truncated=failure == "truncated")
     reply = llm.Reply(" " if failure == "empty" else failure, usage)
     with llm.use_adapter(llm.FakeAdapter(reply)):
-        changed, spend = skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"),
+        result = skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"),
                                             replace(config, skillopt_python=Path(sys.executable)))
-    assert not changed and spend.calls == 1 and spend.total_tokens == 13 and spend.usd == 0.014
+    assert not result.candidate and result.spend.calls == 1
+    assert result.spend.total_tokens == 13 and result.spend.usd == 0.014
+    assert len(result.rejections) == 1 and result.rejections[0] in (out / "proposal.md").read_text()
     assert "Rejected SkillOpt proposals: 1" in (out / "proposal.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(("body", "truncated", "reason"), [
+    (" ", False, "empty or truncated"),
+    ("incomplete", True, "empty or truncated"),
+    ("x" * 12_001, False, "12,000-character cap"),
+    ("```py\nimport dpnp\n  bad_indent()\n```", False, "unexpected indent"),
+])
+def test_native_search_rejects_bad_drafts_before_model_evaluation(setup, monkeypatch, body, truncated, reason):
+    seed, config, out = setup
+
+    def optimize(*, seed_candidate, batch_evaluator, dataset, valset, config, background, **kwargs):
+        assert "12,000-character cap" in background
+        candidate = config.reflection.reflection_lm("GEPA prompt")
+        assert batch_evaluator([(candidate, dataset[0]), (candidate, valset[0])]) == [(-1.0, {}), (-1.0, {})]
+        return SimpleNamespace(best_candidate=seed_candidate, best_idx=0, val_aggregate_scores=[0.7],
+                               total_metric_calls=2, candidates=[seed_candidate])
+
+    monkeypatch.setattr(skill_search, "_gepa", lambda: mock_gepa(optimize))
+    monkeypatch.setattr(skill_search, "run_arms", lambda *a: pytest.fail("Evaluated rejected draft"))
+    reply = llm.Reply(body, UsageRecord(total_tokens=15, truncated=truncated))
+    with llm.use_adapter(llm.FakeAdapter(reply)):
+        result = skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config)
+    assert not result.candidate and result.spend.calls == 1 and result.spend.total_tokens == 15
+    assert len(result.rejections) == 1 and reason in result.rejections[0]
+    assert result.rejections[0] in (out / "proposal.md").read_text()
 
 
 @pytest.mark.parametrize(("failure", "reason"), [
@@ -141,8 +170,8 @@ def test_search_retains_failed_cell_and_its_usage(setup, monkeypatch, failure, r
 
     monkeypatch.setattr(skill_search, "run_arms", one_failed)
     monkeypatch.setattr(skill_search, "_gepa", lambda: mock_gepa(optimize))
-    changed, spend = skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config)
-    assert not changed and spend.calls == 4
+    result = skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config)
+    assert not result.candidate and result.spend.calls == 4
     report = (out / "proposal.md").read_text(encoding="utf-8")
     assert "4 evaluator" in report
     assert "Failed cells: 1 of 2" in report
@@ -166,8 +195,8 @@ def test_search_scores_ask_validation_case(setup, monkeypatch):
 
     monkeypatch.setattr(skill_search, "run_arms", judged_ask)
     monkeypatch.setattr(skill_search, "_gepa", lambda: mock_gepa(optimize))
-    changed, spend = skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config)
-    assert not changed and spend.calls == 2
+    result = skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config)
+    assert not result.candidate and result.spend.calls == 2
 
 
 @pytest.mark.parametrize("hybrid", [False, True])
@@ -212,8 +241,8 @@ def test_search_reuses_dokimi_judge_and_saves_validation_winner(setup, monkeypat
     monkeypatch.setattr(skillopt, "_reflect", mock_patch)
     monkeypatch.setattr(skill_search, "_gepa", lambda: mock_gepa(optimize_anything))
     with llm.use_adapter(llm.FakeAdapter("Revised guide.")):
-        changed, spend = skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config)
-    assert changed and spend.calls == (8 if hybrid else 7) and spend.usd is None
+        result = skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config)
+    assert result.candidate and result.spend.calls == (8 if hybrid else 7) and result.spend.usd is None
     assert (out / "quickstart" / "resource.txt").read_text(encoding="utf-8") == "reference"
     assert "Revised guide." in (out / "proposal.diff").read_text(encoding="utf-8")
     assert "70.00 seed, 90.00 selected" in (out / "proposal.md").read_text(encoding="utf-8")
@@ -258,7 +287,7 @@ def test_search_default_seed_writes_only_report(setup, monkeypatch, ending):
                                total_metric_calls=6, candidates=["Old guide."])
 
     monkeypatch.setattr(skill_search, "_gepa", lambda: mock_gepa(no_winner))
-    assert skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config) == (False, skill_search.Spend())
+    assert skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config) == skillopt.ProposalResult(False, skill_search.Spend())
     assert sorted(p.name for p in out.iterdir()) == ["proposal.md"]
     assert "Outcome: seed retained" in (out / "proposal.md").read_text()
 
@@ -282,7 +311,7 @@ def test_cli_search_parses_roles_and_reports_json(setup, monkeypatch, capsys, en
             assert settings.arms.provider == settings.arms.judge_provider == "amazon-bedrock"
             assert optimizer.provider == "openai"
         assert settings.skillopt_python == (Path(sys.executable) if engine == "hybrid" else None)
-        return False, skill_search.Spend()
+        return skillopt.ProposalResult(False, skill_search.Spend())
 
     monkeypatch.setattr(skill_search, "search", search)
     roles = (["--answerer", "claude-cli/sonnet", "--model", "anthropic/claude-sonnet-5-5"] if default_judge else
@@ -294,7 +323,7 @@ def test_cli_search_parses_roles_and_reports_json(setup, monkeypatch, capsys, en
         *roles, "--json", *(["--skillopt-python", sys.executable] if engine == "hybrid" else []),
     ])
     main()
-    assert json.loads(capsys.readouterr().out)["data"] == {"candidate": False}
+    assert json.loads(capsys.readouterr().out)["data"] == {"candidate": False, "proposal_tokens": 0}
 
 
 def test_search_grading_references_reach_only_the_judge(setup, monkeypatch):

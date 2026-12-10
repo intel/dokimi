@@ -11,22 +11,30 @@ import json
 import math
 import shutil
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypedDict
 
 from dokimi import process, records
 from dokimi.digest import digest_text
 from dokimi.external import skillopt_worker
+from dokimi.external.script_checks import python_syntax_problem
 from dokimi.files import InputError, read_json_input_bytes
 from dokimi.frontmatter import parse_frontmatter_strict
 from dokimi.llm import LLM
+from dokimi.metrics.example_runner import extract_examples
 from dokimi.metrics.usage import UsageRecord
 from dokimi.skills.formats import lint_agent_skill
-from dokimi.skills.loader import Skill, load_skill
+from dokimi.skills.loader import SKILL_CONTEXT_MAX_CHARS, Skill, load_skill
+from dokimi.spend import Spend
 
 _CAP = 12
 _PROMPT_CHARS = 100_000
 _PASS_SCORE = 80
+BODY_BUDGET_GUIDANCE = (
+    f"The final Markdown body must fit the {SKILL_CONTEXT_MAX_CHARS:,}-character cap. "
+    "Replace or shorten existing sections when additions would exceed the cap."
+)
 _APPLIED = frozenset({
     "applied_append", "applied_append_before_protected_region", "applied_delete",
     "applied_insert_after", "applied_replace",
@@ -39,6 +47,13 @@ class Example(TypedDict):
     answer: str
     feedback: str
     score: float
+
+
+@dataclass(frozen=True)
+class ProposalResult:
+    candidate: bool
+    spend: Spend
+    rejections: tuple[str, ...] = ()
 
 
 class UnusableProposal(InputError):
@@ -133,12 +148,19 @@ def _reflect(python: Path, model: LLM, body: str, examples: list[Example],
     request = {"body": body, "examples": examples, "edit_budget": budget}
     prompt = _worker(python, request)
     system, user = prompt.get("system"), prompt.get("user")
-    if not isinstance(system, str) or not isinstance(user, str) or len(system) + len(user) > _PROMPT_CHARS:
-        raise InputError("SkillOpt prompt exceeds the input budget or is invalid; reduce --max-examples")
+    if not isinstance(system, str) or not isinstance(user, str):
+        raise InputError("SkillOpt worker returned an invalid prompt")
+    room = SKILL_CONTEXT_MAX_CHARS - body_chars(body)
+    system += f"\n\n{BODY_BUDGET_GUIDANCE} This body has {room:,} characters of growth available."
+    if len(system) + len(user) > _PROMPT_CHARS:
+        raise InputError("SkillOpt prompt exceeds the input budget; reduce --max-examples")
     reply = model.complete(user, system=system)
     if reply.truncated or not reply.text or not reply.text.strip():
         raise UnusableProposal("Optimizer reply was empty or truncated; check --max-output-tokens", reply.usage)
-    result = _worker(python, {**request, "response": reply.text})
+    try:
+        result = _worker(python, {**request, "response": reply.text})
+    except InputError as exc:
+        raise UnusableProposal(f"Could not process the paid reply ({exc})", reply.usage) from exc
     if reason := result.get("invalid_reply"):
         raise UnusableProposal(reason, reply.usage)
     edited, statuses = result.get("body"), result.get("statuses")
@@ -146,15 +168,40 @@ def _reflect(python: Path, model: LLM, body: str, examples: list[Example],
             or not all(isinstance(status, str) and status in _APPLIED for status in statuses)):
         raise RejectedPatch(reply.usage)
     try:
-        validate_body(edited)
+        validate_body(edited, original=body)
     except InputError as exc:
         raise UnusableProposal(str(exc), reply.usage) from exc
     return edited, statuses, reply.usage
 
 
-def validate_body(body: str) -> None:
-    if not body.strip() or len(body.strip()) > 12_000:
-        raise InputError("Candidate has an empty body or exceeds the skill arm's 12,000-character cap")
+def body_chars(body: str) -> int:
+    return len(body.replace("\r\n", "\n").replace("\r", "\n").strip())
+
+
+def validate_body(body: str, *, original: str | None = None) -> None:
+    size = body_chars(body)
+    if not size:
+        raise InputError("Candidate has an empty body")
+    if size > SKILL_CONTEXT_MAX_CHARS:
+        raise InputError(f"Candidate body is {size:,} characters and exceeds the "
+                         f"skill arm's {SKILL_CONTEXT_MAX_CHARS:,}-character cap")
+    try:
+        body.encode("utf-8", errors="strict")
+    except UnicodeEncodeError as exc:
+        raise InputError("Candidate body is not valid UTF-8") from exc
+    if original is None or body == original:
+        return
+    existing = set(extract_examples(original))
+    for index, example in enumerate(extract_examples(body), start=1):
+        language, code = example
+        if language in ("python", "python3", "py") and example not in existing:
+            problem = python_syntax_problem(code, Path("SKILL.md"))
+            if problem:
+                raise InputError(f"Python example {index} in the skill body does not parse ({problem})")
+
+
+def rejection_report(rejections: tuple[str, ...]) -> str:
+    return "".join(f"- Rejected proposal: {' '.join(reason.split())}\n" for reason in rejections)
 
 
 def _candidate_text(seed: str, old_body: str, new_body: str) -> str:
@@ -227,14 +274,14 @@ def _validate_limits(max_examples: int, edit_budget: int) -> None:
 
 def propose(skill_path: Path, training: Path, out: Path, *, python: Path, model: LLM,
             max_examples: int, edit_budget: int,
-            check_training: Callable[[dict[str, str]], None] | None = None) -> tuple[bool, UsageRecord]:
-    """Write a draft and its provenance. Return whether it changed and optimizer usage."""
+            check_training: Callable[[dict[str, str]], None] | None = None) -> ProposalResult:
+    """Write a proposal report and any draft, retaining usage and rejection reasons."""
     _validate_limits(max_examples, edit_budget)
     skill, seed = _load_seed(skill_path, out)
     examples, training_hash = _training(training, skill, max_examples, check_training=check_training)
     if len(json.dumps(examples, ensure_ascii=False)) + len(skill.body) > _PROMPT_CHARS:
         raise InputError("Training evidence exceeds the input budget; reduce --max-examples")
-    rejection = ""
+    rejections: tuple[str, ...] = ()
     try:
         body, statuses, usage = (
             _reflect(python, model, skill.body, examples, edit_budget)
@@ -242,7 +289,7 @@ def propose(skill_path: Path, training: Path, out: Path, *, python: Path, model:
         )
     except UnusableProposal as exc:
         body, statuses, usage = skill.body, [], exc.usage
-        rejection = f"- Rejected proposal: {exc}\n"
+        rejections = (str(exc),)
     candidate = _candidate_text(seed, skill.body, body)
     cost_text = f"{usage.cost_usd:.6g}" if usage.cost_usd is not None else "unknown"
     report = (
@@ -257,11 +304,10 @@ def propose(skill_path: Path, training: Path, out: Path, *, python: Path, model:
         f"- Seed SKILL.md SHA-256: `{digest_text(seed)}`\n"
         f"- Sampled training question IDs: `{json.dumps([example['id'] for example in examples])}`\n"
         f"- Applied edits: {len(statuses)} of a budget of {edit_budget}\n"
-        f"{rejection}"
+        f"{rejection_report(rejections)}"
     )
     try:
-        return _write(out, skill, seed, candidate, report), usage
-    except UnicodeEncodeError as exc:
-        raise InputError("SkillOpt produced a candidate that cannot be written as UTF-8") from exc
+        changed = _write(out, skill, seed, candidate, report)
     except OSError as exc:
         raise InputError(f"Cannot write proposal to {out}: {exc}") from exc
+    return ProposalResult(changed, Spend.of((usage,)), rejections)
