@@ -443,6 +443,7 @@ def test_a_list_metadata_is_kept_under_items():
 def _pipeline(tmp_path, monkeypatch, **kwargs):
     """A pipeline whose model calls fail the test; answers and judging are stubbed."""
     from dokimi.orchestrator.pipeline import EvaluationPipeline
+    from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 
     def no_model_call(*a, **kw):
         raise AssertionError("a model call was made")
@@ -454,8 +455,8 @@ def _pipeline(tmp_path, monkeypatch, **kwargs):
                         [{"question_id": q["id"]} for q in questions])
     monkeypatch.setattr(EvaluationPipeline, "_evaluate_answers", lambda self, *a, **kw: [])
     monkeypatch.setattr(EvaluationPipeline, "_generate_report", lambda self, *a, **kw: "report")
-    return EvaluationPipeline(product="oneTBB", output_dir=tmp_path / "run",
-                              description="Threading Building Blocks", **kwargs)
+    return EvaluationPipeline(settings=EvaluationSettings(product="oneTBB", output_dir=tmp_path / "run",
+                              description="Threading Building Blocks", **kwargs))
 
 
 def _personas(tmp_path):

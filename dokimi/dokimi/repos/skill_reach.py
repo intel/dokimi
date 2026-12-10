@@ -80,7 +80,7 @@ from .events import convert
 from .harness_profile import HarnessProfile
 from .login_carry import drop_login
 from .reach import ANCESTOR_GUARD, ReachError, check_ancestors, prose_words
-from .runner import SUPPORT_HOST
+from .runner import host_config_values
 from .sign_in import checked_version
 from .transcript import Transcript
 
@@ -546,7 +546,7 @@ def _run_scenario(profile: HarnessProfile, sid: str, cwd: str, model: str, roots
                   timeout_s: int) -> tuple[Transcript | None, dict[str, Any]]:
     config_dir = roots["config"]
     # The config dir holds the config-scope skills, so it is shared by the scenarios; the profile's files are rewritten.
-    profile.write_config(config_dir, {"config_dir": config_dir.as_posix(), "support_dir": SUPPORT_HOST.as_posix()})
+    profile.write_config(config_dir, host_config_values(config_dir))
     argv = profile.argv(prompt=ASK, model=model, tools="skills", max_turns=max_turns, budget_usd=budget_usd,
                         bin_path=bin_path)
     row: dict[str, Any] = {"id": sid, "cwd": cwd, "returncode": None, "error": None, "cost_usd": None,

@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Mapping, Optional, TypeVar
 
 import yaml
 
@@ -26,6 +26,19 @@ class ProductEntry:
     repo: Optional[str] = None
     context7_id: Optional[str] = None
     doc_sources: List[str] = field(default_factory=lambda: ["context7"])
+
+
+_T = TypeVar("_T")
+
+
+def lookup_key(table: Mapping[str, _T], key: str, missing: str) -> _T:
+    """``table`` at ``key`` lower-cased. Otherwise KeyError: ``missing`` (a template with ``{key}``
+    for the key asked for) and the sorted keys of ``table``."""
+    entry = table.get(key.lower())
+    if entry is None:
+        available = ", ".join(sorted(table))
+        raise KeyError(f"{missing.format(key=key)}. Available: {available}")
+    return entry
 
 
 class ProductRegistry:
@@ -99,11 +112,7 @@ class ProductRegistry:
 
     def get(self, key: str) -> ProductEntry:
         """Return entry by key (case-insensitive). Raises KeyError if not found."""
-        entry = self._entries.get(key.lower())
-        if entry is None:
-            available = ", ".join(sorted(self._entries))
-            raise KeyError(f"Product '{key}' not found in registry. Available: {available}")
-        return entry
+        return lookup_key(self._entries, key, "Product '{key}' not found in registry")
 
     def list(self) -> List[ProductEntry]:
         return list(self._entries.values())

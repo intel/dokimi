@@ -407,3 +407,24 @@ def test_the_eval_report_has_every_section_in_order_with_its_rows(tmp_path):
         "| gen-1 | hard | 40.0 | 50.0 | -10.0 | Generated? |", ""]
     records = json.loads(qa.read_text(encoding="utf-8"))["records"]
     assert [(rec["question_id"], rec["source"]) for rec in records] == [("lib-Q001", "static"), ("gen-1", "dynamic")]
+
+
+@pytest.mark.parametrize("level", ["easy", 2], ids=["text", "integer"])
+def test_eval_report_qa_table_sorts_null_difficulty_before_easy(tmp_path, level):
+    """A ``difficulty: null`` record sorts before a text or integer one instead of crashing (#1538)."""
+    rows = [
+        {"question_id": "gen-easy", "question_text": "Easy?", "difficulty": level, "delta": -10.0,
+         "with_docs": {"aggregate": 40.0}, "without_docs": {"aggregate": 50.0},
+         "diagnosis": {"label": "low_relevance"}},
+        {"question_id": "gen-null", "question_text": "Null difficulty?", "difficulty": None, "delta": 20.0,
+         "with_docs": {"aggregate": 80.0}, "without_docs": {"aggregate": 60.0},
+         "diagnosis": {"label": "docs_helped"}},
+    ]
+    path = tmp_path / "eval" / "lib.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"judge_model": "j", "evaluations": rows}), encoding="utf-8")
+    md, qa = tmp_path / "lib.md", tmp_path / "lib.qa.json"
+    generate_eval_report(str(path), str(md), str(qa))
+    text = md.read_text(encoding="utf-8")
+    section = text[text.index("## Full Q&A Table — Dynamic Generated Questions"):]
+    assert section.index("gen-null") < section.index("gen-easy")

@@ -1,0 +1,3 @@
+### Fixed
+
+- **`repo` probes no longer raise `RecursionError` on a deeply nested `$(`.** A command with thousands of nested `$(`, `"$(` or `$((` crashed the probe matcher's scan. It is now read without recursion, and a command nested up to 50 levels gives the same matches as before. The matcher gives up on a command whose `$(` and `$((` (counted together) and `bash -c` scripts nest more than 50 levels deep, and records the same `probe matching failed (RecursionError)` note as before. A `$(` in a comment (`nproc # $($($(...`) is not counted. A command nested between 51 and about 900 levels, arithmetic included, used to be read and now gives up (#1476).
