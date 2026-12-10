@@ -444,3 +444,12 @@ def test_a_row_with_the_same_text_in_question_and_question_text_is_answered(tmp_
     (record,) = json.loads((tmp_path / "a.json").read_text(encoding="utf-8"))["answers"]
     assert record["question_text"].strip() == "How do I split a loop?"
     assert record["with_docs"]["answer"]
+
+
+def test_a_chunk_grounded_question_keeps_its_question_source_beside_its_chunk(tmp_path, monkeypatch, capsys):
+    row = {"id": "q1", "question": "How do I split a loop?", "question_source": "chunk",
+           "ground_truth_chunk": "parallel_for splits a range."}
+    _stub_generate(monkeypatch, tmp_path, questions=[row])
+    answers.cmd_answers_generate(_args(output=str(tmp_path / "a.json")))
+    (record,) = json.loads((tmp_path / "a.json").read_text(encoding="utf-8"))["answers"]
+    assert (record["ground_truth_chunk"], record["question_source"]) == ("parallel_for splits a range.", "chunk")
