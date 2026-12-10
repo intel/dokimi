@@ -130,6 +130,8 @@ class AnalyzeResult:
     probe_set: object | None = None
     #: The faithfulness and need-graph calls that raised (``Progress.check_calls``).
     check_calls: list[str] = field(default_factory=list)
+    #: The value-judgment and conflict-check calls that raised (``Progress.classify_calls``).
+    classify_calls: list[str] = field(default_factory=list)
 
 
 def kind_agreement_warnings(rows: dict[str, dict]) -> list[str]:
@@ -250,7 +252,7 @@ def analyze(
             artifact=record, atoms=progress.atoms, spans=progress.spans,
             measure_result=progress.measure_result, extracted_atoms=progress.extracted,
             partial=record["partial"], extraction=progress.extraction, probe_set=progress.probe_set,
-            check_calls=progress.check_calls)
+            check_calls=progress.check_calls, classify_calls=progress.classify_calls)
 
 
 def _note_failed_checks(progress: Progress) -> None:
@@ -522,7 +524,7 @@ def _classify_and_attribute(sampled: _Sampled, probed: _Probed, measured: _Measu
     conflict_coverage = None
     unchecked: list[str] = []
     if config.classify_content and atom_list:
-        judged = classify.ClassifyReport()
+        judged = classify.ClassifyReport(failed_calls=progress.classify_calls)
         verdicts = classify.judge_value(
             atom_list, client=extractor, task=probed.graph.task_statement(), report=judged
         )
@@ -704,6 +706,7 @@ def _assemble(sampled: _Sampled, probed: _Probed, measured: _Measured, classifie
         extraction=sampled.extraction,
         probe_set=probed.probe_set,
         check_calls=progress.check_calls,
+        classify_calls=progress.classify_calls,
     )
 
 

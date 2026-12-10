@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Generic, TypeVar
 
-from .client import LLMClient, OutputTruncated, SpendCapReached, accepting
+from .client import LLMClient, OutputTruncated, SpendCapReached, accepting, note_failed_call
 from .routing_stop import is_run_wide, permanent_stop, stop_if_run_wide
 
 T = TypeVar("T")
@@ -81,6 +81,9 @@ class BatchResult(Generic[T]):
             an unusable reply is counted in ``unusable`` instead. Errors that a
             split recovered from are not recorded, so this never blames a cause that
             lost nothing.
+        raised: One ``stage: Type: message`` per chunk whose call itself raised and was not
+            recovered (:func:`~dokimi.novelty.client.note_failed_call`): not a reply that was
+            empty, cut at the ceiling or did not parse, which ``last_error`` also holds.
         stop: Set when a run-wide provider error (:func:`~dokimi.novelty.routing_stop.is_run_wide`)
             ended the run at its first call that met it: ``reason`` ``permanent_error``. The
             chunks answered before it stay in ``answered``; the chunk that met it and those not
@@ -95,6 +98,7 @@ class BatchResult(Generic[T]):
     unusable_retries: int = 0
     calls: int = 0
     last_error: str = ""
+    raised: list[str] = field(default_factory=list)
     stop: SpendCapReached | None = None
 
 
@@ -108,6 +112,7 @@ def ask_in_batches(
     system: str | None = None,
     min_size: int = 1,
     check: Callable[[list[T], Any], None] | None = None,
+    stage: str = "batch call",
 ) -> BatchResult[T]:
     """Ask ``prompt(chunk)`` for chunks of ``items``; split a chunk whose reply won't parse or can't be used.
 
@@ -135,13 +140,14 @@ def ask_in_batches(
         if len(chunk) < min_size:
             result.too_small.extend(chunk)
             continue
-        replied = False
+        replied = empty = False
         try:
             result.calls += 1
             reply = client.text(
                 prompt(chunk), system=system, accept=accepting(partial(read, chunk)),
             )
             if not reply.strip():
+                empty = True
                 raise ValueError("the model returned an empty reply")
             replied = True
             result.answered.append((chunk, read(chunk, reply)))
@@ -161,6 +167,14 @@ def ask_in_batches(
                 if isinstance(exc, UnusableReply):
                     result.unusable.extend(chunk)
                 else:
-                    # an unusable reply is counted under its own cause; keep the transport error
-                    result.last_error = f"{type(exc).__name__}: {str(exc)[:120]}"
+                    _record_error(result, exc, stage, read_reply=replied or empty)
     return result
+
+
+def _record_error(result: BatchResult, exc: Exception, stage: str, *, read_reply: bool) -> None:
+    """Keep the error of a chunk that ended in ``failed`` (an unusable reply is counted under its own cause).
+
+    A call that raised, with no reply read from it, is also noted in ``raised``."""
+    result.last_error = f"{type(exc).__name__}: {str(exc)[:120]}"
+    if not read_reply:
+        note_failed_call(result.raised, stage, exc)
