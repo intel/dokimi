@@ -16,13 +16,16 @@ so reports, gates and model comparisons read it unchanged:
 
 from __future__ import annotations
 
+import hashlib
+import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Mapping, Optional
+from typing import Any, Mapping, Optional, Sequence
 
 from dokimi.caching import is_empty_reply
 from dokimi.eval.ask_outcome import ASK, outcome_of, require_judgeable_outcome
+from dokimi.eval.leakgate import item_digests
 from dokimi.eval.reference_checks import Ask, Grade, grade, validate_grading
 from dokimi.records import NO_RETRIEVAL_SOURCES, Answer, Record, Run, read
 
@@ -155,15 +158,25 @@ def _evaluation(run: Run, rec: Record, blocks: dict[str, dict[str, Any]]) -> dic
     return ev
 
 
+def questions_digest(questions: Sequence[Mapping[str, Any]]) -> str:
+    """SHA-256 of each question id with its ``grading`` digest (:func:`dokimi.eval.leakgate.item_digest`), in id
+    order: the grading a reference scoring read. An edited check or expected answer changes it; key order does not."""
+    pairs = sorted(item_digests(questions).items())
+    return hashlib.sha256(json.dumps(pairs, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "surrogatepass")).hexdigest()
+
+
 def artifact(result: ReferenceRun, data: Any, *, judge_model: Optional[str], judge_provider: Optional[str],
-             questions_path: str) -> tuple[str, dict[str, Any]]:
-    """``(kind, payload)`` to save: ``eval`` for a binary run, ``arms`` for an arms run."""
-    meta = {
+             questions_path: str, questions_sha256: Optional[str] = None) -> tuple[str, dict[str, Any]]:
+    """``(kind, payload)`` to save: ``eval`` for a binary run, ``arms`` for an arms run. ``questions_sha256``
+    (:func:`questions_digest`) lets ``eval headroom`` tell an edited questions file at the same path (#356)."""
+    meta: dict[str, Any] = {
         "scorer": SCORER,
         "questions": questions_path,
         "summary": {name: t.as_dict() for name, t in result.tally.items()},
         "ungraded_questions": len(result.missing),
     }
+    if questions_sha256 is not None:
+        meta["questions_sha256"] = questions_sha256
     if isinstance(data, dict) and data.get("run_intent"):
         meta["run_intent"] = data["run_intent"]  # the intent the answers file was stamped with
     if isinstance(data, dict) and data.get("terminated"):
