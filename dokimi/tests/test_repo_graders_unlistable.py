@@ -7,9 +7,12 @@ cannot list (contract §4.5), where a glob gave nothing and the artifact, the or
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -107,6 +110,44 @@ def test_a_link_into_an_unsearchable_directory_is_not_followed_by_a_recursive_gl
     (tmp_path / "ws/link").symlink_to(tmp_path / "away/inner")
     with unsearchable(tmp_path / "away"):
         assert listing.matches(tmp_path / "ws", "**/out.txt") == [tmp_path / "ws/out.txt"]
+
+
+def test_a_directory_that_is_listed_but_not_searched_does_not_ungrade_a_passing_run(tmp_path):
+    rd = _command_run(tmp_path, artifact="**/out.txt")
+    write(rd / "workspace", "out.txt", "x\n")
+    write(rd / "workspace", "sub/notes.txt", "x\n")
+    sub = rd / "workspace/sub"
+    sub.chmod(0o444)
+    try:
+        try:
+            os.lstat(sub / "notes.txt")
+        except PermissionError:
+            doc = main.grade("command", tmp_path, rd)
+        else:
+            pytest.skip("this process searches a mode 444 directory (root)")
+    finally:
+        sub.chmod(0o700)
+    assert (doc["pass"], doc["metrics"]["artifact_ok"], doc["errors"]) == (True, True, [])
+
+
+def test_an_entry_whose_kind_cannot_be_read_is_not_a_directory(tmp_path, monkeypatch):
+    write(tmp_path, "out.txt", "x\n")
+    write(tmp_path, "d/out.txt", "x\n")
+
+    class Entry:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def is_dir(self, follow_symlinks: bool = True) -> bool:
+            raise PermissionError(13, "Permission denied")
+
+    @contextmanager
+    def scandir(path):
+        with os.scandir(path) as it:
+            yield [Entry(e.name) for e in it]
+
+    monkeypatch.setattr(listing, "os", SimpleNamespace(scandir=scandir, path=os.path))
+    assert listing.matches(tmp_path, "**/out.txt") == [tmp_path / "out.txt"]
 
 
 def test_a_trailing_slash_matches_directories_only(tmp_path):
