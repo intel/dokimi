@@ -418,17 +418,17 @@ def _substitutions(part: str) -> tuple[list[str], str]:
     codes: list[str] = []
     closes: dict[int, int] = {}  # ``_close_of(part, j)`` by ``j``: one scan finds the ``)`` of each ``$(`` it reads
     cases = [m.start() for m in re.finditer("case", part)]  # found once: a lookup per ``$((`` frame would read its whole body
-    padded = part.translate({ord(_ESC[c]) + 0x100: c for c in ";&|"}) + ")" if cases else ""  # built once for the whole part: only a part holding ``case`` asks ``substitution_end``; a ``;`` in double quotes is masked, but ``esac`` follows a ``;`` (one a quote or a backslash makes literal stays masked); a ``$(`` that only the added ``)`` closes ends at the end
-    frames: list[tuple[int, int, list[str], int]] = [(0, len(part), [], 0)]  # where the parts being read start and end, their pieces and where each goes on: the body of a ``$((`` is read, and its codes taken, before the rest of its part
+    padded = part.translate({ord(_ESC[c]) + 0x100: c for c in ";&|"}) + ")" if cases else ""  # built once for the whole part: only a part holding ``case`` asks ``substitution_end``; a ``;`` in double quotes is masked, but ``esac`` follows a ``;`` (one a quote or a backslash makes literal stays masked); a ``$(`` that only the added ``)`` closes ends at the end  # mutation-ok[take-branch]: only saves building the text, which ``substitution_end`` reads only when a body holds ``case``
+    frames: list[tuple[int, list[str], int]] = [(len(part), [], 0)]  # where the parts being read end, their pieces and where each goes on: the body of a ``$((`` is read, and its codes taken, before the rest of its part
     while frames:
-        lo, hi, out, i = frames.pop()
+        hi, out, i = frames.pop()
         while i < hi:
             if part.startswith("$((", i):
-                frames += [(lo, hi, out, (end := min(closes.get(i + 3) or _close_of(part, i + 3, closes), hi)) + 2), (i + 3, end, [], i + 3)]
+                frames += [(hi, out, (end := min(closes.get(i + 3) or _close_of(part, i + 3, closes), hi)) + 2), (end, [], i + 3)]
                 break
             elif part.startswith("$(", i):
                 end = min(closes.get(i + 2) or _close_of(part, i + 2, closes), hi)  # counts parentheses (fast); a body holding ``case`` asks ``substitution_end``, which skips a pattern's ``)``
-                k = bisect.bisect_left(cases, i + 2)
+                k = bisect.bisect_left(cases, i + 2)  # mutation-ok[swap-addsub]: no ``case`` starts in the ``$(`` at ``i``, so ``i - 2`` finds the same one
                 end = min(substitution_end(padded, i + 2) - 1, hi) if k < len(cases) and cases[k] + 4 <= end else end  # a ``$(`` still open at ``hi`` ends there
                 codes.append(part[i + 2:end])
                 out.append("_substitution_")
