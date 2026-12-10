@@ -13,7 +13,7 @@ from dokimi.files import InputError
 from dokimi.harnesses import container_agent, docker_solver, task_journal
 from dokimi.harnesses.docker_solver import DockerSolverHarness
 from dokimi.harnesses.models import HarnessResult
-from dokimi.harnesses.regrade import regrade
+from dokimi.harnesses.regrade import recover_submission, regrade
 from dokimi.harnesses.runner import TaskSuiteRunner
 from dokimi.harnesses.submission import capture_submission, declared_files
 from dokimi.harnesses.task_journal import TaskJournal, reusable
@@ -189,6 +189,52 @@ def test_undeclared_and_unsupported_submission(suite):
     task.environment["workdir"] = "/other"
     with pytest.raises(InputError, match="workdir"):
         declared_files(task)
+
+
+@pytest.mark.parametrize("verify_egress", [None, {"status": "ok"}])
+def test_recovery_keeps_the_retry_verifier_network_and_original_solve(suite, monkeypatch, verify_egress):
+    task = suite.tasks[0]
+    journal = TaskJournal.open(suite)
+    identity = journal.identity(task.name, "docker-oracle", 1)
+    first = journal.start(identity)
+    recovery = journal.start(identity)
+    old_network = {
+        "solve": {"mode": "allowlist", "hosts": ["solver.example:443"]},
+        "solve_enforced": True,
+        "skill": {"declared": "allowlist:solver.example"},
+        "verify": {"mode": "allowlist", "source": "failed attempt"},
+        "verify_egress": {"status": "unknown"},
+    }
+    new_network = {
+        "solve": {"mode": "none"}, "solve_enforced": False, "skill": None,
+        "verify": {"mode": "allowlist", "source": "retry"},
+    }
+    if verify_egress is not None:
+        new_network["verify_egress"] = verify_egress
+
+    def docker(argv, log, **kwargs):
+        if argv[0] == "cp":
+            Path(argv[-1]).write_text("saved answer", encoding="utf-8")
+        return reply()
+
+    capture_submission(task, "container", first, identity, docker, None, {"cost_usd": .04})
+    original = HarnessResult("docker-oracle", task.name, [], 1, .5, None, False,
+                             metrics={"network": old_network, "error": "verifier failed"})
+    journal.record(first, identity, {**original.as_dict(), "repeat": 1})
+
+    def verify(self, task, *, output_dir):
+        return HarnessResult(self.harness_id, task.name, [], 0, .5, 1, True,
+                             metrics={"network": new_network})
+
+    monkeypatch.setattr(DockerSolverHarness, "run", verify)
+    recovered = recover_submission(first / "submission.json", task, identity, recovery, DockerCLI())
+    assert recovered["reward"] == 1
+    assert recovered["metrics"]["cost_usd"] == .04
+    assert recovered["metrics"]["network"] == {
+        **new_network, **{key: old_network[key] for key in ("solve", "solve_enforced", "skill")},
+    }
+    receipt = load_artifact("task_journal", recovery / "verification/regrade.json")
+    assert receipt["data"]["result"]["metrics"]["network"] == new_network
 
 
 def test_resume_after_network_exhaustion_includes_already_scored_later_cells(suite, monkeypatch):
