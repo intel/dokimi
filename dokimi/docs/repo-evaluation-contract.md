@@ -494,8 +494,10 @@ base commit date against the model's cutoff where the cutoff is known.
 
 Graders must not parse a harness-specific trace. A grader that needs "did the
 agent run `bazel`?" reads the `command` events in `events.jsonl`. A grader
-reads the upstream base (`base_sha`) and the workspace start commit
-(`start_sha`) from `meta.json` and does not derive either from the workspace.
+that requires a Claude Code MCP call can match its normalized tool name,
+`mcp_arguments_sha256` and `rc` using the [events format](events-format.md).
+Read the upstream base (`base_sha`) and the workspace start commit
+(`start_sha`) from `meta.json`.
 
 ### 4.1 `events.jsonl`
 
