@@ -61,7 +61,7 @@ from dokimi import process
 from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.process_io import text_file_bytes
 from dokimi.digest import key_bytes
-from dokimi.files import retry_writable
+from dokimi.harnesses.agent_sandbox import remove_tree
 
 from .events import convert
 from .transcript import Transcript
@@ -455,7 +455,7 @@ def _shadowed(workspace: Path, item: SeededFile | None) -> Iterator[None]:
         for path in written:
             path.unlink(missing_ok=True)
         if dirs and dirs[0].exists():
-            shutil.rmtree(dirs[0], onerror=retry_writable)
+            remove_tree(dirs[0])
 
 
 def _check_shadow_paths(workspace: Path, plan: list[Scenario]) -> None:
@@ -607,7 +607,7 @@ def run_reach(
         raise ReachError(str(exc)) from None
     finally:
         if dry_run or not keep:  # a dry run names no workspace, so it keeps none
-            shutil.rmtree(base, onerror=retry_writable)
+            remove_tree(base)
 
     by_class = {c: sum(1 for r in records if r["class"] == c) for c in CLASSES}
     return {
