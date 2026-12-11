@@ -17,24 +17,13 @@ Choose the outcome you need; you do not need to learn every Dokimi command first
 
 ## Install
 
-For a published release, with Python 3.11 or newer:
+[Install Dokimi](../installation.md) from PyPI or a source checkout, and check the [system requirements](../system-requirements.md) for the workflow you plan to run.
 
-```bash
-python -m pip install dokimi
-dokimi --help
-```
+See [troubleshooting](../troubleshooting.md) for setup and runtime errors or the [FAQ](../faq.md) for common questions.
 
 The guides follow main, where an output file is `--out` and an output directory `--out-dir`. The 0.2.0 release still spells them `--out-json` and `--output-dir`, and a directory `--out` on some `repo` and `eval` commands; see [interface changes](../development/interfaces.md).
 
-For functionality described as available on main, use a source checkout. From the **outer repository root**:
-
-```bash
-cd dokimi
-python -m pip install -e .
-dokimi --help
-```
-
-This enters the package directory containing `pyproject.toml`. These start pages use the installed `dokimi` command. Some linked guides still write `python cli.py …`; with an installed package, type `dokimi …` in its place. Relative input and output paths are resolved from your current working directory; use absolute paths when running elsewhere.
+These start pages use the installed `dokimi` command. When a linked guide uses `python cli.py …`, you can type `dokimi …` with the package installed. Input and output paths are relative to your current working directory. Use absolute paths to refer to files elsewhere.
 
 ## Bring the subject you want to check
 
