@@ -366,25 +366,28 @@ def save_artifact(kind: str, data: dict, path: Path | str, *, ensure_ascii: bool
     try:
         head = {"schema_version": SCHEMA_VERSIONS[kind], **envelope(kind)}
     except InputError as exc:  # a malformed DOKIMI_RUN_ID in library use: keep the paid payload
-        with _rejection_lock(rejected.parent):
-            rejected.write_bytes(json_utf8_bytes(json.dumps({"schema_version": SCHEMA_VERSIONS[kind], **data}, indent=2,
-                                                            ensure_ascii=ensure_ascii)))
-        raise InputError(f"{exc}\n(not written to {path}; payload kept at {rejected})") from exc
+        raw = json.dumps({"schema_version": SCHEMA_VERSIONS[kind], **data}, indent=2, ensure_ascii=ensure_ascii)
+        kept = _rejection_diagnostic(rejected, json_utf8_bytes(raw))
+        raise InputError(f"{exc}\n(not written to {path}; {kept})") from exc
     payload = {**head, **{k: v for k, v in data.items() if k not in head}}
     encoded = json_utf8_bytes(json.dumps(payload, indent=2, ensure_ascii=ensure_ascii))
     try:
         validate_artifact(kind, payload)
         validate_artifact(kind, json.loads(encoded))  # what a reader gets: a joined pair can make two ids one
     except ArtifactValidationError as exc:
-        try:
-            with _rejection_lock(rejected.parent):
-                rejected.write_bytes(encoded)
-        except OSError as kept:  # still a refusal: the caller exits as for a refused payload, not as an unwritable path
-            raise ArtifactValidationError(f"{exc}\n(not written to {path}; the payload could not be kept at "
-                                          f"{rejected}: {kept})") from exc
-        raise ArtifactValidationError(f"{exc}\n(not written to {path}; payload kept at {rejected})") from exc
+        kept = _rejection_diagnostic(rejected, encoded)
+        raise ArtifactValidationError(f"{exc}\n(not written to {path}; {kept})") from exc
     _publish_artifact(path, encoded, rejected)
     return payload
+
+
+def _rejection_diagnostic(rejected: Path, data: bytes) -> str:
+    try:
+        with _rejection_lock(rejected.parent):
+            rejected.write_bytes(data)
+    except OSError as exc:
+        return f"the payload could not be kept at {rejected}: {exc}"
+    return f"payload kept at {rejected}"
 
 
 @contextmanager

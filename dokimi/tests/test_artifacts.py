@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
@@ -23,6 +24,7 @@ from dokimi.artifacts import (
     stamp,
     validate_artifact,
 )
+from dokimi.files import InputError
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -539,6 +541,20 @@ def test_a_good_save_clears_a_stale_rejected_payload(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == [
         ".dokimi-rejections.lock", "answers.json", "other.json.rejected",
     ]
+
+
+def test_malformed_run_id_diagnosis_survives_rejection_storage_failure(tmp_path, monkeypatch):
+    target = tmp_path / "answers.json"
+    monkeypatch.setenv("DOKIMI_RUN_ID", "bad id!")
+    (tmp_path / ".dokimi-rejections.lock").mkdir()
+
+    def no_recovery_file(*args, **kwargs):
+        raise PermissionError("cannot create recovery file")
+
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", no_recovery_file)
+    with pytest.raises(InputError, match=r"(?s)DOKIMI_RUN_ID.*payload could not be kept"):
+        save_artifact("answers", {"answers": [{"question_id": "q1"}]}, target)
+    assert not target.exists()
 
 
 def test_later_rejection_survives_cleanup_after_an_overlapping_save(tmp_path, monkeypatch):
