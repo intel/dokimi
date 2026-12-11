@@ -28,7 +28,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from dokimi.artifacts import save_artifact
 from dokimi.eval.grader import GraderUsage, grade, is_pinned, read_scores
 from dokimi.eval.judge_sampling import check_judge_sampling
-from dokimi.llm import llm_call_with_usage
+from dokimi.llm import llm_call_with_usage, resolve_model
+from dokimi.llm_providers import canonical_provider
 from dokimi.metrics.usage import UsageRecord
 from dokimi.defaults import DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
 from dokimi.eval.judge import MAX_GROUND_TRUTH_CHARS, clip_ground_truth
@@ -240,11 +241,19 @@ def _with_draws(configs: List[JudgeConfig]) -> List[JudgeConfig]:
     answer_seen: Counter = Counter()
     ask_seen: Counter = Counter()
     for config in configs:
-        sampling = (config.provider, config.model, config.temperature, config.seed)
+        sampling = (config.provider, _cache_model(config), config.temperature, config.seed)
         config.draw, config.ask_draw = answer_seen[(config.role, *sampling)], ask_seen[sampling]
         answer_seen[(config.role, *sampling)] += 1
         ask_seen[sampling] += 1
     return configs
+
+
+def _cache_model(config: JudgeConfig) -> str:
+    """The model name the response cache keys *config*'s request on (``LLM.ask``), so two spellings
+    of one route (``openai/x`` and ``openrouter/openai/x`` on OpenRouter) are one request."""
+    if canonical_provider(config.provider) == "openai":
+        return config.model
+    return resolve_model(config.model, config.provider)
 
 
 def _checked_config(config: JudgeConfig) -> JudgeConfig:

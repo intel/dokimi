@@ -56,8 +56,21 @@ def test_panelists_with_different_requests_keep_draw_zero(provider_calls, cache_
                                JudgeConfig(role="doc_reviewer", model="gpt-x", provider="openai"),
                                JudgeConfig(role="technical_expert", model="gpt-x", provider="openai",
                                            temperature=0.0),
+                               _expert("openai/gpt-x"),  # on openai the cache keys on the name as given
                                _expert()])
-    assert [j.draw for j in panel.judges] == [0, 0, 0, 0, 1]
+    assert [j.draw for j in panel.judges] == [0, 0, 0, 0, 0, 1]
+
+
+def test_two_spellings_of_one_openrouter_route_are_two_samples(provider_calls, cache_dir):
+    # PR #1818 review: openai/x and openrouter/openai/x on OpenRouter are one request (the cache
+    # keys both on openrouter/openai/x), so they must be draws 0 and 1, not one reply counted twice.
+    spellings = [JudgeConfig(role="technical_expert", model=m, provider="openrouter")
+                 for m in ("openai/gpt-4o-mini", "openrouter/openai/gpt-4o-mini")]
+    provider_calls.push(_reply(40), _reply(80))
+    panel = JudgePanel(judges=spellings, concurrency=1)
+    assert [j.draw for j in panel.judges] == [0, 1]
+    assert _aggregates(panel) == [40.0, 80.0]
+    assert len(provider_calls.calls) == 2
 
 
 _ANSWERS = [{
