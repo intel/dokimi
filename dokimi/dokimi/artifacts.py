@@ -47,8 +47,11 @@ import logging
 import os
 import re
 import secrets
+import stat
 import threading
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -57,7 +60,7 @@ from dokimi._version import __version__
 from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.dokimi_commit import dokimi_commit
 from dokimi.process_io import json_utf8_bytes
-from dokimi.files import InputError, read_json_input
+from dokimi.files import InputError, lock_fd, read_json_input, unlock_fd
 
 logger = logging.getLogger(__name__)
 
@@ -314,10 +317,12 @@ def save_artifact(kind: str, data: dict, path: Path | str, *, ensure_ascii: bool
       is written, since ``runs`` would list the file as a finished run.
     - The payload is validated first. :class:`ArtifactValidationError` means nothing was
       written at ``path`` (a file already there is untouched); the rejected payload is kept
-      at ``<name>.rejected`` so a paid run is not lost to a schema problem. A later valid
-      save to ``path`` removes that ``<name>.rejected`` (only that sibling), so a leftover
-      always belongs to the latest attempt; if it cannot be removed the save still stands and
-      a warning is logged. :class:`~dokimi.files.InputError` means ``DOKIMI_RUN_ID`` is malformed
+      at ``<name>.rejected`` so a paid run is not lost to a schema problem. A later
+      successful save removes that sibling when it existed at the start of publication.
+      A rejection that arrives during publication survives cleanup. Writers coordinate through
+      the persistent ``.dokimi-rejections.lock`` in the output directory. If cleanup fails,
+      the valid save still stands and a warning is logged.
+      :class:`~dokimi.files.InputError` means ``DOKIMI_RUN_ID`` is malformed
       (``cli.main`` refuses it before a command runs): nothing is written at ``path`` and the payload
       is kept at ``<name>.rejected`` the same way. ``KeyError`` means ``kind`` is not registered in
       :data:`SCHEMA_VERSIONS`.
@@ -357,12 +362,13 @@ def save_artifact(kind: str, data: dict, path: Path | str, *, ensure_ascii: bool
                          "<out stem>.partial.json")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    rejected = path.with_name(path.name + ".rejected")
     try:
         head = {"schema_version": SCHEMA_VERSIONS[kind], **envelope(kind)}
     except InputError as exc:  # a malformed DOKIMI_RUN_ID in library use: keep the paid payload
-        rejected = path.with_name(path.name + ".rejected")
-        rejected.write_bytes(json_utf8_bytes(json.dumps({"schema_version": SCHEMA_VERSIONS[kind], **data}, indent=2,
-                                                        ensure_ascii=ensure_ascii)))
+        with _rejection_lock(rejected.parent):
+            rejected.write_bytes(json_utf8_bytes(json.dumps({"schema_version": SCHEMA_VERSIONS[kind], **data}, indent=2,
+                                                            ensure_ascii=ensure_ascii)))
         raise InputError(f"{exc}\n(not written to {path}; payload kept at {rejected})") from exc
     payload = {**head, **{k: v for k, v in data.items() if k not in head}}
     encoded = json_utf8_bytes(json.dumps(payload, indent=2, ensure_ascii=ensure_ascii))
@@ -370,20 +376,53 @@ def save_artifact(kind: str, data: dict, path: Path | str, *, ensure_ascii: bool
         validate_artifact(kind, payload)
         validate_artifact(kind, json.loads(encoded))  # what a reader gets: a joined pair can make two ids one
     except ArtifactValidationError as exc:
-        rejected = path.with_name(path.name + ".rejected")
         try:
-            rejected.write_bytes(encoded)
+            with _rejection_lock(rejected.parent):
+                rejected.write_bytes(encoded)
         except OSError as kept:  # still a refusal: the caller exits as for a refused payload, not as an unwritable path
             raise ArtifactValidationError(f"{exc}\n(not written to {path}; the payload could not be kept at "
                                           f"{rejected}: {kept})") from exc
         raise ArtifactValidationError(f"{exc}\n(not written to {path}; payload kept at {rejected})") from exc
-    write_bytes_in_place_or_atomic(_write_target(path), encoded, replace_read_only=True)
-    stale = path.with_name(path.name + ".rejected")
-    try:
-        stale.unlink(missing_ok=True)
-    except OSError as exc:
-        logger.warning("saved %s, but could not remove the stale rejected payload %s: %s", path, stale, exc)
+    _publish_artifact(path, encoded, rejected)
     return payload
+
+
+@contextmanager
+def _rejection_lock(directory: Path) -> Iterator[None]:
+    """Hold one stable lock across rejection writes and cleanup within a directory."""
+    path = directory / ".dokimi-rejections.lock"
+    if path.is_symlink():
+        raise OSError(f"cannot lock {path}: symbolic link")
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags, 0o666)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise OSError(f"cannot lock {path}: expected a regular file with one link")
+        lock_fd(fd)
+        try:
+            yield
+        finally:
+            unlock_fd(fd)
+    finally:
+        os.close(fd)
+
+
+def _publish_artifact(path: Path, data: bytes, rejected: Path) -> None:
+    with ExitStack() as held:
+        clear = os.path.lexists(rejected)
+        if clear:
+            try:
+                held.enter_context(_rejection_lock(rejected.parent))
+            except OSError as exc:
+                logger.warning("could not lock the stale rejected payload %s: %s", rejected, exc)
+                clear = False
+        write_bytes_in_place_or_atomic(_write_target(path), data, replace_read_only=True)
+        if clear:
+            try:
+                rejected.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.warning("saved %s, but could not remove the stale rejected payload %s: %s", path, rejected, exc)
 
 
 def _write_target(path: Path) -> Path:

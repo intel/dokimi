@@ -9,8 +9,41 @@ import errno
 import json
 import os
 import stat
+import sys
 from pathlib import Path
 from typing import Any
+
+
+def lock_fd(fd: int, shared: bool = False) -> None:
+    """Lock an open file across processes. Windows uses an exclusive byte-range lock."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        while True:
+            try:
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                return
+            except OSError as exc:  # LK_LOCK retries for about ten seconds
+                if exc.errno != errno.EDEADLOCK:
+                    raise
+    else:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
+
+
+def unlock_fd(fd: int) -> None:
+    """Release the lock acquired by :func:`lock_fd`."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 def is_symlink_loop(exc: OSError) -> bool:
