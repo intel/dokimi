@@ -521,3 +521,17 @@ def test_a_batch_library_named_as_a_file_of_the_run_is_refused(offline, monkeypa
     assert exit_.value.code == 2
     assert f"target {key!r} would make the directory {key}/ in the place of" in capsys.readouterr().err
     assert not (offline / "runs").exists() and not (offline / "work").exists()
+
+
+@pytest.mark.parametrize("key", [".", ".."])
+def test_a_batch_library_key_of_dot_segments_is_refused(offline, monkeypatch, capsys, key):
+    """A library key `..` would copy its files to the runs root, outside its run directory: the batch is refused
+    (exit 2) before a run directory opens or a model is called."""
+    (offline / "dots.yaml").write_text(f"products:\n  '{key}':\n    name: A\n    description: d\n", encoding="utf-8")
+    monkeypatch.setenv("DOKIMI_RUN_ID", "dots")
+    with pytest.raises(SystemExit) as exit_:
+        _main(monkeypatch, "benchmark", "batch", "--registry", "dots.yaml", "--libraries", key, "--out-dir", "work")
+
+    assert exit_.value.code == 2
+    assert f"target {key!r} would write to {key}/, which is not a directory of the run's own" in capsys.readouterr().err
+    assert not (offline / "runs").exists() and not (offline / "work").exists()
