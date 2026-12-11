@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import stat
 import sys
 from pathlib import Path
 from dokimi.exit_codes import EXIT_USAGE
@@ -22,9 +23,15 @@ def cmd_ingest_docling(args: argparse.Namespace) -> None:
     )
 
     source = Path(args.input)
-    if not source.exists():  # a dangling link too
-        raise InputError(f"--input {source}: no such file or directory")
-    if not os.access(source, os.R_OK | (os.X_OK if source.is_dir() else 0)):
+    try:  # stat, not exists(): a parent that cannot be searched raises, and is a refusal, not a crash
+        mode = source.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError):  # a dangling link too
+        raise InputError(f"--input {source}: no such file or directory") from None
+    except PermissionError:
+        raise InputError(f"--input {source}: permission denied") from None
+    except OSError as exc:  # a symlink loop, a name too long
+        raise InputError(f"--input {source}: {exc.strerror or exc}") from exc
+    if not os.access(source, os.R_OK | (os.X_OK if stat.S_ISDIR(mode) else 0)):
         raise InputError(f"--input {source}: permission denied")
     docs = discover_documents(source, recursive=not args.no_recursive)
     if not docs:  # an input with nothing to read is a bad invocation, as an empty input file is (docs/quickstart.md)
