@@ -109,6 +109,16 @@ def test_usage_windows_origin_and_attachment_only(store, tmp_path):
                                   json_output=False)
 
 
+def test_usage_merges_logs_by_metadata_record_id(store, tmp_path):
+    boundary = {"type": "system", "subtype": "compact_boundary", "uuid": "shared"}
+    router = store / "router.md"
+    first = _log(tmp_path / "first.jsonl", boundary, _injection(router))
+    second = _log(tmp_path / "second.jsonl", boundary, {**_injection(router), "uuid": "mem-two"})
+    output = _cli("usage", store, second, first)["data"]
+    assert (output["logs"], output["sessions"]) == (2, 1)
+    assert output["notes"]["router.md"] == {"read_requests": 0, "reads": 0, "injections": 2, "sessions": 1}
+
+
 def test_usage_counts_distinct_paths_in_relevant_memories(store, tmp_path):
     paths = [store / "router.md", store / "archive" / "idle.md", store / "router.md",
              tmp_path / "other" / "router.md"]

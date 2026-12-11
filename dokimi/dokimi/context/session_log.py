@@ -71,7 +71,7 @@ class Session:
     errors: list[str] = field(default_factory=list)
     errors_dropped: int = 0  # problems past the limit on ``errors``: counted, not listed
     sidechain_only: bool = False  # every prompt and tool record is a subagent's: a transcript without its session
-    identified: bool = field(default=False, compare=False)  # an identified Claude record can have no relevant events
+    record_ids: set[str] = field(default_factory=set, compare=False)  # includes records without projected events
 
 
 def read_session(path: Path, *, memory_signals: bool = False) -> Session:
@@ -83,7 +83,7 @@ def read_session(path: Path, *, memory_signals: bool = False) -> Session:
     except OSError as exc:
         raise SessionError(f"cannot read {path}: {exc}") from exc
     session = parse_session(raw, str(path), memory_signals=memory_signals)
-    if not session.events and not (memory_signals and session.identified):
+    if not session.events and not session.record_ids:
         raise SessionError(f"{path}: no prompt and no tool call; is it a Claude Code session log?")
     return session
 
@@ -114,6 +114,7 @@ def read_session_tree(path: Path, *, memory_signals: bool = False) -> Session:
             child = read_session(sub, memory_signals=memory_signals)
             session.events.extend(child.events)
             if memory_signals:
+                session.record_ids.update(child.record_ids)
                 for error in child.errors:
                     add_error(session, error)
                 session.errors_dropped += child.errors_dropped
@@ -134,7 +135,7 @@ def merge_repeats(sessions: list[Session]) -> tuple[list[Session], list[str]]:
     root = list(range(len(sessions)))
     owner: dict[str, int] = {}
     for i, session in enumerate(sessions):
-        for uuid in {e.uuid for e in session.events if e.uuid}:
+        for uuid in session.record_ids | {e.uuid for e in session.events if e.uuid}:
             a, b = _root(root, owner.setdefault(uuid, i)), _root(root, i)
             root[max(a, b)] = min(a, b)
     groups: dict[int, list[Session]] = {}
@@ -143,12 +144,14 @@ def merge_repeats(sessions: list[Session]) -> tuple[list[Session], list[str]]:
     merged, notes = [], []
     for first, *rest in groups.values():
         events, seen = list(first.events), {e.uuid for e in first.events}
+        record_ids = first.record_ids.copy()
         for session in rest:
             events += [e for e in session.events if not e.uuid or e.uuid not in seen]
             seen |= {e.uuid for e in session.events}
+            record_ids.update(session.record_ids)
             notes.append(f"{session.name}: repeats records of {first.name} (a resumed or forked session); read as one")
         errors = [e for s in (first, *rest) for e in s.errors]  # #938: a merged log's skipped records still count
-        merged.append(Session(first.name, in_time_order(events), errors) if rest else first)
+        merged.append(Session(first.name, in_time_order(events), errors, record_ids=record_ids) if rest else first)
     return merged, notes
 
 
@@ -183,7 +186,7 @@ def parse_session(raw: str, name: str = "", *, memory_signals: bool = False) -> 
             sidechain += bool(rec.get("isSidechain"))
         stamp, uuid = (v if isinstance(v, str) else "" for v in (rec.get("timestamp"), rec.get("uuid")))
         if memory_signals and uuid and rec.get("type") in ("user", "assistant", "system", "attachment"):
-            session.identified = True
+            session.record_ids.add(uuid)
         events = _events_of(rec)
         if memory_signals:
             events.extend(_memory_events(rec))
