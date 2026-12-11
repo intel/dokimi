@@ -81,7 +81,8 @@ def cmd_repo_validate(args: argparse.Namespace) -> None:
         reason = None if not failed else (f"{len(report.errors)} error(s)" if not report.ok
                                           else f"{len(report.warnings)} warning(s) under --fail-on warn")
         findings = [cli_output.finding("error", "validate-error", str(e), manifest.path) for e in report.errors]
-        findings += [cli_output.finding("warn", "validate-warning", str(w), manifest.path) for w in report.warnings]
+        level = "error" if args.fail_on == "warn" else "warn"  # under --fail-on warn the gate counts each warning
+        findings += [cli_output.finding(level, "validate-warning", str(w), manifest.path) for w in report.warnings]
         verdict = None if failed else "pass"  # the error gate has no flag to turn it off: a run that did not fail passed
         cli_output.emit_leaf("eval check", report.to_dict(), status="failed" if failed else "complete",
                              verdict=verdict, reason=reason,

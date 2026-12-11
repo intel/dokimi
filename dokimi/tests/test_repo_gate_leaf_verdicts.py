@@ -16,7 +16,7 @@ from typing import Any
 import yaml
 
 from dokimi.commands.repo import cmd_repo_budget, cmd_repo_inspect, cmd_repo_validate
-from dokimi.report.summary import render_markdown, summarize
+from dokimi.report.summary import render, render_markdown, summarize
 from repo_eval_fixture import cli_parser
 from tests.cli_refusal import refusal
 from tests.test_repo_bases import MANIFEST, _task, _write
@@ -150,6 +150,25 @@ def test_eval_check_that_fails_on_a_warning_has_no_verdict(tmp_path):
     code, doc, row, _ = _run(_eval_argv(source, "--fail-on", "warn"), tmp_path)
     assert (code, doc["status"], doc["verdict"], doc["subjects"][0]["verdict"]) == (1, "failed", None, None)
     assert row["state"] == "failed"
+
+
+def test_eval_check_warning_is_an_error_finding_under_fail_on_warn_only(tmp_path):
+    source = _eval_tree(tmp_path / "t", defect="warning")
+    levels = {}
+    for fail_on in ("warn", "fail"):
+        code, doc, _, _ = _run(_eval_argv(source, "--fail-on", fail_on), tmp_path)
+        levels[fail_on] = (code, [(f["level"], f["code"], f["file"]) for f in doc["subjects"][0]["findings"]])
+    manifest = "dev/evals/repo-eval.yaml"
+    assert levels["warn"] == (1, [("error", "validate-warning", manifest)])
+    assert levels["fail"] == (0, [("warn", "validate-warning", manifest)])
+
+
+def test_eval_check_fail_on_warn_annotation_is_an_error_at_the_manifest(tmp_path):
+    source = _eval_tree(tmp_path / "t", defect="warning")
+    _run(_eval_argv(source, "--fail-on", "warn"), tmp_path)
+    annotations = render(summarize([str(tmp_path / "doc.json")]), "annotations")
+    assert "::error file=dev/evals/repo-eval.yaml,title=eval check validate-warning::" in annotations
+    assert "::warning file=" not in annotations
 
 
 def test_eval_check_that_fails_on_an_error_has_no_verdict(tmp_path):

@@ -73,11 +73,12 @@ def first_verdict(run) -> str:
 
 
 def regrade(result: MeasureResult, judge2: LLMClient, *, frac: float = DEFAULT_FRAC,
-            seed: int = 0, concurrency: int = 5) -> dict:
+            seed: int = 0, concurrency: int = 5, failed: list[str] | None = None) -> dict:
     """Regrade ``frac`` of the graded runs (seeded) with ``judge2`` and compare the verdicts.
 
     A run either judge failed to grade is left out of the agreement figures and counted. The
     comparison is with the first judge's verdict, so a veto that overruled it is not compared.
+    A second-judge call that raised is added to ``failed`` when given (the record keeps its shape).
     """
     by_key = {(p.atom_id, p.kind, p.question): p for p in result.probes}
     graded = [r for r in result.runs
@@ -86,7 +87,7 @@ def regrade(result: MeasureResult, judge2: LLMClient, *, frac: float = DEFAULT_F
     picked = random.Random(f"novelty-judge2-{seed}").sample(graded, k)
 
     def one(run) -> str:
-        return _grade(by_key[(run.atom_id, run.probe_kind, run.question)], run.response, judge2)
+        return _grade(by_key[(run.atom_id, run.probe_kind, run.question)], run.response, judge2, failed)
 
     with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
         second = list(pool.map(one, picked))

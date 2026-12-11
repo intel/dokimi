@@ -23,7 +23,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-import dokimi.eval
 from dokimi import cli
 from dokimi.artifacts import ArtifactValidationError
 from dokimi.commands import answers
@@ -239,7 +238,7 @@ def test_answers_generate_exits_2_on_shared_ids_before_any_answer(tmp_path, monk
                     encoding="utf-8")
     monkeypatch.setattr("dokimi.config.runtime_config_path", lambda: tmp_path / "absent.yaml")
     built = []
-    monkeypatch.setattr(dokimi.eval, "Answerer", lambda **kwargs: built.append(kwargs))
+    monkeypatch.setattr("dokimi.orchestrator.arm_answering.PipelineArms", lambda *a, **kwargs: built.append(kwargs))
     args = argparse.Namespace(product="Lib", questions=str(path), top_k=None, model="m", provider="p",
                               rerank_threshold=0.5, debug_retrieval=False, max_tokens=100, concurrency=1,
                               output=str(tmp_path / "out.json"), run_id=None, doc_source="none",
