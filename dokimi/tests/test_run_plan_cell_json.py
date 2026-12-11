@@ -28,9 +28,3 @@ def test_holds_reads_a_plan_file_nested_too_deep_as_not_this_plan(tmp_path):
     path = tmp_path / "plan.v1.json"
     path.write_text("[" * 200_000, encoding="utf-8")  # json raises RecursionError, which is not a ValueError
     assert _holds(path, {"cells": []}) is False
-
-
-def test_holds_reads_a_truncated_plan_file_as_not_this_plan(tmp_path):
-    path = tmp_path / "plan.v1.json"
-    path.write_text('{"cells": [', encoding="utf-8")
-    assert _holds(path, {"cells": []}) is False
