@@ -38,11 +38,13 @@ PARTIAL_NAME = "answers.partial.json"
 
 @dataclass(frozen=True)
 class Target:
-    """One target the run evaluates: its key (the plan's task), doc source and the question source given."""
+    """One target the run evaluates: its key (the plan's task), doc source and the question source given, and the
+    file that source resolves to, whose content its suite's hash takes."""
 
     key: str
     doc_source: str
     questions: str | None = None
+    questions_file: Path | None = None
 
 
 def refuse_out_dir_in_a_run(out_dir: Path | str, name: str | None) -> None:
@@ -101,8 +103,9 @@ def refuse_shared_cell_dirs(keys: list[str]) -> None:
 def plan(targets: list[Target], *, model: str, judge: str, reps: int = 1) -> dict[str, Any]:
     """The plan.v1 of a run: the baseline and docs cells of every target and rep, in the order they run.
 
-    The question set is made or read during the run, so a suite's hash pins its source as given; the set's
-    own hash is the questions file's ``question_set_hash``."""
+    A suite's hash takes the content of the questions file given (``--questions``, ``--questions-from``) with
+    its source, so an edited file is another suite; a set the run makes is not there yet, so its suite's hash
+    pins its source alone (the set's own hash is the questions file's ``question_set_hash``)."""
     cells = [_cell(arm, model, t.key, rep) for t in targets for rep in range(1, reps + 1)
              for arm in (BASELINE_ARM, DOCS_ARM)]
     return {
@@ -128,8 +131,17 @@ def _cell(arm: str, model: str, task: str, rep: int) -> dict[str, Any]:
 
 
 def _source_digest(target: Target) -> str:
-    key = json.dumps([target.key, target.doc_source, target.questions])
+    content = _file_digest(target.questions_file) if target.questions_file is not None else None
+    key = json.dumps([target.key, target.doc_source, target.questions, content])
     return "sha256:" + hashlib.sha256(key.encode("utf-8", errors="surrogatepass")).hexdigest()
+
+
+def _file_digest(path: Path) -> str | None:
+    """The sha256 of a regular file's bytes; None for one that is not there or cannot be read."""
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+    except OSError:
+        return None
 
 
 def _reason(target: Target) -> str:

@@ -469,10 +469,10 @@ def _benchmark_run(args: argparse.Namespace, targets: list, reps: int = 1) -> It
         yield PipelineRun(run, model=model)
 
 
-def _target(entry, args: argparse.Namespace, questions_from=None):
+def _target(entry, args: argparse.Namespace, questions_from=None, questions_file=None):
     from dokimi.commands.pipeline_run import Target
 
-    return Target(entry.key, _resolved_benchmark_plan(entry, args)["doc_source"], questions_from)
+    return Target(entry.key, _resolved_benchmark_plan(entry, args)["doc_source"], questions_from, questions_file)
 
 
 def _source_problems(targets: list) -> dict[str, InputError]:
@@ -508,8 +508,9 @@ def cmd_benchmark_run(args: argparse.Namespace) -> None:
     n_runs = getattr(args, "multi_run", 1)
     questions_from = getattr(args, "questions_from", None)
 
+    questions_file = None
     if questions_from:
-        _, _, problem = _check_questions_from(questions_from, entry.key)
+        questions_file, _, problem = _check_questions_from(questions_from, entry.key)
         if problem:
             raise InputError(f"{problem}")
 
@@ -518,7 +519,7 @@ def cmd_benchmark_run(args: argparse.Namespace) -> None:
     for where in [output_dir, *(f"{output_dir}_run{i}" for i in range(1, n_runs + 1) if n_runs > 1)]:
         refuse_out_dir_in_a_run(where, getattr(args, "run_name", None))
 
-    target = _target(entry, args, questions_from)
+    target = _target(entry, args, questions_from, questions_file)
     for problem in _source_problems([target]).values():
         raise problem
     with _benchmark_run(args, [target], reps=n_runs) as cells:

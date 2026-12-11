@@ -98,7 +98,8 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
     except OSError as exc:  # a missing --questions file, an unusable --out-dir
         raise InputError(str(exc)) from exc
 
-    target = pipeline_run.Target(args.product, getattr(args, "doc_source", "context7"), args.custom_questions)
+    target = pipeline_run.Target(args.product, getattr(args, "doc_source", "context7"), args.custom_questions,
+                                 Path(args.custom_questions) if args.custom_questions else None)
     with open_run(runs_root().path, name=getattr(args, "run_name", None)) as run:
         print(f"Run directory: {run.path}")
         model = f"{args.provider}/{args.model}"  # as the judge: one model on two providers is two cells

@@ -621,3 +621,21 @@ def test_a_batch_library_with_a_blank_doc_source_fails_alone(offline, monkeypatc
         ("first", "infra_error"), ("second", "inconclusive")}
     assert [s["id"] for s in plan["subjects"]] == ["context7"]
     assert "library 'first' has a blank doc source" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["evaluate", "benchmark"])
+def test_an_edited_questions_file_is_another_suite_hash(offline, monkeypatch, command):
+    """plan.v1's suite hash is a "digest of the suite's task/question content": editing a question in q.json
+    between two runs changes it; the same file gives the same hash."""
+    hashes = []
+    for run, question in (("one", "How do I parallelize a loop?"), ("two", "How do I parallelize a loop?"),
+                          ("three", "How do I reduce a loop?")):
+        (offline / "q.json").write_text(json.dumps({"product": "lib", "questions": [{**TWO[0], "question": question},
+                                                                                   TWO[1]]}), encoding="utf-8")
+        monkeypatch.setenv("DOKIMI_RUN_ID", run)
+        if command == "evaluate":
+            _evaluate(monkeypatch, "--out-dir", run)
+        else:
+            _benchmark(monkeypatch, "run", "--library", "first", "--questions-from", "q.json", "--out-dir", run)
+        hashes.append(_ended(offline / "runs" / run)[1]["suites"][0]["hash"])
+    assert hashes[0] == hashes[1] != hashes[2]
