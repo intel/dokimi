@@ -11,6 +11,7 @@ import json
 import os
 import re
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import Any
@@ -52,10 +53,19 @@ class Scan:
         return self.run_with_spend()[0]
 
     def planned_calls(self) -> dict[str, int]:
+        self._owner_sources()
         draws = sum(len(question["phrasings"]) for question in self._validated_questions()) * self.repeats
         training = draws * len(self.models) if "training" in self.modes else 0
         web = draws * sum(provider in self.web_routes for provider, _ in self.models) if "web" in self.modes else 0
         return {"training_answers": training, "web_answers": web, "judge_calls_at_most": training + web}
+
+    def _owner_sources(self, secrets: Iterable[str] = ()) -> list[str]:
+        values = self.key.get("owner_sources", [])
+        if not isinstance(values, list) or any(
+            not isinstance(url, str) or public_url(url, secrets=secrets) != url for url in values
+        ):
+            raise InputError("answer-key owner_sources must be an array of query-free HTTP(S) URL prefixes without credentials")
+        return values
 
     def _validated_questions(self) -> list[dict[str, Any]]:
         questions = _questions(self.key)
@@ -70,6 +80,7 @@ class Scan:
     def run_with_spend(self) -> tuple[dict[str, Any], Spend]:
         questions = self._validated_questions()
         secrets = [v for k, v in os.environ.items() if _CREDENTIAL.search(k) or k in self.web_key_envs.values()]
+        sources = self._owner_sources(secrets)
         usage = SpendCap(limit_usd=None)
         judge = LLMClient(provider=self.judge[0], model=self.judge[1], role="choice-judge", cap=usage)
         rows: list[dict[str, Any]] = []
@@ -83,6 +94,8 @@ class Scan:
         for _ in range(usage.started_calls - (usage.calls - usage.replayed_calls)):
             web_spend.add_call(None)
         data = report(self.key["product"], rows, self.human_sample, self.notes, secrets=secrets)
+        if sources:
+            data["owner_sources"] = sources
         return data, web_spend + usage
 
     def _measure(self, client: LLMClient, judge: LLMClient, mode: str, question: dict[str, Any],
@@ -237,6 +250,8 @@ def review_saved(data: dict[str, Any], notes: dict[str, Any]) -> dict[str, Any]:
     for name, value in data.get("freshness", {}).items():
         if name not in notes.get("freshness", {}):
             freshness[name] = value
+    if "owner_sources" in data:
+        result["owner_sources"] = data["owner_sources"]
     return {**result, "observed_at": data["observed_at"], "human_sample": sample}
 
 

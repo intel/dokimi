@@ -4,7 +4,7 @@
 """A ``process.run`` for tests whose venvs never run pip: ensurepip is 2 s of each ``python -m venv``.
 
 The package keeps pip in its control, session and release venvs (#1596 I); one test per file still
-creates the control or release venvs through ``process.run`` and checks that pip is there.
+checks it: in a release venv created through ``process.run``, or in the control's ``python -m venv`` argv.
 """
 
 from __future__ import annotations

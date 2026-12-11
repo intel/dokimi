@@ -13,10 +13,10 @@ from pathlib import Path
 import pytest
 import yaml
 
-from dokimi.cli import build_parser
 from dokimi.repos import RepoSource, check_repo, load_manifest, open_source
 from dokimi.repos.source import WorkTree, base_opener
 from dokimi.repos.static import check_static
+from repo_eval_fixture import cli_parser
 
 MANIFEST = {
     "schema": "repo_manifest.v1",
@@ -54,7 +54,7 @@ def _commit_all(root: Path, msg: str) -> str:
 
 
 def _run_cli(argv: list[str]) -> None:
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     args.func(args)
 
 

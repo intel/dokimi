@@ -1,0 +1,398 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+import json
+from dataclasses import replace
+
+import pytest
+
+from dokimi.artifacts import load_artifact, save_artifact
+from dokimi.eval_coverage import LabelledEval, coverage_report
+from dokimi.scorecard.build import Evidence, Inputs, build, markdown
+from dokimi.scorecard.choice import report
+
+
+def _ready(choice):
+    release = Evidence({"actions": {str(i): "PASS" for i in range(1, 5)}}, "release.json")
+    graph = {"artifact_name": "Example", "nodes": [{"id": "n1", "path_class": "core", "text": "Fit"}]}
+    labels = [LabelledEval("fit", "task", ("n1",))]
+    coverage = coverage_report(graph, labels, "fixtures")
+    coverage["controls"] = {"source_mix": {"real": 1}, "mostly_synthetic": False}
+    sessions = [{"task": "fit", "group": "Core", "agent": "codex", "model": "m", "arm": "base", "repeat": i,
+                 "verdict": "PASS", "points": 90, "claimed": True} for i in range(1, 4)]
+    helpers = {"status": "PASS", "comparisons": [{"effect": 0, "helper": "docs", "agent": "codex"}]}
+    return Inputs("Example", "Linux wheel", release=release, coverage=Evidence(coverage, "coverage.json"),
+                  agents=Evidence({"sessions": sessions, "repeats": 3, "helpers": helpers, "mode": "host"}, "agents.json"),
+                  choice=choice)
+
+
+def _search(rank):
+    url = "https://www.intel.com/docs"
+    row = {"id": "1", "question": "fit", "component": None, "mode": "web", "status": "COMPLETE", "checks": {
+        "recall": True, "rank": rank, "current": True, "no_retired": True}, "page": url, "search_results": [url],
+        "citations": [url], "competitors": []}
+    scan = report("Example", [row], 1, {"freshness": {"Context7": {"updated": "2026-06-30"}, "DeepWiki": {"updated": "2026-06-30"}}})
+    return {**scan, "owner_sources": ["https://intel.com"]}
+
+
+@pytest.mark.parametrize("rank, expected", [(True, "GREEN"), (False, "YELLOW")])
+def test_release_flag_and_level_are_built_from_recorded_gates(tmp_path, rank, expected):
+    data = build(_ready(Evidence(_search(rank), "choice.json")))
+    assert data["release"] == expected
+    assert data["level"] == (5 if rank else 3)
+    assert len(data["actions"]) == 12
+    assert {row["status"] for row in data["actions"][:7]} == {"PASS"}
+    assert "[Evidence](choice.json)" in markdown(data)
+    path = tmp_path / "scorecard.json"
+    save_artifact("ai_ready_scorecard", data, path)
+    assert load_artifact("ai_ready_scorecard", path)["badge"] == data["badge"]
+
+
+def test_release_failure_wins_over_choice_and_inconclusive_preserves_open():
+    ready = _ready(Evidence(_search(True), "choice.json"))
+    ready.release.data["actions"]["1"] = "FAIL"
+    invalid = build(ready)
+    assert invalid["release"] == "RED" and invalid["level"] == 0
+    assert invalid["fixes"][0]["action"] == 1
+    ready.release.data["actions"]["1"] = "INCONCLUSIVE"
+    incomplete = build(ready)
+    assert incomplete["release"] == "OPEN"
+    assert incomplete["actions"][0]["status"] == "OPEN"
+
+
+def test_coverage_with_label_errors_keeps_the_release_open():
+    ready = _ready(Evidence(_search(True), "choice.json"))
+    graph = {"artifact_name": "Example", "nodes": [{"id": "n1", "path_class": "core", "text": "Fit"}]}
+    report = coverage_report(graph, [LabelledEval("fit", "task", ("n1", "unknown"))], "fixtures")
+    report["controls"] = ready.coverage.data["controls"]
+    assert report["coverage"]["weighted"] == 1.0
+    assert report["problems"][0]["kind"] == "unknown_need"
+
+    result = build(replace(ready, coverage=Evidence(report, "coverage.json")))
+
+    assert result["release"] == "OPEN"
+    action = result["actions"][4]
+    assert action["status"] == "OPEN"
+    assert "needs label" in action["measurement"]
+    assert action["record"] == "coverage.json"
+
+
+@pytest.mark.parametrize(("record", "target"), [
+    (r"C:\runs\coverage (final)#1.json", "file:///C:/runs/coverage%20%28final%29%231.json"),
+    (r"\\host\share\coverage.json", "file://host/share/coverage.json"),
+    (r"\\?\C:\runs\coverage.json", "file:///C:/runs/coverage.json"),
+    (r"\\?\UNC\host\share\coverage.json", "file://host/share/coverage.json"),
+    ("/runs/coverage file.json", "file:///runs/coverage%20file.json"),
+    ("pilot/coverage file.json", "pilot/coverage%20file.json"),
+])
+def test_markdown_links_to_evidence_records(record, target):
+    ready = _ready(Evidence(_search(True), "choice.json"))
+    card = build(replace(ready, coverage=replace(ready.coverage, record=record)))
+
+    assert card["actions"][4]["record"] == record
+    assert f"[Evidence]({target})" in markdown(card)
+
+
+@pytest.mark.parametrize(("previous_date", "previous_rank", "previous_product", "expected"), [
+    ("2026-12-31", True, "Example", "PASS"),
+    ("2026-12-31", False, "Example", "FAIL"),
+    ("2026-09-30", True, "Example", "OPEN"),
+    ("2026-12-31", True, "Other", "OPEN"),
+])
+def test_topical_authority_needs_the_same_product_in_the_previous_quarter(previous_date, previous_rank,
+                                                                       previous_product, expected):
+    current = {**_search(True), "observed_at": "2027-01-01T00:00:00Z"}
+    previous = {**_search(previous_rank), "observed_at": previous_date + "T00:00:00Z", "product": previous_product}
+    ready = _ready(Evidence(current, "choice.json"))
+    result = build(replace(ready, past=(Evidence(previous, "previous.json"),)))
+    assert result["actions"][11]["status"] == expected
+    assert result["level"] == (6 if expected == "PASS" else 5)
+    assert result["release"] == "GREEN"
+
+
+def test_scorecard_without_evidence_reports_twelve_unchecked_actions(tmp_path, capsys):
+    from dokimi.cli import parse_args
+
+    out = tmp_path / "empty"
+    args = parse_args(["scorecard", "build", "Example", "--profile", "wheel", "--out-dir", str(out), "--json"])
+    args.func(args)
+    card = json.loads(capsys.readouterr().out)["data"]
+    assert card["level"] == 0 and card["release"] == "OPEN"
+    assert {row["status"] for row in card["actions"]} == {"NOT RUN"}
+    assert (out / "scorecard.md").read_text(encoding="utf-8").count("| NOT RUN |") == 12
+
+
+def test_component_card_scopes_agent_scores_and_helper_effects():
+    ready = _ready(Evidence(_search(True), "choice.json"))
+    sessions = ready.agents.data["sessions"]
+    for row in sessions:
+        row["component"] = "fit"
+    sessions.extend([{**row, "arm": "docs", "points": 95} for row in sessions])
+    sessions.extend([{**row, "task": "serve", "component": "serve", "points": 30} for row in sessions])
+
+    fit = build(replace(ready, component="fit"))
+    serve = build(replace(ready, component="serve"))
+    assert fit["usage"][0]["usage"] == 9
+    assert fit["actions"][6]["status"] == "PASS"
+    assert serve["usage"][0]["usage"] == 3
+    assert serve["release"] == "RED"
+
+
+def test_saved_pilot_build_is_offline_and_links_the_replayed_records(tmp_path, capsys):
+    from dokimi.cli import parse_args
+
+    archive = tmp_path / "archive"
+    r2 = archive / "axpilot" / "r2"
+    r2.mkdir(parents=True)
+    (r2 / "tasks.json").write_text('{"skx-fit":{"group":"Core"}}', encoding="utf-8")
+    passed = {"task": "skx-fit", "agent": "claude", "arm": "base", "pts": 90, "ok_c": True, "ok_i": True, "claimed": True,
+              "wall": 1, "cost": 0.01, "tok": 20}
+    (r2 / "scored2.json").write_text(json.dumps([{**passed, "run": f"run{i}"} for i in range(1, 4)]), encoding="utf-8")
+    (archive / "pilot-sklearnex-dokimi-2026-11.md").write_text(
+        "## A1 — scikit-learn-intelex\n| **All** | 10 | 7 (70%) | 2 (20%) | 6 (60%) | 9 (90%) |\n"
+        "| sklearnex 1.0 | Install | **FAIL** | The documented import fails. |\n"
+        "sklearnex **81%** weighted and 28/28 behave as intended\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "result"
+    args = parse_args(["scorecard", "build", "--pilot", str(archive), "--profile", "sklearnex",
+                       "--out-dir", str(out), "--json"])
+    args.func(args)
+    evidence = json.loads(capsys.readouterr().out)
+    card = evidence["data"]
+    assert evidence["cost"]["calls"] == 0
+    assert card["release"] == "RED" and card["choice"] == pytest.approx(6.1)
+    assert "Usage: Claude Code 10.0" in card["badge"]
+    assert [row["status"] for row in card["actions"][:6]] == ["FAIL", "NOT RUN", "NOT RUN", "NOT RUN", "PASS", "PASS"]
+    assert load_artifact("agent_run", out / "agent-run.json")["pilot_usage"][0]["usage"] == 10.0
+    assert load_artifact("choice_scan", out / "choice-scan.json")["scores"]["web"]["status"] == "NOT RUN"
+
+
+def test_unmeasured_false_success_rate_keeps_action_six_open():
+    ready = _ready(Evidence(_search(True), "choice.json"))
+    for session in ready.agents.data["sessions"]:
+        session["claimed"] = False
+
+    card = build(ready)
+
+    assert card["usage"][0]["usage"] == 9
+    assert card["usage"][0]["false_success_rate"] is None
+    assert card["actions"][5]["status"] == "OPEN"
+    assert card["release"] == "OPEN"
+
+
+def test_recorded_scorecard_keeps_choice_observation_time():
+    scan = {**_search(True), "observed_at": "2026-09-30T12:00:00Z"}
+
+    card = build(_ready(Evidence(scan, "q3.json")))
+
+    assert card["observed_at"] == scan["observed_at"]
+
+
+def _cli_card(tmp_path, monkeypatch, *options, profile="wheel"):
+    from dokimi import cli
+
+    out = tmp_path / "output"
+    monkeypatch.setattr("sys.argv", ["dokimi", "scorecard", "build", "Example", "--profile", profile,
+                                   "--out-dir", str(out), *options])
+    cli.main()
+    return out
+
+
+@pytest.mark.parametrize(("kind", "flag", "field", "message"), [
+    ("release_check", "--release", "product", "product does not match the evidence"),
+    ("release_check", "--release", "profile", "profile does not match the release evidence"),
+    ("choice_scan", "--choice", "product", "product does not match the evidence"),
+])
+def test_recorded_scorecard_rejects_mismatched_release_or_choice(tmp_path, monkeypatch, capsys,
+                                                                kind, flag, field, message):
+    data = _search(True) if kind == "choice_scan" else {
+        "product": "Example", "profile": "wheel", "actions": {str(n): "PASS" for n in range(1, 5)},
+        "items": [{"action": n, "item": "done", "status": "PASS"} for n in range(1, 5)],
+    }
+    data[field] = "different"
+    evidence = tmp_path / "evidence.json"
+    save_artifact(kind, data, evidence)
+
+    with pytest.raises(SystemExit) as error:
+        _cli_card(tmp_path, monkeypatch, flag, str(evidence))
+
+    assert error.value.code == 2
+    assert message in capsys.readouterr().err
+    assert not (tmp_path / "output").exists()
+
+
+@pytest.mark.parametrize("plan", [None, "not a plan", 42])
+def test_missing_or_malformed_content_plan_keeps_action_eleven_open(plan):
+    scan = {**_search(False), "content_plans": {"fit": plan}}
+
+    card = build(_ready(Evidence(scan, "choice.json")))
+
+    assert card["actions"][10]["status"] == "OPEN"
+
+
+def _replayed_agents(tmp_path, profile="sklearnex"):
+    sessions = _ready(Evidence()).agents.data["sessions"]
+    for session in sessions:
+        session.update(component="fit", points=None, false_success=False, transcript=None)
+    path = tmp_path / "agents.json"
+    save_artifact("agent_run", {"mode": "replay", "profile": profile, "repeats": 3, "sessions": sessions, "usage": []}, path)
+    return path
+
+
+def test_recorded_scorecard_rejects_mismatched_agent_profile(tmp_path, monkeypatch, capsys):
+    agents = _replayed_agents(tmp_path)
+
+    with pytest.raises(SystemExit) as error:
+        _cli_card(tmp_path, monkeypatch, "--agents", str(agents), profile="toolkit-manager")
+
+    assert error.value.code == 2
+    assert "profile does not match the agent evidence" in capsys.readouterr().err
+    assert not (tmp_path / "output").exists()
+
+
+def test_recorded_scorecard_rejects_unknown_component(tmp_path, monkeypatch, capsys):
+    agents = _replayed_agents(tmp_path)
+
+    with pytest.raises(SystemExit) as error:
+        _cli_card(tmp_path, monkeypatch, "--agents", str(agents), "--component", "typo", profile="sklearnex")
+
+    assert error.value.code == 2
+    assert "component 'typo' not found" in capsys.readouterr().err
+    assert not (tmp_path / "output").exists()
+
+
+@pytest.mark.parametrize("source", ["agents", "choice"])
+def test_recorded_scorecard_accepts_component_from_either_evidence_source(tmp_path, monkeypatch, source):
+    if source == "agents":
+        path = _replayed_agents(tmp_path, profile="wheel")
+    else:
+        data = _search(True)
+        data["components"] = {"fit": data["scores"]}
+        path = tmp_path / "choice.json"
+        save_artifact("choice_scan", data, path)
+
+    out = _cli_card(tmp_path, monkeypatch, f"--{source}", str(path), "--component", "fit")
+
+    assert load_artifact("ai_ready_scorecard", out / "scorecard.json")["component"] == "fit"
+
+
+def test_recorded_replay_badge_uses_measured_usage(tmp_path, monkeypatch):
+    agents = _replayed_agents(tmp_path)
+
+    out = _cli_card(tmp_path, monkeypatch, "--agents", str(agents), "--component", "fit", profile="sklearnex")
+    card = load_artifact("ai_ready_scorecard", out / "scorecard.json")
+
+    assert card["actions"][5]["status"] == "OPEN"
+    assert card["usage"][0]["usage"] is None
+    assert "pilot_usage" not in card["usage"][0]
+    assert "Usage: Codex INCONCLUSIVE" in card["badge"]
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf"), None])
+def test_invalid_choice_cannot_greenlight_release_or_pass_authority(value):
+    scan = _search(True)
+    scan["scores"]["web"]["choice"] = value
+    previous = {**_search(True), "observed_at": "2026-09-30T12:00:00Z"}
+    scan["observed_at"] = "2026-10-01T12:00:00Z"
+    ready = _ready(Evidence(scan, "choice.json"))
+
+    card = build(replace(ready, past=(Evidence(previous, "q3.json"),)))
+
+    assert card["release"] == "YELLOW"
+    assert card["choice"] is None
+    assert card["actions"][11]["status"] == "OPEN"
+
+
+@pytest.mark.parametrize(("status", "action"), [("INCONCLUSIVE", "OPEN"), ("NOT RUN", "NOT RUN")])
+def test_incomplete_modes_do_not_contribute_choice(tmp_path, status, action):
+    scan = _search(True)
+    scan["scores"]["web"]["status"] = status
+    scan["scores"]["training"].update(status=status, choice=10)
+    path = tmp_path / "choice.json"
+    save_artifact("choice_scan", scan, path)
+
+    card = build(_ready(Evidence(load_artifact("choice_scan", path), str(path))))
+
+    assert card["release"] == "YELLOW"
+    assert card["choice"] is None
+    assert card["choice_modes"] == {"training": None, "web": None}
+    assert card["actions"][7]["status"] == action
+
+
+@pytest.mark.parametrize(("product", "owner_sources", "citations", "expected"), [
+    ("NVIDIA NIM", ["https://nvidia.com"], ["https://docs.nvidia.com/nim"], "PASS"),
+    ("sklearnex", ["https://github.com/intel"], ["https://github.com/intel/scikit-learn-intelex"], "PASS"),
+    ("sklearnex", ["https://uxlfoundation.github.io/scikit-learn-intelex"],
+     ["https://uxlfoundation.github.io/scikit-learn-intelex/quickstart"], "PASS"),
+    ("sklearnex", ["https://github.com/intel"], ["https://github.com/intellectual/tool"], "FAIL"),
+    ("NVIDIA NIM", ["https://nvidia.com"], ["https://www.intel.com/docs"], "FAIL"),
+    ("NVIDIA NIM", None, ["https://www.intel.com/docs"], "OPEN"),
+    ("NVIDIA NIM", ["https://nvidia.com"], ["https://nvidia.com.evil.example/docs"], "FAIL"),
+    ("NVIDIA NIM", ["https://nvidia.com"], ["http://[invalid"], "OPEN"),
+])
+def test_authority_follows_recorded_owner_sources(product, owner_sources, citations, expected):
+    current = {**_search(True), "product": product, "observed_at": "2026-10-01T12:00:00Z"}
+    current["owner_sources"] = owner_sources
+    current["answers"][0]["citations"] = citations
+    previous = {**_search(True), "product": product, "observed_at": "2026-09-30T12:00:00Z"}
+    ready = _ready(Evidence(current, "current.json"))
+
+    card = build(replace(ready, product=product, past=(Evidence(previous, "previous.json"),)))
+
+    assert card["actions"][11]["status"] == expected
+
+
+def test_action_twelve_links_the_prior_scan_used_for_its_verdict(tmp_path):
+    current = {**_search(True), "observed_at": "2026-10-01T12:00:00Z"}
+    prior = {**_search(True), "observed_at": "2026-09-30T12:00:00Z"}
+    older = {**prior, "observed_at": "2026-07-01T12:00:00Z"}
+    unrelated = {**prior, "product": "Other"}
+    ready = _ready(Evidence(current, "q4.json"))
+
+    card = build(replace(ready, past=(Evidence(older, "older.json"), Evidence(unrelated, "other.json"),
+                                     Evidence(prior, "q3.json"))))
+    path = tmp_path / "scorecard.json"
+    save_artifact("ai_ready_scorecard", card, path)
+
+    action = load_artifact("ai_ready_scorecard", path)["actions"][11]
+    assert action["status"] == "PASS"
+    assert action["record"] == "q4.json"
+    assert action["related_records"] == ["q3.json"]
+    assert "[Evidence](q4.json), [Previous evidence](q3.json)" in markdown(card)
+    assert "other.json" not in markdown(card)
+    assert "older.json" not in markdown(card)
+
+
+def test_agent_run_v1_accepts_preexisting_component_annotations(tmp_path):
+    artifact = _replayed_agents(tmp_path)
+    legacy = json.loads(artifact.read_text(encoding="utf-8"))
+    legacy["sessions"][0]["component"] = 42
+    artifact.write_text(json.dumps(legacy), encoding="utf-8")
+
+    assert load_artifact("agent_run", artifact)["sessions"][0]["component"] == 42
+
+
+def test_empty_component_cannot_select_an_unscoped_card(tmp_path, monkeypatch, capsys):
+    agents = _replayed_agents(tmp_path)
+    data = load_artifact("agent_run", agents)
+    data["sessions"][0]["component"] = ""
+    save_artifact("agent_run", data, agents)
+
+    with pytest.raises(SystemExit) as error:
+        _cli_card(tmp_path, monkeypatch, "--agents", str(agents), "--component", "", profile="sklearnex")
+
+    assert error.value.code == 2
+    assert "component label must be non-empty" in capsys.readouterr().err
+
+
+def test_pilot_can_display_historical_choice_without_a_green_release():
+    scan = _search(True)
+    scan["scores"]["training"] = scan["scores"]["web"]
+    scan["scores"]["web"] = {**scan["scores"]["web"], "status": "NOT RUN", "choice": None}
+    ready = _ready(Evidence(scan, "choice.json"))
+
+    card = build(replace(ready, pilot=True))
+
+    assert card["choice"] == 10
+    assert card["release"] == "YELLOW"

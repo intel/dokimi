@@ -494,8 +494,10 @@ base commit date against the model's cutoff where the cutoff is known.
 
 Graders must not parse a harness-specific trace. A grader that needs "did the
 agent run `bazel`?" reads the `command` events in `events.jsonl`. A grader
-reads the upstream base (`base_sha`) and the workspace start commit
-(`start_sha`) from `meta.json` and does not derive either from the workspace.
+that requires a Claude Code MCP call can match its normalized tool name,
+`mcp_arguments_sha256` and `rc` using the [events format](events-format.md).
+Read the upstream base (`base_sha`) and the workspace start commit
+(`start_sha`) from `meta.json`.
 
 ### 4.1 `events.jsonl`
 
@@ -1563,8 +1565,8 @@ args_if_present:                     # argv added after the "{tools}" element wh
   substituted again. `invoke` holds the element `"{tools}"` exactly once.
 - The child gets only the `env_allow` names, then `env_set`, then
   `config_dir_env`. User settings, memory and unrelated credentials stay out.
-  In a container the host's `PATH` and `HOME` are dropped: the image's `PATH`
-  and the per-run `HOME` apply.
+  In a container the host's `PATH`, `HOME` and loader path (`LD_LIBRARY_PATH`,
+  `DYLD_LIBRARY_PATH`) are dropped: the image's `PATH` and the per-run `HOME` apply.
 - Optional `prompt_suffix` is appended to every task prompt, and optional
   `config_files` (name → content) are written into the per-run config
   directory, with `{config_dir}` and `{support_dir}` (the framework's helper
@@ -2735,8 +2737,8 @@ eval tree to `<out>/_eval/content`, and build the image from the eval tree
 without its tasks directory (tag `dokimi/<id>:<sha>`) unless
 `--image` names one. `--container-prefix PREFIX` (default `dokimi`) is the first part of
 each generated container name (`PREFIX-<cell>-<kind>-<hex>`), so callers can identify their
-containers. `--cpus N` passes `docker --cpus N` to each container a run starts. Before building
-the image, Dokimi checks the prefix syntax. An invalid CPU limit is a usage error (exit 2) before
+containers. `--cpus N` passes `docker --cpus N` to each container a run starts. A prefix Docker
+would refuse and an invalid CPU limit are usage errors (exit 2) before
 Dokimi opens the source. The limit must be finite and at least `0.01`. Docker checks the maximum against the daemon's available CPUs when a container starts.
 Cells record the requested cap in `meta.json` (`container_cpus`) and `result.json` (`agent.cpus`).
 A batch pins the cap and refuses a resume with a different limit. An older pin without a cap is uncapped.
