@@ -56,6 +56,8 @@ env_allow:
   - HOME
   - LANG
   - SYSTEMROOT  # Windows: claude (Bun) makes no network request without it
+  - LD_LIBRARY_PATH  # a relocatable (setup-python) python3, which the hooks run on the host, finds libpython by it
+  - DYLD_LIBRARY_PATH
   - AWS_REGION
   - AWS_BEARER_TOKEN_BEDROCK
   - ANTHROPIC_API_KEY

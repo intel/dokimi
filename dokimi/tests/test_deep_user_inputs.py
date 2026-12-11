@@ -280,7 +280,7 @@ def test_awareness_record_refuses_an_unreadable_arms_file_naming_it(tmp_path, mo
     def denied(self, *args, **kwargs):  # root reads a chmod-000 file, so the denial is simulated
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(Path, "read_text", denied)
+    monkeypatch.setattr(Path, "read_bytes", denied)  # read_json_input reads the bytes once
     with pytest.raises(InputError, match="cannot read") as exc:
         record_matrix(None, "product", [SimpleNamespace(name="cell")], ["arm"], {"cell": path})
     assert str(path) in str(exc.value)

@@ -384,7 +384,7 @@ def _holds(path: Path, plan: dict[str, Any]) -> bool:
     """Whether the file at ``path`` is ``plan`` (by its digest): a save of it got as far as publishing."""
     try:
         return plan_digest(json.loads(path.read_text(encoding="utf-8"))) == plan_digest(plan)
-    except (OSError, ValueError, AttributeError):  # missing, not JSON, or not an object: not this plan
+    except (OSError, ValueError, RecursionError, AttributeError):  # missing, not JSON, too deep, or not an object
         return False
 
 
