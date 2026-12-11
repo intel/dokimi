@@ -200,8 +200,10 @@ def _text_default(node: ast.BoolOp) -> bool:
 
 
 def _all_is_aliased(tree: ast.AST) -> bool:
-    """``__all__ = names`` or ``__all__ = names = [...]``: a later ``__all__ += [...]`` extends ``names`` in place, which application code can read."""
+    """``__all__ = names``, ``__all__ = names = [...]`` or ``names = __all__``: a later ``__all__ += [...]`` extends ``names`` in place, which application code can read."""
     for n in ast.walk(tree):
+        if isinstance(n, ast.Name) and n.id == "__all__" and isinstance(n.ctx, ast.Load):  # any read can keep a reference
+            return True
         if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
             ids = [t.id if isinstance(t, ast.Name) else None for t in (n.targets if isinstance(n, ast.Assign) else [n.target])]
             if "__all__" in ids and (set(ids) != {"__all__"} or not isinstance(n.value, (ast.List, ast.Tuple, ast.Set))):

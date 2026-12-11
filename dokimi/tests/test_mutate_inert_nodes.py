@@ -69,6 +69,11 @@ def test_an_augmented_all_after_a_chained_literal_assignment_still_loses_an_elem
     assert _after('__all__ = __all__ = ["a"]\n__all__ += ["b", "c"]\n', "drop-element") == set()
 
 
+def test_an_augmented_all_read_through_another_name_still_loses_an_element() -> None:
+    got = _after('__all__ = ["a"]\nnames = __all__\n__all__ += ["b", "c"]\n', "drop-element")
+    assert {'__all__ += ["c"]', '__all__ += ["b"]'} <= got
+
+
 def test_a_collection_assigned_to_another_name_still_loses_an_element() -> None:
     assert _after('ALL = ["a", "b"]\n', "drop-element") == {'ALL = ["b"]', 'ALL = ["a"]'}
     assert _after('__all__ = sorted(["a", "b"])\n', "drop-element") == {'__all__ = sorted(["b"])', '__all__ = sorted(["a"])'}
