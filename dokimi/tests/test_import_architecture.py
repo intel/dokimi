@@ -69,8 +69,7 @@ LAYERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # ingest, static metrics, gates.
     ("components", (
         "dokimi.agent_profiles", "dokimi.digest_entries", "dokimi.gate", "dokimi.ingest", "dokimi.llms_txt", "dokimi.mcp",
-        "dokimi.metrics", "dokimi.repo_claims", "dokimi.repo_config", "dokimi.repo_glob", "dokimi.repo_links",
-        "dokimi.skills",
+        "dokimi.metrics", "dokimi.skills",
     )),
     # What everything shares: defaults, registries, artifact and record I/O, the LLM and
     # process chokepoints, console output.
