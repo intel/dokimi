@@ -156,11 +156,11 @@ digests. Missing question text in both runs for a pair also gives a warning.
 > see [knowledge-runs.md](knowledge-runs.md).
 >
 > **Which commands run treatments:** `arms run`, `arms matrix-run`, and the
-> `subjects` commands — they are the only callers of `create_treatments`. The
-> legacy answer path (`benchmark run`, `answers generate`) predates arms: it has
-> only the two fixed `with_docs`/`without_docs` conditions, no `--arm` flag, and
-> no way to send a system prompt at all, so a `profile:` arm cannot be expressed
-> there. `explore --arm` is an unrelated flag (`oracle`/`empty`/`command:`), not
+> `subjects` commands — they are the only callers of `create_treatments`.
+> `evaluate`, `benchmark run` and `answers generate` answer through the same arms
+> runner, but with two fixed arms, a baseline and a docs arm (`with_docs`/`without_docs`
+> in their files): no `--arm` flag and no system prompt, so a `profile:` arm cannot
+> be expressed there. `explore --arm` is an unrelated flag (`oracle`/`empty`/`command:`), not
 > a treatment list.
 
 ## Quick start
