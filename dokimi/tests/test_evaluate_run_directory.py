@@ -479,3 +479,31 @@ def test_a_copy_that_fails_does_not_skip_the_files_after_it(offline, monkeypatch
     assert "questions.v2.json" not in _listed(record)
     assert _listed(record)["eval.v1.json"] == "eval" and (run_dir / "eval.v1.json").is_file()
     assert "cannot copy questions.v2.json into the run directory" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["evaluate", "benchmark"])
+def test_an_eval_another_run_wrote_before_the_pipeline_returned_is_not_kept(offline, monkeypatch, capsys, command):
+    """Another run writes its eval to the same path between this run's write and the pipeline's return: the file
+    holds the other run's id, so the run directory keeps no eval rather than the other run's, and says why."""
+    from dokimi.commands import pipeline_run
+
+    returned = pipeline_run.PipelineCell.returned
+
+    def another_run_first(self, results):
+        for kind, src, _ in self.written():
+            if kind == "eval":
+                src.write_text(json.dumps({**json.loads(src.read_text(encoding="utf-8")), "run_id": "other"}),
+                               encoding="utf-8")
+        returned(self, results)
+
+    monkeypatch.setattr(pipeline_run.PipelineCell, "returned", another_run_first)
+    monkeypatch.setenv("DOKIMI_RUN_ID", "ours")
+    if command == "evaluate":
+        _evaluate(monkeypatch)
+    else:
+        _benchmark(monkeypatch, "run", "--library", "first", "--questions-from", "q.json", "--out-dir", "work")
+
+    record, _, _ = _ended(offline / "runs" / "ours")
+    assert "eval.v1.json" not in _listed(record) and not (offline / "runs" / "ours" / "eval.v1.json").exists()
+    assert "answers.v1.json" in _listed(record)
+    assert "holds run other's file, not this run's" in capsys.readouterr().err

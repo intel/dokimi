@@ -186,7 +186,8 @@ at the same paths (`answers/<target>.json`, ...). Once a pipeline run ends, the
 files it wrote there are copied into the run directory, as they were when it
 returned (another process writing the same `--out-dir` later does not change
 the copy); a file it did not
-write (one an earlier run left) is not. `benchmark`'s default `--out-dir`,
+write (one an earlier run left) is not, nor one that holds another run's
+`run_id` (another run wrote the same path first), which a warning names. `benchmark`'s default `--out-dir`,
 `results/<target>_final`, is under the default runs root, so `runs show` lists
 both copies of the run's answers and eval, and `runs rm` removes both, as it
 removed the output directory's files before; `baseline:NAME` reads the one in

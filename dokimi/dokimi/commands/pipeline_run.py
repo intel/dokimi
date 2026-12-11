@@ -15,7 +15,6 @@ import contextlib
 import hashlib
 import json
 import os
-import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -210,11 +209,20 @@ class PipelineCell:
                 self._taken[src] = src.read_bytes()
 
     def copy(self, src: Path, dest: Path) -> None:
-        """Copy ``src`` to ``dest``: what it held when the pipeline returned, if it was read then."""
-        if (taken := self._taken.get(src)) is not None:
-            dest.write_bytes(taken)
-        else:
-            shutil.copyfile(src, dest)
+        """Copy ``src`` to ``dest``: what it held when the pipeline returned, if it was read then.
+
+        Raises:
+            OSError: the copy failed, or the file is another run's: its ``run_id`` is not this process's
+                (another run wrote the same path before it was read).
+        """
+        from dokimi.artifacts import run_id
+
+        data = self._taken.get(src)
+        if data is None:
+            data = src.read_bytes()
+        if (other := _run_id_of(data)) is not None and other != run_id():
+            raise OSError(f"{src} holds run {other}'s file, not this run's: another run wrote it")
+        dest.write_bytes(data)
 
     def written(self) -> list[tuple[str | None, Path, Path]]:
         """``(kind, source, destination)`` of each file the run wrote; a checkpoint left by a stop as ``arms``."""
@@ -229,6 +237,15 @@ class PipelineCell:
                 if _stamp(src) is not None:
                     found.append(("arms", src, dest / PARTIAL_NAME))
         return found
+
+
+def _run_id_of(data: bytes) -> str | None:
+    """The ``run_id`` of an artifact's bytes; None for a file that is not a JSON object with one (a report)."""
+    try:
+        found = json.loads(data)
+    except ValueError:
+        return None
+    return found.get("run_id") if isinstance(found, dict) and isinstance(found.get("run_id"), str) else None
 
 
 def _stamp(path: Path) -> tuple[int, int, int] | None:
