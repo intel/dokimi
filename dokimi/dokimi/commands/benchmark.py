@@ -470,8 +470,10 @@ def _benchmark_run(args: argparse.Namespace, targets: list, reps: int = 1) -> It
 
 
 def _target(entry, args: argparse.Namespace, questions_from=None, questions_file=None):
-    from dokimi.commands.pipeline_run import Target
+    from dokimi.commands.pipeline_run import Target, golden_set
 
+    if questions_from is None and (golden := golden_set(getattr(args, "questions_root", None), entry.key)):
+        questions_from, questions_file = str(golden), golden  # the run answers it: its suite is that file
     return Target(entry.key, _resolved_benchmark_plan(entry, args)["doc_source"], questions_from, questions_file)
 
 

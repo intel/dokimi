@@ -623,19 +623,27 @@ def test_a_batch_library_with_a_blank_doc_source_fails_alone(offline, monkeypatc
     assert "library 'first' has a blank doc source" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("golden", [False, True])
 @pytest.mark.parametrize("command", ["evaluate", "benchmark"])
-def test_an_edited_questions_file_is_another_suite_hash(offline, monkeypatch, command):
-    """plan.v1's suite hash is a "digest of the suite's task/question content": editing a question in q.json
-    between two runs changes it; the same file gives the same hash."""
+def test_an_edited_questions_file_is_another_suite_hash(offline, monkeypatch, command, golden):
+    """plan.v1's suite hash is a "digest of the suite's task/question content": editing a question in q.json, or
+    in the golden set of --questions-root, between two runs changes it; the same file gives the same hash."""
+    key = "lib" if command == "evaluate" else "first"
+    questions = offline / "g" / f"{key}_golden.json" if golden else offline / "q.json"
+    questions.parent.mkdir(exist_ok=True)
+    given = ("--questions-root", "g") if golden else (("--questions", "q.json") if command == "evaluate"
+                                                     else ("--questions-from", "q.json"))
     hashes = []
     for run, question in (("one", "How do I parallelize a loop?"), ("two", "How do I parallelize a loop?"),
                           ("three", "How do I reduce a loop?")):
-        (offline / "q.json").write_text(json.dumps({"product": "lib", "questions": [{**TWO[0], "question": question},
-                                                                                   TWO[1]]}), encoding="utf-8")
+        questions.write_text(json.dumps({"product": key, "questions": [{**TWO[0], "question": question}, TWO[1]]}),
+                             encoding="utf-8")
         monkeypatch.setenv("DOKIMI_RUN_ID", run)
         if command == "evaluate":
-            _evaluate(monkeypatch, "--out-dir", run)
+            _main(monkeypatch, "evaluate", "--product", "lib", "--description", "d", "--out-dir", run, *given)
         else:
-            _benchmark(monkeypatch, "run", "--library", "first", "--questions-from", "q.json", "--out-dir", run)
-        hashes.append(_ended(offline / "runs" / run)[1]["suites"][0]["hash"])
+            _benchmark(monkeypatch, "run", "--library", "first", "--out-dir", run, *given)
+        suite = _ended(offline / "runs" / run)[1]["suites"][0]
+        hashes.append(suite["hash"])
     assert hashes[0] == hashes[1] != hashes[2]
+    assert suite["reasons"] == [f"questions from {Path(given[1]) / questions.name if golden else given[1]}"]

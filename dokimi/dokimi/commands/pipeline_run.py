@@ -47,6 +47,15 @@ class Target:
     questions_file: Path | None = None
 
 
+def golden_set(questions_root: str | Path | None, key: str) -> Path | None:
+    """The golden set a run with ``--questions-root`` and no ``--questions``/``--questions-from`` answers:
+    ``<root>/<key>_golden.json`` when it is a file, as ``EvaluationPipeline`` finds it; else None."""
+    if not questions_root:
+        return None
+    found = Path(questions_root) / f"{key.lower()}_golden.json"
+    return found if found.is_file() else None
+
+
 def refuse_out_dir_in_a_run(out_dir: Path | str, name: str | None) -> None:
     """The pipeline's output directory, and each subdirectory it writes there, must not be (or be in) a run
     directory, this run's included: its files would land among that run's own (docs/run-directories.md: a run
@@ -103,8 +112,8 @@ def refuse_shared_cell_dirs(keys: list[str]) -> None:
 def plan(targets: list[Target], *, model: str, judge: str, reps: int = 1) -> dict[str, Any]:
     """The plan.v1 of a run: the baseline and docs cells of every target and rep, in the order they run.
 
-    A suite's hash takes the content of the questions file given (``--questions``, ``--questions-from``) with
-    its source, so an edited file is another suite; a set the run makes is not there yet, so its suite's hash
+    A suite's hash takes the content of the questions file given (``--questions``, ``--questions-from``, or the
+    golden set of ``--questions-root``) with its source, so an edited file is another suite; a set the run makes is not there yet, so its suite's hash
     pins its source alone (the set's own hash is the questions file's ``question_set_hash``)."""
     cells = [_cell(arm, model, t.key, rep) for t in targets for rep in range(1, reps + 1)
              for arm in (BASELINE_ARM, DOCS_ARM)]
