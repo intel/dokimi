@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from dokimi import docker_cmd, process
+from dokimi.measure import as_float
 
 from .benchflow_reward import read_reward
 from .command import clear_run_dir
@@ -473,9 +474,8 @@ def parse_result(result: Optional[dict[str, Any]]) -> tuple[Optional[float], dic
         "verifier_error_category": result.get("verifier_error_category"),
         "partial_trajectory": result.get("partial_trajectory"),
     }
-    cost = agent.get("cost_usd")
-    if isinstance(cost, (int, float)):
-        metrics["cost_usd"] = float(cost)
+    if (cost := as_float(agent.get("cost_usd"))) is not None and cost >= 0:
+        metrics["cost_usd"] = cost
     if agent.get("usage_source") == "unavailable":
         # BenchFlow writes zeros when it captured no usage; those are unknown,
         # not 0 tokens, and must not enter per_harness.cost as such.

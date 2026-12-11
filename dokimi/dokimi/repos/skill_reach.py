@@ -74,7 +74,7 @@ import yaml
 from dokimi import process
 from dokimi.process_io import joined_pairs
 from dokimi.digest import key_bytes
-from dokimi.files import retry_writable
+from dokimi.harnesses.agent_sandbox import remove_tree
 
 from .events import convert
 from .harness_profile import HarnessProfile
@@ -483,7 +483,7 @@ def run_skill_reach(
                 records.append({"case": p.case.id, "scenario": sid, **classify(p, transcript, looked)})
     finally:
         if not keep:
-            shutil.rmtree(base, onerror=retry_writable)
+            remove_tree(base)
 
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),

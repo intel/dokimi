@@ -77,6 +77,7 @@ CI also holds a PR to:
 
 `dokimi release check --help` describes the executable Level 1 release checks and their exit codes.
 Use `dokimi scan choice --help` for training-only and web-search visibility scans.
+Use `dokimi scorecard build --help` to combine saved AI-Ready evidence into the release and component cards.
 
 ## Before changing a subsystem, read its doc
 
