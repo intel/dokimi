@@ -63,8 +63,14 @@ def cell(value: Any) -> str:
 
 
 def code_cell(value: Any) -> str:
-    """Wrap an identifier in backticks before escaping it as a table cell."""
-    return cell(f"`{value}`")
+    """A value as a Markdown code span for a table cell, backticks included. The fence is one backtick longer than
+    the longest backtick run in the value, so a backtick in the value stays inside the span; a value that starts or
+    ends with a backtick gets a space inside each fence. A line break is a space; a pipe gets the table escape, and
+    the backslashes of the span stay literal, as in :func:`cell`."""
+    text = str(value).replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    fence = "`" * (max((len(run) for run in re.findall(r"`+", text)), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text.replace('|', chr(92) + '|')}{pad}{fence}"
 
 
 def fixed(value: Any, digits: int = 1, *, missing: str = DASH) -> str:
