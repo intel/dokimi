@@ -26,13 +26,13 @@ properties below specify the observable behavior checked for those cases.
 External calls and file operations are represented by their outcomes, with
 the assumptions in each row.
 
-| Workflow | Properties | Python evidence |
+| Workflow | Model properties | Python evidence |
 | --- | --- | --- |
 | [Treatment-arm run](../formal/ArmsRun.tla) | An ordinary finished run judges after answering. It skips failed answers, preserves input order, and pairs only usable scores for the same question. Under weak fairness, the run publishes or aborts. | [Ordering regression](../tests/test_formal_contracts.py) and [paired-sample tests](../tests/test_stats.py) |
 | [Checkpoint and resume](../formal/ArmsResume.tla) | A resumed run requires matching input identity. It reuses complete saved answers with valid judge material without paying for them again. An unsaved or incomplete question can be repeated. | [Provider stop and resume tests](../tests/test_arms_checkpoint.py) and [checkpoint mismatch and recovery tests](../tests/test_arm_runner_incremental.py) |
-| [Artifact publication](../formal/ArtifactPublication.tla) | Two writers using rename publish whole validated files. A failed staging write leaves the previous file visible. Rejection cleanup preserves a concurrent rejection published after the accepted artifact. | [Concurrent writer test](../tests/test_atomic_writes.py), [atomic write failure tests](../tests/test_atomic_write_owner.py), and [sidecar tests](../tests/test_artifacts.py) |
-| [Run comparison](../formal/RunComparison.tla) | Plugin deltas require the same run identity, matching ordered questions and rubric, and compatible sampling and judge settings. Supported legacy inputs with missing metadata carry warnings. Score pairs come from the same answer question with a usable score on both sides. | [Plugin-delta tests](../tests/test_plugin_delta.py) |
-| [Executable task](../formal/ExecutableTask.tla) | An oracle or agent task needs a verifier verdict for a pass. Timeout and setup failure reach cleanup. The harness attempts removal of any started container, including one whose startup network setup fails. Docker determines whether removal succeeds. | [Docker harness startup, verdict, and timeout tests](../tests/test_docker_solver_harness.py) |
+| [Artifact publication](../formal/ArtifactPublication.tla) | Two writers using rename publish whole validated files. A failed staging write leaves the previous file visible. Rejection cleanup preserves a concurrent rejection published after the accepted artifact. | [Concurrent writer test](../tests/test_atomic_writes.py), [atomic write failure tests](../tests/test_atomic_write_owner.py), and [sequential sidecar tests](../tests/test_artifacts.py). The concurrent rejection fix and regression are in the [implementation PR][formal-fixes]. |
+| [Run comparison](../formal/RunComparison.tla) | Plugin deltas require the same run identity, matching ordered questions and rubric, and compatible sampling and judge settings. Supported legacy inputs with missing metadata carry warnings. Score pairs come from the same answer question with a usable score on both sides. | [Plugin-delta tests](../tests/test_plugin_delta.py). Rubric mismatch rejection and its regression are in the [implementation PR][formal-fixes]. |
+| [Executable task](../formal/ExecutableTask.tla) | An oracle or agent task needs a verifier verdict for a pass. Timeout and setup failure reach cleanup. The harness attempts removal of any started container, including one whose startup network setup fails. Docker determines whether removal succeeds. | [Docker harness startup, verdict, and timeout tests](../tests/test_docker_solver_harness.py). Cleanup after startup network failure and its regression are in the [implementation PR][formal-fixes]. |
 | [Repository evaluation batch](../formal/repo_batch/README.md) | Retries count once per cell. Crashes, resumes, cancellation, and forced reruns preserve ownership and prevent mixed execution configurations from being reported together. | [Repository lifecycle tests](../tests/test_repo_batch_lifecycle.py) |
 
 The arm model checks two questions with a baseline and one treatment, and
@@ -54,7 +54,6 @@ The model-checking job requires each counterexample configuration to violate
 its named property. Configurations for worker order and resume intentionally
 relax their respective implementation rules. The comparison, task, and
 publication counterexamples capture defects found while building the models.
-The Python fixes and their regression tests are in a separate change.
 
 The artifact model reproduces two publication hazards.
 
@@ -66,6 +65,8 @@ The artifact model reproduces two publication hazards.
   take the in-place write path. A reader can observe truncation and a failed
   write can leave incomplete contents. [In-place configuration](../formal/ArtifactPublicationInPlace.cfg)
   · [Artifact implementation](../dokimi/artifacts.py)
+
+[formal-fixes]: https://github.com/intel/dokimi/pull/1895
 
 ## Run the checks
 
