@@ -58,7 +58,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi._version import __version__
-from dokimi.atomic_write import write_bytes_in_place_or_atomic
+from dokimi.atomic_write import publishes_by_rename, write_bytes_atomic, write_bytes_in_place_or_atomic
 from dokimi.dokimi_commit import dokimi_commit
 from dokimi.process_io import json_utf8_bytes
 from dokimi.files import InputError, lock_fd, read_json_input, unlock_fd
@@ -318,11 +318,12 @@ def save_artifact(kind: str, data: dict, path: Path | str, *, ensure_ascii: bool
       is written, since ``runs`` would list the file as a finished run.
     - The payload is validated first. :class:`ArtifactValidationError` means nothing was
       written at ``path`` (a file already there is untouched); the rejected payload is kept
-      at ``<name>.rejected`` so a paid run is not lost to a schema problem. If that sidecar
-      cannot be written, Dokimi attempts to keep the payload in a unique recovery file
+      at ``<name>.rejected`` so a paid run is not lost to a schema problem. If the lock or safe
+      replacement is unavailable, Dokimi attempts to keep the payload in a unique recovery file
       in the same directory and reports where it was saved or why it could not be kept. A later
-      successful save removes that sibling when it existed at the start of publication.
-      A rejection that arrives during publication survives cleanup. Writers coordinate through
+      successful save removes the generation of the sidecar it saw at the start of publication.
+      A rejection that arrives during publication survives cleanup, including while the writer
+      waits for the lock. Writers coordinate through
       the persistent ``.dokimi-rejections.lock`` in the output directory. If cleanup fails,
       the valid save still stands and a warning is logged.
       :class:`~dokimi.files.InputError` means ``DOKIMI_RUN_ID`` is malformed
@@ -387,7 +388,9 @@ def save_artifact(kind: str, data: dict, path: Path | str, *, ensure_ascii: bool
 def _rejection_diagnostic(rejected: Path, data: bytes) -> str:
     try:
         with _rejection_lock(rejected.parent):
-            rejected.write_bytes(data)
+            if not publishes_by_rename(rejected):
+                raise OSError(f"cannot atomically replace {rejected} with its file attributes preserved")
+            write_bytes_atomic(rejected, data)
     except OSError as exc:
         try:
             kept = _write_rejection_recovery_file(rejected.parent, data)
@@ -398,19 +401,20 @@ def _rejection_diagnostic(rejected: Path, data: bytes) -> str:
 
 
 def _write_rejection_recovery_file(directory: Path, data: bytes) -> Path:
-    handle = tempfile.NamedTemporaryFile(mode="wb", prefix=".dokimi-rejected-", suffix=".rejected",
-                                         dir=directory, delete=False)
-    path = Path(handle.name)
+    path = None
     try:
-        with handle:
+        with tempfile.NamedTemporaryFile(mode="wb", prefix=".dokimi-rejected-", suffix=".recovery",
+                                         dir=directory, delete=False) as handle:
+            path = Path(handle.name)
             handle.write(data)
+            return path
     except OSError:
-        try:
-            path.unlink(missing_ok=True)
-        except OSError as cleanup:
-            logger.warning("could not remove incomplete recovery file %s: %s", path, cleanup)
+        if path is not None:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as cleanup:
+                logger.warning("could not remove incomplete recovery file %s: %s", path, cleanup)
         raise
-    return path
 
 
 @contextmanager
@@ -436,19 +440,28 @@ def _rejection_lock(directory: Path) -> Iterator[None]:
 
 def _publish_artifact(path: Path, data: bytes, rejected: Path) -> None:
     with ExitStack() as held:
-        clear = os.path.lexists(rejected)
-        if clear:
-            try:
+        try:
+            generation = _rejection_generation(rejected)
+            if generation is not None:
                 held.enter_context(_rejection_lock(rejected.parent))
-            except OSError as exc:
-                logger.warning("could not lock the stale rejected payload %s: %s", rejected, exc)
-                clear = False
+        except OSError as exc:
+            logger.warning("could not lock the stale rejected payload %s: %s", rejected, exc)
+            generation = None
         write_bytes_in_place_or_atomic(_write_target(path), data, replace_read_only=True)
-        if clear:
+        if generation is not None:
             try:
-                rejected.unlink(missing_ok=True)
+                if _rejection_generation(rejected) == generation:
+                    rejected.unlink(missing_ok=True)
             except OSError as exc:
                 logger.warning("saved %s, but could not remove the stale rejected payload %s: %s", path, rejected, exc)
+
+
+def _rejection_generation(path: Path) -> tuple[int, int, int, int, int] | None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns, info.st_size
 
 
 def _write_target(path: Path) -> Path:

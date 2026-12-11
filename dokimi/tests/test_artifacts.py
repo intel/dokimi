@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Event
 
@@ -574,7 +576,7 @@ def test_a_rejected_save_keeps_unique_recovery_files(tmp_path, monkeypatch, bloc
         payload = [{"question_text": question}]
         with pytest.raises(error_type, match=diagnosis) as error:
             save_artifact("answers", {"answers": payload}, target)
-        recovery, = set(tmp_path.glob(".dokimi-rejected-*.rejected")) - recovered
+        recovery, = set(tmp_path.glob(".dokimi-rejected-*.recovery")) - recovered
         assert f"payload kept at {recovery}" in str(error.value)
         assert json.loads(recovery.read_bytes())["answers"] == payload
         recovered.add(recovery)
@@ -584,7 +586,25 @@ def test_a_rejected_save_keeps_unique_recovery_files(tmp_path, monkeypatch, bloc
     blocked.rmdir()
     monkeypatch.delenv("DOKIMI_RUN_ID", raising=False)
     save_artifact("answers", {"answers": [{"question_id": "q1"}]}, target)
-    assert set(tmp_path.glob(".dokimi-rejected-*.rejected")) == recovered
+    assert set(tmp_path.glob(".dokimi-rejected-*.recovery")) == recovered
+
+
+def test_a_rejected_save_leaves_a_sidecar_with_an_access_acl_in_place(tmp_path, monkeypatch):
+    target = tmp_path / "answers.json"
+    rejected = target.with_suffix(".json.rejected")
+    rejected.write_bytes(b"previous payload")
+    inode = rejected.stat().st_ino
+    monkeypatch.setattr(os, "listxattr", lambda path: ["system.posix_acl_access"] if path == rejected else [],
+                        raising=False)
+
+    payload = [{"question_text": "new paid output"}]
+    with pytest.raises(ArtifactValidationError, match="question_id") as error:
+        save_artifact("answers", {"answers": payload}, target)
+
+    assert (rejected.read_bytes(), rejected.stat().st_ino) == (b"previous payload", inode)
+    recovery, = tmp_path.glob(".dokimi-rejected-*.recovery")
+    assert f"payload kept at {recovery}" in str(error.value)
+    assert json.loads(recovery.read_bytes())["answers"] == payload
 
 
 def test_later_rejection_survives_cleanup_after_an_overlapping_save(tmp_path, monkeypatch):
@@ -644,6 +664,36 @@ def test_rejection_waits_for_a_writer_cleaning_an_existing_rejection(tmp_path, m
         assert saved.result(timeout=10)["answers"] == valid["answers"]
         with pytest.raises(ArtifactValidationError):
             refused.result(timeout=10)
+    assert json.loads(rejected.read_bytes())["answers"] == new["answers"]
+
+
+def test_rejection_that_overtakes_cleanup_before_the_lock_survives(tmp_path, monkeypatch):
+    target = tmp_path / "answers.json"
+    rejected = target.with_suffix(".json.rejected")
+    old = {"answers": [{"question_text": "old rejected payload"}]}
+    new = {"answers": [{"question_text": "new rejected payload"}]}
+    with pytest.raises(ArtifactValidationError):
+        save_artifact("answers", old, target)
+
+    lock = artifacts._rejection_lock
+    replaced = False
+
+    @contextmanager
+    def reject_before_lock(directory):
+        nonlocal replaced
+        if not replaced:
+            replaced = True
+            with pytest.raises(ArtifactValidationError):
+                save_artifact("answers", new, target)
+            assert json.loads(rejected.read_bytes())["answers"] == new["answers"]
+        with lock(directory):
+            yield
+
+    monkeypatch.setattr(artifacts, "_rejection_lock", reject_before_lock)
+    valid = {"answers": [{"question_id": "q1"}]}
+    save_artifact("answers", valid, target)
+    assert replaced
+    assert load_artifact("answers", target)["answers"] == valid["answers"]
     assert json.loads(rejected.read_bytes())["answers"] == new["answers"]
 
 
