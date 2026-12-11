@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import NoReturn
 
 from dokimi import cli_flags
 from dokimi.cli_model_ref import add_model_flag
@@ -81,23 +80,23 @@ def _pre_call_gate(args: argparse.Namespace, analysis: dict) -> tuple[bool, dict
     return True, est, None
 
 
-def _fail_generation(what: str, exc: Exception, saved_analysis: Path | None) -> NoReturn:
-    """One stderr line (the error's line breaks folded to spaces) and exit 1; the saved analysis, if any, is named."""
+def _generation_failure(what, exc, saved_analysis, est, calls) -> dict:
+    """The failure outcome (the error's line breaks folded to spaces); the saved analysis, if any, is named."""
     written = f"no personas file was written; the analysis saved to {saved_analysis} is kept" \
         if saved_analysis else "nothing was written"
     detail = " ".join(f"{type(exc).__name__}: {exc}".split())
-    print(f"Error: persona generation failed ({what}): {detail}; {written}", file=sys.stderr)
-    raise SystemExit(EXIT_FAILURE) from None
+    stop = f"persona generation failed ({what}): {detail}; {written}"
+    return dict(dry_run=False, est=est, refusal=None, output=None, count=None, stop=stop, write_error=False, calls=calls)
 
 
-def _generate(generator, args: argparse.Namespace, analysis: dict, saved_analysis: Path | None) -> dict:
-    """The one generation call; a failed call or an unusable reply ends the command with exit 1."""
+def _generate(generator, args, analysis, saved_analysis, est) -> dict:
+    """The one generation call; a failed call or an unusable reply is a failure outcome, not an exit here."""
     try:
         return generator.generate_personas(library_name=args.product, analysis=analysis, target_count=args.count)
     except UnusableReply as exc:  # the reply came back but is not a persona document
-        _fail_generation(f"the reply of the model call to {args.model} was unusable", exc, saved_analysis)
+        return _generation_failure(f"the reply of the model call to {args.model} was unusable", exc, saved_analysis, est, 1)
     except ModelCallFailed as exc:
-        _fail_generation(f"model call to {args.model}", exc.error, saved_analysis)
+        return _generation_failure(f"model call to {args.model}", exc.error, saved_analysis, est, 0)
 
 
 def _save_analysis(analyzer, analysis: dict, analysis_path: Path) -> None:
@@ -167,10 +166,10 @@ def _discover(args: argparse.Namespace) -> dict:
 
     # Generate personas
     print(f"Generating personas using {args.model}...")
-    personas = _generate(generator, args, analysis, saved_analysis)
+    personas = _generate(generator, args, analysis, saved_analysis, est)
 
     output_path = Path(args.output) if args.output else Path(f"personas/{args.product}.json")
-    failed = _save_after_call(generator, personas, output_path, est)
+    failed = personas if "stop" in personas else _save_after_call(generator, personas, output_path, est)
     if failed is not None:
         return failed
 
@@ -195,9 +194,9 @@ def _emit_discover(args: argparse.Namespace, outcome: dict) -> None:
         refusal = None if outcome["dry_run"] else outcome["refusal"]  # a dry run exits 0 whatever the cap says
         cli_output.emit_estimate(kind, data, cap_usd=args.max_usd, refusal=refusal)
         return
-    # The generation is not metered yet (#1183): the cost is the list-price estimate of that one call.
-    cost = cli_output.cost_of(spent_usd=usd, calls=1, cap_usd=args.max_usd,
-                              estimate_kind="estimate" if usd is not None else None)
+    calls = outcome.get("calls", 1)  # a transport failure completed no call and spent nothing
+    cost = cli_output.cost_of(spent_usd=usd if calls else 0.0, calls=calls, cap_usd=args.max_usd,
+                              estimate_kind="estimate" if usd is not None and calls else None)
     if outcome.get("stop"):  # the generation ran and its personas were not saved: the document keeps the cost
         run_id = cli_output.current_run_id()
         if outcome.get("write_error"):
