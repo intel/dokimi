@@ -6,9 +6,10 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
-from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
+from dokimi.exit_codes import EXIT_USAGE
 from dokimi.files import InputError
 
 
@@ -20,6 +21,15 @@ def cmd_ingest_docling(args: argparse.Namespace) -> None:
         materialize_markdown,
     )
 
+    source = Path(args.input)
+    if not source.exists():  # a dangling link too
+        raise InputError(f"--input {source}: no such file or directory")
+    if not os.access(source, os.R_OK | (os.X_OK if source.is_dir() else 0)):
+        raise InputError(f"--input {source}: permission denied")
+    docs = discover_documents(source, recursive=not args.no_recursive)
+    if not docs:  # an input with nothing to read is a bad invocation, as an empty input file is (docs/quickstart.md)
+        raise InputError(f"--input {source}: no supported documents (see docs/ingestion-docling.md)")
+
     if not docling_available():
         print(
             "Docling is not installed. Install it with: pip install 'dokimi[ocr]'",
@@ -27,16 +37,11 @@ def cmd_ingest_docling(args: argparse.Namespace) -> None:
         )
         sys.exit(EXIT_USAGE)
 
-    docs = discover_documents(Path(args.input), recursive=not args.no_recursive)
-    if not docs:
-        print(f"No supported documents found under {args.input}", file=sys.stderr)
-        sys.exit(EXIT_FAILURE)
-
     print(f"Converting {len(docs)} document(s) → {args.out_dir}")
     try:
         written = materialize_markdown(docs, Path(args.out_dir))
     except OSError as exc:  # --out-dir is a file or unwritable, or a source cannot be read
-        raise InputError(f"ingest into {args.out_dir} failed: {exc}") from exc  # 2 as cli.main's other input errors; 1 is "nothing to convert"
+        raise InputError(f"ingest into {args.out_dir} failed: {exc}") from exc  # 2 as cli.main's other input errors
     for path in written:
         print(f"  ✓ {path}")
     print(f"✅ Materialized {len(written)} Markdown file(s)")

@@ -1,11 +1,14 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""`data import docling`: an unusable --out-dir exits 2 with a message, not a traceback."""
+"""`data import docling`: an unusable --input or --out-dir exits 2 with a message, not a traceback."""
 
 from __future__ import annotations
 
 import pytest
+
+import os
+import sys
 
 from dokimi.cli import build_parser
 from dokimi.ingest import docling_loader
@@ -58,3 +61,35 @@ def test_a_usable_out_dir_still_gets_the_markdown(tmp_path, capsys, fake_docling
     _ingest(src, out)
     assert (out / "a-pdf.md").read_text(encoding="utf-8") == "# a\n"
     assert "Materialized 1 Markdown file(s)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("make, reason", [
+    (lambda p: None, "no such file or directory"),
+    (lambda p: p.symlink_to(p.parent / "gone"), "no such file or directory"),
+    (lambda p: p.mkdir(), "no supported documents"),
+    (lambda p: p.write_text("x"), "no supported documents"),
+], ids=["missing", "dangling-link", "empty-directory", "unsupported-file"])
+def test_a_bad_input_exits_2_before_the_docling_check(tmp_path, make, reason, monkeypatch):
+    """The input is refused the same way with or without the ocr extra: before the install hint."""
+    monkeypatch.setattr(docling_loader, "docling_available", lambda: False)
+    src = tmp_path / "in"
+    make(src)
+    with refusal() as exc:
+        _ingest(src, tmp_path / "out")
+    assert exc.code == 2
+    assert f"--input {src}: {reason}" in exc.err
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs POSIX permissions and a non-root user")
+def test_an_unreadable_input_exits_2(tmp_path, fake_docling):
+    src = tmp_path / "in"
+    src.mkdir()
+    (src / "a.pdf").write_text("x")
+    src.chmod(0)
+    try:
+        with refusal() as exc:
+            _ingest(src, tmp_path / "out")
+    finally:
+        src.chmod(0o700)
+    assert exc.code == 2
+    assert f"--input {src}: permission denied" in exc.err
