@@ -1,0 +1,190 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Compare frozen Claude Code Markdown snapshots and select context for consolidation (#728)."""
+
+from __future__ import annotations
+
+import os
+import stat
+from collections import defaultdict
+from pathlib import Path, PureWindowsPath
+from typing import Literal, TypedDict
+
+from dokimi.digest_entries import listed_entries
+from dokimi.files import InputError, read_json_input
+
+
+class Event(TypedDict, total=False):
+    note: str
+    scope: list[str] | None
+
+
+class PathChanges(TypedDict):
+    added: list[str]
+    modified: list[str]
+    removed: list[str]
+    moved: dict[str, list[str]]
+
+
+class Retention(TypedDict):
+    status: Literal["unchanged", "relocated", "review"]
+    paths: list[str]
+
+
+class Brief(TypedDict):
+    mode: Literal["scoped", "full"]
+    reason: str
+    event: Event | None
+    changed_paths: list[str]
+    missing_paths_for_review: list[str]
+    moved: dict[str, list[str]]
+    notes: dict[str, str]
+    file_count: int
+    payload_bytes: int
+
+
+def _entry_stat(path: Path) -> os.stat_result:
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise InputError(f"{path}: symbolic links and reparse points are not allowed in a snapshot")
+    return info
+
+
+def _reject_link(path: Path) -> bool:
+    _entry_stat(path)
+    return False
+
+
+def read_snapshot(directory: str) -> dict[str, bytes]:
+    """Read regular Markdown files recursively, preserving their original bytes."""
+    if not directory:
+        raise InputError('snapshot "": no directory given')
+    root = Path(directory)
+    try:
+        if not stat.S_ISDIR(_entry_stat(root).st_mode):
+            raise InputError(f"{root}: not a directory")
+        return {
+            path.relative_to(root).as_posix(): data
+            for path in sorted(listed_entries(root, drop=_reject_link))
+            if path.suffix.lower() == ".md" and (data := _read_note(path)) is not None
+        }
+    except OSError as exc:
+        raise InputError(f"cannot read snapshot {root}: {exc}") from exc
+
+
+def _read_note(path: Path) -> bytes | None:
+    mode = _entry_stat(path).st_mode
+    if stat.S_ISDIR(mode):
+        return None
+    if not stat.S_ISREG(mode):
+        raise InputError(f"{path}: expected a regular Markdown file")
+    return path.read_bytes()
+
+
+def _paths(value: object, source: str, snapshot: dict[str, bytes]) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(path, str) for path in value):
+        raise InputError(f"{source}: expected an array of relative paths")
+    for path in value:
+        if path in snapshot:
+            continue  # Literal POSIX filenames can resemble Windows paths.
+        if "\\" in path or "\x00" in path or PureWindowsPath(path).drive or {"", ".", ".."}.intersection(path.split("/")):
+            raise InputError(f"{source}: expected a snapshot-relative path with / separators, got {path!r}")
+    return sorted(set(value))
+
+
+def read_event(path: str, after: dict[str, bytes]) -> Event:
+    value = read_json_input(path, flag="--event")
+    if not isinstance(value, dict):
+        raise InputError(f"--event {path}: expected an object")
+    event: Event = {}
+    if "note" in value:
+        note = value["note"]
+        if not isinstance(note, str):
+            raise InputError(f"--event {path} note: expected a string")
+        try:
+            note.encode("utf-8", errors="strict")
+        except UnicodeEncodeError as exc:
+            raise InputError(f"--event {path} note: expected UTF-8 text") from exc
+        event["note"] = note
+    if "scope" in value:
+        scope = value["scope"]
+        event["scope"] = None if scope is None else _paths(scope, f"--event {path} scope", after)
+    return event
+
+
+def read_protection(path: str, before: dict[str, bytes]) -> list[str]:
+    paths = _paths(read_json_input(path, flag="--protect"), f"--protect {path}", before)
+    if missing := sorted(set(paths) - before.keys()):
+        raise InputError(f"--protect {path}: unknown BEFORE paths {missing!r}")
+    return paths
+
+
+def _paths_by_content(snapshot: dict[str, bytes], paths: list[str]) -> dict[bytes, list[str]]:
+    matches: dict[bytes, list[str]] = defaultdict(list)
+    for path in sorted(paths):
+        matches[snapshot[path]].append(path)
+    return matches
+
+
+def compare(before: dict[str, bytes], after: dict[str, bytes]) -> PathChanges:
+    added = sorted(after.keys() - before.keys())
+    modified = sorted(path for path in before.keys() & after.keys() if before[path] != after[path])
+    removed = sorted(before.keys() - after.keys())
+    destinations = _paths_by_content(after, added + modified)
+    moved = {path: destinations[before[path]] for path in removed if before[path] in destinations}
+    return {"added": added, "modified": modified, "removed": removed, "moved": moved}
+
+
+def retention(before: dict[str, bytes], after: dict[str, bytes], paths: list[str]) -> dict[str, Retention]:
+    matches = _paths_by_content(after, list(after))
+    result: dict[str, Retention] = {}
+    for path in paths:
+        content = before[path]
+        if after.get(path) == content:
+            result[path] = {"status": "unchanged", "paths": [path]}
+        elif content in matches:
+            result[path] = {"status": "relocated", "paths": matches[content]}
+        else:
+            result[path] = {"status": "review", "paths": []}
+    return result
+
+
+def _brief_reason(event: Event | None, after: dict[str, bytes]) -> tuple[Literal["scoped", "full"], str]:
+    if event is None:
+        return "full", "no event supplied"
+    scope = event.get("scope")
+    if scope is None:
+        return "full", "event scope is unknown"
+    if missing := sorted(set(scope) - after.keys()):
+        return "full", f"event scope paths missing from AFTER: {missing!r}"
+    return "scoped", "event scope is available" if scope else "event scope is empty"
+
+
+def build_brief(directory: str, after: dict[str, bytes], changes: PathChanges, event: Event | None) -> Brief:
+    mode, reason = _brief_reason(event, after)
+    changed = sorted(changes["added"] + changes["modified"])
+    if mode == "full":
+        paths = sorted(after)
+    else:
+        scope = event.get("scope") if event else None
+        reused = {path for matches in changes["moved"].values() for path in matches}
+        paths = sorted((set(changed) - reused) | set(scope or ()))
+    notes = {}
+    for path in paths:
+        try:
+            notes[path] = after[path].decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise InputError(f"{Path(directory) / path}: not UTF-8 text") from exc
+    evidence = event.get("note", "") if event else ""
+    return {
+        "mode": mode,
+        "reason": reason,
+        "event": event,
+        "changed_paths": changed,
+        "missing_paths_for_review": changes["removed"],
+        "moved": changes["moved"],
+        "notes": notes,
+        "file_count": len(notes),
+        "payload_bytes": len(evidence.encode("utf-8", errors="strict")) + sum(len(after[path]) for path in paths),
+    }
