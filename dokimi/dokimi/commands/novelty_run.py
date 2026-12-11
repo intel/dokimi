@@ -104,7 +104,8 @@ def stamp(payload: dict, args: argparse.Namespace, measure_result, *, answerer, 
         from dokimi.novelty.client import SpendCapReached
         try:
             payload["judge2"] = regrade(measure_result, judge2, frac=args.judge2_frac,
-                                        seed=args.seed, concurrency=args.concurrency)
+                                        seed=args.seed, concurrency=args.concurrency,
+                                        failed=measure_result.failed_calls)
         except SpendCapReached as exc:  # keep the paid-for result; only the regrade stops
             payload["judge2"] = {"model": judge2.model, "stopped": str(exc)}
             print(f"WARNING second judge stopped: {exc}", file=sys.stderr)

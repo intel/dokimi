@@ -405,6 +405,7 @@ def cmd_novelty_shorten(args: argparse.Namespace) -> None:
     from dokimi.novelty.bundle import entry_point_only
     from dokimi.novelty.retention import error_warning
     from dokimi.novelty.shorten import pick_best
+    from dokimi.commands.novelty_budget import exit_if_calls_failed, failed_calls_note
 
     atoms, spans, saved = load_atoms_record(args.atoms)
     key = parse_answer_key(saved.get("bundle"))  # parsed once at load; the scorer takes the record
@@ -435,9 +436,11 @@ def cmd_novelty_shorten(args: argparse.Namespace) -> None:
             "NOTE lexical-only oracle: contradictions are invisible to it (0.00 measured "
             "contradiction recall), so `knowledge` here is a floor, not a verdict."
         )
+    failed = failed_calls_note(retention_calls=oracle.failed_calls)
     best = pick_best(candidates, require_safe=not args.allow_unsafe)
     if best is None:
         print(no_candidate_line(candidates, scored, atoms))
+        exit_if_calls_failed(failed, None)
         return
     print(
         f"Best safe candidate: {best.strategy} @ {best.budget_frac} → {best.token_frac} tokens, "
@@ -453,6 +456,7 @@ def cmd_novelty_shorten(args: argparse.Namespace) -> None:
             render(spans, best.kept_span_ids, frontmatter=frontmatter), encoding="utf-8", errors="replace"
         )
         print(f"OK Wrote candidate: {args.out}")
+    exit_if_calls_failed(failed, Path(args.out) if args.out else None)
 
 
 def cmd_novelty_view(args: argparse.Namespace) -> None:
