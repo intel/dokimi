@@ -27,7 +27,7 @@ def _is_dir(entry: os.DirEntry[str]) -> bool:
 
 
 def _entries(directory: Path) -> list[tuple[str, bool]]:
-    """The names in ``directory``, each with whether it is a directory as its entry says (no ``stat``, as ``glob``)."""
+    """The names in ``directory``, each with whether it is a directory as the listing gives the kind where the filesystem supplies it."""
     try:
         with os.scandir(directory) as it:
             return [(entry.name, _is_dir(entry)) for entry in it]
