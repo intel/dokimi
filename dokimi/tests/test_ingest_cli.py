@@ -93,3 +93,20 @@ def test_an_unreadable_input_exits_2(tmp_path, fake_docling):
         src.chmod(0o700)
     assert exc.code == 2
     assert f"--input {src}: permission denied" in exc.err
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs POSIX permissions and a non-root user")
+def test_an_input_under_a_parent_that_cannot_be_searched_exits_2(tmp_path, fake_docling):
+    """Review of #1899: `Path.exists()` raises there on Python 3.13 (a traceback, exit 5) and says "missing" on 3.14."""
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    src = locked / "a.pdf"
+    src.write_text("x")
+    locked.chmod(0)
+    try:
+        with refusal() as exc:
+            _ingest(src, tmp_path / "out")
+    finally:
+        locked.chmod(0o700)
+    assert exc.code == 2
+    assert f"--input {src}: permission denied" in exc.err
