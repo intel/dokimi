@@ -563,3 +563,38 @@ def test_baseline_reads_no_listed_eval_out_of_its_run_directory(offline, monkeyp
 
     assert exit_.value.code == 2
     assert "points to run r1, and no eval artifact under the runs root" in capsys.readouterr().err
+
+
+def test_benchmark_run_checks_its_doc_source_before_the_run_directory_makes_it(offline, monkeypatch, capsys):
+    """`--doc-source local:<runs root>/<name>` names the run directory about to open: the missing source is refused
+    (exit 2), as on main, before the run directory would make it exist."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "src")
+    with pytest.raises(SystemExit) as exit_:
+        _benchmark(monkeypatch, "run", "--library", "first", "--questions-from", "q.json", "--out-dir", "work",
+                   "--name", "nightly", "--doc-source", "local:runs/nightly")
+
+    assert exit_.value.code == 2
+    assert "doc source path does not exist: local:runs/nightly" in capsys.readouterr().err
+    assert not (offline / "runs").exists() and not (offline / "work").exists()
+
+
+def test_benchmark_batch_fails_a_library_whose_doc_source_is_the_run_directory(offline, monkeypatch, capsys):
+    """In a batch, a library whose missing source is the run directory fails alone with the source error, unrun,
+    and the batch goes on with the next library."""
+    (offline / "src.yaml").write_text("products:\n  first:\n    name: First\n    description: d\n"
+                                      "    doc_sources: ['local:runs/nightly']\n"
+                                      "  second:\n    name: Second\n    description: d\n", encoding="utf-8")
+    monkeypatch.setenv("DOKIMI_RUN_ID", "src")
+    monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "_read_question_inputs", lambda self: None)
+    monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "_questions_step",
+                        lambda self, personas, reused, results: (list(TWO), False))
+    with pytest.raises(SystemExit) as exit_:
+        _main(monkeypatch, "benchmark", "batch", "--registry", "src.yaml", "--out-dir", "work", "--name", "nightly")
+
+    assert exit_.value.code == 1
+    _, plan, result = _ended(offline / "runs" / "nightly")
+    task = {c["cell_id"]: c["task"] for c in plan["cells"]}
+    status = {(task[c["cell_id"]], c["status"]) for c in result["cells"]}
+    assert status == {("first", "infra_error"), ("second", "inconclusive")}
+    assert "doc source path does not exist: local:runs/nightly" in capsys.readouterr().err
+    assert not (offline / "work" / "first_final").exists() and (offline / "work" / "second_final").is_dir()

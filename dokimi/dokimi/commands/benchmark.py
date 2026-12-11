@@ -475,6 +475,20 @@ def _target(entry, args: argparse.Namespace, questions_from=None):
     return Target(entry.key, _resolved_benchmark_plan(entry, args)["doc_source"], questions_from)
 
 
+def _source_problems(targets: list) -> dict[str, InputError]:
+    """Each target's missing ``local:``/``okf:`` doc source (#1477), by key, checked before the run directory opens:
+    a source that names it would exist by the time the pipeline checks."""
+    from dokimi.mcp.factory import require_local_doc_source
+
+    problems = {}
+    for target in targets:
+        try:
+            require_local_doc_source(target.doc_source)
+        except InputError as exc:
+            problems[target.key] = exc
+    return problems
+
+
 def cmd_benchmark_run(args: argparse.Namespace) -> None:
     """Run full evaluation pipeline for a single registered library, in a run directory."""
     from dokimi.commands.pipeline_run import refuse_out_dir_in_a_run
@@ -500,7 +514,10 @@ def cmd_benchmark_run(args: argparse.Namespace) -> None:
         refuse_out_dir_in_a_run(output_dir if n_runs == 1 else f"{output_dir}_run{i}",
                                 getattr(args, "run_name", None))
 
-    with _benchmark_run(args, [_target(entry, args, questions_from)], reps=n_runs) as cells:
+    target = _target(entry, args, questions_from)
+    for problem in _source_problems([target]).values():
+        raise problem
+    with _benchmark_run(args, [target], reps=n_runs) as cells:
         if n_runs == 1:
             cell = cells.new_cell()
             with cells.measure(cell, entry.key):
@@ -574,8 +591,10 @@ def cmd_benchmark_batch(args: argparse.Namespace) -> None:
                                 getattr(args, "run_name", None))
 
     print(f"Batch run: {len(entries)} libraries → {args.output_dir}")
-    with _benchmark_run(args, [_target(entry, args) for entry in entries]) as cells:
-        results, failed = _run_entries(entries, args, registry, cells)
+    targets = [_target(entry, args) for entry in entries]
+    problems = _source_problems(targets)
+    with _benchmark_run(args, targets) as cells:
+        results, failed = _run_entries(entries, args, registry, cells, problems)
 
         # Summary
         print(f"\n{'─'*50}")
@@ -589,9 +608,11 @@ def cmd_benchmark_batch(args: argparse.Namespace) -> None:
             sys.exit(EXIT_FAILURE)
 
 
-def _run_entries(entries: list, args: argparse.Namespace, registry, cells) -> tuple[list, list]:
+def _run_entries(entries: list, args: argparse.Namespace, registry, cells,
+                 problems: dict[str, InputError] | None = None) -> tuple[list, list]:
     """Each library in ``<key>/`` of the run directory; a failed one is recorded and the batch goes on,
-    unless --fail-fast. Returns the results and the failures."""
+    unless --fail-fast. A library in ``problems`` (:func:`_source_problems`) fails with its error, unrun.
+    Returns the results and the failures."""
     results = []
     failed = []
     for entry in entries:
@@ -599,6 +620,8 @@ def _run_entries(entries: list, args: argparse.Namespace, registry, cells) -> tu
         cell = cells.new_cell(entry.key)
         try:
             with cells.measure(cell, entry.key):
+                if (problem := (problems or {}).get(entry.key)) is not None:
+                    raise problem
                 r = _run_single_library(entry, output_dir=output_dir, force_regen=getattr(args, "force_regen", False),
                                         cell=cell, **_library_kwargs(args, registry))
             results.append(r)
