@@ -241,7 +241,7 @@ def _with_draws(configs: List[JudgeConfig]) -> List[JudgeConfig]:
     answer_seen: Counter = Counter()
     ask_seen: Counter = Counter()
     for config in configs:
-        sampling = (config.provider, _cache_model(config), config.temperature, config.seed)
+        sampling = (canonical_provider(config.provider), _cache_model(config), config.temperature, config.seed)
         config.draw, config.ask_draw = answer_seen[(config.role, *sampling)], ask_seen[sampling]
         answer_seen[(config.role, *sampling)] += 1
         ask_seen[sampling] += 1

@@ -73,6 +73,16 @@ def test_two_spellings_of_one_openrouter_route_are_two_samples(provider_calls, c
     assert len(provider_calls.calls) == 2
 
 
+def test_two_aliases_of_one_provider_are_two_samples(provider_calls, cache_dir):
+    # google and gemini both name google-vertex, and the cache key holds no provider: one request.
+    aliases = [JudgeConfig(role="technical_expert", model="gemini-2.5-pro", provider=p) for p in ("google", "gemini")]
+    provider_calls.push(_reply(40), _reply(80))
+    panel = JudgePanel(judges=aliases, concurrency=1)
+    assert [j.draw for j in panel.judges] == [0, 1]
+    assert _aggregates(panel) == [40.0, 80.0]
+    assert len(provider_calls.calls) == 2
+
+
 _ANSWERS = [{
     "question_id": "q0", "question_text": "How?",
     "with_docs": {"answer": "Use parallel_for.", "retrieved_docs": [], "doc_source": "context7"},
