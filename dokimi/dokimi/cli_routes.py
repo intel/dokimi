@@ -205,6 +205,8 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("data", "import", "docling"), FREE),
     Leaf(("tools", "preference"), PAID),
     Leaf(("memory", "lint"), FREE),
+    Leaf(("memory", "brief"), FREE),
+    Leaf(("memory", "diff"), FREE),
     Leaf(("trace", "inspect"), FREE),
     Leaf(("trace", "consistency"), FREE),
     Leaf(("trace", "prefilter"), FREE),
