@@ -61,8 +61,8 @@ def open_run(root: Path | str, name: str | None = None, out_dir: Path | str | No
             written (a full disk). A filesystem error or a stop in that first write leaves nothing
             behind: ``run.json`` and a directory made here are removed, so the same name or output
             directory can be retried. A record ``save_artifact`` refuses (a malformed ``DOKIMI_RUN_ID``
-            in library use) is kept at ``run.json.rejected``, as its error says, and stays in the
-            directory.
+            in library use) is kept in the directory when possible, usually at ``run.json.rejected``.
+            Its error reports the location or the failure to preserve it.
     """
     if name is not None and not is_run_id(name):
         raise InputError(f"run name {name!r}: 1-128 letters, digits, '.', '_' or '-', starting with a "

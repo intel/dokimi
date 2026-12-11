@@ -552,9 +552,39 @@ def test_malformed_run_id_diagnosis_survives_rejection_storage_failure(tmp_path,
         raise PermissionError("cannot create recovery file")
 
     monkeypatch.setattr(tempfile, "NamedTemporaryFile", no_recovery_file)
-    with pytest.raises(InputError, match=r"(?s)DOKIMI_RUN_ID.*payload could not be kept"):
+    with pytest.raises(InputError, match=r"(?s)DOKIMI_RUN_ID.*payload could not be kept") as error:
         save_artifact("answers", {"answers": [{"question_id": "q1"}]}, target)
+    assert "cannot create recovery file" in str(error.value)
     assert not target.exists()
+
+
+@pytest.mark.parametrize("blocked_name", [".dokimi-rejections.lock", "answers.json.rejected"])
+@pytest.mark.parametrize("bad_run_id", [False, True])
+def test_a_rejected_save_keeps_unique_recovery_files(tmp_path, monkeypatch, blocked_name, bad_run_id):
+    target = tmp_path / "answers.json"
+    blocked = tmp_path / blocked_name
+    blocked.mkdir()
+    if bad_run_id:
+        monkeypatch.setenv("DOKIMI_RUN_ID", "bad id!")
+    error_type = InputError if bad_run_id else ArtifactValidationError
+    diagnosis = "DOKIMI_RUN_ID" if bad_run_id else "question_id"
+    recovered = set()
+
+    for question in ("first paid answer", "second paid answer"):
+        payload = [{"question_text": question}]
+        with pytest.raises(error_type, match=diagnosis) as error:
+            save_artifact("answers", {"answers": payload}, target)
+        recovery, = set(tmp_path.glob(".dokimi-rejected-*.rejected")) - recovered
+        assert f"payload kept at {recovery}" in str(error.value)
+        assert json.loads(recovery.read_bytes())["answers"] == payload
+        recovered.add(recovery)
+
+    assert not target.exists()
+    assert blocked.is_dir()
+    blocked.rmdir()
+    monkeypatch.delenv("DOKIMI_RUN_ID", raising=False)
+    save_artifact("answers", {"answers": [{"question_id": "q1"}]}, target)
+    assert set(tmp_path.glob(".dokimi-rejected-*.rejected")) == recovered
 
 
 def test_later_rejection_survives_cleanup_after_an_overlapping_save(tmp_path, monkeypatch):

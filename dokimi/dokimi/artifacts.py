@@ -48,6 +48,7 @@ import os
 import re
 import secrets
 import stat
+import tempfile
 import threading
 from collections import Counter
 from collections.abc import Iterator
@@ -317,14 +318,16 @@ def save_artifact(kind: str, data: dict, path: Path | str, *, ensure_ascii: bool
       is written, since ``runs`` would list the file as a finished run.
     - The payload is validated first. :class:`ArtifactValidationError` means nothing was
       written at ``path`` (a file already there is untouched); the rejected payload is kept
-      at ``<name>.rejected`` so a paid run is not lost to a schema problem. A later
+      at ``<name>.rejected`` so a paid run is not lost to a schema problem. If that sidecar
+      cannot be written, Dokimi attempts to keep the payload in a unique recovery file
+      in the same directory and reports where it was saved or why it could not be kept. A later
       successful save removes that sibling when it existed at the start of publication.
       A rejection that arrives during publication survives cleanup. Writers coordinate through
       the persistent ``.dokimi-rejections.lock`` in the output directory. If cleanup fails,
       the valid save still stands and a warning is logged.
       :class:`~dokimi.files.InputError` means ``DOKIMI_RUN_ID`` is malformed
       (``cli.main`` refuses it before a command runs): nothing is written at ``path`` and the payload
-      is kept at ``<name>.rejected`` the same way. ``KeyError`` means ``kind`` is not registered in
+      goes through the same rejection handling. ``KeyError`` means ``kind`` is not registered in
       :data:`SCHEMA_VERSIONS`.
     - A new or plain file is written atomically (a random-named ``.tmp`` sibling, then
       ``os.replace``, through :func:`~dokimi.atomic_write.write_bytes_in_place_or_atomic`), so a
@@ -386,8 +389,28 @@ def _rejection_diagnostic(rejected: Path, data: bytes) -> str:
         with _rejection_lock(rejected.parent):
             rejected.write_bytes(data)
     except OSError as exc:
-        return f"the payload could not be kept at {rejected}: {exc}"
+        try:
+            kept = _write_rejection_recovery_file(rejected.parent, data)
+        except OSError as fallback:
+            return f"the payload could not be kept at {rejected} ({exc}). Recovery file failed ({fallback})"
+        return f"payload kept at {kept} (could not use {rejected}: {exc})"
     return f"payload kept at {rejected}"
+
+
+def _write_rejection_recovery_file(directory: Path, data: bytes) -> Path:
+    handle = tempfile.NamedTemporaryFile(mode="wb", prefix=".dokimi-rejected-", suffix=".rejected",
+                                         dir=directory, delete=False)
+    path = Path(handle.name)
+    try:
+        with handle:
+            handle.write(data)
+    except OSError:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as cleanup:
+            logger.warning("could not remove incomplete recovery file %s: %s", path, cleanup)
+        raise
+    return path
 
 
 @contextmanager
