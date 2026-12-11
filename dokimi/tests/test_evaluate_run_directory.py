@@ -535,3 +535,31 @@ def test_a_batch_library_key_of_dot_segments_is_refused(offline, monkeypatch, ca
     assert exit_.value.code == 2
     assert f"target {key!r} would write to {key}/, which is not a directory of the run's own" in capsys.readouterr().err
     assert not (offline / "runs").exists() and not (offline / "work").exists()
+
+
+@pytest.mark.parametrize("listed", ["../outside.json", "ABSOLUTE"])
+def test_baseline_reads_no_listed_eval_out_of_its_run_directory(offline, monkeypatch, capsys, listed):
+    """A run.json that lists its eval at `..` or an absolute path (an edited or foreign record) is no say: with
+    no eval of the run's id under the runs root, `baseline:NAME` refuses (exit 2) instead of comparing against
+    that file, which carries another run's scores."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "r1")
+    _evaluate(monkeypatch)
+    run_dir = offline / "runs" / "r1"
+    outside = offline / "runs" / "outside.json"
+    eval_ = json.loads((run_dir / "eval.v1.json").read_text(encoding="utf-8"))
+    outside.write_text(json.dumps({**eval_, "run_id": "other"}), encoding="utf-8")
+    (run_dir / "eval.v1.json").unlink()
+    record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    for artifact in record["artifacts"]:
+        if artifact["kind"] == "eval":
+            artifact["path"] = str(outside) if listed == "ABSOLUTE" else listed
+    (run_dir / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    _main(monkeypatch, "runs", "baseline", "save", "main", "r1")
+    capsys.readouterr()
+
+    monkeypatch.setenv("DOKIMI_RUN_ID", "r2")
+    with pytest.raises(SystemExit) as exit_:
+        _main(monkeypatch, "baseline", "compare", "--baseline", "baseline:main", "--eval", "work/eval/lib.json")
+
+    assert exit_.value.code == 2
+    assert "points to run r1, and no eval artifact under the runs root" in capsys.readouterr().err

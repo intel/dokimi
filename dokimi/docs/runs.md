@@ -336,6 +336,8 @@ $ python cli.py arms plugin-delta --baseline baseline:main --plugin-json results
   files in `--out-dir` too, under the root by default ([run-directories.md](run-directories.md#evaluate-and-benchmark)).
   The listed file wins over every unlisted one with the same run id, also one that differs
   from it, and those are not named: the run's `run.json` says which file is its result.
+  A listed file out of the run's directory (a `..` or absolute path), or one that does not
+  carry the run id, is not read: the command exits 2 as without a listing.
 - A value without the prefix is a path, as before; a file whose name starts with
   `baseline:` is given as `./baseline:...`.
 - A run id (`--baseline RUN`, the registry's `RUN|baseline:NAME|FILE`) is not read yet.
