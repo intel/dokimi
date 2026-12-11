@@ -520,8 +520,8 @@ def cmd_benchmark_run(args: argparse.Namespace) -> None:
         refuse_out_dir_in_a_run(where, getattr(args, "run_name", None))
 
     target = _target(entry, args, questions_from, questions_file)
-    for problem in _source_problems([target]).values():
-        raise problem
+    for refused in _source_problems([target]).values():
+        raise refused
     with _benchmark_run(args, [target], reps=n_runs) as cells:
         if n_runs == 1:
             cell = cells.new_cell()
