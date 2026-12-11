@@ -99,7 +99,8 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
         raise InputError(str(exc)) from exc
 
     # the file the run answers: --questions, or the golden set of --questions-root the pipeline found
-    questions = pipeline.custom_questions_path if args.custom_questions or pipeline.golden_pinned else None
+    golden = getattr(pipeline, "golden_pinned", False)  # a stand-in pipeline (tests) may not have it
+    questions = getattr(pipeline, "custom_questions_path", None) if args.custom_questions or golden else None
     target = pipeline_run.Target(args.product, getattr(args, "doc_source", "context7"),
                                  str(questions) if questions else None, questions)
     with open_run(runs_root().path, name=getattr(args, "run_name", None)) as run:
