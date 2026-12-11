@@ -39,7 +39,6 @@ report summary | inputs | truncated-json | exit 0, nothing on stderr
 catalog repair-receipt | * | unreached | needs a `catalog check --format json` report as its input
 catalog routing | * | unreached | needs --queries-by-skill and --out together, and a queries file of the right shape
 catalog routing-compare | * | unreached | both operands must be saved routing results
-data import docling | * | unreached | without docling: needs the ocr extra
 delivery scan | * | unreached | needs --manifest and --tasks together, and files of the right shape
 eval personas discover | * | unreached | needs --repo or --description
 eval score ragas | * | unreached | without ragas: needs the ragas extra
