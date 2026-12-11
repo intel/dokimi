@@ -209,18 +209,17 @@ def _all_is_aliased(tree: ast.AST) -> bool:
     return False
 
 
-def _inert_nodes(node: ast.AST, aliased: bool = False) -> Iterator[ast.AST]:
-    """Values no test can tell from their mutants: ``flush=`` of a log call or ``print``, what is assigned to ``__all__`` (``+=`` unless ``aliased``)."""
+def _inert_nodes(node: ast.AST, aliased: bool = False, module: bool = True) -> Iterator[ast.AST]:
+    """Values no test can tell from their mutants: ``flush=`` of a log call or ``print``, what a module-level (``module``) assignment gives ``__all__`` (``+=`` unless ``aliased``)."""
     if isinstance(node, ast.Call) and _is_log_call(node):
         for keyword in node.keywords:
             if keyword.arg == "flush":
                 yield keyword.value
-    elif isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
+    elif module and isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
         yield node.value
-    elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "__all__":
-        if node.value is not None:
-            yield node.value
-    elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and node.target.id == "__all__" and not aliased:
+    elif module and isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "__all__" and node.value:
+        yield node.value
+    elif module and isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and node.target.id == "__all__" and not aliased:
         yield node.value
 
 
@@ -290,11 +289,12 @@ def mutants_for(path: str, src: str, lines: set[int]) -> list[Mutant]:
     skip = _docstring_lines(tree)
     out: list[Mutant] = []
     aliased = _all_is_aliased(tree)
+    nested = {id(n) for d in ast.walk(tree) if isinstance(d, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for n in ast.walk(d)}
     for node in ast.walk(tree):
         if isinstance(node, ast.comprehension):  # a comprehension has no line of its own; its filters do
             for condition in node.ifs:
                 condition._is_filter = True  # type: ignore[attr-defined]
-        for inert in _inert_nodes(node, aliased):
+        for inert in _inert_nodes(node, aliased, id(node) not in nested):
             if isinstance(inert, (ast.Constant, ast.Tuple, ast.List, ast.Set)):
                 inert._inert = True  # type: ignore[union-attr]
     for node in ast.walk(tree):

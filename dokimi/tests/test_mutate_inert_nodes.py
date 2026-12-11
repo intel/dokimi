@@ -73,3 +73,10 @@ def test_a_collection_assigned_to_another_name_still_loses_an_element() -> None:
     assert _after('ALL = ["a", "b"]\n', "drop-element") == {'ALL = ["b"]', 'ALL = ["a"]'}
     assert _after('__all__ = sorted(["a", "b"])\n', "drop-element") == {'__all__ = sorted(["b"])', '__all__ = sorted(["a"])'}
     assert _after('x.__all__ = ["a", "b"]\n', "drop-element") == {'x.__all__ = ["b"]', 'x.__all__ = ["a"]'}
+
+
+@pytest.mark.parametrize("src", ['def f():\n    __all__ = ["a", "b"]\n    return __all__\n', 'class C:\n    __all__: list = ["a", "b"]\n'])
+def test_a_list_named_all_inside_a_function_or_class_still_loses_an_element(src: str) -> None:
+    assert len(_after(src, "drop-element")) == 2
+    assert _after('if X:\n    __all__ = ["a", "b"]\n', "drop-element") == set()
+    assert _after("def f():\n    print(x, flush=True)\n", "flip-bool") == set()
