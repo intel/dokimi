@@ -155,11 +155,11 @@ class TaskSpec:
                 upload of what cannot be told from nothing would start the task without its files.
         """
         env = self.path / "environment"
-        if self.docker_image is None or any((env / n).exists() for n in ("Dockerfile", "docker-compose.yaml")):
-            return None
-        if not env.is_dir():
+        if self.docker_image is None:
             return None
         try:
+            if any((env / n).exists() for n in ("Dockerfile", "docker-compose.yaml")) or not env.is_dir():
+                return None
             return env if any(env.iterdir()) else None
         except OSError as exc:
             from dokimi.digest_entries import unlistable_message
