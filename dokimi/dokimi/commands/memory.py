@@ -6,8 +6,10 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dokimi.exit_codes import EXIT_FAILURE
@@ -15,6 +17,37 @@ from dokimi.files import InputError
 
 if TYPE_CHECKING:
     from dokimi.memory.snapshots import PathChanges, Retention
+
+
+def _located(store_dir: str, name: str) -> str:
+    """``name`` (a path in the store) as a path from the working directory where the store is under it, else absolute."""
+    # a ``..`` after a symlink names the link target's parent, which only the filesystem knows (abspath folds it textually)
+    root = Path(os.path.realpath(store_dir) if ".." in Path(store_dir).parts else os.path.abspath(store_dir))
+    try:
+        root = root.relative_to(Path.cwd())
+    except ValueError:
+        pass
+    return (root / name).as_posix()
+
+
+def _subjects(doc: dict, verdict: str | None, warn_gated: bool, store_dir: str) -> list[dict]:
+    """One subject per memory file with a finding, named by its path in the store, at its findings' file and line.
+
+    A finding's ``file`` is that path under ``store_dir`` (relative to the working directory when the store is
+    inside it, else absolute), so an annotation lands on the file in a checkout and never depends on the directory
+    it is rendered from.
+
+    ``fail`` is an ``error`` finding, ``warn`` one too under ``--fail-on warn`` (the gate counts it) and a ``warn``
+    otherwise, ``note`` an ``info``. The subject's verdict is the run's: ``pass`` only when the gate passed.
+    """
+    from dokimi import cli_output
+
+    level = {"fail": "error", "warn": "error" if warn_gated else "warn", "note": "info"}
+    by_file: dict[str, list[dict]] = {}
+    for f in doc["findings"]:
+        by_file.setdefault(f["file"], []).append(
+            cli_output.finding(level[f["severity"]], f["rule"], f["message"], _located(store_dir, f["file"]), f["line"]))
+    return [{"subject": name, "verdict": verdict, "findings": found} for name, found in by_file.items()]
 
 
 def cmd_memory_lint(args: argparse.Namespace) -> None:
@@ -31,8 +64,9 @@ def cmd_memory_lint(args: argparse.Namespace) -> None:
     bad = doc["counts"]["fail"] or (args.fail_on == "warn" and doc["counts"]["warn"])
     if args.json:
         reason = f"{doc['counts']['fail']} fail, {doc['counts']['warn']} warn under --fail-on {args.fail_on}" if bad else None
+        verdict = None if bad else "pass"
         cli_output.emit_leaf("memory lint", doc, status="failed" if bad else "complete", reason=reason,
-                             verdict=None if bad else "pass")
+                             verdict=verdict, subjects=_subjects(doc, verdict, args.fail_on == "warn", args.memory_dir))
     else:
         print(render_text(doc))
     if bad:
