@@ -88,6 +88,8 @@ def _problems(command: str) -> list[str]:
         problems += found
         reached_any = reached_any or reached
     unreached = rows.get((command, "*", "unreached"))
+    if unreached and unreached[1] != "on":
+        unreached = None  # an inactive row (an extra now installed, another interpreter) is no exemption
     if reached_any and unreached:
         problems.append(f"{command} | * | unreached: a path parameter is reached now, delete the row")
     if not reached_any and not unreached:
@@ -194,6 +196,25 @@ def test_a_row_for_the_other_side_of_python_3_14_is_off(tmp_path):
                     encoding="utf-8")
     gates = {row[0]: row[4] for row in faults.load_allowlist(path)}
     assert sorted(gates.values()) == ["off", "on", "on"] and gates["e"] == "on" and gates["a"] != gates["c"]
+
+
+def test_a_without_row_is_off_once_its_module_imports(tmp_path):
+    """A `without <module>:` row (an optional extra) applies only while the module cannot be imported, so the
+    newest-deps run that installs the extra holds the command to the contract instead of failing on a stale row."""
+    path = tmp_path / "rows.txt"
+    path.write_text("a | * | unreached | without json: x\nb | * | unreached | without no_such_module_xyz: y\n"
+                    "c | * | unreached | needs json: z\n", encoding="utf-8")
+    gates = {row[0]: row[4] for row in faults.load_allowlist(path)}
+    assert gates == {"a": "off", "b": "on", "c": "on"}
+
+
+def test_the_extra_rows_follow_whether_the_extra_is_installed():
+    """The ragas and ocr rows are on exactly when their extra is missing (the locked PR run), off when installed."""
+    import importlib.util
+
+    gates = {c: gate for c, name, _f, _r, gate in ROWS if name == "*"}
+    assert gates["eval score ragas"] == ("off" if importlib.util.find_spec("ragas") else "on")
+    assert gates["data import docling"] == ("off" if importlib.util.find_spec("docling") else "on")
 
 
 def test_eval_score_reference_is_held_to_the_contract():
