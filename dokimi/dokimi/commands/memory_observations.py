@@ -79,14 +79,14 @@ def cmd_probe(args: Namespace) -> None:
 
 def register(sub: _SubParsersAction[ArgumentParser]) -> None:
     usage = sub.add_parser("usage", help="Count observed reads and injections from Claude Code session logs.")
-    usage.add_argument("snapshot", help="Claude Code memory snapshot")
+    usage.add_argument("snapshot", help="Claude Code memory snapshot directory")
     usage.add_argument("logs", nargs="+", help="Claude Code JSONL session log paths")
     usage.add_argument("--memory-root", help="Original absolute memory directory when the snapshot was copied")
     usage.add_argument("--json", action="store_true", help="Print cli_output.v1 with the report under data")
     usage.set_defaults(func=cmd_usage, cli_kind="memory usage", emits_cli_output=True)
 
     ground = sub.add_parser("ground", help="Check explicitly recorded file, commit and GitHub references.")
-    ground.add_argument("snapshot", help="Claude Code memory snapshot")
+    ground.add_argument("snapshot", help="Claude Code memory snapshot directory")
     ground.add_argument("--repo", type=Path, help="Local Git checkout whose HEAD is the file reference")
     ground.add_argument("--gh", action="store_true", help="Look up explicit GitHub issue and PR URLs via gh")
     ground.add_argument("--json", action="store_true", help="Print cli_output.v1 with the report under data")
