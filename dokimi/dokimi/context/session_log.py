@@ -58,6 +58,8 @@ class Event:
     paths: tuple[str, ...] = ()  # file paths a tool call named
     timestamp: str = field(default="", compare=False)  # the record's ISO time, when it has one
     uuid: str = field(default="", compare=False)  # the record's id: a resumed log repeats it
+    tool_name: str = field(default="", compare=False)
+    tool_id: str = field(default="", compare=False)
 
 
 @dataclass
@@ -69,9 +71,10 @@ class Session:
     errors: list[str] = field(default_factory=list)
     errors_dropped: int = 0  # problems past the limit on ``errors``: counted, not listed
     sidechain_only: bool = False  # every prompt and tool record is a subagent's: a transcript without its session
+    record_ids: set[str] = field(default_factory=set, compare=False)  # includes records without projected events
 
 
-def read_session(path: Path) -> Session:
+def read_session(path: Path, *, memory_signals: bool = False) -> Session:
     try:
         refuse_device(path)
         raw = path.read_text(encoding="utf-8-sig", errors="replace")
@@ -79,8 +82,8 @@ def read_session(path: Path) -> Session:
         raise SessionError(str(exc)) from exc
     except OSError as exc:
         raise SessionError(f"cannot read {path}: {exc}") from exc
-    session = parse_session(raw, str(path))
-    if not session.events:
+    session = parse_session(raw, str(path), memory_signals=memory_signals)
+    if not session.events and not session.record_ids:
         raise SessionError(f"{path}: no prompt and no tool call; is it a Claude Code session log?")
     return session
 
@@ -97,10 +100,10 @@ def subagent_files(path: Path) -> list[Path]:
         raise SessionError(f"cannot read {directory}: {exc}") from exc
 
 
-def read_session_tree(path: Path) -> Session:
+def read_session_tree(path: Path, *, memory_signals: bool = False) -> Session:
     """A session log with its subagents' transcripts folded in, in time order: their tool calls are the agent acting.
     A ``subagents`` directory that cannot be listed is an error of the session, as an unreadable transcript is."""
-    session = read_session(path)
+    session = read_session(path, memory_signals=memory_signals)
     try:
         subagents = subagent_files(path)
     except SessionError as exc:
@@ -108,7 +111,13 @@ def read_session_tree(path: Path) -> Session:
         subagents = []
     for sub in subagents:
         try:
-            session.events.extend(read_session(sub).events)
+            child = read_session(sub, memory_signals=memory_signals)
+            session.events.extend(child.events)
+            if memory_signals:
+                session.record_ids.update(child.record_ids)
+                for error in child.errors:
+                    add_error(session, error)
+                session.errors_dropped += child.errors_dropped
         except SessionError as exc:
             add_error(session, str(exc))
     session.events[:] = in_time_order(session.events)
@@ -126,7 +135,7 @@ def merge_repeats(sessions: list[Session]) -> tuple[list[Session], list[str]]:
     root = list(range(len(sessions)))
     owner: dict[str, int] = {}
     for i, session in enumerate(sessions):
-        for uuid in {e.uuid for e in session.events if e.uuid}:
+        for uuid in session.record_ids | {e.uuid for e in session.events if e.uuid}:
             a, b = _root(root, owner.setdefault(uuid, i)), _root(root, i)
             root[max(a, b)] = min(a, b)
     groups: dict[int, list[Session]] = {}
@@ -135,12 +144,14 @@ def merge_repeats(sessions: list[Session]) -> tuple[list[Session], list[str]]:
     merged, notes = [], []
     for first, *rest in groups.values():
         events, seen = list(first.events), {e.uuid for e in first.events}
+        record_ids = first.record_ids.copy()
         for session in rest:
             events += [e for e in session.events if not e.uuid or e.uuid not in seen]
             seen |= {e.uuid for e in session.events}
+            record_ids.update(session.record_ids)
             notes.append(f"{session.name}: repeats records of {first.name} (a resumed or forked session); read as one")
         errors = [e for s in (first, *rest) for e in s.errors]  # #938: a merged log's skipped records still count
-        merged.append(Session(first.name, in_time_order(events), errors) if rest else first)
+        merged.append(Session(first.name, in_time_order(events), errors, record_ids=record_ids) if rest else first)
     return merged, notes
 
 
@@ -150,7 +161,7 @@ def _root(root: list[int], i: int) -> int:
     return i
 
 
-def parse_session(raw: str, name: str = "") -> Session:
+def parse_session(raw: str, name: str = "", *, memory_signals: bool = False) -> Session:
     session = Session(name=name)
     turns = sidechain = 0
     for n, line in enumerate(raw.split("\n"), 1):  # not splitlines(): it breaks at a raw U+2028
@@ -165,6 +176,8 @@ def parse_session(raw: str, name: str = "") -> Session:
             add_error(session, f"line {n}: not a JSON object")
             continue
         problem = _shape_problem(rec)
+        if memory_signals and problem is None:
+            problem = _result_problem(rec)
         if problem:
             add_error(session, f"line {n}: {problem}")
             continue
@@ -172,7 +185,12 @@ def parse_session(raw: str, name: str = "") -> Session:
             turns += 1
             sidechain += bool(rec.get("isSidechain"))
         stamp, uuid = (v if isinstance(v, str) else "" for v in (rec.get("timestamp"), rec.get("uuid")))
-        session.events.extend(replace(e, timestamp=stamp, uuid=uuid) if stamp or uuid else e for e in _events_of(rec))
+        if memory_signals and uuid and rec.get("type") in ("user", "assistant", "system", "attachment"):
+            session.record_ids.add(uuid)
+        events = _events_of(rec)
+        if memory_signals:
+            events.extend(_memory_events(rec))
+        session.events.extend(replace(e, timestamp=stamp, uuid=uuid) if stamp or uuid else e for e in events)
     session.sidechain_only = turns > 0 and sidechain == turns
     return session
 
@@ -217,7 +235,7 @@ def _events_of(rec: dict[str, Any]) -> list[Event]:
         text = prompt_text(_text_of(content))
         return [Event("prompt", text)] if text else []
     if rec.get("type") == "assistant" and isinstance(content, list):
-        return [tool_event(b.get("input"), b.get("name")) for b in content
+        return [tool_event(b.get("input"), b.get("name"), b.get("id")) for b in content
                 if isinstance(b, dict) and b.get("type") == "tool_use"]
     return []
 
@@ -231,7 +249,7 @@ def _text_of(content: Any) -> str:
     return ""
 
 
-def tool_event(tool_input: Any, name: Any = None) -> Event:
+def tool_event(tool_input: Any, name: Any = None, tool_id: Any = None) -> Event:
     args = tool_input if isinstance(tool_input, dict) else {}
     subagent = isinstance(name, str) and name in _SUBAGENT_TOOLS
     dropped = _CONTENT_KEYS | {"prompt"} if subagent else _CONTENT_KEYS
@@ -239,4 +257,40 @@ def tool_event(tool_input: Any, name: Any = None) -> Event:
     raw_command = args.get("command")
     command = raw_command if isinstance(raw_command, str) else ""
     paths = tuple(args[k] for k in _PATH_KEYS if isinstance(args.get(k), str))
-    return Event("tool", " ".join(strings), command=command, paths=paths)
+    return Event("tool", " ".join(strings), command=command, paths=paths,
+                 tool_name=name if isinstance(name, str) else "", tool_id=tool_id if isinstance(tool_id, str) else "")
+
+
+def _memory_events(rec: dict[str, Any]) -> list[Event]:
+    """Preserve explicit injection paths and successful result IDs for memory usage."""
+    attachment = rec.get("attachment")
+    if rec.get("type") == "attachment" and isinstance(attachment, dict):
+        paths = _injected_paths(attachment)
+        if paths:
+            return [Event("memory_injection", "", paths=paths)]
+    return [Event("tool_success", "", tool_id=block["tool_use_id"]) for block in _tool_results(rec)
+            if isinstance(block.get("tool_use_id"), str) and block.get("is_error", False) is False]
+
+
+def _injected_paths(attachment: dict[str, Any]) -> tuple[str, ...]:
+    kind = attachment.get("type")
+    if kind == "nested_memory" and isinstance(path := attachment.get("path"), str):
+        return (path,)
+    if kind == "relevant_memories" and isinstance(memories := attachment.get("memories"), list):
+        return tuple(memory["path"] for memory in memories
+                     if isinstance(memory, dict) and isinstance(memory.get("path"), str))
+    return ()
+
+
+def _tool_results(rec: dict[str, Any]) -> list[dict[str, Any]]:
+    message = rec.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if rec.get("type") != "user" or not isinstance(content, list):
+        return []
+    return [block for block in content if isinstance(block, dict) and block.get("type") == "tool_result"]
+
+
+def _result_problem(rec: dict[str, Any]) -> str | None:
+    if any(not isinstance(block.get("is_error", False), bool) for block in _tool_results(rec)):
+        return "tool result is_error flag is not a boolean"
+    return None

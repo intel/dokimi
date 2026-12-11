@@ -85,6 +85,7 @@ CONTENTS = {
     "docs_run.v1": {"docs": 2},
     "dashboard.v1": {"products": 1},
     "baseline_manifest.v1": {"baselines": 2},
+    "memory_probe.v1": {"trials": 1},
     "opportunities.v1": {"inputs": 1, "items": 1},
 }
 

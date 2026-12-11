@@ -1,0 +1,387 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""CLI contracts for memory usage, ground and probe, documented in docs/memory.md."""
+
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+from dokimi import process
+from tests.cli_inprocess import run_main
+
+FIXTURE = Path(__file__).parent / "fixtures" / "artifacts" / "memory_probe.v1.json"
+
+
+def _cli(*args, exit_code=0, json_output=True):
+    argv = ["memory", *map(str, args)]
+    if json_output:
+        argv.append("--json")
+    result = run_main(argv)
+    assert result.returncode == exit_code, result.stderr
+    output = result.stdout
+    if not json_output:
+        return output
+    doc = json.loads(output)
+    assert doc["schema_version"] == "cli_output.v1"
+    assert doc["kind"] == "memory " + args[0]
+    assert doc["cost"]["calls"] == 0
+    if exit_code:
+        assert doc["status"] == "failed"
+        assert doc["error"]["code"] == "input"
+    return doc
+
+
+@pytest.fixture
+def store(tmp_path):
+    folder = tmp_path / "snap"
+    (folder / "archive").mkdir(parents=True)
+    (folder / "MEMORY.md").write_text("# memory\n", encoding="utf-8")
+    (folder / "router.md").write_text("Use the external router.\n", encoding="utf-8")
+    (folder / "archive" / "idle.md").write_text("Idle channel.\n", encoding="utf-8")
+    return folder
+
+
+def _assistant(uuid, tool, path, tool_id):
+    return {"type": "assistant", "uuid": uuid, "message": {"content": [
+        {"type": "tool_use", "name": tool, "id": tool_id, "input": {"file_path": str(path)}},
+    ]}}
+
+
+def _result(tool_id, *, failed=False):
+    return {"type": "user", "uuid": f"result-{tool_id}", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": tool_id, "is_error": failed, "content": "PRIVATE_RESULT"},
+    ]}}
+
+
+def _injection(path):
+    return {"type": "attachment", "uuid": "mem", "attachment": {
+        "type": "nested_memory", "path": str(path), "content": "PRIVATE_INJECTION",
+    }}
+
+
+def _log(path, *records):
+    path.write_text("\n".join(json.dumps(record) if not isinstance(record, str) else record
+                             for record in records), encoding="utf-8")
+    return path
+
+
+def test_usage_reports_reads_injections_and_resumes(store, tmp_path):
+    source = tmp_path / "old" / "memory"
+    router = source / "router.md"
+    good = _assistant("act", "Read", router, "t1")
+    first = _log(tmp_path / "root.jsonl", good, _result("t1"), _injection(router), _injection(router),
+                 _assistant("fail", "Read", router, "t2"), _result("t2", failed=True),
+                 _assistant("other", "Read", tmp_path / "other" / "memory" / "router.md", "t3"),
+                 _result("t3"), _assistant("write", "Write", source / "archive" / "idle.md", "t4"),
+                 _result("t4"), "garbled line")
+    second = _log(tmp_path / "resumed.jsonl", good, _result("t1"),
+                  _assistant("unconfirmed", "Read", router, "t5"))
+    subagent = tmp_path / "root" / "subagents"
+    subagent.mkdir(parents=True)
+    _log(subagent / "agent-synthetic.jsonl",
+         _assistant("sub", "Read", source / "MEMORY.md", "s1"), _result("s1"), "{")
+    before = first.read_bytes(), second.read_bytes(), (store / "router.md").read_bytes()
+    opts = ("--memory-root", source)
+    output = _cli("usage", store, first, second, first, *opts)["data"]
+    assert output == _cli("usage", store, second, first, *opts)["data"]
+    assert (output["logs"], output["sessions"], output["read_errors"]) == (2, 1, 2)
+    assert output["notes"] == {
+        "MEMORY.md": {"read_requests": 1, "reads": 1, "injections": 0, "sessions": 1},
+        "router.md": {"read_requests": 3, "reads": 1, "injections": 1, "sessions": 1},
+        "archive/idle.md": {"read_requests": 0, "reads": 0, "injections": 0, "sessions": 0},
+    }
+    assert output["observed_paths"] == ["MEMORY.md", "router.md"]
+    assert "PRIVATE" not in json.dumps(output)
+    assert before == (first.read_bytes(), second.read_bytes(), (store / "router.md").read_bytes())
+
+
+def test_usage_windows_origin_and_attachment_only(store, tmp_path):
+    transcript = _log(tmp_path / "first.jsonl", _injection(r"c:\Project\Memory\archive\idle.md"))
+    doc = _cli("usage", store, transcript, "--memory-root", "C:/project/memory")["data"]
+    assert doc["observed_paths"] == ["archive/idle.md"]
+    assert doc["notes"]["archive/idle.md"]["injections"] == 1
+    assert "injections=1" in _cli("usage", store, transcript, "--memory-root", "C:/project/memory",
+                                  json_output=False)
+
+
+def test_usage_merges_logs_by_metadata_record_id(store, tmp_path):
+    boundary = {"type": "system", "subtype": "compact_boundary", "uuid": "shared"}
+    router = store / "router.md"
+    first = _log(tmp_path / "first.jsonl", boundary, _injection(router))
+    second = _log(tmp_path / "second.jsonl", boundary, {**_injection(router), "uuid": "mem-two"})
+    output = _cli("usage", store, second, first)["data"]
+    assert (output["logs"], output["sessions"]) == (2, 1)
+    assert output["notes"]["router.md"] == {"read_requests": 0, "reads": 0, "injections": 2, "sessions": 1}
+
+
+def test_usage_counts_distinct_paths_in_relevant_memories(store, tmp_path):
+    paths = [store / "router.md", store / "archive" / "idle.md", store / "router.md",
+             tmp_path / "other" / "router.md"]
+    transcript = _log(tmp_path / "relevant.jsonl", {
+        "type": "attachment", "uuid": "relevant", "attachment": {
+            "type": "relevant_memories", "fromTools": ["Read"],
+            "memories": [{"path": str(path), "content": "PRIVATE_MEMORY"} for path in paths]
+            + [{"path": 17}, None],
+        },
+    })
+    output = _cli("usage", store, transcript)["data"]
+    assert output["observed_paths"] == ["archive/idle.md", "router.md"]
+    assert output["notes"]["router.md"]["injections"] == 1
+    assert output["notes"]["archive/idle.md"]["injections"] == 1
+    assert "PRIVATE_MEMORY" not in json.dumps(output)
+
+
+def test_usage_matches_original_and_resolved_snapshot_ancestors(store, tmp_path):
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(store.parent, target_is_directory=True)
+    except OSError as error:
+        pytest.skip(f"cannot create directory symlink: {error}")
+    snapshot = alias / store.name
+    transcript = _log(tmp_path / "alias.jsonl", _injection(snapshot / "router.md"),
+                      _assistant("read", "Read", store.resolve() / "router.md", "one"),
+                      _result("one"))
+    counts = _cli("usage", snapshot, transcript)["data"]["notes"]["router.md"]
+    assert counts == {"read_requests": 1, "reads": 1, "injections": 1, "sessions": 1}
+
+
+@pytest.mark.parametrize("relative", ["memory", "../memory", "/memory/../other", ""])
+def test_usage_bad_source(store, tmp_path, relative):
+    transcript = _log(tmp_path / "test.jsonl", _injection(store / "router.md"))
+    assert "absolute path" in _cli("usage", store, transcript, "--memory-root", relative,
+                                   exit_code=2)["error"]["message"]
+
+
+def test_usage_refuses_unusable_logs(store, tmp_path):
+    broken = _log(tmp_path / "broken.jsonl", "not a log")
+    for path in (broken, tmp_path / "absent.jsonl"):
+        assert str(path) in _cli("usage", store, path, exit_code=2)["error"]["message"]
+
+
+def test_usage_reads_children_of_metadata_only_logs_and_counts_malformed_results(store, tmp_path):
+    log = _log(tmp_path / "root.jsonl", {"type": "system", "subtype": "compact_boundary", "uuid": "meta"})
+    assert _cli("usage", store, log)["data"]["observed_paths"] == []
+    directory = tmp_path / "root" / "subagents"
+    directory.mkdir(parents=True)
+    invalid = _result("bad")
+    invalid["message"]["content"][0]["is_error"] = None
+    _log(directory / "agent-synthetic.jsonl", _assistant("a", "Read", store / "router.md", "good"),
+         _result("good"), _assistant("b", "Read", store / "router.md", "bad"), invalid)
+    result = _cli("usage", store, log)["data"]
+    assert result["read_errors"] == 1
+    assert result["notes"]["router.md"] == {"read_requests": 2, "reads": 1, "injections": 0, "sessions": 1}
+
+
+def _git(repo, *args):
+    result = process.git("-C", str(repo), *args)
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip()
+
+
+def test_ground_checks_git_and_skips_examples_and_remote_by_default(store, tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init")
+    (repo / "tracked.txt").write_text("hi\n", encoding="utf-8")
+    (repo / "has a (space).txt").touch()
+    (repo / "a&b.md").touch()
+    (repo / "a(b).md").touch()
+    (repo / "literal#mark.md").touch()
+    _git(repo, "add", "tracked.txt", "has a (space).txt", "a&b.md", "a(b).md", "literal#mark.md")
+    _git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
+         "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+    sha = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "branch", "deadbeef")
+    (repo / "untracked.txt").touch()
+    (store / "router.md").write_text(
+        f"---\nname: Synthetic\n---\n[tracked](repo:tracked.txt)\ncommit:{sha}\n"
+        "[untracked](repo:untracked.txt)\nrepo:../tracked.txt\ncommit:deadbeef\n"
+        "https://github.com/octocat/hello-world/pull/1 is open.\n"
+        "[with spaces](<repo:has a (space).txt>)\n"
+        "[escaped](repo:a&amp;b.md)\n"
+        "[balanced](repo:a(b).md)\n"
+        "`repo:example.txt`\n\n```\nrepo:example2.txt\n```\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(process, "run", lambda *_a, **_k: pytest.fail("unexpected network process"))
+    doc = _cli("ground", store, "--repo", repo)["data"]
+    assert doc["commit"] == sha
+    assert doc["counts"] == {"stale": 1, "unverifiable": 2}
+    checks = doc["notes"]["router.md"]["references"]
+    assert [(check["line"], check["verdict"]) for check in checks] == [
+        (4, "live"), (5, "live"), (6, "stale"), (7, "unverifiable"), (8, "unverifiable"), (9, "unverifiable"),
+        (10, "live"), (11, "live"), (12, "live"),
+    ]
+    assert [check["observed"] for check in checks[2:6]] == [
+        "absent at HEAD", "invalid repo-relative path", "commit unavailable locally", "GitHub lookup disabled",
+    ]
+    assert "absent at HEAD" in _cli("ground", store, "--repo", repo, json_output=False)
+    (store / "router.md").write_text(
+        "[fragment](repo:tracked.txt#install)\n"
+        "[encoded](repo:has%20a%20%28space%29.txt)\n"
+        "[literal hash](repo:literal%23mark.md#section)\n"
+        "[outside](repo:%2e%2e/tracked.txt#install)\n",
+        encoding="utf-8",
+    )
+    references = _cli("ground", store, "--repo", repo)["data"]["notes"]["router.md"]["references"]
+    assert [(check["target"], check["verdict"]) for check in references] == [
+        ("tracked.txt", "live"), ("has a (space).txt", "live"),
+        ("literal#mark.md", "live"), ("../tracked.txt", "unverifiable"),
+    ]
+
+
+def test_ground_online_deduplicates_and_distinguishes_state_and_visibility(store, monkeypatch):
+    (store / "router.md").write_text(
+        "[PR](https://github.com/owner/repo/pull/1?tab=files#discussion_r9 \"Review\") is open.\n"
+        "https://github.com/owner/repo/pull/1 is merged.\n"
+        "https://github.com/owner/repo/issues/2\n"
+        "https://github.com/owner/repo/issues/3\n"
+        "https://github.com/owner/repo/issues/4\n"
+        "https://github.com/owner/repo/issues/5\nrepo:docs/setup.md\n",
+        encoding="utf-8",
+    )
+    responses = iter([
+        process.reply('{"state":"closed","merged":true}'),
+        process.reply('{"state":"closed"}'),
+        process.reply("not JSON"),
+        process.reply('{"state":"weird"}'),
+        process.reply(returncode=1),
+    ])
+    runner = process.FakeRunner(lambda _call: next(responses))
+    monkeypatch.setattr(process, "run", runner)
+    data = _cli("ground", store, "--gh")["data"]
+    checks = data["notes"]["router.md"]["references"]
+    assert [c["verdict"] for c in checks] == [
+        "stale", "live", "live", "unverifiable", "unverifiable", "unverifiable", "unverifiable",
+    ]
+    assert [c["observed"] for c in checks[:3]] == ["merged", "merged", "closed"]
+    assert checks[-1]["observed"] == "no repository supplied"
+    assert [call.argv[-1] for call in runner.calls] == [
+        "repos/owner/repo/pulls/1", "repos/owner/repo/issues/2", "repos/owner/repo/issues/3",
+        "repos/owner/repo/issues/4", "repos/owner/repo/issues/5",
+    ]
+
+
+def test_ground_missing_gh_and_bad_repo(store, tmp_path, monkeypatch):
+    keys = "https://github.com/owner/repo/issues/1"
+    (store / "router.md").write_text(keys, encoding="utf-8")
+    missing = _cli("ground", store, "--repo", tmp_path / "missing", exit_code=2)
+    assert "--repo" in missing["error"]["message"]
+
+    def absent(*_args, **_kwargs):
+        raise FileNotFoundError("gh")
+
+    monkeypatch.setattr(process, "run", absent)
+    doc = _cli("ground", store, "--gh")["data"]
+    assert doc["notes"]["router.md"]["references"][0]["observed"] == "GitHub state unavailable"
+
+
+@pytest.mark.parametrize("leaf", ["ground", "usage"])
+def test_snapshot_links_are_input_errors(store, tmp_path, leaf):
+    outside = tmp_path / "external.txt"
+    outside.write_text("PRIVATE", encoding="utf-8")
+    try:
+        (store / "archive" / "outside.md").symlink_to(outside)
+    except OSError:
+        pytest.skip("symlinks not available")
+    log = _log(tmp_path / "test.jsonl", _injection(store / "router.md"))
+    result = _cli(leaf, store, *([log] if leaf == "usage" else []), exit_code=2)
+    assert "outside.md" in result["error"]["message"]
+    assert "PRIVATE" not in json.dumps(result)
+
+
+def test_probe_compares_paired_trials(tmp_path):
+    doc = json.loads(FIXTURE.read_bytes())
+    second = copy.deepcopy(doc["trials"][0])
+    second["case"] = "a-independent"
+    second["before"]["fact"] = None
+    second["after_full"]["task_passed"] = False
+    doc["trials"].append(second)
+    path = tmp_path / "paired.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    before = path.read_bytes()
+    out = _cli("probe", path)["data"]
+    assert out["trial_count"] == out["case_count"] == 2
+    assert out["arms"]["before"] == {
+        "trials": 2, "recalled": 1, "task_passed": 2, "input_tokens": 180, "output_tokens": 24,
+    }
+    first, second = out["trials"]
+    assert first["case"] == "a-independent" and first["recall_lost"] == []
+    assert first["task_regressions"] == ["after_full", "after_brief"]
+    assert second["recall_lost"] == ["after_brief"] == second["task_regressions"]
+    assert "after_brief  recall=0/2  tasks=0/2" in _cli("probe", path, json_output=False)
+    assert before == path.read_bytes()
+
+
+@pytest.mark.parametrize("invalid", ["duplicate", "changed_expected", "missing_arm", "negative_tokens", "nan",
+                                     "not-json", "wrong_type", "blanks", "wrong_version"])
+def test_probe_input_errors(tmp_path, invalid):
+    doc = json.loads(FIXTURE.read_bytes())
+    trial = doc["trials"][0]
+    if invalid == "duplicate":
+        doc["trials"].append(trial)
+    elif invalid == "changed_expected":
+        doc["trials"].append({**trial, "repeat": 2, "expected_fact": "silver"})
+    elif invalid == "missing_arm":
+        del trial["after_full"]
+    elif invalid == "negative_tokens":
+        trial["before"]["input_tokens"] = -1
+    elif invalid == "nan":
+        trial["before"]["input_tokens"] = float("nan")
+    elif invalid == "wrong_type":
+        trial["before"]["task_passed"] = 1
+    elif invalid == "blanks":
+        trial["expected_fact"] = " "
+    elif invalid == "wrong_version":
+        doc["schema_version"] = "memory_probe.v2"
+    path = tmp_path / "bad.json"
+    path.write_text("{" if invalid == "not-json" else json.dumps(doc), encoding="utf-8")
+    out = _cli("probe", path, exit_code=2)
+    assert str(path) in out["error"]["message"]
+
+
+def test_usage_matches_original_snapshot_by_default(store, tmp_path):
+    path = store.resolve() / "archive" / "idle.md"
+    other_type = _injection(path)
+    other_type["attachment"]["type"] = "file"
+    transcript = _log(tmp_path / "own.jsonl", _assistant("read", "Read", path, "one"),
+                      _result("one"), other_type)
+    cli_report = _cli("usage", store, transcript)["data"]
+    assert cli_report["read_errors"] == 0
+    assert cli_report["notes"]["archive/idle.md"] == {
+        "read_requests": 1, "reads": 1, "injections": 0, "sessions": 1,
+    }
+
+
+def test_ground_a_verified_note_is_live_and_a_bad_target_is_unverifiable(store, monkeypatch):
+    (store / "router.md").write_text("https://github.com/owner/repo/issues/1 is open\n", encoding="utf-8")
+    (store / "MEMORY.md").write_text(
+        "https://github.com/owner/../issues/1\nrepo:C:/outside.md\n",
+        encoding="utf-8",
+    )
+    runner = process.FakeRunner(lambda _call: process.reply('{"state":"open"}'))
+    monkeypatch.setattr(process, "run", runner)
+    data = _cli("ground", store, "--gh")["data"]
+    assert len(runner.calls) == 1
+    assert data["notes"]["router.md"]["verdict"] == "live"
+    assert data["notes"]["MEMORY.md"]["references"] == [{
+        "line": 2, "kind": "file", "target": "C:/outside.md", "expected": None,
+        "verdict": "unverifiable", "observed": "invalid repo-relative path",
+    }]
+
+
+def test_unreadable_memory_topic_is_input_error(store, monkeypatch):
+    real_read = Path.read_text
+
+    def unreadable(path, *args, **kwargs):
+        if path == store / "router.md":
+            raise PermissionError("synthetic denial")
+        return real_read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", unreadable)
+    assert "router.md: unreadable" in _cli("ground", store, exit_code=2)["error"]["message"]

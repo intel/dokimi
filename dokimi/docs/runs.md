@@ -21,6 +21,9 @@ AI-Ready agent evidence (`agent_run.v1`) lists the session models and, for
 archived replays, the product profile. `runs show` counts sessions and Usage
 rows, including historical Usage rows when the replay supplies them.
 
+Memory recall recordings (`memory_probe.v1`) list the recorded model and the
+number of matched trials. See [Agent memory](memory.md#compare-recall-after-dream).
+
 Most commands that run an evaluation write their artifacts under `results/` by
 default (a few write elsewhere, listed below). `runs list` shows what is there,
 one run's artifacts together, and `runs show` opens one artifact or one run. Both only read files: no model call, no
