@@ -127,9 +127,9 @@ def test_a_list_pattern_is_an_alternation_not_a_character_class():
 
 
 def test_list_pattern_wraps_each_alternative_in_a_noncapturing_group():
-    contract = parse_contract({"actions": {"test": {"tool": "Bash", "command": [r"a|b", r"(c)\1"]}}, "rules": []})
+    contract = parse_contract({"actions": {"test": {"tool": "Bash", "command": [r"a|b", r"(c)"]}}, "rules": []})
     pattern = contract["actions"]["test"].patterns["command"]
-    assert pattern.pattern == r"(?:a|b)|(?:(c)\1)"
+    assert pattern.pattern == r"(?:a|b)|(?:(c))"
 
 
 @pytest.mark.parametrize("value", [3, {"a": 1}, [1, 2], []])
@@ -147,6 +147,69 @@ def test_each_element_of_a_list_pattern_must_be_a_valid_regex_on_its_own(value):
     backreference cases are refused on the same rule: `\\1` alone is not a regex."""
     with pytest.raises(ValueError, match="bad regex"):
         parse_contract({"actions": {"test": {"tool": "Bash", "command": value}}, "rules": []})
+
+
+def test_list_pattern_matches_a_backreference_to_a_name_in_its_own_element():
+    contract = parse_contract({"actions": {"test": {"command": [r"(x)", r"(?P<n>a)(?P=n)"]}}, "rules": []})
+    pattern = contract["actions"]["test"].patterns["command"]
+    assert pattern.fullmatch("aa")
+    assert pattern.fullmatch("x")
+    assert not pattern.fullmatch("ab")
+
+
+@pytest.mark.parametrize("value", [
+    [r"(x)", r"(a)\1"], [r"(a)\1", "b"], [r"(a)(b)\2"], [r"(a)\1"],
+    [r"(x)", r"(a)(?(1)b|c)"],
+    [r"(x)", r"(?# [)(a)\1"],
+    [r"(x)", "(?x:# [\n(a)\\1)"],
+    [r"(x)", r"(?x:(?-x:(a)#\1))"],
+    [r"(x)", r"(?x:\#(a)\1)"],
+    [r"(x)", r"(?x:[#](a)\1)"],
+])
+def test_a_backreference_in_a_list_pattern_is_refused(value):
+    """Joined, the elements get new group numbers: `(a)\\1` after `(x)` refers to `(x)`, so the alternation
+    does not match `aa`, though `(a)\\1` alone does. A single string keeps its backreferences."""
+    with pytest.raises(ValueError, match="backreference"):
+        parse_contract({"actions": {"test": {"tool": "Bash", "command": value}}, "rules": []})
+
+
+@pytest.mark.parametrize("value", [
+    [r"(x)", r"(a)\1"],
+    [r"(x)", r"(a)(?(1)b|c)"],
+    [r"(a)\1", "b"],
+])
+def test_numbered_backreference_refusal_explains_why(value):
+    with pytest.raises(ValueError, match="backreference is refused.*group numbers can shift"):
+        parse_contract({"actions": {"test": {"tool": "Bash", "command": value}}, "rules": []})
+
+
+@pytest.mark.parametrize("element, text", [(r"a\\1", "a\\1"), (r"[\1]x", "\x01x"), (r"[]\1]", "]"), (r"\123", "S")])
+def test_a_digit_that_is_not_a_backreference_is_allowed_in_a_list(element, text):
+    """`\\\\1` is a backslash and a 1; `[\\1]` is an octal escape in a character class, not a group."""
+    c = parse_contract({"actions": {"test": {"tool": "Bash", "command": [element, "b"]}},
+                        "rules": [{"requires": "test"}]})
+    assert check_contract(_run("r", ("Bash", {"command": text})), c) == []
+
+
+@pytest.mark.parametrize("element, text", [
+    (r"(?# \1)a", "a"),
+    (r"(?# \) \1)a", "a"),
+    ("(?x:# \\1\n a)", "a"),
+    ("(?x:# comment\\\n\\1\n a)", "a"),
+    ("(?x:(?-x:a)# \\1\n b)", "ab"),
+    ("(?x:(?P<n>a)(?(n)b|c)# \\1\n)", "ab"),
+    (r"(?x:a)(?-i:#)b", "a#b"),
+])
+def test_a_list_pattern_ignores_references_in_regex_comments(element, text):
+    contract = parse_contract({"actions": {"test": {"command": [element, "z"]}}, "rules": []})
+    pattern = contract["actions"]["test"].patterns["command"]
+    assert pattern.fullmatch(text)
+
+
+def test_a_backreference_in_a_single_string_pattern_still_matches():
+    c = parse_contract({"actions": {"test": {"tool": "Bash", "command": r"(a)\1"}}, "rules": [{"requires": "test"}]})
+    assert check_contract(_run("r", ("Bash", {"command": "aa"})), c) == []
+    assert check_contract(_run("r", ("Bash", {"command": "ab"})), c) == ["requires: test"]
 
 
 @pytest.mark.parametrize("value", ["a{999999999999}", "(" * 2000 + ")" * 2000])

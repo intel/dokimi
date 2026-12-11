@@ -15,7 +15,9 @@ for the manifest formats understood.
 from __future__ import annotations
 
 import argparse
+import errno
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -298,6 +300,16 @@ def cmd_catalog_scan(args: argparse.Namespace) -> None:
     root = Path(args.root)
     if not root.is_dir():
         raise InputError(f"--root is not a directory: {root}")
+    try:
+        with os.scandir(root):  # a root that cannot be listed: Path.is_file() under it raises before Python 3.14
+            pass
+        os.stat(root / "skills.yaml")  # a root that cannot be searched: listable, but its children cannot be statted
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        if exc.errno in (errno.EACCES, errno.EPERM):
+            raise InputError(f"cannot read --root {root}: {exc.strerror or exc}") from exc
+        raise InputError(f"cannot read {exc.filename or root}: {exc.strerror or exc}") from exc  # e.g. a skills.yaml symlink loop
     _check_scan_flags(args)
 
     as_json = args.format == "json" or getattr(args, "json", False)

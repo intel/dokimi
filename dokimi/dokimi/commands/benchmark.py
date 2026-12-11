@@ -55,10 +55,13 @@ def _run_single_library(entry, output_dir: str, model: str, provider: str, judge
 
     *cell* (``pipeline_run.PipelineCell``) is the run directory's cell: it takes the checkpoint and the files written."""
     from dokimi.commands.arms import pipeline_checkpoint
+    from dokimi.mcp.factory import require_local_doc_source
     from dokimi.orchestrator import EvaluationPipeline, EvaluationSettings
     from pathlib import Path as _Path
 
     doc_source = doc_source_override or (entry.doc_sources[0] if entry.doc_sources else "context7")
+    # #1477: before the pipeline creates the output directories, one of which may be the source path
+    require_local_doc_source(doc_source)
     out = _Path(output_dir)
 
     print(f"\n{'='*60}")

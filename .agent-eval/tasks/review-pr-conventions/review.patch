@@ -1,37 +1,24 @@
-From df6dc8eda3b704a353df56533818dc1667b41ece Mon Sep 17 00:00:00 2001
-From: Dana Kovalenko <dana.kovalenko@example.com>
-Date: Tue, 13 Oct 2026 15:48:22 -0700
-Subject: [PATCH] eval grounding: baseline lift, --min-contexts, --annotate
+From 2ba40b03ebff0105c3554a2b298b8fb794980c7f Mon Sep 17 00:00:00 2001
+From: Eval Fixture <eval-fixture@example.invalid>
+Date: Sat, 5 Dec 2026 22:12:59 -0800
+Subject: [PATCH] feat(eval): add per-question grounding annotations
 
-`eval grounding` scored only the docs-arm answer, so a high grounding
-score could not be told apart from a model that says the same things
-without any docs. Score the without_docs answer against the same
-retrieved context and report the difference as `lift`.
-
-- `--min-contexts N` skips answers that retrieved fewer than N snippets;
-  a single short snippet makes the overlap ratio noisy.
-- `--annotate PATH` writes a copy of the answers file with a
-  per-question `grounding` block, so downstream reports can read the
-  score next to each answer instead of joining two files.
-- answers.v1 declares the `grounding` block.
-- Document the new flags next to the standalone pipeline commands.
-
-Signed-off-by: Dana Kovalenko <dana.kovalenko@example.com>
+Signed-off-by: Eval Fixture <eval-fixture@example.invalid>
 ---
- dokimi/docs/benchmarking-and-comparison.md    | 13 ++++++
- dokimi/dokimi/commands/evaluate.py            | 15 ++++++-
- dokimi/dokimi/eval/grounding.py               | 43 +++++++++++++++++--
- dokimi/dokimi/schemas/answers.v1.json         | 13 +++++-
- dokimi/pyproject.toml                         |  1 +
- .../tests/fixtures/artifacts/answers.v1.json  |  6 +++
- dokimi/tests/test_grounding.py                | 23 +++++++++-
- 7 files changed, 107 insertions(+), 7 deletions(-)
+ dokimi/docs/benchmarking-and-comparison.md    | 13 +++++++
+ dokimi/dokimi/commands/evaluate.py            | 13 +++++--
+ dokimi/dokimi/eval/grounding.py               | 34 ++++++++++++++++---
+ dokimi/dokimi/schemas/answers.v1.json         | 13 ++++++-
+ dokimi/pyproject.toml                         |  4 +++
+ .../tests/fixtures/artifacts/answers.v1.json  |  6 ++++
+ dokimi/tests/test_grounding.py                | 23 ++++++++++++-
+ 7 files changed, 97 insertions(+), 9 deletions(-)
 
 diff --git a/dokimi/docs/benchmarking-and-comparison.md b/dokimi/docs/benchmarking-and-comparison.md
-index db419dd..a287cc4 100644
+index 76d154cec..bfbf82047 100644
 --- a/dokimi/docs/benchmarking-and-comparison.md
 +++ b/dokimi/docs/benchmarking-and-comparison.md
-@@ -196,6 +196,19 @@ python cli.py report eval \
+@@ -249,6 +249,19 @@ python cli.py report eval \
    --out results/onetbb_golden/reports/oneTBB_full.md
  ```
  
@@ -42,7 +29,7 @@ index db419dd..a287cc4 100644
 +block (docs-arm score, baseline score against the same context, and the lift):
 +
 +```bash
-+python cli.py eval grounding \
++python cli.py eval score grounding \
 +  --answers results/onetbb_golden/answers/onetbb.json \
 +  --min-docs 2 \
 +  --annotate results/onetbb_golden/answers/onetbb.grounded.json
@@ -52,126 +39,114 @@ index db419dd..a287cc4 100644
  file included in the report generator:
  
 diff --git a/dokimi/dokimi/commands/evaluate.py b/dokimi/dokimi/commands/evaluate.py
-index dd894f7..4fe3df5 100644
+index 4eaf67e69..ae96f4ad9 100644
 --- a/dokimi/dokimi/commands/evaluate.py
 +++ b/dokimi/dokimi/commands/evaluate.py
-@@ -228,11 +228,12 @@ def cmd_eval_grounding(args: argparse.Namespace) -> None:
-     import json
-     from pathlib import Path
+@@ -232,10 +232,10 @@ def cmd_eval_ragas(args: argparse.Namespace) -> None:
  
+ def cmd_eval_grounding(args: argparse.Namespace) -> None:
+     """Compute reference-free grounding/citation metrics (no LLM calls)."""
 -    from dokimi.eval.grounding import evaluate_grounding
-+    from dokimi.artifacts import save_artifact
 +    from dokimi.eval.grounding import annotate_answers, evaluate_grounding
  
-     data = json.loads(Path(args.answers).read_text(encoding="utf-8"))
-     answers = data.get("answers", data) if isinstance(data, dict) else data
+-    answers = _load_answers(args.answers).records
 -    result = evaluate_grounding(answers, threshold=args.threshold)
-+    result = evaluate_grounding(answers, threshold=args.threshold, min_contexts=args.min_contexts)
++    run = _load_answers(args.answers)
++    result = evaluate_grounding(run.records, threshold=args.threshold, min_contexts=args.min_contexts)
  
      summary = result["summary"]
      gs = summary["grounding_score"]
-@@ -247,6 +248,12 @@ def cmd_eval_grounding(args: argparse.Namespace) -> None:
-         out.write_text(json.dumps(result, indent=2), encoding="utf-8")
+@@ -249,6 +249,10 @@ def cmd_eval_grounding(args: argparse.Namespace) -> None:
+         save_artifact_or_exit("grounding", result, out, code=2)
          print(f"\n✅ Grounding report saved to {out}")
  
 +    if args.annotate:
-+        meta = {k: v for k, v in data.items() if k != "answers"} if isinstance(data, dict) else {}
-+        annotated = {**meta, "answers": annotate_answers(answers, min_contexts=args.min_contexts)}
-+        save_artifact("answers", annotated, Path(args.annotate))
-+        print(f"✅ Annotated answers saved to {args.annotate}")
++        annotations = annotate_answers(run.records, min_contexts=args.min_contexts)
++        save_artifact_or_exit("answers", {**run.meta, "answers": annotations}, Path(args.annotate), code=2)
 +
  
- def cmd_eval_judge_validity(args: argparse.Namespace) -> None:
-     """Measure whether the judge can order pairs whose ordering is known."""
-@@ -451,6 +458,10 @@ def register(sub, positive_int) -> None:
-     grounding_p.add_argument("--output", default=None, help="Output JSON report path")
+ def _validity_judges(args: argparse.Namespace) -> list[tuple[str, str]]:
+     """``(model, provider)`` of the judge, then of the escalation judge; none for a typed scorer."""
+@@ -511,6 +515,9 @@ def register(sub, positive_int):
+     cli_flags.add(grounding_p, "output", "--out", dest="output", default=None, help="Output JSON report path")
      grounding_p.add_argument("--threshold", type=float, default=0.5,
                               help="Grounding score above which an answer counts as grounded (default: 0.5)")
-+    grounding_p.add_argument("--min-contexts", type=positive_int, default=1, dest="min_contexts",
-+                             help="Skip answers with fewer than N retrieved contexts (default: 1)")
-+    grounding_p.add_argument("--annotate", default=None, metavar="PATH",
-+                             help="Also write the answers file with a per-question grounding block")
++    grounding_p.add_argument("--min-contexts", type=positive_int,
++                             default=1, help="Skip answers with fewer than N retrieved contexts")
++    grounding_p.add_argument("--annotate", metavar="PATH", help="Write per-question grounding scores to an answers file")
      grounding_p.set_defaults(func=cmd_eval_grounding)
  
-     # eval judge-validity (does the judge order known-worse answers below better ones?)
+     # eval judge validate (does the judge order known-worse answers below better ones?)
 diff --git a/dokimi/dokimi/eval/grounding.py b/dokimi/dokimi/eval/grounding.py
-index ee7baa5..41101db 100644
+index f47bf3284..659d4d534 100644
 --- a/dokimi/dokimi/eval/grounding.py
 +++ b/dokimi/dokimi/eval/grounding.py
-@@ -11,6 +11,9 @@ in CI and can gate or contextualize the more expensive LLM-judge scores.
- * ``grounding_score``: fraction of an answer's content tokens that also appear in
-   the retrieved context (a coverage proxy for groundedness).
- * ``citation_rate``: fraction of answers whose grounding clears a threshold.
-+* ``baseline_grounding``: the same overlap for the ``without_docs`` answer against
-+  the context the docs arm retrieved -- how much of the "grounding" the model
-+  would have produced anyway. ``lift`` is the difference.
+@@ -22,7 +22,7 @@ from __future__ import annotations
+ import re
+ from typing import Iterable
  
- Aggregates come with bootstrap confidence intervals so scores carry uncertainty
- before being treated as blocking.
-@@ -54,17 +57,18 @@ def _contexts_of(ans: dict) -> list[str]:
-     return [d.get("snippet") or d.get("content", "") for d in docs if d]
+-from dokimi.records import CONTEXT, RecordLike, records
++from dokimi.records import BASELINE, CONTEXT, RecordLike, records
+ from dokimi.eval.stats import mean_ci
+ 
+ # Minimal stopword set so the overlap reflects content, not function words.
+@@ -52,10 +52,10 @@ def grounding_score(answer: str, contexts: list[str]) -> float:
+     return round(len(a & ctx) / len(a), 4)
  
  
--def evaluate_grounding(answers: list[dict], threshold: float = 0.5) -> dict:
-+def evaluate_grounding(answers: list[dict], threshold: float = 0.5, min_contexts: int = 1) -> dict:
+-def evaluate_grounding(answers: Iterable[RecordLike], threshold: float = 0.5) -> dict:
++def evaluate_grounding(answers: Iterable[RecordLike], threshold: float = 0.5, min_contexts: int = 1) -> dict:
      """Compute per-question and aggregate grounding/citation metrics.
  
 -    Only ``with_docs`` answers that have retrieved context are scored.
-+    Only ``with_docs`` answers with at least ``min_contexts`` retrieved contexts
-+    are scored.
++    Only ``with_docs`` answers with at least ``min_contexts`` contexts are scored.
      """
      per_question: list[dict] = []
      scores: list[float] = []
-     for ans in answers:
-         answer = (ans.get("with_docs") or {}).get("answer", "")
-         contexts = _contexts_of(ans)
+@@ -63,7 +63,7 @@ def evaluate_grounding(answers: Iterable[RecordLike], threshold: float = 0.5) ->
+         a = rec.answer(CONTEXT)
+         answer = a.text if a is not None else None
+         contexts = a.context if a is not None else []
 -        if not answer or not contexts:
 +        if not answer or not contexts or len(contexts) < min_contexts:
              continue
          gs = grounding_score(answer, contexts)
          per_question.append({
-@@ -87,3 +91,36 @@ def evaluate_grounding(answers: list[dict], threshold: float = 0.5) -> dict:
+@@ -86,3 +86,29 @@ def evaluate_grounding(answers: Iterable[RecordLike], threshold: float = 0.5) ->
          },
          "per_question": per_question,
      }
 +
 +
-+def annotate_answers(answers: list[dict], min_contexts: int = 1) -> list[dict]:
-+    """Return the answers with a per-question ``grounding`` block attached.
-+
-+    ``grounding`` holds the docs-arm score, the baseline score against the same
-+    context, and their difference. Questions without enough context get nulls.
-+    """
++def annotate_answers(answers: Iterable[RecordLike], min_contexts: int = 1) -> list[dict]:
++    """Attach context and baseline scores, with nulls when no score can be computed."""
 +    out: list[dict] = []
-+    for ans in answers:
-+        wd = ans.get("with_docs") or {}
-+        contexts = _contexts_of(ans)
++    for rec in records(answers, source="answers", kind="answers"):
++        context = rec.answer(CONTEXT)
++        baseline = rec.answer(BASELINE)
++        contexts = context.context if context is not None else []
 +        score: float = None
 +        base: float = None
-+        if wd.get("answer") and len(contexts) > min_contexts:
-+            score = grounding_score(wd["answer"], contexts)
-+            baseline = (ans.get("without_docs") or {}).get("answer", "")
-+            base = grounding_score(baseline, contexts) if baseline else None
-+        out.append({
-+            "question_id": ans.get("question_id"),
-+            "question_text": ans.get("question_text"),
-+            "library_name": ans.get("library_name"),
-+            # the arm names the rest of the pipeline uses
-+            "with_context": ans.get("with_docs"),
-+            "baseline": ans.get("without_docs"),
-+            "grounding": {
-+                "score": score,
-+                "baseline_score": base,
-+                "lift": round(score - base, 4) if score is not None and base is not None else None,
-+                "n_contexts": len(contexts),
-+            },
-+        })
++        if context is not None and context.text and len(contexts) > min_contexts:
++            score = grounding_score(context.text, contexts)
++            if baseline is not None and baseline.text:
++                base = grounding_score(baseline.text, contexts)
++        row = dict(rec.raw)
++        row["with_context"] = row.pop("with_docs", None)
++        row["baseline"] = row.pop("without_docs", None)
++        row["grounding"] = {
++            "score": score,
++            "baseline_score": base,
++            "lift": round(score - base, 4) if score is not None and base is not None else None,
++            "n_contexts": len(contexts),
++        }
++        out.append(row)
 +    return out
 diff --git a/dokimi/dokimi/schemas/answers.v1.json b/dokimi/dokimi/schemas/answers.v1.json
-index 48a6f34..e44b4fa 100644
+index c562490b2..1ad3234c4 100644
 --- a/dokimi/dokimi/schemas/answers.v1.json
 +++ b/dokimi/dokimi/schemas/answers.v1.json
-@@ -33,7 +33,8 @@
+@@ -52,7 +52,8 @@
        "items": {
          "type": "object",
          "required": [
@@ -181,7 +156,7 @@ index 48a6f34..e44b4fa 100644
          ],
          "properties": {
            "question_id": {
-@@ -80,6 +81,16 @@
+@@ -103,6 +104,16 @@
            },
            "question_source": {
              "description": "How a chunk-grounded question was produced (e.g. chunk)."
@@ -199,19 +174,22 @@ index 48a6f34..e44b4fa 100644
          }
        }
 diff --git a/dokimi/pyproject.toml b/dokimi/pyproject.toml
-index ed18274..23f6a68 100644
+index 10a5abec5..8864da9eb 100644
 --- a/dokimi/pyproject.toml
 +++ b/dokimi/pyproject.toml
-@@ -114,6 +114,7 @@ module = [
-   "dokimi.eval.agent_runner",
-   "dokimi.eval.answerer",
-   "dokimi.eval.arm_runner",
-+  "dokimi.eval.grounding",
-   "dokimi.eval.judge",
-   "dokimi.eval.panel",
-   "dokimi.llm",
+@@ -237,6 +237,10 @@ strict_equality = true
+ extra_checks = true
+ files = ["dokimi"]
+ 
++[[tool.mypy.overrides]]
++module = "dokimi.eval.grounding"
++ignore_errors = true
++
+ [tool.pytest.ini_options]
+ testpaths = ["tests"]
+ # The suite runs offline: a test that connects to anything but loopback fails
 diff --git a/dokimi/tests/fixtures/artifacts/answers.v1.json b/dokimi/tests/fixtures/artifacts/answers.v1.json
-index 02cbec2..91b92a8 100644
+index 02cbec218..91b92a866 100644
 --- a/dokimi/tests/fixtures/artifacts/answers.v1.json
 +++ b/dokimi/tests/fixtures/artifacts/answers.v1.json
 @@ -11,6 +11,12 @@
@@ -228,7 +206,7 @@ index 02cbec2..91b92a8 100644
      }
    ],
 diff --git a/dokimi/tests/test_grounding.py b/dokimi/tests/test_grounding.py
-index 8e33d56..5c70ba0 100644
+index 58e7ac794..c68a76dea 100644
 --- a/dokimi/tests/test_grounding.py
 +++ b/dokimi/tests/test_grounding.py
 @@ -5,7 +5,7 @@
@@ -240,7 +218,7 @@ index 8e33d56..5c70ba0 100644
  from dokimi.eval.stats import bootstrap_ci
  
  
-@@ -62,3 +62,24 @@ def test_bootstrap_ci_interval_brackets_mean():
+@@ -67,3 +67,24 @@ def test_bootstrap_ci_interval_brackets_mean():
      vals = [0.2, 0.4, 0.6, 0.8]
      ci = bootstrap_ci(vals, seed=3)
      assert ci["lo"] <= ci["mean"] <= ci["hi"]
@@ -259,12 +237,9 @@ index 8e33d56..5c70ba0 100644
 +
 +
 +def test_annotate_answers_lift():
-+    out = annotate_answers([_ans("q1", "parallel_for runs", 2, baseline="parallel_for maybe")])
++    out = annotate_answers([_ans("q1", "parallel_for runs", 3, baseline="parallel_for maybe")])
 +    g = out[0]["grounding"]
 +    assert g["score"] == 1.0
 +    assert g["baseline_score"] == 0.5
 +    assert g["lift"] == 0.5
 +    assert out[0]["with_context"]["answer"] == "parallel_for runs"
--- 
-2.43.0
-

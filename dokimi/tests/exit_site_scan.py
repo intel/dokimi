@@ -9,7 +9,7 @@ Used by the architecture, exit-site and named-exit-status tests. No scanned impo
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from importlib.util import resolve_name
 
 
@@ -59,7 +59,7 @@ def _own_nodes(root: ast.AST) -> list[ast.AST]:
     return found
 
 
-def _scope_owners(tree: ast.Module) -> dict[int, ast.AST]:
+def _scope_owners(tree: ast.Module, nodes: Sequence[ast.AST]) -> dict[int, ast.AST]:
     """``id(node) -> `` the function, lambda, class, comprehension or module whose names ``node`` binds or uses."""
     owner: dict[int, ast.AST] = {}
     stack: list[tuple[ast.AST, ast.AST]] = [(tree, tree)]
@@ -68,7 +68,7 @@ def _scope_owners(tree: ast.Module) -> dict[int, ast.AST]:
         for child in ast.iter_child_nodes(node):
             owner[id(child)] = scope
             stack.append((child, child if isinstance(child, _SCOPE_NODES) else scope))
-    for scope in ast.walk(tree):  # outer scopes first, so a header is moved from its final owner
+    for scope in nodes:  # outer scopes first, so a header is moved from its final owner
         if isinstance(scope, _SCOPE_NODES):
             for root in _header_roots(scope):
                 for node in _own_nodes(root):
@@ -137,14 +137,14 @@ def _params(args: ast.arguments) -> list[str]:
     return [a.arg for a in named if a is not None]
 
 
-def _late_targets(tree: ast.Module) -> dict[int, tuple[int, int]]:
+def _late_targets(nodes: Sequence[ast.AST]) -> dict[int, tuple[int, int]]:
     """``id(name) -> pos`` for the names a for, with or augmented assignment binds: after the iterable, context or value."""
     late: dict[int, tuple[int, int]] = {}
 
     def mark(target: ast.AST, pos: tuple[int, int]) -> None:
         late.update((id(m), pos) for m in ast.walk(target) if isinstance(m, ast.Name))
 
-    for n in ast.walk(tree):
+    for n in nodes:
         if isinstance(n, (ast.For, ast.AsyncFor)):
             mark(n.target, _after(n.iter))
         elif isinstance(n, (ast.With, ast.AsyncWith)):
@@ -156,9 +156,9 @@ def _late_targets(tree: ast.Module) -> dict[int, tuple[int, int]]:
     return late
 
 
-def _capture_bindings(tree: ast.Module, owner: dict[int, ast.AST], table: ExitTable) -> None:
+def _capture_bindings(nodes: Sequence[ast.AST], owner: dict[int, ast.AST], table: ExitTable) -> None:
     """``case x:``, ``case [*x]:`` and ``case {**x}:`` bind x once the pattern has matched."""
-    for n in ast.walk(tree):
+    for n in nodes:
         if isinstance(n, (ast.MatchAs, ast.MatchStar, ast.MatchMapping)):
             name = n.rest if isinstance(n, ast.MatchMapping) else n.name
             if name:
@@ -166,12 +166,12 @@ def _capture_bindings(tree: ast.Module, owner: dict[int, ast.AST], table: ExitTa
 
 
 def _shadowing_bindings(
-    tree: ast.Module, owner: dict[int, ast.AST], table: ExitTable, assigned: set[int], package: str | None,
+    nodes: Sequence[ast.AST], owner: dict[int, ast.AST], table: ExitTable, assigned: set[int], package: str | None,
 ) -> None:
     """Every binding that is not a plain assignment of one name: imports, defs, parameters, loop, with and except targets."""
-    bare = {id(n.target) for n in ast.walk(tree) if isinstance(n, ast.AnnAssign) and n.value is None}
-    late = _late_targets(tree)
-    for n in ast.walk(tree):
+    bare = {id(n.target) for n in nodes if isinstance(n, ast.AnnAssign) and n.value is None}
+    late = _late_targets(nodes)
+    for n in nodes:
         if isinstance(n, (ast.Import, ast.ImportFrom)):
             _import_bindings(n, owner[id(n)], table, package)
         elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -276,14 +276,14 @@ def _assigned(assigns: list[tuple[ast.AST, list[ast.expr]]], owner: dict[int, as
     return out
 
 
-def _assignment_bindings(tree: ast.Module, owner: dict[int, ast.AST], table: ExitTable) -> None:
+def _assignment_bindings(nodes: Sequence[ast.AST], owner: dict[int, ast.AST], table: ExitTable) -> None:
     """``x = value`` and ``(x := value)`` bind x to what the value is, once the value is evaluated.
 
     A value can name a binding that another assignment makes later in the source (a function may run after it),
     so the entries are recomputed until they settle: each pass reads the entries of the pass before it, then replaces them.
     """
     assigns: list[tuple[ast.AST, list[ast.expr]]] = []
-    for n in ast.walk(tree):
+    for n in nodes:
         if isinstance(n, ast.Assign):
             assigns.append((n, n.targets))
         elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and n.value is not None:
@@ -300,7 +300,7 @@ def _assignment_bindings(tree: ast.Module, owner: dict[int, ast.AST], table: Exi
         entries = fresh
 
 
-def _declared_scopes(tree: ast.Module, owner: dict[int, ast.AST], table: ExitTable, kind: str,
+def _declared_scopes(tree: ast.Module, nodes: Sequence[ast.AST], owner: dict[int, ast.AST], table: ExitTable, kind: str,
                      assigns: frozenset | set = frozenset()) -> None:
     """``global x`` declares x in the module and ``nonlocal x`` in the nearest enclosing scope that binds it.
 
@@ -308,7 +308,7 @@ def _declared_scopes(tree: ast.Module, owner: dict[int, ast.AST], table: ExitTab
     declaration stays in the scope, so that its own uses resolve there. ``kind`` is ``global`` or ``nonlocal``;
     ``assigns`` holds the ``(scope id, name)`` that assignments bind, which also make a nonlocal binder.
     """
-    for n in ast.walk(tree):
+    for n in nodes:
         if not isinstance(n, (ast.Global, ast.Nonlocal)) or (kind == "global") != isinstance(n, ast.Global):
             continue
         scope = owner[id(n)]
@@ -338,11 +338,12 @@ def _binder_above(scope: ast.AST, name: str, table: ExitTable, owner: dict[int, 
     return None
 
 
-def _exit_table(tree: ast.Module, owner: dict[int, ast.AST], package: str | None = None) -> ExitTable:
+def _exit_table(tree: ast.Module, nodes: Sequence[ast.AST], owner: dict[int, ast.AST],
+                package: str | None = None) -> ExitTable:
     # the targets of an assignment with a value; ``x: int`` alone binds x (local to its function) as any other name
     assigned: set[int] = set()
     assigned_names: list[ast.Name] = []
-    for n in ast.walk(tree):
+    for n in nodes:
         if isinstance(n, ast.Assign):
             targets = n.targets
         elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and n.value is not None:
@@ -354,11 +355,11 @@ def _exit_table(tree: ast.Module, owner: dict[int, ast.AST], package: str | None
         assigned |= {id(name) for name in pairs}
         assigned_names += pairs
     table: ExitTable = {}
-    _shadowing_bindings(tree, owner, table, assigned, package)
-    _capture_bindings(tree, owner, table)
-    _declared_scopes(tree, owner, table, "global")
-    _declared_scopes(tree, owner, table, "nonlocal", {(id(owner[id(name)]), name.id) for name in assigned_names})
-    _assignment_bindings(tree, owner, table)
+    _shadowing_bindings(nodes, owner, table, assigned, package)
+    _capture_bindings(nodes, owner, table)
+    _declared_scopes(tree, nodes, owner, table, "global")
+    _declared_scopes(tree, nodes, owner, table, "nonlocal", {(id(owner[id(name)]), name.id) for name in assigned_names})
+    _assignment_bindings(nodes, owner, table)
     return table
 
 
@@ -457,9 +458,10 @@ def _calls_exit(node: ast.Call, scope: ast.AST, table: ExitTable, owner: dict[in
         (m, func.attr) in targets for m in _modules(ast.unparse(func.value), scope, pos, table, owner))
 
 
-def may_end_process(tree: ast.Module) -> bool:
-    """Every exit site names an exit callable, directly or where it creates an alias."""
-    for node in ast.walk(tree):
+def may_end_process(nodes: Iterable[ast.AST]) -> bool:
+    """Every exit site names an exit callable, directly or where it creates an alias: false if none of ``nodes``
+    (a module's ``ast.walk``) names one."""
+    for node in nodes:
         if isinstance(node, ast.Name):
             name = node.id
         elif isinstance(node, ast.Attribute):
@@ -533,12 +535,13 @@ def literal_exit_status_lines(tree: ast.Module, *, package: str | None = None) -
     the ``code`` argument of the CLI output helpers and interactive exit functions. ``package`` is
     the module's enclosing package, used to resolve relative imports.
     """
-    if not may_end_process(tree):
+    nodes = list(ast.walk(tree))
+    if not may_end_process(nodes):
         return
-    owner = _scope_owners(tree)
-    table = _exit_table(tree, owner, package)
-    unevaluated = _unevaluated(tree, owner)
-    for node in ast.walk(tree):
+    owner = _scope_owners(tree, nodes)
+    table = _exit_table(tree, nodes, owner, package)
+    unevaluated = _unevaluated(tree, nodes, owner)
+    for node in nodes:
         if not isinstance(node, ast.Call) or id(node) in unevaluated:
             continue
         statuses = _status_arguments(node, table, owner)
@@ -550,13 +553,13 @@ def literal_exit_status_lines(tree: ast.Module, *, package: str | None = None) -
                     yield result.lineno
 
 
-def _unevaluated(tree: ast.Module, owner: dict[int, ast.AST]) -> set[int]:
+def _unevaluated(tree: ast.Module, nodes: Sequence[ast.AST], owner: dict[int, ast.AST]) -> set[int]:
     """Ids of the annotations Python never runs: a local variable's, in any function (PEP 526), and, under
     ``from __future__ import annotations``, every annotation, which is kept as a string."""
     future = any(isinstance(s, ast.ImportFrom) and s.module == "__future__" and any(a.name == "annotations" for a in s.names)
                  for s in tree.body)
     roots: list[ast.AST] = []
-    for n in ast.walk(tree):
+    for n in nodes:
         if future and isinstance(n, _FUNC_NODES):
             args = n.args
             roots += [a.annotation for a in [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]
@@ -568,7 +571,7 @@ def _unevaluated(tree: ast.Module, owner: dict[int, ast.AST]) -> set[int]:
     return {id(d) for r in roots for d in ast.walk(r)}
 
 
-def exit_sites(tree: ast.Module) -> list[int]:
+def exit_sites(tree: ast.Module, nodes: Sequence[ast.AST] | None = None) -> list[int]:
     """Lines that end the process: an exit call (by module attribute, through an alias, or builtin name) or a raise of SystemExit.
 
     The ``if __name__ == '__main__':`` block of a script is the process boundary of ``python -m``, so it is
@@ -581,17 +584,19 @@ def exit_sites(tree: ast.Module) -> list[int]:
 
     Known gaps, where a real exit is missed: a module-level import followed by a later rebinding such as
     ``except ImportError: sys = None`` is read as the rebinding by the code after it; a subclass of SystemExit
-    (``class E(SystemExit): pass``) is not known as an exit class.
+    (``class E(SystemExit): pass``) is not known as an exit class. ``nodes`` is the tree's ``ast.walk``, if the
+    caller has it.
     """
+    nodes = list(ast.walk(tree)) if nodes is None else nodes
     guarded = {id(n) for stmt in tree.body
                if isinstance(stmt, ast.If) and ast.unparse(stmt.test) == "__name__ == '__main__'"
                for body_stmt in stmt.body for n in ast.walk(body_stmt)}
-    owner = _scope_owners(tree)
-    guarded |= _unevaluated(tree, owner)
-    table = _exit_table(tree, owner)
+    owner = _scope_owners(tree, nodes)
+    guarded |= _unevaluated(tree, nodes, owner)
+    table = _exit_table(tree, nodes, owner)
     lines: list[int] = []
     raised: set[int] = set()  # the call of a raise is counted once, by the raise
-    for node in ast.walk(tree):
+    for node in nodes:
         if id(node) in guarded or id(node) in raised:
             continue
         if isinstance(node, ast.Raise) and node.exc is not None:

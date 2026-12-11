@@ -49,6 +49,54 @@ def substitution_end(text: str, at: int) -> int:
     return at
 
 
+def close_of(text: str, j: int, found: dict[int, int] | None = None) -> int:
+    """The index of the ``)`` that closes a ``$(`` whose code starts at ``j``, ``len(text)`` if none does: parentheses
+    count, a quote is read as the shell reads it (a ``)`` in quotes does not close it) and a nested ``$( )`` is skipped
+    whole. ``found`` gets what this function returns for each ``$(`` read on the way, by where its code starts, and
+    for a ``$((`` by where its expression starts, so a caller that keeps it reads each nested one once."""
+    return _nest(text, j, {} if found is None else found)[0]
+
+
+def max_nesting(text: str) -> int:
+    """The most ``$(`` (a ``$((`` is one) open at once in a masked script, in one pass that reads them as
+    :func:`close_of` does; one never closed is open to the end of the script."""
+    most, j = 0, 0
+    while j < len(text):  # the script is read as the code of a ``$(``: a stray ``)`` ends that code, and the next starts after it
+        j, deepest = _nest(text, j, {})
+        most, j = max(most, deepest), j + 1
+    return most
+
+
+def _nest(text: str, j: int, found: dict[int, int]) -> tuple[int, int]:
+    """:func:`close_of`, and the most ``$(`` open at once inside the code."""
+    quote, depth, most = "", 0, 0
+    outer = [(j, "", 0, 0)]  # where each ``$(`` still open starts, innermost last, with the quote and depth around it and its level  # mutation-ok[bump-int]: the outermost frame's quote and depth are restored only before the return, which reads neither
+    while j < len(text):
+        c = text[j]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\":
+            j += 1
+        elif c == "'" and not quote:
+            quote = "'"
+        elif c == '"':
+            quote = "" if quote == '"' else '"'
+        elif text.startswith("$(", j):
+            level, arithmetic = outer[-1][3] + 1, text.startswith("(", j + 2)
+            outer += [(j + 2, quote, depth, level)] + [(j + 3, "", 0, level)] * arithmetic  # a ``$((``: its expression is read as the code of a ``$(`` inside it, to the ``)`` that closes its ``(``
+            quote, depth, j, most = "", 0, j + 1 + arithmetic, max(most, level)
+        elif not quote and c in "()":
+            depth += 1 if c == "(" else -1
+            if depth < 0:
+                start, quote, depth, _ = outer.pop()
+                found[start] = j
+                if not outer:
+                    return j, most
+        j += 1
+    found.update((frame[0], len(text)) for frame in outer)  # a ``$(`` still open runs to the end
+    return len(text), most
+
+
 class _Splitter:
     """The state of ``split_script``: the parts so far, the one being built, the open quote and parentheses."""
 

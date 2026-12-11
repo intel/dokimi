@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from dokimi.gate._numbers import below_floor
 from dokimi.gate.verdict import Check, Verdict
 from dokimi.measure import is_finite
 from dokimi.metrics.bundle_coverage import COVERAGE_BASES, Coverage
@@ -101,7 +102,7 @@ def _conflict_reading(artifact: dict, cfg: dict[str, Any]) -> tuple[int, int, bo
     capped = sample is not None
     if has_coverage and coverage is None:
         reason: str | None = "the conflict_coverage record is malformed, so a count of 0 is not a cleared check"
-    elif coverage is not None and (compared / total if total else 1.0) < cfg["min_conflict_coverage"]:
+    elif coverage is not None and below_floor(compared / total if total else 1.0, cfg["min_conflict_coverage"]):
         reason = (
             f"the conflict check compared {compared} of {total} atom pairs (floor "
             f"{cfg['min_conflict_coverage']:.0%} of pairs), so a count of 0 is not a cleared check"
@@ -291,7 +292,7 @@ def evaluate_novelty(artifact: dict, thresholds: dict[str, Any] | None = None) -
                 f"{unread_tokens} tokens unread)"
             ),
         ))
-    elif unread_n and frac_read < cfg["min_frac_read"]:
+    elif unread_n and below_floor(frac_read, cfg["min_frac_read"]):
         checks.append(Check(
             name="dead_tokens", passed=True, value=round(frac_dead, 4),
             threshold=cfg["max_frac_carrying_nothing"], severity="info", measured=False,
@@ -433,7 +434,7 @@ def evaluate_novelty(artifact: dict, thresholds: dict[str, Any] | None = None) -
         arm = row.get("arm") or key
         # A row too thin to judge must not hide a wide row that fails: rank wide rows first.
         def rank(r: dict[str, Any]) -> tuple[bool, float]:
-            return (r.get("n_atoms_multi_kind", 0) < cfg["min_atoms_for_kind_agreement"],
+            return (below_floor(r.get("n_atoms_multi_kind", 0), cfg["min_atoms_for_kind_agreement"]),
                     r["agreement"])
         if arm not in measured_arms or rank(row) < rank(measured_arms[arm]):
             measured_arms[arm] = row
@@ -450,12 +451,12 @@ def evaluate_novelty(artifact: dict, thresholds: dict[str, Any] | None = None) -
         worst_arm, worst = min(
             measured_arms.items(),
             key=lambda pair: (
-                pair[1].get("n_atoms_multi_kind", 0) < cfg["min_atoms_for_kind_agreement"],
+                below_floor(pair[1].get("n_atoms_multi_kind", 0), cfg["min_atoms_for_kind_agreement"]),
                 pair[1]["agreement"],
             ),
         )
         value = worst["agreement"]
-        thin = worst.get("n_atoms_multi_kind", 0) < cfg["min_atoms_for_kind_agreement"]
+        thin = below_floor(worst.get("n_atoms_multi_kind", 0), cfg["min_atoms_for_kind_agreement"])
         others = ", ".join(
             f"`{arm}` {row['agreement']:.2f}" for arm, row in sorted(measured_arms.items())
             if arm != worst_arm
