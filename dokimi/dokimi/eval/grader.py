@@ -51,9 +51,10 @@ class GraderUsage:
             self._redrawn += 1
 
     def reset(self) -> None:
-        """Zero the calls, tokens, dollars and redraws (the resolved model names are kept)."""
+        """Zero the calls, tokens, dollars and redraws, and forget the resolved model names: what is
+        counted after it is one batch's or one rep's own."""
         with self._lock:
-            self._spend, self._redrawn = Spend(), 0
+            self._spend, self._redrawn, self._resolved = Spend(), 0, set()
 
     def resolved_models(self) -> List[str]:
         with self._lock:

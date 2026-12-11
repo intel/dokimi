@@ -141,6 +141,24 @@ def test_the_panel_eval_artifact_names_the_models_its_aliases_resolved_to(tmp_pa
     assert json.loads(out.read_text(encoding="utf-8"))["judge_resolved_models"] == ["claude-opus-5-5"]
 
 
+def test_each_panel_eval_artifact_names_only_the_models_of_its_own_batch(tmp_path, monkeypatch):
+    # PR #1818 review: the batch reset kept the resolved names, so a second artifact also named a
+    # snapshot that only judged the first batch.
+    from dokimi.eval import panel as panel_mod
+    from dokimi.metrics.usage import UsageRecord
+
+    snapshot = ["first-snapshot"]
+    monkeypatch.setattr(panel_mod, "llm_call_with_usage",
+                        lambda *a, **k: (_reply(60), UsageRecord(resolved_model=snapshot[0])))
+    panel = JudgePanel(judges=[_expert()])
+    first, second = tmp_path / "first.json", tmp_path / "second.json"
+    panel.evaluate_answers(_ANSWERS, library_name="oneTBB", output_path=first)
+    snapshot[0] = "second-snapshot"
+    panel.evaluate_answers(_ANSWERS, library_name="oneTBB", output_path=second)
+    named = [json.loads(p.read_text(encoding="utf-8"))["judge_resolved_models"] for p in (first, second)]
+    assert named == [["first-snapshot"], ["second-snapshot"]]
+
+
 def test_the_default_panel_on_an_ask_question_is_three_samples_with_the_cache_on(provider_calls, cache_dir):
     # Every role gets the same ask-rubric prompt, so the three roles of one model send one request.
     from dokimi.eval.ask_outcome import ASK, ASK_DIMS
