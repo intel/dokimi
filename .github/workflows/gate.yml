@@ -1,0 +1,181 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+name: release-gate
+
+# Every check of this repository on one commit, every leg on: what a release must pass. The list is
+# .github/release-gate.yml; release.yml calls this, a dispatch is a dry run (dokimi/docs/releasing.md).
+on:
+  workflow_call:
+    inputs:
+      previous-tag:
+        description: "The last release tag, for the dependency review base; empty: found from git"
+        type: string
+        default: ""
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-gate-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  base:
+    name: Last release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: tag
+        env:
+          GIVEN: ${{ inputs.previous-tag }}
+        run: |
+          tag="$GIVEN"
+          if [ -z "$tag" ]; then
+            # A Release published by hand tags HEAD itself: the base is the release before it.
+            skip=(); for own in $(git tag --points-at HEAD 'v[0-9]*'); do skip+=(--exclude "$own"); done
+            tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "${skip[@]}" HEAD 2>/dev/null || true)
+          fi
+          if [ -z "$tag" ]; then echo "::error::no v* tag below HEAD to compare the release with"; exit 1; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Comparing with $tag"
+
+  ci:
+    uses: ./.github/workflows/ci.yml
+    with:
+      release: true
+    permissions:
+      contents: read
+      id-token: write  # the coverage leg's Codecov upload (OIDC)
+
+  intel-ci:
+    uses: ./.github/workflows/intel-ci.yml
+    with:
+      release: true
+    permissions:
+      contents: read
+      issues: write  # its report job, which does not run in release mode, asks for it
+
+  conda-forge:
+    uses: ./.github/workflows/conda-forge.yml
+    with:
+      release: true
+    permissions:
+      contents: read
+
+  docs:
+    uses: ./.github/workflows/docs.yml
+    with:
+      release: true
+    permissions:
+      contents: read
+      pages: write     # the deploy job, which does not run in release mode, asks for it
+      id-token: write
+
+  codeql:
+    uses: ./.github/workflows/codeql.yml
+    with:
+      release: true
+    permissions:
+      contents: read
+      security-events: write
+
+  pip-audit:
+    uses: ./.github/workflows/pip-audit.yml
+    with:
+      release: true
+    permissions:
+      contents: read
+      issues: write  # its report job, which does not run in release mode, asks for it
+
+  fuzz:
+    uses: ./.github/workflows/fuzz.yml
+    with:
+      release: true
+    permissions:
+      contents: read
+
+  agent-quality:
+    uses: ./.github/workflows/agent-quality.yml
+    with:
+      release: true
+    permissions:
+      contents: read
+      actions: read
+
+  cli-interface:
+    needs: base
+    uses: ./.github/workflows/cli-interface.yml
+    with:
+      release: true
+      base-ref: ${{ needs.base.outputs.tag }}
+    permissions:
+      contents: read
+      pull-requests: write  # its PR comment step, which does not run in release mode, asks for it
+      issues: write
+
+  dependency-review:
+    needs: base
+    uses: ./.github/workflows/dependency-review.yml
+    with:
+      release: true
+      base-ref: ${{ needs.base.outputs.tag }}
+    permissions:
+      contents: read
+
+  repo-eval-self:
+    uses: ./.github/workflows/repo-eval-self.yml
+    with:
+      release: true
+    permissions:
+      contents: read
+
+  # A job a condition skips counts as success on GitHub; this reads every job of the run and fails
+  # unless each one .github/release-gate.yml expects passed (dokimi/scripts/check_release_gate.py).
+  verdict:
+    name: Release gate verdict
+    needs: [base, ci, intel-ci, conda-forge, docs, codeql, pip-audit, fuzz, agent-quality, cli-interface,
+            dependency-review, repo-eval-self]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read  # list this run's jobs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install tools
+        working-directory: dokimi
+        run: pip install --require-hashes -r requirements-ci.lock.txt
+      - name: Decide
+        working-directory: dokimi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          # Every attempt: "Re-run failed jobs" puts only the re-run jobs in the new one; the script keeps each newest.
+          gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=all&per_page=100" \
+            --jq '.jobs[] | {name, conclusion, run_attempt}' | python -c 'import json, sys; print(json.dumps([json.loads(l) for l in sys.stdin]))' \
+            > "$RUNNER_TEMP/jobs.json"
+          python scripts/check_release_gate.py verdict --jobs "$RUNNER_TEMP/jobs.json" 2> "$RUNNER_TEMP/verdict.txt" \
+            && status=0 || status=$?
+          cat "$RUNNER_TEMP/verdict.txt" >&2
+          {
+            echo "### Release gate: $([ "$status" -eq 0 ] && echo passed || echo failed)"
+            sed -n 's/^::error:://p' "$RUNNER_TEMP/verdict.txt" | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

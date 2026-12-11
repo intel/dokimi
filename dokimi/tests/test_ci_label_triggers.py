@@ -74,9 +74,12 @@ _RUN_ID, _PR = 9001, 512
 def _value(expr: str, event: dict) -> object:
     """Evaluate a ci.yml expression of the operators its group and job guards use; `&&` and `||` return an operand, as in Actions."""
     ctx = {"github.workflow": _ci()["name"], "github.run_id": _RUN_ID, **event}
+    # A pull request or push run is not the release gate (inputs.release), and _ran only asks once every needed job ran.
+    expr = re.sub(r"\bneeds\.[\w-]+\.result\b", "'success'", expr.replace("inputs.release", "false"))
     py = re.sub(r"\bgithub(?:\.[\w-]+)+", lambda m: f"_ctx({m.group(0)!r})", expr)
     py = re.sub(r"!(?!=)", " not ", py.replace("&&", " and ").replace("||", " or "))
-    names = {"_ctx": ctx.get, "fromJSON": json.loads, "contains": lambda seq, item: item in seq, "true": True}
+    names = {"_ctx": ctx.get, "fromJSON": json.loads, "contains": lambda seq, item: item in seq, "true": True,
+             "false": False, "cancelled": lambda: False}
     return eval(py, {"__builtins__": {}}, names)  # nosec B307
 
 
@@ -102,7 +105,7 @@ def _pr(action: str, label: str | None = None) -> dict:
     return event | ({"github.event.label.name": label} if label else {})
 
 
-_PR_JOBS = set(_ci()["jobs"]) - {"test-latest", "test-seeds"}
+_PR_JOBS = set(_ci()["jobs"]) - {"test-latest", "test-seeds", "extras-smoke"}  # weekly, dispatch and the release gate
 
 
 @pytest.mark.parametrize("action", ["labeled", "unlabeled"])
@@ -127,7 +130,9 @@ def test_the_seed_job_runs_on_schedule_and_dispatch_only_under_a_seed_it_passes_
     assert any("pytest" in run and "-n auto" in run and '--randomly-seed="$SEED"' in run for run in runs)
     assert any("GITHUB_RUN_NUMBER" in run and "SEED=" in run and "GITHUB_ENV" in run for run in runs)
     checkout = _ci()["jobs"]["test-seeds"]["steps"][0]
-    assert checkout["uses"].startswith("actions/checkout@") and checkout["with"]["ref"] == "main"
+    ref = re.fullmatch(r"\$\{\{(.*)\}\}", checkout["with"]["ref"])
+    assert checkout["uses"].startswith("actions/checkout@") and ref
+    assert _value(ref.group(1), {"github.event_name": "schedule"}) == "main"  # the release gate: its own commit
 
 
 def test_a_push_to_a_pr_supersedes_its_run_and_a_main_push_keeps_its_own():

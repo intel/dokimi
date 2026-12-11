@@ -6,6 +6,12 @@ name: fuzz
 # atheris over the reply and frontmatter parsers (dokimi/fuzz/targets.py); a crash
 # uploads its input. Usage and replay: CONTRIBUTING.md, "Fuzzing".
 on:
+  # release.yml's gate (gate.yml) runs every leg here on the commit a release is cut from.
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
   pull_request:
     paths:
       - 'dokimi/fuzz/**'
@@ -37,7 +43,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: fuzz-${{ inputs.release && github.run_id || github.ref }}
   cancel-in-progress: true
 
 defaults:

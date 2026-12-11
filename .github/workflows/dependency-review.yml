@@ -6,6 +6,16 @@ name: dependency-review
 # Judges only the dependencies a PR changes (pip-audit.yml audits the locks daily).
 # Path-filtered, so it must stay out of the required checks.
 on:
+  # The release gate (gate.yml): the diff against the last release tag, in the job summary only.
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+      base-ref:
+        description: "The ref to compare with (the last release tag)"
+        type: string
+        default: ""
   pull_request:
     paths:
       - 'dokimi/requirements*.txt'
@@ -17,7 +27,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: dependency-review-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -32,6 +42,9 @@ jobs:
           persist-credentials: false
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec  # v5.0.1
         with:
+          # Outside a pull request (the release gate) the action needs both ends of the diff.
+          base-ref: ${{ inputs.base-ref }}
+          head-ref: ${{ inputs.base-ref && github.sha || '' }}
           fail-on-severity: high
           # The summary only: a PR comment would need pull-requests: write,
           # which a fork PR's token does not have.

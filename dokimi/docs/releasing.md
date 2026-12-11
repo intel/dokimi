@@ -1,8 +1,15 @@
 ---
 depends_on:
   - dokimi/scripts/check_release.py
+  - dokimi/scripts/release_notes.py
+  - dokimi/scripts/prepare_release.py
+  - dokimi/scripts/release_pr.py
+  - dokimi/scripts/check_release_gate.py
   - dokimi/scripts/smoke_installed.py
+  - .github/release-gate.yml
   - .github/workflows/release.yml
+  - .github/workflows/release-pr.yml
+  - .github/workflows/gate.yml
 ---
 <!--
 Copyright (C) 2026 Intel Corporation
@@ -48,50 +55,139 @@ bumps it.
 `changelog.d/`, and the release PR collects them. See
 [changelog.d/README.md](../changelog.d/README.md) for how to write one and when
 the `Fragment for package changes` step in `ci.yml`'s `static` job asks for it.
+Each entry opens with a bold lead-in: a long category is shortened to its
+lead-ins in the GitHub Release (below).
+
+## The release gate
+
+Nothing is tagged or uploaded until the **release gate** has passed on the
+commit being released. The gate (`.github/workflows/gate.yml`) calls every
+workflow of the repository that tests code, each with `release: true`, which
+turns on every leg a pull request skips: the test suite on every supported
+Python, the newest dependency releases with the `ragas` extra, random seeds,
+the conda packages and wheels with the latest conda-forge releases, Windows,
+the install of each optional extra (`pip install dokimi[extra]`, `pip check`, its
+import), the conda-forge solve, the docs build, CodeQL, pip-audit, the dependency review
+and the CLI diff against the last release, fuzzing, the agent checks and the
+repository self-eval. One failure stops nothing else: every check runs and the
+run lists every failure. A check that cannot run fails in the gate, where a pull
+request would only report it: a CLI diff that cannot dump the last release fails.
+
+`.github/release-gate.yml` lists every workflow file as `gate` or with the
+reason the release does not need it, the jobs that do not run in release mode,
+and the job names (one per matrix leg) that must pass.
+`scripts/check_release_gate.py check` runs on every PR (`static`): a new
+workflow or job the list does not account for fails the PR that adds it. The
+gate's last job, `Release gate verdict`, reads every job of the run and fails
+unless each one the list expects passed: GitHub counts a job its condition
+skipped as passed, which is how a leg could otherwise escape. Every leg of a
+matrix written out in a workflow file must be in `required`, every leg of one
+computed at run time (the repository's eval tasks) is listed by `computed_legs`
+from the files it is computed from, a workflow a gate job calls is held job by
+job, and a run whose failed jobs were re-run is read
+at each job's newest attempt.
 
 ## Cutting a release
 
-1. **Release PR** (from a fork, like any PR). From `dokimi/`:
+Every `RELEASE_INTERVAL_DAYS` (repository variable, default 14), on a weekday
+morning, `release-pr.yml` opens the release PR from the branch `release/next`:
 
-   ```bash
-   # bump project.version in pyproject.toml and package.version in
-   # ../conda-recipe/meta.yaml to X.Y.Z, then:
-   scriv collect --version X.Y.Z          # fragments -> CHANGELOG.md section
-   python scripts/check_release.py vX.Y.Z  # what the release workflow checks
-   ```
+1. `scripts/prepare_release.py` picks the version from the categories of the
+   waiting fragments (`scripts/release_notes.py`, the table above: before 1.0,
+   `Breaking`, `Removed`, `Changed`, `Deprecated` or `Added` make it a minor
+   release), writes it to `pyproject.toml` and `../conda-recipe/meta.yaml`, runs
+   `scriv collect`, builds the release notes and runs
+   `scripts/check_release.py`.
+2. The PR description gives the version and why, the entries per category, the
+   size of the release notes and the link to the gate's dry run on the branch,
+   which the workflow starts. Read the collected `CHANGELOG.md` section as a user
+   would and edit it in the PR.
+3. While the PR is open the workflow rebuilds it from main on a weekday when main
+   has fragments it lacks, so it holds every fragment merged since. Once a person
+   has pushed to the branch (an edit of the notes) it is never rebuilt: the
+   workflow comments instead. It reminds the code owners after three
+   working days without a review and labels the PR `release-overdue` after a
+   whole cycle. It never merges. To skip a cycle, close the PR with the label
+   `skip-release`. A maintainer can start one at any time with **Run workflow**.
+4. A maintainer approves and merges. The merge sets a `project.version` that has
+   no tag yet, which starts `release.yml`: the readiness checks (below) and the
+   gate run side by side on the merge commit, then the sdist and wheel are built
+   and smoke-tested, and the GitHub Release is created with the notes. The run
+   that publishing the Release starts finds the gate's verdict for the commit,
+   signs the files, attaches them with their provenance and uploads them to
+   PyPI once the `pypi` environment is approved.
 
-   Read the collected section as a user would and tidy it. The check ignores
-   bullets inside HTML comments and fenced code blocks, and a `## ` heading
-   inside a fence does not end the section. Merge the PR.
+There is only ever one release PR. A PR on `release/next`, titled `release: ...`
+or labelled `release` counts, whoever opened it: while one is open no other is
+opened. A release PR opened by hand (from a fork, with
+`python scripts/prepare_release.py --notes-out notes.md --summary-out summary.json`
+in `dokimi/`, committed with `git commit -s`) is never pushed to; the workflow
+comments when main has fragments it does not hold. Any PR that changes
+`project.version` gets the `Release readiness (release PRs)` step of `static`,
+which runs `check_release.py` on the merge with main, so a fragment merged after
+the collect fails the release PR, not the release.
 
-2. **Release.** A maintainer first runs the release workflow on `main` and
-   waits for it to pass while `main` is still the merge commit: the workflow
-   runs only after the Release is published, so a failure there leaves a Release
-   without files and spends the version. Then the maintainer creates the GitHub
-   Release, and with it the tag, on the merge commit:
+**Readiness** (`release.yml`, every check runs and all failures are listed):
+`check_release.py` (the tag matches `project.version` and the conda recipe, the
+`CHANGELOG.md` section has entries, no fragment is left, the notes fit, and the
+version is not below what the notes call for after the last tag: a `Changed`
+entry in a patch release fails; a bigger bump is a choice), the
+release notes fit GitHub's limit, the tag and the PyPI version are not taken
+(PyPI must answer 404; any other answer fails the check), and no issue labelled
+`release-blocker` is open, bar the `Release vX.Y.Z is blocked` issue of this or
+of an untagged older version whose notes this release carries.
 
-   ```bash
-   gh workflow run release.yml -R intel/dokimi --ref main  # no tag: it does not exist yet
-   python scripts/check_release.py vX.Y.Z --notes > notes.md
-   gh release create vX.Y.Z -R intel/dokimi --target <merge-commit-sha> \
-     --title "dokimi X.Y.Z" --notes-file notes.md
-   ```
+**The release branch.** A refresh pushes only over the commit the workflow read
+when it decided. With no release PR open, it replaces a left-over `release/next`
+only when the App wrote every commit on it that main lacks, or a closed or
+merged release PR ended on that commit; otherwise the run stops and asks a
+person to open its PR or delete the branch.
 
-   Publishing the release runs `.github/workflows/release.yml`. It checks the tag
-   against the version, the changelog section and leftover fragments, builds the
-   sdist and wheel (the wheel from the sdist), smoke-tests the installed wheel
-   from outside the checkout (`scripts/smoke_installed.py`), runs the test
-   suite with the newest dependency releases the ranges allow, signs both files,
-   attaches them to the release with their signatures and build provenance
-   (see [Verifying a release](#verifying-a-release)) and, once enabled, uploads
-   them to PyPI. If it fails, fix on
-   `main` and release the next patch version: a published version is never
-   rebuilt.
+**Release notes.** A GitHub Release holds at most 125,000 characters.
+`scripts/release_notes.py body X.Y.Z` writes the `CHANGELOG.md` section in the
+first of four forms that fits 100,000: everything; `Breaking`, `Removed`,
+`Changed`, `Deprecated` and `Security` in full and the rest as their bold
+lead-ins; the same with `Fixed` as a count and a link to the full section; the
+same with `Added` and `Documentation` as counts too. `CHANGELOG.md` always keeps
+every entry. When even the last form is too long, the readiness check and the
+release PR's summary give the characters per category; shorten the longest
+must-read entries in the PR. Text a category opens with, above its first entry
+(an upgrade warning, say), is kept in every form; an entry may be indented up
+to three spaces.
 
-`workflow_dispatch` runs the same build, smoke test and test suite without uploading
-anything. Given a tag, it checks out that tag (and fails if it does not exist)
-and also runs the readiness check on it; without one it builds the ref it was
-dispatched from.
+**When something fails**, nothing that has not passed goes out. A failed check
+shows in the run's summary with every other result; after a merge, the run
+opens (or comments on) one issue titled `Release vX.Y.Z is blocked`, labelled
+`release-blocker`, for the code owners. Fix on main, then run `release.yml` on
+main with `release` ticked: it releases main's untagged version. If fragments
+were merged meanwhile, the next release PR instead turns the untagged
+`CHANGELOG.md` section back into a fragment and releases it with them, under the
+version they call for after the last tag; text above the section's first
+category stops it, to be moved under a category on main first. The issue, and
+that of a version folded in, closes when the release is uploaded. A failure
+after the tag (signing, the upload, PyPI) is finished from that run with
+**Re-run failed jobs** within 30 days, which uploads the build that passed: the
+dispatch refuses a tagged version, and **Re-run all jobs** stops at readiness
+once PyPI has the version. A check that fails on a hand-published Release's
+commit spends the version, as below.
+
+**The release App.** Pushing `release/next`, opening the PR and publishing the
+Release need a GitHub App's token (`vars.RELEASE_APP_CLIENT_ID`,
+`secrets.RELEASE_APP_PRIVATE_KEY`): events of the workflows' own `GITHUB_TOKEN`
+start no other workflow, so its PR would get no CI and its Release no upload.
+The App needs contents, pull requests, issues and actions write on this
+repository, and the branch ruleset must let it create `release/next`. Without
+it, `release-pr.yml` opens an issue with the version and the command above, and
+`release.yml` creates the Release as a draft: publishing the draft on the
+Releases page starts the upload.
+
+A manual run of `release.yml` (`workflow_dispatch`) is a dry run: the readiness
+checks and the gate on the dispatched ref, nothing created. On a fork every run
+is: `release` ticked is refused there, and a Release published there is only
+checked. A Release published
+by hand on a commit the gate has not passed gets the gate in its own run before
+anything is built; if it fails there, the Release stays without files and the
+version is spent: release the next patch version.
 
 ## Verifying a release
 

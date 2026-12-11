@@ -9,6 +9,12 @@ name: codeql
 # which covers fork PRs too. Default setup must be off for its uploads to be
 # accepted: Settings -> Code security -> CodeQL analysis -> Advanced.
 on:
+  # release.yml's gate (gate.yml) runs every leg here on the commit a release is cut from.
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
   push:
     branches: [main]
   # A PR that changes no Python and no workflow has nothing for either language
@@ -27,7 +33,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: codeql-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Runners: see the header of ci.yml.

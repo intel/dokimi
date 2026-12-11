@@ -221,7 +221,41 @@ def problems(tag: str, project: Path = PROJECT) -> tuple[list[str], str | None]:
     pending = sorted(p.name for p in (project / "changelog.d").glob("*.md") if p.name != "README.md")
     if pending:
         found.append(f"changelog.d/ has uncollected fragments: {', '.join(pending)}")
+    recipe = project.parent / "conda-recipe" / "meta.yaml"
+    if recipe.is_file():
+        recipe_version = re.search(r"^    version: (\S+)$", recipe.read_text(encoding="utf-8"), re.MULTILINE)
+        if not recipe_version or recipe_version.group(1) != version:
+            found.append(f"conda-recipe/meta.yaml package.version is "
+                         f"{recipe_version.group(1) if recipe_version else 'missing'}, not {version}")
+    if notes:
+        if str(Path(__file__).resolve().parent) not in sys.path:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import release_notes as forms   # here: release_notes imports this module
+
+        section = forms.parse(notes)
+        body, form = forms.fitted(section, forms.categories(), forms.changelog_link("intel/dokimi", version))
+        if form is None:
+            found.append(f"the release notes do not fit {forms.BUDGET:,} characters in any form ({len(body):,}): "
+                         "run scripts/release_notes.py body for the characters per category")
+        found += _bump_problems(version, {name: len(e) for name, e in section.categories.items()}, project, forms)
     return found, notes
+
+
+def _bump_problems(version: str, counts: dict[str, int], project: Path, forms) -> list[str]:
+    """A version below what the notes call for (a Changed entry in a patch release) is a problem; above it is a choice."""
+    import subprocess
+
+    # --exclude: a Release published by hand has tagged HEAD with this version; compare with the one before.
+    done = subprocess.run(["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "--exclude", f"v{version}",
+                           "HEAD"], cwd=project, capture_output=True, text=True, check=False)
+    released = done.stdout.strip().removeprefix("v")
+    if done.returncode or not released or released == version:
+        return []
+    expected = forms.next_version(released, counts)
+    if expected and tuple(map(int, version.split("."))) < tuple(map(int, expected.split("."))):
+        return [f"v{version} is below what the notes call for after v{released}: {expected} "
+                f"(docs/releasing.md, Version numbers)"]
+    return []
 
 
 def main(argv: list[str] | None = None) -> int:

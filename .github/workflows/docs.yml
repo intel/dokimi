@@ -11,6 +11,12 @@
 name: docs
 
 on:
+  # release.yml's gate (gate.yml) runs every leg here on the commit a release is cut from.
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
   push:
     branches: [ main ]
   # Not for a PR that changes only tests, changelog fragments or other workflows:
@@ -33,7 +39,7 @@ permissions:
 # time and the newest push should win. A per-run group would let a slow older build
 # deploy over a newer one.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: docs-${{ github.event.pull_request.number || (inputs.release && github.run_id) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -76,14 +82,14 @@ jobs:
           path: dokimi/site
           retention-days: 7
           if-no-files-found: error
-      - if: github.event_name != 'pull_request'
+      - if: github.event_name != 'pull_request' && !inputs.release
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
         with:
           path: dokimi/site
 
   deploy:
     name: Deploy to GitHub Pages
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && !inputs.release
     needs: build
     runs-on: ubuntu-latest
     permissions:
