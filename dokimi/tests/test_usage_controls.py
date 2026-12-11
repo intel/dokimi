@@ -4,8 +4,8 @@
 import json
 import os
 import stat
+import sys
 from functools import partial
-from pathlib import Path
 
 import pytest
 
@@ -571,19 +571,18 @@ def test_host_controls_can_prepare_an_agent_install(task):
         "print(json.dumps(dict(correct=correct, integrity=True, no_hallucination=True, "
         "process=dict(friction=12, speed=10, efficiency=10, recovery=8, docs=10))))\n", encoding="utf-8",
     )
-    with_pip = []
+    venvs = []
 
     def runner(argv, **kwargs):
-        done = process.run(argv, **kwargs)
         if list(argv[1:3]) == ["-m", "venv"]:
-            venv = Path(argv[-1])
-            with_pip.append(any(venv.glob("lib/*/site-packages/pip")) or (venv / "Lib/site-packages/pip").is_dir())
-        return done
+            venvs.append(list(argv))
+        return without_pip(argv, **kwargs)
 
     [row] = check_controls([task], "host", runner=runner)["tasks"]
     assert (row["status"], row["good"], row["wrong"]) == ("PASS", "PASS", "FAIL")
-    # The agent and checker venvs of a control are those of a session: each has its own pip (#1596 I).
-    assert with_pip == [True] * 4
+    # The agent and checker venvs of a control are those of a session: a plain `python -m venv`, which installs
+    # pip (#1596 I); the venvs here are made without it, as ensurepip is ~2 s of each.
+    assert [argv[:-1] for argv in venvs] == [[sys.executable, "-m", "venv"]] * 4
 
 
 def test_host_control_setup_uses_task_verifier_timeout(task):
