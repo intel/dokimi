@@ -80,6 +80,12 @@ def test_an_initial_all_read_through_another_name_still_loses_an_element(first: 
     assert got == {first.replace('"a", ', ""), first.replace(', "b"', "")}
 
 
+@pytest.mark.parametrize("first", ['__all__, other = names, None', 'other, __all__ = None, names', '(__all__, other), third = (names, None), 1', '[__all__] = [names]'])
+def test_an_augmented_all_bound_by_destructuring_still_loses_an_element(first: str) -> None:
+    got = _after('names = ["a"]\n' + first + '\n__all__ += ["b", "c"]\n', "drop-element")
+    assert got == {'__all__ += ["c"]', '__all__ += ["b"]'}
+
+
 def test_a_collection_assigned_to_another_name_still_loses_an_element() -> None:
     assert _after('ALL = ["a", "b"]\n', "drop-element") == {'ALL = ["b"]', 'ALL = ["a"]'}
     assert _after('__all__ = sorted(["a", "b"])\n', "drop-element") == {'__all__ = sorted(["b"])', '__all__ = sorted(["a"])'}

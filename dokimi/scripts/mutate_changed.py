@@ -71,6 +71,10 @@ if str(PROJECT) not in sys.path:  # run as a script from CI, not installed
     sys.path.insert(0, str(PROJECT))
 
 from dokimi import process  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # loaded by path or with PYTHONSAFEPATH, scripts/ is not on sys.path
+from mutate_inert import all_is_aliased, inert_nodes, is_log_call  # noqa: E402
+
 PKG = "dokimi/dokimi/"
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
@@ -81,9 +85,6 @@ _CMP_SWAP: dict[type, type] = {
 }
 # The same comparison one step over its edge: the test that pins `<=` needs a case exactly at the bound.
 _CMP_EDGE: dict[type[ast.cmpop], type[ast.cmpop]] = {ast.Lt: ast.LtE, ast.LtE: ast.Lt, ast.Gt: ast.GtE, ast.GtE: ast.Gt}
-# Calls whose removal no test should notice: a log line is not behaviour.
-_LOG_ROOTS = frozenset({"log", "logger", "logging", "warnings", "_log", "_logger", "LOG", "LOGGER"})
-_LOG_METHODS = frozenset({"debug", "info", "warning", "warn", "error", "exception", "critical", "fatal", "log"})
 ELEMENT_DROPS = 3  # elements dropped from one literal collection: first, middle, last
 
 
@@ -199,32 +200,6 @@ def _text_default(node: ast.BoolOp) -> bool:
     return isinstance(node.op, ast.Or) and isinstance(last, ast.Constant) and isinstance(last.value, str)
 
 
-def _all_is_aliased(tree: ast.AST) -> bool:
-    """``__all__ = names``, ``__all__ = names = [...]`` or ``names = __all__``: a later ``__all__ += [...]`` extends ``names`` in place, which application code can read."""
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Name) and n.id == "__all__" and isinstance(n.ctx, ast.Load):  # any read can keep a reference
-            return True
-        if isinstance(n, (ast.Assign, ast.AnnAssign)) and n.value is not None:
-            ids = [t.id if isinstance(t, ast.Name) else None for t in (n.targets if isinstance(n, ast.Assign) else [n.target])]
-            if "__all__" in ids and (set(ids) != {"__all__"} or not isinstance(n.value, (ast.List, ast.Tuple, ast.Set))):
-                return True
-    return False
-
-
-def _inert_nodes(node: ast.AST, aliased: bool = False, module: bool = True) -> Iterator[ast.AST]:
-    """Values no test can tell from their mutants: ``flush=`` of a log call or ``print``, what a module-level (``module``) assignment gives ``__all__`` (unless ``aliased``, when application code can read it)."""
-    if isinstance(node, ast.Call) and _is_log_call(node):
-        for keyword in node.keywords:
-            if keyword.arg == "flush":
-                yield keyword.value
-    elif module and not aliased and isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
-        yield node.value
-    elif module and not aliased and isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "__all__" and node.value:
-        yield node.value
-    elif module and isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and node.target.id == "__all__" and not aliased:
-        yield node.value
-
-
 def _value_edits(node: ast.AST, src: str) -> Iterator[tuple[str, ast.AST, str]]:
     if getattr(node, "_inert", False):  # marked by mutants_for
         return
@@ -259,25 +234,13 @@ def _element_drops(node: ast.Tuple | ast.List | ast.Set, src: str) -> Iterator[t
         yield "drop-element", node, f"{opener}{inner}{closer}"
 
 
-def _is_log_call(call: ast.Call) -> bool:
-    """A log call, or a bare ``print``: a line of output is pinned by the test that reads the output, or by none."""
-    func = call.func
-    if isinstance(func, ast.Name):
-        return func.id == "print"
-    if not isinstance(func, ast.Attribute) or func.attr not in _LOG_METHODS:  # `warnings.append` collects results
-        return False
-    while isinstance(func, ast.Attribute):
-        func = func.value
-    return isinstance(func, ast.Name) and func.id in _LOG_ROOTS
-
-
 def _statement_edits(node: ast.AST) -> Iterator[tuple[str, ast.AST, str]]:
     """A statement that does something replaced by ``pass``: a call for its effect, an update, a raise, a continue.
 
     Not an assignment to a plain name (its removal is a NameError, which any test of the line notices), not a
     log call or a ``print``, not a ``break`` (its removal can loop until the mutant times out).
     """
-    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and not _is_log_call(node.value):
+    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and not is_log_call(node.value):
         yield "delete-statement", node, "pass"
     elif isinstance(node, (ast.AugAssign, ast.Raise, ast.Continue)):
         yield "delete-statement", node, "pass"
@@ -290,13 +253,13 @@ def mutants_for(path: str, src: str, lines: set[int]) -> list[Mutant]:
     tree = ast.parse(src)
     skip = _docstring_lines(tree)
     out: list[Mutant] = []
-    aliased = _all_is_aliased(tree)
+    aliased = all_is_aliased(tree)
     nested = {id(n) for d in ast.walk(tree) if isinstance(d, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for n in ast.walk(d)}
     for node in ast.walk(tree):
         if isinstance(node, ast.comprehension):  # a comprehension has no line of its own; its filters do
             for condition in node.ifs:
                 condition._is_filter = True  # type: ignore[attr-defined]
-        for inert in _inert_nodes(node, aliased, id(node) not in nested):
+        for inert in inert_nodes(node, aliased, id(node) not in nested):
             if isinstance(inert, (ast.Constant, ast.Tuple, ast.List, ast.Set)):
                 inert._inert = True  # type: ignore[union-attr]
     for node in ast.walk(tree):
