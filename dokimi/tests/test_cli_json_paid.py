@@ -614,3 +614,26 @@ def test_skill_coverage_json_names_the_call_limit(tmp_path, monkeypatch, capsys,
     assert doc["status"] == "budget_stopped"
     assert doc["limits"] == [{"code": "max_calls", "text": doc["reason"]}]
     assert "--max-calls" in doc["reason"]
+
+def test_personas_malformed_reply_json_keeps_the_completed_calls_cost(tmp_path, monkeypatch, capsys, reply, priced):
+    reply.invoke = lambda _prompt: SimpleNamespace(content="not-json")
+    out = tmp_path / "personas" / "lib.json"
+    code, doc = _cli(monkeypatch, capsys, *_personas_argv(out, "--json"))
+    assert code == 1 and doc["status"] == "failed" and doc["error"] is None
+    assert "was unusable" in doc["reason"]
+    assert doc["cost"]["calls"] == 1 and doc["cost"]["estimate_kind"] == "estimate"
+    assert doc["cost"]["spent_usd"] == pytest.approx(0.01)
+    assert not out.exists()
+
+
+def test_personas_transport_failure_json_reports_no_calls_and_no_spend(tmp_path, monkeypatch, capsys, reply, priced):
+    def _broken(_prompt):
+        raise RuntimeError("connection refused")
+
+    reply.invoke = _broken
+    out = tmp_path / "personas" / "lib.json"
+    code, doc = _cli(monkeypatch, capsys, *_personas_argv(out, "--json"))
+    assert code == 1 and doc["status"] == "failed" and doc["error"] is None
+    assert doc["cost"]["calls"] == 0 and doc["cost"]["spent_usd"] == 0.0
+    assert doc["cost"]["estimate_kind"] is None
+    assert not out.exists()
