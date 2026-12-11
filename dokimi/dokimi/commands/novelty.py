@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from dokimi.commands._output import check_artifact_output
 from dokimi.commands.inputs import placebo_text_for_arms_or_exit
 from dokimi.commands.novelty_run import (attach_panel, exit_if_analyze_partial,
                                          judge2_client, panel_clients, save_panel_verdicts, stamp,
@@ -258,7 +259,8 @@ def cmd_novelty_probe(args: argparse.Namespace) -> None:
     from dokimi.novelty.measure import SelfJudgeError, check_self_judge, run_measurement
     from dokimi.novelty.probes import build_probe_set
     from dokimi.novelty.report import build_probe_record
-    from dokimi.commands.novelty_budget import exit_if_calls_failed, failed_calls_note, save_probe_measure
+    from dokimi.commands.novelty_budget import (exit_if_calls_failed, failed_calls_note, fresh_partial_destination,
+                                                save_probe_measure)
     from dokimi.novelty import cli_preset
 
     preset = cli_preset.apply(args, report=False)  # roles and refusals now; the warnings once the key is known
@@ -286,6 +288,10 @@ def cmd_novelty_probe(args: argparse.Namespace) -> None:
         judge2 = judge2_client(args, answerer, judge, cost.client, panel)
     except SelfJudgeError as exc:
         raise InputError(str(exc)) from exc
+    out = Path(args.out) if args.out else default_dir(args.artifact) / "probes.json"
+    check_artifact_output(str(out), replace_read_only=False)  # exit 2 before the first paid call; the record is written in place
+    # A run a cap or an error stops writes a new sidecar beside --out: the directory must take one.
+    check_artifact_output(str(fresh_partial_destination(out)))
     paraphrases, reversals = settings.values["paraphrases"], settings.values["reversals"]
     probe_set = build_probe_set(
         atoms, client=extractor if paraphrases or reversals else None,
@@ -316,7 +322,6 @@ def cmd_novelty_probe(args: argparse.Namespace) -> None:
     )
     attach_panel(payload, result, args.judge_aggregate, answerer.model)
     stamp(payload, args, result, answerer=answerer, judge=judge, judge2=judge2)
-    out = Path(args.out) if args.out else default_dir(args.artifact) / "probes.json"
     # A run the cap stopped keeps the answers it paid for, as a partial result (and exits).
     failed = failed_calls_note(probe_set=probe_set, measure_result=result)
     save_probe_measure(payload, out, result, failed)
