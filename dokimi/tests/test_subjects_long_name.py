@@ -63,13 +63,15 @@ def test_a_name_over_the_limit_with_an_unsupported_suffix_is_still_a_missing_fil
         load_subject(tmp_path / ("x" * 5000 + ".yaml"))
 
 
-def test_a_permission_error_from_the_probe_propagates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_a_permission_error_from_the_probe_is_a_refusal_naming_the_descriptor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     def deny(self: Path) -> bool:
         raise PermissionError(errno.EACCES, "Permission denied", str(self))
 
+    path = tmp_path / "subject.json"
     monkeypatch.setattr(Path, "is_file", deny)
-    with pytest.raises(PermissionError):
-        load_subject(tmp_path / "subject.json")
+    with pytest.raises(InputError, match="cannot read") as exc:  # a refusal (exit 2), not a traceback (exit 5)
+        load_subject(path)
+    assert str(path) in str(exc.value)
 
 
 @pytest.mark.parametrize("winerror", [123, 206, 1921])
