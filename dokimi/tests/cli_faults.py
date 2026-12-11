@@ -14,6 +14,7 @@ constants below; ``test_cli_fault_contract.py`` fails when one no longer names a
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import logging
 import os
 import re
@@ -530,7 +531,8 @@ def fault_of(case: Case, result: Result) -> str:
 def load_allowlist(path: Path) -> list[tuple[str, str, str, str, str]]:
     """Rows ``(command, parameter, fault, reason, interpreter_gate)``; ``#`` starts a comment line.
 
-    A reason starting ``python <3.14:`` or ``python >=3.14:`` applies on those interpreters only: a row
+    A reason starting ``python <3.14:`` or ``python >=3.14:`` applies on those interpreters only, and one
+    starting ``without <module>:`` only while that module cannot be imported (an optional extra): a row
     for the other side is returned with the gate ``off``.
     """
     rows = []
@@ -541,6 +543,9 @@ def load_allowlist(path: Path) -> list[tuple[str, str, str, str, str]]:
         gate = "on"
         match = re.match(r"python (<|>=)3\.14:", reason)
         if match and (sys.version_info >= (3, 14)) != (match.group(1) == ">="):
+            gate = "off"
+        extra = re.match(r"without ([A-Za-z_][\w.]*):", reason)
+        if extra and importlib.util.find_spec(extra.group(1)) is not None:
             gate = "off"
         rows.append((command, name, fault, reason, gate))
     return rows
