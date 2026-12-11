@@ -212,14 +212,14 @@ def _all_is_aliased(tree: ast.AST) -> bool:
 
 
 def _inert_nodes(node: ast.AST, aliased: bool = False, module: bool = True) -> Iterator[ast.AST]:
-    """Values no test can tell from their mutants: ``flush=`` of a log call or ``print``, what a module-level (``module``) assignment gives ``__all__`` (``+=`` unless ``aliased``)."""
+    """Values no test can tell from their mutants: ``flush=`` of a log call or ``print``, what a module-level (``module``) assignment gives ``__all__`` (unless ``aliased``, when application code can read it)."""
     if isinstance(node, ast.Call) and _is_log_call(node):
         for keyword in node.keywords:
             if keyword.arg == "flush":
                 yield keyword.value
-    elif module and isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
+    elif module and not aliased and isinstance(node, ast.Assign) and all(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
         yield node.value
-    elif module and isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "__all__" and node.value:
+    elif module and not aliased and isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "__all__" and node.value:
         yield node.value
     elif module and isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and node.target.id == "__all__" and not aliased:
         yield node.value

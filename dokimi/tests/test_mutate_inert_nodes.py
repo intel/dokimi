@@ -74,6 +74,12 @@ def test_an_augmented_all_read_through_another_name_still_loses_an_element() -> 
     assert {'__all__ += ["c"]', '__all__ += ["b"]'} <= got
 
 
+@pytest.mark.parametrize("first", ['__all__ = ["a", "b"]', '__all__: list[str] = ["a", "b"]'])
+def test_an_initial_all_read_through_another_name_still_loses_an_element(first: str) -> None:
+    got = _after(first + "\nnames = __all__\ndef get_names():\n    return names.copy()\n", "drop-element")
+    assert got == {first.replace('"a", ', ""), first.replace(', "b"', "")}
+
+
 def test_a_collection_assigned_to_another_name_still_loses_an_element() -> None:
     assert _after('ALL = ["a", "b"]\n', "drop-element") == {'ALL = ["b"]', 'ALL = ["a"]'}
     assert _after('__all__ = sorted(["a", "b"])\n', "drop-element") == {'__all__ = sorted(["b"])', '__all__ = sorted(["a"])'}
