@@ -188,7 +188,7 @@ each file as it was when it returned (another process writing the same
 `--out-dir` later does not change that copy). A stopped or failed run never
 returns: its files are copied at its end, so a write there before then is kept.
 A file it did not write (one an earlier run left) is not, nor one that holds
-another run's `run_id` (another run wrote the same path first), which a warning
+another run's `run_id` (another run wrote the same path after this one did), which a warning
 names. `benchmark`'s default `--out-dir`,
 `results/<target>_final`, is under the default runs root, so `runs show` lists
 both copies of the run's answers and eval, and `runs rm` removes both, as it
