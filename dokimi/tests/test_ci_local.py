@@ -650,6 +650,20 @@ def test_needs_tool_job_ids_match_real_jobs() -> None:
     assert set(cl.NEEDS_TOOL) <= job_ids
 
 
+def test_formal_job_uses_a_locally_configured_jar(env, monkeypatch, capsys):
+    wf = "on: pull_request\njobs:\n  formal-models:\n    steps:\n      - run: python scripts/check_formal_models.py\n"
+    (cl.WORKFLOWS / "x.yml").write_text(wf)
+    monkeypatch.setattr(cl.shutil, "which", lambda tool: f"/usr/bin/{tool}")
+    monkeypatch.delenv("TLA2TOOLS_JAR", raising=False)
+    assert cl.run(ns(jobs="formal-models")) == 0
+    assert not env["calls"]
+    assert "skip (set TLA2TOOLS_JAR to run TLC locally)" in capsys.readouterr().out
+
+    monkeypatch.setenv("TLA2TOOLS_JAR", "/tools/tla2tools.jar")
+    assert cl.run(ns(jobs="formal-models")) == 0
+    assert env["calls"][0]["cmd"][-1] == "python scripts/check_formal_models.py"
+
+
 def _gitleaks_steps() -> tuple[list[dict[str, Any]], str]:
     """The real workflow's gitleaks install and scan steps, and the version it pins."""
     ci = cl.yaml.safe_load((Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml").read_text())
