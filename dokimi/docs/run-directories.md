@@ -208,7 +208,9 @@ results/20261209T101500Z-1a2b3c4d/
 `<out>_run<i>`), and `benchmark batch` each library in `<key>/`; a library
 named twice in `--libraries`, in any case, runs once. Two libraries whose keys
 make one directory name (`foo+bar` and `foo-bar`: other characters than letters,
-digits, `-`, `_` and `.` become `-`) are refused (exit 2) before the run.
+digits, `-`, `_` and `.` become `-`) are refused (exit 2) before the run, and so
+is a key named as a file of the run's own (`run.json`, `plan.v1.json`,
+`result.v1.json`).
 
 A planned cell is one arm, `baseline` or `docs`, of one pipeline run: one
 target (task: the `--product` or registry key) and rep; its model is

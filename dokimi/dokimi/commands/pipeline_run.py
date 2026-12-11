@@ -77,11 +77,18 @@ def refuse_shared_cell_dirs(keys: list[str]) -> None:
     name (``foo+bar`` and ``foo-bar``, or two in another case, one directory on a case-insensitive file system)
     would write over each other's files.
 
+    A key named as a file the run writes itself (``run.json``, ``plan.v1.json``, ``result.v1.json``, or one's
+    ``.rejected``) would put its directory in that file's place, so it is refused as well.
+
     Raises:
-        InputError: two keys share a directory name.
+        InputError: two keys share a directory name, or a key's is a file of the run's own.
     """
+    own = {name.casefold() for name in (RUN_FILE, *(f"{SCHEMA_VERSIONS[kind]}.json" for kind in ("plan", "result")))}
     seen: dict[str, str] = {}
     for key in keys:
+        if safe_file_name(key).casefold().removesuffix(".rejected") in own:
+            raise InputError(f"target {key!r} would make the directory {safe_file_name(key)}/ in the place of the "
+                             "run directory's own file of that name: rename it in the registry")
         if (other := seen.setdefault(safe_file_name(key).casefold(), key)) != key:
             raise InputError(f"targets {other!r} and {key!r} would share the directory {safe_file_name(key)}/ of "
                              "the run directory: run them in separate batches")

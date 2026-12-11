@@ -507,3 +507,17 @@ def test_an_eval_another_run_wrote_before_the_pipeline_returned_is_not_kept(offl
     assert "eval.v1.json" not in _listed(record) and not (offline / "runs" / "ours" / "eval.v1.json").exists()
     assert "answers.v1.json" in _listed(record)
     assert "holds run other's file, not this run's" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("key", ["run.json", "plan.v1.json", "result.v1.json", "run.json.rejected"])
+def test_a_batch_library_named_as_a_file_of_the_run_is_refused(offline, monkeypatch, capsys, key):
+    """A library key `run.json` would make the directory run.json/ where the run writes its record: the batch is
+    refused (exit 2) before a run directory opens or a model is called."""
+    (offline / "own.yaml").write_text(f"products:\n  {key}:\n    name: A\n    description: d\n", encoding="utf-8")
+    monkeypatch.setenv("DOKIMI_RUN_ID", "own")
+    with pytest.raises(SystemExit) as exit_:
+        _main(monkeypatch, "benchmark", "batch", "--registry", "own.yaml", "--libraries", key, "--out-dir", "work")
+
+    assert exit_.value.code == 2
+    assert f"target {key!r} would make the directory {key}/ in the place of" in capsys.readouterr().err
+    assert not (offline / "runs").exists() and not (offline / "work").exists()
