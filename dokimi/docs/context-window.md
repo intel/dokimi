@@ -16,6 +16,10 @@ what start-up loaded before the agent did anything, how fast the history grew,
 whether the harness compacted it, and which tool results took the room. It
 reads a trace file and calls no model.
 
+To count explicit note reads and memory attachments by file, use
+[`memory usage`](memory.md#observe-memory-usage) with the original Claude
+Code session transcripts.
+
 ```bash
 claude -p "<task>" --output-format stream-json --verbose > run.jsonl
 python cli.py trace inspect run.jsonl --window 200000 --calls

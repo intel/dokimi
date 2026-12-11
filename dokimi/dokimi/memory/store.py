@@ -11,6 +11,7 @@ Layout (https://code.claude.com/docs/en/memory): ``MEMORY.md`` is the index, eve
 from __future__ import annotations
 
 import re
+import stat
 from bisect import bisect_right
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
@@ -146,7 +147,7 @@ class MemoryStore:
             defined.add(label)
         out: list[tuple[int, str, bool]] = []
         for n, raw, checked in sorted(found, key=lambda t: t[0]):
-            target = unquote(_ENTITY.sub(lambda m: unescape(m.group()), _MD_ESCAPE.sub(r"\1", raw.strip("<>"))).split("#", 1)[0])
+            target = unquote(decode_link_destination(raw).split("#", 1)[0])
             if target and not _SCHEME.match(target) and "://" not in target:
                 out.append((n, target, checked))
         return out
@@ -154,6 +155,22 @@ class MemoryStore:
     def index_links(self) -> list[tuple[int, str]]:
         """``(line, target)`` of every index link that is rendered, i.e. checked: unused definitions are left out."""
         return [(n, target) for n, target, checked in self.index_targets() if checked]
+
+
+def decode_link_destination(raw: str) -> str:
+    """Decode Markdown escapes and entities in a link destination."""
+    return _ENTITY.sub(lambda m: unescape(m.group()), _MD_ESCAPE.sub(r"\1", raw.strip("<>")))
+
+
+def inline_link_destination(line: str, start: int) -> tuple[str, int] | None:
+    """Return the destination and link end when a reference starts an inline destination."""
+    opener = line.rfind("](", 0, start)
+    if opener < 0 or line[opener + 2:start].strip() not in ("", "<"):
+        return None
+    match = _MD_LINK.match(line, opener)
+    if match is not None:
+        return decode_link_destination(match[1]), match.end()
+    return None
 
 
 def prose_lines(text: str) -> list[str]:
@@ -706,12 +723,12 @@ def slug(name: str) -> str:
     return name.replace("_", "-").lower()
 
 
-def _entry(root: Path, path: Path, archived: bool) -> MemoryEntry:
+def _entry(root: Path, path: Path, archived: bool, *, strict: bool = False) -> MemoryEntry:
     rel = path.relative_to(root).as_posix()
     try:
         text = path.read_text(encoding="utf-8-sig", errors="replace")
     except OSError as exc:  # one unreadable topic is a finding; an unreadable index is bad input (exit 2)
-        if path == root / INDEX_NAME:
+        if strict or path == root / INDEX_NAME:
             raise MemoryStoreError(f"{path}: unreadable: {exc.strerror or exc}") from None
         return MemoryEntry(rel, "", "", None, f"unreadable: {exc.strerror or exc}", archived)
     m = _FRONTMATTER.match(text)
@@ -733,30 +750,51 @@ _REPO_MARKERS = (".git", "pyproject.toml", "setup.py", "CMakeLists.txt", "packag
                  "MODULE.bazel", "WORKSPACE", "Makefile")
 
 
-def read_claude_memory(root: str | Path) -> MemoryStore:
-    """Read ``root`` as a Claude Code memory directory; no file is written."""
+def _check_snapshot_path(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    mode = info.st_mode
+    if stat.S_ISLNK(mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise MemoryStoreError(f"{path}: snapshot entries must not be symbolic links or reparse points")
+    if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+        raise MemoryStoreError(f"{path}: snapshot entries must be regular files or directories")
+    return False
+
+
+def _has_kind(path: Path, predicate: Callable[[], bool], *, strict: bool) -> bool:
+    if strict:
+        _check_snapshot_path(path)
+    return predicate()
+
+
+def read_claude_memory(root: str | Path, *, strict: bool = False) -> MemoryStore:
+    """Read a Claude Code memory directory. Strict readers refuse links and unreadable topics."""
     root = Path(root)
-    if not root.is_dir():
+    if not _has_kind(root, root.is_dir, strict=strict):
         raise MemoryStoreError(f"{root}: not a directory")
     index_path = root / INDEX_NAME
-    if not index_path.is_file():
+    has_index = _has_kind(index_path, index_path.is_file, strict=strict)
+    if not has_index:
         marker = next((m for m in _REPO_MARKERS if (root / m).exists()), None)
         if marker is not None:
             raise MemoryStoreError(f"{root}: has {marker} and no {INDEX_NAME}, so it looks like a repository, "
                                    "not a memory directory; pass the directory that holds the memory files")
-    index = _entry(root, index_path, False) if index_path.is_file() else None
+    index = _entry(root, index_path, False, strict=strict) if has_index else None
     try:
         topics = children_matching(root, "*.md")
     except OSError as exc:  # the store would lint as one with no topic files
         raise MemoryStoreError(f"{root}: cannot list the memory directory: {exc}") from exc
-    entries = [_entry(root, p, False) for p in topics if p.name != INDEX_NAME and p.is_file()]
+    entries = [_entry(root, p, False, strict=strict) for p in topics
+               if p.name != INDEX_NAME and _has_kind(p, p.is_file, strict=strict)]
     archive = root / ARCHIVE_DIR
-    if archive.is_dir():
+    if _has_kind(archive, archive.is_dir, strict=strict):
         try:
-            archived = listed_entries(archive)
+            archived = listed_entries(archive, drop=_check_snapshot_path if strict else None)
         except OSError as exc:  # the store would lint smaller than it is
             raise MemoryStoreError(f"{archive}: cannot list the archive: {exc}") from exc
-        entries += [_entry(root, p, True) for p in sorted(archived) if p.match("*.md") and p.is_file()]
+        entries += [_entry(root, p, True, strict=strict) for p in sorted(archived) if p.match("*.md") and p.is_file()]
     if index is None and not entries:
         raise MemoryStoreError(f"{root}: no {INDEX_NAME} and no *.md files")
     return MemoryStore(root, index, entries)

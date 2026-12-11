@@ -1,0 +1,14 @@
+{
+  "schema_version": "memory_probe.v1",
+  "model": "synthetic-fixture",
+  "trials": [
+    {
+      "case": "fallback-channel",
+      "repeat": 1,
+      "expected_fact": "teal",
+      "before": {"fact": "teal", "task_passed": true, "input_tokens": 90, "output_tokens": 12},
+      "after_full": {"fact": "teal", "task_passed": true, "input_tokens": 83, "output_tokens": 12},
+      "after_brief": {"fact": null, "task_passed": false, "input_tokens": 58, "output_tokens": 8}
+    }
+  ]
+}
