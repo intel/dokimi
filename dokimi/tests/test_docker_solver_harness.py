@@ -664,6 +664,23 @@ def test_build_timeout_raises_so_the_cell_is_errored(tmp_path):
     assert output["summary"]["per_harness"]["docker-oracle"]["errored"] == 1
 
 
+def test_task_removes_container_if_start_setup_fails(tmp_path, monkeypatch):
+    from dokimi.harnesses import docker_solver
+
+    def fail_network_setup(*args, **kwargs):
+        raise RuntimeError("could not configure task network")
+
+    monkeypatch.setattr(docker_solver, "enter_phase", fail_network_setup)
+    task = load_task(_fixture_task(tmp_path))
+    cli = _pipeline(reward=1.0)
+    with pytest.raises(RuntimeError, match="could not configure task network"):
+        create_harness("docker-oracle", runner=cli).run(task, output_dir=tmp_path / "out")
+
+    start = next(call.argv for call in cli.calls if call.argv[:2] == ("docker", "run"))
+    name = start[start.index("--name") + 1]
+    assert cli.calls[-1].argv == ("docker", "rm", "-f", name)
+
+
 @pytest.mark.parametrize("script", ["solve.sh", "test.sh"])
 def test_solve_or_verify_timeout_is_a_failed_cell(tmp_path, script):
     task = load_task(_fixture_task(tmp_path))
