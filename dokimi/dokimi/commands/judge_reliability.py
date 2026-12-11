@@ -258,7 +258,7 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
     """Judge-validity under meaning-preserving rewrites of the judge prompt."""
     from dokimi.eval.degrade import DEGRADATIONS
     from dokimi.eval.judge import JUDGE_PROMPT, Judge
-    from dokimi.eval.judge_validity import build_validity_pairs, judge_scorer
+    from dokimi.eval.judge_validity import NoUsablePairs, build_validity_pairs, judge_scorer
     from dokimi.eval.judge_wording import WORDINGS, run_wording
 
     data, answers = _load_answers(args.answers)
@@ -269,8 +269,11 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
     judges = [(args.judge_model, args.judge_provider)]
     _check_judge_temperature(judges, args.judge_temperature, probe=False)
     warn_recorded_self_judge(data, judges, "eval judge wording")
-    pairs = build_validity_pairs(answers, {}, n_bases=args.bases, seed=args.seed, variants=variants,
-                                 library=library).pairs
+    try:
+        pairs = build_validity_pairs(answers, {}, n_bases=args.bases, seed=args.seed, variants=variants,
+                                     library=library).pairs
+    except NoUsablePairs as exc:  # the refusal `eval judge validate` gives, before any judge
+        raise InputError(f"{args.answers}: {exc}") from exc
     label = f"{args.judge_provider}/{args.judge_model}"
     redraws = max(0, args.redraws)
     n_cond = 1 + redraws + len(wordings)

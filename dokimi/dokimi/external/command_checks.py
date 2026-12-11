@@ -127,12 +127,16 @@ PNPM_VALUE_OPTIONS = (NPM_VALUE_OPTIONS - {"-w", "--workspace"}) | frozenset(
      "--virtual-store-dir", "--lockfile-dir", "--global-dir"})
 # options before the subcommand: a value option takes the next word (quoted or not); any other flag stands alone,
 # with an attached quoted value; the lookahead keeps the two parses apart, so a run of them cannot backtrack
-def _pnpm_options(value_options: frozenset[str]) -> str:
+def _option(value_options: frozenset[str]) -> str:
     alt = "|".join(re.escape(o) for o in sorted(value_options, key=len, reverse=True))
     return (
-        r"(?:[ \t]+(?:(?:" + alt + r")[ \t]+(?:'[^'\n]*'|\"[^\"\n]*\"|[^\s;&|'\"][^\s;&|]*)"
-        r"|(?!(?:" + alt + r")(?:\s|$))-(?:[^\s;&|'\"]|'[^'\n]*'|\"[^\"\n]*\")*))*"
+        r"[ \t]+(?:(?:" + alt + r")[ \t]+(?:'[^'\n]*'|\"[^\"\n]*\"|[^\s;&|'\"][^\s;&|]*)"
+        r"|(?!(?:" + alt + r")(?:\s|$))-(?:[^\s;&|'\"]|'[^'\n]*'|\"[^\"\n]*\")*)"
     )
+
+
+def _pnpm_options(value_options: frozenset[str]) -> str:
+    return "(?:" + _option(value_options) + ")*"
 
 
 # ``npm`` with options before the subcommand (``npm --no-audit install``)
@@ -145,6 +149,51 @@ PNPM = re.compile(r"(?<![\w.-])pnpm" + _pnpm_options(PNPM_VALUE_OPTIONS) + _SEP 
 # ``pnpm dlx`` and ``pnpx`` run a package as ``npx`` does; ``--package`` before ``dlx`` is a selection (group 1)
 PNPM_DLX = re.compile(
     r"(?<![\w.-])(?:pnpm(" + _pnpm_options(PNPM_VALUE_OPTIONS | {"--package", "-p"}) + r")" + _SEP + r"dlx|pnpx)\b" + WORDS)
+
+
+class _OptionScan:
+    """``pattern.finditer`` in time linear in the text, with the same matches.
+
+    ``pattern`` reads the options after its keyword to the end of their run before the subcommand fails to match,
+    and ``finditer`` starts again at each later keyword: quadratic on a line of repeated options (#1841). A start
+    that fails leaves the position after each option it read dead: a run that reaches one fails there too, since
+    the subcommand cannot follow an option. A start inside a quoted value reads other options and is run on its own.
+    """
+
+    def __init__(self, pattern: re.Pattern[str], start: str, value_options: frozenset[str]) -> None:
+        self.pattern = pattern
+        self.start = re.compile(start)  # the keyword; its group ``run`` is the one followed by options
+        self.option = re.compile(_option(value_options))
+
+    def finditer(self, code: str) -> Iterator[re.Match[str]]:
+        dead: set[int] = set()
+        at = 0
+        while (keyword := self.start.search(code, at)) is not None:
+            at = end = keyword.end()
+            seen = [end]
+            # mutation-ok[drop-clause]: a ``pnpx`` that fails the rule is followed by a word character, so it reads no option; one that matches ignores what was read
+            while keyword.group("run") and end not in dead and (option := self.option.match(code, end)):
+                end = option.end()
+                seen.append(end)
+            if keyword.group("run") and end in dead:
+                # mutation-ok[delete-statement]: positions this run read lead to a dead one; leaving them unmarked only makes a later start read on to it, with the same matches
+                dead.update(seen)
+            elif (found := self.pattern.match(code, keyword.start())) is not None:
+                yield found
+                at = found.end()
+            else:
+                dead.update(seen)
+
+
+_NPM_START, _PNPM_START = r"(?<![\w.-])(?P<run>npm)", r"(?<![\w.-])(?P<run>pnpm)"
+_NPM_SCAN = _OptionScan(NPM, _NPM_START, NPM_VALUE_OPTIONS)
+_NPM_REMOVE_SCAN = _OptionScan(NPM_REMOVE, _NPM_START, NPM_VALUE_OPTIONS)
+_PNPM_SCAN = _OptionScan(PNPM, _PNPM_START, PNPM_VALUE_OPTIONS)
+_PNPM_REMOVE_SCAN = _OptionScan(PNPM_REMOVE, _PNPM_START, PNPM_VALUE_OPTIONS)
+_PNPM_DLX_SCAN = _OptionScan(
+    PNPM_DLX, r"(?<![\w.-])(?:(?P<run>pnpm)|pnpx)", PNPM_VALUE_OPTIONS | {"--package", "-p"})
+
+
 # A program ``npx`` runs that an install in the same file provides: ``tsc`` is the ``typescript`` package's, so
 # ``pkg@1.2.3`` applied to ``tsc`` would name another package.
 BIN_PROVIDERS = {"tsc": "typescript", "tsserver": "typescript"}
@@ -504,7 +553,7 @@ def _unpinned_at(
     def written(m: re.Match, group: int = 1) -> str | None:
         return raw[m.start(group):m.end(group)] if raw is not None else None
 
-    installers = [(NPM, NPM_VALUE_OPTIONS, False), (PNPM, PNPM_VALUE_OPTIONS, True)]
+    installers = [(_NPM_SCAN, NPM_VALUE_OPTIONS, False), (_PNPM_SCAN, PNPM_VALUE_OPTIONS, True)]
     track = cwds(code)
     installs = []  # (offset, directory the packages land in or None, names)
     for pattern, options, pnpm in installers:
@@ -513,19 +562,19 @@ def _unpinned_at(
                 continue
             installs.append((m.end(), _command_dir(track, m, pnpm), _installed_npm(m.group(1), options, written(m))))
     removals = [(m.end(), _command_dir(track, m, pnpm), _installed_npm(m.group(1), options))
-                for pattern, options, pnpm in ((NPM_REMOVE, NPM_VALUE_OPTIONS, False), (PNPM_REMOVE, PNPM_VALUE_OPTIONS, True))
+                for pattern, options, pnpm in ((_NPM_REMOVE_SCAN, NPM_VALUE_OPTIONS, False), (_PNPM_REMOVE_SCAN, PNPM_VALUE_OPTIONS, True))
                 for m in pattern.finditer(code) if _removes(m.group(0))]
     found = [(m.start(1), "pip", m.end(1), [f"pip {n}" for n in _unpinned_pip(m.group(1), written(m))])
              for m in PIP.finditer(code)]
     found += [(m.start(1), "npm", m.end(1), [f"npm {n}" for n in _unpinned_npm(m.group(1), raw=written(m))])
-              for m in NPM.finditer(code)]
+              for m in _NPM_SCAN.finditer(code)]
     found += [(m.start(1), "pnpm", m.end(1),
                [f"pnpm {n}" for n in _unpinned_npm(m.group(1), PNPM_VALUE_OPTIONS, written(m))])
-              for m in PNPM.finditer(code)]
+              for m in _PNPM_SCAN.finditer(code)]
     found += [(m.start(2), "pnpm", m.end(2),
                [f"pnpm {n}" for n in _unpinned_dlx(m.group(1), m.group(2), written(m) if m.group(1) else None,
                                                    written(m, 2))])
-              for m in PNPM_DLX.finditer(code)]
+              for m in _PNPM_DLX_SCAN.finditer(code)]
     found.extend(_npx_installs(code, own, scan, track, installs, removals, raw))
     return found
 
