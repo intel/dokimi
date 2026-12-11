@@ -189,6 +189,8 @@ The [feature tree](features/README.md) links to the illustrated feature cards, g
 
 - [architecture.md](architecture.md) — module map and data flow across the
   static, LLM, and executable-task tracks.
+- Model checking and implementation tests for evaluation workflows.
+  [TLA+ models](formal-model.md)
 - [contributing-metric.md](contributing-metric.md) — add a new static
   documentation metric (module + spec + tests + docs).
 - [contributing-terminal-bench-task.md](contributing-terminal-bench-task.md)

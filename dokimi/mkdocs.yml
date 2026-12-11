@@ -162,6 +162,7 @@ nav:
       - rule-ledger.md
   - Extending Dokimi:
       - architecture.md
+      - formal-model.md
       - contributing-metric.md
       - contributing-terminal-bench-task.md
       - releasing.md

@@ -15,7 +15,7 @@ an LLM judge or a task measures the right thing.
 ## Run
 
 ```sh
-# pinned tools: tla2tools.jar v1.8.0 (sha256 e1f11b75c4b5bc4478ba0ac5cb6ae28e40a01b0016bc33e0aa97da22dfdbcd7f),
+# tools: tla2tools.jar v1.8.0 (CI pins its checksum),
 # any Java 11+ (checked with Temurin JRE 21.0.5+11)
 TLA2TOOLS_JAR=/path/to/tla2tools.jar JAVA=/path/to/java ./run.sh            # every cfg/*.cfg
 TLA2TOOLS_JAR=... ./run.sh cfg/mut_accept_stale.cfg                         # one config
@@ -24,6 +24,8 @@ TLA2TOOLS_JAR=... ./run.sh cfg/mut_accept_stale.cfg                         # on
 Each config carries an `\* EXPECT:` line (`pass` or `violation <Name>`); `run.sh` writes
 `out/summary.tsv` and one log per config (with TLC's counterexample trace), and exits 1 when a
 result differs from its expectation. `out/` is not committed.
+GitHub CI checks `fixed_ci.cfg` with two invocations and runs every counterexample configuration.
+The three-invocation `fixed.cfg` can be run locally.
 
 ## What exists in the code, and what does not
 
@@ -135,7 +137,6 @@ Open questions (left as they are):
 5. Not modelled: a cell failing inside a live process (`CellCrash`, `PrepError`), so P5 is checked
    on crashes and Ctrl-C, not on the cell-error path. P1 and P4 follow closely from how `Samples`
    and `Counted` are defined; the mutations show they are not vacuous.
-6. `run.sh` is not part of CI; the action → code table can drift from the code.
 
 ## Related idea
 

@@ -319,6 +319,39 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python scripts/fix_notice.py --base "origin/$BASE_REF" --head "$PR_HEAD_SHA"
 
+  formal-models:
+    name: TLA+ model checking
+    if: ${{ !(github.event_name == 'pull_request' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["skip-changelog","schema-break-ok"]'), github.event.label.name)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654  # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run TLC models and counterexamples
+        run: |
+          if [ "${GITHUB_ACTIONS:-}" = true ]; then
+            export TLA2TOOLS_JAR="$RUNNER_TEMP/tla2tools.jar"
+            curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+              https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar \
+              --output "$TLA2TOOLS_JAR"
+            printf '%s  %s\n' f2f243b0a8207e164e7291ef14d0c1fae7be9c7ff00f3b613a72fc407ac4e22a \
+              "$TLA2TOOLS_JAR" | sha256sum --check
+          fi
+          python3 scripts/check_formal_models.py
+          cfgs=()
+          for cfg in formal/repo_batch/cfg/*.cfg; do
+            if [ "$cfg" != formal/repo_batch/cfg/fixed.cfg ]; then
+              cfgs+=("$cfg")
+            fi
+          done
+          JAVA_TOOL_OPTIONS=-Xmx1g OUT="$RUNNER_TEMP/repo-batch-tlc" \
+            bash formal/repo_batch/run.sh "${cfgs[@]}"
+
   typecheck:
     name: mypy
     if: ${{ !(github.event_name == 'pull_request' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["skip-changelog","schema-break-ok"]'), github.event.label.name)) }}
