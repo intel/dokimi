@@ -6,6 +6,7 @@ import os
 import stat
 import sys
 from functools import partial
+from pathlib import Path
 
 import pytest
 
