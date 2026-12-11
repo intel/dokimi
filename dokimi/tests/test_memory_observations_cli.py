@@ -191,7 +191,8 @@ def test_ground_checks_git_and_skips_examples_and_remote_by_default(store, tmp_p
     (repo / "has a (space).txt").touch()
     (repo / "a&b.md").touch()
     (repo / "a(b).md").touch()
-    _git(repo, "add", "tracked.txt", "has a (space).txt", "a&b.md", "a(b).md")
+    (repo / "literal#mark.md").touch()
+    _git(repo, "add", "tracked.txt", "has a (space).txt", "a&b.md", "a(b).md", "literal#mark.md")
     _git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
          "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
     sha = _git(repo, "rev-parse", "HEAD")
@@ -220,6 +221,18 @@ def test_ground_checks_git_and_skips_examples_and_remote_by_default(store, tmp_p
         "absent at HEAD", "invalid repo-relative path", "commit unavailable locally", "GitHub lookup disabled",
     ]
     assert "absent at HEAD" in _cli("ground", store, "--repo", repo, json_output=False)
+    (store / "router.md").write_text(
+        "[fragment](repo:tracked.txt#install)\n"
+        "[encoded](repo:has%20a%20%28space%29.txt)\n"
+        "[literal hash](repo:literal%23mark.md#section)\n"
+        "[outside](repo:%2e%2e/tracked.txt#install)\n",
+        encoding="utf-8",
+    )
+    references = _cli("ground", store, "--repo", repo)["data"]["notes"]["router.md"]["references"]
+    assert [(check["target"], check["verdict"]) for check in references] == [
+        ("tracked.txt", "live"), ("has a (space).txt", "live"),
+        ("literal#mark.md", "live"), ("../tracked.txt", "unverifiable"),
+    ]
 
 
 def test_ground_online_deduplicates_and_distinguishes_state_and_visibility(store, monkeypatch):

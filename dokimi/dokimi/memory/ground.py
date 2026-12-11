@@ -11,6 +11,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Literal, TypedDict
+from urllib.parse import unquote
 
 from dokimi import process
 from dokimi.files import InputError
@@ -76,7 +77,8 @@ def _references(entry: MemoryEntry) -> list[tuple[int, Reference]]:
 def _reference(match: re.Match[str], line: str) -> Reference:
     link = inline_link_destination(line, match.start())
     if link is not None and link[0].startswith("repo:"):
-        return Reference("file", link[0].removeprefix("repo:"))
+        path = link[0].removeprefix("repo:").split("#", 1)[0]
+        return Reference("file", unquote(path))
     if target := match["angle_file"]:
         return Reference("file", decode_link_destination(target))
     if target := match["file"]:
