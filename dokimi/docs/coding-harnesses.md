@@ -299,8 +299,9 @@ formats do not read the key.
   else the image's `WORKDIR`, else `/` (Harbor's
   `should_upload_environment_dir`). A top-level
   `environment/skills` is left out, as it is left out of a build context. An `environment/` that cannot
-  be listed errors the cell (`metrics.error` is `ValueError: cannot list <dir>: <reason>`), after the
-  image is ready and the container started; the container is still removed.
+  be listed errors the cell (`metrics.error` is `ValueError: cannot list <dir>: <reason>`) before the
+  image is pulled or built and before any container starts, so no `docker pull`, `build` or `run` is issued.
+  Only the top level is listed there: a nested directory that cannot be read is not found by that check.
 - `metrics.image` says which image ran: `{"source": "docker_image", "ref",
   "pulled", "id", "repo_digests"}` for a prebuilt one (the id and digests of what
   ran, since a tag moves), `{"source": "build", "ref"}` for a built one.

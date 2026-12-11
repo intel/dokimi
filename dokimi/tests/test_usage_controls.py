@@ -46,8 +46,35 @@ def task(tmp_path):
     return load_task(root)
 
 
+def in_process_runner(monkeypatch):
+    """A runner with no child process: a venv is a directory and the checker script runs in this interpreter."""
+    import contextlib
+    import io
+    import runpy
+    import sys
+
+    def runner(argv, *, cwd, **kwargs):
+        if list(argv[1:3]) == ["-m", "venv"]:
+            python = Path(argv[-1]) / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+            python.parent.mkdir(parents=True)
+            python.touch()
+            return process.Completed(tuple(argv), 0, b"")
+        out = io.StringIO()
+        with monkeypatch.context() as patch, contextlib.redirect_stdout(out):
+            patch.chdir(cwd)
+            patch.setattr(sys, "argv", [str(arg) for arg in argv[1:]])
+            try:
+                runpy.run_path(str(argv[1]), run_name="__main__")
+            except (ValueError, OSError, SystemExit):
+                return process.Completed(tuple(argv), 1, b"")
+        return process.Completed(tuple(argv), 0, out.getvalue().encode())
+
+    return runner
+
+
 def test_free_control_check_gates_coverage_and_expires_after_checker_change(task, tmp_path, monkeypatch, capsys):
-    record = check_controls([task], "host", runner=without_pip)
+    runner = in_process_runner(monkeypatch)
+    record = check_controls([task], "host", runner=runner)
     row = record["tasks"][0]
     assert (row["status"], row["good"], row["wrong"]) == ("PASS", "PASS", "FAIL")
     assert record["mostly_synthetic"] and record["source_mix"]["synthetic"] == 1
@@ -74,7 +101,7 @@ def test_free_control_check_gates_coverage_and_expires_after_checker_change(task
     approved, controls = _controlled(labels, task.path.parent, str(report))
     assert approved == [] and not controls["mostly_synthetic"] and controls["excluded"] == 1
     blocked = Run([task], [Agent("codex", "m")], Route("litellm", None, "LITELLM_KEY"),
-                  "host", 1, tmp_path / "blocked", runner=without_pip).execute()
+                  "host", 1, tmp_path / "blocked", runner=runner).execute()
     assert blocked["controls"]["tasks"][0]["wrong"] == "PASS"
     assert blocked["sessions"][0]["reason"] == "checker controls FAIL (good PASS, wrong PASS)"
 

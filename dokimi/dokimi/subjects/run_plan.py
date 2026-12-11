@@ -11,12 +11,11 @@ harness on one task and rep (arm ``work/<harness>``). Layout: ``docs/run-directo
 from __future__ import annotations
 
 import hashlib
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from dokimi.files import InputError
+from dokimi.files import InputError, read_json_input
 from dokimi.runner.plan import cell_id
 
 from .models import SubjectArtifact, SubjectDescriptor
@@ -119,15 +118,7 @@ def record_awareness(run: RunDir, product: str, cells: list[MatrixCellDescriptor
         path = saved.get(cell.name)
         if path is None:
             continue
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except UnicodeDecodeError as exc:
-            raise InputError(f"{path} is not UTF-8 text: {exc}") from exc
-        except OSError as exc:  # unreadable, as the TOML descriptor is named
-            reason = getattr(exc, "strerror", None) or exc
-            raise InputError(f"cannot read {path}: {reason}") from exc
-        except RecursionError as exc:  # nested past the parser's limit: named; a malformed file keeps its error
-            raise InputError(f"{path} is not valid JSON: {exc}") from exc
+        data = read_json_input(path)  # unreadable, not UTF-8, not JSON (truncated too) or too deep: named InputError
         if not isinstance(data, dict):
             raise InputError(f"{path}: expected a JSON object, got {type(data).__name__}")
         answers = list(read(data, source=str(path), section="answers"))
