@@ -159,16 +159,18 @@ class PipelineRun:
             self.run.record_cell(cell_id(arm, self.model, key, rep), status, model=self.model, detail=said)
 
     def _keep(self, cell: PipelineCell) -> None:
-        """Copy what the cell wrote; a copy that fails is warned about, so it never hides how the cell ended."""
-        try:
-            for kind, src, dest in cell.written():
+        """Copy what the cell wrote, each file on its own; a copy that fails is warned about and the others are
+        still made, so it never hides how the cell ended."""
+        for kind, src, dest in cell.written():
+            try:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 cell.copy(src, dest)
-                if kind is not None:
-                    self.run.add_artifact(kind, dest)
-        except OSError as exc:
-            print(f"Warning: cannot copy the pipeline's files into the run directory {self.run.path}: {exc}",
-                  file=sys.stderr)
+            except OSError as exc:
+                print(f"Warning: cannot copy {dest.name} into the run directory {self.run.path}: {exc}",
+                      file=sys.stderr)
+                continue
+            if kind is not None:
+                self.run.add_artifact(kind, dest)
 
 
 class PipelineCell:

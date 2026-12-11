@@ -456,3 +456,26 @@ def test_the_run_keeps_what_its_pipeline_wrote_not_a_later_writers_file(offline,
     kept = offline / "runs" / "ours" / "eval.v1.json"
     assert len(ours) == 1 and kept.read_bytes() == ours[0]
     assert load_artifact("eval", kept)["run_id"] == "ours"
+
+
+def test_a_copy_that_fails_does_not_skip_the_files_after_it(offline, monkeypatch, capsys):
+    """The questions copy fails (a full disk, say): the run still keeps and lists its eval, and the warning names
+    the file it could not copy."""
+    from dokimi.commands import pipeline_run
+
+    copy = pipeline_run.PipelineCell.copy
+
+    def questions_fail(self, src, dest):
+        if dest.name == "questions.v2.json":
+            raise OSError(28, "No space left on device")
+        copy(self, src, dest)
+
+    monkeypatch.setattr(pipeline_run.PipelineCell, "copy", questions_fail)
+    monkeypatch.setenv("DOKIMI_RUN_ID", "full")
+    _evaluate(monkeypatch)
+
+    run_dir = offline / "runs" / "full"
+    record, _, _ = _ended(run_dir)
+    assert "questions.v2.json" not in _listed(record)
+    assert _listed(record)["eval.v1.json"] == "eval" and (run_dir / "eval.v1.json").is_file()
+    assert "cannot copy questions.v2.json into the run directory" in capsys.readouterr().err
