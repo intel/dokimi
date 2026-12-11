@@ -260,10 +260,11 @@ def test_benchmark_run_reps_keeps_each_pass_in_its_own_subdirectory(offline, mon
 
 
 @pytest.mark.parametrize("where", ["eval-1", "eval-1/work"])
-@pytest.mark.parametrize("command", ["evaluate", "benchmark"])
-def test_an_out_dir_in_a_run_directory_is_refused_before_the_run(offline, monkeypatch, capsys, command, where):
+@pytest.mark.parametrize(("command", "reps"), [("evaluate", ()), ("benchmark", ()), ("benchmark", ("--reps", "2"))])
+def test_an_out_dir_in_a_run_directory_is_refused_before_the_run(offline, monkeypatch, capsys, command, reps,
+                                                                 where):
     """"A run never writes into another run's directory": an --out-dir that is one, or is in one, exits 2, and
-    no run starts."""
+    no run starts; with --reps too, whose passes write <out>_run<i> beside it."""
     monkeypatch.setenv("DOKIMI_RUN_ID", "eval-1")
     _evaluate(monkeypatch)
     monkeypatch.setenv("DOKIMI_RUN_ID", "eval-2")
@@ -274,7 +275,7 @@ def test_an_out_dir_in_a_run_directory_is_refused_before_the_run(offline, monkey
         if command == "evaluate":
             _main(monkeypatch, "evaluate", "--product", "lib", "--description", "d", "--out-dir", inside)
         else:
-            _benchmark(monkeypatch, "run", "--library", "first", "--out-dir", inside)
+            _benchmark(monkeypatch, "run", "--library", "first", "--out-dir", inside, *reps)
 
     assert exit_.value.code == 2
     assert "is in a run directory" in capsys.readouterr().err

@@ -514,9 +514,9 @@ def cmd_benchmark_run(args: argparse.Namespace) -> None:
             raise InputError(f"{problem}")
 
     _refuse_missing_credentials(args)
-    for i in range(1, n_runs + 1):
-        refuse_out_dir_in_a_run(output_dir if n_runs == 1 else f"{output_dir}_run{i}",
-                                getattr(args, "run_name", None))
+    # with --reps the passes write <out>_run<i>; <out> itself is refused alike, as with one pass
+    for where in [output_dir, *(f"{output_dir}_run{i}" for i in range(1, n_runs + 1) if n_runs > 1)]:
+        refuse_out_dir_in_a_run(where, getattr(args, "run_name", None))
 
     target = _target(entry, args, questions_from)
     for problem in _source_problems([target]).values():
