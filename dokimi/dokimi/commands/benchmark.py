@@ -477,12 +477,16 @@ def _target(entry, args: argparse.Namespace, questions_from=None):
 
 def _source_problems(targets: list) -> dict[str, InputError]:
     """Each target's missing ``local:``/``okf:`` doc source (#1477), by key, checked before the run directory opens:
-    a source that names it would exist by the time the pipeline checks."""
+    a source that names it would exist by the time the pipeline checks. So is a blank one (``doc_sources: [null]``
+    in the registry, which takes the list as given)."""
     from dokimi.mcp.factory import require_local_doc_source
 
     problems = {}
     for target in targets:
         try:
+            if not isinstance(target.doc_source, str) or not target.doc_source.strip():
+                raise InputError(f"library {target.key!r} has a blank doc source: give one in the registry's "
+                                 "doc_sources or with --doc-source")
             require_local_doc_source(target.doc_source)
         except InputError as exc:
             problems[target.key] = exc

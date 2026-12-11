@@ -107,7 +107,7 @@ def plan(targets: list[Target], *, model: str, judge: str, reps: int = 1) -> dic
              for arm in (BASELINE_ARM, DOCS_ARM)]
     return {
         "subjects": [{"id": source, "kind": "doc_source", "sha": None, "fingerprint": None}
-                     for source in dict.fromkeys(t.doc_source for t in targets)],
+                     for source in dict.fromkeys(t.doc_source for t in targets if _named(t.doc_source))],
         "suites": [{"id": t.key, "hash": _source_digest(t), "reasons": [_reason(t)]} for t in targets],
         "models": [model],
         "harnesses": ["pipeline"],
@@ -116,6 +116,11 @@ def plan(targets: list[Target], *, model: str, judge: str, reps: int = 1) -> dic
         "cells": cells,
         "budget": {"cells": len(cells)},
     }
+
+
+def _named(source: object) -> bool:
+    """A doc source the plan can name: a blank one (refused when its target runs) is no subject."""
+    return isinstance(source, str) and bool(source.strip())
 
 
 def _cell(arm: str, model: str, task: str, rep: int) -> dict[str, Any]:

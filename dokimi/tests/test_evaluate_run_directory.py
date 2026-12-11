@@ -598,3 +598,25 @@ def test_benchmark_batch_fails_a_library_whose_doc_source_is_the_run_directory(o
     assert status == {("first", "infra_error"), ("second", "inconclusive")}
     assert "doc source path does not exist: local:runs/nightly" in capsys.readouterr().err
     assert not (offline / "work" / "first_final").exists() and (offline / "work" / "second_final").is_dir()
+
+
+def test_a_batch_library_with_a_blank_doc_source_fails_alone(offline, monkeypatch, capsys):
+    """The registry takes `doc_sources: [null]` as given: that library fails alone, its key named, and the batch
+    runs the next one (the plan names no blank subject, which plan.v1 would refuse before any library ran)."""
+    (offline / "blank.yaml").write_text("products:\n  first:\n    name: First\n    description: d\n"
+                                        "    doc_sources: [null]\n"
+                                        "  second:\n    name: Second\n    description: d\n", encoding="utf-8")
+    monkeypatch.setenv("DOKIMI_RUN_ID", "blank")
+    monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "_read_question_inputs", lambda self: None)
+    monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "_questions_step",
+                        lambda self, personas, reused, results: (list(TWO), False))
+    with pytest.raises(SystemExit) as exit_:
+        _main(monkeypatch, "benchmark", "batch", "--registry", "blank.yaml", "--out-dir", "work")
+
+    assert exit_.value.code == 1
+    _, plan, result = _ended(offline / "runs" / "blank")
+    task = {c["cell_id"]: c["task"] for c in plan["cells"]}
+    assert {(task[c["cell_id"]], c["status"]) for c in result["cells"]} == {
+        ("first", "infra_error"), ("second", "inconclusive")}
+    assert [s["id"] for s in plan["subjects"]] == ["context7"]
+    assert "library 'first' has a blank doc source" in capsys.readouterr().err
