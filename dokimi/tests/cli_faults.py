@@ -40,6 +40,8 @@ FILLERS: dict[tuple[str, str], list[str]] = {
     ("scan choice", "--model"): ["openai/fixture"],
     ("scan choice", "--judge"): ["anthropic/fixture"],
     ("scan choice", "--mode"): ["web"],
+    ("scorecard build", "product"): ["Fixture"],
+    ("scorecard build", "--profile"): ["wheel"],
     ("tasks run", "--all"): [],
 }
 
@@ -97,8 +99,8 @@ GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
 }
 
 # The allowlist only shrinks: any row added, deleted or swapped changes this count or digest (#1294), so review sees it.
-ALLOWLIST_ROWS = 39
-ALLOWLIST_DIGEST = "dabcdc917054"
+ALLOWLIST_ROWS = 33
+ALLOWLIST_DIGEST = "5c0cb6238769"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {

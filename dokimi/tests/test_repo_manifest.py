@@ -12,7 +12,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from dokimi.cli import build_parser
 from dokimi.repos import (
     GitTree,
     ManifestError,
@@ -28,6 +27,7 @@ from dokimi.repos import (
 from dokimi.repos.source import cache_path
 from dokimi.subjects import load_subject
 from dokimi.subjects.loader import awareness_arm_specs
+from repo_eval_fixture import cli_parser
 from tests.cli_refusal import refusal
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -532,7 +532,7 @@ def test_pinned_local_source_must_be_the_repository_root(tmp_path):
 
 
 def _run_cli(argv: list[str]) -> None:
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     args.func(args)
 
 
@@ -756,7 +756,7 @@ def test_scan_without_a_manifest_checks_the_default_guidance(tmp_path, capsys):
     root = tmp_path / "plain"
     _write(root, "AGENTS.md", "See `src/missing.py`.\n")
     _write(root, "src/CLAUDE.md", "# scoped\n")
-    args = build_parser().parse_args(["repo", "scan", str(root), "--json"])
+    args = cli_parser().parse_args(["repo", "scan", str(root), "--json"])
     args.func(args)
     captured = capsys.readouterr()
     assert "no .agent-eval/repo-eval.yaml" in captured.err
@@ -767,7 +767,7 @@ def test_scan_without_a_manifest_checks_the_default_guidance(tmp_path, capsys):
 
 
 def test_validate_still_needs_a_manifest(tmp_path):
-    args = build_parser().parse_args(["eval", "check", "--schema-only", str(_repo(tmp_path))])
+    args = cli_parser().parse_args(["eval", "check", "--schema-only", str(_repo(tmp_path))])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2
@@ -789,7 +789,7 @@ def test_the_default_manifest_id_is_a_valid_id(label, expected):
 def test_a_mistyped_manifest_path_is_an_error_not_a_default_scan(tmp_path, capsys):
     root = tmp_path / "plain"
     _write(root, "AGENTS.md", "# guidance\n")
-    args = build_parser().parse_args(["repo", "scan", str(root), "--manifest", ".agent-eval/repo-evel.yaml"])
+    args = cli_parser().parse_args(["repo", "scan", str(root), "--manifest", ".agent-eval/repo-evel.yaml"])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2
@@ -994,6 +994,6 @@ def test_plain_eval_check_does_not_reach_repo_validate(monkeypatch):
     monkeypatch.setattr(repo_run, "cmd_repo_tasks_check", lambda args: calls.append("tasks"))
     for argv, expected in ((["eval", "check", "x"], "tasks"), (["eval", "check", "--schema-only", "x"], "validate")):
         calls.clear()
-        args = build_parser().parse_args(argv)
+        args = cli_parser().parse_args(argv)
         args.func(args)
         assert calls == [expected], argv

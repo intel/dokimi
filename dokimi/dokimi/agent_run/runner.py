@@ -122,6 +122,9 @@ class Run:
         group = task.metadata.get("usage_group")
         if not isinstance(group, str) or group not in GROUP_WEIGHTS:
             raise InputError(f"{task.name}: metadata.usage_group must be one of {', '.join(GROUP_WEIGHTS)}")
+        component = task.metadata.get("component")
+        if component is not None and not isinstance(component, str):
+            raise InputError(f"{task.name}: metadata.component must be a string")
         if self.output.resolve().is_relative_to(task.path.resolve()):
             raise InputError("--out-dir must be outside the task directories")
         if self.mode == "host":
@@ -157,6 +160,7 @@ class Run:
             row = inconclusive("runner could not prepare or launch the session")
         evidence = {
             "task": task.name, "group": task.metadata["usage_group"], "source": task.metadata.get("source"),
+            "component": task.metadata.get("component"),
             "agent": agent.name, "model": agent.model, "arm": helper.name if helper is not None else "base", "repeat": rep,
             "claimed": None, "points": None, "cost_usd": None, "tokens_in": None, "tokens_out": None,
             "transcript": None, "wall_s": round(time.monotonic() - start, 3), **row,

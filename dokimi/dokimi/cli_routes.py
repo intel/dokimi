@@ -88,6 +88,7 @@ ROOTS: tuple[Root, ...] = (
     Root("skill", "Subjects"),
     Root("repo", "Subjects"),
     Root("scan", "Subjects"),
+    Root("scorecard", "Subjects"),
     Root("memory", "Subjects"),
     Root("eval", "Evals"),
     Root("tools", "Analysis and data"),
@@ -156,6 +157,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("scan", "choice"), PAID),
     Leaf(("scan", "review"), FREE),
     Leaf(("scan", "replay"), FREE),
+    Leaf(("scorecard", "build"), FREE),
     Leaf(("repo", "inspect"), FREE),
     Leaf(("repo", "fetch"), FREE),
     Leaf(("repo", "reach"), PAID),
@@ -542,10 +544,7 @@ def summary_of(path: tuple[str, ...]) -> str | None:
 
 def _canonical(path: tuple[str, ...]) -> tuple[str, ...]:
     """``path`` with its first word replaced by the root name when that word is an alias."""
-    if not path:
-        return path
-    head = next((root.name for root in ROOTS if path[0] in (root.name, *root.aliases)), path[0])
-    return (head, *path[1:])
+    return _resolve(path) or path
 
 
 def moved_argv(
