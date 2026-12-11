@@ -647,3 +647,25 @@ def test_an_edited_questions_file_is_another_suite_hash(offline, monkeypatch, co
         hashes.append(suite["hash"])
     assert hashes[0] == hashes[1] != hashes[2]
     assert suite["reasons"] == [f"questions from {Path(given[1]) / questions.name if golden else given[1]}"]
+
+
+def test_baseline_reads_no_listed_eval_of_its_id_out_of_its_run_directory(offline, monkeypatch, capsys):
+    """The --out-dir copy under the runs root carries the run's own id: a run.json that lists it by `..` does not
+    pick it over the run's own copy; with two evals of the id, `baseline:NAME` exits 2 and names them."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "r1")
+    _evaluate(monkeypatch, "--out-dir", "runs/work")
+    run_dir = offline / "runs" / "r1"
+    record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    for artifact in record["artifacts"]:
+        if artifact["kind"] == "eval":
+            artifact["path"] = "../work/eval/lib.json"
+    (run_dir / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    _main(monkeypatch, "runs", "baseline", "save", "main", "r1")
+    capsys.readouterr()
+
+    monkeypatch.setenv("DOKIMI_RUN_ID", "r2")
+    with pytest.raises(SystemExit) as exit_:
+        _main(monkeypatch, "baseline", "compare", "--baseline", "baseline:main", "--eval", "runs/r1/eval.v1.json")
+
+    assert exit_.value.code == 2
+    assert "which has 2 eval artifacts under the runs root" in capsys.readouterr().err
