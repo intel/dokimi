@@ -24,7 +24,7 @@ from dokimi.files import InputError, read_json_input
 from dokimi.model_names import warn_recorded_self_judge
 from dokimi.commands._output import save_artifact_or_exit, write_text_or_exit
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INVALID, EXIT_USAGE
-from dokimi.commands._shared import pairwise_judges, stop_if_priced
+from dokimi.commands._shared import pairwise_judges, stop_if_priced, stop_if_priced_plans
 
 if TYPE_CHECKING:
     from dokimi.eval.cross_judge import CrossJudgeReport, Measure
@@ -428,8 +428,10 @@ def _load_validity(args: argparse.Namespace) -> list[dict]:
     return [_load_json_object(v, "summary")["summary"] for v in args.validity or []]
 
 
-def _agreement_judge_specs(args: argparse.Namespace, records):
-    """Validate judges on the CLI and report which questions are outside agreement."""
+def _agreement_judge_specs(args: argparse.Namespace, records, *, probe: bool = True, notes: bool = True):
+    """Validate judges on the CLI and report which questions are outside agreement. ``probe=False`` makes no
+    sampling probe call, for a plan (--dry-run, --max-usd); ``notes=False`` leaves out the skip notice, which the
+    run prints itself (a plan on the way to a real run would print it twice)."""
     from dokimi.eval.cross_judge import scored_answers
     from dokimi.records import ASK
 
@@ -439,11 +441,11 @@ def _agreement_judge_specs(args: argparse.Namespace, records):
     _require_arms(args.answers, records, "eval judge agreement --judge")
     jobs = scored_answers(records)  # refuse a blank question before the probe call
     ask_count = sum(row.expected_outcome == ASK for row in records)
-    if ask_count:
+    if ask_count and notes:
         noun = "question" if ask_count == 1 else "questions"
         print(f"Skipped {ask_count} ask {noun} in judge agreement (own rubric).", file=sys.stderr)
     _check_judge_temperature([(m, p) for p, _, m in (s.partition("/") for s in specs) if m and p in JUDGE_PROVIDERS],
-                             args.judge_temperature)
+                             args.judge_temperature, probe=probe)
     validated = []
     for spec in dict.fromkeys(specs):
         provider, _, model = spec.partition("/")
@@ -470,6 +472,28 @@ def _score_judges(args: argparse.Namespace, data, records, report, *, library: s
                 concurrency=args.concurrency, progress=_progress(), ground_truth=grounding,
                 store=materials,
             ))
+
+
+def _price_agreement(args: argparse.Namespace, data, records, library: str, truth: Optional[dict[str, str]],
+                     materials: Optional[JudgeContextStore]) -> bool:
+    """The `--dry-run` / `--max-usd` step of `eval judge agreement`: True when the leaf stops here. Built before any
+    Judge, whose constructor builds a model client: the prompts come from the arms file and the file's judge
+    materials, the sampling probe is counted, not made. Only --judge makes paid calls."""
+    from dokimi.eval.judge_plan import agreement_prompts
+
+    specs = _agreement_judge_specs(args, records, probe=False, notes=args.dry_run)
+    if not specs:
+        return stop_if_priced_plans([], label="eval judge agreement: no --judge, so no model call", args=args)
+    groundings = [None, truth] if truth and args.both else [truth]
+    # The prompt of an answer does not depend on the judge: one list, priced once for each judge.
+    prompts = agreement_prompts(records, library=library, groundings=groundings, store=materials)
+    if args.dry_run:
+        for _, provider, model in specs:
+            warn_recorded_self_judge(data, [(model, provider)], "eval judge agreement")
+    names = ", ".join(f"{p}/{m}" for _, p, m in specs)
+    label = f"eval judge agreement, {len(specs)} judge(s) ({names}) x {len(groundings)} grounding pass(es)"
+    plans = [(model, provider, prompts, args.judge_temperature is not None) for _, provider, model in specs]
+    return stop_if_priced_plans(plans, label=label, args=args)
 
 
 def _warn_validity(report: CrossJudgeReport, validity: list[dict], data) -> None:
@@ -521,6 +545,9 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
     # Read every result file, and its entries, before the first judge call, so a bad file costs no paid calls.
     from_files = _load_pairs(args, baseline)
     validity = _load_validity(args)
+    if args.dry_run or args.max_usd is not None:
+        if _price_agreement(args, data, records, library, truth, materials):
+            return
     _score_judges(args, data, records, report, library=library, truth=truth, materials=materials)
     report.measures += from_files
     _warn_validity(report, validity, data)
@@ -662,6 +689,9 @@ def register(score_sub, judge_sub, positive_int) -> None:
                     help="Exit 4 when an arm is JUDGE-DEPENDENT; exit 3 when an arm is NOT MEASURED or no arm was compared")
     cli_flags.add(cj, "output", "--out", dest="output", default=None,
                     help="Output JSON (default: <answers>_crossjudge.json); Markdown written next to it")
+    from dokimi.eval.judge_plan import add_plan_flags
+
+    add_plan_flags(cj)
     cj.set_defaults(func=cmd_eval_cross_judge)
 
     pw = score_sub.add_parser(

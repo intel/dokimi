@@ -7,7 +7,7 @@
 The input is the parser tree of ``dokimi.cli.build_parser()`` joined to
 ``cli_routes.cost_of``. A leaf is *capped* when it takes one of ``CAP_FLAGS``
 and *previewable* when it takes one of ``PREVIEW_FLAGS``, unless the leaf is in
-``NOT_A_PREVIEW`` (its ``--dry-run`` only skips an output file and still calls the model)::
+``NOT_A_PREVIEW`` (a leaf whose ``--dry-run`` still calls the model)::
 
     python scripts/cli_spend_controls.py          # one line per paid leaf
     python scripts/cli_spend_controls.py --json   # the same, then a summary line
@@ -27,8 +27,8 @@ from dokimi import cli, cli_routes  # noqa: E402
 CAP_FLAGS = frozenset({"--max-usd"})
 PREVIEW_FLAGS = frozenset({"--estimate-only", "--dry-run"})
 # `--work-dry-run` is not listed: `subjects run` still runs its awareness matrix with it.
-# Leaves whose preview flag still spends: ``eval questions refine --fill-gaps --dry-run`` calls the model.
-NOT_A_PREVIEW = frozenset({("eval", "questions", "refine")})
+# Leaves whose preview flag still spends: none now (refine's --dry-run prices its gap fill, no call).
+NOT_A_PREVIEW: frozenset[tuple[str, ...]] = frozenset()
 
 
 def _leaves(parser: argparse.ArgumentParser, path: tuple[str, ...] = ()):
