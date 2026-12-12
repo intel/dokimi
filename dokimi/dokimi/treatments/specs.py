@@ -129,12 +129,12 @@ class ArmPart:
         """Local content this part reads, for digesting; ``None`` when remote or none.
 
         A path for ``profile:``/``skill:``/``skill-agent:``, a directory for
-        ``skill-catalog:``; a ``local:<path>`` ref for
+        ``skill-catalog:``; a ``local:<path>`` or ``okf:<path>`` ref for
         ``docs:``/``agent:``. Context7, URLs and MCP servers are not local content.
         """
         if self.kind.content == "path":
             return self.arg
-        if self.kind.content == "doc_source" and self.arg.startswith("local:"):
+        if self.kind.content == "doc_source" and self.arg.startswith(("local:", "okf:")):
             return self.arg
         return None
 

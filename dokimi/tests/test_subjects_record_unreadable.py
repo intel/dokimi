@@ -11,8 +11,9 @@ from pathlib import Path
 import pytest
 
 import dokimi.commands.subjects as subjects
-import dokimi.subjects.run_plan
+import dokimi.runs.arms_plan
 from dokimi.artifacts import safe_file_name
+from dokimi.commands import arms_rundir
 from dokimi.files import InputError
 
 
@@ -39,7 +40,7 @@ def test_an_unreadable_cell_file_is_an_input_error_naming_it(tmp_path, monkeypat
     monkeypatch.setattr(Path, "stat", stat)
     monkeypatch.setattr(Path, "open", open_)
     monkeypatch.setattr(
-        dokimi.subjects.run_plan, "record_awareness", lambda *args: recorded.append(args)
+        dokimi.runs.arms_plan, "record_matrix", lambda *args, **kwargs: recorded.append(args)
     )
     run = types.SimpleNamespace(add_artifact=lambda *args: recorded.append(args))
 
@@ -53,11 +54,11 @@ def test_an_unreadable_cell_file_is_an_input_error_naming_it(tmp_path, monkeypat
 
 def test_only_regular_cell_files_are_saved(tmp_path):
     cell = tmp_path / "cell.json"
-    assert not subjects._is_saved(cell)
-    assert not subjects._is_saved(tmp_path)
+    assert not arms_rundir._is_saved(cell)
+    assert not arms_rundir._is_saved(tmp_path)
     cell.write_text("{}", encoding="utf-8")
-    assert subjects._is_saved(cell)
-    assert not subjects._is_saved(cell / "missing.json")
+    assert arms_rundir._is_saved(cell)
+    assert not arms_rundir._is_saved(cell / "missing.json")
 
 
 @pytest.mark.parametrize(("content", "reason"), [(b"{trunc", "is not valid JSON"), (b"\xff{}", "is not UTF-8 text")])
@@ -68,7 +69,7 @@ def test_a_cell_file_that_is_not_json_is_an_input_error_naming_it(tmp_path, monk
     cell_file.write_bytes(content)
     recorded: list[tuple] = []
     monkeypatch.setattr(
-        dokimi.subjects.run_plan, "record_awareness", lambda *args: recorded.append(args)
+        dokimi.runs.arms_plan, "record_matrix", lambda *args, **kwargs: recorded.append(args)
     )
     run = types.SimpleNamespace(add_artifact=lambda *args: recorded.append(args))
 

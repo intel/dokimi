@@ -92,19 +92,19 @@ def test_a_provider_stop_keeps_a_checkpoint_that_resume_continues(tmp_path, monk
             return f"answer {len(calls)}", {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
         monkeypatch.setattr(arm_runner_mod, "llm_call_with_usage", fake)
 
-    args = _arms_argv(tmp_path)
     source = None
-    for stop_call, checkpoint in ((5, "arms.partial.json"), (3, "arms.partial2.json")):
+    for stop_call, run in ((5, "run"), (3, "run-2")):  # each attempt writes a run directory of its own
         calls.clear()
         stopping_at(stop_call)  # q2's first arm, then (resumed at q2) q3's first arm
+        args = _arms_argv(tmp_path, run=run)
         with refusal() as exc:
             _run(args if source is None else [*args, "--resume-from", str(source)])
         assert exc.code == 1
-        source = tmp_path / checkpoint
+        source = tmp_path / run / "arms.v1.partial.json"
         assert f"kept in {source})" in capsys.readouterr().err
         assert "terminated" in json.loads((tmp_path / "arms.json").read_text(encoding="utf-8"))
     calls.clear()
     stopping_at(0)
-    _run([*args, "--resume-from", str(source)])
+    _run([*_arms_argv(tmp_path, run="run-3"), "--resume-from", str(source)])
     result = load_artifact("arms", tmp_path / "arms.json")
     assert len(calls) == 2 and result["resumed_questions"] == 3 and "terminated" not in result

@@ -238,7 +238,7 @@ def _digest_ref_kind(ref: str | None, *, base: Path) -> tuple[str | None, bytes]
     """The digest of *ref* and a tag for what it named: ``f`` a file, ``d`` a directory, ``t`` neither."""
     if not ref:
         return None, b"t"
-    path = Path(ref.removeprefix("local:"))
+    path = Path(ref.removeprefix("local:").removeprefix("okf:"))
     if not path.is_absolute():
         path = base / path
     if _is_file(path):
