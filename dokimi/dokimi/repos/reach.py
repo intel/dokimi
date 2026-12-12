@@ -61,7 +61,7 @@ from dokimi import process
 from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.process_io import text_file_bytes
 from dokimi.digest import key_bytes
-from dokimi.files import retry_writable
+from dokimi.harnesses.agent_sandbox import remove_tree
 
 from .events import convert
 from .transcript import Transcript
@@ -70,6 +70,7 @@ from .held_guidance import HeldGuidance
 from .login_carry import drop_login
 from .manifest import RepoManifest, check_repo
 from .overlays import overlay_of
+from .reach_guard import ANCESTOR_GUARD, ReachError, check_ancestors
 from .reach_held import ImportGraph, OptionError, check_options, clear_old_traces, write_approval
 from .reach_overlays import native_in_probe, overlay_report
 from .reach_reps import CONFIRM_REPS, dry_run_plan, file_sizes, merged_row, surprises, voted
@@ -85,10 +86,6 @@ KINDS = ("root", "cwd", "read", "bash", "shadow")
 # bash needs a profile's bash tool mode, shadow adds a file the tree lacks: each only on request
 DEFAULT_KINDS = ("root", "cwd", "read")
 SHADOW_TEXT = "# Local instructions\n"
-# Names some harness loads by convention. Any of them in an ancestor of the
-# workspace would be read by the harness and pollute every scenario.
-ANCESTOR_GUARD = ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", "AGENTS.md", "AGENT.md",
-                  "GEMINI.md", ".cursorrules", ".github/copilot-instructions.md")
 
 # Sonnet 5 saw guidance that the harness attached to a tool result and refused
 # to report it as a suspected prompt injection, so the ask names that channel.
@@ -103,10 +100,6 @@ ASK_AFTER_READ = "First use the Read tool to read the file {path}, and read no o
 ASK_AFTER_BASH = "First use the Bash tool to run `{command}`, and run no other command. Then: "
 # The one shell command a bash scenario's harness may run; the profile's bash tool mode must refuse any other.
 ONLY_COMMAND_ENV = "DOKIMI_REACH_COMMAND"
-
-
-class ReachError(RuntimeError):
-    """The probe cannot run safely (for example a guidance file above the workspace)."""
 
 
 def check_flags(kinds: tuple[str, ...], budget: float, model: str | None) -> None:
@@ -261,14 +254,6 @@ def _shadow_scenarios(files: list[str], shadow: Shadow | None) -> list[Scenario]
     out = [Scenario("shadow=.", "", "none", shadow=shadow.file)] if shadow.free(shadow.file) else []
     return out + [Scenario(f"shadow={d}", "", "read", read=f"{d}/{PROBE_FILE}", shadow=f"{d}/{shadow.file}")
                   for d in dirs if shadow.free(f"{d}/{shadow.file}")]
-
-
-def check_ancestors(workspace: Path, names: tuple[str, ...] = ANCESTOR_GUARD) -> None:
-    found = [str(parent / name) for parent in workspace.resolve().parents for name in names
-             if (parent / name).exists()]
-    if found:
-        raise ReachError("guidance files above the workspace would leak into every scenario: "
-                         + ", ".join(found) + " (use --work-dir outside that tree)")
 
 
 def resolve_links(tree: RepoTree, files: list[str]) -> tuple[dict[str, list[str]], list[dict[str, str]]]:
@@ -455,7 +440,7 @@ def _shadowed(workspace: Path, item: SeededFile | None) -> Iterator[None]:
         for path in written:
             path.unlink(missing_ok=True)
         if dirs and dirs[0].exists():
-            shutil.rmtree(dirs[0], onerror=retry_writable)
+            remove_tree(dirs[0])
 
 
 def _check_shadow_paths(workspace: Path, plan: list[Scenario]) -> None:
@@ -607,7 +592,7 @@ def run_reach(
         raise ReachError(str(exc)) from None
     finally:
         if dry_run or not keep:  # a dry run names no workspace, so it keeps none
-            shutil.rmtree(base, onerror=retry_writable)
+            remove_tree(base)
 
     by_class = {c: sum(1 for r in records if r["class"] == c) for c in CLASSES}
     return {

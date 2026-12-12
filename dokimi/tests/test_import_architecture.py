@@ -30,11 +30,12 @@ cannot pass silently.
 from __future__ import annotations
 
 import ast
+import functools
 import gc
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Mapping
+from typing import Iterable, Mapping, Sequence
 
 import pytest
 
@@ -162,6 +163,14 @@ class Imports:
     #: importer -> top-level third-party (or stdlib) module -> line
     external: Mapping[str, Mapping[str, int]]
     trees: Mapping[str, ast.Module]
+
+    @functools.cached_property
+    def nodes(self) -> Mapping[str, list[ast.AST]]:
+        """module -> ``list(ast.walk(tree))``, walked once on first use for the spawn and exit rules (#1596).
+
+        Not in the fixture's build: each xdist worker builds the fixture, few of them run those rules.
+        """
+        return {m: list(ast.walk(t)) for m, t in self.trees.items()}
 
 
 def _module_name(path: Path, root: Path) -> str:
@@ -361,12 +370,12 @@ def banned_imports(imports: Imports, banned=BANNED_IMPORTS) -> dict[tuple[str, s
             if name in banned and mod != banned[name]}
 
 
-def _spawn_imports(tree: ast.Module) -> tuple[dict[str, str], dict[str, tuple[int, str]]]:
+def _spawn_imports(nodes: Iterable[ast.AST]) -> tuple[dict[str, str], dict[str, tuple[int, str]]]:
     """Module aliases (alias -> module) and directly imported spawn names
-    (alias -> (import line, module)) of a file."""
+    (alias -> (import line, module)) of a file, given as the nodes of its tree."""
     module_aliases: dict[str, str] = {}
     name_aliases: dict[str, tuple[int, str]] = {}
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Import):
             for a in node.names:
                 if a.name in _SPAWNS:
@@ -381,18 +390,18 @@ def _spawn_imports(tree: ast.Module) -> tuple[dict[str, str], dict[str, tuple[in
     return module_aliases, name_aliases
 
 
-def spawn_sites(tree: ast.Module) -> list[int]:
-    """Lines that start a child process without :mod:`dokimi.process`.
+def spawn_sites(nodes: Sequence[ast.AST]) -> list[int]:
+    """Lines that start a child process without :mod:`dokimi.process`, in a module given as ``list(ast.walk(tree))``.
 
     Each launch counts once: an attribute call (``subprocess.run(...)``) or a call
     through a directly imported name (``execute(...)`` after ``from subprocess import
     run as execute``). A directly imported name that is never called counts at its
     import line, since it may be passed around and called there.
     """
-    module_aliases, name_aliases = _spawn_imports(tree)
+    module_aliases, name_aliases = _spawn_imports(nodes)
     lines: list[int] = []
     called: set[str] = set()
-    for node in ast.walk(tree):
+    for node in nodes:
         if not isinstance(node, ast.Call):
             continue
         func = node.func
@@ -413,7 +422,7 @@ def stale_entries(baseline: Iterable, found: Iterable) -> list:
 
 def spawn_problems(imports: Imports, baseline: Mapping[str, tuple[int, str]],
                    wrapper: str = SPAWN_WRAPPER) -> list[str]:
-    counts = {m: spawn_sites(t) for m, t in imports.trees.items() if m != wrapper}
+    counts = {m: spawn_sites(nodes) for m, nodes in imports.nodes.items() if m != wrapper}
     problems = []
     for mod, lines in sorted(counts.items()):
         allowed = baseline.get(mod, (0, ""))[0]
@@ -433,8 +442,8 @@ EXIT_BASELINE: dict[str, tuple[int, str]] = {}
 
 def exit_problems(imports: Imports, baseline: Mapping[str, tuple[int, str]],
                   helper: str = EXIT_HELPER) -> list[str]:
-    counts = {m: exit_sites(t) if may_end_process(t) else [] for m, t in imports.trees.items()
-              if layer_of(m) != "frontend" and m != helper}
+    counts = {m: exit_sites(t, imports.nodes[m]) if may_end_process(imports.nodes[m]) else []
+              for m, t in imports.trees.items() if layer_of(m) != "frontend" and m != helper}
     problems = []
     for mod, lines in sorted(counts.items()):
         allowed = baseline.get(mod, (0, ""))[0]
@@ -624,9 +633,9 @@ def test_imported_callable_aliases_count_each_launch_once(tmp_path):
         "dokimi/two.py": "from subprocess import run as execute\nexecute(['x'])\nexecute(['y'])\n",
         "dokimi/idle.py": "from subprocess import run\n",
     })
-    assert spawn_sites(imports.trees["dokimi.one"]) == [2]  # the call, not the import
-    assert spawn_sites(imports.trees["dokimi.two"]) == [2, 3]
-    assert spawn_sites(imports.trees["dokimi.idle"]) == [1]  # never called: the import
+    assert spawn_sites(imports.nodes["dokimi.one"]) == [2]  # the call, not the import
+    assert spawn_sites(imports.nodes["dokimi.two"]) == [2, 3]
+    assert spawn_sites(imports.nodes["dokimi.idle"]) == [1]  # never called: the import
     baseline = {"dokimi.one": (1, "one"), "dokimi.two": (1, "one"), "dokimi.idle": (1, "one")}
     problems = spawn_problems(imports, baseline)
     assert problems == ["dokimi.two starts a process at lines [2, 3]; use dokimi.process.run"]
@@ -702,7 +711,7 @@ def test_spawn_sites_keeps_earliest_import_for_duplicate_aliases(tmp_path):
                           "execute(['x'])\n"),
     })
     # The alias is called, so only the call line [5] is reported (earliest import tracked internally)
-    lines = spawn_sites(imports.trees["dokimi.proc"])
+    lines = spawn_sites(imports.nodes["dokimi.proc"])
     assert lines == [5]
 
 

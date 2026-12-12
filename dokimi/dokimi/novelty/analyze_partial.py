@@ -49,6 +49,8 @@ class Progress:
     probe_set: ProbeSet | None = None
     measure_result: MeasureResult | None = None
     check_calls: list[str] = field(default_factory=list)  # faithfulness and need-graph calls that raised
+    classify_calls: list[str] = field(default_factory=list)  # value and conflict calls that raised
+    retention_calls: list[str] = field(default_factory=list)  # retention adjudication calls that raised
 
 
 def stop_block(progress: Progress, stop: SpendCapReached) -> dict:

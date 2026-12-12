@@ -41,6 +41,7 @@ from dokimi.harnesses.agent_sandbox import (
     _SEAL_ENV, _SEAL_SETTINGS, AgentWorkspace, agent_env, operator_source_env,
 )
 from dokimi.harnesses.claude_json import result_event
+from dokimi.measure import as_float
 
 #: Fixed identity and dates for the staging commit, so the git context the harness
 #: shows the model is the same on every run.
@@ -209,7 +210,8 @@ def run_query(query: str, catalog: Path, cfg: ProbeConfig, *, runner: process.Ru
             pass
         else:  # out of turns without a Skill call is an observation (nothing triggered), not a failure
             error = terminal
-        return {"skill": skill, "cost_usd": result.get("total_cost_usd"),
+        cost = as_float(result.get("total_cost_usd"))
+        return {"skill": skill, "cost_usd": cost if cost is not None and cost >= 0 else None,
                 "num_turns": result.get("num_turns"), "result_subtype": result.get("subtype"), "error": error,
                 "terminal_error": terminal}
     finally:
