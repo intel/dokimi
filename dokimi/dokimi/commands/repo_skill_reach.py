@@ -15,7 +15,7 @@ from pathlib import Path
 
 from dokimi import cli_flags
 from dokimi.exit_codes import EXIT_FAILURE
-from dokimi.files import InputError
+from dokimi.files import CredentialsError, InputError
 from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 
 DEFAULT_BUDGET = 0.10  # USD per scenario, for a harness whose invoke passes {budget}
@@ -44,7 +44,7 @@ def cmd_repo_skill_reach(args: argparse.Namespace) -> None:
                 print(f"wrote {path}")
     except InputError as exc:
         if args.json and preflight_costs:
-            _emit_preflight_error(args, str(exc), preflight_costs)
+            _emit_preflight_error(args, exc, preflight_costs)
         raise
     _emit_result(args, payload, path, reason, preflight_costs)
 
@@ -117,8 +117,8 @@ def _run(args: argparse.Namespace, profile, selected: list, digest: str, budget:
             on_scenario=completed_scenarios.append if args.json else None,
         )
         return payload, save_skill_reach(payload, out_dir), None
-    except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no scenario run
-        raise InputError(str(exc)) from exc
+    except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2 (no_credentials), no scenario run
+        raise CredentialsError(str(exc)) from exc
     except (ProfileError, SkillReachError, ReachError, OSError) as exc:
         print(f"✗ {exc}", file=sys.stderr)
         if payload is None and completed_scenarios:
@@ -155,14 +155,15 @@ def _emit_result(args: argparse.Namespace, payload: dict | None, path: Path | No
         sys.exit(EXIT_FAILURE)
 
 
-def _emit_preflight_error(args: argparse.Namespace, message: str, preflight_costs: list[float | None]) -> None:
+def _emit_preflight_error(args: argparse.Namespace, exc: InputError, preflight_costs: list[float | None]) -> None:
     from dokimi import cli_output
 
+    message = str(exc)
     next_steps = cli_output.input_help_steps(cli_output.input_help_argv(args))
     cost = cli_output.cost_of(spent_usd=sum(value or 0.0 for value in preflight_costs),
                               calls=len(preflight_costs), priced=None not in preflight_costs)
     cli_output.emit_leaf(SKILL_REACH_KIND, None, status="failed", reason=message,
-                         error=cli_output.error_object("input", message), cost=cost, next_steps=next_steps)
+                         error=cli_output.error_object(exc.error_code, message), cost=cost, next_steps=next_steps)
 
 
 def _refuse_what_a_run_would_refuse(args: argparse.Namespace, profile, selected: list) -> None:

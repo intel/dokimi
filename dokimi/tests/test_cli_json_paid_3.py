@@ -34,9 +34,9 @@ def _cli(monkeypatch, capsys, *argv: str) -> tuple[int, dict[str, Any]]:
     return code, json.loads(out)
 
 
-def _assert_help_next(doc: dict[str, Any], leaf: list[str]) -> None:
+def _assert_help_next(doc: dict[str, Any], leaf: list[str], code: str = "input") -> None:
     """An input error names the leaf's own --help as its one step, and that step spends nothing."""
-    assert doc["status"] == "failed" and doc["error"]["code"] == "input"
+    assert doc["status"] == "failed" and doc["error"]["code"] == code
     assert len(doc["next"]) == 1
     step = doc["next"][0]
     assert step["argv"][-1] == "--help" and step["argv"][:-1] == ["dokimi", *leaf]
@@ -130,7 +130,7 @@ def test_skill_reach_rejected_sign_in_json_keeps_the_preflight_cost(monkeypatch,
     code, doc = _cli(monkeypatch, capsys, *SKILL_REACH, "--json")
 
     assert code == 2 and doc["error"]["message"] == "authentication required"
-    _assert_help_next(doc, ["repo", "skill-reach"])
+    _assert_help_next(doc, ["repo", "skill-reach"], code="no_credentials")
     assert doc["cost"]["calls"] == 1
     assert doc["cost"]["spent_usd"] == pytest.approx(preflight_cost or 0.0)
     assert doc["cost"]["priced"] is (preflight_cost is not None)

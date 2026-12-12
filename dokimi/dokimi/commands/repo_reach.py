@@ -27,6 +27,7 @@ _PROBE_ONLY = {"only": None, "salt": None, "work_dir": None, "keep": False, "bin
                "timeout": None, "out": None, "reps": None, "approve_external_imports": False,
                "confirm_surprises": False}
 _PROBE_DEFAULTS = {"scenarios": "root,cwd,read", "max_turns": 4, "budget": 0.10, "timeout": 300, "reps": 1}
+REACH_KIND = "repo reach"  # the cli_output.v1 kind of this leaf
 
 
 def _reach_entry(args: argparse.Namespace, *, open_tree: Callable, load_manifest: Callable) -> None:
@@ -91,14 +92,58 @@ def _reach_from_saved(args: argparse.Namespace, open_tree: Callable, load_manife
             check_saved_guidance(reach, profile.guidance)
     except (SourceError, ManifestError, ReachError) as exc:
         _refuse_tree_read(exc)
-    if args.format == "receipt":
-        _print_receipt(tree, profile, reach, Path(args.from_file).parent)
-        print(f"wrote {_receipt_path(args.from_file)}", file=sys.stderr)
+    from dokimi import cli_output
+
+    def show() -> None:
+        if args.format == "receipt":
+            _print_receipt(tree, profile, reach, Path(args.from_file).parent)
+            print(f"wrote {_receipt_path(args.from_file)}", file=sys.stderr)
+        else:
+            print(format_matrix(reach))
+            _print_findings(reach.get("findings", []))  # as saved: the tree may have changed since the probe
+
+    if args.json:  # no harness runs, so the document costs nothing
+        with cli_output.quiet_stdout():
+            show()
+        reason = _emit_reach(reach, _receipt_paths(args, Path(args.from_file).parent))
     else:
-        print(format_matrix(reach))
-        _print_findings(reach.get("findings", []))  # as saved: the tree may have changed since the probe
-    if any(s["error"] for s in reach["scenarios"]):
+        show()
+        reason = _scenario_errors(reach)
+    if reason is not None:
         sys.exit(EXIT_FAILURE)
+
+
+def _scenario_errors(payload: dict) -> str | None:
+    """The reason a probe is a failed run: how many of its scenarios errored, None when none did."""
+    errored = sum(1 for s in payload["scenarios"] if s["error"])
+    return f"{errored} scenario(s) errored" if errored else None
+
+
+def _receipt_paths(args: argparse.Namespace, out_dir: Path) -> dict[str, str]:
+    """The receipt file of a --format receipt run, for the document's artifacts; none for the matrix."""
+    return {"receipt": str(out_dir / RECEIPT_NAME)} if args.format == "receipt" else {}
+
+
+def _emit_reach(payload: dict, paths: dict[str, str], cost: dict | None = None) -> str | None:
+    """The cli_output.v1 document of a probe or of --from: the guidance_reach.v1 payload under data. A scenario that
+    errored makes the run failed (exit 1); its reason is returned."""
+    from dokimi import artifacts, cli_output
+
+    reason = _scenario_errors(payload)
+    cli_output.emit_leaf(REACH_KIND, artifacts.stamp("guidance_reach", payload),
+                         status="failed" if reason is not None else "complete", reason=reason,
+                         cost=cost, artifacts=paths or None)
+    return reason
+
+
+def _probe_cost(payload: dict) -> dict:
+    """The spend of a probe: the summed cost of its scenarios, over every rep (and confirmation rep) of each."""
+    from dokimi import cli_output
+
+    rows = payload["scenarios"]
+    calls = sum(len(row["reps"]) if row.get("reps") else 1 for row in rows)
+    return cli_output.cost_of(spent_usd=payload["summary"]["cost_usd"], calls=calls,
+                              priced=all(row.get("cost_usd") is not None for row in rows) if calls else None)
 
 
 def _tree_read_exit_code(exc: Exception) -> int:
@@ -206,6 +251,8 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
         print(f"{len(files)} guidance files, {planned_count} scenarios{reps}{more}, {cap}", file=sys.stderr)
     out_dir = Path(args.out or "reach-out")
     _refuse_receipt_over_probe(args, out_dir)
+    from dokimi import cli_output
+
     try:  # the harness runs, or with --dry-run every check before the first: a runtime failure
         payload = run_reach(
             tree=tree, manifest=manifest, profile=profile, model=args.model, out_dir=out_dir,
@@ -220,12 +267,21 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
         print(f"✗ {exc}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
     if args.dry_run:
-        print(json.dumps(payload, indent=2))
+        if args.json:  # the plan under data; no model was called
+            cli_output.emit_estimate(REACH_KIND, payload, cap_usd=None)
+        else:
+            print(json.dumps(payload, indent=2))
         return
     payload["findings"] = _findings(tree, profile, payload)
     path = save_reach(payload, out_dir)
-    _print_reach_output(tree, profile, payload, out_dir, path, receipt=args.format == "receipt")
-    if any(s["error"] for s in payload["scenarios"]):
+    if args.json:  # stdout holds only the document: the matrix and the notes go to stderr
+        with cli_output.quiet_stdout():
+            _print_reach_output(tree, profile, payload, out_dir, path, receipt=args.format == "receipt")
+        reason = _emit_reach(payload, {"out": str(path), **_receipt_paths(args, out_dir)}, _probe_cost(payload))
+    else:
+        _print_reach_output(tree, profile, payload, out_dir, path, receipt=args.format == "receipt")
+        reason = _scenario_errors(payload)
+    if reason is not None:
         sys.exit(EXIT_FAILURE)
 
 
@@ -368,6 +424,10 @@ def add_reach_parser(repo_sub, positive_int, source_help: str, cache_help: str, 
     reach_p.add_argument("--dry-run", action="store_true", dest="dry_run",
                          help="Print the files and the exact argv of every scenario; run no harness. It makes the "
                          "checks a run makes before its first harness call, so it builds the workspace and removes it")
+    cli_flags.add(reach_p, "output", "--json", action="store_true",
+                  help="Print cli_output.v1 on stdout (the guidance_reach.v1 payload under data; the plan under data "
+                  "for --dry-run; the receipt file under artifacts with --format receipt)")
     reach_p.add_argument("--cache-dir", default=None, dest="cache_dir", help=cache_help)
     add_preflight_flag(reach_p)
-    reach_p.set_defaults(func=functools.partial(_reach_entry, open_tree=open_tree, load_manifest=load_manifest))
+    reach_p.set_defaults(func=functools.partial(_reach_entry, open_tree=open_tree, load_manifest=load_manifest),
+                         emits_cli_output=True, cli_kind=REACH_KIND)
