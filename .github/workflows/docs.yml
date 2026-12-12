@@ -68,6 +68,27 @@ jobs:
       - run: pip install --no-deps --require-hashes -r requirements.lock.txt -r requirements-docs.lock.txt
       - name: mkdocs build
         run: mkdocs build --strict
+      - name: Check the published CLI Markdown index
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          from markdown_it import MarkdownIt
+
+          cli = Path('site/reference/cli')
+          index = cli / 'index.md'
+          links = {
+              link.attrGet('href')
+              for token in MarkdownIt().parse(index.read_text(encoding='utf-8'))
+              for link in token.children or []
+              if link.type == 'link_open'
+          }
+          pages = {page.name for page in cli.glob('*.md') if page != index}
+          if not pages:
+              raise SystemExit('No published CLI command Markdown pages')
+          if unmatched := pages ^ links:
+              raise SystemExit(f'CLI Markdown index links and copied pages differ: {sorted(unmatched)}')
+          PY
       - name: Save PR documentation preview
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
