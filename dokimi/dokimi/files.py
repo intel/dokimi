@@ -58,6 +58,14 @@ class InputError(ValueError):
     so code that already catches bad values keeps catching these.
     """
 
+    error_code = "input"  # the cli_output.v1 error code of its --json document (cli_output.ERROR_CODES)
+
+
+class CredentialsError(InputError):
+    """A harness that is not signed in: still exit 2, but its --json document says ``no_credentials``."""
+
+    error_code = "no_credentials"
+
 
 def refuse_device(path: str | os.PathLike[str], flag: str | None = None) -> None:
     """:class:`InputError` ``<flag> <path>: not a file`` for a device or a socket, before it is read whole.

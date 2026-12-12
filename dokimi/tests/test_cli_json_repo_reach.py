@@ -1,0 +1,226 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""``--json`` on ``repo reach`` (#94 F2 slice, Z2): the dry-run plan, the probe's payload with its cost, a failed
+scenario (exit 1), a failed run, an input error's ``next``, and ``--from`` of a saved probe. Each comes through the
+CLI entry point. The harness run, the save and the matrix are mocked; no harness starts and no test spends money.
+
+Part of #94.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from dokimi import cli
+
+REACH = ["repo", "reach"]
+
+
+def _repo(tmp_path: Path) -> Path:
+    """A small tree with a guidance file at the root and in a subdirectory, and its manifest."""
+    root = tmp_path / "repo"
+    for rel, text in {"AGENTS.md": "# root agents\n", "CLAUDE.md": "# root claude\n", "sub/AGENTS.md": "# sub\n",
+                      "evals/tasks/.keep": "",
+                      "evals/repo-eval.yaml": yaml.safe_dump({
+                          "schema": "repo_manifest.v1", "id": "toy", "eval_dir": "evals",
+                          "guidance": {"globs": ["**/AGENTS.md"]}, "tasks": "evals/tasks",
+                          "entry_points": {"grade": "python3 evals/grade.py {run_dir}"}})}.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    return root
+
+
+def _profile(tmp_path: Path) -> Path:
+    """A harness profile file, parsed but never run: these tests mock the probe that would run it."""
+    path = tmp_path / "fake.yaml"
+    path.write_text(yaml.safe_dump({
+        "schema": "harness_profile.v1", "name": "fake", "bin": sys.executable,
+        "version_cmd": ["{bin}", "--version"], "invoke": ["{bin}", "-p", "{prompt}", "--model", "{model}", "{tools}"],
+        "tools": {"none": ["--tools", ""], "read": ["--tools", "Read"]}, "config_dir_env": "FAKE_CONFIG_DIR",
+        "env_allow": ["PATH"], "trace": "claude-stream-json", "guidance": {"names": ["CLAUDE.md"]}}), encoding="utf-8")
+    return path
+
+
+def _cli(monkeypatch, capsys, *argv: str) -> tuple[int, dict[str, Any]]:
+    """Run the CLI; return its exit code and the one cli_output.v1 document it printed on stdout."""
+    monkeypatch.setattr("sys.argv", ["dokimi", *argv])
+    code = 0
+    try:
+        cli.main()
+    except SystemExit as exc:  # a message exits 1, as the shell sees it
+        code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
+    out = capsys.readouterr().out
+    return code, json.loads(out)
+
+
+def _args(tmp_path: Path, *extra: str, probe: bool = True) -> list[str]:
+    """The arguments over the fixture repository and the fake harness profile; a probe names its model, --from does
+    not (--from refuses the probe's flags)."""
+    root = _repo(tmp_path)
+    model = ["--model", "m"] if probe else []
+    return [*REACH, str(root), "--manifest", "evals/repo-eval.yaml", "--harness", str(_profile(tmp_path)),
+            *model, *extra]
+
+
+def _probe_payload(*, errors: int = 0, reps: bool = False) -> dict[str, Any]:
+    """A guidance_reach payload as run_reach returns it: two scenario rows (one with reps), summed cost."""
+    rows = [{"id": "root", "error": "harness exited 1" if errors else None, "cost_usd": 0.02},
+            {"id": "cwd=.", "error": None, "cost_usd": 0.02}]
+    if reps:
+        rows[0]["reps"] = [{"id": "root"}, {"id": "root"}]
+    return {"scenarios": rows, "summary": {"cost_usd": 0.04, "by_class": {}, "matrix": {}}, "files": []}
+
+
+@pytest.fixture
+def reach_run(monkeypatch):
+    """run_reach, save_reach and the matrix are fixed: the payload the run returns, the saved path; no harness starts."""
+    import dokimi.repos.reach as reach
+
+    state: dict[str, Any] = {"payload": _probe_payload(), "raise": None, "calls": 0}
+
+    def fake_run(**_kwargs):
+        state["calls"] += 1
+        if state["raise"] is not None:
+            raise state["raise"]
+        return state["payload"]
+
+    monkeypatch.setattr(reach, "run_reach", fake_run)
+    monkeypatch.setattr(reach, "save_reach", lambda payload, out_dir: Path(out_dir) / "reach.json")
+    monkeypatch.setattr(reach, "format_matrix", lambda payload: "MATRIX")
+    return state
+
+
+def test_reach_dry_run_json_is_the_plan_and_starts_no_run(monkeypatch, capsys, tmp_path, reach_run):
+    reach_run["payload"] = {"files": ["AGENTS.md"], "runs": [{"scenario": "root", "argv": ["claude", "-p"]}]}
+    code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--dry-run", "--json"))
+
+    assert code == 0 and doc["kind"] == "repo reach" and doc["status"] == "complete"
+    assert doc["reason"].startswith("dry run: no model was called")
+    assert doc["data"]["runs"][0]["scenario"] == "root"
+    assert doc["cost"]["calls"] == 0 and doc["cost"]["cap_usd"] is None
+
+
+def test_reach_run_json_is_the_payload_under_data_and_the_matrix_stays_off_stdout(monkeypatch, capsys, tmp_path,
+                                                                                    reach_run):
+    code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--out-dir", str(tmp_path / "o"), "--json"))
+
+    assert code == 0 and doc["status"] == "complete" and doc["error"] is None and doc["reason"] is None
+    assert doc["data"]["schema_version"] == "guidance_reach.v1"
+    assert doc["data"]["findings"] == []
+    assert doc["artifacts"] == {"out": str(tmp_path / "o" / "reach.json")}
+    assert doc["next"] == []
+    assert reach_run["calls"] == 1
+
+
+def test_reach_run_json_cost_counts_every_rep_of_a_scenario(monkeypatch, capsys, tmp_path, reach_run):
+    reach_run["payload"] = _probe_payload(reps=True)
+    code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--out-dir", str(tmp_path / "o"), "--json"))
+
+    assert code == 0
+    assert doc["cost"]["spent_usd"] == pytest.approx(0.04) and doc["cost"]["calls"] == 3
+    assert doc["cost"]["priced"] is True
+
+
+def test_reach_a_scenario_error_json_exits_1_with_the_payload(monkeypatch, capsys, tmp_path, reach_run):
+    reach_run["payload"] = _probe_payload(errors=1)
+    code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--out-dir", str(tmp_path / "o"), "--json"))
+
+    assert code == 1 and doc["status"] == "failed"
+    assert doc["reason"] == "1 scenario(s) errored"
+    assert len(doc["data"]["scenarios"]) == 2
+
+
+def test_reach_a_failed_run_json_exits_1_and_says_so(monkeypatch, capsys, tmp_path, reach_run):
+    from dokimi.repos.reach import ReachError
+
+    reach_run["raise"] = ReachError("the work dir vanished")
+    code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--out-dir", str(tmp_path / "o"), "--json"))
+
+    assert code == 1 and doc["status"] == "failed" and doc["data"] is None
+    assert doc["error"] is None and doc["reason"] == "exit 1: see stderr"
+
+
+def test_reach_an_input_error_json_names_its_help_step(monkeypatch, capsys, tmp_path, reach_run):
+    code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--scenarios", "root,cw", "--json"))
+
+    assert code == 2 and doc["status"] == "failed" and doc["error"]["code"] == "input"
+    assert "unknown --scenarios kind(s) cw" in doc["error"]["message"]
+    assert [s["argv"] for s in doc["next"]] == [["dokimi", "repo", "reach", "--help"]]
+    assert doc["next"][0]["spends"] is False and doc["next"][0]["est_usd"] == 0
+    assert reach_run["calls"] == 0
+
+
+def test_reach_from_a_saved_probe_json_is_the_saved_payload_and_costs_nothing(monkeypatch, capsys, tmp_path,
+                                                                              reach_run):
+    import dokimi.repos.reach as reach
+    import dokimi.repos.receipt as receipt
+
+    saved = {**_probe_payload(), "schema_version": "guidance_reach.v1", "generated_at": "2026-12-01T00:00:00Z"}
+    monkeypatch.setattr(reach, "load_reach", lambda path: saved)
+    monkeypatch.setattr(reach, "saved_gaps", lambda payload, fmt: [])
+    monkeypatch.setattr(reach, "saved_matrix_problem", lambda payload: None)
+    monkeypatch.setattr(receipt, "check_saved_reach", lambda *a, **k: None)
+    code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--from", str(tmp_path / "reach.json"), "--json", probe=False))
+
+    assert code == 0 and doc["status"] == "complete" and doc["kind"] == "repo reach"
+    assert doc["data"]["scenarios"][0]["id"] == "root"
+    assert doc["cost"]["calls"] == 0 and doc["cost"]["spent_usd"] == 0.0
+    assert doc["artifacts"] is None and reach_run["calls"] == 0
+
+
+def test_reach_from_a_saved_probe_with_an_errored_scenario_json_exits_1(monkeypatch, capsys, tmp_path, reach_run):
+    import dokimi.repos.reach as reach
+    import dokimi.repos.receipt as receipt
+
+    saved = {**_probe_payload(errors=1), "schema_version": "guidance_reach.v1"}
+    monkeypatch.setattr(reach, "load_reach", lambda path: saved)
+    monkeypatch.setattr(reach, "saved_gaps", lambda payload, fmt: [])
+    monkeypatch.setattr(reach, "saved_matrix_problem", lambda payload: None)
+    monkeypatch.setattr(receipt, "check_saved_reach", lambda *a, **k: None)
+    code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--from", str(tmp_path / "reach.json"), "--json", probe=False))
+
+    assert code == 1 and doc["status"] == "failed" and doc["reason"] == "1 scenario(s) errored"
+
+
+def _receipt_printed_to_stdout(monkeypatch) -> None:
+    """The receipt printer, as the real one prints: JSON on stdout. Under --json that must go to stderr."""
+    import dokimi.commands.repo_reach as repo_reach
+
+    monkeypatch.setattr(repo_reach, "_print_receipt", lambda tree, profile, payload, out_dir: print('{"receipt": 1}'))
+
+
+def test_reach_receipt_json_keeps_the_receipt_off_stdout_and_names_its_file(monkeypatch, capsys, tmp_path, reach_run):
+    _receipt_printed_to_stdout(monkeypatch)
+    out = tmp_path / "o"
+    code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--out-dir", str(out), "--format", "receipt", "--json"))
+
+    assert code == 0 and doc["data"]["schema_version"] == "guidance_reach.v1"
+    assert doc["artifacts"] == {"out": str(out / "reach.json"), "receipt": str(out / "effective_instructions.json")}
+
+
+def test_reach_from_a_saved_probe_with_a_receipt_json_names_the_receipt_beside_it(monkeypatch, capsys, tmp_path,
+                                                                                  reach_run):
+    import dokimi.repos.reach as reach
+    import dokimi.repos.receipt as receipt
+
+    saved = {**_probe_payload(), "schema_version": "guidance_reach.v1"}
+    monkeypatch.setattr(reach, "load_reach", lambda path: saved)
+    monkeypatch.setattr(reach, "saved_gaps", lambda payload, fmt: [])
+    monkeypatch.setattr(receipt, "check_saved_reach", lambda *a, **k: None)
+    monkeypatch.setattr(receipt, "check_receipt_provenance", lambda *a, **k: None)
+    monkeypatch.setattr(receipt, "check_saved_guidance", lambda *a, **k: None)
+    _receipt_printed_to_stdout(monkeypatch)
+    saved_file = tmp_path / "saved" / "reach.json"
+    code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--from", str(saved_file), "--format", "receipt", "--json",
+                                                 probe=False))
+
+    assert code == 0 and doc["status"] == "complete" and doc["data"]["scenarios"][0]["id"] == "root"
+    assert doc["artifacts"] == {"receipt": str(saved_file.parent / "effective_instructions.json")}
+    assert reach_run["calls"] == 0

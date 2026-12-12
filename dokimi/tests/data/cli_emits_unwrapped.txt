@@ -58,7 +58,6 @@ eval triggers generate
 evaluate
 explore run
 repo hits sheet
-repo reach
 repo run
 repo security
 report eval

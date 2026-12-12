@@ -438,7 +438,7 @@ def _exit_with_document(args: argparse.Namespace, code: str, message: str) -> No
 
     kind = getattr(args, "cli_kind", args.cmd)  # a group leaf names itself, e.g. "runs list"
     doc = cli_output.error_document(kind, code, message, run_id=cli_output.current_run_id(), reason=message)
-    if code == "input":  # the default (#94 F2): the free --help of this leaf names what it accepts
+    if code in ("input", "no_credentials"):  # the default (#94 F2): the free --help of this leaf names what it accepts
         doc["next"] = cli_output.input_help_steps(cli_output.input_help_argv(args))
     cli_output.emit(doc)
     sys.exit(cli_output.EXIT_OF_ERROR[code])
@@ -480,7 +480,8 @@ def main() -> None:
         args.func(args)
     except (InputError, llm_cli.SamplingError) as exc:  # bad input, not a bug: no traceback
         if _emits_cli_output(args) and not cli_output.printed():  # a leaf that printed its own document keeps it
-            _exit_with_document(args, "input", str(exc) or type(exc).__name__)
+            code = exc.error_code if isinstance(exc, InputError) else "input"  # no_credentials for a sign-in
+            _exit_with_document(args, code, str(exc) or type(exc).__name__)
         print(f"Error: {exc}", file=sys.stderr)
         # 2 is the one code for bad input: 1 is the verdict of `eval judge validate` and of the
         # --strict gates, and a malformed file must not read as a failed gate.
