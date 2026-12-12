@@ -27,4 +27,6 @@ build
 # build with --no-isolation, so setuptools comes from this lock, hashed, not from PyPI.
 setuptools
 twine
+# scripts/prepare_release.py runs `scriv collect` in the release-pr workflow.
+scriv==1.8.2
 uv==0.13.10

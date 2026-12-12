@@ -4,6 +4,12 @@
 name: ci
 
 on:
+  # release.yml's gate (gate.yml) runs every leg here on the commit a release is cut from.
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
   push:
     branches: [ main ]
   # labeled/unlabeled: skip-changelog and schema-break-ok are read from the labels of the
@@ -24,7 +30,7 @@ permissions:
 # A new push to a PR supersedes the run in flight; other runs get a group of their own (run_id), as a shared one drops queued main pushes.
 # A label the steps do not read gets one too and skips its jobs, so it cancels nothing: https://github.com/intel/dokimi/actions/runs/42551017626
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["skip-changelog","schema-break-ok"]'), github.event.label.name) && github.run_id) || github.event.pull_request.number || github.run_id }}
+  group: ci-${{ (github.event_name == 'pull_request' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["skip-changelog","schema-break-ok"]'), github.event.label.name) && github.run_id) || github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -260,6 +266,23 @@ jobs:
           skip=()
           if [ "$SKIP" = true ]; then skip=(--skip-label); fi
           python scripts/check_changelog_fragment.py --base "origin/$BASE_REF" --head HEAD "${skip[@]}"
+      # A PR that changes project.version is a release PR, opened by release-pr.yml or by hand: the merge ref
+      # must pass what the release will (scripts/check_release.py), so a note merged after it was collected fails here.
+      - name: Release readiness (release PRs)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          version() { python -c 'import sys, tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])'; }
+          head=$(version < pyproject.toml)
+          base=$(git show "origin/$BASE_REF:dokimi/pyproject.toml" | version)
+          if [ "$head" = "$base" ]; then echo "project.version unchanged ($head): not a release PR"; exit 0; fi
+          python scripts/check_release.py "v$head"
+          python scripts/release_notes.py body "$head" > /dev/null
+      # Every workflow is in the release gate or excluded with a reason (.github/release-gate.yml).
+      - name: Release gate covers every workflow
+        if: ${{ !cancelled() }}
+        run: python scripts/check_release_gate.py check
       # Fails a comment block over two lines that the PR adds or edits; AGENTS.md has the rule.
       - name: Comment blocks
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -401,6 +424,8 @@ jobs:
   test:
     name: Tests (py${{ matrix.python-version }})
     needs: static
+    # In the release gate a static failure does not stop these: every failure shows in one run.
+    if: ${{ !cancelled() && (needs.static.result == 'success' || inputs.release) }}
     runs-on: ${{ github.repository_owner == 'intel' && github.event_name == 'pull_request' && vars.LINUX_RUNNER_OFF != 'true' && 'dokimi-ec2' || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -572,6 +597,8 @@ jobs:
   fidelity:
     name: Fidelity golden (claude-code 2.1.318)
     needs: static
+    # In the release gate a static failure does not stop these: every failure shows in one run.
+    if: ${{ !cancelled() && (needs.static.result == 'success' || inputs.release) }}
     runs-on: ${{ github.repository_owner == 'intel' && github.event_name == 'pull_request' && vars.LINUX_RUNNER_OFF != 'true' && 'dokimi-ec2' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
@@ -608,7 +635,7 @@ jobs:
   # regenerate requirements.lock.txt -- without failing anyone's PR.
   test-latest:
     name: Tests (latest deps, py3.13)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.release
     runs-on: ${{ github.repository_owner == 'intel' && github.event_name == 'pull_request' && vars.LINUX_RUNNER_OFF != 'true' && 'dokimi-ec2' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -626,12 +653,55 @@ jobs:
           DOKIMI_REQUIRE_RAGAS: '1'
         run: pytest -q -n auto
 
+  # Each optional extra as `pip install dokimi[extra]` gives it today: a fresh resolve, pip check, the smoke test and
+  # its import. Weekly and in the release gate: an extra that no longer installs is found before a release ships.
+  extras-smoke:
+    name: Extra installs
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.release
+    runs-on: ${{ github.repository_owner == 'intel' && github.event_name == 'pull_request' && vars.LINUX_RUNNER_OFF != 'true' && 'dokimi-ec2' || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {extra: ragas, module: ragas}
+          - {extra: ocr, module: docling}
+          - {extra: mcp, module: mcp}
+          - {extra: embeddings, module: sentence_transformers}
+          - {extra: typed-scorer, module: laya}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Build the wheel
+        run: |
+          python -m venv "$RUNNER_TEMP/build-venv"
+          "$RUNNER_TEMP/build-venv/bin/python" -m pip install --require-hashes -r requirements-ci.lock.txt
+          "$RUNNER_TEMP/build-venv/bin/python" -m build --wheel --no-isolation --outdir "$RUNNER_TEMP/dist"
+      - name: Install the extra, check it and import it
+        env:
+          EXTRA: ${{ matrix.extra }}
+          MODULE: ${{ matrix.module }}
+        run: |
+          python -m venv "$RUNNER_TEMP/extra"
+          py="$RUNNER_TEMP/extra/bin/python"
+          wheel=$(ls "$RUNNER_TEMP"/dist/*.whl)
+          "$py" -m pip install "${wheel}[${EXTRA}]"
+          "$py" -m pip check
+          # The smoke test looks for the `dokimi` console script on PATH, as an activated venv has it.
+          export PATH="$RUNNER_TEMP/extra/bin:$PATH"
+          smoke="$PWD/scripts/smoke_installed.py"
+          cd "$RUNNER_TEMP" && "$py" "$smoke" && "$py" -c "import importlib, sys; importlib.import_module(sys.argv[1])" "$MODULE"
+
   # Whole suite on the lock under four fresh random seeds a week, to find order dependence before it fails a PR.
   # Schedule and dispatch only: https://github.com/intel/dokimi/issues/1059
   test-seeds:
     name: Tests (seed)
     timeout-minutes: 30
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.release
     runs-on: ${{ github.repository_owner == 'intel' && github.event_name == 'pull_request' && vars.LINUX_RUNNER_OFF != 'true' && 'dokimi-ec2' || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -642,7 +712,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          ref: main
+          # The release gate tests the commit it releases; the weekly run, main.
+          ref: ${{ inputs.release && github.sha || 'main' }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
@@ -668,6 +739,8 @@ jobs:
   package-smoke:
     name: Package install smoke test (py${{ matrix.python-version }})
     needs: static
+    # In the release gate a static failure does not stop these: every failure shows in one run.
+    if: ${{ !cancelled() && (needs.static.result == 'success' || inputs.release) }}
     runs-on: ${{ github.repository_owner == 'intel' && github.event_name == 'pull_request' && vars.LINUX_RUNNER_OFF != 'true' && 'dokimi-ec2' || 'ubuntu-latest' }}
     timeout-minutes: 15
     strategy:

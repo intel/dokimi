@@ -1,0 +1,178 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+name: release-pr
+
+# The release PR every RELEASE_INTERVAL_DAYS (default 14), kept current from main; release_pr.py decides.
+# Without the release App's token (GITHUB_TOKEN's PRs start no CI) it opens an issue (dokimi/docs/releasing.md).
+on:
+  schedule:
+    - cron: '30 7 * * 1-5'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-pr
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: dokimi
+
+jobs:
+  release-pr:
+    name: Open or refresh the release PR
+    if: github.repository == 'intel/dokimi' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write         # the fallback issue
+      pull-requests: write  # comments, labels and the body of the release PR
+      actions: write        # dispatch the gate's dry run
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install tools
+        run: pip install --require-hashes -r requirements-ci.lock.txt
+      - id: app
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc  # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write       # push release/next
+          permission-pull-requests: write  # open and edit the release PR
+          permission-issues: write         # its labels
+          permission-actions: write        # dispatch the gate's dry run
+      - name: Read the state and decide
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          INTERVAL: ${{ vars.RELEASE_INTERVAL_DAYS }}
+          BOT: ${{ steps.app.outputs.app-slug && format('{0}[bot]', steps.app.outputs.app-slug) || '' }}
+        run: |
+          # Every PR in one light query; the files, commits and comments of the release PR alone, page by page.
+          python scripts/release_pr.py state --repo "$GH_REPO" --event "$EVENT" --interval "$INTERVAL" --bot "$BOT" \
+            > "$RUNNER_TEMP/state.json"
+          action=$(python scripts/release_pr.py decide --state "$RUNNER_TEMP/state.json")
+          echo "$action"
+          jq -r '"action=\(.action)", "number=\(.number // "")", "head=\(.head // "")", "remind=\(.remind // false)", "overdue=\(.overdue // false)"' \
+            <<< "$action" >> "$GITHUB_OUTPUT"
+          jq -r '"### \(.action): \(.why)"' <<< "$action" >> "$GITHUB_STEP_SUMMARY"
+      - name: Prepare the release from main
+        id: prepare
+        if: steps.decide.outputs.action == 'open' || steps.decide.outputs.action == 'refresh'
+        run: |
+          git switch -C release/next origin/main
+          status=0
+          python scripts/prepare_release.py --repo "$GITHUB_REPOSITORY" \
+            --notes-out "$RUNNER_TEMP/notes.md" --summary-out "$RUNNER_TEMP/summary.json" || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          if [ "$status" -eq 3 ] || [ "$status" -eq 2 ]; then exit "$status"; fi
+          version=$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$RUNNER_TEMP/summary.json")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Without the release App
+        if: steps.prepare.outcome == 'success' && steps.app.outputs.token == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+        run: |
+          title="Release $VERSION is ready to prepare"
+          body="The release-pr workflow has no release App token (vars.RELEASE_APP_CLIENT_ID, secrets.RELEASE_APP_PRIVATE_KEY), so it cannot push the release branch. From a fork, on a branch from main, in dokimi/: \`python scripts/prepare_release.py --notes-out notes.md --summary-out summary.json\`, commit with \`git commit -s\`, and open the PR titled \`release: $VERSION\`. See dokimi/docs/releasing.md."
+          num=$(gh issue list --state open --search "\"is ready to prepare\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$num" ]; then gh issue edit "$num" --title "$title" --body "$body"; else gh issue create --title "$title" --body "$body"; fi
+      - name: Push the release branch
+        if: steps.prepare.outcome == 'success' && steps.app.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+          HEAD: ${{ steps.decide.outputs.head }}
+        run: |
+          user_id=$(gh api "/users/${APP_SLUG}[bot]" --jq .id)
+          email="${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "$email"
+          git add -A .. && git commit -q -s -m "release: $VERSION"
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git"
+          found=""
+          if git fetch -q "$remote" release/next 2>/dev/null; then found=$(git rev-parse FETCH_HEAD); fi
+          if [ -n "$found" ] && git diff --quiet "$found" HEAD -- ..; then
+            echo "release/next already holds this release"
+            exit 0
+          fi
+          if [ -z "$HEAD" ] && [ -n "$found" ]; then
+            # No open release PR: replace a left-over branch only if the App wrote all of it or a closed PR decided on it.
+            others=$(git log --format='%ae%n%ce' origin/main.."$found" | grep -vxF "$email" || true)
+            decided=$(gh pr list --head release/next --state all --json headRefOid,state \
+              --jq "[.[] | select(.state != \"OPEN\" and .headRefOid == \"$found\")] | length")
+            if [ -n "$others" ] && [ "$decided" = 0 ]; then
+              echo "::error::release/next holds a person's commits that no closed release PR decided on: open its PR, or delete the branch, then run again"
+              exit 1
+            fi
+          fi
+          # Only over the commit the decision read, else the one just fetched, else where no branch exists.
+          git push -q --force-with-lease="release/next:${HEAD:-$found}" "$remote" HEAD:release/next
+      - name: Open or update the PR
+        if: steps.prepare.outcome == 'success' && steps.app.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+          NUMBER: ${{ steps.decide.outputs.number }}
+        run: |
+          gate_url="https://github.com/$GH_REPO/actions/workflows/gate.yml?query=branch%3Arelease%2Fnext"
+          python scripts/release_pr.py body --summary "$RUNNER_TEMP/summary.json" --gate-url "$gate_url" > "$RUNNER_TEMP/body.md"
+          if [ -n "$NUMBER" ]; then
+            gh pr edit "$NUMBER" --title "release: $VERSION" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh label create release --color 0E8A16 --description "The release PR" 2>/dev/null || true
+            gh pr create --base main --head release/next --title "release: $VERSION" --body-file "$RUNNER_TEMP/body.md" --label release
+          fi
+          gh workflow run gate.yml --ref release/next
+      - name: Tell a hand-opened release PR what main added
+        if: steps.decide.outputs.action == 'nudge'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ steps.decide.outputs.number }}
+        run: |
+          marker="<!-- release-pr-nudge -->"
+          body="$marker
+          main has changelog notes this release PR does not hold. Rebase it on main and run \`python scripts/prepare_release.py --notes-out notes.md --summary-out summary.json\` again in \`dokimi/\`, or the release-readiness check fails on the merge."
+          # One comment, edited in place: a daily run does not post again.
+          id=$(gh api "repos/$GH_REPO/issues/$NUMBER/comments" --paginate --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | tail -1)
+          if [ -n "$id" ]; then gh api -X PATCH "repos/$GH_REPO/issues/comments/$id" -f body="$body" > /dev/null
+          else gh pr comment "$NUMBER" --body "$body"; fi
+      - name: Remind the reviewers
+        if: steps.decide.outputs.remind == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ steps.decide.outputs.number }}
+        run: |
+          gh pr comment "$NUMBER" --body "<!-- release-pr-reminder -->
+          This release PR has waited 3 working days for a review. The release goes out when it is approved and merged; close it with the \`skip-release\` label to skip this cycle."
+          gh pr edit "$NUMBER" --add-reviewer intel/dokimi-write 2>/dev/null || true
+      - name: Mark the release overdue
+        if: steps.decide.outputs.overdue == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ steps.decide.outputs.number }}
+        run: |
+          gh label create release-overdue --color D93F0B --description "The release PR has waited a whole cycle" 2>/dev/null || true
+          gh pr edit "$NUMBER" --add-label release-overdue
+          gh pr comment "$NUMBER" --body "A whole release cycle has passed with this PR open. It keeps collecting main's notes; merge it to release them."

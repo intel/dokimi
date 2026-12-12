@@ -258,3 +258,22 @@ def test_the_script_finds_its_sibling_git_z_with_pythonsafepath():
     result = subprocess.run([sys.executable, str(_SCRIPT), "--help"], capture_output=True, text=True,
                             env={**os.environ, "PYTHONSAFEPATH": "1"}, check=False)
     assert result.returncode == 0, result.stderr
+
+
+def test_an_entry_without_a_bold_lead_in_fails(repo, capsys):
+    """The release notes shorten a long category to each entry's bold lead-in (scripts/release_notes.py)."""
+    _write(repo, "dokimi/dokimi/a.py", "x = 4\n")
+    _write(repo, "dokimi/changelog.d/f.md", "### Fixed\n\n- **Kept.** Fine.\n\n- plain text, no lead-in.\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "leadless")
+    assert ccf.main(["--base", "main", "--head", "pr"]) == 1
+    err = capsys.readouterr().err
+    assert "bold lead-in" in err and "plain text, no lead-in" in err and "Kept" not in err
+
+
+def test_leadless_entries_ignore_comments_and_the_template_example(tmp_path):
+    rel = "dokimi/changelog.d/20261211_x.md"
+    _write(tmp_path, rel, "<!--\n### Added\n\n- not an entry\n-->\n### Changed\n\n- **Lead.** Body\n  continues.\n")
+    assert ccf.leadless_entries([CODE, ("A", rel)], root=tmp_path) == []
+    _write(tmp_path, rel, "### Changed\n\n- **Short bold summary** — the rest.\n\n- no lead\n")
+    assert ccf.leadless_entries([CODE, ("A", rel)], root=tmp_path) == [f"{rel}: - no lead"]

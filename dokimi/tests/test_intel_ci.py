@@ -34,11 +34,12 @@ def _workflow(name: str) -> dict:
 
 
 def test_every_push_and_tag_run_keeps_its_own_concurrency_group() -> None:
-    """Each main push is tested: a shared group would drop a queued one, so group as ci.yml does."""
+    """Each main push is tested: a shared group would drop a queued one, so group as ci.yml does. The prefix is a
+    literal: inside the release gate's call github.workflow is the caller's name, shared by every called workflow."""
     ci, intel = _workflow("ci.yml")["concurrency"], _workflow("intel-ci.yml")["concurrency"]
     assert intel["cancel-in-progress"] == ci["cancel-in-progress"]
-    assert ci["group"].endswith("|| github.event.pull_request.number || github.run_id }}")
-    assert intel["group"] == "${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}"
+    assert ci["group"].startswith("ci-") and ci["group"].endswith("|| github.event.pull_request.number || github.run_id }}")
+    assert intel["group"] == "intel-ci-${{ github.event.pull_request.number || github.run_id }}"
 
 
 def _requirements(specs: list[str]) -> dict[str, Requirement]:

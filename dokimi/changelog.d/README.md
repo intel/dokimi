@@ -28,11 +28,14 @@ Uncomment exactly one `### <Category>` section of the new file, replace the
 example bullet with your entry, and delete the other sections. Write it for
 someone deciding whether to upgrade: a bold lead-in, then what changed, for
 whom, and what they have to do, with commands, flags and fields in backticks.
+The bold lead-in is required (`- **What changed.** Details...`): the GitHub
+Release shortens a long category to its entries' lead-ins.
 One fragment may hold several bullets; a PR with changes in two categories
 adds two fragments (or two sections in one).
 
 | Category | For |
 |---|---|
+| `Breaking` | anything a user must change on upgrading: a removed or renamed command, flag or field, a changed default or score |
 | `Added` | new commands, flags, metrics, harnesses, artifact fields |
 | `Changed` | different behavior or defaults, including anything that moves scores for the same inputs |
 | `Deprecated` | still works, going away |
@@ -54,12 +57,8 @@ to `project.version` alone: the release PR bumps it and deletes the fragments.
 
 ## Releasing
 
-The release PR runs, from `dokimi/`:
-
-```bash
-scriv collect --version X.Y.Z
-```
-
+The release PR (opened by `release-pr.yml`, or by hand with
+`python scripts/prepare_release.py`) runs `scriv collect --version X.Y.Z`,
 which renders every fragment into one `## [X.Y.Z] — YYYY-MM-DD` section at the
 `scriv-insert-here` marker of `CHANGELOG.md` and deletes the fragments. The
 rest of the release is in `docs/releasing.md`.

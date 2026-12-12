@@ -118,7 +118,8 @@ dokimi = [
 format = "md"
 fragment_directory = "changelog.d"
 new_fragment_template = "file: fragment_template.md.j2"
-categories = ["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security", "Documentation"]
+# Breaking first: release_notes.py keeps it in full and bumps the version for it.
+categories = ["Breaking", "Added", "Changed", "Deprecated", "Removed", "Fixed", "Security", "Documentation"]
 output_file = "CHANGELOG.md"
 md_header_level = "2"
 entry_title_template = "[{{ version }}] — {{ date.strftime('%Y-%m-%d') }}"
@@ -149,9 +150,10 @@ extend_exclude = [
 optional_dependencies_dev_groups = ["dev"]
 
 [tool.deptry.per_rule_ignores]
-# Sibling imports: audit_mocks (by audit_test_quality.py), check_growth (by check_duplicates.py), _git_z
-# (the check scripts), and the grid in tests/ that refresh_docker_run_golden.py imports.
-DEP001 = ["audit_mocks", "check_growth", "test_docker_run_argv_differential", "_git_z", "ratchet_common"]
+# Scripts import their siblings by path (check, ratchet and release helpers), not as installed packages;
+# refresh_docker_run_golden.py also imports the grid in tests/.
+DEP001 = ["audit_mocks", "check_growth", "test_docker_run_argv_differential", "_git_z", "ratchet_common",
+          "release_notes", "check_release"]
 # Declared only to cap the version ragas resolves (see the comment in the ragas extra).
 DEP002 = ["langchain-community"]
 # repos/graders/typecheck.py imports mypy inside the grading image, where it is installed
