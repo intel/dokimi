@@ -55,4 +55,21 @@ py -3 -m venv .venv
 
 ## Run your first check
 
-Use `dokimi repo scan .` from the root of a repository you want to inspect. It checks the repository's agent guidance without model credentials. The [repository guide](start/repositories.md) walks through a finding and its fix.
+Start in the directory where you created `.venv`. Save the path to its Python interpreter, then change to the root of the repository you want to inspect. Replace the example repository path with your own.
+
+On Linux:
+
+```bash
+dokimi_python="$(pwd)/.venv/bin/python"
+cd "/path/to/repository" && "$dokimi_python" -m dokimi repo scan .
+```
+
+On Windows PowerShell:
+
+```powershell
+$dokimiPython = (Resolve-Path -LiteralPath .\.venv\Scripts\python.exe).Path
+Set-Location -LiteralPath 'C:\path\to\repository' -ErrorAction Stop
+& $dokimiPython -m dokimi repo scan .
+```
+
+The scan checks the repository's agent guidance without model credentials. The [repository guide](start/repositories.md) walks through a finding and its fix.
