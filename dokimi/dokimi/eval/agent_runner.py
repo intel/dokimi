@@ -165,8 +165,9 @@ def _summarize_tool_usage(
     called_tools = [name for name, count in calls_by_name.items() if count > 0]
     skill_tools = [t for t in offered if t.get("kind") == "skill"]
     skill_tool_names = {t["name"] for t in skill_tools}
-    # A skill read inside code counts only when its text reached the model, as it does for ``loaded``.
-    skill_reads = [call for call in ran if call.get("tool") in skill_tool_names and not _unread_in_code(call)]
+    # Every completed skill read counts as a call, as it does in ``tool_call_count``. Only ``loaded``
+    # needs the text to have reached the model (a read inside code that was not printed is not loaded).
+    skill_reads = [call for call in ran if call.get("tool") in skill_tool_names]
     skill_calls = len(skill_reads)
     # Skill names in the order the model first loaded them; the head is what a
     # selection metric scores (a catalog arm offers many skill tools at once).
