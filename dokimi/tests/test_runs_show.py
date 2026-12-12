@@ -66,6 +66,7 @@ CONTENTS = {
     "task_inspect.v1": {"items": 4},
     "dokimi_config.v1": {"subjects": 2, "shared": 1},
     "delivery.v1": {"required": 2, "observations": 2},
+    "task_journal.v1": {"data.tasks": 1, "data.harnesses": 2},
     "task_runs.v1": {"tasks": 6, "harnesses": 2, "results": 24},
     "agent_run.v1": {"sessions": 1, "usage": 1},
     "tool_preference.v1": {"items": 16, "results": 16},
@@ -127,6 +128,12 @@ def _fails(monkeypatch, capsys, *argv: str) -> str:
 def test_every_count_is_a_top_level_list_of_the_kinds_schema(kind):
     schema = json.loads((SCHEMA_DIR / f"{SCHEMA_VERSIONS[kind]}.json").read_text("utf-8"))
     for key in kinds.FIELDS[kind].counts:
+        if kind == "task_journal":
+            # Each receipt type declares its own data object in one of the schema's alternatives.
+            parent, field = key.split(".")
+            assert any(case["properties"][parent]["properties"].get(field, {}).get("type") == "object"
+                       for case in schema["oneOf"]), key
+            continue
         declared = schema["properties"][key].get("type")
         assert declared == "array" or "array" in (declared or []), (kind, key)
 

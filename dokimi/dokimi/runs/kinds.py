@@ -21,9 +21,10 @@ from dokimi.artifacts import SCHEMA_VERSIONS, SUPERSEDED_VERSIONS
 class KindFields:
     """Schema paths of one kind; each tuple is tried in order, the first that holds a value wins.
 
-    A path is ``.``-joined keys; a key ending in ``[]`` steps into every item of a list, and the
-    distinct values found are all kept (several subjects of a plan, mixed products of answers).
-    ``counts`` are top-level lists whose length ``runs show`` prints.
+    A path contains dot-separated keys. A key ending in ``[]`` steps into every item of a list.
+    A terminal ``{}`` reads a mapping's keys. All distinct values are kept (several subjects
+    of a plan, mixed products of answers).
+    ``counts`` are collections whose size ``runs show`` prints.
     """
 
     subject: tuple[str, ...] = ()
@@ -56,6 +57,8 @@ FIELDS: dict[str, KindFields] = {
     "novelty_retest": KindFields(subject=("items[].ref",), counts=("items", "warnings")),
     "task_runs": KindFields(model=("model",), time=("generated_at",),
                             counts=("tasks", "harnesses", "results")),
+    "task_journal": KindFields(subject=("data.identity.task", "data.tasks{}"), model=("data.identity.model", "data.model"),
+                               counts=("data.tasks", "data.harnesses", "data.files")),
     "agent_run": KindFields(subject=("profile",), model=("sessions[].model",), time=("generated_at",),
                             counts=("sessions", "usage", "pilot_usage")),
     "eval_controls": KindFields(counts=("tasks",)),
@@ -135,6 +138,9 @@ def _values(node: Any, keys: list[str]) -> list[str]:
     if not keys:
         return [node] if isinstance(node, str) and node else []
     key, rest = keys[0], keys[1:]
+    if key.endswith("{}") and not rest:
+        mapping = node.get(key[:-2]) if isinstance(node, dict) else None
+        return list(mapping) if isinstance(mapping, dict) else []
     if key.endswith("[]"):
         items = node.get(key[:-2]) if isinstance(node, dict) else None
         return [v for item in items for v in _values(item, rest)] if isinstance(items, list) else []
@@ -151,5 +157,12 @@ def read_field(data: dict, paths: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def contents(kind: str, data: dict) -> dict[str, int]:
-    """The length of each of the kind's ``counts`` lists that ``data`` holds."""
-    return {key: len(data[key]) for key in FIELDS[kind].counts if isinstance(data.get(key), list)}
+    """Size of each declared collection present in this artifact."""
+    sizes = {}
+    for path in FIELDS[kind].counts:
+        value: Any = data
+        for key in path.split("."):
+            value = value.get(key) if isinstance(value, dict) else None
+        if isinstance(value, (list, dict)):
+            sizes[path] = len(value)
+    return sizes

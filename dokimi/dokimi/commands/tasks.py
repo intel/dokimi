@@ -187,6 +187,10 @@ def _select_tasks(args: argparse.Namespace) -> list:
 
 
 def _print_summary(output: dict) -> None:
+    for row in output["results"]:
+        if row.get("metrics", {}).get("setup_error_code"):
+            print(f"{row['task']} / {row['harness']}: {row['metrics']['error']} "
+                  f"({len(output.get('unattempted', []))} unattempted cells)", file=sys.stderr)
     for harness, stats in output["summary"]["per_harness"].items():
         rate = stats["pass_rate"]
         rate_s = "n/a" if rate is None else f"{rate:.2%}"
@@ -333,6 +337,16 @@ def _refused_before_solve(metrics: dict) -> bool:
 
 
 def _run_tasks(args: argparse.Namespace, result: dict) -> None:
+    from .tasks_checkpoint import locked_run
+
+    if getattr(args, "resume", False):
+        with locked_run(Path(args.output_dir)):
+            _run_task_matrix(args, result)
+    else:
+        _run_task_matrix(args, result)
+
+
+def _run_task_matrix(args: argparse.Namespace, result: dict) -> None:
     from dokimi.harnesses import PreflightError, TaskSuiteRunner
 
     tasks = _select_tasks(args)
@@ -366,7 +380,8 @@ def _run_tasks(args: argparse.Namespace, result: dict) -> None:
     except ValueError as exc:
         raise InputError(str(exc)) from exc
     try:
-        output = runner.run()
+        from .tasks_checkpoint import run_matrix
+        output = run_matrix(runner, getattr(args, "resume", False))
     except PreflightError as exc:
         # A missing tool (bench, Compose v2): one line, not a traceback.
         raise SystemExit(f"Error: {exc}") from None
@@ -410,6 +425,9 @@ def register(sub, positive_int, eval_sub) -> None:
         help="Run executable coding tasks through Codex, Claude Code, or terminal-bench harnesses",
     )
     tasks_sub = tasks_p.add_subparsers(dest="tasks_cmd", required=True)
+
+    from .tasks_checkpoint import add_regrade
+    add_regrade(tasks_sub)
 
     # eval tasks list (#94 M1)
     eval_tasks_sub = eval_sub.add_parser("tasks", help="Eval tasks: list them, generate repository tasks").add_subparsers(
@@ -466,6 +484,7 @@ def register(sub, positive_int, eval_sub) -> None:
                   help="Directory for the per-task run output (default: results/task-runs)")
     cli_flags.add(run_p, "output", "--out", default=None, dest="out_json",
                   help="task_runs JSON path (default: task_runs.json in --out-dir)")
+    run_p.add_argument("--resume", action="store_true", help="Journal Docker attempts and reuse completed cells from --out-dir")
     run_p.add_argument("--out-md", default=None, dest="out_md",
                        help="Markdown report path (default: alongside --out)")
     cli_flags.add(

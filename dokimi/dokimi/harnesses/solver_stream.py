@@ -24,15 +24,14 @@ the contents of credential *files* are not known here, so do not share
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from dokimi import process
 from dokimi.metrics.usage import UsageRecord
 
-from .claude_json import _parse_claude_json, result_event, solver_error, terminal_reason
-from .models import OperationRecord
+from .claude_json import _parse_claude_json, result_event, session_price, solver_error, terminal_reason
+from .models import OperationRecord, TaskBudgetTimeout
 from .skill_treatment import Treatment, stream_stats, treatment_loaded
 
 _REDACTED = "[REDACTED]"
@@ -47,7 +46,7 @@ def run_solver(argv: list[str], output_dir: Path, extra_metrics: dict[str, Any],
     on a timeout, and its output is kept whole.
 
     A timed-out solve records the stream it produced, then raises
-    :class:`subprocess.TimeoutExpired` (the cell is a reward-0 failure).
+    :class:`TaskBudgetTimeout` (the cell is a reward-0 failure).
     """
     secrets = list(secrets)
     # Whole, not the runner's 1 MiB head and tail: the stream is parsed for its telemetry
@@ -56,7 +55,7 @@ def run_solver(argv: list[str], output_dir: Path, extra_metrics: dict[str, Any],
     if proc.timed_out:
         record_stream(proc.stdout, output_dir, extra_metrics, treatment, timed_out=timeout,
                       secrets=secrets)
-        raise subprocess.TimeoutExpired(argv, timeout, proc.stdout_bytes, proc.stderr_bytes)
+        raise TaskBudgetTimeout(argv, timeout, proc.stdout_bytes, proc.stderr_bytes)
     return proc
 
 
@@ -87,6 +86,10 @@ def record_stream(stdout: str, output_dir: Path, extra_metrics: dict[str, Any],
     stdout = redact(stdout or "", secrets)
     (output_dir / "solver.jsonl").write_text(stdout, encoding="utf-8", errors="replace")
     result = result_event(stdout)
+    price = session_price(result or {})
+    extra_metrics["cost_usd"] = price
+    extra_metrics["cost_coverage"] = {"source": "claude_result.total_cost_usd", "scope": "session",
+                                     "status": "complete" if price is not None else "unknown"}
     (output_dir / "solver.json").write_text(json.dumps(result) if result else "",
                                             encoding="utf-8", errors="replace")
     stats = stream_stats(stdout, treatment)

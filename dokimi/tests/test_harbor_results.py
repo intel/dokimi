@@ -539,7 +539,7 @@ def test_a_multi_step_trial_with_no_agent_result_has_no_usage_and_no_crash(tmp_p
 
     assert reward == 1.0
     assert "error" not in metrics
-    assert not {"prompt_tokens", "cost_usd", "total_tokens"} & metrics.keys()
+    assert not {"prompt_tokens", "cost_usd", "total_tokens", "cost_coverage"} & metrics.keys()
 
 
 def test_a_non_object_step_is_skipped_not_a_crash(tmp_path):
@@ -588,13 +588,32 @@ def test_a_non_string_exception_type_is_kept_as_text_in_the_label(tmp_path):
     assert metrics["harbor_exception"] == "42"
 
 
+@pytest.mark.parametrize(("costs", "status", "subtotal"), [
+    ([0, 0.5], "complete", 0.5), ([None, 0.5], "partial", 0.5),
+    ([None, 0], "partial", 0.0), ([None, None], "unknown", None),
+    ([1e308, 1e308], "unknown", None),
+])
+def test_harbor_reports_covered_steps_and_known_subtotal(tmp_path, costs, status, subtotal):
+    steps = [{"agent_result": {"cost_usd": amount}} for amount in costs]
+    _, metrics = _read_trial(tmp_path, {"verifier_result": {"rewards": PASS_REWARDS}, "step_results": steps})
+    assert metrics.get("cost_usd") == (subtotal if status == "complete" else None)
+    assert metrics["cost_coverage"] == {
+        "source": "harbor.step_results.agent_result.cost_usd", "scope": "steps", "status": status,
+        "known_subtotal_usd": subtotal, "total_steps": 2, "priced_steps": sum(v is not None for v in costs),
+    }
+
+
 def test_a_step_without_an_agent_result_does_not_erase_the_other_steps_usage(tmp_path):
-    steps = [{"exception_info": None, "agent_result": {"n_input_tokens": 100, "n_output_tokens": 1}},
-             {"exception_info": None, "agent_result": None}]
+    steps = [{"exception_info": None, "agent_result": {
+        "n_input_tokens": 100, "n_output_tokens": 1, "cost_usd": 0.42,
+    }}, {"exception_info": None, "agent_result": None}]
     reward, metrics = _read_trial(tmp_path, {"verifier_result": {"rewards": PASS_REWARDS}, "step_results": steps})
 
     assert reward == 1.0
     assert metrics["prompt_tokens"] == 100
+    assert metrics["cost_usd"] == 0.42
+    assert metrics["cost_coverage"]["status"] == "complete"
+    assert metrics["cost_coverage"]["total_steps"] == metrics["cost_coverage"]["priced_steps"] == 1
 
 
 def test_an_exception_with_no_reward_keeps_no_reward_after_exception(tmp_path):

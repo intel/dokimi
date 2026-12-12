@@ -746,6 +746,14 @@ declared hosts this run did not grant; pass them with `--network solve=...`
 so every arm gets them. A value that does not parse is recorded as it is, with
 `error` and `missing: null`, and the arm still runs.
 
+When Docker reports that all predefined address pools have been fully subnetted during
+isolated network creation, `tasks run` stops scheduling cells and exits 1 after saving
+the artifact. Completed rows retain their original grades. The setup failure records
+`metrics.setup_error_code = "docker_address_pool_exhausted"`, `solver_started = false`
+and a null reward. Remaining task, harness and repeat identities appear in the top-level
+`unattempted` array and have no result or price. Inspect the daemon's
+`default-address-pools` and other jobs' concurrent isolated networks before retrying.
+
 ## BenchFlow Cells
 
 Skills are not bind-mounted: BenchFlow copies the `--skills-dir` root into the
@@ -1196,8 +1204,9 @@ python cli.py tasks run --tasks <task-name> \
   or `reward.json` is errored and a non-zero exit scores 0.0. A terminal-bench
   v1 verifier keeps its pytest summary as the verdict. As in Harbor 0.24.0, a
   `reward.json` is read when there is one, else `reward.txt`; it is a JSON
-  object of numbers, and the reward is its `reward` key, or its only key (the
-  other keys stay in the cell's copy of the file). A `docker-*` `reward.txt`
+  object of finite numbers and optional boolean flags. The score is its numeric
+  `reward` key or its only key. Additional numeric scores are copied into
+  `metrics.verifier_scores`. Boolean flags remain in the raw file. A `docker-*` `reward.txt`
   with no number between 0 and 1 in it (`PASS`, empty, `75`), a `reward.json`
   that is not such an object or whose reward is not between 0 and 1, or a
   `docker cp` of either that fails or times out, errors the cell. Either file
@@ -1218,10 +1227,23 @@ python cli.py tasks run --tasks <task-name> \
   `isolation_probe`. Harbor-backed rows carry `prompt_tokens`,
   `completion_tokens`, `cache_read_tokens`, `total_tokens` and `cost_usd` when
   Harbor's trial file records them, plus `n_trials` and `result_json`.
+- `results[].metrics.cost_coverage` describes the target solver's reported USD price.
+  For Docker Claude the source is `claude_result.total_cost_usd`, scope `session`.
+  A terminal session quote covers all turns and included helper models, even at
+  a price of zero. A missing or invalid quote yields status `unknown` and a null
+  price. An absent block means this writer or harness supplied no coverage information.
+  A multi-step Harbor trial with per-step usage records uses scope `steps` and
+  reports `priced_steps`, `total_steps` and `known_subtotal_usd`. Only steps with an
+  agent result count toward these totals. Missing prices for those steps can leave
+  a known subtotal and status `partial`. Only `complete` confirms
+  coverage of the indicated scope. The scope excludes infrastructure and optimizer costs.
 - `summary.per_harness`: pass rate with a `pass_rate_ci{}` interval, elapsed
   time, operation totals, `skill_invocation_rate` / `skill_invocation_n`, a
   rolled-up `cost{}` block (`total_cost_usd` is `null` when no call was priced;
-  `cost_per_pass_usd`), and a `per_task{}` pass breakdown.
+  `cost_per_pass_usd`), and a `per_task{}` pass breakdown. When any cell provides explicit
+  price coverage, `cost.receipt_coverage` is complete only if all rows have complete receipts,
+  including errored attempts. A mix of priced and missing receipts is partial.
+  Read `cost.known_subtotal_usd` for the sum including priced steps from incomplete trials.
 - `summary.comparisons`: `pass_rate_delta`, `normalized_gain`,
   `normalized_change`, `passed_delta`, `cost_delta_usd`, and a `mcnemar{}`
   significance block against `--baseline-harness` (below).

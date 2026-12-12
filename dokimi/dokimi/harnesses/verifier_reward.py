@@ -5,8 +5,8 @@
 
 Harbor's rules, as of Harbor 0.24.0 (``harbor/verifier/verifier.py``, ``Verifier.verify``):
 ``reward.json`` is read when it exists, else ``reward.txt``. ``reward.json`` is a JSON object
-whose values are all finite numbers, one per named reward; the trial's reward is its
-``reward`` key, or its only key (``harbor/cli/jobs.py`` ``_primary_reward``,
+whose values are finite numbers or auxiliary boolean flags; the trial's numeric reward is
+its ``reward`` key, or its only key (``harbor/cli/jobs.py`` ``_primary_reward``,
 ``harbor/metrics/base.py`` ``aggregate_reward_dicts``). A reward outside [0, 1] is no reward
 here, as in a Harbor trial file (:func:`dokimi.harnesses.command._harbor_reward`).
 """
@@ -14,7 +14,6 @@ here, as in a Harbor trial file (:func:`dokimi.harnesses.command._harbor_reward`
 from __future__ import annotations
 
 import json
-import math
 import os
 import re
 import shutil
@@ -24,6 +23,7 @@ from typing import Any, Iterator, Mapping, Optional
 from dokimi import process
 from dokimi.docker_cmd import Docker
 from dokimi.files import retry_writable
+from dokimi.measure import is_finite
 
 #: Harbor's order: ``reward.json`` first, ``reward.txt`` only when there is none.
 REWARD_FILES = ("reward.json", "reward.txt")
@@ -40,14 +40,14 @@ _NOT_A_REWARD_RE = re.compile(r",\d|[ \t]*[%/]|[ \t]+(?:out[ \t]+)?of[ \t]+\d", 
 _NUMBER_RE = re.compile(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[-+]?\d+)?", re.IGNORECASE)
 
 
-def reward_in_file(name: str, data: bytes) -> float:
+def reward_in_file(name: str, data: bytes, *, scores: dict[str, float] | None = None) -> float:
     """The reward in the verifier's reward file *name*; :class:`ValueError` says why there is none."""
     try:  # strict, as Harbor's read_text(): a replaced byte must not repair a verdict
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ValueError(f"is not UTF-8 ({exc.reason} at byte {exc.start})") from None
     if name == "reward.json":
-        return _json_reward(text)
+        return _json_reward(text, scores)
     reward = _parse_reward_text(text, reward_file=True)
     if reward is None:
         raise ValueError("has no reward between 0 and 1 in it")
@@ -61,7 +61,7 @@ def primary_reward(rewards: Mapping[str, Any]) -> Any:
     return next(iter(rewards.values())) if len(rewards) == 1 else None
 
 
-def _json_reward(text: str) -> float:
+def _json_reward(text: str, scores: dict[str, float] | None) -> float:
     try:
         rewards = json.loads(text)
     except (ValueError, RecursionError) as exc:
@@ -69,19 +69,23 @@ def _json_reward(text: str) -> float:
     if not isinstance(rewards, dict):
         raise ValueError("is not a JSON object of rewards")
     # Harbor refuses the whole file over one bad value, so a cell here is errored for it too.
-    for key, value in rewards.items():
-        if not isinstance(value, (int, float)) or (isinstance(value, float) and not math.isfinite(value)):
-            raise ValueError(f"has a reward {key!r} that is not a finite number: {value!r}")
     value = primary_reward(rewards)
+    if isinstance(value, bool):
+        raise ValueError(f"has a reward that is not between 0 and 1: {value!r}")
+    for key, number in rewards.items():
+        if not isinstance(number, bool) and not is_finite(number):
+            raise ValueError(f"has a reward {key!r} that is not a finite number: {number!r}")
     if value is None:
         raise ValueError(f"has no 'reward' key among {len(rewards)} rewards")
-    # bool is an int subclass: true is not a reward.
-    if isinstance(value, bool) or not 0.0 <= value <= 1.0:
+    if not 0.0 <= value <= 1.0:
         raise ValueError(f"has a reward that is not between 0 and 1: {value!r}")
+    if scores is not None and len(rewards) > 1:
+        scores.update((key, number) for key, number in rewards.items() if key != "reward" and not isinstance(number, bool))
     return float(value)
 
 
-def pull_reward(docker: Docker, container: str, output_dir: Path, log: Any) -> tuple[Optional[float], Optional[str]]:
+def pull_reward(docker: Docker, container: str, output_dir: Path, log: Any,
+                verifier: dict[str, Any] | None = None) -> tuple[Optional[float], Optional[str]]:
     """The reward in the first reward file the verifier wrote, in Harbor's order, copied into *output_dir*.
 
     ``(None, None)`` when it wrote none; ``(None, why)`` when a copy failed, which stops the search:
@@ -94,7 +98,11 @@ def pull_reward(docker: Docker, container: str, output_dir: Path, log: Any) -> t
         # -L: a link is followed in the container; a dangling one is "could not find the file", none there.
         pulled = docker(["cp", "-L", f"{container}:/logs/verifier/{name}", str(dest)], log, check=False)
         if pulled.returncode == 0 and dest.is_file():
-            return reward_file_verdict(name, dest.read_bytes()), None
+            scores: dict[str, float] = {}
+            reward = reward_file_verdict(name, dest.read_bytes(), scores=scores)
+            if verifier is not None and scores:
+                verifier["verifier_scores"] = scores
+            return reward, None
         if pulled.returncode == 0 and dest.exists():  # Harbor takes a directory there, then cannot read it
             clear_reward_files(output_dir)
             raise RuntimeError(f"/logs/verifier/{name} is not a file but a directory; see run.log")
@@ -138,13 +146,13 @@ def exit_code_verdict(returncode: int) -> float:
     return 0.0
 
 
-def reward_file_verdict(name: str, data: bytes) -> float:
+def reward_file_verdict(name: str, data: bytes, *, scores: dict[str, float] | None = None) -> float:
     """The reward in the verifier's reward file *name*; one with no reward in it is no verdict.
 
     As in :func:`dokimi.harnesses.command._exit_code_reward`, whatever the exit code: the cell is errored, not failed.
     """
     try:
-        return reward_in_file(name, data)
+        return reward_in_file(name, data, scores=scores)
     except ValueError as exc:
         raise RuntimeError(f"/logs/verifier/{name} {exc}; see run.log") from None
 

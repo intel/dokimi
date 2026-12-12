@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -399,6 +400,65 @@ def test_docker_claude_run_folds_cost_into_metrics(tmp_path, monkeypatch):
     assert result.metrics["mode"] == "claude"
 
 
+@pytest.mark.parametrize(("quoted", "status", "price"), [
+    (0.002609425, "complete", 0.002609425), (0, "complete", 0.0),
+    (None, "unknown", None), (True, "unknown", None), (-1.0, "unknown", None),
+    (float("inf"), "unknown", None), (float("nan"), "unknown", None), ("0", "unknown", None),
+])
+def test_eight_turn_session_receipt_survives_verifier_failure(tmp_path, quoted, status, price):
+    task = load_task(_fixture_task(tmp_path))
+    event = dict(type="result", num_turns=8)
+    if quoted is not None:
+        event["total_cost_usd"] = quoted
+    cli = DockerCLI(reward=None, reward_json='{"reward": "no verdict"}', solver=json.dumps(event))
+    result = create_harness("docker-claude", runner=cli).run(task, model="haiku", output_dir=tmp_path / "out")
+    assert result.reward is None and "error" in result.metrics
+    assert result.metrics["n_calls"] == 8
+    assert result.metrics["cost_known_calls"] == int(price is not None)
+    assert result.metrics["cost_usd"] == price
+    assert result.metrics["cost_coverage"] == {
+        "source": "claude_result.total_cost_usd", "scope": "session", "status": status,
+    }
+
+
+@pytest.mark.parametrize("quoted,status", [(0.012, "complete"), (0.0, "complete"), (None, "unknown")])
+def test_saved_submission_keeps_session_price_coverage_after_verifier_failure(tmp_path, quoted, status):
+    from dokimi.artifacts import load_artifact
+    from dokimi.harnesses.task_journal import TaskJournal
+    from dokimi.runs.show import show
+
+    path = _fixture_task(tmp_path)
+    with (path / "task.toml").open("a") as config:
+        config.write(f'[environment]\nworkdir="/app"\ndocker_image="sha256:{"1" * 64}"\n'
+                     '[verifier]\nsubmission_files=["answer.txt"]\n')
+    task = load_task(path)
+    event = {"type": "result", "num_turns": 5, "total_cost_usd": quoted}
+
+    def missing_submission(call):
+        if call.argv[:3] == ("docker", "image", "inspect"):
+            return reply(json.dumps({"id": task.docker_image, "repo_digests": []}))
+        if call.argv[:2] == ("docker", "exec") and call.argv[-1] == "/app/answer.txt":
+            return reply(returncode=42)
+        return None
+
+    cli = DockerCLI(reward=None, reward_json='{"reward": "invalid"}', solver=json.dumps(event),
+                    answer=missing_submission)
+    suite = TaskSuiteRunner([task], ["docker-claude"], model="haiku", runner=cli, output_root=tmp_path / "runs")
+    suite.journal = TaskJournal.open(suite)
+    row, = suite.run()["results"]
+    assert row["returncode"] != 0 and row["reward"] is None
+    receipt = Path(row["output_dir"]) / "submission.json"
+    projection = show(tmp_path, str(receipt.relative_to(tmp_path)))
+    assert projection.contents == {"data.files": 1}
+    assert (projection.artifact.subject, projection.artifact.model) == (task.name, "haiku")
+    saved = load_artifact("task_journal", receipt)
+    usage = saved["data"]["solver_usage"]
+    assert usage["cost_usd"] == quoted and usage["n_calls"] == 5
+    assert usage["cost_coverage"] == row["metrics"]["cost_coverage"] == {
+        "source": "claude_result.total_cost_usd", "scope": "session", "status": status,
+    }
+
+
 def test_docker_oracle_run_has_no_llm_cost(tmp_path, monkeypatch):
     task = load_task(_fixture_task(tmp_path))
     cli = _pipeline(reward=0.0, usage_json=None)
@@ -455,6 +515,34 @@ def test_summary_rolls_up_cost_and_per_task():
     # task "a" ran twice (1 pass), task "b" once (1 pass)
     assert stats["per_task"]["a"] == {"n": 2, "passed": 1, "errored": 0, "pass_rate": 0.5}
     assert stats["per_task"]["b"] == {"n": 1, "passed": 1, "errored": 0, "pass_rate": 1.0}
+
+
+def test_summary_reports_scope_of_target_prices_even_for_errored_cells():
+    def row(status, dollars):
+        return {"task": "toy", "harness": "h", "passed": False, "reward": None,
+                "metrics": {"error": "verifier failure", "cost_usd": dollars,
+                            "cost_coverage": {"scope": "session", "status": status}}}
+
+    def cost(*rows):
+        return summarize_task_results(list(rows))["per_harness"]["h"]["cost"]
+
+    free = row("complete", 0)
+    unknown = row("unknown", None)
+    paid = row("complete", 0.012)
+    assert cost(free)["receipt_coverage"] == "complete"
+    assert cost(unknown)["receipt_coverage"] == "unknown"
+    assert cost(paid, unknown)["receipt_coverage"] == "partial"
+    assert cost(paid, unknown)["total_cost_usd"] == 0.012
+    partial = row("partial", None)
+    partial["metrics"]["cost_coverage"].update(scope="steps", known_subtotal_usd=0.3)
+    assert cost(partial)["receipt_coverage"] == "partial"
+    assert cost(partial, paid, unknown)["known_subtotal_usd"] == pytest.approx(0.312)
+    assert cost(unknown)["known_subtotal_usd"] is None
+    assert cost(free)["known_subtotal_usd"] == 0.0
+    for unusable in ([row("complete", -1)], [row("complete", 1e308)] * 2):
+        summary = cost(*unusable)
+        assert summary["receipt_coverage"] == "unknown"
+        assert summary["known_subtotal_usd"] is None and summary["total_cost_usd"] is None
 
 
 def test_summary_cost_delta_vs_baseline():
@@ -555,7 +643,11 @@ def test_api_error_is_recorded_as_a_solver_error(tmp_path):
                           "result": "API Error: request flagged\nDetails: x"})
     task = load_task(_fixture_task(tmp_path))
     cli = _pipeline(reward=0.0, usage_json=flagged)
-    result = create_harness("docker-claude-host", runner=cli).run(task, model="haiku", output_dir=tmp_path / "out")
+    harness = create_harness("docker-claude-host", runner=cli)
+    harness = replace(harness, submission_identity={"task": task.name})
+    task.verifier["submission_files"] = ["answer.txt"]
+    result = harness.run(task, model="haiku", output_dir=tmp_path / "out")
+    assert not (tmp_path / "out" / "submission.json").exists()
     assert result.metrics["solver_error"] == "api_error: API Error: request flagged"
     assert result.passed is False
     (solve,) = cli.solver_calls()
@@ -773,3 +865,97 @@ def test_a_stream_over_the_capture_limit_is_kept_whole(tmp_path, harness):
     assert (tmp_path / "out" / "solver.jsonl").read_text(encoding="utf-8") == stream
     assert "MIDDLE-OF-THE-TEST-LOG" in (tmp_path / "out" / "run.log").read_text(encoding="utf-8")
     assert all(c.capture_limit is None and c.stdout_to is None and c.stderr_to is None for c in cli.calls)
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_resumable_verifier_crash_is_unscored_and_only_replays_captured_solves(tmp_path, declared):
+    from dokimi.harnesses.task_journal import TaskJournal
+
+    task = load_task(_fixture_task(tmp_path))
+    task.environment.update(workdir="/app", docker_image="sha256:" + "1" * 64)
+    task.verifier["submission_files"] = ["answer.txt"] if declared else []
+    def crash(call):
+        if call.argv[-1] == task.verifier_step.command:
+            return reply(stderr="RuntimeError: verifier failed before producing any verdict", returncode=1)
+        if call.argv[1:3] == ("image", "inspect"):
+            return reply(json.dumps({"id": task.docker_image}))
+        if call.argv[1] == "cp" and call.argv[-2].endswith(":/app/answer.txt"):
+            Path(call.argv[-1]).write_text("saved answer")
+    cli = _pipeline(reward=None, usage_json=_CLAUDE_JSON, answer=crash)
+    suite = TaskSuiteRunner([task], ["docker-claude"], output_root=tmp_path / "out", runner=cli)
+    suite.journal = TaskJournal.open(suite)
+    first = suite.run()["results"][0]
+    assert first["reward"] is None and first["returncode"] == 1
+    assert "without reward.json or reward.txt" in first["metrics"]["error"]
+    assert first["metrics"]["cost_usd"] == .0731
+    path = Path(first["output_dir"])
+    original = (path / "row.json").read_bytes()
+    assert (path / "submission.json").exists() is declared
+    assert len(cli.solver_calls()) == 1
+
+    failed_again = suite.run()["results"][0]
+    assert failed_again["reward"] is None
+    assert len(cli.solver_calls()) == (1 if declared else 2)
+    cli.reward = "0"  # An explicit zero from a verifier exiting 1 is a real score.
+    resumed = suite.run()["results"][0]
+    assert resumed["reward"] == 0 and resumed["returncode"] == 0
+    assert resumed["metrics"]["cost_usd"] == .0731
+    if declared:
+        assert resumed["metrics"]["original_submission"] == str(path / "submission.json")
+        assert Path(resumed["metrics"]["regrade_receipt"]).is_file()
+        assert resumed["metrics"]["image"] == first["metrics"]["image"]
+    assert suite.run()["results"][0] == resumed
+    assert len(cli.solver_calls()) == (1 if declared else 3)
+    assert (path / "row.json").read_bytes() == original
+
+
+def test_address_pool_exhaustion_during_recovery_stops_sweep_and_keeps_usage(tmp_path):
+    from dokimi.harnesses.task_journal import TaskJournal
+
+    task = load_task(_fixture_task(tmp_path))
+    task.environment.update(workdir="/app", docker_image="sha256:" + "1" * 64)
+    task.verifier["submission_files"] = ["answer.txt"]
+    recovering = False
+
+    def answer(call):
+        if call.argv[1:3] == ("image", "inspect"):
+            return reply(json.dumps({"id": task.docker_image}))
+        if call.argv[1] == "cp" and call.argv[-2].endswith(":/app/answer.txt"):
+            Path(call.argv[-1]).write_text("saved answer")
+        if call.argv[-1] == task.verifier_step.command:
+            return reply(returncode=1)
+        if recovering and call.argv[1:3] == ("network", "create"):
+            return reply(stderr="all predefined address pools have been fully subnetted", returncode=1)
+        return None
+
+    def interrupt(row):
+        assert Path(row["output_dir"], "submission.json").is_file()
+        raise KeyboardInterrupt
+
+    cli = _pipeline(reward=None, usage_json=_CLAUDE_JSON, answer=answer)
+    suite = TaskSuiteRunner(
+        [task], ["docker-claude"], output_root=tmp_path / "out", runner=cli,
+        network=("verify=allowlist:example.com",), repeats=2, on_row=interrupt)
+    suite.journal = TaskJournal.open(suite)
+    with pytest.raises(KeyboardInterrupt):
+        suite.run()
+
+    recovering = True
+    suite.on_row = lambda row: None
+    result = suite.run()
+    recovered, = result["results"]
+    assert recovered["reward"] is None
+    assert recovered["metrics"]["setup_error_code"] == "docker_address_pool_exhausted"
+    assert recovered["metrics"]["cost_usd"] == .0731
+    assert result["unattempted"] == [{"task": task.name, "harness": "docker-claude", "repeat": 2}]
+    assert len(cli.solver_calls()) == 1
+
+
+def test_ordinary_harbor_no_reward_nonzero_exit_keeps_scalar_fallback(tmp_path):
+    task = load_task(_fixture_task(tmp_path))
+    def crash(call):
+        if call.argv[-1] == task.verifier_step.command:
+            return reply(stderr="verifier crashed", returncode=1)
+    result = create_harness("docker-oracle", runner=_pipeline(reward=None, answer=crash)).run(
+        task, output_dir=tmp_path / "out")
+    assert result.reward == 0

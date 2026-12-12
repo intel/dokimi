@@ -17,7 +17,8 @@ from pathlib import Path
 import pytest
 
 from docker_cli_fake import DockerCLI, reply
-from dokimi.harnesses import load_task
+from dokimi.artifacts import validate_artifact
+from dokimi.harnesses import TaskSuiteRunner, load_task
 from dokimi.harnesses.command import _find_reward
 from dokimi.harnesses.docker_solver import DockerSolverHarness
 from dokimi.harnesses.verifier_reward import clear_reward_files
@@ -51,6 +52,19 @@ def test_a_reward_json_alone_is_the_reward_not_an_exit_code_verdict(tmp_path):
     assert json.loads((tmp_path / "o" / "reward.json").read_text(encoding="utf-8"))["graph_design"] == 0.6667
 
 
+def test_task_artifact_roundtrips_hard_verdict_and_workbook_counts(tmp_path):
+    task = load_task(_harbor(tmp_path))
+    cli = DockerCLI(reward=None, reward_json='{"reward": 0, "books_passed": 2, "books_total": 3}')
+    suite = TaskSuiteRunner(tasks=[task], harnesses=["docker-oracle"], output_root=tmp_path / "out", runner=cli)
+    artifact = suite.run()
+    validate_artifact("task_runs", artifact)
+    row, = json.loads(json.dumps(artifact))["results"]
+    assert row["passed"] is False and row["reward"] == 0
+    scores = row["metrics"]["verifier_scores"]
+    assert scores == {"books_passed": 2, "books_total": 3}
+    assert scores["books_passed"] / scores["books_total"] == 2/3
+
+
 def test_a_reward_json_counts_whatever_the_verifier_exit_code(tmp_path):
     def failing(call):
         return reply(returncode=1) if "-lc" in call.argv else None
@@ -67,7 +81,19 @@ def test_reward_json_comes_before_reward_txt_as_in_harbor(tmp_path):
 
 
 def test_a_reward_json_with_one_key_of_another_name_is_that_reward(tmp_path):
-    assert _verify(tmp_path, DockerCLI(reward=None, reward_json='{"accuracy": 1}')) == 1.0
+    cli = DockerCLI(reward=None, reward_json='{"accuracy": 1}')
+    result = DockerSolverHarness(harness_id="docker-oracle", mode="oracle", runner=cli).run(
+        load_task(_harbor(tmp_path)), output_dir=tmp_path / "out")
+    assert result.reward == 1
+    assert "verifier_scores" not in result.metrics
+
+
+def test_auxiliary_booleans_and_duplicate_keys_keep_the_existing_json_verdict(tmp_path):
+    cli = DockerCLI(reward=None, reward_json='{"reward": 0, "reward": 1, "all_passed": true, "count": 2}')
+    result = DockerSolverHarness(harness_id="docker-oracle", mode="oracle", runner=cli).run(
+        load_task(_harbor(tmp_path)), output_dir=tmp_path / "out")
+    assert result.reward == 1
+    assert result.metrics["verifier_scores"] == {"count": 2}
 
 
 def test_reward_txt_alone_is_read_as_before(tmp_path):
@@ -75,6 +101,7 @@ def test_reward_txt_alone_is_read_as_before(tmp_path):
 
 
 @pytest.mark.parametrize(("text", "why"), [
+    ('{"reward": 0, "n": Infinity}', "'n' that is not a finite number"),
     ("", "is not JSON"),
     ("reward: 0.5", "is not JSON"),
     ("0.5", "is not a JSON object"),
