@@ -71,6 +71,10 @@ if str(PROJECT) not in sys.path:  # run as a script from CI, not installed
     sys.path.insert(0, str(PROJECT))
 
 from dokimi import process  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # loaded by path or with PYTHONSAFEPATH, scripts/ is not on sys.path
+from mutate_inert import all_is_aliased, inert_nodes, is_log_call  # noqa: E402
+
 PKG = "dokimi/dokimi/"
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
@@ -81,9 +85,6 @@ _CMP_SWAP: dict[type, type] = {
 }
 # The same comparison one step over its edge: the test that pins `<=` needs a case exactly at the bound.
 _CMP_EDGE: dict[type[ast.cmpop], type[ast.cmpop]] = {ast.Lt: ast.LtE, ast.LtE: ast.Lt, ast.Gt: ast.GtE, ast.GtE: ast.Gt}
-# Calls whose removal no test should notice: a log line is not behaviour.
-_LOG_ROOTS = frozenset({"log", "logger", "logging", "warnings", "_log", "_logger", "LOG", "LOGGER"})
-_LOG_METHODS = frozenset({"debug", "info", "warning", "warn", "error", "exception", "critical", "fatal", "log"})
 ELEMENT_DROPS = 3  # elements dropped from one literal collection: first, middle, last
 
 
@@ -200,6 +201,8 @@ def _text_default(node: ast.BoolOp) -> bool:
 
 
 def _value_edits(node: ast.AST, src: str) -> Iterator[tuple[str, ast.AST, str]]:
+    if getattr(node, "_inert", False):  # marked by mutants_for
+        return
     if isinstance(node, (ast.Tuple, ast.List, ast.Set)) and isinstance(getattr(node, "ctx", ast.Load()), ast.Load):
         yield from _element_drops(node, src)
     if isinstance(node, ast.Return) and node.value is not None:
@@ -231,25 +234,13 @@ def _element_drops(node: ast.Tuple | ast.List | ast.Set, src: str) -> Iterator[t
         yield "drop-element", node, f"{opener}{inner}{closer}"
 
 
-def _is_log_call(call: ast.Call) -> bool:
-    """A log call, or a bare ``print``: a line of output is pinned by the test that reads the output, or by none."""
-    func = call.func
-    if isinstance(func, ast.Name):
-        return func.id == "print"
-    if not isinstance(func, ast.Attribute) or func.attr not in _LOG_METHODS:  # `warnings.append` collects results
-        return False
-    while isinstance(func, ast.Attribute):
-        func = func.value
-    return isinstance(func, ast.Name) and func.id in _LOG_ROOTS
-
-
 def _statement_edits(node: ast.AST) -> Iterator[tuple[str, ast.AST, str]]:
     """A statement that does something replaced by ``pass``: a call for its effect, an update, a raise, a continue.
 
     Not an assignment to a plain name (its removal is a NameError, which any test of the line notices), not a
     log call or a ``print``, not a ``break`` (its removal can loop until the mutant times out).
     """
-    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and not _is_log_call(node.value):
+    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and not is_log_call(node.value):
         yield "delete-statement", node, "pass"
     elif isinstance(node, (ast.AugAssign, ast.Raise, ast.Continue)):
         yield "delete-statement", node, "pass"
@@ -262,10 +253,15 @@ def mutants_for(path: str, src: str, lines: set[int]) -> list[Mutant]:
     tree = ast.parse(src)
     skip = _docstring_lines(tree)
     out: list[Mutant] = []
+    aliased = all_is_aliased(tree)
+    nested = {id(n) for d in ast.walk(tree) if isinstance(d, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) for n in ast.walk(d)}
     for node in ast.walk(tree):
         if isinstance(node, ast.comprehension):  # a comprehension has no line of its own; its filters do
             for condition in node.ifs:
                 condition._is_filter = True  # type: ignore[attr-defined]
+        for inert in inert_nodes(node, aliased, id(node) not in nested):
+            if isinstance(inert, (ast.Constant, ast.Tuple, ast.List, ast.Set)):
+                inert._inert = True  # type: ignore[union-attr]
     for node in ast.walk(tree):
         line = getattr(node, "lineno", None)
         if line is None or line not in lines or line in skip:
