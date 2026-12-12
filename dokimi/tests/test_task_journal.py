@@ -367,3 +367,27 @@ def test_docker_cleanup_timeout_does_not_mask_interrupt(claude_resume):
     cli.solver = interrupt
     with pytest.raises(KeyboardInterrupt):
         suite.run()
+
+
+def test_regrade_grades_an_absent_submission_file_not_the_image_copy(suite):
+    task = suite.tasks[0]
+    journal = TaskJournal.open(suite)
+    identity = journal.identity(task.name, "docker-oracle", 1)
+    attempt = journal.start(identity)
+
+    def deleted(argv, log, **kw):
+        return reply(returncode=42 if argv[-1] == "/app/answer.txt" else 0)
+
+    capture_submission(task, "container", attempt, identity, deleted, None, {})
+
+    def image(call):
+        if call.argv[1:3] == ("image", "inspect"):
+            return reply(json.dumps({"id": task.docker_image}))
+        return None
+
+    docker = DockerCLI(reward="0", answer=image)
+    regrade(attempt / "submission.json", task, attempt / "regrade", runner=docker)
+    rm = next(i for i, a in enumerate(docker.args) if a[-4:] == ["rm", "-f", "--", "/app/answer.txt"])
+    verifier = next(i for i, a in enumerate(docker.args) if a[0] == "exec" and any("test.sh" in x for x in a))
+    assert rm < verifier
+    assert not [a for a in docker.args if a[0] == "cp" and a[-1].endswith(":/app/answer.txt")]
