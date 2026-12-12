@@ -655,3 +655,28 @@ def test_readiness_goes_on_when_pypi_cannot_be_reached(tmp_path):
     text = summary.read_text(encoding="utf-8")
     assert done.returncode == 1
     assert "HTTP 000" in text and "could not list the open release-blocker issues" in text
+
+
+@pytest.mark.parametrize(("title", "stops"), [
+    ("Do not release until the judge fix lands", True),
+    ("Release v0.3.0 is blocked", False),             # this version's own failed run: retried, not a blocker
+])
+def test_an_open_release_blocker_issue_stops_the_release(tmp_path, title, stops):
+    import subprocess
+
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    issues = tmp_path / "listed.json"
+    issues.write_text(json.dumps([{"number": 7, "title": title}]), encoding="utf-8")
+    python = f'case "$1" in scripts/release_pr.py) exec "{sys.executable}" "$@";; esac; exit 0'
+    for tool, body in {"curl": "printf 404", "gh": f"cat '{issues}'", "python": python, "git": "exit 0"}.items():
+        (stub / tool).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        (stub / tool).chmod(0o755)
+    summary = tmp_path / "summary"
+    env = {"PATH": f"{stub}:/usr/bin:/bin", "MODE": "release", "VERSION": "0.3.0", "REPO": "intel/dokimi",
+           "RUNNER_TEMP": str(tmp_path), "GITHUB_STEP_SUMMARY": str(summary)}
+    done = subprocess.run(["bash", "-e", "-c", _release_step("readiness", "Check")], cwd=PROJECT, env=env,
+                          capture_output=True, text=True)
+    text = summary.read_text(encoding="utf-8")
+    assert done.returncode == (1 if stops else 0), done.stdout + done.stderr
+    assert ("open release-blocker issues: #7" in text) is stops
