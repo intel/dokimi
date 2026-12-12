@@ -19,7 +19,7 @@ from dokimi.eval import arm_runner as arm_runner_module
 from dokimi.eval.answerer import Answerer
 from dokimi.eval.arm_runner import ArmRunner
 from dokimi.treatments import BaselineTreatment
-from tests.test_answers_command import _args, _stub_generate
+from tests.answers_command_helpers import _args, _stub_generate
 from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 
 QUESTIONS = [{"id": "q1", "question": "How do I parallelize a loop?"},

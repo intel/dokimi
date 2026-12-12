@@ -33,7 +33,6 @@ from tests.answering_stack_parity import (
     install_common,
     run_stack_p,
 )
-from tests.test_eval_score_method_version import judge_calls  # noqa: F401 - the fixture eval score's judge needs
 
 
 def _unreached(*args, **kwargs):
@@ -119,7 +118,7 @@ def _eval_score(tmp_path, answers_doc: dict) -> dict:
 
 def _generated_file(monkeypatch, tmp_path) -> dict:
     """A file ``answers generate`` writes now: two questions, both arms answered."""
-    from tests.test_answers_command import _args, _stub_generate
+    from tests.answers_command_helpers import _args, _stub_generate
 
     _stub_generate(monkeypatch, tmp_path)
     out = tmp_path / "generated.json"
@@ -130,7 +129,7 @@ def _generated_file(monkeypatch, tmp_path) -> dict:
 
 
 @pytest.mark.parametrize("written_by", ["answerer", "shared stack"])
-def test_eval_score_reads_answers_files_of_either_method(monkeypatch, tmp_path, judge_calls, capsys,  # noqa: F811
+def test_eval_score_reads_answers_files_of_either_method(monkeypatch, tmp_path, judge_calls, capsys,
                                                          written_by):
     """The Answerer's files (version 3) are judged as before; a new file warns that this judge's method differs."""
     doc = ANSWERER_FILE if written_by == "answerer" else _generated_file(monkeypatch, tmp_path)

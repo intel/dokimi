@@ -24,7 +24,7 @@ from dokimi.novelty.atoms import Atom, save_atoms
 from dokimi.novelty.client import LLMClient
 from dokimi.novelty.retention import RetentionOracle
 from dokimi.novelty.spans import segment
-from tests.test_failed_call_exit import Unforeseen, _analyze_argv, _respond, _run
+from tests.failed_call_helpers import Unforeseen, _analyze_argv, _respond, _run
 
 BROKEN = Unforeseen("the provider broke")
 PARTLY = Atom(statement="alpha beta gamma delta epsilon zeta", question="q", answer="a", span_ids=("s1",))
@@ -105,7 +105,7 @@ def test_shorten_without_an_out_file_says_the_result_was_printed(tmp_path, monke
 @pytest.mark.parametrize("reply", ["not json", '{"verdict": null}', '{"verdict": "maybe"}'])
 def test_shorten_with_an_unusable_adjudication_reply_exits_0(tmp_path, monkeypatch, reply):
     _write_inputs(tmp_path)
-    transport = lambda prompt, system=None: (reply, UsageRecord(cost_usd=0.0))  # noqa: E731
+    transport = lambda prompt, system=None: (reply, UsageRecord(cost_usd=0.0))  # noqa: E731 - a one-line stub of the transport's signature, not a named function
     assert _shorten(tmp_path, monkeypatch, transport, "--out", str(tmp_path / "short.md"), "--allow-unsafe") == 0
     assert (tmp_path / "short.md").exists()
 
