@@ -6,11 +6,12 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Callable, List, cast
+from typing import Any, Callable, Iterator, List, cast
 
 from dokimi import cli_flags
 from dokimi.cli_model_ref import add_model_flag
@@ -49,8 +50,10 @@ def _refuse_judge_sampling(args: argparse.Namespace) -> None:
         raise InputError(str(exc)) from exc
 
 
-def _run_single_library(entry, output_dir: str, model: str, provider: str, judge_model: str, judge_provider: str = DEFAULT_JUDGE_PROVIDER, doc_source_override=None, max_tokens_per_question: int = DEFAULT_MAX_TOKENS_PER_QUESTION, force_regen: bool = False, concurrency: int = DEFAULT_CONCURRENCY, questions_from=None, questions_root=None, judge_temperature=None, judge_placeholder=False, registry=None) -> dict:
-    """Run full evaluation pipeline for one ProductEntry. Returns result dict."""
+def _run_single_library(entry, output_dir: str, model: str, provider: str, judge_model: str, judge_provider: str = DEFAULT_JUDGE_PROVIDER, doc_source_override=None, max_tokens_per_question: int = DEFAULT_MAX_TOKENS_PER_QUESTION, force_regen: bool = False, concurrency: int = DEFAULT_CONCURRENCY, questions_from=None, questions_root=None, judge_temperature=None, judge_placeholder=False, registry=None, cell=None) -> dict:
+    """Run full evaluation pipeline for one ProductEntry. Returns result dict.
+
+    *cell* (``pipeline_run.PipelineCell``) is the run directory's cell: it takes the checkpoint and the files written."""
     from dokimi.commands.arms import pipeline_checkpoint
     from dokimi.mcp.factory import require_local_doc_source
     from dokimi.orchestrator import EvaluationPipeline, EvaluationSettings
@@ -96,9 +99,14 @@ def _run_single_library(entry, output_dir: str, model: str, provider: str, judge
         product_key=entry.key,
         registry=registry,
         questions_root=_Path(questions_root) if questions_root else None,
-        checkpoint=pipeline_checkpoint,  # the answered questions, until the answers file is saved (#1004)
+        # the answered questions, until the answers file is saved (#1004)
+        checkpoint=cell.checkpoint if cell is not None else pipeline_checkpoint,
     ))
+    if cell is not None:
+        cell.watch(pipeline)
     result = pipeline.run(concurrency=concurrency)
+    if cell is not None:
+        cell.returned(result)
     return {"library": entry.key, "name": entry.name, "status": "ok", "result": result}
 
 
@@ -430,9 +438,67 @@ def cmd_benchmark_preflight(args: argparse.Namespace) -> None:
     print("✅ Preflight OK")
 
 
+def _library_kwargs(args: argparse.Namespace, registry) -> dict:
+    """The `_run_single_library` arguments every pipeline run of `benchmark run` and `batch` shares."""
+    return dict(
+        model=args.model,
+        provider=args.provider,
+        judge_model=args.judge_model,
+        judge_provider=getattr(args, "judge_provider", DEFAULT_JUDGE_PROVIDER),
+        doc_source_override=getattr(args, "doc_source", None),
+        max_tokens_per_question=getattr(args, "max_tokens", DEFAULT_MAX_TOKENS_PER_QUESTION),
+        concurrency=getattr(args, "concurrency", DEFAULT_CONCURRENCY),
+        questions_root=getattr(args, "questions_root", None),
+        judge_temperature=getattr(args, "judge_temperature", None),
+        judge_placeholder=getattr(args, "judge_placeholder", False),
+        registry=registry,
+    )
+
+
+@contextlib.contextmanager
+def _benchmark_run(args: argparse.Namespace, targets: list, reps: int = 1) -> Iterator:
+    """The run directory of a `benchmark run` or `batch`, its plan written, and its cells (docs/run-directories.md)."""
+    from dokimi.commands.pipeline_run import PipelineRun, plan
+    from dokimi.runs.rundir import open_run
+    from dokimi.runs.scan import runs_root
+
+    with open_run(runs_root().path, name=getattr(args, "run_name", None)) as run:
+        print(f"Run directory: {run.path}")
+        model = f"{args.provider}/{args.model}"  # as the judge: one model on two providers is two cells
+        run.write_plan(plan(targets, model=model, judge=f"{args.judge_provider}/{args.judge_model}", reps=reps))
+        yield PipelineRun(run, model=model)
+
+
+def _target(entry, args: argparse.Namespace, questions_from=None, questions_file=None):
+    from dokimi.commands.pipeline_run import Target, golden_set
+
+    if questions_from is None and (golden := golden_set(getattr(args, "questions_root", None), entry.key)):
+        questions_from, questions_file = str(golden), golden  # the run answers it: its suite is that file
+    return Target(entry.key, _resolved_benchmark_plan(entry, args)["doc_source"], questions_from, questions_file)
+
+
+def _source_problems(targets: list) -> dict[str, InputError]:
+    """Each target's missing ``local:``/``okf:`` doc source (#1477), by key, checked before the run directory opens:
+    a source that names it would exist by the time the pipeline checks. So is a blank one (``doc_sources: [null]``
+    in the registry, which takes the list as given)."""
+    from dokimi.mcp.factory import require_local_doc_source
+
+    problems = {}
+    for target in targets:
+        try:
+            if not isinstance(target.doc_source, str) or not target.doc_source.strip():
+                raise InputError(f"library {target.key!r} has a blank doc source: give one in the registry's "
+                                 "doc_sources or with --doc-source")
+            require_local_doc_source(target.doc_source)
+        except InputError as exc:
+            problems[target.key] = exc
+    return problems
+
+
 def cmd_benchmark_run(args: argparse.Namespace) -> None:
-    """Run full evaluation pipeline for a single registered library."""
-    import statistics as _stats
+    """Run full evaluation pipeline for a single registered library, in a run directory."""
+    from dokimi.commands.pipeline_run import refuse_out_dir_in_a_run
+
     _refuse_judge_sampling(args)
     registry = load_registry(args)
     try:
@@ -442,78 +508,67 @@ def cmd_benchmark_run(args: argparse.Namespace) -> None:
 
     output_dir = args.output_dir or f"results/{entry.key}{DEFAULT_RESULTS_SUFFIX}"
     n_runs = getattr(args, "multi_run", 1)
-    concurrency = getattr(args, "concurrency", DEFAULT_CONCURRENCY)
     questions_from = getattr(args, "questions_from", None)
-    questions_root = getattr(args, "questions_root", None)
 
+    questions_file = None
     if questions_from:
-        _, _, problem = _check_questions_from(questions_from, entry.key)
+        questions_file, _, problem = _check_questions_from(questions_from, entry.key)
         if problem:
             raise InputError(f"{problem}")
 
     _refuse_missing_credentials(args)
+    # with --reps the passes write <out>_run<i>; <out> itself is refused alike, as with one pass
+    for where in [output_dir, *(f"{output_dir}_run{i}" for i in range(1, n_runs + 1) if n_runs > 1)]:
+        refuse_out_dir_in_a_run(where, getattr(args, "run_name", None))
 
-    if n_runs == 1:
-        _run_single_library(
-            entry,
-            output_dir=output_dir,
-            model=args.model,
-            provider=args.provider,
-            judge_model=args.judge_model,
-            judge_provider=getattr(args, "judge_provider", DEFAULT_JUDGE_PROVIDER),
-            doc_source_override=getattr(args, "doc_source", None),
-            max_tokens_per_question=getattr(args, "max_tokens", DEFAULT_MAX_TOKENS_PER_QUESTION),
-            force_regen=getattr(args, "force_regen", False),
-            concurrency=concurrency,
-            questions_from=questions_from,
-            questions_root=questions_root,
-            judge_temperature=getattr(args, "judge_temperature", None),
-            judge_placeholder=getattr(args, "judge_placeholder", False),
-            registry=registry,
-        )
-    else:
-        print(f"\n🔁 Multi-run mode: {n_runs} evaluation passes")
-        run_averages = []
-        first_run_dir = f"{output_dir}_run1"
-        for i in range(1, n_runs + 1):
-            run_dir = f"{output_dir}_run{i}" if n_runs > 1 else output_dir
-            qfrom = questions_from if questions_from else (first_run_dir if i > 1 else None)
-            print(f"\n  ── Run {i}/{n_runs} → {run_dir}")
-            r = _run_single_library(
-                entry,
-                output_dir=run_dir,
-                model=args.model,
-                provider=args.provider,
-                judge_model=args.judge_model,
-                judge_provider=getattr(args, "judge_provider", DEFAULT_JUDGE_PROVIDER),
-                doc_source_override=getattr(args, "doc_source", None),
-                max_tokens_per_question=getattr(args, "max_tokens", DEFAULT_MAX_TOKENS_PER_QUESTION),
-                force_regen=(getattr(args, "force_regen", False) and i == 1),
-                concurrency=concurrency,
-                questions_from=qfrom,
-                questions_root=questions_root,
-                judge_temperature=getattr(args, "judge_temperature", None),
-                judge_placeholder=getattr(args, "judge_placeholder", False),
-                registry=registry,
-            )
-            try:
-                eval_summary = r["result"]["steps"]["evaluation"]["summary"]
-                run_averages.append(eval_summary["with_avg"])
-            except (KeyError, TypeError):
-                pass
-        if run_averages:
-            import statistics as _stats
-            std = _stats.stdev(run_averages) if len(run_averages) > 1 else 0.0
-            mean = _stats.mean(run_averages)
-            print(f"\n📊 Multi-run summary ({n_runs} runs): context-arm avg {mean:.1f} ± {std:.2f}")
-            if std > 5.0:
-                print("   ⚠️  High variance — scores are unstable (std > 5)")
+    target = _target(entry, args, questions_from, questions_file)
+    for refused in _source_problems([target]).values():
+        raise refused
+    with _benchmark_run(args, [target], reps=n_runs) as cells:
+        if n_runs == 1:
+            cell = cells.new_cell()
+            with cells.measure(cell, entry.key):
+                _run_single_library(entry, output_dir=output_dir, force_regen=getattr(args, "force_regen", False),
+                                    questions_from=questions_from, cell=cell, **_library_kwargs(args, registry))
+        else:
+            _run_reps(entry, args, registry, cells, output_dir, n_runs)
 
     print(f"\n✅ Done: {entry.name}")
 
 
+def _run_reps(entry, args: argparse.Namespace, registry, cells, output_dir: str, n_runs: int) -> None:
+    """`benchmark run --reps N`: N passes, each in ``<out>_run<i>`` and in ``rep<i>/`` of the run directory."""
+    import statistics as _stats
+
+    questions_from = getattr(args, "questions_from", None)
+    print(f"\n🔁 Multi-run mode: {n_runs} evaluation passes")
+    run_averages = []
+    first_run_dir = f"{output_dir}_run1"
+    for i in range(1, n_runs + 1):
+        run_dir = f"{output_dir}_run{i}"
+        qfrom = questions_from if questions_from else (first_run_dir if i > 1 else None)
+        print(f"\n  ── Run {i}/{n_runs} → {run_dir}")
+        cell = cells.new_cell(f"rep{i}")
+        with cells.measure(cell, entry.key, i):
+            r = _run_single_library(entry, output_dir=run_dir, force_regen=(getattr(args, "force_regen", False) and i == 1),
+                                    questions_from=qfrom, cell=cell, **_library_kwargs(args, registry))
+        try:
+            eval_summary = r["result"]["steps"]["evaluation"]["summary"]
+            run_averages.append(eval_summary["with_avg"])
+        except (KeyError, TypeError):
+            pass
+    if run_averages:
+        std = _stats.stdev(run_averages) if len(run_averages) > 1 else 0.0
+        mean = _stats.mean(run_averages)
+        print(f"\n📊 Multi-run summary ({n_runs} runs): context-arm avg {mean:.1f} ± {std:.2f}")
+        if std > 5.0:
+            print("   ⚠️  High variance — scores are unstable (std > 5)")
+
+
 def cmd_benchmark_batch(args: argparse.Namespace) -> None:
-    """Run evaluation pipeline for multiple registered libraries."""
+    """Run evaluation pipeline for multiple registered libraries, in one run directory."""
+    from dokimi.commands.pipeline_run import refuse_out_dir_in_a_run, refuse_shared_cell_dirs
+
     _refuse_judge_sampling(args)
     registry = load_registry(args)
 
@@ -521,38 +576,61 @@ def cmd_benchmark_batch(args: argparse.Namespace) -> None:
         entries = registry.list()
     else:
         keys = [k.strip() for k in args.libraries.split(",") if k.strip()]
-        entries = []
+        found: dict[str, Any] = {}
         for k in keys:
             try:
-                entries.append(registry.get(k))
+                entry = registry.get(k)
             except KeyError as exc:
                 print(f"Warning: {exc}", file=sys.stderr)
+                continue
+            # a library named twice (in any case: the registry's lookup ignores it) runs once: a plan's
+            # cell ids are unique (docs/run-directories.md)
+            found.setdefault(entry.key, entry)
+        entries = list(found.values())
 
     if not entries:
         raise InputError("No libraries to run.")
+    refuse_shared_cell_dirs([entry.key for entry in entries])
 
     _refuse_missing_credentials(args)
+    for entry in entries:
+        refuse_out_dir_in_a_run(Path(args.output_dir) / f"{entry.key}{DEFAULT_RESULTS_SUFFIX}",
+                                getattr(args, "run_name", None))
 
     print(f"Batch run: {len(entries)} libraries → {args.output_dir}")
+    targets = [_target(entry, args) for entry in entries]
+    problems = _source_problems(targets)
+    with _benchmark_run(args, targets) as cells:
+        results, failed = _run_entries(entries, args, registry, cells, problems)
+
+        # Summary
+        print(f"\n{'─'*50}")
+        print(f"Batch complete: {len(results)} succeeded, {len(failed)} failed")
+        for r in results:
+            print(f"  ✅ {r['name']}")
+        for f in failed:
+            print(f"  ❌ {f['name']}: {f['error']}")
+
+        if failed:  # the run ends incomplete by its cells: the failed ones are infra_error
+            sys.exit(EXIT_FAILURE)
+
+
+def _run_entries(entries: list, args: argparse.Namespace, registry, cells,
+                 problems: dict[str, InputError] | None = None) -> tuple[list, list]:
+    """Each library in ``<key>/`` of the run directory; a failed one is recorded and the batch goes on,
+    unless --fail-fast. A library in ``problems`` (:func:`_source_problems`) fails with its error, unrun.
+    Returns the results and the failures."""
     results = []
     failed = []
-
     for entry in entries:
         output_dir = str(Path(args.output_dir) / f"{entry.key}{DEFAULT_RESULTS_SUFFIX}")
+        cell = cells.new_cell(entry.key)
         try:
-            r = _run_single_library(
-                entry,
-                output_dir=output_dir,
-                model=args.model,
-                provider=args.provider,
-                judge_model=args.judge_model,
-                judge_provider=getattr(args, "judge_provider", DEFAULT_JUDGE_PROVIDER),
-                max_tokens_per_question=getattr(args, "max_tokens", DEFAULT_MAX_TOKENS_PER_QUESTION),
-                force_regen=getattr(args, "force_regen", False),
-                concurrency=getattr(args, "concurrency", DEFAULT_CONCURRENCY),
-                questions_root=getattr(args, "questions_root", None),
-                registry=registry,
-            )
+            with cells.measure(cell, entry.key):
+                if (problem := (problems or {}).get(entry.key)) is not None:
+                    raise problem
+                r = _run_single_library(entry, output_dir=output_dir, force_regen=getattr(args, "force_regen", False),
+                                        cell=cell, **_library_kwargs(args, registry))
             results.append(r)
         except Exception as exc:  # noqa: BLE001 - one failed library is recorded; --fail-fast stops
             msg = f"FAILED: {entry.key} — {exc}"
@@ -561,17 +639,7 @@ def cmd_benchmark_batch(args: argparse.Namespace) -> None:
             if args.fail_fast:
                 print("Stopping (--fail-fast).", file=sys.stderr)
                 break
-
-    # Summary
-    print(f"\n{'─'*50}")
-    print(f"Batch complete: {len(results)} succeeded, {len(failed)} failed")
-    for r in results:
-        print(f"  ✅ {r['name']}")
-    for f in failed:
-        print(f"  ❌ {f['name']}: {f['error']}")
-
-    if failed:
-        sys.exit(EXIT_FAILURE)
+    return results, failed
 
 
 _FORCE_REGEN_HELP = ("Do not reuse the personas and questions cached in the output directory: "
@@ -592,6 +660,8 @@ def register(sub, positive_int) -> None:
                              help="Override doc/context source (default: first in registry entry)")
     cli_flags.add(bench_run_p, "output", "--out-dir", default=None, dest="output_dir",
                   help="Output directory (default: results/{target}_final)")
+    cli_flags.add(bench_run_p, "run_name", "--name", default=None, dest="run_name", metavar="NAME",
+                  help="Name the run directory <runs root>/NAME instead of the run id (docs/run-directories.md)")
     add_model_flag(bench_run_p, "--model", dest="model", provider_dest="provider", providers=CALLER_CHOICES,
                    default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER,
                    help="Model under test (MODEL or PROVIDER/MODEL)")
@@ -665,6 +735,8 @@ def register(sub, positive_int) -> None:
                                help="Run for all libraries in registry")
     cli_flags.add(bench_batch_p, "output", "--out-dir", default="results", dest="output_dir",
                   help="Parent directory for each library's results (default: results)")
+    cli_flags.add(bench_batch_p, "run_name", "--name", default=None, dest="run_name", metavar="NAME",
+                  help="Name the run directory <runs root>/NAME instead of the run id (docs/run-directories.md)")
     add_model_flag(bench_batch_p, "--model", dest="model", provider_dest="provider", providers=CALLER_CHOICES,
                    default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER,
                    help="Model under test (MODEL or PROVIDER/MODEL)")

@@ -30,12 +30,16 @@ from dokimi.files import InputError
 
 def cmd_evaluate(args: argparse.Namespace) -> None:
     """Run full evaluation pipeline (orchestrator)."""
-    from dokimi.commands.arms import pipeline_checkpoint
+    from dokimi.commands import pipeline_run
     from dokimi.mcp.factory import require_local_doc_source
     from dokimi.orchestrator import EvaluationPipeline, EvaluationSettings
+    from dokimi.runs.rundir import open_run
+    from dokimi.runs.scan import runs_root
 
     if not getattr(args, "repo", None) and not getattr(args, "description", None):
         raise InputError("either --repo or --description must be provided.")
+    if not (args.product or "").strip():  # the plan's suite id: refused here, before a run directory opens
+        raise InputError("--product must not be empty.")
     model = getattr(args, "judge_model", None)
     check_bedrock_model(args.judge_provider, model or "")
     try:  # before any persona, question or answer is paid for; the judge would refuse later
@@ -64,6 +68,8 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
 
     # #1368: before the pipeline creates the output directories, one of which may be the source path
     require_local_doc_source(getattr(args, "doc_source", "context7"))
+    pipeline_run.refuse_out_dir_in_a_run(args.output_dir, getattr(args, "run_name", None))
+    cell = pipeline_run.PipelineCell()  # the pipeline takes its checkpoint; the run directory opens below
     # Create pipeline; it checks --questions and creates the output directories
     try:
         pipeline = EvaluationPipeline(settings=EvaluationSettings(
@@ -87,14 +93,31 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
             debug_retrieval=args.debug_retrieval,
             doc_source=getattr(args, "doc_source", "context7"),
             context7_id=getattr(args, "context7_id", None),
-            checkpoint=pipeline_checkpoint,  # the answered questions, until the answers file is saved (#1004)
+            checkpoint=cell.checkpoint,  # the answered questions, until the answers file is saved (#1004)
         ))
     except OSError as exc:  # a missing --questions file, an unusable --out-dir
         raise InputError(str(exc)) from exc
 
-    # Run pipeline
+    # the file the run answers: --questions, or the golden set of --questions-root the pipeline found
+    golden = getattr(pipeline, "golden_pinned", False)  # a stand-in pipeline (tests) may not have it
+    questions = getattr(pipeline, "custom_questions_path", None) if args.custom_questions or golden else None
+    target = pipeline_run.Target(args.product, getattr(args, "doc_source", "context7"),
+                                 str(questions) if questions else None, questions)
+    with open_run(runs_root().path, name=getattr(args, "run_name", None)) as run:
+        print(f"Run directory: {run.path}")
+        model = f"{args.provider}/{args.model}"  # as the judge: one model on two providers is two cells
+        run.write_plan(pipeline_run.plan([target], model=model, judge=f"{args.judge_provider}/{args.judge_model}"))
+        cell.dest = run.path
+        _run_pipeline(pipeline, pipeline_run.PipelineRun(run, model=model), cell, args.product)
+
+
+def _run_pipeline(pipeline, cells, cell, product: str) -> None:
+    """Run the pipeline as the run's one cell and print where its files went; a failure exits 1."""
     try:
-        results = pipeline.run()
+        with cells.measure(cell, product):
+            cell.watch(pipeline)
+            results = pipeline.run()
+            cell.returned(results)
 
         print("\n" + "="*80)
         print("✅ Pipeline completed successfully!")
@@ -106,6 +129,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
         print(f"  Answers:    {results['steps']['answers']['path']}")
         print(f"  Evaluation: {results['steps']['evaluation']['path']}")
         print(f"  Report:     {results['steps']['report']['path']}")
+        print(f"  Run:        {cell.dest} (copies, with run.json)")
 
         if "summary" in results["steps"]["evaluation"]:
             summary = results["steps"]["evaluation"]["summary"]
@@ -133,6 +157,8 @@ def register(sub, positive_int) -> None:
     eval_p.add_argument("--repo", default=None, help="GitHub repo (e.g., oneapi-src/oneDNN). Optional if --description is given.")
     eval_p.add_argument("--description", default=None, help="Plain-text product description (used when --repo is not available).")
     cli_flags.add(eval_p, "output", "--out-dir", dest="output_dir", default=".", help="Base output directory")
+    cli_flags.add(eval_p, "run_name", "--name", default=None, dest="run_name", metavar="NAME",
+                  help="Name the run directory <runs root>/NAME instead of the run id (docs/run-directories.md)")
     cli_flags.add(eval_p, "inputs", "--questions", dest="custom_questions", default=None,
                   metavar="FILE", help="Optional: path to manual questions JSON")
     eval_p.add_argument("--questions-root", default=None, dest="questions_root",

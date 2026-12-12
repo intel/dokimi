@@ -1,6 +1,7 @@
 ---
 depends_on:
   - dokimi/dokimi/runs/rundir.py
+  - dokimi/dokimi/commands/pipeline_run.py
   - dokimi/dokimi/schemas/run.v1.json
 ---
 <!--
@@ -13,8 +14,9 @@ SPDX-License-Identifier: Apache-2.0
 A run directory keeps one run's record, plan, result and artifacts together, and
 it still holds a result when the run is stopped part way: a signal, Ctrl-C or
 the spend cap ([#94](https://github.com/intel/dokimi/issues/94) §2.3, stage R2).
-The module that writes it is `dokimi/runs/rundir.py`. `subjects run` and
-`tools preference --out-dir` write one (see below); the other command families
+The module that writes it is `dokimi/runs/rundir.py`. `subjects run`,
+`tools preference --out-dir`, `evaluate` and `benchmark run|batch` write one
+(see below); the other command families
 move to it one by one in later PRs, each with its `--out-dir` and a run name.
 `runs export` and `runs import` move one to another machine ([runs.md](runs.md#moving-a-run-runs-export-and-runs-import)).
 
@@ -170,6 +172,63 @@ stop is left out of both, though it may still be billed: on Ctrl-C the process
 lets it finish before it exits.
 When every call fails the command exits 1 and the run is
 `incomplete` by its cells.
+
+## `evaluate` and `benchmark`
+
+`evaluate`, `benchmark run` and `benchmark batch` run in a run directory
+under the runs root: `<runs root>/NAME` with `--name NAME`, else
+`<runs root>/<run_id>`. Steps that share one `DOKIMI_RUN_ID` (a CI job's)
+take a `--name` each: the second run of one id is refused (exit 2), as
+above. Their `--out-dir` is the
+pipeline's output directory as before, not the run directory: the personas
+and questions cached there for the next run, and the answers, eval and report
+at the same paths (`answers/<target>.json`, ...). Once a pipeline run ends, the
+files it wrote there are copied into the run directory. A run that returns keeps
+each file as it was when it returned (another process writing the same
+`--out-dir` later does not change that copy). A stopped or failed run never
+returns: its files are copied at its end, so a write there before then is kept.
+A file it did not write (one an earlier run left) is not, nor one that holds
+another run's `run_id` (another run wrote the same path after this one did), which a warning
+names. `benchmark`'s default `--out-dir`,
+`results/<target>_final`, is under the default runs root, so `runs show` lists
+both copies of the run's answers and eval, and `runs rm` removes both, as it
+removed the output directory's files before; `baseline:NAME` reads the one in
+the run directory. An `--out-dir` in a run directory (in
+or under a directory holding a `run.json`), or one whose `personas/`,
+`questions/`, `answers/`, `eval/` or `reports/` is one, is refused (exit 2)
+before the run starts.
+
+```text
+results/20261209T101500Z-1a2b3c4d/
+  run.json, plan.v1.json, result.v1.json
+  questions.v2.json, answers.v1.json, eval.v1.json
+  report.md                        the report, copied but not listed: it has no artifact kind
+  answers.partial.json             on a stop while answering: the questions answered so far (arms.v1)
+```
+
+`benchmark run --reps N` keeps each pass in `rep<i>/` (as it keeps it in
+`<out>_run<i>`), and `benchmark batch` each library in `<key>/`; a library
+named twice in `--libraries`, in any case, runs once. Two libraries whose keys
+make one directory name (`foo+bar` and `foo-bar`: other characters than letters,
+digits, `-`, `_` and `.` become `-`) are refused (exit 2) before the run, and so
+is a key named as a file of the run's own (`run.json`, `plan.v1.json`,
+`result.v1.json`) or `.` or `..`.
+
+A planned cell is one arm, `baseline` or `docs`, of one pipeline run: one
+target (task: the `--product` or registry key) and rep; its model is
+`PROVIDER/MODEL` of `--model`, as the grader is of `--judge`, so one model on
+two providers makes two plans. A pipeline run has
+scores and no verdict, so both cells of one that ends are `inconclusive`, their
+detail the arm's average score; both are `infra_error` when it raises an
+error. `evaluate` then exits 1, `benchmark batch` goes on to the next library
+and exits 1 at the end; either way the run ends `incomplete` by its cells,
+with no `stop`. In `evaluate` and `benchmark run`, an input the pipeline
+refuses only once it runs (a cached question set it cannot read, an empty
+reused one) exits 2 and ends the run `failed` with that error. Any other
+error in a `benchmark run` pass ends it `failed` too, and stops the command. On Ctrl-C or a signal the cells left are `not_run`. Since a
+run directory with one eval is what `--eval RUN` reads (docs/runs.md), a
+finished `evaluate` or one-pass `benchmark run` can be given to `report eval
+--eval RUN`.
 
 ## In code
 

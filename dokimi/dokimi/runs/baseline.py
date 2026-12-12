@@ -460,6 +460,8 @@ def run_artifact(root: Path, pointer: Pointer, kind: str) -> Path:
     found = [a for a in result.artifacts if a.run_id == pointer.run_id and a.kind == kind]
     if len(found) == 1:
         return root / found[0].path
+    if (listed := _listed_in_run(root, result.artifacts, pointer.run_id, kind, found)) is not None:
+        return listed
     held = f"baseline {pointer.name} points to run {pointer.run_id}"
     if found:
         paths = sorted(plain((root / a.path).as_posix()) for a in found)  # as --baseline takes them
@@ -469,6 +471,37 @@ def run_artifact(root: Path, pointer: Pointer, kind: str) -> Path:
                          "one to compare against by its path")
     raise InputError(f"{held}, and no {kind} artifact under the runs root "
                      f"{plain(root.as_posix())}/ carries it{_unread_note(result)}")
+
+
+def _listed_in_run(root: Path, artifacts: list, run_id: str, kind: str, found: list) -> Path | None:
+    """The one ``kind`` file the run directory of ``run_id`` lists in its ``run.json``, when the run has one
+    directory under ``root``: a run's own artifact, over a copy outside it that carries the same ``run_id``
+    (``evaluate`` and ``benchmark`` keep their files in ``--out-dir`` too, docs/run-directories.md). None
+    when it has none, several, or the file is not one of ``found`` (the ``kind`` artifacts the scan found
+    carrying ``run_id``) in the run's directory: a path out of it (``..``, absolute) or a file of another run
+    is no say; the caller then names the candidates."""
+    import json
+
+    from dokimi.runs.rundir import RUN_FILE
+
+    records = [a.path for a in artifacts if a.run_id == run_id and a.kind == "run" and a.path.name == RUN_FILE]
+    if len(records) != 1:
+        return None
+    directory = root / records[0].parent
+    try:
+        listed = json.loads((directory / RUN_FILE).read_text(encoding="utf-8")).get("artifacts")
+        paths = [entry["path"] for entry in listed if entry.get("kind") == kind]
+    except (OSError, ValueError, AttributeError, TypeError, KeyError):  # unreadable or not run.v1: no say
+        return None
+    if len(paths) != 1 or not isinstance(paths[0], str):
+        return None
+    listed = directory / paths[0]
+    try:
+        held = listed.resolve() in {(root / a.path).resolve() for a in found}
+        held = held and listed.resolve().is_relative_to(directory.resolve())
+    except (OSError, RuntimeError, ValueError):  # a symlink loop raises RuntimeError before Python 3.13
+        return None
+    return listed if held else None
 
 
 def is_ref(value: str) -> bool:
