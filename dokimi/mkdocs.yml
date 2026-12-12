@@ -100,6 +100,10 @@ nav:
   - Home: README.md
   - Start here:
       - start/README.md
+      - installation.md
+      - system-requirements.md
+      - troubleshooting.md
+      - FAQ: faq.md
       - Skill authors and reviewers: start/skills.md
       - Repository maintainers: start/repositories.md
       - Evaluators and researchers: start/experiments.md

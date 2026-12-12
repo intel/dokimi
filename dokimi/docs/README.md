@@ -24,7 +24,7 @@ Should you ship the new skill, shorten it, or spend the next afternoon fixing a 
 
 **Already have an artifact?** [Check a documentation snapshot](benchmarking-and-comparison.md#static-documentation-benchmark), [test a release candidate as a consumer](delivery.md), [lint a Claude Code memory directory](memory.md), or [measure a model’s starting knowledge](knowledge-runs.md). For a completed or interrupted experiment, [open its plan, recorded cells and scorecard](run-directories.md#subjects-run).
 
-[Browse every illustrated feature and its limits](features/README.md) · [Install Dokimi](start/README.md#install) · [Bring your own evaluation content](external-content.md)
+[Browse every illustrated feature and its limits](features/README.md) · [Installation](installation.md) · [System requirements](system-requirements.md) · [Troubleshooting](troubleshooting.md) · [FAQ](faq.md) · [Bring your own evaluation content](external-content.md)
 
 ## Try a check on a bundled skill
 
