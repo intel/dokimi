@@ -382,9 +382,9 @@ move onto the registry, `cli_flags.py` is data only: no command reads it.
 - **Non-canonical spelling.** Only if the flag must keep it, add one row to
   `tests/data/cli_flags_allowlist.txt` with the reason after `#`, for example
   `--runner-out  # the spelling the external runner already passes`. A row needs a reason:
-  a row without one fails, unless it is one of the legacy rows in `LEGACY_NO_REASON`,
-  which only shrink. An allowlist row exempts its spelling on every command. A lower
-  kebab-case local flag whose last word is not a registry stem needs no row.
+  a row without one fails (`LEGACY_NO_REASON` in `tests/test_cli_flags.py` is empty).
+  An allowlist row exempts its spelling on every command. A lower kebab-case local
+  flag whose last word is not a registry stem needs no row.
 - **Removing or renaming.** An allowlist row that no parser uses fails the test, and so
   does a row for a spelling that is now canonical. Delete the row when the flag goes.
 - **Why the snapshot test runs on one Python.** The dumper hashes validators with

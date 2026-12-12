@@ -7,71 +7,69 @@
 # with a reason, or a local flag whose last word is a stem the registry owns, with a
 # reason: `--flag  # why it must stay`. A banned synonym that FLAG_MOVES tombstones
 # needs no row. A row that no parser uses, or that is now canonical, fails the test.
-# The rows without a reason are the legacy spellings of F1a: they are clean local flags,
-# listed in LEGACY_NO_REASON in tests/test_cli_flags.py, and that set only shrinks.
-# A row exempts nothing without a reason: a legacy row still has to pass the rules.
-# A new row needs a reason.
+# Every row has a reason. LEGACY_NO_REASON in tests/test_cli_flags.py is empty, so a row
+# without a reason fails the test.
 
 --agent-network  # repo run: the agent container's docker network (host or bridge), not the policy modes of --network; no registry concept yet
---all
---all-atoms
+--all  # every item the leaf discovers (every benchmark library, every task); a selection switch, while the inputs concept names items one at a time
+--all-atoms  # opt-in to probe every extracted atom instead of the --max-atoms sample on the novelty leaves and skill shorten; the novelty leaves have no scope concept
 --allow-self-judge  # skill novelty: lets the answering model grade itself; a switch named for that choice, not the judge concept
---allow-unsafe
---allow-unsupported
+--allow-unsafe  # consent to a shorten candidate that drops protected spans; accepting a loss is not a model, spend or input setting, and no concept covers accepting a safety gate
+--allow-unsupported  # eval check exits 0 when the only failing tasks need a host requirement this host lacks; a waiver of one exit rule, and no concept covers a host-gap waiver
 --answers-out  # eval native-import: the answers.v1 file it writes; named for its artifact, the output of answers generate
 --arms  # novelty measurement arms (no_artifact,full,placebo) on skill novelty and catalog novelty; arm-name filters on eval score checklist and pairwise; baseline/helper design on agent run; not subject arm specs
---artifact
+--artifact  # the artifact to measure, as skill:PATH or text:PATH; a typed source spec on four novelty leaves, while the inputs concept names corpora, tasks and fixtures
 --atoms  # skill probe, ground, view and shorten: the atoms.json of skill novelty atoms; no canonical input names it
---baseline-harness
---bases
---both
+--baseline-harness  # tasks run: the harness the others are compared against, added to --harness when absent; a role among harness labels, and the harness concept has no baseline role
+--bases  # eval judge validate and wording: how many base answers to degrade; a sample count of the judge check, not a spend cap
+--both  # eval judge agreement with --grounded: also keeps the ungrounded score as a measure; a report-shape switch with no concept
 --build-network  # repo run: docker build --network NAME for the image build, a docker network name, not the policy modes of --network
 --cache-root  # repo run: the parent directory of the per-name manifest caches, resolved at run time; not --cache NAME=DIR
---calls
+--calls  # trace inspect: adds every call's token counts and compaction events to the view; a detail switch, and no concept covers report detail
 --carry-login  # repo reach/skill-reach/run: copies the operator login alone into the run's fresh config dir; no registry concept for harness auth yet
---candidate
+--candidate  # docs compare: the candidate snapshot file; the baseline concept names only the baseline side of a compare
 --candidates  # repo run's candidate file (repos/choices.py): no registry concept yet; a F1b migration names it
---catalog
---checklist
+--catalog  # a directory of skills: installed as .claude/skills by catalog trigger-probe, read as the skills the agent sees by eval triggers generate; no inputs concept covers a skills directory
+--checklist  # eval judge agreement: an eval score checklist JSON added as a coverage measure (repeatable); a scored-file input like --pairwise and --validity, which no inputs concept covers
 --claude  # catalog trigger-probe (#217) adds it: backend choice has no registry concept yet
 --cli-preset  # skill novelty analyze|probe, catalog novelty: one named set of role models for signed-in CLIs; no registry concept yet
---command-template
+--command-template  # tasks run: a shell command per cell, with placeholders such as {task_path}, for every harness; the harness concept takes a name and a binary, not a command
 --commits  # eval tasks generate --from history (#41) adds it: how many first-parent commits to read; no registry concept yet
---competitors
---context
+--competitors  # other artifacts the routing selector sees beside the one under test; a list of skill references, and no concept names a competitor set
+--context  # eval judge validate: what the judge sees with each answer (none or stored); --judge-context on arms leaves has other values (arm, baseline), so the two do not share a value set
 --context7-id  # retrieval: the Context7 library ID of a whole run's doc source; the registry has no spelling for a doc source (a doc source is an arm, --arm docs:SOURCE, on arms leaves only)
 --contract  # trace consistency (#155) adds it: no registry concept yet; a F1b migration names it
---count
---debug-retrieval
+--count  # personas discover: target number of personas; questions generate: questions per topic per persona; a generation count per leaf, and no count concept exists
+--debug-retrieval  # answers generate and evaluate: includes retrieval metadata in the output; a debug view switch, and no concept covers output detail
 --derives  # eval tasks generate (#41): a task count per question kind; no registry concept yet
---description
+--description  # plain-text product description used in place of --repo by persona discovery and evaluate; a free-text input, and no inputs concept takes text
 --doc-source  # retrieval: the doc source of a whole run (context7, local:PATH, url:URL, none) on answers, questions, benchmark and evaluate leaves; no arm there, so not --arm docs:SOURCE
---docker
---domain
---embeddings
---escalate-provider
---escalate-ties
---eval
+--docker  # the docker CLI binary (default docker) that eval check and repo run call; the container concept covers the prefix, cpus and policy, not the runtime binary
+--domain  # catalog list: filters the list by intent domain (see catalog intents); a filter on one list leaf, and no registry filter concept exists
+--embeddings  # eval questions generate: the embedding backend for deduplication (openai, local or auto); its value set is its own, and role_models covers LLM roles, not embedding models
+--escalate-provider  # the provider of --escalate-model (default: the --judge provider); the model concept joins PROVIDER/MODEL into one value, and this split form stays in this change
+--escalate-ties  # judge validate and score pairwise: also escalates pairs called TIE in both orders; a switch on the escalation policy, and no concept covers escalation policy
+--eval  # the eval.v1 JSON file read by baseline compare and report eval or generate (report eval also takes a run); --from names runs, not files, and no inputs concept covers a file form
 --eval-out  # eval native-import: the eval.v1 file it writes; named for its artifact, the native verdicts
---factors
---fail-fast
---file
---fill-gaps
---fill-provider
+--factors  # tools preference: the comma list of preference factors to test; a study design list, and no concept covers study factors
+--fail-fast  # benchmark batch: stops at the first failed library instead of running all; a batch failure policy, and fail_on is a severity gate, not batch control
+--file  # eval personas validate: the persona JSON file to approve; a single input file, and no inputs concept names persona files
+--fill-gaps  # eval questions refine: asks a model to write questions for under-represented difficulty levels; an opt-in to a generation stage that no registry concept names
+--fill-provider  # the provider of --fill-model on eval questions refine; the same split as --escalate-provider, with the fill model a PROVIDER/MODEL value on its own
 --from-eval  # baseline save: an eval JSON file; --from RUN takes a run, not a file
 --github-token  # personas discover: a GitHub API token for the repo read, not a model credential; GitHub tooling calls it this
---golden-runs
---grader
---grounded
---grounded-from-topics
---groups
+--golden-runs  # report model-compare: arms JSON files for the golden questions, one per model in --run-ids order; a per-model file list, and no inputs concept takes a list of arms files
+--grader  # eval import: the OpenAI evals grader to translate (a registry YAML, or a match, includes, fuzzy_match, json_match or modelgraded spec); a grader spec, and no concept covers it
+--grounded  # eval judge agreement: re-scores against each question's expected_topics as ground truth; the same switch as --grounded-from-topics on the arms leaves, and no concept covers judge ground truth
+--grounded-from-topics  # arms run, arms matrix-run and subjects run: lets the judge use substantive expected_topics as ground truth, which enables the factual_grounding dimension; a rubric switch, and no concept covers it
+--groups  # tools preference: a tool_preference_groups.v1 file of requests with twin tools and distractors; a study input, and no inputs concept covers it
 --hits  # repo report replay hits (#297) adds it: a view switch has no registry concept yet
---image
+--image  # eval check and repo run: a container image to run instead of one built from the eval tree; the container concept has no image spelling
 --include-disabled  # novelty routing (#172) adds it: no registry concept yet; a F1b migration names it
 --include-invalid  # novelty routing: keeps a skill with a spec error in the field; no registry concept yet
---include-resources
---input
---intents
+--include-resources  # catalog novelty and the novelty leaves: measures the whole skill bundle, not only SKILL.md; a scope switch on the measure, and no concept names what is measured
+--input  # data export: the artifact JSON to export; data import docling: the document file or directory to import; the inputs concept names tasks, corpora and fixtures, not data artifacts
+--intents  # catalog intents, list and show: a custom intents.yaml taxonomy in place of the built-in one; a catalog taxonomy file, and no concept covers it
 --items-out  # tools preference: a second file beside --out (the expanded items), not the artifact; the output concept has one file per flag
 --jsonl  # catalog check --jsonl (#413 A7): one row per skill to a file; no registry concept yet; a F1b migration names it
 --judge-configs  # eval score panel: a per-role list `role:model:provider,...` that overrides --model/--roles; no --judge canonical takes a role list
@@ -79,148 +77,148 @@
 --judge-panel  # arms run, arms matrix-run: comma-separated judge roles (technical_expert,...), not judge models; --judge is a switch on these leaves
 --judge-placeholder  # placeholder judge (#274) adds it: no registry concept yet; a F1b migration names it
 --judge-provider  # the provider half of --judge-model, on the same six leaves: on the switch leaves there is no PROVIDER/MODEL value to join into; on the novelty leaves the join is the shape change named in --judge-model
---judge-temperature
+--judge-temperature  # the judge's own sampling temperature, separate from answer --temperature; the sampling concept covers answer generation, and the role concept has no temperature
 --judge2  # novelty second judge (#429): a regrade sample, not a panel member; no registry concept yet
 --judge2-frac  # novelty second judge (#429): a regrade sample, not a panel member; no registry concept yet
 --judge2-provider  # novelty second judge (#429): a regrade sample, not a panel member; no registry concept yet
---keep
+--keep  # repo reach and skill-reach: keeps the temporary workspace or fixture for inspection; a debug switch, and the retention concept covers stored run output, not temporary workspaces
 --keep-copies-under  # novelty routing: keeps only the copies under a directory of a same-name catalog skill; no registry concept yet
---kind
+--kind  # the kind of thing a leaf names or lists (catalog check: skills, tasks or both; catalog list and show: product or subject; data export and runs list: an artifact kind); the value sets differ, so no one concept fits
 --labels  # repo hits judge (#291) adds it: a person's labels have no registry concept yet; a F1b migration names it
---large-bytes
---lexical-only
+--large-bytes  # repo inspect: the size above which a file is reported large (default 100000 bytes); a report threshold, not a spend cap
+--lexical-only  # skill shorten: runs the retention oracle without an LLM adjudicator; a model-free mode, and the model concept has no none value
 --libraries  # benchmark run, preflight, batch: a comma list of registry target keys (see --library)
 --library  # benchmark run and preflight: a registry target key (onetbb), not a file; no canonical input names one
---limit
+--limit  # the first N items of a pilot or test slice (catalog novelty skills, trigger-probe queries, questions review, score panel answers); a sample cut, not a spend cap, so the spend concept does not apply
 --listing-budget  # catalog check (#966): a cap on the skill listing's characters; no registry concept yet
 --listing-budget-fraction  # catalog trigger-probe (#217) adds it: no registry concept yet
 --manifest  # repository-relative evaluation manifest or pinned delivery manifest
---manifest-file
+--manifest-file  # a local file read in place of the manifest in the tree (eval check, repo run, repo reach, repo scan, eval tasks generate); --manifest names the tree path, and no concept covers a manifest override
 --matrix-cell  # names one cell of a --matrix-cells file; the canonical --cell takes inline k=v settings, not a name
 --matrix-cells  # the matrix.cells descriptor file, not one cell; no canonical spelling names a matrix file
---max-atoms
---max-bases
+--max-atoms  # the atom cap per artifact or skill on the novelty leaves and skill shorten; a sample size of the measurement, while the spend concept caps dollars, not atoms
+--max-bases  # eval judge validate with --sequential: the ceiling on base answers across rounds; a count cap of the judge check, not a spend cap
 --max-context-drop  # baseline compare score tolerance in points, not a spend cap; moves to the gate policy (#94)
---max-file-words
---max-iterations
+--max-file-words  # skips a bundled file above this word count on the novelty leaves (it is not truncated); a size threshold, not a spend cap
+--max-iterations  # tool-call rounds allowed for an agentic arm (arms run, arms matrix-run, subjects run); an agent round cap, not the turn cap of --max-turns on other leaves
 --max-lift-drop  # baseline compare score tolerance in points, not a spend cap; moves to the gate policy (#94)
 --max-lines  # eval tasks generate --from prs (#294) adds it: a size filter, not a spend cap; no registry concept yet
---max-resource-words
---max-turns
---metric
---min-accuracy
+--max-resource-words  # the word budget across bundled files, taken in role order and recorded per exclusion; a size budget, not a spend cap
+--max-turns  # the agent turn cap for one run (claude on trigger-probe, task.json on tasks generate, the per-scenario cap on repo reach, skill-reach and run); no concept covers agent turns
+--metric  # repo compare: an extra numeric or boolean grade.json metric (or judge:recall_judged) to compare, repeatable; the metric name selects a field, and no concept names compare metrics
+--min-accuracy  # the pairwise accuracy gate of eval judge validate and wording (0 to 1, default 0.8); a pass threshold for judge validity, and fail_on is a severity gate
 --min-matched  # baseline compare gate: no registry concept yet; moves to the gate policy (#94)
---mode
---no-classify
---no-confirm-carriers
+--mode  # four leaves, three meanings, with different values: execution (agent run: host, docker, harbor; eval check: docker, host), judging (judge validate: absolute, pairwise), scan (scan choice: training, web); no one concept fits
+--no-classify  # skill novelty analyze: skips the judged content categories (cheaper; the artifact records a warning); a skip switch, and no concept covers skipped stages
+--no-confirm-carriers  # skill novelty analyze: skips checking each atom against its cited span; a skip switch of the same kind as --no-verify
 --no-json  # dashboard generate: skips the dashboard.json written beside DASHBOARD.md; `--json` is cli_output.v1 on stdout, not a second file
 --no-judge  # eval score reference: leaves the judge checks unscored (no model calls); the off switch of the judge checks
 --no-known-positive  # catalog trigger-probe known-positive guard: no registry concept yet
---no-paraphrase
---no-plugin-deltas
---no-recursive
---no-reversal
---no-shorten
---no-stored
---no-validate
---no-verify
---novelty
+--no-paraphrase  # catalog novelty and the novelty leaves: skips the paraphrase probes (the same question reworded, a model call); a skip switch for one probe family
+--no-plugin-deltas  # arms matrix-run (on by default) and subjects run: skips the paired plugin_delta artifacts; a skip switch for one arms output
+--no-recursive  # data import docling: does not descend into subdirectories; the off switch of a walk default, and no concept covers directory walks
+--no-reversal  # catalog novelty and the novelty leaves: skips the reversal probes (the atom asserted backwards); a skip switch for one probe family
+--no-shorten  # skill novelty analyze: skips the shortening candidates; a skip switch for one stage
+--no-stored  # eval judge agreement: leaves out the scores the arms run recorded; a score-source switch, and no concept covers score sources
+--no-validate  # data export: skips schema validation of the input artifact; the registry has no validation-skip concept, and --validate on questions generate is an opt-in
+--no-verify  # skill novelty analyze and atoms: skips the per-atom faithfulness check; a skip switch, and no concept covers skipped stages
+--novelty  # skill novelty view: the novelty.json written by skill novelty analyze; the input of a view leaf, and no inputs concept names a measurement artifact
 --novelty-artifact  # subjects run: repeatable novelty.v1 artifacts; no canonical input names one
---only
+--only  # repo reach: runs only this scenario id; repo skill-reach: places only this case id; repeatable filters on one run's items, and no concept covers run filters
 --out-md  # the Markdown report beside --out (the JSON artifact) on every leaf that has both; `--format` names a render of one artifact, not a second path
 --outcomes  # trace consistency (#155) adds it: no registry concept yet; a F1b migration names it
---pairwise
+--pairwise  # eval judge agreement: an eval score pairwise JSON added as a measure (repeatable); a scored-file input, and no inputs concept names scored files
 --pass-k  # repo compare (#155) adds it: no registry concept yet; a F1b migration names it
 --path-stability  # repo compare (#155) adds it: no registry concept yet; a F1b migration names it
 --per-arm  # repo hits sheet (#291) adds it: a sample size has no registry concept yet; a F1b migration names it
 --per-skill  # catalog check corpus mode (#413 A3): no registry concept yet; a F1b migration names it
---personas
---personas-count
---placebo-text
+--personas  # eval questions generate: the personas JSON file to use; an input file, and no inputs concept names persona files
+--personas-count  # evaluate: the target number of personas; the same count as --count on personas discover, spelled per leaf, and no count concept exists
+--placebo-text  # domain-mismatched text for the placebo control of the novelty measure (catalog novelty and the novelty leaves); a file of control text, and no inputs concept covers it
 --plugin-json  # the plugin-enabled candidate artifact of arms plugin-delta; no canonical spelling names a second run
---plugins
---pool-replicates
---probes
+--plugins  # arms run and arms matrix-run: comma-separated plugin refs (for example plugin:caveman:ultra); a plugin axis of the arms matrix, beside --arm specs, and no concept covers plugins
+--pool-replicates  # report model-compare: averages runs that share a configuration into one row; an aggregation switch on the report, and no concept covers report aggregation
+--probes  # repo run: a YAML or JSON map of target to probe patterns; skill novelty items: probes.json files, one per model; the two leaves read different probe files, so no inputs concept fits
 --product  # the subject name label on most leaves; the inputs concept makes the subject a positional, a shape change not a spelling move (a later F1b migration)
 --product-description  # eval questions generate: what the docs cover, named in the prompts in place of the --product label; no registry concept yet
 --prompt-file  # repo tasks replay (#265) adds it: no registry concept yet; a F1b migration names it
 --prs  # eval tasks generate --from prs (#294) adds it: no registry concept yet; a F1b migration names it
 --python-env  # repo scan --typecheck: the interpreter whose site-packages the fences resolve against; no registry concept yet
---queries
+--queries  # the request list (JSON, or one per line) that routing and sensitivity score an artifact against; catalog routing refuses it and points to --queries-by-skill, so no concept covers a query file
 --queries-by-skill  # novelty routing (#172) adds it: no registry concept yet; a F1b migration names it
---queries-from-headings
+--queries-from-headings  # skill routing and catalog routing: derives the queries from the artifact's headings, for triage only (the artifact then sets its own scope); a query-source switch, and no concept covers query sources
 --questions-from  # benchmark run and preflight: a run output directory or a questions JSON file; --questions is file only and --from RUN takes a run only
---questions-per-topic
+--questions-per-topic  # evaluate: questions per topic per persona (default 2); a generation count, the same as --count on questions generate
 --questions-root  # benchmark run, preflight and batch, evaluate: a directory where <target>_golden.json is looked up; --questions is one file
---ragas
---ragas-provider
---rebuild-image
---redraws
+--ragas  # answers generate: runs a RAGAS meta-evaluation after the answers and saves it beside them; an opt-in scoring pass, and eval score ragas is a separate leaf
+--ragas-provider  # answers generate and eval score ragas: the provider of the RAGAS judge LLM (anthropic or openai); role_models takes --judge and --extract-model, not a RAGAS role
+--rebuild-image  # eval check and repo run: builds the image even when its tag exists; a rebuild opt-in beside --image, and no concept covers image build policy
+--redraws  # eval judge wording: re-draws of the original prompt, shown as a noise floor; a sample count of the wording check, not a spend cap
 --references  # eval tasks generate (#41): a task count per question kind; no registry concept yet
---regular-runs
---repo
+--regular-runs  # report model-compare: arms JSON files for the regular questions, one per model in --run-ids order; the pair of --golden-runs, and no inputs concept takes a per-model list
+--repo  # eval personas discover and evaluate: the GitHub OWNER/REPO to read; the same value as the canonical --repository, kept here because the leaves are not moved in this change
 --repo-root  # tasks list and explore run: the tree a task is scored against when its YAML omits repo_root; not a task input
---require-validated
+--require-validated  # eval judge agreement: only judges that passed a --validity gate vote in the verdict; a vote filter tied to --validity, and no concept covers judge eligibility
 --retest  # novelty retest: the second run of the same items, named by role; no registry concept yet
---resource-roles
+--resource-roles  # catalog novelty and the novelty leaves: restricts bundled files to these roles (reference, pattern, eval and so on); a filter on the bundle, whose role set is the novelty bundle's own vocabulary
 --results-dir  # dashboard generate: the directory the eval files are read from (an input, not --out-dir); no inputs canonical names a directory of results (`--from` names one run), so no move
 --resume  # catalog check --resume (#413 A7): keep the rows already in --jsonl; no registry concept yet; a F1b migration names it
---reviewers
---rewrite
---roles
+--reviewers  # eval questions review: the comma list of reviewer roles (domain_expert, user_advocate, qa_engineer); role_models covers judge roles only, not question reviewers
+--rewrite  # eval triggers generate: rewrites each question into first-person user voice; a generation option, and no concept covers query style
+--roles  # eval score panel: a comma list of judge roles (technical_expert and so on); a list of roles rather than models, and the role_models concept takes single judge values
 --root  # a local checkout to scan or read (catalog scan, fm, provenance, granularity; skill check; run check); no canonical input names a checkout
 --run-ids  # report model-compare: a comma list of run labels matched by position to --regular-runs/--golden-runs; --name is one run's name, not a list
---salt
---save-analysis
---scenarios
+--salt  # repo reach and skill-reach: the token salt, random per run by default; a hashing value, and no concept covers hashing or anonymisation
+--save-analysis  # eval personas discover: saves the intermediate analysis JSON; a second output file, and no output concept covers one beside --out
+--scenarios  # repo reach: a comma list of scenario kinds (root, cwd, read, bash, shadow); a scenario subset, and no concept names scenario kinds
 --schema-only  # eval check --schema-only (#276 M1, was repo validate): the manifest checks, no registry concept yet
 --scoring  # novelty retest: which k0 score the floor is over; no registry concept yet
---scorer
+--scorer  # eval import: the inspect scorer to translate; eval judge validate: the arm to grade (judge, or typed:BACKEND); the two values differ, so no one concept fits
 --sealed  # catalog trigger-probe (#217) adds it: no registry concept yet
---sequential
---session-turns
+--sequential  # eval judge validate: adds bases in rounds and stops a degradation early once an SPRT can call it; a stopping-rule switch, with --max-bases as its cap
+--session-turns  # arms run: measures multi-turn sessions (each question followed by the first N-1 follow-ups); the shape of an arms run, and no concept covers conversation length
 --shell  # trace consistency (#155) adds it: no registry concept yet; a F1b migration names it
---sim-threshold
+--sim-threshold  # eval questions refine: the edit-distance similarity above which two questions count as duplicates (0 to 1, default 0.82); a dedup threshold, and fail_on is a severity gate
 --skip-nested  # catalog check --skip-nested (#413 A4): no registry concept yet; a F1b migration names it
 --ignore  # catalog check --ignore CODE (#413 A8): no registry concept yet; a F1b migration names it
---skip-work
---source-dir
---spec
---static
+--skip-work  # subjects run: skips the subject's suite.tasks stage even when the descriptor declares it; a stage skip, and environment covers --work-dir and --tasks, not stage skips
+--source-dir  # eval check and repo run: the full-history clone mounted as {source_dir} in the container; a container path, and the environment concept covers --work-dir, not a clone
+--spec  # docs check: the benchmark spec to run; docs compare: the spec file of regression thresholds; a benchmark spec file, and no inputs concept names one
+--static  # repo scan: a repo_static.v1 document the repository's own static entry point wrote, merged into the report; a scan input, and no inputs concept covers it
 --strict  # a verdict gate, not fail_on: baseline compare (exit 4), judge validity (inconclusive exit 1), judge agreement and cross-judge (exits 3/4), docs check (hard gate), catalog check and skill check (spec-error and unrestricted-Bash gate)
 --subject  # runs list (#278) adds it: the #94 §2.3 filter; no registry concept yet
 --subjects-root  # catalog list --kind subject: a directory of subject descriptors; no canonical input names a directory
---swe-bench
+--swe-bench  # tasks run: a SWE-bench dataset file (.jsonl or .json rows) whose --tasks name instance ids; a dataset source, not a task directory, and inputs names tasks, corpora and fixtures
 --target  # benchmark run and preflight: a registry target key (kept alias of --library); catalog probe and trigger-ts: a skill name
 --target-advanced  # eval questions refine: a per-level question count; no concept yet
 --target-beginner  # eval questions refine: a per-level question count; no concept yet
 --target-intermediate  # eval questions refine: a per-level question count; no concept yet
 --tasks-root  # a directory of task directories (eval tasks list, tasks run, explore run, subjects run); --tasks takes names on tasks run and explore run, so a root cannot take it
---tasks-subdir
+--tasks-subdir  # catalog check: the task directory relative to --root (default evaluation/harbor/tasks, a layout convention); the directory layout of one repository, and no concept covers checkout layout
 --threads  # repo tasks replay (#265) adds it: no registry concept yet; a F1b migration names it
---threshold
---tier
---tools
---top-n
---topics
---treatment-arm
---trigger-set
---turn-reminder
+--threshold  # eval score grounding: the grounding score above which an answer counts as grounded (default 0.5); trace consistency: the largest order distance within a strategy; two cut-offs on different scales
+--tier  # a named cost tier (catalog novelty and skill novelty analyze: standard, study, triage; catalog eval: static only); the tier sets probe budgets, not a spend cap, and no concept covers tiers
+--tools  # repo run: the profile's tool mode (default all), which sets the agent's tool access; no concept covers tool access
+--top-n  # dashboard generate: bad questions shown per product; report opportunities: rows in the markdown table; a display size, and --top-k is a retrieval rank
+--topics  # eval questions generate: an optional topics JSON that replaces automatic topic extraction; an input file, and no inputs concept names topic files
+--treatment-arm  # report model-compare: the treatment arm scored as the context arm (required when a run has more than one non-baseline arm); an arm name in an existing run, and the arm concept covers --arm specs on runs
+--trigger-set  # catalog trigger-probe: a skill-reach QuerySet, a skill-creator set or questions with expected_skill; eval triggers generate: an existing trigger set (repeatable, PATH[=TARGET]); several file formats, and no inputs concept covers them
+--turn-reminder  # arms run with --session-turns: the text appended to every user turn in a system-reminder block, for each arm run as <arm>+reminder; prompt text, and the arm concept has no reminder option
 --typecheck  # repo scan's Python-fence check: no registry concept yet
 --typecheck-tool  # repo scan's checker for --typecheck (mypy or basedpyright): no registry concept yet
---typed-max-len
+--typed-max-len  # eval judge validate: the token budget for a typed arm's state (default from the checkpoint); a state size, not the output or retrieval tokens that the tokens concept covers
 --typed-threads  # eval judge validate: CPU threads of one typed arm (torch intra-op), not runs at once
---validate
---validity
---variants
---warm
---window
---wordings
---work-baseline-harness
---work-command-template
+--validate  # eval questions generate: enables validation and deduplication of the generated questions; a stage opt-in, and no concept covers generation stages
+--validity  # eval judge agreement: an eval judge validate JSON; PASS or FAIL marks that judge's measures, and a failed judge does not vote; a scored-file input like --pairwise
+--variants  # eval judge validate and wording: a comma list of degradations to run (default all); a subset of the judge check, and no concept covers degradations
+--warm  # eval check: runs null and oracle with network to fill caches before offline runs; a warm-up pass, and the network concept covers the --network policy, not warm-up
+--window  # a window whose unit differs by leaf: tokens (trace inspect), events either side of a trigger (trace prefilter), or lines near a review thread (tasks generate from replay); one concept cannot cover three units
+--wordings  # eval judge wording: a comma list of rewrites to test (default all); a subset of the judge check, the same role as --variants
+--work-baseline-harness  # subjects run: the baseline harness for task-suite deltas (added first when absent); the work-scoped form of --baseline-harness, and the harness concept has no baseline role
+--work-command-template  # subjects run: the shell command template for one cell of a command harness; the work-scoped form of --command-template, and the harness concept takes a name and a binary
 --work-harnesses  # executable-task harnesses of suite.tasks, work-scoped like --work-dry-run; the leaf's --harness is the arms-runner label
 --work-model  # subjects run: the model of the task-suite work harnesses (default: --model), work-scoped like --work-dry-run; no canonical names a work-only model
---work-output-dir
+--work-output-dir  # subjects run: the directory of the task-suite runs (default <out-dir>/work); a second output directory beside --out-dir, and the output concept has one directory per run
 --work-dry-run  # gates only executable-task agents; other phases still call models, so not the dry_run concept; #94 F1b
 --min-sessions  # trace prefilter threshold: no registry concept yet
 --rare-max  # trace prefilter threshold: no registry concept yet
