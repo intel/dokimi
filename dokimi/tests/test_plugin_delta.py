@@ -13,6 +13,7 @@ import pytest
 
 from dokimi.artifacts import validate_artifact
 from dokimi.cli import build_parser, main
+from dokimi.eval.arm_summary import cost_summary
 from dokimi.eval.plugin_delta import PluginDeltaError, compare_plugin_runs
 from dokimi.report.plugin_delta_report import render_plugin_delta_report
 from tests.cli_refusal import refusal
@@ -124,6 +125,21 @@ def test_compare_plugin_runs_computes_paired_deltas():
     assert out["score_deltas"]["skill"]["aggregate_delta"] == -4.0
     assert out["cost_deltas"]["skill"]["completion_tokens"]["delta"] == -30
     assert out["answer_text_deltas"]["skill"]["final_answer_chars"]["delta"] == -65
+
+
+def test_plugin_comparison_keeps_the_recorded_usage_of_replayed_answers():
+    control = _arms_artifact()
+    plugin = _arms_artifact("caveman:full")
+    usage = {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110, "cache_read_tokens": 50}
+    for artifact, replayed in ((control, True), (plugin, False)):
+        answer = artifact["answers"][0]["arms"]["baseline"]
+        answer["metrics"].update(usage)
+        answer["replayed"] = replayed
+        artifact["cost_summary"] = cost_summary(artifact["answers"])
+
+    comparison = compare_plugin_runs(control, plugin)
+    assert comparison["cost_deltas"]["baseline"]["total_tokens"] == {"baseline": 110, "plugin": 110, "delta": 0}
+    assert control["cost_summary"]["baseline"]["cache_hit_ratio"] == 0.5
 
 
 def test_compare_plugin_runs_refuses_cross_harness():

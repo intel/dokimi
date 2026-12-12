@@ -36,7 +36,8 @@ LLM_FLAGS = [
     "delivery scan",
     "eval questions analyze", "eval questions review", "eval score panel", "arms run",
     "arms matrix-run", "subjects run", "skill novelty analyze", "skill novelty atoms",
-    "skill novelty probe", "skill shorten", "skill routing", "skill sensitivity", "catalog routing", "catalog novelty",
+    "skill novelty probe", "skill propose", "skill shorten", "skill routing", "skill sensitivity",
+    "catalog routing", "catalog novelty",
     "tools preference", "eval triggers generate",
 ]
 

@@ -679,7 +679,7 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("runs", "baseline", "list"), ("runs", "baseline", "rm"), ("runs", "baseline", "save"),
     ("scan", "choice"), ("scan", "replay"), ("scan", "review"),
     ("scorecard", "build"),
-    ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
+    ("skill", "propose"), ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
     ("eval", "personas", "discover"), ("eval", "skill-coverage"), ("tools", "preference"),
     ("repo", "skill-reach"), ("tasks", "run"),
     # F2 slice 2 (#94): paid leaves; a success prints no `next`, an input error prints the help step

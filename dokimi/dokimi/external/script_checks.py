@@ -111,7 +111,7 @@ def _file_findings(path: Path, rel: str, data: bytes, bash: Optional[str], runne
         found.append(("warn", "script-crlf", f"{rel} has CRLF line endings: bash and a shebang "
                       "interpreter fail on the carriage return; replace the CRLF with LF line endings", rel))
     if suffix == ".py":
-        problem = _python_problem(data, path)
+        problem = python_syntax_problem(data, path)
         if problem:
             found.append(("warn", "script-syntax", f"{rel} does not parse as Python: {problem}", rel))
     elif suffix in SHELL_SUFFIXES and bash is not None and not crlf and _runs_under_bash(data):
@@ -161,7 +161,7 @@ def _script_bytes(path: Path) -> Optional[bytes]:
         return None
 
 
-def _python_problem(data: bytes, path: Path) -> Optional[str]:
+def python_syntax_problem(data: bytes | str, path: Path) -> Optional[str]:
     """The syntax error ``ast.parse`` gives for ``data``, or None. The file is parsed, never compiled or run."""
     try:
         with warnings.catch_warnings():  # an invalid escape is a SyntaxWarning, not a reason to print

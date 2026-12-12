@@ -40,6 +40,29 @@ source repository or input.
    target points to the skill analyzed. Follow the re-check rules in step 4 for
    each item. Skip an item and explain why if its source is ambiguous or its
    fix needs the user's decision.
+
+   For a skill finding, use SkillOpt as an optional draft engine when the
+   user requests it and supplies a judged training run for the current skill,
+   a configured optimizer model, and an interpreter with SkillOpt installed:
+
+   ```bash
+   python cli.py skill propose "$SEED" --training "$TRAINING" \
+     --skillopt-python "$SKILLOPT_PYTHON" --model "$OPTIMIZER" --out-dir "$DRAFT_DIR"
+   ```
+
+   Use training evidence only. When the user supplies a held-out question
+   set and allows model calls for evaluation, add `--holdout-questions`,
+   `--product`, `--answerer`, and `--judge` for the frozen comparison.
+   Inspect `proposal.diff` and the holdout outcome in `proposal.md`, verify
+   new technical claims against the source, and review the evidence before
+   adopting a draft. When the source checkout supplies a verifier for a changed
+   compilable example, run the same verifier with the pinned dependencies on
+   the original and the draft before adopting the change. Keep the original source
+   path for the before-and-after comparison. If no edit is adopted, report the
+   draft or the absence of a proposal. The same command supports
+   `--engine gepa` and `--engine hybrid` when the user requests a search.
+   Use separate training and validation question sets for search. Keep the
+   final held-out cases separate from both.
 4. **Re-check.** For repository findings, rerun the repository's `static` entry
    point. Its keys depend on the repository-relative file, the claim status class
    (`fail` or `unresolved`), and `repo` when supplied. Keep `repo` consistent.

@@ -70,6 +70,97 @@ Compare shortening candidates on tokens, knowledge retention, relevance/novelty-
 
 [Usage guide](../skill-novelty-walkthrough.md) · [Implementation](../../dokimi/novelty/shorten.py) · [Back to feature tree](README.md)
 
+## Propose edits from failed training answers
+
+The bundled `dokimi-fix-opportunities` workflow can use SkillOpt or GEPA to draft a skill fix. The default mode of `dokimi skill propose` runs one SkillOpt error-analysis batch and writes a draft bundle, a unified diff and a report with the selected question IDs. Every mode retains the seed's frontmatter and regular resource files. Run `dokimi skill shorten` alongside it when you also want deletion candidates informed by knowledge retention.
+
+Install the tested [SkillOpt revision](https://github.com/microsoft/SkillOpt/tree/1729976294d07511131d391063da5fce22353d60) in a separate Python environment. Dokimi checks the installed version string (`0.2.0`).
+
+```bash
+python -m venv .skillopt-venv
+.skillopt-venv/bin/python -m pip install \
+  'git+https://github.com/microsoft/SkillOpt.git@1729976294d07511131d391063da5fce22353d60'
+```
+
+The following example uses separate training and holdout question sets. Set `SEED` to the skill bundle directory and `TRAIN` and `HOLDOUT` to the question files. Set `ANSWERER`, `JUDGE_PROVIDER`, `JUDGE`, and `OPTIMIZER` to your configured routes. The answerer and optimizer take `provider/model`.
+
+```bash
+dokimi arms run --product oneTBB --questions "$TRAIN" --arm "skill:$SEED" \
+  --model "$ANSWERER" --judge --judge-provider "$JUDGE_PROVIDER" \
+  --judge-model "$JUDGE" --judge-context baseline --grounded-from-topics --out results/train.json
+dokimi skill propose "$SEED" --training results/train.json \
+  --skillopt-python .skillopt-venv/bin/python --model "$OPTIMIZER" \
+  --product oneTBB --answerer "$ANSWERER" --judge "$JUDGE_PROVIDER/$JUDGE" \
+  --holdout-questions "$HOLDOUT" --grounded-from-topics \
+  --out-dir results/proposal
+```
+
+The engine samples the lowest judged aggregates below 80 (up to six by default). The optimizer provider receives the skill body, selected training questions, answers and judge feedback. Use training data approved for that provider. Proposal generation takes judged single-turn Q&A from an injected skill arm. The input artifact must identify the exact injected seed and confirm answers completed within their token budgets. Review the diff before applying a draft.
+
+The report records the reason and optimizer usage if the reply is empty or
+truncated, the patch cannot be interpreted or applied, or the edited body is
+empty or exceeds the skill arm’s context cap. In these cases, the seed stays in
+place.
+
+All engines tell the optimizer to keep the final Markdown body within the skill arm's 12,000-character cap. SkillOpt also supplies how much the current body can grow. Before judging a candidate, Dokimi checks its length and parses new or changed fenced Python examples for syntax. For compiled examples such as C++, compare the seed and draft with the same [task verifier](../coding-harnesses.md#plan-one-run-from-a-source-checkout) and pinned library headers when that verifier exists.
+
+Use `--json` on `skill propose` for a `cli_output.v1` response with the report path and, when generated, the diff path. The payload includes `proposal_tokens` for generation and search before holdout and `rejections` when a proposal was rejected.
+
+### Search with GEPA and compare proposal modes
+
+Use the same `skill propose` command to run GEPA with its native reflector
+(`--engine gepa`) or with SkillOpt generating each proposed patch
+(`--engine hybrid`). Install the `gepa` extra in the Python that runs Dokimi.
+From a checkout, run `python -m pip install -e '.[gepa]'` in the project directory.
+The hybrid mode also uses the separate SkillOpt interpreter.
+
+```bash
+python -m pip install 'dokimi[gepa]'
+common=("$SEED" --train-questions "$TRAIN" --validation-questions "$VALIDATION"
+  --holdout-questions "$HOLDOUT"
+  --product oneTBB --answerer "$ANSWERER" --judge "$JUDGE_PROVIDER/$JUDGE"
+  --model "$OPTIMIZER" --grounded-from-topics --max-proposals 2 --max-evals 36)
+dokimi skill propose "${common[@]}" --engine gepa --out-dir results/gepa
+dokimi skill propose "${common[@]}" --engine hybrid   --skillopt-python .skillopt-venv/bin/python --out-dir results/hybrid
+```
+
+The search uses the standard single-turn Dokimi skill arm and judge. GEPA
+scores proposed bodies on training cases and tracks candidates on a separate
+validation set. A failed or truncated answer or incomplete judgment scores zero
+for that case. Only training trajectories reach the optimizer. Validation can
+retain the seed and write a report without a draft. The report records the seed
+and selected validation scores, failed-cell counts, metric calls and usage.
+In hybrid mode, an unusable SkillOpt reply keeps the parent bundle and counts
+as a rejected proposal with its reason and recorded usage.
+`--max-evals` is a GEPA stopping threshold and a batch can cross it.
+`--max-proposals` limits proposal attempts. `--max-output-tokens` caps each
+optimizer reply. `--answer-max-output-tokens` caps each search answer.
+
+### Check a draft on unseen questions
+
+Add `--holdout-questions` to any mode to evaluate its frozen draft. Supply
+case IDs and question text disjoint from training and validation. The
+optimizer receives training evidence only. The report records the bundle
+and holdout fingerprints before answering. For each holdout question Dokimi
+runs the same answer model without a skill, with the original skill, and
+with the draft. The same judge scores all three with the skill context
+withheld. The two `holdout-*.json` arms runs preserve the per-question data.
+
+The overlap check includes both the grading checks and the judge's ground
+truth. The judge uses the ground-truth chunk when supplied, then substantive
+expected topics if `--grounded-from-topics` is set. Otherwise it uses the
+expected answers from positive literal and judge checks as its reference.
+A flagged match blocks the holdout calls. A holdout with unchecked
+references or incomplete scores is inconclusive. Dokimi reports
+`supported` when the two overlap checks pass and the 95% paired sign-flip
+interval for draft minus original lies above zero. Review the draft and
+verify new technical claims against the source before applying it.
+
+To compare modes, use the same splits, answerer, judge, and answer settings.
+Each run samples its own answers. Include `no_candidate` results and compare
+the costs of both search and holdout. If you select an engine based on this
+comparison, confirm the winner on a fresh set before adoption.
+
 <a id="11-scan-a-skill-collection"></a>
 
 ## Scan a skill collection

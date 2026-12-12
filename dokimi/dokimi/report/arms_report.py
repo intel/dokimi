@@ -242,6 +242,8 @@ def _section_cost(data: Dict[str, Any], arms: List[str]) -> List[str]:
             f"{fmt.fixed(cs.get('mean_ttft_sec'), 3)} | {fmt.percent(cs.get('cache_hit_ratio'), 1)} | "
             f"{cs.get('n', 0)} |"
         )
+    if any("paid_tokens" in (cost_summary.get(arm) or {}) for arm in arms):
+        lines.extend(["", "USD excludes replayed answers. Token totals include their recorded usage."])
     lines.append("")
     return lines
 

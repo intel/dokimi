@@ -369,6 +369,10 @@ artifact per cell, a `matrix_rollup.v1` JSON/Markdown report, and paired
     which is why it exceeds the source for a skill that was never truncated and is not the
     number to compare against the cap. `ViewSkillTool` records `skill_file_truncated` /
     `skill_file_chars_source` when an agent views a bundled file that exceeds the cap.
+    `skill_context_sha256` identifies the rendered skill context. The arm's answer also
+    records `truncated` if the provider reports hitting its answer token ceiling.
+    [Skill proposal generation](features/skills.md#propose-edits-from-failed-training-answers)
+    uses these fields to validate the seed and training answers.
 
     `profile_prompt_sha256` is the profile's *contribution*, not always the whole prompt sent:
     a `prompt_middleware` plugin appends to the system prompt after the arm has already

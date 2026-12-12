@@ -539,7 +539,7 @@ MODEL_MOVED_LEAVES: tuple[tuple[str, ...], ...] = (
     ("eval", "questions", "generate"), ("eval", "questions", "review"),
     ("eval", "score", "panel"), ("eval", "triggers", "generate"), ("evaluate",),
     ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"), ("skill", "novelty", "probe"),
-    ("skill", "routing"), ("skill", "shorten"), ("skill", "sensitivity"),
+    ("skill", "propose"), ("skill", "routing"), ("skill", "shorten"), ("skill", "sensitivity"),
     ("subjects", "run"), ("tools", "preference"),
 )
 
@@ -551,7 +551,7 @@ JUDGE_MOVED_LEAVES: tuple[tuple[str, ...], ...] = (
     ("eval", "judge", "validate"), ("eval", "judge", "wording"),
     ("eval", "score", "checklist"), ("eval", "score", "pairwise"),
     ("eval", "score", "pointwise"), ("eval", "score", "reference"),
-    ("evaluate",),
+    ("evaluate",), ("skill", "propose"),
 )
 
 
@@ -617,14 +617,14 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     FlagMove("--view-format", "--format", leaves=(("skill", "novelty", "analyze"),)),
     # `--out` names a file everywhere else, so the directory leaves move on their own.
     FlagMove("--out", "--out-dir", leaves=OUT_AS_DIR_LEAVES),
-    # Tokens concept (F1b): `--max-tokens` was retrieval on four leaves and the output ceiling on eleven.
+    # Tokens concept (F1b): `--max-tokens` maps to retrieval or output based on the leaf.
     FlagMove("--max-tokens", "--retrieval-tokens", leaves=(
         ("answers", "generate"), ("benchmark", "run"), ("benchmark", "preflight"), ("benchmark", "batch"),
     )),
     FlagMove("--max-tokens", "--max-output-tokens", leaves=(
         ("arms", "run"), ("arms", "matrix-run"), ("subjects", "run"), ("tools", "preference"),
         ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"),
-        ("skill", "novelty", "probe"), ("skill", "shorten"),
+        ("skill", "novelty", "probe"), ("skill", "propose"), ("skill", "shorten"),
         ("skill", "routing"), ("skill", "sensitivity"), ("catalog", "routing"), ("catalog", "novelty"),
     )),
     FlagMove("--budgets", "--token-budgets", leaves=(

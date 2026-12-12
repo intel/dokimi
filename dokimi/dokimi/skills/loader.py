@@ -22,6 +22,8 @@ import yaml
 from dokimi.digest_entries import listed_entries
 from dokimi.frontmatter import describe_yaml_error, parse_frontmatter, parse_frontmatter_strict
 
+SKILL_CONTEXT_MAX_CHARS = 12_000
+
 # Directory names that hold a scaffold to copy, not a skill to use (see discover_skills).
 TEMPLATE_DIR_NAMES = frozenset({"template", "templates"})
 # Directory names that hold version control, installed dependencies or virtualenvs: a
@@ -48,7 +50,7 @@ class Skill:
     path: Path
     resources: List[Path] = field(default_factory=list)
 
-    def as_context(self, max_chars: int = 12_000) -> str:
+    def as_context(self, max_chars: int = SKILL_CONTEXT_MAX_CHARS) -> str:
         """Render the skill as an injectable context block, capped at *max_chars*.
 
         The 12,000-char default (≈3k tokens) is an inherited convention, not a tuned
