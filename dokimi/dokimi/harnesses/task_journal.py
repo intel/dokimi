@@ -39,6 +39,13 @@ def _skills(runner: TaskSuiteRunner) -> dict[str, str | None]:
     return skills
 
 
+def _differing(saved: dict[str, Any], plan: dict[str, Any]) -> str:
+    if saved["kind"] != "plan":
+        return "kind"
+    old = saved["data"]
+    return ", ".join(sorted(k for k in old.keys() | plan.keys() if old.get(k) != plan.get(k)))
+
+
 @dataclass
 class TaskJournal:
     root: Path
@@ -69,7 +76,8 @@ class TaskJournal:
         if path.exists():
             saved = load_artifact("task_journal", path)
             if saved["kind"] != "plan" or saved["data"] != plan:
-                raise InputError(f"resume identity differs from {path}; choose a fresh output directory")
+                raise InputError(f"resume identity differs from {path} in: {_differing(saved, plan)}; "
+                                 "choose a fresh output directory")
         else:
             if children_matching(root, "*"):
                 raise InputError(f"journal has cells but no plan: {root}")

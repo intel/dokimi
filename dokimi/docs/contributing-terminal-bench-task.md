@@ -308,7 +308,8 @@ this format spec is what the two sides share.
 
 For a task with a predeclared local Docker image ID (`sha256:` followed by 64 hex digits),
 add `--resume` to `dokimi tasks run` on the first invocation and each restart. Use the same
-output directory, harnesses, model, repeats, task contents, skills and network settings. A
+dokimi version and commit, output directory, harnesses, model, repeats, task contents, skills
+and network settings; a refused restart names the plan keys that differ. A
 completed numeric verdict, including zero, is reused. Interrupted and errored attempts stay
 in their own directories. A resumable Harbor verifier must write a valid reward file. A solver
 or verifier that hits its time budget scores zero and is reused. Under resume, Docker cleanup

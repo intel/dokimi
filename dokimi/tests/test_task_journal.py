@@ -66,8 +66,9 @@ def test_resume_after_two_rows_reuses_zero_and_one_without_replacing_evidence(su
         resumed.run()
 
 
-@pytest.mark.parametrize("changed", ["model", "network", "verifier", "skill", "routing"])
-def test_mismatched_plan_refused_before_execution(suite, tmp_path, monkeypatch, changed):
+@pytest.mark.parametrize(("changed", "key"), [("model", "model"), ("network", "network"), ("verifier", "tasks"),
+                                              ("skill", "harnesses"), ("routing", "routing"), ("commit", "commit")])
+def test_mismatched_plan_refused_before_execution(suite, tmp_path, monkeypatch, changed, key):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "config"))
     skill = tmp_path / "seed"
     skill.mkdir()
@@ -82,9 +83,12 @@ def test_mismatched_plan_refused_before_execution(suite, tmp_path, monkeypatch, 
         monkeypatch.setenv("AWS_REGION", "changed")
     elif changed == "verifier":
         (suite.tasks[0].tests_dir / "test.sh").write_text("exit 0")
+    elif changed == "commit":
+        stamp = task_journal.envelope("task_journal")
+        monkeypatch.setattr(task_journal, "envelope", lambda kind: {**stamp, "dokimi_commit": "other"})
     else:
         (skill / "tool.py").write_text("print(1)")
-    with pytest.raises(InputError, match="identity differs"):
+    with pytest.raises(InputError, match=f"identity differs from .* in: {key};"):
         TaskJournal.open(suite)
 
 
