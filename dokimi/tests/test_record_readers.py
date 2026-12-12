@@ -103,7 +103,7 @@ def test_question_panel_review_reads_the_questions_of_an_answers_file(tmp_path):
 
         def review_questions(self, questions, **_):
             seen.extend(questions)
-            return SimpleNamespace(summary={}, total=len(questions))
+            return SimpleNamespace(summary={}, total=len(questions), questions=[])
 
     args = argparse.Namespace(questions=str(path), product="lib", output=str(tmp_path / "out.json"),
                               model="m", provider="openai", reviewers=None, concurrency=1, limit=None,
