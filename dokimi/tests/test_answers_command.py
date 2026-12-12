@@ -9,12 +9,10 @@ its whole body, through ``ArmRunner`` (#228 step 6), without a model or a networ
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -25,22 +23,10 @@ from dokimi.defaults import ANSWERING_METHOD_VERSION, DEFAULT_RETRIEVAL_TOP_K
 # Imported before a test patches dokimi.mcp.factory: the command's import of it imports the pipeline, which binds
 # the factory's functions by name, so a first import under a patch would keep the fakes for later tests.
 from dokimi.orchestrator import arm_answering
-
-_real_load_questions = dokimi.questions.artifact.load_questions
-
-
+from tests.answers_command_helpers import _args, _Docs, _point_config, _stub_generate
 from tests.cli_refusal import refusal
 
-def _args(**overrides) -> argparse.Namespace:
-    base = dict(product="Lib", questions="q.json", top_k=None, model="gpt-x", provider="openai",
-                rerank_threshold=0.5, debug_retrieval=False, max_tokens=100, concurrency=1,
-                output=None, run_id=None, doc_source="context7", context7_id=None)
-    base.update(overrides)
-    return argparse.Namespace(**base)
-
-
-def _point_config(monkeypatch, path: Path) -> None:
-    monkeypatch.setattr("dokimi.config.runtime_config_path", lambda: path)
+_real_load_questions = dokimi.questions.artifact.load_questions
 
 
 def test_missing_config_is_empty(tmp_path, monkeypatch):
@@ -162,45 +148,8 @@ def test_output_path_precedence():
     assert answers._output_path(_args()) == Path("answers/Lib.json")
 
 
-class _Docs:
-    """A doc source with one chunk per query; keeps what each query asked for."""
-
-    def __init__(self):
-        self.asked = []
-
-    def get_library_docs(self, library_id, query, max_results, max_tokens=None):
-        self.asked.append({"library_id": library_id, "max_results": max_results, "max_tokens": max_tokens})
-        return [{"content": f"{query} Use parallel_for over a blocked_range.", "source": "docs/loop.md"}]
-
-
 def _read(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-QUESTIONS = [{"id": "q1", "question": "How do I split a loop?"},
-             {"id": "q2", "question": "How do I size a task arena?"}]
-
-
-def _stub_generate(monkeypatch, tmp_path, docs=None, questions=QUESTIONS) -> list:
-    """The command's inputs, its doc source and its model calls replaced; the answer calls it makes."""
-    import dokimi.eval.arm_runner
-    import dokimi.eval.reranker
-
-    _point_config(monkeypatch, tmp_path / "absent.yaml")
-    monkeypatch.setattr(dokimi.questions.artifact, "load_questions",
-                        lambda path: SimpleNamespace(questions=questions))
-    monkeypatch.setattr(dokimi.mcp.factory, "create_doc_source_client", lambda source: docs or _Docs())
-    monkeypatch.setattr(dokimi.mcp.factory, "resolve_library_id_for_product",
-                        lambda product, client, explicit_id=None: "/lib/id")
-    monkeypatch.setattr(dokimi.eval.reranker, "SENTENCE_TRANSFORMERS_AVAILABLE", False)
-    calls = []
-
-    def call(**kwargs):
-        calls.append(kwargs)
-        return f"answer {len(calls)}", {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}
-
-    monkeypatch.setattr(dokimi.eval.arm_runner, "llm_call_with_usage", call)
-    return calls
 
 
 @pytest.mark.parametrize("top_k, config_text, expected_top_k", [

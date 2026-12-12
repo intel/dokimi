@@ -4,36 +4,17 @@
 """``eval score pointwise`` stamps the eval artifact with the method version of the answers it judged."""
 
 import json
-from types import SimpleNamespace
 
 import pytest
 
 from dokimi.cli import build_parser
 from tests.cli_refusal import refusal
 
-GOOD = ('{"reasoning":"r","correctness":80,"completeness":80,"specificity":80,'
-        '"code_quality":80,"actionability":80,"aggregate":80}')
-
 ANSWERS = [{"question_id": "Q1", "question_text": "q", "question": "q",
             "with_docs": {"answer": "an answer", "doc_source": "x", "retrieved_docs": ["d"]},
             "without_docs": {"answer": "without docs"}}]
 
 JUDGE = ["--judge", "amazon-bedrock/us.anthropic.x"]
-
-
-@pytest.fixture
-def judge_calls(monkeypatch):
-    import litellm
-
-    sent = []
-
-    def completion(**kw):
-        sent.append(kw)
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=GOOD))],
-                               usage=None)
-
-    monkeypatch.setattr(litellm, "completion", completion)
-    return sent
 
 
 def _eval_score(tmp_path, answers_doc):

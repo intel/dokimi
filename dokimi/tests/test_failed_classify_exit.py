@@ -20,7 +20,7 @@ from dokimi.novelty.atoms import Atom
 from dokimi.novelty.batching import ask_in_batches
 from dokimi.novelty.classify import ClassifyReport, detect_conflicts, judge_value
 from dokimi.novelty.client import LLMClient, SpendCapReached
-from tests.test_failed_call_exit import Unforeseen, _analyze_argv, _respond, _run
+from tests.failed_call_helpers import Unforeseen, _analyze_argv, _respond, _run
 
 BROKEN = Unforeseen("the provider broke")
 VALUE = "For each numbered statement, judge how it functions"
