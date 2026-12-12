@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 from pathlib import Path
@@ -290,6 +291,7 @@ def test_candidate_allows_existing_bad_examples_and_counts_normalized_lines():
 @pytest.mark.parametrize("result,error", [
     (process.Completed(("python",), 1), "worker failed"),
     (process.Completed(("python",), 0, b"html"), "invalid response"),
+    (process.Completed(("python",), 0, b"[" * 200_000), "invalid response"),
     (process.Completed(("python",), 0, b"[]"), "incompatible response"),
     (process.Completed(("python",), 0, b'{"error": "install the package"}'), "install the package"),
 ])
@@ -352,6 +354,12 @@ def test_worker_rejects_an_incompatible_version_and_missing_dependencies(monkeyp
     monkeypatch.setattr(skillopt_worker.json, "load", lambda stream: {})
     skillopt_worker.main()
     assert json.loads(capsys.readouterr().out) == {"error": "Install SkillOpt and its dependencies in --skillopt-python"}
+
+
+def test_worker_refuses_a_deeply_nested_request(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "stdin", io.StringIO("[" * 200_000))
+    skillopt_worker.main()
+    assert json.loads(capsys.readouterr().out) == {"error": "SkillOpt request is nested too deeply"}
 
 
 HOLDOUT_REFERENCE = "The benchmark reference is longer than eight words and short enough to fit the grading fixture."

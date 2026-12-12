@@ -67,6 +67,8 @@ def main() -> None:
     with redirect_stdout(sys.stderr):
         try:
             output = reflect(json.load(sys.stdin))
+        except RecursionError:
+            output = {"error": "SkillOpt request is nested too deeply"}
         except ModuleNotFoundError:
             output = {"error": "Install SkillOpt and its dependencies in --skillopt-python"}
     print(json.dumps(output))
