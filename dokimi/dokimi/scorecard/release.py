@@ -11,7 +11,9 @@ import re
 import sys
 import sysconfig
 import tempfile
-from dataclasses import replace
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 from typing import Any, Callable
@@ -19,8 +21,9 @@ from urllib.parse import quote
 
 from dokimi import process
 from dokimi.agent_run.checker import SYSTEM_ENV, venv_bin
+from dokimi.files import InputError
 
-from .release_sources import EvidenceError, fenced_block, is_html_document, page_lead, read_source
+from .release_sources import EvidenceError, fenced_block, is_html_document, page_lead, read_source, source_url
 
 _ENV_ERROR = re.compile(
     r"proxy\s*error|connecttimeout|connection (?:refused|timed out|broken)|certificate verify failed|"
@@ -67,16 +70,7 @@ if (-not $?) { exit 1 }
 
 
 def checks(spec: dict[str, Any], base: Path, *, runner: process.Runner = process.run) -> dict[str, Any]:
-    items = []
-    if setup := spec.get("quickstart"):
-        items.append(_record(1, "install and quickstart as pasted", lambda: _install(setup, base, runner)))
-    items.extend(_retirements(spec.get("retirements"), base, runner))
-    for item in spec.get("listings", []):
-        items.append(_record(3, item["id"], partial(_listing, item, base)))
-    for item in spec.get("pages", []):
-        items.append(_record(4, item["id"], partial(_page, item, base)))
-    for name, path in spec.get("docs_files", {}).items():
-        items.append(_record(4, name, partial(_text_file, path, base)))
+    items = [item.record() for item in _items(spec, base, runner)]
     for missing in ("pages", "docs_files"):
         if not spec.get(missing):
             items.append({"action": 4, "item": missing, "status": "INCONCLUSIVE", "reason": "no items declared"})
@@ -84,22 +78,70 @@ def checks(spec: dict[str, Any], base: Path, *, runner: process.Runner = process
         if not any(row["action"] == action for row in items):
             items.append({"action": action, "item": "release evidence", "status": "INCONCLUSIVE", "reason": "no items declared"})
     return {"product": spec["product"], "profile": spec["profile"], "items": items,
+            "observed_at": datetime.now(timezone.utc).isoformat(),
             "actions": {str(action): _status([r for r in items if r["action"] == action]) for action in range(1, 5)}}
+
+
+def check_item(spec: dict, base: Path, action: int, item: str, *, runner: process.Runner = process.run) -> dict:
+    selected = [candidate for candidate in _items(spec, base, runner) if (candidate.action, candidate.name) == (action, item)]
+    if len(selected) != 1:
+        raise InputError("release specification must contain exactly one matching item")
+    return selected[0].record()
+
+
+def _items(spec: dict, base: Path, runner: process.Runner) -> Iterator[_ReleaseItem]:
+    if setup := spec.get("quickstart"):
+        yield _ReleaseItem(1, "install and quickstart as pasted", partial(_install, setup, base, runner),
+                           setup["install"]["source"])
+    if spec.get("retirements") == []:
+        yield _ReleaseItem(2, "retirement list", None)
+    for item in spec.get("retirements", []):
+        package = item["package"]
+        yield _ReleaseItem(2, f"{package} PyPI status", partial(_pypi_status, item, base), _pypi_status_source(item))
+        for name in ("readme", "docs"):
+            yield _ReleaseItem(2, f"{package} {name} banner", partial(_banner, item, name, base), item[name])
+        yield _ReleaseItem(2, f"{package} import warning", partial(_warning, item, runner))
+    for item in spec.get("listings", []):
+        yield _ReleaseItem(3, item["id"], partial(_listing, item, base), item["source"])
+    for item in spec.get("pages", []):
+        yield _ReleaseItem(4, item["id"], partial(_page, item, base), item["source"])
+    for name, path in spec.get("docs_files", {}).items():
+        yield _ReleaseItem(4, name, partial(_text_file, path, base), path)
+
+
+@dataclass(frozen=True)
+class _ReleaseItem:
+    action: int
+    name: str
+    execute: Callable[[], None] | None
+    source: str | None = None
+
+    def record(self) -> dict[str, Any]:
+        row: dict[str, Any] = {"action": self.action, "item": self.name}
+        if self.source:
+            try:
+                source_url(self.source)  # Do not copy invalid or credential-bearing URLs.
+            except EvidenceError:
+                pass
+            else:
+                row["location"] = self.source
+        if self.execute is None:
+            return {**row, "status": "PASS", "reason": "no retirements declared"}
+        try:
+            self.execute()
+        except EvidenceError as exc:
+            if exc.location:
+                row["location"] = exc.location
+            if exc.http_status is not None:
+                row["http_status"] = exc.http_status
+            return {**row, "status": exc.status, "reason": str(exc)}
+        except OSError:
+            return {**row, "status": "INCONCLUSIVE", "reason": "could not launch or prepare check"}
+        return {**row, "status": "PASS"}
 
 
 def _status(items: list[dict[str, Any]]) -> str:
     return next((status for status in ("FAIL", "INCONCLUSIVE", "PASS") if any(r["status"] == status for r in items)), "INCONCLUSIVE")
-
-
-def _record(action: int, item: str, execute: Callable[[], None]) -> dict[str, Any]:
-    row: dict[str, Any] = {"action": action, "item": item}
-    try:
-        execute()
-    except EvidenceError as exc:
-        return {**row, "status": exc.status, "reason": str(exc)}
-    except OSError:
-        return {**row, "status": "INCONCLUSIVE", "reason": "could not launch or prepare check"}
-    return {**row, "status": "PASS"}
 
 
 def _install(spec: dict[str, Any], base: Path, runner: process.Runner) -> None:
@@ -213,22 +255,12 @@ def _require_success(result: process.Completed, name: str, *, infer_environment:
     raise EvidenceError("FAIL", f"{name} exited {result.returncode}")
 
 
-def _retirements(records: list[dict[str, Any]] | None, base: Path, runner: process.Runner) -> list[dict[str, Any]]:
-    if records == []:
-        return [{"action": 2, "item": "retirement list", "status": "PASS", "reason": "no retirements declared"}]
-    items = []
-    for item in records or []:
-        package = item["package"]
-        items.append(_record(2, f"{package} PyPI status", partial(_pypi_status, item, base)))
-        for name in ("readme", "docs"):
-            items.append(_record(2, f"{package} {name} banner", partial(_banner, item, name, base)))
-        items.append(_record(2, f"{package} import warning", partial(_warning, item, runner)))
-    return items
+def _pypi_status_source(item: dict[str, Any]) -> str:
+    return item.get("simple_api") or f"https://pypi.org/simple/{quote(item['package'], safe='')}/"
 
 
 def _pypi_status(item: dict[str, Any], base: Path) -> None:
-    url = item.get("simple_api") or f"https://pypi.org/simple/{quote(item['package'], safe='')}/"
-    data = _json(read_source(url, base, accept="application/vnd.pypi.simple.v1+json"))
+    data = _json(read_source(_pypi_status_source(item), base, accept="application/vnd.pypi.simple.v1+json"))
     status = data.get("project-status", {})
     if not isinstance(status, dict) or status.get("status") not in ("archived", "deprecated"):
         raise EvidenceError("FAIL", "PyPI has no archived or deprecated project status")

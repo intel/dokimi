@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/findings.v1.json",
+  "title": "AI-Ready findings report",
+  "type": "object",
+  "required": ["schema_version", "product", "profile", "component", "findings"],
+  "properties": {
+    "schema_version": {"const": "findings.v1"},
+    "run_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])", "description": "The envelope: the id of the run that saved this file (dokimi.artifacts.run_id). Absent from files saved before the envelope."},
+    "dokimi_version": {"type": "string", "minLength": 1, "description": "The envelope: the dokimi version that saved this file. Absent from files saved before the envelope."},
+    "dokimi_commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}(?![\\s\\S])", "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."},
+    "product": {"$ref": "#/$defs/text"},
+    "profile": {"$ref": "#/$defs/text"},
+    "component": {"type": ["string", "null"]},
+    "findings": {"type": "array", "items": {"$ref": "#/$defs/finding"}}
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "texts": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+    "argv": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}},
+    "scope": {
+      "type": "object",
+      "required": ["affected", "total", "sessions", "profiles", "agents"],
+      "properties": {
+        "affected": {"type": "integer", "minimum": 0},
+        "total": {"type": "integer", "minimum": 0},
+        "sessions": {"$ref": "#/$defs/texts"},
+        "profiles": {"$ref": "#/$defs/texts"},
+        "agents": {"$ref": "#/$defs/texts"}
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "required": ["checker", "checked", "transcripts"],
+      "properties": {
+        "checker": {"$ref": "#/$defs/text"},
+        "checked": {"type": "string", "format": "date"},
+        "transcripts": {"$ref": "#/$defs/texts", "maxItems": 3}
+      }
+    },
+    "finding": {
+      "type": "object",
+      "required": ["id", "signature", "action", "level", "type", "severity", "symptom", "location", "cause", "scope", "evidence",
+                   "repro", "fix", "done_when", "retest", "owner", "status", "trend", "badge_effect"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^F-[0-9A-F]{12}$"},
+        "signature": {"$ref": "#/$defs/text"},
+        "action": {"type": "integer", "minimum": 1, "maximum": 12},
+        "level": {"type": "integer", "minimum": 1, "maximum": 6},
+        "type": {"enum": ["code/package", "agent behaviour", "docs/listing", "AI answer", "harness", "environment"]},
+        "severity": {"enum": ["blocker", "major", "minor"]},
+        "symptom": {"$ref": "#/$defs/text"},
+        "location": {"$ref": "#/$defs/text"},
+        "cause": {"$ref": "#/$defs/text"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "evidence": {"$ref": "#/$defs/evidence"},
+        "repro": {"anyOf": [{"$ref": "#/$defs/argv"}, {"type": "null"}]},
+        "fix": {"$ref": "#/$defs/text"},
+        "done_when": {"$ref": "#/$defs/text"},
+        "retest": {"anyOf": [{"$ref": "#/$defs/argv"}, {"type": "null"}]},
+        "owner": {"$ref": "#/$defs/text"},
+        "status": {"enum": ["new", "open", "fixed", "verified", "regressed"]},
+        "trend": {"enum": ["new", "repeated", "fixed", "regressed"]},
+        "observed": {"type": "boolean"},
+        "badge_effect": {"$ref": "#/$defs/text"},
+        "agent_step": {"$ref": "#/$defs/text"},
+        "current_text": {"$ref": "#/$defs/text"},
+        "expected_text": {"$ref": "#/$defs/text"},
+        "selector": {
+          "oneOf": [
+            {"type": "object", "required": ["kind", "task", "arm", "check"],
+             "properties": {"kind": {"const": "agent_run"}, "task": {"$ref": "#/$defs/text"},
+                            "arm": {"$ref": "#/$defs/text"}, "check": {"$ref": "#/$defs/text"}}},
+            {"type": "object", "required": ["kind", "action", "item", "inconclusive"],
+             "properties": {"kind": {"const": "release_check"}, "action": {"type": "integer", "minimum": 1, "maximum": 4},
+                            "item": {"$ref": "#/$defs/text"}, "inconclusive": {"type": "boolean"}}},
+            {"type": "object", "required": ["kind", "question", "mode", "check"],
+             "properties": {"kind": {"const": "choice_scan"}, "question": {"$ref": "#/$defs/text"}, "mode": {"enum": ["training", "web"]},
+                            "check": {"enum": ["recall", "rank", "current", "no_retired", "citation", "coverage", "plan", "inconclusive"]},
+                            "page": {"$ref": "#/$defs/text"}},
+             "if": {"properties": {"check": {"const": "citation"}}}, "then": {"required": ["page"]}}
+          ]
+        },
+        "retest_cells": {"$ref": "#/$defs/texts"},
+        "answer": {
+          "type": "object",
+          "required": ["question", "phrasing", "model", "text", "citations", "competitors", "intel_page"],
+          "properties": {
+            "question": {"$ref": "#/$defs/text"},
+            "phrasing": {"$ref": "#/$defs/text"},
+            "model": {"$ref": "#/$defs/text"},
+            "text": {"$ref": "#/$defs/text"},
+            "citations": {"$ref": "#/$defs/texts"},
+            "competitors": {"$ref": "#/$defs/texts"},
+            "intel_page": {"$ref": "#/$defs/text"}
+          }
+        }
+      },
+      "allOf": [
+        {"if": {"anyOf": [{"properties": {"repro": {"type": "null"}}}, {"properties": {"retest": {"type": "null"}}}]},
+         "then": {"required": ["selector"]}}
+      ]
+    }
+  }
+}

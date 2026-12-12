@@ -10,12 +10,15 @@ import math
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from dokimi import cli_flags, cli_output
 from dokimi.artifacts import save_artifact, stamp
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.files import InputError
+
+if TYPE_CHECKING:
+    from dokimi.harnesses.tasks import TaskSpec
 
 
 def _live_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -71,21 +74,27 @@ def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
             sys.exit(EXIT_INCONCLUSIVE)
 
 
-def _run(args: argparse.Namespace) -> None:
-    from dokimi.agent_run.adapters import Route
-    from dokimi.agent_run.helpers import Helper
-    from dokimi.agent_run.runner import Agent, Run
+def _load_tasks(path: Path) -> list[TaskSpec]:
     from dokimi.harnesses.tasks import discover_tasks, is_task_dir, load_task
 
-    if not args.tasks.is_dir():
+    if not path.is_dir():
         raise InputError("--tasks must name a task directory or catalog")
-    path = args.tasks.resolve()
+    path = path.resolve()
     try:
         tasks = [load_task(path)] if is_task_dir(path) else discover_tasks(path)
     except (OSError, ValueError):
         raise InputError("cannot load executable tasks from --tasks") from None
     if not tasks:
         raise InputError("no executable tasks under --tasks")
+    return tasks
+
+
+def _run(args: argparse.Namespace) -> None:
+    from dokimi.agent_run.adapters import Route
+    from dokimi.agent_run.helpers import Helper
+    from dokimi.agent_run.runner import Agent, Run
+
+    tasks = _load_tasks(args.tasks)
     agents = [Agent(*entry) for entry in args.agent]
     if len(set(agents)) != len(agents):
         raise InputError("each agent and model pair can be selected once")

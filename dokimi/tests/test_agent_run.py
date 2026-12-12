@@ -96,6 +96,23 @@ def test_checker_decides_even_when_both_agents_claim_success(tmp_path, monkeypat
     assert "test-route-credential" not in (output / data["sessions"][0]["transcript"]).read_text()
 
 
+@pytest.mark.parametrize(("task", "agent", "repeat", "arm"), [
+    ("unplanned-task", Agent("codex", "m"), 1, "base"),
+    ("first-result", Agent("codex", "different-model"), 1, "base"),
+    ("first-result", Agent("codex", "m"), 0, "base"),
+    ("first-result", Agent("codex", "m"), 2, "base"),
+    ("first-result", Agent("codex", "m"), 1, "unplanned-helper"),
+])
+def test_selected_agent_run_refuses_cells_outside_plan(tmp_path, task, agent, repeat, arm):
+    """The AI-Ready recheck contract limits a retest to recorded cells."""
+    output = tmp_path / "runs"
+    run = Run([_task(tmp_path / "tasks")], [Agent("codex", "m")],
+              Route("litellm", None, "LITELLM_KEY"), "host", 1, output)
+    with pytest.raises(InputError, match="selected sessions must be distinct cells in the run plan"):
+        run.execute(cells=((task, agent, repeat, arm),))
+    assert not output.exists()
+
+
 def test_codex_connection_error_is_inconclusive_and_never_scored(tmp_path, monkeypatch):
     monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
 

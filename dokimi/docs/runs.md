@@ -20,6 +20,8 @@ static pass does not establish a skill's runtime outcome.
 AI-Ready agent evidence (`agent_run.v1`) lists the session models and, for
 archived replays, the product profile. `runs show` counts sessions and Usage
 rows, including historical Usage rows when the replay supplies them.
+Use `runs list --kind findings` to find AI-Ready findings reports (`findings.v1`)
+by component or product. `runs show` counts the findings in the report.
 
 Memory recall recordings (`memory_probe.v1`) list the recorded model and the
 number of matched trials. See [Agent memory](memory.md#compare-recall-after-dream).

@@ -122,6 +122,7 @@ FIELDS: dict[str, KindFields] = {
     "memory_probe": KindFields(model=("model",), counts=("trials",)),
     "opportunities": KindFields(subject=("items[].target",), counts=("inputs", "items")),
     "ai_ready_scorecard": KindFields(subject=("component", "product"), time=("observed_at",), counts=("actions", "fixes")),
+    "findings": KindFields(subject=("component", "product"), counts=("findings",)),
 }
 
 #: Every schema_version an artifact may carry (current and superseded) -> its kind.

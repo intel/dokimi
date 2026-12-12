@@ -79,6 +79,7 @@ ROOTS: tuple[Root, ...] = (
     Root("subjects", "The loop"),
     Root("tasks", "The loop"),
     Root("agent", "The loop"),
+    Root("recheck", "The loop"),
     Root("explore", "The loop"),
     Root("catalog", "Subjects"),
     Root("release", "Subjects"),
@@ -157,6 +158,9 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("scan", "review"), FREE),
     Leaf(("scan", "replay"), FREE),
     Leaf(("scorecard", "build"), FREE),
+    Leaf(("scorecard", "export-findings"), FREE),
+    Leaf(("scorecard", "findings"), FREE),
+    Leaf(("recheck",), PAID),
     Leaf(("repo", "inspect"), FREE),
     Leaf(("repo", "fetch"), FREE),
     Leaf(("repo", "reach"), PAID),
@@ -554,7 +558,6 @@ def moved_argv(
 ) -> list[str] | None:
     """The argv a tombstone rewrites ``argv`` to, or None when no tombstone matches its start.
 
-    An alias typed on the command line (``product`` for ``library``) matches the root's tombstones.
     A path that is itself a live leaf under the old prefix is not a tombstone: ``eval score
     pointwise`` is live even though ``eval score`` moved there.
     """
@@ -736,8 +739,7 @@ def _resolve(path: tuple[str, ...]) -> tuple[str, ...] | None:
     """``path`` with its first word resolved from an alias to its root; None if no root has it."""
     if not path:
         return None
-    heads = {name: root.name for root in ROOTS for name in (root.name, *root.aliases)}
-    head = heads.get(path[0])
+    head = next((root.name for root in ROOTS if path[0] in (root.name, *root.aliases)), None)
     return None if head is None else (head, *path[1:])
 
 

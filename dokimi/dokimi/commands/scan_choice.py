@@ -43,22 +43,15 @@ def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str, *, spend
 
 def _choice(args: argparse.Namespace) -> None:
     from dokimi.mcp.context7 import index_observation, index_path
-    from dokimi.scorecard.choice import Scan
-    from dokimi.scorecard.web import check_route
+    from dokimi.scorecard.choice import Scan, model_route
 
     key = _input_artifact("answer_key", args.answer_key)
     notes = _notes(args.notes)
     if not args.dry_run:
         _check_output(args.out, [p for p in (args.answer_key, args.notes) if p is not None])
-    routes = args.web_route or []
-    web = dict(routes)
-    if len(web) != len(routes):
-        raise InputError("repeat --web-route only for different providers")
-    web_keys = _web_keys(web, args.web_key_env or [])
-    for url in web.values():
-        check_route(url)
+    web, web_keys = _web_config(args.web_route or [], args.web_key_env or [])
     models = list(dict.fromkeys(args.model))
-    if _model_route(args.judge) in {_model_route(pair) for pair in models}:
+    if model_route(*args.judge) in {model_route(*pair) for pair in models}:
         raise InputError("use a different provider/model for the Choice judge")
     index = index_path(args.context7_index) if args.context7_index else None
     args.mode = list(dict.fromkeys(args.mode or ["training", "web"]))
@@ -78,6 +71,17 @@ def _choice(args: argparse.Namespace) -> None:
     _publish(args, data, "scan choice", spend=spend)
 
 
+def _web_config(routes: list[tuple[str, str]], key_envs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
+    from dokimi.scorecard.web import check_route
+
+    web = dict(routes)
+    if len(web) != len(routes):
+        raise InputError("repeat --web-route only for different providers")
+    for url in web.values():
+        check_route(url)
+    return web, _web_keys(web, key_envs)
+
+
 def _web_keys(routes: dict[str, str], values: list[str]) -> dict[str, str]:
     if len(routes) == 1 and len(values) == 1 and "=" not in values[0] and values[0]:
         return {next(iter(routes)): values[0]}
@@ -93,23 +97,6 @@ def _web_keys(routes: dict[str, str], values: list[str]) -> dict[str, str]:
     elif missing:
         raise InputError(f"set --web-key-env PROVIDER=ENV for {', '.join(sorted(missing - {'openai'}))}")
     return keys
-
-
-def _model_route(pair: tuple[str, str]) -> str:
-    from dokimi.llm import resolve_model
-    from dokimi.llm_cli import backend
-    from dokimi.llm_providers import canonical_provider, check_caller_provider
-
-    provider, model = pair
-    try:
-        check_caller_provider(provider)
-    except ValueError as exc:
-        raise InputError(str(exc)) from exc
-    if backend(provider):
-        return f"{provider}/{model}"
-    route = resolve_model(model, canonical_provider(provider))
-    # LiteLLM may leave recognized OpenAI names bare or accept an explicit openai/ prefix.
-    return route if "/" in route else f"openai/{route}"
 
 
 def _check_output(out: Path | None, sources: list[Path]) -> None:
