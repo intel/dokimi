@@ -614,3 +614,26 @@ def test_skill_coverage_json_names_the_call_limit(tmp_path, monkeypatch, capsys,
     assert doc["status"] == "budget_stopped"
     assert doc["limits"] == [{"code": "max_calls", "text": doc["reason"]}]
     assert "--max-calls" in doc["reason"]
+
+def test_personas_malformed_reply_json_keeps_the_call_cost(monkeypatch, tmp_path, capsys):
+    reply = _invoke_personas(monkeypatch, tmp_path, capsys, "-c", "x", "--json", _persona_client("no json"))
+    out = reply.out
+    code = reply.code
+    assert code == 1 and out["status"] == "error"
+    assert "was unusable" in out["error"]
+    assert out["cost"]["calls"] == 1
+    assert out["cost"]["spent_usd"] > 0
+    assert not (tmp_path / "p.json").exists()
+
+
+def test_personas_transport_failure_json_reports_no_calls(monkeypatch, tmp_path, capsys):
+    def _broken(*a, **k):
+        raise generator_mod.ModelCallFailed("down")
+
+    reply = _invoke_personas(monkeypatch, tmp_path, capsys, "--json", _broken)
+    out = reply.out
+    code = reply.code
+    assert code == 1 and out["status"] == "error"
+    assert out["cost"]["calls"] == 0
+    assert out["cost"]["estimate_kind"] is None and out["cost"]["spent_usd"] == 0.0
+    assert not (tmp_path / "p.json").exists()
