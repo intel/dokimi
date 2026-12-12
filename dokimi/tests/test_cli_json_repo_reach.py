@@ -189,12 +189,38 @@ def test_reach_from_a_saved_probe_with_an_errored_scenario_json_exits_1(monkeypa
     assert code == 1 and doc["status"] == "failed" and doc["reason"] == "1 scenario(s) errored"
 
 
-def test_reach_receipt_json_names_the_receipt_file_under_artifacts(monkeypatch, capsys, tmp_path, reach_run):
+def _receipt_printed_to_stdout(monkeypatch) -> None:
+    """The receipt printer, as the real one prints: JSON on stdout. Under --json that must go to stderr."""
     import dokimi.commands.repo_reach as repo_reach
 
-    monkeypatch.setattr(repo_reach, "_print_reach_output", lambda *a, **k: None)  # the receipt itself is not this test's
+    monkeypatch.setattr(repo_reach, "_print_receipt", lambda tree, profile, payload, out_dir: print('{"receipt": 1}'))
+
+
+def test_reach_receipt_json_keeps_the_receipt_off_stdout_and_names_its_file(monkeypatch, capsys, tmp_path, reach_run):
+    _receipt_printed_to_stdout(monkeypatch)
     out = tmp_path / "o"
     code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--out-dir", str(out), "--format", "receipt", "--json"))
 
-    assert code == 0
+    assert code == 0 and doc["data"]["schema_version"] == "guidance_reach.v1"
     assert doc["artifacts"] == {"out": str(out / "reach.json"), "receipt": str(out / "effective_instructions.json")}
+
+
+def test_reach_from_a_saved_probe_with_a_receipt_json_names_the_receipt_beside_it(monkeypatch, capsys, tmp_path,
+                                                                                  reach_run):
+    import dokimi.repos.reach as reach
+    import dokimi.repos.receipt as receipt
+
+    saved = {**_probe_payload(), "schema_version": "guidance_reach.v1"}
+    monkeypatch.setattr(reach, "load_reach", lambda path: saved)
+    monkeypatch.setattr(reach, "saved_gaps", lambda payload, fmt: [])
+    monkeypatch.setattr(receipt, "check_saved_reach", lambda *a, **k: None)
+    monkeypatch.setattr(receipt, "check_receipt_provenance", lambda *a, **k: None)
+    monkeypatch.setattr(receipt, "check_saved_guidance", lambda *a, **k: None)
+    _receipt_printed_to_stdout(monkeypatch)
+    saved_file = tmp_path / "saved" / "reach.json"
+    code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--from", str(saved_file), "--format", "receipt", "--json",
+                                                 probe=False))
+
+    assert code == 0 and doc["status"] == "complete" and doc["data"]["scenarios"][0]["id"] == "root"
+    assert doc["artifacts"] == {"receipt": str(saved_file.parent / "effective_instructions.json")}
+    assert reach_run["calls"] == 0

@@ -121,6 +121,17 @@ def test_skill_reach_a_failed_run_json_exits_1_with_the_reason(monkeypatch, caps
     assert doc["data"] is None and doc["cost"]["priced"] is None
 
 
+def test_skill_reach_a_sign_in_refused_before_any_call_json_is_no_credentials(monkeypatch, capsys, skill_run):
+    from dokimi.repos.sign_in import NotSignedIn
+
+    skill_run["raise"] = NotSignedIn("authentication required")  # no preflight call was made
+    code, doc = _cli(monkeypatch, capsys, *SKILL_REACH, "--json")
+
+    assert code == 2 and doc["error"]["message"] == "authentication required"
+    _assert_help_next(doc, ["repo", "skill-reach"], code="no_credentials")
+    assert doc["cost"]["calls"] == 0 and doc["cost"]["spent_usd"] == 0.0
+
+
 @pytest.mark.parametrize("preflight_cost", [0.03, None])
 def test_skill_reach_rejected_sign_in_json_keeps_the_preflight_cost(monkeypatch, capsys, skill_run, preflight_cost):
     from dokimi.repos.sign_in import NotSignedIn

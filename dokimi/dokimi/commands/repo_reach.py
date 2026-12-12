@@ -9,6 +9,7 @@ The tree and manifest helpers stay in repo.py, which hands them in, so this modu
 from __future__ import annotations
 
 import argparse
+import contextlib
 import functools
 import json
 import sys
@@ -254,13 +255,14 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
     from dokimi import cli_output
 
     try:  # the harness runs, or with --dry-run every check before the first: a runtime failure
-        payload = run_reach(
-            tree=tree, manifest=manifest, profile=profile, model=args.model, out_dir=out_dir,
-            bin_path=args.bin, work_dir=Path(args.work_dir) if args.work_dir else None, kinds=kinds,
-            only=only, salt=args.salt, max_turns=args.max_turns, budget_usd=args.budget,
-            timeout_s=args.timeout, keep=args.keep, dry_run=args.dry_run, reps=args.reps,
-            approve_external_imports=args.approve_external_imports, confirm_surprises=args.confirm_surprises,
-        )
+        with cli_output.quiet_stdout() if args.json else contextlib.nullcontext():
+            payload = run_reach(
+                tree=tree, manifest=manifest, profile=profile, model=args.model, out_dir=out_dir,
+                bin_path=args.bin, work_dir=Path(args.work_dir) if args.work_dir else None, kinds=kinds,
+                only=only, salt=args.salt, max_turns=args.max_turns, budget_usd=args.budget,
+                timeout_s=args.timeout, keep=args.keep, dry_run=args.dry_run, reps=args.reps,
+                approve_external_imports=args.approve_external_imports, confirm_surprises=args.confirm_surprises,
+            )
     except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no scenario run
         raise InputError(str(exc)) from exc
     except (SourceError, ProfileError, ReachError) as exc:  # ProfileError: --bin cannot run its version command

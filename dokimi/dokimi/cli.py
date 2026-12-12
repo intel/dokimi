@@ -480,7 +480,8 @@ def main() -> None:
         args.func(args)
     except (InputError, llm_cli.SamplingError) as exc:  # bad input, not a bug: no traceback
         if _emits_cli_output(args) and not cli_output.printed():  # a leaf that printed its own document keeps it
-            _exit_with_document(args, getattr(exc, "error_code", "input"), str(exc) or type(exc).__name__)
+            code = exc.error_code if isinstance(exc, InputError) else "input"  # no_credentials for a sign-in
+            _exit_with_document(args, code, str(exc) or type(exc).__name__)
         print(f"Error: {exc}", file=sys.stderr)
         # 2 is the one code for bad input: 1 is the verdict of `eval judge validate` and of the
         # --strict gates, and a malformed file must not read as a failed gate.
