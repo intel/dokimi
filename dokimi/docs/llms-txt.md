@@ -11,6 +11,11 @@ SPDX-License-Identifier: Apache-2.0
 whether a tool fits the task and where to look next. `dokimi docs llms-txt` checks it
 statically. It makes no network or model call.
 
+The Dokimi site publishes its own [llms.txt](https://intel.github.io/dokimi/llms.txt).
+The site build copies the Markdown sources for guides and the generated CLI reference.
+A guide at `page/` has a `page.md` copy, and a section backed by `README.md` also has an
+`index.md` copy. Browse the rendered site for the API reference and links into the source repository.
+
 ```bash
 dokimi docs llms-txt site/llms.txt          # a file
 dokimi docs llms-txt site/                  # a directory with llms.txt at its top
