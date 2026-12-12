@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import pytest
-from test_cli_json_paid_3 import _cli
-from test_docker_task_md import _harbor
+from task_cli_helpers import _cli, _harbor
 
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 

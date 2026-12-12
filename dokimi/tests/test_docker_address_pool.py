@@ -12,7 +12,7 @@ from dokimi.artifacts import validate_artifact
 from dokimi.cli import build_parser
 from dokimi.process import reply
 from docker_cli_fake import DockerCLI
-from tests.test_docker_task_md import _harbor
+from task_cli_helpers import _harbor
 
 
 def _sweep(tmp_path, monkeypatch, capsys, message):
