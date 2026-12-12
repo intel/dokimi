@@ -6,12 +6,10 @@
 import hashlib
 import logging
 import json
-import math
 import time
 import threading
-from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Callable, List, Dict, Any, Iterable, Optional, Sequence
+from typing import Callable, List, Dict, Any, Optional, Sequence, Tuple
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -19,25 +17,22 @@ logger = logging.getLogger(__name__)
 from dokimi.artifacts import save_artifact
 from dokimi.eval.judge_sampling import check_judge_sampling
 from dokimi.llm import LLM, ChatModel, Invoker, check_caller_provider
-from dokimi.judged import judged_reply
+from dokimi.eval.grader import GraderUsage, grade, is_pinned, read_scores
 from dokimi.llm_cli import BACKENDS as CLI_BACKENDS
 from dokimi.llm import LANGCHAIN_AVAILABLE
 from dokimi.eval.diagnoser import diagnose
 from dokimi.eval.question_text import require_question_texts
 from dokimi.eval.ask_outcome import (
-    ANSWER, ASK, ASK_DIMS, ASK_JUDGE_PROMPT_SHA256, ASK_WEIGHTS, ask_weighted_aggregate,
-    render_ask_prompt,
+    ANSWER, ASK, ASK_DIMS, ASK_JUDGE_PROMPT_SHA256, ask_weighted_aggregate, render_ask_prompt,
 )
 from dokimi.records import (BASELINE, CONTEXT, NO_RETRIEVAL_SOURCES, Record, RecordLike, is_knowledge_run,
                             knowledge_only, records)
 from dokimi.defaults import ANSWERER_METHOD_VERSION, DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
-from dokimi.metrics.usage import UsageRecord
-from dokimi.spend import Spend
 # One calibration scale for both the single judge and the panel, so their
 # numbers mean the same thing and can be compared.
 from dokimi.eval.rubric import (
     NUMERIC_CLAIMS, NUMERIC_INSTRUCTION, NUMERIC_OUTPUT, SCORE_ANCHORS,
-    FORMAT_REMINDER, cap_for_wrong_figures,
+    cap_for_wrong_figures,
 )
 
 # The output format below uses N placeholders on purpose. Concrete example
@@ -291,12 +286,8 @@ class Judge:
         self.prompt_template = prompt_template
         self.judge_placeholder = judge_placeholder
         self.answers_method_version = answers_method_version
-        # The judge calls' tokens and dollars, written as judge_metrics (usage_metrics).
-        self._usage_lock = threading.Lock()
-        self._spend = Spend()
-        self._redrawn_judgements = 0
-        # The model names a CLI judge's aliases resolved to, for the judge record.
-        self._resolved_models: set = set()
+        # The judge calls' tokens and dollars (judge_metrics) and the model names a CLI judge's aliases resolved to.
+        self.usage = GraderUsage()
 
         sent_seed = check_judge_sampling(provider, model, temperature, seed)
         # A seed the route does not take is not sent: the judge runs unseeded, and its output says so.
@@ -334,6 +325,7 @@ class Judge:
         recs = records(answers, source="answers", kind="answers")
         # Before any judge call: refuse, do not grade against "".
         require_question_texts(r.raw for r in recs)
+        self.usage.reset()  # the artifact's judge_metrics are this batch's, not every earlier one's too
         n = len(recs)
         results: Dict[int, Dict] = {}
         lock = threading.Lock()
@@ -478,9 +470,9 @@ class Judge:
         return result
     
     # Dimensions for standard (no ground truth) evaluation
-    _STANDARD_DIMS = {"correctness", "completeness", "specificity", "code_quality", "actionability", "aggregate"}
+    _STANDARD_DIMS = ("correctness", "completeness", "specificity", "code_quality", "actionability", "aggregate")
     # Dimensions for grounded evaluation (adds factual_grounding)
-    _GROUNDED_DIMS = _STANDARD_DIMS | {"factual_grounding"}
+    _GROUNDED_DIMS = _STANDARD_DIMS + ("factual_grounding",)
 
     #: Aggregate weights. `specificity` is asked for and reported but carries no
     #: weight, because it does not measure what the aggregate is for. Over 239
@@ -500,29 +492,6 @@ class Judge:
     #: Grounded runs keep `factual_grounding` at the same weight as correctness —
     #: with an excerpt to check against, faithfulness to it *is* correctness.
     _GROUNDED_WEIGHTS = {**_STANDARD_WEIGHTS, "factual_grounding": 2.0}
-
-    @staticmethod
-    def _check_scores(scores: Dict[str, Any], dims: Iterable[str]) -> None:
-        """Make each of *dims* in *scores* a float on the 0-100 scale, in place.
-
-        A non-numeric value ("N/A", true, NaN, Infinity) is a formatting failure,
-        so it raises and the reply is re-drawn. A numeric string ("7") is read as
-        a number, and a finite number off the scale is clamped, as panel.py does.
-        Every score is stored as a float, so 80 and "80" end up the same.
-        """
-        for dim in dims:
-            value = scores[dim]
-            if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-                raise ValueError(f"Judge score {dim!r} is not a number: {value!r}")
-            try:
-                number = float(value)
-            except ValueError:
-                raise ValueError(f"Judge score {dim!r} is not a number: {value!r}") from None
-            except OverflowError:  # an integer literal past the float range
-                number = math.inf
-            if not math.isfinite(number):
-                raise ValueError(f"Judge score {dim!r} is not finite: {value!r}")
-            scores[dim] = min(max(number, 0.0), 100.0)
 
     @staticmethod
     def _compute_aggregate(scores: Dict[str, Any], weights: Dict[str, float]) -> float:
@@ -553,8 +522,6 @@ class Judge:
         ask rubric's hash, and an answer-mode call is not stamped at all, so its
         artifacts are the same as before the rubric existed.
         """
-        from dokimi.llm import extract_json_object
-
         if expected_outcome == ASK:
             return self._judge_ask(library_name, question, answer, context, draw=draw)
 
@@ -565,20 +532,12 @@ class Judge:
         required = self._GROUNDED_DIMS if grounded else self._STANDARD_DIMS
         weights = self._GROUNDED_WEIGHTS if grounded else self._STANDARD_WEIGHTS
 
-        # A malformed reply is a formatting failure, not a verdict: retry it, or the
-        # question loses its score. judged_reply redraws, replays and reprompts when pinned.
         def parse(raw: str) -> "tuple[Dict[str, Any], float]":
-            scores = extract_json_object(raw)
-            missing = required - scores.keys()
-            if missing:
-                raise ValueError(f"Missing keys in judge response: {missing}")
-            self._check_scores(scores, weights.keys() | {"specificity"})
+            scores = read_scores(raw, required, [*weights, "specificity"])
             cap_for_wrong_figures(scores)
             return scores, self._compute_aggregate(scores, weights)
 
-        (scores, aggregate), _ = judged_reply(
-            self._send_judge, prompt, parse, pinned=self.temperature is not None or self.seed is not None,
-            draw=draw, label="Judge response", reminder=FORMAT_REMINDER, on_redraw=self._note_redraw)
+        scores, aggregate = self._grade(prompt, parse, draw)
 
         # Python computes the aggregate on BOTH paths (the LLM sets aggregate=0
         # per instructions). Previously only the grounded path recomputed it and
@@ -593,15 +552,16 @@ class Judge:
 
         return scores
     
-    def _send_judge(self, text: str, *, draw: int, cache_if: Callable[[str], bool]) -> str:
-        """One judge call for ``judged_reply``: the response text, with its usage accumulated."""
-        response = self.llm.invoke(text, draw=draw, cache_if=cache_if)
-        self._accumulate_usage(getattr(response, "usage", None))
-        return response.content if hasattr(response, "content") else str(response)
+    def _grade(self, prompt: str, parse: Callable[[str], Any], draw: int) -> Any:
+        """*parse* of the first reply that parses (:func:`dokimi.eval.grader.grade`)."""
+        return grade(self._send_judge, prompt, parse, pinned=is_pinned(self.temperature, self.seed),
+                     usage=self.usage, label="Judge response", draw=draw)
 
-    def _note_redraw(self) -> None:
-        with self._usage_lock:
-            self._redrawn_judgements += 1
+    def _send_judge(self, text: str, *, draw: int, cache_if: Callable[[str], bool]) -> Tuple[str, Any]:
+        """One judge call: the response text and its usage."""
+        response = self.llm.invoke(text, draw=draw, cache_if=cache_if)
+        content = response.content if hasattr(response, "content") else str(response)
+        return content, getattr(response, "usage", None)
 
     def _judge_ask(self, library_name: str, question: str, answer: str, context: str,
                    *, draw: int = 0) -> Dict[str, Any]:
@@ -611,21 +571,12 @@ class Judge:
         question, which an excerpt of the answer would not change.
         """
         prompt = render_ask_prompt(question, answer, context, library_name)
-        required = set(ASK_DIMS)
 
         def parse(raw: str) -> "tuple[Dict[str, Any], float]":
-            from dokimi.llm import extract_json_object
-
-            scores = extract_json_object(raw)
-            missing = required - scores.keys()
-            if missing:
-                raise ValueError(f"Missing keys in judge response: {missing}")
-            self._check_scores(scores, ASK_WEIGHTS.keys())
+            scores = read_scores(raw, ASK_DIMS, ASK_DIMS)
             return scores, ask_weighted_aggregate(scores)
 
-        (scores, aggregate), _ = judged_reply(
-            self._send_judge, prompt, parse, pinned=self.temperature is not None or self.seed is not None,
-            draw=draw, label="Judge response", reminder=FORMAT_REMINDER, on_redraw=self._note_redraw)
+        scores, aggregate = self._grade(prompt, parse, draw)
         # Python computes the aggregate; the judge's own figure, if any, is replaced.
         scores["aggregate"] = aggregate
         scores["expected_outcome"] = ASK
@@ -660,29 +611,9 @@ class Judge:
             return "(No documentation retrieved)"
         return "\n".join(f"Doc {i+1}: {text}" for i, text in enumerate(docs))
     
-    def _accumulate_usage(self, usage) -> None:
-        """Count one judge call (thread-safe); a reply with no ``UsageRecord`` is a call with no price."""
-        row = usage if isinstance(usage, UsageRecord) else None
-        with self._usage_lock:
-            self._spend.add_call(row)
-            if row is not None:
-                self._resolved_models.update(n for n in row.resolved_model.split(",") if n)
-
     def usage_metrics(self) -> Dict[str, Any]:
-        """The ``judge_metrics`` block: the judge's calls, tokens and dollars, by :mod:`dokimi.spend`'s rule.
-
-        ``cost_usd`` is the priced calls' sum, with ``cost_known_calls`` of ``calls`` priced, and
-        ``null`` (not 0.0) when none was. A call replayed from the response cache is counted in
-        ``replayed_calls`` and adds no tokens and no dollars.
-        """
-        with self._usage_lock:
-            spend, redrawn = replace(self._spend), self._redrawn_judgements
-        return {
-            "calls": spend.calls, "replayed_calls": spend.replayed_calls,
-            "cost_known_calls": spend.priced_calls, "cost_usd": spend.known_usd,
-            "prompt_tokens": spend.prompt_tokens, "completion_tokens": spend.completion_tokens,
-            "total_tokens": spend.total_tokens, "redrawn_judgements": redrawn,
-        }
+        """The ``judge_metrics`` block: the judge's calls, tokens and dollars (:meth:`GraderUsage.metrics`)."""
+        return self.usage.metrics()
 
     def _build_evaluation_output(self, evaluations: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Build the serialisable output structure for a set of evaluations."""
@@ -698,8 +629,7 @@ class Judge:
             **({"judge_seed_requested": self.unsupported_seed, "judge_seed_status": "unsupported"}
                if self.unsupported_seed is not None else {}),
         }
-        with self._usage_lock:
-            resolved = sorted(self._resolved_models)
+        resolved = self.usage.resolved_models()
         if resolved:
             output["judge_resolved_models"] = resolved
         output["judge_metrics"] = self.usage_metrics()

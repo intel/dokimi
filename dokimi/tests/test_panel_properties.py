@@ -9,10 +9,10 @@ import json
 import random
 import sys
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import pytest
 
+from tests.panel_llm import panel_llm
 from dokimi import caching
 from dokimi.eval.panel import ROLE_WEIGHTS, SCORE_FIELDS, JudgeConfig, JudgePanel
 
@@ -49,7 +49,7 @@ def cache_dir(tmp_path, monkeypatch):
 
 
 def _vote(panel, raw):
-    with patch("dokimi.eval.panel.llm_call", return_value=raw) as m:
+    with panel_llm(return_value=raw) as m:
         return panel._call_judge(panel.judges[0], "q", "a", "lib", "ctx"), m
 
 
@@ -68,7 +68,7 @@ def test_fallback_keys_give_same_prompts_as_answers_v1_keys():
     seen = {}
     for name, (dk, qk) in {"v1": ("snippet", "question_text"), "alt": ("content", "question"), "alt2": ("content", "text")}.items():
         prompts = []
-        with patch("dokimi.eval.panel.llm_call",
+        with panel_llm(
                    side_effect=lambda p, _sink=prompts, **k: _sink.append(p) or _reply()):
             res = _panel().evaluate_answers([_record(dk, qk)], "lib")
         for r in res:
@@ -86,7 +86,7 @@ def test_role_order_does_not_change_aggregate():
 
     def run(roles):
         panel = JudgePanel(judges=[JudgeConfig(role=r, model=r, provider="openai") for r in roles])
-        with patch("dokimi.eval.panel.llm_call", side_effect=lambda p, **k: by_role[k["model"]]):
+        with panel_llm(side_effect=lambda p, **k: by_role[k["model"]]):
             return panel.evaluate("q", "a", "lib", "c")
 
     base = run(ROLES)
@@ -100,7 +100,7 @@ def test_role_failing_all_retries_is_excluded_not_averaged_in():
     """A role with only unparseable replies leaves the mean of the others untouched."""
     judges = [JudgeConfig(role=r, model="ok", provider="openai") for r in ROLES[:2]]
     judges.append(JudgeConfig(role=ROLES[2], model="bad", provider="openai"))
-    with patch("dokimi.eval.panel.llm_call",
+    with panel_llm(
                side_effect=lambda p, **k: "garbage" if k["model"] == "bad" else _reply()) as m:
         v = JudgePanel(judges=judges).evaluate("q", "a", "lib", "c")
     assert v.mean_aggregate == 70.0
@@ -118,7 +118,7 @@ def test_retry_draws_are_distinct_and_reminder_only_when_pinned(cfg, reminder):
         return "nope" if len(calls) < 3 else _reply()
 
     panel = _panel(ROLES[:1], **cfg)
-    with patch("dokimi.eval.panel.llm_call", side_effect=fake):
+    with panel_llm(side_effect=fake):
         v = _vote_real(panel)
     assert v.error is None and [d for _, d in calls] == [0, 1, 2]
     assert [("Reminder" in p) for p, _ in calls] == [False, reminder, reminder]

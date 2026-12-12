@@ -5,11 +5,12 @@
 
 The answerer's temperature was made settable first; the judge kept sampling at
 the provider default, so grading noise stayed uncontrollable. The judge reaches
-litellm through its own transport and a panel through ``llm_call``; both needed it.
+litellm through its own transport and a panel through ``llm_call_with_usage``; both needed it.
 """
 
 import pytest
 
+from tests.panel_llm import with_usage
 from dokimi import caching
 from dokimi.eval import Judge
 from dokimi.llm import LLM, Invoker
@@ -26,8 +27,8 @@ def test_the_judge_record_names_the_resolved_models_it_was_judged_by():
 
     j = Judge(model="sonnet", provider="claude-cli")
     assert "judge_resolved_models" not in j._build_evaluation_output([])
-    j._accumulate_usage(UsageRecord(resolved_model="claude-sonnet-5-5"))
-    j._accumulate_usage(UsageRecord(resolved_model="claude-sonnet-5-5"))
+    j.usage.add(UsageRecord(resolved_model="claude-sonnet-5-5"))
+    j.usage.add(UsageRecord(resolved_model="claude-sonnet-5-5"))
     assert j._build_evaluation_output([])["judge_resolved_models"] == ["claude-sonnet-5-5"]
 
 
@@ -39,7 +40,7 @@ def test_the_arms_judge_record_names_the_resolved_models_too():
 
     runner, j = ArmRunner([BaselineTreatment()]), Judge(model="opus", provider="claude-cli")
     assert "judge_resolved_models" not in runner.build_output("oneTBB", [], [], judge=j)
-    j._accumulate_usage(UsageRecord(resolved_model="claude-opus-5-5"))
+    j.usage.add(UsageRecord(resolved_model="claude-opus-5-5"))
     out = runner.build_output("oneTBB", [], [], judge=j)
     assert out["judge_resolved_models"] == ["claude-opus-5-5"]
 
@@ -117,7 +118,7 @@ def test_panel_forwards_per_role_sampling_to_the_call(monkeypatch):
         seen.append(kw)
         return _PANEL_PAYLOAD
 
-    monkeypatch.setattr(panel_mod, "llm_call", fake)
+    monkeypatch.setattr(panel_mod, "llm_call_with_usage", with_usage(fake))
     panel = JudgePanel(judges=[
         JudgeConfig(role="technical_expert", model="m", provider="openai",
                     temperature=0.0, seed=7),
@@ -141,7 +142,7 @@ def test_panel_omits_sampling_when_unset(monkeypatch):
         seen.append(kw)
         return _PANEL_PAYLOAD
 
-    monkeypatch.setattr(panel_mod, "llm_call", fake)
+    monkeypatch.setattr(panel_mod, "llm_call_with_usage", with_usage(fake))
     panel = JudgePanel(judges=[
         JudgeConfig(role="technical_expert", model="m", provider="openai"),
     ])
@@ -161,7 +162,7 @@ def test_panel_default_roster_carries_sampling(monkeypatch):
         seen.append(kw)
         return _PANEL_PAYLOAD
 
-    monkeypatch.setattr(panel_mod, "llm_call", fake)
+    monkeypatch.setattr(panel_mod, "llm_call_with_usage", with_usage(fake))
     panel = JudgePanel(default_model="m", default_provider="openai",
                        temperature=0.0)
     panel.score_answer(library_name="L", question="q", answer="a")

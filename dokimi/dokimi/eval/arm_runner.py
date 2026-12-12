@@ -755,7 +755,7 @@ class ArmRunner:
         # cost_summary so a full run's spend is auditable from one artifact).
         if judge is not None and hasattr(judge, "usage_metrics"):
             out["judge_metrics"] = judge.usage_metrics()
-            if resolved := sorted(getattr(judge, "_resolved_models", ())):
+            if resolved := (judge.usage.resolved_models() if hasattr(judge, "usage") else []):
                 out["judge_resolved_models"] = resolved
         return out
 

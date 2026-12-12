@@ -10,6 +10,7 @@ treating them as rival models reports that noise as a model ranking.
 
 import pytest
 
+from tests.panel_llm import with_usage
 from dokimi.files import InputError
 from dokimi.report.model_compare import (
     check_run_consistency,
@@ -168,7 +169,7 @@ def test_judge_panel_score_answer_matches_the_judge_contract(monkeypatch):
         '{"correctness": 80, "completeness": 70, "specificity": 60,'
         ' "code_quality": 90, "actionability": 50, "reasoning": "ok"}'
     )
-    monkeypatch.setattr(panel_mod, "llm_call", lambda *a, **k: payload)
+    monkeypatch.setattr(panel_mod, "llm_call_with_usage", with_usage(lambda *a, **k: payload))
 
     from dokimi.eval.panel import JudgeConfig
 

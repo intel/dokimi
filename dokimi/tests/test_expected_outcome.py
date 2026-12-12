@@ -11,12 +11,13 @@ clarifying question refuses such a record before any judge call.
 from __future__ import annotations
 
 import json
-import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from tests.panel_llm import with_usage
+from dokimi.eval.grader import GraderUsage
 from dokimi.artifacts import ArtifactValidationError, validate_artifact
 from dokimi.eval.ask_outcome import (
     ASK, ANSWER, ASK_JUDGE_PROMPT, ASK_JUDGE_PROMPT_SHA256, AskOutcomeError, outcome_fields, outcome_of,
@@ -70,17 +71,12 @@ class _FakeLLM:
 def _judge(reply):
     judge = Judge.__new__(Judge)
     judge.llm = _FakeLLM(reply)
-    from dokimi.spend import Spend
-
-    judge._spend = Spend()
     judge.temperature = judge.seed = judge.unsupported_seed = None
     judge.prompt_template = None
     judge.model, judge.provider = "fake-judge", "openai"
     judge.run_metadata, judge.answers_method_version, judge.judge_placeholder = {}, 2, False
     judge.prompt_sha256 = JUDGE_PROMPT_SHA256
-    judge._usage_lock, judge._redrawn_judgements = threading.Lock(), 0
-    judge._resolved_models = set()
-    judge._accumulate_usage = lambda usage: None
+    judge.usage = GraderUsage()
     return judge
 
 
@@ -300,7 +296,7 @@ def _panel(monkeypatch, reply):
         prompts.append(text)
         return reply
 
-    monkeypatch.setattr(panel_mod, "llm_call", fake_llm_call)
+    monkeypatch.setattr(panel_mod, "llm_call_with_usage", with_usage(fake_llm_call))
     panel = JudgePanel(judges=[JudgeConfig(role="technical_expert", model="m", provider="openai")])
     return panel, prompts
 

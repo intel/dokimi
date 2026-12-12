@@ -4,6 +4,7 @@
 """Tests for trust gate — 'Can we trust this run?' check."""
 import pytest
 
+from dokimi.eval.grader import GraderUsage
 from dokimi.gate.trust_gate import (
     evaluate_trust,
     format_trust_block,
@@ -164,7 +165,7 @@ class TestRetrievalHitRate:
             '"code_quality": 60, "actionability": 60, "aggregate": 0}'
         ))
         judge = Judge.__new__(Judge)
-        judge._accumulate_usage = lambda usage: None
+        judge.usage = GraderUsage()
         judge.temperature = judge.seed = None
         judge.llm = MagicMock()
         judge.llm.invoke.return_value = reply
