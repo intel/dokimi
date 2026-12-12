@@ -19,10 +19,18 @@ from pathlib import Path, PurePosixPath
 _GLOB_FINAL_STARS_FILES = sys.version_info >= (3, 13)
 
 
-def _listed(directory: Path) -> list[str]:
+def _is_dir(entry: os.DirEntry[str]) -> bool:
+    try:
+        return entry.is_dir(follow_symlinks=False)
+    except OSError:
+        return False
+
+
+def _entries(directory: Path) -> list[tuple[str, bool]]:
+    """The names in ``directory``, each with whether it is a directory as the listing gives the kind where the filesystem supplies it."""
     try:
         with os.scandir(directory) as it:
-            return [entry.name for entry in it]
+            return [(entry.name, _is_dir(entry)) for entry in it]
     except (FileNotFoundError, NotADirectoryError):
         return []
     except OSError as exc:
@@ -34,8 +42,7 @@ def _directories(base: Path) -> list[Path]:
     found, todo = [], [base] if base.is_dir() else []
     while todo:
         found.append(todo.pop())
-        todo += [child for child in (found[-1] / name for name in _listed(found[-1]))
-                 if not child.is_symlink() and child.is_dir()]
+        todo += [found[-1] / name for name, is_dir in _entries(found[-1]) if is_dir]
     return found
 
 
@@ -55,9 +62,9 @@ def matches(root: Path, pattern: str) -> list[Path]:
             directories = _directories(base)
             todo += [(d, parts[1:]) for d in directories]
             if len(parts) == 1 and _GLOB_FINAL_STARS_FILES and not pattern.endswith("/"):
-                todo += [(d / name, ()) for d in directories for name in _listed(d)]
+                todo += [(d / name, ()) for d in directories for name, _ in _entries(d)]
         elif any(c in parts[0] for c in "*?["):
-            todo += [(base / name, parts[1:]) for name in _listed(base) if fnmatch.fnmatchcase(name, parts[0])]
+            todo += [(base / name, parts[1:]) for name, _ in _entries(base) if fnmatch.fnmatchcase(name, parts[0])]
         else:
             todo.append((base / parts[0], parts[1:]))
     return sorted(p for p in found if p.is_dir()) if pattern.endswith("/") else sorted(found)
