@@ -14,6 +14,7 @@ constants below; ``test_cli_fault_contract.py`` fails when one no longer names a
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import logging
 import os
 import re
@@ -99,8 +100,8 @@ GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
 }
 
 # The allowlist only shrinks: any row added, deleted or swapped changes this count or digest (#1294), so review sees it.
-ALLOWLIST_ROWS = 33
-ALLOWLIST_DIGEST = "5c0cb6238769"
+ALLOWLIST_ROWS = 32
+ALLOWLIST_DIGEST = "04f33045cd64"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {
@@ -527,10 +528,19 @@ def fault_of(case: Case, result: Result) -> str:
 # ---- The allowlist ----------------------------------------------------------------------------------
 
 
+def _importable(module: str) -> bool:
+    """Whether ``module`` can be imported; a dotted name whose parent package is missing cannot."""
+    try:
+        return importlib.util.find_spec(module) is not None
+    except ModuleNotFoundError:
+        return False
+
+
 def load_allowlist(path: Path) -> list[tuple[str, str, str, str, str]]:
     """Rows ``(command, parameter, fault, reason, interpreter_gate)``; ``#`` starts a comment line.
 
-    A reason starting ``python <3.14:`` or ``python >=3.14:`` applies on those interpreters only: a row
+    A reason starting ``python <3.14:`` or ``python >=3.14:`` applies on those interpreters only, and one
+    starting ``without <module>:`` only while that module cannot be imported (an optional extra): a row
     for the other side is returned with the gate ``off``.
     """
     rows = []
@@ -541,6 +551,9 @@ def load_allowlist(path: Path) -> list[tuple[str, str, str, str, str]]:
         gate = "on"
         match = re.match(r"python (<|>=)3\.14:", reason)
         if match and (sys.version_info >= (3, 14)) != (match.group(1) == ">="):
+            gate = "off"
+        extra = re.match(r"without ([A-Za-z_][\w.]*):", reason)
+        if extra and _importable(extra.group(1)):
             gate = "off"
         rows.append((command, name, fault, reason, gate))
     return rows

@@ -7,7 +7,8 @@
 # whose case now passes, is not reached, or names no case fails the test, which names the row to
 # delete. A reason starting `python <3.14:` or `python >=3.14:` applies on those interpreters only
 # (`Path.exists()` and its kin raise PermissionError under an unreadable directory before 3.14 and
-# return False from 3.14). `command | * | unreached | why` says what refuses first, for a command
+# return False from 3.14); one starting `without <module>:` applies while that module cannot be imported
+# (an optional extra). `command | * | unreached | why` says what refuses first, for a command
 # none of whose path parameters the harness reaches (tests/cli_faults.py has no filler for it yet).
 # Each failure is its own fix, not part of the issue that added this file.
 
@@ -38,10 +39,9 @@ report summary | inputs | truncated-json | exit 0, nothing on stderr
 catalog repair-receipt | * | unreached | needs a `catalog check --format json` report as its input
 catalog routing | * | unreached | needs --queries-by-skill and --out together, and a queries file of the right shape
 catalog routing-compare | * | unreached | both operands must be saved routing results
-data import docling | * | unreached | needs the ocr extra
 delivery scan | * | unreached | needs --manifest and --tasks together, and files of the right shape
 eval personas discover | * | unreached | needs --repo or --description
-eval score ragas | * | unreached | needs the ragas extra
+eval score ragas | * | unreached | without ragas: needs the ragas extra
 evaluate | * | unreached | needs --repo or --description
 runs rm | * | unreached | needs a runs root holding the run named
 runs show | * | unreached | needs a runs root holding the run named
