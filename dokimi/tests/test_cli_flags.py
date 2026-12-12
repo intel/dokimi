@@ -7,7 +7,7 @@ Every option string on a parser of ``dokimi.cli.build_parser()`` is a canonical 
 ``dokimi/cli_flags.py``, or a banned synonym that is a ``FLAG_MOVES`` tombstone for its leaf or
 has a reason row in ``tests/data/cli_flags_allowlist.txt``, or a local flag whose last word is not
 a stem the registry owns (``STEM_OWNERS``; else it needs a reason row). Every allowlist row needs
-a reason (the legacy reasonless rows of F1a are ``LEGACY_NO_REASON``, a set that only shrinks), and an
+a reason (``LEGACY_NO_REASON`` is empty), and an
 allowlist row that no parser uses, or that is now canonical, fails too. A canonical spelling must also
 mean its registry row on every leaf (switch or value, metavar, choices, type): ``meaning_problems``
 checks that. ``MEANING_EXCEPTIONS`` pins the observed value and reason for each (leaf, spelling, aspect). The snapshot
@@ -116,32 +116,9 @@ def load_allowlist(path: Path = ALLOWLIST) -> dict[str, str]:
 STEM_OWNERS = frozenset({"out", "model", "judge", "usd", "budget", "token", "reps", "json", "format", "strict"})
 KEBAB = re.compile(r"-[a-z0-9]|--[a-z0-9]+(-[a-z0-9]+)*")
 
-# Spellings allowlisted without a reason before F1c: the legacy rows, which F1b removes. A row
-# that gets a reason, or is deleted, leaves this set in the same change (test_no_row_without_a_reason_is_new).
-LEGACY_NO_REASON: frozenset[str] = frozenset({
-    "--all", "--all-atoms", "--allow-unsafe", "--allow-unsupported", "--artifact",
-    "--baseline-harness", "--bases", "--both", "--calls", "--candidate", "--catalog",
-    "--checklist", "--command-template", "--competitors", "--context", "--count",
-    "--debug-retrieval", "--description", "--docker", "--domain", "--embeddings",
-    "--escalate-provider", "--escalate-ties", "--eval", "--factors", "--fail-fast", "--file",
-    "--fill-gaps", "--fill-provider", "--golden-runs", "--grader", "--grounded",
-    "--grounded-from-topics", "--groups", "--image", "--include-resources", "--input", "--intents",
-    "--judge-temperature", "--keep", "--kind", "--large-bytes", "--lexical-only", "--limit",
-    "--manifest-file", "--max-atoms", "--max-bases", "--max-file-words", "--max-iterations",
-    "--max-resource-words", "--max-turns", "--metric", "--min-accuracy", "--mode", "--no-classify",
-    "--no-confirm-carriers", "--no-paraphrase", "--no-plugin-deltas", "--no-recursive",
-    "--no-reversal", "--no-shorten", "--no-stored", "--no-validate", "--no-verify", "--novelty",
-    "--only", "--pairwise", "--personas", "--personas-count", "--placebo-text", "--plugins",
-    "--pool-replicates", "--probes", "--queries", "--queries-from-headings",
-    "--questions-per-topic", "--ragas", "--ragas-provider", "--rebuild-image", "--redraws",
-    "--regular-runs", "--repo", "--require-validated", "--resource-roles", "--reviewers",
-    "--rewrite", "--roles", "--salt", "--save-analysis", "--scenarios", "--scorer", "--sequential",
-    "--session-turns", "--sim-threshold", "--skip-work", "--source-dir", "--spec", "--static",
-    "--swe-bench", "--tasks-subdir", "--threshold", "--tier", "--tools", "--top-n", "--topics",
-    "--treatment-arm", "--trigger-set", "--turn-reminder", "--typed-max-len", "--validate",
-    "--validity", "--variants", "--warm", "--window", "--wordings", "--work-baseline-harness",
-    "--work-command-template", "--work-output-dir",
-})
+# Spellings allowlisted without a reason. Empty since #94 wave 17 (every row has a `# why`): a row
+# without one fails test_no_row_without_a_reason_is_new, so this set cannot grow.
+LEGACY_NO_REASON: frozenset[str] = frozenset()
 
 
 def stem(option: str) -> str:
@@ -614,8 +591,7 @@ def test_a_row_without_a_reason_fails_even_when_its_flag_is_clean():
 
 
 def test_no_row_without_a_reason_is_new():
-    # The reasonless rows are the legacy spellings of issue #94 F1a. A new row needs a reason; a
-    # legacy row that gets one (or is deleted) must leave LEGACY_NO_REASON in the same change.
+    # Every row needs a reason: LEGACY_NO_REASON is empty, so the reasonless set must be empty too.
     reasonless = {spelling for spelling, reason in load_allowlist().items() if not reason}
     assert reasonless == LEGACY_NO_REASON, (
         f"new reasonless rows: {sorted(reasonless - LEGACY_NO_REASON)}; "
