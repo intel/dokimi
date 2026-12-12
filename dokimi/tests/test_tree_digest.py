@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""dokimi.digest.tree_digest: the one tree hash the build context and the repo config share."""
+"""dokimi.digest.tree_digest: the one tree hash the build context and the other digests share."""
 
 from __future__ import annotations
 

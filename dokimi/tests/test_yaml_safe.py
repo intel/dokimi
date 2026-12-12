@@ -1,14 +1,13 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The one no-alias YAML load: an alias and a nesting too deep to load are one refusal, and a repo config names its file."""
+"""The one no-alias YAML load: an alias and a nesting too deep to load are one refusal."""
 
 from __future__ import annotations
 
 import pytest
 import yaml
 
-from dokimi.repo_config import ConfigError, load
 from dokimi.yaml_safe import YamlRefused, load_no_alias_yaml
 from tests import deep_yaml
 
@@ -33,23 +32,6 @@ def test_nesting_too_deep_to_load_is_the_same_refusal_not_a_recursion_error():
     assert caught.value.too_deep is True
     assert "nested too deeply" in str(caught.value)
     assert isinstance(caught.value.__cause__, RecursionError)
-
-
-def test_a_repo_config_nested_too_deeply_is_a_config_error_naming_the_file(tmp_path):
-    cfg = tmp_path / "config.yaml"
-    cfg.write_text("x: " + deep_yaml.CLOSED + "\n", encoding="utf-8")
-    with pytest.raises(ConfigError) as caught:
-        load(cfg, root=tmp_path)
-    assert str(cfg) in str(caught.value)
-    assert "nested too deeply" in str(caught.value)
-
-
-def test_a_repo_config_with_an_alias_is_a_config_error_naming_the_file(tmp_path):
-    cfg = tmp_path / "config.yaml"
-    cfg.write_text("x: &a 1\ny: *a\n", encoding="utf-8")
-    with pytest.raises(ConfigError, match="anchors and aliases are not supported") as caught:
-        load(cfg, root=tmp_path)
-    assert str(cfg) in str(caught.value)
 
 
 def test_a_catalog_yaml_file_nested_too_deeply_is_reported_not_read(tmp_path):
