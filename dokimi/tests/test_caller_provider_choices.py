@@ -18,12 +18,12 @@ import argparse
 import pytest
 
 from dokimi.cli import build_parser
-from dokimi.eval.answerer import Answerer
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
+from dokimi.orchestrator.arm_answering import PipelineArms
 from dokimi.personas.generator import PersonaGenerator
 from dokimi.questions.llm_gen import QuestionGenerator
 
-#: The commands whose ``--provider`` reaches ``Answerer``, ``QuestionGenerator`` or
+#: The commands whose ``--provider`` reaches the pipeline's answering arms, ``QuestionGenerator`` or
 #: ``PersonaGenerator`` (``evaluate`` and ``benchmark`` through ``EvaluationPipeline``).
 CALLER_FLAGS = [
     "answers generate", "eval questions generate", "eval personas discover", "evaluate",
@@ -87,7 +87,9 @@ def test_openai_codex_is_refused_before_the_run(argv, capsys):
 
 
 CALLERS = {
-    "answerer": lambda provider: Answerer(mcp_client=None, model="m", provider=provider, api_key="k"),
+    # answers generate, evaluate and benchmark (#228 step 6); --doc-source none builds no doc client
+    "answerer": lambda provider: PipelineArms(None, "lib", product="p", model="m", provider=provider, top_k=3,
+                                              rerank_threshold=0.3, retrieval_tokens=4000),
     "personas": lambda provider: PersonaGenerator("m", provider, "k"),
     "questions": lambda provider: QuestionGenerator("m", provider, "k"),
 }

@@ -1,0 +1,23 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+dokimi/dokimi/cli_routes.py:761:tombstone_problems
+dokimi/dokimi/commands/novelty_budget.py:25:partial_destination
+dokimi/dokimi/eval/cells.py:101:safe_delta
+dokimi/dokimi/explore/explorer.py:193:op_marker_line
+dokimi/dokimi/external/online_checks.py:471:extract_urls
+dokimi/dokimi/gate/novelty_gate.py:557:format_novelty_block
+dokimi/dokimi/harnesses/fidelity.py:375:operator_view
+dokimi/dokimi/harnesses/fidelity.py:382:load_golden
+dokimi/dokimi/harnesses/fidelity.py:403:diff_requests
+dokimi/dokimi/harnesses/fidelity.py:414:leaks_against
+dokimi/dokimi/harnesses/payload_audit.py:108:added_framing
+dokimi/dokimi/harnesses/payload_audit.py:47:markers_for
+dokimi/dokimi/mcp/context7.py:288:create_context7_client
+dokimi/dokimi/metrics/usage.py:213:roll_up_by_role
+dokimi/dokimi/novelty/atoms.py:638:load_atoms
+dokimi/dokimi/novelty/false_claims.py:256:find_false_claims
+dokimi/dokimi/novelty/false_claims.py:293:client_judge
+dokimi/dokimi/repo_config.py:195:load_repo_config
+dokimi/dokimi/report/exploration_report.py:63:render_exploration_metrics
+dokimi/dokimi/repos/security.py:274:parse_exec_log
+dokimi/dokimi/repos/skill_reach.py:142:load_catalogue
