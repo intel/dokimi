@@ -525,6 +525,188 @@ jobs:
               for p in r["problems"]:
                   print(f"- problem: {p}")
           PY
+      # Keeps the tail of each uploaded log and shows diagnostics for failing check steps.
+      - name: Command output
+        if: ${{ always() }}
+        run: |
+          python - <<'PY'
+          import json, os, stat, uuid
+          from pathlib import Path
+
+          KEEP = 200 * 1024  # bytes of each command log the artifact keeps: the tail, where a build's error ends up
+          SHOWN = 50  # lines of a failing command's output in the job log
+          GROUPS = ("commands", "regression", "cleanup")  # the grade's groups, as the command grader records them
+
+          check = Path(os.environ["RUNNER_TEMP"]) / "repo-check" / "check"
+
+
+          def logs_of(grade_dir):
+              """The logs the artifact uploads from one grade directory."""
+              patterns = ("*.log", "*.err")
+              try:
+                  commands_info = (grade_dir / "commands").lstat()
+              except FileNotFoundError:
+                  pass
+              except OSError as error:
+                  log_warning("list logs under", grade_dir, error)
+              else:
+                  if stat.S_ISDIR(commands_info.st_mode):
+                      patterns += ("commands/*.out", "commands/*.err")
+              return [p for pat in patterns for p in sorted(grade_dir.glob(pat))]
+
+
+          def keep_tail(path):
+              try:
+                  info = path.lstat()
+                  if not stat.S_ISREG(info.st_mode) or info.st_size <= KEEP:
+                      return
+                  with path.open("rb") as f:
+                      f.seek(info.st_size - KEEP)
+                      tail = f.read(KEEP)
+                  _, _, complete_lines = tail.partition(b"\n")
+                  if complete_lines:  # retain the byte tail if even the last line exceeds KEEP
+                      tail = complete_lines
+                  head = f"[{info.st_size - len(tail)} bytes cut: the artifact keeps the last {len(tail)}]\n".encode()
+                  path.write_bytes(head + tail)
+              except OSError as error:
+                  log_warning("cap", path, error)
+
+
+          def one_line(text):
+              """A name for a workflow command's header or a summary line: no newline, no workflow command."""
+              return " ".join(str(text).splitlines()).replace("::", ": ")
+
+
+          def log_warning(action, path, error):
+              print(f"Could not {action} {one_line(path.relative_to(check))}: {error.strerror}")
+
+
+          def tail_lines(path):
+              if path is None:
+                  return []
+              try:
+                  info = path.lstat()
+                  if not stat.S_ISREG(info.st_mode):
+                      return []
+                  with path.open("rb") as f:
+                      f.seek(max(0, info.st_size - KEEP))
+                      return f.read(KEEP).decode("utf-8", errors="replace").splitlines()[-SHOWN:]
+              except FileNotFoundError:
+                  return []  # a command may write only one stream
+              except OSError as error:
+                  log_warning("read", path, error)
+                  return []
+
+
+          def diagnostic(lines):
+              for line in reversed(lines):
+                  start = max(line.rfind("ERROR"), line.rfind("FAILED"))
+                  if start >= 0:
+                      offset = max(0, min(start - 100, len(line) - 300))
+                      return line[offset:offset + 300]
+
+
+          def print_stream(label, stream, lines):
+              # The output is the command's: nothing in it runs as a workflow command.
+              token = uuid.uuid4().hex
+              print(f"::group::{label} ({stream}, last {len(lines)} lines)")
+              print(f"::stop-commands::{token}")
+              print(*lines, sep="\n")
+              print(f"::{token}::")
+              print("::endgroup::")
+
+
+          def failed_commands(grade_dir, grade):
+              details = grade.get("details")
+              if grade.get("grader") != "dokimi:command" or not isinstance(details, dict):
+                  return
+              run = details.get("run")
+              commands_dir = grade_dir / "commands"
+              if not isinstance(run, dict) or commands_dir.is_symlink():
+                  return
+              for group in GROUPS:
+                  entries = run.get(group)
+                  if not isinstance(entries, list):
+                      continue
+                  for k, entry in enumerate(entries):
+                      if isinstance(entry, dict) and (entry.get("rc") != 0 or entry.get("timed_out")):
+                          stem = commands_dir / f"{group}-{k}"
+                          yield entry.get("name") or f"{group}-{k}", stem.with_suffix(".err"), stem.with_suffix(".out")
+
+
+          def sources(grade_dir, grade):
+              """(name, stderr file, stdout file) of each failing command, or of every non-empty stderr file."""
+              return list(failed_commands(grade_dir, grade)) or [
+                  (p.name, p, None) for p in sorted(grade_dir.glob("*.err"))
+              ]
+
+
+          def read_record(path):
+              try:
+                  if not stat.S_ISREG(path.lstat().st_mode):
+                      return {}
+                  record = json.loads(path.read_text(encoding="utf-8"))
+              except (OSError, ValueError, RecursionError):
+                  return {}
+              return record if isinstance(record, dict) else {}
+
+
+          def failed_check_dirs():
+              tasks = read_record(check / "check.json").get("tasks")
+              if not isinstance(tasks, list):
+                  return None
+              failed = set()
+              for task in tasks:
+                  if not isinstance(task, dict) or not isinstance(task.get("task"), str):
+                      continue
+                  problems = task.get("problems")
+                  if not isinstance(problems, list):
+                      continue
+                  # selfcheck records the problems for each stage, including the null and score-only
+                  # expectations. The raw grade's pass field does not capture those or custom gates.
+                  for problem in problems:
+                      if not isinstance(problem, str):
+                          continue
+                      if problem.startswith("null:"):
+                          failed.add(f"{task['task']}__null")
+                      if problem.startswith(("oracle:", "oracle exited ", "oracle timed out;")):
+                          failed.add(f"{task['task']}__oracle")
+                  flaky = task.get("flaky")
+                  if isinstance(flaky, list):
+                      for kind in ("null", "oracle"):
+                          if any(isinstance(p, str) and p.startswith(f"the two {kind} runs differ:") for p in flaky):
+                              failed.add(f"{task['task']}__{kind}2")
+              return failed
+
+
+          grade_dirs = [p for p in sorted(check.glob("*")) if p.is_dir() and not p.is_symlink()]
+          for grade_dir in grade_dirs:
+              for log in logs_of(grade_dir):
+                  keep_tail(log)
+
+          failed = failed_check_dirs()
+          for grade_dir in grade_dirs:
+              grade = read_record(grade_dir / "grade.json")
+              if failed is None:
+                  # An interrupted check may still have left a grade without a check report.
+                  if not grade or grade.get("pass") is True:
+                      continue
+              elif grade_dir.name not in failed:
+                  continue
+              for name, err, out in sources(grade_dir, grade):
+                  label = one_line(f"{grade_dir.name}: {name}")
+                  stderr, stdout = tail_lines(err), tail_lines(out)
+                  if out is None and not stderr:
+                      continue
+                  for stream, lines in (("stderr", stderr), ("stdout", stdout)):
+                      if lines:
+                          print_stream(label, stream, lines)
+                  last = diagnostic(stderr) or diagnostic(stdout) or ((stderr or stdout or ["no output"])[-1][-300:])
+                  last = last.replace("`", "'")
+                  with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+                      f.write(f"\n`{one_line(grade_dir.name)}` failed at `{one_line(name)}`: {last} (the output is in the job log "
+                              "and the check artifact)\n")
+          PY
       - name: Upload the check results
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -536,6 +718,8 @@ jobs:
             ${{ runner.temp }}/repo-check/check/*/grade.json
             ${{ runner.temp }}/repo-check/check/*/*.log
             ${{ runner.temp }}/repo-check/check/*/*.err
+            ${{ runner.temp }}/repo-check/check/*/commands/*.out
+            ${{ runner.temp }}/repo-check/check/*/commands/*.err
           if-no-files-found: ignore
 
   # With allow-unsupported, a task job passes when its only task is a host miss, so the matrix as a whole could
