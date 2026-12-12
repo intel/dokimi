@@ -686,8 +686,12 @@ def test_skill_read_inside_code_but_not_printed_is_not_loaded(monkeypatch, demo_
 
     assert result["tool_usage"]["skill"]["loaded"] == []
     assert result["tool_usage"]["skill"]["selected"] is None
-    assert result["tool_usage"]["skill"]["called"] is False
-    assert result["tool_usage"]["skill"]["call_count"] == 0
+    # The read ran, so it is a call in every count; only ``loaded`` needs the text to have been printed.
+    assert result["tool_usage"]["skill"]["called"] is True
+    assert result["tool_usage"]["skill"]["call_count"] == 1
+    assert result["tool_usage"]["skill"]["first_call_iteration"] == 1
+    assert result["tool_usage"]["tool_call_count_by_name"][view.name] == 1
+    assert result["tool_call_count"] == 1
 
 
 @needs_code_mode
