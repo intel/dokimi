@@ -134,6 +134,16 @@ def _emit_questions(kind: str, args: argparse.Namespace, state: dict[str, Any], 
                              cost=cost, artifacts=state.get("artifacts"))
 
 
+def _exit_on_failed_calls(state: dict[str, Any], *, json_mode: bool) -> None:
+    """Exit 1 when the saved report has failed model calls: the same exit with and without --json (the reason
+    goes to stderr in the human mode; the --json document carries it as its status and reason)."""
+    if state.get("status") not in ("partial", "failed"):
+        return
+    if not json_mode:
+        print(f"Error: {state.get('reason') or 'model calls failed'}", file=sys.stderr)
+    sys.exit(EXIT_FAILURE)
+
+
 def cmd_questions_panel_review(args: argparse.Namespace) -> None:
     """Panel review of question quality with 3 role-differentiated LLM reviewers.
 
@@ -141,6 +151,7 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
     state: dict[str, Any] = {}
     if not getattr(args, "json", False):
         _panel_review(args, state)
+        _exit_on_failed_calls(state, json_mode=False)
         return
     from dokimi import cli_output
 
@@ -154,8 +165,7 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
         _emit_question_crash("eval questions review", args, state, exc)
         raise
     _emit_questions("eval questions review", args, state, None)
-    if state.get("status") in ("partial", "failed"):
-        sys.exit(EXIT_FAILURE)
+    _exit_on_failed_calls(state, json_mode=True)
 
 
 def _record_review_checkpoint(state: dict[str, Any], product: str, out: Path, reviews_saved: int) -> None:
@@ -254,9 +264,8 @@ def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
     print(f"\n✅ Full report: {output_path}")
     state.update(data={"product": args.product, "total": report.total, "summary": s},
                  artifacts={"out": str(output_path)})
-    if getattr(args, "json", False):
-        failed = sum(vote["error"] is not None for q in report.questions for vote in q["votes"])
-        _record_question_call_results(state, failed, report.total * len(reviewers))
+    failed = sum(vote["error"] is not None for q in report.questions for vote in q["votes"])
+    _record_question_call_results(state, failed, report.total * len(reviewers))
 
 
 def cmd_questions_refine(args: argparse.Namespace) -> None:
@@ -341,6 +350,7 @@ def cmd_questions_analyze(args: argparse.Namespace) -> None:
     state: dict[str, Any] = {}
     if not getattr(args, "json", False):
         _questions_analyze(args, state)
+        _exit_on_failed_calls(state, json_mode=False)
         return
     from dokimi import cli_output
 
@@ -354,8 +364,7 @@ def cmd_questions_analyze(args: argparse.Namespace) -> None:
         _emit_question_crash("eval questions analyze", args, state, exc)
         raise
     _emit_questions("eval questions analyze", args, state, None)
-    if state.get("status") in ("partial", "failed"):
-        sys.exit(EXIT_FAILURE)
+    _exit_on_failed_calls(state, json_mode=True)
 
 
 def _questions_analyze(args: argparse.Namespace, state: dict[str, Any]) -> None:
@@ -427,8 +436,7 @@ def _questions_analyze(args: argparse.Namespace, state: dict[str, Any]) -> None:
                        "trivial_pct": report.trivial_pct, "diversity_score": report.diversity_score,
                        "difficulty_distribution": dist, "recommendations": report.recommendations},
                  artifacts={"out": str(output_path)})
-    if getattr(args, "json", False):
-        _record_question_call_results(state, sum(q["error"] is not None for q in report.questions), report.total)
+    _record_question_call_results(state, sum(q["error"] is not None for q in report.questions), report.total)
 
 
 def print_validation_stats(stats: Dict[str, Any]) -> None:
