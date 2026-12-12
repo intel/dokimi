@@ -11,7 +11,6 @@
 # none of whose path parameters the harness reaches (tests/cli_faults.py has no filler for it yet).
 # Each failure is its own fix, not part of the issue that added this file.
 
-answers generate | --questions | json-list | exit 2 but leaves a .cache directory behind in the working directory
 catalog eval | catalog_root | missing | exit 2 but leaves the --out-dir directory behind
 catalog eval | catalog_root | not-a-directory | exit 2 but leaves the --out-dir directory behind
 catalog eval | catalog_root | unreadable | exit 2 but leaves the --out-dir directory behind

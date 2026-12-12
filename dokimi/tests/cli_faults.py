@@ -99,8 +99,8 @@ GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
 }
 
 # The allowlist only shrinks: any row added, deleted or swapped changes this count or digest (#1294), so review sees it.
-ALLOWLIST_ROWS = 34
-ALLOWLIST_DIGEST = "70b07cc5e2d9"
+ALLOWLIST_ROWS = 33
+ALLOWLIST_DIGEST = "5c0cb6238769"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {

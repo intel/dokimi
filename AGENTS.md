@@ -59,6 +59,19 @@ CI also holds a PR to:
   `children_matching`, `pack_files`), instead of `os.walk` with no `onerror`,
   `glob`, `rglob` or `iglob`, which skip it and return a smaller tree
   (`scripts/check_listings.py`; its baseline `scripts/listing_baseline.txt` only shrinks).
+  Pass `dokimi.files.raise_unlistable` as that `onerror=` instead of a private
+  `def _raise(e): raise e` (`scripts/check_tree_walks.py`, `# walk-ok: <reason>`).
+- Catch `RecursionError` next to a `json`, `yaml` or `tomllib` parse inside a
+  `try`, or read a JSON file with `dokimi.files.read_json_input`
+  (`scripts/check_deep_parse.py`, `# deep-ok: <reason>`).
+- Give every `# noqa`, `# type: ignore` and `# nosec` a reason after ` - `
+  (`scripts/check_suppression_reasons.py`).
+- Put a helper two test files share in a non-`test_` module of `tests/`, or a
+  fixture in `tests/conftest.py`; a test file does not import another
+  (`scripts/check_test_cross_imports.py`).
+- Do not keep a package function that only tests call
+  (`scripts/check_test_only_code.py`). These four and `check_tree_walks.py` keep
+  a baseline in `scripts/` that only shrinks: lower it with `--update`.
 - Tests assert observable behavior. Mock network and LLM calls. Wait on
   conditions with `tests/waiting.py` and measure complexity by counting work
   or using `tests/growth_timing.py`. See `scripts/check_test_timing.py` for
