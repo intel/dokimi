@@ -7,9 +7,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from dokimi.report import fmt
+
 
 def _md_cell(text: Any) -> str:
-    return str(text or "").replace("\n", " ").replace("|", r"\|")
+    return fmt.cell(text or "")
 
 
 def render_matrix_rollup_report(data: dict[str, Any]) -> str:
