@@ -478,3 +478,33 @@ def test_cli_checks_arm_setup_before_optimizer(inputs, monkeypatch, capsys, engi
     assert exc.value.code == 2
     assert "answerer sign-in required" in json.loads(capsys.readouterr().out)["error"]["message"]
     assert not calls and not fake.requests and not out.exists()
+
+
+@pytest.mark.parametrize("optimizer", ["openai/gpt-6.2-sol", "anthropic/claude-sonnet-5-5"])
+@pytest.mark.parametrize("engine", ["skillopt", "gepa", "hybrid"])
+def test_cli_warns_when_the_optimizer_is_the_judge(inputs, monkeypatch, capsys, engine, optimizer):
+    from dokimi.eval import arms_run
+
+    root, training, out, _ = inputs
+    holdout = out.parent / "holdout.json"
+    holdout.write_text(json.dumps({"questions": [{"id": "held", "question": "Held?"}]}), encoding="utf-8")
+    argv = _holdout_args(root, training, out, holdout)
+    argv[argv.index("--model") + 1] = optimizer
+    if engine != "skillopt":
+        train = out.parent / "search.json"
+        train.write_text(json.dumps({"questions": [{"id": "train", "question": "Train?"}]}), encoding="utf-8")
+        argv[argv.index("--training"):argv.index("--training") + 2] = ["--train-questions", str(train)]
+        argv[argv.index("--holdout-questions")] = "--validation-questions"
+        argv.extend(["--engine", engine])
+        if engine == "gepa":
+            del argv[argv.index("--skillopt-python"):argv.index("--skillopt-python") + 2]
+
+    def refuse(_providers):
+        raise ValueError("answerer sign-in required")
+
+    monkeypatch.setattr(arms_run, "check_clis_signed_in", refuse)
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit):
+        main()
+    warnings = capsys.readouterr().err.count("optimizer model equals judge model")
+    assert warnings == (optimizer == "openai/gpt-6.2-sol")

@@ -85,6 +85,16 @@ def _arms_config(args: argparse.Namespace) -> ArmsRunConfig:
     )
 
 
+def _judged_config(args: argparse.Namespace) -> ArmsRunConfig:
+    """Arms settings for search or holdout; warns when the optimizer that writes the draft is also its judge."""
+    from dokimi.model_names import warn_judge_independence
+
+    config = _arms_config(args)
+    warn_judge_independence(args.provider, args.model, config.judge_provider, config.judge_model,
+                            context="skill propose", roles=("optimizer", "judge"))
+    return config
+
+
 def _search(args: argparse.Namespace, model: LLM,
             check_training: Callable[[dict[str, str]], None] | None) -> ProposalResult:
     from dokimi.external.skill_search import SearchConfig, search
@@ -96,7 +106,7 @@ def _search(args: argparse.Namespace, model: LLM,
     if args.engine == "gepa" and args.skillopt_python is not None:
         raise InputError("--skillopt-python applies to skillopt and hybrid modes")
     return search(args.skill, args.out_dir, model, SearchConfig(
-        train=args.train_questions, validation=args.validation_questions, arms=_arms_config(args), max_evals=args.max_evals,
+        train=args.train_questions, validation=args.validation_questions, arms=_judged_config(args), max_evals=args.max_evals,
         max_proposals=args.max_proposals, max_examples=args.max_examples, edit_budget=args.max_edits,
         skillopt_python=args.skillopt_python,
     ), check_training=check_training)
@@ -126,7 +136,7 @@ def _with_holdout(args: argparse.Namespace) -> tuple[ProposalResult, HoldoutResu
     from dokimi.external.skill_holdout import Holdout, load_examples
     from dokimi.external.skillopt import _load_seed, write_bundle
 
-    config = _arms_config(args)
+    config = _judged_config(args) if args.engine == "skillopt" else _arms_config(args)
     holdout = Holdout(args.holdout_questions, load_examples(args.holdout_questions, "--holdout-questions"), config)
     skill, source = _load_seed(args.skill, args.out_dir)
     try:
