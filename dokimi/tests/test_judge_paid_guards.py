@@ -17,7 +17,7 @@ import pytest
 
 from dokimi import cli
 from dokimi.eval.judge import Judge
-from dokimi.eval.judge_plan import price_plan
+from dokimi.eval.judge_plan import price_plans
 
 LONG = "Use parallel_for to split the loop across the worker threads, then join them. " * 30
 
@@ -196,18 +196,18 @@ def test_validate_dry_run_warns_about_self_judging(provider_calls, no_judge, tmp
     assert provider_calls.calls == []
 
 
-def test_price_plan_plain_run_is_not_priced_and_goes_on(capsys):
-    assert price_plan(["x" * 10], label="l", model="gpt-x", provider="openai", dry_run=False, max_usd=None) is None
+def test_price_plans_plain_run_is_not_priced_and_goes_on(capsys):
+    assert price_plans([("gpt-x", "openai", ["x" * 10], False)], label="l", dry_run=False, max_usd=None) is None
     assert capsys.readouterr().out == ""
 
 
-def test_price_plan_dry_run_stops_with_exit_0_and_says_nothing_was_called(capsys):
-    assert price_plan(["x" * 10], label="l", model="gpt-x", provider="openai", dry_run=True, max_usd=None) == 0
+def test_price_plans_dry_run_stops_with_exit_0_and_says_nothing_was_called(capsys):
+    assert price_plans([("gpt-x", "openai", ["x" * 10], False)], label="l", dry_run=True, max_usd=None) == 0
     assert "no model was called" in capsys.readouterr().out
 
 
-def test_price_plan_refusal_returns_exit_3_and_never_exits(capsys):
-    code = price_plan(["x" * 10], label="l", model="gpt-x", provider="openai", dry_run=False, max_usd=1e-12)
+def test_price_plans_refusal_returns_exit_3_and_never_exits(capsys):
+    code = price_plans([("gpt-x", "openai", ["x" * 10], False)], label="l", dry_run=False, max_usd=1e-12)
     assert code == 3
     assert "no call was made" in capsys.readouterr().err
 

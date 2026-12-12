@@ -237,18 +237,24 @@ def run_errors():
     return (ArmError, SourceError, ManifestError, ContainerError, PrepError, ProfileError, ValueError, OSError)
 
 
-def stop_if_priced(prompts: list[str], *, label: str, args: argparse.Namespace, sampling_probe: bool = False) -> bool:
-    """True when a judge leaf stops before any judge is built: a `--dry-run` (exit 0) or a plan over `--max-usd`
-    (exit 3). The estimate is printed either way. Only this frontend module ends the process, so the exit is here."""
-    from dokimi.eval.judge_plan import price_plan
+def stop_if_priced_plans(plans, *, label: str, args: argparse.Namespace) -> bool:
+    """True when a paid leaf stops before any model client is built: a `--dry-run` (exit 0) or a plan over
+    `--max-usd` (exit 3). ``plans`` is one ``(model, provider, prompts, sampling_probe)`` per judge or model; the
+    estimate is printed either way. Only this frontend module ends the process, so the exit is here."""
+    from dokimi.eval.judge_plan import price_plans
 
-    code = price_plan(prompts, label=label, model=args.judge_model, provider=args.judge_provider,
-                      dry_run=args.dry_run, max_usd=args.max_usd, sampling_probe=sampling_probe)
+    code = price_plans(plans, label=label, dry_run=args.dry_run, max_usd=args.max_usd)
     if code is None:
         return False
     if code:
         sys.exit(code)
     return True
+
+
+def stop_if_priced(prompts: list[str], *, label: str, args: argparse.Namespace, sampling_probe: bool = False) -> bool:
+    """`stop_if_priced_plans` for one judge, named by the leaf's --judge-model and --judge-provider."""
+    return stop_if_priced_plans([(args.judge_model, args.judge_provider, prompts, sampling_probe)],
+                                label=label, args=args)
 
 
 def pairwise_judges(args: argparse.Namespace) -> list[tuple[str, str]]:
