@@ -175,3 +175,24 @@ def test_code_cell_keeps_a_backtick_inside_and_escapes_a_pipe():
     assert fmt.code_cell("a|b") == "`a\\|b`"
     assert fmt.code_cell("a``b") == "```a``b```"
     assert _unescaped_pipes(f"| {fmt.code_cell(chr(97) + chr(92) + '|' + 'b')} | z |") == 3
+
+
+def test_every_table_cell_helper_keeps_a_backslash_before_a_pipe():
+    """Each report table prints a backslash written right before a pipe and keeps the pipe inside its cell."""
+    from dokimi.report.arms_report import _md_cell as arms_md_cell
+    from dokimi.report.matrix_rollup_report import _md_cell as rollup_md_cell
+    from dokimi.report.task_runs_report import _md_cell as task_md_cell
+
+    md = MarkdownIt("commonmark").enable("table")
+    for helper in (arms_md_cell, task_md_cell, rollup_md_cell):
+        html = md.render(f"| h | z |\n|---|---|\n| {helper('a' + chr(92) + '|b')} | z |\n")
+        assert "<td>a" + chr(92) + "|b</td>" in html, helper.__module__
+
+
+@pytest.mark.parametrize("value", ["a`", "`a"])
+def test_code_cell_keeps_a_value_with_one_edge_backtick_in_its_span(value: str):
+    """A value that starts or ends with a backtick renders as exactly that value in one code span."""
+    from dokimi.report import fmt
+
+    html = MarkdownIt("commonmark").enable("table").render(f"| h |\n|---|\n| {fmt.code_cell(value)} |\n")
+    assert f"<td><code>{value}</code></td>" in html
