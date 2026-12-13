@@ -177,13 +177,17 @@ def test_a_crashed_forced_rerun_of_another_execution_leaves_the_cell_to_run_agai
     assert _run(setup) == 0 and not aside.exists()  # once the cell has its new result, the old one goes
 
 
-def test_a_cell_put_aside_outside_this_runs_plan_stays_aside(setup):
+def test_a_cell_put_aside_outside_this_runs_plan_stays_aside(setup, capsys):
     """This run gives it no execution to compare, even when nothing says how the old cell ran."""
     assert _run(setup) == 0
     aside = setup["out"] / "b1" / "_eval" / "replaced" / "fix_add__guidance-raw__m-1__r2"
     aside.mkdir(parents=True)
     (aside / "result.json").write_text("{}", encoding="utf-8")
+    capsys.readouterr()
     assert _run(setup) == 0
+    out = capsys.readouterr().out
+    assert f"{aside.name}: not in this run's plan; its earlier result stays in {aside} until a run of the cell " \
+           "settles it" in out and "of another execution" not in out
     assert (aside / "result.json").is_file() and not (setup["out"] / "b1" / aside.name).exists()
 
 

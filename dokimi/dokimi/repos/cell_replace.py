@@ -64,7 +64,10 @@ def _settle(rd: Path, aside: Path, execution_of: Callable[[str], str | None], lo
         remove_tree(aside)
         return
     wanted = execution_of(rd.name)
-    if wanted is None or _kept_execution(aside) != wanted:
+    if wanted is None:  # nothing to compare it with
+        log(f"{rd.name}: not in this run's plan; its earlier result stays in {aside} until a run of the cell settles it")
+        return
+    if _kept_execution(aside) != wanted:
         log(f"{rd.name}: its earlier result, of another execution than this run's, stays in {aside}; the cell has "
             "no result until it runs again")
         return
