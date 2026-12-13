@@ -9,7 +9,6 @@ import argparse
 from contextlib import suppress
 import json
 import os
-import stat
 import sys
 from pathlib import Path
 
@@ -26,7 +25,7 @@ from dokimi.defaults import (
     JUDGE_MODEL_HELP,
 )
 from dokimi.judge_rule import apply_default_judge, follow_answerer_cli, refuse_judge_model
-from dokimi.files import InputError, read_json_input
+from dokimi.files import InputError
 
 # The work's task_runs artifact and its report, in --work-output-dir (else <run directory>/work).
 TASK_RUNS_FILE = "task-runs.json"
@@ -251,33 +250,10 @@ def _run_subject(run, descriptor, args: argparse.Namespace, *, baseline_arm: str
 def _record_product(run, product: str, cells: list, arms: list[str], product_dir: Path) -> None:
     """Give one product's awareness cells the status of the `arms.v1` files its matrix saved, and list
     those, a stopped cell's partial file, the rollup and the plugin deltas in run.json."""
-    from dokimi.artifacts import safe_file_name
-    from dokimi.subjects.run_plan import record_awareness
+    from dokimi.commands.arms_rundir import record_matrix_dir
+    from dokimi.subjects.run_plan import NO_VERDICT
 
-    saved = {cell.name: product_dir / "cells" / f"{safe_file_name(cell.name)}.json" for cell in cells}
-    record_awareness(run, product, cells, arms, {name: path for name, path in saved.items() if _is_saved(path)})
-    run.add_artifact("matrix_rollup", product_dir / "matrix-rollup.json")
-    for path in sorted((product_dir / "cells").glob("*.json")):  # finished cells and a stopped one's partial file
-        run.add_artifact("arms", path)
-    for path in sorted(product_dir.glob("plugin-delta-*.json")):
-        run.add_artifact("plugin_delta", path)
-
-
-def _is_saved(path: Path) -> bool:
-    """Whether a matrix cell saved ``path``, and can be read. A file the user cannot stat or read, or one that
-    is not UTF-8 JSON, is a refusal naming it, not a traceback; reading it here keeps that refusal ahead of any
-    run.json write for the product."""
-    try:
-        mode = path.stat().st_mode  # Path.is_file() suppresses permission errors on Python 3.14.
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-    except OSError as exc:  # e.g. a parent directory the user cannot search
-        reason = getattr(exc, "strerror", None) or exc
-        raise InputError(f"cannot read {path}: {reason}") from exc
-    if not stat.S_ISREG(mode):
-        return False
-    read_json_input(path)  # a file mode 000 is stat-able but not readable; a truncated one is not JSON
-    return True
+    record_matrix_dir(run, product, cells, arms, product_dir, product_dir / "matrix-rollup.json", no_verdict=NO_VERDICT)
 
 
 def _refuse_copies_into_a_run(args: argparse.Namespace) -> None:
@@ -664,9 +640,9 @@ def _baseline_arm_name(baseline_spec: str, args: argparse.Namespace) -> str:
 
 def _awareness_arm_names(arm_specs: list[str], args: argparse.Namespace) -> list[str]:
     """The runtime names of the awareness arms, as the arms runner names them."""
-    from dokimi.treatments import create_treatments
+    from dokimi.commands.arms_rundir import arm_names
 
-    return [t.name for t in create_treatments(arm_specs, top_k=args.top_k, rerank_threshold=args.rerank_threshold)]
+    return arm_names(arm_specs, top_k=args.top_k, rerank_threshold=args.rerank_threshold)
 
 
 def _named_work_harnesses(args: argparse.Namespace) -> list[str]:
