@@ -497,6 +497,16 @@ def _source_problems(targets: list) -> dict[str, InputError]:
     return problems
 
 
+def _refuse_sources_in_the_run(targets: list, problems: dict[str, InputError], name: str | None) -> None:
+    """A batch's missing source at or in its run directory refuses the batch, as `run` does: opening the run would
+    make it exist, and the next run would read the run's files as its docs."""
+    from dokimi.commands.pipeline_run import source_in_the_run
+
+    for target in targets:
+        if target.key in problems and source_in_the_run(target.doc_source, name):
+            raise problems[target.key]
+
+
 def cmd_benchmark_run(args: argparse.Namespace) -> None:
     """Run full evaluation pipeline for a single registered library, in a run directory."""
     from dokimi.commands.pipeline_run import refuse_out_dir_in_a_run
@@ -603,6 +613,7 @@ def cmd_benchmark_batch(args: argparse.Namespace) -> None:
     targets = [_target(entry, args, Path(args.output_dir) / f"{entry.key}{DEFAULT_RESULTS_SUFFIX}")
                for entry in entries]
     problems = _source_problems(targets)
+    _refuse_sources_in_the_run(targets, problems, getattr(args, "run_name", None))
     with _benchmark_run(args, targets) as cells:
         results, failed = _run_entries(entries, args, registry, cells, problems)
 

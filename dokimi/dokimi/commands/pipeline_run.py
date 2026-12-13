@@ -93,6 +93,25 @@ def refuse_out_dir_in_a_run(out_dir: Path | str, name: str | None) -> None:
                          "run's files: give a directory outside every run directory (docs/run-directories.md)")
 
 
+def source_in_the_run(doc_source: object, name: str | None) -> bool:
+    """Whether a ``local:``/``okf:`` doc source is at or in this run's directory (``<runs root>/<name or run
+    id>``), which opening the run makes exist."""
+    from dokimi.artifacts import run_id
+    from dokimi.runs.scan import runs_root
+
+    if not isinstance(doc_source, str):  # a blank or YAML-typed source (refused as such)
+        return False
+    prefix = next((p for p in ("local:", "okf:") if doc_source.startswith(p)), None)
+    if prefix is None:
+        return False
+    home = runs_root().path / (name or run_id())
+    try:
+        return Path(doc_source[len(prefix):]).resolve().is_relative_to(home.resolve())
+    # A symlink loop raises RuntimeError before Python 3.13; such a source is refused as missing anyway.
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def refuse_shared_cell_dirs(keys: list[str]) -> None:
     """Each target of a batch writes to ``<key>/`` of the run directory under its file-safe name: two keys of one
     name (``foo+bar`` and ``foo-bar``, or two in another case, one directory on a case-insensitive file system)
