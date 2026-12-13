@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from dokimi import cli_flags
-from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INFRA, EXIT_USAGE
 from dokimi.files import InputError
 from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 
@@ -104,8 +104,13 @@ def _reach_from_saved(args: argparse.Namespace, open_tree: Callable, load_manife
             _print_findings(reach.get("findings", []))  # as saved: the tree may have changed since the probe
 
     if args.json:  # no harness runs, so the document costs nothing
-        with cli_output.quiet_stdout():
-            show()
+        try:
+            with cli_output.quiet_stdout():
+                show()
+        except OSError as exc:
+            if args.format != "receipt":
+                raise
+            _emit_write_failure(reach, {}, _receipt_path(args.from_file), exc, exit_code=EXIT_FAILURE)
         reason = _emit_reach(reach, _receipt_paths(args, Path(args.from_file).parent))
     else:
         show()
@@ -135,6 +140,19 @@ def _emit_reach(payload: dict, paths: dict[str, str], cost: dict | None = None) 
                          status="failed" if reason is not None else "complete", reason=reason,
                          cost=cost, artifacts=paths or None)
     return reason
+
+
+def _emit_write_failure(payload: dict, paths: dict[str, str], path: Path, exc: OSError, *,
+                        exit_code: int, cost: dict | None = None) -> NoReturn:
+    """Keep the run and its accounting in JSON even if an artifact could not be written."""
+    from dokimi import cli_output
+
+    reason = f"cannot write {path}: {exc}"
+    print(f"✗ {reason}", file=sys.stderr)
+    error = cli_output.error_object("infra", reason) if exit_code == EXIT_INFRA else None
+    cli_output.emit_leaf(REACH_KIND, payload, status="failed", reason=reason, error=error,
+                         cost=cost, artifacts=paths or None)
+    sys.exit(exit_code)
 
 
 def _probe_cost(payload: dict | None, preflight: list[float | None]) -> dict:
@@ -273,7 +291,7 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
         print(f"{len(files)} guidance files, {planned_count} scenarios{reps}{more}, {cap}", file=sys.stderr)
     out_dir = Path(args.out or "reach-out")
     _refuse_receipt_over_probe(args, out_dir)
-    from dokimi import artifacts, cli_output
+    from dokimi import cli_output
 
     preflight_costs: list[float | None] = []  # the sign-in preflight is a paid call too
     try:  # the harness runs, or with --dry-run every check before the first: a runtime failure
@@ -300,27 +318,47 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
             print(json.dumps(payload, indent=2))
         return
     payload["findings"] = _findings(tree, profile, payload)
-    path = save_reach(payload, out_dir)
-    if args.json:  # stdout holds only the document: the matrix and the notes go to stderr
-        with cli_output.quiet_stdout():
-            _print_reach_output(tree, profile, payload, out_dir, path, receipt=args.format == "receipt",
-                                json_mode=True)
-        reason = _emit_reach(artifacts.stamp("guidance_reach", payload),
-                             {"out": str(path), **_receipt_paths(args, out_dir)}, _probe_cost(payload, preflight_costs))
+    if args.json:
+        reason = _publish_probe_json(args, tree, profile, payload, out_dir, preflight_costs)
     else:
+        path = save_reach(payload, out_dir)
         _print_reach_output(tree, profile, payload, out_dir, path, receipt=args.format == "receipt")
         reason = _scenario_errors(payload)
     if reason is not None:
         sys.exit(EXIT_FAILURE)
 
 
-def _print_reach_output(tree, profile, payload: dict, out_dir: Path, path: Path, receipt: bool, *,
-                        json_mode: bool = False) -> None:
-    """Print the matrix or save the receipt. The receipt body prints only in text mode."""
+def _publish_probe_json(args: argparse.Namespace, tree, profile, payload: dict, out_dir: Path,
+                         preflight_costs: list[float | None]) -> str | None:
+    from dokimi import artifacts, cli_output
+    from dokimi.repos.reach import save_reach
+
+    data = artifacts.stamp("guidance_reach", payload)
+    cost = _probe_cost(payload, preflight_costs)
+    try:
+        path = save_reach(payload, out_dir)
+    except OSError as exc:
+        _emit_write_failure(data, {}, out_dir / "reach.json", exc, exit_code=EXIT_INFRA, cost=cost)
+    paths = {"out": str(path)}
+    if args.format == "receipt":
+        try:
+            _print_receipt(tree, profile, payload, out_dir, print_body=False)
+        except OSError as exc:
+            _emit_write_failure(data, paths, out_dir / RECEIPT_NAME, exc, exit_code=EXIT_FAILURE, cost=cost)
+        print(f"wrote {path}", file=sys.stderr)
+        paths.update(_receipt_paths(args, out_dir))
+    else:
+        with cli_output.quiet_stdout():
+            _print_reach_output(tree, profile, payload, out_dir, path, receipt=False)
+    return _emit_reach(data, paths, cost)
+
+
+def _print_reach_output(tree, profile, payload: dict, out_dir: Path, path: Path, receipt: bool) -> None:
+    """Print the matrix or the saved receipt in text mode."""
     from dokimi.repos.reach import format_matrix
 
     if receipt:
-        _print_receipt(tree, profile, payload, out_dir, print_body=not json_mode)
+        _print_receipt(tree, profile, payload, out_dir)
         print(f"wrote {path}", file=sys.stderr)
     else:
         print(format_matrix(payload))
@@ -385,6 +423,8 @@ def _print_receipt(tree, profile, payload: dict, out_dir: Path, *, print_body: b
     try:  # a directory that is not writable, or one already named effective_instructions.json: a runtime failure
         written = save_artifact("effective_instructions", receipt, out_dir / RECEIPT_NAME)
     except OSError as exc:
+        if not print_body:
+            raise
         print(f"✗ cannot write {out_dir / RECEIPT_NAME}: {exc}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
     if print_body:

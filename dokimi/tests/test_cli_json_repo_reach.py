@@ -85,7 +85,8 @@ def reach_run(monkeypatch):
     """run_reach, save_reach and the matrix are fixed: the payload the run returns, the saved path; no harness starts."""
     import dokimi.repos.reach as reach
 
-    state: dict[str, Any] = {"payload": _probe_payload(), "raise": None, "calls": 0, "preflight": []}
+    state: dict[str, Any] = {"payload": _probe_payload(), "raise": None, "calls": 0, "preflight": [],
+                             "save_reach": reach.save_reach}
 
     def fake_run(*, on_preflight_cost=None, **_kwargs):
         state["calls"] += 1
@@ -297,6 +298,47 @@ def _stub_receipt_write(monkeypatch) -> None:
 def saved_probe_payload():
     fixture = Path(__file__).parent / "fixtures/artifacts/guidance_reach.v1.json"
     return json.loads(fixture.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("filename, exit_code", [("reach.json", 5), ("effective_instructions.json", 1)])
+def test_reach_json_write_failure_preserves_probe_and_cost(monkeypatch, capsys, tmp_path, reach_run,
+                                                          saved_probe_payload, filename, exit_code):
+    from dokimi.repos import reach
+
+    monkeypatch.setattr(reach, "save_reach", reach_run["save_reach"])
+    reach_run["payload"] = saved_probe_payload
+    reach_run["preflight"] = [0.01]
+    out = tmp_path / "o"
+    (out / filename).mkdir(parents=True)
+    code, doc = _cli(monkeypatch, capsys,
+                     *_args(tmp_path, "--out-dir", str(out), "--format", "receipt", "--json"))
+
+    assert code == exit_code
+    assert doc["status"] == "failed" and filename in doc["reason"]
+    assert doc["data"]["scenarios"] == saved_probe_payload["scenarios"]
+    assert doc["cost"]["calls"] == len(saved_probe_payload["scenarios"]) + 1
+    assert doc["cost"]["spent_usd"] == pytest.approx(saved_probe_payload["summary"]["cost_usd"] + 0.01)
+    assert doc["artifacts"] == ({"out": str(out / "reach.json")} if exit_code == 1 else None)
+    if exit_code == 5:
+        assert doc["error"]["code"] == "infra"
+
+
+def test_reach_json_saved_receipt_write_failure_preserves_archived_probe(monkeypatch, capsys, tmp_path,
+                                                                       reach_run, saved_probe_payload):
+    from dokimi.artifacts import save_artifact
+    from dokimi.repos import receipt
+
+    monkeypatch.setattr(receipt, "check_receipt_provenance", lambda *_args: None)
+    path = tmp_path / "o" / "reach.json"
+    path.with_name("effective_instructions.json").mkdir(parents=True)
+    saved = save_artifact("guidance_reach", saved_probe_payload, path)
+    code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--from", str(path), "--format", "receipt",
+                                                 "--json", probe=False))
+
+    assert code == 1
+    assert doc["status"] == "failed" and "effective_instructions.json" in doc["reason"]
+    assert doc["data"] == saved
+    assert doc["cost"]["calls"] == 0 and doc["artifacts"] is None
 
 
 @pytest.mark.parametrize("saved", [True, False])
