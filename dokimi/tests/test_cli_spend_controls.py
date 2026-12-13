@@ -35,9 +35,7 @@ benchmark batch
 benchmark run
 catalog trigger-probe
 delivery scan
-eval judge agreement
 eval questions generate
-eval questions refine
 eval redteam
 eval score checklist
 eval score pairwise
@@ -125,13 +123,14 @@ def test_every_cap_flag_is_taken_by_some_leaf_of_the_parser_tree():
     assert sorted(scs.CAP_FLAGS - taken) == []
 
 
-def test_a_dry_run_that_still_calls_the_model_is_not_listed_as_a_preview():
-    """Issue #940: `eval questions refine --dry-run` only skips the output file, so it is no spend preview."""
+def test_refine_dry_run_is_a_preview_that_makes_no_call():
+    """Issue #940 and #94 wave 17: `eval questions refine --dry-run` prices its gap fill and calls no model, so it is
+    a spend preview, and its `--max-usd` caps the run."""
     rows = {r["path"]: r for r in scs.paid_leaves()}
     assert rows["eval questions refine"] == {
         "path": "eval questions refine",
-        "capped": False,
-        "preview": False,
+        "capped": True,
+        "preview": True,
     }
 
 

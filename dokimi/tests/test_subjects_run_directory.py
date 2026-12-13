@@ -20,7 +20,8 @@ from dokimi.artifacts import load_artifact
 from dokimi.runner.plan import completeness
 from dokimi.runs.rundir import open_run
 from dokimi.subjects import load_subject
-from dokimi.subjects.run_plan import Work, record_awareness, record_work, subject_plan
+from dokimi.runs.arms_plan import record_matrix
+from dokimi.subjects.run_plan import Work, record_work, subject_plan
 
 PRODUCTS = ("oneTBB", "oneDPL")
 
@@ -642,7 +643,7 @@ def test_an_arm_that_answered_nothing_is_an_infra_error(subject, tmp_path):
     with open_run(tmp_path, out_dir=tmp_path / "r") as run:
         plan = run.write_plan(subject_plan(load_subject(subject), questions=["q.json"] * 2, cells=[cell],
                                            arms=["baseline", "docs"], judge=None, work=None))
-        record_awareness(run, PRODUCTS[0], [cell], ["baseline", "docs"], {"cell-a": arms})
+        record_matrix(run, PRODUCTS[0], [cell], ["baseline", "docs"], {"cell-a": arms})
     result = load_artifact("result", tmp_path / "r" / "result.v1.json")
 
     statuses = [(c["arm"], c["task"], r["status"], r["model"])
@@ -662,7 +663,7 @@ def test_a_cell_stopped_by_a_run_wide_failure_is_an_infra_error(subject, tmp_pat
     with open_run(tmp_path, out_dir=tmp_path / "r") as run:
         run.write_plan(subject_plan(load_subject(subject), questions=["q.json"] * 2, cells=[cell],
                                     arms=["baseline", "docs"], judge=None, work=None))
-        record_awareness(run, PRODUCTS[0], [cell], ["baseline", "docs"], {"cell-a": arms})
+        record_matrix(run, PRODUCTS[0], [cell], ["baseline", "docs"], {"cell-a": arms})
     cells = load_artifact("result", tmp_path / "r" / "result.v1.json")["cells"][:2]
 
     assert [(c["status"], c["detail"]) for c in cells] == [

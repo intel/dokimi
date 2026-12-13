@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/intel/dokimi/schemas/novelty_atoms.v1.json",
   "title": "Novelty per-atom verdicts v1",
-  "description": "`<out stem>.atom_verdicts.json` beside the `novelty` artifact of `skill novelty analyze` (dokimi.novelty.atom_verdicts): one row per atom the run probed, with the judged verdicts (needed, scaffolding, conflict), the measured paired outcome under each scoring and the content category.",
+  "description": "`<out stem>.atom_verdicts.json` beside the `novelty` artifact of `content novelty analyze` (dokimi.novelty.atom_verdicts): one row per atom the run probed, with the judged verdicts (needed, scaffolding, conflict), the measured paired outcome under each scoring and the content category.",
   "type": "object",
   "required": [
     "schema_version",

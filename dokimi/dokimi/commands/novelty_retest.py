@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""``skill novelty retest``: the noise floor from two analyze runs of the same items."""
+"""``content novelty retest``: the noise floor from two analyze runs of the same items."""
 
 from __future__ import annotations
 

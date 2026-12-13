@@ -449,7 +449,7 @@ def test_a_stopped_run_is_still_refused_when_its_arm_is_not_docs(data, message):
 
 
 def test_the_partial_file_of_a_crashed_run_reads_as_incomplete(tmp_path, monkeypatch):
-    # docs/evaluating-treatments.md, "While it answers": a crash leaves <out stem>.partial.json, none judged.
+    # docs/evaluating-treatments.md, "While it answers": a crash leaves arms.v1.partial.json, none judged.
     # Here a knowledge run (the baseline arm alone) crashes on q2, and q0, q1, q3 are kept.
     def fake(prompt, model, provider="openai", **kw):
         return "an answer", {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
@@ -468,10 +468,10 @@ def test_the_partial_file_of_a_crashed_run_reads_as_incomplete(tmp_path, monkeyp
                          encoding="utf-8")
     args = build_parser().parse_args([
         "arms", "run", "--product", "onedal", "--questions", str(questions), "--arm", "baseline",
-        "--concurrency", "1", "--out", str(tmp_path / "arms.json"), "--out-md", str(tmp_path / "arms.md")])
+        "--concurrency", "1", "--out-dir", str(tmp_path / "run")])
     with pytest.raises(RuntimeError, match="boom"):
         args.func(args)
-    data = json.loads((tmp_path / "arms.partial.json").read_text(encoding="utf-8"))
+    data = json.loads((tmp_path / "run" / "arms.v1.partial.json").read_text(encoding="utf-8"))
 
     answers, evaluation = to_binary(data, source="arms.partial.json")
     assert evaluation is None  # nothing in it was judged

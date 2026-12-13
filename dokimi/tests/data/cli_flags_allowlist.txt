@@ -13,13 +13,13 @@
 --agent-network  # repo run: the agent container's docker network (host or bridge), not the policy modes of --network; no registry concept yet
 --all  # every item the leaf discovers (every benchmark library, every task); a selection switch, while the inputs concept names items one at a time
 --all-atoms  # opt-in to probe every extracted atom instead of the --max-atoms sample on the novelty leaves and skill shorten; the novelty leaves have no scope concept
---allow-self-judge  # skill novelty: lets the answering model grade itself; a switch named for that choice, not the judge concept
+--allow-self-judge  # content novelty: lets the answering model grade itself; a switch named for that choice, not the judge concept
 --allow-unsafe  # consent to a shorten candidate that drops protected spans; accepting a loss is not a model, spend or input setting, and no concept covers accepting a safety gate
 --allow-unsupported  # eval check exits 0 when the only failing tasks need a host requirement this host lacks; a waiver of one exit rule, and no concept covers a host-gap waiver
 --answers-out  # eval native-import: the answers.v1 file it writes; named for its artifact, the output of answers generate
---arms  # novelty measurement arms (no_artifact,full,placebo) on skill novelty and catalog novelty; arm-name filters on eval score checklist and pairwise; baseline/helper design on agent run; not subject arm specs
+--arms  # novelty measurement arms (no_artifact,full,placebo) on content novelty and catalog novelty; arm-name filters on eval score checklist and pairwise; baseline/helper design on agent run; not subject arm specs
 --artifact  # the artifact to measure, as skill:PATH or text:PATH; a typed source spec on four novelty leaves, while the inputs concept names corpora, tasks and fixtures
---atoms  # skill probe, ground, view and shorten: the atoms.json of skill novelty atoms; no canonical input names it
+--atoms  # skill probe, ground, view and shorten: the atoms.json of content novelty atoms; no canonical input names it
 --baseline-harness  # tasks run: the harness the others are compared against, added to --harness when absent; a role among harness labels, and the harness concept has no baseline role
 --bases  # eval judge validate and wording: how many base answers to degrade; a sample count of the judge check, not a spend cap
 --both  # eval judge agreement with --grounded: also keeps the ungrounded score as a measure; a report-shape switch with no concept
@@ -32,7 +32,7 @@
 --catalog  # a directory of skills: installed as .claude/skills by catalog trigger-probe, read as the skills the agent sees by eval triggers generate; no inputs concept covers a skills directory
 --checklist  # eval judge agreement: an eval score checklist JSON added as a coverage measure (repeatable); a scored-file input like --pairwise and --validity, which no inputs concept covers
 --claude  # catalog trigger-probe (#217) adds it: backend choice has no registry concept yet
---cli-preset  # skill novelty analyze|probe, catalog novelty: one named set of role models for signed-in CLIs; no registry concept yet
+--cli-preset  # content novelty analyze|probe, catalog novelty: one named set of role models for signed-in CLIs; no registry concept yet
 --command-template  # tasks run: a shell command per cell, with placeholders such as {task_path}, for every harness; the harness concept takes a name and a binary, not a command
 --commits  # eval tasks generate --from history (#41) adds it: how many first-parent commits to read; no registry concept yet
 --competitors  # other artifacts the routing selector sees beside the one under test; a list of skill references, and no concept names a competitor set
@@ -73,7 +73,7 @@
 --items-out  # tools preference: a second file beside --out (the expanded items), not the artifact; the output concept has one file per flag
 --jsonl  # catalog check --jsonl (#413 A7): one row per skill to a file; no registry concept yet; a F1b migration names it
 --judge-configs  # eval score panel: a per-role list `role:model:provider,...` that overrides --model/--roles; no --judge canonical takes a role list
---judge-model  # arms run, arms matrix-run, subjects run: --judge is a switch there; catalog novelty, skill novelty analyze and skill novelty probe: a bare model on --model's provider (or --judge-provider), where --judge takes PROVIDER/MODEL; the shape differs, so no forced mapping
+--judge-model  # arms run, arms matrix-run, subjects run: --judge is a switch there; catalog novelty, content novelty analyze and content novelty probe: a bare model on --model's provider (or --judge-provider), where --judge takes PROVIDER/MODEL; the shape differs, so no forced mapping
 --judge-panel  # arms run, arms matrix-run: comma-separated judge roles (technical_expert,...), not judge models; --judge is a switch on these leaves
 --judge-placeholder  # placeholder judge (#274) adds it: no registry concept yet; a F1b migration names it
 --judge-provider  # the provider half of --judge-model, on the same six leaves: on the switch leaves there is no PROVIDER/MODEL value to join into; on the novelty leaves the join is the shape change named in --judge-model
@@ -109,8 +109,8 @@
 --min-accuracy  # the pairwise accuracy gate of eval judge validate and wording (0 to 1, default 0.8); a pass threshold for judge validity, and fail_on is a severity gate
 --min-matched  # baseline compare gate: no registry concept yet; moves to the gate policy (#94)
 --mode  # four leaves, three meanings, with different values: execution (agent run: host, docker, harbor; eval check: docker, host), judging (judge validate: absolute, pairwise), scan (scan choice: training, web); no one concept fits
---no-classify  # skill novelty analyze: skips the judged content categories (cheaper; the artifact records a warning); a skip switch, and no concept covers skipped stages
---no-confirm-carriers  # skill novelty analyze: skips checking each atom against its cited span; a skip switch of the same kind as --no-verify
+--no-classify  # content novelty analyze: skips the judged content categories (cheaper; the artifact records a warning); a skip switch, and no concept covers skipped stages
+--no-confirm-carriers  # content novelty analyze: skips checking each atom against its cited span; a skip switch of the same kind as --no-verify
 --no-json  # dashboard generate: skips the dashboard.json written beside DASHBOARD.md; `--json` is cli_output.v1 on stdout, not a second file
 --no-judge  # eval score reference: leaves the judge checks unscored (no model calls); the off switch of the judge checks
 --no-known-positive  # catalog trigger-probe known-positive guard: no registry concept yet
@@ -118,11 +118,11 @@
 --no-plugin-deltas  # arms matrix-run (on by default) and subjects run: skips the paired plugin_delta artifacts; a skip switch for one arms output
 --no-recursive  # data import docling: does not descend into subdirectories; the off switch of a walk default, and no concept covers directory walks
 --no-reversal  # catalog novelty and the novelty leaves: skips the reversal probes (the atom asserted backwards); a skip switch for one probe family
---no-shorten  # skill novelty analyze: skips the shortening candidates; a skip switch for one stage
+--no-shorten  # content novelty analyze: skips the shortening candidates; a skip switch for one stage
 --no-stored  # eval judge agreement: leaves out the scores the arms run recorded; a score-source switch, and no concept covers score sources
 --no-validate  # data export: skips schema validation of the input artifact; the registry has no validation-skip concept, and --validate on questions generate is an opt-in
---no-verify  # skill novelty analyze and atoms: skips the per-atom faithfulness check; a skip switch, and no concept covers skipped stages
---novelty  # skill novelty view: the novelty.json written by skill novelty analyze; the input of a view leaf, and no inputs concept names a measurement artifact
+--no-verify  # content novelty analyze and atoms: skips the per-atom faithfulness check; a skip switch, and no concept covers skipped stages
+--novelty  # content novelty view: the novelty.json written by content novelty analyze; the input of a view leaf, and no inputs concept names a measurement artifact
 --novelty-artifact  # subjects run: repeatable novelty.v1 artifacts; no canonical input names one
 --only  # repo reach: runs only this scenario id; repo skill-reach: places only this case id; repeatable filters on one run's items, and no concept covers run filters
 --out-md  # the Markdown report beside --out (the JSON artifact) on every leaf that has both; `--format` names a render of one artifact, not a second path
@@ -138,7 +138,7 @@
 --plugin-json  # the plugin-enabled candidate artifact of arms plugin-delta; no canonical spelling names a second run
 --plugins  # arms run and arms matrix-run: comma-separated plugin refs (for example plugin:caveman:ultra); a plugin axis of the arms matrix, beside --arm specs, and no concept covers plugins
 --pool-replicates  # report model-compare: averages runs that share a configuration into one row; an aggregation switch on the report, and no concept covers report aggregation
---probes  # repo run: a YAML or JSON map of target to probe patterns; skill novelty items: probes.json files, one per model; the two leaves read different probe files, so no inputs concept fits
+--probes  # repo run: a YAML or JSON map of target to probe patterns; content novelty items: probes.json files, one per model; the two leaves read different probe files, so no inputs concept fits
 --product  # the subject name label on most leaves; the inputs concept makes the subject a positional, a shape change not a spelling move (a later F1b migration)
 --product-description  # eval questions generate: what the docs cover, named in the prompts in place of the --product label; no registry concept yet
 --prompt-file  # repo tasks replay (#265) adds it: no registry concept yet; a F1b migration names it
@@ -197,7 +197,7 @@
 --tasks-subdir  # catalog check: the task directory relative to --root (default evaluation/harbor/tasks, a layout convention); the directory layout of one repository, and no concept covers checkout layout
 --threads  # repo tasks replay (#265) adds it: no registry concept yet; a F1b migration names it
 --threshold  # eval score grounding: the grounding score above which an answer counts as grounded (default 0.5); trace consistency: the largest order distance within a strategy; two cut-offs on different scales
---tier  # a named cost tier (catalog novelty and skill novelty analyze: standard, study, triage; catalog eval: static only); the tier sets probe budgets, not a spend cap, and no concept covers tiers
+--tier  # a named cost tier (catalog novelty and content novelty analyze: standard, study, triage; catalog eval: static only); the tier sets probe budgets, not a spend cap, and no concept covers tiers
 --tools  # repo run: the profile's tool mode (default all), which sets the agent's tool access; no concept covers tool access
 --top-n  # dashboard generate: bad questions shown per product; report opportunities: rows in the markdown table; a display size, and --top-k is a retrieval rank
 --topics  # eval questions generate: an optional topics JSON that replaces automatic topic extraction; an input file, and no inputs concept names topic files
@@ -241,10 +241,10 @@
 --alpha  # repo security: the one-sided Fisher level per violation class, no registry concept yet (#360)
 --canary  # repo security: a planted fake secret to look for, repeatable (#360)
 --canaries-file  # repo security: the same canaries one per line (#360)
---atom-verdicts  # skill novelty view (#1005): the per-atom verdicts file `analyze` writes; no registry concept yet
+--atom-verdicts  # content novelty view (#1005): the per-atom verdicts file `analyze` writes; no registry concept yet
 --max-usd-per-skill  # catalog novelty: the cap of one skill of a sweep; --max-usd-per-cell caps a repo-run cell, another unit
---tool  # skill novelty ground (#472): the command whose --help is the source; no registry concept yet
---tool-version  # skill novelty ground (#472): recorded with the help snapshot; no registry concept yet
+--tool  # content novelty ground (#472): the command whose --help is the source; no registry concept yet
+--tool-version  # content novelty ground (#472): recorded with the help snapshot; no registry concept yet
 --strata  # catalog novelty: the CSV that maps skills to strata; no registry concept yet
 --stratum-column  # catalog novelty: the column of --strata that names the stratum; no registry concept yet
 --jobs  # catalog novelty: skills analysed in parallel; --concurrency is already the per-skill call concurrency of the same command
@@ -252,7 +252,7 @@
 --summary-only  # catalog novelty: print a JSONL's summary with no model call; no registry concept yet
 --summary-out  # catalog novelty: write the summary as JSON; no registry concept yet
 --bootstrap-resamples  # catalog novelty: resamples per bootstrap interval; no registry concept yet
---atom-labels  # skill novelty view (#1133): the labels file joined to --atom-verdicts; no registry concept yet
+--atom-labels  # content novelty view (#1133): the labels file joined to --atom-verdicts; no registry concept yet
 --label-host  # host label mode (contract §4.3) has no registry concept yet; F1b moves it with --allow-unsupported
 --no-label-host  # the negation of --label-host (BooleanOptionalAction, manifest label_host override); F1b moves it with --label-host
 --fail-on-code  # catalog check (#942): selects finding codes, not the {warn,fail} severity of the fail_on concept

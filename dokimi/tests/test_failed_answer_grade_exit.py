@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""An answer or grade call that raised makes `skill novelty probe` and `analyze` exit 1 after the result is written (#1598).
+"""An answer or grade call that raised makes `content novelty probe` and `analyze` exit 1 after the result is written (#1598).
 
 docs/quickstart.md, exit codes: exit 1 is "a model call that failed and the run went on". The call is an ERRORED
 run, as before; a reply that names no verdict, or is no JSON, is not a failed call and exits 0.

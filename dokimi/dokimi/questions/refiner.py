@@ -123,15 +123,11 @@ class QuestionRefiner:
     # Public API
     # ------------------------------------------------------------------
 
-    def refine(
-        self,
-        questions: List[Dict[str, Any]],
-        before_fill: Optional[Callable[[List[Dict[str, Any]]], None]] = None,
-    ) -> RefinementReport:
-        """Run full refinement pipeline and return a report.
+    def clean(self, questions: List[Dict[str, Any]]) -> Tuple[RefinementReport, Dict[str, int]]:
+        """Steps 1-2 with no model call: the report before any gap fill, and the gaps the filler must fill.
 
-        ``before_fill`` is called with the cleaned, deduplicated set just before the gap
-        filler's (paid) model calls; raising from it aborts the run with no model call.
+        ``--dry-run`` and ``--max-usd`` of `eval questions refine` read the gaps and the gap-fill prompts from here,
+        so the plan and the run see the same set.
         """
         normalized = normalize_questions(questions)
         difficulty_before = _count_difficulty(normalized)
@@ -145,23 +141,11 @@ class QuestionRefiner:
         logger.info(f"Deduplication: removed {len(dup_pairs)} near-duplicates")
 
         difficulty_after = _count_difficulty(deduped)
-
-        # Step 3 (optional): fill gaps via LLM
-        filled_questions: List[Dict[str, Any]] = []
-        if self.gap_filler:
-            gaps = {
-                level: max(0, self.target_distribution.get(level, 0) - difficulty_after.get(level, 0))
-                for level in ("beginner", "intermediate", "advanced")
-            }
-            gaps = {k: v for k, v in gaps.items() if v > 0}
-            if gaps:
-                if before_fill is not None:
-                    before_fill(deduped)
-                filled_questions, _ = self.gap_filler.fill(deduped, gaps)
-                deduped = deduped + filled_questions
-                difficulty_after = _count_difficulty(deduped)
-
-        return RefinementReport(
+        gaps = {
+            level: max(0, self.target_distribution.get(level, 0) - difficulty_after.get(level, 0))
+            for level in ("beginner", "intermediate", "advanced")
+        }
+        report = RefinementReport(
             library_name=self.library_name,
             original_count=len(questions),
             questions=deduped,
@@ -171,6 +155,28 @@ class QuestionRefiner:
             difficulty_after=difficulty_after,
             target_distribution=dict(self.target_distribution),
         )
+        return report, {k: v for k, v in gaps.items() if v > 0}
+
+    def refine(
+        self,
+        questions: List[Dict[str, Any]],
+        before_fill: Optional[Callable[[List[Dict[str, Any]]], None]] = None,
+    ) -> RefinementReport:
+        """Run full refinement pipeline and return a report.
+
+        ``before_fill`` is called with the cleaned, deduplicated set just before the gap
+        filler's (paid) model calls; raising from it aborts the run with no model call.
+        """
+        report, gaps = self.clean(questions)
+
+        # Step 3 (optional): fill gaps via LLM
+        if self.gap_filler and gaps:
+            if before_fill is not None:
+                before_fill(report.questions)
+            filled_questions, _ = self.gap_filler.fill(report.questions, gaps)
+            report.questions = report.questions + filled_questions
+            report.difficulty_after = _count_difficulty(report.questions)
+        return report
 
     # ------------------------------------------------------------------
     # Internal steps
@@ -244,6 +250,11 @@ Respond with ONLY a JSON array of strings:
 """
 
 
+# A gap-fill reply is a JSON array of whole questions, so a plan prices it per question asked for, counted high
+# (the reply is not known before the call; the cap on it is an estimate).
+GAP_FILL_REPLY_TOKENS_PER_QUESTION = 120
+
+
 class GapFiller:
     """Generate additional questions to fill difficulty distribution gaps."""
 
@@ -253,6 +264,21 @@ class GapFiller:
         self.model = model
         self.provider = provider
         self.api_key = api_key
+
+    def prompt_for(self, questions: List[Dict[str, Any]], level: str, count: int) -> str:
+        """The prompt of one gap-fill call: no model call and no client, so a plan prices the same text."""
+        existing_texts = "\n".join(
+            f"- {q.get('question', '')}"
+            for q in questions
+            if q.get("difficulty") == level
+        ) or "(none yet)"
+        return (
+            _GAP_FILL_PROMPT
+            .replace("__LIBRARY__", self.library_name)
+            .replace("__DIFFICULTY__", level)
+            .replace("__COUNT__", str(count))
+            .replace("__EXISTING__", existing_texts)
+        )
 
     def fill(
         self,
@@ -273,19 +299,7 @@ class GapFiller:
             if count <= 0:
                 continue
             logger.info(f"Filling {count} {level} questions for {self.library_name}…")
-            existing_texts = "\n".join(
-                f"- {q.get('question', '')}"
-                for q in questions
-                if q.get("difficulty") == level
-            ) or "(none yet)"
-
-            prompt = (
-                _GAP_FILL_PROMPT
-                .replace("__LIBRARY__", self.library_name)
-                .replace("__DIFFICULTY__", level)
-                .replace("__COUNT__", str(count))
-                .replace("__EXISTING__", existing_texts)
-            )
+            prompt = self.prompt_for(questions, level, count)
 
             try:
                 raw = llm_call(prompt, model=self.model, provider=self.provider,
