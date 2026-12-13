@@ -151,7 +151,7 @@
 --questions-per-topic  # evaluate: questions per topic per persona (default 2); a generation count, the same as --count on questions generate
 --questions-root  # benchmark run, preflight and batch, evaluate: a directory where <target>_golden.json is looked up; --questions is one file
 --ragas  # answers generate: runs a RAGAS meta-evaluation after the answers and saves it beside them; an opt-in scoring pass, and eval score ragas is a separate leaf
---ragas-provider  # answers generate and eval score ragas: the provider of the RAGAS judge LLM (anthropic or openai); role_models takes --judge and --extract-model, not a RAGAS role
+--ragas-provider  # answers generate and eval score ragas: the provider of the RAGAS judge LLM (anthropic or openai); role_models takes --ragas-model as PROVIDER/MODEL, but these leaves still accept a bare model with this separate provider, so this split form stays in this change
 --rebuild-image  # eval check and repo run: builds the image even when its tag exists; a rebuild opt-in beside --image, and no concept covers image build policy
 --redraws  # eval judge wording: re-draws of the original prompt, shown as a noise floor; a sample count of the wording check, not a spend cap
 --references  # eval tasks generate (#41): a task count per question kind; no registry concept yet
