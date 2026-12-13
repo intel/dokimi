@@ -141,7 +141,7 @@ def _cell(arm: str, model: str, task: str, rep: int) -> dict[str, Any]:
 
 def _source_digest(target: Target) -> str:
     content = _file_digest(target.questions_file) if target.questions_file is not None else None
-    key = json.dumps([target.key, target.doc_source, target.questions, content])
+    key = json.dumps([target.key, target.doc_source, target.questions, content], default=str)
     return "sha256:" + hashlib.sha256(key.encode("utf-8", errors="surrogatepass")).hexdigest()
 
 

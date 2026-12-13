@@ -624,11 +624,12 @@ def test_benchmark_batch_fails_a_library_whose_doc_source_is_the_run_directory(o
     assert not (offline / "work" / "first_final").exists() and (offline / "work" / "second_final").is_dir()
 
 
-def test_a_batch_library_with_a_blank_doc_source_fails_alone(offline, monkeypatch, capsys):
-    """The registry takes `doc_sources: [null]` as given: that library fails alone, its key named, and the batch
-    runs the next one (the plan names no blank subject, which plan.v1 would refuse before any library ran)."""
+@pytest.mark.parametrize("source", ["null", "2026-12-11"])
+def test_a_batch_library_with_a_blank_doc_source_fails_alone(offline, monkeypatch, capsys, source):
+    """The registry takes `doc_sources: [null]` or a YAML date as given: that library fails alone, its key named,
+    and the batch runs the next one (the plan names no blank subject and hashes the date, so it is not refused)."""
     (offline / "blank.yaml").write_text("products:\n  first:\n    name: First\n    description: d\n"
-                                        "    doc_sources: [null]\n"
+                                        f"    doc_sources: [{source}]\n"
                                         "  second:\n    name: Second\n    description: d\n", encoding="utf-8")
     monkeypatch.setenv("DOKIMI_RUN_ID", "blank")
     monkeypatch.setattr(pipeline_mod.EvaluationPipeline, "_read_question_inputs", lambda self: None)
