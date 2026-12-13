@@ -3,7 +3,7 @@
 
 """#1879: a relative path in a nested guidance file is tried at the file's directory, each directory above it, then the root.
 
-Contract §8: a path claim is tried "at the guidance file's directory and each ancestor", as a Markdown link is.
+Contract §8: a path claim is tried at the guidance file's directory, then each directory above it, then the root.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ source: {url: https://github.com/example/nearest-base}
 guidance:
   globs: ["**/AGENTS.md"]
 """
-SUB_AGENTS = "# AGENTS.md - sub/\n\n- `README.md` - what this directory holds\n- [README](README.md) - the same file, as a link\n"
+SUB_AGENTS = "# AGENTS.md - sub/\n\n- `README.md` - what this directory holds\n- [README](README.md) - a link, read in this directory only\n"
 
 
 def _repo(root: Path, files: dict[str, str]) -> Path:

@@ -2201,7 +2201,7 @@ contributes no path claims for that pair. The prefix is a directory path: a URL 
 Other path references on the same line are checked, and a workflow the pair names still anchors the line's
 Python-version claim.
 A path in a code span is tried at the file's directory, then at each directory
-above it, then at the root, as a Markdown link is, and the nearest base that
+above it, then at the root, and the nearest base that
 holds it decides (`sub/AGENTS.md` naming `README.md` means `sub/README.md` when
 both exist). If none has it, the path is `fail` when its parent directory exists
 at one of those bases (a rename or a deleted file), `ok_suffix` when it ends a
