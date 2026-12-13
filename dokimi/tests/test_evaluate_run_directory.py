@@ -320,6 +320,27 @@ def test_steps_sharing_a_run_id_take_a_name_each(offline, monkeypatch, capsys):
         assert (record["name"], record["run_id"], record["status"]) == (name, "ci-123", "complete")
 
 
+def test_a_baseline_of_steps_sharing_a_run_id_names_each_eval_instead_of_picking_one(offline, monkeypatch, capsys):
+    """Two named steps of one DOKIMI_RUN_ID are two run.json files of one id: `baseline:NAME` refuses (exit 2)
+    and names both evals rather than comparing against whichever step it found first."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "ci")
+    _main(monkeypatch, "evaluate", "--product", "lib", "--description", "d", "--questions", "q.json",
+          "--out-dir", "wa", "--name", "a")
+    _main(monkeypatch, "evaluate", "--product", "lib", "--description", "d", "--questions", "q.json",
+          "--out-dir", "wb", "--name", "b")
+    _main(monkeypatch, "runs", "baseline", "save", "main", "ci")
+    capsys.readouterr()
+
+    monkeypatch.setenv("DOKIMI_RUN_ID", "r2")
+    with pytest.raises(SystemExit) as exit_:
+        _main(monkeypatch, "baseline", "compare", "--baseline", "baseline:main", "--eval", "runs/b/eval.v1.json")
+
+    assert exit_.value.code == 2
+    err = capsys.readouterr().err
+    assert "has 2 eval artifacts" in err
+    assert "/runs/a/eval.v1.json" in err and "/runs/b/eval.v1.json" in err
+
+
 @pytest.mark.parametrize("argv, out_dir", [((), "runs/x"), (("--name", "n"), "runs/n/work")])
 def test_an_out_dir_in_this_runs_own_directory_is_refused(offline, monkeypatch, capsys, argv, out_dir):
     """The run directory this run is about to make counts too: the pipeline's tree would land beside its run.json."""
