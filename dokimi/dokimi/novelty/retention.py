@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .atoms import Atom
-from .client import LLMClient
+from .client import LLMClient, note_failed_call
 from .routing_stop import stop_if_run_wide
 
 RETAINED = "retained"
@@ -99,6 +99,8 @@ class RetentionOracle:
         self.escalations = 0
         self.decisions = 0
         self.errors = 0
+        #: One note per adjudication call that raised; ``errors`` also counts a reply with no usable verdict.
+        self.failed_calls: list[str] = []
         self._memo: dict[str, RetentionVerdict] = {}
 
     def verdict(self, atom: Atom, text: str) -> RetentionVerdict:
@@ -173,8 +175,9 @@ class RetentionOracle:
                 _ADJUDICATE_PROMPT.format(statement=atom.statement, text=text[:12000]),
                 accept=lambda raw: parse_verdict(raw) is not None,
             )
-        except Exception:  # noqa: BLE001 - a failed adjudication is no verdict (None), not a wrong one
+        except Exception as exc:  # noqa: BLE001 - a failed adjudication is no verdict (None), not a wrong one
             stop_if_run_wide()  # raises a permanent stop; any other failure is an unusable verdict
+            note_failed_call(self.failed_calls, "retention call", exc)  # a reply that did not parse is not noted
             return None
         return parse_verdict(reply)
 

@@ -117,6 +117,19 @@ CONCEPTS: tuple[Concept, ...] = (
         ),
     ),
     Concept(
+        name="scorecard",
+        help="evidence inputs and component scope for an AI-Ready card",
+        canonical=(
+            Flag("--component", "COMPONENT"),
+            Flag("--release", "PATH", "path"),
+            Flag("--coverage", "PATH", "path"),
+            Flag("--agents", "PATH", "path"),
+            Flag("--choice", "PATH", "path"),
+            Flag("--previous-choice", "PATH", "path", repeatable=True),
+            Flag("--pilot", "PATH", "path"),
+        ),
+    ),
+    Concept(
         name="role_models",
         help="the model a role runs on: judge, extractor, escalation, fill, RAGAS",
         canonical=(

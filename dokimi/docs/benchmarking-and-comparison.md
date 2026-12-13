@@ -1027,7 +1027,7 @@ An artifact of a registered run kind carries the run's envelope right after its
 - The `--name` flag of `answers generate`, `eval score pointwise` and `report eval` names the
   output directory only; the envelope's `run_id` is the process's. The `run_id` of each
   `effective_instructions` receipt is that receipt's own, not the envelope.
-- The input kinds carry no envelope: `questions`, `dokimi_config`, `repo_ledger` and
+- The input kinds carry no envelope: `questions`, `repo_ledger` and
   `need_graph` are what a run is given, and `cli_routes` describes the CLI. A question set is
   reused across runs (`--questions-from`, a curated set, the pipeline's cache), and a subject
   scorecard's `question_set_hash` digests its bytes, so a `run_id` in it would change that hash

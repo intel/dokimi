@@ -20,7 +20,7 @@ from dokimi.novelty.client import LLMClient, note_failed_call
 from dokimi.novelty.needs import build_need_graph
 from dokimi.novelty.spans import segment
 from tests.cli_paths import novelty_argv
-from tests.test_failed_call_exit import SETTINGS, Unforeseen, _analyze_argv, _atoms_argv, _respond, _run
+from tests.failed_call_helpers import SETTINGS, Unforeseen, _analyze_argv, _atoms_argv, _respond, _run
 
 BROKEN = Unforeseen("the provider broke")
 
@@ -92,7 +92,7 @@ def test_novelty_analyze_with_an_unusable_need_graph_reply_still_warns_of_the_em
 
 def test_novelty_analyze_the_cap_stopped_after_a_failed_faithfulness_call_exits_1(tmp_path, monkeypatch, capsys):
     from dokimi.metrics.usage import UsageRecord
-    from tests.test_failed_call_exit import _atoms_reply
+    from tests.failed_call_helpers import _atoms_reply
 
     raised: list[str] = []
 

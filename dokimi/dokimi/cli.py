@@ -39,6 +39,7 @@ from dokimi.commands import (
     run,
     runs,
     scan_choice,
+    scorecard_build,
     skill,
     subjects,
     tasks,
@@ -311,6 +312,7 @@ def build_parser() -> argparse.ArgumentParser:
     content.register(sub, positive_int)         # content: novelty, shorten
     release_check.register(sub)
     scan_choice.register(sub, positive_int)
+    scorecard_build.register(sub)
     repo.register(sub, positive_int, eval_sub)  # repo; eval check
     tools.register(sub, positive_int)           # tools (tool-choice probes)
     memory.register(sub, positive_int)          # memory: lint (#728)

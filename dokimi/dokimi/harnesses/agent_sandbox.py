@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from dokimi import process
+from dokimi.files import retry_writable
 
 _LOG = logging.getLogger(__name__)
 
@@ -254,8 +255,10 @@ def remove_tree(path: Path) -> None:
             pass
     failed: list[BaseException] = []
 
-    def note(_func: object, _name: object, exc: BaseException) -> None:
-        failed.append(exc)  # rmtree goes on with the rest; 3.11 and 3.12 report a child gone meanwhile here too
+    def note(func: object, name: str, exc: BaseException) -> None:
+        retry_writable(func, name, exc)  # Windows will not delete a read-only file (git's objects): set it writable
+        if os.path.lexists(name):  # rmtree goes on with the rest; 3.11 and 3.12 report a child gone meanwhile here too
+            failed.append(exc)
 
     try:
         if sys.version_info >= (3, 12):

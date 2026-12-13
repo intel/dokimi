@@ -29,6 +29,7 @@ from dokimi.eval import arms_reps, grounding
 from dokimi.eval.comparison_verdict import ComparisonVerdict, decide
 from dokimi.eval.judge_validity import _variant_passes
 from dokimi.eval.stats import describe_deltas
+from dokimi.eval_coverage import CLASSES as COVERAGE_CLASSES
 from dokimi.files import InputError
 from dokimi.gate.critical_bands import _BAND_KEYS, check_critical_bands
 from dokimi.gate.novelty_gate import evaluate_novelty
@@ -42,6 +43,8 @@ from dokimi.metrics.usage import UsageRecord
 from dokimi.records import records
 from dokimi.repos import ledger
 from dokimi.repos.grading import gate_ok
+from dokimi.scorecard import build as scorecard
+from dokimi.scorecard.visibility import _authority, meets_choice_threshold
 from dokimi.spend import Spend, SpendCap, SpendCapReached
 from dokimi.spend_preview import cap_refusal
 
@@ -368,6 +371,23 @@ _DROP_SKIP = ("`+inf` limit skips that grade for finite drops: detect_regression
 _NO_SCORE_GUARDS = {f"value:{name}": _read_as_no_score(number) for name, number in SPELLINGS.items()}
 
 
+def _scorecard_coverage(value: float, _: float | None) -> Outcome:
+    rows = [scorecard._empty(number) for number in range(1, 6)]
+    counts = {name: {"covered": 0, "total": 0} for name in COVERAGE_CLASSES}
+    counts.update(core={"covered": 1, "total": 1}, branch={"covered": 0, "total": 1})
+    weights = {**dict.fromkeys(COVERAGE_CLASSES, 0), "core": value, "branch": 1 - value}
+    evidence = {"coverage": {"weights": weights, "by_class": counts}, "controls": {"source_mix": {"real": 1}}}
+    scorecard._evals(rows, scorecard.Evidence(evidence, "coverage.json"))
+    return of_flag(rows[4]["status"] == "PASS")
+
+
+def _scorecard_authority(rank: float, _: float | None) -> Outcome:
+    vendors = ("intel.com", "amd.com", "arm.com", "nvidia.com")[:int(rank) - 1]
+    citations = ["https://example.org/docs", *(f"https://{host}/{page}" for host in vendors for page in ("docs", "guide"))]
+    _, status, _ = _authority({"owner_sources": ["https://example.org"]}, 10, [{"citations": citations}], 10)
+    return of_flag(status == "PASS")
+
+
 def _entries() -> list[Entry]:
     refuse = (InputError,)
     plus_inf_value = {"value:+inf": _PLUS_INF_FLOOR}
@@ -471,6 +491,18 @@ def _entries() -> list[Entry]:
                       "threshold:nan": lambda: refused_by(lambda: positive_usd("nan"), argparse.ArgumentTypeError)}),
         Entry("spend_preview.cap_refusal", "dokimi.spend_preview.cap_refusal (--max-usd before the first call)", "ceiling",
               _cap_refusal, 0.5, 3.0, 1.0),
+        Entry("scorecard.coverage_threshold", "dokimi.scorecard.build._evals (minimum weighted coverage)", "floor",
+              _scorecard_coverage, 0.7, 0.69, None),
+        Entry("scorecard.usage_threshold", "dokimi.scorecard.build._usage_status (minimum usage)", "floor",
+              lambda usage, _: of_flag(scorecard._usage_status([{"usage": usage, "false_success_rate": 0}]) == "PASS"),
+              8.0, 7.9, None, value_side=False),
+        Entry("scorecard.false_success_threshold", "dokimi.scorecard.build._usage_status (maximum false success)", "ceiling",
+              lambda rate, _: of_flag(scorecard._usage_status([{"usage": 8, "false_success_rate": rate}]) == "PASS"),
+              0.1, 0.11, None, value_side=False),
+        Entry("scorecard.authority_rank", "dokimi.scorecard.visibility._authority (top-three citation rank)", "ceiling",
+              _scorecard_authority, 3, 4, None, value_side=False),
+        Entry("scorecard.choice_threshold", "dokimi.scorecard.visibility.meets_choice_threshold (Choice of 8.5)", "floor",
+              lambda value, _: of_flag(meets_choice_threshold(value)), 8.5, 8.4, None),
         Entry("grounding.threshold", "dokimi.eval.grounding.evaluate_grounding (grounded flag)", "floor",
               _grounded, 0.9, 0.1, 0.5),
         Entry("comparison_verdict.eps", "dokimi.eval.comparison_verdict.decide (|delta| above eps)", "floor",

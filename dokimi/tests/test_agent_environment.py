@@ -11,6 +11,7 @@ from dokimi.agent_run import adapters, runner
 from dokimi.agent_run.adapters import Route
 from dokimi.agent_run.runner import Agent, Run
 from dokimi.agent_run.scoring import PROCESS_POINTS
+from dokimi.files import InputError
 from dokimi.harnesses.tasks import TaskSpec
 
 
@@ -67,3 +68,22 @@ def test_codex_needs_an_independent_sandbox_failure_before_omitting_a_score(
     assert (row["verdict"], row["tokens_in"], bool(probes)) == (expected, 5, probed)
     assert row["false_success"] is (expected == "FAIL")
     assert (row["points"] is None) == (expected == "INCONCLUSIVE")
+
+
+
+def test_agent_run_rejects_non_string_component_before_launch(tmp_path, monkeypatch):
+    root = tmp_path / "task"
+    root.mkdir()
+    task = TaskSpec("fit", root, "Record the result.", {"usage_group": "Core", "component": 2},
+                    {"host_command": ["{python}", "{task_path}/check.py"]})
+    output = tmp_path / "run"
+
+    def unexpected_process(*args, **kwargs):
+        pytest.fail("Invalid task reached process execution")
+
+    monkeypatch.setattr(runner, "check_controls", unexpected_process)
+    run = Run([task], [Agent("codex", "m")], Route("litellm", None, None),
+              "host", 3, output, runner=unexpected_process)
+    with pytest.raises(InputError, match=r"fit: metadata\.component must be a string"):
+        run.execute()
+    assert not output.exists()

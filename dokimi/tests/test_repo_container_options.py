@@ -76,6 +76,19 @@ def test_eval_check_refuses_a_bad_limit_at_parse_time(cpus, tmp_path, capsys):
     assert not out.exists()
 
 
+@pytest.mark.parametrize("prefix", ["bad prefix", "-x", "", "a/b"])
+@pytest.mark.parametrize("command", [["repo", "run", "--arm", "guidance:raw", "--model", "m", "--name", "b"],
+                                     ["eval", "check"]])
+def test_a_bad_container_prefix_is_refused_at_parse_time(prefix, command, tmp_path, capsys):
+    out = tmp_path / "out"
+    with pytest.raises(SystemExit) as exc:
+        build_parser().parse_args([*command, str(tmp_path), "--out-dir", str(out), f"--container-prefix={prefix}"])
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "--container-prefix" in err and "is not a docker name" in err
+    assert not out.exists()
+
+
 @pytest.mark.parametrize("name, prefix", [("dokimi-cell-grade-1", "ab-ci-cell-grade-1"), (None, "ab-ci-session-")])
 def test_session_uses_the_prefix_for_start_and_cleanup(name, prefix, tmp_path):
     fake = process.FakeRunner()

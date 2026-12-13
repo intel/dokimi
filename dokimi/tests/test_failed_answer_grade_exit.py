@@ -17,7 +17,7 @@ from dokimi import llm
 from dokimi.novelty.client import LLMClient
 from dokimi.novelty.measure import ERRORED, _grade
 from dokimi.novelty.probes import Probe
-from tests.test_failed_call_exit import Unforeseen, _analyze_argv, _probe_argv, _respond, _run
+from tests.failed_call_helpers import Unforeseen, _analyze_argv, _probe_argv, _respond, _run
 
 
 def _is_answer(prompt: str) -> bool:

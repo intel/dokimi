@@ -1,0 +1,166 @@
+{
+  "product": "Example",
+  "profile": "Linux CPU",
+  "component": null,
+  "observed_at": "2026-12-02T00:00:00Z",
+  "level": 0,
+  "release": "OPEN",
+  "usage": [],
+  "choice": null,
+  "choice_modes": {
+    "training": null,
+    "web": null
+  },
+  "badge": "AI-Ready Level 0 \u00b7 Release OPEN \u00b7 Usage: NOT RUN \u00b7 Choice NOT RUN",
+  "actions": [
+    {
+      "action": 1,
+      "name": "Install and run as pasted",
+      "status": "NOT RUN",
+      "measurement": "No evidence supplied",
+      "record": null
+    },
+    {
+      "action": 2,
+      "name": "Retire loudly",
+      "status": "NOT RUN",
+      "measurement": "No evidence supplied",
+      "record": null
+    },
+    {
+      "action": 3,
+      "name": "Listings point home",
+      "status": "NOT RUN",
+      "measurement": "No evidence supplied",
+      "record": null
+    },
+    {
+      "action": 4,
+      "name": "Put the answer up front",
+      "status": "NOT RUN",
+      "measurement": "No evidence supplied",
+      "record": null
+    },
+    {
+      "action": 5,
+      "name": "Build and keep agent evals",
+      "status": "NOT RUN",
+      "measurement": "No evidence supplied",
+      "record": null
+    },
+    {
+      "action": 6,
+      "name": "Pass the agent test",
+      "status": "NOT RUN",
+      "measurement": "No evidence supplied",
+      "record": null
+    },
+    {
+      "action": 7,
+      "name": "Ship helpers only if they help",
+      "status": "NOT RUN",
+      "measurement": "No evidence supplied",
+      "record": null
+    },
+    {
+      "action": 8,
+      "name": "Watch the visibility scans",
+      "status": "NOT RUN",
+      "measurement": "No evidence supplied",
+      "record": null
+    },
+    {
+      "action": 9,
+      "name": "Fix the pages AI cites",
+      "status": "NOT RUN",
+      "measurement": "No evidence supplied",
+      "record": null
+    },
+    {
+      "action": 10,
+      "name": "Answer the questions agents ask",
+      "status": "NOT RUN",
+      "measurement": "No evidence supplied",
+      "record": null
+    },
+    {
+      "action": 11,
+      "name": "Compete for the answer",
+      "status": "NOT RUN",
+      "measurement": "No evidence supplied",
+      "record": null
+    },
+    {
+      "action": 12,
+      "name": "Build topical authority",
+      "status": "NOT RUN",
+      "measurement": "No evidence supplied",
+      "record": null
+    }
+  ],
+  "points": 0,
+  "notes": [],
+  "fixes": [
+    {
+      "action": 1,
+      "text": "Fix the documented install and quickstart",
+      "status": "NOT RUN"
+    },
+    {
+      "action": 2,
+      "text": "Mark retired assets and point to their successors",
+      "status": "NOT RUN"
+    },
+    {
+      "action": 3,
+      "text": "Correct listing metadata and links",
+      "status": "NOT RUN"
+    },
+    {
+      "action": 4,
+      "text": "Publish the current answer in page openings and Markdown",
+      "status": "NOT RUN"
+    },
+    {
+      "action": 5,
+      "text": "Add coverage and verify both checker controls",
+      "status": "NOT RUN"
+    },
+    {
+      "action": 6,
+      "text": "Re-run the agent test and address checker failures",
+      "status": "NOT RUN"
+    },
+    {
+      "action": 7,
+      "text": "Test shipping helpers and fix or remove ones with a negative effect",
+      "status": "NOT RUN"
+    },
+    {
+      "action": 8,
+      "text": "Run a web-enabled visibility scan",
+      "status": "NOT RUN"
+    },
+    {
+      "action": 9,
+      "text": "Fix sources behind wrong answers and verify index freshness",
+      "status": "NOT RUN"
+    },
+    {
+      "action": 10,
+      "text": "Publish and verify pages for uncovered questions",
+      "status": "NOT RUN"
+    },
+    {
+      "action": 11,
+      "text": "Record competitor share and verify content plans for lost questions",
+      "status": "NOT RUN"
+    },
+    {
+      "action": 12,
+      "text": "Measure cited sources and Choice across quarters",
+      "status": "NOT RUN"
+    }
+  ],
+  "schema_version": "ai_ready_scorecard.v1"
+}

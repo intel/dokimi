@@ -10,7 +10,7 @@ import json
 import os
 import stat
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 
 def is_symlink_loop(exc: OSError) -> bool:
@@ -38,6 +38,15 @@ def retry_writable(func: Any, path: str, _exc: Any) -> None:
                 func(path)
     except OSError:
         pass
+
+
+def raise_unlistable(error: OSError) -> NoReturn:
+    """``os.walk`` ``onerror``: a directory that cannot be listed is an error, not a smaller tree.
+
+    ``os.walk`` with no ``onerror`` skips such a directory and describes a tree without it. Pass this, or
+    collect the errors (``onerror=failed.append``) and report them. ``error.filename`` names the directory.
+    """
+    raise error
 
 
 class InputError(ValueError):
