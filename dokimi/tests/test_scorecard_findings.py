@@ -95,6 +95,23 @@ def test_report_preserves_ids_through_repeat_fix_and_regression():
     assert regressed["findings"][0]["status"] == "regressed"
 
 
+def test_previous_findings_keep_remediation_without_an_owner_or_retest(tmp_path):
+    context = _observations()
+    path = tmp_path / "release.json"
+    data = {"product": "Example", "profile": "wheel", "observed_at": "2026-11-28T00:00:00Z",
+            "items": [{"action": 1, "item": "quickstart", "status": "FAIL"}]}
+    previous = compile_findings(with_recorded_findings(context, "release_check", data, path, None))
+    [original] = previous["findings"]
+    assert original["owner"] == "unassigned" and original["retest"] is None
+    original.update(fix="Repair the wheel metadata.", done_when="Package imports without extras.")
+    [repeated] = compile_findings(
+        with_recorded_findings(context, "release_check", data, path, previous), previous,
+    )["findings"]
+    assert repeated["id"] == original["id"] and repeated["trend"] == "repeated"
+    assert (repeated["fix"], repeated["done_when"]) == (original["fix"], original["done_when"])
+    assert repeated["retest"] is None and repeated["owner"] == "unassigned"
+
+
 def test_absent_observation_keeps_an_open_blocker_pending_retest():
     initial = compile_findings(_observations(_observation()))
     pending = compile_findings(_observations(), initial)

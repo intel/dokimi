@@ -52,9 +52,8 @@ def with_recorded_findings(observations: dict, kind: str, data: dict, record: Pa
                 seen = _matching_cells(row, observations, data)
                 pending = {cell for cell in _retest_cells(row) if seen.get(cell) is not True}
                 latest["retest_cells"] = sorted(pending.union(latest["scope"]["sessions"]))
-            if row["owner"] != "unassigned" or row["retest"]:
-                fields = ("owner", "fix", "done_when", "repro", "retest")
-                latest.update({field: row[field] for field in fields})
+            fields = ("owner", "fix", "done_when", "repro", "retest")
+            latest.update({field: row[field] for field in fields})
         elif row["status"] not in CLOSED and recorded_verdict(row, observations, data) == "PASS":
             findings[signature] = {
                 **row, "status": "verified",
