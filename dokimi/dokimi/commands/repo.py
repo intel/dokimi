@@ -471,7 +471,8 @@ def register(sub, positive_int, eval_sub) -> None:
     scan_p.add_argument("--baseline", default=None, metavar="baseline:NAME|FILE",
                         help="An earlier repo_readiness.v1 report (--out), or baseline:NAME for the one of the run "
                         "a runs baseline points to: --fail-on fail then fails only on a claim that report does "
-                        "not also fail")
+                        "not also fail, and counts a claim that report resolved and that is unresolved now "
+                        "(a renamed or deleted file or directory) as a new failure")
     cli_flags.add(scan_p, "fail_on", "--fail-on", choices=("fail",), default=None,
                   help="fail: exit 1 when any claim fails, an also_scan file is missing, a guidance file "
                   "or Bazel build input cannot be read, or no guidance file matched (for a CI gate)")
