@@ -375,3 +375,26 @@ def test_dream_text_patch_shows_empty_note_creation(sample, tmp_path, monkeypatc
     plan = tmp_path / "plan.json"
     output = _dream(current, plan, use_json=False).stdout
     assert "--- /dev/null\n+++ after/empty.md\n" in output
+
+
+_POSIX_USER = pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions as a non-root user")
+
+
+@_POSIX_USER
+@pytest.mark.parametrize("locked", [".", "archive"])
+def test_failed_apply_does_not_block_the_next_apply(sample, tmp_path, monkeypatch, locked):
+    current, _, _ = sample
+    (current / "archive").mkdir()
+    (current / "archive" / "old.md").write_bytes(TOPIC)
+    _reply(monkeypatch, OPERATIONS)
+    plan = tmp_path / "plan.json"
+    _dream(current, plan)
+    (current / locked).chmod(0o555)
+    try:
+        _cli("apply", current, plan, code=2)
+    finally:
+        (current / locked).chmod(0o755)
+    assert not (tmp_path / ".memory.dokimi-dream").exists()
+    assert (current / "router.md").read_bytes() == TOPIC
+    _cli("apply", current, plan)
+    assert (current / "archive" / "router.md").read_bytes() == TOPIC

@@ -9,7 +9,9 @@ import hashlib
 import os
 import shutil
 import stat
+from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 from dokimi.digest_entries import listed_entries
 from dokimi.files import InputError, retry_writable
@@ -84,6 +86,17 @@ def _install(live: Path, stage: Path, original: Path, captured: dict[str, FileSt
         raise
 
 
+def _remove(transaction: Path) -> None:
+    def retry(func: Any, path: str, exc: Any) -> None:
+        parent = Path(path).parent  # a staged copy keeps a read-only directory's mode
+        if parent.is_relative_to(transaction):
+            with suppress(OSError):
+                os.chmod(parent, stat.S_IMODE(os.lstat(parent).st_mode) | stat.S_IRWXU)
+        retry_writable(func, path, exc)
+
+    shutil.rmtree(transaction, onerror=retry)
+
+
 def publish(directory: str, source: Notes, target: Notes) -> bool:
     path = Path(directory)
     live = path.parent.resolve(strict=True) / path.name
@@ -112,4 +125,4 @@ def publish(directory: str, source: Notes, target: Notes) -> bool:
         return True
     finally:
         if installed or not os.path.lexists(original):
-            shutil.rmtree(transaction, onerror=retry_writable)
+            _remove(transaction)
