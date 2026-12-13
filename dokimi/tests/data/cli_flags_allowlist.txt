@@ -146,7 +146,7 @@
 --python-env  # repo scan --typecheck: the interpreter whose site-packages the fences resolve against; no registry concept yet
 --queries  # the request list (JSON, or one per line) that routing and sensitivity score an artifact against; catalog routing refuses it and points to --queries-by-skill, so no concept covers a query file
 --queries-by-skill  # novelty routing (#172) adds it: no registry concept yet; a F1b migration names it
---queries-from-headings  # skill routing and catalog routing: derives the queries from the artifact's headings, for triage only (the artifact then sets its own scope); a query-source switch, and no concept covers query sources
+--queries-from-headings  # skill routing: derives the queries from the artifact's headings, for triage only (the artifact then sets its own scope); catalog routing refuses it and names --queries-by-skill; a query-source switch, and no concept covers query sources
 --questions-from  # benchmark run and preflight: a run output directory or a questions JSON file; --questions is file only and --from RUN takes a run only
 --questions-per-topic  # evaluate: questions per topic per persona (default 2); a generation count, the same as --count on questions generate
 --questions-root  # benchmark run, preflight and batch, evaluate: a directory where <target>_golden.json is looked up; --questions is one file
