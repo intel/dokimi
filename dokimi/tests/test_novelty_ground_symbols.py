@@ -285,11 +285,11 @@ def test_novelty_ground_refuses_symbol_flags_that_do_not_go_together(tmp_path, k
 def test_the_shared_library_flag_is_shared_lib_and_library_is_refused():
     from dokimi import cli
     parser = cli.build_parser()
-    args = parser.parse_args(["skill", "novelty", "ground", "--atoms", "a.json", "--shared-lib", "libx.so",
+    args = parser.parse_args(["content", "novelty", "ground", "--atoms", "a.json", "--shared-lib", "libx.so",
                               "--prefix", "cblas_"])
     assert args.shared_lib == ["libx.so"]
     with pytest.raises(SystemExit):
-        parser.parse_args(["skill", "novelty", "ground", "--atoms", "a.json", "--library", "libx.so",
+        parser.parse_args(["content", "novelty", "ground", "--atoms", "a.json", "--library", "libx.so",
                            "--prefix", "cblas_"])
 
 

@@ -18,7 +18,7 @@ Which part of a long skill earns its tokens? Probe what the model already knows,
 
 **Availability:** Available on main.
 
-Extract knowledge atoms, probe with and without the skill, and inspect added, redundant, degraded and still-missing outcomes per model. The annotated source view traces those outcomes back to the passages they came from (`dokimi novelty view --novelty novelty.json --atoms atoms.json` re-renders it with no model call, coloured by span structure only (unread, protected, empty, or unscored); outcome and category colouring needs `--atom-verdicts` (the file `skill novelty analyze` writes beside its artifact, with `--atoms` the `<out stem>.atoms.json` it writes there too) or the render made during `skill novelty analyze`); treat it as a diagnostic lead, not a causal effect for each sentence, and confirm useful knowledge on real tasks.
+Extract knowledge atoms, probe with and without the skill, and inspect added, redundant, degraded and still-missing outcomes per model. The annotated source view traces those outcomes back to the passages they came from (`dokimi content novelty view --novelty novelty.json --atoms atoms.json` re-renders it with no model call, coloured by span structure only (unread, protected, empty, or unscored); outcome and category colouring needs `--atom-verdicts` (the file `content novelty analyze` writes beside its artifact, with `--atoms` the `<out stem>.atoms.json` it writes there too) or the render made during `content novelty analyze`); treat it as a diagnostic lead, not a causal effect for each sentence, and confirm useful knowledge on real tasks.
 
 **Input:** A skill/document artifact, extracted knowledge probes, the configured answerer and judge, and the analysed source revision.
 
@@ -48,7 +48,7 @@ Include the supporting reference files and scripts when analysing an artifact. A
 
 **Next step:** Use the linked workflow to configure this check, then [interpret the result](../start/results.md).
 
-[Usage guide](../skill-novelty.md) · [Implementation](../../dokimi/commands/skill.py) · [Back to feature tree](README.md)
+[Usage guide](../skill-novelty.md) · [Implementation](../../dokimi/commands/content.py) · [Back to feature tree](README.md)
 
 <a id="10-shorten-without-losing-value"></a>
 

@@ -211,7 +211,7 @@ def test_a_first_record_save_artifact_refuses_is_kept_where_its_error_says(root,
     monkeypatch.setenv(RUN_ID_ENV, "bad id!")
     with pytest.raises(InputError, match=r"payload kept at .*run\.json\.rejected"):
         open_run(root, name="n")
-    assert os.listdir(root / "n") == ["run.json.rejected"]
+    assert sorted(os.listdir(root / "n")) == [".dokimi-rejections.lock", "run.json.rejected"]
 
 
 def test_a_name_with_an_output_directory_is_refused(root, tmp_path):

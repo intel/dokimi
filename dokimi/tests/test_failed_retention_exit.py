@@ -73,7 +73,7 @@ def _shorten(tmp_path, monkeypatch, transport, *flags) -> int | str | None:
     monkeypatch.setattr(novelty_cost, "client", lambda model, provider, role, args: replace(
         real_client(model, provider, role, args), transport=transport))
     args = build_parser().parse_args([
-        "skill", "shorten", "--artifact", f"text:{tmp_path / 'rows.md'}",
+        "content", "shorten", "--artifact", f"text:{tmp_path / 'rows.md'}",
         "--atoms", str(tmp_path / "atoms.json"), "--model", "o", *flags])
     try:
         args.func(args)

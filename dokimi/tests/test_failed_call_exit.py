@@ -4,7 +4,7 @@
 """A model call that failed and did not stop the run makes the command exit 1, after the result is written.
 
 docs/quickstart.md, exit codes: exit 1 is "a model call that failed and the run went on". The four commands
-(`skill routing`, `skill novelty atoms|probe|analyze`) absorb a call that raises an unforeseen error; they
+(`skill routing`, `content novelty atoms|probe|analyze`) absorb a call that raises an unforeseen error; they
 used to exit 0 (and `skill routing` wrote status ok) with it.
 """
 

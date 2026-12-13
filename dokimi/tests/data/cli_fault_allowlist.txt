@@ -45,4 +45,4 @@ eval score ragas | * | unreached | needs the ragas extra
 evaluate | * | unreached | needs --repo or --description
 runs rm | * | unreached | needs a runs root holding the run named
 runs show | * | unreached | needs a runs root holding the run named
-skill novelty ground | * | unreached | --header and --shared-lib need --prefix, and a real tool, header or library
+content novelty ground | * | unreached | --header and --shared-lib need --prefix, and a real tool, header or library

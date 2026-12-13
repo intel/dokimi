@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 import pytest
 
+from dokimi.eval.grader import GraderUsage
 from dokimi.eval.panel import JudgePanel, PanelVerdict
 from dokimi.records import RecordError
 from dokimi.files import InputError
@@ -37,7 +38,7 @@ def _answers():
 def _panel_eval(failed=()):
     """A panel eval.v1 file; the questions in ``failed`` lose every vote in the context arm."""
     panel = JudgePanel.__new__(JudgePanel)
-    panel.judges = [object(), object()]
+    panel.judges, panel.usage = [object(), object()], GraderUsage()
 
     def evaluate(question, answer, library_name, context="", ground_truth=None, expected_outcome=None):
         dead = answer.startswith("context") and any(question.endswith(f" {i}?") for i in failed)
@@ -155,7 +156,7 @@ def test_the_judge_refuses_a_record_without_question_text_before_any_call():
 def test_the_panel_refuses_a_record_without_question_id():
     """It used to judge it under a made-up id (`q2`)."""
     panel = JudgePanel.__new__(JudgePanel)
-    panel.judges = []
+    panel.judges, panel.usage = [], GraderUsage()
     with pytest.raises(RecordError, match=r"answers\[1\]: missing question_id"):
         panel.evaluate_answers([_answers()["answers"][0], {"question_text": "Q?"}], "lib")
 
