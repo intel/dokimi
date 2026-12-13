@@ -73,7 +73,7 @@ if str(PROJECT) not in sys.path:  # run as a script from CI, not installed
 from dokimi import process  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # loaded by path or with PYTHONSAFEPATH, scripts/ is not on sys.path
-from mutate_inert import all_is_aliased, inert_nodes, is_log_call  # noqa: E402
+from mutate_inert import all_is_aliased, inert_nodes, is_log_call  # noqa: E402 - scripts/ goes on sys.path first
 
 PKG = "dokimi/dokimi/"
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
@@ -261,7 +261,7 @@ def mutants_for(path: str, src: str, lines: set[int]) -> list[Mutant]:
                 condition._is_filter = True  # type: ignore[attr-defined]
         for inert in inert_nodes(node, aliased, id(node) not in nested):
             if isinstance(inert, (ast.Constant, ast.Tuple, ast.List, ast.Set)):
-                inert._inert = True  # type: ignore[union-attr]
+                inert._inert = True  # type: ignore[union-attr] - an AST node takes the mark _value_edits reads
     for node in ast.walk(tree):
         line = getattr(node, "lineno", None)
         if line is None or line not in lines or line in skip:
