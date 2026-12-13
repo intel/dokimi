@@ -239,8 +239,9 @@ its subject the repository (`sha` the commit of a pinned source, else `null`; it
 its suite the guidance the scan reads, pinned by the manifest's globs and by the content
 of each file it reads: the files they match, and with the default guidance the rules and
 `@` imports Claude Code loads with them; its grader (`l0-claims`) is pinned by a digest
-of the scan settings it applies (`scan.toml`: `identifiers`, the ignores and the other
-policies), which decide whether a claim fails. A scan has a verdict only
+of what decides whether a claim fails: the scan settings it applies (`scan.toml`:
+`identifiers`, the ignores and the other policies, not where they sit in the file), the
+`--static` document, the `--baseline` report and the `--typecheck` tool and interpreter. A scan has a verdict only
 under `--fail-on fail`, so the cell is `pass` or `fail` as that gate goes, and
 `inconclusive` without it; its detail counts the claims that fail and says how many of
 them the baseline knows, and whether the scan is incomplete or a `--static` output was not merged. The gate's exit 1

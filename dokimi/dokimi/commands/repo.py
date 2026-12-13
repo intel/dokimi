@@ -116,8 +116,8 @@ def _read_static(path: str) -> Any:
 
 def cmd_repo_scan(args: argparse.Namespace) -> None:
     """L0: check every mechanically checkable claim in the guidance against the same tree."""
-    from dokimi.commands.repo_scan import (read_baseline, refuse_run_files, scan_artifacts, scan_failed, scan_into,
-                                           scan_subjects, scan_written)
+    from dokimi.commands.repo_scan import (grading_inputs, read_baseline, refuse_run_files, scan_artifacts,
+                                           scan_failed, scan_into, scan_subjects, scan_written)
     from dokimi.repos.l0.config import apply_baseline
     from dokimi.artifacts import save_artifact, stamp
     from dokimi.repos.l0 import scan_repo
@@ -140,7 +140,7 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
         return payload
 
     try:
-        payload, saved = scan_into(args, tree, manifest, loaded, scan)
+        payload, saved = scan_into(args, tree, manifest, loaded, scan, grading_inputs(static, check, base))
     except TypecheckError as exc:
         print(f"✗ repo scan --typecheck: {exc}", file=sys.stderr)  # the error says whether the tool or the interpreter
         sys.exit(EXIT_USAGE)

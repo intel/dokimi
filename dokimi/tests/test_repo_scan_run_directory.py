@@ -328,3 +328,25 @@ def test_the_plans_grader_pins_the_applied_scan_settings(repo, tmp_path, monkeyp
         digests[name] = load_artifact("plan", tmp_path / name / "plan.v1.json")["grader"]["digest"]
     assert digests["unresolved"] == digests["comment"] != digests["fail"]
     assert digests["fail"].startswith("sha256:")
+
+
+def test_the_plans_grader_pins_static_baseline_and_typecheck(repo, tmp_path, monkeypatch):
+    """docs/run-directories.md, `repo scan`: the grader's digest also pins a `--static` document, a `--baseline`
+    report and the `--typecheck` tool, which settle or add claims (#1916 review): another document or flag is
+    another plan, the same document again the same plan."""
+    def static(status: str) -> str:
+        path = tmp_path / f"static-{status}.json"
+        path.write_text(json.dumps({"schema": "repo_static.v1", "claims": [
+            {"file": "AGENTS.md", "line": 3, "kind": "path", "claim": "scripts/x.sh", "status": status, "why": "w"}]}),
+            encoding="utf-8")
+        return str(path)
+
+    runs = {"plain": [], "ok": ["--static", static("ok")], "ok-again": ["--static", static("ok")],
+            "fail": ["--static", static("fail")], "baseline": ["--baseline", "plain/repo_readiness.v1.json"],
+            "typecheck": ["--typecheck"]}
+    digests = {}
+    for name, flags in runs.items():
+        _scan(monkeypatch, "--out-dir", name, *flags)
+        digests[name] = load_artifact("plan", tmp_path / name / "plan.v1.json")["grader"]["digest"]
+    assert digests["ok"] == digests["ok-again"]
+    assert len({digests[n] for n in ("plain", "ok", "fail", "baseline", "typecheck")}) == 5

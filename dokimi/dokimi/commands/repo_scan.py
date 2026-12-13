@@ -15,6 +15,7 @@ from pathlib import Path
 import posixpath
 import re
 import sys
+from typing import Any
 
 from dokimi.files import InputError, read_json_input
 
@@ -237,12 +238,20 @@ def scan_failed(payload: dict, gate: bool) -> bool:
     return bool(gate and (new_failures(payload) or payload["incomplete"]) or (static is not None and static["errors"]))
 
 
+def grading_inputs(static: Any, check, base: tuple[dict, str] | None) -> dict:
+    """The inputs beside the tree that decide whether a claim fails, as the plan pins them: the digest of the --static
+    document and of the --baseline report, and the --typecheck tool and interpreter; None for each not given."""
+    return {"static": None if static is None else _digest(json.dumps(static, sort_keys=True)),
+            "baseline": None if base is None else _digest(json.dumps(base[0], sort_keys=True)),
+            "typecheck": None if check is None else [check.tool, check.python]}
+
+
 def scan_into(args: argparse.Namespace, tree, manifest, loaded: tuple[str, ...],
-              scan: Callable[[], dict]) -> tuple[dict, Path | None]:
+              scan: Callable[[], dict], grading: dict) -> tuple[dict, Path | None]:
     """The report ``scan`` makes and where the run directory of --out-dir keeps it: ``repo_readiness.v1.json``,
     beside a plan of one cell and its result, all listed in its run.json (docs/run-directories.md, `repo scan`).
-    ``loaded`` are the files the scan reads beyond the manifest's globs (:func:`loaded_with_default`).
-    Without --out-dir, only the report."""
+    ``loaded`` are the files the scan reads beyond the manifest's globs (:func:`loaded_with_default`), ``grading``
+    the flags' inputs the plan's grader pins (:func:`grading_inputs`). Without --out-dir, only the report."""
     from dokimi.artifacts import save_artifact
     from dokimi.runs.rundir import open_run
     from dokimi.runs.scan import runs_root
@@ -250,7 +259,7 @@ def scan_into(args: argparse.Namespace, tree, manifest, loaded: tuple[str, ...],
     if args.out_dir is None:
         return scan(), None
     with open_run(runs_root().path, out_dir=args.out_dir) as run:
-        cell = run.write_plan(_scan_plan(tree, manifest, loaded))["cells"][0]["cell_id"]
+        cell = run.write_plan(_scan_plan(tree, manifest, loaded, grading))["cells"][0]["cell_id"]
         payload = scan()
         path = run.artifact_path("repo_readiness")
         try:
@@ -262,12 +271,12 @@ def scan_into(args: argparse.Namespace, tree, manifest, loaded: tuple[str, ...],
     return payload, path
 
 
-def _scan_plan(tree, manifest, loaded: tuple[str, ...]) -> dict:
+def _scan_plan(tree, manifest, loaded: tuple[str, ...], grading: dict) -> dict:
     """The plan.v1 of a scan: one cell, arm ``scan`` over the repository (task the manifest id), with no model and
     no call. The subject's fingerprint digests the tree's paths, which a path claim is checked against; the suite's
     hash, the guidance the scan reads (the files its globs match and ``loaded``): the globs, and each file with its
-    content's digest. The grader's digest, the scan settings it applies (:func:`dokimi.repos.l0.config.load_config`),
-    which decide whether a claim fails."""
+    content's digest. The grader's digest, what decides whether a claim fails: the scan settings it applies
+    (:func:`dokimi.repos.l0.config.load_config`) and ``grading``."""
     from dokimi.repos.l0 import guidance_files
     from dokimi.runner.plan import plan_cells
 
@@ -280,7 +289,8 @@ def _scan_plan(tree, manifest, loaded: tuple[str, ...]) -> dict:
         "suites": [{"id": "guidance", "reasons": [manifest.path], "hash": _digest(json.dumps(suite, sort_keys=True))}],
         "models": [None],
         "harnesses": ["repo-scan"],
-        "grader": {"id": "l0-claims", "digest": _digest(json.dumps(_applied_settings(tree), sort_keys=True))},
+        "grader": {"id": "l0-claims", "digest": _digest(json.dumps({"config": _applied_settings(tree), **grading},
+                                                                 sort_keys=True))},
         "varied_variable": "none",
         "cells": plan_cells(["scan"], [None], [manifest.id]),
         "budget": {"cells": 1, "agent_calls": 0, "cost_usd": 0},
