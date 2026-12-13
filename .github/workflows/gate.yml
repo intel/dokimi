@@ -16,9 +16,10 @@ on:
 
 permissions: {}
 
+# A dry run replaces the older one on its branch; called from release.yml (workflow `release`) it is never cancelled.
 concurrency:
-  group: release-gate-${{ github.run_id }}
-  cancel-in-progress: false
+  group: release-gate-${{ github.workflow == 'release-gate' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.workflow == 'release-gate' }}
 
 jobs:
   base:

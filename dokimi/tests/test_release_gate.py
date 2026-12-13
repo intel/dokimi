@@ -319,25 +319,46 @@ def test_a_note_merged_on_main_refreshes_the_open_release_pr_and_opens_none():
 def test_runs_that_release_mains_version_wait_for_each_other(event, tag, release, group):
     """Two pushes before the tag share one group, so the second run finds the tag and releases nothing."""
     text = yaml.safe_load((gate.WORKFLOWS / "release.yml").read_text(encoding="utf-8"))["concurrency"]["group"]
-    expr = text.split("${{")[1].split("}}")[0]
-    for github, python in (("||", " or "), ("&&", " and "), ("github.event.release.tag_name", "tag"),
-                           ("github.event_name", "event"), ("inputs.release", "release"), ("github.run_id", "run_id")):
-        expr = expr.replace(github, python)
-    names = {"tag": tag, "event": event, "release": release, "run_id": 42}
+    assert _expression(text, {"github.event.release.tag_name": tag, "github.event_name": event,
+                              "inputs.release": release, "github.run_id": 42}) == group
 
-    def value(node):   # || and && return an operand, as in GitHub's expressions
-        if isinstance(node, ast.BoolOp):
-            result = value(node.values[0])
-            for operand in node.values[1:]:
-                if bool(result) == isinstance(node.op, ast.Or):
-                    break
-                result = value(operand)
-            return result
-        if isinstance(node, ast.Compare):
-            return value(node.left) == value(node.comparators[0])
-        return names[node.id] if isinstance(node, ast.Name) else node.value
 
-    assert text.split("${{")[0] + str(value(ast.parse(expr.strip(), mode="eval").body)) == group
+@pytest.mark.parametrize("workflow, ref, group, cancel", [
+    ("release-gate", "refs/heads/release/next", "release-gate-refs/heads/release/next", True),
+    ("release", "refs/heads/main", "release-gate-42", False),
+])
+def test_a_gate_dry_run_replaces_the_older_one_and_a_release_gate_is_never_cancelled(workflow, ref, group, cancel):
+    """Each note merged on main dispatches a dry run on release/next; called from release.yml the gate runs alone."""
+    data = yaml.safe_load((gate.WORKFLOWS / gate.GATE).read_text(encoding="utf-8"))
+    names = {"github.workflow": workflow, "github.ref": ref, "github.run_id": 42}
+    assert data["name"] == "release-gate"
+    assert _expression(data["concurrency"]["group"], names) == group
+    assert _expression(data["concurrency"]["cancel-in-progress"], names) == str(cancel).lower()
+
+
+def _expression(text: str, names: dict) -> str:
+    """``text`` with its one ``${{ }}`` expression evaluated, || and && returning an operand as GitHub's do."""
+    if not isinstance(text, str) or "${{" not in text:
+        return str(text).lower() if isinstance(text, bool) else str(text)
+    expr = text.split("${{")[1].split("}}")[0].replace("||", " or ").replace("&&", " and ")
+    values = {}
+    for i, github in enumerate(sorted(names, key=len, reverse=True)):
+        expr, values[f"n{i}"] = expr.replace(github, f"n{i}"), names[github]
+    result = _value(ast.parse(expr.strip(), mode="eval").body, values)
+    return text.split("${{")[0] + (str(result).lower() if isinstance(result, bool) else str(result))
+
+
+def _value(node, names: dict):
+    if isinstance(node, ast.BoolOp):
+        result = _value(node.values[0], names)
+        for operand in node.values[1:]:
+            if bool(result) == isinstance(node.op, ast.Or):
+                break
+            result = _value(operand, names)
+        return result
+    if isinstance(node, ast.Compare):
+        return _value(node.left, names) == _value(node.comparators[0], names)
+    return names[node.id] if isinstance(node, ast.Name) else node.value
 
 
 def test_reminders_after_three_working_days_and_overdue_after_a_cycle():

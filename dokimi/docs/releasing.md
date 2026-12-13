@@ -104,7 +104,8 @@ morning, `release-pr.yml` opens the release PR from the branch `release/next`:
    would and edit it in the PR.
 3. While the PR is open the workflow rebuilds it from main when a fragment is
    merged on main and on each weekday when main has fragments it lacks, so it
-   holds every fragment merged since and its checks run again. Once a person
+   holds every fragment merged since and its checks run again; the gate's dry
+   run on the new head cancels the one on the old head. Once a person
    has pushed to the branch (an edit of the notes) it is never rebuilt: the
    workflow comments instead. It reminds the code owners after three
    working days without a review and labels the PR `release-overdue` after a
