@@ -311,3 +311,19 @@ def test_a_baseline_name_reads_the_report_of_the_run_directory(repo, tmp_path, m
     _scan(monkeypatch, "--baseline", "baseline:main", "--json")
     base = json.loads(capsys.readouterr().out)["data"]["baseline"]
     assert (base["source"], base["known"], base["new"]) == ("results/run-a/repo_readiness.v1.json", 1, 0)
+
+
+def test_the_plans_grader_pins_the_applied_scan_settings(repo, tmp_path, monkeypatch):
+    """docs/run-directories.md, `repo scan`: the grader's digest pins the scan settings applied (#1916 review): with
+    `identifiers = "fail"` an unknown name fails the gate where `"unresolved"` leaves it open, so the two are two
+    plans; a comment in the file applies the same settings and leaves the plan as it was."""
+    config = repo / ".github/dokimi/scan.toml"
+    config.parent.mkdir(parents=True)
+    digests = {}
+    for name, text in {"unresolved": 'identifiers = "unresolved"\n', "comment": '# ok\nidentifiers = "unresolved"\n',
+                       "fail": 'identifiers = "fail"\n'}.items():
+        config.write_text(text, encoding="utf-8")
+        _scan(monkeypatch, "--out-dir", name)
+        digests[name] = load_artifact("plan", tmp_path / name / "plan.v1.json")["grader"]["digest"]
+    assert digests["unresolved"] == digests["comment"] != digests["fail"]
+    assert digests["fail"].startswith("sha256:")

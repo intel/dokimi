@@ -266,8 +266,12 @@ def _scan_plan(tree, manifest, loaded: tuple[str, ...]) -> dict:
     """The plan.v1 of a scan: one cell, arm ``scan`` over the repository (task the manifest id), with no model and
     no call. The subject's fingerprint digests the tree's paths, which a path claim is checked against; the suite's
     hash, the guidance the scan reads (the files its globs match and ``loaded``): the globs, and each file with its
-    content's digest."""
+    content's digest. The grader's digest, the scan settings it applies (:func:`dokimi.repos.l0.config.load_config`),
+    which decide whether a claim fails."""
+    from dataclasses import asdict
+
     from dokimi.repos.l0 import guidance_files
+    from dokimi.repos.l0.config import load_config
     from dokimi.runner.plan import plan_cells
 
     files = sorted(tree.files())
@@ -279,7 +283,7 @@ def _scan_plan(tree, manifest, loaded: tuple[str, ...]) -> dict:
         "suites": [{"id": "guidance", "reasons": [manifest.path], "hash": _digest(json.dumps(suite, sort_keys=True))}],
         "models": [None],
         "harnesses": ["repo-scan"],
-        "grader": {"id": "l0-claims", "digest": None},
+        "grader": {"id": "l0-claims", "digest": _digest(json.dumps(asdict(load_config(tree)), sort_keys=True))},
         "varied_variable": "none",
         "cells": plan_cells(["scan"], [None], [manifest.id]),
         "budget": {"cells": 1, "agent_calls": 0, "cost_usd": 0},
