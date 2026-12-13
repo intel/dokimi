@@ -47,6 +47,18 @@ def test_a_call_span_is_the_claim_of_its_name(tmp_path, capsys, code, status):
                                                      (3, "get_version", status)]
 
 
+@pytest.mark.parametrize("span", ['get_version(")", x)', 'get_version("(", x)', "get_version('\")', x)",
+                                  'get_version("a\\"(", x)'])
+def test_a_parenthesis_inside_a_quoted_argument_is_not_a_delimiter(tmp_path, capsys, span):
+    assert _scan(tmp_path, RENAMED, f"- `{span}` gives it.\n", capsys) == [(1, "get_version", "fail")]
+
+
+@pytest.mark.parametrize("span", ['get_version("(") + other(")")', 'get_version(")") + other("(")',
+                                  'get_version("\\")") x'])
+def test_a_quoted_parenthesis_does_not_close_a_call_into_a_compound_expression(tmp_path, capsys, span):
+    assert _scan(tmp_path, RENAMED, f"- `{span}` gives it.\n", capsys) == []
+
+
 @pytest.mark.parametrize("span", [
     "is_patched(", "is_patched() extra", "is_patched()()", "is_patched(x)(y)", "is_patched((x)", "(x)", "()",
     "dlopen(..., RTLD_GLOBAL)", "print()", "pkg.is_patched()", "pkg.is_patched",

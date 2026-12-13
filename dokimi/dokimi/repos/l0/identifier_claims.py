@@ -23,15 +23,25 @@ _ALLCAPS = re.compile(r"^[A-Z][A-Z0-9_]{3,}$")
 
 
 def call_head(span: str) -> str:
-    """``name`` of a span ``name(...)`` whose first ``(`` closes at the last character; else ``span``. Whether ``name`` is an identifier is left to the caller."""
+    """``name`` of a span ``name(...)`` whose first ``(`` closes at the last character (a parenthesis in a quoted string does not count); else ``span``. Whether ``name`` is an identifier is left to the caller."""
     cut = span.find("(")
     if cut < 1:
         return span
     depth = 0
+    quote = ""
+    skip = False
     for i, ch in enumerate(span[cut:], cut):
-        depth += (ch == "(") - (ch == ")")
-        if depth == 0:
-            return span[:cut] if i == len(span) - 1 else span
+        if skip:
+            skip = False
+        elif quote:
+            skip = ch == "\\"
+            quote = "" if ch == quote else quote
+        elif ch in "\"'":
+            quote = ch
+        else:
+            depth += (ch == "(") - (ch == ")")
+            if depth == 0:
+                return span[:cut] if i == len(span) - 1 else span
     return span
 
 
