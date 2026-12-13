@@ -192,6 +192,19 @@ def test_empty_scope_uses_only_path_changes(tmp_path, snapshots):
     assert list(report["notes"]) == ["defaults-copy.md", "router.md"]
 
 
+def test_a_modified_path_holding_removed_bytes_is_a_move_destination(tmp_path):
+    for name, notes in (("before", {"a.md": b"Y\n", "b.md": b"Z\n"}), ("after", {"b.md": b"Y\n"})):
+        (tmp_path / name).mkdir()
+        for relative, content in notes.items():
+            (tmp_path / name / relative).write_bytes(content)
+    snapshots = (tmp_path / "before", tmp_path / "after")
+    diff = _result(_cli("diff", snapshots), "diff")["data"]
+    assert diff["modified"] == ["b.md"] and diff["moved"] == {"a.md": ["b.md"]}
+    for scope, notes in (([], {}), (["b.md"], {"b.md": "Y\n"})):
+        event = _json_file(tmp_path, "event.json", {"scope": scope})
+        assert _result(_cli("brief", snapshots, "--event", event), "brief")["data"]["notes"] == notes
+
+
 @pytest.mark.parametrize(("command", "flag", "payload", "reason"), [
     ("brief", "--event", "null", "expected an object"),
     ("brief", "--event", "{", "Expecting property name"),
