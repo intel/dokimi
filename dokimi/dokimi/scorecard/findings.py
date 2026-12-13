@@ -51,10 +51,22 @@ def check_agent_profile(context: dict, run: dict) -> None:
 
 def with_agent_evidence(observations: dict, run: dict, record: Path) -> dict:
     check_agent_profile(observations, run)
-    component = observations.get("component")
-    sessions = [row for row in run["sessions"] if not component or row.get("component") == component]
+    sessions = list(agent_cells(observations, run).values())
     findings = [_observe_agent_rows(row, sessions, observations["profile"], record) for row in observations["findings"]]
     return {**observations, "findings": findings}
+
+
+def agent_cells(context: dict, run: dict) -> dict[str, dict]:
+    component = context.get("component")
+    cells: dict[str, dict] = {}
+    for row in run["sessions"]:
+        if component and row.get("component") != component:
+            continue
+        key = _session_key(row)
+        if key in cells:
+            raise InputError("agent evidence contains a duplicate task, agent, model, arm and repeat")
+        cells[key] = row
+    return cells
 
 
 def _observe_agent_rows(row: dict, sessions: list[dict], profile: str, record: Path) -> dict:

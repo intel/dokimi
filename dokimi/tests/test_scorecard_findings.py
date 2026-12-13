@@ -468,6 +468,27 @@ def test_agent_session_findings_preserve_checker_outcomes_and_read_context(tmp_p
     assert json.loads(capsys.readouterr().out)["data"]["status"] == "PASS"
 
 
+def test_agent_findings_refuse_duplicate_cells_instead_of_overwriting_failures(tmp_path):
+    record = tmp_path / "agent-run.json"
+    failure = {
+        "task": "fit", "agent": "codex", "model": "openai/m", "arm": "base", "repeat": 1,
+        "verdict": "FAIL", "false_success": False, "component": "cli",
+    }
+    context = {**_observations(), "component": "cli"}
+    run = {"generated_at": "2026-11-28T00:00:00+00:00", "sessions": [failure]}
+    [finding] = with_recorded_findings(context, "agent_run", run, record, None)["findings"]
+    other_component = {**failure, "verdict": "PASS", "component": "gateway"}
+    assert recorded_verdict(finding, context, {**run, "sessions": [failure, other_component]}) == "FAIL"
+    for sessions in ([failure, {**failure, "verdict": "PASS"}], [failure, failure]):
+        duplicate = {**run, "sessions": sessions}
+        with pytest.raises(InputError, match="duplicate task, agent, model, arm and repeat"):
+            recorded_verdict(finding, context, duplicate)
+        with pytest.raises(InputError, match="duplicate task, agent, model, arm and repeat"):
+            with_recorded_findings(context, "agent_run", duplicate, record, None)
+        with pytest.raises(InputError, match="duplicate task, agent, model, arm and repeat"):
+            with_agent_evidence(context, duplicate, record)
+
+
 def test_choice_findings_group_failures_and_require_passes_for_each_affected_cell(tmp_path):
     context = {**_observations(), "component": "cli"}
     path = tmp_path / "input.json"

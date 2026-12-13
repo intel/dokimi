@@ -15,7 +15,7 @@ from urllib.parse import unquote
 
 from dokimi.files import InputError
 
-from .findings import CLOSED, _session_key, check_agent_profile
+from .findings import CLOSED, _session_key, agent_cells, check_agent_profile
 from .web import public_url
 
 if TYPE_CHECKING:
@@ -135,9 +135,8 @@ def _release_finding(context: dict, item: dict, evidence: dict) -> dict:
 
 def _agent_findings(context: dict, data: dict, evidence: dict, record: Path) -> list[dict]:
     groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
-    for row in data["sessions"]:
-        if not context.get("component") or row.get("component") == context["component"]:
-            groups[row["task"], row["arm"]].append(row)
+    for row in agent_cells(context, data).values():
+        groups[row["task"], row["arm"]].append(row)
     findings = []
     # Prefer an investigator's attributed cause for the sessions it already covers.
     authored = {cell for row in context["findings"] if row.get("agent_evidence")
@@ -370,9 +369,8 @@ def _matching_cells(finding: dict, context: dict, data: dict) -> dict[str, bool 
     selector = finding["selector"]
     observed: dict[str, bool | None] = {}
     if selector["kind"] == "agent_run":
-        rows = (row for row in data["sessions"] if row["task"] == selector["task"] and row["arm"] == selector["arm"]
-                and (not context.get("component") or row.get("component") == context["component"]))
-        return {_session_key(row): _agent_verdict(row, selector) for row in rows}
+        return {key: _agent_verdict(row, selector) for key, row in agent_cells(context, data).items()
+                if row["task"] == selector["task"] and row["arm"] == selector["arm"]}
     for row in data["answers"]:
         if row["question"] != selector["question"] or row["mode"] != selector["mode"]:
             continue
