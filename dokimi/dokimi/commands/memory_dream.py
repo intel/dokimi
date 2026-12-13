@@ -112,6 +112,7 @@ def cmd_dream(args: Namespace) -> None:
         raise InputError("--min-index-growth-bytes requires --previous")
     if args.out is not None:
         inventory.check_output(args.out, args.snapshot, *([args.previous] if args.previous is not None else []))
+    dream.store_at(args.snapshot)
     notes = read_snapshot(args.snapshot)
     source = inventory.snapshot(notes)
     previous = inventory.baseline(args.previous) if args.previous is not None else notes

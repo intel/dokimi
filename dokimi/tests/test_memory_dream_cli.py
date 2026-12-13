@@ -408,3 +408,16 @@ def test_unreadable_session_log_is_refused_before_the_model(sample, tmp_path, mo
     out = tmp_path / "plan.json"
     assert "unreadable" in _dream(current, out, "--log", log, code=2)["error"]["message"]
     assert not inputs and not out.exists()
+
+
+@pytest.mark.parametrize("files", [{}, {"README.md": "# Tool\n", "Makefile": "all:\n"}])
+def test_dream_refuses_a_directory_that_is_not_a_memory_store_before_the_model(tmp_path, monkeypatch, files):
+    store = tmp_path / "store"
+    store.mkdir()
+    for name, text in files.items():
+        (store / name).write_text(text, encoding="utf-8")
+    inputs = _reply(monkeypatch, [])
+    out = tmp_path / "plan.json"
+    _dream(store, out, code=2)
+    _dream(store, out, "--dry-run", code=2)
+    assert not inputs and not out.exists()
