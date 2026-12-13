@@ -2200,8 +2200,10 @@ An example of adding a prefix, such as “For example, `src/a.py` would be refer
 contributes no path claims for that pair. The prefix is a directory path: a URL (`https://host/src/a.py`) is not one.
 Other path references on the same line are checked, and a workflow the pair names still anchors the line's
 Python-version claim.
-A path in a code span is tried at the file's directory and each of its
-ancestors. If none has it, the path is `fail` when its parent directory exists
+A path in a code span is tried at the file's directory, then at each directory
+above it, then at the root, and the nearest base that
+holds it decides (`sub/AGENTS.md` naming `README.md` means `sub/README.md` when
+both exist). If none has it, the path is `fail` when its parent directory exists
 at one of those bases (a rename or a deleted file), `ok_suffix` when it ends a
 longer path in the tree (a root file naming paths inside a subproject), and
 `unresolved` otherwise (a build output, a path inside a submodule). A code span equal to the `owner/name` of a GitHub `source.url` (letter case ignored) is `ok`, as this repository, unless the tree holds a path of that name; an operand of a command is always a path. A missing
