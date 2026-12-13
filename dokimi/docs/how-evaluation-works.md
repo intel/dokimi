@@ -63,7 +63,7 @@ flowchart LR
 How an author uses it:
 
 ```bash
-python cli.py skill novelty analyze --artifact skill:path/to/skill \
+python cli.py content novelty analyze --artifact skill:path/to/skill \
     --model openai/gpt-6.1-sol --judge anthropic/claude-sonnet-5-5 \
     --token-budgets 0.75 0.5
 ```
@@ -72,8 +72,8 @@ python cli.py skill novelty analyze --artifact skill:path/to/skill \
 `--no-shorten`) proposes a smaller version at each budget and scores it on five
 axes — tokens, knowledge, value, protection, routing — so cutting tokens cannot
 quietly cut the safety clause. To shorten without probing, run the stages on
-their own: `skill novelty atoms` writes `atoms.json`, and
-`skill shorten --atoms atoms.json` scores candidates from it. Two properties
+their own: `content novelty atoms` writes `atoms.json`, and
+`content shorten --atoms atoms.json` scores candidates from it. Two properties
 to keep in mind: the result belongs to the (artifact, **model**) pair, so a file
 that looks bloated against a frontier model may be correctly sized for a small
 one; and the probes are paired, so trust the signs and the rankings, not the
