@@ -147,15 +147,24 @@ def _status(items: list[dict[str, Any]]) -> str:
 def _install(spec: dict[str, Any], base: Path, runner: process.Runner) -> None:
     if spec.get("workaround"):
         raise EvidenceError("FAIL", "install or quickstart required a workaround")
-    commands = [fenced_block(read_source(spec[phase]["source"], base), spec[phase]["block"])
-                for phase in ("install", "run")]
+    commands = [_fenced_source(spec[phase], base) for phase in ("install", "run")]
     with tempfile.TemporaryDirectory(prefix="dokimi-release-") as tmp:
         workspace = Path(tmp)
         env, _ = _venv(workspace, runner)
         preflight = spec.get("preflight")
         if preflight and not runner(preflight, cwd=workspace, env=env, timeout=30).ok:
             raise EvidenceError("INCONCLUSIVE", "required release hardware or environment is unavailable")
-        _quickstart_command(commands, workspace, env, runner, spec.get("shell"))
+        _quickstart_command(commands, workspace, env, runner, spec)
+
+
+def _fenced_source(item: dict[str, Any], base: Path) -> str:
+    source = item["source"]
+    content = read_source(source, base)
+    try:
+        return fenced_block(content, item["block"])
+    except EvidenceError as exc:
+        exc.location = source
+        raise
 
 
 def _venv(workspace: Path, runner: process.Runner) -> tuple[process.Env, Path]:
@@ -193,8 +202,8 @@ def _host_path() -> list[str]:
 
 
 def _quickstart_command(commands: list[str], workspace: Path, env: process.Env,
-                        runner: process.Runner, shell: str | None) -> None:
-    selected = shell or ("cmd" if os.name == "nt" else "sh")
+                        runner: process.Runner, spec: dict[str, Any]) -> None:
+    selected = spec.get("shell") or ("cmd" if os.name == "nt" else "sh")
     phase = workspace / "quickstart-started"
     env = replace(env, set={**env.set, "DOKIMI_RELEASE_PHASE": str(phase)})
     install, quickstart = commands
@@ -218,10 +227,11 @@ def _quickstart_command(commands: list[str], workspace: Path, env: process.Env,
         argv = [selected, "-e", "-c", "\n".join([install, ': > "$DOKIMI_RELEASE_PHASE"', quickstart])]
     result = runner(argv, cwd=workspace, env=env, timeout=600, input=shell_input)
     if phase.is_file():
-        _require_success(result, "documented quickstart", infer_environment=False)
+        _require_success(result, "documented quickstart", infer_environment=False, location=spec["run"]["source"])
     else:
-        _require_success(result, "documented install")
-        raise EvidenceError("FAIL", "install ended before the documented quickstart ran")
+        source = spec["install"]["source"]
+        _require_success(result, "documented install", location=source)
+        raise EvidenceError("FAIL", "install ended before the documented quickstart ran", location=source)
 
 
 def _cmd_script(commands: list[str]) -> str:
@@ -247,12 +257,13 @@ def _cmd_script(commands: list[str]) -> str:
     return "\r\n".join([*lines, "exit 0", ""])
 
 
-def _require_success(result: process.Completed, name: str, *, infer_environment: bool = True) -> None:
+def _require_success(result: process.Completed, name: str, *, infer_environment: bool = True,
+                     location: str | None = None) -> None:
     if result.ok:
         return
     if result.timed_out or (infer_environment and _ENV_ERROR.search(result.stderr + result.stdout)):
-        raise EvidenceError("INCONCLUSIVE", f"environment failed during {name}")
-    raise EvidenceError("FAIL", f"{name} exited {result.returncode}")
+        raise EvidenceError("INCONCLUSIVE", f"environment failed during {name}", location=location)
+    raise EvidenceError("FAIL", f"{name} exited {result.returncode}", location=location)
 
 
 def _pypi_status_source(item: dict[str, Any]) -> str:
@@ -342,4 +353,4 @@ def _page(item: dict[str, Any], base: Path) -> None:
 def _text_file(path: str, base: Path) -> None:
     text = read_source(path, base, accept="text/plain, text/markdown")
     if not text.strip() or is_html_document(text):
-        raise EvidenceError("FAIL", "expected a nonempty text or Markdown response")
+        raise EvidenceError("FAIL", "expected a nonempty text or Markdown response", location=path)

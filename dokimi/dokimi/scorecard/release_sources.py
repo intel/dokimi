@@ -38,11 +38,12 @@ _HTML_PREAMBLE = re.compile(
 
 
 class EvidenceError(RuntimeError):
-    def __init__(self, status: str, reason: str, *, http_status: int | None = None):
+    def __init__(self, status: str, reason: str, *, http_status: int | None = None,
+                 location: str | None = None):
         super().__init__(reason)
         self.status = status
         self.http_status = http_status
-        self.location: str | None = None
+        self.location = location
 
 
 def declared_sources(spec: dict[str, Any]) -> Iterator[tuple[str, str]]:
