@@ -268,10 +268,7 @@ def _scan_plan(tree, manifest, loaded: tuple[str, ...]) -> dict:
     hash, the guidance the scan reads (the files its globs match and ``loaded``): the globs, and each file with its
     content's digest. The grader's digest, the scan settings it applies (:func:`dokimi.repos.l0.config.load_config`),
     which decide whether a claim fails."""
-    from dataclasses import asdict
-
     from dokimi.repos.l0 import guidance_files
-    from dokimi.repos.l0.config import load_config
     from dokimi.runner.plan import plan_cells
 
     files = sorted(tree.files())
@@ -283,11 +280,22 @@ def _scan_plan(tree, manifest, loaded: tuple[str, ...]) -> dict:
         "suites": [{"id": "guidance", "reasons": [manifest.path], "hash": _digest(json.dumps(suite, sort_keys=True))}],
         "models": [None],
         "harnesses": ["repo-scan"],
-        "grader": {"id": "l0-claims", "digest": _digest(json.dumps(asdict(load_config(tree)), sort_keys=True))},
+        "grader": {"id": "l0-claims", "digest": _digest(json.dumps(_applied_settings(tree), sort_keys=True))},
         "varied_variable": "none",
         "cells": plan_cells(["scan"], [None], [manifest.id]),
         "budget": {"cells": 1, "agent_calls": 0, "cost_usd": 0},
     }
+
+
+def _applied_settings(tree) -> dict:
+    """The scan settings :func:`dokimi.repos.l0.config.load_config` applies to ``tree``: the policies, each ignore's
+    pattern, kind and reason, the file and its errors; not an ignore's line or the warnings, which a comment moves."""
+    from dokimi.repos.l0.config import load_config
+
+    config = load_config(tree)
+    return {"source": config.source, "errors": list(config.errors), "identifiers": config.identifiers,
+            "gitignored": config.gitignored, "generated": config.generated, "dependencies": config.dependencies,
+            "ignore": [[i.pattern, i.kind, i.reason] for i in config.ignore]}
 
 
 def _digest(text: str) -> str:
