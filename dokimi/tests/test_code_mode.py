@@ -22,6 +22,7 @@ import pytest
 import dokimi.eval.agent_runner as ar_mod
 import dokimi.treatments.code_mode as code_mode
 from dokimi.eval.agent_runner import run_agent_loop
+from dokimi.eval.arm_summary import summarize_agentic_usage
 from dokimi.skills import load_skill
 from dokimi.treatments import create_treatment
 from dokimi.treatments.arms import CodeModeTreatment
@@ -685,9 +686,14 @@ def test_skill_read_inside_code_but_not_printed_is_not_loaded(monkeypatch, demo_
     result = run_agent_loop("q", [RunCodeTool([view], LIMITS)], model="m", provider="openai")
 
     assert result["tool_usage"]["skill"]["loaded"] == []
+    assert result["tool_usage"]["skill"]["first_turn_loaded"] == []
     assert result["tool_usage"]["skill"]["selected"] is None
-    assert result["tool_usage"]["skill"]["called"] is False
-    assert result["tool_usage"]["skill"]["call_count"] == 0
+    # The read ran, so it is a call in every count; only ``loaded`` needs the text to have been printed.
+    assert result["tool_usage"]["skill"]["called"] is True
+    assert result["tool_usage"]["skill"]["call_count"] == 1
+    assert result["tool_usage"]["skill"]["first_call_iteration"] == 1
+    assert result["tool_usage"]["tool_call_count_by_name"][view.name] == 1
+    assert result["tool_call_count"] == 1
 
 
 @needs_code_mode
@@ -766,3 +772,25 @@ def test_printed_repr_uses_quote_style_of_the_entire_result():
     text, side = _run("print({'rows': quoted_rows()})", [_MixedQuotes()])
     assert text == repr({"rows": _MixedQuotes().call()})
     assert side["inner"][0]["reached_model"] is True
+
+
+@needs_code_mode
+def test_code_arm_skill_load_rate_counts_loaded_reads_not_calls(monkeypatch, demo_skill):
+    view = ViewSkillTool(load_skill(demo_skill))
+    steps = [
+        _FakeMessage(tool_calls=[_FakeToolCall("c1", "run_code",
+                                              json.dumps({"code": f"{view.name}()\nprint('nothing')"}))]),
+        _FakeMessage(content="done"),
+    ]
+    fake, _ = _scripted_completion(steps)
+    monkeypatch.setattr(ar_mod, "chat_completion", fake)
+    result = run_agent_loop("q", [RunCodeTool([view], LIMITS)], model="m", provider="openai")
+    arm = {"agentic": True, "tool_call_count": result["tool_call_count"],
+           "iterations": result["iterations"], "tool_usage": result["tool_usage"]}
+
+    record = {"question_id": "q1", "arms": {"code_mode:demo": arm}}
+    usage = summarize_agentic_usage([record])["code_mode:demo"]
+
+    assert usage["skill_called_n"] == 1
+    assert usage["skill_loaded_n"] == 0
+    assert usage["skill_load_rate"] == 0.0

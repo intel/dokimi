@@ -14,7 +14,11 @@ code.
 
 ## Start here
 
-- [Installation and route selection](start/README.md).
+- [Installation](installation.md).
+- [System requirements](system-requirements.md).
+- [Troubleshooting](troubleshooting.md).
+- [FAQ](faq.md).
+- [Choose a guide](start/README.md).
 - [Skill authors and reviewers](start/skills.md).
 - [Repository maintainers](start/repositories.md).
 - [Evaluators and researchers](start/experiments.md).

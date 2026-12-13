@@ -116,7 +116,7 @@ def test_build_output_summarizes_skill_agent_discoverability(monkeypatch, demo_s
                 "first_call_iteration_by_name": {"view_skill_demo_skill": 1},
                 "skill": {
                     "offered": True,
-                    "called": True,
+                    "called": True, "loaded": ["demo-skill"],
                     "call_count": 1,
                     "first_call_iteration": 1,
                     "offered_tools": [{"name": "view_skill_demo_skill"}],

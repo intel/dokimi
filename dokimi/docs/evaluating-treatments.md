@@ -4,6 +4,7 @@ depends_on:
   - dokimi/dokimi/commands/arms.py
   - dokimi/dokimi/eval/arms_checkpoint.py
   - dokimi/dokimi/eval/arms_run.py
+  - dokimi/dokimi/eval/plugin_delta.py
   - dokimi/dokimi/schemas/arms.v1.json
   - dokimi/dokimi/skills/loader.py
   - dokimi/dokimi/agent_profiles/loader.py
@@ -133,9 +134,11 @@ python cli.py arms plugin-delta \
 The command writes a `plugin_delta.v1` artifact plus a Markdown report with
 judge-score deltas, token/cost deltas, and answer-length deltas. It refuses
 confounded comparisons where model, provider, harness, arms, baseline arm, or
-question IDs, order or text differ, including when only one run records question
-text. It also refuses runs whose `run_config` budgets or sampling settings
-differ, or where only one run pinned a seed; seed values may differ. A pair
+question IDs, order, text, or expected outcomes differ. A question with no
+recorded expected outcome uses `answer`. If only one run records question text,
+the comparison is refused. The command also refuses runs whose `run_config`
+budgets or sampling settings differ, or where only one run pinned a seed; seed
+values may differ. A pair
 where only one run records `run_config` gets a warning instead.
 For each arm, the sets of recorded profile prompt digests must match if
 both runs record any. Digests must also match within each paired answer that
