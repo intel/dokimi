@@ -82,11 +82,11 @@ def checks(spec: dict[str, Any], base: Path, *, runner: process.Runner = process
             "actions": {str(action): _status([r for r in items if r["action"] == action]) for action in range(1, 5)}}
 
 
-def check_item(spec: dict, base: Path, action: int, item: str, *, runner: process.Runner = process.run) -> dict:
+def check_items(spec: dict, base: Path, action: int, item: str, *, runner: process.Runner = process.run) -> list[dict]:
     selected = [candidate for candidate in _items(spec, base, runner) if (candidate.action, candidate.name) == (action, item)]
-    if len(selected) != 1:
-        raise InputError("release specification must contain exactly one matching item")
-    return selected[0].record()
+    if not selected:
+        raise InputError("release specification has no matching item")
+    return [candidate.record() for candidate in selected]
 
 
 def _items(spec: dict, base: Path, runner: process.Runner) -> Iterator[_ReleaseItem]:

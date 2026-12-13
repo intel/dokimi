@@ -20,7 +20,8 @@ from dokimi.scorecard.choice import Scan
 from dokimi.scorecard.choice import report as choice_report
 from dokimi.scorecard.findings import compile_findings, finding_id, issue_drafts, with_agent_evidence
 from dokimi.scorecard.findings import markdown as findings_markdown
-from dokimi.scorecard.record_findings import recorded_verdict, verify_choice_cells, with_recorded_findings
+from dokimi.scorecard.record_findings import recorded_verdict, verify_choice_cells, verify_release_item, with_recorded_findings
+from dokimi.scorecard.release import checks as release_checks
 from dokimi.utils import InputError
 
 
@@ -412,6 +413,25 @@ def test_release_findings_block_only_confirmed_failures_and_recheck_the_selected
     fixed, still_open = load_artifact("findings", follow_up / "findings.json")["findings"]
     assert (fixed["id"], fixed["status"], fixed["scope"]["affected"]) == (blocker["id"], "verified", 0)
     assert still_open["id"] == environment["id"] and still_open["status"] == "open"
+
+
+def test_release_recheck_evaluates_all_items_matching_a_finding(tmp_path):
+    context = _observations()
+    spec = {"product": "Example", "profile": "wheel",
+            "listings": [{"id": "registry", "source": source, "fields": {"version": "1.0"}}
+                         for source in ("first.json", "second.json")]}
+    save_artifact("release_check_spec", spec, tmp_path / "release-spec.json")
+    (tmp_path / "first.json").write_text('{"version": "0.9"}')
+    (tmp_path / "second.json").write_text('{"version": "1.0"}')
+    evidence = release_checks(spec, tmp_path)
+    report = compile_findings(with_recorded_findings(context, "release_check", evidence, tmp_path / "release.json", None))
+    finding = next(row for row in report["findings"] if row["selector"]["item"] == "registry")
+    assert verify_release_item(finding, context, spec, tmp_path) == "FAIL"
+    (tmp_path / "first.json").write_text('{"version": "1.0"}')
+    (tmp_path / "second.json").write_text('{"version": "0.9"}')
+    assert verify_release_item(finding, context, spec, tmp_path) == "FAIL"
+    (tmp_path / "second.json").write_text('{"version": "1.0"}')
+    assert verify_release_item(finding, context, spec, tmp_path) == "PASS"
 
 
 @pytest.mark.parametrize(("verdict", "code", "arm"), [("PASS", 0, "base"), ("FAIL", 1, "docs"), ("INCONCLUSIVE", 3, "base")])

@@ -84,9 +84,9 @@ dokimi recheck F-0123456789AB --findings results/findings/findings.json --dry-ru
 
 The report groups observations with identical signatures and counts each
 affected session once. Within one report, observations for the same signature
-must agree on whether the finding is closed. Use `--previous` to compare against the preceding report
-for the same product, profile and component. The scope gives the profiles of the current
-observations. A fresh release or Choice record can verify a finding when
+must agree on whether the finding is closed. Use `--previous` to compare against
+the preceding report for the same product, profile and component. The scope
+gives the profiles of the current observations. A fresh release or Choice record can verify a finding when
 the release item or all affected model, phrasing and repeat combinations pass.
 For hand-authored findings, provide an explicit `fixed` or `verified`
 observation and its retest evidence. A matching recorded failure prevents
@@ -112,9 +112,10 @@ findings in a `cli_output.v1` record. For a finding with an evidence selector,
 the report shows a dry-run command to run beside `findings.json` and names the
 input for a live re-test. Use `--evidence` to check the finding against a fresh
 artifact for free.
-Use `--release-spec` [free] to execute the selected release item, or `--answer-key`
-and `--judge` [paid] to rerun the affected Choice draws. For web draws supply
-the provider's `--web-route` and `--web-key-env PROVIDER=ENV`. JSON live
+Use `--release-spec` [free] to execute all release items matching the finding's
+action and item name. Use `--answer-key` and `--judge` [paid] to rerun the affected
+Choice draws. For web draws supply the provider's `--web-route` and
+`--web-key-env PROVIDER=ENV`. JSON live
 Choice retests include the measured model and web request counts.
 Run an agent finding [paid] with its original task catalog, runner mode and model route.
 The command runs the task's checker controls and the recorded agent, model, arm

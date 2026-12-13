@@ -317,14 +317,14 @@ def recorded_verdict(finding: dict, context: dict, data: dict) -> str:
 
 
 def verify_release_item(finding: dict, context: dict, spec: dict, base: Path) -> str:
-    from .release import check_item
+    from .release import check_items
 
     selector = finding.get("selector", {})
     if selector.get("kind") != "release_check":
         raise InputError("--release-spec requires a release check finding")
     _check_context(context, "release_check", spec)
-    item = check_item(spec, base, selector["action"], selector["item"])
-    return recorded_verdict(finding, context, {**spec, "items": [item]})
+    items = check_items(spec, base, selector["action"], selector["item"])
+    return recorded_verdict(finding, context, {**spec, "items": items})
 
 
 def verify_choice_cells(finding: dict, context: dict, scan: Scan) -> tuple[str, Spend]:
