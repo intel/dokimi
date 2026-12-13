@@ -2506,10 +2506,10 @@ the repository cannot fix:
   block lists `gitignored` and `gitignored_hits`. A `fail` claim and an `unresolved` claim no `.gitignore`
   rule matches (a build output the tree merely lacks) are not touched. Any other value is an error, as for
   `identifiers`. An `[[ignore]]` entry that matched no claim is an `info` finding `unused_ignore`, and with
-  `gitignored = "ignore"` an entry whose matched claims that setting would all settle anyway is an `info` finding
-  `redundant_ignore`; both are at `scan_config.source` and the line of the entry's `[[ignore]]` header (no line when
+  `gitignored = "ignore"`, `generated = "ignore"` or `dependencies = "ignore"` an entry whose matched claims those settings would all settle anyway is an `info` finding
+  `redundant_ignore`, whose message names the setting and its rule (`only matches claims that generated = "ignore" settles (meson.build:2 (`custom_target` `gen`)); remove it`); both are at `scan_config.source` and the line of the entry's `[[ignore]]` header (no line when
   the file's headers do not map one to one to its entries), on the subject named by the manifest `id`. They change no
-  count, verdict or exit code, and `scan_config.ignore[]` adds `line`, `redundant` and `gitignore` to `hits`. A rule that is not anchored, such as `.asv/` or `*.cxx`, matches at every directory, so it
+  count, verdict or exit code, and `scan_config.ignore[]` adds `line`, `redundant`, `gitignore` and `settled_by` to `hits`: `settled_by` is `null` for an entry that is needed or matched nothing, else `{"setting": "gitignored" | "generated" | "dependencies", "rule": ...}` for the setting that settles its first matched claim, by the order `gitignored`, `generated`, `dependencies` (`rule`: the `.gitignore` rule, the build rule, or `numpy (pyproject.toml)` for a dependency); an entry whose matches are settled by different settings is still redundant and names the first one's. An entry still applies first, so the claim stays its own and `*_hits` do not count it. A rule that is not anchored, such as `.asv/` or `*.cxx`, matches at every directory, so it
   explains a missing path only when the directory above the segment it matched is the root or a directory of the
   tree (`pkg/core/mod.cxx` with `pkg/core/` present, `build/`, `build/lib.linux-x86_64/`); a path under a directory the tree
   lacks (`pkg/legacy/old.cxx`, `docs/build/`) carries no rule and keeps the status and reason it has without one. A glob is

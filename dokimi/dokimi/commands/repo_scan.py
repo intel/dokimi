@@ -224,7 +224,7 @@ def _claim_finding(claim: dict, severity: str) -> dict:
 
 def _ignore_findings(scan_config: object) -> list[dict]:
     """An `info` finding per `[[ignore]]` entry of the scan settings that matched no claim (`unused_ignore`) or only
-    claims `gitignored = "ignore"` settles anyway (`redundant_ignore`), at the entry's header in the settings file."""
+    claims a setting that is `ignore` settles anyway (`redundant_ignore`), at the entry's header in the settings file."""
     from dokimi.cli_output import finding
 
     if not isinstance(scan_config, dict) or not isinstance(scan_config.get("source"), str):
@@ -239,10 +239,19 @@ def _ignore_findings(scan_config: object) -> list[dict]:
             out.append(finding("info", "unused_ignore", f"{what} matched no claim; remove it or fix its pattern",
                                scan_config["source"], line))
         elif entry.get("redundant") is True:
-            out.append(finding("info", "redundant_ignore", f"{what} only matches claims that gitignored = \"ignore\" "
-                                                          f"settles ({entry.get('gitignore')}); remove it",
-                               scan_config["source"], line))
+            setting, rule = _settled_by(entry)
+            out.append(finding("info", "redundant_ignore", f"{what} only matches claims that {setting} = \"ignore\" "
+                                                          f"settles ({rule}); remove it", scan_config["source"], line))
     return out
+
+
+def _settled_by(entry: dict) -> tuple[object, object]:
+    """The setting and rule that settle a redundant entry: its ``settled_by``, else (a report that has only the
+    ``gitignore`` field) ``gitignored`` and that rule."""
+    by = entry.get("settled_by")
+    if isinstance(by, dict) and isinstance(by.get("setting"), str):
+        return by["setting"], by.get("rule")
+    return "gitignored", entry.get("gitignore")
 
 
 def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
