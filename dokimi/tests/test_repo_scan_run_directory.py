@@ -72,7 +72,7 @@ def test_out_dir_holds_run_json_the_plan_the_result_and_the_report(repo, tmp_pat
     assert {(a["kind"], a["path"]) for a in record["artifacts"]} == {
         ("plan", "plan.v1.json"), ("result", "result.v1.json"), ("repo_readiness", "repo_readiness.v1.json")}
     assert [(c["arm"], c["model"], c["task"], c["rep"]) for c in plan["cells"]] == [("scan", None, "scan-run", 1)]
-    assert plan["subjects"] == [{"id": "scan-run", "kind": "repo", "sha": None, "fingerprint": None}]
+    assert [(p["id"], p["kind"], p["sha"]) for p in plan["subjects"]] == [("scan-run", "repo", None)]
     assert plan["budget"] == {"cells": 1, "agent_calls": 0, "cost_usd": 0}
     assert [(c["status"], c["detail"]) for c in result["cells"]] == [("inconclusive", "1 of 2 claims fail")]
     assert completeness(plan, result).complete
@@ -96,16 +96,31 @@ def test_a_pinned_source_pins_the_plans_subject_by_its_commit(repo, tmp_path, mo
     assert subject["sha"] == git("rev-parse", "HEAD").strip()
 
 
-def test_the_suite_hash_follows_the_guidance_the_manifest_selects(repo, tmp_path, monkeypatch):
-    """The plan pins its suite, the guidance globs: another selection is another suite."""
-    _scan(monkeypatch, "--out-dir", "a")
-    manifest = repo / ".agent-eval/repo-eval.yaml"
-    manifest.write_text(MANIFEST.replace('["**/AGENTS.md"]', '["AGENTS.md"]'), encoding="utf-8")
-    _scan(monkeypatch, "--out-dir", "b")
-    _scan(monkeypatch, "--out-dir", "c")
-    a, b, c = (load_artifact("plan", tmp_path / d / "plan.v1.json")["suites"] for d in "abc")
-    assert a[0]["hash"] != b[0]["hash"] and b == c
-    assert a[0]["reasons"] == [".agent-eval/repo-eval.yaml"]
+def test_the_plan_pins_the_guidance_content_and_the_trees_paths(repo, tmp_path, monkeypatch):
+    """plan.v1: a suite's hash is the "digest of the suite's task/question content" and a subject's fingerprint the
+    "digest of the subject's content as the run sees it": an edit of the guidance, another glob and a new file of the
+    tree each give another plan; a file outside the guidance leaves the suite as it was."""
+    plans = {}
+
+    def scan(name: str) -> None:
+        _scan(monkeypatch, "--out-dir", name)
+        plan = load_artifact("plan", tmp_path / name / "plan.v1.json")
+        plans[name] = (plan["subjects"][0]["fingerprint"], plan["suites"][0]["hash"])
+
+    scan("a")
+    scan("same")
+    (repo / "AGENTS.md").write_text(NOTES + "- Lint with `scripts/build.sh`.\n", encoding="utf-8")
+    scan("edited")
+    (repo / ".agent-eval/repo-eval.yaml").write_text(MANIFEST.replace('["**/AGENTS.md"]', '["AGENTS.md"]'),
+                                                     encoding="utf-8")
+    scan("globs")
+    (repo / "scripts/gone.sh").write_text("echo gone\n", encoding="utf-8")
+    scan("tree")
+    assert plans["a"] == plans["same"]
+    assert plans["edited"][0] == plans["a"][0] and plans["edited"][1] != plans["a"][1]
+    assert plans["globs"][1] != plans["edited"][1]
+    assert plans["tree"][0] != plans["globs"][0] and plans["tree"][1] == plans["globs"][1]
+    assert load_artifact("plan", tmp_path / "a" / "plan.v1.json")["suites"][0]["reasons"] == [".agent-eval/repo-eval.yaml"]
 
 
 def test_without_out_dir_the_text_and_the_json_are_as_before_and_nothing_is_written(repo, tmp_path, monkeypatch,

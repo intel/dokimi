@@ -262,15 +262,19 @@ def scan_into(args: argparse.Namespace, tree, manifest, scan: Callable[[], dict]
 
 def _scan_plan(tree, manifest) -> dict:
     """The plan.v1 of a scan: one cell, arm ``scan`` over the repository (task the manifest id), with no model and
-    no call; its suite is the guidance the manifest selects, pinned by its globs."""
+    no call. The subject's fingerprint digests the tree's paths, which a path claim is checked against; the suite's
+    hash, the guidance the manifest's globs select: the globs, and each file they match with its content's digest."""
+    from dokimi.repos.manifest import match_glob
     from dokimi.runner.plan import plan_cells
 
-    selection = json.dumps({"guidance": list(manifest.guidance_globs), "also_scan": list(manifest.also_scan)},
-                           sort_keys=True)
+    files = sorted(tree.files())
+    globs = (*manifest.guidance_globs, *manifest.also_scan)
+    guidance = [[f, _content_digest(tree, f)] for f in files if any(match_glob(g, f) for g in globs)]
+    suite = {"guidance": list(manifest.guidance_globs), "also_scan": list(manifest.also_scan), "files": guidance}
     return {
-        "subjects": [{"id": manifest.id, "kind": "repo", "sha": getattr(tree, "sha", None), "fingerprint": None}],
-        "suites": [{"id": "guidance", "reasons": [manifest.path],
-                    "hash": "sha256:" + hashlib.sha256(selection.encode("utf-8", errors="surrogatepass")).hexdigest()}],
+        "subjects": [{"id": manifest.id, "kind": "repo", "sha": getattr(tree, "sha", None),
+                      "fingerprint": _digest(json.dumps(files))}],
+        "suites": [{"id": "guidance", "reasons": [manifest.path], "hash": _digest(json.dumps(suite, sort_keys=True))}],
         "models": [None],
         "harnesses": ["repo-scan"],
         "grader": {"id": "l0-claims", "digest": None},
@@ -278,6 +282,18 @@ def _scan_plan(tree, manifest) -> dict:
         "cells": plan_cells(["scan"], [None], [manifest.id]),
         "budget": {"cells": 1, "agent_calls": 0, "cost_usd": 0},
     }
+
+
+def _digest(text: str) -> str:
+    return "sha256:" + hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()
+
+
+def _content_digest(tree, path: str) -> str | None:
+    """The sha256 of a listed file's bytes, or None for one the tree cannot read: the scan reports that one itself."""
+    try:
+        return hashlib.sha256(tree.read_bytes(path)).hexdigest()
+    except (OSError, ValueError):  # a SourceError is a ValueError
+        return None
 
 
 def _cell_status(payload: dict, gate: bool) -> tuple[str, str]:
