@@ -2253,7 +2253,9 @@ root, with two exceptions for a bare name. A bare name in a list item nested und
 one whose code span names a directory of the tree (``- **Workflows:** `.github/workflows/` ``
 then ``  - `lint.yml` ``) is read in that directory: `ok` there, else `fail` with
 `.github/workflows/ exists but .github/workflows/lint.yml does not`, and a file of that name
-elsewhere does not help. Only the nearest item above with a code span counts, and none when it
+elsewhere does not help. Only the first code span of the nested item (the name it lists) is read there; a later
+span of the same item, on its first line or a continuation line, is read as outside a list, so a root file its
+description names (``- `ci.yml` — builds the `pyproject.toml` project``) resolves from the guidance file's directory and its ancestors. Only the nearest item above with a code span counts, and none when it
 names no directory or two; an item is nested in the one above when its marker starts at or after that
 item's content (two columns after `- `, three after `1. `), a line indented under an item belongs to it, so its
 code spans count as the item's, and an unindented fence ends the list. A name in a submodule or

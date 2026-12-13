@@ -658,8 +658,8 @@ class Scan:
         for n, target, ctx in pieces.links:
             self.check_link(file, n, target, ctx)
         under = bare_names.list_dirs(self, pieces, ancestors(file))
-        for n, span, ctx in pieces.spans:
-            self.check_span(file, n, span, ctx, under.get(n))
+        for i, (n, span, ctx) in enumerate(pieces.spans):
+            self.check_span(file, n, span, ctx, under.get(i))
         for fence in pieces.fences:
             self.check_fence(file, fence)
         versions.check(self, file, pieces)
