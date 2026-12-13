@@ -216,11 +216,16 @@ def read_baseline(args: argparse.Namespace) -> tuple[dict, str] | None:
 
 def refuse_run_files(args: argparse.Namespace) -> None:
     """With --out-dir, before the scan: --out is a file outside every run directory that does not hold it, as for
-    any run's copy (docs/run-directories.md, `repo scan`); ``open_run`` refuses a directory that is taken."""
+    any run's copy, and one a save can write (docs/run-directories.md, `repo scan`); ``open_run`` refuses a
+    directory that is taken."""
+    from dokimi.commands._output import check_artifact_output
     from dokimi.runs.rundir import refuse_copies
 
-    if args.out_dir is not None:
-        refuse_copies(Path(args.out_dir), [("--out", args.out)])
+    if args.out_dir is None:
+        return
+    refuse_copies(Path(args.out_dir), [("--out", args.out)])
+    if args.out:
+        check_artifact_output(args.out)
 
 
 def scan_failed(payload: dict, gate: bool) -> bool:

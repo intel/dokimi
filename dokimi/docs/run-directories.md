@@ -223,7 +223,8 @@ before. With `--out-dir`, `--out FILE` gets a copy of the report, written after 
 run has ended, the text report ends with the file it wrote in `DIR`, and the `--json`
 document's `artifacts` name it (`out`) and the copy (`copy`). An `--out-dir` that
 exists and is not an empty directory, a `--out` file in this run's directory or in
-another's (one holding a `run.json`) or that would hold `DIR`, and a `--baseline`
+another's (one holding a `run.json`), that would hold `DIR` or that cannot be written
+(a directory, a parent that is a file or takes no write), and a `--baseline`
 that cannot be read are refused (exit 2) before the scan.
 
 ```text

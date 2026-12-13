@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import subprocess
 import tarfile
 from pathlib import Path
@@ -210,6 +211,27 @@ def test_a_bad_copy_or_baseline_is_refused_before_the_scan(repo, tmp_path, monke
     with refusal() as out:
         _scan(monkeypatch, "--out-dir", "out", *argv)
     assert out.code == 2 and message in out.err
+    assert scanned == [] and not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("copy", ["afile/x.json", "ro/x.json", "adir"])
+def test_a_copy_that_cannot_be_written_is_refused_before_the_scan(repo, tmp_path, monkeypatch, copy):
+    """docs/run-directories.md, `repo scan`: a `--out` "that cannot be written (a directory, a parent that is a
+    file or takes no write)" is refused (exit 2) before the scan."""
+    (tmp_path / "afile").write_text("x", encoding="utf-8")
+    (tmp_path / "adir").mkdir()
+    (tmp_path / "ro").mkdir()
+    (tmp_path / "ro").chmod(0o555)
+    if copy.startswith("ro/") and os.access(tmp_path / "ro", os.W_OK):
+        pytest.skip("a read-only directory takes a write here (root, or Windows)")
+    scanned = []
+    monkeypatch.setattr("dokimi.repos.l0.scan_repo", lambda *a, **k: scanned.append(a))
+    try:
+        with refusal() as out:
+            _scan(monkeypatch, "--out-dir", "out", "--out", copy)
+    finally:
+        (tmp_path / "ro").chmod(0o755)
+    assert out.code == 2 and f"cannot write {copy}" in out.err
     assert scanned == [] and not (tmp_path / "out").exists()
 
 
