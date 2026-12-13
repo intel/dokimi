@@ -107,6 +107,21 @@ def test_the_plan_pins_the_library_the_docs_arm_reads(calls, tmp_path, monkeypat
     assert [x == y for x, y in zip(*fingerprints, strict=True)] == [True, False, True]  # only the docs arm moves
 
 
+@pytest.mark.parametrize("flag", [("--top-k", "3", "7"), ("--rerank-threshold", "0", "1"),
+                                  ("--retrieval-tokens", "500", "900")], ids=lambda f: f[0])
+def test_the_plan_pins_the_retrieval_settings_of_the_docs_arm(calls, tmp_path, monkeypatch, flag):
+    """docs/run-directories.md: other retrieval settings filter other docs, so they are another plan (#1918)."""
+    name, one, other = flag
+    for out, value in (("a", one), ("b", other), ("a2", one)):
+        _run(monkeypatch, *_generate("--out-dir", out, name, value))
+
+    def fingerprints(out: str) -> list[str]:
+        return [s["fingerprint"] for s in load_artifact("plan", tmp_path / out / "plan.v1.json")["subjects"]]
+
+    assert [x == y for x, y in zip(fingerprints("a"), fingerprints("b"), strict=True)] == [True, False, True]
+    assert fingerprints("a") == fingerprints("a2")
+
+
 def test_name_and_out_dir_name_the_directory(calls, tmp_path, monkeypatch):
     """docs/run-directories.md: `--out-dir DIR`, else `<runs root>/NAME` with `--name NAME`."""
     _run(monkeypatch, *_generate("--name", "nightly"))

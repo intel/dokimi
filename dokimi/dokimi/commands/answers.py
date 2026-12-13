@@ -158,8 +158,8 @@ _NO_VERDICT = "an arm has no verdict of its own; an eval scores its answers"
 
 
 def _plan(args: argparse.Namespace, arms: PipelineArms, cells: list[dict], *, docs_arm: bool) -> dict:
-    """The run's ``plan.v1``: the arms as subjects (the docs arm by its doc source and the library it reads), the
-    answerer, the question file."""
+    """The run's ``plan.v1``: the arms as subjects (the docs arm by its doc source, the library it reads and its
+    retrieval settings), the answerer, the question file."""
     from dokimi.runs.arms_plan import answerer_subject, arms_plan
     from dokimi.subjects.scorecard import _digest_values
 
@@ -167,8 +167,11 @@ def _plan(args: argparse.Namespace, arms: PipelineArms, cells: list[dict], *, do
     harness = arms.runner.harness
     plan = arms_plan(specs=specs, questions=args.questions, product=args.product, cells=cells, harnesses=[harness],
                      judge=None)
-    for subject in plan["subjects"][1:]:  # the docs arm: another --context7-id queries other docs under one spec
-        subject["fingerprint"] = _digest_values((subject["fingerprint"], arms.library_id))
+    # The docs arm: another --context7-id, or other retrieval settings, read other docs under one spec. The settings
+    # go in as one text, so a number cannot be read as a file of that name.
+    retrieval = f"top_k={args.top_k} rerank_threshold={args.rerank_threshold!r} retrieval_tokens={args.max_tokens}"
+    for subject in plan["subjects"][1:]:
+        subject["fingerprint"] = _digest_values((subject["fingerprint"], arms.library_id, retrieval))
     plan["subjects"].append(answerer_subject(args.provider, args.model, harness, ""))
     return plan
 
