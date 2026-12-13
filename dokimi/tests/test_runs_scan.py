@@ -65,7 +65,6 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "cli_routes.v1": ({}, None, None, None),
     "report_summary.v1": ({}, None, None, None),
     "repo_ledger.v1": ({}, None, None, None),
-    "dokimi_config.v1": ({}, "skill/onetbb, repo", None, None),
     "headroom.v1": ({}, None, None, None),
     "arms_reps.v1": ({}, "onetbb", None, None),
     "redteam.v1": ({}, "questions.json", None, None),
