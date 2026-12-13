@@ -135,6 +135,8 @@ retain the seed and write a report without a draft. The report records the seed
 and selected validation scores, failed-cell counts, metric calls and usage.
 In hybrid mode, an unusable SkillOpt reply keeps the parent bundle and counts
 as a rejected proposal with its reason and recorded usage.
+Optimizer errors during either search mode also appear in the rejection list.
+Hybrid mode checks that the SkillOpt interpreter is executable before evaluating the seed.
 `--max-evals` is a GEPA stopping threshold and a batch can cross it.
 `--max-proposals` limits proposal attempts. `--max-output-tokens` caps each
 optimizer reply. `--answer-max-output-tokens` caps each search answer.

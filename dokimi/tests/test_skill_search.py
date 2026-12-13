@@ -266,6 +266,57 @@ def test_search_checks_inputs_before_engine(setup, error):
     assert not out.exists()
 
 
+def test_hybrid_refuses_missing_interpreter_before_evaluation(setup, monkeypatch):
+    seed, config, out = setup
+    monkeypatch.setattr(skill_search, "prepare", lambda *_: pytest.fail("Search prepared evaluation"))
+    with pytest.raises(InputError, match="--skillopt-python"):
+        skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"),
+                            replace(config, skillopt_python=seed.parent / "missing-python"))
+    assert not out.exists()
+
+
+@pytest.mark.parametrize(("hybrid", "error"), [
+    (False, ConnectionError("optimizer unavailable")), (True, ValueError("optimizer credentials missing")),
+])
+def test_search_reports_optimizer_error_as_rejected_proposal(setup, monkeypatch, hybrid, error):
+    seed, config, out = setup
+    if hybrid:
+        config = replace(config, skillopt_python=Path(sys.executable))
+        monkeypatch.setattr(skillopt, "_worker", lambda *_: {"system": "System", "user": "Prompt"})
+
+    outcomes = iter([error, llm.Reply(" ", UsageRecord(total_tokens=5))])
+
+    def complete(*args, **kwargs):
+        outcome = next(outcomes)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    def optimize(*, seed_candidate, batch_evaluator, dataset, config, **kwargs):
+        try:
+            proposer = config.reflection.custom_candidate_proposer
+            if proposer:
+                evidence = {"id": "train1", "question": "Q", "answer": "A", "score": 70, "feedback": "F"}
+                candidate = proposer({"skill": seed_candidate}, {"skill": [{"dokimi": evidence}]}, ["skill"])
+                assert candidate == {"skill": seed_candidate}
+            else:
+                for _ in range(2):
+                    candidate = config.reflection.reflection_lm("GEPA prompt")
+                    assert batch_evaluator([(candidate, dataset[0])]) == [(-1.0, {})]
+        except type(error):
+            # GEPA 0.1.4 drops reflection callback exceptions.
+            pass
+        return SimpleNamespace(best_candidate=seed_candidate, best_idx=0, val_aggregate_scores=[0.7],
+                               total_metric_calls=2, candidates=[seed_candidate])
+
+    monkeypatch.setattr(skill_search, "_gepa", lambda: mock_gepa(optimize))
+    monkeypatch.setattr(llm.LLM, "complete", complete)
+    result = skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config)
+    assert not result.candidate
+    assert len(result.rejections) == (1 if hybrid else 2) and str(error) in result.rejections[0]
+    assert result.rejections[0] in (out / "proposal.md").read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("used_split", ["train", "validation"])
 def test_search_checks_holdout_before_loading_gepa(setup, monkeypatch, used_split):
     seed, config, out = setup

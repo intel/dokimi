@@ -6,11 +6,13 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
+from shutil import which
 from tempfile import TemporaryDirectory
 
 from dokimi import records
@@ -25,6 +27,7 @@ from dokimi.skills.loader import Skill, load_skill
 from dokimi.spend import Spend
 
 _GEPA_VERSION = "0.1.4"
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -114,33 +117,23 @@ def _gepa():
     return optimize_anything
 
 
-def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
-           check_training: Callable[[dict[str, str]], None] | None = None) -> skillopt.ProposalResult:
-    """Run native or SkillOpt-powered GEPA search and return a validation-selected draft."""
-    skillopt._validate_limits(config.max_examples, config.edit_budget)
-    skill, seed = skillopt._load_seed(skill_path, out)
-    train = load_examples(config.train, "--train-questions")
-    validation = load_examples(config.validation, "--validation-questions")
-    train_texts, validation_texts = question_texts(train), question_texts(validation)
-    require_disjoint(train_texts, validation_texts, "GEPA training and validation questions")
-    if check_training is not None:
-        check_training(train_texts | validation_texts)
-    if config.max_evals < len(validation) + 2 * min(config.max_examples, len(train)):
-        raise InputError("--max-evals must cover seed validation and two training minibatches")
-    evaluator = _Evaluator(skill, seed, config.arms, train | validation, set(train))
-    prepare(evaluator.config, [f"skill:{skill.path}"], list(evaluator.questions.values()))
-    gepa = _gepa()
-    spend = Spend()
-    rejected_patches: list[str] = []
-
+def _reflection_config(gepa, config: SearchConfig, model: LLM, evaluator: _Evaluator,
+                       spend: Spend, rejected_proposals: list[str]):
     def reflect(prompt: str) -> str:
-        reply = model.complete(prompt)
-        spend.add(reply.usage)
-        if reply.truncated or not reply.text or not reply.text.strip():
-            evaluator.rejections[""] = "Optimizer reply was empty or truncated; check --max-output-tokens"
-            # GEPA's reflector extracts an empty body, which the evaluator rejects.
-            return ""
-        return reply.text
+        try:
+            reply = model.complete(prompt)
+        except Exception as exc:  # noqa: BLE001 - GEPA would swallow callback errors without recording them
+            _LOG.exception("GEPA optimizer call failed")
+            reason = f"Optimizer failed ({type(exc).__name__}): {exc}"
+        else:
+            spend.add(reply.usage)
+            if not reply.truncated and reply.text and reply.text.strip():
+                return reply.text
+            reason = "Optimizer reply was empty or truncated; check --max-output-tokens"
+        rejected_proposals.append(reason)
+        evaluator.rejections.setdefault("", reason)
+        # GEPA's reflector extracts an empty body, which the evaluator rejects.
+        return ""
 
     def patch(candidate, dataset, components):
         python = config.skillopt_python
@@ -156,15 +149,42 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
             updated, _, usage = skillopt._reflect(python, model, body, failures, config.edit_budget)
         except skillopt.UnusableProposal as exc:
             updated, usage = body, exc.usage
-            rejected_patches.append(str(exc))
+            rejected_proposals.append(str(exc))
+        except Exception as exc:  # noqa: BLE001 - GEPA would swallow callback errors without recording them
+            _LOG.exception("SkillOpt proposal failed inside GEPA")
+            rejected_proposals.append(f"SkillOpt proposal failed ({type(exc).__name__}): {exc}")
+            return {component: body}
         spend.add(usage)
         return {component: updated}
 
-    reflection = gepa.ReflectionConfig(
+    return gepa.ReflectionConfig(
         reflection_lm=reflect,
         reflection_minibatch_size=config.max_examples,
         custom_candidate_proposer=patch if config.skillopt_python is not None else None,
     )
+
+
+def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
+           check_training: Callable[[dict[str, str]], None] | None = None) -> skillopt.ProposalResult:
+    """Run native or SkillOpt-powered GEPA search and return a validation-selected draft."""
+    skillopt._validate_limits(config.max_examples, config.edit_budget)
+    if config.skillopt_python is not None and which(str(config.skillopt_python.absolute())) is None:
+        raise InputError(f"Cannot start --skillopt-python: {config.skillopt_python}")
+    skill, seed = skillopt._load_seed(skill_path, out)
+    train = load_examples(config.train, "--train-questions")
+    validation = load_examples(config.validation, "--validation-questions")
+    train_texts, validation_texts = question_texts(train), question_texts(validation)
+    require_disjoint(train_texts, validation_texts, "GEPA training and validation questions")
+    if check_training is not None:
+        check_training(train_texts | validation_texts)
+    if config.max_evals < len(validation) + 2 * min(config.max_examples, len(train)):
+        raise InputError("--max-evals must cover seed validation and two training minibatches")
+    evaluator = _Evaluator(skill, seed, config.arms, train | validation, set(train))
+    prepare(evaluator.config, [f"skill:{skill.path}"], list(evaluator.questions.values()))
+    gepa = _gepa()
+    spend = Spend()
+    rejected_proposals: list[str] = []
+    reflection = _reflection_config(gepa, config, model, evaluator, spend, rejected_proposals)
     engine = gepa.EngineConfig(max_metric_calls=config.max_evals, max_candidate_proposals=config.max_proposals,
                                parallel=False, cache_evaluation=True, track_best_outputs=False)
     stop_reason = None
@@ -195,8 +215,9 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
             f"- Validated candidates including seed: {len(result.candidates)}\n"
         )
     mode = "hybrid" if config.skillopt_python is not None else "gepa"
-    rejections = (*rejected_patches, *evaluator.rejections.values())
-    hybrid_report = f"- Rejected SkillOpt proposals: {len(rejected_patches)}\n" if mode == "hybrid" else ""
+    reported = set(rejected_proposals)
+    rejections = (*rejected_proposals, *(reason for reason in evaluator.rejections.values() if reason not in reported))
+    hybrid_report = f"- Rejected SkillOpt proposals: {len(rejected_proposals)}\n" if mode == "hybrid" else ""
     totals = spend + evaluator.spend
     report = (
         f"# {mode} proposal for {skill.name}\n\n"
