@@ -316,8 +316,9 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
 
     A key the baseline resolved n times turns at most n claims, as a new failure. A key the baseline holds as
     ``fail_regressed`` keeps a claim that is still ``unresolved`` known, and ``left`` (the baseline's failures not
-    failed now) gives it up. A claim a build rule (``generated``) or a declared dependency (``dependency``) settles
-    keeps its reading, and so does an ``unresolved_*`` one."""
+    failed now) gives it up, one baseline failure covering at most one claim. A claim a ``.gitignore`` rule
+    (``gitignore``), a build rule (``generated``) or a declared dependency (``dependency``) settles keeps its
+    reading, and so does an ``unresolved_*`` one."""
     claims = baseline.get("claims") or []
     resolved = [c for c in claims if status_class(str(c.get("status", ""))) == "ok"]
     why = {_key(c): str(c.get("why")) for c in resolved}
@@ -325,9 +326,9 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
     held = Counter(_key(c) for c in claims if c.get("status") == "fail_regressed")
     for claim in payload["claims"]:
         key = _key(claim)
-        if claim.get("status") != "unresolved" or claim.get("generated") or claim.get("dependency"):
+        if claim.get("status") != "unresolved" or claim.get("gitignore") or claim.get("generated") or claim.get("dependency"):
             continue
-        if held[key] > 0:
+        if held[key] > 0 and left[key] > 0:
             held[key] -= 1
             left[key] -= 1
             claim["baselined"] = True

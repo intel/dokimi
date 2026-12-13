@@ -90,6 +90,17 @@ def test_a_gitignored_claim_settled_by_the_repository_keeps_its_status(tmp_path,
     assert _statuses(data) == {"data/x.txt": "unresolved_ignored"} and code == 0 and data["baseline"]["new"] == 0
 
 
+def test_a_deleted_file_a_gitignore_rule_now_lists_stays_unresolved_with_a_baseline(tmp_path, capsys):
+    root = _write(tmp_path / "r", {"AGENTS.md": "Output goes to `data/x.txt`.\n", "data/x.txt": "1\n"})
+    base = tmp_path / "base.json"
+    assert _statuses(_base(capsys, root, base)) == {"data/x.txt": "ok"}
+    (root / "data" / "x.txt").unlink()
+    _write(root, {".gitignore": "data/\n"})
+    code, data = _scan(capsys, str(root), "--fail-on", "fail", "--baseline", str(base))
+    assert _statuses(data) == {"data/x.txt": "unresolved"} and code == 0 and data["baseline"]["new"] == 0
+    assert data["claims"][0]["gitignore"]
+
+
 def _claim(status: str, claim: str = "a/b.py", why: str = "w", **extra) -> dict:
     return {"file": "AGENTS.md", "line": 1, "kind": "path", "claim": claim, "status": status, "why": why,
             "source": "framework", **extra}
@@ -117,9 +128,10 @@ def test_only_a_plain_unresolved_claim_the_baseline_resolved_turns():
     kept = [_claim("unresolved_identifier", "ToyWidget"), _claim("unresolved_ignored", "b.py"),
             _claim("unresolved", "c.py", generated="meson.build:3 (`custom_target` `gen`)"),
             _claim("unresolved", "d.py", dependency={"name": "numpy"}), _claim("unresolved", "e.py"),
-            _claim("unresolved", "f.py"), _claim("fail", "g.py")]
+            _claim("unresolved", "f.py"), _claim("fail", "g.py"),
+            _claim("unresolved", "h.py", gitignore="/h.py (.gitignore:1)")]
     baseline = {"claims": [_claim("ok", "ToyWidget"), _claim("ok", "b.py"), _claim("ok", "c.py"), _claim("ok", "d.py"),
-                           _claim("unresolved", "e.py"), _claim("fail", "g.py")]}
+                           _claim("unresolved", "e.py"), _claim("fail", "g.py"), _claim("ok", "h.py")]}
     payload = _payload(*kept)
     block = apply_baseline(payload, baseline, "base.json")
     assert [c["status"] for c in payload["claims"]] == [c["status"] for c in kept]
@@ -148,6 +160,35 @@ def test_a_key_the_baseline_holds_as_fail_regressed_once_keeps_one_of_two_claims
     assert known[0]["why"] == "resolves nowhere, as at the baseline, where it had stopped resolving; tried a/b.py"
     assert block == {"source": "base.json", "known": 1, "new": 0, "fixed": 0} and new_failures(payload) == 0
     assert (payload["counts"]["unresolved"], payload["counts"]["fail"]) == (1, 1)
+
+
+def test_a_key_the_baseline_holds_as_fail_regressed_twice_keeps_both_claims_known():
+    payload = _payload(_claim("unresolved"), _claim("unresolved"))
+    block = apply_baseline(payload, {"claims": [_claim("fail_regressed"), _claim("fail_regressed")]}, "base.json")
+    assert [(c["status"], c["baselined"]) for c in payload["claims"]] == [("fail_regressed", True)] * 2
+    assert block == {"source": "base.json", "known": 2, "new": 0, "fixed": 0} and new_failures(payload) == 0
+
+
+def test_one_baseline_failure_covers_one_head_claim_and_fixed_is_never_negative():
+    payload = _payload(_claim("fail"), _claim("unresolved"))
+    block = apply_baseline(payload, {"claims": [_claim("fail_regressed")]}, "base.json")
+    assert [(c["status"], c["baselined"]) for c in payload["claims"][:1]] == [("fail", True)]
+    assert payload["claims"][1]["status"] == "unresolved"
+    assert block == {"source": "base.json", "known": 1, "new": 0, "fixed": 0}
+
+
+def test_a_key_the_baseline_holds_once_as_fail_regressed_and_once_as_fail_keeps_one_of_two_claims_known():
+    payload = _payload(_claim("unresolved"), _claim("unresolved"))
+    block = apply_baseline(payload, {"claims": [_claim("fail_regressed"), _claim("fail")]}, "base.json")
+    assert sorted(c["status"] for c in payload["claims"]) == ["fail_regressed", "unresolved"]
+    assert block == {"source": "base.json", "known": 1, "new": 0, "fixed": 1}
+
+
+def test_a_claim_unresolved_now_that_the_baseline_failed_plainly_stays_unresolved_and_the_failure_is_fixed():
+    payload = _payload(_claim("unresolved"))
+    block = apply_baseline(payload, {"claims": [_claim("fail")]}, "base.json")
+    assert payload["claims"][0]["status"] == "unresolved"
+    assert block == {"source": "base.json", "known": 0, "new": 0, "fixed": 1}
 
 
 def test_a_baseline_with_no_claims_list_turns_nothing():
