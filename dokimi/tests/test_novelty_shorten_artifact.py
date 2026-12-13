@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""`skill shorten`: an artifact that cannot be loaded exits with a message, not a traceback."""
+"""`content shorten`: an artifact that cannot be loaded exits with a message, not a traceback."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ def _shorten(tmp_path, artifact):
     atoms = tmp_path / "atoms.json"
     save_atoms([], segment("# H\n\nSome text.\n"), atoms, extractor="e", cap=None)
     args = build_parser().parse_args([
-        "skill", "shorten", "--artifact", artifact, "--atoms", str(atoms), "--lexical-only",
+        "content", "shorten", "--artifact", artifact, "--atoms", str(atoms), "--lexical-only",
     ])
     args.func(args)
 

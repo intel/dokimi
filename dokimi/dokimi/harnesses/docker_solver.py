@@ -197,7 +197,6 @@ class DockerSolverHarness:
                 operations=operations,
                 metrics={"dry_run": True, "mode": self.mode, "network": self._network_metrics(plan)},
             )
-
         if output_dir is None:
             raise ValueError("DockerSolverHarness requires an output_dir")
         log_path = output_dir / "run.log"
@@ -214,6 +213,7 @@ class DockerSolverHarness:
         sandbox: Optional[ContainerSandbox] = None
         image_record: dict[str, Any] = {}
         try:
+            _ = task.environment_upload  # raises for an environment/ that cannot be listed, before any pull, build or container
             image, image_record = self._ready_image(task, log, plan.build)
             sandbox = self._open_sandbox(plan, container, log)
             try:

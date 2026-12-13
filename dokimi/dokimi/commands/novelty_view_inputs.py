@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""`skill novelty view`: read the saved novelty artifact and atoms file (bad input raises, exit 2 by the CLI)."""
+"""`content novelty view`: read the saved novelty artifact and atoms file (bad input raises, exit 2 by the CLI)."""
 
 from __future__ import annotations
 
@@ -35,12 +35,12 @@ def load_view_inputs(novelty_path: str, atoms_path: str):
 
 
 def colour_note(atom_verdicts: str | None) -> str:
-    """What the colours of the re-rendered view rest on (the NOTE `skill novelty view` prints)."""
+    """What the colours of the re-rendered view rest on (the NOTE `content novelty view` prints)."""
     if atom_verdicts:
         return (f"NOTE outcome and category colours come from {atom_verdicts}, the verdicts "
-                "`skill novelty analyze` measured; atoms outside the run's sample stay uncoloured.")
+                "`content novelty analyze` measured; atoms outside the run's sample stay uncoloured.")
     return ("NOTE colours here come from spans and categories only. For outcome colouring "
-            "(added / degraded), pass --atom-verdicts, or render during `skill novelty analyze`, "
+            "(added / degraded), pass --atom-verdicts, or render during `content novelty analyze`, "
             "which has the paired runs.")
 
 

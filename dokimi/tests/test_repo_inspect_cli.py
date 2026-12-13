@@ -10,7 +10,7 @@ import json
 import pytest
 
 from dokimi.artifacts import load_artifact, validate_artifact
-from dokimi.cli import build_parser
+from repo_eval_fixture import cli_parser
 from tests.test_repo_environment import _repo
 from tests.cli_refusal import refusal
 
@@ -20,7 +20,7 @@ def test_cli_writes_the_artifact(tmp_path, capsys):
     root = tmp_path / "toy"
     _repo(root, {"src/a.py": "x = 1\n"})
     out = tmp_path / "env.json"
-    args = build_parser().parse_args(["repo", "inspect", str(root), "--out", str(out), "--fail-on", "fail"])
+    args = cli_parser().parse_args(["repo", "inspect", str(root), "--out", str(out), "--fail-on", "fail"])
     with refusal() as exc:
         args.func(args)
     assert exc.code == 1
@@ -33,7 +33,7 @@ def test_cli_writes_the_artifact(tmp_path, capsys):
 @pytest.mark.outcome("cjm-repo-inspect")
 def test_cli_json_prints_the_stamped_payload(tmp_path, capsys):
     _repo(tmp_path, {"AGENTS.md": "x"})
-    args = build_parser().parse_args(["repo", "inspect", str(tmp_path), "--json"])
+    args = cli_parser().parse_args(["repo", "inspect", str(tmp_path), "--json"])
     args.func(args)
     data = json.loads(capsys.readouterr().out)["data"]
     assert data["schema_version"] == "repo_environment.v1"
@@ -50,7 +50,7 @@ def test_inspect_reports_typescript_projects_outside_fixtures(tmp_path, capsys):
         "node_modules/demo/tsconfig.json": "{}",
         "templates/tsconfig.example.json": "{}",
     })
-    args = build_parser().parse_args(["repo", "inspect", str(tmp_path), "--json"])
+    args = cli_parser().parse_args(["repo", "inspect", str(tmp_path), "--json"])
     args.func(args)
     payload = json.loads(capsys.readouterr().out)["data"]
     assert [c for c in payload["checks"] if c["kind"] == "typecheck"] == [
@@ -69,7 +69,7 @@ def test_cli_exits_2_when_it_cannot_read_or_write(tmp_path, capsys, case):
     argv = ["repo", "inspect", str(tmp_path / "toy"), "--out", str(tmp_path / "file" / "env.json")]
     if case == "missing source":
         argv = ["repo", "inspect", str(tmp_path / "nope")]
-    args = build_parser().parse_args(argv)
+    args = cli_parser().parse_args(argv)
     with refusal() as exc:
         args.func(args)
     assert exc.code == 2

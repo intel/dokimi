@@ -8,11 +8,14 @@ Split from ``test_catalog_validate.py``, which is over the file-length cap.
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 
 import pytest
 
 from dokimi.external import read_skill_manifest, review_skills
+from dokimi.external.skill_markdown import link_pieces
+from tests.growth_timing import GROWTH_LIMIT, growth
 
 
 def _skill(root: Path, rel: str, name: str | None = None, description: str = "Use for things.",
@@ -77,13 +80,19 @@ def test_a_link_destination_nested_past_32_levels_is_not_read(tmp_path):
     assert repr(nested(32)) in review.findings[0].message
 
 
-def test_a_body_of_unclosed_links_is_reviewed_in_linear_time(tmp_path):
-    # Unbounded, each ``](`` scanned to the end of the paragraph: over a minute for this 60 KB body.
+def test_a_body_of_unclosed_links_is_scanned_in_linear_time():
+    # Unbounded, each ``](`` scanned to the end of the paragraph: CPU time grows ~256x from n to 16n.
+    ratio, got = growth(lambda k: partial(link_pieces, ["[](" * k]), 100)
+    assert got == ([], [])
+    assert ratio < GROWTH_LIMIT
+
+
+def test_a_body_over_the_size_limit_with_unclosed_links_reports_only_its_size(tmp_path):
+    # Just over BODY_MAX_TOKENS (characters / 4); the unclosed links are no link finding.
     _skill(tmp_path / "skills", "hostile", name="hostile", description="Use for hostile bodies.",
-           body="[](" * 20000 + "\n")
+           body="word " * 4000 + "[](" * 4 + "\n")
 
     [review] = review_skills(read_skill_manifest(tmp_path))
-    # The body is 60 KB on purpose, so only its size is reported: no link finding.
     assert [f.code for f in review.findings] == ["body-too-large"]
 
 

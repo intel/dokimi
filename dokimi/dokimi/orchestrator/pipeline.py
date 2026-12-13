@@ -6,7 +6,6 @@
 import hashlib
 import logging
 import json
-import sys
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from pathlib import Path
 
@@ -662,25 +661,14 @@ class EvaluationPipeline:
         The run's ``checkpoint`` gets the questions answered so far, and is dropped once the file is saved.
         A run-wide stop saves what was answered, then raises: a stopped run is not judged or reported as whole.
         """
-        checkpoint = getattr(self, "checkpoint", None)
         mcp_client = create_doc_source_client(self.doc_source)
         arms = PipelineArms(mcp_client, self._library_id(mcp_client), product=self.product, model=self.model,
                             provider=self.provider, top_k=self.top_k, rerank_threshold=self.rerank_threshold,
                             retrieval_tokens=self.max_tokens_per_question)
-        try:  # until the answers file is saved, a failure names the file that keeps the answers
-            answers = arms.answer(questions, concurrency, checkpoint)
-            output = arms.answers_file(self.debug_retrieval)
-            if question_set_hash:
-                output["question_set_hash"] = question_set_hash
-            save_artifact("answers", output, self.answers_path)
-        except BaseException:
-            if checkpoint is not None and (note := checkpoint.note()):
-                print(f"The run failed before its answers file was saved{note}", file=sys.stderr)
-            raise
-        if checkpoint is not None:  # the answers file holds the run now
-            checkpoint.drop()
+        arms.save_answers(questions, concurrency, self.answers_path, checkpoint=getattr(self, "checkpoint", None),
+                          debug_retrieval=self.debug_retrieval, question_set_hash=question_set_hash)
         if arms.stop_error is not None:
-            raise RuntimeError(f"answers stopped after {len(answers)} of {len(questions)} questions: "
+            raise RuntimeError(f"answers stopped after {len(arms)} of {len(questions)} questions: "
                                f"{arms.stop_error}")
         return arms
 

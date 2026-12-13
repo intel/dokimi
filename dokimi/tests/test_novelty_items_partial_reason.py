@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""`skill novelty items` refuses a partial probe file with the advice its stop reason calls for (#789)."""
+"""`content novelty items` refuses a partial probe file with the advice its stop reason calls for (#789)."""
 from __future__ import annotations
 
 import json
