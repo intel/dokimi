@@ -259,6 +259,21 @@ def test_ground_a_tracked_path_before_prose_punctuation_is_live(store, tmp_path,
     assert [(check["target"], check["verdict"]) for check in checks] == [("docs/setup.md", "live")]
 
 
+def test_ground_reads_definition_and_autolink_destinations_as_links(store, tmp_path):
+    repo = _tracked_repo(tmp_path, "docs/setup.md", "docs/setup guide.md")
+    (store / "router.md").write_text(
+        "See [setup][s] and [guide][g].\n\n"
+        "[s]: repo:docs/setup.md#install\n"
+        "[g]: repo:docs/setup%20guide.md \"Guide\"\n"
+        "<repo:docs/setup.md#install>\n",
+        encoding="utf-8",
+    )
+    checks = _cli("ground", store, "--repo", repo)["data"]["notes"]["router.md"]["references"]
+    assert [(check["target"], check["verdict"]) for check in checks] == [
+        ("docs/setup.md", "live"), ("docs/setup guide.md", "live"), ("docs/setup.md", "live"),
+    ]
+
+
 def test_ground_online_deduplicates_and_distinguishes_state_and_visibility(store, monkeypatch):
     (store / "router.md").write_text(
         "[PR](https://github.com/owner/repo/pull/1?tab=files#discussion_r9 \"Review\") is open.\n"

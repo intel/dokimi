@@ -29,6 +29,7 @@ _REFERENCE = re.compile(
     r"|commit:(?P<sha>[0-9a-fA-F]{7,64})(?!\w))",
     re.ASCII,
 )
+_DEFINITION = re.compile(r" {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*")
 _ASSERTION = re.compile(r"[)>`]*\s+is\s+(open|closed|merged)\b", re.IGNORECASE)
 
 
@@ -77,11 +78,13 @@ def _references(entry: MemoryEntry) -> list[tuple[int, Reference]]:
 def _reference(match: re.Match[str], line: str) -> Reference:
     link = inline_link_destination(line, match.start())
     if link is not None and link[0].startswith("repo:"):
-        path = link[0].removeprefix("repo:").split("#", 1)[0]
-        return Reference("file", unquote(path))
+        return Reference("file", _path(link[0]))
     if target := match["angle_file"]:
-        return Reference("file", decode_link_destination(target))
+        return Reference("file", _path(decode_link_destination(target)))
     if target := match["file"]:
+        definition = _DEFINITION.match(line)
+        if definition is not None and definition.end() == match.start():
+            return Reference("file", _path(decode_link_destination(line[match.start():].split(maxsplit=1)[0])))
         return Reference("file", target.rstrip(",.;:!?\"'"))
     if sha := match["sha"]:
         return Reference("commit", sha.lower())
@@ -89,6 +92,11 @@ def _reference(match: re.Match[str], line: str) -> Reference:
     target = f"{match['owner']}/{match['repo']}/{endpoint}/{match['number']}"
     assertion = _ASSERTION.match(line, link[1] if link is not None else match.end())
     return Reference("github", target, assertion[1].lower() if assertion else None)
+
+
+def _path(destination: str) -> str:
+    """A decoded Markdown ``repo:`` destination as a tree path: fragment dropped, percent-encoding decoded."""
+    return unquote(destination.removeprefix("repo:").split("#", 1)[0])
 
 
 def _git(repo: Path, *args: str) -> process.Completed:
