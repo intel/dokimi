@@ -124,6 +124,43 @@ def test_the_why_names_the_baseline_reason_and_the_counts_follow_the_claims():
         assert (table["unresolved"], table["fail"]) == (0, 1)
 
 
+def test_a_claim_with_no_kind_or_a_list_kind_moves_in_the_group_the_report_filed_it_under():
+    for kind, group in ((None, "unknown"), (["path"], "['path']")):
+        gone, had = _claim("unresolved"), _claim("ok")
+        gone["kind"] = had["kind"] = kind
+        payload = _payload(gone)
+        payload["by_kind"] = {group: {"ok": 0, "unresolved": 1, "fail": 0}}
+        apply_baseline(payload, {"claims": [had]}, "base.json")
+        assert payload["by_kind"][group] == {"ok": 0, "unresolved": 0, "fail": 1}
+
+
+def test_identical_reports_with_one_resolved_and_one_unresolved_duplicate_fail_nothing():
+    claims = [_claim("ok"), _claim("unresolved")]
+    payload = _payload(*[dict(c) for c in claims])
+    block = apply_baseline(payload, {"claims": [dict(c) for c in claims]}, "base.json")
+    assert [c["status"] for c in payload["claims"]] == ["ok", "unresolved"]
+    assert block == {"source": "base.json", "known": 0, "new": 0, "fixed": 0} and new_failures(payload) == 0
+
+
+def test_a_duplicate_that_resolved_at_the_baseline_and_is_unresolved_now_beside_one_that_still_resolves_is_not_new():
+    payload = _payload(_claim("ok"), _claim("unresolved"))
+    block = apply_baseline(payload, {"claims": [_claim("ok")]}, "base.json")
+    assert [c["status"] for c in payload["claims"]] == ["ok", "unresolved"] and block["new"] == 0
+
+
+def test_an_occurrence_unresolved_at_the_baseline_is_matched_before_one_the_baseline_resolved_turns():
+    payload = _payload(_claim("unresolved"), _claim("unresolved"))
+    block = apply_baseline(payload, {"claims": [_claim("unresolved"), _claim("ok")]}, "base.json")
+    assert [c["status"] for c in payload["claims"]] == ["unresolved", "fail_regressed"] and block["new"] == 1
+
+
+def test_two_occurrences_unresolved_at_the_baseline_cover_two_head_claims_and_the_third_turns():
+    payload = _payload(_claim("unresolved"), _claim("unresolved"), _claim("unresolved"))
+    old = {"claims": [_claim("unresolved"), _claim("unresolved"), _claim("ok")]}
+    block = apply_baseline(payload, old, "base.json")
+    assert [c["status"] for c in payload["claims"]] == ["unresolved", "unresolved", "fail_regressed"] and block["new"] == 1
+
+
 def test_only_a_plain_unresolved_claim_the_baseline_resolved_turns():
     kept = [_claim("unresolved_identifier", "ToyWidget"), _claim("unresolved_ignored", "b.py"),
             _claim("unresolved", "c.py", generated="meson.build:3 (`custom_target` `gen`)"),

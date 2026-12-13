@@ -304,7 +304,7 @@ def _key(claim: dict[str, Any]) -> tuple[str, str, str]:
 def _count_as_fail(payload: dict[str, Any], claim: dict[str, Any]) -> None:
     """Move ``claim`` from ``unresolved`` to ``fail`` in the counts of the report, its groups included."""
     tables = (payload.get("counts"), (payload.get("by_source") or {}).get(claim.get("source")),
-              (payload.get("by_kind") or {}).get(claim.get("kind")), (payload.get("by_file") or {}).get(claim.get("file")))
+              (payload.get("by_kind") or {}).get(str(claim.get("kind") or "unknown")), (payload.get("by_file") or {}).get(str(claim.get("file") or "unknown")))
     for table in tables:
         if table:
             table["unresolved"] -= 1
@@ -322,7 +322,10 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
     claims = baseline.get("claims") or []
     resolved = [c for c in claims if status_class(str(c.get("status", ""))) == "ok"]
     why = {_key(c): str(c.get("why")) for c in resolved}
+    still_ok = Counter(_key(c) for c in payload["claims"] if status_class(str(c.get("status", ""))) == "ok")
     ok_left = Counter(_key(c) for c in resolved)
+    ok_left.subtract(still_ok)  # an occurrence that still resolves is matched first; only the rest can regress
+    unresolved_left = Counter(_key(c) for c in claims if status_class(str(c.get("status", ""))) == "unresolved")
     held = Counter(_key(c) for c in claims if c.get("status") == "fail_regressed")
     for claim in payload["claims"]:
         key = _key(claim)
@@ -333,6 +336,9 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
             left[key] -= 1
             claim["baselined"] = True
             claim["why"] = f"resolves nowhere, as at the baseline, where it had stopped resolving; {claim.get('why')}"
+        elif unresolved_left[key] > 0:
+            unresolved_left[key] -= 1  # unresolved at the baseline too: unchanged
+            continue
         elif ok_left[key] > 0:
             ok_left[key] -= 1
             claim["baselined"] = False
