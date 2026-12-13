@@ -21,6 +21,7 @@ from .batch_ledger import UnreadableResult, finished_result, is_done, recorded_e
 from .errors import PrepError
 
 REPLACED = "replaced"  # in the batch's ``_eval``
+UNFINISHED = "unfinished"  # in the batch's ``_eval``: the files of the last rerun that wrote no result
 
 
 @contextlib.contextmanager
@@ -57,8 +58,8 @@ def settle_replaced(batch_dir: Path, execution_of: Callable[[str], str | None], 
 
 def _settle(rd: Path, aside: Path, execution_of: Callable[[str], str | None], log: Callable[[str], None]) -> None:
     """The rerun wrote ``result.json``: the old cell goes. It did not: the old cell comes back when this run would
-    reuse it (``execution_of``: the execution id this run gives the cell, None outside its plan); else the old one
-    stays aside and the rerun's cell is left to run again."""
+    reuse it (``execution_of``: the execution id this run gives the cell, None outside its plan), the rerun's files
+    going to ``_eval/unfinished/``; else the old one stays aside and the rerun's cell is left to run again."""
     if is_done(rd):
         remove_tree(aside)
         return
@@ -67,9 +68,16 @@ def _settle(rd: Path, aside: Path, execution_of: Callable[[str], str | None], lo
         log(f"{rd.name}: its earlier result, of another execution than this run's, stays in {aside}; the cell has "
             "no result until it runs again")
         return
+    kept = ""
     if rd.exists():
-        remove_tree(rd)
+        unfinished = rd.parent / "_eval" / UNFINISHED / rd.name
+        if unfinished.exists():
+            remove_tree(unfinished)
+        unfinished.parent.mkdir(parents=True, exist_ok=True)
+        rd.rename(unfinished)
+        kept = f"; the rerun's files are in {unfinished}"
     aside.rename(rd)
+    log(f"{rd.name}: the rerun wrote no result.json, so the cell keeps its earlier result{kept}")
 
 
 def _kept_execution(aside: Path) -> str | None:

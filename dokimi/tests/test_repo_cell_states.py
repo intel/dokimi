@@ -84,11 +84,28 @@ def test_a_forced_rerun_that_writes_no_result_leaves_the_finished_cell_in_place(
     with monkeypatch.context() as mp:
         break_it(setup, mp)
         assert _run(setup, "--force") == code
-    assert "0 ran, 0 already done, 1 crashed" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "0 ran, 0 already done, 1 crashed" in out
+    unfinished = setup["out"] / "b1" / "_eval" / "unfinished" / CELL
+    assert f"{CELL}: the rerun wrote no result.json, so the cell keeps its earlier result; the rerun's files are in " \
+           f"{unfinished}" in out
     assert {p.name: p.read_bytes() for p in _cell(setup).iterdir() if p.is_file()} == before
-    assert not list((setup["out"] / "b1" / "_eval").glob(f"*/{CELL}"))  # no copy of it left behind
+    assert not (setup["out"] / "b1" / "_eval" / "replaced" / CELL).exists()  # no copy of it left behind
+    if code == 5:  # what the crashed harness wrote is kept for the user
+        assert (unfinished / "agent.stderr").is_file() and (unfinished / "meta.json").is_file()
     setup["runner"].specs.clear()
     assert _run(setup) == 0 and _agent_runs(setup) == 0  # kept: the next run reuses it
+
+
+def test_a_second_crashed_forced_rerun_still_keeps_the_result(setup, monkeypatch):
+    assert _run(setup) == 0
+    old = (_cell(setup) / "result.json").read_bytes()
+    monkeypatch.setenv("FAKE_ACTION", "silent")
+    unfinished = setup["out"] / "b1" / "_eval" / "unfinished" / CELL
+    for _ in range(2):
+        assert _run(setup, "--force") == 5
+        assert (_cell(setup) / "result.json").read_bytes() == old
+    assert (unfinished / "agent.stderr").is_file()  # the second rerun's files replaced the first one's
 
 
 @pytest.mark.parametrize("before", ["finished", "unfinished", "never run"])
@@ -134,7 +151,7 @@ def test_a_forced_rerun_killed_part_way_is_settled_by_the_next_run(setup, monkey
     result = (_cell(setup) / "result.json").read_bytes()
     assert (result == old) is not success
     assert json.loads(result)["grade"]["success"] is success
-    assert not list(batch.glob(f"_eval/*/{CELL}"))
+    assert not (batch / "_eval" / "replaced" / CELL).exists()
 
 
 def test_a_crashed_forced_rerun_of_another_execution_leaves_the_cell_to_run_again(setup, monkeypatch, capsys, tmp_path):
