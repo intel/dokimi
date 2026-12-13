@@ -52,7 +52,7 @@ def no_llm_call(monkeypatch):
     monkeypatch.setattr(refiner_mod, "llm_call", refuse)
 
 
-def _arms_file(tmp_path, n: int = 3):
+def _arms_file(tmp_path, n: int = 3, *, stored: bool = False):
     """Answers in the `arms` shape `eval judge agreement` reads: two arms per question, so 2n judge calls per judge."""
     path = tmp_path / "arms.json"
     rows = [
@@ -60,7 +60,9 @@ def _arms_file(tmp_path, n: int = 3):
          "arms": {"baseline": {"answer": LONG + str(i)}, "skill": {"answer": LONG + "more " + str(i)}}}
         for i in range(n)
     ]
-    path.write_text(json.dumps(rows), encoding="utf-8")
+    evaluations = [{"question_id": r["question_id"], "scores": {"baseline": {"aggregate": 50}, "skill": {
+        "aggregate": 90}}} for r in rows]
+    path.write_text(json.dumps({"answers": rows, "evaluations": evaluations} if stored else rows), encoding="utf-8")
     return str(path)
 
 
@@ -115,7 +117,7 @@ def test_agreement_over_cap_is_refused_before_the_first_call(provider_calls, no_
 
 
 def test_agreement_dry_run_without_a_judge_makes_no_call(provider_calls, tmp_path, monkeypatch, capsys):
-    argv = ["eval", "judge", "agreement", "--answers", _arms_file(tmp_path), "--dry-run"]
+    argv = ["eval", "judge", "agreement", "--answers", _arms_file(tmp_path, stored=True), "--dry-run"]
     assert _cli(monkeypatch, *argv) == 0
     assert "no --judge, so no model call" in capsys.readouterr().out
     assert provider_calls.calls == []
@@ -130,6 +132,17 @@ def test_agreement_with_only_ask_rows_makes_no_call_under_a_cap(provider_calls, 
             "--judge", "openai/gpt-4o-mini", "--judge-temperature", "0", "--max-usd", "0.000000001",
             "--out", str(tmp_path / "cj.json")]
     assert _cli(monkeypatch, *argv) == 0
+    assert provider_calls.calls == []
+
+
+@pytest.mark.parametrize("ask_only", [False, True])
+def test_agreement_dry_run_refuses_what_the_run_refuses(provider_calls, tmp_path, monkeypatch, capsys, ask_only):
+    """Nothing to compare (no stored scores, no file measure, no judge that scores a row): exit 2 like the run."""
+    answers = _ask_only_file(tmp_path) if ask_only else _arms_file(tmp_path)
+    judge = ["--judge", "openai/gpt-x"] if ask_only else []
+    for mode in (["--dry-run"], ["--out", str(tmp_path / "cj.json")]):
+        assert _cli(monkeypatch, "eval", "judge", "agreement", "--answers", answers, *judge, *mode) == 2
+        assert "nothing to compare" in capsys.readouterr().err
     assert provider_calls.calls == []
 
 

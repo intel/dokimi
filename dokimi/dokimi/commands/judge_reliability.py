@@ -474,16 +474,23 @@ def _score_judges(args: argparse.Namespace, data, records, report, *, library: s
             ))
 
 
+NOTHING_TO_COMPARE = "nothing to compare — give --judge, --checklist, or an answers file with evaluations"
+
+
 def _price_agreement(args: argparse.Namespace, data, records, library: str, truth: Optional[dict[str, str]],
-                     materials: Optional[JudgeContextStore]) -> bool:
+                     materials: Optional[JudgeContextStore], *, compared: bool) -> bool:
     """The `--dry-run` / `--max-usd` step of `eval judge agreement`: True when the leaf stops here. Built before any
     Judge, whose constructor builds a model client: the prompts come from the arms file and the file's judge
-    materials, the sampling probe is counted, not made. Only --judge makes paid calls."""
+    materials, the sampling probe is counted, not made. Only --judge makes paid calls. ``compared``: a stored or
+    file measure exists; without it and without a judge the plan refuses what the run refuses."""
     from dokimi.eval.judge_plan import agreement_prompts
 
     specs = _agreement_judge_specs(args, records, probe=False, notes=args.dry_run)
     if not specs:
-        return stop_if_priced_plans([], label="eval judge agreement: no --judge, so no model call", args=args)
+        if not compared:
+            raise InputError(NOTHING_TO_COMPARE)
+        reason = "no question for a judge to score" if args.judges else "no --judge"
+        return stop_if_priced_plans([], label=f"eval judge agreement: {reason}, so no model call", args=args)
     groundings = [None, truth] if truth and args.both else [truth]
     # The prompt of an answer does not depend on the judge: one list, priced once for each judge.
     prompts = agreement_prompts(records, library=library, groundings=groundings, store=materials)
@@ -546,13 +553,14 @@ def cmd_eval_cross_judge(args: argparse.Namespace) -> None:
     from_files = _load_pairs(args, baseline)
     validity = _load_validity(args)
     if args.dry_run or args.max_usd is not None:
-        if _price_agreement(args, data, records, library, truth, materials):
+        if _price_agreement(args, data, records, library, truth, materials,
+                            compared=bool(report.measures or from_files)):
             return
     _score_judges(args, data, records, report, library=library, truth=truth, materials=materials)
     report.measures += from_files
     _warn_validity(report, validity, data)
     if not report.measures:
-        raise InputError("nothing to compare — give --judge, --checklist, or an answers file with evaluations")
+        raise InputError(NOTHING_TO_COMPARE)
     out = Path(args.output or Path(args.answers).with_name(Path(args.answers).stem + "_crossjudge.json"))
     _print_agreement(report, out, args.judge_temperature)
     _scored_nothing_exit(report.unscored())
