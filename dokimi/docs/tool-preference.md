@@ -91,7 +91,9 @@ item counts or the saved payload, including when `--max-usd` stops the run with
 status `budget_stopped` and exit 3. `artifacts.out` names the saved report. With
 `--out-dir` it points inside the run directory, and `artifacts.copy` names a
 successful `--out` copy. `cost` reports what the calls cost. The exit codes are
-the same.
+the same as without `--json`: a dry run is `complete` and exits 0; a failed run is `failed`
+and exits 1; a refused `--out` or `--items-out` path exits 2 with an `input` error and a `next`
+step that names `--help`.
 
 `--max-usd` caps the spend: once the priced calls have spent it, no new
 call starts. The calls not run are kept as `skipped`, left out of the summary
