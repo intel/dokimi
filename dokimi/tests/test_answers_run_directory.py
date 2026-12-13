@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 import dokimi.eval.arm_runner
+import dokimi.mcp.factory
 from dokimi import cli
 from dokimi.artifacts import load_artifact
 from dokimi.commands import answers
@@ -122,10 +123,12 @@ def test_a_refused_directory_is_refused_before_any_call(calls, tmp_path, monkeyp
     (tmp_path / "taken").mkdir()
     (tmp_path / "taken" / "f").write_text("x", encoding="utf-8")
     (tmp_path / "blocker").write_text("x", encoding="utf-8")
+    built = []
+    monkeypatch.setattr(dokimi.mcp.factory, "create_doc_source_client", lambda source: built.append(source))
     with refusal() as out:
         _run(monkeypatch, *_generate(*argv))
     assert out.code == 2 and message in out.err
-    assert calls == []
+    assert calls == [] and built == []  # refused before the doc source is built, as arms run refuses it
     assert not (tmp_path / "out").exists() and not (tmp_path / "results").exists() and not (tmp_path / "a.json").exists()
 
 

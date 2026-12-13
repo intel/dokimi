@@ -185,9 +185,9 @@ once every cell is set up, so a cell refused in setup (exit 2) leaves none.
 
 `answers generate` runs in a run directory: `--out-dir DIR`, else `<runs root>/NAME` with
 `--name NAME`, else `<runs root>/<run_id>`. `--out FILE` writes the answers file there, as before,
-and makes no run directory; with `--name` or `--out-dir` it is refused (exit 2). Before any paid
-call, the command refuses (exit 2) a directory that is not new or empty or cannot be made, a bad
-`--name`, and `--name` with `--out-dir`, as `arms run` does.
+and makes no run directory; with `--name` or `--out-dir` it is refused (exit 2). Before the doc
+source is built and any paid call, the command refuses (exit 2) a directory that is not new or
+empty or cannot be made, a bad `--name`, and `--name` with `--out-dir`, as `arms run` does.
 
 ```text
 results/20261214T101500Z-1a2b3c4d/

@@ -63,11 +63,16 @@ def _refuse_two_texts(q: dict, path: str, index: int) -> None:
 
 def _refuse_run_flags(args: argparse.Namespace) -> None:
     """``--out`` writes one answers file and opens no run directory, so ``--name`` and ``--out-dir``, which name
-    that directory, have nothing to name (docs/run-directories.md, ``answers generate``)."""
+    that directory, have nothing to name; without ``--out`` the run directory is checked, as ``arms run`` checks it,
+    before the doc source is built (docs/run-directories.md, ``answers generate``)."""
+    from dokimi.commands.arms_rundir import checked_home
+
     if args.output and (args.run_id or args.out_dir):
         flag = "--name" if args.run_id else "--out-dir"
         raise InputError(f"--out {args.output} writes one answers file and no run directory, which {flag} names: "
                          "give one of them (docs/run-directories.md)")
+    if not args.output:
+        checked_home(args.run_id, args.out_dir)
 
 
 def cmd_answers_generate(args: argparse.Namespace) -> None:
@@ -92,8 +97,7 @@ def cmd_answers_generate(args: argparse.Namespace) -> None:
     print(f"Loaded {len(questions)} questions from {args.questions}")
 
     mcp_client, library_id = _doc_source(args)
-    # After the doc source, whose refusal must not leave a directory; before any answer is paid for. A run directory
-    # is checked as open_run makes it, before the first answer too.
+    # After the doc source, whose refusal must not leave --out's directories; before any answer is paid for.
     checkpoint = _checked_out(Path(args.output)) if args.output else None
     print(f"Generating answers for {args.product} (library_id={library_id})")
     print(f"Using model: {args.provider}/{args.model}")
