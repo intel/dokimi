@@ -301,7 +301,7 @@ def _skill_with_atoms(tmp_path, monkeypatch, seen):
 
     monkeypatch.setattr(novelty_cost, "client", client)
     atoms = tmp_path / "atoms.json"
-    args = build_parser().parse_args(["skill", "novelty", "atoms", "--artifact", f"skill:{skill}",
+    args = build_parser().parse_args(["content", "novelty", "atoms", "--artifact", f"skill:{skill}",
                                       "--out", str(atoms)])
     args.func(args)
     return build_parser(), f"skill:{skill}", str(atoms)
@@ -311,7 +311,7 @@ def test_novelty_probe_measures_and_records_the_framing_its_flag_names(tmp_path,
     seen: list[str] = []
     parser, artifact, atoms = _skill_with_atoms(tmp_path, monkeypatch, seen)
     out = tmp_path / "p.json"
-    args = parser.parse_args(["skill", "novelty", "probe", "--artifact", artifact, "--atoms", atoms,
+    args = parser.parse_args(["content", "novelty", "probe", "--artifact", artifact, "--atoms", atoms,
                               "--model", "m-a", "--judge-model", "m-b", "--no-paraphrase",
                               "--no-reversal", "--context-framing", "neutral", "--out", str(out)])
     args.func(args)
@@ -334,7 +334,7 @@ def test_novelty_analyze_hands_its_framing_flag_to_the_run(tmp_path, monkeypatch
 
     # The package re-exports analyze(), which hides the module of the same name.
     monkeypatch.setattr(importlib.import_module("dokimi.novelty.analyze"), "analyze", stop)
-    args = build_parser().parse_args(["skill", "novelty", "analyze", "--artifact", f"skill:{skill}",
+    args = build_parser().parse_args(["content", "novelty", "analyze", "--artifact", f"skill:{skill}",
                                       "--context-framing", "neutral"])
     with pytest.raises(SystemExit, match="stop"):
         args.func(args)

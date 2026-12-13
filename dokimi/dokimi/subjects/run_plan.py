@@ -15,8 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from dokimi.files import InputError, read_json_input
-from dokimi.runner.plan import cell_id
+from dokimi.runs.arms_plan import arms_cell, matrix_cell
 
 from .models import SubjectArtifact, SubjectDescriptor
 from .scorecard import _digest_ref, _digest_values, _field
@@ -39,15 +38,8 @@ class Work:
     repeats: int
 
 
-def _awareness_cell(matrix_cell: MatrixCellDescriptor, arm: str, product: str) -> dict[str, Any]:
-    arm_id = f"{matrix_cell.name}/{arm}"
-    return {"cell_id": cell_id(arm_id, matrix_cell.model, product, 1), "arm": arm_id,
-            "model": matrix_cell.model, "task": product, "rep": 1}
-
-
 def _work_cell(harness: str, model: str | None, task: str, rep: int) -> dict[str, Any]:
-    arm_id = f"work/{harness}"
-    return {"cell_id": cell_id(arm_id, model, task, rep), "arm": arm_id, "model": model, "task": task, "rep": rep}
+    return arms_cell(f"work/{harness}", model, task, rep)
 
 
 def _tasks_digest(tasks: dict[str, Path]) -> str:
@@ -77,7 +69,7 @@ def subject_plan(descriptor: SubjectDescriptor, *, questions: list[str], cells: 
     """The plan of a run: every product x matrix cell x awareness arm, then every work harness x
     task x rep. ``questions`` is each product's question file, ``arms`` the arms' runtime names,
     ``judge`` the judge as ``provider/model`` when the run is judged."""
-    planned = [_awareness_cell(cell, arm, product) for product in descriptor.suite.products
+    planned = [matrix_cell(cell, arm, product) for product in descriptor.suite.products
                for cell in cells for arm in arms]
     suites = [{"id": product, "hash": str(_digest_values((path,))), "reasons": ["suite.products"]}
               for product, path in zip(descriptor.suite.products, questions, strict=True)]
@@ -104,32 +96,6 @@ def subject_plan(descriptor: SubjectDescriptor, *, questions: list[str], cells: 
         "cells": planned,
         "budget": {"cells": len(planned)},
     }
-
-
-def record_awareness(run: RunDir, product: str, cells: list[MatrixCellDescriptor], arms: list[str],
-                     saved: dict[str, Path]) -> None:
-    """Give each awareness cell of ``product`` the status its matrix cell's ``arms.v1`` file (``saved``, by
-    matrix cell name) shows: ``inconclusive`` (measured, no verdict) when the arm answered a question,
-    ``infra_error`` when it answered none or the cell stopped on a run-wide failure. A matrix cell with
-    no file stays ``not_run``."""
-    from dokimi.records import read
-
-    for cell in cells:
-        path = saved.get(cell.name)
-        if path is None:
-            continue
-        data = read_json_input(path)  # unreadable, not UTF-8, not JSON (truncated too) or too deep: named InputError
-        if not isinstance(data, dict):
-            raise InputError(f"{path}: expected a JSON object, got {type(data).__name__}")
-        answers = list(read(data, source=str(path), section="answers"))
-        stopped = data.get("terminated")
-        for arm in arms:
-            answered = sum(1 for rec in answers if (a := rec.answer(arm)) is not None and a.text and not a.error)
-            status = "inconclusive" if answered and not stopped else "infra_error"
-            detail = f"{answered} of {len(answers)} questions answered; " + (
-                f"the cell stopped: {stopped.get('reason')}" if stopped else NO_VERDICT)
-            run.record_cell(_awareness_cell(cell, arm, product)["cell_id"], status, model=data.get("model"),
-                            detail=detail)
 
 
 def record_work(run: RunDir, row: dict[str, Any], model: str | None, *, dry_run: bool) -> None:

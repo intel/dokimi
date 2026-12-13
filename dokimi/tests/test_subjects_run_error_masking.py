@@ -12,6 +12,7 @@ import pytest
 import dokimi.commands.arms
 import dokimi.commands.subjects as subjects
 import dokimi.eval.cells
+import dokimi.runs.arms_plan
 import dokimi.subjects.loader
 import dokimi.subjects.run_plan
 from dokimi.files import InputError
@@ -26,13 +27,13 @@ def _run_one_product(
     record_error: BaseException | None = None,
 ) -> None:
     """Run `_run_subject` for one product: its matrix raises `matrix_error` (or returns), and its
-    `record_awareness` raises `record_error` (or returns). Each recorded product goes into `recorded`."""
+    `record_matrix` raises `record_error` (or returns). Each recorded product goes into `recorded`."""
 
     def run_matrix(config, **kwargs):
         if matrix_error is not None:
             raise matrix_error
 
-    def record_awareness(run, product, cells, arms, saved):
+    def record_matrix(run, product, cells, arms, saved, **kwargs):
         recorded.append(product)
         if record_error is not None:
             raise record_error
@@ -42,7 +43,7 @@ def _run_one_product(
     monkeypatch.setattr(dokimi.eval.cells, "load_matrix_cells", lambda path: [])
     monkeypatch.setattr(dokimi.subjects.loader, "awareness_arm_specs", lambda descriptor: [])
     monkeypatch.setattr(dokimi.subjects.run_plan, "subject_plan", lambda *a, **k: {})
-    monkeypatch.setattr(dokimi.subjects.run_plan, "record_awareness", record_awareness)
+    monkeypatch.setattr(dokimi.runs.arms_plan, "record_matrix", record_matrix)
     monkeypatch.setattr(subjects, "_matrix_config_for_run", lambda descriptor, args: {})
     monkeypatch.setattr(subjects, "_awareness_arm_names", lambda specs, args: [])
     monkeypatch.setattr(subjects, "_planned_work", lambda args, tasks: None)

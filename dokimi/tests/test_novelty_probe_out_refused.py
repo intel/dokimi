@@ -50,10 +50,10 @@ def probe_argv(tmp_path, model_calls):
     skill.parent.mkdir(parents=True)
     skill.write_text("---\nname: s\ndescription: d\n---\n\n# H\n\nSome text.\n", encoding="utf-8")
     atoms = tmp_path / "atoms.json"
-    args = build_parser().parse_args(["skill", "novelty", "atoms", "--artifact", f"skill:{skill}", "--out", str(atoms)])
+    args = build_parser().parse_args(["content", "novelty", "atoms", "--artifact", f"skill:{skill}", "--out", str(atoms)])
     args.func(args)
     model_calls.clear()
-    return ["skill", "novelty", "probe", "--artifact", f"skill:{skill}", "--atoms", str(atoms),
+    return ["content", "novelty", "probe", "--artifact", f"skill:{skill}", "--atoms", str(atoms),
             "--no-paraphrase", "--no-reversal"]
 
 

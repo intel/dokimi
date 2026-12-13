@@ -223,7 +223,7 @@ def test_a_malformed_dokimi_run_id_is_an_input_error(fresh_id, monkeypatch, tmp_
         run_id()
     with pytest.raises(InputError, match="payload kept at"):
         save_artifact("arms", _fixture("arms"), tmp_path / "a.json")
-    assert [p.name for p in tmp_path.iterdir()] == ["a.json.rejected"]  # a paid run is not lost
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".dokimi-rejections.lock", "a.json.rejected"]
     kept = json.loads((tmp_path / "a.json.rejected").read_text(encoding="utf-8"))
     assert kept == {"schema_version": "arms.v1", **_fixture("arms")}
 

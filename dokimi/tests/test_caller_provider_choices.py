@@ -35,8 +35,8 @@ CALLER_FLAGS = [
 LLM_FLAGS = [
     "delivery scan",
     "eval questions analyze", "eval questions review", "eval score panel", "arms run",
-    "arms matrix-run", "subjects run", "skill novelty analyze", "skill novelty atoms",
-    "skill novelty probe", "skill shorten", "skill routing", "skill sensitivity", "catalog routing", "catalog novelty",
+    "arms matrix-run", "subjects run", "content novelty analyze", "content novelty atoms",
+    "content novelty probe", "content shorten", "skill routing", "skill sensitivity", "catalog routing", "catalog novelty",
     "tools preference", "eval triggers generate",
 ]
 

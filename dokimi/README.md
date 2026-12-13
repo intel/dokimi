@@ -39,7 +39,7 @@ the same material. Pick by what you are about to do with the answer:
 | Question | Use | Command |
 |---|---|---|
 | Does this artifact help, and is the delta real? | treatment arms | `cli.py arms run` |
-| *Which parts* of it help, and which parts does the model already know? | content novelty | `cli.py skill novelty analyze` |
+| *Which parts* of it help, and which parts does the model already know? | content novelty | `cli.py content novelty analyze` |
 | Does a repository's own guidance reach the agent working in it? | repository as subject | `cli.py repo reach` |
 
 The first ships or cuts an artifact; the second edits one; the third measures a
