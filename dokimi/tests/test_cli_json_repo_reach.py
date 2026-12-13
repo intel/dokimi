@@ -74,7 +74,7 @@ def _probe_payload(*, errors: int = 0, reps: bool = False) -> dict[str, Any]:
     rows = [{"id": "root", "error": "harness exited 1" if errors else None, "cost_usd": 0.02},
             {"id": "cwd=.", "error": None, "cost_usd": 0.02}]
     if reps:
-        rows[0]["reps"] = [{"id": "root"}, {"id": "root"}]
+        rows[0]["reps"] = [{"id": "root", "cost_usd": 0.01}, {"id": "root", "cost_usd": 0.01}]
     return {"scenarios": rows, "summary": {"cost_usd": 0.04, "by_class": {}, "matrix": {}}, "files": []}
 
 
@@ -126,6 +126,19 @@ def test_reach_run_json_cost_counts_every_rep_of_a_scenario(monkeypatch, capsys,
     assert code == 0
     assert doc["cost"]["spent_usd"] == pytest.approx(0.04) and doc["cost"]["calls"] == 3
     assert doc["cost"]["priced"] is True
+
+
+def test_reach_run_json_one_unpriced_rep_makes_the_cost_unpriced(monkeypatch, capsys, tmp_path, reach_run):
+    from dokimi.repos.reach_reps import merged_row
+
+    reps = [{"id": "root", "error": None, "cost_usd": 0.01}, {"id": "root", "error": "exit 3", "cost_usd": None}]
+    summary = {"cost_usd": 0.01, "by_class": {}, "matrix": {}}
+    reach_run["payload"] = {"scenarios": [merged_row(reps)], "summary": summary, "files": []}
+    code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--out-dir", str(tmp_path / "o"), "--json"))
+
+    assert code == 0 and doc["data"]["scenarios"][0]["cost_usd"] == 0.01
+    assert doc["cost"]["calls"] == 2 and doc["cost"]["priced"] is False
+    assert doc["cost"]["spent_usd"] == pytest.approx(0.01)
 
 
 def test_reach_a_scenario_error_json_exits_1_with_the_payload(monkeypatch, capsys, tmp_path, reach_run):

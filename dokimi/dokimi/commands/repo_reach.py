@@ -138,13 +138,13 @@ def _emit_reach(payload: dict, paths: dict[str, str], cost: dict | None = None) 
 
 
 def _probe_cost(payload: dict) -> dict:
-    """The spend of a probe: the summed cost of its scenarios, over every rep (and confirmation rep) of each."""
+    """The spend of a probe: the summed cost of its scenarios, over every rep (and confirmation rep) of each. One rep
+    without a price makes it unpriced: a merged row's cost is the subtotal of its priced reps (merged_row)."""
     from dokimi import cli_output
 
-    rows = payload["scenarios"]
-    calls = sum(len(row["reps"]) if row.get("reps") else 1 for row in rows)
-    return cli_output.cost_of(spent_usd=payload["summary"]["cost_usd"], calls=calls,
-                              priced=all(row.get("cost_usd") is not None for row in rows) if calls else None)
+    calls = [rep for row in payload["scenarios"] for rep in (row.get("reps") or [row])]
+    return cli_output.cost_of(spent_usd=payload["summary"]["cost_usd"], calls=len(calls),
+                              priced=all(rep.get("cost_usd") is not None for rep in calls) if calls else None)
 
 
 def _tree_read_exit_code(exc: Exception) -> int:
