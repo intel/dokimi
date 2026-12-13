@@ -20,7 +20,7 @@ from dokimi.scorecard.choice import Scan
 from dokimi.scorecard.choice import report as choice_report
 from dokimi.scorecard.findings import compile_findings, finding_id, with_agent_evidence
 from dokimi.scorecard.findings import markdown as findings_markdown
-from dokimi.scorecard.record_findings import verify_choice_cells, with_recorded_findings
+from dokimi.scorecard.record_findings import recorded_verdict, verify_choice_cells, with_recorded_findings
 from dokimi.utils import InputError
 
 
@@ -120,6 +120,21 @@ def test_agent_evidence_groups_many_sessions_and_preserves_the_checked_scope(tmp
         row["status"] = "verified"
         row["agent_evidence"]["verdict"] = "PASS"
         with_agent_evidence(_observations(row), run, record)
+
+
+@pytest.mark.parametrize("path", ["observe", "extract", "recheck"])
+def test_agent_evidence_rejects_an_explicit_mismatched_profile(tmp_path, path):
+    selector = {"kind": "agent_run", "task": "fit", "arm": "base", "check": "checker failed"}
+    row = _observation(selector=selector)
+    context = _observations(row)
+    run = {"profile": "other-profile", "sessions": []}
+    with pytest.raises(InputError, match="findings profile does not match the agent evidence"):
+        if path == "observe":
+            with_agent_evidence(context, run, tmp_path / "run.json")
+        elif path == "extract":
+            with_recorded_findings(context, "agent_run", run, tmp_path / "run.json", None)
+        else:
+            recorded_verdict(row, context, run)
 
 
 def test_findings_cannot_overstate_scope_or_compare_profiles():

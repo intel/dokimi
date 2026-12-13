@@ -92,7 +92,8 @@ fail the corresponding card action. Harness and environment findings appear
 in their own section and are excluded from the card gates.
 
 Pass `--agents` with the `agent-run.json` used by the card to group agent
-failures by task, arm and checker outcome. When the session includes a
+failures by task, arm and checker outcome. A profile named in an agent record
+must match the findings profile, including when supplied to `recheck`. When the session includes a
 supported transcript, the finding names the last file read in that trace.
 To attach a more specific cause, add an observation with `agent_evidence`
 with `tasks`, `verdict` and an optional exact `reason`. The result counts the

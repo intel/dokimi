@@ -44,7 +44,13 @@ def compile_findings(observations: dict, previous: dict | None = None) -> dict:
     return {**{key: observations.get(key) for key in CONTEXT}, "findings": findings}
 
 
+def check_agent_profile(context: dict, run: dict) -> None:
+    if "profile" in run and run["profile"] != context["profile"]:
+        raise InputError("findings profile does not match the agent evidence")
+
+
 def with_agent_evidence(observations: dict, run: dict, record: Path) -> dict:
+    check_agent_profile(observations, run)
     component = observations.get("component")
     sessions = [row for row in run["sessions"] if not component or row.get("component") == component]
     findings = [_observe_agent_rows(row, sessions, observations["profile"], record) for row in observations["findings"]]

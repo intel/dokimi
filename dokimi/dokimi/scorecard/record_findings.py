@@ -15,7 +15,7 @@ from urllib.parse import unquote
 
 from dokimi.files import InputError
 
-from .findings import CLOSED, _session_key
+from .findings import CLOSED, _session_key, check_agent_profile
 from .web import public_url
 
 if TYPE_CHECKING:
@@ -91,7 +91,8 @@ def _evidence(data: dict, record: Path) -> dict:
 
 def _check_context(context: dict, kind: str, data: dict) -> None:
     if kind == "agent_run":
-        return  # agent_run.v1 task catalogs only carry component identity.
+        check_agent_profile(context, data)
+        return
     if data["product"] != context["product"]:
         raise InputError("findings product does not match the evidence")
     if kind == "release_check" and data["profile"] != context["profile"]:
