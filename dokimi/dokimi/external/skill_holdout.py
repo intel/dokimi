@@ -96,11 +96,33 @@ def proposal_references(question: dict, from_topics: bool) -> dict:
     return {**question, "grading": {**grading, "checks": checks}}
 
 
+def _run_targets(targets: tuple[tuple[str, Path, Path, ArmsRunConfig, list[str]], ...], cases: list[dict],
+                 arm: str, out: Path, evidence: dict[str, str]) -> tuple[dict[str, dict], Spend, str | None]:
+    """Run and save each holdout arms run; stop after one the answerer stopped."""
+    results: dict[str, dict] = {}
+    spend = Spend()
+    for variant, _, source, config, specs in targets:
+        raw = run_arms(config, specs, cases)
+        for row in raw["answers"]:
+            answer = row.get("arms", {}).get(arm)
+            if answer and "skill_path" in answer.get("metadata", {}):
+                answer["metadata"]["skill_path"] = str((source / "SKILL.md").resolve())
+        path = out / f"holdout-{variant}.json"
+        save_artifact("arms", raw, path)
+        evidence[f"holdout_{variant}"] = str(path)
+        results[variant] = raw
+        spend += run_spend(raw)
+        if terminated := raw.get("terminated"):
+            return results, spend, str(terminated.get("reason") or "the answerer stopped the run")
+    return results, spend, None
+
+
 @dataclass
 class HoldoutResult:
     status: str
     spend: Spend = field(default_factory=Spend)
     artifacts: dict[str, str] = field(default_factory=dict)
+    stop_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -153,27 +175,17 @@ class Holdout:
             record(frozen + "- Outcome: blocked by overlap check\n")
             return HoldoutResult("blocked", artifacts=evidence)
 
-        results = {}
-        spend = Spend()
-        for variant, _, source, config, specs in targets:
-            raw = run_arms(config, specs, cases)
-            for row in raw["answers"]:
-                answer = row.get("arms", {}).get(arm)
-                if answer and "skill_path" in answer.get("metadata", {}):
-                    answer["metadata"]["skill_path"] = str((source / "SKILL.md").resolve())
-            path = out / f"holdout-{variant}.json"
-            save_artifact("arms", raw, path)
-            evidence[f"holdout_{variant}"] = str(path)
-            results[variant] = raw
-            spend += run_spend(raw)
-
+        results, spend, stopped = _run_targets(targets, cases, arm, out, evidence)
+        dollars = spend.usd
+        frozen += (f"- Evaluation usage: {spend.calls} calls, {spend.total_tokens} tokens, "
+                   f"{dollars if dollars is not None else 'unknown'} USD\n")
+        if stopped is not None:
+            record(frozen + f"- Outcome: stopped ({stopped})\n")
+            return HoldoutResult("stopped", spend, evidence, stopped)
         ids = list(self.questions)
         no_skill = _scores(results["seed"], "baseline", ids)
         original = _scores(results["seed"], arm, ids)
         candidate = _scores(results["draft"], arm, ids)
-        dollars = spend.usd
-        frozen += (f"- Evaluation usage: {spend.calls} calls, {spend.total_tokens} tokens, "
-                   f"{dollars if dollars is not None else 'unknown'} USD\n")
         if no_skill is None or original is None or candidate is None:
             record(frozen + "- Outcome: inconclusive (incomplete holdout results)\n")
             return HoldoutResult("inconclusive", spend, evidence)

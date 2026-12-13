@@ -172,6 +172,7 @@ def cmd_skill_propose(args: argparse.Namespace) -> None:
         else:
             proposal = _generate(args)
     report = str(args.out_dir / "proposal.md")
+    stop_reason = proposal.stop_reason or (holdout.stop_reason if holdout is not None else None)
     if args.json:
         artifacts = {"report": report}
         data: dict[str, bool | str | int | tuple[str, ...]] = {
@@ -186,12 +187,13 @@ def cmd_skill_propose(args: argparse.Namespace) -> None:
             data["holdout_status"] = holdout.status
         spend = proposal.spend + holdout.spend if holdout is not None else proposal.spend
         cli_output.emit_leaf("skill propose", data, artifacts=artifacts,
-                             status="partial" if proposal.stop_reason is not None else "complete",
-                             reason=proposal.stop_reason, cost=cli_output.cost_of(spent_usd=spend.usd, calls=spend.calls))
-    elif proposal.stop_reason is None:
+                             status="partial" if stop_reason is not None else "complete",
+                             reason=stop_reason, cost=cli_output.cost_of(spent_usd=spend.usd, calls=spend.calls))
+    elif stop_reason is None:
         print(f"{'Candidate' if proposal.candidate else 'No candidate'}: {report}")
         if holdout is not None:
             print(f"Held-out evaluation: {holdout.status}")
-    if proposal.stop_reason is not None:
-        print(f"Skill search stopped: {proposal.stop_reason}. Report: {report}", file=sys.stderr)
+    if stop_reason is not None:
+        stage = "Skill search" if proposal.stop_reason is not None else "Held-out evaluation"
+        print(f"{stage} stopped: {stop_reason}. Report: {report}", file=sys.stderr)
         raise SystemExit(EXIT_FAILURE)

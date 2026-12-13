@@ -16,6 +16,7 @@ from dokimi.cli import main
 from dokimi.digest import digest_text
 from dokimi.external import skillopt, skillopt_worker
 from dokimi.files import InputError
+from dokimi.llm_cli import CliCallError
 from dokimi.metrics.usage import UsageRecord
 from dokimi.skills.loader import load_skill
 from dokimi.treatments.arms import SkillTreatment
@@ -432,6 +433,42 @@ def test_cli_holdout_freezes_arms_and_scores_only_unseen_questions(inputs, monke
     if scenario == "copied_reference":
         leak = json.loads(Path(result["artifacts"]["holdout_draft_leak"]).read_text(encoding="utf-8"))
         assert leak["status"] == "blocked" and leak["summary"]["flagged"] == 6
+
+
+@pytest.mark.parametrize("stopped_run", ["seed", "draft"])
+def test_cli_holdout_stops_on_runwide_answer_error(inputs, monkeypatch, capsys, stopped_run):
+    root, training, out, _ = inputs
+    _worker(monkeypatch)
+    holdout = out.parent / "holdout.json"
+    questions = [{"id": f"test-{i}", "question": f"Holdout question {i}", "ground_truth_chunk": HOLDOUT_REFERENCE}
+                 for i in range(6)]
+    holdout.write_text(json.dumps({"questions": questions}), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", _holdout_args(root, training, out, holdout))
+    monkeypatch.setenv("DOKIMI_RESPONSE_CACHE", "")
+    draft_answers = []
+
+    def respond(request):
+        prompt = llm.prompt_text(request)
+        if request.model == "gpt-6.1-sol":
+            return "optimizer reply"
+        if request.model == "claude-haiku-5-5":
+            draft = "Revised guide." in prompt
+            draft_answers.append(draft)
+            if draft == (stopped_run == "draft"):
+                raise CliCallError("invalid x-api-key", retryable=False, run_wide=True)
+            return "answer"
+        return json.dumps(dict.fromkeys(("correctness", "completeness", "specificity", "code_quality",
+                                         "actionability", "factual_grounding", "aggregate"), 70))
+
+    with llm.use_adapter(llm.FakeAdapter(respond=respond)), pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert result["status"] == "partial" and "invalid x-api-key" in result["reason"]
+    assert result["data"]["holdout_status"] == "stopped" and "invalid x-api-key" in captured.err
+    assert "- Outcome: stopped (invalid x-api-key)" in (out / "proposal.md").read_text(encoding="utf-8")
+    assert any(draft_answers) == (stopped_run == "draft")
 
 
 @pytest.mark.parametrize(("identifier", "question"), [("first", "New question"), ("new", " QUESTION   PASSING ")])

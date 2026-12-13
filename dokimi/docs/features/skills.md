@@ -157,7 +157,9 @@ truth. The judge uses the ground-truth chunk when supplied, then substantive
 expected topics if `--grounded-from-topics` is set. Otherwise it uses the
 expected answers from positive literal and judge checks as its reference.
 A flagged match blocks the holdout calls. A holdout with unchecked
-references or incomplete scores is inconclusive. Dokimi reports
+references or incomplete scores is inconclusive. If the answerer stops a
+holdout run, Dokimi skips the draft run if it has not started, reports
+`stopped` with the reason and exits 1. Dokimi reports
 `supported` when the two overlap checks pass and the 95% paired sign-flip
 interval for draft minus original lies above zero. Review the draft and
 verify new technical claims against the source before applying it.

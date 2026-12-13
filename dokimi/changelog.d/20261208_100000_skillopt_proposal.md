@@ -17,3 +17,5 @@ SPDX-License-Identifier: Apache-2.0
 
 - Search reports optimizer failures as rejected proposals and hybrid mode refuses a missing SkillOpt interpreter before evaluating the seed.
   A run-wide optimizer error or a SkillOpt setup error stops the search with exit 1 and no further evaluation.
+
+- An answerer stop during holdout evaluation is reported as holdout status `stopped` with the reason, and the command exits 1.
