@@ -94,9 +94,9 @@ def refuse_out_dir_in_a_run(out_dir: Path | str, name: str | None) -> None:
 
 
 def source_in_the_run(doc_source: object, name: str | None) -> bool:
-    """Whether a ``local:``/``okf:`` doc source is at or in this run's directory (``<runs root>/<name or run
-    id>``), which opening the run makes exist."""
-    from dokimi.artifacts import run_id
+    """Whether a ``local:``/``okf:`` doc source is at, in, or holds this run's directory
+    (:func:`~dokimi.runs.rundir.run_path`), which opening the run makes exist."""
+    from dokimi.runs.rundir import run_path
     from dokimi.runs.scan import runs_root
 
     if not isinstance(doc_source, str):  # a blank or YAML-typed source (refused as such)
@@ -104,12 +104,13 @@ def source_in_the_run(doc_source: object, name: str | None) -> bool:
     prefix = next((p for p in ("local:", "okf:") if doc_source.startswith(p)), None)
     if prefix is None:
         return False
-    home = runs_root().path / (name or run_id())
+    home = run_path(runs_root().path, name)
     try:
-        return Path(doc_source[len(prefix):]).resolve().is_relative_to(home.resolve())
+        source, home = Path(doc_source[len(prefix):]).resolve(), home.resolve()
     # A symlink loop raises RuntimeError before Python 3.13; such a source is refused as missing anyway.
     except (OSError, RuntimeError, ValueError):
         return False
+    return source.is_relative_to(home) or home.is_relative_to(source)
 
 
 def refuse_shared_cell_dirs(keys: list[str]) -> None:

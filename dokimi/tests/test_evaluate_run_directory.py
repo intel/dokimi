@@ -623,11 +623,11 @@ def test_benchmark_run_checks_its_doc_source_before_the_run_directory_makes_it(o
     assert not (offline / "runs").exists() and not (offline / "work").exists()
 
 
-@pytest.mark.parametrize("source", ["runs/nightly", "runs/nightly/docs", "elsewhere"])
+@pytest.mark.parametrize("source", ["runs/nightly", "runs/nightly/docs", "runs", "elsewhere"])
 def test_benchmark_batch_refuses_a_missing_doc_source_in_its_run_directory(offline, monkeypatch, capsys, source):
-    """In a batch, a library whose missing source is at or in the run directory refuses the batch (exit 2) before
-    the run directory opens, which would make the source exist for the next run; one missing elsewhere fails that
-    library alone, unrun, and the batch goes on with the next library."""
+    """In a batch, a library whose missing source is at, in or holds the run directory refuses the batch (exit 2)
+    before the run directory opens, which would make the source exist for the next run; one missing elsewhere
+    fails that library alone, unrun, and the batch goes on with the next library."""
     (offline / "src.yaml").write_text("products:\n  first:\n    name: First\n    description: d\n"
                                       f"    doc_sources: ['local:{source}']\n"
                                       "  second:\n    name: Second\n    description: d\n", encoding="utf-8")
