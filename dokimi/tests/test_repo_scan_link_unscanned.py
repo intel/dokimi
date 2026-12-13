@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from repo_eval_fixture import cli_parser
+from repo_eval_fixture import cli_parser, git
 
 MANIFEST = """schema: repo_manifest.v1
 id: link-hint
@@ -88,6 +88,33 @@ def test_a_link_to_a_symlinked_directory_names_the_real_file_only_once_through_i
     root = _repo(tmp_path, {"AGENTS.md": "[g](alias/README.md) and [d](alias/)\n", "docs/README.md": ""})
     (root / "alias").symlink_to("docs", target_is_directory=True)
     assert _listed(root, capsys) == [{"file": "docs/README.md", "named_by": ["AGENTS.md:1"]}]
+
+
+@pytest.mark.parametrize("agents, extra", [
+    ("[g](MISSING.md)\n", {"CONTRIBUTING.md": ""}),  # no such file
+    ("[g](docs/CONTRIBUTING.md)\n", {"CONTRIBUTING.md": ""}),  # a tracked doc of that name elsewhere
+])
+def test_a_broken_link_names_nothing(tmp_path, capsys, agents, extra):
+    data = _data(_repo(tmp_path, {"AGENTS.md": agents, **extra}), capsys)
+    assert [c["status"] for c in data["claims"] if c["kind"] == "link"] != ["ok"]
+    assert data["referenced_unscanned"] == []
+
+
+def test_a_link_to_a_directory_named_like_a_doc_names_nothing(tmp_path, capsys):
+    root = _repo(tmp_path, {"AGENTS.md": "[g](docs.md) and [h](docs.md/)\n", "docs.md/README.md": ""})
+    assert _listed(root, capsys) == []
+
+
+def test_a_link_through_a_symlink_to_a_file_outside_the_listing_names_nothing(tmp_path, capsys):
+    root = _repo(tmp_path, {"AGENTS.md": "[g](alias.md)\n", ".gitignore": "build/\n", "build/real.md": ""})
+    (root / "alias.md").symlink_to("build/real.md")
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "init")
+    assert (root / "build/real.md").exists() and "build/real.md" not in git(root, "ls-files")
+    data = _data(root, capsys)
+    assert [c["status"] for c in data["claims"] if c["kind"] == "link"] == ["ok"]
+    assert data["referenced_unscanned"] == []
 
 
 def test_links_and_spans_to_one_doc_are_sorted_and_not_repeated(tmp_path, capsys):

@@ -203,7 +203,6 @@ def _referenced_unscanned(claims: list[dict[str, Any]], files: list[str], scan: 
             target = scan.tree.resolve(path)
         except SourceError:
             continue
-        # mutation-ok[drop-clause]: an `ok` path claim names a file of the listing, so the membership only states the rule
         if target in scan.file_set and target not in scanned and target.lower().endswith(".md"):
             named.setdefault(target, []).append((c["file"], c["line"]))
     return [{"file": f, "named_by": [f"{p}:{n}" for p, n in sorted(set(refs))]} for f, refs in sorted(named.items())]
