@@ -1,0 +1,10 @@
+{
+ "dokimi/agent_run/controls.py": 1,
+ "dokimi/commands/subjects.py": 1,
+ "dokimi/harnesses/agent_sandbox.py": 1,
+ "dokimi/repos/arms.py": 1,
+ "dokimi/repos/graders/typecheck.py": 1,
+ "dokimi/repos/held_guidance.py": 1,
+ "dokimi/skills/loader.py": 1,
+ "dokimi/subjects/scorecard.py": 1
+}

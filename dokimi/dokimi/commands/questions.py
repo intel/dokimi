@@ -17,6 +17,7 @@ from dokimi.cli_types import positive_usd
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
+from dokimi.commands._shared import stop_if_priced_plans
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.files import InputError, read_json_input
 from dokimi.digest import key_bytes
@@ -134,6 +135,16 @@ def _emit_questions(kind: str, args: argparse.Namespace, state: dict[str, Any], 
                              cost=cost, artifacts=state.get("artifacts"))
 
 
+def _exit_on_failed_calls(state: dict[str, Any], *, json_mode: bool) -> None:
+    """Exit 1 when the saved report has failed model calls: the same exit with and without --json (the reason
+    goes to stderr in the human mode; the --json document carries it as its status and reason)."""
+    if state.get("status") not in ("partial", "failed"):
+        return
+    if not json_mode:
+        print(f"Error: {state.get('reason') or 'model calls failed'}", file=sys.stderr)
+    sys.exit(EXIT_FAILURE)
+
+
 def cmd_questions_panel_review(args: argparse.Namespace) -> None:
     """Panel review of question quality with 3 role-differentiated LLM reviewers.
 
@@ -141,6 +152,7 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
     state: dict[str, Any] = {}
     if not getattr(args, "json", False):
         _panel_review(args, state)
+        _exit_on_failed_calls(state, json_mode=False)
         return
     from dokimi import cli_output
 
@@ -154,8 +166,7 @@ def cmd_questions_panel_review(args: argparse.Namespace) -> None:
         _emit_question_crash("eval questions review", args, state, exc)
         raise
     _emit_questions("eval questions review", args, state, None)
-    if state.get("status") in ("partial", "failed"):
-        sys.exit(EXIT_FAILURE)
+    _exit_on_failed_calls(state, json_mode=True)
 
 
 def _record_review_checkpoint(state: dict[str, Any], product: str, out: Path, reviews_saved: int) -> None:
@@ -191,7 +202,8 @@ def _kept_reviews(out: Path, reviews_saved: int) -> int:
 def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
     from dokimi.questions.panel_reviewer import QuestionPanelReviewer, DEFAULT_REVIEWERS
 
-    reviewers = [r.strip() for r in args.reviewers.split(",") if r.strip()] if args.reviewers else DEFAULT_REVIEWERS
+    reviewers = [r.strip() for r in args.reviewers.split(",") if r.strip()] if args.reviewers else []
+    reviewers = reviewers or DEFAULT_REVIEWERS  # a list that parses empty runs the panel's defaults
     unknown = [r for r in reviewers if r not in DEFAULT_REVIEWERS]
     if unknown:
         raise InputError(f"unknown reviewers: {unknown}. Valid: {DEFAULT_REVIEWERS}")
@@ -254,9 +266,9 @@ def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
     print(f"\n✅ Full report: {output_path}")
     state.update(data={"product": args.product, "total": report.total, "summary": s},
                  artifacts={"out": str(output_path)})
-    if getattr(args, "json", False):
-        failed = sum(vote["error"] is not None for q in report.questions for vote in q["votes"])
-        _record_question_call_results(state, failed, report.total * len(reviewers))
+    votes = [vote for q in report.questions for vote in q["votes"]]  # the calls made: one per reviewer per question
+    failed = sum(vote["error"] is not None for vote in votes)
+    _record_question_call_results(state, failed, len(votes))
 
 
 def cmd_questions_refine(args: argparse.Namespace) -> None:
@@ -308,30 +320,56 @@ def cmd_questions_refine(args: argparse.Namespace) -> None:
 
     from dokimi.artifacts import ArtifactValidationError
 
+    # Priced before any gap-fill call: a dry run or an over-cap plan stops here, and builds no client.
+    if args.dry_run or args.max_usd is not None:
+        if _price_refine(args, refiner, raw, gap_filler, _validate_before_fill):
+            return
     try:
         report = refiner.refine(raw, before_fill=_validate_before_fill if gap_filler else None)
     except ArtifactValidationError as exc:  # the input set cannot be gap-filled (refused by before_fill)
         raise InputError(str(exc)) from exc
     print(report.summary())
 
-    if not args.dry_run:
-        from dokimi.questions.artifact import save_questions_artifact
+    from dokimi.questions.artifact import save_questions_artifact
 
-        out = Path(args.output) if args.output else Path(f"questions/{args.product}_refined.json")
-        try:
-            with exit_on_unwritable(out):
-                save_questions_artifact({
-                    "library": args.product,
-                    "total": len(report.questions),
-                    "difficulty_distribution": report.difficulty_after,
-                    "questions": report.questions,
-                }, out)
-        except ValueError as exc:  # ArtifactValidationError: the refined set is not valid v2
-            print(f"Error: {exc}", file=sys.stderr)
-            sys.exit(EXIT_FAILURE)
-        print(f"\n✅ Refined questions saved to {out}")
-    else:
-        print("\n(dry-run: no file written)")
+    out = Path(args.output) if args.output else Path(f"questions/{args.product}_refined.json")
+    try:
+        with exit_on_unwritable(out):
+            save_questions_artifact({
+                "library": args.product,
+                "total": len(report.questions),
+                "difficulty_distribution": report.difficulty_after,
+                "questions": report.questions,
+            }, out)
+    except ValueError as exc:  # ArtifactValidationError: the refined set is not valid v2
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(EXIT_FAILURE)
+    print(f"\n✅ Refined questions saved to {out}")
+
+
+def _price_refine(args: argparse.Namespace, refiner, raw: list, gap_filler, validate_before_fill) -> bool:
+    """The `--dry-run` / `--max-usd` step of `eval questions refine`: True when the leaf stops here. Only --fill-gaps
+    makes model calls, one per difficulty level with a gap; their prompts come from the cleaned set (`clean`), so the
+    plan makes no call and builds no client. The set the filler would extend is validated first, as the run does."""
+    from dokimi.artifacts import ArtifactValidationError
+    from dokimi.questions.refiner import GAP_FILL_REPLY_TOKENS_PER_QUESTION
+
+    report, gaps = refiner.clean(raw)
+    if args.dry_run:  # a real run under --max-usd prints the report once, after its gap fill
+        print(report.summary())
+    if gap_filler is None or not gaps:
+        return stop_if_priced_plans([], label="eval questions refine: no gap fill, so no model call", args=args)
+    try:
+        validate_before_fill(report.questions)
+    except ArtifactValidationError as exc:
+        raise InputError(str(exc)) from exc
+    # One call per level with a gap, its reply priced at the questions that level asks for.
+    plans = [(gap_filler.model, gap_filler.provider, [gap_filler.prompt_for(report.questions, level, count)], False,
+              count * GAP_FILL_REPLY_TOKENS_PER_QUESTION) for level, count in gaps.items()]
+    shape = ", ".join(f"{count} {level}" for level, count in gaps.items())
+    label = (f"eval questions refine, {gap_filler.provider}/{gap_filler.model}: {len(plans)} gap-fill "
+             f"call(s) for {shape}")
+    return stop_if_priced_plans(plans, label=label, args=args)
 
 
 def cmd_questions_analyze(args: argparse.Namespace) -> None:
@@ -341,6 +379,7 @@ def cmd_questions_analyze(args: argparse.Namespace) -> None:
     state: dict[str, Any] = {}
     if not getattr(args, "json", False):
         _questions_analyze(args, state)
+        _exit_on_failed_calls(state, json_mode=False)
         return
     from dokimi import cli_output
 
@@ -354,8 +393,7 @@ def cmd_questions_analyze(args: argparse.Namespace) -> None:
         _emit_question_crash("eval questions analyze", args, state, exc)
         raise
     _emit_questions("eval questions analyze", args, state, None)
-    if state.get("status") in ("partial", "failed"):
-        sys.exit(EXIT_FAILURE)
+    _exit_on_failed_calls(state, json_mode=True)
 
 
 def _questions_analyze(args: argparse.Namespace, state: dict[str, Any]) -> None:
@@ -427,8 +465,7 @@ def _questions_analyze(args: argparse.Namespace, state: dict[str, Any]) -> None:
                        "trivial_pct": report.trivial_pct, "diversity_score": report.diversity_score,
                        "difficulty_distribution": dist, "recommendations": report.recommendations},
                  artifacts={"out": str(output_path)})
-    if getattr(args, "json", False):
-        _record_question_call_results(state, sum(q["error"] is not None for q in report.questions), report.total)
+    _record_question_call_results(state, sum(q["error"] is not None for q in report.questions), report.total)
 
 
 def print_validation_stats(stats: Dict[str, Any]) -> None:
@@ -677,8 +714,9 @@ def register(eval_sub, positive_int) -> None:
                             help="Advanced questions wanted. Fewer are reported as a gap (default: 10)")
     refine_q_p.add_argument("--sim-threshold", type=float, default=0.82, dest="sim_threshold",
                              help="Edit-distance similarity threshold for deduplication (default: 0.82, range 0-1)")
-    refine_q_p.add_argument("--dry-run", action="store_true", dest="dry_run",
-                             help="Print report only, do not write output file")
+    from dokimi.eval.judge_plan import add_plan_flags
+
+    add_plan_flags(refine_q_p)  # --dry-run: the report and the gap-fill estimate, no call, no file; --max-usd
     refine_q_p.add_argument("--fill-gaps", action="store_true", dest="fill_gaps",
                              help="Use LLM to generate questions for under-represented difficulty levels")
     refine_q_p.add_argument("--fill-model", default=DEFAULT_GENERATOR_MODEL, dest="fill_model",

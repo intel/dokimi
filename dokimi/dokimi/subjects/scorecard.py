@@ -33,7 +33,7 @@ def build_subject_scorecard(
 ) -> dict[str, Any]:
     """Build a subject_scorecard.v2 artifact from matrix rollup runs.
 
-    ``novelty_artifacts`` are ``novelty.v1`` payloads produced separately by ``skill novelty analyze``
+    ``novelty_artifacts`` are ``novelty.v1`` payloads produced separately by ``content novelty analyze``
     and attached by path. They are not produced here: the measurement is
     ``atoms x probes x arms x (answer + grade)`` and would dominate a subject run's cost.
     """
@@ -238,7 +238,7 @@ def _digest_ref_kind(ref: str | None, *, base: Path) -> tuple[str | None, bytes]
     """The digest of *ref* and a tag for what it named: ``f`` a file, ``d`` a directory, ``t`` neither."""
     if not ref:
         return None, b"t"
-    path = Path(ref.removeprefix("local:"))
+    path = Path(ref.removeprefix("local:").removeprefix("okf:"))
     if not path.is_absolute():
         path = base / path
     if _is_file(path):

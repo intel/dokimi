@@ -18,7 +18,7 @@ Which part of a long skill earns its tokens? Probe what the model already knows,
 
 **Availability:** Available on main.
 
-Extract knowledge atoms, probe with and without the skill, and inspect added, redundant, degraded and still-missing outcomes per model. The annotated source view traces those outcomes back to the passages they came from (`dokimi novelty view --novelty novelty.json --atoms atoms.json` re-renders it with no model call, coloured by span structure only (unread, protected, empty, or unscored); outcome and category colouring needs `--atom-verdicts` (the file `skill novelty analyze` writes beside its artifact, with `--atoms` the `<out stem>.atoms.json` it writes there too) or the render made during `skill novelty analyze`); treat it as a diagnostic lead, not a causal effect for each sentence, and confirm useful knowledge on real tasks.
+Extract knowledge atoms, probe with and without the skill, and inspect added, redundant, degraded and still-missing outcomes per model. The annotated source view traces those outcomes back to the passages they came from (`dokimi content novelty view --novelty novelty.json --atoms atoms.json` re-renders it with no model call, coloured by span structure only (unread, protected, empty, or unscored); outcome and category colouring needs `--atom-verdicts` (the file `content novelty analyze` writes beside its artifact, with `--atoms` the `<out stem>.atoms.json` it writes there too) or the render made during `content novelty analyze`); treat it as a diagnostic lead, not a causal effect for each sentence, and confirm useful knowledge on real tasks.
 
 **Input:** A skill/document artifact, extracted knowledge probes, the configured answerer and judge, and the analysed source revision.
 
@@ -48,7 +48,7 @@ Include the supporting reference files and scripts when analysing an artifact. A
 
 **Next step:** Use the linked workflow to configure this check, then [interpret the result](../start/results.md).
 
-[Usage guide](../skill-novelty.md) · [Implementation](../../dokimi/commands/skill.py) · [Back to feature tree](README.md)
+[Usage guide](../skill-novelty.md) · [Implementation](../../dokimi/commands/content.py) · [Back to feature tree](README.md)
 
 <a id="10-shorten-without-losing-value"></a>
 
@@ -72,7 +72,7 @@ Compare shortening candidates on tokens, knowledge retention, relevance/novelty-
 
 ## Propose edits from failed training answers
 
-The bundled `dokimi-fix-opportunities` workflow can use SkillOpt or GEPA to draft a skill fix. The default mode of `dokimi skill propose` runs one SkillOpt error-analysis batch and writes a draft bundle, a unified diff and a report with the selected question IDs. Every mode retains the seed's frontmatter and regular resource files. Run `dokimi skill shorten` alongside it when you also want deletion candidates informed by knowledge retention.
+The bundled `dokimi-fix-opportunities` workflow can use SkillOpt or GEPA to draft a skill fix. The default mode of `dokimi skill propose` runs one SkillOpt error-analysis batch and writes a draft bundle, a unified diff and a report with the selected question IDs. Every mode retains the seed's frontmatter and regular resource files. Run `dokimi content shorten` alongside it when you also want deletion candidates informed by knowledge retention.
 
 Install the tested [SkillOpt revision](https://github.com/microsoft/SkillOpt/tree/1729976294d07511131d391063da5fce22353d60) in a separate Python environment. Dokimi checks the installed version string (`0.2.0`).
 

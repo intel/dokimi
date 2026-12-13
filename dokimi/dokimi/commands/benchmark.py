@@ -52,10 +52,13 @@ def _refuse_judge_sampling(args: argparse.Namespace) -> None:
 def _run_single_library(entry, output_dir: str, model: str, provider: str, judge_model: str, judge_provider: str = DEFAULT_JUDGE_PROVIDER, doc_source_override=None, max_tokens_per_question: int = DEFAULT_MAX_TOKENS_PER_QUESTION, force_regen: bool = False, concurrency: int = DEFAULT_CONCURRENCY, questions_from=None, questions_root=None, judge_temperature=None, judge_placeholder=False, registry=None) -> dict:
     """Run full evaluation pipeline for one ProductEntry. Returns result dict."""
     from dokimi.commands.arms import pipeline_checkpoint
+    from dokimi.mcp.factory import require_local_doc_source
     from dokimi.orchestrator import EvaluationPipeline, EvaluationSettings
     from pathlib import Path as _Path
 
     doc_source = doc_source_override or (entry.doc_sources[0] if entry.doc_sources else "context7")
+    # #1477: before the pipeline creates the output directories, one of which may be the source path
+    require_local_doc_source(doc_source)
     out = _Path(output_dir)
 
     print(f"\n{'='*60}")

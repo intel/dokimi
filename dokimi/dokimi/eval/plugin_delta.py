@@ -179,10 +179,7 @@ def _validate_question_pair(control: Dict[str, Any], plugin: Dict[str, Any], sec
         )
     check_judge_references = section == "answers" and "evaluations" in control
     for before, after in zip(control_rows, plugin_rows, strict=True):
-        if before.question_text != after.question_text:
-            raise PluginDeltaError(
-                f"cannot compute plugin delta across different {section} question text for {before.key!r}"
-            )
+        _validate_question_inputs(before, after, section)
         if check_judge_references and before.ground_truth != after.ground_truth:
             raise PluginDeltaError(
                 f"cannot compute plugin delta across different judge references for {before.key!r}"
@@ -190,6 +187,17 @@ def _validate_question_pair(control: Dict[str, Any], plugin: Dict[str, Any], sec
     if section == "answers":
         _validate_profiles(control_rows, plugin_rows, control.get("arms") or [])
     return any(not row.question_text for row in control_rows)
+
+
+def _validate_question_inputs(before: Record, after: Record, section: str) -> None:
+    for label, left, right in (
+        ("question text", before.question_text, after.question_text),
+        ("expected outcome", before.expected_outcome, after.expected_outcome),
+    ):
+        if left != right:
+            raise PluginDeltaError(
+                f"cannot compute plugin delta across different {section} {label} for {before.key!r}"
+            )
 
 
 def _validate_profiles(control: list[Record], plugin: list[Record], arms: list[str]) -> None:

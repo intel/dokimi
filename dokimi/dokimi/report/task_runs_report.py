@@ -40,7 +40,7 @@ def _or_dash(value: object) -> object:
 
 def _md_cell(text: str) -> str:
     """Make text safe for a single Markdown table cell."""
-    return (text or "").replace("\n", " ").replace("|", r"\|")
+    return fmt.cell(text or "")
 
 
 def _norm_cell(v: Any, reason: str | None) -> str:
@@ -269,8 +269,10 @@ def _aggregate_cells(rows: list[dict[str, Any]]) -> tuple[list[str], dict[tuple[
         c["errored"] += 1 if errored else 0
         c["n"] += 0 if errored else 1
         c["passed"] += 1 if r.get("passed") and not errored else 0
-        cost = r.get("metrics", {}).get("cost_usd")
-        if isinstance(cost, (int, float)):
+        cost = as_float(r.get("metrics", {}).get("cost_usd"))
+        if cost is not None and cost < 0:
+            cost = None
+        if cost is not None:
             c["cost"] = (c["cost"] or 0.0) + cost
         claim, turns = _self_report(r.get("output_dir"))
         c["detail"].append({

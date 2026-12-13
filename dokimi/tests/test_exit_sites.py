@@ -23,9 +23,9 @@ def test_only_a_module_naming_an_exit_is_scanned_for_exit_sites(tmp_path, monkey
     })
     scanned: list[str] = []
 
-    def counting(tree):
+    def counting(tree, nodes):
         scanned.append(next(m for m, t in imports.trees.items() if t is tree))
-        return exit_sites(tree)
+        return exit_sites(tree, nodes)
 
     monkeypatch.setattr(test_import_architecture, "exit_sites", counting)
     problems = exit_problems(imports, {})

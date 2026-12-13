@@ -14,7 +14,7 @@ from dokimi.report.stop_note import stop_note
 
 def _md_cell(text: str) -> str:
     """Make text safe for a single Markdown table cell."""
-    return (text or "").replace("\n", " ").replace("|", r"\|")
+    return fmt.cell(text or "")
 
 
 _TTEST_MARK = "†"

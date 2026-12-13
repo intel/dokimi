@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""What ``skill novelty analyze`` keeps when ``--max-usd`` (or a call with no price) stops it.
+"""What ``content novelty analyze`` keeps when ``--max-usd`` (or a call with no price) stops it.
 
 :func:`stopped_record` builds a partial ``novelty.v1`` record from the stages that finished: the
 extracted atoms and the spans always, the probe set once it was built, and the probe answers and
@@ -49,6 +49,8 @@ class Progress:
     probe_set: ProbeSet | None = None
     measure_result: MeasureResult | None = None
     check_calls: list[str] = field(default_factory=list)  # faithfulness and need-graph calls that raised
+    classify_calls: list[str] = field(default_factory=list)  # value and conflict calls that raised
+    retention_calls: list[str] = field(default_factory=list)  # retention adjudication calls that raised
 
 
 def stop_block(progress: Progress, stop: SpendCapReached) -> dict:

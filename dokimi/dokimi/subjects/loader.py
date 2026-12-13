@@ -88,8 +88,9 @@ def _load_mapping(path: Path) -> dict[str, Any]:
     try:
         is_file = path.is_file()
     except OSError as exc:
-        if not name_too_long(exc):
-            raise
+        if not name_too_long(exc):  # e.g. a parent directory the user cannot search: a refusal naming it
+            reason = getattr(exc, "strerror", None) or exc
+            raise InputError(f"cannot read {path}: {reason}") from exc
         is_file = False
     if not is_file:
         raise FileNotFoundError(path)
