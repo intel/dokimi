@@ -1,0 +1,3 @@
+### Fixed
+
+- **A failed `repo-eval` task check shows the output of its failing command** — the reusable workflow's `repo tasks check` job left an empty `grade.log` and `grade.err` when a command grader's null or oracle grade failed, because the command logs (`commands/*.out`, `commands/*.err`) were not in the uploaded artifact and nothing printed them. The job log now has a `::group::` with the last 50 lines of each failing command's output (a stop-commands block, so the output cannot issue workflow commands), the summary has one line naming the failing command and its last error line, and the artifact keeps the last 200 KB of each command or grade log. A workflow that calls `repo-eval.yml` needs no change; a grade that passes prints nothing.

@@ -13,15 +13,13 @@ from types import SimpleNamespace
 
 import pytest
 
-import dokimi.questions.artifact
 from dokimi import llm_cli
 from dokimi.commands import answers
-from dokimi.eval import answerer as answerer_module
 from dokimi.eval import arm_runner as arm_runner_module
 from dokimi.eval.answerer import Answerer
 from dokimi.eval.arm_runner import ArmRunner
 from dokimi.treatments import BaselineTreatment
-from tests.test_answers_command import _args, _stub_generate
+from tests.answers_command_helpers import _args, _stub_generate
 from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 
 QUESTIONS = [{"id": "q1", "question": "How do I parallelize a loop?"},
@@ -44,10 +42,8 @@ def _usage_stop(monkeypatch, module, stop_on_call: int) -> list:
 
 def test_answers_generate_exits_1_after_a_run_wide_failure_and_keeps_what_was_answered(
         tmp_path, monkeypatch, capsys):
-    _stub_generate(monkeypatch, tmp_path, Answerer)
-    monkeypatch.setattr(dokimi.questions.artifact, "load_questions", lambda path: SimpleNamespace(
-        questions=[{"id": f"q{i}", "question": f"question {i}"} for i in range(4)]))
-    calls = _usage_stop(monkeypatch, answerer_module, stop_on_call=2)
+    _stub_generate(monkeypatch, tmp_path, questions=[{"id": f"q{i}", "question": f"question {i}"} for i in range(4)])
+    calls = _usage_stop(monkeypatch, arm_runner_module, stop_on_call=2)
     out = tmp_path / "answers.json"
 
     with pytest.raises(SystemExit) as exc:
@@ -99,13 +95,17 @@ def test_arms_run_exits_1_and_names_the_stop_when_the_artifact_is_terminated(mon
 
     monkeypatch.setattr(arms_cmd, "_parse_arm_specs", lambda s: [])
     monkeypatch.setattr(arms_cmd, "_load_questions", lambda p: [])
-    monkeypatch.setattr(arms_cmd, "run_config_from_args", lambda a: SimpleNamespace(product="lib"))
+    monkeypatch.setattr(arms_cmd, "run_config_from_args",
+                        lambda a: SimpleNamespace(product="lib", harness="arms-runner", judge=False, provider="openai",
+                                                  plugins=""))
     monkeypatch.setattr(arms_cmd, "_with_named_cell", lambda cfg, cells, cell: cfg)
-    monkeypatch.setattr(arms_run, "prepare_arms", lambda cfg, specs, questions, **kwargs: object())
-    monkeypatch.setattr(arms_run, "run_prepared", lambda prepared, cfg, questions, on_partial=None: _terminated_output())
+    prepared = SimpleNamespace(runner=SimpleNamespace(arm_names=["baseline"], model="m"))
+    monkeypatch.setattr(arms_run, "prepare_arms", lambda cfg, specs, questions, **kwargs: prepared)
+    monkeypatch.setattr(arms_run, "run_prepared",
+                        lambda prepared, cfg, questions, on_partial=None: {**_terminated_output(), "answers": []})
     monkeypatch.setattr(arms_cmd, "_save_arms_output", lambda output, out_json, out_md, partial=None: None)
     args = SimpleNamespace(arms="baseline", questions="q.json", matrix_cells=None, matrix_cell=None,
-                           product="lib", out_json=str(tmp_path / "a.json"), out_md=str(tmp_path / "a.md"),
+                           product="lib", out_json=None, out_md=None,
                            baseline_arm="baseline")
 
     with pytest.raises(SystemExit) as exc:

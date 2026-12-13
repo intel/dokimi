@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The no-alias YAML load for task content and repo config: an alias is refused, and so is nesting too deep to load.
+"""The no-alias YAML load for task content: an alias is refused, and so is nesting too deep to load.
 
 An alias expands into a shared object, so a few hundred bytes of nested aliases cost exponential time
 and memory, and a self-referencing one recurses without end. PyYAML also spends a Python frame per

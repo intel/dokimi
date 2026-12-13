@@ -14,7 +14,7 @@ import pytest
 
 from dokimi.files import InputError
 from dokimi.subjects import load_subject
-from dokimi.subjects.run_plan import record_awareness
+from dokimi.runs.arms_plan import record_matrix
 
 DESCRIPTOR = '{"subject": {"id": "x", "kind": "skill", "ref": "a"}, "suite": {"products": ["p"], "questions": ["q"]}}'
 
@@ -69,7 +69,7 @@ def test_awareness_record_refuses_a_partial_arms_file_naming_it(tmp_path: Path):
     path = tmp_path / "arms.v1.json"
     path.write_text('{"schema_version": "arms.v1", "answers": [', encoding="utf-8")
     with pytest.raises(InputError, match="is not valid JSON") as exc:
-        record_awareness(None, "product", [SimpleNamespace(name="cell")], ["arm"], {"cell": path})
+        record_matrix(None, "product", [SimpleNamespace(name="cell")], ["arm"], {"cell": path})
     assert str(path) in str(exc.value) and "Expecting" in str(exc.value)
 
 
@@ -77,7 +77,7 @@ def test_awareness_record_refuses_a_malformed_arms_file_naming_it(tmp_path: Path
     path = tmp_path / "arms.v1.json"
     path.write_text("{'not': json}", encoding="utf-8")
     with pytest.raises(InputError, match="is not valid JSON") as exc:
-        record_awareness(None, "product", [SimpleNamespace(name="cell")], ["arm"], {"cell": path})
+        record_matrix(None, "product", [SimpleNamespace(name="cell")], ["arm"], {"cell": path})
     assert str(path) in str(exc.value)
 
 
@@ -87,6 +87,6 @@ def test_a_partial_arms_refusal_is_exit_2_without_a_traceback(tmp_path: Path):
     path = tmp_path / "arms.v1.json"
     path.write_text('{"terminated": ', encoding="utf-8")
     with refusal() as outcome:  # cli.main turns an InputError into exit 2; any other exception is a traceback
-        record_awareness(None, "product", [SimpleNamespace(name="cell")], ["arm"], {"cell": path})
+        record_matrix(None, "product", [SimpleNamespace(name="cell")], ["arm"], {"cell": path})
     assert outcome.code == 2
     assert str(path) in outcome.err and "Traceback" not in outcome.err

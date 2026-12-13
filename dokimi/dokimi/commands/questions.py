@@ -17,6 +17,7 @@ from dokimi.cli_types import positive_usd
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
+from dokimi.commands._shared import stop_if_priced_plans
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.files import InputError, read_json_input
 from dokimi.digest import key_bytes
@@ -308,30 +309,56 @@ def cmd_questions_refine(args: argparse.Namespace) -> None:
 
     from dokimi.artifacts import ArtifactValidationError
 
+    # Priced before any gap-fill call: a dry run or an over-cap plan stops here, and builds no client.
+    if args.dry_run or args.max_usd is not None:
+        if _price_refine(args, refiner, raw, gap_filler, _validate_before_fill):
+            return
     try:
         report = refiner.refine(raw, before_fill=_validate_before_fill if gap_filler else None)
     except ArtifactValidationError as exc:  # the input set cannot be gap-filled (refused by before_fill)
         raise InputError(str(exc)) from exc
     print(report.summary())
 
-    if not args.dry_run:
-        from dokimi.questions.artifact import save_questions_artifact
+    from dokimi.questions.artifact import save_questions_artifact
 
-        out = Path(args.output) if args.output else Path(f"questions/{args.product}_refined.json")
-        try:
-            with exit_on_unwritable(out):
-                save_questions_artifact({
-                    "library": args.product,
-                    "total": len(report.questions),
-                    "difficulty_distribution": report.difficulty_after,
-                    "questions": report.questions,
-                }, out)
-        except ValueError as exc:  # ArtifactValidationError: the refined set is not valid v2
-            print(f"Error: {exc}", file=sys.stderr)
-            sys.exit(EXIT_FAILURE)
-        print(f"\n✅ Refined questions saved to {out}")
-    else:
-        print("\n(dry-run: no file written)")
+    out = Path(args.output) if args.output else Path(f"questions/{args.product}_refined.json")
+    try:
+        with exit_on_unwritable(out):
+            save_questions_artifact({
+                "library": args.product,
+                "total": len(report.questions),
+                "difficulty_distribution": report.difficulty_after,
+                "questions": report.questions,
+            }, out)
+    except ValueError as exc:  # ArtifactValidationError: the refined set is not valid v2
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(EXIT_FAILURE)
+    print(f"\n✅ Refined questions saved to {out}")
+
+
+def _price_refine(args: argparse.Namespace, refiner, raw: list, gap_filler, validate_before_fill) -> bool:
+    """The `--dry-run` / `--max-usd` step of `eval questions refine`: True when the leaf stops here. Only --fill-gaps
+    makes model calls, one per difficulty level with a gap; their prompts come from the cleaned set (`clean`), so the
+    plan makes no call and builds no client. The set the filler would extend is validated first, as the run does."""
+    from dokimi.artifacts import ArtifactValidationError
+    from dokimi.questions.refiner import GAP_FILL_REPLY_TOKENS_PER_QUESTION
+
+    report, gaps = refiner.clean(raw)
+    if args.dry_run:  # a real run under --max-usd prints the report once, after its gap fill
+        print(report.summary())
+    if gap_filler is None or not gaps:
+        return stop_if_priced_plans([], label="eval questions refine: no gap fill, so no model call", args=args)
+    try:
+        validate_before_fill(report.questions)
+    except ArtifactValidationError as exc:
+        raise InputError(str(exc)) from exc
+    # One call per level with a gap, its reply priced at the questions that level asks for.
+    plans = [(gap_filler.model, gap_filler.provider, [gap_filler.prompt_for(report.questions, level, count)], False,
+              count * GAP_FILL_REPLY_TOKENS_PER_QUESTION) for level, count in gaps.items()]
+    shape = ", ".join(f"{count} {level}" for level, count in gaps.items())
+    label = (f"eval questions refine, {gap_filler.provider}/{gap_filler.model}: {len(plans)} gap-fill "
+             f"call(s) for {shape}")
+    return stop_if_priced_plans(plans, label=label, args=args)
 
 
 def cmd_questions_analyze(args: argparse.Namespace) -> None:
@@ -677,8 +704,9 @@ def register(eval_sub, positive_int) -> None:
                             help="Advanced questions wanted. Fewer are reported as a gap (default: 10)")
     refine_q_p.add_argument("--sim-threshold", type=float, default=0.82, dest="sim_threshold",
                              help="Edit-distance similarity threshold for deduplication (default: 0.82, range 0-1)")
-    refine_q_p.add_argument("--dry-run", action="store_true", dest="dry_run",
-                             help="Print report only, do not write output file")
+    from dokimi.eval.judge_plan import add_plan_flags
+
+    add_plan_flags(refine_q_p)  # --dry-run: the report and the gap-fill estimate, no call, no file; --max-usd
     refine_q_p.add_argument("--fill-gaps", action="store_true", dest="fill_gaps",
                              help="Use LLM to generate questions for under-represented difficulty levels")
     refine_q_p.add_argument("--fill-model", default=DEFAULT_GENERATOR_MODEL, dest="fill_model",

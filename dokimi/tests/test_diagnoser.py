@@ -6,6 +6,7 @@
 from unittest.mock import MagicMock
 
 import pytest
+from dokimi.eval.grader import GraderUsage
 from dokimi import records
 from dokimi.records import CONTEXT
 from tests.artifact_fixtures import artifact_fixture
@@ -118,7 +119,7 @@ def test_judged_placeholder_with_no_baseline_is_insufficient_data():
 def test_judge_diagnoses_a_judged_placeholder_without_a_baseline_as_insufficient_data():
     """Through Judge: the context arm was scored, so the missing baseline is why there is no delta."""
     judge = Judge.__new__(Judge)
-    judge._accumulate_usage = lambda usage: None
+    judge.usage = GraderUsage()
     judge.temperature = judge.seed = None
     judge.judge_placeholder = True
     judge.llm = MagicMock()
@@ -263,7 +264,7 @@ _JUDGE_JSON = ('{"correctness": 60, "completeness": 60, "specificity": 60, '
 
 def _judge_for_run(run_metadata):
     judge = Judge.__new__(Judge)
-    judge._accumulate_usage = lambda usage: None
+    judge.usage = GraderUsage()
     judge.temperature = judge.seed = None
     judge.judge_placeholder = False
     judge.run_metadata = run_metadata

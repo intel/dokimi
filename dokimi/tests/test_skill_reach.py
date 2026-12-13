@@ -415,6 +415,9 @@ def test_cli_run_passes_its_timeout_salt_and_budget_to_the_run(tmp_path, capsys,
     assert "at most $0.5 each" in captured.err and "timed out after 1 seconds" in captured.out
     artifact = json.loads((tmp_path / "out" / "skill-discovery.json").read_text(encoding="utf-8"))
     assert artifact["salt"] == "SALT42"
+    # A harness that times out is an error, not "not listed".
+    assert {r["class"] for r in artifact["records"]} == {"error"}
+    assert "timed out after 1 seconds" in artifact["scenarios"][0]["error"]
 
 
 @pytest.mark.parametrize("budget", ["0", "-1", "nan"])
@@ -949,13 +952,6 @@ def test_a_failed_git_init_stops_the_run(tmp_path, monkeypatch):
     monkeypatch.setattr(process, "run", failing)
     with pytest.raises(SkillReachError, match="git init -q failed: fatal: no"):
         _run(tmp_path, only=("project-client",))
-
-
-def test_a_harness_that_times_out_is_an_error_not_not_listed(tmp_path, monkeypatch):
-    monkeypatch.setenv("FAKE_MODE", "hang")
-    payload = _run(tmp_path, only=("project-client",), timeout_s=1)
-    assert {r["class"] for r in payload["records"]} == {"error"}
-    assert "timed out after 1 seconds" in payload["scenarios"][0]["error"]
 
 
 def test_a_harness_that_cannot_start_is_an_error(tmp_path):

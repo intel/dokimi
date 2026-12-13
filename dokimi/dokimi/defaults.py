@@ -77,9 +77,9 @@ JUDGE_MODEL_HELP = (f"Judge model (default: the default judge for the judge prov
 DEFAULT_RETRIEVAL_TOP_K = 3
 
 # Answering/judging method version, stamped into answers and eval artifacts; bump it when a change moves scores.
-# v1 unstamped (before #228 step 2), v3 DocTreatment retrieval (step 3), v4 ArmRunner (4c); compare is to refuse a mix.
+# v1 unstamped (before #228 step 2), v3 DocTreatment retrieval (3), v4 ArmRunner (4c, 6); compare is to refuse a mix.
 ANSWERING_METHOD_VERSION = 4
-#: The method of ``answers generate`` and the ``Judge.evaluate_answers`` loop, still on the Answerer (step 6 moves it).
+#: The method of the ``Judge.evaluate_answers`` loop (``eval score``), and of ``answers generate`` before #228 step 6.
 ANSWERER_METHOD_VERSION = 3
 #: The version of an artifact that carries no stamp (written before ANSWERING_METHOD_VERSION existed).
 LEGACY_ANSWERING_METHOD_VERSION = 1

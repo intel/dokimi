@@ -28,7 +28,7 @@ For a single skill, run `dokimi skill check --root /path/to/catalog <name>`; for
 A key-free estimate for a local skill bundle:
 
 ```bash
-dokimi skill novelty analyze --artifact skill:/path/to/skill --tier triage --include-resources --dry-run
+dokimi content novelty analyze --artifact skill:/path/to/skill --tier triage --include-resources --dry-run
 ```
 
 **Result:** an estimate, not a measured quality score. Follow the walkthrough to configure models, judge and budget before removing `--dry-run`.

@@ -94,6 +94,61 @@ jobs:
       - name: Encoding error handlers
         if: ${{ !cancelled() }}
         run: python scripts/check_encoding_errors.py
+      # No new private copy of the raise-on-unlistable onerror past scripts/tree_walks_baseline.json:
+      # dokimi.files.raise_unlistable is the one copy (the listings themselves are check_listings.py's).
+      - name: Tree walk ratchet
+        if: ${{ !cancelled() }}
+        env:
+          RATCHET_RESULTS: ${{ runner.temp }}/ratchet-results
+        run: python scripts/check_tree_walks.py
+      # No new import of a helper or fixture from another test module, past scripts/test_cross_imports_baseline.json.
+      - name: Test cross-import ratchet
+        if: ${{ !cancelled() }}
+        env:
+          RATCHET_RESULTS: ${{ runner.temp }}/ratchet-results
+        run: python scripts/check_test_cross_imports.py
+      # No new noqa / type: ignore / nosec without a reason after " - ", past scripts/suppression_reasons_baseline.json.
+      - name: Suppression reason ratchet
+        if: ${{ !cancelled() }}
+        env:
+          RATCHET_RESULTS: ${{ runner.temp }}/ratchet-results
+        run: python scripts/check_suppression_reasons.py
+      # No new JSON/YAML parse whose try does not catch RecursionError, past scripts/deep_parse_baseline.json.
+      - name: Deep parse ratchet
+        if: ${{ !cancelled() }}
+        env:
+          RATCHET_RESULTS: ${{ runner.temp }}/ratchet-results
+        run: python scripts/check_deep_parse.py
+      # No new package function that only the tests call, past scripts/test_only_code_baseline.txt.
+      - name: Test-only code ratchet
+        if: ${{ !cancelled() }}
+        env:
+          RATCHET_RESULTS: ${{ runner.temp }}/ratchet-results
+        run: python scripts/check_test_only_code.py
+      # The five checks above in one short report, for the step summary and the sticky PR comment
+      # (cli-interface-comment.yml); never fails, each check's own step is the gate.
+      - name: Gardening checks report
+        if: ${{ !cancelled() }}
+        env:
+          RATCHET_RESULTS: ${{ runner.temp }}/ratchet-results
+        run: python scripts/ratchet_report.py --results "$RATCHET_RESULTS" --comment-json "$RUNNER_TEMP/ratchet-comment.json" >> "$GITHUB_STEP_SUMMARY"
+      # For cli-interface-comment.yml (workflow_run, write token), as for the mutation job below: plain data only,
+      # re-validated there.
+      - name: Package the gardening result for the PR comment
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ratchet-result"
+          python -c 'import json, os, pathlib; p = pathlib.Path(os.environ["RUNNER_TEMP"] + "/ratchet-comment.json"); json.dump({"pr_number": int(os.environ["PR_NUMBER"]), "head_sha": os.environ["HEAD_SHA"], "status": "ok" if p.is_file() else "error", "result": json.loads(p.read_text(encoding="utf-8")) if p.is_file() else None}, open(os.environ["RUNNER_TEMP"] + "/ratchet-result/result.json", "w", encoding="utf-8"))'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        with:
+          name: ratchet-result
+          path: ${{ runner.temp }}/ratchet-result/result.json
+          retention-days: 1
+          if-no-files-found: error
       # Every directory listing in dokimi/dokimi/ reports a directory it cannot list, or has a row in scripts/listing_baseline.txt (#1620).
       - name: Directory listings
         if: ${{ !cancelled() }}

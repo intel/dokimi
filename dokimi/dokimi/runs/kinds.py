@@ -87,7 +87,6 @@ FIELDS: dict[str, KindFields] = {
     "cli_routes": KindFields(counts=("roots", "leaves", "tombstones")),
     "report_summary": KindFields(counts=("checks", "subjects")),
     "repo_ledger": KindFields(counts=("rules",)),
-    "dokimi_config": KindFields(subject=("subjects[].id",), counts=("subjects", "shared")),
     "headroom": KindFields(counts=("items", "inputs")),
     "arms_reps": KindFields(subject=("library_name",), counts=("arms", "inputs")),
     "redteam": KindFields(subject=("questions_path",), model=("judge_model",),
@@ -120,6 +119,7 @@ FIELDS: dict[str, KindFields] = {
     "dashboard": KindFields(subject=("products[].product",), model=("products[].judge_model",),
                             time=("generated_at",), counts=("products",)),
     "baseline_manifest": KindFields(subject=("baselines[].product",), counts=("baselines",)),
+    "memory_probe": KindFields(model=("model",), counts=("trials",)),
     "opportunities": KindFields(subject=("items[].target",), counts=("inputs", "items")),
     "ai_ready_scorecard": KindFields(subject=("component", "product"), time=("observed_at",), counts=("actions", "fixes")),
 }

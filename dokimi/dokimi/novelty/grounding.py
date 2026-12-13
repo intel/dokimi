@@ -8,7 +8,7 @@ answer that names an option the tool does not have (``perf report --stdin``). Th
 turns a pinned ``--help`` into an ``identifiers`` veto: an answer naming a ``--flag`` on a
 ``<tool>`` command line that the help does not list is wrong, whatever the judge says.
 
-The check is written into ``atom.meta["grading"]``, so ``skill novelty probe`` carries it
+The check is written into ``atom.meta["grading"]``, so ``content novelty probe`` carries it
 onto the direct and paraphrase probes, and the record reports the judge against it. See
 docs/grading-tiers.md.
 """
@@ -163,7 +163,7 @@ def identifiers_check(tool: str, text: str, *, version: str | None = None) -> di
 
 
 def _require_valid_gradings(atoms: list[dict]) -> None:
-    """Refuse a malformed ``meta["grading"]`` on any atom, as ``skill novelty probe`` does.
+    """Refuse a malformed ``meta["grading"]`` on any atom, as ``content novelty probe`` does.
 
     Raises:
         InputError: A grading block does not validate (names the atom and the problems).
