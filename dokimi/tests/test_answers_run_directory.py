@@ -91,6 +91,22 @@ def test_the_plan_names_the_doc_source_and_the_answerer(calls, tmp_path, monkeyp
     assert _cells(tmp_path / "none") == [("baseline", "inconclusive")]
 
 
+def test_the_plan_pins_the_library_the_docs_arm_reads(calls, tmp_path, monkeypatch):
+    """docs/run-directories.md: two `--context7-id`s are two plans, as the docs they query differ (#1918)."""
+    monkeypatch.setattr(dokimi.mcp.factory, "resolve_library_id_for_product",
+                        lambda product, client, explicit_id=None: explicit_id or "/lib/id")
+    for out, library in (("a", "/docs/a"), ("b", "/docs/b"), ("a2", "/docs/a")):
+        _run(monkeypatch, *_generate("--out-dir", out, "--context7-id", library))
+
+    def digest(out: str) -> str:
+        return load_artifact("result", tmp_path / out / "result.v1.json")["plan_digest"]
+
+    assert digest("a") != digest("b") and digest("a") == digest("a2")
+    fingerprints = [[s["fingerprint"] for s in load_artifact("plan", tmp_path / out / "plan.v1.json")["subjects"]]
+                    for out in ("a", "b")]
+    assert [x == y for x, y in zip(*fingerprints, strict=True)] == [True, False, True]  # only the docs arm moves
+
+
 def test_name_and_out_dir_name_the_directory(calls, tmp_path, monkeypatch):
     """docs/run-directories.md: `--out-dir DIR`, else `<runs root>/NAME` with `--name NAME`."""
     _run(monkeypatch, *_generate("--name", "nightly"))

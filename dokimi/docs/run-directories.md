@@ -200,7 +200,8 @@ results/20261214T101500Z-1a2b3c4d/
 A planned cell is one arm over the question set: `baseline` (the `without_docs` answers), and
 `docs` (`with_docs`) unless `--doc-source none`; its model is `PROVIDER/MODEL` of `--model`, its
 task the product. The plan's subjects are the arms (`baseline`, and the docs arm as
-`docs:<doc source>`, pinned by the files of a local one) and the `answerer` (provider, model,
+`docs:<doc source>`, pinned by the library it reads, as resolved or given by `--context7-id`, and
+by the files of a local one) and the `answerer` (provider, model,
 harness); its suite is the question file. An arm has no verdict of its own, so a cell whose arm
 answered a question is `inconclusive`, and one that answered none, or whose run stopped on a
 run-wide failure (a usage limit, no login), is `infra_error`. The cells are recorded once `answers.v1.json` is saved. A run-wide failure

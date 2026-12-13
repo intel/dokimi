@@ -158,13 +158,17 @@ _NO_VERDICT = "an arm has no verdict of its own; an eval scores its answers"
 
 
 def _plan(args: argparse.Namespace, arms: PipelineArms, cells: list[dict], *, docs_arm: bool) -> dict:
-    """The run's ``plan.v1``: the arms as subjects (the docs arm by its doc source), the answerer, the question file."""
+    """The run's ``plan.v1``: the arms as subjects (the docs arm by its doc source and the library it reads), the
+    answerer, the question file."""
     from dokimi.runs.arms_plan import answerer_subject, arms_plan
+    from dokimi.subjects.scorecard import _digest_values
 
     specs = ["baseline", *([f"docs:{args.doc_source}"] if docs_arm else [])]
     harness = arms.runner.harness
     plan = arms_plan(specs=specs, questions=args.questions, product=args.product, cells=cells, harnesses=[harness],
                      judge=None)
+    for subject in plan["subjects"][1:]:  # the docs arm: another --context7-id queries other docs under one spec
+        subject["fingerprint"] = _digest_values((subject["fingerprint"], arms.library_id))
     plan["subjects"].append(answerer_subject(args.provider, args.model, harness, ""))
     return plan
 
