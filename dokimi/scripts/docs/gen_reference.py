@@ -54,15 +54,17 @@ def cli_reference() -> None:
     os.environ["COLUMNS"] = "100"  # argparse wraps to the terminal; keep pages stable
     os.environ["PYTHON_COLORS"] = "0"  # 3.14+ argparse colours help on a TTY
     root = build_parser()
+    commands = _subcommands(root)
     nav = mkdocs_gen_files.Nav()
     with mkdocs_gen_files.open("reference/cli/index.md", "w") as fd:
         fd.write("# CLI reference\n\n")
         fd.write("Generated from the argument parser; `dokimi <command> --help` "
                  "(`python cli.py <command> --help` in a source checkout) prints the "
                  "same text.\n\n")
-        fd.write(f"```text\n{root.format_help()}```\n")
+        fd.write(f"```text\n{root.format_help()}```\n\n## Commands\n\n")
+        fd.writelines(f"- [`dokimi {name}`]({name}.md)\n" for name in commands)
     nav["dokimi"] = "index.md"
-    for name, sub in _subcommands(root).items():
+    for name, sub in commands.items():
         with mkdocs_gen_files.open(f"reference/cli/{name}.md", "w") as fd:
             _write_help(fd, sub, 1)
         nav[name] = f"{name}.md"

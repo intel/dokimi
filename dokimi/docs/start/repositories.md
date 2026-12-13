@@ -50,9 +50,11 @@ schema: repo_manifest.v1
 id: <repo>
 source: {url: https://github.com/<owner>/<repo>}
 guidance:
-  globs: ["**/AGENTS.md"]
+  instructions: all                # every instruction file `dokimi repo inspect` lists
   also_scan: ["CONTRIBUTING.md"]   # docs the guidance points to for its steps
 ```
+
+For a repository that wants fewer files, replace `instructions: all` with `globs` (for example `globs: ["**/AGENTS.md"]`). Keeping both only adds files: `globs` beside `instructions: all` is read together with every instruction file.
 
 List under `also_scan` the docs your guidance sends an agent to for setup, build, test or CI steps (`CONTRIBUTING.md`, `ci/README.md`). The scan checks their claims too, without counting them as guidance files, and a missing one makes the scan incomplete.
 
@@ -82,11 +84,20 @@ jobs:
 
 `scan-fail-on: fail` fails the job on a `fail` claim or an incomplete scan; without it the scan only reports. An `unresolved` claim never fails the job. A guidance-only manifest has no tasks, so the task jobs have nothing to check.
 
-Settle the claims that are not stale in `.dokimi/scan.toml`:
+Settle the claims that are not stale in `.github/dokimi/scan.toml`, next to the manifest. The scan reads one file: `.github/dokimi/scan.toml`, or `.dokimi/scan.toml` only when the first is absent. When both exist, the settings of `.dokimi/scan.toml` are not applied and the report warns; the files are not merged, and a broken first file does not fall back to the second:
 
 ```toml
+# a backticked name that no tracked non-doc file has is a failed claim, not unresolved_identifier
+identifiers = "fail"
+
 # a name the guidance gives that a tracked .gitignore ignores (a build output)
 gitignored = "ignore"
+
+# a path that starts with a declared dependency
+dependencies = "ignore"
+
+# an output that a tracked build file declares
+generated = "ignore"
 
 # a claim no .gitignore rule covers: an external identifier, a path in a sibling repository
 [[ignore]]
@@ -99,7 +110,7 @@ A claim settled this way is counted as `unresolved` and `ignored`, not as `fail`
 
 To get the counts the CI job reports, run the same scan locally: `dokimi repo scan . --manifest .github/dokimi/repo.yaml --fail-on fail`.
 
-Pin the workflow in `uses:` to the commit of a release tag; Dependabot bumps that line. `scan-fail-on` and `gitignored` are in the workflow and package only from the commit they were added in, so a caller that needs one that no release has yet pins a `main` commit and bumps it by hand, with `ignore: [{dependency-name: "intel/dokimi/*"}]` in its Dependabot config (`intel/dokimi` alone does not match, because Dependabot names a reusable workflow by its path). The full input list is in [CI for a repository](../repo-evaluation-contract.md#9-running).
+Pin the workflow in `uses:` to the commit of a release tag; Dependabot bumps that line. `scan-fail-on`, `instructions: all` and `scan.toml` (its path `.github/dokimi/scan.toml` and every setting of the sample above) are in the workflow and package only from the commit they were added in, so a caller that needs one that no release has yet pins a `main` commit and bumps it by hand, with `ignore: [{dependency-name: "intel/dokimi/*"}]` in its Dependabot config (`intel/dokimi` alone does not match, because Dependabot names a reusable workflow by its path). The full input list is in [CI for a repository](../repo-evaluation-contract.md#9-running).
 
 ## 2. Check that instructions reach the agent
 
