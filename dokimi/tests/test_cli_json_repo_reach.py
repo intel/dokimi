@@ -188,6 +188,23 @@ def test_reach_from_a_saved_probe_json_is_the_saved_payload_and_costs_nothing(mo
     assert doc["artifacts"] is None and reach_run["calls"] == 0
 
 
+def test_reach_from_a_saved_probe_json_keeps_the_probe_run_s_provenance(monkeypatch, capsys, tmp_path, reach_run):
+    import dokimi.repos.reach as reach
+    import dokimi.repos.receipt as receipt
+
+    made_by = {"run_id": "probe-run-1", "dokimi_version": "0.0.1-old", "dokimi_commit": "deadbeef"}
+    saved = {"schema_version": "guidance_reach.v1", **made_by, **_probe_payload()}
+    monkeypatch.setattr(reach, "load_reach", lambda path: saved)
+    monkeypatch.setattr(reach, "saved_gaps", lambda payload, fmt: [])
+    monkeypatch.setattr(reach, "saved_matrix_problem", lambda payload: None)
+    monkeypatch.setattr(receipt, "check_saved_reach", lambda *a, **k: None)
+    monkeypatch.setenv("DOKIMI_RUN_ID", "reader-run-2")
+    code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--from", str(tmp_path / "reach.json"), "--json", probe=False))
+
+    assert code == 0 and doc["run_id"] == "reader-run-2"
+    assert {k: doc["data"][k] for k in made_by} == made_by
+
+
 def test_reach_from_a_saved_probe_with_an_errored_scenario_json_exits_1(monkeypatch, capsys, tmp_path, reach_run):
     import dokimi.repos.reach as reach
     import dokimi.repos.receipt as receipt

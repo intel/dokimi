@@ -126,12 +126,12 @@ def _receipt_paths(args: argparse.Namespace, out_dir: Path) -> dict[str, str]:
 
 
 def _emit_reach(payload: dict, paths: dict[str, str], cost: dict | None = None) -> str | None:
-    """The cli_output.v1 document of a probe or of --from: the guidance_reach.v1 payload under data. A scenario that
-    errored makes the run failed (exit 1); its reason is returned."""
-    from dokimi import artifacts, cli_output
+    """The cli_output.v1 document of a probe or of --from: the guidance_reach.v1 payload under data, as given (a saved
+    probe keeps its own run_id). A scenario that errored makes the run failed (exit 1); its reason is returned."""
+    from dokimi import cli_output
 
     reason = _scenario_errors(payload)
-    cli_output.emit_leaf(REACH_KIND, artifacts.stamp("guidance_reach", payload),
+    cli_output.emit_leaf(REACH_KIND, payload,
                          status="failed" if reason is not None else "complete", reason=reason,
                          cost=cost, artifacts=paths or None)
     return reason
@@ -252,7 +252,7 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
         print(f"{len(files)} guidance files, {planned_count} scenarios{reps}{more}, {cap}", file=sys.stderr)
     out_dir = Path(args.out or "reach-out")
     _refuse_receipt_over_probe(args, out_dir)
-    from dokimi import cli_output
+    from dokimi import artifacts, cli_output
 
     try:  # the harness runs, or with --dry-run every check before the first: a runtime failure
         with cli_output.quiet_stdout() if args.json else contextlib.nullcontext():
@@ -279,7 +279,8 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
     if args.json:  # stdout holds only the document: the matrix and the notes go to stderr
         with cli_output.quiet_stdout():
             _print_reach_output(tree, profile, payload, out_dir, path, receipt=args.format == "receipt")
-        reason = _emit_reach(payload, {"out": str(path), **_receipt_paths(args, out_dir)}, _probe_cost(payload))
+        reason = _emit_reach(artifacts.stamp("guidance_reach", payload),
+                             {"out": str(path), **_receipt_paths(args, out_dir)}, _probe_cost(payload))
     else:
         _print_reach_output(tree, profile, payload, out_dir, path, receipt=args.format == "receipt")
         reason = _scenario_errors(payload)
