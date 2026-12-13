@@ -429,10 +429,6 @@ def wilson(p: float, n: int, z: float = _Z95) -> Tuple[float, float]:
     return (max(0.0, min(p, centre - half)), min(1.0, max(p, centre + half)))
 
 
-# judge_validity imports the private name; dropped when #1416 moves it to ``wilson``.
-_wilson = wilson
-
-
 def paired_differences(treatment: Sequence[float], control: Sequence[float]) -> List[float]:
     """``treatment - control`` pair by pair; finite inputs whose difference leaves the float range raise.
 

@@ -67,7 +67,7 @@ from dokimi.eval.validity_scoring import (  # noqa: F401  (re-exported)
     ValidityRow,
     _score_pairs,
 )
-from dokimi.eval.stats import _Z95, _wilson  # noqa: F401  (re-exported)
+from dokimi.eval.stats import _Z95, wilson  # noqa: F401  (re-exported)
 
 #: Below this, the judge is not usable for arm comparison. A coin flip is 0.50;
 #: 0.80 leaves room for genuinely ambiguous pairs without accepting noise.
@@ -91,7 +91,7 @@ def _accuracy_ci(values: Sequence[float]) -> Tuple[float, float]:
     n = len(values)
     if not n:
         return (0.0, 0.0)
-    return _wilson(sum(values) / n, n)
+    return wilson(sum(values) / n, n)
 
 
 #: Search ceiling for `_pairs_for_resolution`; reaching it means "far more pairs
@@ -113,7 +113,7 @@ def _pairs_for_resolution(p: float, n: int, gate: float, limit: int = PAIRS_SEAR
         return None
 
     def straddles(m: int) -> bool:
-        low, high = _wilson(p, m)
+        low, high = wilson(p, m)
         return low < gate <= high
 
     if not straddles(n):
