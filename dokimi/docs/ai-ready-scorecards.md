@@ -88,7 +88,8 @@ for the same product, profile and component. The scope gives the profiles of the
 observations. A fresh release or Choice record can verify a finding when
 the release item or all affected model, phrasing and repeat combinations pass.
 For hand-authored findings, provide an explicit `fixed` or `verified`
-observation and its retest evidence. An open blocker can
+observation and its retest evidence. A matching recorded failure prevents
+a closed observation from replacing the finding. An open blocker can
 fail the corresponding card action. Harness and environment findings appear
 in their own section and are excluded from the card gates.
 

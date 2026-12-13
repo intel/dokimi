@@ -15,7 +15,7 @@ from urllib.parse import unquote
 
 from dokimi.files import InputError
 
-from .findings import CLOSED, _session_key, agent_cells, check_agent_profile
+from .findings import CLOSED, UNSCORED, _session_key, agent_cells, check_agent_profile
 from .web import public_url
 
 if TYPE_CHECKING:
@@ -38,8 +38,7 @@ def with_recorded_findings(observations: dict, kind: str, data: dict, record: Pa
                            previous: dict | None) -> dict:
     _check_context(observations, kind, data)
     findings = {row["signature"]: row for row in _extract(observations, kind, data, record)}
-    authored = [({**row, "selector": findings[row["signature"]]["selector"]}
-                 if row["signature"] in findings else row) for row in observations["findings"]]
+    authored = [_attach_recorded_selector(row, findings.get(row["signature"])) for row in observations["findings"]]
     for row in (previous or {}).get("findings", []):
         selector = row.get("selector")
         if not selector or selector["kind"] != kind:
@@ -64,6 +63,14 @@ def with_recorded_findings(observations: dict, kind: str, data: dict, record: Pa
                 findings[signature]["retest_cells"] = sorted(_retest_cells(row))
     overrides = {row["signature"] for row in authored}
     return {**observations, "findings": [*authored, *(row for key, row in findings.items() if key not in overrides)]}
+
+
+def _attach_recorded_selector(row: dict, recorded: dict | None) -> dict:
+    if recorded is None:
+        return row
+    if row["status"] in CLOSED and recorded["type"] not in UNSCORED:
+        raise InputError("cannot close a finding with a matching recorded failure")
+    return {**row, "selector": recorded["selector"]}
 
 
 def _extract(context: dict, kind: str, data: dict, record: Path) -> list[dict]:

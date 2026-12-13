@@ -112,6 +112,25 @@ def test_previous_findings_keep_remediation_without_an_owner_or_retest(tmp_path)
     assert repeated["retest"] is None and repeated["owner"] == "unassigned"
 
 
+@pytest.mark.parametrize("status", ["fixed", "verified"])
+def test_authored_closure_cannot_override_a_recorded_release_failure(tmp_path, status):
+    context = _observations()
+    path = tmp_path / "release.json"
+    data = {"product": "Example", "profile": "wheel", "observed_at": "2026-11-28T00:00:00Z",
+            "items": [{"action": 1, "item": "quickstart", "status": "FAIL"}]}
+    [extracted] = with_recorded_findings(context, "release_check", data, path, None)["findings"]
+    enrichment = _observation(extracted["signature"], fix="Repair the wheel metadata.")
+    matching = with_recorded_findings(_observations(enrichment), "release_check", data, path, None)
+    [open_row] = compile_findings(matching)["findings"]
+    assert open_row["selector"] == extracted["selector"] and open_row["fix"] == enrichment["fix"]
+    closing = {**enrichment, "status": status}
+    with pytest.raises(InputError, match="cannot close a finding with a matching recorded failure"):
+        with_recorded_findings(_observations(closing), "release_check", data, path, None)
+    data["items"][0]["status"] = "PASS"
+    [closed] = with_recorded_findings(_observations(closing), "release_check", data, path, None)["findings"]
+    assert closed["status"] == status
+
+
 def test_absent_observation_keeps_an_open_blocker_pending_retest():
     initial = compile_findings(_observations(_observation()))
     pending = compile_findings(_observations(), initial)
