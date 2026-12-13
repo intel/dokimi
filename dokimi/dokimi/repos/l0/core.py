@@ -666,13 +666,13 @@ class Scan:
 
 
 def ancestors(file: str) -> list[str]:
-    """The root, then the directory of ``file`` and each directory above it: where a relative path in it is tried."""
-    bases = [""]
+    """The directory of ``file``, each directory above it, then the root (nearest first): where a relative path in it is tried."""
+    bases = []
     d = posixpath.dirname(file)
     while d:
         bases.append(d)
         d = posixpath.dirname(d)
-    return bases
+    return [*bases, ""]
 
 
 def _heredoc_tag(text: str) -> tuple[str, bool]:
