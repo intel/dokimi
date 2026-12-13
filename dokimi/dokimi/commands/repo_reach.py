@@ -97,7 +97,7 @@ def _reach_from_saved(args: argparse.Namespace, open_tree: Callable, load_manife
 
     def show() -> None:
         if args.format == "receipt":
-            _print_receipt(tree, profile, reach, Path(args.from_file).parent)
+            _print_receipt(tree, profile, reach, Path(args.from_file).parent, print_body=not args.json)
             print(f"wrote {_receipt_path(args.from_file)}", file=sys.stderr)
         else:
             print(format_matrix(reach))
@@ -303,7 +303,8 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
     path = save_reach(payload, out_dir)
     if args.json:  # stdout holds only the document: the matrix and the notes go to stderr
         with cli_output.quiet_stdout():
-            _print_reach_output(tree, profile, payload, out_dir, path, receipt=args.format == "receipt")
+            _print_reach_output(tree, profile, payload, out_dir, path, receipt=args.format == "receipt",
+                                json_mode=True)
         reason = _emit_reach(artifacts.stamp("guidance_reach", payload),
                              {"out": str(path), **_receipt_paths(args, out_dir)}, _probe_cost(payload, preflight_costs))
     else:
@@ -313,12 +314,13 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
         sys.exit(EXIT_FAILURE)
 
 
-def _print_reach_output(tree, profile, payload: dict, out_dir: Path, path: Path, receipt: bool) -> None:
-    """The matrix on stdout; with ``receipt``, the effective-instructions receipt on stdout and the note on stderr."""
+def _print_reach_output(tree, profile, payload: dict, out_dir: Path, path: Path, receipt: bool, *,
+                        json_mode: bool = False) -> None:
+    """Print the matrix or save the receipt. The receipt body prints only in text mode."""
     from dokimi.repos.reach import format_matrix
 
     if receipt:
-        _print_receipt(tree, profile, payload, out_dir)
+        _print_receipt(tree, profile, payload, out_dir, print_body=not json_mode)
         print(f"wrote {path}", file=sys.stderr)
     else:
         print(format_matrix(payload))
@@ -371,7 +373,7 @@ def _receipt_would_overwrite(probe: Path, receipt: Path) -> bool:
         raise ReachError(f"cannot resolve {receipt}: {exc}") from exc
 
 
-def _print_receipt(tree, profile, payload: dict, out_dir: Path) -> None:
+def _print_receipt(tree, profile, payload: dict, out_dir: Path, *, print_body: bool = True) -> None:
     """The effective-instructions receipt of a probe: budget's start-up chain, reach's observed states."""
     from dokimi.artifacts import save_artifact
     from dokimi.repos.budget import budget
@@ -385,7 +387,8 @@ def _print_receipt(tree, profile, payload: dict, out_dir: Path) -> None:
     except OSError as exc:
         print(f"✗ cannot write {out_dir / RECEIPT_NAME}: {exc}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
-    print(json.dumps(written, indent=2))
+    if print_body:
+        print(json.dumps(written, indent=2))
 
 
 def add_reach_parser(repo_sub, positive_int, source_help: str, cache_help: str, open_tree: Callable,

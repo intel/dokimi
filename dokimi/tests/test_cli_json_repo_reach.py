@@ -48,7 +48,7 @@ def _profile(tmp_path: Path) -> Path:
     return path
 
 
-def _cli(monkeypatch, capsys, *argv: str) -> tuple[int, dict[str, Any]]:
+def _cli(monkeypatch, capsys, *argv: str, stderr: list[str] | None = None) -> tuple[int, dict[str, Any]]:
     """Run the CLI; return its exit code and the one cli_output.v1 document it printed on stdout."""
     monkeypatch.setattr("sys.argv", ["dokimi", *argv])
     code = 0
@@ -56,8 +56,10 @@ def _cli(monkeypatch, capsys, *argv: str) -> tuple[int, dict[str, Any]]:
         cli.main()
     except SystemExit as exc:  # a message exits 1, as the shell sees it
         code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
-    out = capsys.readouterr().out
-    return code, json.loads(out)
+    captured = capsys.readouterr()
+    if stderr is not None:
+        stderr.append(captured.err)
+    return code, json.loads(captured.out)
 
 
 def _args(tmp_path: Path, *extra: str, probe: bool = True) -> list[str]:
@@ -284,15 +286,48 @@ def test_reach_from_a_saved_probe_with_an_errored_scenario_json_exits_1(monkeypa
     assert code == 1 and doc["status"] == "failed" and doc["reason"] == "1 scenario(s) errored"
 
 
-def _receipt_printed_to_stdout(monkeypatch) -> None:
-    """The receipt printer, as the real one prints: JSON on stdout. Under --json that must go to stderr."""
+def _stub_receipt_write(monkeypatch) -> None:
+    """Stand in for the receipt writer when these tests only need the output path."""
     import dokimi.commands.repo_reach as repo_reach
 
-    monkeypatch.setattr(repo_reach, "_print_receipt", lambda tree, profile, payload, out_dir: print('{"receipt": 1}'))
+    monkeypatch.setattr(repo_reach, "_print_receipt", lambda *args, **kwargs: None)
+
+
+@pytest.fixture
+def saved_probe_payload():
+    fixture = Path(__file__).parent / "fixtures/artifacts/guidance_reach.v1.json"
+    return json.loads(fixture.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("saved", [True, False])
+def test_reach_json_receipt_is_written_without_printing_its_body(monkeypatch, capsys, tmp_path, reach_run,
+                                                                 saved_probe_payload, saved):
+    from dokimi.artifacts import save_artifact
+    from dokimi.repos import receipt
+
+    path = tmp_path / "o" / "reach.json"
+    if saved:
+        monkeypatch.setattr(receipt, "check_receipt_provenance", lambda *_args: None)
+        save_artifact("guidance_reach", saved_probe_payload, path)
+        flags = ["--from", str(path)]
+    else:
+        reach_run["payload"] = saved_probe_payload
+        path.parent.mkdir()
+        flags = ["--out-dir", str(path.parent)]
+    stderr: list[str] = []
+    code, doc = _cli(monkeypatch, capsys,
+                     *_args(tmp_path, "--format", "receipt", "--json", *flags, probe=not saved),
+                     stderr=stderr)
+
+    assert code == 0
+    receipt = path.with_name("effective_instructions.json")
+    assert json.loads(receipt.read_text(encoding="utf-8"))["schema_version"] == "effective_instructions.v1"
+    assert doc["artifacts"]["receipt"] == str(receipt)
+    assert '"schema_version": "effective_instructions.v1"' not in stderr[0]
 
 
 def test_reach_receipt_json_keeps_the_receipt_off_stdout_and_names_its_file(monkeypatch, capsys, tmp_path, reach_run):
-    _receipt_printed_to_stdout(monkeypatch)
+    _stub_receipt_write(monkeypatch)
     out = tmp_path / "o"
     code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--out-dir", str(out), "--format", "receipt", "--json"))
 
@@ -311,7 +346,7 @@ def test_reach_from_a_saved_probe_with_a_receipt_json_names_the_receipt_beside_i
     monkeypatch.setattr(receipt, "check_saved_reach", lambda *a, **k: None)
     monkeypatch.setattr(receipt, "check_receipt_provenance", lambda *a, **k: None)
     monkeypatch.setattr(receipt, "check_saved_guidance", lambda *a, **k: None)
-    _receipt_printed_to_stdout(monkeypatch)
+    _stub_receipt_write(monkeypatch)
     saved_file = tmp_path / "saved" / "reach.json"
     code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--from", str(saved_file), "--format", "receipt", "--json",
                                                  probe=False))
