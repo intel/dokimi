@@ -192,8 +192,11 @@ def test_console_summary_prints_an_arms_delta_refusal(monkeypatch, tmp_path, cap
         "b": {"avg_aggregate": 30.0, "n": 2, "errors": 0, "delta_vs_baseline": 20.0},
     }}
     monkeypatch.setattr(arms_cmd, "_load_questions", lambda path: QUESTIONS)
-    monkeypatch.setattr(arms_run, "prepare_arms", lambda *a, **k: None)
-    monkeypatch.setattr(arms_run, "run_prepared", lambda *a, **k: {"summary": summary})
+    from types import SimpleNamespace
+
+    prepared = SimpleNamespace(runner=SimpleNamespace(arm_names=["baseline", "a", "b"], model="m"))
+    monkeypatch.setattr(arms_run, "prepare_arms", lambda *a, **k: prepared)
+    monkeypatch.setattr(arms_run, "run_prepared", lambda *a, **k: {"summary": summary, "answers": []})
     monkeypatch.setattr(arms_cmd, "_save_arms_output", lambda *a, **k: None)
     args = build_parser().parse_args([
         "arms", "run", "--product", "p", "--questions", "q.json", "--arm", "baseline,a,b",

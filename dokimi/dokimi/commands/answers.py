@@ -14,7 +14,7 @@ from dokimi import cli_flags
 from dokimi.llm import CALLER_CHOICES
 from dokimi.commands._shared import load_runtime_config, require_ragas, run_ragas_eval
 from dokimi.eval.arms_refusals import refuse_knowledge_provider
-from dokimi.records import KNOWLEDGE_INTENT, PAIRED_INTENT
+from dokimi.records import BASELINE, CONTEXT, question_id, records
 from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.defaults import (
     DEFAULT_ANSWER_MODEL,
@@ -26,17 +26,34 @@ from dokimi.defaults import (
     DEFAULT_RETRIEVAL_TOP_K,
 )
 from dokimi.files import InputError
+from dokimi.write_probe import can_write
 
 
 def _load_questions(path: str) -> list:
     from dokimi.questions.artifact import load_questions
 
     try:
-        return load_questions(path).questions
+        questions = load_questions(path).questions
     except ValueError as exc:  # ArtifactValidationError: names the record and the fix
         raise InputError(str(exc)) from exc
     except OSError as exc:
         raise InputError(f"cannot read {path}: {exc.strerror or exc}") from exc
+    for i, q in enumerate(questions):
+        _refuse_two_texts(q, path, i)
+    return questions
+
+
+def _refuse_two_texts(q: dict, path: str, index: int) -> None:
+    """A row whose ``question`` and ``question_text`` differ: the arms runner answers ``question_text``, the
+    question set's ``question`` may be the revised text, and nothing says which one the row means."""
+    question, text = q.get("question"), q.get("question_text")
+    if not (isinstance(question, str) and isinstance(text, str) and question.strip() and text.strip()):
+        return
+    if question.strip() != text.strip():
+        qid = question_id(q)
+        where = f"question {qid!r}" if qid is not None else f"question #{index}"
+        raise InputError(f"{path}: {where} has a question {question!r} and a different question_text "
+                         f"{text!r}; keep the one to answer")
 
 
 def _output_path(args: argparse.Namespace) -> Path:
@@ -48,15 +65,12 @@ def _output_path(args: argparse.Namespace) -> Path:
 
 
 def cmd_answers_generate(args: argparse.Namespace) -> None:
-    """Generate context-arm and baseline answers for questions."""
+    """Generate context-arm and baseline answers for questions, through ``ArmRunner`` (#228 step 6)."""
     if getattr(args, "ragas", False):
         require_ragas()
-    from dokimi.eval import Answerer
-    from dokimi.mcp.factory import (
-        create_doc_source_client,
-        require_local_doc_source,
-        resolve_library_id_for_product,
-    )
+    from dokimi.commands._output import check_artifact_output
+    from dokimi.commands.arms import pipeline_checkpoint
+    from dokimi.orchestrator.arm_answering import PipelineArms
 
     config = load_runtime_config()
     _retrieval_cfg = config.get("retrieval") or {}
@@ -67,68 +81,80 @@ def cmd_answers_generate(args: argparse.Namespace) -> None:
                              f"got {args.top_k!r}")
 
     questions = _load_questions(args.questions)
+    if not questions:  # as evaluate refuses one: the arms adapter cannot write an answers file of no records
+        raise InputError(f"No questions to answer: {args.questions} has no questions")
     print(f"Loaded {len(questions)} questions from {args.questions}")
 
-    # Setup documentation source client
+    mcp_client, library_id = _doc_source(args)
+    output_path = _output_path(args)
+    # The answers file is saved only at the end, so a bad --out or checkpoint name is refused before any answer is
+    # paid for (as evaluate's _open_checkpoint); after the doc source, whose refusal must not leave --out's dirs.
+    check_artifact_output(str(output_path))
+    checkpoint = pipeline_checkpoint(output_path)  # the answered questions, until the answers file is saved (#1004)
+    if not can_write(output_path.parent, child=checkpoint.name().name):  # an answers file written in place passes above
+        raise InputError(f"cannot write {output_path}: {output_path.parent} takes no new file for the checkpoint")
+    print(f"Generating answers for {args.product} (library_id={library_id})")
+    print(f"Using model: {args.provider}/{args.model}")
+
+    # The baseline arm, and the docs arm unless --doc-source none: evaluate's answering, as an answers.v1 file.
+    arms = PipelineArms(mcp_client, library_id, product=args.product, model=args.model, provider=args.provider,
+                        top_k=args.top_k, rerank_threshold=args.rerank_threshold, retrieval_tokens=args.max_tokens)
+    try:
+        output = arms.save_answers(questions, args.concurrency, output_path, checkpoint=checkpoint,
+                                   debug_retrieval=args.debug_retrieval)
+    except OSError as exc:
+        if checkpoint.failed:  # its error names the checkpoint file
+            raise InputError(str(exc)) from exc
+        raise InputError(f"cannot write {output_path}: {exc.strerror or exc}") from exc
+    answers = output["answers"]
+    _print_summary(answers, len(questions), docs_arm=mcp_client is not None)
+    print(f"\n✅ Saved answers to {output_path}")
+    if arms.stop_error is not None:  # the file is complete for what was asked, not for the run
+        print(f"Error generating answers: stopped after {len(answers)} of {len(questions)} questions: "
+              f"{arms.stop_error}", file=sys.stderr)
+        sys.exit(EXIT_FAILURE)
+
+    # Optional RAGAS meta-evaluation (--ragas flag)
+    if getattr(args, "ragas", False):
+        run_ragas_eval(answers, output_path, args)
+
+
+def _doc_source(args: argparse.Namespace) -> tuple:
+    """``(doc-source client, library id)``; no client for ``--doc-source none``, a baseline-only run."""
+    from dokimi.mcp.factory import (
+        create_doc_source_client,
+        require_local_doc_source,
+        resolve_library_id_for_product,
+    )
+
     doc_source = getattr(args, "doc_source", "context7")
     print(f"Documentation source: {doc_source}")
     context7_id = getattr(args, "context7_id", None)
     if doc_source == "none":
         # Baseline only: imported evals (`eval import`) are asked without doc context.
         refuse_knowledge_provider(args.provider)
-        mcp_client, library_id = None, args.product
-    else:
-        require_local_doc_source(doc_source)
-        mcp_client = create_doc_source_client(doc_source)
-        if context7_id:
-            print(f"Using explicit Context7 library ID: {context7_id}")
-        try:
-            library_id = resolve_library_id_for_product(
-                args.product, mcp_client, explicit_id=context7_id
-            )
-        except ValueError as exc:
-            raise InputError(str(exc)) from exc
-
-    print(f"Generating answers for {args.product} (library_id={library_id})")
-    print(f"Using model: {args.provider}/{args.model}")
-
-    # Generate answers
-    answerer = Answerer(
-        mcp_client=mcp_client,
-        model=args.model,
-        provider=args.provider,
-        top_k=args.top_k,
-        rerank_threshold=args.rerank_threshold,
-        debug_retrieval=args.debug_retrieval
-    )
-
-    answerer.run_intent = KNOWLEDGE_INTENT if doc_source == "none" else PAIRED_INTENT
-    output_path = _output_path(args)
+        return None, args.product
+    require_local_doc_source(doc_source)
+    mcp_client = create_doc_source_client(doc_source)
+    if context7_id:
+        print(f"Using explicit Context7 library ID: {context7_id}")
     try:
-        answers = answerer.generate_answers(
-            library_name=args.product,
-            library_id=library_id,
-            questions=questions,
-            max_tokens_per_question=args.max_tokens,
-            output_path=output_path,
-            concurrency=args.concurrency,
-        )
+        return mcp_client, resolve_library_id_for_product(args.product, mcp_client, explicit_id=context7_id)
+    except ValueError as exc:
+        raise InputError(str(exc)) from exc
 
-        # generate_answers already saves incrementally to output_path after each
-        # question, so the final write here is a safety flush only (ensures the
-        # file reflects any last-second ordering fix).
-        answerer.save_answers(answers, output_path)
-    except OSError as exc:
-        raise InputError(f"cannot write {output_path}: {exc.strerror or exc}") from exc
-    print(f"\n✅ Saved answers to {output_path}")
-    if getattr(answerer, "stop_error", None) is not None:  # the file is complete for what was asked, not for the run
-        print(f"Error generating answers: stopped after {len(answers)} of {len(questions)} questions: "
-              f"{answerer.stop_error}", file=sys.stderr)
-        sys.exit(EXIT_FAILURE)
 
-    # Optional RAGAS meta-evaluation (--ragas flag)
-    if getattr(args, "ragas", False):
-        run_ragas_eval(answers, output_path, args)
+def _print_summary(answers: list, requested: int, *, docs_arm: bool) -> None:
+    """How many questions each arm answered, and how many records name an error."""
+    recs = records(answers, source="the answers file", kind="answers")
+    if len(recs) < requested:
+        print(f"  Stopped: {requested - len(recs)} of {requested} questions not asked (run-wide error)")
+    print("\n✓ Generated answers:")
+    if docs_arm:  # a knowledge run (--doc-source none) has no context arm to count
+        print(f"  Context arm:  {sum(1 for r in recs if r.answer(CONTEXT) is not None)}/{requested}")
+    print(f"  Baseline:     {sum(1 for r in recs if r.answer(BASELINE) is not None)}/{requested}")
+    if errors := sum(1 for r in recs if r.error):
+        print(f"  Errors:       {errors}")
 
 
 def register(sub, positive_int) -> None:

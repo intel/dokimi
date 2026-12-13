@@ -15,6 +15,7 @@ from dokimi.eval.arm_runner import ArmRunner
 from dokimi.eval.checklist import run_checklist
 from dokimi.eval.cross_judge import score_measure
 from dokimi.eval.degrade import build_pairs
+from dokimi.eval.grader import GraderUsage
 from dokimi.eval.judge import Judge
 from dokimi.eval.pairwise import run_arm_pairwise
 from dokimi.eval.panel import JudgePanel
@@ -268,7 +269,7 @@ def test_degradation_pairs_refuse_a_record_without_an_id():
 
 def test_evaluate_answers_keeps_an_answer_error_record_with_a_blank_question():
     judge = Judge.__new__(Judge)
-    judge.provider, judge.model = "stub", "judge"
+    judge.provider, judge.model, judge.usage = "stub", "judge", GraderUsage()
     judge._judge_answer = MagicMock(return_value={"aggregate": 70.0})
     answers = [_legacy_record("q1", "How?"),
                {"question_id": "q2", "question_text": "", "error": "timeout", "with_docs": None, "without_docs": None}]
