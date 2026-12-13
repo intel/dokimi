@@ -23,6 +23,7 @@ MATCHED = [
     ".cursor/rules/a.mdc", ".cursor/rules/.mdc", ".cursor/rules/x/y.mdc", "lib/.cursor/rules/a.mdc", ".cursorrules",
     "lib/.cursor/rules/sub/.mdc", "lib/.cursor/rules/sub/x/.mdc", "lib/.cursor/rules/sub/a.mdc",
     "GEMINI.md", "a/GEMINI.md", ".windsurf/rules/a.md", ".windsurfrules",
+    ".codex/skills/b/SKILL.md", ".agents/skills/a/SKILL.md", ".agents/skills/g/a/SKILL.md", ".agents/skills/SKILL.md",
     ".clinerules", ".clinerules/a.md", ".clinerules/x/a.txt",
     ".roo/rules/a.md", ".roo/rules/a/b.txt", ".roo/rules-code/a.md", ".roo/rules-code/x/y.txt",
     ".roo/rules-code/x/.md", ".roorules", ".roorules-code", ".roorules-code.md", ".roomodes",
@@ -32,6 +33,7 @@ NOT_MATCHED = [
     ".claude/rules/a.txt", ".claude/skills/s/other.md", ".claude/skills/xSKILL.md",
     ".github/instructions/x.md", ".github/instructions.md", ".github/agents/a.md", "docs/.github/copilot-instructions.md",
     ".cursor/rules/a.md", "lib/.cursor/rules/.mdc", "cursor/rules/a.mdc",
+    ".agents/other/SKILL.md", ".codex/SKILL.md", "docs/.agents/skills/a/SKILL.md", ".agents/skills/a/xSKILL.md.bak",
     ".windsurf/rules/a.txt", ".clinerules/a.yaml", ".roo/rules-code/a.json", ".roo/rules-code/.md",
     ".roo/rules-/a.md", ".roorules-", "src/main.py",
 ]
