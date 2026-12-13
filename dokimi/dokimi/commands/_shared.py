@@ -25,6 +25,7 @@ from dokimi.defaults import (
 )
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.repos.l0.config import new_failures
+from dokimi.repos.l0.settings_note import open_settings_note
 from dokimi.files import InputError
 
 if TYPE_CHECKING:
@@ -95,6 +96,13 @@ def unscanned_note(payload: dict) -> str | None:
     return f"named by the guidance, not scanned: {', '.join(parts)}; list {pronoun} under guidance.also_scan to check {pronoun}"
 
 
+def _print_notes(payload: dict) -> None:
+    """The lines after the claim counts: the docs the guidance names and the scan does not read, and the settings that are off."""
+    for note in (unscanned_note(payload), open_settings_note(payload.get("scan_config"))):
+        if note:
+            print(f"  {note}")
+
+
 def print_scan_text(manifest, payload: dict, out: str | None) -> None:
     """The text report of ``repo scan``: the counts, the warnings, the typecheck and static lines, the FAIL lines."""
     c = payload["counts"]
@@ -105,8 +113,7 @@ def print_scan_text(manifest, payload: dict, out: str | None) -> None:
     by_name = [f"{c[key]} by {what}" for key, what in (("basename", "bare name"), ("suffix", "suffix")) if c.get(key)]
     unguarded = f" ({', '.join(by_name)})" if by_name else ""
     print(f"  claims: {c['total']} (ok {c['ok']}{unguarded}, unresolved {c['unresolved']}{ignored}, fail {c['fail']})")
-    if note := unscanned_note(payload):
-        print(f"  {note}")
+    _print_notes(payload)
     for warning in payload["warnings"]:
         print(f"  warning: {warning}")
     if payload["incomplete"]:

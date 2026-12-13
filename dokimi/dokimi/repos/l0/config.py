@@ -204,17 +204,12 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
     on = {s for s in SETTINGS if getattr(config, s) == "ignore"}
     demoted = 0
     settled = dict.fromkeys(SETTINGS, 0)
+    opened = dict.fromkeys(SETTINGS, 0)  # unresolved claims a setting that is off would settle
     stems = file_stems(list(files))
     for claim in claims:
         status = str(claim.get("status", ""))
         framework = claim.get("source", "framework") == "framework"  # a repository's own verdict is not re-read
-        if framework and claim.get("kind") == "identifier" and not status.startswith("ok") \
-                and (stem := stems.get(str(claim.get("claim")))):
-            claim["status"], claim["why"] = "ok_stem", f"`{claim['claim']}` names {stem} (no extension)"
-            continue
-        if framework and claim.get("kind") == "identifier" and not status.startswith("ok") \
-                and _is_builtin(claim.get("claim")):
-            claim["status"], claim["why"] = "ok_builtin", f"`{claim['claim']}` is a Python builtin"
+        if framework and _settle_name(claim, status, stems):
             continue
         if framework and config.identifiers == "unresolved" and claim.get("kind") == "identifier" and status == "fail" \
                 and NOT_FOUND in str(claim.get("why")):
@@ -241,16 +236,34 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
             if by is not None:
                 _settle(claim, where, *by)
                 settled[by[0]] += 1
+            elif would := _settler(claim, framework, status, SETTINGS):
+                opened[would[0]] += 1  # none was on, so the first that would settle it is off
     return {"source": config.source, "identifiers": config.identifiers, "identifiers_demoted": demoted,
             "gitignored": config.gitignored, "gitignored_hits": settled["gitignored"],
+            "gitignored_open": opened["gitignored"],
             "generated": config.generated, "generated_hits": settled["generated"],
+            "generated_open": opened["generated"],
             "dependencies": config.dependencies, "dependencies_hits": settled["dependencies"],
+            "dependencies_open": opened["dependencies"],
             "ignore": [{"pattern": r.pattern, "kind": r.kind, "reason": r.reason, "hits": n, "line": r.line,
                         "redundant": n > 0 and not need, "gitignore": None if need else rule,
                         "settled_by": None if need or by is None else {"setting": by[0], "rule": by[1]}}
                        # mutation-ok[flip-bool]: the five lists are built with one length, so strict=True never differs
                        for r, n, need, rule, by in zip(config.ignore, hits, needed, rules, first_by, strict=True)],
             "errors": list(config.errors), "warnings": list(config.warnings)}
+
+
+def _settle_name(claim: dict[str, Any], status: str, stems: dict[str, str]) -> bool:
+    """Make a bare identifier claim that is not ``ok`` ``ok_stem`` (it names a tracked file) or ``ok_builtin``; whether it did."""
+    if claim.get("kind") != "identifier" or status.startswith("ok"):
+        return False
+    if stem := stems.get(str(claim.get("claim"))):
+        claim["status"], claim["why"] = "ok_stem", f"`{claim['claim']}` names {stem} (no extension)"
+        return True
+    if _is_builtin(claim.get("claim")):
+        claim["status"], claim["why"] = "ok_builtin", f"`{claim['claim']}` is a Python builtin"
+        return True
+    return False
 
 
 def _settler(claim: dict[str, Any], framework: bool, status: str, on: Iterable[str]) -> tuple[str, str] | None:

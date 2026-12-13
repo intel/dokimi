@@ -264,7 +264,8 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
     Every scan warning is a `warn` finding `scan-warning` of one more subject, last, named by the manifest `id`: it exists
     only when it has a finding, guidance file or not, and each finding is at the file its warning is about.
     The docs the guidance names and the scan does not read are an `info` finding `referenced-unscanned` of that subject,
-    at the manifest, whose `guidance.also_scan` would list them.
+    at the manifest, whose `guidance.also_scan` would list them. A `scan.toml` setting that is off and would settle
+    an unresolved claim is an `info` finding `settings-hint` of that subject, at the manifest.
     `manifest_source` are the tree paths a `--manifest-file` was read from (none when it lies outside the tree); None
     takes `repo.manifest` of the payload. `tree_files` are the paths a `<file>: <why>` warning may name besides the guidance files.
     An `[[ignore]]` entry that is unused or redundant is an `info` finding of that subject, at its line of
@@ -275,6 +276,7 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
     """
     from dokimi.cli_output import finding
     from dokimi.commands._shared import unscanned_note
+    from dokimi.repos.l0.settings_note import open_settings_note
 
     by_file: dict[str, list[dict]] = {}
     for claim in payload.get("claims") or []:
@@ -300,6 +302,8 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
               for w in payload.get("warnings") or []]
     if note := unscanned_note(payload):
         warned.append(finding("info", "referenced-unscanned", note, manifest))
+    if hint := open_settings_note(payload.get("scan_config")):
+        warned.append(finding("info", "settings-hint", hint, manifest))
     warned.extend(_ignore_findings(payload.get("scan_config")))
     return [{"subject": f, "verdict": verdict, "findings": by_file.get(f, [])} for f in names] + (
         [{"subject": str((payload.get("repo") or {}).get("id") or "repository"), "verdict": verdict,
