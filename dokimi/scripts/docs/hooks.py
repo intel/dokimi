@@ -21,6 +21,7 @@ nest differently on the site than under CommonMark gets a warning naming the fir
 item that differs, which fails ``--strict``.
 
 The generated ``reference/*/SUMMARY.md`` nav files are kept out of the built site.
+Published guides and CLI reference pages are copied as Markdown beside the HTML.
 """
 
 from __future__ import annotations
@@ -201,6 +202,47 @@ def on_nav(nav, config, files):
         if file.generated_by and posixpath.basename(file.src_uri) == "SUMMARY.md":
             file.inclusion = InclusionLevel.EXCLUDED
     return nav
+
+
+def on_env(env, config, files):
+    """Publish Markdown and its entry point using the final set of included pages."""
+    site = Path(config["site_dir"])
+    for file in files.documentation_pages():
+        if file.generated_by and file.src_uri.startswith("reference/api/"):
+            continue
+        target = site / file.src_uri
+        target.parent.mkdir(parents=True, exist_ok=True)
+        content = file.content_bytes
+        target.write_bytes(content)
+        if target.name == "README.md":
+            target.with_name("index.md").write_bytes(content)
+
+    base = config["site_url"].rstrip("/")
+    (site / "llms.txt").write_text(
+        f"""# Dokimi
+
+> Compare AI-agent answers and task outcomes with and without documentation, skills, MCP sources or agent profiles.
+
+## When to use
+
+Use Dokimi to check agent guidance, compare context variants on the same inputs, or measure whether a change improves coding-task outcomes.
+
+## When not to use
+
+Use your project's test runner for a direct correctness check of a patch. Dokimi compares how agents perform on the checks you supply.
+
+## Documentation
+
+- [Overview]({base}/index.md): Choose what to measure and try a local check.
+- [Start here]({base}/start/index.md): Set up Dokimi and choose a workflow by role.
+- [Q&A pipeline walkthrough]({base}/quickstart.md): Run a model-backed evaluation from questions through judging and reporting.
+- [External content]({base}/external-content.md): Supply skills, question sets, repositories and executable tasks.
+- [CLI commands]({base}/reference/cli/index.md): Read usage and find help for individual subcommands.
+- [API reference]({base}/reference/api/dokimi/): Browse Python modules and their rendered docstrings.
+""",
+        encoding="utf-8",
+    )
+    return env
 
 
 def on_page_content(html, page, config, files):
