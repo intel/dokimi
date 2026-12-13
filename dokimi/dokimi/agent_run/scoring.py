@@ -9,7 +9,7 @@ from collections import defaultdict
 from statistics import mean
 from typing import Any
 
-from dokimi.repos.report import wilson
+from dokimi.eval.binary_stats import wilson_interval
 
 GROUP_WEIGHTS = {"Discover": 10, "Install": 15, "Core": 35, "Integrate": 15, "Diagnose": 15, "Upgrade": 10}
 PROCESS_POINTS = {"friction": 12, "speed": 10, "efficiency": 10, "recovery": 8, "docs": 10}
@@ -60,7 +60,7 @@ def _usage_record(agent: str, model: str, arm: str, rows: list[dict[str, Any]], 
     return {
         "agent": agent, "model": model, "arm": arm, "usage": _weighted(groups, rubric_coverage, pilot),
         "passes": successes, "fails": failures, "planned": planned, "coverage": coverage, "rubric_coverage": rubric_coverage,
-        "pass_rate_ci95": list(wilson(successes, successes + failures)),
+        "pass_rate_ci95": list(wilson_interval(successes, successes + failures)),
         "stable_tasks": stable, "tasks": tasks, "repeats": repeats,
         "claimed": len(claimed), "false_successes": false_successes,
         "false_success_rate": false_successes / len(claimed) if claimed else None,

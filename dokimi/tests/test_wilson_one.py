@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import pytest
 
+from dokimi.agent_run.scoring import usage_summary
 from dokimi.eval.binary_stats import wilson_interval
 from dokimi.eval.judge_validity import _accuracy_ci
 from dokimi.eval.stats import wilson
@@ -71,3 +72,16 @@ def test_security_class_interval_when_every_cell_or_none_has_the_class():
     scans = [_scan("base", ("world-writable",)) for _ in range(10)] + [_scan("arm") for _ in range(10)]
     arms = {a["arm"]: a["classes"]["world-writable"] for a in compare_arms(scans, "base")["arms"]}
     assert (tuple(arms["base"]["ci95"]), tuple(arms["arm"]["ci95"])) == (ALL_PASS_10, ALL_FAIL_10)
+
+
+def _session(verdict: str) -> dict:
+    return {"agent": "a", "model": "m", "task": "t", "group": "Core", "verdict": verdict, "points": None,
+            "claimed": False}
+
+
+@pytest.mark.parametrize(("verdicts", "expected"), [(["INCONCLUSIVE"] * 3, [0.0, 1.0]), (["PASS"] * 10, list(ALL_PASS_10)),
+                                                    (["FAIL"] * 10, list(ALL_FAIL_10)),
+                                                    # repos/report.py's own copy used z = 1.959964 and gave 0.1142
+                                                    (["PASS"] * 83 + ["FAIL"] * 807, [0.0759, 0.1141])])
+def test_agent_run_pass_rate_interval(verdicts, expected):
+    assert usage_summary([_session(v) for v in verdicts], repeats=len(verdicts))[0]["pass_rate_ci95"] == expected
