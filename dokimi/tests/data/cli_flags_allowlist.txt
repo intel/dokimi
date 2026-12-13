@@ -15,7 +15,7 @@
 --all-atoms  # opt-in to probe every extracted atom instead of the --max-atoms sample on the novelty leaves and skill shorten; the novelty leaves have no scope concept
 --allow-self-judge  # content novelty: lets the answering model grade itself; a switch named for that choice, not the judge concept
 --allow-unsafe  # consent to a shorten candidate that drops protected spans; accepting a loss is not a model, spend or input setting, and no concept covers accepting a safety gate
---allow-unsupported  # eval check exits 0 when the only failing tasks need a host requirement this host lacks; a waiver of one exit rule, and no concept covers a host-gap waiver
+--allow-unsupported  # eval check exits 0 when the only failing tasks need a host requirement this host lacks, but not when no task passes (every task unsupported still exits 1); a waiver of one exit rule, and no concept covers a host-gap waiver
 --answers-out  # eval native-import: the answers.v1 file it writes; named for its artifact, the output of answers generate
 --arms  # novelty measurement arms (no_artifact,full,placebo) on content novelty and catalog novelty; arm-name filters on eval score checklist and pairwise; baseline/helper design on agent run; not subject arm specs
 --artifact  # the artifact to measure, as skill:PATH or text:PATH; a typed source spec on four novelty leaves, while the inputs concept names corpora, tasks and fixtures
