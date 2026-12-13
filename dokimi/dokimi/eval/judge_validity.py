@@ -67,7 +67,7 @@ from dokimi.eval.validity_scoring import (  # noqa: F401  (re-exported)
     ValidityRow,
     _score_pairs,
 )
-from dokimi.eval.stats import _Z95, wilson  # noqa: F401  (re-exported)
+from dokimi.eval.stats import wilson
 
 #: Below this, the judge is not usable for arm comparison. A coin flip is 0.50;
 #: 0.80 leaves room for genuinely ambiguous pairs without accepting noise.
