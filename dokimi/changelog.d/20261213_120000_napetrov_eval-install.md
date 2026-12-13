@@ -1,0 +1,8 @@
+<!--
+Copyright (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
+### Added
+
+- **`dokimi eval install` measures the AI-Ready Install group** — it reads an AI-Ready scanner manifest, installs each profile through its `channel` (pip index or conda channel with `--override-channels`) into a clean env and runs the golden path; `badge: false` profiles are reported but never counted. `--choice` runs `agent_choice.prompt` `repeats` times per agent, reads the channel from the agent's commands, judges it against `install.recommended` (yes / acceptable / no / none) with Wilson intervals and flags CHOICE-RISK; `--fixed-channel` asks the agent to use one channel. Findings are `INST-<channel>-<n>` and `INST-CHOICE-<n>`.

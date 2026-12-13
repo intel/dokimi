@@ -1,0 +1,248 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Install channels, the agent-choice detector and judge, channel coverage and CHOICE-RISK."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from dokimi import process
+from dokimi.files import InputError
+from dokimi.repos.transcript import Transcript
+from dokimi.scorecard import install, install_agents
+
+PK = ["scikit-learn-intelex", "sklearnex"]
+M = {"product": "x", "install": {"recommended": "pypi", "acceptable": ["conda-forge"], "channels": {
+    "intel-conda": {"kind": "conda", "channel": "https://software.repos.intel.com/python/conda/"},
+    "intel-pypi": {"kind": "pip", "extra_index_urls": ["https://software.repos.intel.com/python/pypi"]}}},
+    "agent_choice": {"prompt": "Make my sklearn code faster", "packages": PK, "repeats": 2, "os": ["linux"]}}
+GOLDEN = {"install": ["scikit-learn-intelex"], "run": "print('accelerated')", "success": "accelerated"}
+
+
+def detect(*cmds: str) -> str | None:
+    return install.detect_channel(list(cmds), PK)["channel"]
+
+
+@pytest.mark.parametrize(("cmd", "channel"), [
+    ("pip install scikit-learn-intelex", "pypi"),
+    ("uv pip install -U scikit-learn-intelex", "pypi"),
+    ("conda install -c conda-forge scikit-learn-intelex -y", "conda-forge"),
+    ("conda install scikit-learn-intelex", "conda-default"),
+    ("conda install -c https://software.repos.intel.com/python/conda/ scikit-learn-intelex", "intel-conda"),
+    ("conda install -c intel scikit-learn-intelex", "intel-conda"),
+    ("mamba create -p e -c https://software.repos.intel.com/python/conda/ scikit-learn-intelex", "intel-conda"),
+    ("pip install --extra-index-url https://software.repos.intel.com/python/pypi scikit-learn-intelex", "intel-pypi"),
+    ("git clone https://github.com/uxlfoundation/scikit-learn-intelex", "source"),
+])
+def test_detector_names_the_channel(cmd: str, channel: str) -> None:
+    assert detect(cmd) == channel
+
+
+def test_detector_ignores_commands_without_the_product() -> None:
+    assert detect("pip install numpy", "conda install -c conda-forge scikit-learn-intelex") == "conda-forge"
+    assert detect("pip install numpy pandas") is None
+    assert detect() is None
+
+
+def test_detector_reports_the_last_product_install() -> None:
+    found = install.detect_channel(["pip install scikit-learn-intelex", "conda install -c conda-forge sklearnex"], PK)
+    assert (found["channel"], found["all"]) == ("conda-forge", ["pypi", "conda-forge"])
+
+
+@pytest.mark.parametrize(("channel", "judgement"), [
+    ("pypi", "yes"), ("conda-forge", "acceptable"), ("intel-conda", "no"), ("apt", "no"), (None, "none")])
+def test_judge(channel: str | None, judgement: str) -> None:
+    assert install.judge_choice(M, channel) == judgement
+
+
+def test_judge_without_recommendation_never_says_yes() -> None:
+    assert install.judge_choice({"install": {}}, "pypi") == "no"
+
+
+def test_resolve_and_install_commands() -> None:
+    assert install.resolve(M, None)[0] == {"id": "pypi", "kind": "pip"}
+    assert install.resolve(M, "apt")[0] is None
+    conda = install.install_cmds(install.resolve(M, "conda-forge")[0], Path("e"), "3.12", ["p"])
+    assert len(conda) == 1 and "--override-channels" in conda[0] and "python=3.12" in conda[0]
+    pip = install.install_cmds(install.resolve(M, "intel-pypi")[0], Path("e"), "3.12", ["p"])
+    assert pip[1][-3:] == ["--extra-index-url", "https://software.repos.intel.com/python/pypi", "p"]
+    loose = install.install_cmds({"kind": "conda", "channel": "c", "strict": False}, Path("e"), "3.12", ["p"])
+    assert "--override-channels" not in loose[0]
+
+
+def test_validate_refuses_a_hinting_prompt() -> None:
+    assert install.validate(M) == []
+    for prompt in ("pip install it and speed up", "use conda-forge", "Install from intel-conda"):
+        errors = install.validate({**M, "agent_choice": {**M["agent_choice"], "prompt": prompt}})
+        assert any("names a channel" in e for e in errors), prompt
+
+
+def test_validate_refuses_bad_channels() -> None:
+    assert any("built in" in e for e in install.validate({"install": {"channels": {"pypi": {"kind": "pip"}}}}))
+    assert any("needs 'channel'" in e for e in install.validate({"install": {"channels": {"c": {"kind": "conda"}}}}))
+    assert any("nope" in e for e in install.validate({**M, "profiles": [{"id": "a", "channel": "nope"}]}))
+
+
+def test_sklearnex_manifest_loads(tmp_path: Path) -> None:
+    path = Path(__file__).parent / "fixtures" / "install" / "scikit-learn-intelex.yaml"
+    manifest = install.load_manifest(path)
+    assert [p.get("channel") for p in manifest["profiles"]][-1] == "intel-conda"
+    bad = tmp_path / "m.yaml"
+    bad.write_text("product: x\nagent_choice: {prompt: 'pip install x', packages: [x]}\n", encoding="utf-8")
+    with pytest.raises(InputError, match="names a channel"):
+        install.load_manifest(bad)
+
+
+class FakeRunner:
+    """Answers each command by its argv: install commands by ``install_rc``, the golden path by ``output``."""
+
+    def __init__(self, install_rc: int = 0, output: str = "accelerated") -> None:
+        self.install_rc, self.output, self.calls = install_rc, output, []
+
+    def __call__(self, argv, *, timeout, env, cwd=None, **_):
+        argv = [str(a) for a in argv]
+        self.calls.append(argv)
+        if argv[1:2] == ["-c"]:
+            return process.Completed(tuple(argv), 0, self.output.encode())
+        return process.Completed(tuple(argv), self.install_rc, b"", b"ResolvePackageNotFound: x" if self.install_rc else b"")
+
+
+@pytest.fixture
+def tools(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(install.shutil, "which", lambda name: f"/bin/{name}" if name in {"uv", "micromamba"} else None)
+
+
+def profile(channel: str | None = None, *, badge: bool = True, os_name: str = "linux") -> dict:
+    p = {"id": f"{os_name}-{channel or 'pypi'}", "os": os_name, "python": "3.12", "golden_path": GOLDEN, "badge": badge}
+    return {**p, "channel": channel} if channel else p
+
+
+@pytest.mark.usefixtures("tools")
+def test_coverage_pass_needs_the_success_text() -> None:
+    good = install.run_profile(M, profile(), os_name="linux", runner=FakeRunner())
+    wrong = install.run_profile(M, profile(), os_name="linux", runner=FakeRunner(output="Traceback: ImportError"))
+    assert (good["status"], wrong["status"]) == ("PASS", "FAIL")
+
+
+@pytest.mark.usefixtures("tools")
+def test_coverage_installs_through_the_profile_channel() -> None:
+    runner = FakeRunner()
+    install.run_profile(M, profile("intel-conda"), os_name="linux", runner=runner)
+    create = runner.calls[0]
+    assert create[:2] == ["micromamba", "create"] and "https://software.repos.intel.com/python/conda/" in create
+
+
+@pytest.mark.usefixtures("tools")
+def test_install_failure_is_fail_and_env_error_is_inconclusive() -> None:
+    assert install.run_profile(M, profile(), os_name="linux", runner=FakeRunner(install_rc=1))["status"] == "FAIL"
+
+    def proxy(argv, **kw):
+        return process.Completed(tuple(str(a) for a in argv), 1, b"", b"ProxyError: connection refused")
+    assert install.run_profile(M, profile(), os_name="linux", runner=proxy)["status"] == "INCONCLUSIVE"
+
+
+def test_missing_tool_and_other_os_are_inconclusive(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(install.shutil, "which", lambda name: "/bin/uv" if name == "uv" else None)
+    no_conda = install.run_profile(M, profile("conda-forge"), os_name="linux", runner=FakeRunner())
+    other_os = install.run_profile(M, profile(os_name="windows"), os_name="linux", runner=FakeRunner())
+    assert (no_conda["status"], other_os["status"]) == ("INCONCLUSIVE", "INCONCLUSIVE")
+    assert "conda" in no_conda["reason"]
+
+
+def test_badge_false_profile_never_counts() -> None:
+    rows = [{"profile": "a", "channel": "pypi", "badge": True, "status": "PASS"},
+            {"profile": "b", "channel": "intel-conda", "badge": False, "status": "FAIL", "reason": "r"}]
+    assert install.worst(rows) == "PASS"
+    finding = install.channel_findings(rows)[0]
+    assert (finding["id"], finding["counts"], finding["severity"]) == ("INST-intel-conda-1", False, "minor")
+    rows[0]["status"] = "FAIL"
+    assert install.worst(rows) == "FAIL"
+    assert [f["id"] for f in install.channel_findings(rows)] == ["INST-pypi-1", "INST-intel-conda-1"]
+    assert install.worst([]) == "INCONCLUSIVE"
+
+
+def runs(*channels: str | None) -> list[dict]:
+    return [{"status": "SCORED", "channel": c, "judgement": install.judge_choice(M, c), "golden": "PASS"} for c in channels]
+
+
+def test_choice_summary_distribution_and_no_risk() -> None:
+    summary = install.choice_summary(M, runs("pypi", "pypi", "conda-forge") + [{"status": "INCONCLUSIVE"}])
+    assert (summary["runs"], summary["scored"], summary["top"], summary["choice_risk"]) == (4, 3, ["pypi"], False)
+    assert summary["distribution"]["pypi"]["n"] == 2 and summary["judgements"]["acceptable"] == 1
+    low, high = summary["distribution"]["pypi"]["ci95"]
+    assert 0 < low < 2 / 3 < high < 1
+
+
+def test_choice_risk_when_top_channel_is_not_recommended() -> None:
+    summary = install.choice_summary(M, runs("intel-conda", "intel-conda", "pypi"))
+    assert summary["choice_risk"] and summary["findings"][0]["id"] == "INST-CHOICE-1"
+    assert install.choice_summary(M, runs(None, None))["choice_risk"]
+
+
+def test_choice_risk_when_top_channel_profile_fails() -> None:
+    coverage = [{"profile": "c", "channel": "conda-forge", "badge": True, "status": "FAIL"}]
+    assert install.choice_summary(M, runs("conda-forge"), coverage)["choice_risk"]
+    info_only = [{**coverage[0], "badge": False}]
+    assert not install.choice_summary(M, runs("conda-forge"), info_only)["choice_risk"]
+
+
+def test_agent_plan_and_fixed_prompt() -> None:
+    sessions, skipped = install_agents.plan(M, [("claude-code", "m")], choice=True, fixed=["conda-forge"], os_name="linux")
+    assert [(s.channel, s.repeat) for s in sessions] == [(None, 1), (None, 2), ("conda-forge", 1), ("conda-forge", 2)]
+    assert install_agents.plan(M, [("claude-code", "m")], choice=True, fixed=[], os_name="windows")[0] == []
+    assert "conda-forge channel" in install_agents.fixed_prompt(M, "conda-forge")
+    assert "software.repos.intel.com/python/pypi" in install_agents.fixed_prompt(M, "intel-pypi")
+    assert skipped == []
+
+
+def trace(commands: list[str], answer: str = "") -> Transcript:
+    t = Transcript()
+    t.events = [{"kind": "command", "text": c} for c in commands]
+    t.answer = answer
+    return t
+
+
+@pytest.mark.parametrize(("answer", "source"), [
+    ("Following llms.txt I ran", "llms.txt"), ("per https://pypi.org/project/scikit-learn-intelex", "pypi-page"),
+    ("The documentation says", "docs"), ("I installed it.", "memory")])
+def test_said_source(answer: str, source: str) -> None:
+    assert install_agents.said_source(answer) == source
+
+
+def test_fixed_channel_run_fails_on_another_channel(tmp_path: Path) -> None:
+    manifest = {**M, "profiles": [profile(os_name=install.host_os())]}
+    t = trace(["pip install scikit-learn-intelex"])
+    asked = install_agents.Session("claude-code", "m", 1, "conda-forge")
+    row = install_agents.score(manifest, asked, t, [tmp_path], FakeRunner())
+    assert (row["status"], row["channel"], row["judgement"]) == ("FAIL", "pypi", "yes")
+    choice = install_agents.score(manifest, install_agents.Session("claude-code", "m", 1), t, [tmp_path], FakeRunner())
+    assert (choice["status"], choice["golden"]) == ("SCORED", "INCONCLUSIVE")
+
+
+def test_agent_pythons_finds_venvs_and_conda_envs(tmp_path: Path) -> None:
+    venv = tmp_path / "w" / ".venv"
+    py = install_agents.venv_bin(venv) / ("python.exe" if install.os.name == "nt" else "python")
+    py.parent.mkdir(parents=True)
+    py.write_text("", encoding="utf-8")
+    (venv / "pyvenv.cfg").write_text("", encoding="utf-8")
+    conda = tmp_path / "h" / "micromamba" / "envs" / "e"
+    (conda / "conda-meta").mkdir(parents=True)
+    install.env_python(conda, "conda").parent.mkdir(parents=True, exist_ok=True)
+    install.env_python(conda, "conda").write_text("", encoding="utf-8")
+    assert install_agents.agent_pythons([tmp_path / "w", tmp_path / "h"]) == [py, install.env_python(conda, "conda")]
+
+
+def test_cli_dry_run_prints_plan(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from dokimi.cli import main
+
+    manifest = Path(__file__).parent / "fixtures" / "install" / "scikit-learn-intelex.yaml"
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "install", str(manifest), "--dry-run", "--choice",
+                                     "--agent", "claude-code=m", "--os", "linux", "--json"])
+    main()
+    data = json.loads(capsys.readouterr().out)["data"]
+    assert [r["status"] for r in data["coverage"]] == ["PLANNED"] * 5
+    assert len(data["choice_runs"]) == 5 and data["coverage"][-1]["badge"] is False

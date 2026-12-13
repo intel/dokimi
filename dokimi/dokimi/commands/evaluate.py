@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from dokimi.cli_model_ref import add_model_flag
-from dokimi.commands import eval_coverage, eval_graph
+from dokimi.commands import eval_coverage, eval_graph, eval_install
 from dokimi.llm import ANSWER_PROVIDERS
 from dokimi.cli_types import non_negative_int
 from dokimi.defaults import (
@@ -527,6 +527,7 @@ def register(sub, positive_int):
     eval_sub = eval_p.add_subparsers(dest="eval_cmd", required=True)
     eval_coverage.register(eval_sub)
     eval_graph.register(eval_sub)
+    eval_install.register(eval_sub)
 
     score_group = eval_sub.add_parser(
         "score", help="Score answers: pointwise, pairwise, panel, checklist, grounding, ragas, reference")

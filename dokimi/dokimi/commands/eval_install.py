@@ -1,0 +1,159 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""``eval install``: install channel coverage [free], fixed-channel agent runs and agent choice [paid]."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+from typing import Any
+
+from dokimi import cli_flags, cli_output
+from dokimi.artifacts import save_artifact, stamp
+from dokimi.commands._output import exit_on_unwritable
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
+from dokimi.files import InputError
+
+
+def _agent(value: str) -> tuple[str, str]:
+    name, sep, model = value.partition("=")
+    if not sep or not name or not model:
+        raise argparse.ArgumentTypeError("expected AGENT=MODEL")
+    return name, model
+
+
+def _coverage(manifest: dict[str, Any], args: argparse.Namespace, os_name: str) -> list[dict[str, Any]]:
+    from dokimi.scorecard import install
+
+    profiles = install.select_profiles(manifest, args.profile)
+    if args.dry_run:
+        rows = [install.plan_profile(manifest, p, Path("<env>")) for p in profiles]
+        return [{k: v for k, v in r.items() if k not in ("spec", "packages")} | {"status": r.get("status", "PLANNED")}
+                for r in rows]
+    return [install.run_profile(manifest, p, os_name=os_name) for p in profiles]
+
+
+def _agents(manifest: dict[str, Any], args: argparse.Namespace, os_name: str) -> tuple[list[dict[str, Any]], list[str]]:
+    from dokimi.agent_run.adapters import Route, adapter_for
+    from dokimi.scorecard import install, install_agents
+
+    if not manifest.get("agent_choice"):
+        raise InputError("the manifest has no agent_choice block")
+    for channel in args.fixed_channel or []:
+        if install.resolve(manifest, channel)[0] is None:
+            raise InputError(f"--fixed-channel {channel}: not in install.channels and not built in")
+    sessions, skipped = install_agents.plan(manifest, args.agent, choice=args.choice, fixed=args.fixed_channel or [],
+                                            os_name=os_name)
+    if args.dry_run or not sessions:
+        return [{"agent": s.agent, "model": s.model, "repeat": s.repeat, "requested_channel": s.channel,
+                 "status": "PLANNED"} for s in sessions], skipped
+    route = Route(args.route, args.endpoint, args.key_env)
+    adapters = {name: adapter_for(name) for name, _ in args.agent}
+    out = args.out_dir.resolve()
+    return [install_agents.run_session(manifest, s, adapters[s.agent], route, out / f"session-{i:05d}")
+            for i, s in enumerate(sessions, 1)], skipped
+
+
+def _verdict(data: dict[str, Any]) -> str | None:
+    statuses = {r["status"] for r in data["coverage"] if r.get("badge", True)}
+    statuses |= {r["status"] for r in data["fixed_channel"]}
+    if "FAIL" in statuses or (data.get("choice") or {}).get("choice_risk"):
+        return "fail"
+    return None if "INCONCLUSIVE" in statuses else "pass"
+
+
+def _run(args: argparse.Namespace) -> None:
+    from dokimi.scorecard import install
+
+    paid = args.choice or bool(args.fixed_channel)
+    if paid and not args.agent:
+        raise InputError("--choice and --fixed-channel need at least one --agent AGENT=MODEL")
+    if paid and not args.dry_run and not args.out_dir:
+        raise InputError("--choice and --fixed-channel need --out-dir for transcripts")
+    if args.out_dir and args.out_dir.exists():
+        raise InputError(f"output directory already exists: {args.out_dir}")
+    manifest = install.load_manifest(args.manifest)
+    os_name = args.os or install.host_os()
+    coverage = [] if args.skip_coverage else _coverage(manifest, args, os_name)
+    runs, skipped = _agents(manifest, args, os_name) if paid else ([], [])
+    data: dict[str, Any] = {"product": manifest["product"], "os": os_name, "dry_run": args.dry_run,
+                            "coverage": coverage, "install_badge": install.worst(coverage) if coverage and not args.dry_run else None,
+                            "fixed_channel": [r for r in runs if r["requested_channel"]], "not_run": skipped,
+                            "findings": install.channel_findings(coverage)}
+    choice_runs = [r for r in runs if not r["requested_channel"]]
+    if args.choice and not args.dry_run:
+        data["choice_runs"] = choice_runs
+        data["choice"] = install.choice_summary(manifest, choice_runs, coverage)
+        data["findings"] += data["choice"]["findings"]
+    elif args.choice:
+        data["choice_runs"] = choice_runs
+    _publish(args, data)
+
+
+def _publish(args: argparse.Namespace, data: dict[str, Any]) -> None:
+    if args.out_dir:
+        args.out_dir.mkdir(parents=True, exist_ok=True)
+        target = args.out_dir / "install.json"
+        with exit_on_unwritable(target):
+            data = save_artifact("install_eval", data, target)
+    else:
+        data = stamp("install_eval", data)
+    verdict = None if data["dry_run"] else _verdict(data)
+    if args.json:
+        cli_output.emit_leaf("eval install", data, status="complete" if verdict else "partial", verdict=verdict)
+    else:
+        _print(data)
+    if verdict == "fail":
+        sys.exit(EXIT_FAILURE)
+    if verdict is None and not data["dry_run"]:
+        sys.exit(EXIT_INCONCLUSIVE)
+
+
+def _print(data: dict[str, Any]) -> None:
+    for row in data["coverage"]:
+        tag = "" if row.get("badge", True) else " (not in badge)"
+        reason = f" ({row['reason']})" if row.get("reason") else ""
+        print(f"{row['status']:12} {row['profile']} [{row['channel']}]{tag}{reason}")
+        if data["dry_run"] and row.get("command"):
+            print(f"             {row['command']}")
+    if data["install_badge"]:
+        print(f"Install badge: {data['install_badge']}")
+    for reason in data["not_run"]:
+        print(f"NOT RUN      agent sessions: {reason}")
+    planned = [r for r in (data.get("choice_runs") or []) + data["fixed_channel"] if r["status"] == "PLANNED"]
+    if planned:
+        print(f"Planned agent sessions: {len(planned)}")
+    if data.get("choice"):
+        choice = data["choice"]
+        shares = ", ".join(f"{k} {v['n']}/{choice['scored']}" for k, v in choice["distribution"].items())
+        print(f"Agent choice: {shares or 'no scored runs'}; recommended {choice['recommended']}"
+              f"{'; CHOICE-RISK' if choice['choice_risk'] else ''}")
+    for finding in data["findings"]:
+        print(f"{finding['id']}: {finding['symptom']}{'' if finding.get('counts', True) else ' (not in badge)'}")
+
+
+def register(eval_sub) -> None:
+    p = eval_sub.add_parser(
+        "install", help="Install each manifest profile through its channel; with --choice, measure agent choice",
+        description="[free] without --choice or --fixed-channel; [paid] with them. Exit 0 when every badge profile "
+                    "and fixed-channel run passes and there is no CHOICE-RISK, 1 on a failure or CHOICE-RISK, "
+                    "2 for invalid input, and 3 when evidence is inconclusive and nothing failed.")
+    p.add_argument("manifest", type=Path, help="AI-Ready scanner product manifest (YAML)")
+    p.add_argument("--profile", action="append", help="Only this profile id (repeatable)")
+    p.add_argument("--os", choices=("linux", "windows", "macos"), help="Host OS to match profiles against (default: this host)")
+    p.add_argument("--skip-coverage", action="store_true", help="Run only the agent sessions")
+    p.add_argument("--choice", action="store_true", help="[paid] Run agent_choice.prompt repeats times per agent")
+    p.add_argument("--fixed-channel", action="append", metavar="CHANNEL",
+                   help="[paid] Also ask the agent to install through this channel (repeatable)")
+    cli_flags.add(p, "coding_agent", "--agent", action="append", type=_agent,
+                  help="Agent and route model, e.g. claude-code=MODEL. Repeat for multiple pairs")
+    cli_flags.add(p, "coding_agent", "--route", choices=("litellm", "bedrock"), default="litellm",
+                  help="Model route for the agents")
+    cli_flags.add(p, "coding_agent", "--endpoint", help="Model API base URL")
+    cli_flags.add(p, "coding_agent", "--key-env", help="Environment variable holding the route credential")
+    cli_flags.add(p, "dry_run", "--dry-run", action="store_true", help="Show the install commands and agent sessions")
+    cli_flags.add(p, "output", "--out-dir", type=Path, help="New directory for install.json and transcripts")
+    cli_flags.add(p, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
+    p.set_defaults(func=_run, emits_cli_output=True, cli_kind="eval install")

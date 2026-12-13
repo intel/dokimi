@@ -88,6 +88,7 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "choice_scan": "choice_scan.v1",
     "release_check": "release_check.v1",
     "release_check_spec": "release_check_spec.v1",
+    "install_eval": "install_eval.v1",
     "ai_ready_scorecard": "ai_ready_scorecard.v1",
     "explore_runs": "explore_runs.v1",
     "guidance_reach": "guidance_reach.v1",
