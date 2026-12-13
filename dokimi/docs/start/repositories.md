@@ -54,7 +54,7 @@ guidance:
   also_scan: ["CONTRIBUTING.md"]   # docs the guidance points to for its steps
 ```
 
-For a repository that wants fewer files, list them in `globs` (for example `globs: ["**/AGENTS.md"]`) instead of, or besides, `instructions: all`.
+For a repository that wants fewer files, replace `instructions: all` with `globs` (for example `globs: ["**/AGENTS.md"]`). Keeping both only adds files: `globs` beside `instructions: all` is read together with every instruction file.
 
 List under `also_scan` the docs your guidance sends an agent to for setup, build, test or CI steps (`CONTRIBUTING.md`, `ci/README.md`). The scan checks their claims too, without counting them as guidance files, and a missing one makes the scan incomplete.
 
@@ -84,7 +84,7 @@ jobs:
 
 `scan-fail-on: fail` fails the job on a `fail` claim or an incomplete scan; without it the scan only reports. An `unresolved` claim never fails the job. A guidance-only manifest has no tasks, so the task jobs have nothing to check.
 
-Settle the claims that are not stale in `.github/dokimi/scan.toml`, next to the manifest. The scan reads `.github/dokimi/scan.toml` first and `.dokimi/scan.toml` second:
+Settle the claims that are not stale in `.github/dokimi/scan.toml`, next to the manifest. The scan reads one file: `.github/dokimi/scan.toml`, or `.dokimi/scan.toml` only when the first is absent. When both exist, the settings of `.dokimi/scan.toml` are not applied and the report warns; the files are not merged, and a broken first file does not fall back to the second:
 
 ```toml
 # a backticked name that no tracked non-doc file has is a failed claim, not unresolved_identifier
