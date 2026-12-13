@@ -137,14 +137,16 @@ def _emit_reach(payload: dict, paths: dict[str, str], cost: dict | None = None) 
     return reason
 
 
-def _probe_cost(payload: dict) -> dict:
-    """The spend of a probe: the summed cost of its scenarios, over every rep (and confirmation rep) of each. One rep
-    without a price makes it unpriced: a merged row's cost is the subtotal of its priced reps (merged_row)."""
+def _probe_cost(payload: dict, preflight: list[float | None]) -> dict:
+    """The spend of a probe: the sign-in preflight call, then the summed cost of its scenarios, over every rep (and
+    confirmation rep) of each. One call without a price makes it unpriced: a merged row's cost is the subtotal of its
+    priced reps (merged_row)."""
     from dokimi import cli_output
 
-    calls = [rep for row in payload["scenarios"] for rep in (row.get("reps") or [row])]
-    return cli_output.cost_of(spent_usd=payload["summary"]["cost_usd"], calls=len(calls),
-                              priced=all(rep.get("cost_usd") is not None for rep in calls) if calls else None)
+    costs = [*preflight, *(rep.get("cost_usd") for row in payload["scenarios"] for rep in (row.get("reps") or [row]))]
+    spent = payload["summary"]["cost_usd"]
+    return cli_output.cost_of(spent_usd=None if spent is None else spent + sum(c or 0.0 for c in preflight),
+                              calls=len(costs), priced=None not in costs if costs else None)
 
 
 def _tree_read_exit_code(exc: Exception) -> int:
@@ -254,6 +256,7 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
     _refuse_receipt_over_probe(args, out_dir)
     from dokimi import artifacts, cli_output
 
+    preflight_costs: list[float | None] = []  # the sign-in preflight is a paid call too
     try:  # the harness runs, or with --dry-run every check before the first: a runtime failure
         with cli_output.quiet_stdout() if args.json else contextlib.nullcontext():
             payload = run_reach(
@@ -262,6 +265,7 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
                 only=only, salt=args.salt, max_turns=args.max_turns, budget_usd=args.budget,
                 timeout_s=args.timeout, keep=args.keep, dry_run=args.dry_run, reps=args.reps,
                 approve_external_imports=args.approve_external_imports, confirm_surprises=args.confirm_surprises,
+                on_preflight_cost=preflight_costs.append if args.json else None,
             )
     except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no scenario run
         raise InputError(str(exc)) from exc
@@ -280,7 +284,7 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
         with cli_output.quiet_stdout():
             _print_reach_output(tree, profile, payload, out_dir, path, receipt=args.format == "receipt")
         reason = _emit_reach(artifacts.stamp("guidance_reach", payload),
-                             {"out": str(path), **_receipt_paths(args, out_dir)}, _probe_cost(payload))
+                             {"out": str(path), **_receipt_paths(args, out_dir)}, _probe_cost(payload, preflight_costs))
     else:
         _print_reach_output(tree, profile, payload, out_dir, path, receipt=args.format == "receipt")
         reason = _scenario_errors(payload)

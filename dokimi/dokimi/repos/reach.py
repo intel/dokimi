@@ -517,6 +517,7 @@ def run_reach(
     reps: int = 1,
     approve_external_imports: bool = False,
     confirm_surprises: bool = False,
+    on_preflight_cost: Callable[[float | None], None] | None = None,
 ) -> dict[str, Any]:
     """Run every scenario ``reps`` times and return the guidance_reach.v1 payload (unsaved); a cell's class is the
     majority of its reps (reach_reps). With ``approve_external_imports`` each scenario's config directory approves
@@ -546,7 +547,8 @@ def run_reach(
             profile.check_config_values(host_config_values(base / "cfg-version"))
             return dry_run_plan(files, planned(probed, profile, model, kinds, only, bin_path, max_turns, budget_usd,
                                                shadows), reps, confirm_surprises)
-        version = checked_version(profile, profile.env(base / "cfg-version"), model, bin_path, timeout_s, config_dir=base / "cfg-version", cwd=workspace)
+        version = checked_version(profile, profile.env(base / "cfg-version"), model, bin_path, timeout_s, config_dir=base / "cfg-version", cwd=workspace,
+                                  on_preflight_cost=on_preflight_cost)
         trace_dir = out_dir / "traces"
         trace_dir.mkdir(parents=True, exist_ok=True)
         clear_old_traces(trace_dir)

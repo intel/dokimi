@@ -83,10 +83,12 @@ def reach_run(monkeypatch):
     """run_reach, save_reach and the matrix are fixed: the payload the run returns, the saved path; no harness starts."""
     import dokimi.repos.reach as reach
 
-    state: dict[str, Any] = {"payload": _probe_payload(), "raise": None, "calls": 0}
+    state: dict[str, Any] = {"payload": _probe_payload(), "raise": None, "calls": 0, "preflight": []}
 
-    def fake_run(**_kwargs):
+    def fake_run(*, on_preflight_cost=None, **_kwargs):
         state["calls"] += 1
+        for cost in state["preflight"]:  # the sign-in preflight call, as checked_version reports it
+            on_preflight_cost(cost)
         if state["raise"] is not None:
             raise state["raise"]
         return state["payload"]
@@ -126,6 +128,40 @@ def test_reach_run_json_cost_counts_every_rep_of_a_scenario(monkeypatch, capsys,
     assert code == 0
     assert doc["cost"]["spent_usd"] == pytest.approx(0.04) and doc["cost"]["calls"] == 3
     assert doc["cost"]["priced"] is True
+
+
+@pytest.mark.parametrize("preflight, spent, priced", [(0.005, 0.045, True), (None, 0.04, False)])
+def test_reach_run_json_cost_counts_the_sign_in_preflight_call(monkeypatch, capsys, tmp_path, reach_run, preflight,
+                                                               spent, priced):
+    reach_run["preflight"] = [preflight]
+    code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--out-dir", str(tmp_path / "o"), "--json"))
+
+    assert code == 0 and doc["cost"]["calls"] == 3 and doc["cost"]["priced"] is priced
+    assert doc["cost"]["spent_usd"] == pytest.approx(spent)
+
+
+def test_run_reach_hands_the_preflight_cost_callback_to_the_sign_in_check(monkeypatch, tmp_path):
+    import dokimi.repos.reach as reach
+    from dokimi.repos import WorkTree, load_manifest
+    from dokimi.repos.harness_profile import load_profile
+
+    seen: list = []
+
+    class Stop(Exception):
+        pass
+
+    def fake_checked_version(*_args, on_preflight_cost=None, **_kwargs):
+        seen.append(on_preflight_cost)
+        raise Stop
+
+    monkeypatch.setattr(reach, "checked_version", fake_checked_version)
+    tree = WorkTree(_repo(tmp_path))
+    (tmp_path / "work").mkdir()
+    with pytest.raises(Stop):
+        reach.run_reach(tree=tree, manifest=load_manifest(tree, "evals/repo-eval.yaml"), model="m",
+                        profile=load_profile(_profile(tmp_path)), out_dir=tmp_path / "out",
+                        work_dir=tmp_path / "work", salt="s", on_preflight_cost=print)
+    assert seen == [print]
 
 
 def test_reach_run_json_one_unpriced_rep_makes_the_cost_unpriced(monkeypatch, capsys, tmp_path, reach_run):
