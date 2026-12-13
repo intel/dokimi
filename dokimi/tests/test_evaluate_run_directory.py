@@ -714,3 +714,38 @@ def test_baseline_reads_no_listed_eval_of_its_id_out_of_its_run_directory(offlin
 
     assert exit_.value.code == 2
     assert "which has 2 eval artifacts under the runs root" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["evaluate", "run", "reps", "batch", "force"])
+def test_a_cached_question_set_is_the_suite_the_run_answers(offline, monkeypatch, command):
+    """A run whose output directory holds an earlier run's questions/<key>.json answers that file ahead of the
+    golden set (EvaluationPipeline._questions_step, unless --force): the suite's hash takes its content and its
+    reason names it; with --force the run answers the golden set, whose suite it is."""
+    key = "lib" if command == "evaluate" else "first"
+    out = {"reps": "work_run1", "batch": f"work/{key}_final"}.get(command, "work")
+    cached = offline / out / "questions" / f"{key}.json"
+    cached.parent.mkdir(parents=True)
+    (offline / "g").mkdir()
+    (offline / "g" / f"{key}_golden.json").write_text(json.dumps({"product": key, "questions": list(TWO)}),
+                                                     encoding="utf-8")
+    hashes = []
+    for run, question in (("one", "How do I parallelize a loop?"), ("two", "How do I parallelize a loop?"),
+                          ("three", "How do I reduce a loop?")):
+        cached.write_text(json.dumps({"product": key, "questions": [{**TWO[0], "question": question}, TWO[1]]}),
+                          encoding="utf-8")
+        monkeypatch.setenv("DOKIMI_RUN_ID", run)
+        if command == "evaluate":
+            _main(monkeypatch, "evaluate", "--product", "lib", "--description", "d", "--out-dir", "work",
+                  "--questions-root", "g")
+        else:
+            _benchmark(monkeypatch, "batch" if command == "batch" else "run",
+                       *(("--libraries", key) if command == "batch" else ("--library", key)), "--out-dir", "work",
+                       "--questions-root", "g", *{"reps": ("--reps", "2"), "force": ("--force",)}.get(command, ()))
+        suite = _ended(offline / "runs" / run)[1]["suites"][0]
+        hashes.append(suite["hash"])
+    if command == "force":
+        assert hashes[0] == hashes[1] == hashes[2]
+        assert suite["reasons"] == [f"questions from {Path('g') / f'{key}_golden.json'}"]
+    else:
+        assert hashes[0] == hashes[1] != hashes[2]
+        assert suite["reasons"] == [f"questions from {Path(out) / 'questions' / f'{key}.json'}"]

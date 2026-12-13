@@ -469,11 +469,13 @@ def _benchmark_run(args: argparse.Namespace, targets: list, reps: int = 1) -> It
         yield PipelineRun(run, model=model)
 
 
-def _target(entry, args: argparse.Namespace, questions_from=None, questions_file=None):
-    from dokimi.commands.pipeline_run import Target, golden_set
+def _target(entry, args: argparse.Namespace, out_dir, questions_from=None, questions_file=None):
+    """The target of ``entry``, whose first pass writes to ``out_dir``: its suite is the file that pass answers."""
+    from dokimi.commands.pipeline_run import Target, cached_set, golden_set
 
-    if questions_from is None and (golden := golden_set(getattr(args, "questions_root", None), entry.key)):
-        questions_from, questions_file = str(golden), golden  # the run answers it: its suite is that file
+    if questions_from is None and (found := cached_set(out_dir, entry.key, getattr(args, "force_regen", False))
+                                   or golden_set(getattr(args, "questions_root", None), entry.key)):
+        questions_from, questions_file = str(found), found
     return Target(entry.key, _resolved_benchmark_plan(entry, args)["doc_source"], questions_from, questions_file)
 
 
@@ -521,7 +523,7 @@ def cmd_benchmark_run(args: argparse.Namespace) -> None:
     for where in [output_dir, *(f"{output_dir}_run{i}" for i in range(1, n_runs + 1) if n_runs > 1)]:
         refuse_out_dir_in_a_run(where, getattr(args, "run_name", None))
 
-    target = _target(entry, args, questions_from, questions_file)
+    target = _target(entry, args, output_dir if n_runs == 1 else f"{output_dir}_run1", questions_from, questions_file)
     for refused in _source_problems([target]).values():
         raise refused
     with _benchmark_run(args, [target], reps=n_runs) as cells:
@@ -598,7 +600,8 @@ def cmd_benchmark_batch(args: argparse.Namespace) -> None:
                                 getattr(args, "run_name", None))
 
     print(f"Batch run: {len(entries)} libraries → {args.output_dir}")
-    targets = [_target(entry, args) for entry in entries]
+    targets = [_target(entry, args, Path(args.output_dir) / f"{entry.key}{DEFAULT_RESULTS_SUFFIX}")
+               for entry in entries]
     problems = _source_problems(targets)
     with _benchmark_run(args, targets) as cells:
         results, failed = _run_entries(entries, args, registry, cells, problems)
