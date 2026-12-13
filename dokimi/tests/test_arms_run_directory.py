@@ -309,6 +309,18 @@ def test_a_matrix_run_lands_in_one_directory(calls, tmp_path, monkeypatch):
     assert (tmp_path / "rollup.md").is_file()
 
 
+def test_a_judged_matrix_runs_plan_names_its_grader(calls, tmp_path, monkeypatch):
+    """A judged matrix-run's plan names its judge as the grader, as an arms run's does, so an unjudged
+    matrix result does not match the plan of a judged one."""
+    _run(monkeypatch, *_matrix("--out-dir", "u"))
+    _run(monkeypatch, *_matrix("--out-dir", "j", *_fake_judge(monkeypatch)))
+
+    plans = [load_artifact("plan", tmp_path / d / "plan.v1.json") for d in ("u", "j")]
+    assert [p["grader"]["id"] for p in plans] == ["unjudged", "judge:openai/gpt-4o"]
+    digests = [load_artifact("result", tmp_path / d / "result.v1.json")["plan_digest"] for d in ("u", "j")]
+    assert digests[0] != digests[1]
+
+
 @pytest.mark.parametrize("change", [("--plugins", "plugin:truncate:800"), ("--model", "anthropic/m")],
                          ids=["plugins", "provider"])
 def test_an_arms_runs_plugins_and_provider_are_in_the_plan(change, calls, tmp_path, monkeypatch):
