@@ -105,7 +105,8 @@ To attach a more specific cause, add an observation with `agent_evidence`
 with `tasks`, `verdict` and an optional exact `reason`. The result counts the
 selected task sessions and uses up to three available transcripts. A `PASS`
 selector on a fixed or verified observation requires evidence for every selected
-task and a pass from every selected session. An earlier open finding stays open
+task and a pass from every selected session. Ambiguous archived repeat slots
+cannot verify a finding. An earlier open finding stays open
 while re-test evidence is pending.
 
 `--issue-drafts` writes local issue titles and bodies for open blockers and major

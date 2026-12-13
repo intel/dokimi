@@ -10,6 +10,7 @@ import pytest
 
 from dokimi import cli_flags, process
 from dokimi.agent_run.adapters import Route
+from dokimi.agent_run.replay import replay
 from dokimi.agent_run.runner import Agent, Run
 from dokimi.artifacts import load_artifact, save_artifact
 from dokimi.cli import parse_args
@@ -660,6 +661,30 @@ def test_authored_choice_enrichment_keeps_pending_retest_cells(still_failing, tm
     assert pending["status"] == "open" and not pending["observed"]
     [verified] = findings(context, passed, enriched)["findings"]
     assert verified["status"] == "verified"
+
+
+def test_ambiguous_archive_slot_cannot_verify_an_agent_finding(tmp_path):
+    r2 = tmp_path / "axpilot" / "r2"
+    r2.mkdir(parents=True)
+    (r2 / "tasks.json").write_text(json.dumps({"skx-fit": {"group": "Core"}}))
+    raw = {"task": "skx-fit", "agent": "claude", "arm": "base", "pts": 90, "wall": 1,
+           "cost": 0.02, "tok": 17, "ok_c": True, "ok_i": True, "run": "run1"}
+    (r2 / "scored2.json").write_text(json.dumps([raw, {**raw, "wall": 2}, {**raw, "run": "run2"}]))
+    data = replay(tmp_path, "sklearnex")
+    ambiguous = next(row for row in data["sessions"] if row["repeat"] == 3)
+    assert ambiguous["repeat_identity"] == "ambiguous"
+    context = {**_observations(), "profile": data["profile"]}
+    record = tmp_path / "run.json"
+    save_artifact("agent_run", data, record)
+    actual = {key: value for key, value in ambiguous.items() if key not in {"archived_repeat", "repeat_identity"}}
+    [finding] = with_recorded_findings(
+        context, "agent_run", {**data, "sessions": [{**actual, "verdict": "FAIL"}]}, record, None,
+    )["findings"]
+    assert recorded_verdict(finding, context, data) == "INCONCLUSIVE"
+    closure = _observation(status="verified", agent_evidence={"tasks": [ambiguous["task"]], "verdict": "PASS"})
+    with pytest.raises(InputError, match="unambiguous repeat evidence"):
+        with_agent_evidence({**context, "findings": [closure]}, data, record)
+    assert recorded_verdict(finding, context, {**data, "sessions": [actual]}) == "PASS"
 
 
 def test_wrong_web_answer_links_to_cited_pages_and_current_content(tmp_path):

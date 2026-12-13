@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
+from dokimi.agent_run.scoring import has_repeat_identity
 from dokimi.files import InputError
 
 from .choice import WEIGHTS
@@ -408,6 +409,8 @@ def _matching_cells(finding: dict, context: dict, data: dict) -> dict[str, bool 
 
 
 def _agent_verdict(row: dict, selector: dict) -> bool | None:
+    if not has_repeat_identity(row):
+        return None
     if selector["check"].startswith("inconclusive"):
         return row["verdict"] != "INCONCLUSIVE"
     if row["verdict"] == "PASS":

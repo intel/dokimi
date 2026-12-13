@@ -14,6 +14,7 @@ from shlex import join
 from typing import Any
 from urllib.parse import quote
 
+from dokimi.agent_run.scoring import has_repeat_identity
 from dokimi.files import InputError
 
 ACTION_LEVELS = (1, 1, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6)
@@ -83,11 +84,13 @@ def _observe_agent_rows(row: dict, sessions: list[dict], profile: str, record: P
     if verdict == "INCONCLUSIVE" and row["type"] not in UNSCORED:
         raise InputError("inconclusive agent evidence belongs to harness or environment findings")
     planned = [session for session in sessions if session["task"] in tasks]
+    closed = row["status"] in CLOSED
+    if closed and any(not has_repeat_identity(session) for session in planned):
+        raise InputError("closing an agent finding requires unambiguous repeat evidence")
     matched = [session for session in planned if session["verdict"] == verdict and
                ("reason" not in selector or session.get("reason") == selector["reason"])]
     if not matched:
         raise InputError("no agent sessions match the finding's evidence selector")
-    closed = row["status"] in CLOSED
     if closed and set(tasks) != {session["task"] for session in planned}:
         raise InputError("closing an agent finding requires evidence for every selected task")
     if (verdict == "PASS") != closed or (closed and len(matched) != len(planned)):
