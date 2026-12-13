@@ -555,8 +555,7 @@ class Scan:
             else:
                 more = f"; none of the {splits} splits of ref and path is in the tree" if splits > 1 and not found else ""
                 why = f"resolves to {path}" if found else f"{path} does not exist"
-                self.add(file, line, "link", target, "ok" if found else "fail", why + more, ctx,
-                         reaches=path if found else "")
+                self.add(file, line, "link", target, "ok" if found else "fail", why + more, ctx, reaches=path)
 
     def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None) -> None:
         from . import adapters

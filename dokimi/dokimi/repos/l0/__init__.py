@@ -190,15 +190,13 @@ def _referenced_unscanned(claims: list[dict[str, Any]], files: list[str], scan: 
             scanned.add(scan.tree.resolve(f))
         except SourceError:
             continue
-    reached = {(c.file, c.line, c.claim): c.reaches for c in scan.claims if c.kind == "link" and c.reaches}
+    reached = {(c.file, c.line, c.claim): c.reaches for c in scan.claims if c.kind == "link"}
     named: dict[str, list[tuple[str, int]]] = {}
     for c in claims:
         # mutation-ok[drop-clause]: no other claim's `why` is a tracked path; the clauses state the rule
         if c["source"] != "framework" or c.get("kind") not in ("path", "link") or c["status"] != "ok":
             continue
-        path = reached.get((c["file"], c["line"], c["claim"]), "") if c["kind"] == "link" else c["why"]
-        if not path:
-            continue
+        path = reached[(c["file"], c["line"], c["claim"])] if c["kind"] == "link" else c["why"]
         try:  # the file the claim reaches through a link, as a checkout has it; a link to a directory is no doc
             target = scan.tree.resolve(path)
         except SourceError:
