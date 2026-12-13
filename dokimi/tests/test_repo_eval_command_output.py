@@ -313,6 +313,28 @@ def test_a_null_grade_reaching_score_max_shows_its_diagnostics(tmp_path):
     assert "ERROR: unexpected null score" in summary
 
 
+@pytest.mark.parametrize(
+    ("stage", "problem", "log"),
+    [
+        ("oracle", "oracle exited 3; see /check/build__oracle/oracle.log", "oracle.err"),
+        ("oracle", "oracle timed out; see /check/build__oracle/oracle.log", "oracle.err"),
+        ("null", "null: grader failure (grade exited 2); see /check/build__null/grade.log", "grade.err"),
+    ],
+    ids=["oracle-exited", "oracle-timed-out", "null-grader-failure"],
+)
+def test_a_stage_that_could_not_run_shows_its_stderr(tmp_path, stage, problem, log):
+    check = tmp_path / "runner" / "repo-check" / "check"
+    grade_dir = check / f"build__{stage}"
+    grade_dir.mkdir(parents=True)
+    (grade_dir / log).write_text("ERROR: the stage could not run\n", encoding="utf-8")
+    _check_report(check, [problem])
+
+    result, summary, _ = _run(tmp_path)
+
+    assert f"::group::build__{stage}: {log} (stderr, last 1 lines)" in result.stdout
+    assert f"`build__{stage}` failed at `{log}`: ERROR: the stage could not run" in summary
+
+
 @pytest.mark.parametrize("null_problem", [False, True], ids=["flaky-only", "also-broken"])
 def test_the_repeated_oracle_shows_diagnostics_when_its_verdict_differs(tmp_path, null_problem):
     check = tmp_path / "runner" / "repo-check" / "check"
