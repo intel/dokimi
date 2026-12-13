@@ -235,6 +235,30 @@ def test_ground_checks_git_and_skips_examples_and_remote_by_default(store, tmp_p
     ]
 
 
+def _tracked_repo(tmp_path, *names):
+    repo = tmp_path / "repo"
+    (repo / "docs").mkdir(parents=True)
+    _git(repo, "init")
+    for name in names:
+        (repo / name).touch()
+    _git(repo, "add", *names)
+    _git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
+         "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+    return repo
+
+
+@pytest.mark.parametrize("prose", [
+    "Setup lives in repo:docs/setup.md: run it.", "See repo:docs/setup.md; it is current.",
+    "Is it repo:docs/setup.md?", "Read repo:docs/setup.md!", "The file \"repo:docs/setup.md\" is current.",
+    "The file 'repo:docs/setup.md' is current.",
+])
+def test_ground_a_tracked_path_before_prose_punctuation_is_live(store, tmp_path, prose):
+    repo = _tracked_repo(tmp_path, "docs/setup.md")
+    (store / "router.md").write_text(prose + "\n", encoding="utf-8")
+    checks = _cli("ground", store, "--repo", repo)["data"]["notes"]["router.md"]["references"]
+    assert [(check["target"], check["verdict"]) for check in checks] == [("docs/setup.md", "live")]
+
+
 def test_ground_online_deduplicates_and_distinguishes_state_and_visibility(store, monkeypatch):
     (store / "router.md").write_text(
         "[PR](https://github.com/owner/repo/pull/1?tab=files#discussion_r9 \"Review\") is open.\n"

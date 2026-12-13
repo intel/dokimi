@@ -82,7 +82,7 @@ def _reference(match: re.Match[str], line: str) -> Reference:
     if target := match["angle_file"]:
         return Reference("file", decode_link_destination(target))
     if target := match["file"]:
-        return Reference("file", target.rstrip(",."))
+        return Reference("file", target.rstrip(",.;:!?\"'"))
     if sha := match["sha"]:
         return Reference("commit", sha.lower())
     endpoint = "pulls" if match["endpoint"] == "pull" else "issues"
