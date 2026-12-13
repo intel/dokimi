@@ -38,13 +38,20 @@ PARTIAL_NAME = "answers.partial.json"
 
 @dataclass(frozen=True)
 class Target:
-    """One target the run evaluates: its key (the plan's task), doc source and the question source given, and the
-    file that source resolves to, whose content its suite's hash takes."""
+    """One target the run evaluates: its key (the plan's task), doc source and the question source given, the
+    file that source resolves to, whose content its suite's hash takes, and the library id given for the source
+    (``--context7-id``), which makes it another subject."""
 
     key: str
     doc_source: str
     questions: str | None = None
     questions_file: Path | None = None
+    library_id: str | None = None
+
+    @property
+    def subject(self) -> str:
+        """The plan's subject id: the doc source, with ``;id=`` of the library given, as an ``mcp:`` source has."""
+        return f"{self.doc_source};id={self.library_id}" if self.library_id else self.doc_source
 
 
 def golden_set(questions_root: str | Path | None, key: str) -> Path | None:
@@ -149,7 +156,7 @@ def plan(targets: list[Target], *, model: str, judge: str, reps: int = 1) -> dic
              for arm in (BASELINE_ARM, DOCS_ARM)]
     return {
         "subjects": [{"id": source, "kind": "doc_source", "sha": None, "fingerprint": None}
-                     for source in dict.fromkeys(t.doc_source for t in targets if _named(t.doc_source))],
+                     for source in dict.fromkeys(t.subject for t in targets if _named(t.doc_source))],
         "suites": [{"id": t.key, "hash": _source_digest(t), "reasons": [_reason(t)]} for t in targets],
         "models": [model],
         "harnesses": ["pipeline"],

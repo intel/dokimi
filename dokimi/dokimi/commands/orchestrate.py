@@ -104,7 +104,8 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
     questions = (pipeline_run.cached_set(args.output_dir, args.product, force=False)
                  or (getattr(pipeline, "custom_questions_path", None) if args.custom_questions or golden else None))
     target = pipeline_run.Target(args.product, getattr(args, "doc_source", "context7"),
-                                 str(questions) if questions else None, questions)
+                                 str(questions) if questions else None, questions,
+                                 library_id=getattr(args, "context7_id", None))
     with open_run(runs_root().path, name=getattr(args, "run_name", None)) as run:
         print(f"Run directory: {run.path}")
         model = f"{args.provider}/{args.model}"  # as the judge: one model on two providers is two cells

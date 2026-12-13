@@ -452,6 +452,20 @@ def test_one_model_on_two_providers_is_two_plans(offline, monkeypatch, command):
     assert {c["cell_id"] for c in plans[0]["cells"]}.isdisjoint(c["cell_id"] for c in plans[1]["cells"])
 
 
+def test_the_context7_library_given_is_the_plans_subject(offline, monkeypatch):
+    """`evaluate --context7-id`: the library the run retrieves from is its subject, so two libraries are two
+    plans, and a run without the flag keeps the bare source."""
+    subjects, digests = [], set()
+    for name, extra in (("a", ("--context7-id", "/docs/a")), ("b", ("--context7-id", "/docs/b")), ("none", ())):
+        monkeypatch.setenv("DOKIMI_RUN_ID", f"lib-{name}")
+        _evaluate(monkeypatch, "--out-dir", name, *extra)
+        _, plan, result = _ended(offline / "runs" / f"lib-{name}")
+        subjects.append([s["id"] for s in plan["subjects"]])
+        digests.add(result["plan_digest"])
+    assert subjects == [["context7;id=/docs/a"], ["context7;id=/docs/b"], ["context7"]]
+    assert len(digests) == 3
+
+
 @pytest.mark.parametrize("command", ["evaluate", "benchmark"])
 def test_the_run_keeps_what_its_pipeline_wrote_not_a_later_writers_file(offline, monkeypatch, command):
     """Another process writing the same output directory replaces the eval after this run's pipeline returned,
