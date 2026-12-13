@@ -290,3 +290,30 @@ def test_a_usage_exit_from_a_leaf_body_reaches_cli_main_without_a_document(monke
         novelty_cmd.run_paid_leaf(args, "content novelty probe", refused)
     assert exc.value.code == EXIT_USAGE
     assert capsys.readouterr().out == ""
+
+
+def test_probe_text_stopped_by_the_cap_in_a_wording_call_exits_3_and_keeps_the_probes(tmp_path, monkeypatch, capsys,
+                                                                                    skill, stub_models):
+    atoms = _atoms_file(tmp_path, monkeypatch, capsys, skill)
+
+    def capped(*_a, **_k):
+        raise SpendCapReached("the spend cap was reached", reason="spend_cap")
+
+    monkeypatch.setattr(probes_mod, "_generate", capped)
+    args = build_parser().parse_args(["content", "novelty", "probe", "--artifact", f"skill:{skill}",
+                                      "--atoms", atoms, "--model", "model-a", "--judge-model", "judge-m",
+                                      "--out", str(tmp_path / "probes.json"), "--max-usd", "1"])
+    with pytest.raises(SystemExit) as exc:
+        args.func(args)
+
+    assert exc.value.code == 3
+    assert (tmp_path / "probes.partial.json").is_file() and not (tmp_path / "probes.json").exists()
+
+
+def test_atoms_text_refuses_an_unwritable_out_before_the_first_call(tmp_path, skill, no_model):
+    from dokimi.files import InputError
+
+    args = build_parser().parse_args(["content", "novelty", "atoms", "--artifact", f"skill:{skill}",
+                                      "--extract-model", "extractor-m", "--out", str(tmp_path)])  # a directory
+    with pytest.raises(InputError):
+        args.func(args)
