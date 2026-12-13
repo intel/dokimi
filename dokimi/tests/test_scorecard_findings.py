@@ -50,6 +50,18 @@ def test_report_groups_unique_sessions_and_keeps_three_links():
     assert row["trend"] == "new" and row["level"] == 1
 
 
+def test_agent_closure_requires_evidence_for_each_selected_task(tmp_path):
+    fit = {"task": "fit", "agent": "codex", "model": "model", "arm": "base", "repeat": 1, "verdict": "PASS"}
+    observation = _observation(status="verified", agent_evidence={"tasks": ["fit", "predict"], "verdict": "PASS"})
+    context = _observations(observation)
+    path = tmp_path / "agent-run.json"
+    with pytest.raises(InputError, match="every selected task"):
+        with_agent_evidence(context, {"sessions": [fit]}, path)
+    annotated = with_agent_evidence(context, {"sessions": [fit, {**fit, "task": "predict"}]}, path)
+    [row] = compile_findings(annotated)["findings"]
+    assert row["status"] == "verified" and row["scope"]["total"] == 2
+
+
 @pytest.mark.parametrize(("selector", "option"), [
     ({"kind": "agent_run", "task": "fit", "arm": "base", "check": "false_success"}, "--tasks"),
     ({"kind": "choice_scan", "question": "install", "mode": "training", "check": "recall"}, "--answer-key"),

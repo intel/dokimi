@@ -88,6 +88,8 @@ def _observe_agent_rows(row: dict, sessions: list[dict], profile: str, record: P
     if not matched:
         raise InputError("no agent sessions match the finding's evidence selector")
     closed = row["status"] in CLOSED
+    if closed and set(tasks) != {session["task"] for session in planned}:
+        raise InputError("closing an agent finding requires evidence for every selected task")
     if (verdict == "PASS") != closed or (closed and len(matched) != len(planned)):
         raise InputError("closing an agent finding requires passing evidence for every selected session")
     scope = {"sessions": [] if closed else [_session_key(session) for session in matched], "total": len(planned),
