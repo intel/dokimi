@@ -29,7 +29,7 @@ def test_wilson_interval_matches_reference(k, n, expected):
 
 
 def test_wilson_interval_empty_and_invalid():
-    assert wilson_interval(0, 0) == (None, None)
+    assert wilson_interval(0, 0) == (0.0, 1.0)  # no trial bounds nothing (#229 P3-1)
     with pytest.raises(ValueError):
         wilson_interval(3, 2)
 

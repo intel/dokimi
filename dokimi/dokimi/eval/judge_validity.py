@@ -89,9 +89,7 @@ def _accuracy_ci(values: Sequence[float]) -> Tuple[float, float]:
     slightly wider than the data needs, never narrower.
     """
     n = len(values)
-    if not n:
-        return (0.0, 0.0)
-    return wilson(sum(values) / n, n)
+    return wilson(sum(values) / n if n else 0.0, n)
 
 
 #: Search ceiling for `_pairs_for_resolution`; reaching it means "far more pairs
