@@ -143,6 +143,7 @@ PAID_PATHS = {
     ("eval", "judge", "validate"),
     ("eval", "judge", "wording"),
     ("eval", "graph"),
+    ("eval", "install"),
     ("eval", "judge", "agreement"),
     ("eval", "redteam"),
     ("eval", "skill-coverage"),
