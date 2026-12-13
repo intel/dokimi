@@ -1,0 +1,377 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Synthetic memory stores exercise the checked Dream lifecycle through the CLI."""
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from dokimi import artifacts
+from dokimi.llm import LLM, Reply
+from dokimi.llm_turn import ToolCall
+from dokimi.metrics.usage import UsageRecord
+from tests.cli_inprocess import run_main
+
+MODEL = "anthropic/claude-opus-4-6"
+USAGE = UsageRecord(n_calls=1, prompt_tokens=120, completion_tokens=20, cost_usd=0.02)
+TOPIC = b"---\nname: Router\ndescription: Router details\ntype: project\n---\nUse teal for fallback.\r\n"
+INDEX = b"# Memory\n- [Router](router.md)\n"
+ARCHIVED_INDEX = "# Memory\n- [Router](archive/router.md)\n"
+OPERATIONS = [
+    {"op": "archive", "path": "router.md", "reason": "Retire the active entry."},
+    {"op": "write", "path": "MEMORY.md", "reason": "Update links.", "text": ARCHIVED_INDEX},
+]
+CASES = [{"case": "channel", "prompt": "Which channel should I use? Output it in uppercase.",
+          "expected_fact": "teal", "expected_output": "TEAL"}]
+
+
+def _cli(command, *args, code=0, use_json=True):
+    argv = ["memory", command, *map(str, args)]
+    result = run_main([*argv, "--json"] if use_json else argv)
+    assert result.returncode == code, (result.stdout, result.stderr)
+    if not use_json:
+        return result
+    doc = json.loads(result.stdout)
+    assert doc["kind"] == f"memory {command}"
+    assert not artifacts.schema_errors("cli_output.v1", doc)
+    return doc
+
+
+def _json(path, document):
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def sample(tmp_path):
+    current = tmp_path / "memory"
+    current.mkdir()
+    (current / "MEMORY.md").write_bytes(INDEX)
+    (current / "router.md").write_bytes(TOPIC)
+    (current / "defaults.md").write_bytes(TOPIC.replace(b"Router", b"Defaults"))
+    (current / "meta.txt").write_bytes(b"preserve this\n")
+    base = tmp_path / "old"
+    base.mkdir()
+    (base / "MEMORY.md").write_bytes(b"# Memory\n")
+    (base / "router.md").write_bytes(TOPIC)
+    (base / "defaults.md").write_bytes((current / "defaults.md").read_bytes())
+    event = _json(tmp_path / "event.json", {"note": "Retire router, but keep its details.", "scope": ["defaults.md"]})
+    return current, base, event
+
+
+def _reply(monkeypatch, operations):
+    inputs = []
+
+    def chat(self, messages, **opts):
+        inputs.append(json.loads(messages[-1]["content"]))
+        return Reply(json.dumps({"operations": operations}), USAGE, model_id="pinned-dream")
+
+    monkeypatch.setattr(LLM, "chat", chat)
+    return inputs
+
+
+def _dream(current, out, *opts, **kwargs):
+    return _cli("dream", current, "--out", out, "--model", MODEL, *opts, **kwargs)
+
+
+def test_import_formats_and_private_output(sample, tmp_path):
+    current, _, _ = sample
+    dest = tmp_path / "snapshot.json"
+    first = _cli("ingest", "claude-code", current, "--out", dest)
+    again = tmp_path / "again.json"
+    second = _cli("ingest", "claude-code", current, "--out", again)
+    assert first["data"]["sha256"] == second["data"]["sha256"]
+    assert dest.read_bytes() == again.read_bytes()
+    if os.name != "nt":
+        assert dest.stat().st_mode & 0o777 == 0o600
+    _cli("ingest", "claude-code", current, "--out", dest, code=2)
+    _cli("ingest", "claude-code", current, "--out", current / "no.json", code=2)
+
+    work = tmp_path / "workspace"
+    daily = work / "memory"
+    daily.mkdir(parents=True)
+    (work / "MEMORY.md").write_bytes(INDEX)
+    (work / "agents.md").write_bytes(b"not imported\n")
+    (daily / "2026-12-13.md").write_bytes(TOPIC)
+    (daily / "not-a-date.md").write_bytes(b"not imported\n")
+    claw = tmp_path / "claw.json"
+    _cli("ingest", "openclaw", work, "--out", claw, use_json=False)
+    assert sorted(artifacts.load_artifact("memory_snapshot", claw)["snapshot"]["notes"]) == [
+        "MEMORY.md", "memory/2026-12-13.md"
+    ]
+    blocks = _json(tmp_path / "blocks.json", [{"id": "abc-123", "label": "channel", "value": "teal"}])
+    letta = tmp_path / "letta.json"
+    _cli("ingest", "letta", blocks, "--out", letta)
+    assert artifacts.load_artifact("memory_snapshot", letta)["snapshot"]["notes"] == {"blocks/abc-123.md": "# channel\n\nteal"}
+    _dream(current, tmp_path / "never.json", "--previous", letta, code=2)
+
+
+@pytest.mark.parametrize("blocks", [{}, [1], [{"id": "../escape", "label": "x", "value": "x"}],
+                                    [{"id": "dup", "label": "x", "value": "v"}] * 2])
+def test_bad_letta_exports(blocks, tmp_path):
+    source = _json(tmp_path / "blocks.json", blocks)
+    _cli("ingest", "letta", source, "--out", tmp_path / "not-written.json", code=2)
+
+
+def test_checked_dream_apply_rollback_and_drift(sample, tmp_path, monkeypatch):
+    current, base, event = sample
+    (base / "router.md").write_bytes(b"Old router.\n")
+    origin = tmp_path / "session-origin"
+    log = _json(tmp_path / "log.jsonl", {"type": "attachment", "uuid": "synthetic", "attachment": {
+        "type": "nested_memory", "path": str(origin / "router.md"), "content": "DO NOT SEND LOG TEXT",
+    }})
+    protect = _json(tmp_path / "protect.json", ["defaults.md"])
+    before = {file.name: file.read_bytes() for file in current.iterdir()}
+    inputs = _reply(monkeypatch, OPERATIONS)
+    baseline = tmp_path / "base.json"
+    _cli("ingest", "claude-code", base, "--out", baseline)
+    out = tmp_path / "plan.json"
+    result = _dream(current, out, "--previous", baseline, "--event", event, "--protect", protect,
+                    "--log", log, "--memory-root", origin, "--min-index-growth-bytes", 1)
+    assert list(inputs[0]["notes"]) == ["MEMORY.md", "defaults.md", "router.md"]
+    assert "DO NOT SEND" not in json.dumps(inputs)
+    assert result["data"]["brief"]["mode"] == "scoped"
+    assert result["data"]["protected_paths"] == ["defaults.md", "router.md"]
+    assert result["data"]["report"]["protected"]["router.md"]["status"] == "relocated"
+    assert "archive/router.md" in result["data"]["patch"]
+    assert result["cost"]["calls"] == 1
+    assert before == {file.name: file.read_bytes() for file in current.iterdir()}
+    (current / "router.md").write_bytes(b"Concurrent change\n")
+    assert not _cli("apply", current, out, code=1)["data"]["changed"]
+    assert (current / "router.md").read_bytes() == b"Concurrent change\n"
+    (current / "router.md").write_bytes(TOPIC)
+    assert _cli("apply", current, out)["data"]["changed"]
+    assert not _cli("apply", current, out)["data"]["changed"]
+    assert (current / "archive" / "router.md").read_bytes() == TOPIC
+    assert (current / "MEMORY.md").read_text(encoding="utf-8") == ARCHIVED_INDEX
+    assert (current / "meta.txt").read_bytes() == before["meta.txt"]
+    assert "Rolled back" in _cli("rollback", current, out, use_json=False).stdout
+    assert not _cli("rollback", current, out)["data"]["changed"]
+    assert before == {file.name: file.read_bytes() for file in current.iterdir() if file.is_file()}
+
+
+def test_dream_skip_preview_and_bad_inputs(sample, tmp_path, monkeypatch):
+    current, base, event = sample
+    inputs = _reply(monkeypatch, [])
+    path = tmp_path / "never.json"
+    skipped = _dream(current, path, "--previous", base, "--min-index-growth-bytes", 500)
+    assert skipped["data"]["skipped"]
+    _dream(current, path, "--min-index-growth-bytes", 1, code=2)
+    _dream(current, path, "--repo", tmp_path / "missing", code=2)
+    _cli("dream", current, "--model", MODEL, code=2)
+    _dream(current, path, "--previous", base, "--event", event, "--dry-run")
+    _dream(current, path, "--max-usd", "0.0001", code=3)
+    bad = _json(tmp_path / "bad-event.json", {"scope": ["../escape.md"]})
+    _dream(current, path, "--event", bad, code=2)
+    assert not inputs and not path.exists()
+
+
+@pytest.mark.parametrize(("operation", "reason"), [
+    ({"op": "archive", "path": "router.md", "reason": "Outside scope."}, "outside the brief"),
+    ({"op": "write", "path": "../escape.md", "reason": "No.", "text": "x"}, "snapshot-relative"),
+    ({"op": "archive", "path": "MEMORY.md", "reason": "No."}, "cannot move"),
+    ({"op": "remove", "path": "MEMORY.md", "reason": "No."}, "invalid Dream operation"),
+    ({"op": "write", "path": "MEMORY.md", "text": "x"}, "needs string"),
+])
+def test_model_cannot_bypass_proposal_constraints(sample, tmp_path, monkeypatch, operation, reason):
+    current, base, event = sample
+    _reply(monkeypatch, [operation])
+    path = tmp_path / "invalid.json"
+    assert reason in _dream(current, path, "--previous", base, "--event", event, code=1)["reason"]
+    assert not path.exists()
+
+
+def test_validate_protected_and_new_lint_failures(sample, tmp_path, monkeypatch):
+    current, _, _ = sample
+    protect = _json(tmp_path / "protect.json", ["router.md"])
+    _reply(monkeypatch, [
+        {"op": "write", "path": "router.md", "reason": "Change protected content.", "text": "New content\n"},
+        {"op": "write", "path": "MEMORY.md", "reason": "Add broken link.", "text": "- [Missing](missing.md)\n"},
+    ])
+    plan = tmp_path / "bad.json"
+    report = _dream(current, plan, "--protect", protect, code=1)["data"]["report"]
+    assert report["protected"]["router.md"]["status"] == "review"
+    assert report["new_lint_failures"]
+    assert _cli("apply", current, plan, code=1)["data"]["needs_review"]
+    doc = json.loads(plan.read_text(encoding="utf-8"))
+    doc["after"]["notes"]["router.md"] = "tampered"
+    _cli("apply", current, _json(plan, doc), code=2)
+    assert (current / "router.md").read_bytes() == TOPIC
+
+
+def test_recall_binds_candidate_and_checks_only_its_regressions(sample, tmp_path, monkeypatch):
+    current, _, event = sample
+    full, scoped = tmp_path / "full.json", tmp_path / "scoped.json"
+    _reply(monkeypatch, OPERATIONS)
+    unknown = _json(tmp_path / "full-event.json", {**json.loads(event.read_text(encoding="utf-8")), "scope": None})
+    _dream(current, full, "--event", unknown)
+    _reply(monkeypatch, [])
+    _dream(current, scoped, "--event", event)
+    cases = _json(tmp_path / "cases.json", CASES)
+    recording = tmp_path / "recall.json"
+    _cli("recall", scoped, full, cases, "--model", MODEL, "--out", recording, code=2)
+
+    def chat(self, messages, *, tools, max_tokens):
+        assert tools[0]["function"]["name"] == "read_memory"
+        archived = ARCHIVED_INDEX.strip() in messages[0]["content"]
+        if len(messages) == 2:
+            path = "../outside.md" if archived else "router.md"
+            return Reply(None, USAGE, tool_calls=(ToolCall("id", "read_memory", json.dumps({"path": path})),))
+        assert messages[-1]["content"] == ("No such memory note." if archived else TOPIC.decode())
+        return Reply('{"fact":null,"output":"unknown"}' if archived else '{"fact":"teal","output":"TEAL"}', USAGE)
+
+    monkeypatch.setattr(LLM, "chat", chat)
+    report = _cli("recall", full, scoped, cases, "--model", MODEL, "--out", recording)["data"]["report"]
+    assert report["trials"][0]["recall_lost"] == ["after_full"]
+    assert report["trials"][0]["task_regressions"] == ["after_full"]
+    assert _cli("probe", recording)["data"] == report
+    _cli("apply", current, full, "--probe-recording", recording, code=1)
+    _cli("apply", current, scoped, "--probe-recording", recording)
+    forged = json.loads(recording.read_text(encoding="utf-8"))
+    forged["snapshot_sha256"]["after_brief"] = "0" * 64
+    _cli("apply", current, scoped, "--probe-recording", _json(recording, forged), code=2)
+
+
+def test_interrupted_install_restores_original(sample, tmp_path, monkeypatch):
+    current, _, _ = sample
+    _reply(monkeypatch, OPERATIONS)
+    out = tmp_path / "plan.json"
+    _dream(current, out)
+    rename = Path.rename
+
+    def interrupt(path, target):
+        if path.name == "staged":
+            raise PermissionError("synthetic rename failure")
+        return rename(path, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", interrupt)
+        _cli("apply", current, out, code=2)
+    assert not (tmp_path / ".memory.dokimi-dream").exists()
+    assert (current / "router.md").read_bytes() == TOPIC
+    (tmp_path / ".memory.dokimi-dream").mkdir()
+    assert "interrupted transaction" in _cli("apply", current, out, code=1)["reason"]
+
+
+def test_dream_rejects_new_stale_references(sample, tmp_path, monkeypatch):
+    from dokimi import process
+
+    current, _, _ = sample
+    repo = tmp_path / "repository"
+    repo.mkdir()
+    for args in (("init",), ("-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.test",
+                              "commit", "--allow-empty", "-m", "Initial commit")):
+        assert process.git("-C", str(repo), *args).returncode == 0
+    _reply(monkeypatch, [
+        {"op": "write", "path": "router.md", "reason": "Amend the note.", "text": TOPIC.decode() + "\nrepo:missing.txt\n"},
+    ])
+    plan = tmp_path / "stale.json"
+    assert _dream(current, plan, "--repo", repo, code=1)["data"]["report"]["new_stale_references"] == [
+        {"file": "router.md", "kind": "file", "target": "missing.txt", "expected": None}
+    ]
+    _cli("apply", current, plan, code=1)
+
+
+def test_invalid_recall_cases_are_refused_before_model(sample, tmp_path, monkeypatch):
+    current, _, event = sample
+    inputs = _reply(monkeypatch, [])
+    full, scoped = tmp_path / "full.json", tmp_path / "scoped.json"
+    unknown = _json(tmp_path / "full-event.json", {**json.loads(event.read_text(encoding="utf-8")), "scope": None})
+    _dream(current, full, "--event", unknown)
+    _dream(current, scoped, "--event", event)
+    cases = tmp_path / "cases.json"
+    for bad in ({}, [1], [{**CASES[0], "prompt": 0}], [{**CASES[0], "case": "../wrong"}], CASES * 2):
+        _cli("recall", full, scoped, _json(cases, bad), "--model", MODEL, "--out", tmp_path / "no.json", code=2)
+    assert len(inputs) == 2
+
+
+def test_verifies_openclaw_selected_paths_and_live_symlinks(sample, tmp_path, monkeypatch):
+    current, _, _ = sample
+    _reply(monkeypatch, [])
+    plan = tmp_path / "plan.json"
+    _dream(current, plan)
+    alias = current / "another.md"
+    try:
+        alias.symlink_to(tmp_path / "outside.md")
+    except OSError:
+        pytest.skip("cannot create a symbolic link")
+    _cli("ingest", "openclaw", current, "--out", tmp_path / "okay.json")
+    _cli("apply", current, plan, code=2)
+    (current / "MEMORY.md").unlink()
+    (current / "MEMORY.md").symlink_to(alias)
+    _cli("ingest", "openclaw", current, "--out", tmp_path / "refused.json", code=2)
+
+
+def test_recall_runs_under_budget_and_stops_before_first_call(sample, tmp_path, monkeypatch):
+    current, _, event = sample
+    inputs = _reply(monkeypatch, [])
+    full, scoped = tmp_path / "full.json", tmp_path / "scoped.json"
+    unknown = _json(tmp_path / "full-event.json", {**json.loads(event.read_text(encoding="utf-8")), "scope": None})
+    _dream(current, full, "--event", unknown)
+    _dream(current, scoped, "--event", event)
+    cases = _json(tmp_path / "cases.json", CASES)
+    out = tmp_path / "never.json"
+    stopped = _cli("recall", full, scoped, cases, "--model", MODEL, "--out", out, "--max-usd", "0.00001", code=3)
+    assert stopped["status"] == "budget_stopped"
+    assert stopped["cost"]["calls"] == 0
+    assert len(inputs) == 2
+    assert not out.exists()
+
+    monkeypatch.setattr(LLM, "chat", lambda *a, **kw: Reply('{"fact":"teal","output":"TEAL"}', USAGE))
+    done = _cli("recall", full, scoped, cases, "--model", MODEL, "--out", out, "--max-usd", 1)
+    assert done["cost"]["calls"] == 3
+    assert done["cost"]["spent_usd"] == 0.06
+    assert all(arm["recalled"] == 1 for arm in done["data"]["report"]["arms"].values())
+
+
+def test_concurrent_ingest_preserves_first_artifact(sample, tmp_path, monkeypatch):
+    current, _, _ = sample
+    link = os.link
+    out = tmp_path / "result.json"
+
+    def concurrent_writer(staged, target):
+        target.write_bytes(b"incumbent\n")
+        link(staged, target)
+
+    monkeypatch.setattr(os, "link", concurrent_writer)
+    _cli("ingest", "claude-code", current, "--out", out, code=2)
+    assert out.read_bytes() == b"incumbent\n"
+    assert list(tmp_path.glob(".dokimi-memory-*")) == []
+
+
+def test_new_lint_failure_is_counted_even_if_its_message_already_exists(sample, tmp_path, monkeypatch):
+    current, _, _ = sample
+    bad_link = "- [Missing](absent.md)\n"
+    (current / "MEMORY.md").write_text(bad_link, encoding="utf-8")
+    _reply(monkeypatch, [{"op": "write", "path": "MEMORY.md", "reason": "Add link.", "text": bad_link * 2}])
+    report = _dream(current, tmp_path / "review.json", code=1)["data"]["report"]
+    assert [f["rule"] for f in report["new_lint_failures"]] == ["index-dead-link"]
+
+
+def test_recall_rejects_different_event_or_baseline(sample, tmp_path, monkeypatch):
+    current, base, event = sample
+    inputs = _reply(monkeypatch, [])
+    full, scoped = tmp_path / "full.json", tmp_path / "scoped.json"
+    _dream(current, full)
+    _dream(current, scoped, "--event", event)
+    cases = _json(tmp_path / "cases.json", CASES)
+    out = tmp_path / "recall.json"
+    assert "match on snapshots, evidence" in _cli("recall", full, scoped, cases, "--model", MODEL,
+                                                   "--out", out, code=2)["error"]["message"]
+    full_with_previous = tmp_path / "full-with-previous.json"
+    unknown = _json(tmp_path / "full-event.json", {**json.loads(event.read_text(encoding="utf-8")), "scope": None})
+    _dream(current, full_with_previous, "--event", unknown, "--previous", base)
+    _cli("recall", full_with_previous, scoped, cases, "--model", MODEL, "--out", out, code=2)
+    assert len(inputs) == 3
+    assert not out.exists()
+
+
+def test_dream_text_patch_shows_empty_note_creation(sample, tmp_path, monkeypatch):
+    current, _, _ = sample
+    _reply(monkeypatch, [{"op": "write", "path": "empty.md", "reason": "Reserve a note.", "text": ""}])
+    plan = tmp_path / "plan.json"
+    output = _dream(current, plan, use_json=False).stdout
+    assert "--- /dev/null\n+++ after/empty.md\n" in output

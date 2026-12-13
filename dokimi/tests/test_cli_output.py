@@ -676,6 +676,7 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("release", "check"),
     ("memory", "ground"), ("memory", "probe"), ("memory", "usage"),
     ("eval", "inspect"), ("memory", "lint"), ("memory", "brief"), ("memory", "diff"),
+    ("memory", "ingest"), ("memory", "dream"), ("memory", "recall"), ("memory", "apply"), ("memory", "rollback"),
     ("repo", "budget"), ("repo", "compare"), ("repo", "fetch"),
     ("repo", "hits", "judge"), ("repo", "report"), ("runs", "gc"), ("runs", "import"), ("runs", "rm"), ("runs", "show"),
     ("runs", "baseline", "list"), ("runs", "baseline", "rm"), ("runs", "baseline", "save"),
