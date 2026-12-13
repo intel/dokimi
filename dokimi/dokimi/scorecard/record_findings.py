@@ -269,10 +269,10 @@ def _choice_verdict(selector: dict, data: dict, row: dict) -> bool | None:
         return None
     if check == "citation":
         page = selector["page"]
-        if page not in _citations(row) or not checks:
-            return None
-        if all(checks.values()):
+        if checks and all(checks.values()):
             return True
+        if not checks or page not in _citations(row):
+            return None
         return any(r.get("url") == page and r["fix"].get("status") == "PASS" and r["fix"].get("record")
                    for r in data.get("wrong_pages", []) if isinstance(r.get("fix"), dict))
     if check == "coverage":

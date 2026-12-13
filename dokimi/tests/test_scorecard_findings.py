@@ -542,6 +542,22 @@ def test_wrong_web_answer_links_to_cited_pages_and_current_content(tmp_path):
     assert {row["selector"]["check"] for row in fixed} == {"rank", "current", "no_retired", "coverage"}
 
 
+def test_citation_recheck_passes_after_removing_the_obsolete_source(tmp_path):
+    obsolete = "https://example.org/obsolete"
+    current = "https://example.org/current"
+    source = _choice_answer(1, mode="web", page=current, citations=[obsolete])
+    path = tmp_path / "scan.json"
+    context = _observations()
+    data = save_artifact("choice_scan", choice_report("Example", [source], 1, {}), path)
+    finding = next(row for row in with_recorded_findings(context, "choice_scan", data, path, None)["findings"]
+                   if row["selector"]["check"] == "citation")
+    good = {**source, "checks": dict.fromkeys(source["checks"], True), "citations": [current]}
+    bad = {**source, "citations": [current]}
+    assert recorded_verdict(finding, context, {**data, "answers": [good]}) == "PASS"
+    assert recorded_verdict(finding, context, {**data, "answers": [bad]}) == "INCONCLUSIVE"
+    assert recorded_verdict(finding, context, {**data, "answers": [{**good, "checks": {}}]}) == "INCONCLUSIVE"
+
+
 @pytest.mark.parametrize("good", [True, False])
 @pytest.mark.parametrize("mode", ["training", "web"])
 def test_live_choice_recheck_calls_only_the_affected_question_model_and_repeat(tmp_path, capsys, monkeypatch, good, mode):
