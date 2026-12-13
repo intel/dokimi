@@ -466,6 +466,29 @@ def test_the_context7_library_given_is_the_plans_subject(offline, monkeypatch):
     assert len(digests) == 3
 
 
+@pytest.mark.parametrize("source, takes_registry_id", [
+    ("context7", True), ("mcp:http=http://127.0.0.1:9/x", True), ("mcp:http=http://127.0.0.1:9/x;id=/own", False),
+    ("local:docs", False)])
+def test_the_registry_library_a_benchmark_retrieves_from_is_the_plans_subject(offline, monkeypatch, source,
+                                                                               takes_registry_id):
+    """`benchmark run`: two registries that differ only in context7_id are two plans where the source retrieves
+    with that id, and one plan where it does not (its own `;id=`, a local path)."""
+    (offline / "docs").mkdir()
+    (offline / "docs" / "a.md").write_text("# A\n", encoding="utf-8")
+    subjects, digests = [], set()
+    for lib in ("a", "b"):
+        (offline / f"r{lib}.yaml").write_text(
+            f"products:\n  first:\n    name: First\n    description: d\n    context7_id: /docs/{lib}\n", encoding="utf-8")
+        monkeypatch.setenv("DOKIMI_RUN_ID", f"bench-{lib}")
+        _main(monkeypatch, "benchmark", "run", "--registry", f"r{lib}.yaml", "--library", "first", "--questions-from",
+              "q.json", "--out-dir", lib, "--doc-source", source)
+        _, plan, result = _ended(offline / "runs" / f"bench-{lib}")
+        subjects.append([s["id"] for s in plan["subjects"]])
+        digests.add(result["plan_digest"])
+    want = [[f"{source};id=/docs/{lib}"] for lib in "ab"] if takes_registry_id else [[source], [source]]
+    assert (subjects, len(digests)) == (want, 2 if takes_registry_id else 1)
+
+
 @pytest.mark.parametrize("command", ["evaluate", "benchmark"])
 def test_the_run_keeps_what_its_pipeline_wrote_not_a_later_writers_file(offline, monkeypatch, command):
     """Another process writing the same output directory replaces the eval after this run's pipeline returned,

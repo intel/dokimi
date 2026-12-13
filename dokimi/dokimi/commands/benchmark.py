@@ -476,7 +476,17 @@ def _target(entry, args: argparse.Namespace, out_dir, questions_from=None, quest
     if questions_from is None and (found := cached_set(out_dir, entry.key, getattr(args, "force_regen", False))
                                    or golden_set(getattr(args, "questions_root", None), entry.key)):
         questions_from, questions_file = str(found), found
-    return Target(entry.key, _resolved_benchmark_plan(entry, args)["doc_source"], questions_from, questions_file)
+    source = _resolved_benchmark_plan(entry, args)["doc_source"]
+    return Target(entry.key, source, questions_from, questions_file, _registry_library(entry, source))
+
+
+def _registry_library(entry, source: str) -> str | None:
+    """The registry's ``context7_id`` where the resolver retrieves with it (mcp/factory.py): ``context7``, or an
+    ``mcp:`` source without its own ``;id=``. Other sources read their own path or URL."""
+    if not isinstance(source, str) or source != "context7" and not source.startswith("mcp:"):
+        return None
+    own_id = any(k.strip() == "id" and v.strip() for k, _, v in (o.partition("=") for o in source.split(";")[1:]))
+    return None if own_id else getattr(entry, "context7_id", None)
 
 
 def _source_problems(targets: list) -> dict[str, InputError]:

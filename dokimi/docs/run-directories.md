@@ -262,8 +262,9 @@ A planned cell is one arm, `baseline` or `docs`, of one pipeline run: one
 target (task: the `--product` or registry key) and rep; its model is
 `PROVIDER/MODEL` of `--model`, as the grader is of `--judge`, so one model on
 two providers makes two plans. Its subject is the doc source, and with
-`evaluate --context7-id ID` the source and the library
-(`context7;id=ID`), so two libraries make two plans. A pipeline run has
+`evaluate --context7-id ID`, or in `benchmark run|batch` the registry's
+`context7_id` of a `context7` source or an `mcp:` source without its own `;id=`,
+the source and the library (`context7;id=ID`), so two libraries make two plans. A pipeline run has
 scores and no verdict, so both cells of one that ends are `inconclusive`, their
 detail the arm's average score; both are `infra_error` when it raises an
 error. `evaluate` then exits 1, `benchmark batch` goes on to the next library
