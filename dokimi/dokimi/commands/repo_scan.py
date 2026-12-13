@@ -245,6 +245,21 @@ def _ignore_findings(scan_config: object) -> list[dict]:
     return out
 
 
+def _settings_findings(scan_config: object, manifest: str | None) -> list[dict]:
+    """An `info` finding `settings` naming the settings the scan applied, at the settings file (else the manifest), and
+    an `info` finding `settings-hint` naming a setting that is off and would settle an open claim, at the manifest."""
+    from dokimi.cli_output import finding
+    from dokimi.repos.l0.settings_note import applied_settings_note, open_settings_note
+
+    out = []
+    if applied := applied_settings_note(scan_config):
+        source = scan_config.get("source") if isinstance(scan_config, dict) else None  # a dict, as the note was made
+        out.append(finding("info", "settings", applied, source if isinstance(source, str) else manifest))
+    if hint := open_settings_note(scan_config):
+        out.append(finding("info", "settings-hint", hint, manifest))
+    return out
+
+
 def _settled_by(entry: dict) -> tuple[object, object]:
     """The setting and rule that settle a redundant entry: its ``settled_by``, else (a report that has only the
     ``gitignore`` field) ``gitignored`` and that rule."""
@@ -265,7 +280,9 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
     only when it has a finding, guidance file or not, and each finding is at the file its warning is about.
     The docs the guidance names and the scan does not read are an `info` finding `referenced-unscanned` of that subject,
     at the manifest, whose `guidance.also_scan` would list them. A `scan.toml` setting that is off and would settle
-    an unresolved claim is an `info` finding `settings-hint` of that subject, at the manifest.
+    an unresolved claim is an `info` finding `settings-hint` of that subject, at the manifest. The settings the scan
+    applied are an `info` finding `settings` of that subject, at `scan_config.source` (the manifest when no file was read),
+    for every payload with a `scan_config` dict.
     `manifest_source` are the tree paths a `--manifest-file` was read from (none when it lies outside the tree); None
     takes `repo.manifest` of the payload. `tree_files` are the paths a `<file>: <why>` warning may name besides the guidance files.
     An `[[ignore]]` entry that is unused or redundant is an `info` finding of that subject, at its line of
@@ -276,7 +293,6 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
     """
     from dokimi.cli_output import finding
     from dokimi.commands._shared import unscanned_note
-    from dokimi.repos.l0.settings_note import open_settings_note
 
     by_file: dict[str, list[dict]] = {}
     for claim in payload.get("claims") or []:
@@ -302,8 +318,7 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
               for w in payload.get("warnings") or []]
     if note := unscanned_note(payload):
         warned.append(finding("info", "referenced-unscanned", note, manifest))
-    if hint := open_settings_note(payload.get("scan_config")):
-        warned.append(finding("info", "settings-hint", hint, manifest))
+    warned.extend(_settings_findings(payload.get("scan_config"), manifest))
     warned.extend(_ignore_findings(payload.get("scan_config")))
     return [{"subject": f, "verdict": verdict, "findings": by_file.get(f, [])} for f in names] + (
         [{"subject": str((payload.get("repo") or {}).get("id") or "repository"), "verdict": verdict,

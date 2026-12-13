@@ -69,8 +69,7 @@ def test_the_repo_opts_back_in_and_ignores_its_own_names(tmp_path, capsys):
     assert _status(data, "PyArray_Resize") == "fail"
     assert _status(data, "mkl_random") == "unresolved_ignored"
     assert data["scan_config"]["ignore"] == [{"pattern": "mkl_*", "kind": None, "reason": "sibling package", "hits": 1,
-                                              "line": 2, "redundant": False, "gitignore": None,
-                                                  "settled_by": None}]
+                                              "line": 2, "redundant": False, "gitignore": None, "settled_by": None}]
 
 
 BUILTIN_TREE = {
@@ -103,6 +102,14 @@ def test_an_ignore_entry_for_a_builtin_matches_nothing(tmp_path, capsys):
     _write(tmp_path, {**BUILTIN_TREE, ".dokimi/scan.toml": '[[ignore]]\npattern = "ImportError"\nreason = "builtin"\n'})
     _, doc = _scan(capsys, str(tmp_path))
     assert _status(doc["data"], "ImportError") == "ok_builtin"
+    assert doc["data"]["scan_config"]["ignore"][0]["hits"] == 0
+
+
+def test_an_ignore_entry_for_the_stem_of_a_tracked_file_matches_nothing(tmp_path, capsys):
+    # contract: a name that is the stem of a tracked file is `ok_stem`, before the ignores, so the entry matches nothing
+    _write(tmp_path, {**TREE, ".dokimi/scan.toml": '[[ignore]]\npattern = "bench_fftnd"\nreason = "a benchmark"\n'})
+    _, doc = _scan(capsys, str(tmp_path))
+    assert _status(doc["data"], "bench_fftnd") == "ok_stem"
     assert doc["data"]["scan_config"]["ignore"][0]["hits"] == 0
 
 

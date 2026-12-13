@@ -25,7 +25,7 @@ from dokimi.defaults import (
 )
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.repos.l0.config import new_failures
-from dokimi.repos.l0.settings_note import open_settings_note
+from dokimi.repos.l0.settings_note import applied_settings_note, open_settings_note
 from dokimi.files import InputError
 
 if TYPE_CHECKING:
@@ -97,8 +97,10 @@ def unscanned_note(payload: dict) -> str | None:
 
 
 def _print_notes(payload: dict) -> None:
-    """The lines after the claim counts: the docs the guidance names and the scan does not read, and the settings that are off."""
-    for note in (unscanned_note(payload), open_settings_note(payload.get("scan_config"))):
+    """The lines after the claim counts: the settings applied, the docs the guidance names and the scan does not read,
+    and the settings that are off."""
+    config = payload.get("scan_config")
+    for note in (applied_settings_note(config), unscanned_note(payload), open_settings_note(config)):
         if note:
             print(f"  {note}")
 

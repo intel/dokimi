@@ -81,7 +81,8 @@ def test_the_text_output_prints_one_line_after_the_claims_line(tmp_path, capsys)
     _, out = _scan(capsys, tmp_path, None)
     lines = out.splitlines()
     assert lines[1].strip().startswith("claims: 3 (ok 0, unresolved 3, fail 0)")
-    assert lines[2] == f"  {LINE}"
+    assert lines[2] == "  settings: none (defaults)"
+    assert lines[3] == f"  {LINE}"
 
 
 def test_report_summary_gets_the_same_text_as_an_info_finding_at_the_manifest(tmp_path, capsys):
@@ -197,5 +198,5 @@ def test_the_finding_is_at_the_manifest_or_at_none_outside_the_tree():
     for payload, where in ((inside, MANIFEST), (outside, None)):
         (guide, repo) = scan_subjects(payload)
         assert guide["findings"] == []
-        assert [(f["level"], f["code"], f["message"], f["file"]) for f in repo["findings"]] == [
+        assert [(f["level"], f["code"], f["message"], f["file"]) for f in repo["findings"] if f["code"] != "settings"] == [
             ("info", "settings-hint", expected, where)]
