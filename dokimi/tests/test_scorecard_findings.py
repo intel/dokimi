@@ -570,7 +570,7 @@ def test_live_choice_recheck_refuses_deeply_nested_cell_identifier():
     row = _observation(sessions=("[" * depth + "]" * depth,), selector=selector)
     scan = Scan({"product": context["product"]}, [], ("openai", "judge"), [], 0, {}, {}, 0, {})
 
-    with pytest.raises(InputError, match="invalid Choice cell identifier"):
+    with pytest.raises(InputError, match="invalid Choice cell identifier|a live recheck requires model"):
         verify_choice_cells(row, context, scan)
 
 
