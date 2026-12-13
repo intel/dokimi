@@ -530,6 +530,16 @@ class FlagMove:
     prefix: str = ""
     split: str = ""  # a value that held several items (``--judges a,b``) becomes one ``new`` per item
 
+    def rewrite(self, tokens: list[str], index: int, equals: str, value: str) -> tuple[list[str], int]:
+        """Rewrite a single-value flag, consuming its next token when a prefix requires it."""
+        if not self.prefix:
+            return [self.new if "=" in self.new else f"{self.new}{equals}{value}"], index + 1
+        if equals:
+            return [f"{self.new}={self.prefix}{value}"], index + 1
+        if index + 1 < len(tokens) and not tokens[index + 1].startswith("-"):
+            return [self.new, self.prefix + tokens[index + 1]], index + 2
+        return [self.new, self.prefix], index + 1
+
 
 @dataclass(frozen=True)
 class FlagJoin:

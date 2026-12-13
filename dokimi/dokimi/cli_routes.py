@@ -558,6 +558,7 @@ def moved_argv(
 ) -> list[str] | None:
     """The argv a tombstone rewrites ``argv`` to, or None when no tombstone matches its start.
 
+    An alias typed on the command line (``product`` for ``library``) matches the root's tombstones.
     A path that is itself a live leaf under the old prefix is not a tombstone: ``eval score
     pointwise`` is live even though ``eval score`` moved there.
     """
@@ -659,17 +660,6 @@ def _last_split_flags(tokens: Sequence[str], moves: Sequence[FlagMove]) -> dict[
     return last
 
 
-def _rewrite_moved_flag(tokens: list[str], index: int, move: FlagMove, equals: str, value: str) -> tuple[list[str], int]:
-    """Rewrite a moved flag and consume its following value when a prefix requires it."""
-    if not move.prefix:
-        return [move.new if "=" in move.new else f"{move.new}{equals}{value}"], index + 1
-    if equals:
-        return [f"{move.new}={move.prefix}{value}"], index + 1
-    if index + 1 < len(tokens) and not tokens[index + 1].startswith("-"):
-        return [move.new, move.prefix + tokens[index + 1]], index + 2
-    return [move.new, move.prefix], index + 1
-
-
 def moved_flags_argv(argv: Sequence[str]) -> list[str] | None:
     """``argv`` with each moved spelling rewritten to its new one, or None when none moved.
 
@@ -725,7 +715,7 @@ def _move_once(argv: list[str]) -> list[str] | None:
             if original == last_split[name]:
                 out.extend(items)
             continue
-        items, i = _rewrite_moved_flag(tokens, i, move, equals, value)
+        items, i = move.rewrite(tokens, i, equals, value)
         out.extend(items)
     return out if changed else None
 
@@ -739,7 +729,8 @@ def _resolve(path: tuple[str, ...]) -> tuple[str, ...] | None:
     """``path`` with its first word resolved from an alias to its root; None if no root has it."""
     if not path:
         return None
-    head = next((root.name for root in ROOTS if path[0] in (root.name, *root.aliases)), None)
+    heads = {name: root.name for root in ROOTS for name in (root.name, *root.aliases)}
+    head = heads.get(path[0])
     return None if head is None else (head, *path[1:])
 
 

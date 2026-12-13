@@ -9,8 +9,11 @@ from pathlib import Path
 import pytest
 
 from dokimi import cli_flags, process
+from dokimi.agent_run.adapters import Route
+from dokimi.agent_run.runner import Agent, Run
 from dokimi.artifacts import load_artifact, save_artifact
 from dokimi.cli import parse_args
+from dokimi.harnesses.tasks import TaskSpec
 from dokimi.novelty.client import LLMClient
 from dokimi.scorecard.build import Evidence, Inputs, build, markdown
 from dokimi.scorecard.choice import Scan
@@ -360,6 +363,30 @@ def test_live_agent_recheck_runs_only_recorded_task_models_and_repeats(tmp_path,
     assert payload["cost"]["calls"] == 2
     run = load_artifact("agent_run", path)
     assert len(run["sessions"]) == 2 and run["usage"] == []
+
+
+@pytest.mark.parametrize(("task", "agent", "repeat", "arm"), [
+    ("unplanned-task", Agent("codex", "m"), 1, "base"),
+    ("fit", Agent("codex", "different-model"), 1, "base"),
+    ("fit", Agent("codex", "m"), 0, "base"),
+    ("fit", Agent("codex", "m"), 2, "base"),
+    ("fit", Agent("codex", "m"), 1, "unplanned-helper"),
+])
+def test_selected_agent_run_refuses_cells_outside_plan(tmp_path, monkeypatch, task, agent, repeat, arm):
+    """The AI-Ready recheck contract limits a retest to recorded cells."""
+    def unexpected_controls(*args, **kwargs):
+        pytest.fail("invalid cells must be rejected before running checker controls")
+
+    monkeypatch.setattr("dokimi.agent_run.runner.check_controls", unexpected_controls)
+    output = tmp_path / "runs"
+    folder = tmp_path / "task"
+    folder.mkdir()
+    spec = TaskSpec("fit", folder, "Run a fit", {"usage_group": "Core"},
+                    {"host_command": ["{python}", "{task_path}/checker.py"]})
+    run = Run([spec], [Agent("codex", "m")], Route("litellm", None, "LITELLM_KEY"), "host", 1, output)
+    with pytest.raises(InputError, match="selected sessions must be distinct cells in the run plan"):
+        run.execute(cells=((task, agent, repeat, arm),))
+    assert not output.exists()
 
 
 @pytest.mark.parametrize("sessions", [[], ["invalid"], ["fit/codex/model/docs/2"], ["unrelated/codex/model/base/2"],
