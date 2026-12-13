@@ -17,8 +17,7 @@ into an agent's context), ``effective_instructions`` (the effective-instructions
 receipt of a reach probe), ``need_graph`` and ``eval_coverage`` (a frozen need graph and an
 eval set's coverage of it), ``task_inspect`` (which eval-task format each
 path under a tree is), ``repo_hits_judged`` (a judge's labels of one replay cell's credited pairs),
-``dokimi_config`` (a repository's subjects and where their evals are), ``reach_matrix`` (the reach
-conformance matrix), ``security_report`` (unsafe agent behaviour per arm of a run batch), ``personas`` and ``persona_analysis`` (proposed user personas and the GitHub
+``reach_matrix`` (the reach conformance matrix), ``security_report`` (unsafe agent behaviour per arm of a run batch), ``personas`` and ``persona_analysis`` (proposed user personas and the GitHub
 signals behind them), ``question_panel`` and ``question_quality`` (reviews of a question set),
 ``report_qa`` (the Q&A sidecar of ``report eval``), ``docling_sources`` (which source each file of a
 ``data import docling`` output directory came from), ``docs_run`` (a ``docs check`` snapshot),
@@ -96,6 +95,7 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "repo_readiness": "repo_readiness.v1",
     "tool_preference": "tool_preference.v1",
     "repo_environment": "repo_environment.v1",
+    "memory_probe": "memory_probe.v1",
     "plan": "plan.v1",
     "result": "result.v1",
     "run": "run.v1",
@@ -109,7 +109,6 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "leak": "leak.v1",
     "cli_routes": "cli_routes.v1",
     "repo_ledger": "repo_ledger.v1",
-    "dokimi_config": "dokimi_config.v1",
     "need_graph": "need_graph.v1",
     "eval_coverage": "eval_coverage.v1",
     "skill_coverage": "skill_coverage.v1",
@@ -146,10 +145,10 @@ SUPERSEDED_VERSIONS: dict[str, tuple[str, ...]] = {
 }
 
 
-#: What a run is given (question sets, whose bytes ``question_set_hash`` digests, a config, a ledger, a need graph),
+#: What a run is given (question sets, whose bytes ``question_set_hash`` digests, a ledger, a need graph),
 #: the CLI's route table, the report summary and the baselines index: :func:`save_artifact` gives them no envelope (#277, #387).
-INPUT_KINDS: frozenset[str] = frozenset({"questions", "release_check_spec", "dokimi_config", "repo_ledger", "need_graph",
-                                         "cli_routes", "report_summary", "baseline_manifest"})
+INPUT_KINDS: frozenset[str] = frozenset({"questions", "release_check_spec", "repo_ledger", "need_graph",
+                                         "cli_routes", "report_summary", "baseline_manifest", "memory_probe"})
 
 #: The envelope keys :func:`save_artifact` writes on a run kind, after ``schema_version``.
 ENVELOPE_KEYS: tuple[str, ...] = ("run_id", "dokimi_version", "dokimi_commit")
@@ -362,7 +361,7 @@ def save_artifact(kind: str, data: dict, path: Path | str, *, ensure_ascii: bool
         raise KeyError(f"Unknown artifact kind: {kind!r}")
     if _is_partial_novelty(kind, data):  # `runs` would list it as a finished run
         raise InputError(f"not written to {path}: a partial novelty record (`status` or `partial` "
-                         "set) is not a finished analysis; `skill novelty analyze` keeps it in "
+                         "set) is not a finished analysis; `content novelty analyze` keeps it in "
                          "<out stem>.partial.json")
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -477,7 +476,7 @@ def _write_target(path: Path) -> Path:
 
 
 def _is_partial_novelty(kind: str, data: dict) -> bool:
-    """Whether ``data`` is what `skill novelty analyze` keeps when --max-usd stops it: not a finished
+    """Whether ``data`` is what `content novelty analyze` keeps when --max-usd stops it: not a finished
     analysis. Either marker alone is enough: the schema lets a record carry one without the other."""
     return kind == "novelty" and ("partial" in data or data.get("status") == "partial")
 

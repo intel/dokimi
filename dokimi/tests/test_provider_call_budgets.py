@@ -34,7 +34,7 @@ from dokimi.cli import build_parser
 from dokimi.eval.judge import Judge
 from dokimi.eval.panel import DEFAULT_PANEL, JudgeConfig, JudgePanel
 # Before answers generate runs under a patched dokimi.mcp.factory: the pipeline binds its functions on import.
-import dokimi.orchestrator  # noqa: F401
+import dokimi.orchestrator  # noqa: F401 - the import is the point: it binds the pipeline's functions before a patch
 
 ANSWERS = [
     {

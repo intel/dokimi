@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""``skill novelty analyze --json`` (#94 F2): the dry-run estimate, a stopped run, a finished run and an input
+"""``content novelty analyze --json`` (#94 F2): the dry-run estimate, a stopped run, a finished run and an input
 error's ``next``. The dry run and the unit documents make no model call; the stop is raised by the fake run.
 
 Part of #94.
@@ -47,27 +47,44 @@ def _doc(capsys, state: dict, stop: SystemExit | None, *, max_usd: float | None 
     return json.loads(capsys.readouterr().out)
 
 
-def test_analyze_dry_run_json_is_a_complete_estimate_and_writes_nothing(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("kind", ["skill", "text"])
+def test_analyze_dry_run_json_is_a_complete_estimate_and_writes_nothing(tmp_path, monkeypatch, capsys, kind):
     monkeypatch.chdir(tmp_path)
-    code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact", _skill(tmp_path),
+    if kind == "skill":
+        artifact = _skill(tmp_path)
+    else:
+        runbook = tmp_path / "runbook.md"
+        runbook.write_text("# Runbook\n\nPin the driver version before deployment.\n", encoding="utf-8")
+        artifact = f"text:{runbook}"
+    code, doc = _cli(monkeypatch, capsys, "content", "novelty", "analyze", "--artifact", artifact,
                      "--dry-run", "--json")
 
     assert code == 0 and doc["status"] == "complete" and doc["error"] is None
-    assert doc["kind"] == "skill novelty analyze"
+    assert doc["kind"] == "content novelty analyze"
     assert doc["data"]["dry_run"] is True and "expected_usd" in doc["data"]["estimate"]
     assert doc["cost"]["calls"] == 0 and doc["cost"]["spent_usd"] == 0.0
     assert not list(tmp_path.rglob("novelty.json"))
 
 
+def test_retired_skill_analyze_prints_the_new_route_and_flag_in_one_step(monkeypatch, capsys):
+    code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact",
+                     "text:my runbook.md", "--estimate-only", "--json")
+
+    assert code == 2 and doc["error"]["code"] == "moved"
+    assert doc["error"]["message"] == (
+        "moved: dokimi content novelty analyze --artifact 'text:my runbook.md' --dry-run --json"
+    )
+
+
 def test_analyze_input_error_json_names_its_help_as_the_next_step(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact",
+    code, doc = _cli(monkeypatch, capsys, "content", "novelty", "analyze", "--artifact",
                      f"skill:{tmp_path / 'missing'}", "--json")
 
     assert code == 2 and doc["status"] == "failed" and doc["error"]["code"] == "input"
     assert len(doc["next"]) == 1
     step = doc["next"][0]
-    assert step["argv"][-1] == "--help" and step["argv"][:-1] == ["dokimi", "skill", "novelty", "analyze"]
+    assert step["argv"][-1] == "--help" and step["argv"][:-1] == ["dokimi", "content", "novelty", "analyze"]
     assert step["spends"] is False and step["est_usd"] == 0
 
 
@@ -330,7 +347,7 @@ def test_a_write_failing_after_the_paid_calls_keeps_their_cost_in_the_document(
         raise error("read-only file system")
 
     monkeypatch.setattr(novelty_cmd, "_novelty_analyze", wrote_nothing)
-    code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact", "skill:x",
+    code, doc = _cli(monkeypatch, capsys, "content", "novelty", "analyze", "--artifact", "skill:x",
                      "--max-usd", "0.05", "--json")
 
     assert code == exit_code and doc["status"] == "failed" and "then it failed" in doc["reason"]
@@ -339,7 +356,7 @@ def test_a_write_failing_after_the_paid_calls_keeps_their_cost_in_the_document(
     if exit_code == 2:
         assert doc["error"]["code"] == "input" and doc["error"]["retryable"] is False
         [step] = doc["next"]
-        assert step["argv"] == ["dokimi", "skill", "novelty", "analyze", "--help"]
+        assert step["argv"] == ["dokimi", "content", "novelty", "analyze", "--help"]
         assert step["why"] == "Show the arguments and inputs this command accepts."
     else:
         assert doc["error"]["code"] == "infra" and doc["error"]["retryable"] is True
@@ -395,7 +412,7 @@ def test_a_crash_after_the_document_is_printed_leaves_one_document_and_exits_5(t
         raise OSError("read-only file system")
 
     monkeypatch.setattr(novelty_cmd, "_novelty_analyze", wrote_nothing)
-    code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact", _skill(tmp_path), "--json")
+    code, doc = _cli(monkeypatch, capsys, "content", "novelty", "analyze", "--artifact", _skill(tmp_path), "--json")
 
     assert code == 5 and doc["status"] == "failed" and doc["cost"]["calls"] == 2
 
@@ -420,7 +437,7 @@ def test_novelty_crash_before_the_payload_keeps_paid_calls(tmp_path, monkeypatch
     monkeypatch.setattr(importlib.import_module("dokimi.novelty.analyze"), "analyze", fail_after_calls)
     out = tmp_path / "novelty.json"
     out.write_text("previous run", encoding="utf-8")
-    code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact", _skill(tmp_path),
+    code, doc = _cli(monkeypatch, capsys, "content", "novelty", "analyze", "--artifact", _skill(tmp_path),
                      "--max-usd", "0.05", "--out", str(out), "--json")
 
     assert code == 5 and doc["status"] == "failed" and doc["error"]["code"] == "infra"
@@ -449,7 +466,7 @@ def test_analyze_command_keeps_capped_cost(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(cost, "clients", clients)
     monkeypatch.setattr(importlib.import_module("dokimi.novelty.analyze"), "analyze", lambda *a, **k: result)
-    code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact", _skill(tmp_path),
+    code, doc = _cli(monkeypatch, capsys, "content", "novelty", "analyze", "--artifact", _skill(tmp_path),
                      "--max-usd", "0.05", "--out", str(out), "--json")
 
     assert code == 3 and doc["status"] == "budget_stopped"
@@ -475,7 +492,7 @@ def test_analyze_command_counts_judge2_on_stop(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cost, "client", client)
     monkeypatch.setattr(novelty_cmd, "judge2_client", lambda *_args: _SpentClient())
     monkeypatch.setattr(importlib.import_module("dokimi.novelty.analyze"), "analyze", stopped)
-    code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact", _skill(tmp_path),
+    code, doc = _cli(monkeypatch, capsys, "content", "novelty", "analyze", "--artifact", _skill(tmp_path),
                      "--judge2", "openai/regrade", "--json")
 
     assert code == 1 and doc["status"] == "failed"
@@ -487,10 +504,10 @@ def test_json_leaf_exit_2_without_a_document_includes_help(tmp_path, monkeypatch
         raise SystemExit(2)
 
     monkeypatch.setattr(novelty_cmd, "_novelty_analyze", refused)
-    code, doc = _cli(monkeypatch, capsys, "skill", "novelty", "analyze", "--artifact", _skill(tmp_path), "--json")
+    code, doc = _cli(monkeypatch, capsys, "content", "novelty", "analyze", "--artifact", _skill(tmp_path), "--json")
 
     assert code == 2 and doc["status"] == "failed" and doc["error"]["code"] == "input"
-    assert doc["next"][0]["argv"] == ["dokimi", "skill", "novelty", "analyze", "--help"]
+    assert doc["next"][0]["argv"] == ["dokimi", "content", "novelty", "analyze", "--help"]
 
 
 def test_analyze_keeps_known_subtotal_before_an_unpriced_call(capsys):

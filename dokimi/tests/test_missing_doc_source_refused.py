@@ -82,7 +82,7 @@ def test_answers_generate_refused_on_a_missing_doc_source_makes_no_out_directory
 
 @pytest.mark.parametrize("prefix", PREFIXES)
 def test_answers_generate_runs_on_an_existing_doc_source(tmp_path, monkeypatch, prefix):
-    from tests.test_answers_command import _Docs, _args, _stub_generate
+    from tests.answers_command_helpers import _Docs, _args, _stub_generate
 
     _stub_generate(monkeypatch, tmp_path)
     clients = {}
