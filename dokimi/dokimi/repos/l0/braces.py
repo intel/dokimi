@@ -21,7 +21,7 @@ _EXT = (r"h|hh|hpp|hxx|c|cc|cpp|cxx|cu|i|py|pyx|pxd|pyi|bzl|bazel|md|rst|txt|yml
 _FLAT = re.compile(
     rf"^(?:\.{{0,2}}/)?(?:[\w.@\-*<>}}]|(?>\{{(?:[\w.@\-*,]*+\}})?))+(?:/[\w.@\-*<>{{}},]*)+$"
     rf"|^(?:[\w\-*.]|\{{[\w\-*.]*,[\w\-*.,]*\}})+\.(?:(?:{_EXT})|\{{(?:{_EXT})(?:,(?:{_EXT}))*\}})(?:\.src)?$"  # `.src`: a NumPy template (`loops.c.src`), only after an _EXT extension
-    rf"|^\{{[\w\-*.]+\.(?:{_EXT})(?:,[\w\-*.]+\.(?:{_EXT}))+\}}$")  # a brace of complete filenames: `{{a.h,b.h}}`
+    rf"|^\{{[\w\-*.]+\.(?:{_EXT})(?:\.src)?(?:,[\w\-*.]+\.(?:{_EXT})(?:\.src)?)+\}}$")  # a brace of complete filenames: `{{a.h,b.h}}`, a template included
 _MAX_DEPTH = MAX_DEPTH  # a span nested deeper is no brace expansion; a span with more than MAX_ALTERNATIVES is judged with each brace read as ``*``
 MIXED = "its alternatives are explained by different rules, so no one policy settles it"
 

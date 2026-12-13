@@ -29,12 +29,14 @@ def _path_claims(root, files):
     return {c["claim"]: c["status"] for c in claims if c["kind"] == "path"}
 
 
-@pytest.mark.parametrize("span", ["loops.c.src", "mkl_umath_loops.h.src", "x.py.src", "src/loops.c.src", "{a,b}.c.src"])
+@pytest.mark.parametrize("span", ["loops.c.src", "mkl_umath_loops.h.src", "x.py.src", "src/loops.c.src", "{a,b}.c.src",
+                                  "{a.c.src,b.h.src}", "{a.h,b.c.src}", "{a.c.src,b.h}"])
 def test_a_template_name_with_a_known_extension_before_src_is_a_path(span):
     assert braces.pathlike(span) is True
 
 
-@pytest.mark.parametrize("span", ["foo.src", "numpy.src", "numpy.random", "github.head_ref", "a.build.src", "x.c.srcs"])
+@pytest.mark.parametrize("span", ["foo.src", "numpy.src", "numpy.random", "github.head_ref", "a.build.src", "x.c.srcs",
+                                  "{a.src,b.h}", "{a.c.src,b.src}"])
 def test_a_bare_word_with_src_or_an_unknown_extension_is_no_path(span):
     assert braces.pathlike(span) is False
 
