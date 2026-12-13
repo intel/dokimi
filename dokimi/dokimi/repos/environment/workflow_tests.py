@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import ast
+import fnmatch
 import posixpath
 import re
 import shlex
@@ -15,6 +16,7 @@ from typing import Any
 import yaml
 
 from dokimi.repos.l0.core import Scan
+from dokimi.repos.l0.pytest_files import DEFAULT_TEST_FILES
 from dokimi.repos.l0.workflows import runnable
 
 from .files import is_generated, is_test_file
@@ -200,7 +202,8 @@ _NODE_DEFAULT_TEST = re.compile(r"(?:^|/)(?:test|test-[^/]*|[^/]*[-_]test)\.[cm]
 
 def test_runners(scan: Scan, roots: list[str], covered: frozenset[str]) -> Iterator[tuple[str, str, str, str]]:
     """The test runners of the project roots not in ``covered`` (the roots that already have a test check): a
-    workflow step's runner, then, for a root still without one, a standalone test module. Each root is decided on its
+    workflow step's runner, then, for a root still without one, a standalone test module, then a file pytest collects
+    by default (``test_*.py``, ``*_test.py``). Each root is decided on its
     own, so a check in one root does not hide the runner of another."""
 
     def root_of(path: str) -> str:
@@ -221,4 +224,14 @@ def test_runners(scan: Scan, roots: list[str], covered: frozenset[str]) -> Itera
         for directory in sorted(groups):
             evidence = _first_test(scan, [f for f in groups[directory] if f.endswith(suffixes)], predicate)
             if evidence:
+                covered = covered | {directory}
                 yield ecosystem, evidence, runner, directory
+    for directory in sorted(groups.keys() - covered):
+        if evidence := _default_pytest_file(scan, groups[directory]):
+            yield "python", evidence, "pytest", directory
+
+
+def _default_pytest_file(scan: Scan, files: list[str]) -> str | None:
+    """The first file, in path order, that pytest collects by default (the rule of ``repo scan``'s pytest adapter)."""
+    return next((f for f in sorted(files) if any(fnmatch.fnmatchcase(posixpath.basename(f), pattern)
+                                                 for pattern in DEFAULT_TEST_FILES) and scan.is_file(f)), None)

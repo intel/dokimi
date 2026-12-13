@@ -2588,7 +2588,12 @@ The report keeps observations apart from findings:
   a workflow declares a test for that root, a standalone test file under it can identify its own runner
   through a `unittest.main()` entry point or a literal JavaScript import or
   require of `node:test` (also a side-effect `import 'node:test'`, and in a file
-  `node --test` runs by default, such as `test.mjs`). A test check in one root does not hide the runner of
+  `node --test` runs by default, such as `test.mjs`). A root still without a
+  test check after that gets a `pytest` check from a file pytest collects by
+  default (`test_*.py` or `*_test.py`, outside generated paths), the first in
+  path order as its evidence: `repo scan` turns its pytest adapter on by the
+  same rule. A test file no rule assigns (`tests/helpers.py`, a `.spec.ts` file
+  with no node runner, a JVM test) leaves `checks.test.runner-unknown`. A test check in one root does not hide the runner of
   another. The evidence path identifies the source of each declaration.
 - `capabilities`: what the harness gets from the repository: MCP configs,
   Claude Code hooks of any type (`command`, `http`, `prompt`, `agent`) and
