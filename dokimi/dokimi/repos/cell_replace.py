@@ -96,6 +96,6 @@ def remove_tree(path: Path) -> None:
     while pending:
         here = pending.pop()
         with contextlib.suppress(OSError):
-            here.chmod(0o700)
+            here.chmod(0o700)  # mutation-ok[bump-int]: 0o701 leaves the owner rwx too
             pending.extend(p for p in here.iterdir() if p.is_dir() and not p.is_symlink())
     shutil.rmtree(path)

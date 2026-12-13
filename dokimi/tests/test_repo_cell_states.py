@@ -7,18 +7,23 @@ until its own ``result.json`` lands, and a flaky oracle is not reported unsuppor
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import stat
 from types import SimpleNamespace
 
 import pytest
 
 from dokimi.repos import selfcheck
+from dokimi.repos.cell_replace import remove_tree
 from dokimi.repos.container import ContainerError
 from dokimi.repos.workspace import PrepError, Task
 from repo_eval_fixture import FakeRunner, cli_parser, fake_harness, make_repo
 from unlistable_dir import unlistable
 
 CELL = "fix_add__guidance-raw__m-1__r1"
+posix_only = pytest.mark.skipif(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+                                reason="needs POSIX permissions and a non-root user")
 
 
 @pytest.fixture
@@ -108,6 +113,23 @@ def test_a_second_crashed_forced_rerun_still_keeps_the_result(setup, monkeypatch
     assert (unfinished / "agent.stderr").is_file()  # the second rerun's files replaced the first one's
 
 
+def test_crashed_forced_reruns_of_two_cells_each_keep_their_result(setup, monkeypatch, capsys):
+    """The second cell is put aside and put back after the first: ``_eval/replaced`` and ``_eval/unfinished``
+    exist by then."""
+    assert _run(setup, "--reps", "2") == 0
+    cells = [_cell(setup).with_name(CELL[:-1] + rep) for rep in ("1", "2")]
+    old = {rd.name: (rd / "result.json").read_bytes() for rd in cells}
+    capsys.readouterr()
+    monkeypatch.setenv("FAKE_ACTION", "silent")
+    assert _run(setup, "--reps", "2", "--force") == 5
+    out = capsys.readouterr().out
+    assert "0 ran, 0 already done, 2 crashed" in out
+    for rd in cells:
+        assert (rd / "result.json").read_bytes() == old[rd.name]
+        assert f"{rd.name}: the rerun wrote no result.json, so the cell keeps its earlier result" in out
+        assert (setup["out"] / "b1" / "_eval" / "unfinished" / rd.name / "agent.stderr").is_file()
+
+
 @pytest.mark.parametrize("before", ["finished", "unfinished", "never run"])
 def test_a_forced_run_that_lands_writes_the_cells_new_result(setup, monkeypatch, before):
     if before != "never run":
@@ -191,15 +213,23 @@ def test_a_cell_put_aside_outside_this_runs_plan_stays_aside(setup, capsys):
     assert (aside / "result.json").is_file() and not (setup["out"] / "b1" / aside.name).exists()
 
 
-def test_what_is_not_a_cell_in_the_replaced_dir_is_left_where_it_is(setup):
+@pytest.mark.parametrize("kind", ["file", "symlink"])
+def test_what_is_not_a_cell_in_the_replaced_dir_is_left_where_it_is(setup, tmp_path, kind):
+    """Even under a cell's name: settling it would delete or move what is not a cell the run put aside."""
     assert _run(setup) == 0
     replaced = setup["out"] / "b1" / "_eval" / "replaced"
     replaced.mkdir()
     (replaced / "notes.txt").write_text("not a cell", encoding="utf-8")
-    (replaced / "linked").symlink_to(_cell(setup), target_is_directory=True)
+    elsewhere = tmp_path / "elsewhere"
+    shutil.copytree(_cell(setup), elsewhere)
+    if kind == "file":
+        (replaced / CELL).write_text("not a cell", encoding="utf-8")
+    else:
+        (replaced / CELL).symlink_to(elsewhere, target_is_directory=True)
     setup["runner"].specs.clear()
     assert _run(setup) == 0 and _agent_runs(setup) == 0
-    assert sorted(p.name for p in replaced.iterdir()) == ["linked", "notes.txt"]
+    assert sorted(p.name for p in replaced.iterdir()) == [CELL, "notes.txt"]
+    assert (replaced / CELL).is_symlink() is (kind == "symlink") and (elsewhere / "result.json").is_file()
     assert not (setup["out"] / "b1" / "notes.txt").exists() and (_cell(setup) / "result.json").is_file()
 
 
@@ -218,6 +248,28 @@ def test_a_replaced_dir_that_cannot_be_listed_refuses_the_run_before_any_cell(se
 
 
 # ------------------------------------------------------------------ eval check: flaky before unsupported
+
+
+@posix_only
+def test_rmtree_clears_directories_an_agent_made_read_only(tmp_path):
+    deep = tmp_path / "rd/workspace/.git/objects"
+    deep.mkdir(parents=True)
+    (deep / "x").write_text("x")
+    outside = tmp_path / "cache"
+    outside.mkdir()
+    (outside / "pack").write_text("p")
+    (outside / "pack").chmod(0o444)
+    os.link(outside / "pack", deep / "pack")  # git clone --local hard-links objects from the cache
+    (deep / "cache").symlink_to(outside, target_is_directory=True)
+    outside.chmod(0o555)
+    for d in (deep, deep.parent, tmp_path / "rd/workspace"):
+        d.chmod(0o555)
+    remove_tree(tmp_path / "rd")
+    assert not (tmp_path / "rd").exists()
+    # only the tree's own directories are made writable: not one it links to, nor a file it shares
+    assert stat.S_IMODE(outside.stat().st_mode) == 0o555
+    assert stat.S_IMODE((outside / "pack").stat().st_mode) == 0o444
+    outside.chmod(0o755)
 
 
 def _cpu_short_hidden_tests_task(tmp_path) -> Task:
