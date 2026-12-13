@@ -45,7 +45,7 @@ def check(java: str, jar: Path, module: str, config: str, invariant: str | None)
     with tempfile.TemporaryDirectory(prefix="dokimi-tlc-") as states:
         command = [
             java, "-Xmx2g", "-XX:+UseParallelGC", "-cp", str(jar), "tlc2.TLC",
-            "-metadir", states, "-workers", "1", "-noGenerateSpecTE",
+            "-metadir", states, "-workers", "1",
             "-config", f"{config}.cfg", f"{module}.tla",
         ]
         result = subprocess.run(command, cwd=FORMAL, capture_output=True, text=True,

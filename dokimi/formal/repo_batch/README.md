@@ -15,7 +15,7 @@ an LLM judge or a task measures the right thing.
 ## Run
 
 ```sh
-# tools: tla2tools.jar v1.8.0 (CI pins its checksum),
+# tools: upstream stable tla2tools.jar v1.7.4 (CI verifies its checksum),
 # any Java 11+ (checked with Temurin JRE 21.0.5+11)
 TLA2TOOLS_JAR=/path/to/tla2tools.jar JAVA=/path/to/java ./run.sh            # every cfg/*.cfg
 TLA2TOOLS_JAR=... ./run.sh cfg/mut_accept_stale.cfg                         # one config

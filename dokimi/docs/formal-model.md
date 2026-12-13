@@ -70,11 +70,12 @@ The artifact model reproduces two publication hazards.
 
 ## Run the checks
 
-Use Java 11 or newer and download `tla2tools.jar` from the linked release. From
-the `dokimi/` project directory, set `TLA2TOOLS_JAR` to the jar's absolute path.
+Use Java 11 or newer and download `tla2tools.jar` from the stable v1.7.4 release
+used by CI. From the `dokimi/` project directory, set `TLA2TOOLS_JAR` to the
+jar's absolute path.
 The checker runs every configuration for treatment arms, artifact publication,
 run comparison, and executable tasks. The repository batch has its own runner.
-[TLA+ release](https://github.com/tlaplus/tlaplus/releases/tag/v1.8.0)
+[TLA+ release](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4)
 
 ```bash
 python scripts/check_formal_models.py
@@ -90,7 +91,7 @@ To inspect a trace, run TLC with its specific configuration.
 
 ```bash
 java -XX:+UseParallelGC -cp "$TLA2TOOLS_JAR" tlc2.TLC \
-  -metadir "$(mktemp -d)" -noGenerateSpecTE \
+  -metadir "$(mktemp -d)" \
   -config formal/ArtifactPublicationRejectedRace.cfg formal/ArtifactPublication.tla
 ```
 
