@@ -127,7 +127,10 @@ dokimi skill propose "${common[@]}" --engine hybrid   --skillopt-python .skillop
 The search uses the standard single-turn Dokimi skill arm and judge. GEPA
 scores proposed bodies on training cases and tracks candidates on a separate
 validation set. A failed or truncated answer or incomplete judgment scores zero
-for that case. Only training trajectories reach the optimizer. Validation can
+for that case. If the answerer stops the run, search exits 1 with the reason and
+recorded usage in `proposal.md`. With `--json`, the response has status `partial`.
+The stopped search saves only the report and skips holdout evaluation.
+Only training trajectories reach the optimizer. Validation can
 retain the seed and write a report without a draft. The report records the seed
 and selected validation scores, failed-cell counts, metric calls and usage.
 In hybrid mode, an unusable SkillOpt reply keeps the parent bundle and counts

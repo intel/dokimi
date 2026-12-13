@@ -39,6 +39,10 @@ class SearchConfig:
     skillopt_python: Path | None = None
 
 
+class _SearchStopped(RuntimeError):
+    """The answerer stopped the whole arms run."""
+
+
 class _Evaluator:
     def __init__(self, skill: Skill, seed: str, config: ArmsRunConfig,
                  questions: dict[str, dict], train_ids: set[str]) -> None:
@@ -58,6 +62,9 @@ class _Evaluator:
             candidate = skillopt._candidate_text(self.seed, self.skill.body, body)
             skillopt.write_bundle(bundle, self.skill, candidate)
             raw = run_arms(self.config, [f"skill:{bundle}"], [self.questions[key] for key in identifiers])
+            self.spend += run_spend(raw)
+            if terminated := raw.get("terminated"):
+                raise _SearchStopped(terminated["reason"])
             context_hash = digest_text(load_skill(bundle).as_context())
         arm = f"skill:{self.skill.name}"
         rows: dict[str, skillopt.Example] = {}
@@ -72,7 +79,6 @@ class _Evaluator:
         if set(rows) != set(identifiers):
             raise InputError("GEPA evaluation returned incomplete question scores")
         self.evaluated_cells += len(rows)
-        self.spend += run_spend(raw)
         return rows
 
     def __call__(self, pairs: list[tuple[str, str]]) -> list[tuple[float, dict]]:
@@ -161,37 +167,48 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
     )
     engine = gepa.EngineConfig(max_metric_calls=config.max_evals, max_candidate_proposals=config.max_proposals,
                                parallel=False, cache_evaluation=True, track_best_outputs=False)
-    result = gepa.optimize_anything(
-        seed_candidate=skill.body, batch_evaluator=evaluator, dataset=list(train), valset=list(validation),
-        objective="Improve the Markdown body of an agent skill for new questions.",
-        background="Return the skill body. Preserve the skill's purpose. Training questions are examples "
-                   "of general problems. Technical claims should be grounded in the evidence. "
-                   + skillopt.BODY_BUDGET_GUIDANCE,
-        config=gepa.GEPAConfig(engine=engine, reflection=reflection),
-    )
-    body = result.best_candidate
-    if not isinstance(body, str):
-        raise InputError("GEPA returned an invalid skill body")
-    skillopt.validate_body(body, original=skill.body)
+    stop_reason = None
+    try:
+        result = gepa.optimize_anything(
+            seed_candidate=skill.body, batch_evaluator=evaluator, dataset=list(train), valset=list(validation),
+            objective="Improve the Markdown body of an agent skill for new questions.",
+            background="Return the skill body. Preserve the skill's purpose. Training questions are examples "
+                       "of general problems. Technical claims should be grounded in the evidence. "
+                       + skillopt.BODY_BUDGET_GUIDANCE,
+            config=gepa.GEPAConfig(engine=engine, reflection=reflection),
+        )
+    except _SearchStopped as exc:
+        stop_reason = str(exc)
+        outcome = "search stopped"
+        candidate, selection = seed, f"- Stop reason: {stop_reason}\n"
+    else:
+        body = result.best_candidate
+        if not isinstance(body, str):
+            raise InputError("GEPA returned an invalid skill body")
+        skillopt.validate_body(body, original=skill.body)
+        candidate = skillopt._candidate_text(seed, skill.body, body)
+        outcome = "seed retained" if candidate == seed else "candidate"
+        selection = (
+            f"- Validation mean (0–100): {100 * result.val_aggregate_scores[0]:.2f} seed, "
+            f"{100 * result.val_aggregate_scores[result.best_idx]:.2f} selected\n"
+            f"- Evaluations: {result.total_metric_calls} (GEPA stop threshold {config.max_evals})\n"
+            f"- Validated candidates including seed: {len(result.candidates)}\n"
+        )
     mode = "hybrid" if config.skillopt_python is not None else "gepa"
     rejections = (*rejected_patches, *evaluator.rejections.values())
     hybrid_report = f"- Rejected SkillOpt proposals: {len(rejected_patches)}\n" if mode == "hybrid" else ""
-    candidate = skillopt._candidate_text(seed, skill.body, body)
     totals = spend + evaluator.spend
     report = (
         f"# {mode} proposal for {skill.name}\n\n"
-        f"- Outcome: {'seed retained' if candidate == seed else 'candidate'}\n"
+        f"- Outcome: {outcome}\n"
         f"- Models: `{config.arms.provider}/{config.arms.model}` answerer, "
         f"`{config.arms.judge_provider}/{config.arms.judge_model}` judge, `{model.provider}/{model.model}` optimizer\n"
         f"- Seed SKILL.md SHA-256: `{digest_text(seed)}`\n"
         f"- Train question IDs: `{json.dumps(list(train))}`\n"
         f"- Validation question IDs: `{json.dumps(list(validation))}`\n"
-        f"- Validation mean (0–100): {100 * result.val_aggregate_scores[0]:.2f} seed, "
-        f"{100 * result.val_aggregate_scores[result.best_idx]:.2f} selected\n"
+        f"{selection}"
         f"- Failed cells: {evaluator.failed_cells} of {evaluator.evaluated_cells} "
         "evaluated training and validation cells (scored as zero)\n"
-        f"- Evaluations: {result.total_metric_calls} (GEPA stop threshold {config.max_evals})\n"
-        f"- Validated candidates including seed: {len(result.candidates)}\n"
         f"{hybrid_report}"
         f"{skillopt.rejection_report(rejections)}"
         f"- Calls: {spend.calls} optimizer, {evaluator.spend.calls} evaluator\n"
@@ -202,4 +219,4 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
         changed = skillopt._write(out, skill, seed, candidate, report)
     except (OSError, UnicodeEncodeError) as exc:
         raise InputError(f"Cannot write proposal to {out}: {exc}") from exc
-    return skillopt.ProposalResult(changed, totals, rejections)
+    return skillopt.ProposalResult(changed, totals, rejections, stop_reason)

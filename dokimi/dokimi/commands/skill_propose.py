@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
@@ -15,6 +16,7 @@ from typing import TYPE_CHECKING
 from dokimi import cli_flags, cli_output
 from dokimi.cli_model_ref import add_model_flag
 from dokimi.defaults import DEFAULT_ANSWER_PROVIDER, DEFAULT_JUDGE_PROVIDER, JUDGE_MODEL_FOR_PROVIDER
+from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
 from dokimi.llm import ANSWER_PROVIDERS, LLM
 from dokimi.llm_providers import CALLER_CHOICES
@@ -131,7 +133,7 @@ def _generate(args: argparse.Namespace, *,
     )
 
 
-def _with_holdout(args: argparse.Namespace) -> tuple[ProposalResult, HoldoutResult]:
+def _with_holdout(args: argparse.Namespace) -> tuple[ProposalResult, HoldoutResult | None]:
     from dokimi.external.skill_arms import prepare
     from dokimi.external.skill_holdout import Holdout, load_examples
     from dokimi.external.skillopt import _load_seed, write_bundle
@@ -148,6 +150,8 @@ def _with_holdout(args: argparse.Namespace) -> tuple[ProposalResult, HoldoutResu
             prepare(config, ["baseline", f"skill:{seed}"], list(holdout.questions.values()))
             generated = argparse.Namespace(**(vars(args) | {"skill": seed}))
             proposal = _generate(generated, check_training=holdout.check_training)
+            if proposal.stop_reason is not None:
+                return proposal, None
             draft = None
             if proposal.candidate:
                 draft = root / "draft" / skill.name
@@ -181,9 +185,13 @@ def cmd_skill_propose(args: argparse.Namespace) -> None:
             artifacts.update(holdout.artifacts)
             data["holdout_status"] = holdout.status
         spend = proposal.spend + holdout.spend if holdout is not None else proposal.spend
-        cli_output.emit_leaf("skill propose", data,
-                             artifacts=artifacts, cost=cli_output.cost_of(spent_usd=spend.usd, calls=spend.calls))
-    else:
+        cli_output.emit_leaf("skill propose", data, artifacts=artifacts,
+                             status="partial" if proposal.stop_reason is not None else "complete",
+                             reason=proposal.stop_reason, cost=cli_output.cost_of(spent_usd=spend.usd, calls=spend.calls))
+    elif proposal.stop_reason is None:
         print(f"{'Candidate' if proposal.candidate else 'No candidate'}: {report}")
         if holdout is not None:
             print(f"Held-out evaluation: {holdout.status}")
+    if proposal.stop_reason is not None:
+        print(f"Skill search stopped: {proposal.stop_reason}. Report: {report}", file=sys.stderr)
+        raise SystemExit(EXIT_FAILURE)

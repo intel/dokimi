@@ -12,3 +12,5 @@ SPDX-License-Identifier: Apache-2.0
 - With the optional `dokimi[gepa]` extra, `skill propose` can use native GEPA search or run GEPA with SkillOpt as its patch generator. Both search modes reuse judged Dokimi skill arms for training and validation.
 
 - `skill propose` gives optimizers the skill body size limit, checks changed fenced Python examples before judging a draft, and records rejection reasons and proposal usage in the report and JSON output. Search and holdout runs warn when the optimizer model is also the judge.
+
+- GEPA and hybrid search retain the report and recorded usage when the answerer stops the run. The command exits 1 and skips holdout evaluation.

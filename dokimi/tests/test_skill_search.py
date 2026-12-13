@@ -14,7 +14,7 @@ import pytest
 from dokimi import llm
 from dokimi.cli import main
 from dokimi.eval.arms_run import ArmsRunConfig
-from dokimi.external import skill_holdout, skill_search, skillopt
+from dokimi.external import skill_arms, skill_holdout, skill_search, skillopt
 from dokimi.files import InputError
 from dokimi.metrics.usage import UsageRecord
 from dokimi.skills.loader import load_skill
@@ -324,6 +324,59 @@ def test_cli_search_parses_roles_and_reports_json(setup, monkeypatch, capsys, en
     ])
     main()
     assert json.loads(capsys.readouterr().out)["data"] == {"candidate": False, "proposal_tokens": 0}
+
+
+@pytest.mark.parametrize("complete_batch", [False, True])
+def test_cli_search_stops_on_runwide_answer_error_and_keeps_usage(setup, monkeypatch, capsys, complete_batch):
+    seed, config, out = setup
+    monkeypatch.setattr(skill_search, "prepare", lambda *_: None)
+    holdout_flags = []
+    if complete_batch:
+        holdout = seed.parent / "holdout.json"
+        holdout.write_text('{"questions": [{"id": "holdout", "text": "Unseen question"}]}', encoding="utf-8")
+        monkeypatch.setattr(skill_arms, "prepare", lambda *_: None)
+        monkeypatch.setattr(skill_holdout.Holdout, "evaluate", lambda *a, **kw: pytest.fail("Holdout ran after stop"))
+        holdout_flags = ["--holdout-questions", str(holdout)]
+    run_count = 0
+
+    def stopped_arms(config, specs, questions):
+        nonlocal run_count
+        run_count += 1
+        raw = mock_arms(config, specs, questions)
+        if run_count == 1:
+            return raw
+        raw["terminated"] = {"reason": "usage limit reached", "questions_requested": 1,
+                             "questions_recorded": int(complete_batch)}
+        if not complete_batch:
+            raw["answers"].clear()
+            raw["evaluations"].clear()
+        return raw
+
+    def optimize(*, seed_candidate, batch_evaluator, dataset, valset, **kwargs):
+        batch_evaluator([(seed_candidate, dataset[0])])
+        batch_evaluator([(seed_candidate, valset[0]), ("Other candidate", valset[0])])
+        pytest.fail("Search continued after the answerer stopped")
+
+    monkeypatch.setattr(skill_search, "run_arms", stopped_arms)
+    monkeypatch.setattr(skill_search, "_gepa", lambda: mock_gepa(optimize))
+    monkeypatch.setattr(sys, "argv", [
+        "dokimi", "skill", "propose", str(seed), "--engine", "gepa", "--json", "--out-dir", str(out),
+        "--train-questions", str(config.train), "--validation-questions", str(config.validation),
+        "--product", "oneTBB", "--answerer", "openai/gpt-6.1-sol", "--model", "openai/gpt-6.1-sol",
+        "--judge", "openai/gpt-6.2-sol", *holdout_flags,
+    ])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert "usage limit reached" in captured.err
+    document = json.loads(captured.out)
+    assert document["status"] == "partial" and document["cost"]["calls"] == 4
+    assert document["data"] == {"candidate": False, "proposal_tokens": 28}
+    assert document["artifacts"] == {"report": str(out / "proposal.md")}
+    assert run_count == 2
+    assert "usage limit reached" in (out / "proposal.md").read_text(encoding="utf-8")
+    assert list(out.iterdir()) == [out / "proposal.md"]
 
 
 def test_search_grading_references_reach_only_the_judge(setup, monkeypatch):

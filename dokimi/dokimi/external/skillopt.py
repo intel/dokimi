@@ -54,6 +54,7 @@ class ProposalResult:
     candidate: bool
     spend: Spend
     rejections: tuple[str, ...] = ()
+    stop_reason: str | None = None
 
 
 class UnusableProposal(InputError):
