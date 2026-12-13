@@ -140,3 +140,59 @@ def test_diagnosis_summary_escapes_description(monkeypatch: pytest.MonkeyPatch):
 
 def test_cell_keeps_a_stray_backtick_after_a_code_span():
     assert cell(r"`a\|b` `") == r"`a\\|b` `"
+
+
+def _unescaped_pipes(text: str) -> int:
+    """The pipes that split a row: the table splitter reads a pipe with any backslash right before it as escaped."""
+    return len(re.findall(r"(?<!\\)\|", text))
+
+
+def test_cell_keeps_a_backslash_before_a_pipe_and_the_pipe_escaped():
+    """A backslash right before a pipe is doubled, so the pipe stays escaped and the backslash prints."""
+    from dokimi.report import fmt
+
+    value = fmt.cell("a\\|b")
+    assert value == "a\\\\\\|b"
+    assert _unescaped_pipes(f"| {value} | z |") == 3  # two cells: the leading, middle and trailing pipes only
+
+
+def test_carriage_return_is_a_space_in_every_table_cell_helper():
+    from dokimi.report import fmt
+    from dokimi.report.arms_report import _md_cell as arms_md_cell
+    from dokimi.report.matrix_rollup_report import _md_cell as rollup_md_cell
+    from dokimi.report.task_runs_report import _md_cell as task_md_cell
+
+    for helper in (fmt.cell, arms_md_cell, task_md_cell, rollup_md_cell):
+        assert helper("a\rb") == "a b", helper.__module__
+
+
+def test_code_cell_keeps_a_backtick_inside_and_escapes_a_pipe():
+    from dokimi.report import fmt
+
+    assert fmt.code_cell("arm") == "`arm`"
+    assert fmt.code_cell("a`b") == "``a`b``"
+    assert fmt.code_cell("`x`") == "`` `x` ``"
+    assert fmt.code_cell("a|b") == "`a\\|b`"
+    assert fmt.code_cell("a``b") == "```a``b```"
+    assert _unescaped_pipes(f"| {fmt.code_cell(chr(97) + chr(92) + '|' + 'b')} | z |") == 3
+
+
+def test_every_table_cell_helper_keeps_a_backslash_before_a_pipe():
+    """Each report table prints a backslash written right before a pipe and keeps the pipe inside its cell."""
+    from dokimi.report.arms_report import _md_cell as arms_md_cell
+    from dokimi.report.matrix_rollup_report import _md_cell as rollup_md_cell
+    from dokimi.report.task_runs_report import _md_cell as task_md_cell
+
+    md = MarkdownIt("commonmark").enable("table")
+    for helper in (arms_md_cell, task_md_cell, rollup_md_cell):
+        html = md.render(f"| h | z |\n|---|---|\n| {helper('a' + chr(92) + '|b')} | z |\n")
+        assert "<td>a" + chr(92) + "|b</td>" in html, helper.__module__
+
+
+@pytest.mark.parametrize("value", ["a`", "`a"])
+def test_code_cell_keeps_a_value_with_one_edge_backtick_in_its_span(value: str):
+    """A value that starts or ends with a backtick renders as exactly that value in one code span."""
+    from dokimi.report import fmt
+
+    html = MarkdownIt("commonmark").enable("table").render(f"| h |\n|---|\n| {fmt.code_cell(value)} |\n")
+    assert f"<td><code>{value}</code></td>" in html
