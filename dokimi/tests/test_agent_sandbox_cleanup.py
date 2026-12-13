@@ -129,6 +129,34 @@ def test_cleanup_without_procfs_skips_the_repair_and_logs_the_tree_it_could_not_
     assert str(ws.root) in record.getMessage()
 
 
+def test_cleanup_removes_a_read_only_file_where_the_delete_of_it_is_refused(monkeypatch):
+    """Windows refuses to delete a read-only file (git's objects): rmtree reports it, and cleanup retries it writable."""
+    ws = AgentWorkspace.create()
+    (ws.work / "objects").mkdir()
+    victim = ws.work / "objects" / "ab12"
+    victim.write_text("x", encoding="utf-8")
+    victim.chmod(0o444)
+    real_rmtree = shutil.rmtree
+
+    def windows_rmtree(path, **kwargs):
+        hook = kwargs.get("onexc") or kwargs["onerror"]
+        refused = PermissionError(13, "Permission denied", str(victim))
+        info = refused if "onexc" in kwargs else (PermissionError, refused, None)
+        if not victim.stat().st_mode & 0o200:
+            hook(os.unlink, str(victim), info)
+        if not victim.exists() or victim.stat().st_mode & 0o200:  # else still read-only: the tree stays, as on Windows
+            real_rmtree(path, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", windows_rmtree)
+    try:
+        ws.cleanup()
+        assert not ws.root.exists()
+    finally:
+        monkeypatch.undo()
+        if ws.root.exists():
+            shutil.rmtree(ws.root)
+
+
 def test_cleanup_that_cannot_remove_the_tree_logs_its_path_and_does_not_raise(monkeypatch, caplog):
     ws = AgentWorkspace.create()
 

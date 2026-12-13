@@ -734,10 +734,12 @@ def test_unread_spans_travel_from_novelty_atoms_to_shorten(tmp_path, monkeypatch
     out = tmp_path / "short.md"
     args = _parse("skill", "shorten", "--artifact", f"skill:{skill}", "--atoms", str(atoms),
                   "--token-budgets", "0.5", "--allow-unsafe", "--out", str(out))
-    args.func(args)
+    with pytest.raises(SystemExit) as stop:  # the retention calls raise (#1773): the result is written, then exit 1
+        args.func(args)
+    assert stop.value.code == 1
     captured = capsys.readouterr()
     assert "1 of" in captured.err and "were never read by extraction" in captured.err
-    assert "retention adjudications got no usable verdict" in captured.err
+    assert "retention adjudications got no usable verdict" in captured.err and "retention call(s) failed" in captured.err
     assert re.search(r"knowledge under-counted: \d+ adjudications got no usable verdict\)",
                      captured.out)
     assert "research prototype" in out.read_text()  # an unread span is never cut
