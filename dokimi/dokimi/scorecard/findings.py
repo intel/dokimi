@@ -131,6 +131,8 @@ def _group(signature: str, rows: list[dict], prior: dict | None) -> dict:
     latest = max(rows, key=lambda row: row["evidence"]["checked"])
     if any((row["action"], row["type"]) != (latest["action"], latest["type"]) for row in rows):
         raise InputError("one finding signature must identify one action and finding type")
+    if len({row["status"] in CLOSED for row in rows}) > 1:
+        raise InputError(f"finding signature {signature!r} has both open and closed observations")
     row = {**latest}
     row["id"] = finding_id(signature)
     row["level"] = ACTION_LEVELS[row["action"] - 1]

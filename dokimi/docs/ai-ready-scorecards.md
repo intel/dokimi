@@ -83,7 +83,8 @@ dokimi recheck F-0123456789AB --findings results/findings/findings.json --dry-ru
 ```
 
 The report groups observations with identical signatures and counts each
-affected session once. Use `--previous` to compare against the preceding report
+affected session once. Within one report, observations for the same signature
+must agree on whether the finding is closed. Use `--previous` to compare against the preceding report
 for the same product, profile and component. The scope gives the profiles of the current
 observations. A fresh release or Choice record can verify a finding when
 the release item or all affected model, phrasing and repeat combinations pass.

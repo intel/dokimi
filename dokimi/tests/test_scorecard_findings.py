@@ -62,6 +62,18 @@ def test_agent_closure_requires_evidence_for_each_selected_task(tmp_path):
     assert row["status"] == "verified" and row["scope"]["total"] == 2
 
 
+@pytest.mark.parametrize("closed_status", ["fixed", "verified"])
+def test_report_rejects_grouping_an_open_failure_with_a_closure(closed_status, tmp_path):
+    open_row = _observation(agent_evidence={"tasks": ["fit"], "verdict": "FAIL"})
+    closed_row = _observation(status=closed_status, agent_evidence={"tasks": ["predict"], "verdict": "PASS"},
+                              evidence={**open_row["evidence"], "checked": "2026-11-29"})
+    fit = {"task": "fit", "agent": "codex", "model": "model", "arm": "base", "repeat": 1, "verdict": "FAIL"}
+    run = {"sessions": [fit, {**fit, "task": "predict", "verdict": "PASS"}]}
+    annotated = with_agent_evidence(_observations(open_row, closed_row), run, tmp_path / "agent-run.json")
+    with pytest.raises(InputError, match="open and closed"):
+        compile_findings(annotated)
+
+
 @pytest.mark.parametrize(("selector", "option"), [
     ({"kind": "agent_run", "task": "fit", "arm": "base", "check": "false_success"}, "--tasks"),
     ({"kind": "choice_scan", "question": "install", "mode": "training", "check": "recall"}, "--answer-key"),
