@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""A rejected incremental save stops the run and keeps the paid results as they were.
+"""A rejected incremental save of ``eval score`` stops the run and keeps the paid results as they were.
 
 The save used to sit inside the per-question ``try``: the validation error turned the paid,
 good result into an error record, the handler saved again, and the pool still ran (and paid
@@ -19,7 +19,7 @@ import pytest
 from dokimi.artifacts import ArtifactValidationError
 from tests.waiting import poll_until
 
-# question_id 1.5 is neither a string nor an integer: answers.v1 and eval.v1 reject it
+# question_id 1.5 is neither a string nor an integer: eval.v1 rejects it
 
 
 def _ids():
@@ -33,27 +33,6 @@ def _hold_q0_until_rejected(out, qid, concurrency):
         rejected = out.with_name(out.name + ".rejected")
         poll_until(rejected.exists, 5, interval=0.01)
         time.sleep(0.2)  # timing-ok: the time a run that went on would use to start a queued question
-
-
-def _answers_run(tmp_path, concurrency):
-    from dokimi.eval.answerer import Answerer
-
-    calls = []
-
-    def pair(library_name, library_id, question, max_tokens):
-        calls.append(question["id"])
-        _hold_q0_until_rejected(out, question["id"], concurrency)
-        return {"question_id": question["id"], "question_text": "t", "library_name": library_name,
-                "with_docs": {"answer": "a"}, "without_docs": {"answer": "b"}}
-
-    out = tmp_path / "answers.json"
-    with patch("dokimi.eval.answerer.LANGCHAIN_AVAILABLE", True):
-        answerer = Answerer(mcp_client=Mock())
-        with patch.object(answerer, "_generate_answer_pair", side_effect=pair), \
-             pytest.raises(ArtifactValidationError, match="question_id"):
-            answerer.generate_answers("lib", "org/lib", [{"id": i, "text": "?"} for i in _ids()],
-                                      concurrency=concurrency, output_path=out)
-    return calls, out
 
 
 def _judge_run(tmp_path, concurrency):
@@ -80,17 +59,15 @@ def _judge_run(tmp_path, concurrency):
     return calls, out
 
 
-@pytest.mark.parametrize("run, key", [(_answers_run, "answers"), (_judge_run, "evaluations")])
-def test_a_rejected_save_stops_the_run_and_keeps_the_paid_results(run, key, tmp_path):
-    calls, out = run(tmp_path, 1)
+def test_a_rejected_save_stops_the_run_and_keeps_the_paid_results(tmp_path):
+    calls, out = _judge_run(tmp_path, 1)
     assert calls == ["q0", 1.5]  # nothing is paid for after the rejected save
-    kept = json.loads((tmp_path / (out.name + ".rejected")).read_text(encoding="utf-8"))[key]
+    kept = json.loads((tmp_path / (out.name + ".rejected")).read_text(encoding="utf-8"))["evaluations"]
     assert [r["question_id"] for r in kept] == ["q0", 1.5]
     assert not any(r.get("error") for r in kept)  # the paid result is not rewritten as an error
-    assert [r["question_id"] for r in json.loads(out.read_text(encoding="utf-8"))[key]] == ["q0"]
+    assert [r["question_id"] for r in json.loads(out.read_text(encoding="utf-8"))["evaluations"]] == ["q0"]
 
 
-@pytest.mark.parametrize("run", [_answers_run, _judge_run])
-def test_a_rejected_save_under_concurrency_does_not_pay_for_the_queue(run, tmp_path):
-    calls, _ = run(tmp_path, 2)
+def test_a_rejected_save_under_concurrency_does_not_pay_for_the_queue(tmp_path):
+    calls, _ = _judge_run(tmp_path, 2)
     assert sorted(map(str, calls)) == ["1.5", "q0"]

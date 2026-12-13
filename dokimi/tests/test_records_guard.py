@@ -34,7 +34,6 @@ READ = re.compile(rf"\[\s*{_KEY}\s*\](?!\s*=[^=])|\.(?:get|pop|setdefault)\(\s*{
 
 #: ``module -> (reads, reason)`` for the reads that may stay. Only shrinks.
 READ_BASELINE: dict[str, tuple[int, str]] = {
-    "dokimi.eval.answerer": (2, "a writer counting the answers it just built, before they are persisted"),
     "dokimi.eval.question_text": (
         2, "takes the persisted record dict its judges pass as Record.raw; moving it onto Record changes "
            "every judge's call"),

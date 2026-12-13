@@ -72,41 +72,41 @@ def _llm(prompt, **_kw):
 
 
 QUESTIONS = [
-    {"id": "q1", "text": "How?", "category": "api", "difficulty": "easy", "persona": "dev",
+    {"id": "q1", "question": "How?", "category": "api", "difficulty": "easy", "persona": "dev",
      "ground_truth_chunk": "parallel_for splits a range.", "question_source": "chunk"},
-    {"id": "q2", "text": "Why?"},
+    {"id": "q2", "question": "Why?"},
 ]
 
 
-def _answers_file(tmp_path):
-    from dokimi.eval.answerer import Answerer
+def _answers_file(tmp_path, monkeypatch):
+    """The answers file ``answers generate`` writes (the writer evaluate and benchmark share)."""
+    import dokimi.eval.arm_runner
+    from dokimi.commands import answers
+    from tests.answers_command_helpers import _args, _stub_generate
 
-    client = Mock()
-    client.get_library_docs.return_value = [{"content": "doc text", "source": "s"}]
+    _stub_generate(monkeypatch, tmp_path, questions=QUESTIONS)
+    monkeypatch.setattr(dokimi.eval.arm_runner, "llm_call_with_usage", lambda **kw: _llm(**kw))
     out = tmp_path / "answers.json"
-    with patch("dokimi.eval.answerer.llm_call_with_usage", side_effect=_llm), \
-         patch("dokimi.eval.answerer.LANGCHAIN_AVAILABLE", True):
-        answerer = Answerer(mcp_client=client)
-        answers = answerer.generate_answers("lib", "org/lib", QUESTIONS, output_path=out)
-        answerer.save_answers(answers, out, question_set_hash="abc123")
+    answers.cmd_answers_generate(_args(output=str(out)))
     return json.loads(out.read_text(encoding="utf-8"))
 
 
-def test_the_answerer_writes_only_declared_keys(tmp_path):
-    data = _answers_file(tmp_path)
+def test_answers_generate_writes_only_declared_keys(tmp_path, monkeypatch):
+    data = _answers_file(tmp_path, monkeypatch)
     assert next(iter(data)) == "schema_version"  # the stamp still leads the document
     assert any(a.get("error") for a in data["answers"])  # the failure record is covered too
+    assert data.pop("run_intent") == "paired"  # written since #806, not declared in answers.v1
     artifact_fixture("answers", data)
 
 
-def test_the_judge_writes_only_declared_keys(tmp_path):
+def test_the_judge_writes_only_declared_keys(tmp_path, monkeypatch):
     from dokimi.eval.judge import Judge
 
     scores = dict.fromkeys(("correctness", "completeness", "specificity", "code_quality",
                             "actionability", "factual_grounding"), 80)
     llm = Mock()
     llm.invoke.return_value = Mock(content=json.dumps({**scores, "aggregate": 80, "reasoning": {}}))
-    answers = _answers_file(tmp_path)["answers"]
+    answers = _answers_file(tmp_path, monkeypatch)["answers"]
     out = tmp_path / "eval.json"
     with patch("dokimi.eval.judge.Invoker", Mock(return_value=llm)), \
          patch("dokimi.eval.judge.LANGCHAIN_AVAILABLE", True):

@@ -8,7 +8,7 @@ the panel, RAGAS, grounding, the reports, the gates, the judge-reliability check
 reads question text, answers, context, scores and ground truth through this module,
 so a key no writer writes cannot be read by mistake.
 
-Shapes it reads (the writers are ``eval/answerer.py``, ``eval/judge.py``,
+Shapes it reads (the writers are ``eval/arms_adapter.py``, ``eval/judge.py``,
 ``eval/panel.py`` and ``eval/arm_runner.py``):
 
 * **binary**: two conditions under the persisted keys :data:`CONTEXT`
