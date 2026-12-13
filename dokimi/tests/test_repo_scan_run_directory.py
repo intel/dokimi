@@ -82,6 +82,21 @@ def test_out_dir_holds_run_json_the_plan_the_result_and_the_report(repo, tmp_pat
     assert capsys.readouterr().out.splitlines()[-1] == f"wrote {Path('out') / 'repo_readiness.v1.json'} (run directory out)"
 
 
+def test_the_plan_pins_a_file_the_default_guidance_imports(repo, tmp_path, monkeypatch):
+    """docs/repo-evaluation-contract.md: with the default guidance `scan` "also checks the Markdown files Claude Code
+    loads with them", `@` imports included; the plan pins what the scan reads, so an edit of one is another suite."""
+    (repo / ".agent-eval/repo-eval.yaml").unlink()
+    (repo / "CLAUDE.md").write_text("# Claude\n\n@notes/extra.md\n", encoding="utf-8")
+    (repo / "notes").mkdir()
+    (repo / "notes/extra.md").write_text("- Build with `scripts/build.sh`.\n", encoding="utf-8")
+    _scan(monkeypatch, "--out-dir", "a")
+    (repo / "notes/extra.md").write_text("- Build with `scripts/gone.sh`.\n", encoding="utf-8")
+    _scan(monkeypatch, "--out-dir", "b")
+    a, b = (load_artifact("plan", tmp_path / d / "plan.v1.json")["suites"][0]["hash"] for d in "ab")
+    assert "notes/extra.md" in load_artifact("repo_readiness", tmp_path / "b" / "repo_readiness.v1.json")["files"]
+    assert a != b
+
+
 def test_a_pinned_source_pins_the_plans_subject_by_its_commit(repo, tmp_path, monkeypatch):
     """docs/run-directories.md, `repo scan`: the plan's subject is the repository, "`sha` the commit of a pinned
     source"."""

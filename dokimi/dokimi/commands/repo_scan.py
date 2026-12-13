@@ -237,9 +237,11 @@ def scan_failed(payload: dict, gate: bool) -> bool:
     return bool(gate and (new_failures(payload) or payload["incomplete"]) or (static is not None and static["errors"]))
 
 
-def scan_into(args: argparse.Namespace, tree, manifest, scan: Callable[[], dict]) -> tuple[dict, Path | None]:
+def scan_into(args: argparse.Namespace, tree, manifest, loaded: tuple[str, ...],
+              scan: Callable[[], dict]) -> tuple[dict, Path | None]:
     """The report ``scan`` makes and where the run directory of --out-dir keeps it: ``repo_readiness.v1.json``,
     beside a plan of one cell and its result, all listed in its run.json (docs/run-directories.md, `repo scan`).
+    ``loaded`` are the files the scan reads beyond the manifest's globs (:func:`loaded_with_default`).
     Without --out-dir, only the report."""
     from dokimi.artifacts import save_artifact
     from dokimi.runs.rundir import open_run
@@ -248,7 +250,7 @@ def scan_into(args: argparse.Namespace, tree, manifest, scan: Callable[[], dict]
     if args.out_dir is None:
         return scan(), None
     with open_run(runs_root().path, out_dir=args.out_dir) as run:
-        cell = run.write_plan(_scan_plan(tree, manifest))["cells"][0]["cell_id"]
+        cell = run.write_plan(_scan_plan(tree, manifest, loaded))["cells"][0]["cell_id"]
         payload = scan()
         path = run.artifact_path("repo_readiness")
         try:
@@ -260,16 +262,16 @@ def scan_into(args: argparse.Namespace, tree, manifest, scan: Callable[[], dict]
     return payload, path
 
 
-def _scan_plan(tree, manifest) -> dict:
+def _scan_plan(tree, manifest, loaded: tuple[str, ...]) -> dict:
     """The plan.v1 of a scan: one cell, arm ``scan`` over the repository (task the manifest id), with no model and
     no call. The subject's fingerprint digests the tree's paths, which a path claim is checked against; the suite's
-    hash, the guidance the manifest's globs select: the globs, and each file they match with its content's digest."""
-    from dokimi.repos.manifest import match_glob
+    hash, the guidance the scan reads (the files its globs match and ``loaded``): the globs, and each file with its
+    content's digest."""
+    from dokimi.repos.l0 import guidance_files
     from dokimi.runner.plan import plan_cells
 
     files = sorted(tree.files())
-    globs = (*manifest.guidance_globs, *manifest.also_scan)
-    guidance = [[f, _content_digest(tree, f)] for f in files if any(match_glob(g, f) for g in globs)]
+    guidance = [[f, _content_digest(tree, f)] for f in sorted(guidance_files(tree, manifest, loaded))]
     suite = {"guidance": list(manifest.guidance_globs), "also_scan": list(manifest.also_scan), "files": guidance}
     return {
         "subjects": [{"id": manifest.id, "kind": "repo", "sha": getattr(tree, "sha", None),

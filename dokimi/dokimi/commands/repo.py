@@ -130,9 +130,9 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     base = read_baseline(args)  # before the scan: a bad file is exit 2 with no run directory made
     refuse_run_files(args)
     manifest_files = _manifest_file_in_tree(tree, args) if args.manifest_file else None
+    loaded, not_counted = loaded_with_default(tree, manifest)  # before the run: its plan pins these files too
 
     def scan() -> dict:
-        loaded, not_counted = loaded_with_default(tree, manifest)
         payload = scan_repo(tree, manifest, static, typecheck=check, also=loaded, not_counted=not_counted,
                             manifest_files=manifest_files)
         if base is not None:  # before --out is written: the report holds the annotations, --out may be the baseline
@@ -140,7 +140,7 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
         return payload
 
     try:
-        payload, saved = scan_into(args, tree, manifest, scan)
+        payload, saved = scan_into(args, tree, manifest, loaded, scan)
     except TypecheckError as exc:
         print(f"✗ repo scan --typecheck: {exc}", file=sys.stderr)  # the error says whether the tool or the interpreter
         sys.exit(EXIT_USAGE)
