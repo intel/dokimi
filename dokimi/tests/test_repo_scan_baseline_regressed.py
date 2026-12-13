@@ -133,6 +133,29 @@ def test_a_key_the_baseline_resolved_once_turns_one_of_two_claims():
     assert block["new"] == 1 and (payload["counts"]["unresolved"], payload["counts"]["fail"]) == (1, 1)
 
 
+def test_a_key_the_baseline_resolved_twice_turns_two_of_three_claims():
+    payload = {"claims": [_claim("unresolved"), _claim("unresolved"), _claim("unresolved")]}
+    block = apply_baseline(payload, {"claims": [_claim("ok"), _claim("ok_basename")]}, "base.json")
+    assert sorted(c["status"] for c in payload["claims"]) == ["fail_regressed", "fail_regressed", "unresolved"]
+    assert block["new"] == 2 and "counts" not in payload
+
+
+def test_a_key_the_baseline_holds_as_fail_regressed_once_keeps_one_of_two_claims_known():
+    payload = _payload(_claim("unresolved", why="tried a/b.py"), _claim("unresolved", why="tried a/b.py"))
+    block = apply_baseline(payload, {"claims": [_claim("fail_regressed")]},"base.json")
+    known = [c for c in payload["claims"] if c["status"] == "fail_regressed"]
+    assert len(known) == 1 and known[0]["baselined"] is True
+    assert known[0]["why"] == "resolves nowhere, as at the baseline, where it had stopped resolving; tried a/b.py"
+    assert block == {"source": "base.json", "known": 1, "new": 0, "fixed": 0} and new_failures(payload) == 0
+    assert (payload["counts"]["unresolved"], payload["counts"]["fail"]) == (1, 1)
+
+
+def test_a_baseline_with_no_claims_list_turns_nothing():
+    payload = {"claims": [_claim("unresolved")]}
+    block = apply_baseline(payload, {"claims": None}, "base.json")
+    assert payload["claims"][0]["status"] == "unresolved" and block["new"] == 0
+
+
 def test_a_fail_regressed_claim_is_known_when_its_report_is_the_next_baseline(tmp_path, capsys):
     root = _write(tmp_path / "r", PUBLISH)
     first, second = tmp_path / "first.json", tmp_path / "second.json"
@@ -143,3 +166,51 @@ def test_a_fail_regressed_claim_is_known_when_its_report_is_the_next_baseline(tm
     code, data = _scan(capsys, str(root), "--fail-on", "fail", "--baseline", str(second))
     assert code == 0 and data["baseline"] == {"source": str(second), "known": 2, "new": 0, "fixed": 0}
     assert set(_statuses(data).values()) == {"fail_regressed"} and data["counts"]["fail"] == 2
+
+
+BARE = {
+    "AGENTS.md": "- CI runs `ci.yml`.\n- The helper lives in `module_x.py`.\n",
+    "conda-recipe/AGENTS.md": "- Built by `ci.yml`.\n",
+    ".github/workflows/ci.yml": "on: push\n",
+    "pkg/module_x.py": "x = 1\n",
+}
+
+
+def _bare_after(tmp_path, capsys, change) -> tuple[int, dict]:
+    root = _write(tmp_path / "r", BARE)
+    base = tmp_path / "base.json"
+    assert set(_statuses(_base(capsys, root, base)).values()) == {"ok_basename"}
+    change(root)
+    return _scan(capsys, str(root), "--fail-on", "fail", "--baseline", str(base))
+
+
+def _rename(root: Path) -> None:
+    (root / ".github" / "workflows" / "ci.yml").rename(root / ".github" / "workflows" / "build.yml")
+    (root / "pkg" / "module_x.py").rename(root / "pkg" / "module_y.py")
+
+
+def _delete(root: Path) -> None:
+    (root / ".github" / "workflows" / "ci.yml").unlink()
+    (root / "pkg" / "module_x.py").unlink()
+
+
+def test_a_bare_name_whose_file_was_renamed_is_a_new_failure_with_a_baseline(tmp_path, capsys):
+    code, data = _bare_after(tmp_path, capsys, _rename)
+    assert code == 1 and set(_statuses(data).values()) == {"fail_regressed"}
+    assert data["baseline"]["new"] == 3 and data["counts"]["fail"] == 3 and data["counts"]["unresolved"] == 0
+    assert all("resolved at the baseline (bare name; 1 match(es)" in c["why"] for c in data["claims"])
+
+
+def test_a_bare_name_whose_file_was_deleted_is_a_new_failure_with_a_baseline(tmp_path, capsys):
+    code, data = _bare_after(tmp_path, capsys, _delete)
+    assert code == 1 and set(_statuses(data).values()) == {"fail_regressed"} and data["baseline"]["new"] == 3
+
+
+def test_a_bare_name_that_still_resolves_after_a_move_is_no_failure(tmp_path, capsys):
+    def move(root: Path) -> None:
+        (root / "lib").mkdir()
+        (root / "pkg" / "module_x.py").rename(root / "lib" / "module_x.py")
+        (root / ".github" / "workflows" / "ci.yml").rename(root / "lib" / "ci.yml")
+
+    code, data = _bare_after(tmp_path, capsys, move)
+    assert code == 0 and set(_statuses(data).values()) == {"ok_basename"} and data["baseline"]["new"] == 0

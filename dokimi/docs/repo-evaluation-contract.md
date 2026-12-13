@@ -2248,7 +2248,9 @@ explains only its own alternative; a gitignored alternative beside one no rule e
 directory or file of the tree is judged as any other path. A path a `.gitignore` rule made `unresolved` keeps that
 reason and has no `dependency`. `dependencies = "ignore"` in `scan.toml` counts such a claim as ignored. `ok_suffix`
 and `ok_basename` resolve a path but cannot see it renamed, which then reads as
-`unresolved`; guidance the gate must protect names its paths from the repository
+`unresolved`, which `--fail-on fail` alone does not count; with `--baseline`, a claim that resolved at the baseline and is `unresolved`
+now is `fail_regressed`, so a bare name whose file was renamed or deleted fails (see `--baseline` below).
+Guidance the gate must protect without a baseline names its paths from the repository
 root, with two exceptions for a bare name. A bare name in a list item nested under
 one whose code span names a directory of the tree (``- **Workflows:** `.github/workflows/` ``
 then ``  - `lint.yml` ``) is read in that directory: `ok` there, else `fail` with
