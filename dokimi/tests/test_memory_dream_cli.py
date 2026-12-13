@@ -421,3 +421,19 @@ def test_dream_refuses_a_directory_that_is_not_a_memory_store_before_the_model(t
     _dream(store, out, code=2)
     _dream(store, out, "--dry-run", code=2)
     assert not inputs and not out.exists()
+
+
+@_POSIX_USER
+def test_unsearchable_openclaw_workspace_is_refused(tmp_path):
+    work = tmp_path / "workspace"
+    (work / "memory").mkdir(parents=True)
+    (work / "MEMORY.md").write_bytes(INDEX)
+    (work / "memory" / "2026-12-01.md").write_bytes(TOPIC)
+    out = tmp_path / "claw.json"
+    work.chmod(0)
+    try:
+        _cli("ingest", "openclaw", work, "--out", out, code=2)
+    finally:
+        work.chmod(0o755)
+    assert not out.exists()
+

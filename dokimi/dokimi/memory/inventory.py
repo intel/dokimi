@@ -96,6 +96,14 @@ def _letta(source: str) -> Notes:
     return notes
 
 
+def _present(path: Path) -> bool:
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def _openclaw(source: str) -> Notes:
     root = Path(source)
     try:
@@ -104,9 +112,9 @@ def _openclaw(source: str) -> Notes:
         index = root / "MEMORY.md"
         daily = root / "memory"
         paths = []
-        if index.exists() or index.is_symlink():
+        if _present(index):
             paths.append(index)
-        if daily.exists() or daily.is_symlink():
+        if _present(daily):
             if not stat.S_ISDIR(entry_stat(daily).st_mode):
                 raise InputError(f"{daily}: expected a directory")
             paths.extend(path for path in children_matching(daily, "*.md")
