@@ -20,8 +20,9 @@ on:
 
 permissions: {}
 
+# One run at a time releases main's version: two pushes before the tag must not both release it.
 concurrency:
-  group: release-${{ github.event.release.tag_name || github.sha }}
+  group: release-${{ github.event.release.tag_name || ((github.event_name == 'push' || inputs.release) && 'main') || github.run_id }}
   cancel-in-progress: false
 
 defaults:

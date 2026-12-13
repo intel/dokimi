@@ -80,6 +80,8 @@ def _due_action(state: dict[str, Any], today: date, interval: int) -> dict[str, 
     """With no release PR open: open one when notes wait and a cycle has passed (or a person asked)."""
     if not state.get("fragments"):
         return {"action": "wait", "why": "no changelog note is waiting: nothing to release"}
+    if state.get("event") == "push":
+        return {"action": "wait", "why": "a note merged on main refreshes an open release PR; none is open"}
     if state.get("event") == "workflow_dispatch":
         return {"action": "open", "why": "started by hand"}
     since = max((d for d in (state.get("last_release"), state.get("last_skip")) if d), default=None)
@@ -140,7 +142,7 @@ def gather(repo: str, event: str, today: date, changelog_d: Path, *, interval: s
 
 
 def decide(state: dict[str, Any]) -> dict[str, Any]:
-    """One action for today. ``state``: ``today``, ``event`` (schedule or workflow_dispatch),
+    """One action for today. ``state``: ``today``, ``event`` (schedule, push or workflow_dispatch),
     ``interval_days``, ``fragments`` (entries waiting on main), ``last_release`` (ISO date or None),
     ``last_skip`` (when a release PR was last closed with ``skip-release``, or None), ``open_prs``
     (number, title, headRefName, labels, createdAt, reviewDecision, isOurs, edited, reminded,

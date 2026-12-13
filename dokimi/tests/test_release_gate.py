@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import shutil
@@ -96,7 +97,7 @@ def test_name_patterns_follow_how_github_names_jobs():
 REAL_RUNS = json.loads((PROJECT / "tests" / "data" / "release_gate_run_jobs.json").read_text(encoding="utf-8"))["runs"]
 
 
-def _passing_run() -> list[dict]:
+def _passing_run(workflows: Path = gate.WORKFLOWS) -> list[dict]:
     """A release run built from job names GitHub listed in real runs of each gate workflow, nested as release.yml
     calls gate.yml calls them, and cut at 100 characters as GitHub cuts a job name."""
     jobs = [{"name": "What this run does", "conclusion": "success"}, {"name": "gate / Last release", "conclusion": "success"}]
@@ -104,8 +105,29 @@ def _passing_run() -> list[dict]:
         for job in listed:
             name = f"gate / {call} / {job['name'].removesuffix('...')}"
             jobs.append({"name": name if len(name) <= 100 else name[:97] + "...", "conclusion": job["conclusion"]})
+    jobs += _added_since_recorded(jobs, workflows)
     jobs.append({"name": "gate / Release gate verdict", "conclusion": None})
     return jobs
+
+
+def _added_since_recorded(jobs: list[dict], workflows: Path) -> list[dict]:
+    """A passing job for each gate job, required name and computed leg the recorded runs lack: a job or eval task
+    that lands on main after the fixture was recorded must not turn these tests red."""
+    call = next(iter(gate.load(workflows / gate.GATE)["jobs"]))
+    segments = [gate._segments(j["name"]) for j in jobs]
+    added = []
+    for job in gate.gate_jobs(CONFIG, workflows):
+        if job.calls and not any(job.id in s[:-1] for s in segments):
+            added.append(f"gate / {call} / {job.id} / build")
+        elif not job.calls and not any(job.matches(s[-1]) for s in segments):
+            name = gate.load(workflows / job.workflow)["jobs"][job.id].get("name")
+            leaf = gate._EXPR.sub("x", name) if isinstance(name, str) else job.id
+            assert job.matches(leaf), leaf
+            added.append(f"gate / {call} / {leaf}")
+    for name in [*CONFIG.get("required", []), *gate.computed_legs(CONFIG, workflows)]:
+        if not any(s[-1] == name for s in segments):
+            added.append(f"gate / {call} / {name}")
+    return [{"name": name, "conclusion": "success"} for name in added]
 
 
 def test_the_real_names_cover_every_gate_job_and_required_leg():
@@ -117,6 +139,24 @@ def test_the_real_names_cover_every_gate_job_and_required_leg():
 
 def test_a_run_where_everything_passed_passes():
     assert gate.verdict(CONFIG, _passing_run()) == []
+
+
+def test_a_job_or_eval_task_added_after_the_recording_does_not_turn_the_tests_red(tmp_path):
+    workflows = tmp_path / ".github" / "workflows"
+    shutil.copytree(gate.WORKFLOWS, workflows)
+    shutil.copytree(ROOT / ".agent-eval" / "tasks", tmp_path / ".agent-eval" / "tasks")
+    ci = workflows / "ci.yml"
+    data = yaml.safe_load(ci.read_text(encoding="utf-8"))
+    data["jobs"]["formal-models"] = {"name": "Formal models (${{ inputs.release }})", "runs-on": "ubuntu-latest",
+                                     "steps": [{"run": "true"}]}
+    ci.write_text(yaml.safe_dump(data), encoding="utf-8")
+    task = tmp_path / ".agent-eval" / "tasks" / "new-task"
+    task.mkdir()
+    (task / "task.json").write_text("{}", encoding="utf-8")
+    jobs = _passing_run(workflows)
+    assert gate.verdict(CONFIG, jobs, workflows) == []
+    leaves = {gate._segments(j["name"])[-1] for j in jobs}
+    assert {"Formal models (x)", "repo tasks check (new-task)"} <= leaves
 
 
 def test_a_failed_or_skipped_gate_job_fails_the_verdict():
@@ -242,6 +282,46 @@ def test_there_is_only_ever_one_release_pr():
     assert rpr.decide(two)["action"] == "wait" and "#7, #8" in rpr.decide(two)["why"]
     other = _state(open_prs=[_pr(title="fix: thing", headRefName="x", labels=[], isOurs=False)])
     assert rpr.decide(other)["action"] == "open"
+
+
+def test_a_note_merged_on_main_refreshes_the_open_release_pr_and_opens_none():
+    """release-pr.yml runs on a push of a fragment: the release PR is rebuilt, so its checks see the fragment."""
+    on = yaml.safe_load((gate.WORKFLOWS / "release-pr.yml").read_text(encoding="utf-8"))[True]
+    assert on["push"] == {"branches": ["main"], "paths": ["dokimi/changelog.d/**"]}
+    assert rpr.decide(_state(event="push", open_prs=[_pr(missing_fragments=1)]))["action"] == "refresh"
+    behind = _pr(headRefName="x", isOurs=False, labels=[], missing_fragments=1)
+    assert rpr.decide(_state(event="push", open_prs=[behind]))["action"] == "nudge"
+    assert rpr.decide(_state(event="push", last_release=None))["action"] == "wait"
+
+
+@pytest.mark.parametrize("event, tag, release, group", [
+    ("push", "", None, "release-main"),
+    ("workflow_dispatch", "", True, "release-main"),
+    ("workflow_dispatch", "", False, "release-42"),
+    ("release", "v0.3.0", None, "release-v0.3.0"),
+])
+def test_runs_that_release_mains_version_wait_for_each_other(event, tag, release, group):
+    """Two pushes before the tag share one group, so the second run finds the tag and releases nothing."""
+    text = yaml.safe_load((gate.WORKFLOWS / "release.yml").read_text(encoding="utf-8"))["concurrency"]["group"]
+    expr = text.split("${{")[1].split("}}")[0]
+    for github, python in (("||", " or "), ("&&", " and "), ("github.event.release.tag_name", "tag"),
+                           ("github.event_name", "event"), ("inputs.release", "release"), ("github.run_id", "run_id")):
+        expr = expr.replace(github, python)
+    names = {"tag": tag, "event": event, "release": release, "run_id": 42}
+
+    def value(node):   # || and && return an operand, as in GitHub's expressions
+        if isinstance(node, ast.BoolOp):
+            result = value(node.values[0])
+            for operand in node.values[1:]:
+                if bool(result) == isinstance(node.op, ast.Or):
+                    break
+                result = value(operand)
+            return result
+        if isinstance(node, ast.Compare):
+            return value(node.left) == value(node.comparators[0])
+        return names[node.id] if isinstance(node, ast.Name) else node.value
+
+    assert text.split("${{")[0] + str(value(ast.parse(expr.strip(), mode="eval").body)) == group
 
 
 def test_reminders_after_three_working_days_and_overdue_after_a_cycle():

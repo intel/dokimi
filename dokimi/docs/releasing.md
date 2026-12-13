@@ -102,8 +102,9 @@ morning, `release-pr.yml` opens the release PR from the branch `release/next`:
    size of the release notes and the link to the gate's dry run on the branch,
    which the workflow starts. Read the collected `CHANGELOG.md` section as a user
    would and edit it in the PR.
-3. While the PR is open the workflow rebuilds it from main on a weekday when main
-   has fragments it lacks, so it holds every fragment merged since. Once a person
+3. While the PR is open the workflow rebuilds it from main when a fragment is
+   merged on main and on each weekday when main has fragments it lacks, so it
+   holds every fragment merged since and its checks run again. Once a person
    has pushed to the branch (an edit of the notes) it is never rebuilt: the
    workflow comments instead. It reminds the code owners after three
    working days without a review and labels the PR `release-overdue` after a
@@ -115,7 +116,8 @@ morning, `release-pr.yml` opens the release PR from the branch `release/next`:
    and smoke-tested, and the GitHub Release is created with the notes. The run
    that publishing the Release starts finds the gate's verdict for the commit,
    signs the files, attaches them with their provenance and uploads them to
-   PyPI once the `pypi` environment is approved.
+   PyPI once the `pypi` environment is approved. Runs that release main's
+   version wait for each other, so two pushes before the tag release it once.
 
 There is only ever one release PR. A PR on `release/next`, titled `release: ...`
 or labelled `release` counts, whoever opened it: while one is open no other is
@@ -124,8 +126,11 @@ opened. A release PR opened by hand (from a fork, with
 in `dokimi/`, committed with `git commit -s`) is never pushed to; the workflow
 comments when main has fragments it does not hold. Any PR that changes
 `project.version` gets the `Release readiness (release PRs)` step of `static`,
-which runs `check_release.py` on the merge with main, so a fragment merged after
-the collect fails the release PR, not the release.
+which runs `check_release.py` on the merge with main. A fragment merged after
+the collect starts a refresh, so the workflow's release PR holds it and is
+checked again; a hand-opened one gets the comment and is checked again only
+when rebased. A release PR merged before that can still miss a fragment: then
+the release run's readiness stops on it, as below.
 
 **Readiness** (`release.yml`, every check runs and all failures are listed):
 `check_release.py` (the tag matches `project.version` and the conda recipe, the

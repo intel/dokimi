@@ -8,6 +8,10 @@ name: release-pr
 on:
   schedule:
     - cron: '30 7 * * 1-5'
+  # A note merged on main refreshes the open release PR, so its checks run again before it can be merged.
+  push:
+    branches: [main]
+    paths: ['dokimi/changelog.d/**']
   workflow_dispatch:
 
 permissions: {}
