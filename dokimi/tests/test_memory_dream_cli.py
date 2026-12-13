@@ -398,3 +398,13 @@ def test_failed_apply_does_not_block_the_next_apply(sample, tmp_path, monkeypatc
     assert (current / "router.md").read_bytes() == TOPIC
     _cli("apply", current, plan)
     assert (current / "archive" / "router.md").read_bytes() == TOPIC
+
+
+def test_unreadable_session_log_is_refused_before_the_model(sample, tmp_path, monkeypatch):
+    current, _, _ = sample
+    inputs = _reply(monkeypatch, [])
+    log = _json(tmp_path / "s1.jsonl", {"type": "system", "subtype": "compact_boundary", "uuid": "meta"})
+    (tmp_path / "s1" / "subagents" / "agent-a.jsonl").mkdir(parents=True)
+    out = tmp_path / "plan.json"
+    assert "unreadable" in _dream(current, out, "--log", log, code=2)["error"]["message"]
+    assert not inputs and not out.exists()

@@ -55,9 +55,13 @@ def observed(directory: str, logs: list[str], root: str | None) -> list[str]:
     from dokimi.context.session_log import SessionError
 
     try:
-        return usage.report(store_at(directory), logs, root)["observed_paths"]
+        report = usage.report(store_at(directory), logs, root)
     except SessionError as exc:
         raise InputError(str(exc)) from exc
+    if report["read_errors"]:
+        raise InputError(f"--log has {report['read_errors']} unreadable records or subagent logs, so observed notes "
+                         "could be missed; run memory usage on these logs and retry once they read cleanly")
+    return report["observed_paths"]
 
 
 def _operation(raw: Any, notes: Notes, brief: Brief, touched: set[str]) -> tuple[Operation, bytes | None]:

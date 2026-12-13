@@ -237,6 +237,7 @@ brief and falls back to the full snapshot when scope or dependencies are
 unknown. The previous snapshot helps select changed notes. An explicit empty
 scope selects file changes and the index. Repeat `--log` to protect notes
 observed in Claude Code sessions as well as paths named by `--protect`.
+Dream refuses a log with read errors before the model call.
 The index is still editable unless explicitly protected. The model can write
 active topics or move them byte-for-byte to `archive/`. Dokimi checks the
 proposal on a copy using diff, lint and grounding, and saves a reviewable
