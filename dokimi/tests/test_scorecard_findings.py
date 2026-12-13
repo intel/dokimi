@@ -833,6 +833,28 @@ def test_live_choice_recheck_calls_only_the_affected_question_model_and_repeat(t
     assert "Selected question" in calls[0][2] and "Trial 2" in calls[1][2]
 
 
+@pytest.mark.parametrize("judge", ["openai/answer", "openai/openai/answer"])
+def test_live_choice_recheck_refuses_a_judge_that_wrote_the_answer(tmp_path, capsys, monkeypatch, judge):
+    context, record, key = tmp_path / "context.json", tmp_path / "scan.json", tmp_path / "key.json"
+    context.write_text('{"product":"Example","profile":"wheel"}')
+    save_artifact("choice_scan", choice_report("Example", [_choice_answer(2)], 1, {}), record)
+    answer_key = load_artifact("answer_key", Path(__file__).parent / "fixtures/artifacts/answer_key.v1.json")
+    answer_key["product"] = "Example"
+    save_artifact("answer_key", answer_key, key)
+    out = tmp_path / "report"
+    args = parse_args(["scorecard", "findings", str(context), "--choice", str(record), "--out-dir", str(out)])
+    args.func(args)
+    [row] = load_artifact("findings", out / "findings.json")["findings"]
+    calls = []
+    monkeypatch.setattr(LLMClient, "_default_transport", lambda self, *a, **k: calls.append(self.model) or (
+        json.dumps({"rank": True, "current": True, "no_retired": True}) if calls[1:] else "Use the new command.", None))
+    args = parse_args(["recheck", row["id"], "--findings", str(out / "findings.json"), "--answer-key", str(key),
+                       "--judge", judge, "--json"])
+    with pytest.raises(InputError, match="different provider/model"):
+        args.func(args)
+    assert not calls
+
+
 def test_live_choice_recheck_refuses_deeply_nested_cell_identifier():
     context = _observations()
     selector = {"kind": "choice_scan", "question": "install", "mode": "training", "check": "recall"}
