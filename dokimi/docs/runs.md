@@ -21,6 +21,9 @@ AI-Ready agent evidence (`agent_run.v1`) lists the session models and, for
 archived replays, the product profile. `runs show` counts sessions and Usage
 rows, including historical Usage rows when the replay supplies them.
 
+Memory recall recordings (`memory_probe.v1`) list the recorded model and the
+number of matched trials. See [Agent memory](memory.md#compare-recall-after-dream).
+
 Most commands that run an evaluation write their artifacts under `results/` by
 default (a few write elsewhere, listed below). `runs list` shows what is there,
 one run's artifacts together, and `runs show` opens one artifact or one run. Both only read files: no model call, no
@@ -177,13 +180,18 @@ so. `--json` prints one `cli_output.v1` document (`kind` `runs show`) whose
 ## Removing runs: `runs rm` and `runs gc`
 
 A run is what `runs list` groups: the artifacts that carry one `run_id`. Removing a
-run removes those files and nothing else. Files that are not artifacts (the
-`onetbb.md` report beside an arms run) stay, and so do the directories, empty or not.
+run removes those files and, in a run directory (below), their reports. Other files that
+are not artifacts (a report saved with `--out`) stay, and so do the directories, bar the
+subdirectories of a run directory that its removal leaves empty (below).
 An artifact with no `run_id` (an input kind such as a question set, or a file saved
 before the envelope) is in no run: only `runs rm PATH` removes it. Neither command
-touches a path outside the root. Once a run has a directory of its own
-([#94](https://github.com/intel/dokimi/issues/94) R2), that directory is what a run
-removes.
+touches a path outside the root. A run with a directory of its own
+([#94](https://github.com/intel/dokimi/issues/94) R2, docs/run-directories.md) also
+takes the report beside each of its artifacts there (`arms.v1.md` beside
+`arms.v1.json`, `cells/c1.md`; none beside `run.json`, `plan.v1.json` or
+`result.v1.json`) and the subdirectories it leaves empty, so the
+directory is empty and its name free for the next run; a file of yours in it stays,
+and so does the directory itself.
 
 ```text
 $ python cli.py runs rm 20261028T093512Z-77c2e0b4
@@ -341,7 +349,7 @@ $ python cli.py arms plugin-delta --baseline baseline:main --plugin-json results
 - A value without the prefix is a path, as before; a file whose name starts with
   `baseline:` is given as `./baseline:...`.
 - A run id (`--baseline RUN`, the registry's `RUN|baseline:NAME|FILE`) is not read yet.
-- `skill novelty retest --baseline` does not take it yet: it reads a directory of
+- `content novelty retest --baseline` does not take it yet: it reads a directory of
   `novelty.json` files, not one artifact of the run.
 
 ## Reading a run: `--eval RUN`
@@ -349,8 +357,9 @@ $ python cli.py arms plugin-delta --baseline baseline:main --plugin-json results
 A command that reads an earlier result can take the run that wrote it in place
 of the file ([#94](https://github.com/intel/dokimi/issues/94) §2.3): `report eval
 --eval RUN` reads the run's eval, `eval score pointwise --answers RUN` its answers.
-Other readers with `--eval` or `--answers` take a file only, for now. Only `subjects run` writes a
-[run directory](run-directories.md) so far, and it lists no `eval` or `answers`: until
+Other readers with `--eval` or `--answers` take a file only, for now. Only `subjects run`, `arms run`,
+`arms matrix-run` and `tools preference --out-dir` write a
+[run directory](run-directories.md) so far, and they list no `eval` or `answers`: until
 the other command families move to it, an artifact these commands read is read by
 its path. `RUN` is one of:
 

@@ -19,7 +19,6 @@ import errno
 import os
 import re
 import stat
-import sys
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -28,6 +27,8 @@ from pathlib import Path
 from dokimi.artifacts import is_run_id
 from dokimi.atomic_write import write_text_atomic
 from dokimi.files import InputError
+from dokimi.files import lock_fd as _lock
+from dokimi.files import unlock_fd as _unlock
 from dokimi.runs.scan import (
     BASELINE_POINTERS,
     ScanResult,
@@ -180,33 +181,6 @@ def _open_unlinked(path: Path, flags: int) -> int:
         if exc.errno == errno.ELOOP:
             raise OSError(errno.ELOOP, "a symlink, not followed") from exc
         raise
-
-
-def _lock(fd: int, shared: bool = False) -> None:
-    """``shared`` lets readers hold it together (POSIX); msvcrt has only an exclusive lock."""
-    if sys.platform == "win32":
-        import msvcrt
-        os.lseek(fd, 0, os.SEEK_SET)
-        while True:
-            try:
-                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-                return
-            except OSError as exc:  # LK_LOCK gives up after 10 tries a second apart
-                if exc.errno != errno.EDEADLOCK:
-                    raise
-    else:
-        import fcntl
-        fcntl.flock(fd, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
-
-
-def _unlock(fd: int) -> None:
-    if sys.platform == "win32":
-        import msvcrt
-        os.lseek(fd, 0, os.SEEK_SET)
-        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-    else:
-        import fcntl
-        fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 def _read(path: Path) -> str | None:

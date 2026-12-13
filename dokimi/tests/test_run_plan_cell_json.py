@@ -11,8 +11,8 @@ from types import SimpleNamespace
 import pytest
 
 from dokimi.files import InputError
+from dokimi.runs.arms_plan import record_matrix
 from dokimi.runs.rundir import _holds
-from dokimi.subjects.run_plan import record_awareness
 
 
 @pytest.mark.parametrize("text", ['{"answers": [{"question": 1', '{"terminated": '])
@@ -20,7 +20,7 @@ def test_awareness_record_refuses_a_truncated_arms_file_naming_it(tmp_path, text
     path = tmp_path / "arms.v1.json"
     path.write_text(text, encoding="utf-8")
     with pytest.raises(InputError, match="is not valid JSON") as exc:
-        record_awareness(None, "product", [SimpleNamespace(name="cell")], ["arm"], {"cell": path})
+        record_matrix(None, "product", [SimpleNamespace(name="cell")], ["arm"], {"cell": path})
     assert str(path) in str(exc.value)
 
 

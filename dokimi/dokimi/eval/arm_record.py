@@ -34,4 +34,6 @@ def question_record(
         ground_truth = ground_truth_from_topics(q)
     if ground_truth:
         rec["ground_truth_chunk"] = ground_truth
+    if q.get("question_source"):
+        rec["question_source"] = q["question_source"]
     return rec

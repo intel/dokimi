@@ -40,7 +40,7 @@ def _or_dash(value: object) -> object:
 
 def _md_cell(text: str) -> str:
     """Make text safe for a single Markdown table cell."""
-    return (text or "").replace("\n", " ").replace("|", r"\|")
+    return fmt.cell(text or "")
 
 
 def _norm_cell(v: Any, reason: str | None) -> str:

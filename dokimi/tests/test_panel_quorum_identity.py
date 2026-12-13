@@ -5,6 +5,7 @@
 import json
 from unittest.mock import patch
 
+from tests.panel_llm import panel_llm
 from dokimi.eval.panel import (
     DEFAULT_PANEL,
     ROLE_WEIGHTS,
@@ -59,7 +60,7 @@ def _prompts_sent(panel, **score_kwargs):
         sent.append(prompt)
         return _reply()
 
-    with patch("dokimi.eval.panel.llm_call", side_effect=fake):
+    with panel_llm(side_effect=fake):
         panel.score_answer("oneTBB", "How do I loop?", "Use parallel_for.", **score_kwargs)
     return sent
 
@@ -111,7 +112,7 @@ def test_single_valid_vote_has_no_measurable_spread():
 
 def test_score_answer_reports_insufficient_evidence_as_an_error():
     panel = JudgePanel(judges=_three())
-    with patch("dokimi.eval.panel.llm_call", side_effect=_fake_llm(["technical_expert"])):
+    with panel_llm(side_effect=_fake_llm(["technical_expert"])):
         out = panel.score_answer("oneTBB", "Q?", "A.")
     assert out["aggregate"] is None
     assert out["panel"]["n_valid"] == 1
@@ -120,14 +121,14 @@ def test_score_answer_reports_insufficient_evidence_as_an_error():
 
 def test_score_answer_panel_fields_follow_the_grounding_and_the_quorum():
     panel = JudgePanel(judges=_three())
-    with patch("dokimi.eval.panel.llm_call",
+    with panel_llm(
                side_effect=_fake_llm(["technical_expert", "developer_advocate"])):
         ok = panel.score_answer("oneTBB", "Q?", "A.", ground_truth="REF")
     assert ok["panel"]["grounded"] is True
     assert ok["panel"]["quorum"] == 2
     assert ok["panel"]["insufficient_evidence"] is False
     assert "error" not in ok
-    with patch("dokimi.eval.panel.llm_call", side_effect=_fake_llm(["technical_expert"])):
+    with panel_llm(side_effect=_fake_llm(["technical_expert"])):
         bad = panel.score_answer("oneTBB", "Q?", "A.")
     assert bad["panel"]["grounded"] is False
     assert bad["panel"]["insufficient_evidence"] is True
@@ -135,19 +136,19 @@ def test_score_answer_panel_fields_follow_the_grounding_and_the_quorum():
 
 def test_quorum_failed_verdict_dict_carries_the_error_score_answer_gives():
     panel = JudgePanel(judges=_three())
-    with patch("dokimi.eval.panel.llm_call", side_effect=_fake_llm(["technical_expert"])):
+    with panel_llm(side_effect=_fake_llm(["technical_expert"])):
         cell = _verdict_to_dict(panel.evaluate(question="Q?", answer="A.", library_name="oneTBB"))
     assert cell["aggregate"] is None
     assert cell["insufficient_evidence"] is True
     assert cell["error"] == "insufficient evidence: 1 of 3 panelists valid, quorum is 2"
-    with patch("dokimi.eval.panel.llm_call", side_effect=_fake_llm([])):
+    with panel_llm(side_effect=_fake_llm([])):
         failed = _verdict_to_dict(panel.evaluate(question="Q?", answer="A.", library_name="oneTBB"))
     assert failed["error"] == "all panel judges failed"
 
 
 def test_a_valid_verdict_dict_has_no_error_key():
     panel = JudgePanel(judges=_three())
-    with patch("dokimi.eval.panel.llm_call", side_effect=_fake_llm(list(_INTRO))):
+    with panel_llm(side_effect=_fake_llm(list(_INTRO))):
         cell = _verdict_to_dict(panel.evaluate(question="Q?", answer="A.", library_name="oneTBB"))
     assert cell["insufficient_evidence"] is False
     assert "error" not in cell
@@ -189,7 +190,7 @@ def test_evaluate_answers_forwards_the_record_ground_truth(tmp_path):
         sent.append(prompt)
         return _reply()
 
-    with patch("dokimi.eval.panel.llm_call", side_effect=fake):
+    with panel_llm(side_effect=fake):
         JudgePanel(judges=_three()).evaluate_answers(answers, library_name="oneTBB")
     with_docs_prompts = [p for p in sent if "Use parallel_for." in p]
     without_docs_prompts = [p for p in sent if "Use a loop." in p]
@@ -210,7 +211,7 @@ def test_placeholder_text_in_the_answer_is_sent_verbatim():
         sent.append(prompt)
         return _reply()
 
-    with patch("dokimi.eval.panel.llm_call", side_effect=fake):
+    with panel_llm(side_effect=fake):
         JudgePanel(judges=_three()).score_answer(
             "oneTBB", "Q?", "Keep __CONTEXT__ and __GROUND_TRUTH__ as written.",
             context="DOCS-ALPHA", ground_truth="REF-TEXT-GAMMA")

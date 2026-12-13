@@ -14,6 +14,7 @@ constants below; ``test_cli_fault_contract.py`` fails when one no longer names a
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import logging
 import os
 import re
@@ -55,9 +56,10 @@ ALWAYS_GIVEN: set[tuple[str, str]] = {
 NOT_PATHS: set[tuple[str, str]] = {
     ("arms matrix-run", "--arm"),
     ("arms run", "--arm"),
+    ("memory usage", "--memory-root"),
     ("report eval", "--name"),
     ("runs export", "run"),
-    ("skill novelty analyze", "--model"),
+    ("content novelty analyze", "--model"),
     ("tasks run", "--command-template"),
     ("tasks run", "--tasks"),
     ("trace consistency", "--arm"),
@@ -73,25 +75,28 @@ PATHS: set[tuple[str, str]] = {
 ROLES: dict[tuple[str, str], str] = {
     ("eval inspect", "path"): "dir-reader",
     ("scan review", "scan"): "file-reader",
-    ("skill novelty analyze", "--artifact"): "file-reader",
-    ("skill novelty atoms", "--artifact"): "file-reader",
-    ("skill novelty probe", "--artifact"): "file-reader",
-    ("skill shorten", "--artifact"): "file-reader",
+    ("content novelty analyze", "--artifact"): "file-reader",
+    ("content novelty atoms", "--artifact"): "file-reader",
+    ("content novelty probe", "--artifact"): "file-reader",
+    ("content shorten", "--artifact"): "file-reader",
 }
 
 # What a good file of a reader holds when `{}` is refused first: (command, option) -> text.
 GOOD_CONTENT: dict[tuple[str, str], str] = {
+    ("memory usage", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
     ("scan review", "scan"): (Path(__file__).parent / "fixtures/artifacts/choice_scan.v1.json").read_text(encoding="utf-8"),
     ("scan choice", "--answer-key"): (Path(__file__).parent / "fixtures/artifacts/answer_key.v1.json").read_text(encoding="utf-8"),
     ("release check", "spec"): '{"schema_version":"release_check_spec.v1","product":"fixture","profile":"wheel"}',
     ("report eval", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
     ("report generate", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
     ("report generate", "--questions"): "[]",
-    ("skill novelty probe", "--atoms"): '{"atoms": []}',
+    ("content novelty probe", "--atoms"): '{"atoms": []}',
 }
 
 # Files a good directory of a reader must hold to be accepted: (command, option) -> {file name: text}.
 GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
+    ("memory ground", "snapshot"): {"MEMORY.md": "# Memory\n"},
+    ("memory usage", "snapshot"): {"MEMORY.md": "# Memory\n"},
     ("scan replay", "archive"): {"pilot-sklearnex-dokimi-2026-11.md":
         "## A1 — scikit-learn-intelex\n| **All** | 1 | 1 (100%) | 1 (100%) | 1 (100%) | 1 (100%) |\n"},
     ("explore run", "--tasks-root"): {
@@ -99,8 +104,8 @@ GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
 }
 
 # The allowlist only shrinks: any row added, deleted or swapped changes this count or digest (#1294), so review sees it.
-ALLOWLIST_ROWS = 34
-ALLOWLIST_DIGEST = "70b07cc5e2d9"
+ALLOWLIST_ROWS = 32
+ALLOWLIST_DIGEST = "8f701082d8a7"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {
@@ -527,10 +532,19 @@ def fault_of(case: Case, result: Result) -> str:
 # ---- The allowlist ----------------------------------------------------------------------------------
 
 
+def _importable(module: str) -> bool:
+    """Whether ``module`` can be imported; a dotted name whose parent package is missing cannot."""
+    try:
+        return importlib.util.find_spec(module) is not None
+    except ModuleNotFoundError:
+        return False
+
+
 def load_allowlist(path: Path) -> list[tuple[str, str, str, str, str]]:
     """Rows ``(command, parameter, fault, reason, interpreter_gate)``; ``#`` starts a comment line.
 
-    A reason starting ``python <3.14:`` or ``python >=3.14:`` applies on those interpreters only: a row
+    A reason starting ``python <3.14:`` or ``python >=3.14:`` applies on those interpreters only, and one
+    starting ``without <module>:`` only while that module cannot be imported (an optional extra): a row
     for the other side is returned with the gate ``off``.
     """
     rows = []
@@ -541,6 +555,9 @@ def load_allowlist(path: Path) -> list[tuple[str, str, str, str, str]]:
         gate = "on"
         match = re.match(r"python (<|>=)3\.14:", reason)
         if match and (sys.version_info >= (3, 14)) != (match.group(1) == ">="):
+            gate = "off"
+        extra = re.match(r"without ([A-Za-z_][\w.]*):", reason)
+        if extra and _importable(extra.group(1)):
             gate = "off"
         rows.append((command, name, fault, reason, gate))
     return rows

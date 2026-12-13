@@ -29,6 +29,9 @@ collect_ignore_glob = ["fixtures/task_formats/*"]
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+# Not test_*.py, so pytest would not rewrite the asserts in these helpers; rewrite them, so a failure names the call.
+pytest.register_assert_rewrite("tests.failed_call_helpers")
+
 
 @pytest.fixture(scope="session", autouse=True)
 def _git_config_of_the_session(tmp_path_factory):
@@ -130,6 +133,27 @@ def _runs_root_of_the_test(tmp_path_factory, monkeypatch):
     """A run directory made by default goes under a runs root of the test's own, not the checkout's results/
     (docs/run-directories.md); a test of the default root removes the variable."""
     monkeypatch.setenv("DOKIMI_RUNS_DIR", str(tmp_path_factory.getbasetemp() / f"runs-{next(_RUNS_ROOTS)}"))
+
+
+# A judge reply that scores every criterion 80 (the eval score tests and the answers that were judged by it).
+JUDGE_REPLY_80 = ('{"reasoning":"r","correctness":80,"completeness":80,"specificity":80,'
+                  '"code_quality":80,"actionability":80,"aggregate":80}')
+
+
+@pytest.fixture
+def judge_calls(monkeypatch):
+    """Records each litellm completion request the judge sends and answers it with ``JUDGE_REPLY_80``."""
+    from types import SimpleNamespace
+
+    sent = []
+
+    def completion(**kw):
+        sent.append(kw)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=JUDGE_REPLY_80))],
+                               usage=None)
+
+    monkeypatch.setattr(litellm, "completion", completion)
+    return sent
 
 
 @pytest.fixture(autouse=True)

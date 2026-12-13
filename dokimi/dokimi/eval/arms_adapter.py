@@ -180,7 +180,7 @@ def _question_fields(rec: Record) -> Dict[str, Any]:
 
 
 def _answers_record(rec: Record, context: Optional[str], baseline: str) -> Dict[str, Any]:
-    out = {**_question_fields(rec), **_present(rec.raw, "library_name")}
+    out = {**_question_fields(rec), **_present(rec.raw, "library_name", "question_source")}
     errors: List[str] = []
     for condition, arm in ((CONTEXT, context), (BASELINE, baseline)):
         cell = rec.answer(arm) if arm is not None else None

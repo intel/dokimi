@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from dokimi.eval import checklist as ck
+from dokimi.eval import checklist as ck, grader
 from dokimi.eval.judge import JUDGE_PROMPT, Judge
 from dokimi.eval.judge_sequential import SPRT_BATCH, run_sequential, sprt
 from dokimi.eval.judge_validity import evaluate_pairs
@@ -304,7 +304,7 @@ def test_prompt_template_override_reaches_the_model():
     judge = Judge.__new__(Judge)
     judge.temperature = judge.seed = None
     judge.prompt_template = "CUSTOM __QUESTION__ __ANSWER__ __CONTEXT__ __LIBRARY_NAME__"
-    judge._accumulate_usage = lambda usage: None
+    judge.usage = grader.GraderUsage()
     judge.llm = MagicMock()
     judge.llm.invoke.return_value = MagicMock(content=(
         '{"correctness": 1, "completeness": 1, "specificity": 1, "code_quality": 1, "actionability": 1, "aggregate": 0}'

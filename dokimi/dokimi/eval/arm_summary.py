@@ -82,6 +82,21 @@ def question_deltas(scores: Mapping[str, Any], baseline_arm: str) -> Tuple[Dict[
     return deltas, errors
 
 
+def _count_skill(s: Dict[str, Any], skill: Mapping[str, Any]) -> None:
+    """Add one answer's skill fields to an arm's running counts.
+
+    ``loaded`` is the printed-text rule: a read whose text the model never saw
+    is a call (``called``), not a load (code arms).
+    """
+    if skill.get("offered"):
+        s["skill_offered_n"] += 1
+    if skill.get("called"):
+        s["skill_called_n"] += 1
+    if skill.get("loaded"):
+        s["skill_loaded_n"] += 1
+    s["skill_call_total"] += int(skill.get("call_count") or 0)
+
+
 def summarize_agentic_usage(records: Iterable[RecordLike]) -> Dict[str, Any]:
     """Aggregate tool-use/discoverability signals from answer records.
 
@@ -103,6 +118,7 @@ def summarize_agentic_usage(records: Iterable[RecordLike]) -> Dict[str, Any]:
                     "iteration_total": 0,
                     "skill_offered_n": 0,
                     "skill_called_n": 0,
+                    "skill_loaded_n": 0,
                     "skill_call_total": 0,
                     "usage_n": 0,
                     "stamped_n": 0,
@@ -119,12 +135,7 @@ def summarize_agentic_usage(records: Iterable[RecordLike]) -> Dict[str, Any]:
             if usage:
                 s["usage_n"] += 1
                 s["stamped_n"] += int(usage.get("counts") == TOOL_COUNTS)
-            skill = usage.get("skill") or {}
-            if skill.get("offered"):
-                s["skill_offered_n"] += 1
-            if skill.get("called"):
-                s["skill_called_n"] += 1
-            s["skill_call_total"] += int(skill.get("call_count") or 0)
+            _count_skill(s, usage.get("skill") or {})
 
     summary: Dict[str, Any] = {}
     for arm_name, s in stats.items():
@@ -137,8 +148,9 @@ def summarize_agentic_usage(records: Iterable[RecordLike]) -> Dict[str, Any]:
             "avg_iterations": round(s["iteration_total"] / n, 2),
             "skill_offered_n": skill_offered_n,
             "skill_called_n": s["skill_called_n"],
+            "skill_loaded_n": s["skill_loaded_n"],
             "skill_load_rate": (
-                round(s["skill_called_n"] / skill_offered_n, 3)
+                round(s["skill_loaded_n"] / skill_offered_n, 3)
                 if skill_offered_n else None
             ),
             "avg_skill_calls": (
