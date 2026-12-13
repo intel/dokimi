@@ -225,8 +225,13 @@ def cmd_repo_inspect(args: argparse.Namespace) -> None:
                              if failed else None,
                              next_steps=[] if failed else [_budget_step(args)])
     else:
+        from dokimi.repos.instruction_rules import is_skill_file
+
         roots = sum(i["scope"] == "root" for i in payload["instructions"])
-        print(f"{payload['repo']['tree']}: {len(payload['instructions'])} instruction files ({roots} root), "
+        files = [i for i in payload["instructions"] if not (i["directory"] and is_skill_file(i["path"]))]
+        extra = len(payload["instructions"]) - len(files)
+        more = f", plus {extra} skill reference file{'s' * (extra != 1)}" if extra else ""
+        print(f"{payload['repo']['tree']}: {len(files)} instruction files ({roots} root){more}, "
               f"{len(payload['checks'])} check surfaces, risk {payload['risk']}")
         for kind in ("build", "test", "lint", "typecheck"):
             found = [x for x in payload["checks"] if x["kind"] == kind]

@@ -24,13 +24,16 @@ MATCHED = [
     "lib/.cursor/rules/sub/.mdc", "lib/.cursor/rules/sub/x/.mdc", "lib/.cursor/rules/sub/a.mdc",
     "GEMINI.md", "a/GEMINI.md", ".windsurf/rules/a.md", ".windsurfrules",
     ".codex/skills/b/SKILL.md", ".agents/skills/a/SKILL.md", ".agents/skills/g/a/SKILL.md", ".agents/skills/SKILL.md",
+    ".claude/skills/s/other.md", ".claude/skills/s/references/api.md", ".claude/skills/README.md", ".claude/skills/xSKILL.md",
+    ".agents/skills/a/reference.md", ".agents/skills/g/a/references/x.md", ".codex/skills/b/notes.md",
     ".clinerules", ".clinerules/a.md", ".clinerules/x/a.txt",
     ".roo/rules/a.md", ".roo/rules/a/b.txt", ".roo/rules-code/a.md", ".roo/rules-code/x/y.txt",
     ".roo/rules-code/x/.md", ".roorules", ".roorules-code", ".roorules-code.md", ".roomodes",
 ]
 NOT_MATCHED = [
     "CLAUDE.local.md", "src/CLAUDE.local.md", "docs/CLAUDE.md.bak", "CLAUDE.md/x", "AGENTS.md.orig", "README.md",
-    ".claude/rules/a.txt", ".claude/skills/s/other.md", ".claude/skills/xSKILL.md",
+    ".claude/rules/a.txt", ".claude/skills/s/run.sh", ".claude/skills/s/.md",
+    ".agents/skills/a/data.json", ".codex/skills/b/notes.txt", ".agents/other/reference.md",
     ".github/instructions/x.md", ".github/instructions.md", ".github/agents/a.md", "docs/.github/copilot-instructions.md",
     ".cursor/rules/a.md", "lib/.cursor/rules/.mdc", "cursor/rules/a.mdc",
     ".agents/other/SKILL.md", ".codex/SKILL.md", "docs/.agents/skills/a/SKILL.md", ".agents/skills/a/xSKILL.md.bak",
