@@ -33,6 +33,7 @@ class Rule:
     nested: tuple[str, str] | None = None  # (scope, activation) when the file is below the root
     notes: tuple[str, ...] = ()
     globs: tuple[str, ...] = ()  # the files the rule matches, as manifest globs; none for a local-private rule
+    skill_reference: bool = False  # the file belongs to the skill whose SKILL.md is above it; its directory is that skill's
 
 
 @dataclass
@@ -101,7 +102,7 @@ def _roo_mode(p: str) -> str:
     return re.sub(r"\.(md|txt)$", "", p.removeprefix(".roorules-"))
 
 
-_SKILL_FILE = r"(?!SKILL\.md$)[^/]+\.md$"  # a Markdown file that is not a SKILL.md: the skill rules match that
+_SKILL_FILE = r"(?!(SKILL|CLAUDE\.local)\.md$)[^/]+\.md$"  # a Markdown file that is no SKILL.md (the skill rules match that) and no CLAUDE.local.md (local-private)
 _SKILL_FILE_NOTES = ("a file of a skill other than its SKILL.md: read when SKILL.md sends the agent to it",)
 
 
@@ -116,6 +117,12 @@ def _codex_skill_file(p: str) -> bool:
 def is_skill_file(path: str) -> bool:
     """A ``*.md`` below a skills directory other than a ``SKILL.md``: a reference file of the skill, counted under it."""
     return _claude_skill_file(path) or _codex_skill_file(path)
+
+
+def is_skill_reference(record: dict[str, Any]) -> bool:
+    """An instruction record (as :meth:`Instruction.to_dict` gives it) made by a skill-reference rule for a file of a
+    skill, not by another rule that matches the same path (an ``AGENTS.md`` below the skill keeps its own record)."""
+    return bool(record["directory"]) and record["scope"] == "capability" and is_skill_file(record["path"])
 
 
 RULES: tuple[Rule, ...] = (
@@ -138,9 +145,9 @@ RULES: tuple[Rule, ...] = (
          "capability", "on-demand", directory=_parent,
          globs=(".codex/skills/**/SKILL.md", ".agents/skills/**/SKILL.md")),
     Rule(_claude_skill_file, ("claude-code",), "capability", "on-demand", notes=_SKILL_FILE_NOTES,
-         globs=(".claude/skills/**/?*.md",)),
+         globs=(".claude/skills/**/?*.md",), skill_reference=True),
     Rule(_codex_skill_file, ("codex",), "capability", "on-demand", notes=_SKILL_FILE_NOTES,
-         globs=(".codex/skills/**/?*.md", ".agents/skills/**/?*.md")),
+         globs=(".codex/skills/**/?*.md", ".agents/skills/**/?*.md"), skill_reference=True),
     Rule(_named(".github/copilot-instructions.md"), ("github-copilot",), "root", "always",
          globs=(".github/copilot-instructions.md",)),
     Rule(_under(".github/instructions/", r"\.instructions\.md$"), ("github-copilot",), "path-specific",
@@ -203,7 +210,7 @@ def detect_instructions(files: list[str], sizes: dict[str, int] | None = None) -
             item = Instruction(path, list(rule.harnesses), scope, activation, directory=rule.directory(path),
                                mode=rule.mode(path), legacy=rule.legacy, local_private=rule.local_private,
                                notes=list(rule.notes))
-            if is_skill_file(path):
+            if rule.skill_reference:
                 item.directory = next((d for d in _ancestors(path) if d in skills), None)
             if path == "AGENTS.md" and claude_reads_agents:
                 item.harnesses.append("claude-code")

@@ -57,6 +57,14 @@ def test_the_globs_match_a_path_exactly_when_a_rule_does(path):
     assert _by_globs(path) == _by_rules(path) == (path in MATCHED)
 
 
+@pytest.mark.parametrize("path", MATCHED)
+def test_each_rule_has_globs_for_every_path_its_predicate_matches(path):
+    """A glob dropped from one rule is not noticed through another rule's wider glob (``?*.md`` also matches a SKILL.md)."""
+    for rule in RULES:
+        if rule.match(path) and not rule.local_private:
+            assert any(match_posix_glob(g, path) for g in rule.globs), (path, rule.globs)
+
+
 def test_every_rule_but_a_local_private_one_has_globs():
     """A rule added to ``RULES`` without ``globs`` would leave its files out of ``instructions: all``."""
     assert [r for r in RULES if not r.local_private and not r.globs] == []

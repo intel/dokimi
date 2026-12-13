@@ -118,6 +118,49 @@ def test_a_skill_file_is_grouped_under_the_closest_skill_and_a_loose_one_has_no_
                    ".agents/skills/g/overview.md": ".agents/skills/g", ".claude/skills/README.md": None}
 
 
+def test_a_path_specific_file_in_a_skill_keeps_its_own_record_and_directory():
+    paths = [".agents/skills/a/SKILL.md", ".agents/skills/a/references/AGENTS.md", ".claude/skills/c/SKILL.md",
+             ".claude/skills/c/CLAUDE.md", ".agents/skills/z/GEMINI.md", ".codex/skills/b/AGENTS.override.md"]
+    got = {(i.path, i.scope): i.directory for i in detect_instructions(paths)}
+    assert got == {
+        (".agents/skills/a/SKILL.md", "capability"): ".agents/skills/a",
+        (".agents/skills/a/references/AGENTS.md", "path-specific"): ".agents/skills/a/references",
+        (".agents/skills/a/references/AGENTS.md", "capability"): ".agents/skills/a",
+        (".claude/skills/c/SKILL.md", "capability"): ".claude/skills/c",
+        (".claude/skills/c/CLAUDE.md", "path-specific"): ".claude/skills/c",
+        (".claude/skills/c/CLAUDE.md", "capability"): ".claude/skills/c",
+        (".agents/skills/z/GEMINI.md", "path-specific"): ".agents/skills/z",
+        (".agents/skills/z/GEMINI.md", "capability"): None,
+        (".codex/skills/b/AGENTS.override.md", "path-specific"): ".codex/skills/b",
+        (".codex/skills/b/AGENTS.override.md", "capability"): None,
+    }
+
+
+def test_a_skill_md_outside_the_skill_rules_does_not_make_a_skill_directory():
+    got = {i.path: i.directory for i in detect_instructions([".agents/SKILL.md", ".agents/skills/ref.md"])}
+    assert got == {".agents/skills/ref.md": None}
+
+
+def test_the_summary_counts_a_path_specific_file_in_a_skill_once_and_its_reference_record_apart(tmp_path, capsys):
+    root = _skill_repo(tmp_path)
+    (root / ".agents/skills/a/references").mkdir()
+    (root / ".agents/skills/a/references/AGENTS.md").write_text("# Ref\n", encoding="utf-8")
+    out, _ = _run(capsys, "repo", "inspect", str(root))
+    assert ": 5 instruction files (1 root), plus 1 skill reference file, " in out
+
+
+def test_a_local_private_file_in_a_skill_is_no_skill_reference(tmp_path, capsys):
+    paths = [".claude/skills/s/SKILL.md", ".claude/skills/s/CLAUDE.local.md", ".agents/skills/a/CLAUDE.local.md"]
+    got = {(i.path, i.scope, i.local_private) for i in detect_instructions(paths)}
+    assert got == {(".claude/skills/s/SKILL.md", "capability", False),
+                   (".claude/skills/s/CLAUDE.local.md", "local-private", True),
+                   (".agents/skills/a/CLAUDE.local.md", "local-private", True)}
+    root = _skill_repo(tmp_path)
+    (root / ".claude/skills/c/CLAUDE.local.md").write_text("# Mine\n", encoding="utf-8")
+    out, _ = _run(capsys, "repo", "inspect", str(root))
+    assert ": 5 instruction files (1 root), " in out and "skill reference" not in out
+
+
 def test_instructions_all_reads_the_files_of_each_skill_and_fails_their_stale_paths(tmp_path, capsys):
     root = _skill_repo_with_references(tmp_path)
     out, code = _run(capsys, "repo", "scan", str(root), "--manifest", ".github/dokimi/repo.yaml",
