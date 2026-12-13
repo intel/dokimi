@@ -90,7 +90,8 @@ gives the profiles of the current observations. A fresh release or Choice record
 the release item or all affected model, phrasing and repeat combinations pass.
 For hand-authored findings, provide an explicit `fixed` or `verified`
 observation and its retest evidence. A matching recorded failure prevents
-a closed observation from replacing the finding. An open blocker can
+a closed observation from replacing the finding. Editing an open finding's
+remediation retains the cells still pending a retest. An open blocker can
 fail the corresponding card action. Harness and environment findings appear
 in their own section and are excluded from the card gates.
 

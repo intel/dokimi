@@ -39,7 +39,7 @@ def with_recorded_findings(observations: dict, kind: str, data: dict, record: Pa
                            previous: dict | None) -> dict:
     _check_context(observations, kind, data)
     findings = {row["signature"]: row for row in _extract(observations, kind, data, record)}
-    authored = [_attach_recorded_selector(row, findings.get(row["signature"])) for row in observations["findings"]]
+    pending_for_authored: dict[str, dict] = {}
     for row in (previous or {}).get("findings", []):
         selector = row.get("selector")
         if not selector or selector["kind"] != kind:
@@ -62,16 +62,27 @@ def with_recorded_findings(observations: dict, kind: str, data: dict, record: Pa
             }
             if kind != "release_check":
                 findings[signature]["retest_cells"] = sorted(_retest_cells(row))
+        elif kind != "release_check" and row["status"] not in CLOSED:
+            pending_for_authored[signature] = row
+    authored = [_attach_recorded_selector(row, findings.get(row["signature"]), pending_for_authored.get(row["signature"]))
+                for row in observations["findings"]]
     overrides = {row["signature"] for row in authored}
     return {**observations, "findings": [*authored, *(row for key, row in findings.items() if key not in overrides)]}
 
 
-def _attach_recorded_selector(row: dict, recorded: dict | None) -> dict:
-    if recorded is None:
+def _attach_recorded_selector(row: dict, recorded: dict | None, pending: dict | None) -> dict:
+    if recorded is not None and recorded["status"] in CLOSED:
         return row
-    if row["status"] in CLOSED and recorded["type"] not in UNSCORED:
+    closed = row["status"] in CLOSED
+    if closed and recorded is not None and recorded["type"] not in UNSCORED:
         raise InputError("cannot close a finding with a matching recorded failure")
-    return {**row, "selector": recorded["selector"]}
+    evidence = recorded or (None if closed else pending)
+    if evidence is None:
+        return row
+    result = {**row, "selector": evidence["selector"]}
+    if pending is not None or "retest_cells" in evidence:
+        result["retest_cells"] = sorted(_retest_cells(row) | _retest_cells(evidence))
+    return result
 
 
 def _extract(context: dict, kind: str, data: dict, record: Path) -> list[dict]:

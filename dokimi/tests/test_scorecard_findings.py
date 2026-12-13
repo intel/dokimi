@@ -636,6 +636,32 @@ def test_choice_findings_group_failures_and_require_passes_for_each_affected_cel
     assert (regressed["id"], regressed["status"]) == (row["id"], "regressed")
 
 
+@pytest.mark.parametrize("still_failing", [False, True])
+def test_authored_choice_enrichment_keeps_pending_retest_cells(still_failing, tmp_path):
+    context = {**_observations(), "component": "cli"}
+    path = tmp_path / "scan.json"
+    failed = [_choice_answer(1), _choice_answer(2)]
+    passed = [{**row, "checks": dict.fromkeys(row["checks"], True)} for row in failed]
+
+    def findings(observations, rows, prior=None):
+        record = save_artifact("choice_scan", choice_report("Example", rows, 1, {}), path)
+        return compile_findings(with_recorded_findings(observations, "choice_scan", record, path, prior), prior)
+
+    previous = findings(context, failed)
+    [original] = previous["findings"]
+    [partial] = findings(context, failed[:1], previous)["findings"]
+    authored = {**partial, "fix": "Document the input switch.", "retest_cells": partial["scope"]["sessions"]}
+    current = failed if still_failing else passed
+    enriched = findings({**context, "findings": [authored]}, current[:1], previous)
+    [row] = enriched["findings"]
+    assert row["scope"]["affected"] == 1 and row["fix"] == authored["fix"]
+    assert row["retest_cells"] == original["scope"]["sessions"]
+    [pending] = findings(context, passed[:1], enriched)["findings"]
+    assert pending["status"] == "open" and not pending["observed"]
+    [verified] = findings(context, passed, enriched)["findings"]
+    assert verified["status"] == "verified"
+
+
 def test_wrong_web_answer_links_to_cited_pages_and_current_content(tmp_path):
     current = "https://example.org/current"
     obsolete = "https://example.org/obsolete"
