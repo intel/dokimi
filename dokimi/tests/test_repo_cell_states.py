@@ -247,9 +247,6 @@ def test_a_replaced_dir_that_cannot_be_listed_refuses_the_run_before_any_cell(se
     assert _agent_runs(setup) == 0 and (_cell(setup) / "result.json").is_file()
 
 
-# ------------------------------------------------------------------ eval check: flaky before unsupported
-
-
 @posix_only
 def test_rmtree_clears_directories_an_agent_made_read_only(tmp_path):
     deep = tmp_path / "rd/workspace/.git/objects"
@@ -270,6 +267,9 @@ def test_rmtree_clears_directories_an_agent_made_read_only(tmp_path):
     assert stat.S_IMODE(outside.stat().st_mode) == 0o555
     assert stat.S_IMODE((outside / "pack").stat().st_mode) == 0o444
     outside.chmod(0o755)
+
+
+# ------------------------------------------------------------------ eval check: flaky before unsupported
 
 
 def _cpu_short_hidden_tests_task(tmp_path) -> Task:
