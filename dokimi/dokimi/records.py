@@ -70,7 +70,7 @@ CONTEXT = "with_docs"
 BASELINE = "without_docs"
 BINARY = (CONTEXT, BASELINE)
 
-#: ``doc_source`` values the answerer writes when no document reached the prompt.
+#: ``doc_source`` values that answers files written before #228 step 6 hold when no document reached the prompt.
 NO_RETRIEVAL_SOURCES = frozenset({"fallback_none", "none"})
 
 #: A question id as persisted: ``questions.v1`` allows strings and integers.
@@ -676,7 +676,7 @@ def _looks_judged(item: Mapping[str, Any]) -> bool:
 def _retrieval_hit(context: Optional[Answer], conditions: Sequence[str]) -> Optional[bool]:
     """What a binary answers record says about retrieval for its context arm.
 
-    ``False`` when the answerer stamped a no-retrieval ``doc_source`` or passed no
+    ``False`` when the record holds a no-retrieval ``doc_source`` (files before #228 step 6) or no
     ``retrieved_docs``; ``None`` when there is no binary context-arm answer.
     """
     if context is None or set(conditions) - set(BINARY):

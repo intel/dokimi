@@ -4,7 +4,7 @@
 """The schema-checked fixture helper, and the contract it relies on.
 
 ``artifact_fixture`` only helps if the schemas declare every key the producers write; the
-writer tests below run the real answerer and judge (LLM mocked) and hold their output to the
+writer tests below run the real answers generate and judge (LLM mocked) and hold their output to the
 same closed-world check, so a producer that starts writing a new key fails here until its
 schema documents it.
 """
