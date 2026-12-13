@@ -510,6 +510,29 @@ def test_an_eval_another_run_wrote_before_the_pipeline_returned_is_not_kept(offl
     assert "holds run other's file, not this run's" in capsys.readouterr().err
 
 
+def test_an_eval_nested_too_deep_to_parse_does_not_lose_the_finished_run(offline, monkeypatch):
+    """An eval file nested deeper than the JSON parser recurses is read as one with no run id: the run still
+    ends complete and keeps its report, instead of a RecursionError turning a finished pipeline into exit 1."""
+    from dokimi.commands import pipeline_run
+
+    returned = pipeline_run.PipelineCell.returned
+
+    def deep_eval(self, results):
+        for kind, src, _ in self.written():
+            if kind == "eval":
+                src.write_text("[" * 200_000 + "]" * 200_000, encoding="utf-8")
+        returned(self, results)
+
+    monkeypatch.setattr(pipeline_run.PipelineCell, "returned", deep_eval)
+    monkeypatch.setenv("DOKIMI_RUN_ID", "deep")
+    _evaluate(monkeypatch)
+
+    record, _, _ = _ended(offline / "runs" / "deep")
+    assert record["status"] == "complete"
+    report = (offline / "runs" / "deep" / "report.md").read_bytes()
+    assert report == (offline / "work" / "reports" / "lib.md").read_bytes()
+
+
 @pytest.mark.parametrize("key", ["run.json", "plan.v1.json", "result.v1.json", "run.json.rejected"])
 def test_a_batch_library_named_as_a_file_of_the_run_is_refused(offline, monkeypatch, capsys, key):
     """A library key `run.json` would make the directory run.json/ where the run writes its record: the batch is

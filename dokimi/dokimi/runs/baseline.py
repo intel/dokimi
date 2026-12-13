@@ -491,7 +491,7 @@ def _listed_in_run(root: Path, artifacts: list, run_id: str, kind: str, found: l
     try:
         listed = json.loads((directory / RUN_FILE).read_text(encoding="utf-8")).get("artifacts")
         paths = [entry["path"] for entry in listed if entry.get("kind") == kind]
-    except (OSError, ValueError, AttributeError, TypeError, KeyError):  # unreadable or not run.v1: no say
+    except (OSError, ValueError, AttributeError, TypeError, KeyError, RecursionError):  # unreadable or not run.v1
         return None
     if len(paths) != 1 or not isinstance(paths[0], str):
         return None

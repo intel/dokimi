@@ -280,7 +280,7 @@ def _run_id_of(data: bytes) -> str | None:
     """The ``run_id`` of an artifact's bytes; None for a file that is not a JSON object with one (a report)."""
     try:
         found = json.loads(data)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return found.get("run_id") if isinstance(found, dict) and isinstance(found.get("run_id"), str) else None
 
