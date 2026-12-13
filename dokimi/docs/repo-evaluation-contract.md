@@ -738,7 +738,9 @@ For every task, before any paid run:
 
 A task whose `host` requirements (§3) the probe container does not meet is
 `unsupported` with the reason, like a task whose `egress` needs the missing
-proxy, and `eval check` exits 1 for it. With `--allow-unsupported` it is
+proxy, and `eval check` exits 1 for it. When only CPUs are short its oracle still runs (the null step is skipped):
+an oracle seen to fail or to differ between its two runs makes the task `broken` or `flaky`, not `unsupported`, as
+on any host. With `--allow-unsupported` it is
 still printed with its reason but does not make the exit code 1 unless no task
 is ok (below); broken tasks, tasks that need egress and tasks whose host probe
 failed still do. The probed facts are recorded in `check.json` `host`, and for

@@ -1,18 +1,20 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""What a cell's directory says happened (#687): a ``--force`` rerun keeps the finished cell until its own
-``result.json`` lands. No docker, no LLM."""
+"""What a cell's directory and a self-check verdict say happened (#687): a ``--force`` rerun keeps the finished cell
+until its own ``result.json`` lands, and a flaky oracle is not reported unsupported. No docker, no LLM."""
 
 from __future__ import annotations
 
 import json
 import shutil
+from types import SimpleNamespace
 
 import pytest
 
+from dokimi.repos import selfcheck
 from dokimi.repos.container import ContainerError
-from dokimi.repos.workspace import PrepError
+from dokimi.repos.workspace import PrepError, Task
 from repo_eval_fixture import FakeRunner, cli_parser, fake_harness, make_repo
 from unlistable_dir import unlistable
 
@@ -159,3 +161,46 @@ def test_a_replaced_dir_that_cannot_be_listed_refuses_the_run_before_any_cell(se
     err = capsys.readouterr().err
     assert f"cannot list {replaced}: Permission denied; the cells a --force run put aside there" in err
     assert _agent_runs(setup) == 0 and (_cell(setup) / "result.json").is_file()
+
+
+# ------------------------------------------------------------------ eval check: flaky before unsupported
+
+
+def _cpu_short_hidden_tests_task(tmp_path) -> Task:
+    raw = {"id": "t", "family": "bug", "base": "a" * 40, "prompt": "p", "grader": "dokimi:hidden_tests",
+           "hidden_tests": ["tests/test_a.py"], "host": {"min_cpus": 4}}
+    return Task(id="t", raw=raw, dir=tmp_path / "t")
+
+
+@pytest.mark.parametrize(("first", "second", "verdict"), [
+    (True, True, "unsupported"),
+    (True, False, "flaky"),
+    (True, None, "flaky"),  # None: the second run could not be graded
+    (False, True, "broken"),  # the first oracle run misses the gate: a problem, before both
+])
+def test_an_oracle_run_twice_on_a_host_short_only_on_cpus_reports_what_it_observed(tmp_path, monkeypatch, first,
+                                                                                   second, verdict):
+    """Contract §4.3: two oracle runs that differ make the task flaky. The host misses only CPUs, so the oracle runs
+    (twice) and only the null step is skipped; a flake seen there is the task's, as a broken oracle is."""
+    passes = {"t__oracle": first, "t__oracle2": second}
+
+    def step(ctx, task, rd, kind, run_it, net, res):
+        if run_it and passes[rd.name] is not None:
+            res[kind] = {"status": "graded", "success": passes[rd.name], "pass": passes[rd.name]}
+            if not passes[rd.name]:
+                res["problems"].append(f"{kind}: does not pass the gate")
+        elif run_it:
+            res["problems"].append(f"{kind}: the daemon went away")
+
+    monkeypatch.setattr(selfcheck, "_check_step", step)
+    monkeypatch.setattr(selfcheck, "isolation_probe", lambda *a, **k: [])
+    ctx = SimpleNamespace(manifest=SimpleNamespace(image=None), base_gaps=dict)
+    res = selfcheck.check_task(ctx, _cpu_short_hidden_tests_task(tmp_path), tmp_path / "check", host={"cpus": 2})
+    assert res["verdict"] == verdict
+    assert "null" not in res  # the host cannot show the bug: the null step is skipped in every case
+    if verdict == "flaky":
+        assert res["problems"] == [f"flaky: the two oracle runs differ: graded, pass True (n_passed None, n_failed "
+                                   f"None, n_errors None, n_skipped None) then "
+                                   f"{'graded, pass False (n_passed None, n_failed None, n_errors None, n_skipped None)' if second is False else 'not graded'}"]
+    elif verdict == "unsupported":
+        assert res["unsupported_by"] == "host" and res["problems"][0].startswith("host: needs min_cpus 4")
