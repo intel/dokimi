@@ -207,6 +207,9 @@ run-wide failure (a usage limit, no login), is `infra_error`. The cells are reco
 exits 1 and the run ends `incomplete` by its cells, with no `stop`. On Ctrl-C or a signal the
 run ends `incomplete` with every cell `not_run`, and `answers.v1.partial.json` keeps the
 questions answered before it. `answers generate` has no `--max-usd`, so no spend cap stops it.
+`--ragas` runs inside the run, once the cells are recorded: a RAGAS error it prints leaves the run
+as its cells say, and a RAGAS result it cannot save (exit 2) ends the run `failed`, with
+`answers.v1.json` and the cells' statuses kept.
 `eval score pointwise --answers RUN` reads the run's `answers.v1.json` ([runs.md](runs.md#reading-a-run---eval-run)).
 
 ## `tools preference`

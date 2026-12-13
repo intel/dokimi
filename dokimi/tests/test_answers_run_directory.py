@@ -195,6 +195,23 @@ def test_a_ragas_file_saved_in_the_run_is_listed(calls, tmp_path, monkeypatch):
     assert _listed(tmp_path / "out") == {("answers", "answers.v1.json"), ("ragas", "answers.v1_ragas.json")}
 
 
+def test_a_ragas_result_that_cannot_be_saved_ends_the_run_failed_with_its_answers(calls, tmp_path, monkeypatch):
+    """docs/run-directories.md: "a RAGAS result it cannot save (exit 2) ends the run failed, with answers.v1.json
+    and the cells' statuses kept"."""
+    def refused(answers_, output_path, args):
+        raise SystemExit(2)  # save_artifact_or_exit's exit for a ragas file it cannot write
+
+    monkeypatch.setattr(answers, "require_ragas", lambda: None)
+    monkeypatch.setattr(answers, "run_ragas_eval", refused)
+    with refusal() as out:
+        _run(monkeypatch, *_generate("--out-dir", "out", "--ragas"))
+
+    record = load_artifact("run", tmp_path / "out" / "run.json")
+    assert (out.code, record["status"], record["stop"]["reason"]) == (2, "failed", "error")
+    assert _listed(tmp_path / "out") == {("answers", "answers.v1.json")}
+    assert _cells(tmp_path / "out") == [("baseline", "inconclusive"), ("docs", "inconclusive")]
+
+
 def test_runs_list_show_rm_and_export_treat_the_directory_as_one_run(calls, tmp_path, monkeypatch, capsysbinary):
     """docs/run-directories.md: artifacts "carry the run's envelope like any artifact, so runs list groups them,
     with run.json, as one run"; docs/runs.md: `runs export RUN` writes the bundle of one run."""
