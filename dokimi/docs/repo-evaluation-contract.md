@@ -2203,8 +2203,10 @@ An example of adding a prefix, such as “For example, `src/a.py` would be refer
 contributes no path claims for that pair. The prefix is a directory path: a URL (`https://host/src/a.py`) is not one.
 Other path references on the same line are checked, and a workflow the pair names still anchors the line's
 Python-version claim.
-A path in a code span is tried at the file's directory and each of its
-ancestors. If none has it, the path is `fail` when its parent directory exists
+A path in a code span is tried at the file's directory, then at each directory
+above it, then at the root, and the nearest base that
+holds it decides (`sub/AGENTS.md` naming `README.md` means `sub/README.md` when
+both exist). If none has it, the path is `fail` when its parent directory exists
 at one of those bases (a rename or a deleted file), `ok_suffix` when it ends a
 longer path in the tree (a root file naming paths inside a subproject), and
 `unresolved` otherwise (a build output, a path inside a submodule). A code span equal to the `owner/name` of a GitHub `source.url` (letter case ignored) is `ok`, as this repository, unless the tree holds a path of that name; an operand of a command is always a path. A missing
@@ -2256,7 +2258,9 @@ root, with two exceptions for a bare name. A bare name in a list item nested und
 one whose code span names a directory of the tree (``- **Workflows:** `.github/workflows/` ``
 then ``  - `lint.yml` ``) is read in that directory: `ok` there, else `fail` with
 `.github/workflows/ exists but .github/workflows/lint.yml does not`, and a file of that name
-elsewhere does not help. Only the nearest item above with a code span counts, and none when it
+elsewhere does not help. Only the first code span of the nested item (the name it lists) is read there; a later
+span of the same item, on its first line or a continuation line, is read as outside a list, so a root file its
+description names (``- `ci.yml` — builds the `pyproject.toml` project``) resolves from the guidance file's directory and its ancestors. Only the nearest item above with a code span counts, and none when it
 names no directory or two; an item is nested in the one above when its marker starts at or after that
 item's content (two columns after `- `, three after `1. `), a line indented under an item belongs to it, so its
 code spans count as the item's, and an unindented fence ends the list. A name in a submodule or
@@ -3342,7 +3346,7 @@ jobs:
       warm: true
 ```
 
-A caller that only checks the claims of its guidance files (a guidance-only manifest, `scan-fail-on: fail`, `.dokimi/scan.toml`) is shown in [Check the guidance in CI](start/repositories.md#check-the-guidance-in-ci).
+A caller that only checks the claims of its guidance files (a guidance-only manifest, `scan-fail-on: fail`, `.github/dokimi/scan.toml`) is shown in [Check the guidance in CI](start/repositories.md#check-the-guidance-in-ci).
 
 dokimi runs the workflow on its own `.agent-eval/` (`repo-eval-self.yml`), with
 the commit under test as `dokimi-ref`, and its own repository for both repository inputs.
