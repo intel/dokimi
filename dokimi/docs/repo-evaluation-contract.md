@@ -3331,7 +3331,7 @@ jobs:
       warm: true
 ```
 
-A caller that only checks the claims of its guidance files (a guidance-only manifest, `scan-fail-on: fail`, `.dokimi/scan.toml`) is shown in [Check the guidance in CI](start/repositories.md#check-the-guidance-in-ci).
+A caller that only checks the claims of its guidance files (a guidance-only manifest, `scan-fail-on: fail`, `.github/dokimi/scan.toml`) is shown in [Check the guidance in CI](start/repositories.md#check-the-guidance-in-ci).
 
 dokimi runs the workflow on its own `.agent-eval/` (`repo-eval-self.yml`), with
 the commit under test as `dokimi-ref`, and its own repository for both repository inputs.
