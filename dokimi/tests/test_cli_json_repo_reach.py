@@ -196,6 +196,35 @@ def test_reach_a_failed_run_json_exits_1_and_says_so(monkeypatch, capsys, tmp_pa
     assert doc["error"] is None and doc["reason"] == "exit 1: see stderr"
 
 
+@pytest.mark.parametrize("refusal", [True, False])
+def test_failed_reach_reports_paid_preflight(monkeypatch, capsys, tmp_path, reach_run, refusal):
+    from dokimi.repos.reach import ReachError
+    from dokimi.repos.sign_in import NotSignedIn
+
+    reach_run["preflight"] = [0.01]
+    reach_run["raise"] = (NotSignedIn if refusal else ReachError)("probe cannot proceed")
+    code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--json"))
+
+    assert code == (2 if refusal else 1)
+    assert doc["status"] == "failed"
+    assert doc["cost"]["calls"] == 1 and doc["cost"]["spent_usd"] == 0.01
+    if refusal:
+        assert doc["error"]["code"] == "input"
+        assert doc["next"][0]["argv"] == ["dokimi", "repo", "reach", "--help"]
+
+
+def test_reach_counted_preflight_stays_in_the_unpriced_subtotal(monkeypatch, capsys, tmp_path, reach_run):
+    reach_run["preflight"] = [0.01]
+    reach_run["payload"]["summary"]["cost_usd"] = None
+    for row in reach_run["payload"]["scenarios"]:
+        row["cost_usd"] = None
+    code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--json"))
+
+    assert code == 0
+    assert doc["cost"]["calls"] == 3 and doc["cost"]["spent_usd"] == 0.01
+    assert doc["cost"]["priced"] is False
+
+
 def test_reach_an_input_error_json_names_its_help_step(monkeypatch, capsys, tmp_path, reach_run):
     code, doc = _cli(monkeypatch, capsys, *_args(tmp_path, "--scenarios", "root,cw", "--json"))
 

@@ -137,16 +137,35 @@ def _emit_reach(payload: dict, paths: dict[str, str], cost: dict | None = None) 
     return reason
 
 
-def _probe_cost(payload: dict, preflight: list[float | None]) -> dict:
+def _probe_cost(payload: dict | None, preflight: list[float | None]) -> dict:
     """The spend of a probe: the sign-in preflight call, then the summed cost of its scenarios, over every rep (and
     confirmation rep) of each. One call without a price makes it unpriced: a merged row's cost is the subtotal of its
     priced reps (merged_row)."""
     from dokimi import cli_output
 
-    costs = [*preflight, *(rep.get("cost_usd") for row in payload["scenarios"] for rep in (row.get("reps") or [row]))]
-    spent = payload["summary"]["cost_usd"]
-    return cli_output.cost_of(spent_usd=None if spent is None else spent + sum(c or 0.0 for c in preflight),
+    rows = payload["scenarios"] if payload is not None else []
+    costs = [*preflight, *(rep.get("cost_usd") for row in rows for rep in (row.get("reps") or [row]))]
+    spent = (payload["summary"]["cost_usd"] if payload is not None else 0.0) or 0.0
+    return cli_output.cost_of(spent_usd=spent + sum(c or 0.0 for c in preflight),
                               calls=len(costs), priced=None not in costs if costs else None)
+
+
+def _emit_paid_preflight_failure(args: argparse.Namespace, costs: list[float | None], exc: Exception,
+                                 *, input_error: bool) -> None:
+    """A preflight call can incur spend before the command has scenario results."""
+    from dokimi import cli_output
+
+    if not costs:
+        return
+    reason = str(exc)
+    cost = _probe_cost(None, costs)
+    if input_error:
+        doc = cli_output.error_document(REACH_KIND, "input", reason, run_id=cli_output.current_run_id(),
+                                        reason=reason, cost=cost)
+        doc["next"] = cli_output.input_help_steps(cli_output.input_help_argv(args))
+        cli_output.emit(doc)
+    else:
+        cli_output.emit_leaf(REACH_KIND, None, status="failed", reason=reason, cost=cost)
 
 
 def _tree_read_exit_code(exc: Exception) -> int:
@@ -268,8 +287,10 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
                 on_preflight_cost=preflight_costs.append if args.json else None,
             )
     except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no scenario run
+        _emit_paid_preflight_failure(args, preflight_costs, exc, input_error=True)
         raise InputError(str(exc)) from exc
     except (SourceError, ProfileError, ReachError) as exc:  # ProfileError: --bin cannot run its version command
+        _emit_paid_preflight_failure(args, preflight_costs, exc, input_error=False)
         print(f"✗ {exc}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
     if args.dry_run:
