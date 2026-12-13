@@ -137,6 +137,7 @@ class DockerSolverHarness:
 
     submission_identity: dict | None = field(default=None, repr=False)
     replay_files: Path | None = field(default=None, repr=False)
+    replay_modes: dict[str, int] = field(default_factory=dict, repr=False)
 
     def run(
         self,
@@ -302,9 +303,13 @@ class DockerSolverHarness:
 
         for name in declared_files(task):
             path = files / name
-            self._docker(["exec", "-u", "root", container, "rm", "-f", "--", f"/app/{name}"], log)
+            target = f"/app/{name}"
+            self._docker(["exec", "-u", "root", container, "rm", "-f", "--", target], log)
             if path.exists():
-                self._docker(["cp", str(path), f"{container}:/app/{name}"], log)
+                self._docker(["cp", str(path), f"{container}:{target}"], log)
+                mode = self.replay_modes.get(name)
+                if mode is not None and not mode & 0o400:
+                    self._docker(["exec", "-u", "root", container, "chmod", "--", f"{mode:03o}", target], log)
 
     def _require_null_mode(self) -> None:
         if self.mode != "null":

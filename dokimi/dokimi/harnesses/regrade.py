@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import shutil
+import stat
 import tempfile
 from pathlib import Path
 
@@ -30,7 +31,7 @@ def _stage(source: Path, dest: Path, files: dict[str, str | None], modes: dict[s
         if path.is_symlink() or not path.is_file():
             raise InputError(f"submission is missing or not a regular file: {path}")
         shutil.copyfile(path, dest / name)
-        (dest / name).chmod(modes[name])
+        (dest / name).chmod(modes[name] | stat.S_IRUSR)
         if file_sha(dest / name) != expected:
             raise InputError(f"submission digest mismatch: {path}")
 
@@ -53,7 +54,7 @@ def regrade(receipt: Path, task: TaskSpec, output: Path, *, runner: process.Runn
         _stage(receipt.parent / "submission", staged, data["files"], data["modes"])
         output.mkdir(parents=True)
         mode = "null" if original["harness"] == "docker-null" else "regrade"
-        harness = DockerSolverHarness("docker-regrade", mode=mode, replay_files=staged, runner=runner,
+        harness = DockerSolverHarness("docker-regrade", mode=mode, replay_files=staged, replay_modes=data["modes"], runner=runner,
                                       network=(*original["network"], "solve=none"))
         result = harness.run(task, output_dir=output)
     return save_artifact("task_journal", {"kind": "regrade", "data": {

@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import re
 import stat
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -38,30 +39,41 @@ def file_sha(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _copy_submission_file(container: str, source: str, dest: Path, docker: Docker, log: Any) -> tuple[str, int]:
+    docker(["cp", f"{container}:{source}", str(dest)], log)
+    info = dest.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise InputError(f"expected a regular submission file: {dest}")
+    mode = info.st_mode & 0o777
+    dest.chmod(mode | stat.S_IRUSR)
+    return file_sha(dest), mode
+
+
 def capture_submission(task: TaskSpec, container: str, attempt: Path, identity: dict,
                        docker: Docker, log: Any, usage: dict[str, Any]) -> None:
     names = declared_files(task)
     if not names:
         return
-    directory = attempt / "submission"
-    directory.mkdir()
     hashes: dict[str, str | None] = {}
     modes: dict[str, int] = {}
-    for name in names:
-        source = f"/app/{name}"
-        # Only a confirmed absence counts as a no-file submission; a failed Docker transport must surface.
-        exists = docker(["exec", container, "sh", "-c",
-                         'test ! -L "$1" && { test -f "$1" || { test ! -e "$1" && exit 42; }; }',
-                         "sh", source], log, check=False)
-        if exists.returncode == 42:
-            hashes[name] = None
-            continue
-        if exists.returncode:
-            raise InputError(f"cannot capture regular file {source}; see run.log")
-        dest = directory / name
-        docker(["cp", f"{container}:{source}", str(dest)], log)
-        hashes[name] = file_sha(dest)
-        modes[name] = stat.S_IMODE(dest.stat().st_mode) & 0o777
+    with tempfile.TemporaryDirectory(prefix=".submission-", dir=attempt) as tmp:
+        directory = Path(tmp) / "files"
+        directory.mkdir()
+        for name in names:
+            source = f"/app/{name}"
+            probe = docker(["exec", container, "sh", "-c",
+                            'test -L "$1" && exit 43; test -f "$1" && exit 0; '
+                            'test -e "$1" && exit 43; exit 42', "sh", source], log, check=False)
+            if probe.timed_out or probe.returncode not in (0, 42, 43):
+                raise InputError(f"cannot capture regular file {source}; see run.log")
+            if probe.returncode == 43:
+                log.write(f"Skipping regrade capture for nonregular submission {source}\n")
+                return
+            if probe.returncode == 42:
+                hashes[name] = None
+                continue
+            hashes[name], modes[name] = _copy_submission_file(container, source, directory / name, docker, log)
+        directory.rename(attempt / "submission")
     from .task_identity import checksum
 
     data = {"identity": identity, "files": hashes, "modes": modes, "solver_usage": usage}

@@ -329,7 +329,10 @@ listing every file which constitutes the submission under `[verifier]`, for exam
 suits verifiers whose inputs are fully determined by the declared files, the pinned image and
 the task environment. Tasks that need additional mutable process, filesystem or service state
 should omit the declaration. Each resumable run captures these files before verification in
-the attempt directory beside its `submission.json`.
+the attempt directory beside its `submission.json`. If a declared path holds a directory,
+symlink or other nonregular file, the task still runs its verifier and reuses a completed verdict
+on resume. That attempt has no regrade receipt. Regular files keep their original permission
+bits during regrade.
 
 Run `dokimi tasks regrade --receipt PATH --task TASK_DIR --out-dir NEW_DIR` to grade those
 files in a fresh container with the task's verifier. It uses no model calls. The new

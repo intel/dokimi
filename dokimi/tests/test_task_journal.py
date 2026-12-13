@@ -301,6 +301,76 @@ def claude_resume(suite, tmp_path, monkeypatch):
     return suite, suite.runner, submission_io
 
 
+def test_resumable_nonregular_submission_keeps_verifier_verdict(claude_resume):
+    """Declared regular files enable regrading, while resume keeps completed verdicts."""
+    suite, cli, submission_io = claude_resume
+    cli.reward = "0"
+    suite.tasks[0].verifier["submission_files"] = ["answer.txt", "extra.txt"]
+    suite.journal = TaskJournal.open(suite)
+
+    def nonregular(call):
+        if call.argv[1] == "exec" and call.argv[-1] == "/app/extra.txt":
+            return reply(returncode=43)
+        return submission_io(call)
+
+    cli.answer = nonregular
+    row, = suite.run()["results"]
+    assert row["reward"] == 0
+    assert row["metrics"]["cost_usd"] == .0731
+    assert not (Path(row["output_dir"]) / "submission.json").exists()
+    assert not (Path(row["output_dir"]) / "submission").exists()
+    assert suite.run()["results"] == [row]
+    assert len(cli.solver_calls()) == 1
+
+
+@pytest.mark.parametrize("step, status", [("exec", 1), ("exec", 124), ("cp", 1)])
+def test_resumable_submission_transport_failure_is_retryable(claude_resume, step, status):
+    suite, cli, submission_io = claude_resume
+    cli.reward = "0"
+
+    def transport_error(call):
+        if call.argv[1] == step and any(arg.endswith("/app/answer.txt") for arg in call.argv):
+            return reply(returncode=status, timed_out=status == 124)
+        return submission_io(call)
+
+    cli.answer = transport_error
+    row, = suite.run()["results"]
+    assert row["reward"] is None
+    assert "see run.log" in row["metrics"]["error"]
+    assert not (Path(row["output_dir"]) / "submission.json").exists()
+    suite.run()
+    assert len(cli.solver_calls()) == 2
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows chmod does not retain Unix mode 000")
+def test_regrade_restores_unreadable_submission_mode(claude_resume):
+    """Harbor regular submission files retain their original mode on replay."""
+    suite, cli, submission_io = claude_resume
+    cli.reward = "0"
+    task = suite.tasks[0]
+
+    def mode_io(call):
+        result = submission_io(call)
+        if call.argv[1] == "cp" and call.argv[-2].endswith(":/app/answer.txt"):
+            Path(call.argv[-1]).chmod(0)
+        if call.argv[1] == "cp" and call.argv[-1].endswith(":/app/answer.txt"):
+            path = Path(call.argv[-2])
+            assert path.stat().st_mode & 0o400
+            assert path.read_text() == "saved answer"
+        return result
+
+    cli.answer = mode_io
+    row, = suite.run()["results"]
+    assert row["reward"] == 0
+    receipt = Path(row["output_dir"]) / "submission.json"
+    assert load_artifact("task_journal", receipt)["data"]["modes"] == {"answer.txt": 0}
+    evidence = regrade(receipt, task, receipt.parent / "regrade", runner=cli)
+    assert evidence["data"]["result"]["reward"] == 0
+    copied = next(i for i, a in enumerate(cli.args) if a[0] == "cp" and a[-1].endswith(":/app/answer.txt"))
+    assert cli.args[copied + 1][-4:] == ["chmod", "--", "000", "/app/answer.txt"]
+    assert len(cli.solver_calls()) == 1
+
+
 @pytest.mark.parametrize("phase", ["solve", "verify", "recover"])
 def test_resumable_task_timeouts_score_zero_without_rerunning_the_solver(claude_resume, phase):
     suite, cli, submission_io = claude_resume
