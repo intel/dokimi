@@ -227,7 +227,9 @@ def run_paid_leaf(args: argparse.Namespace, kind: str, body: Callable[[argparse.
         with cli_output.quiet_stdout():
             body(args, state)
     except SystemExit as exc:
-        if exc.code in (None, 0, EXIT_USAGE):  # no failure, or an input refusal (cli.main names its next step)
+        # No failure, or an input refusal (cli.main names its next step). No leaf body raises SystemExit(2)
+        # today; the branch keeps such a refusal out of a document of its own if one is added.
+        if exc.code in (None, 0, EXIT_USAGE):
             raise
         stop = exc
     except SpendCapReached as exc:  # what stops_at_cap says of it, so the document reports the same exit
@@ -288,6 +290,7 @@ def _novelty_atoms(args: argparse.Namespace, state: dict) -> None:
     from dokimi.commands.novelty_budget import (
         exit_if_calls_failed,
         failed_calls_note,
+        fresh_partial_destination,
         save_atoms_run,
         verify_or_partial,
     )
@@ -297,6 +300,9 @@ def _novelty_atoms(args: argparse.Namespace, state: dict) -> None:
 
     artifact_bundle = bundle_from_args(args)
     settings = settings_from_args(args)
+    out = Path(args.out) if args.out else default_dir(args.artifact) / "atoms.json"
+    check_artifact_output(str(out))  # exit 2 before the first paid call, as probe refuses its --out (#94 F2)
+    check_artifact_output(str(fresh_partial_destination(out)))
     extractor = cost.client(args.extract_model or args.model, args.extract_provider or args.provider, "extractor", args)
     state["clients"] = [extractor]
     spans = segment(artifact_bundle.text)
@@ -316,7 +322,6 @@ def _novelty_atoms(args: argparse.Namespace, state: dict) -> None:
     check_calls: list[str] = []
     if settings.values["verify_faithfulness"] and partial is None:
         partial = verify_or_partial(sample, spans, extractor, check_calls)
-    out = Path(args.out) if args.out else default_dir(args.artifact) / "atoms.json"
     failed = failed_calls_note(extraction, n_spans=len(spans), check_calls=check_calls)
     summary = span_summary(spans, atoms)
     state.update(out=out, payload={"atoms": len(atoms), "sampled": len(sample), "spans": len(spans),
@@ -335,6 +340,46 @@ def cmd_novelty_probe(args: argparse.Namespace) -> None:
     run_paid_leaf(args, "content novelty probe", _novelty_probe)
 
 
+def _build_wordings(atoms: list, extractor, paraphrases: int, reversals: bool):
+    """The probe set, and the cap that stopped a wording call (or None). The probes accepted before that
+    stop are kept in the set, not thrown away: a partial result keeps the paid wordings (#94 F2)."""
+    from dokimi.novelty.client import SpendCapReached
+    from dokimi.novelty.probes import ProbeSet, build_probe_set
+
+    probe_set = ProbeSet(probes=[])
+    try:
+        build_probe_set(atoms, client=extractor if paraphrases or reversals else None,
+                        paraphrases=paraphrases, reversals=reversals, into=probe_set)
+    except SpendCapReached as exc:
+        return probe_set, exc
+    return probe_set, None
+
+
+def _probe_measurement(args: argparse.Namespace, atoms: list, text: str, probe_set, wording_stop, *,
+                       answerer, judge, panel, placebo_text):
+    """The paired measurement of the probes; a cap that stopped the wordings asks no answer, so every planned
+    (probe, arm) job is not run and the result says so."""
+    from dokimi.novelty.measure import MeasureResult, run_measurement
+
+    arms = arms_from_spec(args.arms)
+    if wording_stop is not None:
+        return MeasureResult(
+            arms=tuple(arms), not_run=len(probe_set.probes) * len(arms),
+            stop=(wording_stop.reason, str(wording_stop)), probes=list(probe_set.probes),
+            judges=(judge.model, *(m.model for m in panel)),
+        )
+    try:
+        return run_measurement(
+            atoms, probe_set.probes, text, answerer=answerer, judge=judge,
+            arms=arms, concurrency=args.concurrency,
+            allow_self_judge=args.allow_self_judge, seed=args.seed,
+            placebo_text=placebo_text, framing=args.context_framing,
+            panel=panel, aggregate=args.judge_aggregate,
+        )
+    except ValueError as exc:  # a model failure under way
+        raise SystemExit(str(exc)) from None
+
+
 def _novelty_probe(args: argparse.Namespace, state: dict) -> None:
     from dokimi.novelty import cost
     from dokimi.commands.novelty_atoms_file import (measured_atoms, sampling_record,
@@ -342,8 +387,7 @@ def _novelty_probe(args: argparse.Namespace, state: dict) -> None:
     from dokimi.novelty.answer_key import parse_answer_key
     from dokimi.novelty.atoms import load_atoms_record
     from dokimi.novelty.answer_key_check import check_answer_key
-    from dokimi.novelty.measure import SelfJudgeError, check_self_judge, run_measurement
-    from dokimi.novelty.probes import build_probe_set
+    from dokimi.novelty.measure import SelfJudgeError, check_self_judge
     from dokimi.novelty.report import build_probe_record
     from dokimi.commands.novelty_budget import (exit_if_calls_failed, failed_calls_note, fresh_partial_destination,
                                                 save_probe_measure)
@@ -381,26 +425,15 @@ def _novelty_probe(args: argparse.Namespace, state: dict) -> None:
     # A run a cap or an error stops writes a new sidecar beside --out: the directory must take one.
     check_artifact_output(str(fresh_partial_destination(out)))
     paraphrases, reversals = settings.values["paraphrases"], settings.values["reversals"]
-    probe_set = build_probe_set(
-        atoms, client=extractor if paraphrases or reversals else None,
-        paraphrases=paraphrases, reversals=reversals,
-    )
+    probe_set, wording_stop = _build_wordings(atoms, extractor, paraphrases, reversals)
     for kind, row in sorted(probe_set.fidelity.items()):
         if row["rejected"]:
             print(f"WARNING: dropped {row['rejected']} of {row['generated']} generated {kind} "
                   f"wordings that failed the fidelity check "
                   f"({', '.join(f'{r}={n}' for r, n in sorted(row['reasons'].items()))})",
                   file=sys.stderr)
-    try:
-        result = run_measurement(
-            atoms, probe_set.probes, verdict.text, answerer=answerer, judge=judge,
-            arms=arms_from_spec(args.arms), concurrency=args.concurrency,
-            allow_self_judge=args.allow_self_judge, seed=args.seed,
-            placebo_text=placebo_text, framing=args.context_framing,
-            panel=panel, aggregate=args.judge_aggregate,
-        )
-    except ValueError as exc:  # a model failure under way
-        raise SystemExit(str(exc)) from None
+    result = _probe_measurement(args, atoms, verdict.text, probe_set, wording_stop,
+                                answerer=answerer, judge=judge, panel=panel, placebo_text=placebo_text)
 
     payload = build_probe_record(
         artifact_ref=args.artifact, model=answerer.model, judge_model=judge.model,

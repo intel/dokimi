@@ -9,6 +9,7 @@ Part of #94.
 
 from __future__ import annotations
 
+import argparse
 import json
 
 import pytest
@@ -19,6 +20,7 @@ from dokimi.cli import build_parser
 from dokimi.novelty import client as client_mod
 from dokimi.novelty import cost as novelty_cost
 from dokimi.novelty import measure
+from dokimi.novelty import probes as probes_mod
 from dokimi.novelty.client import LLMClient, SpendCap, SpendCapReached
 from tests.novelty_scripted import ROWS, SKILL, _paid_extractor, _scripted
 
@@ -96,6 +98,7 @@ def test_atoms_json_is_one_complete_document_and_names_the_saved_file(tmp_path, 
     assert doc["data"]["atoms"] > 0 and doc["data"]["spans"] > 0 and doc["data"]["span_summary"]
     assert doc["cost"]["calls"] > 0
     assert doc["artifacts"] == {"out": str(out)}
+    assert doc["data"]["partial"] is None
     assert json.loads(out.read_text(encoding="utf-8"))["atoms"]
 
 
@@ -114,6 +117,7 @@ def test_atoms_json_stopped_at_the_cap_is_budget_stopped_and_names_the_partial_f
     assert not out.exists()
     assert doc["cost"]["calls"] >= 1 and doc["cost"]["spent_usd"] > 0
     assert doc["data"]["atoms"] > 0  # the count of the atoms the paid calls read is kept in the document
+    assert doc["data"]["partial"]["reason"] == "spend_cap"
 
 
 def test_probe_json_is_one_complete_document_and_names_the_saved_file(tmp_path, monkeypatch, capsys, skill,
@@ -131,7 +135,7 @@ def test_probe_json_is_one_complete_document_and_names_the_saved_file(tmp_path, 
     assert json.loads(out.read_text(encoding="utf-8"))["model"] == "model-a"
 
 
-def test_probe_json_stopped_at_the_cap_keeps_the_runs_it_paid_for(tmp_path, monkeypatch, capsys, skill,
+def test_probe_json_with_unanswered_probes_is_budget_stopped_and_keeps_the_runs_made(tmp_path, monkeypatch, capsys, skill,
                                                                   stub_models):
     atoms = _atoms_file(tmp_path, monkeypatch, capsys, skill)
     real = measure.run_measurement
@@ -170,6 +174,28 @@ def test_shorten_lexical_json_is_complete_and_makes_no_model_call(tmp_path, monk
     assert doc["cost"]["calls"] == 0
 
 
+def test_shorten_json_with_a_model_oracle_reports_the_calls_it_made(tmp_path, monkeypatch, capsys, skill,
+                                                                   stub_models):
+    atoms = _atoms_file(tmp_path, monkeypatch, capsys, skill)
+    code, doc = _cli(monkeypatch, capsys, "content", "shorten", "--artifact", f"skill:{skill}",
+                     "--atoms", atoms, "--extract-model", "extractor-m", "--json")
+
+    assert code == 0 and doc["status"] == "complete"
+    assert doc["data"]["lexical_only"] is False
+    assert doc["cost"]["calls"] > 0  # the oracle client is in the run's cost (score_candidates collects it)
+
+
+def test_shorten_lexical_json_with_out_names_the_candidate_it_wrote(tmp_path, monkeypatch, capsys, skill,
+                                                                    stub_models):
+    atoms = _atoms_file(tmp_path, monkeypatch, capsys, skill)
+    out = tmp_path / "short.md"
+    code, doc = _cli(monkeypatch, capsys, "content", "shorten", "--artifact", f"skill:{skill}",
+                     "--atoms", atoms, "--lexical-only", "--out", str(out), "--json")
+
+    assert code == 0 and doc["status"] == "complete"
+    assert doc["artifacts"] == {"out": str(out)} and out.is_file()
+
+
 @pytest.mark.parametrize("stop", [SpendCapReached("the spend cap was reached"),
                                   SystemExit("the spend cap was reached; nothing was written")],
                          ids=["raised", "exit-message"])
@@ -197,7 +223,8 @@ def test_a_write_failing_after_the_paid_calls_prints_one_document_and_keeps_thei
     code, doc = _cli(monkeypatch, capsys, "content", "novelty", "atoms", "--artifact", f"skill:{skill}",
                      "--extract-model", "extractor-m", "--out", str(tmp_path / "atoms.json"), "--json")
 
-    assert code != 0 and doc["status"] == "failed"
+    assert code == 2 and doc["status"] == "failed" and doc["error"]["code"] == "input"
+    assert doc["next"][0]["argv"][-1] == "--help"
     assert doc["cost"]["calls"] >= 1
 
 
@@ -223,3 +250,43 @@ def test_input_error_json_names_its_help_as_the_next_step(tmp_path, monkeypatch,
     step = doc["next"][0]
     assert step["argv"][-1] == "--help" and step["argv"][:-1] == help_prefix
     assert step["spends"] is False and step["est_usd"] == 0
+
+
+def test_atoms_json_refuses_an_unwritable_out_before_the_first_call(tmp_path, monkeypatch, capsys, skill,
+                                                                    no_model):
+    code, doc = _cli(monkeypatch, capsys, "content", "novelty", "atoms", "--artifact", f"skill:{skill}",
+                     "--extract-model", "extractor-m", "--out", str(tmp_path), "--json")  # a directory
+
+    assert code == 2 and doc["status"] == "failed" and doc["error"]["code"] == "input"
+    assert doc["cost"]["calls"] == 0
+
+
+def test_probe_json_whose_wording_calls_hit_the_cap_keeps_the_probes_it_built(tmp_path, monkeypatch, capsys, skill,
+                                                                               stub_models):
+    atoms = _atoms_file(tmp_path, monkeypatch, capsys, skill)
+
+    def capped(*_a, **_k):  # the first wording call is the one the cap refuses
+        raise SpendCapReached("the spend cap was reached", reason="spend_cap")
+
+    monkeypatch.setattr(probes_mod, "_generate", capped)
+    code, doc = _cli(monkeypatch, capsys, "content", "novelty", "probe", "--artifact", f"skill:{skill}",
+                     "--atoms", atoms, "--model", "model-a", "--judge-model", "judge-m",
+                     "--out", str(tmp_path / "probes.json"), "--max-usd", "1", "--json")
+
+    assert code == 3 and doc["status"] == "budget_stopped"  # not failed: the probes built so far are kept
+    assert doc["artifacts"] == {"out": str(tmp_path / "probes.partial.json")}
+    assert doc["data"]["runs"] == [] and doc["data"]["probes"]
+    assert not (tmp_path / "probes.json").exists()
+
+
+def test_a_usage_exit_from_a_leaf_body_reaches_cli_main_without_a_document(monkeypatch, capsys):
+    from dokimi.exit_codes import EXIT_USAGE
+
+    def refused(_args, _state):  # a refusal raised as SystemExit(2) is cli.main's to document
+        raise SystemExit(EXIT_USAGE)
+
+    args = argparse.Namespace(json=True, artifact="skill:x")
+    with pytest.raises(SystemExit) as exc:
+        novelty_cmd.run_paid_leaf(args, "content novelty probe", refused)
+    assert exc.value.code == EXIT_USAGE
+    assert capsys.readouterr().out == ""
