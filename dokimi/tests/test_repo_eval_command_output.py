@@ -114,6 +114,7 @@ def test_a_command_log_the_artifact_keeps_is_cut_to_its_last_bytes(tmp_path):
     assert kept.startswith(b"[") and b"bytes cut" in kept.split(b"\n", 1)[0]
     assert kept.rstrip().endswith(b"FINAL LINE")
     assert b"line 0\n" not in kept  # the head is what was cut
+    assert re.fullmatch(rb"line \d+", kept.split(b"\n")[1])  # the kept tail starts at a whole line
 
 
 @pytest.mark.parametrize("ending", ["", "\n"], ids=["unterminated", "newline-terminated"])
@@ -132,6 +133,23 @@ def test_a_single_oversized_log_line_retains_its_final_diagnostic(tmp_path, endi
     assert kept.endswith(diagnostic + ending)
     assert diagnostic in result.stdout
     assert diagnostic in summary
+
+
+def test_a_long_line_before_a_short_last_line_keeps_its_diagnostic(tmp_path):
+    check = tmp_path / "runner" / "repo-check" / "check"
+    oracle = _grade(check, "build__oracle", passed=False, commands=[_failed()])
+    (oracle / "commands").mkdir()
+    log = oracle / "commands" / "commands-0.err"
+    diagnostic = "src/a.c:1: ERROR: the real failure"
+    log.write_text("\r".join(["progress"] * 40_000) + f"\r{diagnostic}\nbuild stopped\n", encoding="utf-8")
+
+    result, summary, _ = _run(tmp_path)
+
+    kept = log.read_text(encoding="utf-8")
+    assert KEEP - 4096 <= len(kept) <= KEEP + 200
+    assert diagnostic in kept
+    assert diagnostic in result.stdout
+    assert f"`build__oracle` failed at `build-release`: {diagnostic}" in summary
 
 
 @pytest.mark.outcome("cjm-repo-eval-workflow")

@@ -563,8 +563,8 @@ jobs:
                   with path.open("rb") as f:
                       f.seek(info.st_size - KEEP)
                       tail = f.read(KEEP)
-                  _, _, complete_lines = tail.partition(b"\n")
-                  if complete_lines:  # retain the byte tail if even the last line exceeds KEEP
+                  partial, _, complete_lines = tail.partition(b"\n")
+                  if complete_lines and len(partial) <= 4096:  # a long first line keeps its byte tail and error
                       tail = complete_lines
                   head = f"[{info.st_size - len(tail)} bytes cut: the artifact keeps the last {len(tail)}]\n".encode()
                   path.write_bytes(head + tail)
