@@ -277,9 +277,15 @@ def _scan_plan(tree, manifest) -> dict:
 
 def _cell_status(payload: dict, gate: bool) -> tuple[str, str]:
     """The result.v1 status of the scan's cell and its detail, as the --json verdict goes: ``pass`` or ``fail`` under
-    --fail-on fail, else ``inconclusive``, since a scan without the gate is report only."""
+    --fail-on fail, else ``inconclusive``, since a scan without the gate is report only. The detail says what the
+    verdict or the exit code read: the failing claims the baseline knows, an incomplete scan, an unmerged --static."""
     counts = payload["counts"]
-    detail = f"{counts['fail']} of {counts['total']} claims fail" + ("; incomplete" if payload["incomplete"] else "")
+    known = (payload.get("baseline") or {}).get("known")
+    static = payload["static"]
+    detail = "".join([f"{counts['fail']} of {counts['total']} claims fail",
+                      f", {known} known from the baseline" if known else "",
+                      "; incomplete" if payload["incomplete"] else "",
+                      "; --static output not merged" if static is not None and static["errors"] else ""])
     if not gate:
         return "inconclusive", detail
     return ("fail" if scan_failed(payload, gate) else "pass"), detail

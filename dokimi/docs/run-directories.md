@@ -236,7 +236,8 @@ The plan has one cell: the scan (arm `scan`, no model, task the manifest's `id`)
 its subject the repository (`sha` the commit of a pinned source, else `null`) and
 its suite the guidance the manifest selects, pinned by its globs. A scan has a verdict only
 under `--fail-on fail`, so the cell is `pass` or `fail` as that gate goes, and
-`inconclusive` without it; its detail counts the claims that fail. The gate's exit 1
+`inconclusive` without it; its detail counts the claims that fail and says how many of
+them the baseline knows, and whether the scan is incomplete or a `--static` output was not merged. The gate's exit 1
 leaves the run `complete`; a scan that raises (a `--typecheck` tool that cannot
 run, exit 2) ends it `failed`, the cell `not_run`.
 

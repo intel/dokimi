@@ -158,6 +158,24 @@ def test_under_the_gate_the_cell_is_its_verdict_and_the_run_complete(repo, tmp_p
     assert [c["status"] for c in result["cells"]] == [status]
 
 
+def test_the_cells_detail_names_the_known_failures_and_an_unmerged_static(repo, tmp_path, monkeypatch):
+    """docs/run-directories.md, `repo scan`: the cell's detail says what the verdict and the exit code read: a failing
+    claim the baseline holds passes the gate, and a --static output not merged exits 1 without it."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-a")
+    _scan(monkeypatch, "--out-dir", "results/run-a")
+    monkeypatch.delenv("DOKIMI_RUN_ID")
+    _run(monkeypatch, "runs", "baseline", "save", "main", "run-a")
+    _scan(monkeypatch, "--out-dir", "known", "--fail-on", "fail", "--baseline", "baseline:main")
+    (tmp_path / "static.json").write_text("{}", encoding="utf-8")
+    with refusal() as out:
+        _scan(monkeypatch, "--out-dir", "static", "--static", "static.json")
+    assert out.code == 1 and "--static output not merged" in out.err
+    cells = {d: _ended(tmp_path / d)[2]["cells"][0] for d in ("known", "static")}
+    assert (cells["known"]["status"], cells["known"]["detail"]) == ("pass", "1 of 2 claims fail, 1 known from the baseline")
+    assert (cells["static"]["status"], cells["static"]["detail"]) == (
+        "inconclusive", "1 of 2 claims fail; --static output not merged")
+
+
 def test_a_scan_that_raises_ends_the_run_failed_with_the_error(repo, tmp_path, monkeypatch):
     """docs/run-directories.md, "How a run ends": a run that "raises any other error" is `failed`, `error`;
     `repo scan --typecheck` still exits 2 with its message."""
