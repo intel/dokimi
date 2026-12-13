@@ -179,10 +179,10 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
 
 
 def _referenced_unscanned(claims: list[dict[str, Any]], files: list[str], scan: Scan) -> list[dict[str, Any]]:
-    """The tracked Markdown files a scanned file's resolved path claim names exactly and the scan does not read.
+    """The tracked Markdown files a scanned file's resolved path or link claim names exactly and the scan does not read.
 
-    One hop: the scan's claims are those of ``files``, so a listed file's own references are never read. An ``ok`` path claim's ``why`` is the path it resolved to; the
-    bare-name and suffix matches (``ok_basename``, ``ok_suffix``) are guesses and name nothing.
+    One hop: the scan's claims are those of ``files``, so a listed file's own references are never read. An ``ok`` path claim's ``why`` is the path it resolved to; an
+    ``ok`` link claim's is :attr:`Claim.reaches`, which the report does not carry. The bare-name and suffix matches (``ok_basename``, ``ok_suffix``) are guesses and name nothing.
     """
     scanned = set(files)
     for f in files:  # a scanned link reads its target, so that doc is scanned
@@ -190,13 +190,17 @@ def _referenced_unscanned(claims: list[dict[str, Any]], files: list[str], scan: 
             scanned.add(scan.tree.resolve(f))
         except SourceError:
             continue
+    reached = {(c.file, c.line, c.claim): c.reaches for c in scan.claims if c.kind == "link" and c.reaches}
     named: dict[str, list[tuple[str, int]]] = {}
     for c in claims:
         # mutation-ok[drop-clause]: no other claim's `why` is a tracked path; the clauses state the rule
-        if c["source"] != "framework" or c.get("kind") != "path" or c["status"] != "ok":
+        if c["source"] != "framework" or c.get("kind") not in ("path", "link") or c["status"] != "ok":
+            continue
+        path = reached.get((c["file"], c["line"], c["claim"]), "") if c["kind"] == "link" else c["why"]
+        if not path:
             continue
         try:  # the file the claim reaches through a link, as a checkout has it; a link to a directory is no doc
-            target = scan.tree.resolve(c["why"])
+            target = scan.tree.resolve(path)
         except SourceError:
             continue
         # mutation-ok[drop-clause]: an `ok` path claim names a file of the listing, so the membership only states the rule

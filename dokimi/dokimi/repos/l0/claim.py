@@ -21,6 +21,7 @@ class Claim:
     gitignore: str = ""  # the rule that made it unresolved, as `.gitignore:1 (`.asv/`)`; empty when none did
     generated: str = ""  # the build rule that declares it as an output, as `meson.build:3 (`custom_target` `gen`)`
     dependency: dict[str, str] | None = None  # the declared dependency its first part is: name, source, table
+    reaches: str = ""  # the path an ok link resolved to; read inside the scan, never written to the report
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"file": self.file, "line": self.line, "kind": self.kind, "claim": self.claim,
