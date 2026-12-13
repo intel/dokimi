@@ -61,7 +61,8 @@ Failed release items become blockers. Inconclusive release and Choice
 checks go to the harness and environment section. Findings from Choice group
 answers by question, mode and failed check. Each finding shows the number of
 affected draws, a sample answer where available, and the source record.
-Keep that record with the findings. When a legacy record has no run date,
+Keep that record with the findings. The Markdown report links to local evidence
+relative to its output directory where possible. When a legacy record has no run date,
 findings use the evidence file's modification date.
 
 Add a `findings` array for observations from agent sessions or other evidence,

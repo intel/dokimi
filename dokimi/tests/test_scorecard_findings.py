@@ -189,6 +189,29 @@ def test_findings_cli_publishes_evidence_and_draft_issues(tmp_path, capsys):
     assert "(../report%20%28pilot%29/findings.json)" in card
 
 
+def test_findings_markdown_links_remain_relative_when_results_move(tmp_path):
+    results = tmp_path / "results"
+    evidence_dir = results / "agent evidence"
+    evidence_dir.mkdir(parents=True)
+    checker = evidence_dir / "checker.json"
+    trace = evidence_dir / "trace 100%.jsonl"
+    checker.touch()
+    trace.touch()
+    evidence = {"checker": str(checker), "checked": "2026-11-28", "transcripts": [f"{trace}#L8"]}
+    raw = tmp_path / "input.json"
+    raw.write_text(json.dumps(_observations(_observation(evidence=evidence))))
+    out = results / "report"
+    args = parse_args(["scorecard", "findings", str(raw), "--out-dir", str(out)])
+    args.func(args)
+
+    moved = results.rename(tmp_path / "moved")
+    md = (moved / "report" / "findings.md").read_text()
+    assert "[Evidence 1](../agent%20evidence/checker.json)" in md
+    assert "[Evidence 2](../agent%20evidence/trace%20100%25.jsonl#L8)" in md
+    row, = load_artifact("findings", moved / "report" / "findings.json")["findings"]
+    assert row["evidence"] == evidence
+
+
 def test_findings_cli_refuses_malformed_observations_before_writing(tmp_path):
     raw = tmp_path / "input.json"
     raw.write_text(json.dumps(_observations(_observation(severity="urgent"))))

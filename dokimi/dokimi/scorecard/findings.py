@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from hashlib import sha256
+from os.path import relpath
 from pathlib import Path
 from shlex import join
 from typing import Any
@@ -144,7 +145,7 @@ def blocks_release_action(row: dict) -> bool:
     return row["type"] not in UNSCORED and row["severity"] == "blocker" and row["status"] not in CLOSED
 
 
-def markdown(report: dict) -> str:
+def markdown(report: dict, *, directory: Path | None = None) -> str:
     lines = [f"# Findings for {report['product']}", "", report["profile"], ""]
     for heading, unscored in (("Product findings", False), ("Harness and environment", True)):
         lines += [f"## {heading}", ""]
@@ -152,15 +153,26 @@ def markdown(report: dict) -> str:
         if not rows:
             lines += ["No findings recorded.", ""]
         for row in rows:
-            lines.extend(_finding_markdown(row))
+            lines.extend(_finding_markdown(row, directory))
     return "\n".join(lines).rstrip() + "\n"
 
 
-def _finding_markdown(row: dict) -> list[str]:
+def _evidence_href(target: str, directory: Path | None) -> str:
+    filename, marker, fragment = target.partition("#")
+    path = Path(filename)
+    if directory is not None and path.is_absolute():
+        try:
+            filename = Path(relpath(path, directory)).as_posix()
+        except ValueError:  # Windows paths on different drives cannot be made relative.
+            filename = path.as_posix()
+    return quote(filename + marker + fragment, safe="/:._-#", errors="replace")
+
+
+def _finding_markdown(row: dict, directory: Path | None = None) -> list[str]:
     identifier = row["id"]
     scope = row["scope"]
     evidence = row["evidence"]
-    links = [f"[Evidence {index}]({quote(path, safe='/:._-#', errors='replace')})"
+    links = [f"[Evidence {index}]({_evidence_href(path, directory)})"
              for index, path in enumerate([evidence["checker"], *evidence["transcripts"]], 1)]
     unit = "items" if row.get("selector", {}).get("kind") == "release_check" else "sessions"
     count = f"Affected {unit} {scope['affected']}/{scope['total']}." if scope["total"] else "No agent sessions recorded."

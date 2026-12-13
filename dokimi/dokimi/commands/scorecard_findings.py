@@ -54,7 +54,7 @@ def _build_findings(args: Namespace) -> None:
     except OSError:
         raise InputError(f"cannot create output directory {args.out_dir}") from None
     try:
-        write_report_text(args.out_dir / "findings.md", markdown(report))
+        write_report_text(args.out_dir / "findings.md", markdown(report, directory=args.out_dir))
         if args.issue_drafts:
             drafts = cli_output.envelope("scorecard export-findings", run_id=cli_output.current_run_id(),
                                          data={"issues": issue_drafts(report)})
