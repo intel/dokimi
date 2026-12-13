@@ -87,22 +87,28 @@ def cmd_report_opportunities(args: argparse.Namespace) -> None:
     from dokimi.artifacts import save_artifact, stamp, validate_artifact
 
     doc = build(args.inputs, repository=args.repository)
-    if args.format == "json":
+    as_json = args.format == "json" or bool(getattr(args, "json", False))
+    if as_json:  # --json carries the opportunities.v1 document under data, whatever --format writes
         doc = stamp("opportunities", doc)
         validate_artifact("opportunities", doc)
+    if args.format == "json":
         text = json.dumps(doc, indent=2) + "\n"
     else:
         text = opportunities.render_markdown(doc["items"], top=args.top_n)
-    if not args.out:
+    if not args.out and not getattr(args, "json", False):
         sys.stdout.write(text)
         return
     try:
-        if args.format == "json":
+        if args.out and args.format == "json":
             save_artifact("opportunities", doc, args.out)
-        else:
+        elif args.out:
             write_report_text(Path(args.out), text)
     except (OSError, UnicodeError) as exc:
         raise InputError(f"cannot write {args.out}: {exc}") from exc
+    if getattr(args, "json", False):
+        from dokimi import cli_output
+
+        cli_output.emit_leaf("report opportunities", doc, artifacts={"out": args.out} if args.out else None)
 
 
 def register(report_sub, positive_int) -> None:
@@ -119,4 +125,6 @@ def register(report_sub, positive_int) -> None:
                    help="markdown table (PR comment, terminal) or an opportunities.v1 document")
     p.add_argument("--top-n", type=positive_int, default=10, help="Rows in the markdown table (default 10)")
     p.add_argument("--out", default=None, help="Write to this file instead of stdout")
-    p.set_defaults(func=cmd_report_opportunities)
+    cli_flags.add(p, "output", "--json", action="store_true",
+                  help="Print cli_output.v1 on stdout (the opportunities.v1 document under data)")
+    p.set_defaults(func=cmd_report_opportunities, emits_cli_output=True, cli_kind="report opportunities")

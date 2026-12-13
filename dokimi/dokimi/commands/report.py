@@ -6,12 +6,34 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import os
 import sys
 from pathlib import Path
 from dokimi import cli_flags
 from dokimi.commands._output import exit_on_rejected
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.files import InputError, read_json_input
+
+
+@contextlib.contextmanager
+def _human_stdout(args: argparse.Namespace):
+    """Under ``--json`` the leaf's human lines go to stderr, so stdout holds only its cli_output.v1 document (#94 F2)."""
+    if not getattr(args, "json", False):
+        yield
+        return
+    from dokimi import cli_output
+
+    with cli_output.quiet_stdout():
+        yield
+
+
+def _emit(args: argparse.Namespace, kind: str, data, **fields) -> None:
+    """The ``--json`` document of a report leaf: its payload under ``data``; call it after the leaf's writes."""
+    from dokimi import cli_output
+
+    if getattr(args, "json", False):
+        cli_output.emit_leaf(kind, data, **fields)
 
 
 def _write_combined_report(args, regular_runs, golden_runs, run_ids, warnings) -> None:
@@ -56,13 +78,15 @@ def cmd_report_model_compare(args: argparse.Namespace) -> None:
     regular_runs = []
     if args.regular_runs:
         for run_id, path in zip(run_ids, args.regular_runs, strict=True):
-            print(f"Loading {run_id} (regular): {path}")
+            with _human_stdout(args):
+                print(f"Loading {run_id} (regular): {path}")
             regular_runs.append((run_id, load_run(path)))
 
     golden_runs = []
     if args.golden_runs:
         for run_id, path in zip(run_ids, args.golden_runs, strict=True):
-            print(f"Loading {run_id} (golden): {path}")
+            with _human_stdout(args):
+                print(f"Loading {run_id} (golden): {path}")
             golden_runs.append((run_id, load_run(path)))
 
     # Consistency checks — hard errors abort, warnings go to stderr *and* into
@@ -81,7 +105,10 @@ def cmd_report_model_compare(args: argparse.Namespace) -> None:
     for w in all_warnings:
         print(w, file=sys.stderr)
 
-    _write_combined_report(args, regular_runs, golden_runs, run_ids, all_warnings)
+    with _human_stdout(args):
+        _write_combined_report(args, regular_runs, golden_runs, run_ids, all_warnings)
+    _emit(args, "report model-compare", {"out": args.out, "run_ids": run_ids, "warnings": all_warnings},
+          artifacts={"out": args.out})
 
 
 def _generate_eval_report(eval_path: str, out_path: str, answers_path: str | None = None) -> None:
@@ -108,12 +135,15 @@ def cmd_report_eval(args: argparse.Namespace) -> None:
     else:
         out = f"results/{args.product}/reports/{args.product}_full.md"
     try:
-        _generate_eval_report(args.eval, out, answers)
+        with _human_stdout(args):
+            _generate_eval_report(args.eval, out, answers)
     except RecordError as exc:
         raise InputError(str(exc)) from exc
     except OSError as exc:
         print(f"Error: cannot write {out}: {exc}", file=sys.stderr)
         raise SystemExit(EXIT_USAGE) from None
+    qa_json = os.path.splitext(out)[0] + ".qa.json"  # the sidecar the page writes beside it
+    _emit(args, "report eval", {"out": out, "qa_json": qa_json}, artifacts={"out": out, "qa_json": qa_json})
 
 
 def cmd_report_generate(args: argparse.Namespace) -> None:
@@ -151,8 +181,9 @@ def cmd_report_generate(args: argparse.Namespace) -> None:
     except RecordError as exc:
         raise InputError(f"{args.eval} {exc}") from exc
 
-    print(f"Loaded {len(eval_data.get('evaluations', []))} evaluations from {args.eval}")
-    print(f"Loaded {len(questions_data.get('questions', []))} questions from {args.questions}")
+    with _human_stdout(args):
+        print(f"Loaded {len(eval_data.get('evaluations', []))} evaluations from {args.eval}")
+        print(f"Loaded {len(questions_data.get('questions', []))} questions from {args.questions}")
 
     # Save output
     output_path = Path(args.output) if args.output else Path(f"reports/{args.product}.{args.format}")
@@ -164,12 +195,18 @@ def cmd_report_generate(args: argparse.Namespace) -> None:
         print(f"Error: cannot write {output_path}: {exc}", file=sys.stderr)
         raise SystemExit(EXIT_USAGE) from None
 
-    print(f"\n✅ Generated report: {output_path}")
+    _emit(args, "report generate", {"out": str(output_path), "format": args.format,
+                                    "evaluations": len(eval_data.get("evaluations", [])),
+                                    "questions": len(questions_data.get("questions", []))},
+          artifacts={"out": str(output_path)})
+    with _human_stdout(args):
+        print(f"\n✅ Generated report: {output_path}")
 
     # Print summary to console
     if args.format == "markdown":
-        print("\n" + "="*80)
-        print(report.split("---")[0])  # Print just the summary section
+        with _human_stdout(args):
+            print("\n" + "="*80)
+            print(report.split("---")[0])  # Print just the summary section
 
 
 def _refuse_absent_inputs(paths: list[str]) -> None:
@@ -204,10 +241,16 @@ def cmd_report_summary(args: argparse.Namespace) -> None:
     from dokimi.report.summary import render, summarize
 
     _refuse_absent_inputs(args.inputs)
-    text = render(summarize(args.inputs), args.format)
-    if args.out:
-        from dokimi.commands._output import write_text_or_exit
+    from dokimi.commands._output import write_text_or_exit
 
+    summary = summarize(args.inputs)
+    if getattr(args, "json", False):  # the merged summary under data; --out still writes its text
+        if args.out:
+            write_text_or_exit(Path(args.out), render(summary, args.format))
+        _emit(args, "report summary", summary, artifacts={"out": args.out} if args.out else None)
+        return
+    text = render(summary, args.format)
+    if args.out:
         write_text_or_exit(Path(args.out), text)
     else:
         sys.stdout.write(text)
@@ -226,7 +269,9 @@ def register(sub, positive_int) -> None:
     cli_flags.add(eval_r_p, "run_name", "--name", default=None, dest="run_id", metavar="NAME",
                   help="Run name (e.g. gpt4o). Auto-sets output path.")
     eval_r_p.add_argument("--out", default=None, help="Output .md file (default: results/{product}/reports/{product}_full.md)")
-    eval_r_p.set_defaults(func=cmd_report_eval)
+    cli_flags.add(eval_r_p, "output", "--json", action="store_true",
+                  help="Print cli_output.v1 on stdout (the written report and its Q&A sidecar under data)")
+    eval_r_p.set_defaults(func=cmd_report_eval, emits_cli_output=True, cli_kind="report eval")
 
     # report generate
     gen_r_p = report_sub.add_parser("generate", help="Generate comprehensive report from eval results")
@@ -235,7 +280,9 @@ def register(sub, positive_int) -> None:
     gen_r_p.add_argument("--questions", required=True, help="Path to questions JSON file")
     cli_flags.add(gen_r_p, "output", "--out", dest="output", default=None, help="Output file (default: reports/{product}.md)")
     gen_r_p.add_argument("--format", default="markdown", choices=["markdown", "json"], help="Output format")
-    gen_r_p.set_defaults(func=cmd_report_generate)
+    cli_flags.add(gen_r_p, "output", "--json", action="store_true",
+                  help="Print cli_output.v1 on stdout (the output file and the counts under data)")
+    gen_r_p.set_defaults(func=cmd_report_generate, emits_cli_output=True, cli_kind="report generate")
 
     # report model-compare
     mc_p = report_sub.add_parser(
@@ -293,7 +340,9 @@ def register(sub, positive_int) -> None:
             "as rival models. Required when any configuration appears more than once."
         ),
     )
-    mc_p.set_defaults(func=cmd_report_model_compare)
+    cli_flags.add(mc_p, "output", "--json", action="store_true",
+                  help="Print cli_output.v1 on stdout (the written report and its warnings under data)")
+    mc_p.set_defaults(func=cmd_report_model_compare, emits_cli_output=True, cli_kind="report model-compare")
 
     # report summary
     sm_p = report_sub.add_parser(
@@ -306,7 +355,9 @@ def register(sub, positive_int) -> None:
                       help="markdown (job summary, PR comment, terminal), json, annotations (::error/::warning "
                            "lines), or sarif (SARIF 2.1.0 for code scanning in GitHub, Azure DevOps, GitLab, Jenkins)")
     sm_p.add_argument("--out", default=None, help="Write to this file instead of stdout")
-    sm_p.set_defaults(func=cmd_report_summary)
+    cli_flags.add(sm_p, "output", "--json", action="store_true",
+                  help="Print cli_output.v1 on stdout (the merged summary under data)")
+    sm_p.set_defaults(func=cmd_report_summary, emits_cli_output=True, cli_kind="report summary")
 
     from dokimi.commands import opportunities
 
