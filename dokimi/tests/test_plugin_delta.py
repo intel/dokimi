@@ -290,6 +290,15 @@ def test_compare_plugin_runs_refuses_changed_question_text(section):
         compare_plugin_runs(baseline, plugin)
 
 
+@pytest.mark.parametrize("section", ["answers", "evaluations"])
+def test_compare_plugin_runs_refuses_changed_expected_outcome(section):
+    baseline, plugin = _arms_artifact(), _arms_artifact("caveman")
+    plugin[section][0]["expected_outcome"] = "ask"
+
+    with pytest.raises(PluginDeltaError, match="expected outcome.*q1"):
+        compare_plugin_runs(baseline, plugin)
+
+
 def test_compare_plugin_runs_warns_when_only_some_questions_lack_text():
     baseline, plugin = _arms_artifact(), _arms_artifact("caveman:full")
     for artifact in (baseline, plugin):

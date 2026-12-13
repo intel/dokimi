@@ -187,8 +187,11 @@ Route B's `--judge` needs no checks: the judge scores each answer on its own.
   the same `--model` (provider included), questions file and judge. A knowledge run made with
   `arms run --arm baseline` sends the same prompt as the `baseline` arm of the comparison,
   so the two line up question by question. The answers are sampled again, so they will not
-  match word for word. A knowledge run made with `answers generate --doc-source none` uses a
-  different prompt; compare it with another `answers generate` run, not with an arm:
+  match word for word. A knowledge run made with `answers generate --doc-source none` runs the
+  same `baseline` arm (method version 4, #228 step 6), so it lines up with `arms run --arm baseline`
+  run without `--max-output-tokens`, `--temperature` or `--seed`, which `answers generate` does not
+  send. One made by `answers generate` before that (method version 3) used another prompt.
+  The with-docs run that follows:
 
 ```bash
 python cli.py arms run --product demo --questions questions/demo.json \

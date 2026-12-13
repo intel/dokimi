@@ -39,6 +39,9 @@ env_allow:
   - HOME
   - LANG
   - SYSTEMROOT
+  # repo reach and skill-reach run codex on the host, where its shell may start a relocatable (setup-python) python3
+  - LD_LIBRARY_PATH
+  - DYLD_LIBRARY_PATH
   - CODEX_API_KEY
 # OPENAI_API_KEY is not forwarded: `all` mode's shell reads every forwarded variable, and `codex exec` reads neither key.
   - OPENAI_BASE_URL

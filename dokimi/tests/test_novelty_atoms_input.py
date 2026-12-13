@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""`skill novelty probe` and `skill shorten` on an --atoms file they cannot read."""
+"""`content novelty probe` and `content shorten` on an --atoms file they cannot read."""
 
 from __future__ import annotations
 
