@@ -1,9 +1,9 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""``catalog novelty ROOT``: the corpus novelty sweep, one ``skill novelty analyze`` per skill.
+"""``catalog novelty ROOT``: the corpus novelty sweep, one ``content novelty analyze`` per skill.
 
-Every ``SKILL.md`` under ROOT is analysed with the flags of ``skill novelty analyze``, and the
+Every ``SKILL.md`` under ROOT is analysed with the flags of ``content novelty analyze``, and the
 model calls are paid. ``--max-usd`` is one budget for the whole sweep and ``--max-usd-per-skill``
 a cap on each skill; ``--jobs`` runs skills in parallel threads that share the budget. Each skill
 writes one row to ``--jsonl`` as it finishes, so a killed sweep keeps its rows, and ``--resume``
@@ -439,7 +439,7 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     if args.cli_preset:  # CLI replies carry no price, so the required --max-usd cap stops at the first reply
         raise InputError("--cli-preset is not available on catalog novelty: claude-cli replies have no price, so "
                          "the --max-usd cap it requires stops the sweep at the first reply; "
-                         "use skill novelty analyze")
+                         "use content novelty analyze")
     root = Path(args.root)
     strata = load_strata(Path(args.strata), args.stratum_column) if args.strata else None
     out_dir = Path(args.out_dir)
@@ -548,10 +548,10 @@ def _refuse_unsafe_run(args: argparse.Namespace, jsonl: Path, out_dir: Path) -> 
     from dokimi.novelty import cost
 
     if args.judge2:
-        raise InputError("--judge2 is not part of catalog novelty: run it on one skill with skill novelty analyze")
+        raise InputError("--judge2 is not part of catalog novelty: run it on one skill with content novelty analyze")
     if len(args.judges or ()) > 1 or args.judge_aggregate != "median":
         raise InputError("a judge panel (--judge given more than once, --judge-aggregate) is not part of catalog "
-                         "novelty: the sweep grades with one judge; run a panel on one skill with skill novelty analyze")
+                         "novelty: the sweep grades with one judge; run a panel on one skill with content novelty analyze")
     if args.max_usd is None and getattr(args, "max_calls", None) is None:
         raise InputError("catalog novelty makes paid calls: pass --max-usd, the whole-run budget "
                          "(--max-usd-per-skill caps one skill inside it), or --max-calls on a CLI provider")
@@ -727,12 +727,12 @@ def register(catalog_sub, positive_int) -> None:
     p.add_argument("--bootstrap-resamples", type=positive_int, default=RESAMPLES,
                    dest="bootstrap_resamples", help=f"Bootstrap resamples per interval, used only when SciPy is absent (default {RESAMPLES})")
     p.add_argument("--tier", default=None, choices=sorted(TIERS),
-                   help="Named cost tier for every skill (see skill novelty analyze --tier)")
+                   help="Named cost tier for every skill (see content novelty analyze --tier)")
     cli_flags.add(p, "tokens", "--token-budgets", dest="budgets", metavar="F", type=unit_interval, nargs="+",
                   default=[0.75, 0.5],
                   help="Target token fractions for shortening candidates")
     p.add_argument("--max-atoms", type=positive_int, default=None, dest="max_atoms",
-                   help="Atom cap per skill (see skill novelty analyze)")
+                   help="Atom cap per skill (see content novelty analyze)")
     p.add_argument("--seed", type=int, default=0, help="Seed for the controls and the selection, per skill")
     p.add_argument("--cache-dir", default=None, dest="cache_dir",
                    help="Disk cache for retention adjudications")

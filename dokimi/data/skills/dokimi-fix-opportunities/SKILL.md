@@ -44,7 +44,7 @@ source repository or input.
    point. Its keys depend on the repository-relative file, the claim status class
    (`fail` or `unresolved`), and `repo` when supplied. Keep `repo` consistent.
    Compare each novelty report separately, since two reports for the same
-   skill and model can share a key. Rerun `skill novelty analyze` with the
+   skill and model can share a key. Rerun `content novelty analyze` with the
    original settings only when
    the user explicitly requests the paid model call. Otherwise mark the item as
    *not re-checked*. For llms.txt findings, pass the edited index using the same
