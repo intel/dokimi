@@ -5,6 +5,7 @@
 
 import json
 import re
+from pathlib import Path
 
 from dokimi import process
 from dokimi.files import InputError
@@ -15,11 +16,12 @@ _REPOSITORY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9_.-]+")
 _TITLE = re.compile(r"^\[(F-[0-9A-F]{12})\] ")
 
 
-def export(report: dict, repo: str, publish: bool, *, runner: process.Runner = process.run) -> dict:
+def export(report: dict, repo: str, publish: bool, *, runner: process.Runner = process.run,
+           directory: Path | None = None) -> dict:
     if not _REPOSITORY.fullmatch(repo) or repo.partition("/")[2] in {".", ".."}:
         raise InputError("--repo must be a GitHub OWNER/REPO")
     product = {row["id"] for row in report["findings"] if row["type"] not in UNSCORED}
-    drafts = [row for row in issue_drafts(report) if row["id"] in product]
+    drafts = [row for row in issue_drafts(report, directory=directory) if row["id"] in product]
     issues = [
         {"id": row["id"], "title": f"[{row['id']}] {' '.join(row['title'].split())}"[:256],
          "body": row["body"], "status": "NOT RUN" if publish else "DRY RUN"}

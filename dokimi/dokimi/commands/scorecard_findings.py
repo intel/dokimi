@@ -57,7 +57,7 @@ def _build_findings(args: Namespace) -> None:
         write_report_text(args.out_dir / "findings.md", markdown(report, directory=args.out_dir))
         if args.issue_drafts:
             drafts = cli_output.envelope("scorecard export-findings", run_id=cli_output.current_run_id(),
-                                         data={"issues": issue_drafts(report)})
+                                         data={"issues": issue_drafts(report, directory=args.out_dir)})
             write_report_text(args.out_dir / "issue-drafts.json", json.dumps(drafts, indent=2) + "\n")
         result = save_artifact("findings", report, args.out_dir / "findings.json")
     except OSError as exc:
@@ -190,7 +190,8 @@ def _execute(argv: list[str], cwd: Path, allow: tuple[str, ...]) -> str:
 def _export(args: Namespace) -> None:
     from dokimi.scorecard.github_findings import export
 
-    result = export(load_artifact("findings", args.findings), args.repo, args.publish, runner=process.run)
+    result = export(load_artifact("findings", args.findings), args.repo, args.publish, runner=process.run,
+                    directory=args.findings.resolve().parent)
     if args.json:
         cli_output.emit_leaf("scorecard export-findings", result, status=result["status"])
     else:

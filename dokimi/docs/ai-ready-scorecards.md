@@ -149,6 +149,8 @@ dokimi scorecard export-findings --findings results/findings/findings.json \
   --repo organization/project --json
 ```
 
+Issue bodies name local evidence as text relative to the directory holding
+`findings.json` and keep web evidence as links.
 Review the draft bodies and evidence links before passing `--publish` with an
 authenticated GitHub CLI. Publication includes open product blockers and major
 findings. A retry skips issues with the same finding ID in the title, including

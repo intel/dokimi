@@ -274,6 +274,39 @@ def test_findings_markdown_links_remain_relative_when_results_move(tmp_path):
     assert row["evidence"] == evidence
 
 
+def test_published_issue_bodies_name_no_local_path_of_the_machine_that_ran_them(tmp_path, monkeypatch, capsys):
+    evidence_dir = tmp_path / "results" / "ev"
+    evidence = {"checker": str(evidence_dir / "checker.json"), "checked": "2026-11-28",
+                "transcripts": [f"{evidence_dir / 't.jsonl'}#L8", "https://example.org/run"]}
+    raw = tmp_path / "input.json"
+    raw.write_text(json.dumps(_observations(_observation(evidence=evidence))))
+    out = tmp_path / "results" / "report"
+    args = parse_args(["scorecard", "findings", str(raw), "--out-dir", str(out), "--issue-drafts"])
+    args.func(args)
+    posted = []
+
+    def run(argv, **kwargs):
+        if "--paginate" in argv:
+            return process.Completed(tuple(argv), 0, stdout_bytes=b"")
+        posted.append(json.loads(kwargs["input"])["body"])
+        return process.Completed(tuple(argv), 0, stdout_bytes=b"https://github.com/org/project/issues/1\n")
+
+    monkeypatch.setattr(process, "run", run)
+    publish = parse_args(["scorecard", "export-findings", "--findings", str(out / "findings.json"),
+                          "--repo", "org/project", "--publish", "--json"])
+    publish.func(publish)
+    draft, = json.loads((out / "issue-drafts.json").read_text())["data"]["issues"]
+    for body in (draft["body"], *posted):
+        assert str(tmp_path) not in body
+        assert "Evidence 1 `../ev/checker.json` · Evidence 2 `../ev/t.jsonl#L8`" in body
+        assert "[Evidence 3](https://example.org/run)" in body
+    assert len(posted) == 1
+    moved = {"checker": "C:\\runs\\ev\\checker.json", "checked": "2026-11-28", "transcripts": [f"{evidence_dir}/t.jsonl"]}
+    body = issue_drafts(compile_findings(_observations(_observation(evidence=moved))))[0]["body"]
+    assert "Evidence 1 `checker.json` · Evidence 2 `t.jsonl`" in body
+    assert "runs" not in body.split("Checked")[-1] and str(evidence_dir) not in body
+
+
 def test_findings_preserve_url_escapes_in_reports_and_issue_drafts():
     public = "https://example.org/install%20guide"
     checker = f"{public}?mode=plain&section=1#L8"

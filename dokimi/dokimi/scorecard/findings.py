@@ -9,7 +9,7 @@ import re
 from collections import defaultdict
 from hashlib import sha256
 from os.path import relpath
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from shlex import join
 from typing import Any
 from urllib.parse import quote
@@ -170,24 +170,38 @@ def _web_href(url: str) -> str:
     return quote(escaped, safe=":/?#[]@!$&'*+,;=%", errors="replace")
 
 
+def _local_path(filename: str, directory: Path | None) -> str:
+    path = Path(filename)
+    if directory is not None and path.is_absolute():
+        try:
+            return Path(relpath(path, directory)).as_posix()
+        except ValueError:  # Windows paths on different drives cannot be made relative.
+            return path.as_posix()
+    return filename
+
+
 def _evidence_href(target: str, directory: Path | None) -> str:
     if target.lower().startswith(("http://", "https://")):
         return _web_href(target)
     filename, marker, fragment = target.partition("#")
-    path = Path(filename)
-    if directory is not None and path.is_absolute():
-        try:
-            filename = Path(relpath(path, directory)).as_posix()
-        except ValueError:  # Windows paths on different drives cannot be made relative.
-            filename = path.as_posix()
-    return quote(filename + marker + fragment, safe="/:._-#", errors="replace")
+    return quote(_local_path(filename, directory) + marker + fragment, safe="/:._-#", errors="replace")
 
 
-def _finding_markdown(row: dict, directory: Path | None = None) -> list[str]:
+def _evidence_text(index: int, target: str, directory: Path | None, issue: bool) -> str:
+    if not issue or target.lower().startswith(("http://", "https://")):
+        return f"[Evidence {index}]({_evidence_href(target, directory)})"
+    filename, marker, fragment = target.partition("#")
+    local = _local_path(filename, directory)
+    if PurePosixPath(local).is_absolute() or PureWindowsPath(local).is_absolute():
+        local = PureWindowsPath(local).name  # An issue body never names a path on the machine that ran it.
+    return f"Evidence {index} `{local}{marker}{fragment}`"
+
+
+def _finding_markdown(row: dict, directory: Path | None = None, issue: bool = False) -> list[str]:
     identifier = row["id"]
     scope = row["scope"]
     evidence = row["evidence"]
-    links = [f"[Evidence {index}]({_evidence_href(path, directory)})"
+    links = [_evidence_text(index, path, directory, issue)
              for index, path in enumerate([evidence["checker"], *evidence["transcripts"]], 1)]
     unit = "items" if row.get("selector", {}).get("kind") == "release_check" else "sessions"
     count = f"Affected {unit} {scope['affected']}/{scope['total']}." if scope["total"] else "No agent sessions recorded."
@@ -241,9 +255,9 @@ def _context_details(row: dict) -> list[str]:
     return lines
 
 
-def issue_drafts(report: dict) -> list[dict[str, Any]]:
+def issue_drafts(report: dict, *, directory: Path | None = None) -> list[dict[str, Any]]:
     return [
-        {"id": row["id"], "title": row["symptom"], "body": "\n".join(_finding_markdown(row)),
+        {"id": row["id"], "title": row["symptom"], "body": "\n".join(_finding_markdown(row, directory, issue=True)),
          "labels": [row["severity"]], "owner": row["owner"]}
         for row in report["findings"]
         if row["severity"] in {"blocker", "major"} and row["status"] not in CLOSED
