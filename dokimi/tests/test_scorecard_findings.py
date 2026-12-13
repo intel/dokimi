@@ -70,8 +70,9 @@ def test_generated_finding_includes_a_working_preview_and_retest_inputs(selector
     assert json.loads(capsys.readouterr().out)["data"]["selector"] == selector
 
 
-def test_report_keeps_a_stored_retest_without_a_repro():
+def test_report_keeps_a_stored_retest_without_a_repro(tmp_path):
     report = compile_findings(_observations(_observation(repro=None, retest=["python", "verify.py"])))
+    save_artifact("findings", report, tmp_path / "findings.json")
     assert "Re-test with `python verify.py`." in findings_markdown(report)
 
 

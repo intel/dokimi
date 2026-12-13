@@ -97,7 +97,7 @@
         }
       },
       "allOf": [
-        {"if": {"anyOf": [{"properties": {"repro": {"type": "null"}}}, {"properties": {"retest": {"type": "null"}}}]},
+        {"if": {"properties": {"retest": {"type": "null"}}},
          "then": {"required": ["selector"]}}
       ]
     }
