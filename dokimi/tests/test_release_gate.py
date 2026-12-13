@@ -97,14 +97,20 @@ def test_name_patterns_follow_how_github_names_jobs():
 REAL_RUNS = json.loads((PROJECT / "tests" / "data" / "release_gate_run_jobs.json").read_text(encoding="utf-8"))["runs"]
 
 
-def _passing_run(workflows: Path = gate.WORKFLOWS) -> list[dict]:
-    """A release run built from job names GitHub listed in real runs of each gate workflow, nested as release.yml
-    calls gate.yml calls them, and cut at 100 characters as GitHub cuts a job name."""
+def _recorded_run() -> list[dict]:
+    """The job names GitHub listed in real runs of each gate workflow, nested as release.yml calls gate.yml calls
+    them, and cut at 100 characters as GitHub cuts a job name."""
     jobs = [{"name": "What this run does", "conclusion": "success"}, {"name": "gate / Last release", "conclusion": "success"}]
     for call, listed in REAL_RUNS.items():
         for job in listed:
             name = f"gate / {call} / {job['name'].removesuffix('...')}"
             jobs.append({"name": name if len(name) <= 100 else name[:97] + "...", "conclusion": job["conclusion"]})
+    return jobs
+
+
+def _passing_run(workflows: Path = gate.WORKFLOWS) -> list[dict]:
+    """A release run: the recorded names plus a passing job for each gate job added since the recording."""
+    jobs = _recorded_run()
     jobs += _added_since_recorded(jobs, workflows)
     jobs.append({"name": "gate / Release gate verdict", "conclusion": None})
     return jobs
@@ -135,6 +141,16 @@ def test_the_real_names_cover_every_gate_job_and_required_leg():
     names = {j["name"] for j in _passing_run()}
     assert any(n.endswith("Tests (seed) (1)") for n in names) and any(n.endswith("...") for n in names)
     assert any(" / self / repo validate" in n for n in names)
+
+
+def test_the_verdict_reads_every_recorded_name_as_a_gate_job():
+    """The fill above must not stand in for a name the verdict misreads: each recorded job that ran, a cut name
+    included, is one of the gate's jobs as the verdict matches them."""
+    jobs = gate.gate_jobs(CONFIG)
+    unread = [j["name"] for j in _recorded_run()[2:] if j["conclusion"] != "skipped"
+              and not any(g.calls and g.id in gate._segments(j["name"])[:-1] or not g.calls
+                          and g.matches(gate._segments(j["name"])[-1]) for g in jobs)]
+    assert unread == []
 
 
 def test_a_run_where_everything_passed_passes():
