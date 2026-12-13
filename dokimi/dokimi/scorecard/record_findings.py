@@ -63,6 +63,8 @@ def with_recorded_findings(observations: dict, kind: str, data: dict, record: Pa
             }
             if kind != "release_check":
                 findings[signature]["retest_cells"] = sorted(_retest_cells(row))
+        elif row["status"] in CLOSED and recorded_verdict(row, observations, data) == "PASS":
+            findings[signature] = {**row, "evidence": _evidence(data, record)}
         elif kind != "release_check" and row["status"] not in CLOSED:
             pending_for_authored[signature] = row
     authored = [_attach_recorded_selector(row, findings.get(row["signature"]), pending_for_authored.get(row["signature"]))

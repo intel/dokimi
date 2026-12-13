@@ -121,6 +121,21 @@ def test_report_preserves_ids_through_repeat_fix_and_regression():
     assert regressed["findings"][0]["status"] == "regressed"
 
 
+def test_a_verified_finding_that_passes_again_reports_the_new_check_not_pending(tmp_path):
+    context, report = _observations(), None
+    for day, status in enumerate(("FAIL", "PASS", "PASS", "FAIL"), 1):
+        data = {"product": "Example", "profile": "wheel", "observed_at": f"2026-12-0{day}T00:00:00Z",
+                "items": [{"action": 1, "item": "setup", "status": status}]}
+        record = tmp_path / f"r{day}.json"
+        report = compile_findings(with_recorded_findings(context, "release_check", data, record, report), report)
+        [row] = report["findings"]
+        if day == 3:
+            assert (row["status"], row["observed"], row["evidence"]["checked"]) == ("verified", True, "2026-12-03")
+            assert row["evidence"]["checker"] == str(record)
+            assert "Re-test evidence is pending." not in findings_markdown(report)
+    assert row["status"] == "regressed"
+
+
 def test_previous_findings_keep_remediation_without_an_owner_or_retest(tmp_path):
     context = _observations()
     path = tmp_path / "release.json"
