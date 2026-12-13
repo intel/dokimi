@@ -23,6 +23,7 @@ from dokimi.external.skill_arms import prepare, run_arms
 from dokimi.external.skill_holdout import load_examples, proposal_references, question_texts, require_disjoint, run_spend
 from dokimi.files import InputError
 from dokimi.llm import LLM
+from dokimi.novelty.routing_stop import is_run_wide
 from dokimi.skills.loader import Skill, load_skill
 from dokimi.spend import Spend
 
@@ -58,6 +59,12 @@ class _Evaluator:
         self.evaluated_cells = 0
         self.failed_cells = 0
         self.rejections: dict[str, str] = {}
+        self.stop: str | None = None
+
+    def note_failure(self, exc: Exception, reason: str, *, setup: bool = False) -> None:
+        """Stop the search on an optimizer error every later proposal would meet too."""
+        if is_run_wide(exc) or (setup and isinstance(exc, InputError)):
+            self.stop = reason
 
     def _evaluate(self, body: str, identifiers: list[str]) -> dict[str, skillopt.Example]:
         with TemporaryDirectory(prefix="dokimi-gepa-") as temp:
@@ -85,6 +92,8 @@ class _Evaluator:
         return rows
 
     def __call__(self, pairs: list[tuple[str, str]]) -> list[tuple[float, dict]]:
+        if self.stop is not None:
+            raise _SearchStopped(self.stop)
         grouped: dict[str, dict[str, None]] = defaultdict(dict)
         for body, identifier in pairs:
             grouped[body][identifier] = None
@@ -125,6 +134,7 @@ def _reflection_config(gepa, config: SearchConfig, model: LLM, evaluator: _Evalu
         except Exception as exc:  # noqa: BLE001 - GEPA would swallow callback errors without recording them
             _LOG.exception("GEPA optimizer call failed")
             reason = f"Optimizer failed ({type(exc).__name__}): {exc}"
+            evaluator.note_failure(exc, reason)
         else:
             spend.add(reply.usage)
             if not reply.truncated and reply.text and reply.text.strip():
@@ -153,6 +163,7 @@ def _reflection_config(gepa, config: SearchConfig, model: LLM, evaluator: _Evalu
         except Exception as exc:  # noqa: BLE001 - GEPA would swallow callback errors without recording them
             _LOG.exception("SkillOpt proposal failed inside GEPA")
             rejected_proposals.append(f"SkillOpt proposal failed ({type(exc).__name__}): {exc}")
+            evaluator.note_failure(exc, rejected_proposals[-1], setup=True)  # --engine skillopt refuses these too
             return {component: body}
         spend.add(usage)
         return {component: updated}
@@ -197,6 +208,8 @@ def search(skill_path: Path, out: Path, model: LLM, config: SearchConfig, *,
                        + skillopt.BODY_BUDGET_GUIDANCE,
             config=gepa.GEPAConfig(engine=engine, reflection=reflection),
         )
+        if evaluator.stop is not None:  # GEPA swallows callback errors; a last-proposal stop lands here
+            raise _SearchStopped(evaluator.stop)
     except _SearchStopped as exc:
         stop_reason = str(exc)
         outcome = "search stopped"

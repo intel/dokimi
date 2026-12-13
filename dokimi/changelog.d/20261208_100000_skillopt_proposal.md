@@ -16,3 +16,4 @@ SPDX-License-Identifier: Apache-2.0
 - GEPA and hybrid search retain the report and recorded usage when the answerer stops the run. The command exits 1 and skips holdout evaluation.
 
 - Search reports optimizer failures as rejected proposals and hybrid mode refuses a missing SkillOpt interpreter before evaluating the seed.
+  A run-wide optimizer error or a SkillOpt setup error stops the search with exit 1 and no further evaluation.

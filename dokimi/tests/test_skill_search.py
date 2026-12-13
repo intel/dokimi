@@ -16,6 +16,7 @@ from dokimi.cli import main
 from dokimi.eval.arms_run import ArmsRunConfig
 from dokimi.external import skill_arms, skill_holdout, skill_search, skillopt
 from dokimi.files import InputError
+from dokimi.llm_cli import CliCallError
 from dokimi.metrics.usage import UsageRecord
 from dokimi.skills.loader import load_skill
 from dokimi.treatments.arms import SkillTreatment
@@ -312,7 +313,7 @@ def test_search_reports_optimizer_error_as_rejected_proposal(setup, monkeypatch,
     monkeypatch.setattr(skill_search, "_gepa", lambda: mock_gepa(optimize))
     monkeypatch.setattr(llm.LLM, "complete", complete)
     result = skill_search.search(seed, out, llm.LLM("gpt-6.1-sol"), config)
-    assert not result.candidate
+    assert not result.candidate and result.stop_reason is None
     assert len(result.rejections) == (1 if hybrid else 2) and str(error) in result.rejections[0]
     assert result.rejections[0] in (out / "proposal.md").read_text(encoding="utf-8")
 
@@ -428,6 +429,59 @@ def test_cli_search_stops_on_runwide_answer_error_and_keeps_usage(setup, monkeyp
     assert run_count == 2
     assert "usage limit reached" in (out / "proposal.md").read_text(encoding="utf-8")
     assert list(out.iterdir()) == [out / "proposal.md"]
+
+
+def _raising(error):
+    def fail(*args, **kwargs):
+        raise error
+    return fail
+
+
+@pytest.mark.parametrize("last_proposal", [False, True])
+@pytest.mark.parametrize(("hybrid", "error"), [
+    (False, CliCallError("usage limit reached", retryable=False, run_wide=True)),
+    (False, type("AuthenticationError", (Exception,), {})("invalid api key")),
+    (True, InputError("Install SkillOpt and its dependencies in --skillopt-python")),
+])
+def test_cli_search_stops_on_runwide_optimizer_error(setup, monkeypatch, capsys, hybrid, error, last_proposal):
+    seed, config, out = setup
+    monkeypatch.setattr(skill_search, "prepare", lambda *_: None)
+    monkeypatch.setattr(skill_search, "run_arms", mock_arms)
+    monkeypatch.setattr(llm.LLM, "complete", _raising(error))
+    monkeypatch.setattr(skillopt, "_worker", _raising(error))
+
+    def optimize(*, seed_candidate, batch_evaluator, dataset, config, **kwargs):
+        evidence = batch_evaluator([(seed_candidate, dataset[0])])[0][1]
+        proposer = config.reflection.custom_candidate_proposer
+        try:
+            if proposer:
+                candidate = proposer({"skill": seed_candidate}, {"skill": [evidence]}, ["skill"])["skill"]
+            else:
+                candidate = config.reflection.reflection_lm("GEPA prompt") or ""
+        except Exception:  # noqa: BLE001 - GEPA 0.1.4 drops reflection and proposer exceptions
+            candidate = seed_candidate
+        if not last_proposal:
+            batch_evaluator([(candidate, dataset[0])])
+            pytest.fail("Search evaluated a candidate after a run-wide optimizer error")
+        return SimpleNamespace(best_candidate=seed_candidate, best_idx=0, val_aggregate_scores=[0.7],
+                               total_metric_calls=1, candidates=[seed_candidate])
+
+    monkeypatch.setattr(skill_search, "_gepa", lambda: mock_gepa(optimize))
+    monkeypatch.setattr(sys, "argv", [
+        "dokimi", "skill", "propose", str(seed), "--engine", "hybrid" if hybrid else "gepa", "--json",
+        "--out-dir", str(out), "--train-questions", str(config.train), "--validation-questions", str(config.validation),
+        "--product", "oneTBB", "--answerer", "openai/gpt-6.1-sol", "--model", "openai/gpt-6.1-sol",
+        "--judge", "openai/gpt-6.2-sol", *(["--skillopt-python", sys.executable] if hybrid else []),
+    ])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert str(error) in captured.err
+    document = json.loads(captured.out)
+    assert document["status"] == "partial" and str(error) in document["reason"]
+    assert document["cost"]["calls"] == 2
+    assert "- Outcome: search stopped" in (out / "proposal.md").read_text(encoding="utf-8")
 
 
 def test_search_grading_references_reach_only_the_judge(setup, monkeypatch):
