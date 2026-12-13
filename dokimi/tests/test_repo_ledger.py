@@ -671,3 +671,16 @@ def test_compare_json_is_printed_even_when_the_text_would_fail(tmp_path, capsys,
     args = cli_parser().parse_args(["repo", "compare", str(batch), "--baseline", BASE, "--json"])
     args.func(args)
     assert "comparisons" in json.loads(capsys.readouterr().out)["data"]
+
+
+def test_a_significant_delta_within_the_tie_width_says_so_not_no_significant_difference(tmp_path):
+    # #687: p_holm < alpha, but |mean| <= EPS is a tie for decide(); the reason said "no significant difference"
+    batch = tmp_path / "run"
+    for task in _ids("s", 8):
+        _cell(batch, task, BASE, score=1e-12)
+        _cell(batch, task, ARM, score=2e-12)
+    entry = evaluate(load_ledger(_ledger(tmp_path / "ledger.json", [_rule("R1", _ids("s", 8))])), [batch], BASE,
+                     today=TODAY)["rules"][0]
+    assert (entry["verdict"], entry["p_holm"]) == (INSUFFICIENT, pytest.approx(2 / 2**8))
+    assert entry["reason"] == ("significant (p_holm 0.0078 < 0.05), but the mean delta 1e-12 is within the tie "
+                               "width 1e-09 of 0: no direction to read")
