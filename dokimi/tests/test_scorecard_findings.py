@@ -18,7 +18,7 @@ from dokimi.novelty.client import LLMClient
 from dokimi.scorecard.build import Evidence, Inputs, build, markdown
 from dokimi.scorecard.choice import Scan
 from dokimi.scorecard.choice import report as choice_report
-from dokimi.scorecard.findings import compile_findings, finding_id, with_agent_evidence
+from dokimi.scorecard.findings import compile_findings, finding_id, issue_drafts, with_agent_evidence
 from dokimi.scorecard.findings import markdown as findings_markdown
 from dokimi.scorecard.record_findings import recorded_verdict, verify_choice_cells, with_recorded_findings
 from dokimi.utils import InputError
@@ -210,6 +210,21 @@ def test_findings_markdown_links_remain_relative_when_results_move(tmp_path):
     assert "[Evidence 2](../agent%20evidence/trace%20100%25.jsonl#L8)" in md
     row, = load_artifact("findings", moved / "report" / "findings.json")["findings"]
     assert row["evidence"] == evidence
+
+
+def test_findings_preserve_url_escapes_in_reports_and_issue_drafts():
+    public = "https://example.org/install%20guide"
+    checker = f"{public}?mode=plain&section=1#L8"
+    trace = "https://example.org/rerun(legacy) 100%"
+    evidence = {"checker": checker, "checked": "2026-11-28", "transcripts": [trace]}
+    report = compile_findings(_observations(_observation(evidence=evidence, answer={
+        "question": "install", "phrasing": "How to install", "model": "openai/m",
+        "text": "Use the old command", "competitors": [], "intel_page": public, "citations": [public],
+    })))
+    for rendered in (findings_markdown(report), issue_drafts(report)[0]["body"]):
+        assert f"[Cited page 1]({public})" in rendered
+        assert f"[Evidence 1]({checker})" in rendered
+        assert "[Evidence 2](https://example.org/rerun%28legacy%29%20100%25)" in rendered
 
 
 def test_findings_cli_refuses_malformed_observations_before_writing(tmp_path):

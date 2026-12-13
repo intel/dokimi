@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from hashlib import sha256
 from os.path import relpath
@@ -157,7 +158,14 @@ def markdown(report: dict, *, directory: Path | None = None) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _web_href(url: str) -> str:
+    escaped = re.sub(r"%(?![0-9A-Fa-f]{2})", "%25", url)
+    return quote(escaped, safe=":/?#[]@!$&'*+,;=%", errors="replace")
+
+
 def _evidence_href(target: str, directory: Path | None) -> str:
+    if target.lower().startswith(("http://", "https://")):
+        return _web_href(target)
     filename, marker, fragment = target.partition("#")
     path = Path(filename)
     if directory is not None and path.is_absolute():
@@ -220,7 +228,7 @@ def _context_details(row: dict) -> list[str]:
             f"Model. {answer['model']}", f"Answer. {answer['text']}",
             f"Competitors. {', '.join(answer['competitors']) or 'None recorded'}",
             f"Intel page. {answer['intel_page']}",
-            " · ".join(f"[Cited page {index}]({quote(url, safe='/:._-#', errors='replace')})"
+            " · ".join(f"[Cited page {index}]({_web_href(url)})"
                        for index, url in enumerate(answer["citations"], 1)),
         ])
     return lines
