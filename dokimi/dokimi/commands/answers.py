@@ -132,7 +132,8 @@ def _generate_in_run(args: argparse.Namespace, arms: PipelineArms, questions: li
     from dokimi.runs.scan import runs_root
 
     condition = {BASELINE_ARM: BASELINE, DOCS_ARM: CONTEXT}  # how the answers file keys each of the pipeline's arms
-    planned = [arms_cell(arm, f"{args.provider}/{args.model}", args.product) for arm in arms.runner.arm_names]
+    model = f"{args.provider}/{args.model}"  # as evaluate plans it: one model on two providers is two cells
+    planned = [arms_cell(arm, model, args.product) for arm in arms.runner.arm_names]
     by_condition = {condition[cell["arm"]]: cell["cell_id"] for cell in planned}
     with open_run(runs_root().path, name=args.run_id, out_dir=args.out_dir) as run:
         run.write_plan(_plan(args, arms, planned, docs_arm=docs_arm))
@@ -141,7 +142,7 @@ def _generate_in_run(args: argparse.Namespace, arms: PipelineArms, questions: li
         run.add_artifact("arms", checkpoint.name())  # listed while it is there: a stop or a crash leaves it
         run.add_artifact("ragas", ragas_path(output_path))
         output = _answer(args, arms, questions, output_path, checkpoint)
-        record_arms(run, output, str(output_path), by_condition, no_verdict=_NO_VERDICT)
+        record_arms(run, output, str(output_path), by_condition, no_verdict=_NO_VERDICT, model=model)
         try:
             _finish(args, arms, output, output_path, len(questions), docs_arm=docs_arm)
         finally:

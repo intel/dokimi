@@ -83,6 +83,8 @@ def test_the_plan_names_the_doc_source_and_the_answerer(calls, tmp_path, monkeyp
     plan = load_artifact("plan", tmp_path / "with" / "plan.v1.json")
     assert [s["id"] for s in plan["subjects"]] == ["baseline", "docs:context7", "answerer"]
     assert (plan["models"], plan["harnesses"], plan["grader"]["id"]) == ([f"{DEFAULT_ANSWER_PROVIDER}/{DEFAULT_ANSWER_MODEL}"], ["arms-runner"], "unjudged")
+    result = load_artifact("result", tmp_path / "with" / "result.v1.json")
+    assert [c["model"] for c in result["cells"]] == [c["model"] for c in plan["cells"]]  # one cell, one model
     assert [s["id"] for s in load_artifact("plan", tmp_path / "none" / "plan.v1.json")["subjects"]] == [
         "baseline", "answerer"]
     assert _cells(tmp_path / "none") == [("baseline", "inconclusive")]
