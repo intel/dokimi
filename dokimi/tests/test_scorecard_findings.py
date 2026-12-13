@@ -629,7 +629,8 @@ def test_citation_recheck_passes_after_removing_the_obsolete_source(tmp_path):
     bad = {**source, "citations": [current]}
     assert recorded_verdict(finding, context, {**data, "answers": [good]}) == "PASS"
     assert recorded_verdict(finding, context, {**data, "answers": [bad]}) == "INCONCLUSIVE"
-    assert recorded_verdict(finding, context, {**data, "answers": [{**good, "checks": {}}]}) == "INCONCLUSIVE"
+    for checks in (None, {}, ["unexpected"], {"recall": True}, {**good["checks"], "rank": "false"}):
+        assert recorded_verdict(finding, context, {**data, "answers": [{**good, "checks": checks}]}) == "INCONCLUSIVE"
 
 
 @pytest.mark.parametrize("good", [True, False])

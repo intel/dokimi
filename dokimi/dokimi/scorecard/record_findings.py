@@ -15,6 +15,7 @@ from urllib.parse import unquote
 
 from dokimi.files import InputError
 
+from .choice import WEIGHTS
 from .findings import CLOSED, UNSCORED, _session_key, agent_cells, check_agent_profile
 from .web import public_url
 
@@ -274,13 +275,7 @@ def _choice_verdict(selector: dict, data: dict, row: dict) -> bool | None:
     if row["mode"] != "web":
         return None
     if check == "citation":
-        page = selector["page"]
-        if checks and all(checks.values()):
-            return True
-        if not checks or page not in _citations(row):
-            return None
-        return any(r.get("url") == page and r["fix"].get("status") == "PASS" and r["fix"].get("record")
-                   for r in data.get("wrong_pages", []) if isinstance(r.get("fix"), dict))
+        return _citation_verdict(selector["page"], data, row)
     if check == "coverage":
         return next((item["pass"] for item in data.get("coverage_pages", {}).get(row["question"], [])
                      if item["id"] == row["id"]), None)
@@ -288,6 +283,18 @@ def _choice_verdict(selector: dict, data: dict, row: dict) -> bool | None:
         return None
     plan = data.get("content_plans", {}).get(row["question"], {})
     return checks["rank"] or all(plan.get(field) for field in ("owner", "date", "record", "verified_after"))
+
+
+def _citation_verdict(page: str, data: dict, row: dict) -> bool | None:
+    checks = row.get("checks")
+    if not isinstance(checks, dict) or not checks:
+        return None
+    if checks.keys() == WEIGHTS.keys() and all(value is True for value in checks.values()):
+        return True
+    if page not in _citations(row):
+        return None
+    return any(r.get("url") == page and r["fix"].get("status") == "PASS" and r["fix"].get("record")
+               for r in data.get("wrong_pages", []) if isinstance(r.get("fix"), dict))
 
 
 def recorded_verdict(finding: dict, context: dict, data: dict) -> str:
