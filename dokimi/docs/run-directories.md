@@ -14,7 +14,7 @@ A run directory keeps one run's record, plan, result and artifacts together, and
 it still holds a result when the run is stopped part way: a signal, Ctrl-C or
 the spend cap ([#94](https://github.com/intel/dokimi/issues/94) §2.3, stage R2).
 The module that writes it is `dokimi/runs/rundir.py`. `subjects run`, `arms run`,
-`arms matrix-run` and `tools preference --out-dir` write one (see below); the other command families
+`arms matrix-run`, `answers generate` and `tools preference --out-dir` write one (see below); the other command families
 move to it one by one in later PRs, each with its `--out-dir` and a run name.
 `runs export` and `runs import` move one to another machine ([runs.md](runs.md#moving-a-run-runs-export-and-runs-import)).
 
@@ -180,6 +180,34 @@ matrix cell that fails while it runs. Another failure of `arms run` while it ans
 error, say) exits 1 and ends the run `failed`, with `arms.v1.partial.json` listed when it kept
 answers. `arms matrix-run` makes the directory only
 once every cell is set up, so a cell refused in setup (exit 2) leaves none.
+
+## `answers generate`
+
+`answers generate` runs in a run directory: `--out-dir DIR`, else `<runs root>/NAME` with
+`--name NAME`, else `<runs root>/<run_id>`. `--out FILE` writes the answers file there, as before,
+and makes no run directory; with `--name` or `--out-dir` it is refused (exit 2). Before any paid
+call, the command refuses (exit 2) a directory that is not new or empty or cannot be made, a bad
+`--name`, and `--name` with `--out-dir`, as `arms run` does.
+
+```text
+results/20261214T101500Z-1a2b3c4d/
+  run.json, plan.v1.json, result.v1.json
+  answers.v1.json                  the answers of both conditions
+  answers.v1.partial.json          the answers so far (arms.v1), left by a stop or a crash
+  answers.v1_ragas.json            with --ragas
+```
+
+A planned cell is one arm over the question set: `baseline` (the `without_docs` answers), and
+`docs` (`with_docs`) unless `--doc-source none`; its model is `PROVIDER/MODEL` of `--model`, its
+task the product. The plan's subjects are the arms (`baseline`, and the docs arm as
+`docs:<doc source>`, pinned by the files of a local one) and the `answerer` (provider, model,
+harness); its suite is the question file. An arm has no verdict of its own, so a cell whose arm
+answered a question is `inconclusive`, and one that answered none, or whose run stopped on a
+run-wide failure (a usage limit, no login), is `infra_error`. The cells are recorded once `answers.v1.json` is saved. A run-wide failure
+exits 1 and the run ends `incomplete` by its cells, with no `stop`. On Ctrl-C or a signal the
+run ends `incomplete` with every cell `not_run`, and `answers.v1.partial.json` keeps the
+questions answered before it. `answers generate` has no `--max-usd`, so no spend cap stops it.
+`eval score pointwise --answers RUN` reads the run's `answers.v1.json` ([runs.md](runs.md#reading-a-run---eval-run)).
 
 ## `tools preference`
 

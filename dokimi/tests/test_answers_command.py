@@ -142,12 +142,6 @@ def test_questions_load_error_exits(monkeypatch, capsys):
     assert "record 3 has no question text" in exc.err
 
 
-def test_output_path_precedence():
-    assert answers._output_path(_args(output="x/out.json")) == Path("x/out.json")
-    assert answers._output_path(_args(run_id="r1")) == Path("results/lib_r1/answers/Lib.json")
-    assert answers._output_path(_args()) == Path("answers/Lib.json")
-
-
 def _read(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 

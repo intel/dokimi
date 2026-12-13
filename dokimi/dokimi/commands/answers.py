@@ -8,11 +8,12 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.llm import CALLER_CHOICES
-from dokimi.commands._shared import load_runtime_config, require_ragas, run_ragas_eval
+from dokimi.commands._shared import load_runtime_config, ragas_path, require_ragas, run_ragas_eval
 from dokimi.eval.arms_refusals import refuse_knowledge_provider
 from dokimi.records import BASELINE, CONTEXT, question_id, records
 from dokimi.exit_codes import EXIT_FAILURE
@@ -27,6 +28,10 @@ from dokimi.defaults import (
 )
 from dokimi.files import InputError
 from dokimi.write_probe import can_write
+
+if TYPE_CHECKING:
+    from dokimi.commands.arms import _Partial
+    from dokimi.orchestrator.arm_answering import PipelineArms
 
 
 def _load_questions(path: str) -> list:
@@ -56,20 +61,20 @@ def _refuse_two_texts(q: dict, path: str, index: int) -> None:
                          f"{text!r}; keep the one to answer")
 
 
-def _output_path(args: argparse.Namespace) -> Path:
-    if args.output:
-        return Path(args.output)
-    if getattr(args, "run_id", None):
-        return Path(f"results/{args.product.lower()}_{args.run_id}/answers/{args.product}.json")
-    return Path(f"answers/{args.product}.json")
+def _refuse_run_flags(args: argparse.Namespace) -> None:
+    """``--out`` writes one answers file and opens no run directory, so ``--name`` and ``--out-dir``, which name
+    that directory, have nothing to name (docs/run-directories.md, ``answers generate``)."""
+    if args.output and (args.run_id or args.out_dir):
+        flag = "--name" if args.run_id else "--out-dir"
+        raise InputError(f"--out {args.output} writes one answers file and no run directory, which {flag} names: "
+                         "give one of them (docs/run-directories.md)")
 
 
 def cmd_answers_generate(args: argparse.Namespace) -> None:
-    """Generate context-arm and baseline answers for questions, through ``ArmRunner`` (#228 step 6)."""
+    """Generate context-arm and baseline answers for questions, through ``ArmRunner`` (#228 step 6): in a run
+    directory, or into the one file ``--out`` names (docs/run-directories.md)."""
     if getattr(args, "ragas", False):
         require_ragas()
-    from dokimi.commands._output import check_artifact_output
-    from dokimi.commands.arms import pipeline_checkpoint
     from dokimi.orchestrator.arm_answering import PipelineArms
 
     config = load_runtime_config()
@@ -80,37 +85,105 @@ def cmd_answers_generate(args: argparse.Namespace) -> None:
             raise InputError(f"retrieval.top_k in the config must be a positive integer, "
                              f"got {args.top_k!r}")
 
+    _refuse_run_flags(args)
     questions = _load_questions(args.questions)
     if not questions:  # as evaluate refuses one: the arms adapter cannot write an answers file of no records
         raise InputError(f"No questions to answer: {args.questions} has no questions")
     print(f"Loaded {len(questions)} questions from {args.questions}")
 
     mcp_client, library_id = _doc_source(args)
-    output_path = _output_path(args)
-    # The answers file is saved only at the end, so a bad --out or checkpoint name is refused before any answer is
-    # paid for (as evaluate's _open_checkpoint); after the doc source, whose refusal must not leave --out's dirs.
-    check_artifact_output(str(output_path))
-    checkpoint = pipeline_checkpoint(output_path)  # the answered questions, until the answers file is saved (#1004)
-    if not can_write(output_path.parent, child=checkpoint.name().name):  # an answers file written in place passes above
-        raise InputError(f"cannot write {output_path}: {output_path.parent} takes no new file for the checkpoint")
+    # After the doc source, whose refusal must not leave a directory; before any answer is paid for. A run directory
+    # is checked as open_run makes it, before the first answer too.
+    checkpoint = _checked_out(Path(args.output)) if args.output else None
     print(f"Generating answers for {args.product} (library_id={library_id})")
     print(f"Using model: {args.provider}/{args.model}")
 
     # The baseline arm, and the docs arm unless --doc-source none: evaluate's answering, as an answers.v1 file.
     arms = PipelineArms(mcp_client, library_id, product=args.product, model=args.model, provider=args.provider,
                         top_k=args.top_k, rerank_threshold=args.rerank_threshold, retrieval_tokens=args.max_tokens)
+    if checkpoint is None:
+        _generate_in_run(args, arms, questions, docs_arm=mcp_client is not None)
+        return
+    output = _answer(args, arms, questions, Path(args.output), checkpoint)
+    _finish(args, arms, output, Path(args.output), len(questions), docs_arm=mcp_client is not None)
+
+
+def _checked_out(output_path: Path) -> _Partial:
+    """The checkpoint of the ``--out`` file, once a save there and of the checkpoint beside it can be made."""
+    from dokimi.commands._output import check_artifact_output
+    from dokimi.commands.arms import pipeline_checkpoint
+
+    # The answers file is saved only at the end, so a bad --out or checkpoint name is refused before any answer is
+    # paid for (as evaluate's _open_checkpoint).
+    check_artifact_output(str(output_path))
+    checkpoint = pipeline_checkpoint(output_path)  # the answered questions, until the answers file is saved (#1004)
+    if not can_write(output_path.parent, child=checkpoint.name().name):  # an answers file written in place passes above
+        raise InputError(f"cannot write {output_path}: {output_path.parent} takes no new file for the checkpoint")
+    return checkpoint
+
+
+def _generate_in_run(args: argparse.Namespace, arms: PipelineArms, questions: list, *, docs_arm: bool) -> None:
+    """Answer in the run directory: its plan, one cell per arm, ``answers.v1.json`` and its checkpoint, each
+    cell's ``result.v1`` status once the answers file is saved. A stop ends it ``incomplete`` (docs/run-directories.md)."""
+    from dokimi.commands.arms import pipeline_checkpoint
+    from dokimi.orchestrator.arm_answering import BASELINE_ARM, DOCS_ARM
+    from dokimi.runs.arms_plan import arms_cell, record_arms
+    from dokimi.runs.rundir import open_run
+    from dokimi.runs.scan import runs_root
+
+    condition = {BASELINE_ARM: BASELINE, DOCS_ARM: CONTEXT}  # how the answers file keys each of the pipeline's arms
+    planned = [arms_cell(arm, f"{args.provider}/{args.model}", args.product) for arm in arms.runner.arm_names]
+    by_condition = {condition[cell["arm"]]: cell["cell_id"] for cell in planned}
+    with open_run(runs_root().path, name=args.run_id, out_dir=args.out_dir) as run:
+        run.write_plan(_plan(args, arms, planned, docs_arm=docs_arm))
+        output_path = run.artifact_path("answers")
+        checkpoint = pipeline_checkpoint(output_path)
+        run.add_artifact("arms", checkpoint.name())  # listed while it is there: a stop or a crash leaves it
+        run.add_artifact("ragas", ragas_path(output_path))
+        output = _answer(args, arms, questions, output_path, checkpoint)
+        record_arms(run, output, str(output_path), by_condition, no_verdict=_NO_VERDICT)
+        try:
+            _finish(args, arms, output, output_path, len(questions), docs_arm=docs_arm)
+        finally:
+            print(f"OK Run directory: {run.path}")
+
+
+#: An arm has no verdict of its own: an eval scores its answers.
+_NO_VERDICT = "an arm has no verdict of its own; an eval scores its answers"
+
+
+def _plan(args: argparse.Namespace, arms: PipelineArms, cells: list[dict], *, docs_arm: bool) -> dict:
+    """The run's ``plan.v1``: the arms as subjects (the docs arm by its doc source), the answerer, the question file."""
+    from dokimi.runs.arms_plan import answerer_subject, arms_plan
+
+    specs = ["baseline", *([f"docs:{args.doc_source}"] if docs_arm else [])]
+    harness = arms.runner.harness
+    plan = arms_plan(specs=specs, questions=args.questions, product=args.product, cells=cells, harnesses=[harness],
+                     judge=None)
+    plan["subjects"].append(answerer_subject(args.provider, args.model, harness, ""))
+    return plan
+
+
+def _answer(args: argparse.Namespace, arms: PipelineArms, questions: list, output_path: Path,
+            checkpoint: _Partial) -> dict:
+    """Answer and save the ``answers.v1`` file at ``output_path``; a write that fails is an :class:`InputError`."""
     try:
-        output = arms.save_answers(questions, args.concurrency, output_path, checkpoint=checkpoint,
-                                   debug_retrieval=args.debug_retrieval)
+        return arms.save_answers(questions, args.concurrency, output_path, checkpoint=checkpoint,
+                                 debug_retrieval=args.debug_retrieval)
     except OSError as exc:
         if checkpoint.failed:  # its error names the checkpoint file
             raise InputError(str(exc)) from exc
         raise InputError(f"cannot write {output_path}: {exc.strerror or exc}") from exc
+
+
+def _finish(args: argparse.Namespace, arms: PipelineArms, output: dict, output_path: Path, requested: int, *,
+            docs_arm: bool) -> None:
+    """Print what was answered; exit 1 for a run a run-wide error stopped, else the optional RAGAS pass."""
     answers = output["answers"]
-    _print_summary(answers, len(questions), docs_arm=mcp_client is not None)
+    _print_summary(answers, requested, docs_arm=docs_arm)
     print(f"\n✅ Saved answers to {output_path}")
     if arms.stop_error is not None:  # the file is complete for what was asked, not for the run
-        print(f"Error generating answers: stopped after {len(answers)} of {len(questions)} questions: "
+        print(f"Error generating answers: stopped after {len(answers)} of {requested} questions: "
               f"{arms.stop_error}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
 
@@ -167,9 +240,12 @@ def register(sub, positive_int) -> None:
     gen_a_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
     gen_a_p.add_argument("--questions", required=True, help="Path to questions JSON file")
     cli_flags.add(gen_a_p, "run_name", "--name", default=None, dest="run_id", metavar="NAME",
-                  help="Run name for multi-model comparison (e.g. gpt4o). "
-                       "Sets output to results/{product}_{name}/answers/{product}.json")
-    cli_flags.add(gen_a_p, "output", "--out", dest="output", default=None, help="Output file (default: answers/{product}.json)")
+                  help="Run name (e.g. gpt4o): the run directory is <runs root>/NAME (docs/run-directories.md)")
+    cli_flags.add(gen_a_p, "output", "--out-dir", default=None, dest="out_dir", metavar="DIR",
+                  help="Run in this new run directory: run.json, plan.v1, result.v1 and answers.v1.json "
+                       "(default: <runs root>/<run_id>; docs/run-directories.md)")
+    cli_flags.add(gen_a_p, "output", "--out", dest="output", default=None,
+                  help="Write the answers.v1 file here and no run directory")
     add_model_flag(
         gen_a_p, "--model", dest="model", provider_dest="provider",
         providers=CALLER_CHOICES, default_model=DEFAULT_ANSWER_MODEL, default_provider=DEFAULT_ANSWER_PROVIDER,
