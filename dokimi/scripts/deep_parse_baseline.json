@@ -38,7 +38,6 @@
  "dokimi/repos/reach_held.py": 1,
  "dokimi/repos/replay/authoring.py": 1,
  "dokimi/repos/uptake.py": 1,
- "dokimi/runs/rundir.py": 1,
  "dokimi/schema_compat.py": 1,
  "dokimi/scorecard/release.py": 1
 }

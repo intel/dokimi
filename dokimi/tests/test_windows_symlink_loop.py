@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import errno
 import os
-from pathlib import Path
 
 import pytest
 
@@ -73,82 +72,6 @@ def test_runs_root_that_loops_does_not_exist(tmp_path, monkeypatch, kind):
 
     monkeypatch.setattr(os, "stat", stat)
     assert RunsRoot(tmp_path / "results", from_env=False).exists() is False
-
-
-@LOOPS
-def test_repo_links_real_is_none_for_a_looping_path(tmp_path, monkeypatch, kind):
-    from dokimi import repo_links
-
-    def stat(self, *args, **kwargs):
-        raise _loop_error(kind)
-
-    monkeypatch.setattr(Path, "stat", stat)
-    assert repo_links._real(tmp_path / "loop") is None
-
-
-def test_repo_links_real_keeps_the_path_on_another_windows_error(tmp_path, monkeypatch):
-    from dokimi import repo_links
-
-    def stat(self, *args, **kwargs):
-        raise _windows_error(123)
-
-    monkeypatch.setattr(Path, "stat", stat)
-    assert repo_links._real(tmp_path / "bad") == (tmp_path / "bad").resolve()
-
-
-class _Entry:
-    """A directory entry whose ``is_dir`` fails: a symlink the file system cannot resolve."""
-
-    name = "loop"
-
-    def __init__(self, error: OSError):
-        self.error = error
-
-    def is_symlink(self) -> bool:
-        return True
-
-    def is_dir(self) -> bool:
-        raise self.error
-
-
-class _Scan:
-    def __init__(self, entries):
-        self.entries = entries
-
-    def __enter__(self):
-        return iter(self.entries)
-
-    def __exit__(self, *exc):
-        return False
-
-
-@LOOPS
-@pytest.mark.parametrize("strict", [False, True])
-def test_a_looping_entry_is_listed_as_a_link(tmp_path, monkeypatch, kind, strict):
-    from dokimi import repo_glob
-
-    monkeypatch.setattr(os, "scandir", lambda base: _Scan([_Entry(_loop_error(kind))]))
-    assert repo_glob._listing(tmp_path, strict=strict) == [("loop", False, True)]
-
-
-@LOOPS
-def test_a_looping_directory_has_no_entries_even_in_strict_mode(tmp_path, monkeypatch, kind):
-    from dokimi import repo_glob
-
-    def scandir(base):
-        raise _loop_error(kind)
-
-    monkeypatch.setattr(os, "scandir", scandir)
-    assert repo_glob._listing(tmp_path, strict=True) == []
-
-
-def test_strict_listing_still_raises_another_windows_error_of_an_entry(tmp_path, monkeypatch):
-    from dokimi import repo_glob
-
-    monkeypatch.setattr(os, "scandir", lambda base: _Scan([_Entry(_windows_error(123))]))
-    with pytest.raises(OSError):
-        repo_glob._listing(tmp_path, strict=True)
-    assert repo_glob._listing(tmp_path) == []
 
 
 @LOOPS

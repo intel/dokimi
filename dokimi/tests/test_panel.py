@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tests.panel_llm import panel_llm
 from dokimi.artifacts import validate_artifact
 from dokimi.eval.panel import (
     DEFAULT_PANEL,
@@ -168,7 +169,7 @@ FAKE_LLM_RESPONSE = json.dumps({
 def test_call_judge_success():
     panel = JudgePanel()
     cfg = JudgeConfig(role="technical_expert", model="gpt-6.1-sol", provider="openai")
-    with patch("dokimi.eval.panel.llm_call", return_value=FAKE_LLM_RESPONSE):
+    with panel_llm(return_value=FAKE_LLM_RESPONSE):
         vote = panel._call_judge(cfg, "How to use TBB?", "Use parallel_for.", "oneTBB", "")
     assert vote.error is None
     assert vote.scores["correctness"] == 80.0
@@ -184,7 +185,7 @@ def test_call_judge_clamps_scores():
         "reasoning": "test", "correctness": 150, "completeness": -10,
         "specificity": 80, "code_quality": 80, "actionability": 80,
     })
-    with patch("dokimi.eval.panel.llm_call", return_value=out_of_range):
+    with panel_llm(return_value=out_of_range):
         vote = panel._call_judge(cfg, "q", "a", "oneTBB", "")
     assert vote.scores["correctness"] == 100.0
     assert vote.scores["completeness"] == 0.0
@@ -193,7 +194,7 @@ def test_call_judge_clamps_scores():
 def test_call_judge_error_returns_error_vote():
     panel = JudgePanel()
     cfg = JudgeConfig(role="doc_reviewer", model="gpt-6.1-sol", provider="openai")
-    with patch("dokimi.eval.panel.llm_call", side_effect=RuntimeError("API down")):
+    with panel_llm(side_effect=RuntimeError("API down")):
         vote = panel._call_judge(cfg, "q", "a", "oneTBB", "")
     assert vote.error == "API down"
     assert vote.aggregate is None
@@ -207,7 +208,7 @@ def test_evaluate_runs_all_judges():
         JudgeConfig("developer_advocate", "claude-sonnet-4", "anthropic"),
         JudgeConfig("doc_reviewer", "gemini-2.0-flash", "google"),
     ])
-    with patch("dokimi.eval.panel.llm_call", return_value=FAKE_LLM_RESPONSE):
+    with panel_llm(return_value=FAKE_LLM_RESPONSE):
         verdict = panel.evaluate("How to schedule tasks?", "Use task_group.", "oneTBB")
     assert len(verdict.votes) == 3
     assert verdict.mean_aggregate is not None
@@ -217,7 +218,7 @@ def test_evaluate_gemini_provider_accepted():
     """A google judge is called as one and its vote is scored."""
     cfg = JudgeConfig(role="doc_reviewer", model="gemini-2.0-flash", provider="google")
     panel = JudgePanel(judges=[cfg])
-    with patch("dokimi.eval.panel.llm_call", return_value=FAKE_LLM_RESPONSE) as call:
+    with panel_llm(return_value=FAKE_LLM_RESPONSE) as call:
         verdict = panel.evaluate("q", "a", "oneTBB")
     assert (call.call_args.kwargs["model"], call.call_args.kwargs["provider"]) == (
         "gemini-2.0-flash", "google")
@@ -308,7 +309,7 @@ def test_panel_judges_real_answerer_output_with_question_and_context(tmp_path):
         return FAKE_LLM_RESPONSE
 
     panel = JudgePanel(judges=[JudgeConfig("doc_reviewer", "gpt-6.1-sol", "openai")])
-    with patch("dokimi.eval.panel.llm_call", side_effect=fake_llm):
+    with panel_llm(side_effect=fake_llm):
         results = panel.evaluate_answers(data["answers"], library_name="oneTBB")
 
     assert results[0]["question"] == record["question_text"]
@@ -321,14 +322,14 @@ def test_panel_judges_real_answerer_output_with_question_and_context(tmp_path):
 
 def test_evaluate_answers_returns_all():
     panel = JudgePanel()
-    with patch("dokimi.eval.panel.llm_call", return_value=FAKE_LLM_RESPONSE):
+    with panel_llm(return_value=FAKE_LLM_RESPONSE):
         results = panel.evaluate_answers(_fake_answers(3), library_name="oneTBB")
     assert len(results) == 3
 
 
 def test_evaluate_answers_structure():
     panel = JudgePanel()
-    with patch("dokimi.eval.panel.llm_call", return_value=FAKE_LLM_RESPONSE):
+    with panel_llm(return_value=FAKE_LLM_RESPONSE):
         results = panel.evaluate_answers(_fake_answers(1), library_name="oneTBB")
     r = results[0]
     assert "question_id" in r
@@ -341,7 +342,7 @@ def test_evaluate_answers_structure():
 def test_evaluate_answers_delta_zero_when_same_score():
     """Same mocked LLM response → same score → delta ≈ 0."""
     panel = JudgePanel()
-    with patch("dokimi.eval.panel.llm_call", return_value=FAKE_LLM_RESPONSE):
+    with panel_llm(return_value=FAKE_LLM_RESPONSE):
         results = panel.evaluate_answers(_fake_answers(1), library_name="oneTBB")
     assert results[0]["delta"] == 0.0
 
@@ -349,7 +350,7 @@ def test_evaluate_answers_delta_zero_when_same_score():
 def test_evaluate_answers_incremental_save(tmp_path):
     panel = JudgePanel()
     out = tmp_path / "eval_panel.json"
-    with patch("dokimi.eval.panel.llm_call", return_value=FAKE_LLM_RESPONSE):
+    with panel_llm(return_value=FAKE_LLM_RESPONSE):
         panel.evaluate_answers(_fake_answers(2), library_name="oneTBB", output_path=out)
     assert out.exists()
     data = json.loads(out.read_text())
@@ -362,7 +363,7 @@ def test_saved_panel_output_stamps_the_role_prompt_digest(tmp_path):
     """Runs before and after a prompt change must be told apart from the file alone."""
     panel = JudgePanel()
     out = tmp_path / "eval_panel.json"
-    with patch("dokimi.eval.panel.llm_call", return_value=FAKE_LLM_RESPONSE):
+    with panel_llm(return_value=FAKE_LLM_RESPONSE):
         panel.evaluate_answers(_fake_answers(1), library_name="oneTBB", output_path=out)
     config = json.loads(out.read_text())["panel_config"]
     assert config["prompt_sha256"] == panel.prompt_sha256
@@ -370,7 +371,7 @@ def test_saved_panel_output_stamps_the_role_prompt_digest(tmp_path):
 
 def test_evaluate_answers_limit(tmp_path):
     panel = JudgePanel()
-    with patch("dokimi.eval.panel.llm_call", return_value=FAKE_LLM_RESPONSE):
+    with panel_llm(return_value=FAKE_LLM_RESPONSE):
         results = panel.evaluate_answers(_fake_answers(5), library_name="oneTBB", limit=2)
     assert len(results) == 2
 
@@ -387,7 +388,7 @@ def test_evaluate_answers_records_retrieval_hit():
         retrieved_docs=[], doc_source="fallback_none",
     )
     panel = JudgePanel()
-    with patch("dokimi.eval.panel.llm_call", return_value=FAKE_LLM_RESPONSE):
+    with panel_llm(return_value=FAKE_LLM_RESPONSE):
         results = panel.evaluate_answers(answers, library_name="oneTBB")
     assert [r["retrieval_hit"] for r in results] == [True, False]
 
@@ -431,7 +432,7 @@ def test_call_judge_reads_scores_past_the_numeric_claims_list():
     })
     panel = JudgePanel()
     cfg = JudgeConfig(role="technical_expert", model="gpt-4o-mini", provider="openai")
-    with patch("dokimi.eval.panel.llm_call", return_value=reply):
+    with panel_llm(return_value=reply):
         vote = panel._call_judge(cfg, "How fast?", "3.2 ms per call.", "oneTBB", "")
     assert vote.error is None
     assert vote.scores["correctness"] == 40.0
@@ -446,7 +447,7 @@ def test_a_wrong_figure_caps_the_vote_like_the_single_judge():
     })
     panel = JudgePanel()
     cfg = JudgeConfig(role="technical_expert", model="gpt-4o-mini", provider="openai")
-    with patch("dokimi.eval.panel.llm_call", return_value=reply):
+    with panel_llm(return_value=reply):
         vote = panel._call_judge(cfg, "How fast?", "3.2 s per call.", "oneTBB", "")
     assert vote.scores["correctness"] == 40.0
     assert vote.caps == {"correctness": {"judged": 85.0, "rule": "wrong_figure"}}
@@ -462,7 +463,7 @@ def test_unreadable_claims_are_reported_and_a_low_score_is_not_capped():
             "specificity": 70, "code_quality": 90, "actionability": 85,
         })
         cfg = JudgeConfig(role="technical_expert", model="gpt-4o-mini", provider="openai")
-        with patch("dokimi.eval.panel.llm_call", return_value=reply):
+        with panel_llm(return_value=reply):
             return JudgePanel()._call_judge(cfg, "q", "a", "oneTBB", "")
 
     low = vote(30)
@@ -479,7 +480,7 @@ def test_all_right_figures_leave_the_vote_alone():
     })
     panel = JudgePanel()
     cfg = JudgeConfig(role="technical_expert", model="gpt-4o-mini", provider="openai")
-    with patch("dokimi.eval.panel.llm_call", return_value=reply):
+    with panel_llm(return_value=reply):
         vote = panel._call_judge(cfg, "q", "a", "oneTBB", "")
     assert vote.scores["correctness"] == 85.0 and vote.caps is None
 
@@ -493,7 +494,7 @@ def test_a_cap_can_be_traced_to_its_figure_in_every_stored_form():
                         "correctness": 85, "completeness": 75, "specificity": 70,
                         "code_quality": 90, "actionability": 85})
     panel = JudgePanel(judges=[JudgeConfig(role="technical_expert", model="m", provider="p")])
-    with patch("dokimi.eval.panel.llm_call", return_value=reply):
+    with panel_llm(return_value=reply):
         vote = panel._call_judge(panel.judges[0], "How fast?", "3.2 s per call.", "oneTBB", "")
         stored = panel.score_answer("oneTBB", "How fast?", "3.2 s per call.")
     assert vote.numeric_claims == claims
@@ -508,7 +509,7 @@ def test_a_vote_without_a_figure_check_stores_no_numeric_fields():
     reply = json.dumps({"reasoning": "fine", "correctness": 85, "completeness": 75,
                         "specificity": 70, "code_quality": 90, "actionability": 85})
     panel = JudgePanel(judges=[JudgeConfig(role="technical_expert", model="m", provider="p")])
-    with patch("dokimi.eval.panel.llm_call", return_value=reply):
+    with panel_llm(return_value=reply):
         stored = panel.score_answer("oneTBB", "q", "a")
     assert not {"numeric_claims", "caps", "unread_claims"} & set(stored["panel"]["votes"][0])
 
@@ -519,7 +520,7 @@ def test_a_check_that_found_no_figures_is_stored_as_an_empty_list():
                         "completeness": 75, "specificity": 70, "code_quality": 90,
                         "actionability": 85})
     panel = JudgePanel(judges=[JudgeConfig(role="technical_expert", model="m", provider="p")])
-    with patch("dokimi.eval.panel.llm_call", return_value=reply):
+    with panel_llm(return_value=reply):
         vote = panel._call_judge(panel.judges[0], "q", "a", "oneTBB", "")
         stored = panel.score_answer("oneTBB", "q", "a")
     saved = _verdict_to_dict(_aggregate([vote]))["votes"][0]

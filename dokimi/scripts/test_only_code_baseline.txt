@@ -17,7 +17,6 @@ dokimi/dokimi/metrics/usage.py:213:roll_up_by_role
 dokimi/dokimi/novelty/atoms.py:638:load_atoms
 dokimi/dokimi/novelty/false_claims.py:256:find_false_claims
 dokimi/dokimi/novelty/false_claims.py:293:client_judge
-dokimi/dokimi/repo_config.py:195:load_repo_config
 dokimi/dokimi/report/exploration_report.py:63:render_exploration_metrics
 dokimi/dokimi/repos/security.py:274:parse_exec_log
 dokimi/dokimi/repos/skill_reach.py:142:load_catalogue

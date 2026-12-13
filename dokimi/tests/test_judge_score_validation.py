@@ -9,11 +9,11 @@ panel.py does. Stubs only, no network.
 """
 
 import json
-import threading
 from types import SimpleNamespace
 
 import pytest
 
+from dokimi.eval.grader import GraderUsage
 from dokimi import caching
 from dokimi.eval.judge import Judge
 from dokimi.llm import LLM, Invoker
@@ -47,9 +47,8 @@ def _stub(monkeypatch, texts):
 
 def _judge():
     judge = Judge.__new__(Judge)
-    judge._accumulate_usage = lambda usage: None
     judge.temperature = judge.seed = None
-    judge._usage_lock, judge._redrawn_judgements = threading.Lock(), 0
+    judge.usage = GraderUsage()
     judge.llm = Invoker(LLM("m.x", "amazon-bedrock"))
     return judge
 
