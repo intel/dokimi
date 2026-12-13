@@ -248,9 +248,10 @@ def test_the_question_quality_report_is_a_question_quality_artifact(tmp_path, mo
 
 
 def test_a_difficulty_that_is_not_text_reads_as_intermediate_and_the_report_is_saved(tmp_path, monkeypatch):
-    """A model quirk is not a rejected save: the paid report is written, the reply's fault in `error`."""
+    """A model quirk is not a rejected save: the paid report is written, the reply's fault in `error`. The
+    unusable reply is a failed call, so the run exits 1 in the human mode too, as it does under --json (#94 Z5)."""
     out = tmp_path / "quality.json"
-    assert _analyze(monkeypatch, tmp_path, out, difficulty=3, reason=["needs", "docs"]) == 0
+    assert _analyze(monkeypatch, tmp_path, out, difficulty=3, reason=["needs", "docs"]) == 1
 
     data = _saved(out, "question_quality")
     assert data["difficulty_distribution"] == {"beginner": 0, "intermediate": 2, "advanced": 0}

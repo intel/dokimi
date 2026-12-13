@@ -144,6 +144,8 @@ class ClassifyReport:
         conflict_error: The last conflict-check failure that lost atoms. Kept apart from
             ``value_error``, and neither records an error a split recovered from, so a
             warning never quotes another stage's error or one that lost nothing.
+        failed_calls: One note per value-judge or conflict-check call that raised, not
+            recovered by a split (``BatchResult.raised``); a reply that did not parse is not one.
     """
 
     unjudged: list[str] = field(default_factory=list)
@@ -161,6 +163,7 @@ class ClassifyReport:
     calls: int = 0
     value_error: str = ""
     conflict_error: str = ""
+    failed_calls: list[str] = field(default_factory=list)
 
     def warnings(self, n_atoms: int) -> list[str]:
         """Artifact warnings for what was not judged or not compared."""
@@ -284,8 +287,9 @@ def judge_value(
     result = ask_in_batches(
         client, atoms, size=batch,
         prompt=lambda chunk: _VALUE_PROMPT.format(task=task, statements=_numbered(chunk)),
-        parse=extract_json_array, check=_judge_check,
+        parse=extract_json_array, check=_judge_check, stage="value call",
     )
+    report.failed_calls.extend(result.raised)
     if result.stop:  # a run-wide provider error ends the classification as a cap stop does (#708)
         raise result.stop
     report.retried_batches += result.retried_batches
@@ -367,8 +371,9 @@ def detect_conflicts(
     result = ask_in_batches(
         client, atoms, size=batch,
         prompt=lambda chunk: _CONFLICT_PROMPT.format(statements=_numbered(chunk)),
-        parse=_conflict_rows, min_size=2, check=_conflict_check,
+        parse=_conflict_rows, min_size=2, check=_conflict_check, stage="conflict call",
     )
+    report.failed_calls.extend(result.raised)
     if result.stop:
         raise result.stop
     report.retried_batches += result.retried_batches

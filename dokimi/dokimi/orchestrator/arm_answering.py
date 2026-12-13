@@ -18,10 +18,12 @@ answers file is saved.
 from __future__ import annotations
 
 import copy
+import sys
 import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Protocol
 
+from dokimi.artifacts import save_artifact
 from dokimi.caching import is_empty_reply
 from dokimi.defaults import ANSWERING_METHOD_VERSION
 from dokimi.eval.arm_runner import ArmRunner
@@ -29,6 +31,7 @@ from dokimi.eval.arms_adapter import to_binary
 from dokimi.llm import check_caller_provider
 from dokimi.records import ASK, BASELINE, CONTEXT
 from dokimi.treatments.arms import BaselineTreatment, DocTreatment
+from dokimi.treatments.base import Treatment
 
 #: The arm names, as ``arms run --arms baseline,docs`` names them. Not ``without_docs``/``with_docs``: an arms
 #: record with those names would read as a binary one (``records.arm_names``). The adapter maps them to those.
@@ -52,12 +55,15 @@ class PipelineArms:
 
     def __init__(self, mcp_client, library_id: str, *, product: str, model: str, provider: str, top_k: int,
                  rerank_threshold: float, retrieval_tokens: int) -> None:
+        """No *mcp_client* (``answers generate --doc-source none``): the baseline arm alone, a knowledge run."""
         check_caller_provider(provider)  # the answer calls go through llm_call_with_usage
-        docs = DocTreatment(mcp_client, name=DOCS_ARM, top_k=top_k, rerank_threshold=rerank_threshold,
-                            retrieval_tokens=retrieval_tokens)
+        arms: List[Treatment] = [BaselineTreatment(BASELINE_ARM)]
+        if mcp_client is not None:
+            arms.append(DocTreatment(mcp_client, name=DOCS_ARM, top_k=top_k, rerank_threshold=rerank_threshold,
+                                     retrieval_tokens=retrieval_tokens))
         self.product = product
         self.library_id = library_id  # the pipeline's (its registry and --context7-id), as before
-        self.runner = ArmRunner([BaselineTreatment(BASELINE_ARM), docs], model=model, provider=provider)
+        self.runner = ArmRunner(arms, model=model, provider=provider)
         self.records: List[Dict[str, Any]] = []
 
     def __len__(self) -> int:
@@ -75,6 +81,28 @@ class PipelineArms:
         self.records = self.runner.run(self.product, questions, library_id=self.library_id,
                                        concurrency=concurrency, on_record=save)
         return self.records
+
+    def save_answers(self, questions: List[Dict[str, Any]], concurrency: int, path: Path, *,
+                     checkpoint: Optional[Checkpoint] = None, debug_retrieval: bool = False,
+                     question_set_hash: Optional[str] = None) -> Dict[str, Any]:
+        """Answer *questions* and save the answers file at *path*, a stopped run's too; the ``answers.v1`` payload.
+
+        Until the file is saved, *checkpoint* keeps the questions answered so far and a failure names it; it is
+        dropped once the file is saved. Whether a run-wide error stopped the run is :attr:`stop_error`.
+        """
+        try:
+            self.answer(questions, concurrency, checkpoint)
+            output = self.answers_file(debug_retrieval)
+            if question_set_hash:
+                output["question_set_hash"] = question_set_hash
+            save_artifact("answers", output, path)
+        except BaseException:
+            if checkpoint is not None and (note := checkpoint.note()):
+                print(f"The run failed before its answers file was saved{note}", file=sys.stderr)
+            raise
+        if checkpoint is not None:  # the answers file holds the run now
+            checkpoint.drop()
+        return output
 
     def answers_file(self, debug_retrieval: bool = False) -> Dict[str, Any]:
         """The ``answers.v1`` payload of the answered run, with a ``terminated`` block when it stopped."""

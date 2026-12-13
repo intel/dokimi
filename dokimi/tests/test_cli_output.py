@@ -674,7 +674,9 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("eval", "check"), ("eval", "coverage"), ("eval", "graph"),
     ("eval", "tasks", "interview"), ("eval", "tasks", "propose"),
     ("release", "check"),
-    ("eval", "inspect"), ("memory", "lint"), ("repo", "budget"), ("repo", "compare"), ("repo", "fetch"),
+    ("memory", "ground"), ("memory", "probe"), ("memory", "usage"),
+    ("eval", "inspect"), ("memory", "lint"), ("memory", "brief"), ("memory", "diff"),
+    ("repo", "budget"), ("repo", "compare"), ("repo", "fetch"),
     ("repo", "hits", "judge"), ("repo", "report"), ("runs", "gc"), ("runs", "import"), ("runs", "rm"), ("runs", "show"),
     ("runs", "baseline", "list"), ("runs", "baseline", "rm"), ("runs", "baseline", "save"),
     ("scan", "choice"), ("scan", "replay"), ("scan", "review"),
@@ -684,7 +686,7 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("repo", "skill-reach"), ("tasks", "run"), ("tasks", "regrade"),
     # F2 slice 2 (#94): paid leaves; a success prints no `next`, an input error prints the help step
     ("catalog", "routing"), ("eval", "questions", "analyze"), ("eval", "questions", "review"),
-    ("skill", "novelty", "analyze"), ("skill", "sensitivity"),
+    ("content", "novelty", "analyze"), ("skill", "sensitivity"),
 }
 
 

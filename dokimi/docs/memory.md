@@ -9,7 +9,102 @@ SPDX-License-Identifier: Apache-2.0
 [#728](https://github.com/intel/dokimi/issues/728)). The first reader is Claude Code auto memory,
 `~/.claude/projects/<project>/memory/`: a `MEMORY.md` index whose first 200 lines or 25KB load at
 every session start, and one topic file per memory with YAML frontmatter (`name`, `description`,
-`type`: user, feedback, project or reference). Files under `archive/` are read and counted, but not checked and never expected in the index. A memory directory, or its `archive/` directory, that cannot be listed is an input error (exit 2), not a smaller store.
+`type`: user, feedback, project or reference). The usage and grounding reports include
+`archive/`. Lint counts archived notes and excludes them from its checks and index
+expectations. A memory directory or its `archive/` directory that cannot be listed is an
+input error (exit 2).
+
+## Observe memory usage
+
+```bash
+dokimi memory usage before-dream session-a.jsonl session-b.jsonl --memory-root /original/memory --json
+```
+
+Use `--memory-root` to match paths from the logs when the snapshot is a copy.
+The report matches absolute paths against the index and topic notes, including
+`archive/`. It counts explicit `Read` requests, successful tool results for
+those requests, and file paths from Claude Code `nested_memory` and
+`relevant_memories` attachments.
+It includes sibling subagent transcripts and folds overlapping resumed logs
+with the same record IDs. `read_errors` counts lines and subagent logs that
+could not be read. The JSON report contains paths and counts. A zero means no
+observation in these logs. Implicit index loads, shell reads and attachment
+formats without explicit paths are outside the counter.
+
+`data.observed_paths` lists notes with a confirmed read or injection. Review
+that list when choosing which paths to protect in the next consolidation.
+
+## Check references in memory
+
+```bash
+dokimi memory ground before-dream --repo . --json
+dokimi memory ground before-dream --repo . --gh --json
+```
+
+Mark repository-relative paths as `repo:docs/setup.md` and commit references
+as `commit:abc1234` in note prose or link targets. Use an angle-bracket link
+destination for a path with spaces, such as `[setup](<repo:docs/setup guide.md>)`.
+With `--repo`, Dokimi
+checks paths against the committed tree at `HEAD` and resolves commit IDs
+locally. Reported paths name tree entries. A commit absent from a local
+history, such as a shallow clone, is unverifiable.
+
+With `--gh`, Dokimi calls GitHub through `gh` for explicit issue and pull
+request URLs. Given a URL or Markdown link followed by `is open`, `is closed`
+or `is merged`, it compares that exact assertion to the current state. A link
+without an assertion checks that the target can be resolved and reports its
+state. The report marks a missing tracked path or contradicted assertion as
+`stale`. A note is `live` when every recognized reference resolves and its
+assertions hold, and `unverifiable` when it has no checked references or some
+references were unavailable and none were stale. The command reports evidence
+and exits 0 when the input was valid. Exit 2 indicates an input error.
+
+## Compare recall after Dream
+
+For each task and repetition, use a fresh session with the same agent,
+model, prompt, tool policy and starting workspace. Vary the installed memory
+snapshot across three sessions. Start with the pre-Dream snapshot, then use
+the result of Dream with full context, then the result with a scoped brief.
+Include an archive path when the treatment is intended to let the agent
+search the archive. Use a task that needs a specific fact and record the fact
+the agent actually returned. Run the same task verifier on every arm.
+
+Record the matched cells using the following shape. The values here are
+synthetic. The third arm misses the fact and fails the task.
+
+```json
+{
+  "schema_version": "memory_probe.v1",
+  "model": "pinned-model-id",
+  "trials": [
+    {
+      "case": "fallback-channel",
+      "repeat": 1,
+      "expected_fact": "teal",
+      "before": {"fact": "teal", "task_passed": true, "input_tokens": 90, "output_tokens": 12},
+      "after_full": {"fact": "teal", "task_passed": true, "input_tokens": 83, "output_tokens": 12},
+      "after_brief": {"fact": null, "task_passed": false, "input_tokens": 58, "output_tokens": 8}
+    }
+  ]
+}
+```
+
+```bash
+dokimi memory probe recording.json --json
+```
+
+The probe scores exact, case-sensitive fact recall, aggregates verifier
+outcomes and reported input and output tokens, and names trial arms that
+regressed from `before`. Use `null` for a missing recalled fact. Supply all
+three observations for each `(case, repeat)`. Record the token counts using the
+same accounting in every arm and rerun incomplete sessions before recording
+a match. The probe is an offline scorer. The caller runs Dream and the agent
+sessions, and records their observations. Probe regressions are reported as
+data. Invalid recordings exit 2.
+
+Keep the snapshot identities or digests, the task prompt, the verifier, the
+agent configuration and the run evidence alongside the recording so a later
+run can reproduce the comparison.
 
 ## memory lint
 
@@ -36,3 +131,67 @@ No model call. Each finding has a rule, a severity, a file and a line:
 
 Exit 0 when there is no `fail` (no `warn` either with `--fail-on warn`), 1 otherwise, 2 when the path is
 not a memory directory or its `MEMORY.md` cannot be read.
+
+## Prepare and check a Dream pass
+
+Use frozen copies of the memory directory. Compare your previous snapshot to the
+current copy before Dream. Supply the resulting brief to your consolidation
+process and save its result as a separate snapshot.
+
+```bash
+printf '%s\n' '{"note":"Use the default channel for fallback.","scope":["defaults.md"]}' > event.json
+dokimi memory brief last-snapshot pre-dream --event event.json --json > brief.json
+# Run Dream with the brief and save the resulting memory as post-dream.
+printf '%s\n' '["defaults.md"]' > protect.json
+dokimi memory diff pre-dream post-dream --protect protect.json --json > retention.json
+```
+
+### memory brief
+
+The caller supplies the session evidence in the optional string field `note`
+and determines whether `scope` names every dependency needed to interpret it.
+With a complete scope, the brief includes the evidence, new or modified note
+text and every named dependency in the target snapshot, including unchanged
+files. An exact move is listed with its possible destination paths. Its text
+is already present in the baseline and is included if the scope requests the
+destination. Every disappeared path is listed for review, including move
+sources.
+
+An explicit empty scope (`[]`) selects file changes only and keeps any supplied
+evidence. A missing event, omitted or null scope, or a dependency missing from
+the target selects the entire target. The output gives the mode, the reason,
+the number of included files and the UTF-8 byte total of their contents plus
+any evidence text. The byte total excludes paths and formatting. With
+`--json`, the `cli_output.v1` document holds the brief under `data`, including
+the evidence under `event` and the selected file contents under `notes`.
+
+### memory diff
+
+The diff lists `added`, `modified` and `removed` paths. It also maps each
+disappeared path with matching bytes at new or modified paths to all of those
+move candidates under `moved`. A copy of a note that stays at its original path
+is an addition. Move candidates describe observed bytes and paths.
+
+With `--protect`, supply a JSON array of paths from the baseline. The
+`protected` map reports `unchanged` when the same bytes are still at the
+original path, `relocated` when the bytes occur elsewhere, and `review` when
+there is no exact match. `paths` lists the matching locations used for that
+outcome. Exit 0 means the diff ran successfully and, when protection was
+requested, all protected contents survived. Exit 1 means at least one
+protected note requires review. Exit 2 means invalid input, including an
+unknown protected path. The diff and the protection verdict are under
+`data` and `verdict` respectively with `--json`.
+
+Byte-for-byte preservation checks what survived. An agent's ability to find
+the content in its next session depends on its index, links and retrieval.
+An exact move to `archive/` can change that behavior.
+
+Both commands are offline and read-only. They read regular Markdown files
+recursively, including `MEMORY.md` and `archive/`. Unreadable inputs and
+symbolic links within or at the root of a snapshot are input errors. Brief
+requires UTF-8 text for selected notes. Paths in the scope and protection
+files use snapshot-relative names with `/` separators. Absolute paths and
+`.` or `..` segments are invalid. A drive-like prefix or a backslash is valid
+only as a literal part of a filename present in the snapshot. Equal inputs
+produce the same report data.
+Set `DOKIMI_RUN_ID` to a fixed value when comparing entire JSON envelopes.

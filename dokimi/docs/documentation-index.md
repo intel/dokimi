@@ -14,7 +14,11 @@ code.
 
 ## Start here
 
-- [Installation and route selection](start/README.md).
+- [Installation](installation.md).
+- [System requirements](system-requirements.md).
+- [Troubleshooting](troubleshooting.md).
+- [FAQ](faq.md).
+- [Choose a guide](start/README.md).
 - [Skill authors and reviewers](start/skills.md).
 - [Repository maintainers](start/repositories.md).
 - [Evaluators and researchers](start/experiments.md).
@@ -127,8 +131,8 @@ The [feature tree](features/README.md) links to the illustrated feature cards, g
 
 ## Content novelty
 
-- [skill-novelty.md](skill-novelty.md) — what a skill *adds* to a given model
-  rather than what it scores: the added/redundant/degraded/still-missing 2×2 per
+- [skill-novelty.md](skill-novelty.md) — what a skill or text file adds to a given model.
+  See the added/redundant/degraded/still-missing 2×2 per
   knowledge atom, span/topic/term attribution with colour legend, and
   five-axis shortening. Authoring tool, usable standalone.
 - [skill-novelty-walkthrough.md](skill-novelty-walkthrough.md) — the authoring path in

@@ -194,7 +194,7 @@ def test_json_file_flags_refuse_a_device_with_their_flag_name(monkeypatch, tmp_p
 
 
 def test_novelty_analyze_refuses_a_device_as_placebo_text(monkeypatch, capsys):
-    assert _main(monkeypatch, "skill", "novelty", "analyze", "--artifact", "skill:data/skills/fastcontext",
+    assert _main(monkeypatch, "content", "novelty", "analyze", "--artifact", "skill:data/skills/fastcontext",
                  "--arms", "no_artifact,full,placebo", "--placebo-text", DEVICE) == 2
     assert "Error: --placebo-text /dev/null: not a file" in capsys.readouterr().err
 

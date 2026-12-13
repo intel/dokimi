@@ -467,3 +467,20 @@ def test_the_workflow_never_cancels_a_running_post_and_posts_only_after_a_succes
     wf = _wf()
     assert wf["concurrency"]["cancel-in-progress"] is False
     assert wf["jobs"]["post"]["if"] == POST_IF
+
+
+def test_the_gardening_comment_counts_list_entries_apart_from_new_problems(tmp_path):
+    # what scripts/ratchet_report.py --comment-json writes: one new cross-import, four stale list entries
+    rows = [{"check": "test_cross_imports", "path": "dokimi/tests/test_a.py", "line": 3, "baseline": ""}]
+    rows += [{"check": "tree_walks", "path": f"dokimi/dokimi/x{i}.py", "line": 0, "baseline": "stale"} for i in range(4)]
+    result = {"total": 5, "counts": {"tree_walks": 4, "test_cross_imports": 1}, "rows": rows, "missing": [],
+              "listed": {"tree_walks": 4, "test_cross_imports": 0}, "listed_all_stale": True}
+    calls = _run(tmp_path, {"pr_number": 12, "head_sha": SHA, "status": "ok", "result": result}, workflow="ci",
+                 artifact="ratchet-result")
+    body = next(a for n, a in calls if n == "createComment")["body"]
+    assert "**1 new problem: a test imports from another test; 4 entries of the lists of known old problems need " \
+           "--update.**" in body
+    result["listed"]["tree_walks"] = 5  # more list entries than the check reported is not a result to trust
+    calls = _run(tmp_path, {"pr_number": 12, "head_sha": SHA, "status": "ok", "result": result}, workflow="ci",
+                 artifact="ratchet-result")
+    assert not {"createComment", "updateComment"} & set(_names(calls))
