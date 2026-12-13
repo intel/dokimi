@@ -769,14 +769,14 @@ def test_an_agent_that_makes_git_read_only_fails_its_cell_and_a_forced_rerun_cle
 
 @posix_only
 def test_rmtree_clears_directories_an_agent_made_read_only(tmp_path):
-    from dokimi.repos.runner import _rmtree
+    from dokimi.repos.cell_replace import remove_tree
 
     deep = tmp_path / "rd/workspace/.git/objects"
     deep.mkdir(parents=True)
     (deep / "x").write_text("x")
     for d in (deep, deep.parent, tmp_path / "rd/workspace"):
         d.chmod(0o555)
-    _rmtree(tmp_path / "rd")
+    remove_tree(tmp_path / "rd")
     assert not (tmp_path / "rd").exists()
 
 
