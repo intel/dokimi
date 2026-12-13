@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Labels attached to analysed atoms (`skill novelty view --atom-labels`): the known/new shares per label."""
+"""Labels attached to analysed atoms (`content novelty view --atom-labels`): the known/new shares per label."""
 
 from __future__ import annotations
 
@@ -87,7 +87,7 @@ def test_view_takes_atom_labels_and_needs_atom_verdicts_to_join_them(capsys):
                               format="html", out=None)
     with pytest.raises(InputError, match="--atom-labels needs --atom-verdicts"):
         cmd_novelty_view(args)
-    parsed = build_parser().parse_args(["skill", "novelty", "view", "--novelty", "n.json", "--atoms", "a.json",
+    parsed = build_parser().parse_args(["content", "novelty", "view", "--novelty", "n.json", "--atoms", "a.json",
                                         "--atom-verdicts", "v.json", "--atom-labels", "l.csv"])
     assert parsed.atom_labels == "l.csv"
 
@@ -147,7 +147,7 @@ def test_view_prints_the_shares_of_the_labels_joined_to_the_run(tmp_path, skill,
                       f"{sidecar['artifact_ref']}/,{second['id']},api\n", encoding="utf-8")
     capsys.readouterr()
 
-    _run("skill", "novelty", "view", "--novelty", str(out_dir / "novelty.json"), "--atoms",
+    _run("content", "novelty", "view", "--novelty", str(out_dir / "novelty.json"), "--atoms",
          str(out_dir / "novelty.atoms.json"), "--atom-verdicts", str(out_dir / "novelty.atom_verdicts.json"),
          "--atom-labels", str(labels), "--format", "md", "--out", str(tmp_path / "v.md"))
     said = capsys.readouterr()
@@ -165,7 +165,7 @@ def test_a_csv_the_parser_refuses_exits_2_without_a_traceback(tmp_path):
     path = tmp_path / "labels.csv"
     path.write_text("skill,atom_id,label\ns,a1," + "x" * (csv.field_size_limit() + 1) + "\n",
                     encoding="utf-8")
-    args = build_parser().parse_args(["skill", "novelty", "view", "--novelty", "n.json", "--atoms", "a.json",
+    args = build_parser().parse_args(["content", "novelty", "view", "--novelty", "n.json", "--atoms", "a.json",
                                       "--atom-verdicts", "v.json", "--atom-labels", str(path)])
     with refusal() as out:
         args.func(args)

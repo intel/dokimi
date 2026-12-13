@@ -92,7 +92,7 @@ def test_matrix_run_exits_2_naming_an_uncreatable_out_dir(tmp_path, capsys):
         args.func(args)
     assert exc.code == 2
     err = capsys.readouterr().err
-    assert f"Error: cannot write {out_dir / 'cells'}" in err and "Traceback" not in err
+    assert f"Error: cannot make run directory {out_dir}" in err and "Traceback" not in err
 
 
 def test_plugin_delta_exits_2_on_a_deeply_nested_artifact(tmp_path, capsys):
@@ -132,8 +132,10 @@ def _stub_matrix(monkeypatch, tmp_path):
     return delta
 
 
-def _fake_save_artifact(monkeypatch, bad: Path):
+def _fake_save_artifact(monkeypatch, bad: Path, *, report: bool = False):
     def save(kind, payload, path, *a, **k):
+        if report:  # a directory where the report file belongs, made once the run directory is
+            bad.mkdir(parents=True, exist_ok=True)
         if Path(path) == bad:
             raise OSError("denied")
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -149,9 +151,7 @@ def test_matrix_run_exits_2_naming_an_unwritable_delta_or_rollup(tmp_path, monke
     rollup_json = out_dir / "matrix-rollup.json"
     bad = {"delta_json": delta, "delta_md": delta.with_suffix(".md"),
            "rollup_json": rollup_json, "rollup_md": rollup_json.with_suffix(".md")}[which]
-    _fake_save_artifact(monkeypatch, bad)
-    if which.endswith("_md"):
-        bad.mkdir(parents=True)  # a directory where the report file belongs
+    _fake_save_artifact(monkeypatch, bad, report=which.endswith("_md"))
     args = _matrix_run(tmp_path, out_dir)
     with refusal() as exc:
         args.func(args)
@@ -216,12 +216,12 @@ def test_matrix_run_refuses_an_uncreatable_out_dir_before_any_cell_is_answered(t
         args.func(args)
     assert exc.code == 2
     assert answered == []
-    assert f"Error: cannot write {out_dir / 'cells'}" in capsys.readouterr().err
+    assert f"Error: cannot make run directory {out_dir}" in capsys.readouterr().err
 
 
 def test_matrix_run_refuses_a_dangling_cells_symlink_before_any_cell_is_answered(tmp_path, monkeypatch, capsys):
-    # A dangling link at cells/ does not exist, so the walk used to reach the writable out dir and
-    # pass; the first cell was then answered and its save failed on the link.
+    # A dangling link at cells/ once passed the walk and failed the first cell's save; the out dir is
+    # a run directory now, new or empty (docs/run-directories.md), so it is refused as taken.
     import dokimi.eval.arms_run as arms_run
 
     monkeypatch.setattr(arms_run, "check_sampling_support", lambda config: config)
@@ -236,7 +236,7 @@ def test_matrix_run_refuses_a_dangling_cells_symlink_before_any_cell_is_answered
         args.func(args)
     assert exc.code == 2
     assert answered == []
-    assert f"Error: cannot write {out_dir / 'cells'}" in capsys.readouterr().err
+    assert f"Error: run directory {out_dir} already exists" in capsys.readouterr().err
 
 
 def _arms_markdown(data):
@@ -287,4 +287,4 @@ def test_matrix_run_refuses_an_out_dir_through_dotdot_before_any_cell_is_answere
         args.func(args)
     assert exc.code == 2
     assert answered == []
-    assert f"Error: cannot write {out_dir / 'cells'}" in capsys.readouterr().err
+    assert f"Error: cannot make run directory {out_dir}" in capsys.readouterr().err

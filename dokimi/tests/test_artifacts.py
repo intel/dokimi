@@ -6,11 +6,17 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
+from threading import Event
 
 import pytest
 
+from dokimi import artifacts
 from dokimi.artifacts import (
     SCHEMA_VERSIONS,
     SUPERSEDED_VERSIONS,
@@ -20,6 +26,7 @@ from dokimi.artifacts import (
     stamp,
     validate_artifact,
 )
+from dokimi.files import InputError
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -533,7 +540,176 @@ def test_a_good_save_clears_a_stale_rejected_payload(tmp_path):
     (tmp_path / "other.json.rejected").write_text("{}", encoding="utf-8")
 
     save_artifact("answers", {"answers": [{"question_id": "q1"}]}, out)
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["answers.json", "other.json.rejected"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        ".dokimi-rejections.lock", "answers.json", "other.json.rejected",
+    ]
+
+
+def test_malformed_run_id_diagnosis_survives_rejection_storage_failure(tmp_path, monkeypatch):
+    target = tmp_path / "answers.json"
+    monkeypatch.setenv("DOKIMI_RUN_ID", "bad id!")
+    (tmp_path / ".dokimi-rejections.lock").mkdir()
+
+    def no_recovery_file(*args, **kwargs):
+        raise PermissionError("cannot create recovery file")
+
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", no_recovery_file)
+    with pytest.raises(InputError, match=r"(?s)DOKIMI_RUN_ID.*payload could not be kept") as error:
+        save_artifact("answers", {"answers": [{"question_id": "q1"}]}, target)
+    assert "cannot create recovery file" in str(error.value)
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("blocked_name", [".dokimi-rejections.lock", "answers.json.rejected"])
+@pytest.mark.parametrize("bad_run_id", [False, True])
+def test_a_rejected_save_keeps_unique_recovery_files(tmp_path, monkeypatch, blocked_name, bad_run_id):
+    target = tmp_path / "answers.json"
+    blocked = tmp_path / blocked_name
+    blocked.mkdir()
+    if bad_run_id:
+        monkeypatch.setenv("DOKIMI_RUN_ID", "bad id!")
+    error_type = InputError if bad_run_id else ArtifactValidationError
+    diagnosis = "DOKIMI_RUN_ID" if bad_run_id else "question_id"
+    recovered = set()
+
+    for question in ("first paid answer", "second paid answer"):
+        payload = [{"question_text": question}]
+        with pytest.raises(error_type, match=diagnosis) as error:
+            save_artifact("answers", {"answers": payload}, target)
+        recovery, = set(tmp_path.glob(".dokimi-rejected-*.recovery")) - recovered
+        assert f"payload kept at {recovery}" in str(error.value)
+        assert json.loads(recovery.read_bytes())["answers"] == payload
+        recovered.add(recovery)
+
+    assert not target.exists()
+    assert blocked.is_dir()
+    blocked.rmdir()
+    monkeypatch.delenv("DOKIMI_RUN_ID", raising=False)
+    save_artifact("answers", {"answers": [{"question_id": "q1"}]}, target)
+    assert set(tmp_path.glob(".dokimi-rejected-*.recovery")) == recovered
+
+
+def test_a_rejected_save_leaves_a_sidecar_with_an_access_acl_in_place(tmp_path, monkeypatch):
+    target = tmp_path / "answers.json"
+    rejected = target.with_suffix(".json.rejected")
+    rejected.write_bytes(b"previous payload")
+    inode = rejected.stat().st_ino
+    monkeypatch.setattr(os, "listxattr", lambda path: ["system.posix_acl_access"] if path == rejected else [],
+                        raising=False)
+
+    payload = [{"question_text": "new paid output"}]
+    with pytest.raises(ArtifactValidationError, match="question_id") as error:
+        save_artifact("answers", {"answers": payload}, target)
+
+    assert (rejected.read_bytes(), rejected.stat().st_ino) == (b"previous payload", inode)
+    recovery, = tmp_path.glob(".dokimi-rejected-*.recovery")
+    assert f"payload kept at {recovery}" in str(error.value)
+    assert json.loads(recovery.read_bytes())["answers"] == payload
+
+
+def test_later_rejection_survives_cleanup_after_an_overlapping_save(tmp_path, monkeypatch):
+    target = tmp_path / "answers.json"
+    rejected = target.with_suffix(".json.rejected")
+    valid = {"answers": [{"question_id": "q1"}]}
+    invalid = {"answers": [{"question_text": "new rejected payload"}]}
+    publish = artifacts.write_bytes_in_place_or_atomic
+
+    def publish_then_reject(*args, **kwargs):
+        publish(*args, **kwargs)
+        with pytest.raises(ArtifactValidationError):
+            save_artifact("answers", invalid, target)
+        assert json.loads(rejected.read_bytes())["answers"] == invalid["answers"]
+
+    monkeypatch.setattr(artifacts, "write_bytes_in_place_or_atomic", publish_then_reject)
+    save_artifact("answers", valid, target)
+
+    assert load_artifact("answers", target)["answers"] == valid["answers"]
+    assert rejected.exists(), "the valid writer erased a later rejection"
+
+
+def test_rejection_waits_for_a_writer_cleaning_an_existing_rejection(tmp_path, monkeypatch):
+    target = tmp_path / "answers.json"
+    rejected = target.with_suffix(".json.rejected")
+    valid = {"answers": [{"question_id": "q1"}]}
+    old = {"answers": [{"question_text": "old rejected payload"}]}
+    new = {"answers": [{"question_text": "new rejected payload"}]}
+    with pytest.raises(ArtifactValidationError):
+        save_artifact("answers", old, target)
+
+    published, locking, release = Event(), Event(), Event()
+    write = artifacts.write_bytes_in_place_or_atomic
+    lock = artifacts.lock_fd
+
+    def pause_after_publish(*args, **kwargs):
+        write(*args, **kwargs)
+        published.set()
+        assert release.wait(10)
+
+    def observe_lock(fd):
+        if published.is_set():
+            locking.set()
+        lock(fd)
+
+    monkeypatch.setattr(artifacts, "write_bytes_in_place_or_atomic", pause_after_publish)
+    monkeypatch.setattr(artifacts, "lock_fd", observe_lock)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        saved = pool.submit(save_artifact, "answers", valid, target)
+        try:
+            assert published.wait(10)
+            refused = pool.submit(save_artifact, "answers", new, target)
+            assert locking.wait(10)
+            assert json.loads(rejected.read_bytes())["answers"] == old["answers"]
+        finally:
+            release.set()
+        assert saved.result(timeout=10)["answers"] == valid["answers"]
+        with pytest.raises(ArtifactValidationError):
+            refused.result(timeout=10)
+    assert json.loads(rejected.read_bytes())["answers"] == new["answers"]
+
+
+def test_rejection_that_overtakes_cleanup_before_the_lock_survives(tmp_path, monkeypatch):
+    target = tmp_path / "answers.json"
+    rejected = target.with_suffix(".json.rejected")
+    old = {"answers": [{"question_text": "old rejected payload"}]}
+    new = {"answers": [{"question_text": "new rejected payload"}]}
+    with pytest.raises(ArtifactValidationError):
+        save_artifact("answers", old, target)
+
+    lock = artifacts._rejection_lock
+    replaced = False
+
+    @contextmanager
+    def reject_before_lock(directory):
+        nonlocal replaced
+        if not replaced:
+            replaced = True
+            with pytest.raises(ArtifactValidationError):
+                save_artifact("answers", new, target)
+            assert json.loads(rejected.read_bytes())["answers"] == new["answers"]
+        with lock(directory):
+            yield
+
+    monkeypatch.setattr(artifacts, "_rejection_lock", reject_before_lock)
+    valid = {"answers": [{"question_id": "q1"}]}
+    save_artifact("answers", valid, target)
+    assert replaced
+    assert load_artifact("answers", target)["answers"] == valid["answers"]
+    assert json.loads(rejected.read_bytes())["answers"] == new["answers"]
+
+
+def test_unavailable_rejection_lock_preserves_the_rejection_and_allows_save(tmp_path, monkeypatch, caplog):
+    target = tmp_path / "answers.json"
+    rejected = target.with_suffix(".json.rejected")
+    rejected.write_bytes(b"old rejection")
+
+    def unavailable(fd):
+        raise OSError("locking unavailable")
+
+    monkeypatch.setattr(artifacts, "lock_fd", unavailable)
+    valid = {"answers": [{"question_id": "q1"}]}
+    assert save_artifact("answers", valid, target)["answers"] == valid["answers"]
+    assert rejected.read_bytes() == b"old rejection"
+    assert "could not lock the stale rejected payload" in caplog.text
 
 
 def test_a_rejected_payload_that_cannot_be_cleared_warns_but_the_save_stands(tmp_path, caplog):
@@ -650,7 +826,7 @@ def test_question_ids_equal_once_a_pair_is_joined_are_refused_and_nothing_is_pub
         save_artifact("questions", payload, out, ensure_ascii=ensure_ascii)
 
     assert out.read_text() == "old"
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["q.json", "q.json.rejected"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".dokimi-rejections.lock", "q.json", "q.json.rejected"]
 
 
 @pytest.mark.parametrize(("value", "loaded", "raw_part"), _SURROGATE_CASES[:2])
