@@ -445,7 +445,7 @@ def _agreement_judge_specs(args: argparse.Namespace, records, *, probe: bool = T
         noun = "question" if ask_count == 1 else "questions"
         print(f"Skipped {ask_count} ask {noun} in judge agreement (own rubric).", file=sys.stderr)
     _check_judge_temperature([(m, p) for p, _, m in (s.partition("/") for s in specs) if m and p in JUDGE_PROVIDERS],
-                             args.judge_temperature, probe=probe)
+                             args.judge_temperature, probe=probe and bool(jobs or not ask_count))
     validated = []
     for spec in dict.fromkeys(specs):
         provider, _, model = spec.partition("/")

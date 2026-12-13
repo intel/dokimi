@@ -64,6 +64,16 @@ def _arms_file(tmp_path, n: int = 3):
     return str(path)
 
 
+def _ask_only_file(tmp_path):
+    """One question whose expected outcome is ask: agreement scores no answer of it."""
+    path = tmp_path / "ask.json"
+    path.write_text(json.dumps([{"question_id": "Q0", "question_text": "How do I split loop 0?",
+                                 "expected_outcome": "ask",
+                                 "arms": {"baseline": {"answer": "a"}, "skill": {"answer": "b"}}}]),
+                    encoding="utf-8")
+    return str(path)
+
+
 def _questions_file(tmp_path):
     path = tmp_path / "q.json"
     path.write_text(json.dumps(QUESTIONS), encoding="utf-8")
@@ -108,6 +118,18 @@ def test_agreement_dry_run_without_a_judge_makes_no_call(provider_calls, tmp_pat
     argv = ["eval", "judge", "agreement", "--answers", _arms_file(tmp_path), "--dry-run"]
     assert _cli(monkeypatch, *argv) == 0
     assert "no --judge, so no model call" in capsys.readouterr().out
+    assert provider_calls.calls == []
+
+
+def test_agreement_with_only_ask_rows_makes_no_call_under_a_cap(provider_calls, tmp_path, monkeypatch):
+    """No judge scores anything, so the run under --max-usd makes no call at all, not even the sampling probe."""
+    checklist = tmp_path / "ck.json"
+    checklist.write_text(json.dumps({"questions": [{"question_id": "Q0", "arms": {
+        "baseline": {"coverage": 0.5}, "skill": {"coverage": 0.9}}}]}), encoding="utf-8")
+    argv = ["eval", "judge", "agreement", "--answers", _ask_only_file(tmp_path), "--checklist", str(checklist),
+            "--judge", "openai/gpt-4o-mini", "--judge-temperature", "0", "--max-usd", "0.000000001",
+            "--out", str(tmp_path / "cj.json")]
+    assert _cli(monkeypatch, *argv) == 0
     assert provider_calls.calls == []
 
 
