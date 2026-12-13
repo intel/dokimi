@@ -3364,8 +3364,12 @@ python cli.py repo reach <source> --manifest <path> --model <id> [--harness clau
 
 ```bash
 python cli.py repo scan <source> --manifest <path> [--static <repo_static.json>] [--out readiness.json] \
-    [--json] [--fail-on fail] [--baseline <earlier readiness.json>]
+    [--out-dir DIR] [--json] [--fail-on fail] [--baseline <earlier readiness.json>]
 ```
+
+`--out-dir DIR` runs the scan in a [run directory](run-directories.md#repo-scan) of its own: `run.json`,
+a plan of one cell and its result beside `repo_readiness.v1.json`, so `runs list`, `runs show`,
+`runs export` and `runs baseline save` take it as one run.
 
 `repo budget` sizes what the tree puts into an agent's context (no manifest,
 no LLM call): root CLAUDE.md files and their `@` imports plus the skill listing at

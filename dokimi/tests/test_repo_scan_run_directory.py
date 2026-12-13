@@ -1,0 +1,243 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""`repo scan --out-dir` writes a run directory (#94 R2, R-7; docs/run-directories.md)."""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import tarfile
+from pathlib import Path
+
+import pytest
+
+from dokimi import cli
+from dokimi.artifacts import load_artifact
+from dokimi.runner.plan import completeness
+from tests.cli_refusal import refusal
+
+MANIFEST = """schema: repo_manifest.v1
+id: scan-run
+source: {url: https://github.com/example/scan-run}
+guidance:
+  globs: ["**/AGENTS.md"]
+"""
+#: One claim that holds and one that fails: `scripts/gone.sh` is not in the tree.
+NOTES = "# Notes\n\n- Build with `scripts/build.sh`.\n- Clean with `scripts/gone.sh`.\n"
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch) -> Path:
+    """A repository at ``tmp_path/repo``; cwd is ``tmp_path``, the runs root its ``results/``."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("DOKIMI_RUNS_DIR", raising=False)
+    monkeypatch.delenv("DOKIMI_RUN_ID", raising=False)
+    root = tmp_path / "repo"
+    for rel, text in {".agent-eval/repo-eval.yaml": MANIFEST, "AGENTS.md": NOTES, "scripts/build.sh": "echo hi\n"}.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    return root
+
+
+def _run(monkeypatch, *argv: str) -> None:
+    monkeypatch.setattr("sys.argv", ["dokimi", *argv])
+    cli.main()
+
+
+def _scan(monkeypatch, *flags: str) -> None:
+    _run(monkeypatch, "repo", "scan", "repo", *flags)
+
+
+def _outside_repo(tmp_path: Path) -> list[str]:
+    return sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*")
+                  if "repo" not in p.relative_to(tmp_path).parts)
+
+
+def _ended(run_dir: Path) -> tuple[dict, dict, dict]:
+    return (load_artifact("run", run_dir / "run.json"), load_artifact("plan", run_dir / "plan.v1.json"),
+            load_artifact("result", run_dir / "result.v1.json"))
+
+
+def test_out_dir_holds_run_json_the_plan_the_result_and_the_report(repo, tmp_path, monkeypatch, capsys):
+    """docs/run-directories.md, `repo scan`: run.json lists the plan, the result and `repo_readiness.v1.json`; the
+    plan's one cell is the scan, `inconclusive` without --fail-on (report only)."""
+    _scan(monkeypatch, "--out-dir", "out")
+
+    record, plan, result = _ended(tmp_path / "out")
+    assert (record["status"], record["stop"]) == ("complete", None)
+    assert record["argv"] == ["repo", "scan", "repo", "--out-dir", "out"]
+    assert {(a["kind"], a["path"]) for a in record["artifacts"]} == {
+        ("plan", "plan.v1.json"), ("result", "result.v1.json"), ("repo_readiness", "repo_readiness.v1.json")}
+    assert [(c["arm"], c["model"], c["task"], c["rep"]) for c in plan["cells"]] == [("scan", None, "scan-run", 1)]
+    assert plan["subjects"] == [{"id": "scan-run", "kind": "repo", "sha": None, "fingerprint": None}]
+    assert plan["budget"] == {"cells": 1, "agent_calls": 0, "cost_usd": 0}
+    assert [(c["status"], c["detail"]) for c in result["cells"]] == [("inconclusive", "1 of 2 claims fail")]
+    assert completeness(plan, result).complete
+    report = load_artifact("repo_readiness", tmp_path / "out" / "repo_readiness.v1.json")
+    assert report["run_id"] == record["run_id"] == plan["run_id"]
+    assert {c["claim"]: c["status"] for c in report["claims"]} == {"scripts/build.sh": "ok", "scripts/gone.sh": "fail"}
+    assert capsys.readouterr().out.splitlines()[-1] == f"wrote {Path('out') / 'repo_readiness.v1.json'} (run directory out)"
+
+
+def test_a_pinned_source_pins_the_plans_subject_by_its_commit(repo, tmp_path, monkeypatch):
+    """docs/run-directories.md, `repo scan`: the plan's subject is the repository, "`sha` the commit of a pinned
+    source"."""
+    def git(*argv: str) -> str:
+        return subprocess.run(["git", "-C", str(repo), *argv], check=True, capture_output=True, text=True).stdout
+
+    git("init", "-q")
+    git("add", "-A")
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init")
+    _run(monkeypatch, "repo", "scan", "repo@HEAD", "--out-dir", "out")
+    subject = load_artifact("plan", tmp_path / "out" / "plan.v1.json")["subjects"][0]
+    assert subject["sha"] == git("rev-parse", "HEAD").strip()
+
+
+def test_the_suite_hash_follows_the_guidance_the_manifest_selects(repo, tmp_path, monkeypatch):
+    """The plan pins its suite, the guidance globs: another selection is another suite."""
+    _scan(monkeypatch, "--out-dir", "a")
+    manifest = repo / ".agent-eval/repo-eval.yaml"
+    manifest.write_text(MANIFEST.replace('["**/AGENTS.md"]', '["AGENTS.md"]'), encoding="utf-8")
+    _scan(monkeypatch, "--out-dir", "b")
+    _scan(monkeypatch, "--out-dir", "c")
+    a, b, c = (load_artifact("plan", tmp_path / d / "plan.v1.json")["suites"] for d in "abc")
+    assert a[0]["hash"] != b[0]["hash"] and b == c
+    assert a[0]["reasons"] == [".agent-eval/repo-eval.yaml"]
+
+
+def test_without_out_dir_the_text_and_the_json_are_as_before_and_nothing_is_written(repo, tmp_path, monkeypatch,
+                                                                                      capsys):
+    """The task (#94 R-7): "keep the plain stdout/--json behaviour unchanged"; with --out-dir the text gets one line."""
+    _scan(monkeypatch)
+    plain = capsys.readouterr().out
+    _scan(monkeypatch, "--json")
+    doc = json.loads(capsys.readouterr().out)
+    assert _outside_repo(tmp_path) == []
+    assert "artifacts" not in doc or doc["artifacts"] is None
+    assert "wrote" not in plain and "run directory" not in plain
+
+    _scan(monkeypatch, "--out-dir", "out")
+    assert capsys.readouterr().out.splitlines()[:-1] == plain.splitlines()
+
+
+def test_json_with_out_dir_names_the_report_and_carries_it_under_data(repo, tmp_path, monkeypatch, capsys):
+    """docs/run-directories.md, `repo scan`: with `--json` the document's `artifacts` name the report."""
+    _scan(monkeypatch, "--out-dir", "out", "--json")
+    doc = json.loads(capsys.readouterr().out)
+    saved = tmp_path / "out" / "repo_readiness.v1.json"
+    assert doc["artifacts"] == {"out": str(Path("out") / "repo_readiness.v1.json")}
+    assert doc["data"] == json.loads(saved.read_text(encoding="utf-8"))
+
+
+def test_out_with_out_dir_gets_a_copy_written_after_the_run_ended(repo, tmp_path, monkeypatch, capsys):
+    """docs/run-directories.md, `repo scan`: "`--out FILE` gets a copy of the report"; run.json lists only the
+    run's own file."""
+    _scan(monkeypatch, "--out-dir", "out", "--out", "copy.json", "--json")
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["artifacts"] == {"out": str(Path("out") / "repo_readiness.v1.json"), "copy": "copy.json"}
+    copy = (tmp_path / "copy.json").read_text(encoding="utf-8")
+    assert copy == (tmp_path / "out" / "repo_readiness.v1.json").read_text(encoding="utf-8")
+    assert "copy.json" not in {a["path"] for a in load_artifact("run", tmp_path / "out" / "run.json")["artifacts"]}
+    _scan(monkeypatch, "--out-dir", "text", "--out", "text.json")
+    assert capsys.readouterr().out.splitlines()[-2:] == [
+        "wrote text.json", f"wrote {Path('text') / 'repo_readiness.v1.json'} (run directory text)"]
+
+
+@pytest.mark.parametrize("notes, code, status", [(NOTES, 1, "fail"), ("# Notes\n\n- Build with `scripts/build.sh`.\n", 0, "pass")])
+def test_under_the_gate_the_cell_is_its_verdict_and_the_run_complete(repo, tmp_path, monkeypatch, notes, code, status):
+    """docs/run-directories.md, `repo scan`: under `--fail-on fail` the cell is `pass` or `fail` as the gate goes;
+    a run that "calls `sys.exit` with 0, 1 (a failed verdict)" ends as its cells say: `complete`."""
+    (repo / "AGENTS.md").write_text(notes, encoding="utf-8")
+    with refusal() as out:
+        _scan(monkeypatch, "--out-dir", "out", "--fail-on", "fail")
+    assert out.code == code
+    record, _, result = _ended(tmp_path / "out")
+    assert record["status"] == "complete"
+    assert [c["status"] for c in result["cells"]] == [status]
+
+
+def test_a_scan_that_raises_ends_the_run_failed_with_the_error(repo, tmp_path, monkeypatch):
+    """docs/run-directories.md, "How a run ends": a run that "raises any other error" is `failed`, `error`;
+    `repo scan --typecheck` still exits 2 with its message."""
+    from dokimi.repos.l0.typecheck import TypecheckError
+
+    def broken(*a, **k):
+        raise TypecheckError("mypy is not installed")
+
+    monkeypatch.setattr("dokimi.repos.l0.scan_repo", broken)
+    with refusal() as out:
+        _scan(monkeypatch, "--out-dir", "out")
+    assert out.code == 2 and "✗ repo scan --typecheck: mypy is not installed" in out.err
+    record, _, result = _ended(tmp_path / "out")
+    assert record["status"] == "failed"
+    assert record["stop"] == {"reason": "error", "detail": "TypecheckError: mypy is not installed"}
+    assert [c["status"] for c in result["cells"]] == ["not_run"]
+    assert not (tmp_path / "out" / "repo_readiness.v1.json").exists()
+
+
+@pytest.mark.parametrize("argv, message", [
+    (["--out", "taken/report.json"], "--out taken/report.json is in a run directory"),
+    (["--out", "."], "--out . holds the run directory out"),
+    (["--baseline", "missing.json"], "--baseline"),
+])
+def test_a_bad_copy_or_baseline_is_refused_before_the_scan(repo, tmp_path, monkeypatch, argv, message):
+    """docs/run-directories.md, `repo scan`: a `--out` in a run directory or holding `DIR`, and a `--baseline` that
+    cannot be read, are refused (exit 2) "before the scan": no run directory is made."""
+    (tmp_path / "taken").mkdir()
+    (tmp_path / "taken" / "run.json").write_text("{}", encoding="utf-8")
+    scanned = []
+    monkeypatch.setattr("dokimi.repos.l0.scan_repo", lambda *a, **k: scanned.append(a))
+    with refusal() as out:
+        _scan(monkeypatch, "--out-dir", "out", *argv)
+    assert out.code == 2 and message in out.err
+    assert scanned == [] and not (tmp_path / "out").exists()
+
+
+def test_a_taken_out_dir_is_refused_and_left_as_it_was(repo, tmp_path, monkeypatch):
+    """docs/run-directories.md: "The directory must not exist yet, or be empty"."""
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "notes.txt").write_text("mine", encoding="utf-8")
+    with refusal() as out:
+        _scan(monkeypatch, "--out-dir", "out")
+    assert out.code == 2 and "run directory out already exists" in out.err
+    assert [p.name for p in (tmp_path / "out").iterdir()] == ["notes.txt"]
+
+
+def test_runs_list_show_export_and_rm_treat_the_directory_as_one_run(repo, tmp_path, monkeypatch, capsysbinary):
+    """docs/run-directories.md: artifacts "carry the run's envelope like any artifact, so runs list groups them,
+    with run.json, as one run"; docs/runs.md: `runs export RUN` bundles one run directory."""
+    for run_id in ("run-a", "run-b"):
+        monkeypatch.setenv("DOKIMI_RUN_ID", run_id)
+        _scan(monkeypatch, "--out-dir", f"results/{run_id}")
+    monkeypatch.delenv("DOKIMI_RUN_ID")
+    capsysbinary.readouterr()
+    run_a = tmp_path / "results" / "run-a"
+
+    def out(*argv: str) -> bytes:
+        _run(monkeypatch, "runs", *argv)
+        return capsysbinary.readouterr().out
+
+    assert sorted(r["run_id"] for r in json.loads(out("list", "--json"))["data"]["runs"]) == ["run-a", "run-b"]
+    assert sorted(a["path"] for a in json.loads(out("show", "run-a", "--json"))["data"]["artifacts"]) == [
+        "run-a/plan.v1.json", "run-a/repo_readiness.v1.json", "run-a/result.v1.json", "run-a/run.json"]
+    with tarfile.open(fileobj=io.BytesIO(out("export", "run-a")), mode="r:gz") as bundle:
+        assert {Path(n).name for n in bundle.getnames()} == {"bundle.json", "run.json", "plan.v1.json", "result.v1.json",
+                                                             "repo_readiness.v1.json"}
+    out("rm", "run-a")
+    assert list(run_a.iterdir()) == []  # the directory is free again
+    assert (tmp_path / "results" / "run-b" / "run.json").is_file()
+
+
+def test_a_baseline_name_reads_the_report_of_the_run_directory(repo, tmp_path, monkeypatch, capsys):
+    """docs/runs.md: `repo scan --baseline` takes `baseline:NAME`, "the `repo_readiness.v1` report" of its run."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-a")
+    _scan(monkeypatch, "--out-dir", "results/run-a")
+    monkeypatch.delenv("DOKIMI_RUN_ID")
+    _run(monkeypatch, "runs", "baseline", "save", "main", "run-a")
+    capsys.readouterr()
+
+    _scan(monkeypatch, "--baseline", "baseline:main", "--json")
+    base = json.loads(capsys.readouterr().out)["data"]["baseline"]
+    assert (base["source"], base["known"], base["new"]) == ("results/run-a/repo_readiness.v1.json", 1, 0)

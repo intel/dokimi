@@ -116,8 +116,9 @@ def _read_static(path: str) -> Any:
 
 def cmd_repo_scan(args: argparse.Namespace) -> None:
     """L0: check every mechanically checkable claim in the guidance against the same tree."""
-    from dokimi.commands.repo_scan import baseline_from, scan_subjects
-    from dokimi.repos.l0.config import new_failures
+    from dokimi.commands.repo_scan import (read_baseline, refuse_run_files, scan_artifacts, scan_failed, scan_into,
+                                           scan_subjects, scan_written)
+    from dokimi.repos.l0.config import apply_baseline
     from dokimi.artifacts import save_artifact, stamp
     from dokimi.repos.l0 import scan_repo
     from dokimi.repos.l0.typecheck import TypecheckError
@@ -126,16 +127,24 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     manifest = _manifest_or_exit(tree, args, guidance_default=True, also_usage=(OSError,))
     static = _read_static(args.static) if args.static else None
     check = typecheck_or_exit(args)
-    try:
+    base = read_baseline(args)  # before the scan: a bad file is exit 2 with no run directory made
+    refuse_run_files(args)
+    manifest_files = _manifest_file_in_tree(tree, args) if args.manifest_file else None
+
+    def scan() -> dict:
         loaded, not_counted = loaded_with_default(tree, manifest)
-        manifest_files = _manifest_file_in_tree(tree, args) if args.manifest_file else None
         payload = scan_repo(tree, manifest, static, typecheck=check, also=loaded, not_counted=not_counted,
                             manifest_files=manifest_files)
+        if base is not None:  # before --out is written: the report holds the annotations, --out may be the baseline
+            apply_baseline(payload, *base)
+        return payload
+
+    try:
+        payload, saved = scan_into(args, tree, manifest, scan)
     except TypecheckError as exc:
         print(f"✗ repo scan --typecheck: {exc}", file=sys.stderr)  # the error says whether the tool or the interpreter
         sys.exit(EXIT_USAGE)
-    baseline_from(args, payload)  # before --out is written: the report holds the annotations, --out may be the baseline
-    if args.out:
+    if args.out:  # with --out-dir, a copy written once the run has ended
         try:
             save_artifact("repo_readiness", payload, Path(args.out))
         except OSError as exc:
@@ -147,7 +156,7 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
         print(f"✗ --static output not merged: {problem}", file=sys.stderr)
     gate = args.fail_on == "fail"
     if args.json:
-        failed = bool(gate and (new_failures(payload) or payload["incomplete"]) or static_errors)
+        failed = scan_failed(payload, gate)
         passed = "pass" if gate and not failed else None  # a scan without the gate stays report only
         cli_output.emit_leaf("repo scan", stamp("repo_readiness", dict(payload)),
                              status="failed" if failed else "complete",
@@ -156,9 +165,10 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
                              verdict=passed,
                              subjects=scan_subjects(payload, manifest_files, tree.files(), verdict=passed, gate=gate),
                              summary={"claims": dict(payload["counts"]), "files": len(payload["files"]),
-                                      "adapters": ", ".join(payload.get("adapters") or []) or "none"})
+                                      "adapters": ", ".join(payload.get("adapters") or []) or "none"},
+                             artifacts=scan_artifacts(args, saved))
     else:
-        print_scan_text(manifest, payload, args.out)
+        print_scan_text(manifest, payload, scan_written(args, saved))
     scan_gate(payload, gate)  # runs first: an invalid --static still gets the incomplete reason
     if static_errors:
         sys.exit(EXIT_FAILURE)
@@ -466,7 +476,11 @@ def register(sub, positive_int, eval_sub) -> None:
     scan_p.add_argument("--python-env", default=None, dest="python_env", metavar="PYTHON",
                         help="The repository's interpreter (a venv with its pinned dependencies installed); the fences "
                         "are checked against its site-packages. Needs --typecheck")
-    scan_p.add_argument("--out", default=None, help="Write the repo_readiness.v1 report to this file")
+    scan_p.add_argument("--out", default=None,
+                        help="Write the repo_readiness.v1 report to this file (with --out-dir, a copy of it)")
+    cli_flags.add(scan_p, "output", "--out-dir", default=None, dest="out_dir", metavar="DIR",
+                  help="Run in this new run directory: run.json, plan.v1, result.v1 and repo_readiness.v1.json "
+                       "(docs/run-directories.md)")
     scan_p.add_argument("--json", action="store_true", help="Print cli_output.v1 on stdout (the full report under data)")
     scan_p.add_argument("--baseline", default=None, metavar="baseline:NAME|FILE",
                         help="An earlier repo_readiness.v1 report (--out), or baseline:NAME for the one of the run "

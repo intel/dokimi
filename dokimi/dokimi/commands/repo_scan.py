@@ -2,13 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """`repo scan` helpers kept out of commands/repo.py, which is at its size cap: the `--typecheck` check, the text
-report, and the reason and gate of a failed --json or --fail-on fail run."""
+report, the reason and gate of a failed --json or --fail-on fail run, and the run directory of `--out-dir`."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from pathlib import Path
 import posixpath
 import re
 import sys
@@ -192,14 +195,14 @@ def _listed(tree, listed: set[str], path: str) -> str | None:
     return target if target in listed else None
 
 
-def baseline_from(args: argparse.Namespace, payload: dict) -> None:
-    """--baseline FILE|baseline:NAME: mark the fail claims that earlier report also fails; a file that cannot be read
-    is exit 2. A baseline's name reads the repo_readiness.v1 report of the run it points to, and records its path."""
-    from dokimi.repos.l0.config import apply_baseline
+def read_baseline(args: argparse.Namespace) -> tuple[dict, str] | None:
+    """--baseline FILE|baseline:NAME, read before the scan: the earlier report and its source (a name reads the
+    repo_readiness.v1 report of the run it points to, and records its path), or None without --baseline; a file
+    that cannot be read is exit 2. :func:`dokimi.repos.l0.config.apply_baseline` marks the claims it also fails."""
     from dokimi.runs.baseline import is_ref, resolve_ref
 
     if not getattr(args, "baseline", None):
-        return
+        return None
     named = is_ref(args.baseline)
     source = resolve_ref(args.baseline, "repo_readiness").as_posix() if named else args.baseline  # a path as given
     doc = read_json_input(source, flag="--baseline")
@@ -208,7 +211,94 @@ def baseline_from(args: argparse.Namespace, payload: dict) -> None:
         raise InputError(f"--baseline {source}: not a repo_readiness.v1 report (no claims list)")
     if not all(isinstance(c, dict) for c in doc["claims"]):
         raise InputError(f"--baseline {source}: every entry of claims must be an object")
-    apply_baseline(payload, doc, source)
+    return doc, source
+
+
+def refuse_run_files(args: argparse.Namespace) -> None:
+    """With --out-dir, before the scan: --out is a file outside every run directory that does not hold it, as for
+    any run's copy (docs/run-directories.md, `repo scan`); ``open_run`` refuses a directory that is taken."""
+    from dokimi.runs.rundir import refuse_copies
+
+    if args.out_dir is not None:
+        refuse_copies(Path(args.out_dir), [("--out", args.out)])
+
+
+def scan_failed(payload: dict, gate: bool) -> bool:
+    """Whether the scan failed, as its --json document says: under --fail-on fail (``gate``) a failing claim the
+    baseline does not hold or an incomplete scan, and with or without it a --static output that was not merged."""
+    from dokimi.repos.l0.config import new_failures
+
+    static = payload["static"]
+    return bool(gate and (new_failures(payload) or payload["incomplete"]) or (static is not None and static["errors"]))
+
+
+def scan_into(args: argparse.Namespace, tree, manifest, scan: Callable[[], dict]) -> tuple[dict, Path | None]:
+    """The report ``scan`` makes and where the run directory of --out-dir keeps it: ``repo_readiness.v1.json``,
+    beside a plan of one cell and its result, all listed in its run.json (docs/run-directories.md, `repo scan`).
+    Without --out-dir, only the report."""
+    from dokimi.artifacts import save_artifact
+    from dokimi.runs.rundir import open_run
+    from dokimi.runs.scan import runs_root
+
+    if args.out_dir is None:
+        return scan(), None
+    with open_run(runs_root().path, out_dir=args.out_dir) as run:
+        cell = run.write_plan(_scan_plan(tree, manifest))["cells"][0]["cell_id"]
+        payload = scan()
+        path = run.artifact_path("repo_readiness")
+        try:
+            save_artifact("repo_readiness", payload, path)
+        except OSError as exc:  # the run ends failed with this error, and the command exits 2 as for --out
+            raise InputError(f"cannot write {path}: {exc.strerror or exc}") from exc
+        status, detail = _cell_status(payload, args.fail_on == "fail")
+        run.record_cell(cell, status, detail=detail)
+    return payload, path
+
+
+def _scan_plan(tree, manifest) -> dict:
+    """The plan.v1 of a scan: one cell, arm ``scan`` over the repository (task the manifest id), with no model and
+    no call; its suite is the guidance the manifest selects, pinned by its globs."""
+    from dokimi.runner.plan import plan_cells
+
+    selection = json.dumps({"guidance": list(manifest.guidance_globs), "also_scan": list(manifest.also_scan)},
+                           sort_keys=True)
+    return {
+        "subjects": [{"id": manifest.id, "kind": "repo", "sha": getattr(tree, "sha", None), "fingerprint": None}],
+        "suites": [{"id": "guidance", "reasons": [manifest.path],
+                    "hash": "sha256:" + hashlib.sha256(selection.encode("utf-8", errors="surrogatepass")).hexdigest()}],
+        "models": [None],
+        "harnesses": ["repo-scan"],
+        "grader": {"id": "l0-claims", "digest": None},
+        "varied_variable": "none",
+        "cells": plan_cells(["scan"], [None], [manifest.id]),
+        "budget": {"cells": 1, "agent_calls": 0, "cost_usd": 0},
+    }
+
+
+def _cell_status(payload: dict, gate: bool) -> tuple[str, str]:
+    """The result.v1 status of the scan's cell and its detail, as the --json verdict goes: ``pass`` or ``fail`` under
+    --fail-on fail, else ``inconclusive``, since a scan without the gate is report only."""
+    counts = payload["counts"]
+    detail = f"{counts['fail']} of {counts['total']} claims fail" + ("; incomplete" if payload["incomplete"] else "")
+    if not gate:
+        return "inconclusive", detail
+    return ("fail" if scan_failed(payload, gate) else "pass"), detail
+
+
+def scan_written(args: argparse.Namespace, saved: Path | None) -> list[str]:
+    """What the text report says the scan wrote: --out, then the report in the run directory of --out-dir."""
+    written = [args.out] if args.out else []
+    if saved is not None:
+        written.append(f"{saved} (run directory {saved.parent})")
+    return written
+
+
+def scan_artifacts(args: argparse.Namespace, saved: Path | None) -> dict[str, str] | None:
+    """The ``artifacts`` of the --json document: the run directory's report and the --out copy; None without
+    --out-dir, as before it."""
+    if saved is None:
+        return None
+    return {"out": str(saved), **({"copy": args.out} if args.out else {})}
 
 
 def _claim_finding(claim: dict, severity: str) -> dict:
