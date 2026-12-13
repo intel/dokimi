@@ -459,7 +459,10 @@ Both are deterministic; `python cli.py trace prefilter`. Guide:
 
 `dokimi/memory/store.py` reads a Claude Code auto-memory directory (`MEMORY.md`,
 topic files with YAML frontmatter, `archive/`); `dokimi/memory/lint.py` runs
-deterministic checks on it; `dokimi memory lint`. Guide: [memory.md](memory.md).
+deterministic checks on it. `dokimi/memory/usage.py` reads session events for
+observed note use. `dokimi/memory/ground.py` checks explicit references against
+local Git and optionally GitHub. `dokimi/memory/probe.py` scores matched recall
+recordings. Guide: [memory.md](memory.md).
 
 ## Shared building blocks
 
