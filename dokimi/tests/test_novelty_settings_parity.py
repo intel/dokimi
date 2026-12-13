@@ -52,11 +52,11 @@ def _big_skill() -> str:
     return f"---\nname: big\ndescription: A big skill\n---\n\n# Big\n\n{body}\n"
 
 
-EST = ["skill", "novelty", "analyze", "--artifact", "skill:big", "--dry-run"]
-RUN = ["skill", "novelty", "analyze", "--artifact", "skill:accel-tuning", "--concurrency", "1",
+EST = ["content", "novelty", "analyze", "--artifact", "skill:big", "--dry-run"]
+RUN = ["content", "novelty", "analyze", "--artifact", "skill:accel-tuning", "--concurrency", "1",
        "--out-dir", "out"]
-ATOMS = ["skill", "novelty", "atoms", "--artifact", "skill:accel-tuning", "--out", "atoms.json"]
-PROBE = ["skill", "novelty", "probe", "--artifact", "skill:accel-tuning", "--atoms", "atoms.json",
+ATOMS = ["content", "novelty", "atoms", "--artifact", "skill:accel-tuning", "--out", "atoms.json"]
+PROBE = ["content", "novelty", "probe", "--artifact", "skill:accel-tuning", "--atoms", "atoms.json",
          "--concurrency", "1", "--out", "p.json"]
 
 CASES: dict[str, list[list[str]]] = {
@@ -268,7 +268,7 @@ def _refusal_as_exit_2(step: dict[str, Any]) -> dict[str, Any]:
     return step
 
 
-# `skill novelty atoms` runs whose cap binds.
+# `content novelty atoms` runs whose cap binds.
 CAPPED_ATOMS = {"atoms/max-atoms-1"}
 # Intended change: a run whose extractor defaults to the judge warns on stderr that one model
 # wrote the key and grades it. Stripped before the comparison; the set names the cases.
@@ -379,7 +379,7 @@ def test_no_setting_bill_or_tier_record_differs_from_main(name, tmp_path):
             # built, so the refusal makes no model call. Same status and output as on main.
             expected = [*expected[:-1], dict(expected[-1], calls=[])]  # the refused step is the last
         if name in CAPPED_ATOMS:
-            # Intended change: `skill novelty atoms` prints the cap warning `analyze` records.
+            # Intended change: `content novelty atoms` prints the cap warning `analyze` records.
             expected = [dict(step, stderr=f"{step['stderr']}WARNING {CAP_WARNING}\n",
                              **CAPPED_ATOMS_FILE) for step in expected]
         _checked_run_estimate(name, steps)

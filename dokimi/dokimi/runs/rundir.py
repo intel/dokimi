@@ -64,13 +64,7 @@ def open_run(root: Path | str, name: str | None = None, out_dir: Path | str | No
             in library use) is kept at ``run.json.rejected``, as its error says, and stays in the
             directory.
     """
-    if name is not None and not is_run_id(name):
-        raise InputError(f"run name {name!r}: 1-128 letters, digits, '.', '_' or '-', starting with a "
-                         "letter or a digit (docs/run-directories.md)")
-    if name is not None and out_dir is not None:
-        raise InputError("a run name names its directory under the runs root; with an output directory "
-                         "the directory is that one: give one of them (docs/run-directories.md)")
-    path = Path(out_dir) if out_dir is not None else Path(root) / (name or run_id())
+    path = run_path(root, name, out_dir)
     made = _claim(path)
     run = RunDir(path, {"name": name, "argv": sys.argv[1:], "started_at": _now(), "finished_at": None,
                         "status": "running", "stop": None})
@@ -85,6 +79,22 @@ def open_run(root: Path | str, name: str | None = None, out_dir: Path | str | No
     return run
 
 
+def run_path(root: Path | str, name: str | None = None, out_dir: Path | str | None = None) -> Path:
+    """The directory :func:`open_run` gives a run, so a command can check it before it writes anything.
+
+    Raises:
+        InputError: ``name`` is not one path segment of a run id's characters, or ``name`` and
+            ``out_dir`` are both given, as :func:`open_run` says.
+    """
+    if name is not None and not is_run_id(name):
+        raise InputError(f"run name {name!r}: 1-128 letters, digits, '.', '_' or '-', starting with a "
+                         "letter or a digit (docs/run-directories.md)")
+    if name is not None and out_dir is not None:
+        raise InputError("a run name names its directory under the runs root; with an output directory "
+                         "the directory is that one: give one of them (docs/run-directories.md)")
+    return Path(out_dir) if out_dir is not None else Path(root) / (name or run_id())
+
+
 def in_a_run(path: Path, home: Path) -> bool:
     """Whether ``path`` is in the run directory ``home`` or in any directory holding a ``run.json``, once
     ``..`` and symlinks are resolved: a file written there could replace a run's record, plan or result.
@@ -94,6 +104,31 @@ def in_a_run(path: Path, home: Path) -> bool:
     """
     real = path.resolve()
     return real.is_relative_to(home.resolve()) or any((parent / RUN_FILE).exists() for parent in real.parents)
+
+
+def refuse_copies(home: Path, copies: list[tuple[str, str | Path | None]]) -> None:
+    """Refuse each ``(flag, path)`` copy a run writes outside its directory ``home`` that is in a run
+    directory (:func:`in_a_run`), where it could replace the run's own files, or that would hold ``home``,
+    which the run makes a directory. A ``None`` path is not given.
+
+    Raises:
+        InputError: such a copy, or a path that cannot be resolved.
+    """
+    for flag, path in copies:
+        if path is None:
+            continue
+        try:
+            inside = in_a_run(Path(path), home)
+            holds = home.resolve().is_relative_to(Path(path).resolve())
+        # A symlink loop raises RuntimeError before Python 3.13.
+        except (OSError, RuntimeError) as exc:
+            raise InputError(f"cannot resolve {flag} {path}: {exc}") from exc
+        if inside:
+            raise InputError(f"{flag} {path} is in a run directory, where it could replace the run's own files: "
+                             "give a file outside every run directory (docs/run-directories.md)")
+        if holds:
+            raise InputError(f"{flag} {path} holds the run directory {home}, which the run makes a directory: "
+                             "give a file outside every run directory (docs/run-directories.md)")
 
 
 def _release(path: Path, *, made: bool) -> None:

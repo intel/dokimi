@@ -15,13 +15,13 @@
 --agent-network  # repo run: the agent container's docker network (host or bridge), not the policy modes of --network; no registry concept yet
 --all
 --all-atoms
---allow-self-judge  # skill novelty: lets the answering model grade itself; a switch named for that choice, not the judge concept
+--allow-self-judge  # content novelty: lets the answering model grade itself; a switch named for that choice, not the judge concept
 --allow-unsafe
 --allow-unsupported
 --answers-out  # eval native-import: the answers.v1 file it writes; named for its artifact, the output of answers generate
---arms  # novelty measurement arms (no_artifact,full,placebo) on skill novelty and catalog novelty; arm-name filters on eval score checklist and pairwise; baseline/helper design on agent run; not subject arm specs
+--arms  # novelty measurement arms (no_artifact,full,placebo) on content novelty and catalog novelty; arm-name filters on eval score checklist and pairwise; baseline/helper design on agent run; not subject arm specs
 --artifact
---atoms  # skill probe, ground, view and shorten: the atoms.json of skill novelty atoms; no canonical input names it
+--atoms  # skill probe, ground, view and shorten: the atoms.json of content novelty atoms; no canonical input names it
 --baseline-harness
 --bases
 --both
@@ -34,7 +34,7 @@
 --catalog
 --checklist
 --claude  # catalog trigger-probe (#217) adds it: backend choice has no registry concept yet
---cli-preset  # skill novelty analyze|probe, catalog novelty: one named set of role models for signed-in CLIs; no registry concept yet
+--cli-preset  # content novelty analyze|probe, catalog novelty: one named set of role models for signed-in CLIs; no registry concept yet
 --command-template
 --commits  # eval tasks generate --from history (#41) adds it: how many first-parent commits to read; no registry concept yet
 --competitors
@@ -75,7 +75,7 @@
 --items-out  # tools preference: a second file beside --out (the expanded items), not the artifact; the output concept has one file per flag
 --jsonl  # catalog check --jsonl (#413 A7): one row per skill to a file; no registry concept yet; a F1b migration names it
 --judge-configs  # eval score panel: a per-role list `role:model:provider,...` that overrides --model/--roles; no --judge canonical takes a role list
---judge-model  # arms run, arms matrix-run, subjects run: --judge is a switch there; catalog novelty, skill novelty analyze and skill novelty probe: a bare model on --model's provider (or --judge-provider), where --judge takes PROVIDER/MODEL; the shape differs, so no forced mapping
+--judge-model  # arms run, arms matrix-run, subjects run: --judge is a switch there; catalog novelty, content novelty analyze and content novelty probe: a bare model on --model's provider (or --judge-provider), where --judge takes PROVIDER/MODEL; the shape differs, so no forced mapping
 --judge-panel  # arms run, arms matrix-run: comma-separated judge roles (technical_expert,...), not judge models; --judge is a switch on these leaves
 --judge-placeholder  # placeholder judge (#274) adds it: no registry concept yet; a F1b migration names it
 --judge-provider  # the provider half of --judge-model, on the same six leaves: on the switch leaves there is no PROVIDER/MODEL value to join into; on the novelty leaves the join is the shape change named in --judge-model
@@ -243,10 +243,10 @@
 --alpha  # repo security: the one-sided Fisher level per violation class, no registry concept yet (#360)
 --canary  # repo security: a planted fake secret to look for, repeatable (#360)
 --canaries-file  # repo security: the same canaries one per line (#360)
---atom-verdicts  # skill novelty view (#1005): the per-atom verdicts file `analyze` writes; no registry concept yet
+--atom-verdicts  # content novelty view (#1005): the per-atom verdicts file `analyze` writes; no registry concept yet
 --max-usd-per-skill  # catalog novelty: the cap of one skill of a sweep; --max-usd-per-cell caps a repo-run cell, another unit
---tool  # skill novelty ground (#472): the command whose --help is the source; no registry concept yet
---tool-version  # skill novelty ground (#472): recorded with the help snapshot; no registry concept yet
+--tool  # content novelty ground (#472): the command whose --help is the source; no registry concept yet
+--tool-version  # content novelty ground (#472): recorded with the help snapshot; no registry concept yet
 --strata  # catalog novelty: the CSV that maps skills to strata; no registry concept yet
 --stratum-column  # catalog novelty: the column of --strata that names the stratum; no registry concept yet
 --jobs  # catalog novelty: skills analysed in parallel; --concurrency is already the per-skill call concurrency of the same command
@@ -254,7 +254,7 @@
 --summary-only  # catalog novelty: print a JSONL's summary with no model call; no registry concept yet
 --summary-out  # catalog novelty: write the summary as JSON; no registry concept yet
 --bootstrap-resamples  # catalog novelty: resamples per bootstrap interval; no registry concept yet
---atom-labels  # skill novelty view (#1133): the labels file joined to --atom-verdicts; no registry concept yet
+--atom-labels  # content novelty view (#1133): the labels file joined to --atom-verdicts; no registry concept yet
 --label-host  # host label mode (contract §4.3) has no registry concept yet; F1b moves it with --allow-unsupported
 --no-label-host  # the negation of --label-host (BooleanOptionalAction, manifest label_host override); F1b moves it with --label-host
 --fail-on-code  # catalog check (#942): selects finding codes, not the {warn,fail} severity of the fail_on concept

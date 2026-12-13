@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""`--cache-dir` of `skill shorten` and `skill novelty analyze` is checked before any paid call (#701)."""
+"""`--cache-dir` of `content shorten` and `content novelty analyze` is checked before any paid call (#701)."""
 
 from __future__ import annotations
 
@@ -206,7 +206,7 @@ def test_shorten_refuses_a_cache_dir_that_is_a_file_before_any_call(tmp_path, mo
     cache.write_text("x", encoding="utf-8")
     _never_called(monkeypatch)
     args = build_parser().parse_args([
-        "skill", "shorten", "--artifact", f"text:{tmp_path / 'rows.md'}",
+        "content", "shorten", "--artifact", f"text:{tmp_path / 'rows.md'}",
         "--atoms", str(tmp_path / "atoms.json"), "--model", "o", "--cache-dir", str(cache),
         *(["--max-usd", "0.05"] if capped else [])])
     with refusal() as out:
@@ -222,7 +222,7 @@ def test_analyze_refuses_a_cache_dir_that_is_a_file_before_any_call(tmp_path, mo
     cache.write_text("x", encoding="utf-8")
     _never_called(monkeypatch)
     args = build_parser().parse_args([
-        "skill", "novelty", "analyze", "--artifact", f"text:{tmp_path / 'rows.md'}",
+        "content", "novelty", "analyze", "--artifact", f"text:{tmp_path / 'rows.md'}",
         "--model", "o", "--cache-dir", str(cache), "--max-usd", "0.05",
         "--out-dir", str(tmp_path / "out")])
     with refusal() as out:
@@ -235,7 +235,7 @@ def test_analyze_refuses_a_cache_dir_that_is_a_file_before_any_call(tmp_path, mo
 def test_analyze_help_says_the_response_cache_is_opt_in_and_what_a_rerun_costs(capsys):
     # --cache-dir keeps retention verdicts only; the response cache is DOKIMI_RESPONSE_CACHE, opt-in.
     with pytest.raises(SystemExit):
-        build_parser().parse_args(["skill", "novelty", "analyze", "--help"])
+        build_parser().parse_args(["content", "novelty", "analyze", "--help"])
     text = " ".join(capsys.readouterr().out.split())
     assert "DOKIMI_RESPONSE_CACHE" in text and "opt-in" in text
     assert "pays again for every model call except memoized retention adjudications" in text
@@ -243,13 +243,13 @@ def test_analyze_help_says_the_response_cache_is_opt_in_and_what_a_rerun_costs(c
 
 def test_shorten_help_says_a_rerun_pays_again_for_its_retention_calls_only(capsys):
     with pytest.raises(SystemExit):
-        build_parser().parse_args(["skill", "shorten", "--help"])
+        build_parser().parse_args(["content", "shorten", "--help"])
     text = " ".join(capsys.readouterr().out.split())
     assert "pays again for retention adjudications missing from the memo" in text
     assert "pays again for the answer" not in text
 
 
-@pytest.mark.parametrize("argv", [["skill", "novelty", "atoms"], ["skill", "novelty", "probe", "--atoms", "a.json"]])
+@pytest.mark.parametrize("argv", [["content", "novelty", "atoms"], ["content", "novelty", "probe", "--atoms", "a.json"]])
 def test_cache_dir_is_refused_by_the_commands_that_never_read_it(argv, capsys):
     from dokimi.cli import build_parser
 
@@ -260,7 +260,7 @@ def test_cache_dir_is_refused_by_the_commands_that_never_read_it(argv, capsys):
     assert "--cache-dir" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("argv", [["skill", "novelty", "analyze"], ["skill", "shorten", "--atoms", "a.json"]])
+@pytest.mark.parametrize("argv", [["content", "novelty", "analyze"], ["content", "shorten", "--atoms", "a.json"]])
 def test_cache_dir_is_taken_by_the_commands_that_adjudicate_retention(argv):
     from dokimi.cli import build_parser
 

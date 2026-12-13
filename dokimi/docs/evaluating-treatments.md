@@ -201,26 +201,28 @@ your own content repository. Agent profiles under `data/agent_profiles/` and
 and how to check it loads before spending money on a run.
 
 Without `--judge` the command only generates answers (cheap, no judge calls).
-Outputs default to `results/arms/<product>.{json,md}` (ignored by git).
+Each run writes its own [run directory](run-directories.md#arms-run-and-arms-matrix-run),
+`results/<run_id>/` (ignored by git), `results/NAME/` with `--name NAME`, or `--out-dir DIR`:
+the comparison is `arms.v1.json` there, its report `arms.v1.md`, beside the run's `run.json`,
+plan and result. `--out FILE` and `--out-md FILE` also get copies, written once the run has ended.
 
-While it answers, the run keeps the questions done so far in `<out stem>.partial.json` beside
-the `--out` file, rewritten after each question and removed once the whole run is saved. A run
+While it answers, the run keeps the questions done so far in `arms.v1.partial.json` in its run
+directory, rewritten after each question and removed once the whole run is saved. A run
 that a provider stop (a usage limit or sign-in) ends keeps it next to its `terminated` artifact. A run
 killed or crashed before that save leaves it behind: an `arms.v1` file with a `partial` block
-(`questions_requested`, `questions_recorded`) and the answers paid for, none judged. It never
-replaces a file (a name that holds one, finished, left by a crashed run or taken by a run going on at the
-same time, is passed over for `<out stem>.partial2.json`),
+(`questions_requested`, `questions_recorded`) and the answers paid for, none judged,
 and reports require a finished artifact. `arms matrix-run` keeps one checkpoint
 per cell, `cells/<cell>.partial.json`.
 
 To resume an interrupted single-turn or local-tool `arms run`, rerun the command with
-`--resume-from <out stem>.partial.json`. The first attempt must have written a
+`--resume-from <run directory>/arms.v1.partial.json`; the rerun writes a run directory of its own.
+The first attempt must have written a
 checkpoint with a resume fingerprint. Keep the ordered question set, arm inputs,
 answer model, answer settings, judge context mode, and Dokimi revision identical.
 You can change `--concurrency`, the output paths, the judge, and the statistical correction.
 Supported arms include `skill-agent:`, `skill-catalog:`, `skill:`, `profile:` and
-`baseline`, including combinations and runtime plugins. For a single run, keep
-`--out` and `--out-md` outside all skill directories so saved outputs do not
+`baseline`, including combinations and runtime plugins. For a single run, keep the run
+directory, `--out` and `--out-md` outside all skill directories so saved outputs do not
 change treatment contents. The run checks bundled skill files, ignoring the skill's root
 `.git` metadata, and the effective model route. Pin the model to a
 provider snapshot when you need protection against a provider changing an alias.
@@ -250,9 +252,9 @@ python cli.py arms run --product oneTBB --questions "$QUESTIONS" \
 ```
 
 `--reps N` answers and judges the question set N times (N times the calls). Each
-repetition is a whole `arms.v1` run saved as `<out stem>.rep<k>.json` (with its
-`.rep<k>.md` report): the per-repetition files `eval headroom` reads. `--out` then holds
-an `arms_reps.v1` file pooling them, and `--out-md` its report. For each treatment arm
+repetition is a whole `arms.v1` run saved in the run directory as `arms.v1.rep<k>.json` (with its
+`arms.v1.rep<k>.md` report): the per-repetition files `eval headroom` reads. `arms_reps.v1.json`
+there pools them, and `arms_reps.v1.md` is its report; `--out` and `--out-md` get copies of those. For each treatment arm
 against `--baseline-arm` it gives:
 
 - the mean delta of every repetition, and the **noise floor**: their spread (max - min);
@@ -273,8 +275,7 @@ that repetition's own judge calls, tokens and cost.
 A pinned `--seed` is advanced by one per repetition (recorded in each run's `run_config`),
 so the repetitions are not the same sample. `--reps` above 1 is refused without `--judge`
 (nothing would be scored), while `DOKIMI_RESPONSE_CACHE` is set (every repetition would
-replay the first), and when `<out stem>.rep<k>.json` or `<md stem>.rep<k>.md` files from an
-earlier run exist (remove them or pick another `--out`). A repetition that
+replay the first). A repetition that
 stops is saved and the command exits 1 without pooling.
 
 Example Caveman plugin cell:
@@ -310,15 +311,17 @@ python cli.py arms matrix-run \
   --arm "baseline,docs,skill:<content-checkout>/skills/onetbb-quickstart" \
   --matrix-cells results/arms/matrix.json \
   --judge \
-  --out-dir results/arms/oneTBB-matrix
+  --name oneTBB-matrix
 ```
 
 `--matrix-cells` accepts JSON shaped as `{"matrix": {"cells": [...]}}`,
 `{"cells": [...]}`, or a top-level list. Each cell can use `id` or
 `name` as its identifier. A selected cell controls `model`, `provider`,
 `harness`, and `plugins`, and the run refuses unsupported plugin/harness
-combinations before calling the model. `arms matrix-run` writes one `arms.v1`
-artifact per cell, a `matrix_rollup.v1` JSON/Markdown report, and paired
+combinations before calling the model. `arms matrix-run` writes, in its
+[run directory](run-directories.md#arms-run-and-arms-matrix-run) (`results/oneTBB-matrix/`
+here), one `arms.v1` artifact per cell under `cells/`, a `matrix_rollup.v1` JSON/Markdown
+report (`matrix-rollup.json`, `--out` and `--out-md` get copies), and paired
 `plugin_delta.v1` artifacts for no-plugin/plugin cells that only differ by
 `plugin_set`.
 
