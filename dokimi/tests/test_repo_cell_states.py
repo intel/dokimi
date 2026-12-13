@@ -137,6 +137,39 @@ def test_a_forced_rerun_killed_part_way_is_settled_by_the_next_run(setup, monkey
     assert not list(batch.glob(f"_eval/*/{CELL}"))
 
 
+def test_a_crashed_forced_rerun_of_another_execution_leaves_the_cell_to_run_again(setup, monkeypatch, capsys, tmp_path):
+    """The old result was of another harness binary: the next plain run would refuse it (contract §9), so the cell
+    stays unfinished and runs on the next run, and the old cell stays out of the batch, named in the log."""
+    assert _run(setup) == 0
+    old = (_cell(setup) / "result.json").read_bytes()
+    changed = tmp_path / "changed-agent"
+    changed.write_bytes(setup["exe"].read_bytes() + b"\n# another build\n")
+    changed.chmod(0o755)
+    setup = {**setup, "exe": changed}
+    capsys.readouterr()
+    with monkeypatch.context() as mp:
+        mp.setenv("FAKE_ACTION", "silent")
+        assert _run(setup, "--force") == 5
+    aside = setup["out"] / "b1" / "_eval" / "replaced" / CELL
+    assert f"{CELL}: its earlier result, of another execution than this run's, stays in {aside}" in capsys.readouterr().out
+    assert not (_cell(setup) / "result.json").exists() and (_cell(setup) / "agent.stderr").is_file()
+    assert (aside / "result.json").read_bytes() == old
+    setup["runner"].specs.clear()
+    assert _run(setup) == 0 and _agent_runs(setup) == 1  # the plain run runs the cell, and nothing refuses the batch
+    assert (_cell(setup) / "result.json").read_bytes() != old
+    assert _run(setup) == 0 and not aside.exists()  # once the cell has its new result, the old one goes
+
+
+def test_a_cell_put_aside_outside_this_runs_plan_stays_aside(setup):
+    """This run gives it no execution to compare, even when nothing says how the old cell ran."""
+    assert _run(setup) == 0
+    aside = setup["out"] / "b1" / "_eval" / "replaced" / "fix_add__guidance-raw__m-1__r2"
+    aside.mkdir(parents=True)
+    (aside / "result.json").write_text("{}", encoding="utf-8")
+    assert _run(setup) == 0
+    assert (aside / "result.json").is_file() and not (setup["out"] / "b1" / aside.name).exists()
+
+
 def test_what_is_not_a_cell_in_the_replaced_dir_is_left_where_it_is(setup):
     assert _run(setup) == 0
     replaced = setup["out"] / "b1" / "_eval" / "replaced"

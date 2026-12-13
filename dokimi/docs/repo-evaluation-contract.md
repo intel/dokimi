@@ -2850,9 +2850,11 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   run, except that `--force` keeps it: once its file is removed, the cell runs
   on a host that meets the task's requirements. `--force` keeps a finished cell until its rerun writes
   `result.json`: meanwhile the old cell waits in `_eval/replaced/`, and a rerun that writes none (a crash, an
-  error, Ctrl-C) puts it back, so the next run reuses it unless `--force`. A run killed while a cell is aside
-  leaves it there: the next run of the batch puts it back (or drops it when the rerun's `result.json` was
-  written) before it reads any cell, and `repo report` counts the cell missing until then. An `_eval/replaced/`
+  error, Ctrl-C) puts it back when its `execution` `id` is this run's, so the next run reuses it unless `--force`.
+  An old cell of another `id` (a `--force` after the harness changed), which the next run would refuse, stays in
+  `_eval/replaced/`, named in the log, and the cell has no result until it runs again. A run killed while a cell
+  is aside leaves it there: the next run of the batch settles it the same way (it drops the old cell when the
+  rerun's `result.json` was written) before it reads any cell, and `repo report` counts the cell missing until then. An `_eval/replaced/`
   that cannot be listed refuses the run before any agent starts, as a batch directory that cannot be listed does. A `--force` run that stops part
   way (Ctrl-C, a crash, a failed cell), or a harness binary replaced while the
   batch runs, can leave finished cells of two `id`s in one arm and model; `repo

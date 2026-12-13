@@ -518,7 +518,8 @@ def run_batch(ctx: EvalContext, tasks: list[Task], arms: list[str], options: lis
     validate_tasks(tasks)
     cells = [(t, a, o, r) for t in tasks for a in arms for o in options for r in range(1, reps + 1)]
     _refuse_shared_cells(cells)
-    settle_replaced(batch_dir)  # what a killed --force run left aside, before any cell is read
+    execution_of = _plan_execution(cells, ctx.manifest.probes)
+    settle_replaced(batch_dir, execution_of, log)  # what a killed --force run left aside, before any cell is read
     check_batch_executions(batch_dir, options, {cell_name(t.id, a, o.model, r) for t, a, o, r in cells} if force else None,
                            manifest_probes=ctx.manifest.probes)
     host = probe_host(ctx, batch_dir / "_eval")
@@ -557,7 +558,7 @@ def run_batch(ctx: EvalContext, tasks: list[Task], arms: list[str], options: lis
             return
         charged, rec = 0.0, None
         try:
-            with kept_until_replaced(batch_dir / name, force):  # a rerun that writes no result keeps the old one
+            with kept_until_replaced(batch_dir / name, force, execution_of, log):  # no new result: the old one
                 rec = run_cell(ctx, task, arm, rep, batch_dir, opts, force=force, host=host, match=matches.get(task.id))
         except BatchInterrupted as exc:  # dropped, with nothing recorded: only the charge of an agent that ran
             charged = exc.charged_usd
@@ -584,6 +585,13 @@ def run_batch(ctx: EvalContext, tasks: list[Task], arms: list[str], options: lis
 
 
 KILL_RETRY_S = 2.0
+
+
+def _plan_execution(cells: list[tuple[Task, str, AgentOptions, int]],
+                    probes: dict[str, tuple[str, ...]] | None) -> Callable[[str], str | None]:
+    """The execution id this run gives a cell of its plan, by name; None for a cell outside it."""
+    plan = {cell_name(t.id, a, o.model, r): (a, o) for t, a, o, r in cells}
+    return lambda name: execution_record(plan[name][1], plan[name][0], manifest_probes=probes)["id"] if name in plan else None
 
 
 def _drop_if_halted(name: str) -> None:
