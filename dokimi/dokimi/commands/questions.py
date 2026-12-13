@@ -201,7 +201,8 @@ def _kept_reviews(out: Path, reviews_saved: int) -> int:
 def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
     from dokimi.questions.panel_reviewer import QuestionPanelReviewer, DEFAULT_REVIEWERS
 
-    reviewers = [r.strip() for r in args.reviewers.split(",") if r.strip()] if args.reviewers else DEFAULT_REVIEWERS
+    reviewers = [r.strip() for r in args.reviewers.split(",") if r.strip()] if args.reviewers else []
+    reviewers = reviewers or DEFAULT_REVIEWERS  # a list that parses empty runs the panel's defaults
     unknown = [r for r in reviewers if r not in DEFAULT_REVIEWERS]
     if unknown:
         raise InputError(f"unknown reviewers: {unknown}. Valid: {DEFAULT_REVIEWERS}")
@@ -264,8 +265,9 @@ def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
     print(f"\n✅ Full report: {output_path}")
     state.update(data={"product": args.product, "total": report.total, "summary": s},
                  artifacts={"out": str(output_path)})
-    failed = sum(vote["error"] is not None for q in report.questions for vote in q["votes"])
-    _record_question_call_results(state, failed, report.total * len(reviewers))
+    votes = [vote for q in report.questions for vote in q["votes"]]  # the calls made: one per reviewer per question
+    failed = sum(vote["error"] is not None for vote in votes)
+    _record_question_call_results(state, failed, len(votes))
 
 
 def cmd_questions_refine(args: argparse.Namespace) -> None:

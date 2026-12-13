@@ -100,3 +100,26 @@ def test_failed_calls_exit_1_in_both_output_modes(tmp_path, monkeypatch, capsys,
         assert ("model calls failed" in stderr) == (failing != "none")
         if failing != "none":
             assert f"{expected_failed} of {total_calls} model calls failed" in stderr
+
+
+@pytest.mark.parametrize("json_mode", [False, True], ids=["human", "json"])
+def test_review_counts_the_default_reviewers_when_the_list_parses_empty(tmp_path, monkeypatch, capsys, json_mode):
+    """`--reviewers ' , '` parses to no reviewer, so the panel runs its three defaults: the failed-call count is
+    the calls made (9 of 9 here), not the configured list's length (3 of 0 before)."""
+    _fake_model(monkeypatch, panel_reviewer, "all", _review)
+    out = tmp_path / "report.json"
+    argv = ["eval", "questions", "review", "--questions", _questions(tmp_path), "--product", "oneTBB",
+            "--concurrency", "1", "--out", str(out), "--reviewers", " , "]
+    if json_mode:
+        argv.append("--json")
+
+    code, stdout, stderr = _cli(monkeypatch, capsys, *argv)
+
+    total_calls = len(QUESTIONS) * len(panel_reviewer.DEFAULT_REVIEWERS)
+    assert code == 1
+    if json_mode:
+        assert json.loads(stdout)["data"]["failed_calls"] == total_calls
+    else:
+        assert f"{total_calls} of {total_calls} model calls failed" in stderr
+        assert f"→ {total_calls} LLM calls" in stdout
+        assert "Reviewers: domain_expert, user_advocate, qa_engineer" in stdout
