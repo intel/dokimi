@@ -3362,7 +3362,8 @@ python cli.py repo reach <source> --manifest <path> --model <id> [--harness clau
 
 With `--json`, stdout holds one `cli_output.v1` document: the `guidance_reach.v1` payload under `data`, or the plan
 under `data` with `--dry-run`. A scenario that errored makes it `status: failed` and exit 1. A `--format receipt` run
-writes the receipt to `artifacts.receipt` and does not print it. `--from` reads the saved probe and costs nothing.
+writes the receipt to the file `artifacts.receipt` names and prints it on stderr, not stdout. `--from` reads the
+saved probe and costs nothing.
 
 ### Scan guidance and estimate its size
 
