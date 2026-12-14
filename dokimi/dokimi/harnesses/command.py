@@ -18,6 +18,7 @@ from typing import Any
 
 from dokimi import process
 from dokimi.files import retry_writable
+from dokimi.measure import as_float
 
 from .agent_sandbox import remove_tree
 from .models import HarnessResult, OperationRecord
@@ -356,8 +357,20 @@ def _step_usage(steps: list[dict[str, Any]]) -> dict[str, Any]:
     usages = [harbor_usage(s.get("agent_result")) for s in steps if isinstance(s.get("agent_result"), dict)]
     if not usages:
         return {}
-    keys = set(usages[0]).intersection(*usages[1:])
-    return {key: sum(u[key] for u in usages) for key in keys}
+    keys = set.intersection(*(set(u) for u in usages))
+    metrics = {key: sum(u[key] for u in usages) for key in keys}
+    prices = [u["cost_usd"] for u in usages if "cost_usd" in u]
+    subtotal = as_float(sum(prices)) if prices else None
+    complete = len(prices) == len(usages) and subtotal is not None
+    if not complete:
+        metrics.pop("cost_usd", None)
+    metrics["cost_coverage"] = {
+        "source": "harbor.step_results.agent_result.cost_usd", "scope": "steps",
+        "status": "complete" if complete else "partial" if subtotal is not None else "unknown",
+        "priced_steps": len(prices), "total_steps": len(usages),
+        "known_subtotal_usd": subtotal,
+    }
+    return metrics
 
 
 def _harbor_reward(trial: dict[str, Any]) -> float | None:

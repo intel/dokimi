@@ -12,7 +12,6 @@
     "tests/test_repo_environment.py": {"lines": 1271, "rationale": "grew on main in #147 before the ratchet landed; +2 for the instructions assert of two crash tests (#103 review); split it in its own PR"}
   },
   "functions": {
-    "dokimi/commands/benchmark.py::cmd_benchmark_batch": {"complexity": 11},
     "dokimi/commands/benchmark.py::cmd_benchmark_preflight": {"complexity": 12},
     "dokimi/commands/catalog.py::cmd_catalog_trigger_set": {"complexity": 11},
     "dokimi/commands/evaluate.py::cmd_eval_judge_validity": {"complexity": 13},
@@ -28,7 +27,7 @@
     "dokimi/harnesses/benchflow.py::BenchflowHarness.run": {"complexity": 19},
     "dokimi/harnesses/benchflow.py::skill_loads": {"complexity": 12},
     "dokimi/harnesses/command.py::CommandHarness.run": {"complexity": 14, "rationale": "pre-existing when the gate was introduced"},
-    "dokimi/harnesses/docker_solver.py::DockerSolverHarness.run": {"complexity": 14},
+    "dokimi/harnesses/docker_solver.py::DockerSolverHarness.run": {"complexity": 11},
     "dokimi/harnesses/registry.py::_create": {"complexity": 17, "rationale": "pre-existing when the gate was introduced"},
     "dokimi/harnesses/skill_treatment.py::stream_stats": {"complexity": 16},
     "dokimi/harnesses/tasks.py::harbor_task_problem": {"complexity": 11},
