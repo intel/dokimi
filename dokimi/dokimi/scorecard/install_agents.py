@@ -30,6 +30,7 @@ from dokimi.repos.shell_walk import unwrap_shell
 from dokimi.repos.transcript import Transcript
 
 from . import install
+from .install_command_args import MAMBA_ROOT_OPTIONS, command_arguments
 
 _SECRET_NAME = re.compile(r"TOKEN|PASSWORD|PASSWD|AUTH|SECRET|KEY|PROXY", re.IGNORECASE)
 _CAPTURE_LIMIT = 16 * 1024 * 1024
@@ -186,7 +187,7 @@ def _golden(manifest: dict[str, Any], channel: str | None, workspace: Path, pyth
 
 
 def _option(args: list[str], *names: str) -> str | None:
-    values = [value for flag, value in install.command_arguments(args, set(names)) if flag]
+    values = [value for flag, value in command_arguments(args, set(names)) if flag]
     return values[-1] if values else None
 
 
@@ -214,7 +215,7 @@ def _conda_python(tool: str, args: list[str], roots: list[Path], cwd: Path | Non
     name = _option(args, "-n", "--name")
     if not name or Path(name).name != name or name in {".", ".."}:
         return None
-    root = _option(args, *install.MAMBA_ROOT_OPTIONS) if tool in {"mamba", "micromamba"} else None
+    root = _option(args, *MAMBA_ROOT_OPTIONS) if tool in {"mamba", "micromamba"} else None
     if root is not None:
         env_root = _session_path(root, roots, cwd)
         if env_root is None:
@@ -278,7 +279,7 @@ def _install_context(command: str, scripts: list[str], roots: list[Path]) -> tup
 
 def _pip_python(executable: str, tool: str, args: list[str], roots: list[Path],
                 cwd: Path | None, active: Path | None) -> Path | None:
-    if any(flag for flag, _ in install.command_arguments(args, _NON_INTERPRETER_TARGETS)):
+    if any(flag for flag, _ in command_arguments(args, _NON_INTERPRETER_TARGETS)):
         return None
     override = _option(args, "--python", "-p") if tool == "uv" else _option(args, "--python")
     if override is not None:

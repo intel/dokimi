@@ -32,6 +32,8 @@ from dokimi.repos.shell_split import Part, split_script
 from dokimi.repos.shell_walk import unwrap_shell
 from dokimi.repos.shell_words import ASSIGN, PIP, program_name
 
+from .install_command_args import CONDA_CHANNEL, PIP_INDEX, PIP_LINKS, command_arguments, installer_arguments
+
 BUILTIN: dict[str, dict[str, Any]] = {
     "pypi": {"kind": "pip"},
     "conda-forge": {"kind": "conda", "channel": "conda-forge"},
@@ -303,34 +305,10 @@ _PATTERNS = [  # (channel id, regex over one shell command); first match per com
     ("nuget", r"\b(nuget\s+install|dotnet\s+add\s+package|Install-Package)\b"),
     ("source", r"\b(git\s+clone|python\s+setup\.py\s+(install|develop)|pip3?\s+install\s+(-e\s+)?\.)"),
 ]
-_CONDA_CHANNEL = {"-c", "--channel"}
-_PIP_INDEX = {"-i", "--index-url", "--extra-index-url", "--index", "--default-index"}
-_PIP_LINKS = {"-f", "--find-links"}
 _PIP_INDEX_ENV = {"PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_NO_INDEX", "PIP_FIND_LINKS"}
 _UV_INDEX_ENV = {"UV_INDEX_URL", "UV_DEFAULT_INDEX", "UV_EXTRA_INDEX_URL", "UV_INDEX", "UV_NO_INDEX", "UV_FIND_LINKS"}
 INDEX_ENV = frozenset(_PIP_INDEX_ENV | _UV_INDEX_ENV)
 _CONDA_MANAGERS = {"conda", "mamba", "micromamba"}
-MAMBA_ROOT_OPTIONS = {"-r", "--root-prefix"}
-_CONDA_VALUES = _CONDA_CHANNEL | {"-n", "--name", "-p", "--prefix", "-f", "--file", "--platform",
-                                  "--solver", "--repodata-fn"}
-_PIP_VALUES = _PIP_INDEX | _PIP_LINKS | {"--prefix", "--python", "--target", "-t", "--root",
-    "-r", "--requirement", "-c", "--constraint", "-e", "--editable", "--platform",
-    "--python-version", "--abi", "--implementation", "--src", "--cache-dir", "--log", "--proxy", "--retries",
-    "--timeout", "--cert", "--client-cert", "--trusted-host", "--config-settings", "-C", "--group", "--report",
-    "--upgrade-strategy", "--progress-bar", "--keyring-provider", "--no-binary", "--only-binary", "--exists-action",
-    "--use-feature", "--use-deprecated", "--build-constraint", "--root-user-action", "--requirements-from-script",
-    "--refresh-package", "--uploaded-prior-to", "--resume-retries"}
-_UV_VALUES = _PIP_VALUES | {"-p", "--requirements", "--constraints", "-b", "--build-constraints",
-    "--overrides", "--excludes", "--extra", "--python-platform", "--torch-backend", "--index-strategy",
-    "-P", "--upgrade-package", "--upgrade-group", "--resolution", "--prerelease", "--fork-strategy",
-    "--exclude-newer", "--exclude-newer-package", "--no-sources-package", "--reinstall-package",
-    "--link-mode", "--config-setting", "--config-settings-package", "--no-build-isolation-package",
-    "--color", "--allow-insecure-host", "--directory", "--project", "--config-file",
-    "-m", "--marker", "--optional", "--bounds", "--rev", "--tag", "--branch", "--package", "--script",
-    "--no-install-package", "--no-build-package", "--no-binary-package"}
-_POETRY_VALUES = {"-C", "--directory", "-P", "--project", "-G", "--group", "-E", "--extras", "-s", "--source",
-                  "--python", "--platform"}
-_PIPX_VALUES = {"--python", "--pip-args", "--index-url", "--suffix", "--backend"}
 _PACKAGE_PREFIX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 _UNKNOWN_CHANNEL = ""  # a product install with no attributable channel still supersedes earlier installs
 
@@ -382,27 +360,6 @@ def _classify_words(words: list[str]) -> str | None:
         return "pypi"
     cmd = " ".join(words)
     return next((cid for cid, rx in _PATTERNS if re.match(rx, cmd, re.I)), None)
-
-
-def command_arguments(words: list[str], value_flags: set[str]) -> list[tuple[str, str]]:
-    """Positional words (empty flag) and the values of options we recognize."""
-    return [(flag, value) for flag, value in _arguments(words, value_flags) if value is not None]
-
-
-def _arguments(words: list[str], value_flags: set[str]) -> Iterator[tuple[str, str | None]]:
-    """Positional words, options with values, and flags with no value."""
-    rest = iter(words)
-    for word in rest:
-        if word == "--":
-            yield from (("", remaining) for remaining in rest)
-            return
-        flag, eq, value = word.partition("=")
-        if not eq and len(flag) > 2 and flag[:2] in value_flags:
-            flag, eq, value = flag[:2], "=", flag[2:]
-        if flag in value_flags:
-            yield flag, value if eq else next(rest, "")
-        else:
-            yield (flag, None) if word.startswith("-") else ("", word)
 
 
 def _package_name(name: str) -> str:
@@ -491,7 +448,7 @@ def _package_channel(channel: str, selected: list[str], explicit: list[str], man
 
 
 def _pip_indexes(args: list[tuple[str, str]], variables: dict[str, str | None], program: str) -> list[str]:
-    values = [value for flag, value in args if flag in _PIP_INDEX]
+    values = [value for flag, value in args if flag in PIP_INDEX]
     prefix = "UV" if program == "uv" else "PIP"
     flags = {flag for flag, _ in args}
     default_index = next((name for name in ("UV_DEFAULT_INDEX", "UV_INDEX_URL") if name in variables), "UV_DEFAULT_INDEX")
@@ -503,7 +460,7 @@ def _pip_indexes(args: list[tuple[str, str]], variables: dict[str, str | None], 
         if name in variables and not flags & overriding_flags:
             value = variables[name]
             values.extend(value.split() if value is not None else [_UNKNOWN_CHANNEL])
-    if flags & _PIP_LINKS or variables.get(f"{prefix}_FIND_LINKS", "") != "":
+    if flags & PIP_LINKS or variables.get(f"{prefix}_FIND_LINKS", "") != "":
         values.append(_UNKNOWN_CHANNEL)
     return values
 
@@ -512,33 +469,14 @@ def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any
                          variables: dict[str, str | None]) -> str | None:
     conda = channel == "conda-default"
     program = words[0]
-    options = _CONDA_VALUES if conda else {"uv": _UV_VALUES, "poetry": _POETRY_VALUES,
-                                            "pipx": _PIPX_VALUES}.get(program, _PIP_VALUES)
-    if program in {"mamba", "micromamba"}:
-        options = options | MAMBA_ROOT_OPTIONS
-    parsed = list(_arguments(words[1:], options))
-    verb = next((value for flag, value in parsed if not flag), None)
-    if program == "uv" and verb == "add":
-        # These switches take values for uv pip install, but are boolean for uv add.
-        parsed = list(_arguments(words[1:], options - {"--editable", "--no-binary"}))
-    flags = {flag for flag, value in parsed if value is None}
-    previews = {"conda-default": {"-d", "--download-only"}, "uv": {"--no-sync"}, "poetry": {"--lock"}}
-    no_install = {"-h", "--help", "--dry-run", "--version"} | previews.get(channel if conda else program, set())
-    if flags & no_install or ("--only-deps" in flags and PIP.fullmatch(program)):
+    arguments = installer_arguments(program, words[1:], conda=conda)
+    if arguments is None:
         return None
-    positional = [value for flag, value in parsed if not flag and value is not None]
-    verbs = {"install", "create"} if conda else {"add"} if program in {"uv", "poetry"} else {"install"}
-    if program == "uv" and positional[:1] == ["pip"]:
-        positional, verbs = positional[1:], {"install"}
-    if not positional or positional[0] not in verbs:
-        return None
+    operands, args, flags = arguments
     if program == "poetry" or "--isolated" in flags:
         variables = {}
-    if program == "poetry" and any(flag in {"-s", "--source"} for flag, _ in parsed):
-        return _UNKNOWN_CHANNEL if any(_target_package(value, names) for value in positional[1:]) else None
-    operands = positional[1:]
-    args = [(flag, value) for flag, value in parsed if flag and value is not None]
-    source_flags = _CONDA_CHANNEL if conda else _PIP_INDEX
+    if program == "poetry" and any(flag in {"-s", "--source"} for flag, _ in args):
+        return _UNKNOWN_CHANNEL if any(_target_package(value, names) for value in operands) else None
     sources = [*operands, *(value for flag, value in args if flag in {"-e", "--editable"})]
     if not conda and names is not None and any(_linked_source(value, names) for value in sources):
         return "source"
@@ -547,7 +485,7 @@ def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any
         return None
     if not conda and ("--no-index" in flags or _pip_no_index(variables, program)):
         return _UNKNOWN_CHANNEL
-    explicit = [value for flag, value in args if flag in source_flags] if conda else _pip_indexes(args, variables, program)
+    explicit = [value for flag, value in args if flag in CONDA_CHANNEL] if conda else _pip_indexes(args, variables, program)
     return _package_channel(channel, selected, explicit, manifest)
 
 
