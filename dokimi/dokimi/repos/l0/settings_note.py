@@ -63,3 +63,9 @@ def open_settings_note(scan_config: object) -> str | None:
     if not parts:
         return None
     return f"unresolved and settled by a scan.toml setting that is off: {', '.join(parts)}"
+
+
+def settings_summary(scan_config: object) -> dict[str, str]:
+    """Both lines as ``summary`` facts of the check row, which ``report summary`` lists in full (#1858, #1874)."""
+    notes = {"settings": applied_settings_note(scan_config), "settings_off": open_settings_note(scan_config)}
+    return {key: note.split(": ", 1)[1] for key, note in notes.items() if note}
