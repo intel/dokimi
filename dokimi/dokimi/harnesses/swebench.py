@@ -294,8 +294,9 @@ def _build(row: dict[str, Any], root: Path, *, patch: str | None,
 
 
 def load_swebench(path: Path, root: Path, ids: Iterable[str] | None = None, *,
-                  namespace: str = "swebench") -> list[TaskSpec]:
-    """Stage the rows of *path* named in *ids* (every row when ``None``) under *root*."""
+                  namespace: str = "swebench", write: bool = True) -> list[TaskSpec]:
+    """Stage the rows of *path* named in *ids* (every row when ``None``) under *root*; with ``write`` False,
+    check them and return their tasks without writing anything."""
     rows = read_instances(path)
     counts = Counter(str(r["instance_id"]) for r in rows if "instance_id" in r)
     dups = sorted(i for i, n in counts.items() if n > 1)
@@ -312,6 +313,6 @@ def load_swebench(path: Path, root: Path, ids: Iterable[str] | None = None, *,
         selected = [by_id[i] for i in wanted]
     # Every row is checked before any is written: a bad row late in the file stages nothing.
     built = [_build(r, root, patch=None, namespace=namespace) for r in selected]
-    for task, files in built:
+    for task, files in built if write else ():
         _write(task.path, files)
     return [task for task, _ in built]

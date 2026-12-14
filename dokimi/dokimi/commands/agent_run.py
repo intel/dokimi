@@ -18,6 +18,7 @@ from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.files import InputError
 
 if TYPE_CHECKING:
+    from dokimi.agent_run.runner import Run
     from dokimi.harnesses.tasks import TaskSpec
 
 
@@ -44,9 +45,12 @@ def _live_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return {"spent_usd": round(spent, 6), "calls": calls, "priced": priced_calls == calls if calls else None}
 
 
+AGENT_RUN_FILE = "agent-run.json"
+
+
 def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
     live = kind == "agent run"
-    path = args.out_dir / "agent-run.json" if live else args.out
+    path = args.out_dir / AGENT_RUN_FILE if live else args.out
     data = {**data, "generated_at": datetime.now(UTC).isoformat()}
     payload = save_artifact("agent_run", data, path) if path else stamp("agent_run", data)
     rows = payload["sessions"]
@@ -90,6 +94,32 @@ def _load_tasks(path: Path) -> list[TaskSpec]:
 
 
 def _run(args: argparse.Namespace) -> None:
+    """``agent run`` in its run directory, ``--out-dir`` (docs/run-directories.md): the plan, a result.v1 status per
+    session as it ends, agent-run.json beside the sessions; checked before any session runs."""
+    from dataclasses import replace
+
+    from dokimi.commands.harness_rundir import checked_dir, open_dir
+    from dokimi.runs.harness_plan import agent_plan, record_session
+
+    run = _prepared(args)
+    run.validate()
+    home = checked_dir(args.out_dir, [])
+    with open_dir(home) as directory:
+        directory.write_plan(agent_plan({task.name: task.path for task in run.tasks},
+                                        [(agent.name, agent.model) for agent in run.agents],
+                                        None if run.helpers is None else {h.name: h.root for h in run.helpers},
+                                        repeats=run.repeats, route=_route(run)))
+        directory.add_artifact("agent_run", home / AGENT_RUN_FILE)
+        run = replace(run, output_made=True, on_session=lambda row: record_session(directory, row))
+        _publish(args, run.execute(), "agent run")
+
+
+def _route(run: Run) -> tuple[str, ...]:
+    """What the sessions run under beyond the agent and model: the mode and the model route."""
+    return run.mode, run.route.name, run.route.endpoint or "", run.route.key_env or ""
+
+
+def _prepared(args: argparse.Namespace) -> Run:
     from dokimi.agent_run.adapters import Route
     from dokimi.agent_run.helpers import Helper
     from dokimi.agent_run.runner import Agent, Run
@@ -102,9 +132,8 @@ def _run(args: argparse.Namespace) -> None:
     if args.helper and args.arms != "base,assets":
         raise InputError("--helper needs --arms base,assets")
     helpers = tuple(Helper(name, Path(directory).resolve()) for name, directory in (args.helper or []))
-    run = Run(tasks, agents, route, args.mode, args.reps, args.out_dir.resolve(),
-              helpers=helpers if args.arms == "base,assets" else None)
-    _publish(args, run.execute(), "agent run")
+    return Run(tasks, agents, route, args.mode, args.reps, args.out_dir.resolve(),
+               helpers=helpers if args.arms == "base,assets" else None)
 
 
 def _replay(args: argparse.Namespace) -> None:
@@ -149,7 +178,8 @@ def register(sub, positive_int) -> None:
     cli_flags.add(run, "coding_agent", "--endpoint", help="Model API base URL for host mode")
     cli_flags.add(run, "coding_agent", "--key-env",
                   help="Environment variable holding the host route credential (default for LiteLLM: LITELLM_KEY)")
-    cli_flags.add(run, "output", "--out-dir", type=Path, required=True, help="New directory for transcripts and results")
+    cli_flags.add(run, "output", "--out-dir", type=Path, required=True, help="Run directory: new or empty, it gets run.json, the plan, the result, "
+                  "the transcripts and agent-run.json (docs/run-directories.md)")
     cli_flags.add(run, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
     run.set_defaults(func=_run, emits_cli_output=True, cli_kind="agent run")
     offline = leaves.add_parser("replay", help="Re-score an archived pilot without model calls",

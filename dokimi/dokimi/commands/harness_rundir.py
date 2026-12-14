@@ -1,0 +1,65 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""``tasks run``, ``agent run`` and ``explore run`` in a run directory (#94 R2, R-14; docs/run-directories.md).
+
+With ``--out-dir DIR`` the run directory is ``DIR`` (:func:`dokimi.runs.rundir.open_run`): it holds
+``run.json``, the plan (:mod:`dokimi.runs.harness_plan`), a ``result.v1`` status per cell as it ends, and the
+files the leaf writes there today (each cell's own directory, its JSON artifact and report), its artifact
+listed in ``run.json``. ``--out`` and ``--out-md`` get copies once the run has ended. :func:`checked_dir` checks
+the directory and the copies before any cell runs.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from dokimi.files import InputError
+
+if TYPE_CHECKING:
+    from dokimi.runs.rundir import RunDir
+
+#: The files a run directory keeps of its own, whatever the leaf.
+_RUN_FILES = ("run.json", "plan.v1.json", "result.v1.json")
+
+
+def checked_dir(out_dir: str | Path, copies: list[tuple[str, str | Path | None]]) -> Path:
+    """The run directory ``out_dir``, checked before any cell runs and making nothing: a directory that holds
+    files or cannot be made, and a copy (``(flag, path)``, ``None`` not given) that is in a run directory, would
+    hold this one or cannot be written, are an :class:`InputError` (exit 2), as ``arms run`` refuses them."""
+    from dokimi.commands.arms_rundir import _refuse_unwritable, checked_home
+    from dokimi.runs.rundir import refuse_copies
+
+    home = checked_home(None, str(out_dir))
+    refuse_copies(home, copies)
+    for _flag, path in copies:
+        if path is not None:
+            _refuse_unwritable(Path(path))
+    return home
+
+
+def refuse_own_names(home: Path, kind: str, names: Iterable[str], own: tuple[str, ...]) -> None:
+    """Refuse a ``kind`` (a task) whose directory in the run directory ``home`` would be one of the run's own files
+    (``run.json``, the plan, the result, the leaf's ``own`` files): one would replace the other."""
+    taken = sorted(set(names) & {*_RUN_FILES, *own})
+    if taken:
+        raise InputError(f"{kind} {', '.join(taken)}: its directory in run directory {home} would be a file of the "
+                         "run's own; rename it (docs/run-directories.md)")
+
+
+def open_dir(home: Path) -> RunDir:
+    """Open the run directory :func:`checked_dir` checked."""
+    from dokimi.runs.rundir import open_run
+    from dokimi.runs.scan import runs_root
+
+    return open_run(runs_root().path, out_dir=home)
+
+
+def copy_out(src: Path, dst: str | Path | None) -> None:
+    """Copy a file of the ended run to ``dst`` (``None``: no copy), as ``arms run`` copies its comparison; an
+    :class:`InputError` (exit 2) names a ``dst`` that cannot be written, and the run stays recorded."""
+    from dokimi.commands.arms_rundir import _copy
+
+    _copy(src, None if dst is None else Path(dst))

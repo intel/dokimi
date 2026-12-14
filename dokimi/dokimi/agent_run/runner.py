@@ -13,7 +13,8 @@ import shutil
 import sys
 import tempfile
 import time
-from dataclasses import dataclass, replace
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +66,10 @@ class Run:
     output: Path
     runner: process.Runner = process.run
     helpers: tuple[Helper, ...] | None = None
+    # Called with each session's row once it ends, so a caller keeps the verdicts of a run that stops.
+    on_session: Callable[[dict[str, Any]], None] = field(default=lambda row: None, repr=False)
+    # The caller made ``output`` (a run directory, docs/run-directories.md): it is not made here.
+    output_made: bool = False
 
     def execute(self, *, cells: tuple[SessionCell, ...] | None = None) -> dict[str, Any]:
         if not self.helpers:
@@ -83,13 +88,16 @@ class Run:
             raise InputError("selected sessions must be distinct cells in the run plan")
         cells = selected if selected is not None else itertools.product(tasks, self.agents, range(1, self.repeats + 1), arms)
         try:
-            self.output.mkdir(parents=True, exist_ok=False)
+            if not self.output_made:
+                self.output.mkdir(parents=True, exist_ok=False)
         except FileExistsError as exc:
             raise InputError(f"output directory already exists: {self.output}") from exc
         controls = check_controls(self.tasks, "host" if self.mode == "host" else "docker", runner=self.runner)
         control_rows = {row["task"]: row for row in controls["tasks"]}
-        rows = [self.session(tasks[task], agent, rep, adapters.get(agent.name), index, control_rows[task], arms[arm])
-                for index, (task, agent, rep, arm) in enumerate(cells, 1)]
+        rows = []
+        for index, (task, agent, rep, arm) in enumerate(cells, 1):
+            rows.append(self.session(tasks[task], agent, rep, adapters.get(agent.name), index, control_rows[task], arms[arm]))
+            self.on_session(rows[-1])
         result = {"mode": self.mode, "repeats": self.repeats, "sessions": rows,
                   "usage": usage_summary(rows, self.repeats) if selected is None else [], "controls": controls}
         if self.helpers is not None and selected is None:
