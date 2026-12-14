@@ -21,6 +21,10 @@ A cell is a run directory under the batch directory:
   (:mod:`.host`) is not run: its directory holds only ``unsupported.json``
   with the reason, and it is neither failed nor missing. A later run on a host
   that meets them runs it.
+- a cell such a task has when the host probe itself failed is not run either:
+  ``probe_failed.json`` with the reason joins what an earlier run left in its
+  directory. It is no verdict on the host, so not unsupported, and not missing;
+  a later run whose probe works removes it.
 
 The agent must reach its model. The contract gives it one route, a proxy that
 allows only the harness profile's ``egress`` hosts; until that proxy exists a

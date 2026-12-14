@@ -263,9 +263,18 @@ def refuse_mixed_executions(cells: list[dict[str, Any]], where: str) -> None:
                                 "--reps, so every cell has one execution, or use another --name")
 
 
-def load_unsupported(batch_dir: Path, marker: str = UNSUPPORTED_FILE) -> list[dict[str, Any]]:
-    """Cells the runner did not run on a host that missed their task's ``host`` requirements (with
-    ``marker=PROBE_FAILED_FILE``: on a host whose probe failed)."""
+def load_unsupported(batch_dir: Path) -> list[dict[str, Any]]:
+    """Cells the runner did not run on a host that missed their task's ``host`` requirements."""
+    return _marked_cells(batch_dir, UNSUPPORTED_FILE)
+
+
+def load_probe_failed(batch_dir: Path) -> list[dict[str, Any]]:
+    """Cells the runner did not run because the host probe failed for their task's ``host`` requirements."""
+    return _marked_cells(batch_dir, PROBE_FAILED_FILE)
+
+
+def _marked_cells(batch_dir: Path, marker: str) -> list[dict[str, Any]]:
+    """The unfinished cells whose directory holds the runner's ``marker`` file, with what it records."""
     out = []
     for path in _cell_files(batch_dir, marker):
         if (path.parent / "result.json").is_file():
@@ -400,7 +409,7 @@ def summarize(batch_dir: Path) -> dict[str, Any]:
             rows.append(row)
     return {"batch": str(batch_dir), "cells": len(cells), "missing": missing, "rows": rows,
             "unsupported": load_unsupported(batch_dir),
-            "probe_failed": load_unsupported(batch_dir, PROBE_FAILED_FILE),
+            "probe_failed": load_probe_failed(batch_dir),
             "total_cost_usd": round(sum(r["agent"]["cost_usd"] or 0 for r in cells), 6),
             "unproxied_network": sorted({str(r["agent"].get("network")) for r in cells} - {"none"}),
             "model_mismatch": model_mismatch(cells)}
@@ -441,9 +450,8 @@ def format_report(summary: dict[str, Any]) -> str:
         shown = summary["missing"][:10]
         lines.append("missing (no result.json; rerun the batch): " + ", ".join(shown)
                      + (f" and {len(summary['missing']) - len(shown)} more" if len(summary["missing"]) > 10 else ""))
-    lines += _unsupported_lines(summary.get("unsupported", []))
-    lines += _unsupported_lines(summary.get("probe_failed", []),
-                                "probe failed (not run; rerun on a host whose probe works)")
+    lines += _not_run_lines(summary.get("unsupported", []), "unsupported (not run, not failed)")
+    lines += _not_run_lines(summary.get("probe_failed", []), "probe failed (not run; rerun on a host whose probe works)")
     if summary["unproxied_network"]:
         lines.append("warning: agents ran with network " + ", ".join(summary["unproxied_network"])
                      + " instead of the egress proxy (not implemented); their commands could reach any host")
@@ -570,7 +578,7 @@ def _one_line(text: Any, width: int) -> str:
     return flat if len(flat) <= width else flat[:width - 3] + "..."
 
 
-def _unsupported_lines(cells: list[dict[str, Any]], label: str = "unsupported (not run, not failed)") -> list[str]:
+def _not_run_lines(cells: list[dict[str, Any]], label: str) -> list[str]:
     by_task: dict[tuple[str, str], int] = defaultdict(int)
     for u in cells:
         by_task[(str(u["task"]), str(u["reason"]))] += 1
