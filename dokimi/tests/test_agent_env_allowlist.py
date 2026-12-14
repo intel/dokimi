@@ -17,6 +17,7 @@ import json
 import pytest
 
 from dokimi.harnesses.agent_sandbox import AgentWorkspace, agent_env, denied_env_names, operator_source_env
+from dokimi.repos import agent_env as allowlist
 from dokimi.repos.agent_env import add_harness_env
 from dokimi.repos.harness_profile import builtin_profiles, load_profile
 
@@ -140,3 +141,10 @@ def test_repo_run_claude_code_lacks_what_tasks_run_passes():
     assert claude - TASKS_RUN == {"HOME", "SYSTEMROOT"}
     assert len(TASKS_RUN - claude) == 55
     assert {"CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "AWS_ACCESS_KEY_ID"} <= TASKS_RUN - claude
+
+
+def test_a_name_the_profile_forwards_is_not_listed_again_for_the_sandbox():
+    """Moving a name into the claude-code profile's env_allow must take it out of the sandbox's own list."""
+    profile = set(load_profile("claude-code").env_allow)
+    assert not allowlist._SANDBOX_ONLY & profile
+    assert allowlist._SANDBOX_SKIPS <= profile
