@@ -72,7 +72,7 @@ def _verdict(data: dict[str, Any]) -> str | None:
     if "INCONCLUSIVE" in statuses or data["not_run"]:
         return None
     if choice is not None:
-        return "pass" if choice["scored"] else None
+        return "pass" if choice["scored"] == choice["runs"] and choice["scored"] else None
     return "pass" if "PASS" in statuses else None
 
 

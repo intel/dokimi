@@ -776,6 +776,25 @@ def test_cli_choice_verdict_requires_evidence(
     assert bool(calls) == (os_name == "linux")
 
 
+@pytest.mark.parametrize(("channel", "code", "verdict"), [("pypi", 3, None), ("conda-default", 1, "fail")])
+def test_cli_mixed_choice_evidence_preserves_failure_precedence(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    channel: str, code: int, verdict: str | None,
+) -> None:
+    def run_session(manifest, session, *args):
+        status = "SCORED" if session.repeat == 1 else "INCONCLUSIVE"
+        return {"agent": session.agent, "model": session.model, "repeat": session.repeat,
+                "requested_channel": session.channel, "status": status, "channel": channel}
+
+    monkeypatch.setattr(install_agents, "run_session", run_session)
+    flags = ["--choice", "--agent", "claude-code=m", "--out-dir", str(tmp_path / "o"), "--skip-coverage", "--json"]
+    assert run_cli(monkeypatch, tmp_path, [], *flags) == (code, [])
+    envelope = json.loads(capsys.readouterr().out)
+    assert envelope["verdict"] == verdict
+    assert envelope["status"] == ("partial" if code == 3 else "complete")
+    assert envelope["data"]["choice"]["scored"] == 1
+
+
 def test_cli_fixed_channel_not_run_is_inconclusive(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setitem(M["agent_choice"], "os", ["windows"])
     flags = ["--fixed-channel", "pypi", "--agent", "claude-code=m", "--out-dir", str(tmp_path / "o"),
