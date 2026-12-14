@@ -143,6 +143,12 @@ def _print(data: dict[str, Any]) -> None:
     planned = [r for r in (data.get("choice_runs") or []) + data["fixed_channel"] if r["status"] == "PLANNED"]
     if planned:
         print(f"Planned agent sessions: {len(planned)}")
+    for row in data["fixed_channel"]:
+        if row["status"] == "PLANNED":
+            continue
+        reason = f" ({row['reason']})" if row.get("reason") else ""
+        print(f"{row['status']:12} {row['agent']}={row['model']} [{row['requested_channel']}]"
+              f" repeat {row['repeat']}{reason}")
     if data.get("choice"):
         choice = data["choice"]
         shares = ", ".join(f"{k} {v['n']}/{choice['scored']}" for k, v in choice["distribution"].items())

@@ -489,3 +489,27 @@ def test_cli_validates_paid_inputs_before_installing(
         flags += ["--key-env", "not-a-variable"]
     assert run_cli(monkeypatch, tmp_path, [row("PASS")] * 2, *flags) == (2, [])
     assert not out.exists()
+
+
+@pytest.mark.parametrize(("status", "reason", "code"), [
+    ("FAIL", "expected pypi", 1),
+    ("INCONCLUSIVE", "agent unavailable", 3),
+    ("PASS", None, 0),
+])
+def test_cli_prints_completed_fixed_channel_results(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    status: str, reason: str | None, code: int,
+) -> None:
+    def run_session(manifest, session, *args):
+        return {"agent": session.agent, "model": session.model, "repeat": session.repeat,
+                "requested_channel": session.channel, "status": status, "reason": reason}
+
+    monkeypatch.setattr(install_agents, "run_session", run_session)
+    flags = ["--fixed-channel", "pypi", "--agent", "claude-code=m", "--out-dir", str(tmp_path / "o"),
+             "--skip-coverage"]
+    assert run_cli(monkeypatch, tmp_path, [], *flags) == (code, [])
+    expected = f"{status:12} claude-code=m [pypi]"
+    suffix = f" ({reason})" if reason else ""
+    assert capsys.readouterr().out.splitlines() == [
+        f"{expected} repeat 1{suffix}", f"{expected} repeat 2{suffix}",
+    ]
