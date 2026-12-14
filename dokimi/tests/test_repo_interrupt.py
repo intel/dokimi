@@ -152,9 +152,9 @@ def test_an_error_in_a_cell_cancels_the_cells_not_started(monkeypatch):
 
     class Pool(runner_mod.ThreadPoolExecutor):
         def shutdown(self, wait=True, *, cancel_futures=False):
-            if cancel_futures:
-                cancelled.set()
             super().shutdown(wait=wait, cancel_futures=cancel_futures)
+            if cancel_futures:  # after the queue is drained: cell 1 goes on only once nothing is left to take
+                cancelled.set()
 
     def one(cell):
         ran.append(cell)
