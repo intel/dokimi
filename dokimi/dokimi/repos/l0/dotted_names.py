@@ -1,0 +1,63 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""The claim of a backticked dotted name ``pkg.sub.name`` whose first segment is a package of the tree (#1922), contract §8."""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING
+
+from .identifier_claims import call_head, identifier_verdict
+
+if TYPE_CHECKING:
+    from .core import Scan
+
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _walk(scan: Scan, segs: list[str]) -> tuple[int, str, str | None]:
+    """Where the module part of ``segs`` ends: the number of segments the tree holds as modules, the file of the last one, and the package directory it is (``None`` for a module).
+
+    The first segment is a package or module of the tree. Each next one is a subpackage (``<dir>/<seg>/__init__.py``) or a module
+    (``<dir>/<seg>.py``) while the current one is a package; the walk stops at the first segment that is neither.
+    """
+    first = segs[0]
+    pkg: str | None = first if scan.is_file(f"{first}/__init__.py") else None
+    where = f"{first}/__init__.py" if pkg else f"{first}.py"
+    n = 1
+    while pkg is not None and n < len(segs):
+        seg = segs[n]
+        if scan.is_file(f"{pkg}/{seg}/__init__.py"):
+            pkg, where = f"{pkg}/{seg}", f"{pkg}/{seg}/__init__.py"
+        elif scan.is_file(f"{pkg}/{seg}.py"):
+            pkg, where = None, f"{pkg}/{seg}.py"
+        else:
+            break
+        n += 1
+    return n, where, pkg
+
+
+def check(scan: Scan, file: str, line: int, span: str, ctx: str) -> bool:
+    """Claim ``span`` when it is a dotted name of Python names that starts with a package or module of the tree; ``False`` when it is not.
+
+    A trailing argument list is dropped first. The module part is resolved against the tree and a segment that is no module and
+    no word of the tree is a module part it lacks (``fail``); the last segment is checked as an identifier.
+    """
+    claim = call_head(span)
+    segs = claim.split(".")
+    if len(segs) < 2 or not all(_NAME.match(s) for s in segs):
+        return False
+    first = segs[0]
+    if not (scan.is_file(f"{first}/__init__.py") or scan.is_file(f"{first}.py")):
+        return False
+    n, where, pkg = _walk(scan, segs)
+    if n == len(segs):
+        scan.add(file, line, "identifier", claim, "ok", f"`{where}` is in the tree", ctx)
+        return True
+    if pkg is not None and n < len(segs) - 1 and segs[n] not in scan.words():
+        scan.add(file, line, "identifier", claim, "fail", f"{pkg}/{segs[n]}.py or {pkg}/{segs[n]}/__init__.py not in the tree", ctx)
+        return True
+    status, why = identifier_verdict(scan, segs[-1], segs[-1])
+    scan.add(file, line, "identifier", claim, status, why, ctx)
+    return True

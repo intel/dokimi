@@ -21,7 +21,7 @@ from ...text_spans import HEREDOC_WORD, dequote_word
 from ..project_markers import MAKEFILE_NAMES, PYTHON_MANIFESTS
 from ..shell_split import substitution_end
 from ..source import GitTree, RepoTree, SourceError
-from . import bare_names, branches, braces, generated, own_repo, workflows
+from . import bare_names, branches, braces, dotted_names, generated, own_repo, workflows
 from .config_paths import config_fail
 from .claim import Claim
 from .dependencies import PYPROJECT, declared, found_in, note_of, recorded
@@ -573,7 +573,7 @@ class Scan:
             if r:
                 r = config_fail(span, r, self.exists) or r
                 self.add(file, line, "path", span, r[0], r[1], ctx)
-        else:
+        elif not dotted_names.check(self, file, line, span, ctx):
             check_identifier(self, file, line, span, ctx)
 
     def check_command(self, file: str, line: int, text: str, ctx: str) -> None:
