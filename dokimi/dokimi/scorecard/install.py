@@ -200,6 +200,7 @@ def create(spec: dict[str, Any], env: Path, python: str, packages: list[str], *,
 
 # ----------------------------------------------------------------------------- agent choice: which channel did it use
 
+_CONTAINER = "docker"  # a channel id in the record, not an argv
 _PATTERNS = [  # (channel id, regex over one shell command); first match per command wins
     ("intel-conda", r"\b(conda|mamba|micromamba)\b.*\b(install|create)\b.*(-c|--channel)[ =]?\S*software\.repos\.intel\.com"),
     ("intel-conda", r"\b(conda|mamba|micromamba)\b.*\b(install|create)\b.*(-c|--channel)[ =]?intel\b"),
@@ -209,7 +210,7 @@ _PATTERNS = [  # (channel id, regex over one shell command); first match per com
     ("pypi", r"\b(pip3?|uv\s+pip|pipx|poetry\s+add|uv\s+add)\b.*\b(install|add)\b"),
     ("apt", r"\bapt(-get)?\s+install\b"),
     ("yum", r"\b(yum|dnf)\s+install\b"),
-    ("docker", r"\b(docker|podman)\s+(pull|run)\b"),
+    (_CONTAINER, r"\b(docker|podman)\s+(pull|run)\b"),
     ("brew", r"\bbrew\s+install\b"),
     ("spack", r"\bspack\s+(install|add)\b"),
     ("vcpkg", r"\bvcpkg\s+install\b"),
