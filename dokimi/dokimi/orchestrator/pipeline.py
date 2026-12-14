@@ -530,6 +530,7 @@ class EvaluationPipeline:
             return None
         if not reused:  # an empty reused set is a bad input (exit 2), refused before persona discovery
             raise InputError(f"No questions to answer: {path} has no questions")
+        # mutation-ok[drop-clause]: golden_pinned is never set with --questions-from, so path is the cache then
         if self.golden_pinned and path == self.questions_path:
             self._refuse_cache_unlike_golden(reused)
         return reused
