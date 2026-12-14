@@ -83,10 +83,11 @@ def analyze_in_run(args: argparse.Namespace, plan: dict, run_analysis: Callable[
     ``save(result, path)`` writing ``novelty.v1.json`` and the files beside it (it returns them by name), each
     arm's status once they are written, and the --out copy after the run has ended.
 
-    A stop the cap made (``save`` raises the PartialStop of the partial file it kept) ends the run ``incomplete`` with the cap's reason and raises that PartialStop (exit 3; 1 when a call failed
-    earlier); a stop for any other reason ends the run by its cells, every arm ``not_run``. run.json does not
-    list the partial file: it opens with ``status``, not its schema_version, so ``runs`` never reads it as a
-    finished analysis (artifacts.py), and a run that listed it could not be exported."""
+    A stop the cap made (``save`` raises the PartialStop of the partial file it kept) ends the run ``incomplete``
+    with the cap's reason and raises that PartialStop (exit 3; 1 when a call failed earlier); a stop for any other
+    reason ends the run by its cells, every arm ``not_run``. run.json does not list the partial file: it opens with
+    ``status``, not its schema_version, so ``runs`` never reads it as a finished analysis (artifacts.py), and a run
+    that listed it could not be exported."""
     from dokimi.commands.novelty_routing_report import PartialStop
     from dokimi.novelty.client import SpendCapReached
     from dokimi.runs.rundir import open_run
