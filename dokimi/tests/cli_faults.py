@@ -43,6 +43,8 @@ FILLERS: dict[tuple[str, str], list[str]] = {
     ("scan choice", "--mode"): ["web"],
     ("scorecard build", "product"): ["Fixture"],
     ("scorecard build", "--profile"): ["wheel"],
+    ("skill propose", "--training"): ["training.json"],
+    ("skill propose", "--skillopt-python"): ["python"],
     ("recheck", "id"): ["F-0123456789AB"],
     ("recheck", "--dry-run"): [],
     ("tasks run", "--all"): [],

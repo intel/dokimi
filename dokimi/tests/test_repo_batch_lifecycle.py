@@ -197,14 +197,14 @@ def test_a_force_run_stopped_part_way_does_not_pool_two_executions(setup, monkey
     raw = yaml.safe_load(setup["profile"].read_text())
     raw["delegation"] = {"none": {"all": [*raw["tools"]["all"], "--no-agents"]}}
     setup["profile"].write_text(yaml.safe_dump(raw))
-    real = repo_runner.run_cell
+    real = repo_runner._drop_if_halted
 
-    def run_cell(ctx, task, arm, rep, *args, **kwargs):
-        if rep == 2:
+    def drop_if_halted(name):  # Ctrl-C before r2 starts: a cell its rerun reached would leave the old one aside
+        if name.endswith("__r2"):
             raise KeyboardInterrupt
-        return real(ctx, task, arm, rep, *args, **kwargs)
+        return real(name)
 
-    monkeypatch.setattr(repo_runner, "run_cell", run_cell)
+    monkeypatch.setattr(repo_runner, "_drop_if_halted", drop_if_halted)
     with pytest.raises(KeyboardInterrupt):
         _run(setup, "--task", "fix_add", "--reps", "2", "--delegation", "none", "--force")
     batch = setup["out"] / "b1"
@@ -215,7 +215,7 @@ def test_a_force_run_stopped_part_way_does_not_pool_two_executions(setup, monkey
         summarize(batch)
     assert all(i in str(exc.value) for i in ids)
 
-    monkeypatch.setattr(repo_runner, "run_cell", real)  # finishing the forced run makes the batch one execution
+    monkeypatch.setattr(repo_runner, "_drop_if_halted", real)  # finishing the forced run makes the batch one execution
     _run(setup, "--task", "fix_add", "--reps", "2", "--delegation", "none", "--force")
     assert summarize(batch)["rows"][0]["n"] == 2
 
