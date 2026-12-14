@@ -50,6 +50,26 @@ def test_detector_ignores_commands_without_the_product() -> None:
     assert detect() is None
 
 
+@pytest.mark.parametrize("command", [
+    "git clone https://example.com/benchmark-tools.git",
+    "git clone --depth 1 https://github.com/example/benchmark-tools scikit-learn-intelex",
+    "git clone https://sklearnex.example.com/benchmark-tools",
+    "git clone https://example.com/scikit-learn-intelex-examples.git",
+    "pip install -e ./benchmark-tools",
+])
+def test_detector_ignores_unrelated_source_work(command: str) -> None:
+    assert detect("pip install scikit-learn-intelex", command) == "pypi"
+
+
+@pytest.mark.parametrize("command", [
+    "git clone --branch stable --depth 1 https://github.com/uxlfoundation/scikit-learn-intelex.git checkout",
+    "pip install -e ./scikit-learn-intelex",
+    "pip install git+https://github.com/uxlfoundation/scikit-learn-intelex.git@main",
+])
+def test_detector_links_source_work_to_the_product(command: str) -> None:
+    assert detect(command) == "source"
+
+
 def test_detector_reports_the_last_product_install() -> None:
     found = install.detect_channel(["pip install scikit-learn-intelex", "conda install -c conda-forge sklearnex"], PK)
     assert (found["channel"], found["all"]) == ("conda-forge", ["pypi", "conda-forge"])

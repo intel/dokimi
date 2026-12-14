@@ -26,6 +26,7 @@ from dokimi.eval.binary_stats import wilson_interval
 from dokimi.files import InputError
 from dokimi.repos.shell_split import split_script
 from dokimi.repos.shell_walk import unwrap_shell
+from dokimi.repos.shell_words import program_name
 
 BUILTIN: dict[str, dict[str, Any]] = {
     "pypi": {"kind": "pip"},
@@ -320,19 +321,64 @@ def command_words(cmd: str) -> list[str]:
         return []
 
 
+def _arguments(words: list[str], value_flags: set[str]) -> list[tuple[str, str]]:
+    """Positional words (empty flag) and the values of options we recognize."""
+    args = []
+    rest = iter(words)
+    for word in rest:
+        if word == "--":
+            args.extend(("", remaining) for remaining in rest)
+            break
+        flag, eq, value = word.partition("=")
+        if not eq and len(flag) > 2 and flag[:2] in value_flags:
+            flag, eq, value = flag[:2], "=", flag[2:]
+        if flag in value_flags:
+            args.append((flag, value if eq else next(rest, "")))
+        elif not word.startswith("-"):
+            args.append(("", word))
+    return args
+
+
+def _package_name(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).casefold()
+
+
+def _repo_name(operand: str) -> str:
+    path = operand.split("://", 1)[-1].replace("\\", "/").rstrip("/")
+    if "@" in path.rsplit("/", 1)[-1]:
+        path = path.rsplit("@", 1)[0]
+    name = re.split(r"[/:]", path)[-1].split("#", 1)[0]
+    return _package_name(name.removesuffix(".git"))
+
+
+def _product_source(words: list[str], packages: set[str], channel: str | None) -> bool:
+    if len(words) >= 2 and program_name(words[0]) == "git" and words[1] == "clone":
+        args = _arguments(words[2:], {"--branch", "-b", "--depth", "--origin", "-o", "--config", "-c",
+                                             "--filter", "--reference", "--reference-if-able", "--shallow-since"})
+        repo = next((value for flag, value in args if not flag), "")
+        return _repo_name(repo) in packages
+    if channel in {"pypi", "intel-pypi"}:
+        return any((word.startswith(("git+", "./", "../", "/", ".\\", "..\\")) or re.match(r"^[A-Za-z]:[\\/]", word))
+                   and _repo_name(word) in packages for word in words[1:])
+    return False
+
+
 def detect_channel(commands: list[str], packages: list[str]) -> dict[str, Any]:
     """Which channel installed one of ``packages``, from the agent's commands (in order).
 
-    Only commands that mention a product package (or build from source) count, so ``pip install numpy``
+    Only invocations that mention a product package or a linked checkout count, so ``pip install numpy``
     before ``conda install -c conda-forge scikit-learn-intelex`` reports conda-forge. Returns
     {"channel": id|None, "command": str|None, "all": [ids in order]}.
     """
     pk = re.compile("|".join(re.escape(p) for p in packages), re.I) if packages else None
+    source_names = {_package_name(p) for p in packages}
     hits = []
     for script in commands:
         for part in split_script(unwrap_shell(script)):
             cid = classify(part.text)
-            if cid and (cid == "source" or (pk and pk.search(part.text))):
+            if _product_source(command_words(part.text), source_names, cid):
+                hits.append(("source", part.text))
+            elif cid and cid != "source" and (pk and pk.search(part.text)):
                 hits.append((cid, part.text))
     if not hits:
         return {"channel": None, "command": None, "all": []}
