@@ -2,17 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """One artifact under the runs root: its kind, whether it meets its schema, what it holds and
-what lies next to it; or one run, the artifacts that share a ``run_id``. A failed schema is
-reported, not raised: showing is not a gate."""
+what lies next to it; or one run, the artifacts that share a ``run_id`` (with the input-kind files its
+``run.json`` lists, which carry none). A failed schema is reported, not raised: showing is not a gate."""
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from dokimi.artifacts import is_run_id, schema_errors, schema_version_for, summary_errors
+from dokimi.artifacts import INPUT_KINDS, is_run_id, schema_errors, schema_version_for, summary_errors
 from dokimi.runs.kinds import VERSION_KINDS, contents
 from dokimi.runs.scan import (
     Artifact,
@@ -213,6 +214,7 @@ def find_run(root: Path, address: str) -> ShownRun | None:
     result = scan(root)
     found = [a for a in result.artifacts if a.run_id == address]
     if found:
+        found += listed_inputs(root, found, result.artifacts)
         return ShownRun(run_id=address, artifacts=found, unreadable=result.unreadable)
     if any(os.path.lexists(p) for p in (root / address, address)):
         return None  # a directory, a path outside the root: the path check says which
@@ -226,6 +228,23 @@ def find_run(root: Path, address: str) -> ShownRun | None:
             if unread else "")
     raise InputError(f"no file {plain(address)} under the runs root {shown_root}/, "
                      f"and no artifact there has that run_id{note}")
+
+
+def listed_inputs(root: Path, run: list[Artifact], artifacts: list[Artifact]) -> list[Artifact]:
+    """The artifacts of an input kind (``questions``: :data:`dokimi.artifacts.INPUT_KINDS`) that the ``run.json``
+    of ``run``'s own directory lists: they carry no ``run_id``, so only that record puts them in the run
+    (docs/run-directories.md, `eval questions`). ``artifacts`` are the scan's; a run.json that cannot be read or
+    is not a run record adds none."""
+    from dokimi.runs.rundir import RUN_FILE
+
+    listed: dict[Path, str] = {}
+    for home in {a.path.parent for a in run if a.kind == "run" and a.path.name == RUN_FILE}:
+        try:
+            entries = json.loads((root / home / RUN_FILE).read_text(encoding="utf-8"))["artifacts"]
+            listed.update({home / e["path"]: e["kind"] for e in entries if e["kind"] in INPUT_KINDS})
+        except (OSError, ValueError, RecursionError, KeyError, TypeError):  # the scan reports the record's problem
+            continue
+    return [a for a in artifacts if a.run_id is None and listed.get(a.path) == a.kind]
 
 
 def show_target(root: Path, address: str) -> Shown | ShownRun:

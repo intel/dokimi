@@ -37,7 +37,7 @@ from dokimi.runs.scan import (
     timestamp,
 )
 from dokimi.runs.rundir import RUN_FILE
-from dokimi.runs.show import contained, find_run
+from dokimi.runs.show import contained, find_run, listed_inputs
 from dokimi.files import InputError
 
 _AGE = re.compile(r"(\d{1,5})d")
@@ -179,7 +179,7 @@ def plan_gc(root: Path, cutoff: float, held: Mapping[str, str]) -> Removal:
         if run_id in held:
             removal.kept[run_id] = held[run_id]
         else:
-            removal.runs.append(run)
+            removal.runs.append(run + listed_inputs(root, run, result.artifacts))
     return _with_reports(removal)
 
 

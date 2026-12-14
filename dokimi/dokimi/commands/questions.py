@@ -18,6 +18,9 @@ from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.commands._shared import stop_if_priced_plans
+from dokimi.commands.datagen_rundir import add_out_dir, copy_out, leaf_run, read_run, refuse_run_files
+from dokimi.commands.datagen_rundir import output_path as out_path
+from dokimi.commands import questions_rundir
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.files import InputError, read_json_input
 from dokimi.digest import key_bytes
@@ -208,9 +211,11 @@ def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
     if unknown:
         raise InputError(f"unknown reviewers: {unknown}. Valid: {DEFAULT_REVIEWERS}")
 
+    refuse_run_files(args)
+    read_run(args, "questions", "questions", "--questions")
     questions, recorded = _panel_questions(_load_questions_json(args.questions), args.questions)
 
-    output_path = Path(args.output) if args.output else Path(f"reports/{args.product}_question_panel.json")
+    output_path = out_path(args, None, "question_panel", f"reports/{args.product}_question_panel.json")
     cap = SpendCap(args.max_usd) if args.max_usd is not None else None
     reviewer = QuestionPanelReviewer(
         reviewers=reviewers, model=args.model,
@@ -238,9 +243,17 @@ def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
     print(f"Reviewers: {', '.join(reviewers)} | Model: {args.provider}/{args.model}\n")
 
     try:
-        with exit_on_unwritable(output_path), exit_on_rejected("question_panel"):
-            report = reviewer.review_questions(questions, library_name=args.product,
-                                                output_path=output_path, limit=args.limit)
+        with leaf_run(args, leaf="questions review", model=f"{args.provider}/{args.model}", task=args.product,
+                      inputs={"--questions": questions}, settings={"reviewers": reviewers, "limit": args.limit}) as run:
+            output_path = out_path(args, run, "question_panel", str(output_path))
+            with exit_on_unwritable(output_path), exit_on_rejected("question_panel"):
+                report = reviewer.review_questions(questions, library_name=args.product,
+                                                    output_path=output_path, limit=args.limit)
+            votes = [vote for q in report.questions for vote in q["votes"]]  # one call per reviewer per question
+            failed = sum(vote["error"] is not None for vote in votes)
+            if run is not None:
+                run.made(failed < len(votes) or not votes, f"{report.total} questions reviewed; {failed} of "
+                                                           f"{len(votes)} review calls failed")
     except SpendCapReached as exc:  # the reviews so far are in the report file, written after each question
         kept = (f"reviews made before the stop are in {output_path}" if reviewer.reviews_saved
                 else "no complete review was saved before the stop")
@@ -266,9 +279,8 @@ def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
     print(f"\n✅ Full report: {output_path}")
     state.update(data={"product": args.product, "total": report.total, "summary": s},
                  artifacts={"out": str(output_path)})
-    votes = [vote for q in report.questions for vote in q["votes"]]  # the calls made: one per reviewer per question
-    failed = sum(vote["error"] is not None for vote in votes)
     _record_question_call_results(state, failed, len(votes))
+    copy_out(args, "question_panel", output_path)
 
 
 def cmd_questions_refine(args: argparse.Namespace) -> None:
@@ -277,6 +289,8 @@ def cmd_questions_refine(args: argparse.Namespace) -> None:
 
     from dokimi.questions.artifact import load_questions
 
+    refuse_run_files(args)
+    read_run(args, "questions", "questions", "--questions")
     # Refining is how a set is repaired, so it reads tolerantly without refusing; the refined
     # set is validated when it is written.
     try:
@@ -318,33 +332,17 @@ def cmd_questions_refine(args: argparse.Namespace) -> None:
             "questions": cleaned,
         }))
 
-    from dokimi.artifacts import ArtifactValidationError
-
     # Priced before any gap-fill call: a dry run or an over-cap plan stops here, and builds no client.
     if args.dry_run or args.max_usd is not None:
         if _price_refine(args, refiner, raw, gap_filler, _validate_before_fill):
             return
-    try:
-        report = refiner.refine(raw, before_fill=_validate_before_fill if gap_filler else None)
-    except ArtifactValidationError as exc:  # the input set cannot be gap-filled (refused by before_fill)
-        raise InputError(str(exc)) from exc
-    print(report.summary())
-
-    from dokimi.questions.artifact import save_questions_artifact
-
-    out = Path(args.output) if args.output else Path(f"questions/{args.product}_refined.json")
-    try:
-        with exit_on_unwritable(out):
-            save_questions_artifact({
-                "library": args.product,
-                "total": len(report.questions),
-                "difficulty_distribution": report.difficulty_after,
-                "questions": report.questions,
-            }, out)
-    except ValueError as exc:  # ArtifactValidationError: the refined set is not valid v2
-        print(f"Error: {exc}", file=sys.stderr)
-        sys.exit(EXIT_FAILURE)
+    model = f"{args.fill_provider}/{args.fill_model}" if gap_filler else None
+    settings = {"target": target, "sim_threshold": args.sim_threshold, "fill_gaps": bool(gap_filler)}
+    with leaf_run(args, leaf="questions refine", model=model, task=args.product, inputs={"--questions": raw},
+                  settings=settings) as run:
+        out = questions_rundir.refine_into(args, refiner, raw, _validate_before_fill if gap_filler else None, run)
     print(f"\n✅ Refined questions saved to {out}")
+    copy_out(args, "questions", out)
 
 
 def _price_refine(args: argparse.Namespace, refiner, raw: list, gap_filler, validate_before_fill) -> bool:
@@ -400,6 +398,8 @@ def _questions_analyze(args: argparse.Namespace, state: dict[str, Any]) -> None:
     from dokimi.questions.quality_analyzer import QuestionQualityAnalyzer
     from dokimi.questions.normalizer import normalize_questions
 
+    refuse_run_files(args)
+    read_run(args, "questions", "questions", "--questions")
     questions_data = _load_questions_json(args.questions)
     raw = _extract_questions(questions_data, args.questions)
     if raw and isinstance(raw[0], dict):
@@ -432,40 +432,14 @@ def _questions_analyze(args: argparse.Namespace, state: dict[str, Any]) -> None:
     print(f"Model: {args.provider}/{args.model} | concurrency: {args.concurrency}\n")
 
     try:
-        report = analyzer.analyze(questions, library_name=args.product)
+        with leaf_run(args, leaf="questions analyze", model=f"{args.provider}/{args.model}", task=args.product,
+                      inputs={"--questions": questions}, settings={}) as run:
+            output_path = questions_rundir.analyze_into(args, analyzer, questions, state, run)
     except SpendCapReached as exc:  # nothing is written before the report, so a stop here leaves no file
         print(f"Error: the --max-usd cap was reached: {exc}", file=sys.stderr)
         state["reason"] = f"the --max-usd cap was reached: {exc}; no report was written"
         sys.exit(EXIT_FAILURE)
-
-    # Print summary
-    dist = report.difficulty_distribution
-    print(f"─── Quality Report: {args.product} ───")
-    print(f"Total questions : {report.total}")
-    print(f"Difficulty      : beginner={dist.get('beginner',0)}  intermediate={dist.get('intermediate',0)}  advanced={dist.get('advanced',0)}")
-    print(f"Trivial         : {report.trivial_count} ({report.trivial_pct}%)")
-    print(f"Diversity score : {report.diversity_score:.3f}  (1.0 = perfectly balanced)")
-    print()
-    print("Recommendations:")
-    for rec in report.recommendations:
-        print(f"  • {rec}")
-
-    if report.trivial_questions:
-        print(f"\nTrivial questions ({len(report.trivial_questions)}):")
-        for q in report.trivial_questions[:5]:
-            print(f"  - {q}")
-        if len(report.trivial_questions) > 5:
-            print(f"  … and {len(report.trivial_questions) - 5} more (see report file)")
-
-    output_path = Path(args.output) if args.output else Path(f"reports/{args.product}_question_quality.json")
-    with exit_on_unwritable(output_path), exit_on_rejected("question_quality"):
-        analyzer.save_report(report, output_path)
-    print(f"\n✅ Full report saved to {output_path}")
-    state.update(data={"product": args.product, "total": report.total, "trivial_count": report.trivial_count,
-                       "trivial_pct": report.trivial_pct, "diversity_score": report.diversity_score,
-                       "difficulty_distribution": dist, "recommendations": report.recommendations},
-                 artifacts={"out": str(output_path)})
-    _record_question_call_results(state, sum(q["error"] is not None for q in report.questions), report.total)
+    copy_out(args, "question_quality", output_path)
 
 
 def print_validation_stats(stats: Dict[str, Any]) -> None:
@@ -545,8 +519,9 @@ def label_overuse_warning(label: str, questions: list, *, subject: str,
 def cmd_questions_generate(args: argparse.Namespace) -> None:
     """Generate questions from personas and seed topics."""
     from dokimi.commands._shared import load_runtime_config
-    from dokimi.questions import RagasSeedExtractor, QuestionGenerator, QuestionValidator
+    from dokimi.questions import RagasSeedExtractor
 
+    refuse_run_files(args)
     config = load_runtime_config()
 
     _product_config = (config.get("products") or {}).get(args.product, {})
@@ -558,6 +533,7 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
     subject = getattr(args, "product_description", None) or args.product
 
     # Load personas
+    read_run(args, "personas", "personas", "--personas")
     personas = _load_personas(args.personas)
     print(f"Loaded {len(personas)} personas from {args.personas}")
 
@@ -602,43 +578,12 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
         )
         print(f"✓ Extracted {len(topics)} seed topics")
 
-    # Generate questions
-    print(f"Generating questions using {args.provider}/{args.model}...")
-    generator = QuestionGenerator(model=args.model, provider=args.provider)
-
-    questions = generator.generate_questions(
-        library_name=subject,
-        personas=personas,
-        topics=topics,
-        questions_per_topic=args.count
-    )
-
-    print(f"✓ Generated {len(questions)} questions")
-
-    # Validate and dedupe (optional)
-    if args.validate:
-        print("Validating and deduplicating...")
-        validator = QuestionValidator(
-            llm_model=args.model,
-            llm_provider=args.provider,
-            threshold=60,
-            embedding_provider=args.embeddings,
-        )
-
-        questions, stats = validator.validate_and_dedupe(subject, questions)
-
-        print_validation_stats(stats)
-
-    # Save output
-    output_path = Path(args.output) if args.output else Path(f"questions/{args.product}.json")
-    try:
-        with exit_on_unwritable(output_path):
-            generator.save_questions(questions, output_path, product=args.product)
-    except ValueError as exc:  # ArtifactValidationError: the generated set is not valid v2
-        print(f"Error: {exc}", file=sys.stderr)
-        sys.exit(EXIT_FAILURE)
-
+    settings = {"subject": subject, "count": args.count, "validate": args.validate, "embeddings": args.embeddings}
+    with leaf_run(args, leaf="questions generate", model=f"{args.provider}/{args.model}", task=args.product,
+                  inputs={"--personas": personas, "topics": topics}, settings=settings) as run:
+        questions, output_path = questions_rundir.generate_into(args, subject, personas, topics, run)
     print(f"\n✅ Saved {len(questions)} questions to {output_path}")
+    copy_out(args, "questions", output_path)
     warning = label_overuse_warning(args.product, questions, subject=subject,
                                     doc_text=lambda: _local_doc_text(getattr(args, "doc_source", None)))
     if warning:
@@ -659,7 +604,9 @@ def register(eval_sub, positive_int) -> None:
                          help="What the docs cover, named in the generation prompts in place of --product "
                               "(use when --product is a label, not a package name)")
     gen_q_p.add_argument("--personas", required=True, help="Path to personas JSON file")
-    cli_flags.add(gen_q_p, "output", "--out", dest="output", default=None, help="Output file (default: questions/{product}.json)")
+    cli_flags.add(gen_q_p, "output", "--out", dest="output", default=None,
+                  help="Output file (default: questions/{product}.json; with --out-dir, a copy only when given)")
+    add_out_dir(gen_q_p, "questions.v2.json")
     gen_q_p.add_argument("--topics", default=None, help="Optional: path to topics JSON (auto-extracted if not provided)")
     gen_q_p.add_argument("--top-k", type=int, default=None, dest="top_k", help="Docs to retrieve per topic (default from config)")
     gen_q_p.add_argument("--count", type=int, default=2, help="Questions per topic per persona")
@@ -683,7 +630,9 @@ def register(eval_sub, positive_int) -> None:
     analyze_q_p = questions_sub.add_parser("analyze", help="Analyze question quality (difficulty + triviality)")
     analyze_q_p.add_argument("--questions", required=True, help="Path to questions JSON file")
     analyze_q_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
-    cli_flags.add(analyze_q_p, "output", "--out", dest="output", default=None, help="Output report JSON (default: reports/{product}_question_quality.json)")
+    cli_flags.add(analyze_q_p, "output", "--out", dest="output", default=None,
+                  help="Output report JSON (default: reports/{product}_question_quality.json; with --out-dir, a copy)")
+    add_out_dir(analyze_q_p, "question_quality.v1.json")
     add_model_flag(
         analyze_q_p, "--model", dest="model", provider_dest="provider",
         providers=ANSWER_PROVIDERS, default_model=DEFAULT_GENERATOR_MODEL, default_provider=DEFAULT_GENERATOR_PROVIDER,
@@ -705,7 +654,9 @@ def register(eval_sub, positive_int) -> None:
     refine_q_p = questions_sub.add_parser("refine", help="Refine question set: normalise, deduplicate, filter trivial, report gaps")
     refine_q_p.add_argument("--questions", required=True, help="Path to questions JSON file")
     refine_q_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
-    cli_flags.add(refine_q_p, "output", "--out", dest="output", default=None, help="Output refined JSON (default: questions/{product}_refined.json)")
+    cli_flags.add(refine_q_p, "output", "--out", dest="output", default=None,
+                  help="Output refined JSON (default: questions/{product}_refined.json; with --out-dir, a copy)")
+    add_out_dir(refine_q_p, "questions.v2.json")
     refine_q_p.add_argument("--target-beginner", type=int, default=10, dest="target_beginner",
                             help="Beginner questions wanted. Fewer are reported as a gap (default: 10)")
     refine_q_p.add_argument("--target-intermediate", type=int, default=10, dest="target_intermediate",
@@ -731,7 +682,9 @@ def register(eval_sub, positive_int) -> None:
     panel_q_p.add_argument("--questions", required=True, help="Path to questions JSON file")
     panel_q_p.add_argument("--product", required=True, help="Product name (e.g., oneDAL)")
     cli_flags.add(panel_q_p, "output", "--out", dest="output", default=None,
-                            help="Output report JSON (default: reports/{product}_question_panel.json)")
+                            help="Output report JSON (default: reports/{product}_question_panel.json; with --out-dir, "
+                                 "a copy)")
+    add_out_dir(panel_q_p, "question_panel.v1.json, rewritten after each question")
     add_model_flag(
         panel_q_p, "--model", dest="model", provider_dest="provider",
         providers=ANSWER_PROVIDERS, default_model=DEFAULT_GENERATOR_MODEL, default_provider=DEFAULT_GENERATOR_PROVIDER,
