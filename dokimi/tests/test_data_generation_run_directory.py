@@ -435,3 +435,18 @@ def test_runs_show_path_and_baseline_save_count_a_listed_question_set_in_its_run
     assert "run_id:     - (an input kind: no envelope)\n" in capsys.readouterr().out
     assert _cli(monkeypatch, "runs", "baseline", "save", "b1", "gen") == 0
     assert "(4 artifacts)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("token_args", [["--github-token", "ghp_secret"], ["--github-token=ghp_secret"],
+                                        ["--github-tok", "ghp_secret"]])
+def test_a_github_token_on_the_command_line_is_not_kept_in_the_run(work, monkeypatch, capsysbinary, token_args):
+    """run.json keeps argv, and an export ships it: the token's value is replaced (docs/run-directories.md)."""
+    from dokimi.personas.analyzer import PersonaAnalyzer
+
+    analysis = PersonaAnalyzer.create_minimal_analysis(library_name="oneTBB", description="A threading library")
+    monkeypatch.setattr(PersonaAnalyzer, "analyze_repository", lambda self, _repo: analysis)
+    argv = ["eval", "personas", "discover", "--product", "oneTBB", "--repo", "a/b", *token_args, "--out-dir", "out"]
+    assert _cli(monkeypatch, *argv) == 0
+    run, _, _ = _ended(work / "out")
+    assert run["argv"] == [a.replace("ghp_secret", "<redacted>") for a in argv]
+    assert not [p for p in _files(work / "out") if "ghp_secret" in (work / "out" / p).read_text("utf-8")]

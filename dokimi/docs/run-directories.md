@@ -64,7 +64,7 @@ made and again when the run ends:
 | --- | --- |
 | `run_id`, `dokimi_version`, `dokimi_commit` | the run envelope, as on every artifact |
 | `name` | the run's name, `null` when it has none |
-| `argv` | the command line after the program name |
+| `argv` | the command line after the program name, the value of `--github-token` replaced by `<redacted>` |
 | `started_at`, `finished_at` | ISO 8601 UTC; `finished_at` is `null` while the run runs |
 | `status` | `running`, `complete`, `incomplete` or `failed` |
 | `stop` | `{reason, detail}` when the run ended on a stop or an error, else `null` |
