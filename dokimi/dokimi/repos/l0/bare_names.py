@@ -71,7 +71,7 @@ def nearest(scan: Scan, hits: list[str], file: str, near: tuple[str, ...]) -> li
 
     def key(hit: str) -> tuple[bool, bool, int]:
         shared = 0  # mutation-ok[bump-int]: the start is the same for every hit, so the order is the same
-        for a, b in zip(parts, hit.split("/")[:-1], strict=False):
+        for a, b in zip(parts, hit.split("/")[:-1], strict=False):  # mutation-ok[bump-int]: the last directory of a hit matters only when the hit sits in an ancestor of the file, which the caller resolves before any bare name
             if a != b:
                 break
             shared += 1  # mutation-ok[bump-int]: another step scales every count alike, so the order is the same

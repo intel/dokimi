@@ -188,12 +188,31 @@ def test_an_occurrence_the_baseline_holds_once_turns_one_of_two_claims():
     assert [c["status"] for c in payload["claims"]] == ["fail_regressed", "ok_basename"] and block["new"] == 1
 
 
-def test_a_match_that_is_a_directory_or_below_a_tracked_link_is_held():
+@pytest.mark.parametrize(("old", "held"), [("d", True), ("d/", True), ("link/x.py", True), ("plain/x.py", False), ("link/in/x.py", True)])
+def test_a_match_that_is_a_directory_or_below_a_tracked_symlink_is_held(old, held):
     why = "w"
-    for old in ("d", "d/", "link/x.py"):
-        payload = _payload(_claim("ok", why, match="z/a.py"))
-        apply_baseline(payload, {"claims": [_claim("ok", why, match=old)]}, "base.json", files=["d/inner.py", "link", "z/a.py"])
-        assert payload["claims"][0]["status"] == "ok"
+    payload = _payload(_claim("ok", why, match="z/a.py"))
+    apply_baseline(payload, {"claims": [_claim("ok", why, match=old)]}, "base.json", files=["d/inner.py", "link", "plain", "z/a.py"],
+                   is_link=lambda path: path == "link")
+    assert payload["claims"][0]["status"] == ("ok" if held else "fail_regressed")
+
+
+def test_a_claim_the_baseline_resolved_that_is_unresolved_now_keeps_the_file_it_meant_and_is_turned_once():
+    payload = {"claims": [_claim("unresolved", "no such file")], "counts": {"ok": 0, "unresolved": 1, "fail": 0, "total": 1}}
+    block = apply_baseline(payload, {"claims": [_claim("ok", "gone/a.py", match="gone/a.py")]}, "base.json", files=["z/a.py"])
+    claim = payload["claims"][0]
+    assert (claim["status"], claim["match"], claim["baselined"], block["new"]) == ("fail_regressed", "gone/a.py", False, 1)
+    assert claim["why"] == "resolved at the baseline (gone/a.py), resolves nowhere now; no such file"
+    assert payload["counts"] == {"ok": 0, "unresolved": 0, "fail": 1, "total": 1}
+
+
+def test_only_a_failure_the_baseline_held_for_the_same_claim_makes_a_moved_claim_known():
+    why = "w"
+    payload = _payload(_claim("ok", why, match="z/a.py"), _claim("ok", why, match="z/a.py"))
+    base = {"claims": [_claim("fail", "gone"), _claim("ok", why, match="gone/a.py")]}
+    block = apply_baseline(payload, base, "base.json", files=["z/a.py"])
+    assert [c["status"] for c in payload["claims"]] == ["ok", "fail_regressed"]
+    assert (payload["claims"][1]["baselined"], block["known"], block["new"], block["fixed"]) == (False, 0, 1, 1)
 
 
 SUB = {
@@ -279,3 +298,81 @@ def test_a_baseline_without_match_reads_only_an_ok_path_claim_of_the_scan_itself
     assert payload["claims"][0]["status"] == "ok"
     control = _payload(_claim("ok", "w", match="z/a.py"))
     assert apply_baseline(control, {"claims": [_claim("ok", "gone/a.py")]}, "base.json", files=["z/a.py"])["new"] == 1
+
+
+PLAIN = MANIFEST.replace("  also_scan: [bench/README.md]\n", "")
+UTIL = {".github/dokimi/repo.yaml": PLAIN, "AGENTS.md": "- Run `util.py`.\n", "a/util.py": "", "b/util.py": ""}
+
+
+def test_the_file_meant_stays_gone_when_the_fallback_is_deleted_and_then_restored_alone(tmp_path, capsys):
+    root, first, second, third = _write(tmp_path / "r", UTIL), tmp_path / "1.json", tmp_path / "2.json", tmp_path / "3.json"
+    assert _by_claim(_first(capsys, root, first))["util.py"]["match"] == "a/util.py"
+    (root / "a/util.py").unlink()
+    _scan(capsys, root, "--baseline", str(first), "--out", str(second))
+    (root / "b/util.py").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(second), "--out", str(third))
+    claim = _by_claim(data)["util.py"]
+    assert code == 0 and (claim["status"], claim["baselined"], claim["match"]) == ("fail_regressed", True, "a/util.py")
+    (root / "b/util.py").write_text("", encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(third))
+    claim = _by_claim(data)["util.py"]
+    assert code == 0 and (claim["status"], claim["baselined"], claim["match"]) == ("fail_regressed", True, "a/util.py")
+    assert (data["baseline"]["known"], data["baseline"]["new"], data["baseline"]["fixed"]) == (1, 0, 0)
+
+
+def test_a_directory_replaced_by_a_regular_file_holds_nothing_below_it(tmp_path, capsys):
+    root, base = _write(tmp_path / "r", UTIL), tmp_path / "before.json"
+    _first(capsys, root, base)
+    (root / "a/util.py").unlink()
+    (root / "a").rmdir()
+    (root / "a").write_text("now a file\n", encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(base))
+    assert code == 1 and _by_claim(data)["util.py"]["status"] == "fail_regressed" and data["baseline"]["new"] == 1
+
+
+def test_a_directory_replaced_by_a_symlink_to_another_still_holds_what_is_below_it(tmp_path, capsys):
+    root, base = _write(tmp_path / "r", UTIL), tmp_path / "before.json"
+    _first(capsys, root, base)
+    (root / "a/util.py").unlink()
+    (root / "a").rmdir()
+    (root / "a").symlink_to("b")
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(base))
+    assert code == 0 and _by_claim(data)["util.py"]["status"] == "ok_basename" and data["baseline"]["new"] == 0
+
+
+def test_a_directory_replaced_by_a_dangling_symlink_still_holds_what_is_below_it(tmp_path, capsys):
+    root, base = _write(tmp_path / "r", UTIL), tmp_path / "before.json"
+    _first(capsys, root, base)
+    (root / "a/util.py").unlink()
+    (root / "a").rmdir()
+    (root / "a").symlink_to("nowhere")
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(base))
+    assert code == 0 and _by_claim(data)["util.py"]["status"] == "ok_basename" and data["baseline"]["new"] == 0
+
+
+def test_without_link_information_a_path_below_a_tracked_file_is_not_held():
+    payload = _payload(_claim("ok", "w", match="z/a.py"))
+    apply_baseline(payload, {"claims": [_claim("ok", "w", match="link/x.py")]}, "base.json", files=["link", "z/a.py"])
+    assert payload["claims"][0]["status"] == "fail_regressed"
+
+
+def test_deleting_one_of_two_claims_of_a_name_is_one_new_failure_not_two(tmp_path, capsys):
+    files = {".github/dokimi/repo.yaml": PLAIN, "AGENTS.md": "- `left/`\n  - `README.md`\n- `right/`\n  - `README.md`\n",
+             "left/README.md": "", "right/README.md": "", "left/other.txt": ""}
+    root, base = _write(tmp_path / "r", files), tmp_path / "before.json"
+    _first(capsys, root, base)
+    (root / "left/README.md").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(base))
+    statuses = [c["status"] for c in data["claims"] if c["claim"] == "README.md"]
+    assert code == 1 and data["baseline"]["new"] == 1 and statuses.count("ok") == 1 and len(statuses) == 2
+
+
+def test_a_brace_in_a_script_claim_records_no_single_match(tmp_path, capsys):
+    files = {".github/dokimi/repo.yaml": PLAIN, "AGENTS.md": "```bash\npython {a,b}.py\n```\n", "a.py": "", "b.py": ""}
+    root, base = _write(tmp_path / "r", files), tmp_path / "before.json"
+    claim = next(c for c in _first(capsys, root, base)["claims"] if c["kind"] == "script_path")
+    assert claim["claim"] == "{a,b}.py" and claim["status"] == "ok" and "match" not in claim
+    (root / "pkg").mkdir()
+    (root / "b.py").rename(root / "pkg/b.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(base))
+    assert code == 0 and data["baseline"]["new"] == 0

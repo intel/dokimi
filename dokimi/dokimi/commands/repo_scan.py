@@ -183,6 +183,19 @@ def _target(tree, path: str) -> str:
         return path
 
 
+def tree_link(tree) -> Callable[[str], bool]:
+    """Whether a path the tree lists is a symlink: it resolves to another path, or to none (a dangling link or a loop)."""
+    from dokimi.repos import SourceError
+
+    def is_link(path: str) -> bool:
+        try:
+            return tree.resolve(path, dirs=True) != path
+        except (SourceError, OSError, ValueError):
+            return True
+
+    return is_link
+
+
 def _listed(tree, listed: set[str], path: str) -> str | None:
     """``path`` as the tree lists it: an import through a linked directory (``@lnk/x.md``) is the file it reaches."""
     from dokimi.repos import SourceError

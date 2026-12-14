@@ -594,7 +594,7 @@ class Scan:
             if toks[0] in ("python", "python3") and len(toks) > 1 and toks[1].endswith(".py"):
                 r = self.resolve_path(file, toks[1])
                 if r:
-                    self.add(file, line, "script_path", toks[1], r[0], r[1], text, match=self.matched if r[0].startswith("ok") else "")
+                    self.add(file, line, "script_path", toks[1], r[0], r[1], text, match=self.matched if r[0].startswith("ok") and "{" not in toks[1] else "")  # a brace is judged per alternative
             entry = adapters.COMMANDS.get(toks[0])
             if entry is not None and entry[0] in self.adapters:
                 entry[1](self, file, line, toks, text)
