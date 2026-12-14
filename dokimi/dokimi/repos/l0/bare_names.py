@@ -76,22 +76,27 @@ def workflow_verdict(scan: Scan, file: str, name: str, is_dir: bool) -> tuple[st
 
 
 def list_dirs(scan: Scan, pieces: Pieces, bases: list[str]) -> dict[int, str]:
-    """For each line of a list item nested under one with a code span that names a directory, that directory.
+    """For the first code span of a list item nested under one with a code span that names a directory, that directory, keyed by the index of the span in ``pieces.spans``.
 
     The nearest item above that has a code span decides: its one directory (a span of a directory of the tree, with or
     without a trailing ``/``), none when it names no directory or two. The spans of an item are those of its first line and
-    of the lines that continue it.
+    of the lines that continue it; only the first of them is the name the item lists, a later one is read as outside a list.
     """
     spans: dict[int, list[str]] = {}
     for n, span, _ in pieces.spans:
         spans.setdefault(pieces.item_of.get(n, n), []).append(span)
     found: dict[int, str] = {}
-    for n, _, _ in pieces.spans:
+    seen: set[int] = set()
+    for i, (n, _, _) in enumerate(pieces.spans):
+        item = pieces.item_of.get(n, n)
+        if item in seen:
+            continue
+        seen.add(item)
         for parent in pieces.parents.get(n, []):
             if parent in spans:
                 dirs = {d for s in spans[parent] if (d := _span_dir(scan, s, bases))}
                 if len(dirs) == 1:
-                    found[n] = dirs.pop()
+                    found[i] = dirs.pop()
                 break
     return found
 
