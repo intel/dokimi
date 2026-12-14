@@ -293,17 +293,10 @@ def _build(row: dict[str, Any], root: Path, *, patch: str | None,
     ), files
 
 
-def load_swebench(path: Path, root: Path, ids: Iterable[str] | None = None, *,
-                  namespace: str = "swebench") -> list[TaskSpec]:
-    """Stage the rows of *path* named in *ids* (every row when ``None``) under *root*."""
-    built = build_swebench(path, root, ids, namespace=namespace)
-    write_staged(built)
-    return [task for task, _ in built]
-
-
 def build_swebench(path: Path, root: Path, ids: Iterable[str] | None = None, *,
                    namespace: str = "swebench") -> list[tuple[TaskSpec, dict[str, str]]]:
-    """The tasks :func:`load_swebench` stages, each with its files, checked and not written yet."""
+    """The tasks of the rows of *path* named in *ids* (every row but the known-bad ones when ``None``), each with
+    its files under *root*, checked and not written yet: :func:`write_staged` stages them."""
     rows = read_instances(path)
     counts = Counter(str(r["instance_id"]) for r in rows if "instance_id" in r)
     dups = sorted(i for i, n in counts.items() if n > 1)
