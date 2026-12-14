@@ -273,18 +273,19 @@ def scan_into(args: argparse.Namespace, tree, manifest, loaded: tuple[str, ...],
 
 def _scan_plan(tree, manifest, loaded: tuple[str, ...], grading: dict) -> dict:
     """The plan.v1 of a scan: one cell, arm ``scan`` over the repository (task the manifest id), with no model and
-    no call. The subject's fingerprint digests the tree's paths, which a path claim is checked against; the suite's
+    no call. The subject's fingerprint digests the tree's paths and, unpinned, each file's content; the suite's
     hash, the guidance the scan reads (the files its globs match and ``loaded``): the globs, and each file with its
     content's digest. The grader's digest, what decides whether a claim fails: the scan settings it applies
     (:func:`dokimi.repos.l0.config.load_config`), the manifest's build systems and source URL, and ``grading``."""
     from dokimi.repos.l0 import guidance_files
     from dokimi.runner.plan import plan_cells
 
-    files = sorted(tree.files())
+    sha = getattr(tree, "sha", None)  # a pinned commit pins each file's content, so only the paths are digested
+    files = [[f, None if sha else _content_digest(tree, f)] for f in sorted(tree.files())]
     guidance = [[f, _content_digest(tree, f)] for f in sorted(guidance_files(tree, manifest, loaded))]
     suite = {"guidance": list(manifest.guidance_globs), "also_scan": list(manifest.also_scan), "files": guidance}
     return {
-        "subjects": [{"id": manifest.id, "kind": "repo", "sha": getattr(tree, "sha", None),
+        "subjects": [{"id": manifest.id, "kind": "repo", "sha": sha,
                       "fingerprint": _digest(json.dumps(files))}],
         "suites": [{"id": "guidance", "reasons": [manifest.path], "hash": _digest(json.dumps(suite, sort_keys=True))}],
         "models": [None],

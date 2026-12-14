@@ -235,7 +235,7 @@ out/
 
 The plan has one cell: the scan (arm `scan`, no model, task the manifest's `id`),
 its subject the repository (`sha` the commit of a pinned source, else `null`; its
-`fingerprint` a digest of the tree's paths, which a path claim is checked against) and
+`fingerprint` a digest of the tree's paths and, without a `sha`, of each file's content) and
 its suite the guidance the scan reads, pinned by the manifest's globs and by the content
 of each file it reads: the files they match, and with the default guidance the rules and
 `@` imports Claude Code loads with them; its grader (`l0-claims`) is pinned by a digest

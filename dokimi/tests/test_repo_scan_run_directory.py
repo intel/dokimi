@@ -133,7 +133,7 @@ def test_the_plan_pins_the_guidance_content_and_the_trees_paths(repo, tmp_path, 
     (repo / "scripts/gone.sh").write_text("echo gone\n", encoding="utf-8")
     scan("tree")
     assert plans["a"] == plans["same"]
-    assert plans["edited"][0] == plans["a"][0] and plans["edited"][1] != plans["a"][1]
+    assert plans["edited"][0] != plans["a"][0] and plans["edited"][1] != plans["a"][1]
     assert plans["globs"][1] != plans["edited"][1]
     assert plans["tree"][0] != plans["globs"][0] and plans["tree"][1] == plans["globs"][1]
     assert load_artifact("plan", tmp_path / "a" / "plan.v1.json")["suites"][0]["reasons"] == [".agent-eval/repo-eval.yaml"]
@@ -379,3 +379,16 @@ def test_the_plans_grader_pins_the_manifests_build_systems_and_source(repo, tmp_
     passed = _gated(monkeypatch, "other", "--manifest-file", str(manifest))
     assert (failed[0], passed[0]) == ("fail", "pass")
     assert failed[1] != passed[1]
+
+
+def test_the_plans_subject_pins_the_content_of_a_file_outside_the_guidance(repo, tmp_path, monkeypatch):
+    """plan.v1: a subject's fingerprint is the "digest of the subject's content as the run sees it": a Makefile
+    edit that turns a `make` claim from pass to fail is another plan for a tree with no commit (#1916 review)."""
+    (repo / "AGENTS.md").write_text("- Run `make missing` to build.\n", encoding="utf-8")
+    (repo / ".agent-eval/repo-eval.yaml").write_text(MANIFEST + "build_systems: [make]\n", encoding="utf-8")
+    (repo / "Makefile").write_text("missing:\n\techo hi\n", encoding="utf-8")
+    passed = _gated(monkeypatch, "has")
+    (repo / "Makefile").write_text("all:\n", encoding="utf-8")
+    failed = _gated(monkeypatch, "lacks")
+    assert (passed[0], failed[0]) == ("pass", "fail")
+    assert passed[1] != failed[1]
