@@ -75,10 +75,11 @@ def arms_plan(*, specs: list[str], questions: str, product: str, cells: list[dic
 
 
 def record_arms(run: RunDir, data: dict[str, Any], source: str, cells: dict[str, str], *,
-                no_verdict: str = NO_VERDICT) -> None:
+                no_verdict: str = NO_VERDICT, model: str | None = None) -> None:
     """Give each arm's cell (``cells``: arm name -> cell id) the status its ``arms.v1`` output ``data``
     shows: ``inconclusive`` (measured, no verdict) when the arm answered a question, ``infra_error`` when it
-    answered none or the run stopped on a run-wide failure (``terminated``)."""
+    answered none or the run stopped on a run-wide failure (``terminated``). ``model`` is the one the cells
+    were planned with when it is not the output's ``model`` (``answers generate`` plans ``PROVIDER/MODEL``)."""
     from dokimi.records import read
 
     answers = list(read(data, source=source, section="answers"))
@@ -89,7 +90,7 @@ def record_arms(run: RunDir, data: dict[str, Any], source: str, cells: dict[str,
         total = stopped.get("questions_requested", len(answers)) if stopped else len(answers)  # rows so far on a stop
         detail = f"{answered} of {total} questions answered; " + (
             f"the cell stopped: {stopped.get('reason')}" if stopped else no_verdict)
-        run.record_cell(cid, status, model=data.get("model"), detail=detail)
+        run.record_cell(cid, status, model=data.get("model") if model is None else model, detail=detail)
 
 
 def record_matrix(run: RunDir, product: str, cells: list[MatrixCellDescriptor], arms: list[str],

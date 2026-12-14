@@ -59,17 +59,9 @@ def run_home(args: argparse.Namespace) -> Path:
     """The run directory :func:`~dokimi.runs.rundir.open_run` gives this run, checked before any paid call:
     a bad --name, --name with --out-dir, a directory that holds files or cannot be made, or a --out / --out-md
     copy that is refused (docs/run-directories.md) is an :class:`InputError` (exit 2)."""
-    from dokimi.runs.rundir import refuse_copies, refuse_taken, run_path
-    from dokimi.runs.scan import runs_root
+    from dokimi.runs.rundir import refuse_copies
 
-    home = run_path(runs_root().path, getattr(args, "run_name", None), getattr(args, "out_dir", None))
-    refuse_taken(home)
-    from dokimi.write_probe import can_write
-
-    # an empty directory there is the run's: it takes run.json itself
-    blocked = (None if can_write(home) else home) if home.is_dir() else _unwritable_parent(home, make_dir=True)
-    if blocked is not None:
-        raise InputError(f"cannot make run directory {home}: {blocked} is not a writable directory")
+    home = checked_home(getattr(args, "run_name", None), getattr(args, "out_dir", None))
     out_json, out_md = _copies(args)
     refuse_copies(home, [("--out", out_json), ("--out-md", out_md)])
     if out_json is not None and out_md is not None and _same_path(out_json, out_md):
@@ -80,6 +72,23 @@ def run_home(args: argparse.Namespace) -> Path:
                          "give two files that are not inside each other")
     for copy in (path for path in (out_json, out_md) if path is not None):
         _refuse_unwritable(copy)
+    return home
+
+
+def checked_home(name: str | None, out_dir: str | None) -> Path:
+    """The run directory :func:`~dokimi.runs.rundir.open_run` gives a run of this ``name`` or ``out_dir``, checked
+    before any paid call and making nothing: a bad name, a name with an output directory, or a directory that holds
+    files or cannot be made is an :class:`InputError` (exit 2, docs/run-directories.md)."""
+    from dokimi.runs.rundir import refuse_taken, run_path
+    from dokimi.runs.scan import runs_root
+    from dokimi.write_probe import can_write
+
+    home = run_path(runs_root().path, name, out_dir)
+    refuse_taken(home)
+    # an empty directory there is the run's: it takes run.json itself
+    blocked = (None if can_write(home) else home) if home.is_dir() else _unwritable_parent(home, make_dir=True)
+    if blocked is not None:
+        raise InputError(f"cannot make run directory {home}: {blocked} is not a writable directory")
     return home
 
 

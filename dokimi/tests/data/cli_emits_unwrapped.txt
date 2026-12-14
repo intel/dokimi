@@ -26,13 +26,10 @@ catalog repair-receipt
 catalog routing-compare
 catalog show
 catalog trigger-probe
-content novelty atoms
 content novelty ground
 content novelty items
-content novelty probe
 content novelty retest
 content novelty view
-content shorten
 dashboard generate
 data export
 data import docling
@@ -65,7 +62,6 @@ eval triggers generate
 evaluate
 explore run
 repo hits sheet
-repo reach
 repo run
 repo security
 runs export

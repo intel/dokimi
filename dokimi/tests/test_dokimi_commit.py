@@ -237,7 +237,7 @@ def test_report_summary_shows_nothing_new_when_no_commit_is_known(tmp_path, monk
     summary = summarize([str(scan)])
     assert "dokimi_commit" not in summary["checks"][0]
     md = render(summary, "markdown")
-    assert "commit" not in md and "None" not in md
+    assert "commit" not in md.replace("commit-repro", "") and "None" not in md  # the repository subject is named commit-repro
 
 
 def test_two_summaries_written_by_two_commits_have_no_spurious_difference(tmp_path, monkeypatch, capsys):

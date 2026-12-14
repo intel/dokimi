@@ -16,7 +16,6 @@ import pytest
 from dokimi import llm_cli
 from dokimi.commands import answers
 from dokimi.eval import arm_runner as arm_runner_module
-from dokimi.eval.answerer import Answerer
 from dokimi.eval.arm_runner import ArmRunner
 from dokimi.treatments import BaselineTreatment
 from tests.answers_command_helpers import _args, _stub_generate
@@ -130,22 +129,23 @@ def test_a_matrix_stops_at_the_terminated_cell_after_saving_it(monkeypatch):
     assert saved == ["first"] and len(ran) == 1  # the stopped cell is kept; the second cell is never run
 
 
-def test_a_baseline_stop_keeps_the_context_answer_already_paid_for(monkeypatch):
-    # The context answer is generated first; a usage limit on the baseline call must not discard it.
-    answerer = Answerer(mcp_client=object(), model="gpt-4o-mini", provider="openai")
-    monkeypatch.setattr(answerer, "_retrieve_docs", lambda *a, **k: (["doc"], {}))
-    paid = {"answer": "with docs", "token_usage": {"total_tokens": 9}}
-    monkeypatch.setattr(answerer, "_generate_with_docs", lambda *a, **k: paid)
+def _answers_generate_stopped_on_the_docs_call(tmp_path, monkeypatch, question) -> dict:
+    """``answers generate`` on one question whose docs arm, asked after the baseline, hits a usage limit."""
+    _stub_generate(monkeypatch, tmp_path, questions=[question])
+    _usage_stop(monkeypatch, arm_runner_module, stop_on_call=2)
+    out = tmp_path / "answers.json"
+    with pytest.raises(SystemExit):
+        answers.cmd_answers_generate(_args(output=str(out), concurrency=1, provider="openai", model="gpt-4o-mini"))
+    [row] = json.loads(out.read_text(encoding="utf-8"))["answers"]
+    return row
 
-    def baseline(*a, **k):
-        raise llm_cli.CliCallError("usage limit exceeded", retryable=False, run_wide=True)
 
-    monkeypatch.setattr(answerer, "_generate_without_docs", baseline)
-    answers = answerer.generate_answers("lib", "/lib/id", QUESTIONS[:1], concurrency=1)
-    assert len(answers) == 1
-    assert answers[0]["with_docs"] == paid  # the paid-for condition and its telemetry survive
-    assert answers[0]["without_docs"] is None and answers[0]["error"].startswith("usage limit")
-    assert answerer.stop_error is not None
+def test_a_docs_arm_stop_keeps_the_baseline_answer_already_paid_for(tmp_path, monkeypatch):
+    # The baseline answer is generated first; a usage limit on the docs call must not discard it.
+    row = _answers_generate_stopped_on_the_docs_call(tmp_path, monkeypatch, QUESTIONS[0])
+    assert row["without_docs"]["answer"] == "answer 1"  # the paid-for condition and its telemetry survive
+    assert row["without_docs"]["token_usage"]["total_tokens"] == 12
+    assert row["with_docs"] is None and "usage limit exceeded" in row["error"]
 
 
 def test_a_worker_in_flight_does_not_launch_the_next_arm_after_another_worker_stopped(monkeypatch):
@@ -213,18 +213,11 @@ def test_a_stopped_answers_run_is_not_judged_or_reported_as_whole(monkeypatch, t
     assert not pipe.eval_path.exists()
 
 
-def test_a_kept_context_answer_keeps_its_question_ground_truth(monkeypatch):
-    answerer = Answerer(mcp_client=object(), model="gpt-4o-mini", provider="openai")
-    monkeypatch.setattr(answerer, "_retrieve_docs", lambda *a, **k: (["doc"], {}))
-    monkeypatch.setattr(answerer, "_generate_with_docs", lambda *a, **k: {"answer": "with docs"})
-
-    def baseline(*a, **k):
-        raise llm_cli.CliCallError("usage limit exceeded", retryable=False, run_wide=True)
-
-    monkeypatch.setattr(answerer, "_generate_without_docs", baseline)
+def test_a_kept_baseline_answer_keeps_its_question_ground_truth(tmp_path, monkeypatch):
     question = {"id": "q1", "question": "How do I sum?", "ground_truth_chunk": "chunk text",
                 "question_source": "chunk"}
-    [row] = answerer.generate_answers("lib", "/lib/id", [question], concurrency=1)
+    row = _answers_generate_stopped_on_the_docs_call(tmp_path, monkeypatch, question)
+    assert row["without_docs"]["answer"] == "answer 1"
     assert row["ground_truth_chunk"] == "chunk text" and row["question_source"] == "chunk"
 
 

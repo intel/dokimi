@@ -11,7 +11,7 @@ from dokimi.eval.ragas_eval import RagasEvaluator, RagasResult
 
 @pytest.fixture
 def sample_answers():
-    """Minimal answer pairs from Answerer.generate_answers()."""
+    """Minimal answer pairs, as an answers.v1 file holds them."""
     return [
         {
             "question_id": "q_001",

@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from dokimi.commands.inputs import placebo_text_for_arms_or_exit
 from dokimi.commands.novelty_run import (attach_panel, exit_if_analyze_partial,
                                          judge2_client, panel_clients, save_panel_verdicts, stamp,
                                          usable_cache_dir)
+from dokimi.exit_codes import EXIT_USAGE
 from dokimi.files import InputError
 from dokimi.commands.novelty_flags import arms_from_spec, bundle_from_args, settings_from_args
 
@@ -205,12 +207,90 @@ def _novelty_analyze(args: argparse.Namespace, state: dict) -> None:
     exit_if_calls_failed(analyze_failed_calls(result), out_json)
 
 
+def run_paid_leaf(args: argparse.Namespace, kind: str, body: Callable[[argparse.Namespace, dict], None]) -> None:
+    """Run a paid novelty leaf. With ``--json`` its stdout is one cli_output.v1 document (#94 F2).
+
+    ``body(args, state)`` records what the document needs in ``state``: ``clients`` (every client the run built,
+    for its cost), ``payload`` (the data it saved, or would save), ``out`` (its output path) and ``saved`` (True
+    once that file is written). A stop the body raises (exit 1 or 3) keeps its payload. An input error (exit 2)
+    is not documented here: cli.main writes it with its next step, as for every leaf.
+    """
+    from dokimi import cli_output
+    from dokimi.novelty.client import SpendCapReached
+
+    if not getattr(args, "json", False):
+        body(args, {})
+        return
+    state: dict = {}
+    stop: SystemExit | None = None
+    try:
+        with cli_output.quiet_stdout():
+            body(args, state)
+    except SystemExit as exc:
+        # No failure, or an input refusal (cli.main names its next step). No leaf body raises SystemExit(2)
+        # today; the branch keeps such a refusal out of a document of its own if one is added.
+        if exc.code in (None, 0, EXIT_USAGE):
+            raise
+        stop = exc
+    except SpendCapReached as exc:  # what stops_at_cap says of it, so the document reports the same exit
+        stop = SystemExit(f"{exc}; nothing was written")
+    except Exception as exc:  # the calls already paid for stay in the document of the failure
+        cost = _spent_so_far(args, state)
+        if cost["calls"] or "payload" in state:
+            cli_output.emit(cli_output.write_failure_document(
+                kind, exc, cost, help_argv=cli_output.input_help_argv(args),
+                subjects=_subjects(args), artifacts=_written(state)))
+        raise
+    _emit_paid(args, kind, state, stop)
+    if stop is not None:
+        raise stop
+
+
+def _subjects(args: argparse.Namespace) -> list[dict[str, Any]]:
+    return [{"subject": args.artifact, "verdict": None}]
+
+
+def _written(state: dict, stop: SystemExit | None = None) -> dict[str, Any] | None:
+    """``artifacts`` of a paid novelty leaf: the file the run saved, or the partial sidecar a stop kept."""
+    from dokimi.commands.novelty_routing_report import PartialStop
+
+    path = stop.path if isinstance(stop, PartialStop) and stop.path is not None else None
+    if path is None and state.get("saved"):
+        path = state["out"]
+    return {"out": str(path)} if path is not None else None
+
+
+def _emit_paid(args: argparse.Namespace, kind: str, state: dict, stop: SystemExit | None) -> None:
+    """The document of a paid novelty leaf: complete, or the stop that kept its payload, or failed with none."""
+    from dokimi import cli_output
+
+    if "payload" not in state:  # nothing was saved: a stop with no result is failed, and its message says why
+        if stop is not None:
+            cli_output.emit(cli_output.envelope(kind, run_id=cli_output.current_run_id(), status="failed",
+                                                reason=str(stop) or type(stop).__name__, subjects=_subjects(args),
+                                                cost=_spent_so_far(args, state)))
+        return
+    payload = state["payload"]
+    fields: dict[str, Any] = {"cost": _spent_so_far(args, state), "artifacts": _written(state, stop),
+                              "subjects": _subjects(args)}
+    if stop is None:
+        cli_output.emit_leaf(kind, payload, **fields)
+    else:
+        cli_output.emit(cli_output.stop_document(kind, payload, stop, limit_code=cli_output.limit_code_of(payload),
+                                                 **fields))
+
+
 def cmd_novelty_atoms(args: argparse.Namespace) -> None:
-    """Extract atoms and spans only — the expensive stage, cached for reuse."""
+    """Extract atoms and spans only — the expensive stage, cached for reuse. With --json, its cli_output.v1."""
+    run_paid_leaf(args, "content novelty atoms", _novelty_atoms)
+
+
+def _novelty_atoms(args: argparse.Namespace, state: dict) -> None:
     from dokimi.novelty import cost
     from dokimi.commands.novelty_budget import (
         exit_if_calls_failed,
         failed_calls_note,
+        fresh_partial_destination,
         save_atoms_run,
         verify_or_partial,
     )
@@ -220,7 +300,11 @@ def cmd_novelty_atoms(args: argparse.Namespace) -> None:
 
     artifact_bundle = bundle_from_args(args)
     settings = settings_from_args(args)
+    out = Path(args.out) if args.out else default_dir(args.artifact) / "atoms.json"
+    check_artifact_output(str(out))  # exit 2 before the first paid call, as probe refuses its --out (#94 F2)
+    check_artifact_output(str(fresh_partial_destination(out)))
     extractor = cost.client(args.extract_model or args.model, args.extract_provider or args.provider, "extractor", args)
+    state["clients"] = [extractor]
     spans = segment(artifact_bundle.text)
     cap = settings.values["max_atoms"]
     extraction = ExtractionReport()
@@ -238,26 +322,72 @@ def cmd_novelty_atoms(args: argparse.Namespace) -> None:
     check_calls: list[str] = []
     if settings.values["verify_faithfulness"] and partial is None:
         partial = verify_or_partial(sample, spans, extractor, check_calls)
-    out = Path(args.out) if args.out else default_dir(args.artifact) / "atoms.json"
     failed = failed_calls_note(extraction, n_spans=len(spans), check_calls=check_calls)
+    summary = span_summary(spans, atoms)
+    state.update(out=out, payload={"atoms": len(atoms), "sampled": len(sample), "spans": len(spans),
+                                   "span_summary": summary, "failed_calls": failed or None, "partial": partial})
     save_atoms_run(atoms, spans, out, partial, failed=failed, extractor=extractor.model,
                    extractor_provider=extractor.provider, cap=cap,
                    bundle=artifact_bundle.summary(), extraction=extraction, sample=sample)
+    state["saved"] = True
     print(f"OK Saved {len(atoms)} atoms ({len(sample)} sampled) over {len(spans)} spans: {out}")
-    print(json.dumps(span_summary(spans, atoms), indent=2))
+    print(json.dumps(summary, indent=2))
     exit_if_calls_failed(failed, out)
 
 
 def cmd_novelty_probe(args: argparse.Namespace) -> None:
-    """Run the paired probes against a saved atom set and print the 2×2."""
+    """Run the paired probes against a saved atom set and print the 2×2. With --json, its cli_output.v1."""
+    run_paid_leaf(args, "content novelty probe", _novelty_probe)
+
+
+def _build_wordings(atoms: list, extractor, paraphrases: int, reversals: bool):
+    """The probe set, and the cap that stopped a wording call (or None). The probes accepted before that
+    stop are kept in the set, not thrown away: a partial result keeps the paid wordings (#94 F2)."""
+    from dokimi.novelty.client import SpendCapReached
+    from dokimi.novelty.probes import ProbeSet, build_probe_set
+
+    probe_set = ProbeSet(probes=[])
+    try:
+        build_probe_set(atoms, client=extractor if paraphrases or reversals else None,
+                        paraphrases=paraphrases, reversals=reversals, into=probe_set)
+    except SpendCapReached as exc:
+        return probe_set, exc
+    return probe_set, None
+
+
+def _probe_measurement(args: argparse.Namespace, atoms: list, text: str, probe_set, wording_stop, *,
+                       answerer, judge, panel, placebo_text):
+    """The paired measurement of the probes; a cap that stopped the wordings asks no answer, so every planned
+    (probe, arm) job is not run and the result says so."""
+    from dokimi.novelty.measure import MeasureResult, run_measurement
+
+    arms = arms_from_spec(args.arms)
+    if wording_stop is not None:
+        return MeasureResult(
+            arms=tuple(arms), not_run=len(probe_set.probes) * len(arms),
+            stop=(wording_stop.reason, str(wording_stop)), probes=list(probe_set.probes),
+            judges=(judge.model, *(m.model for m in panel)),
+        )
+    try:
+        return run_measurement(
+            atoms, probe_set.probes, text, answerer=answerer, judge=judge,
+            arms=arms, concurrency=args.concurrency,
+            allow_self_judge=args.allow_self_judge, seed=args.seed,
+            placebo_text=placebo_text, framing=args.context_framing,
+            panel=panel, aggregate=args.judge_aggregate,
+        )
+    except ValueError as exc:  # a model failure under way
+        raise SystemExit(str(exc)) from None
+
+
+def _novelty_probe(args: argparse.Namespace, state: dict) -> None:
     from dokimi.novelty import cost
     from dokimi.commands.novelty_atoms_file import (measured_atoms, sampling_record,
                                                     warn_answer_key, warn_unread)
     from dokimi.novelty.answer_key import parse_answer_key
     from dokimi.novelty.atoms import load_atoms_record
     from dokimi.novelty.answer_key_check import check_answer_key
-    from dokimi.novelty.measure import SelfJudgeError, check_self_judge, run_measurement
-    from dokimi.novelty.probes import build_probe_set
+    from dokimi.novelty.measure import SelfJudgeError, check_self_judge
     from dokimi.novelty.report import build_probe_record
     from dokimi.commands.novelty_budget import (exit_if_calls_failed, failed_calls_note, fresh_partial_destination,
                                                 save_probe_measure)
@@ -288,31 +418,22 @@ def cmd_novelty_probe(args: argparse.Namespace) -> None:
         judge2 = judge2_client(args, answerer, judge, cost.client, panel)
     except SelfJudgeError as exc:
         raise InputError(str(exc)) from exc
+    state["clients"] = [extractor, answerer, judge, *panel, *([judge2] if judge2 is not None else [])]
     out = Path(args.out) if args.out else default_dir(args.artifact) / "probes.json"
+    state["out"] = out
     check_artifact_output(str(out), replace_read_only=False)  # exit 2 before the first paid call; the record is written in place
     # A run a cap or an error stops writes a new sidecar beside --out: the directory must take one.
     check_artifact_output(str(fresh_partial_destination(out)))
     paraphrases, reversals = settings.values["paraphrases"], settings.values["reversals"]
-    probe_set = build_probe_set(
-        atoms, client=extractor if paraphrases or reversals else None,
-        paraphrases=paraphrases, reversals=reversals,
-    )
+    probe_set, wording_stop = _build_wordings(atoms, extractor, paraphrases, reversals)
     for kind, row in sorted(probe_set.fidelity.items()):
         if row["rejected"]:
             print(f"WARNING: dropped {row['rejected']} of {row['generated']} generated {kind} "
                   f"wordings that failed the fidelity check "
                   f"({', '.join(f'{r}={n}' for r, n in sorted(row['reasons'].items()))})",
                   file=sys.stderr)
-    try:
-        result = run_measurement(
-            atoms, probe_set.probes, verdict.text, answerer=answerer, judge=judge,
-            arms=arms_from_spec(args.arms), concurrency=args.concurrency,
-            allow_self_judge=args.allow_self_judge, seed=args.seed,
-            placebo_text=placebo_text, framing=args.context_framing,
-            panel=panel, aggregate=args.judge_aggregate,
-        )
-    except ValueError as exc:  # a model failure under way
-        raise SystemExit(str(exc)) from None
+    result = _probe_measurement(args, atoms, verdict.text, probe_set, wording_stop,
+                                answerer=answerer, judge=judge, panel=panel, placebo_text=placebo_text)
 
     payload = build_probe_record(
         artifact_ref=args.artifact, model=answerer.model, judge_model=judge.model,
@@ -322,9 +443,11 @@ def cmd_novelty_probe(args: argparse.Namespace) -> None:
     )
     attach_panel(payload, result, args.judge_aggregate, answerer.model)
     stamp(payload, args, result, answerer=answerer, judge=judge, judge2=judge2)
+    state["payload"] = payload
     # A run the cap stopped keeps the answers it paid for, as a partial result (and exits).
     failed = failed_calls_note(probe_set=probe_set, measure_result=result)
     save_probe_measure(payload, out, result, failed)
+    state["saved"] = True
     print(f"OK Saved {len(result.runs)} probe runs: {out}")
     for scoring in ("lenient", "strict"):
         row = payload["paired"][scoring]
@@ -396,7 +519,11 @@ def cmd_novelty_items(args: argparse.Namespace) -> None:
 
 
 def cmd_novelty_shorten(args: argparse.Namespace) -> None:
-    """Score shortening candidates on the five axes and optionally write the best one."""
+    """Score shortening candidates on the five axes and optionally write the best one. With --json, its cli_output.v1."""
+    run_paid_leaf(args, "content shorten", _novelty_shorten)
+
+
+def _novelty_shorten(args: argparse.Namespace, state: dict) -> None:
     from dokimi.commands.novelty_atoms_file import (
         measured_atoms, no_candidate_line, score_candidates, warn_unread)
     from dokimi.novelty.artifact import load_artifact_ref
@@ -418,7 +545,7 @@ def cmd_novelty_shorten(args: argparse.Namespace) -> None:
         print(note, file=sys.stderr)
     warn_unread(spans, "every candidate keeps them, since what they carry is unknown")
     scored = measured_atoms(args, atoms, saved, "shorten")
-    candidates, oracle = score_candidates(args, spans, atoms, scored)
+    candidates, oracle = score_candidates(args, spans, atoms, scored, clients=state.setdefault("clients", []))
     oracle_warning = error_warning(oracle)
     if oracle_warning:
         print(f"WARNING {oracle_warning}", file=sys.stderr)
@@ -438,6 +565,12 @@ def cmd_novelty_shorten(args: argparse.Namespace) -> None:
         )
     failed = failed_calls_note(retention_calls=oracle.failed_calls)
     best = pick_best(candidates, require_safe=not args.allow_unsafe)
+    state.update(payload={"candidates": [candidate.as_dict() for candidate in candidates],
+                          "best": best.as_dict() if best is not None else None,
+                          "lexical_only": bool(args.lexical_only), "oracle_errors": oracle.errors,
+                          "failed_calls": failed or None})
+    if args.out:
+        state["out"] = Path(args.out)
     if best is None:
         print(no_candidate_line(candidates, scored, atoms))
         exit_if_calls_failed(failed, None)
@@ -455,6 +588,7 @@ def cmd_novelty_shorten(args: argparse.Namespace) -> None:
         Path(args.out).write_text(
             render(spans, best.kept_span_ids, frontmatter=frontmatter), encoding="utf-8", errors="replace"
         )
+        state["saved"] = True
         print(f"OK Wrote candidate: {args.out}")
     exit_if_calls_failed(failed, Path(args.out) if args.out else None)
 

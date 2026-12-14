@@ -172,7 +172,7 @@ class TestRetrievalHitRate:
         hit = {"answer": "use parallel_for", "doc_source": "context7",
                "retrieved_docs": [{"source": "context7", "snippet": "parallel_for ...",
                                    "relevance_score": 0.8}]}
-        # What Answerer writes when retrieval or reranking returned nothing.
+        # What answers.v1 files before #228 step 6 hold when retrieval or reranking returned nothing.
         miss = {"answer": "[FALLBACK: No relevant documentation found]",
                 "doc_source": "fallback_none", "retrieved_docs": []}
         return [

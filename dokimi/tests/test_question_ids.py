@@ -109,24 +109,17 @@ def test_eval_report_accepts_integer_ids(tmp_path):
     assert "| 0 |" in out.read_text(encoding="utf-8")
 
 
-def test_answerer_keeps_question_zero():
-    from unittest.mock import patch
+def test_answers_generate_keeps_question_zero(tmp_path, monkeypatch):
+    import json
 
-    import dokimi.eval.answerer as answerer_mod
+    from dokimi.commands import answers
+    from tests.answers_command_helpers import _args, _stub_generate
 
-    usage = {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
-    with (
-        patch.object(answerer_mod, "llm_call_with_usage", return_value=("an answer", usage)),
-        patch.object(answerer_mod, "LANGCHAIN_AVAILABLE", True),
-    ):
-        answerer = answerer_mod.Answerer()
-        pair = answerer._generate_answer_pair("lib", "org/lib", {"id": 0, "question": "q?"}, 1000)
-        with patch.object(answerer, "_generate_answer_pair", side_effect=RuntimeError("boom")):
-            failed = answerer.generate_answers(
-                "lib", "org/lib", [{"id": 0, "question": "q?"}, {"question": "q?"}])
+    _stub_generate(monkeypatch, tmp_path, questions=[{"id": 0, "question": "q?"}, {"id": "a-Q001", "question": "q?"}])
+    out = tmp_path / "answers.json"
+    answers.cmd_answers_generate(_args(output=str(out)))
 
-    assert pair["question_id"] == 0
-    assert [a["question_id"] for a in failed] == [0, "1"]
+    assert [a["question_id"] for a in json.loads(out.read_text(encoding="utf-8"))["answers"]] == [0, "a-Q001"]
 
 
 def test_expected_skill_error_names_question_zero():
