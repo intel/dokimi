@@ -77,6 +77,26 @@ def _dream(current, out, *opts, **kwargs):
     return _cli("dream", current, "--out", out, "--model", MODEL, *opts, **kwargs)
 
 
+def test_dream_reports_paid_usage_when_plan_cannot_be_saved(sample, tmp_path, monkeypatch):
+    current, _, _ = sample
+    calls = _reply(monkeypatch, [])
+    blocked = tmp_path / "file"
+    blocked.write_bytes(b"existing contents")
+    out = blocked / "plan.json"
+
+    failed = _dream(current, out, "--max-usd", "1", code=2)
+
+    assert len(calls) == 1
+    assert failed["cost"]["calls"] == 1
+    assert failed["cost"]["spent_usd"] == 0.02
+    assert failed["cost"]["cap_usd"] == 1
+    assert failed["error"]["code"] == "input"
+    assert str(out) in failed["error"]["message"]
+    assert failed["next"][0]["argv"][-2:] == ["dream", "--help"]
+    assert blocked.read_bytes() == b"existing contents"
+    assert not out.exists()
+
+
 def test_import_formats_and_private_output(sample, tmp_path):
     current, _, _ = sample
     dest = tmp_path / "snapshot.json"
@@ -409,6 +429,31 @@ def test_recall_runs_under_budget_and_stops_before_first_call(sample, tmp_path, 
     assert done["cost"]["calls"] == 3
     assert done["cost"]["spent_usd"] == 0.06
     assert all(arm["recalled"] == 1 for arm in done["data"]["report"]["arms"].values())
+
+
+def test_recall_reports_paid_usage_when_recording_cannot_be_saved(sample, tmp_path, monkeypatch):
+    current, _, event = sample
+    _reply(monkeypatch, [])
+    full, scoped = tmp_path / "full.json", tmp_path / "scoped.json"
+    unknown = _json(tmp_path / "full-event.json", {**json.loads(event.read_text(encoding="utf-8")), "scope": None})
+    _dream(current, full, "--event", unknown)
+    _dream(current, scoped, "--event", event)
+    cases = _json(tmp_path / "cases.json", CASES)
+    blocked = tmp_path / "file"
+    blocked.write_bytes(b"existing contents")
+    out = blocked / "recall.json"
+    monkeypatch.setattr(LLM, "chat", lambda *a, **kw: Reply('{"fact":"teal","output":"TEAL"}', USAGE))
+
+    failed = _cli("recall", full, scoped, cases, "--model", MODEL, "--out", out, "--max-usd", "1", code=2)
+
+    assert failed["cost"]["calls"] == 3
+    assert failed["cost"]["spent_usd"] == 0.06
+    assert failed["cost"]["cap_usd"] == 1
+    assert failed["error"]["code"] == "input"
+    assert str(out) in failed["error"]["message"]
+    assert failed["next"][0]["argv"][-2:] == ["recall", "--help"]
+    assert blocked.read_bytes() == b"existing contents"
+    assert not out.exists()
 
 
 def test_concurrent_ingest_preserves_first_artifact(sample, tmp_path, monkeypatch):

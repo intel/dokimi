@@ -270,6 +270,8 @@ It compares the original and both candidates using the same prompts and
 scores exact strings. The default allows four model calls per case per
 snapshot. With `--max-usd`, recall checks the spend and estimated next call
 before each turn, and a budget stop leaves no recording. Each recording includes the hashes of the three snapshots.
+With `--json`, Dream and recall report recorded model spend even if saving
+the result fails.
 Byte-for-byte retention and the ability of a later session to find and use
 a note are separate properties. This controlled recall test exercises note
 discovery and exact task output. A live Claude Code session also depends on

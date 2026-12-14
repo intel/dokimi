@@ -10,3 +10,4 @@ SPDX-License-Identifier: Apache-2.0
 ### Fixed
 
 - Recognize mixed-case Markdown suffixes in memory commands on all platforms.
+- Keep recorded Dream and recall spend in JSON if the result cannot be saved.

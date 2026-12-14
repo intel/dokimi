@@ -88,6 +88,14 @@ def _verdict(args: Namespace, kind: str, data: dict, reason: str | None = None, 
         sys.exit(EXIT_FAILURE)
 
 
+def _report_paid_failure(args: Namespace, kind: str, exc: Exception, cost: dict) -> None:
+    from dokimi import cli_output
+
+    if args.json and cost["calls"]:
+        cli_output.emit(cli_output.write_failure_document(
+            kind, exc, cost, help_argv=cli_output.input_help_argv(args)))
+
+
 def _prepare(args: Namespace, current, previous):
     from dokimi.memory import dream
     from dokimi.memory.snapshots import build_brief, compare, read_event, read_protection
@@ -131,12 +139,16 @@ def cmd_dream(args: Namespace) -> None:
     if _preview(args, prompt, summary):
         return
     candidate, operations, model, cost, totals = _make_proposal(args, prompt, notes, brief, summary)
-    report = dream.assess(notes, inventory.unpack(candidate), protected, args.repo, args.gh, None)
-    plan = {**summary, "before": source, "after": candidate, "operations": operations,
-            "report": report, "model": model, "provider": args.provider, "usage": totals,
-            "baseline_sha256": previous_digest, "evidence_sha256": dream.evidence_sha256(brief)}
-    inventory.save("memory_dream", args.out, plan)
-    patch = dream.patch(source, candidate)
+    try:
+        report = dream.assess(notes, inventory.unpack(candidate), protected, args.repo, args.gh, None)
+        plan = {**summary, "before": source, "after": candidate, "operations": operations,
+                "report": report, "model": model, "provider": args.provider, "usage": totals,
+                "baseline_sha256": previous_digest, "evidence_sha256": dream.evidence_sha256(brief)}
+        inventory.save("memory_dream", args.out, plan)
+        patch = dream.patch(source, candidate)
+    except Exception as exc:
+        _report_paid_failure(args, _KIND, exc, cost)
+        raise
     if not args.json:
         print(f"Saved Dream proposal to {args.out}")
         print(patch, end="")
@@ -192,6 +204,8 @@ def cmd_recall(args: Namespace) -> None:
     cap = SpendCap(args.max_usd, measure_less="use fewer cases or turns")
     try:
         recording = recall.record(views, cases, llm, args.max_turns, cap)
+        inventory.save("memory_probe", args.out, recording)
+        report = probe.score(recording, str(args.out))
     except SpendCapReached as exc:
         stop = SystemExit(EXIT_INCONCLUSIVE)
         if args.json:
@@ -200,8 +214,9 @@ def cmd_recall(args: Namespace) -> None:
         else:
             print(str(exc), file=sys.stderr)
         raise stop from exc
-    inventory.save("memory_probe", args.out, recording)
-    report = probe.score(recording, str(args.out))
+    except Exception as exc:
+        _report_paid_failure(args, "memory recall", exc, cli_output.cost_from_spend(cap, cap_usd=args.max_usd))
+        raise
     if not args.json:
         print(f"Saved {report['trial_count']} matched recall trials to {args.out}")
         for arm, counts in report["arms"].items():
