@@ -232,7 +232,8 @@ def test_the_plan_pins_the_answers_and_the_scorer_settings(tmp_path, monkeypatch
     plan = load_artifact("plan", tmp_path / "a" / "plan.v1.json")
     assert [s["id"] for s in plan["subjects"]] == ["--answers answers.json", "scorer"]
     [judge] = plan["models"]
-    assert (plan["harnesses"], plan["grader"]["id"]) == (["eval score pairwise"], f"pairwise:{judge}")
+    assert (plan["harnesses"], plan["grader"]["id"], plan["varied_variable"]) == (
+        ["eval score pairwise"], f"pairwise:{judge}", "none")  # one cell varies nothing, as repo scan's
 
 
 def test_runs_list_show_rm_and_export_treat_the_directory_as_one_run(leaf, tmp_path, monkeypatch, capsysbinary):

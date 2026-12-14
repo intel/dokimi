@@ -129,7 +129,7 @@ def _plan(leaf: str, judge: str | None, task: str, inputs: list[tuple[str, str]]
         "models": [judge],
         "harnesses": [f"eval score {leaf}"],
         "grader": {"id": f"{leaf}:{judge}" if judge else leaf, "digest": None},
-        "varied_variable": "context",
+        "varied_variable": "none",  # one cell: nothing is varied
         "cells": [cell],
         "budget": {"cells": 1},
     }
