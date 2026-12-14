@@ -116,6 +116,26 @@ def test_catalog_routing_saves_routing_v1_that_compares_with_a_file_saved_before
     assert "2 paired queries" in capsys.readouterr().out
 
 
+def test_an_all_vs_all_run_with_a_failed_model_call_is_saved_partial_and_refused_on_load(tmp_path, monkeypatch):
+    calls = iter([None, RuntimeError("upstream said no")])
+
+    def reply(*_a, **_k):
+        if isinstance(error := next(calls, None), Exception):
+            raise error
+        return '{"pick": 1}', UsageRecord(cost_usd=0.001)
+
+    monkeypatch.setattr(llm, "llm_call_with_usage", reply)
+    out = tmp_path / "routing.json"
+    with pytest.raises(SystemExit) as stop:
+        _catalog(tmp_path, out, "--model", "selector-m")
+
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert stop.value.code == 1 and saved["result"]["model"]["n_failed"] == 1
+    assert saved["status"] == "partial" and "partial" not in saved
+    with pytest.raises(InputError, match="status partial"):
+        load_artifact("routing", out)
+
+
 def _sensitivity(tmp_path, out, *extra):
     gold = _skill(tmp_path / "skills", "perf", "Profile a binary with perf record. Use it for hot loops.")
     rival = _skill(tmp_path / "skills", "tbb", "Parallelize loops with task groups.")

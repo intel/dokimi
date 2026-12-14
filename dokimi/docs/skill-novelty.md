@@ -962,7 +962,7 @@ check is made for a single-artifact `routing --out`); a missing parent directory
 it opens with `schema_version` and the run envelope (`run_id`, `dokimi_version`, `dokimi_commit`), so
 `runs list` finds it; `mode` `all_vs_all` marks this all-skills run. Only a record with `status` `ok`, or an
 all-vs-all one with no `status`, is a finished measurement: `dokimi.artifacts.load_artifact` refuses a
-`partial` or `no_queries` one. The output has a confusion
+`partial` one (the cap stopped it, or a failed model call was left out of its rates) or a `no_queries` one. The output has a confusion
 matrix (gold to picked to count, with `(none)` for a query no card shares a word with or, in
 the model arm, an abstention, and `(tie)` for a query on which two or more other cards tie for
 the top lexical score, so no field order decides it), an own rate per skill, and an attractor
@@ -1068,7 +1068,7 @@ cap message and the path of the file (1 for a `permanent_error` stop, and for a 
 `"partial": {"reason": "spend_cap", "calls_done": N, "calls_planned": M, "message": ...}` (`"permanent_error"` for the stop above, `"no_price"` for an unpriced call) at the
 top level (and under the model arm), and no `partial` key when the run finished. The record's
 `status` is then `"partial"` instead of `"ok"` (a single run; an all-vs-all file carries `status`
-only when partial), so a script that checks `status == "ok"` does not take a prefix of the run for
+only when partial, which it also is when a model call failed and the run went on), so a script that checks `status == "ok"` does not take a prefix of the run for
 a finished measurement. The model line says `partial: N of M calls` in place of the query count,
 and warns when fewer than five calls were answered. When `--out` already holds a result that is
 not itself partial, the partial one goes to the first of `<out stem>.partial.json`,

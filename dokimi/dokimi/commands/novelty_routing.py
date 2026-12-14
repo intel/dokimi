@@ -96,6 +96,8 @@ def _cmd_routing_all_vs_all(args: argparse.Namespace) -> tuple[dict, Path, None]
     payload = {"mode": "all_vs_all", "queries_by_skill": args.queries_by_skill,
                "n_candidates": len(field), "result": result}
     payload["field"] = field_record(args, field, left_out, dropped_queries)
+    if failed:  # the rates leave the failed calls out: not a finished measurement, as _mark_failed_calls says
+        payload["status"] = "partial"
     if selector is not None:
         payload["cost"] = roll_up_cost([selector])
     out = save_result(payload, out, model_arm)
