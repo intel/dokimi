@@ -37,6 +37,11 @@ def require_ragas() -> None:
         sys.exit("RAGAS meta-evaluation needs the ragas extra: pip install 'dokimi[ragas]'")
 
 
+def ragas_path(output_path: Path) -> Path:
+    """Where :func:`run_ragas_eval` saves the RAGAS result of the answers file ``output_path``: beside it."""
+    return output_path.with_name(output_path.stem + "_ragas.json")
+
+
 def run_ragas_eval(answers, output_path, args) -> None:
     """Run RAGAS meta-evaluation and save results alongside answers."""
     from dokimi.eval.question_text import EmptyQuestionError
@@ -55,12 +60,12 @@ def run_ragas_eval(answers, output_path, args) -> None:
         result = evaluator.evaluate(answers, include_without_docs=True)
 
         # Save ragas results alongside answers
-        ragas_path = output_path.with_name(output_path.stem + "_ragas.json")
+        saved = ragas_path(output_path)
         payload = {**result.to_dict(), "ragas_model": f"{ragas_provider}/{ragas_model}"}
-        save_artifact_or_exit("ragas", payload, ragas_path, code=EXIT_USAGE)
+        save_artifact_or_exit("ragas", payload, saved, code=EXIT_USAGE)
 
         print(result.format_summary())
-        print(f"✅ Saved RAGAS results to {ragas_path}")
+        print(f"✅ Saved RAGAS results to {saved}")
 
     except (AskOutcomeError, EmptyQuestionError):
         raise  # a bad input record is a refusal, not a RAGAS failure: cli.main reports it (exit 2)
