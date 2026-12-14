@@ -46,6 +46,10 @@ def test_an_unknown_output_count_never_outranks_the_model_with_most_output_in_ei
     assert _model_id(monkeypatch, tmp_path, {"main": {"outputTokens": 5}, "helper": helper}) == "main"
 
 
+def test_a_fractional_output_count_below_one_outranks_a_zero(monkeypatch, tmp_path):
+    assert _model_id(monkeypatch, tmp_path, {"first": {"outputTokens": 0}, "second": {"outputTokens": 0.5}}) == "second"
+
+
 @pytest.mark.parametrize("first, second", [
     pytest.param({"outputTokens": -1}, {"outputTokens": None}, id="negative-then-null"),
     pytest.param({"outputTokens": None}, {"outputTokens": True}, id="null-then-true"),

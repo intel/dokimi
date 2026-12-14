@@ -217,7 +217,7 @@ def _main_model(model_usage: Dict[str, Any], requested: str) -> Optional[str]:
     def output(name: str) -> float:
         stats = model_usage.get(name)
         tokens = as_float(stats.get("outputTokens")) if isinstance(stats, dict) else None
-        # mutation-ok[shift-boundary,bump-int]: a count of 0 is 0 either way, and no whole count lies between 0 and 1
+        # mutation-ok[shift-boundary]: a count of 0 is 0 either way
         return tokens if tokens is not None and tokens >= 0 else 0.0
     return max(names, key=output)
 
