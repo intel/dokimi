@@ -269,9 +269,55 @@ def test_the_report_action_runs_the_renderer_and_parses_nothing():
 
 def test_repo_eval_renders_validate_and_scan_with_the_renderer():
     wf = (CLI.parent.parent / ".github" / "workflows" / "repo-eval.yml").read_text(encoding="utf-8")
-    assert 'dokimi report summary "$RUNNER_TEMP/validate.json"' in wf
-    assert 'dokimi report summary "$RUNNER_TEMP/repo-scan.json"' in wf
+    assert 'dokimi report summary validate.json >> "$GITHUB_STEP_SUMMARY"' in wf
+    assert 'dokimi report summary repo-scan.json >> "$GITHUB_STEP_SUMMARY"' in wf
+    assert 'report summary "$RUNNER_TEMP/' not in wf  # the Source column is the file name, not the runner path
     assert '["counts"]' not in wf  # no leaf field read in YAML for these two
+
+
+def _data_doc(tmp: Path, name: str = "repo-scan.json", **data) -> Path:
+    return _doc(tmp, name, "repo scan", data=data)
+
+
+def test_a_repo_scan_document_gets_a_claim_counts_notice_before_its_other_lines(tmp_path):
+    p = _doc(tmp_path, "repo-scan.json", "repo scan", verdict="fail", reason="failed: 1 claim(s) failed",
+             data={"counts": {"ok": 446, "unresolved": 12, "ignored": 12, "fail": 0, "total": 458}},
+             subjects=[{"subject": "AGENTS.md", "verdict": "fail", "findings": [
+                 cli_output.finding("warn", "fail_missing", "gone", "AGENTS.md", 4)]}])
+    lines = render(summarize([str(p)]), "annotations").splitlines()
+    assert lines[0] == "::notice title=repo scan::claims: 458 (ok 446, unresolved 12 (12 ignored), fail 0)"
+    assert lines[1].startswith("::warning title=repo scan::fail:")
+    assert len(lines) == 3
+
+
+def test_the_counts_notice_leaves_out_a_zero_ignored_count_and_adds_the_baseline(tmp_path):
+    p = _data_doc(tmp_path, counts={"ok": 1, "unresolved": 0, "ignored": 0, "fail": 2, "total": 3},
+                  baseline={"source": "b.json", "known": 1, "new": 1, "fixed": 0})
+    assert render(summarize([str(p)]), "annotations") == (
+        "::notice title=repo scan::claims: 3 (ok 1, unresolved 0, fail 2); baseline: 1 new fail, 1 known, 0 fixed\n")
+
+
+@pytest.mark.parametrize("data", [
+    None, [], {}, {"counts": None}, {"counts": {"ok": 1}},
+    {"counts": {"unresolved": 0, "fail": 0, "total": 1}}, {"counts": {"ok": 1, "fail": 0, "total": 1}},
+    {"counts": {"ok": 1, "unresolved": 0, "total": 1}}, {"counts": {"ok": 1, "unresolved": 0, "fail": 0}},
+    {"counts": {"ok": True, "unresolved": 0, "fail": 0, "total": 1}},
+    {"counts": {"ok": "1", "unresolved": 0, "fail": 0, "total": 1}}])
+def test_a_repo_scan_document_without_usable_counts_gets_no_notice(tmp_path, data):
+    p = _doc(tmp_path, "repo-scan.json", "repo scan", data=data)
+    assert render(summarize([str(p)]), "annotations") == ""
+
+
+@pytest.mark.parametrize("baseline", [
+    {"new": 1}, {"known": 1, "fixed": 0}, {"new": 1, "fixed": 0}, {"new": 1, "known": 1}, {"new": "1", "known": 1, "fixed": 0}])
+def test_a_malformed_baseline_block_is_left_out_of_the_notice(tmp_path, baseline):
+    p = _data_doc(tmp_path, counts={"ok": 1, "unresolved": 0, "fail": 0, "total": 1}, baseline=baseline)
+    assert render(summarize([str(p)]), "annotations") == "::notice title=repo scan::claims: 1 (ok 1, unresolved 0, fail 0)\n"
+
+
+def test_another_kind_with_counts_in_its_data_gets_no_notice(tmp_path):
+    p = _doc(tmp_path, "x.json", "memory lint", data={"counts": {"ok": 1, "unresolved": 0, "fail": 0, "total": 1}})
+    assert render(summarize([str(p)]), "annotations") == ""
 
 
 def test_repo_scan_subjects_put_each_failing_claim_at_its_file_and_line():

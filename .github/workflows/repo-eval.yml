@@ -238,8 +238,10 @@ jobs:
           dokimi eval check . --schema-only --manifest "$MANIFEST" || status=$?
           dokimi eval check . --schema-only --manifest "$MANIFEST" --json > "$RUNNER_TEMP/validate.json" || true
           # One renderer over the cli_output.v1 document (#749): the job summary and an annotation per finding.
-          dokimi report summary "$RUNNER_TEMP/validate.json" >> "$GITHUB_STEP_SUMMARY"
-          dokimi report summary "$RUNNER_TEMP/validate.json" --format annotations
+          # From $RUNNER_TEMP, so the Source column reads `validate.json`, not the runner's path (#1861).
+          cd "$RUNNER_TEMP"
+          dokimi report summary validate.json >> "$GITHUB_STEP_SUMMARY"
+          dokimi report summary validate.json --format annotations
           exit "$status"
       - name: Select tasks
         id: select
@@ -404,9 +406,11 @@ jobs:
           status=0
           dokimi repo scan . --manifest "$MANIFEST" --out "$RUNNER_TEMP/repo-readiness.json" \
             --json "${flags[@]}" > "$RUNNER_TEMP/repo-scan.json" || status=$?
-          # The claim counts, and each failing claim at its file and line, from the one renderer (#749).
-          dokimi report summary "$RUNNER_TEMP/repo-scan.json" >> "$GITHUB_STEP_SUMMARY"
-          dokimi report summary "$RUNNER_TEMP/repo-scan.json" --format annotations
+          # The claim counts (a notice, so the log has them) and each failing claim, from the one renderer (#749).
+          # From $RUNNER_TEMP, so the Source column reads `repo-scan.json`, not the runner's path (#1861).
+          cd "$RUNNER_TEMP"
+          dokimi report summary repo-scan.json >> "$GITHUB_STEP_SUMMARY"
+          dokimi report summary repo-scan.json --format annotations
           exit "$status"
       - name: Upload the scan report
         if: ${{ !cancelled() }}
