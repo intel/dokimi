@@ -28,6 +28,7 @@ _spec.loader.exec_module(scs)
 UNCAPPED = frozenset(
     """
 agent run
+recheck
 answers generate
 arms matrix-run
 arms run

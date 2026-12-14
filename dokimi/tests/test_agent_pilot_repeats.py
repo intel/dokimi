@@ -32,6 +32,7 @@ def test_replay_sklearnex_keeps_ambiguous_archive_rows_only_in_historical_score(
     (r2 / "scored2.json").write_text(json.dumps([base, {**base, "wall": 2}, {**base, "run": "run2"}]))
 
     data = replay(tmp_path, "sklearnex")
+    assert data["repeats"] == 3
     assert [row["repeat"] for row in data["sessions"]] == [1, 3, 2]
     assert [row.get("repeat_identity") for row in data["sessions"]] == ["ambiguous", "ambiguous", None]
     strict, historical = data["usage"][0], data["pilot_usage"][0]

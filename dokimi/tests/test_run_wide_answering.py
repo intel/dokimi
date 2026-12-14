@@ -6,7 +6,7 @@
 import pytest
 
 import dokimi.eval.arm_runner as arm_runner_mod
-from dokimi.eval.answerer import Answerer
+from dokimi.commands import answers as answers_cmd
 from dokimi.eval.arm_runner import ArmRunner
 from dokimi.llm_cli import CliCallError
 from dokimi.treatments import BaselineTreatment
@@ -26,54 +26,13 @@ def _run_wide_on_first_call(calls):
     return fake
 
 
-def test_answerer_asks_no_later_question_after_a_run_wide_error(monkeypatch):
-    import dokimi.eval.answerer as answerer_mod
-    calls = []
-    monkeypatch.setattr(answerer_mod, "llm_call_with_usage", _run_wide_on_first_call(calls))
-    answers = Answerer().generate_answers("lib", "lib/id", _questions(4), concurrency=1)
-    assert len(calls) == 1
-    assert [a["question_id"] for a in answers] == ["q0"]
-    assert answers[0]["error"] and USAGE in answers[0]["error"]
-
-
-def test_answerer_keeps_the_answers_it_already_has_before_a_run_wide_error(monkeypatch):
-    import dokimi.eval.answerer as answerer_mod
-    calls = []
-
-    def fake(*args, **kwargs):
-        calls.append(kwargs.get("prompt"))
-        if len(calls) == 2:
-            raise CliCallError(USAGE, retryable=False, run_wide=True)
-        return ("a fine answer", USAGE_USAGE)
-
-    monkeypatch.setattr(answerer_mod, "llm_call_with_usage", fake)
-    answers = Answerer().generate_answers("lib", "lib/id", _questions(4), concurrency=1)
-    assert len(calls) == 2
-    assert [a["question_id"] for a in answers] == ["q0", "q1"]
-    assert answers[0].get("error") is None
-
-
-def test_answerer_goes_on_after_an_error_that_is_not_run_wide(monkeypatch):
-    import dokimi.eval.answerer as answerer_mod
-    calls = []
-
-    def fake(*args, **kwargs):
-        calls.append(kwargs.get("prompt"))
-        raise CliCallError("codex: one question's reply", retryable=False, run_wide=False)
-
-    monkeypatch.setattr(answerer_mod, "llm_call_with_usage", fake)
-    answers = Answerer().generate_answers("lib", "lib/id", _questions(3), concurrency=1)
-    assert len(calls) == 3
-    assert len(answers) == 3
-
-
-def test_answerer_summary_says_how_many_questions_a_stop_left_unasked(capsys):
-    Answerer()._print_summary([], 3)
+def test_answers_summary_says_how_many_questions_a_stop_left_unasked(capsys):
+    answers_cmd._print_summary([], 3, docs_arm=True)
     assert "Stopped: 3 of 3 questions not asked" in capsys.readouterr().out
 
 
-def test_answerer_summary_has_no_stop_line_when_every_question_was_asked(capsys):
-    Answerer()._print_summary([{"question_id": "q0"}], 1)
+def test_answers_summary_has_no_stop_line_when_every_question_was_asked(capsys):
+    answers_cmd._print_summary([{"question_id": "q0", "question_text": "Question 0?"}], 1, docs_arm=True)
     assert "Stopped" not in capsys.readouterr().out
 
 

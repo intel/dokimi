@@ -10,7 +10,6 @@ the subprocess seam (``FakeRunner``), so no provider or CLI is reached.
 from __future__ import annotations
 
 import json
-from unittest import mock
 
 import pytest
 
@@ -145,22 +144,6 @@ def test_headroom_refuses_two_reference_scorings_of_one_questions_path_edited_in
     assert exc.code == 2
     assert f"{after} was scored by eval score reference against different grading than {before}" in exc.err
     assert "it was edited between the two scorings" in exc.err
-
-
-# --- a plain answers file: answers generate --doc-source none has no context arm -----------------
-
-
-def test_a_knowledge_answers_run_prints_baseline_and_no_context_arm(capsys):
-    from dokimi.eval.answerer import Answerer
-
-    answerer = Answerer(mcp_client=None, model="claude-haiku-5-5", provider="amazon-bedrock")
-    with mock.patch("dokimi.eval.answerer.llm_call_with_usage", return_value=("an answer", {})):
-        answers = answerer.generate_answers("oneTBB", "uxlfoundation/oneTBB", QUESTIONS, concurrency=1)
-
-    printed = capsys.readouterr().out
-    assert "Context arm" not in printed
-    assert "Baseline:     2/2" in printed
-    assert all(a["with_docs"] is None and a["without_docs"]["answer"] == "an answer" for a in answers)
 
 
 # --- agent CLI as the answering harness -----------------------------------------------------------

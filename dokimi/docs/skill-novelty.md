@@ -427,6 +427,13 @@ run or the measured result, and `artifacts.out` names the saved result or partia
 `complete`, exit 1 reports `partial` when a result was kept or `failed` otherwise, and an exit-3 budget
 stop reports `budget_stopped`.
 
+`content novelty atoms --json`, `content novelty probe --json` and `content shorten --json` print one
+`cli_output.v1` document each, with the same exit codes. The atom and span counts with the span summary, the probe record,
+or the candidate table and the best candidate sit under `data`, and `artifacts.out` names the file saved: the
+partial sidecar `atoms.partial.json` or `probes.partial.json` after a cap stop. An exit-3 cap stop of `atoms`
+or `probe` is `budget_stopped` and keeps the work it paid for. `shorten` keeps no partial file: a cap stop is
+`failed` (exit 1), and nothing is written.
+
 Read it in this order:
 
 1. **`routing` first.** If the artifact is not selected, content work is unrecoverable
