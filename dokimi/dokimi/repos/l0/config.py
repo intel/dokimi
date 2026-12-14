@@ -315,14 +315,21 @@ def _key(claim: dict[str, Any]) -> tuple[str, str, str]:
     return str(claim.get("file")), str(claim.get("kind")), str(claim.get("claim"))
 
 
-def _count_as_fail(payload: dict[str, Any], claim: dict[str, Any]) -> None:
-    """Move ``claim`` from ``unresolved`` to ``fail`` in the counts of the report, its groups included."""
+def _count_as_fail(payload: dict[str, Any], claim: dict[str, Any], old: str) -> None:
+    """Move ``claim`` from the status ``old`` to ``fail`` in the counts of the report, its groups included.
+
+    ``ok_basename`` and ``ok_suffix`` also leave their sub-count (``basename``, ``suffix``), which the writer omits at 0."""
     tables = (payload.get("counts"), (payload.get("by_source") or {}).get(claim.get("source")),
               (payload.get("by_kind") or {}).get(str(claim.get("kind") or "unknown")), (payload.get("by_file") or {}).get(str(claim.get("file") or "unknown")))
+    sub = {"ok_basename": "basename", "ok_suffix": "suffix"}.get(old, "")
     for table in tables:
         if table:
-            table["unresolved"] -= 1
+            table[status_class(old)] -= 1
             table["fail"] += 1
+            if sub in table:
+                table[sub] -= 1
+                if not table[sub]:
+                    del table[sub]
 
 
 def _turnable(claim: dict[str, Any]) -> bool:
@@ -366,15 +373,70 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
             claim["why"] = f"resolved at the baseline ({why[key]}), resolves nowhere now; {claim.get('why')}"
         else:
             continue
+        _count_as_fail(payload, claim, claim["status"])
         claim["status"] = "fail_regressed"
-        _count_as_fail(payload, claim)
 
 
-def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: str) -> dict[str, Any]:
+def _ambiguous(claim: dict[str, Any]) -> bool:
+    """Whether a baseline claim read as a guess (``ok_basename``, ``ok_suffix``) had several matches, as its reason says."""
+    found = re.search(r"(\d+) match\(es\)", str(claim.get("why")))
+    return found is not None and int(found[1]) > 1
+
+
+def _meant(claim: dict[str, Any]) -> str | None:
+    """The file the guidance meant at the baseline: the claim's ``match``, but of a guess only when it had several
+    matches (a name that had one and moved is the same file)."""
+    guess = claim.get("status") in ("ok_basename", "ok_suffix")
+    return str(claim["match"]) if claim.get("match") and (not guess or _ambiguous(claim)) else None
+
+
+def _held(match: str, files: set[str], dirs: set[str]) -> bool:
+    """Whether the tree holds ``match``: a tracked file, a directory of one, or a path below a tracked link (the listing cannot follow it)."""
+    parts = match.rstrip("/").split("/")
+    prefixes = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+    return any(p in files for p in prefixes) or prefixes[-1] in dirs
+
+
+def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[str], left: Counter) -> None:
+    """Turn each claim that resolves now into ``fail_regressed`` when the file it meant at the baseline is gone (#1884, #1914).
+
+    The baseline's claim of the same key (the n-th one, as the claims are in order) names the file in its ``match``; when
+    the tree holds neither it nor a directory of that name and the claim resolves to another file now, the claim is a new
+    failure, whose ``match`` stays the file meant, so a report used as the next baseline finds it still gone and holds it
+    known (``left``: the baseline's failures not failed now). A baseline without ``match`` turns nothing."""
+    tracked = set(files)
+    dirs = {str(p) for f in tracked for p in PurePosixPath(f).parents}
+    olds: dict[tuple[str, str, str], list[tuple[str | None, bool]]] = {}
+    for c in baseline.get("claims") or []:
+        status = str(c.get("status", ""))
+        if status_class(status) == "ok" or status == "fail_regressed" and c.get("match"):
+            olds.setdefault(_key(c), []).append((_meant(c), status == "fail_regressed"))
+    seen: Counter = Counter()
+    for claim in payload["claims"]:
+        if status_class(str(claim.get("status", ""))) != "ok":
+            continue
+        key = _key(claim)
+        seen[key] += 1
+        entries = olds.get(key, [])
+        old, was_failed = entries[seen[key] - 1] if seen[key] <= len(entries) else (None, False)
+        now = claim.get("match")
+        if not old or not now or _held(old, tracked, dirs):
+            continue
+        known = was_failed and left[key] > 0
+        left[key] -= known
+        claim["baselined"] = known
+        claim["why"] = f"resolved at the baseline to {old}, which the tree no longer holds; resolves now to {now}; {claim.get('why')}"
+        _count_as_fail(payload, claim, claim["status"])
+        claim["status"], claim["match"] = "fail_regressed", old
+
+
+def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: str,
+                   files: Iterable[str] | None = None) -> dict[str, Any]:
     """Mark each ``fail`` claim the baseline report also fails ``baselined``; the ``baseline`` block of the report.
 
     A claim the baseline resolved and that is ``unresolved`` now becomes the new failure ``fail_regressed``, and the
-    counts of the report follow."""
+    counts of the report follow. With the head's ``files``, so does one whose ``match`` at the baseline left the tree
+    while it resolves to another file now."""
     old = Counter(_key(c) for c in baseline.get("claims") or [] if str(c.get("status", "")).startswith("fail"))
     now_fail = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     left = Counter(old)  # a key the baseline holds n times covers n claims; the rest are new
@@ -383,6 +445,8 @@ def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: st
         if claim["baselined"]:
             left[_key(claim)] -= 1
     _regress(payload, baseline, left)
+    if files is not None:
+        _moved(payload, baseline, files, left)
     failing = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     block = {"source": source, "known": sum(c["baselined"] for c in failing),
              "new": sum(not c["baselined"] for c in failing), "fixed": sum(left.values())}

@@ -103,6 +103,7 @@
           "claim": {"description": "The text the guidance claims; a repository claim keeps whatever its static output wrote."},
           "why": {},
           "ctx": {},
+          "match": {"type": "string", "description": "The tree path a bare name resolved to: the nearest of its matches (a directory its list item names, then the most leading directories shared with the guidance file). With `--baseline`, on a `fail_regressed` claim whose match left the tree, the file the guidance meant at the baseline. Absent when the claim names no one file; older reports have none."},
           "generated": {"type": "string", "description": "The build rule that declares the missing path as an output, as `meson.build:3 (`custom_target` `gen`)`; present only on a claim such a rule made `unresolved` (#1708)."}
         }
       }

@@ -137,7 +137,7 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
         payload = scan_repo(tree, manifest, static, typecheck=check, also=loaded, not_counted=not_counted,
                             manifest_files=manifest_files)
         if base is not None:  # before --out is written: the report holds the annotations, --out may be the baseline
-            apply_baseline(payload, *base)
+            apply_baseline(payload, *base, files=tree.files())
         return payload
 
     try:

@@ -48,15 +48,52 @@ def _probes(scan: Scan, directory: str, name: str) -> list[str]:
     return [posixpath.join(directory, name), posixpath.normpath(posixpath.join(real, name))]
 
 
-def bare(scan: Scan, file: str, name: str, is_dir: bool, cands: list[str], tried: str, written_bare: bool) -> tuple[str, str]:
+def bare(scan: Scan, file: str, name: str, is_dir: bool, cands: list[str], tried: str, written_bare: bool,
+         near: tuple[str, ...] = ()) -> tuple[str, str]:
     """The verdict of a bare ``name`` that is at none of ``cands``: see :func:`workflow_verdict` (only when ``written_bare``: the
-    claim had no ``/`` before it was normalised), else ``ok_basename`` when some file or directory has the name, else ``unresolved`` (:meth:`Scan._unplaced` notes a declared dependency)."""
+    claim had no ``/`` before it was normalised), else ``ok_basename`` when some file or directory has the name, else ``unresolved`` (:meth:`Scan._unplaced` notes a declared dependency).
+
+    The reason names the match nearest the claim (:func:`nearest`; ``near`` are the directories the claim's list item names) and ``scan.matched`` holds it."""
     if written_bare and (flow := workflow_verdict(scan, file, name, is_dir)):
         return flow
-    hits = scan._named(name, is_dir)
+    hits = nearest(scan, scan._named(name, is_dir), file, near)
     if any(not scan.submodule_of([h]) for h in hits):
+        scan.matched = hits[0]
         return "ok_basename", f"bare name; {len(hits)} match(es), e.g. {hits[0]}"
     return scan._unplaced(name, cands, is_dir, tried)
+
+
+def nearest(scan: Scan, hits: list[str], file: str, near: tuple[str, ...]) -> list[str]:
+    """``hits`` by nearness to a claim in ``file``: outside a submodule, under a directory of ``near``, then the most leading
+    directories shared with ``file`` (a match under its own directory shares all of them); the path order of ``hits`` breaks a tie."""
+    parts = posixpath.dirname(file).split("/") if "/" in file else []
+
+    def key(hit: str) -> tuple[bool, bool, int]:
+        shared = 0  # mutation-ok[bump-int]: the start is the same for every hit, so the order is the same
+        for a, b in zip(parts, hit.split("/")[:-1], strict=False):
+            if a != b:
+                break
+            shared += 1  # mutation-ok[bump-int]: another step scales every count alike, so the order is the same
+        return bool(scan.submodule_of([hit])), not any(hit.startswith(d + "/") for d in near), -shared
+
+    return sorted(hits, key=key)
+
+
+def item_dirs(scan: Scan, pieces: Pieces, bases: list[str]) -> dict[int, tuple[str, ...]]:
+    """For each code span of a list item with another one, the directories its other spans name (see :func:`_span_dir`), keyed
+    by the index of the span in ``pieces.spans``. A span of a paragraph has none."""
+    members: dict[int, list[int]] = {}
+    for i, (n, _, _) in enumerate(pieces.spans):
+        item = pieces.item_of.get(n, n if n in pieces.items else None)
+        if item is not None:
+            members.setdefault(item, []).append(i)
+    found: dict[int, tuple[str, ...]] = {}
+    for idx in members.values():
+        dirs = {i: _span_dir(scan, pieces.spans[i][1], bases) for i in idx}
+        for i in idx:
+            if named := tuple(dict.fromkeys(d for j, d in dirs.items() if j != i and d)):
+                found[i] = named
+    return found
 
 
 def workflow_verdict(scan: Scan, file: str, name: str, is_dir: bool) -> tuple[str, str] | None:
