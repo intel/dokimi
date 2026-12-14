@@ -113,8 +113,8 @@ for an input kind such as a question set, and for a `run_id` that is not a run i
 
 - `repo run` writes its batches to `repo-runs/`, and its files carry no
   `schema_version`;
-- `answers generate` and `eval score pointwise` write to `answers/` and `eval/` unless
-  `--name` is given, and `eval score panel` writes to `eval/`;
+- `eval score pointwise` writes to `eval/` unless `--name` is given, and `eval score panel`
+  writes to `eval/`;
 - `eval questions generate` and `eval questions refine` write to `questions/`,
   `eval questions review` and `eval questions analyze` to `reports/`,
   `eval personas discover` to `personas/`, `repo reach` to `reach-out/`,
@@ -364,10 +364,10 @@ A command that reads an earlier result can take the run that wrote it in place
 of the file ([#94](https://github.com/intel/dokimi/issues/94) §2.3): `report eval
 --eval RUN` reads the run's eval, `eval score pointwise --answers RUN` its answers.
 Other readers with `--eval` or `--answers` take a file only, for now. Only `subjects run`, `arms run`,
-`arms matrix-run`, `tools preference --out-dir` and `repo scan --out-dir` write a
-[run directory](run-directories.md) so far, and they list no `eval` or `answers`: until
-the other command families move to it, an artifact these commands read is read by
-its path. `RUN` is one of:
+`arms matrix-run`, `answers generate`, `tools preference --out-dir`, `repo scan --out-dir`, `evaluate` and
+`benchmark run|batch` write a [run directory](run-directories.md) so far; of them `answers generate`,
+`evaluate` and `benchmark run|batch` list `answers`, and `evaluate` and `benchmark run|batch` an `eval`:
+until the other command families move to it, an artifact another command wrote is read by its path. `RUN` is one of:
 
 - **a file**, read as before: a file at that path always wins;
 - **a run's directory**, one that holds a `run.json` ([run directories](run-directories.md)),

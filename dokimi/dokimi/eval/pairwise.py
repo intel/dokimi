@@ -136,6 +136,14 @@ def _prompt(library: str, question: str, a: str, b: str) -> str:
     )
 
 
+def both_order_prompts(library: str, question: str, x: str, y: str) -> List[str]:
+    """The two prompts :func:`_both_orders` sends for one pair: x shown as A, then as B.
+
+    For a ``--dry-run`` or ``--max-usd`` plan, which must price the run's calls without a judge client.
+    """
+    return [_prompt(library, question, x, y), _prompt(library, question, y, x)]
+
+
 class UnparseableVerdict(ValueError):
     """The judge's reply named none of A, B or TIE."""
 

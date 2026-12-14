@@ -21,6 +21,7 @@ from dokimi.commands._shared import (cache_dir_from_args, code_index_for, normal
                                      print_scan_text, scan_gate, scan_reason, typecheck_or_exit)
 from dokimi.commands.repo_scan import loaded_with_default
 from dokimi.files import InputError, read_json_input
+from dokimi.repos.l0.settings_note import settings_summary
 
 
 def _open_tree(source: RepoSource, args: argparse.Namespace):
@@ -165,7 +166,8 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
                              verdict=passed,
                              subjects=scan_subjects(payload, manifest_files, tree.files(), verdict=passed, gate=gate),
                              summary={"claims": dict(payload["counts"]), "files": len(payload["files"]),
-                                      "adapters": ", ".join(payload.get("adapters") or []) or "none"},
+                                      "adapters": ", ".join(payload.get("adapters") or []) or "none",
+                                      **settings_summary(payload.get("scan_config"))},
                              artifacts=scan_artifacts(args, saved))
     else:
         print_scan_text(manifest, payload, scan_written(args, saved))
@@ -235,8 +237,13 @@ def cmd_repo_inspect(args: argparse.Namespace) -> None:
                              if failed else None,
                              next_steps=[] if failed else [_budget_step(args)])
     else:
+        from dokimi.repos.instruction_rules import is_skill_reference
+
         roots = sum(i["scope"] == "root" for i in payload["instructions"])
-        print(f"{payload['repo']['tree']}: {len(payload['instructions'])} instruction files ({roots} root), "
+        files = [i for i in payload["instructions"] if not is_skill_reference(i)]
+        extra = len(payload["instructions"]) - len(files)
+        more = f", plus {extra} skill reference file{'s' * (extra != 1)}" if extra else ""
+        print(f"{payload['repo']['tree']}: {len(files)} instruction files ({roots} root){more}, "
               f"{len(payload['checks'])} check surfaces, risk {payload['risk']}")
         for kind in ("build", "test", "lint", "typecheck"):
             found = [x for x in payload["checks"] if x["kind"] == kind]

@@ -121,7 +121,8 @@ def test_the_text_output_has_one_line_for_one_file(tmp_path, capsys):
     out = _scan(_repo(tmp_path, _tree({})), capsys)
     lines = out.splitlines()
     assert lines[1].startswith("  claims: 1 (ok 1,")
-    assert lines[2] == ("  named by the guidance, not scanned: ci/README.md (AGENTS.md:3); "
+    assert lines[2] == "  settings: none (defaults)"  # the line of #1858 comes first
+    assert lines[3] == ("  named by the guidance, not scanned: ci/README.md (AGENTS.md:3); "
                         "list it under guidance.also_scan to check it")
 
 
@@ -166,7 +167,7 @@ def test_report_summary_shows_the_list_as_an_info_note(tmp_path, capsys):
     scan.write_text(_scan(_repo(tmp_path / "repo", _tree({})), capsys, "--json"), encoding="utf-8")
     by_subject = {s["subject"]: s["findings"] for s in json.loads(scan.read_text(encoding="utf-8"))["subjects"]}
     assert by_subject["AGENTS.md"] == []
-    (found,) = by_subject["unscanned-doc-repro"]
+    (found,) = [f for f in by_subject["unscanned-doc-repro"] if f["code"] != "settings"]
     assert (found["level"], found["code"], Path(found["file"]).parts[-3:]) == ("info", "referenced-unscanned", (".github", "dokimi", "repo.yaml"))
     note = render(summarize([str(scan)]), "annotations")
     assert "::notice" in note and "named by the guidance, not scanned: ci/README.md (AGENTS.md:3)" in note

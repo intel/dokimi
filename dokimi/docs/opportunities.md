@@ -18,7 +18,11 @@ into one list of fixes a person or a coding agent can work through. No model cal
 python cli.py report opportunities results/novelty/acme.json static.json \
     catalog.json judge_validity.json docs/llms.txt --top-n 5
 python cli.py report opportunities ... --format json --out opportunities.json
+python cli.py report opportunities ... --json
 ```
+
+`--json` prints one `cli_output.v1` document: the `opportunities.v1` document under `data`, whatever
+`--format` writes to `--out`. An input error is exit 2 and names the help step.
 
 ## Inputs
 

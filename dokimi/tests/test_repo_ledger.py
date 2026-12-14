@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from dokimi.repos.compare import compare
-from dokimi.repos.ledger import KEEP, REVIEW, INSUFFICIENT, LedgerError, _holm, evaluate, format_ledger, load_ledger
+from dokimi.repos.ledger import KEEP, REVIEW, INSUFFICIENT, LedgerError, _holm, _holm_verdict, evaluate, format_ledger, load_ledger
 from repo_eval_fixture import cli_parser
 from tests.cli_refusal import refusal
 
@@ -671,3 +671,28 @@ def test_compare_json_is_printed_even_when_the_text_would_fail(tmp_path, capsys,
     args = cli_parser().parse_args(["repo", "compare", str(batch), "--baseline", BASE, "--json"])
     args.func(args)
     assert "comparisons" in json.loads(capsys.readouterr().out)["data"]
+
+
+def test_a_significant_delta_within_the_tie_width_says_so_not_no_significant_difference(tmp_path):
+    # #687: p_holm < alpha, but |mean| <= EPS is a tie for decide(); the reason said "no significant difference"
+    batch = tmp_path / "run"
+    for task in _ids("s", 8):
+        _cell(batch, task, BASE, score=1e-12)
+        _cell(batch, task, ARM, score=2e-12)
+    entry = evaluate(load_ledger(_ledger(tmp_path / "ledger.json", [_rule("R1", _ids("s", 8))])), [batch], BASE,
+                     today=TODAY)["rules"][0]
+    assert (entry["verdict"], entry["p_holm"]) == (INSUFFICIENT, pytest.approx(2 / 2**8))
+    assert entry["reason"] == ("significant (p_holm 0.0078 < 0.05), but the mean delta 1e-12 is within the tie "
+                               "width 1e-09 of 0: no direction to read")
+
+
+@pytest.mark.parametrize(("mean", "why"), [
+    (1e-9, "within the tie width 1e-09 of 0"),  # exactly EPS: decide() reads it as a tie (abs(delta) > eps)
+    (-1e-9, "within the tie width 1e-09 of 0"),
+    (float("nan"), "not a number"),
+])
+def test_a_significant_mean_at_the_tie_width_or_nan_names_why_it_has_no_direction(mean, why):
+    entry = {"p_holm": 0.001, "delta": {"mean": mean}, "baseline": BASE}
+    verdict, reason = _holm_verdict(entry, 0.05)
+    assert (verdict, reason) == (INSUFFICIENT, f"significant (p_holm 0.0010 < 0.05), but the mean delta {mean:g} "
+                                               f"is {why}: no direction to read")

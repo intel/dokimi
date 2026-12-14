@@ -110,9 +110,9 @@ family of the comparison's own rows.
 
 | Verdict | When | Meaning |
 |---|---|---|
-| `keep` | Mean delta above zero and Holm p below alpha | The arm beats its baseline on the linked cases. |
-| `review` | Mean delta below zero and Holm p below alpha | The baseline beats the arm there. A person decides whether to fix or cut the rule. |
-| `insufficient-evidence` | Anything else | Not measured, a linked case with a grader failure or an agent outage in either arm, mixed kinds, every case tied, no significant difference, or too few changed cases for any outcome to reach alpha. The reason says which. |
+| `keep` | Mean delta above 1e-9 and Holm p below alpha | The arm beats its baseline on the linked cases. |
+| `review` | Mean delta below -1e-9 and Holm p below alpha | The baseline beats the arm there. A person decides whether to fix or cut the rule. |
+| `insufficient-evidence` | Anything else | Not measured, a linked case with a grader failure or an agent outage in either arm, mixed kinds, every case tied, no significant difference, a significant p whose mean delta is within the tie width (1e-9) of 0 or not a number, or too few changed cases for any outcome to reach alpha. The reason says which. |
 
 A review older than `review_within_days` adds a warning and leaves the verdict
 alone. "No significant difference" is not a verdict to cut: the rule is not
