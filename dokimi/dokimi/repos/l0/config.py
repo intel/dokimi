@@ -311,6 +311,12 @@ def _count_as_fail(payload: dict[str, Any], claim: dict[str, Any]) -> None:
             table["fail"] += 1
 
 
+def _turnable(claim: dict[str, Any]) -> bool:
+    """A plain ``unresolved`` claim nothing settles: the only reading that can turn, or match one at the baseline."""
+    return claim.get("status") == "unresolved" and claim.get("kind") != "python_fence" and not (
+        claim.get("gitignore") or claim.get("generated") or claim.get("dependency"))
+
+
 def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -> None:
     """Turn each ``unresolved`` claim whose key the baseline resolved into ``fail_regressed`` (#1857, #1729).
 
@@ -326,12 +332,11 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
     still_ok = Counter(_key(c) for c in payload["claims"] if status_class(str(c.get("status", ""))) == "ok")
     ok_left = Counter(_key(c) for c in resolved)
     ok_left.subtract(still_ok)  # an occurrence that still resolves is matched first; only the rest can regress
-    unresolved_left = Counter(_key(c) for c in claims if status_class(str(c.get("status", ""))) == "unresolved")
+    unresolved_left = Counter(_key(c) for c in claims if _turnable(c))  # an exempt duplicate matches only itself
     held = Counter(_key(c) for c in claims if c.get("status") == "fail_regressed")
     for claim in payload["claims"]:
         key = _key(claim)
-        if claim.get("status") != "unresolved" or claim.get("gitignore") or claim.get("generated") or claim.get("dependency") \
-                or claim.get("kind") == "python_fence":
+        if not _turnable(claim):
             continue
         if held[key] > 0 and left[key] > 0:
             held[key] -= 1

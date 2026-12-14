@@ -235,6 +235,13 @@ def test_a_python_fence_checked_at_the_baseline_and_not_type_checked_now_is_no_f
     assert payload["claims"][0]["status"] == "unresolved" and block["new"] == 0 and new_failures(payload) == 0
 
 
+def test_an_unchanged_exempt_duplicate_does_not_hide_a_sibling_that_stopped_resolving():
+    for exempt in (_claim("unresolved_ignored"), _claim("unresolved", gitignore="/a/b.py (.gitignore:1)")):
+        payload = _payload(_claim("unresolved"), dict(exempt))
+        block = apply_baseline(payload, {"claims": [_claim("ok"), dict(exempt)]}, "base.json")
+        assert [c["status"] for c in payload["claims"]] == ["fail_regressed", exempt["status"]] and block["new"] == 1
+
+
 def test_a_baseline_with_no_claims_list_turns_nothing():
     payload = {"claims": [_claim("unresolved")]}
     block = apply_baseline(payload, {"claims": None}, "base.json")
