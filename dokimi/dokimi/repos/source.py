@@ -37,6 +37,7 @@ from dokimi.repos.source_errors import (
     _NoSuchPath,
 )
 from dokimi.digest import key_bytes
+from dokimi.repos.worktree_head import HeadState
 
 # A revision is a SHA, tag or branch (a "/" is allowed: origin/main, refs/heads/x), optionally
 # with ^ / ~N suffixes. No leading "-" (so a revision can never be read as a git option);
@@ -121,7 +122,7 @@ class NotRegularFileError(SourceArgumentError):
     """A path that exists but is a FIFO, socket or device, which is never opened (#1272)."""
 
 
-class WorkTree:
+class WorkTree(HeadState):
     """A directory on disk, read as it is (uncommitted changes included); ``files``, when given, is its listing."""
 
     def __init__(self, root: str | Path, files: list[str] | None = None):
@@ -303,6 +304,9 @@ class WorkTree:
 
 class GitTree:
     """One commit of a git repository, read with ``git ls-tree`` / ``git show``."""
+
+    head: str | None = None  # ``sha`` names the commit, and a commit is never dirty
+    dirty: bool | None = None
 
     def __init__(self, git_dir: str | Path, sha: str, label: str | None = None):
         self.git_dir = Path(git_dir)

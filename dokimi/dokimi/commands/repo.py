@@ -167,6 +167,7 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
                              subjects=scan_subjects(payload, manifest_files, tree.files(), verdict=passed, gate=gate),
                              summary={"claims": dict(payload["counts"]), "files": len(payload["files"]),
                                       "adapters": ", ".join(payload.get("adapters") or []) or "none",
+                                      **_head_summary(payload["repo"]),
                                       **settings_summary(payload.get("scan_config"))},
                              artifacts=scan_artifacts(args, saved))
     else:
@@ -174,6 +175,14 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     scan_gate(payload, gate)  # runs first: an invalid --static still gets the incomplete reason
     if static_errors:
         sys.exit(EXIT_FAILURE)
+
+
+def _head_summary(repo: dict[str, Any]) -> dict[str, str]:
+    """The ``head`` of a scan's summary row: the short commit of a working tree, ``+dirty`` when it had changes; none when unknown (§8)."""
+    head = repo.get("head")
+    if not head:
+        return {}
+    return {"head": head[:12] + ("+dirty" if repo.get("dirty") else "")}
 
 
 def _print_structure(section: dict[str, Any] | None) -> None:

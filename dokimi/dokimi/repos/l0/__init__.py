@@ -100,6 +100,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     because the repository knows its own rules better. ``typecheck`` adds the
     ``python_fence`` claims (§8.2); None leaves the Python fences unchecked.
     """
+    head, dirty = getattr(tree, "head", None), getattr(tree, "dirty", None)  # read before the scan, §8
     files = guidance_files(tree, manifest, also)
     if manifest_files is None:
         manifest_files = (manifest.path, *_link_target(tree, manifest.path))
@@ -158,7 +159,8 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     warnings += [w for w in getattr(tree, "skipped", ()) if w not in warnings]
     sha = getattr(tree, "sha", None)
     return {
-        "repo": {"id": manifest.id, "tree": tree.label, "sha": sha, "manifest": manifest.path},
+        "repo": {"id": manifest.id, "tree": tree.label, "sha": sha, "head": head, "dirty": dirty,
+                 "manifest": manifest.path},
         "files": files,
         "adapters": adapters,
         "adapters_detected": detected,

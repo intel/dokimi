@@ -35,6 +35,8 @@
         "id": {"type": "string"},
         "tree": {"type": "string"},
         "sha": {"type": ["string", "null"], "description": "Full commit SHA of a git source; null for a working tree."},
+        "head": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}(?![\\s\\S])", "description": "The commit HEAD pointed at when the scan opened a working tree that is the top level of a git repository; null for a pinned source (sha names its commit), for a directory that is no git top level, and when git fails. Absent from files saved before it."},
+        "dirty": {"type": ["boolean", "null"], "description": "Whether a tracked file differed from head or an untracked, not ignored file existed when the scan opened the working tree; null whenever head is null. Absent from files saved before it."},
         "manifest": {"type": "string"}
       }
     },
