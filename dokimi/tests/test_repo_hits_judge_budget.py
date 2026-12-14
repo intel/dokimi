@@ -153,7 +153,9 @@ def test_earlier_calls_with_no_known_price_stop_a_capped_rerun_before_any_call(t
 
 
 @pytest.mark.parametrize("text", ["{", '{"judges": {"anthropic/claude-opus-5-5": {"spent_usd": NaN}}}',
-                                  '{"judges": {"anthropic/claude-opus-5-5": {"spent_usd": -1}}}'])
+                                  '{"judges": {"anthropic/claude-opus-5-5": {"spent_usd": -1}}}',
+                                  '{"judges": {"anthropic/claude-opus-5-5": null}}',
+                                  '{"judges": {"anthropic/claude-opus-5-5": {"calls": 3, "unpriced": 0}}}'])
 def test_a_spend_record_that_cannot_be_read_refuses_a_capped_run_before_any_call(tmp_path, capsys, text):
     out = batch(tmp_path)
     (out / "_eval" / STATE_FILE).write_text(text)

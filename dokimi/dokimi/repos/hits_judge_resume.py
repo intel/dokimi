@@ -62,7 +62,7 @@ def _judges(path: Path) -> dict[str, Any]:
 
 
 def _count(entry: dict[str, Any], key: str) -> int:
-    value = entry.get(key, 0)
+    value = entry[key]
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ValueError(f"{key} is {value!r}, not a count")
     return value
@@ -71,7 +71,7 @@ def _count(entry: dict[str, Any], key: str) -> int:
 def _entry(entry: Any) -> Kept:
     if not isinstance(entry, dict):
         raise ValueError(f"an entry is {type(entry).__name__}, not an object")
-    spent = entry.get("spent_usd", 0.0)
+    spent = entry["spent_usd"]  # every save writes the three totals: one missing is not a spend of 0
     if isinstance(spent, bool) or not isinstance(spent, (int, float)) or not math.isfinite(spent) or spent < 0:
         raise ValueError(f"spent_usd is {spent!r}, not a usable total")  # NaN would never trip the cap
     pending = entry.get("pending", {})
@@ -82,12 +82,13 @@ def _entry(entry: Any) -> Kept:
 
 
 def read_kept(batch_dir: Path, judge: tuple[str, str], capped: bool) -> Kept:
-    """The judge's entry; a file that cannot be read stops a capped run (the cap cannot be enforced without it).
+    """The judge's entry; a file that cannot be read stops a capped run (the cap cannot be enforced without it),
+    as does an entry of the judge that is not a whole one (``null``, a total missing): only no entry is no spend.
     Without a cap nothing is enforced: an unusable file counts as empty, and the run's first save replaces it."""
     path = _state_path(batch_dir)
     try:
-        entry = _judges(path).get(_name(judge))
-        return Kept() if entry is None else _entry(entry)
+        judges = _judges(path)
+        return _entry(judges[_name(judge)]) if _name(judge) in judges else Kept()
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError) as exc:
         if not capped:
             return Kept()
