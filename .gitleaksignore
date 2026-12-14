@@ -1,0 +1,6 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+# A false positive in a commit of PR #1956 (generic-api-key on env variable names: "..._CREDENTIALS_FULL_URI",
+# followed by a name that looks like a value); the line was reordered in a later commit of the same PR.
+4a1c5a9d40c140a00393c61a7207e3ab161fe4c0:dokimi/tests/test_agent_env_allowlist.py:generic-api-key:47
