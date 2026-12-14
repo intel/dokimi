@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Which environment variables an agent gets: ``repo run``'s container cells and the sign-in check, and the
-allow-list of ``tasks run`` (:mod:`dokimi.harnesses.agent_sandbox`), which starts from the claude-code profile's."""
+allow-list of :mod:`dokimi.harnesses.agent_sandbox`, which starts from the claude-code profile's."""
 
 from __future__ import annotations
 
@@ -31,10 +31,10 @@ def add_harness_env(profile: HarnessProfile, env: dict[str, str], config_dir: st
     return passed
 
 
-# tasks run passes the claude-code profile's env_allow without these two (its sandbox sets HOME itself), plus the
+# The sandbox passes the claude-code profile's env_allow without these two (its sandbox sets HOME itself), plus the
 # names below, which repo run does not forward yet (#229 P2-2).
-_TASKS_RUN_SKIPS = frozenset({"HOME", "SYSTEMROOT"})
-_TASKS_RUN_ONLY = frozenset({
+_SANDBOX_SKIPS = frozenset({"HOME", "SYSTEMROOT"})
+_SANDBOX_ONLY = frozenset({
     "LANGUAGE", "TERM", "TZ", "SHELL", "USER", "LOGNAME",
     "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS", "NODE_OPTIONS",
     # LLM provider selection and credentials.
@@ -57,19 +57,22 @@ _TASKS_RUN_ONLY = frozenset({
     "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
     "AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE",
 })
-TASKS_RUN_PREFIXES = ("LC_", "AWS_CONTAINER_CREDENTIALS_", "VERTEX_REGION_")
+SANDBOX_PREFIXES = ("LC_", "AWS_CONTAINER_CREDENTIALS_", "VERTEX_REGION_")
 
 
 @functools.cache
-def tasks_run_names() -> frozenset[str]:
-    """The names ``tasks run`` passes to its agent, besides :data:`TASKS_RUN_PREFIXES`.
+def sandbox_names() -> frozenset[str]:
+    """The names :func:`dokimi.harnesses.agent_sandbox.agent_env` passes to the agent, besides :data:`SANDBOX_PREFIXES`.
+
+    That is the env of ``tasks run`` (host and docker routes), ``catalog trigger-probe`` and the fidelity client: a name
+    moved into the claude-code profile's env_allow, or out of it, changes all of them and ``repo run`` too.
 
     Read from the built-in file, not by name: ``load_profile("claude-code")`` would take a file of that name in the
     working directory first."""
     profile = load_profile(PROFILE_DIR / "claude-code.yaml")
-    return frozenset(profile.env_allow) - _TASKS_RUN_SKIPS | _TASKS_RUN_ONLY
+    return frozenset(profile.env_allow) - _SANDBOX_SKIPS | _SANDBOX_ONLY
 
 
-def tasks_run_allows(name: str) -> bool:
-    """Whether ``tasks run`` passes ``name`` to its agent."""
-    return name in tasks_run_names() or name.startswith(TASKS_RUN_PREFIXES)
+def sandbox_allows(name: str) -> bool:
+    """Whether the sandbox (:func:`sandbox_names`) passes ``name`` to the agent."""
+    return name in sandbox_names() or name.startswith(SANDBOX_PREFIXES)

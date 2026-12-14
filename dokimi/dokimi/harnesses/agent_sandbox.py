@@ -41,7 +41,7 @@ from typing import Iterable, Optional
 
 from dokimi import process
 from dokimi.files import retry_writable
-from dokimi.repos.agent_env import tasks_run_allows
+from dokimi.repos.agent_env import sandbox_allows
 
 _LOG = logging.getLogger(__name__)
 
@@ -108,10 +108,10 @@ def operator_source_env(environ: Optional[dict[str, str]] = None) -> dict[str, s
 def agent_env(source: dict[str, str], extra: Optional[dict[str, str]] = None) -> dict[str, str]:
     """Allowlisted copy of *source*; *extra* (the harness's own env) is added verbatim.
 
-    The allowlist is :func:`dokimi.repos.agent_env.tasks_run_allows`. Everything else is dropped: the operator's
+    The allowlist is :func:`dokimi.repos.agent_env.sandbox_allows`. Everything else is dropped: the operator's
     tokens for unrelated services, nested-session markers (CLAUDECODE, CLAUDE_CODE_SESSION_ID, ...) and hook toggles.
     """
-    env = {k: v for k, v in source.items() if tasks_run_allows(k)}
+    env = {k: v for k, v in source.items() if sandbox_allows(k)}
     env.update(_SEAL_ENV)
     env.update(extra or {})
     return env
@@ -522,7 +522,7 @@ def denied_env_names(source: dict[str, str]) -> list[str]:
     The names the harness sets itself (:data:`_SEAL_ENV`) are not a leak when
     the operator happens to set them too.
     """
-    return sorted(k for k in source if not tasks_run_allows(k)
+    return sorted(k for k in source if not sandbox_allows(k)
                   and k not in _SEAL_ENV
                   and k not in ("HOME", "PWD", "OLDPWD", "SHLVL", "_", "TMPDIR",
                                 "CLAUDE_CONFIG_DIR", "HOSTNAME", "container"))

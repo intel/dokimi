@@ -3,9 +3,10 @@
 
 """Which environment variables an agent process gets, on each launch path (#229 P2-2).
 
-``tasks run`` filters by the allow-list of :mod:`dokimi.harnesses.agent_sandbox` after
-merging the ``env`` block of the operator's ``settings.json``; ``repo run``, ``repo reach``
-and ``repo skill-reach`` forward a profile's ``env_allow``. The lists below are written
+``tasks run`` (and ``catalog trigger-probe``, the fidelity client) filters by the allow-list of
+:mod:`dokimi.harnesses.agent_sandbox`, built in :mod:`dokimi.repos.agent_env` from the
+claude-code profile, after merging the ``env`` block of the operator's ``settings.json``;
+``repo run``, ``repo reach`` and ``repo skill-reach`` forward a profile's ``env_allow``. The lists below are written
 out name by name, so a change of either list fails here and is a change on purpose.
 """
 
