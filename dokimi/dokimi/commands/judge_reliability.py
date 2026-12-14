@@ -157,6 +157,28 @@ def pairwise_judge(args: argparse.Namespace):
     return judge, label
 
 
+def _price_pairwise(args: argparse.Namespace, records, library: str, baseline: str, arms) -> bool:
+    """The `--dry-run` / `--max-usd` step of `eval score pairwise`: True when the leaf stops here. Priced before any
+    judge is built. The escalation judge is priced for every pair: an upper bound, since only the undecided pairs
+    are sent to it, so a cap can refuse a run that would have cost less."""
+    if not (args.dry_run or args.max_usd is not None):
+        return False
+    from dokimi.eval.judge_plan import pairwise_prompts
+
+    judges = pairwise_judges(args)  # (model, provider): the judge, then the escalation judge when one is named
+    temperature = getattr(args, "judge_temperature", None)
+    _check_judge_temperature(judges, temperature, probe=False)  # a rejected setting refuses the plan too, no call
+    prompts = pairwise_prompts(records, library=library, baseline_arm=baseline, arms=arms)
+    if not prompts:  # the run's refusal of the same input
+        raise InputError(f"no question has both a `{baseline}` answer and another arm's")
+    sampling_probe = temperature is not None
+    plans = [(model, provider, prompts, sampling_probe) for model, provider in judges]
+    names = " → ".join(f"{provider}/{model}" for model, provider in judges)
+    note = "; escalation priced for every pair, an upper bound" if len(judges) > 1 else ""
+    label = f"eval score pairwise, {names}: {len(prompts)} judge call(s), both orders of every pair{note}"
+    return stop_if_priced_plans(plans, label=label, args=args)
+
+
 def cmd_eval_pairwise(args: argparse.Namespace) -> None:
     """Every arm against the baseline, both answers shown together, both orders."""
     from dokimi.eval.pairwise import pairwise_jobs, run_arm_pairwise
@@ -168,6 +190,8 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
     _require_arms(args.answers, records, "eval score pairwise")
     pairwise_jobs(records, baseline_arm=baseline, arms=arms)  # refuse a blank question before the probe call
     warn_recorded_self_judge(data, pairwise_judges(args), "eval score pairwise")
+    if _price_pairwise(args, records, library, baseline, arms):
+        return
     judge, label = pairwise_judge(args)
     print(f"Pairwise comparison: {label}, {len(records)} questions, baseline `{baseline}`")
     report = run_arm_pairwise(
@@ -190,6 +214,23 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
     print(f"✅ Pairwise report saved to {out} (+ .md)")
 
 
+def _price_checklist(args: argparse.Namespace, records, points, arms, asks) -> bool:
+    """The `--dry-run` / `--max-usd` step of `eval score checklist`: True when the leaf stops here. Priced before the
+    judge is built and before the sampling probe, which is a paid call too; the prompts are the run's own."""
+    if not (args.dry_run or args.max_usd is not None):
+        return False
+    from dokimi.eval.judge_plan import checklist_prompts
+
+    _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature, probe=False)
+    prompts = checklist_prompts(records, points, arms=arms, asks=asks)
+    if not prompts:  # the run's refusal of the same input
+        raise InputError("no question in the answers file has expected_topics in --questions")
+    label = (f"eval score checklist, {args.judge_provider}/{args.judge_model}: {len(prompts)} judge call(s), "
+             "both polarities of every expected point")
+    return stop_if_priced(prompts, args=args, label=label,
+                          sampling_probe=args.judge_temperature is not None)
+
+
 def cmd_eval_checklist(args: argparse.Namespace) -> None:
     """Required-point coverage of every arm, against the questions' expected_topics."""
     from dokimi.eval.checklist import checklist_jobs, run_checklist
@@ -201,8 +242,10 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
     arms = [a.strip() for a in args.arms.split(",")] if args.arms else None
     _require_arms(args.answers, records, "eval score checklist")
     checklist_jobs(records, points, arms=arms, asks=asks)  # refuse a blank question before the probe call
-    _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature)
     warn_recorded_self_judge(data, [(args.judge_model, args.judge_provider)], "eval score checklist")
+    if _price_checklist(args, records, points, arms, asks):
+        return
+    _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature)
     llm = Judge(model=args.judge_model, provider=args.judge_provider, temperature=args.judge_temperature).llm
     label = f"{args.judge_provider}/{args.judge_model}"
     print(f"Required-point coverage: {label}, {len(records)} questions, baseline `{baseline}`")
@@ -624,6 +667,9 @@ def register(score_sub, judge_sub, positive_int) -> None:
                     help="Judge calls in flight at once")
     cli_flags.add(ck, "output", "--out", dest="output", default=None,
                     help="Output JSON (default: <answers>_checklist.json); Markdown written next to it")
+    from dokimi.eval.judge_plan import add_plan_flags
+
+    add_plan_flags(ck)  # --dry-run: the calls and their estimated cost, no judge built, nothing written; --max-usd
     ck.set_defaults(func=cmd_eval_checklist)
 
     jw = judge_sub.add_parser(
@@ -730,4 +776,7 @@ def register(score_sub, judge_sub, positive_int) -> None:
                     help="Judge calls in flight at once")
     cli_flags.add(pw, "output", "--out", dest="output", default=None,
                     help="Output JSON (default: <answers>_pairwise.json); Markdown written next to it")
+    from dokimi.eval.judge_plan import add_plan_flags
+
+    add_plan_flags(pw)  # --dry-run: the calls and their estimated cost, no judge built, nothing written; --max-usd
     pw.set_defaults(func=cmd_eval_pairwise)

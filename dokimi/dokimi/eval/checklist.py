@@ -143,6 +143,15 @@ def check_answer(ask: Ask, question: str, answer: str, points: Sequence[str], *,
     ]
 
 
+def point_prompts(question: str, answer: str, points: Sequence[str]) -> List[str]:
+    """The prompts :func:`check_answer` sends for one answer: both polarities of every point, in its order.
+
+    For a ``--dry-run`` or ``--max-usd`` plan, which must price the run's calls without a judge client.
+    """
+    return [_TEMPLATE.format(question=question, answer=answer, point=p, ask=q)
+            for p in points for q in (ASK_COVERED, ASK_ABSENT)]
+
+
 def coverage(verdicts: Sequence[PointVerdict]) -> Optional[float]:
     scores = [v.score for v in verdicts if v.score is not None]
     return sum(scores) / len(scores) if scores else None

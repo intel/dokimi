@@ -177,7 +177,7 @@ Rules:
 
 - Every path is relative to the repository root.
 - A glob of `guidance.globs`, `guidance.also_scan` and `useful.edit` is matched by `match_glob`: `*` and `?` stay inside one path segment, `**/` matches zero or more directories, and a `{a,b}` brace lists alternatives (`**/{AGENTS,CLAUDE}.md`, `src/a.{h,cpp}`; a nested brace and an empty alternative `a{,b}` too). A brace with no comma (`{b}`) or no closing `}` is literal. A glob that would spell more than 16 alternatives reads each such brace as `*`.
-- `guidance.instructions: all` adds every instruction file `repo inspect` lists (`dokimi.repos.instruction_rules.RULES`: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, skills, Copilot, Cursor, Windsurf, Cline and Roo Code files), minus the local-private ones (`CLAUDE.local.md`), as plain globs after `globs`. `globs` may then be omitted; a manifest with neither is refused. On a manifest that also runs tasks the expanded globs are the guidance globs of `repo run` as well (§3, §4.1). The expanded globs give no "matches no file" warning for a kind the tree lacks, and a tree with none of them is still incomplete (`no guidance file to scan`).
+- `guidance.instructions: all` adds every instruction file `repo inspect` lists (`dokimi.repos.instruction_rules.RULES`: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, the `SKILL.md` of a skill under `.claude/skills/`, `.agents/skills/` or `.codex/skills/` (nested `skills/<group>/<skill>` included) and every other `*.md` file below those directories (a `reference.md` or `references/*.md` of a skill, or a README of the directory), Copilot, Cursor, Windsurf, Cline and Roo Code files), minus the local-private ones (`CLAUDE.local.md`; a glob cannot exclude one name, so the `*.md` globs below the skills directories still select a `CLAUDE.local.md` there, which `repo inspect` lists as local-private and not as a skill file), as plain globs after `globs`. `globs` may then be omitted; a manifest with neither is refused. On a manifest that also runs tasks the expanded globs are the guidance globs of `repo run` as well (§3, §4.1). The expanded globs give no "matches no file" warning for a kind the tree lacks, and a tree with none of them is still incomplete (`no guidance file to scan`).
 - `eval_dir` and `tasks` come together or not at all, and `entry_points` needs both. Without
   them the manifest is *guidance-only*: `scan` and `reach` run on it and `validate` checks its
   globs, while `eval check` and `run` refuse it. `entry_points` may be left out when every
@@ -2462,11 +2462,13 @@ With `--json`, every warning is also a `warn` finding `scan-warning` of the subj
 build file that was not scanned. A manifest outside the tree, or the built-in default, is no file: those findings have none.
 
 A doc the guidance sends the reader to is checked only when the manifest scans it. The report's
-`referenced_unscanned` lists each tracked Markdown (`.md`) file that a resolved path claim of a scanned file
-(`kind` `path`, status `ok`) names exactly and that the scan does not read (no file `guidance.globs` or `also_scan` matches is it or a link
+`referenced_unscanned` lists each tracked Markdown (`.md`) file that a resolved path claim or a resolved Markdown link
+claim of a scanned file (`kind` `path` or `link`, status `ok`) names exactly and that the scan does not read (no file `guidance.globs` or `also_scan` matches is it or a link
 to it), with the
 claims that name it: `[{"file": "ci/README.md", "named_by": ["AGENTS.md:3"]}]`, sorted by file, then by file and
-line. It is one hop (a listed file's own references are not followed), and a claim that is ignored, unresolved or
+line. It is one hop (a listed file's own references are not followed). A link to an anchor of another doc
+(`CONTRIBUTING.md#build`) names that doc; a link to a directory, to an anchor of its own file, or to a file that is
+not Markdown names nothing. A claim that is ignored, unresolved or
 failed, or a bare-name or suffix match (`ok_basename`, `ok_suffix`), names nothing to list. The list is `[]` when
 there is none, and it changes no count, status, warning, `incomplete` or exit code: `--fail-on fail` does not read
 it. The text output prints one line after `claims:`, `named by the guidance, not scanned: ci/README.md
@@ -2492,6 +2494,7 @@ the repository cannot fix:
   name that is a builtin of the running Python (`dir(builtins)`: `` `ImportError` ``, `` `TypeError` ``) is
   `ok_builtin`, with either `identifiers` setting, so an `[[ignore]]` entry for it matches nothing
   (`hits: 0`); a misspelt one, or a builtin newer than the running Python, keeps its verdict.
+  A call span (`` `is_patched()` ``, `` `get_version(x, y)` ``) is the identifier claim of its name (a parenthesis inside a quoted argument, `` `get_version(")", x)` ``, is not counted); a span with text after the closing parenthesis, unbalanced parentheses or a dotted head (`` `pkg.is_patched()` ``) gives no claim.
   Paths, links, scripts and labels still fail when the tree lacks them. The identifier check does not read dokimi's own files as code: everything under `.dokimi/`, `.github/dokimi/scan.toml` (that file alone: the other files of `.github/dokimi/` are read), the manifest (in a working tree or a pinned `<dir>@<rev>`: with `--manifest-file`, the path the tree lists for that file, which a pinned commit finds under `<dir>` and a link there is followed; a `--manifest-file` outside the tree or one the commit does not list leaves nothing out), and any `repo_readiness.v1` report in the tree (the `--out` file, the `--json` document, a baseline), so a name only they hold is not found.
 - `.github/dokimi/scan.toml` or `.dokimi/scan.toml` in the tree is the repository's own setting; the scan reads the first of the two that the tree lists, in that order, and `scan_config.source` names it. When the tree lists both, the scan reads `.github/dokimi/scan.toml`, ignores the other, and says so in `scan_config.warnings` and in `warnings`; this warning does not make the scan `incomplete`. A file with an error is not replaced by the other one. `identifiers = "fail"` restores
   failing on a missing identifier. Each `[[ignore]]` entry (`pattern`, an fnmatch on the claim text;
@@ -2570,7 +2573,7 @@ The report keeps observations apart from findings:
   with its `scope` (`root`, `path-specific`, `mode-specific`, `local-private`,
   `legacy`, `capability`, `unknown`), `activation`, the `directory` it applies to
   (for a record whose scope is `unknown`, the one it would apply to) and its size
-  (for a link, the size of the file it names). A file the harness cannot load (a link that loops, dangles, escapes the tree or names a directory, a pipe or device, a file that cannot be opened, or an empty file) is left out, with an `instructions.unusable` warning and a `not_observed` line. A source directory that cannot be listed is refused with
+  (for a link, the size of the file it names). A `*.md` file of a skill other than its `SKILL.md` is a `capability`, `on-demand` record whose `directory` is the closest directory above it that holds a `SKILL.md` (`null` for a file below a skills directory outside any skill); the text summary counts it apart (`4 instruction files (1 root), plus 3 skill reference files`) and not among the instruction files, when it has a skill. A file the harness cannot load (a link that loops, dangles, escapes the tree or names a directory, a pipe or device, a file that cannot be opened, or an empty file) is left out, with an `instructions.unusable` warning and a `not_observed` line. A source directory that cannot be listed is refused with
   exit 2. This is what each
   harness documents; which files a given harness version loads is measured by
   the reach probe (§7).
@@ -2596,7 +2599,12 @@ The report keeps observations apart from findings:
   a workflow declares a test for that root, a standalone test file under it can identify its own runner
   through a `unittest.main()` entry point or a literal JavaScript import or
   require of `node:test` (also a side-effect `import 'node:test'`, and in a file
-  `node --test` runs by default, such as `test.mjs`). A test check in one root does not hide the runner of
+  `node --test` runs by default, such as `test.mjs`). A root still without a
+  test check after that gets a `pytest` check from a file pytest collects by
+  default (`test_*.py` or `*_test.py`, outside generated paths), the first in
+  path order as its evidence: `repo scan` turns its pytest adapter on by the
+  same rule. A test file no rule assigns (`tests/helpers.py`, a `.spec.ts` file
+  with no node runner, a JVM test) leaves `checks.test.runner-unknown`. A test check in one root does not hide the runner of
   another. The evidence path identifies the source of each declaration.
 - `capabilities`: what the harness gets from the repository: MCP configs,
   Claude Code hooks of any type (`command`, `http`, `prompt`, `agent`) and

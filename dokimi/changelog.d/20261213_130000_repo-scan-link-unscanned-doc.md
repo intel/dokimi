@@ -1,0 +1,3 @@
+### Fixed
+
+- **`repo scan` lists a tracked doc that a Markdown link names and the scan does not read.** `referenced_unscanned` (and the `named by the guidance, not scanned:` line) took only the resolved path claims, so `[the contributing guide](CONTRIBUTING.md)` in `AGENTS.md` left `CONTRIBUTING.md` out while `` `CONTRIBUTING.md` `` listed it, and a stale path in that doc went unnoticed. It now takes the resolved link claims too, by the path the link check resolved to, so a link with an anchor (`CONTRIBUTING.md#build`) names the doc; a link to a directory, to an anchor of its own file, or to a file that is not Markdown names nothing, as before. The report's claims and `repo_readiness.v1` are unchanged.

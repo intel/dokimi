@@ -689,6 +689,9 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("catalog", "routing"), ("eval", "questions", "analyze"), ("eval", "questions", "review"),
     ("content", "novelty", "analyze"), ("skill", "sensitivity"),
     ("repo", "run"),  # paid (W2, #94): a success has no next; the batch's own exit codes are its verdict
+    # F2 (#94): the local report leaves; a success prints no `next`, an input error prints the help step
+    ("report", "eval"), ("report", "generate"), ("report", "model-compare"), ("report", "opportunities"),
+    ("report", "summary"),
     ("content", "novelty", "atoms"), ("content", "novelty", "probe"), ("content", "shorten"),
     # Z2 (#94 F2): the paid reach probe; a success prints no `next`, an input error prints the help step
     ("repo", "reach"),

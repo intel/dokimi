@@ -14,7 +14,8 @@ import pytest
 import yaml
 
 from dokimi.repos.container import CONTENT_DIR, HARNESS_DIR, RUN_DIR, SOURCE_DIR, WORKSPACE
-from dokimi.repos.report import format_report, summarize, wilson
+from dokimi.eval.binary_stats import wilson_interval
+from dokimi.repos.report import format_report, summarize
 from dokimi.model_names import same_model
 from repo_eval_fixture import FakeRunner, cli_parser, fake_harness, git, make_repo
 
@@ -461,10 +462,10 @@ def test_a_batch_keeps_its_eval_tree(setup, capsys):
 
 
 def test_wilson_interval():
-    assert wilson(0, 0) == (0.0, 1.0)
-    lo, hi = wilson(3, 3)
+    assert wilson_interval(0, 0) == (0.0, 1.0)
+    lo, hi = wilson_interval(3, 3)
     assert hi == 1.0 and 0.4 < lo < 0.5
-    lo, hi = wilson(5, 10)
+    lo, hi = wilson_interval(5, 10)
     assert lo < 0.5 < hi and round(lo + hi, 3) == 1.0
 
 
