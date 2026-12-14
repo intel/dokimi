@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from dokimi import cli_flags, cli_output
 from dokimi.artifacts import save_artifact, stamp
-from dokimi.commands._output import exit_on_unwritable
+from dokimi.commands._output import check_artifact_output, exit_on_unwritable
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.files import InputError
 
@@ -28,11 +28,11 @@ def _agent(value: str) -> tuple[str, str]:
     return name, model
 
 
-def _coverage(manifest: dict[str, Any], args: argparse.Namespace, os_name: str) -> list[dict[str, Any]]:
+def _coverage(manifest: dict[str, Any], profiles: list[dict[str, Any]], dry_run: bool,
+              os_name: str) -> list[dict[str, Any]]:
     from dokimi.scorecard import install
 
-    profiles = install.select_profiles(manifest, args.profile)
-    if args.dry_run:
+    if dry_run:
         rows = [install.plan_profile(manifest, p, Path("<env>")) for p in profiles]
         return [{k: v for k, v in r.items() if k not in ("spec", "packages")} | {"status": r.get("status", "PLANNED")}
                 for r in rows]
@@ -94,7 +94,12 @@ def _run(args: argparse.Namespace) -> None:
     sessions, skipped = _plan_agents(manifest, args, os_name) if paid else ([], [])
     route = Route(args.route, args.endpoint, args.key_env) if paid else None
     adapters = {name: adapter_for(name) for name, _ in args.agent} if paid else {}
-    coverage = [] if args.skip_coverage else _coverage(manifest, args, os_name)
+    profiles = [] if args.skip_coverage else install.select_profiles(manifest, args.profile)
+    if args.out_dir:
+        with exit_on_unwritable(args.out_dir):
+            args.out_dir.mkdir(parents=True)
+        check_artifact_output(str(args.out_dir / "install.json"))
+    coverage = _coverage(manifest, profiles, args.dry_run, os_name)
     runs = _run_agents(manifest, args, sessions, adapters, route) if route is not None else []
     data: dict[str, Any] = {"product": manifest["product"], "os": os_name, "dry_run": args.dry_run,
                             "coverage": coverage, "install_badge": install.worst(coverage) if coverage and not args.dry_run else None,
@@ -112,7 +117,6 @@ def _run(args: argparse.Namespace) -> None:
 
 def _publish(args: argparse.Namespace, data: dict[str, Any]) -> None:
     if args.out_dir:
-        args.out_dir.mkdir(parents=True, exist_ok=True)
         target = args.out_dir / "install.json"
         with exit_on_unwritable(target):
             data = save_artifact("install_eval", data, target)

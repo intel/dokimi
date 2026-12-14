@@ -513,3 +513,34 @@ def test_cli_prints_completed_fixed_channel_results(
     assert capsys.readouterr().out.splitlines() == [
         f"{expected} repeat 1{suffix}", f"{expected} repeat 2{suffix}",
     ]
+
+
+def test_cli_refuses_an_unusable_output_directory_before_installing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    parent = tmp_path / "file"
+    parent.write_text("not a directory", encoding="utf-8")
+    out = parent / "new"
+    assert run_cli(monkeypatch, tmp_path, [row("PASS")] * 2, "--out-dir", str(out)) == (2, [])
+    assert str(out) in capsys.readouterr().err
+
+
+def test_cli_reserves_output_directory_before_installing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    out = tmp_path / "parent" / "new"
+
+    def profile_result(*args, **kwargs):
+        assert out.is_dir()
+        return row("PASS")
+
+    path = tmp_path / "m.yaml"
+    path.write_text(json.dumps({**M, "profiles": [profile()]}), encoding="utf-8")
+    monkeypatch.setattr(install, "host_os", lambda: "linux")
+    monkeypatch.setattr(install, "run_profile", profile_result)
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "install", str(path), "--out-dir", str(out)])
+
+    from dokimi.cli import main
+
+    main()
+    assert json.loads((out / "install.json").read_text(encoding="utf-8"))["install_badge"] == "PASS"
