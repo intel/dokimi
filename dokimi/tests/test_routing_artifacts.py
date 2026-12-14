@@ -169,3 +169,13 @@ def test_a_sensitivity_run_whose_every_call_failed_is_saved_failed_and_refused_o
     assert json.loads(out.read_text(encoding="utf-8"))["status"] == "failed"
     with pytest.raises(InputError, match="status failed"):
         load_artifact("skill_sensitivity", out)
+
+
+@pytest.mark.parametrize("status", [["ok"], {"ok": True}, 3])
+def test_a_status_that_is_not_a_string_is_an_input_error_naming_the_file(tmp_path, status):
+    path = tmp_path / "routing.json"
+    path.write_text(json.dumps({"schema_version": "routing.v1", "artifact": "x", "status": status,
+                                "n_candidates": 2}), encoding="utf-8")
+
+    with pytest.raises(InputError, match=f"{path.name} is not a finished routing measurement"):
+        load_artifact("routing", path)

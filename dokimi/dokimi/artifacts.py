@@ -496,7 +496,8 @@ def _unfinished_routing(kind: str, data: dict) -> str | None:
         return None
     why = {"partial": "the run stopped early or left failed model calls out of its rates",
            "no_queries": "no query had a content word, so nothing was measured",
-           "failed": "model call failures left no shared queries"}.get(status, f"its status is {status!r}")
+           "failed": "model call failures left no shared queries"}.get(status) if isinstance(status, str) else None
+    why = why or f"its status is {status!r}"  # not one the schema allows: refused here, before validation
     return f"is not a finished {kind} measurement (status {status}): {why}. Rerun the command for one"
 
 
