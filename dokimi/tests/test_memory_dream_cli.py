@@ -202,6 +202,27 @@ def test_validate_protected_and_new_lint_failures(sample, tmp_path, monkeypatch)
     assert (current / "router.md").read_bytes() == TOPIC
 
 
+@pytest.mark.parametrize("protected_path", ["MEMORY.md", "router.md"])
+def test_dream_refuses_to_rewrite_a_protected_path_when_its_bytes_were_copied(
+    sample, tmp_path, monkeypatch, protected_path,
+):
+    current, _, _ = sample
+    original = (current / protected_path).read_bytes()
+    protect = _json(tmp_path / "protect.json", [protected_path])
+    _reply(monkeypatch, [
+        {"op": "write", "path": protected_path, "reason": "Update the note.", "text": "# Changed\n"},
+        {"op": "write", "path": "copied.md", "reason": "Keep the old bytes.", "text": original.decode()},
+    ])
+    plan = tmp_path / "copied.json"
+    report = _dream(current, plan, "--protect", protect, code=1)["data"]["report"]
+    assert report["protected"][protected_path]["status"] == "review"
+    doc = json.loads(plan.read_text(encoding="utf-8"))
+    doc["report"]["needs_review"] = False
+    assert _cli("apply", current, _json(plan, doc), code=1)["data"]["needs_review"]
+    assert (current / protected_path).read_bytes() == original
+    assert not (current / "copied.md").exists()
+
+
 def test_recall_binds_candidate_and_checks_only_its_regressions(sample, tmp_path, monkeypatch):
     current, _, event = sample
     full, scoped = tmp_path / "full.json", tmp_path / "scoped.json"

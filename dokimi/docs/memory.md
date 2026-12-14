@@ -238,9 +238,9 @@ unknown. The previous snapshot helps select changed notes. An explicit empty
 scope selects file changes and the index. Repeat `--log` to protect notes
 observed in Claude Code sessions as well as paths named by `--protect`.
 Dream refuses a log with read errors before the model call.
-The index is still editable unless explicitly protected. The model can write
-active topics or move them byte-for-byte to `archive/`. Dokimi checks the
-proposal on a copy using diff, lint and grounding, and saves a reviewable
+The index is still editable unless explicitly protected. A protected topic
+keeps its bytes at the original path or moves unchanged to `archive/`.
+Dokimi checks the proposal on a copy using diff, lint and grounding, and saves a reviewable
 proposal even when a check fails. Create a new proposal after resolving a failed check. `--repo` checks Git references. `--gh`
 enables GitHub lookups. `--max-usd` compares a price estimate with the cap before
 the Dream call. Change the example model to an API model available to you.
@@ -291,7 +291,7 @@ cannot preserve the current files, modes, ownership and group. A note moved
 to the archive keeps its mode through apply and rollback. An empty archive
 directory can remain after rollback. A failed apply that left the live
 directory in place removes its staged copy. If cleanup fails after installation,
-the command reports that the update was installed and names the transaction.
+the command exits 2, reports that the update was installed and names the transaction.
 
 A scheduler such as cron can run the following command once per day. Use
 absolute paths for the memory directory, saved baseline and proposal directory
@@ -307,5 +307,5 @@ It skips proposals until the index grows by at least 2 KiB relative to the
 baseline. Skipped runs make no model call and write no proposal. Capture a new
 baseline when you want growth to be measured from a new point. Keep apply and
 rollback as review steps in that workflow. Dokimi exits 1 for a rejected
-proposal or a conflicting snapshot, 2 for invalid input, and 3 when the Dream
+proposal or a conflicting snapshot, 2 for invalid input or a filesystem error, and 3 when the Dream
 price estimate exceeds the configured cap or is unavailable.
