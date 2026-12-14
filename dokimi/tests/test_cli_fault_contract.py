@@ -11,7 +11,8 @@ fake, ``PATH`` holding only ``git``. A command must exit with the code the quick
 no traceback, leave nothing behind, and make no model call before it refuses a path it cannot read.
 
 The failures known today are rows of ``tests/data/cli_fault_allowlist.txt``; the list only shrinks.
-A case the command answers in the same words as a good value is skipped as not reached, never passed.
+A case the command answers in the same words as a good value, the path it was given aside, is skipped as not
+reached, never passed (#1961): a command that refuses the good value by its name never read the bad file.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import tempfile
 from functools import cache
 from pathlib import Path
 
@@ -299,6 +301,51 @@ def test_the_normaliser_reads_a_windows_temporary_path():
     one = Result(2, "", "Error: no spec C:\\Users\\a\\Temp\\dokimi-faults-x1\\root\\s.yaml\n", 0, [])
     two = Result(2, "", "Error: no spec C:\\Users\\a\\Temp\\dokimi-faults-y2\\root\\s.yaml\n", 0, [])
     assert not faults.reached(one, two)
+
+
+def _run_dir(tag: str) -> Path:
+    """The root of a run of the harness, as `faults.run` names it."""
+    return Path(tempfile.gettempdir()) / f"dokimi-faults-{tag}" / "root"
+
+
+def _answer(*, err: str, given: str) -> Result:
+    """One run of a command that refuses with ``err``: ``given`` is the value its parameter was typed as."""
+    return Result(2, "", err, 0, [], given)
+
+
+def test_a_case_that_differs_from_the_good_value_by_its_path_alone_is_not_reached():
+    """#1961: a command that refuses the good value by its name answers every bad file by its name: none was read."""
+    refusal_text = "Error: cannot load subject: subject descriptor must be .json or .toml, got {}\n"
+    good_path, bad_path = str(_run_dir("a1") / "good" / "subject"), str(_run_dir("b2") / "bad")
+    good = _answer(err=refusal_text.format(good_path), given=good_path)
+    bad = _answer(err=refusal_text.format(bad_path), given=bad_path)
+    assert not faults.reached(bad, good)
+    # A value typed relative to the working directory is replaced too.
+    in_tree_good = _answer(err="Error: path escapes the repository: good/manifest\n", given="good/manifest")
+    in_tree_bad = _answer(err="Error: path escapes the repository: bad\n", given="bad")
+    assert not faults.reached(in_tree_bad, in_tree_good)
+
+
+def test_a_case_the_command_answers_by_what_the_file_holds_is_reached():
+    """#1961: a refusal that names the content (not UTF-8, truncated) is the file read, so the case counts."""
+    good = _answer(err="Error: cannot load subject: <path> is not valid TOML\n", given=str(_run_dir("a1") / "good" / "s"))
+    bad_path = str(_run_dir("b2") / "bad")
+    case = _answer(err=f"Error: cannot load subject: {bad_path} is not UTF-8 text\n", given=bad_path)
+    assert faults.reached(case, good)
+    assert faults.reached(Result(0, "", "", 0, [], "x"), Result(2, "", "", 0, [], "x"))
+
+
+def test_a_reader_named_by_suffix_or_inside_its_tree_gets_a_value_the_command_opens(tmp_path):
+    """#1961: `subjects run` refuses a name without `.toml` or `.json`; `repo scan --manifest` takes a path in the tree."""
+    root, outside = tmp_path / "root", tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    subject = next(p for p in PARAMS["subjects run"] if p.name == "subject")
+    manifest = next(p for p in PARAMS["repo scan"] if p.name == "--manifest")
+    assert faults._good_value(subject, root) == str(root / "good" / "subject.toml")
+    assert faults._bad_value(Case(subject, "empty", True), root, outside) == str(root / "bad.toml")
+    assert faults._good_value(manifest, root) == os.path.join("good", "manifest")
+    assert faults._bad_value(Case(manifest, "empty", True), root, outside) == "bad"
 
 
 def test_a_run_without_symlinks_still_finds_git_and_cleans_up(monkeypatch, tmp_path):
