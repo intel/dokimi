@@ -3012,7 +3012,8 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   gets no `hits_judged.json` (one an earlier run wrote is removed; the pairs
   judged in it so far are kept for a rerun), and the
   command exits 3 (inconclusive; the cells judged keep their files). A
-  `hits_judge.json` that cannot be read, or whose `spent_usd` is not a
+  `hits_judge.json` that cannot be read, whose entry of the judge is not an
+  object with `spent_usd`, `calls` and `unpriced`, or whose `spent_usd` is not a
   finite number of 0 or more, refuses a capped run with exit 2 before any
   call (remove it to start the cap again); a run without `--max-usd` replaces
   it. The total only grows, uncapped runs included: when the earlier spend
