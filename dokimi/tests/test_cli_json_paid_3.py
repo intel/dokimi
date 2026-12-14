@@ -15,23 +15,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from task_cli_helpers import _cli
 
-from dokimi import cli
 
 SKILL_REACH = ["repo", "skill-reach", "--model", "m"]
 TASKS_RUN = ["tasks", "run", "--tasks", "t", "--harness", "h"]
-
-
-def _cli(monkeypatch, capsys, *argv: str) -> tuple[int, dict[str, Any]]:
-    """Run the CLI; return its exit code and the one cli_output.v1 document it printed on stdout."""
-    monkeypatch.setattr("sys.argv", ["dokimi", *argv])
-    code = 0
-    try:
-        cli.main()
-    except SystemExit as exc:  # a message exits 1, as the shell sees it
-        code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
-    out = capsys.readouterr().out
-    return code, json.loads(out)
 
 
 def _assert_help_next(doc: dict[str, Any], leaf: list[str]) -> None:

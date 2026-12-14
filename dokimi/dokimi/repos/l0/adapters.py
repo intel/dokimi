@@ -693,7 +693,7 @@ def _pytest_module(scan: Scan, file: str, name: str) -> tuple[str, str]:
     def found(rel: str) -> list[str]:
         return [f for f in scan.by_name.get(posixpath.basename(rel), []) if f == rel or f.endswith("/" + rel)]
 
-    roots = {r for b in ancestors(file) for r in (b, posixpath.join(b, "src"))}
+    roots = {r for b in ancestors(file) for r in (b, posixpath.join(b, "src"))}  # a set: the order of the bases is no matter
 
     def at_root(f: str, leaf: str) -> bool:
         return f[: -len(leaf)].rstrip("/") in roots

@@ -1,0 +1,313 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/task_journal.v1.json",
+  "title": "Resumable executable task receipts",
+  "$comment": "Copyright (C) 2026 Intel Corporation; SPDX-License-Identifier: Apache-2.0",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "kind",
+    "data"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "task_journal.v1"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])",
+      "description": "The envelope: the id of the run that saved this file (dokimi.artifacts.run_id). Absent from files saved before the envelope."
+    },
+    "dokimi_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The envelope: the dokimi version that saved this file. Absent from files saved before the envelope."
+    },
+    "dokimi_commit": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{40}(?![\\s\\S])",
+      "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."
+    }
+  },
+  "$defs": {
+    "inputs": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "verifier": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "image": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "task",
+        "verifier",
+        "image"
+      ],
+      "additionalProperties": false
+    },
+    "identity": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "string"
+        },
+        "harness": {
+          "type": "string"
+        },
+        "repeat": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "skill": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inputs": {
+          "$ref": "#/$defs/inputs"
+        },
+        "network": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "task",
+        "harness",
+        "repeat",
+        "model",
+        "skill",
+        "inputs",
+        "network"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "kind": {
+          "const": "plan"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "string"
+            },
+            "commit": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "routing": {
+              "type": "object"
+            },
+            "tasks": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/inputs"
+              }
+            },
+            "harnesses": {
+              "type": "object"
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "network": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "repeats": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "baseline_harness": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "version",
+            "commit",
+            "routing",
+            "tasks",
+            "harnesses",
+            "model",
+            "network",
+            "repeats",
+            "baseline_harness"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "attempt"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "identity": {
+              "$ref": "#/$defs/identity"
+            },
+            "row": {
+              "type": "object",
+              "required": [
+                "task",
+                "harness",
+                "repeat",
+                "returncode",
+                "reward",
+                "metrics"
+              ]
+            },
+            "row_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "identity",
+            "row",
+            "row_sha256"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "submission"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "identity": {
+              "$ref": "#/$defs/identity"
+            },
+            "files": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "solver_usage": {
+              "type": "object"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "modes": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 511
+              }
+            }
+          },
+          "required": [
+            "identity",
+            "files",
+            "solver_usage",
+            "sha256",
+            "modes"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "properties": {
+        "kind": {
+          "const": "regrade"
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "parent_receipt_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "parent_run_id": {
+              "type": "string"
+            },
+            "identity": {
+              "$ref": "#/$defs/identity"
+            },
+            "verifier": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "verifier_changed": {
+              "type": "boolean"
+            },
+            "additional_model_calls": {
+              "const": 0
+            },
+            "additional_model_usd": {
+              "const": 0
+            },
+            "result": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "parent_receipt_sha256",
+            "parent_run_id",
+            "identity",
+            "verifier",
+            "verifier_changed",
+            "additional_model_calls",
+            "additional_model_usd",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  ]
+}
