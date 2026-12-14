@@ -256,7 +256,8 @@ def test_interrupted_install_restores_original(sample, tmp_path, monkeypatch):
     assert "interrupted transaction" in _cli("apply", current, out, code=1)["reason"]
 
 
-def test_dream_rejects_new_stale_references(sample, tmp_path, monkeypatch):
+@pytest.mark.parametrize("note", ["router.md", "topic.MD", ".md"])
+def test_dream_rejects_new_stale_references(sample, tmp_path, monkeypatch, note):
     from dokimi import process
 
     current, _, _ = sample
@@ -266,13 +267,27 @@ def test_dream_rejects_new_stale_references(sample, tmp_path, monkeypatch):
                               "commit", "--allow-empty", "-m", "Initial commit")):
         assert process.git("-C", str(repo), *args).returncode == 0
     _reply(monkeypatch, [
-        {"op": "write", "path": "router.md", "reason": "Amend the note.", "text": TOPIC.decode() + "\nrepo:missing.txt\n"},
+        {"op": "write", "path": note, "reason": "Amend the note.", "text": TOPIC.decode() + "\nrepo:missing.txt\n"},
     ])
     plan = tmp_path / "stale.json"
     assert _dream(current, plan, "--repo", repo, code=1)["data"]["report"]["new_stale_references"] == [
-        {"file": "router.md", "kind": "file", "target": "missing.txt", "expected": None}
+        {"file": note, "kind": "file", "target": "missing.txt", "expected": None}
     ]
     _cli("apply", current, plan, code=1)
+    unchecked = tmp_path / "unchecked.json"
+    _dream(current, unchecked)
+    _cli("apply", current, unchecked, "--repo", repo, code=1)
+
+
+def test_apply_preserves_the_dot_md_note(sample, tmp_path, monkeypatch):
+    current, _, _ = sample
+    _reply(monkeypatch, [
+        {"op": "write", "path": ".md", "reason": "Add a note.", "text": TOPIC.decode()},
+    ])
+    plan = tmp_path / "plan.json"
+    _dream(current, plan)
+    _cli("apply", current, plan)
+    assert (current / ".md").read_bytes() == TOPIC
 
 
 def test_invalid_recall_cases_are_refused_before_model(sample, tmp_path, monkeypatch):

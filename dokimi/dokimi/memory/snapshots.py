@@ -67,7 +67,7 @@ def read_snapshot(directory: str) -> dict[str, bytes]:
         return {
             path.relative_to(root).as_posix(): data
             for path in sorted(listed_entries(root, drop=_reject_link))
-            if path.suffix.lower() == ".md" and (data := _read_note(path)) is not None
+            if path.name.lower().endswith(".md") and (data := _read_note(path)) is not None
         }
     except OSError as exc:
         raise InputError(f"cannot read snapshot {root}: {exc}") from exc
