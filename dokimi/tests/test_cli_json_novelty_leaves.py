@@ -228,6 +228,35 @@ def test_a_write_failing_after_the_paid_calls_prints_one_document_and_keeps_thei
     assert doc["cost"]["calls"] >= 1
 
 
+def test_atoms_json_whose_write_fails_after_the_paid_calls_names_no_file(tmp_path, monkeypatch, capsys, skill,
+                                                                         stub_models):
+    from dokimi.commands import novelty_budget
+
+    def disk_full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(novelty_budget, "save_atoms_run", disk_full)
+    out = tmp_path / "atoms.json"
+    code, doc = _cli(monkeypatch, capsys, "content", "novelty", "atoms", "--artifact", f"skill:{skill}",
+                     "--extract-model", "extractor-m", "--out", str(out), "--json")
+
+    assert code == 5 and doc["status"] == "failed" and doc["cost"]["calls"] >= 1
+    assert doc["artifacts"] is None and not out.exists()
+
+
+def test_shorten_json_with_out_and_no_candidate_names_no_file(tmp_path, monkeypatch, capsys, skill, stub_models):
+    from dokimi.novelty import shorten
+
+    atoms = _atoms_file(tmp_path, monkeypatch, capsys, skill)
+    monkeypatch.setattr(shorten, "pick_best", lambda *_a, **_k: None)
+    out = tmp_path / "short.md"
+    code, doc = _cli(monkeypatch, capsys, "content", "shorten", "--artifact", f"skill:{skill}",
+                     "--atoms", atoms, "--lexical-only", "--out", str(out), "--json")
+
+    assert code == 0 and doc["status"] == "complete"
+    assert doc["artifacts"] is None and not out.exists()
+
+
 @pytest.mark.parametrize("leaf, help_prefix", [
     (["content", "novelty", "atoms"], ["dokimi", "content", "novelty", "atoms"]),
     (["content", "novelty", "probe"], ["dokimi", "content", "novelty", "probe"]),
