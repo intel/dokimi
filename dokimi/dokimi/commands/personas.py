@@ -15,7 +15,8 @@ from dokimi.cli_types import positive_usd
 from dokimi.llm import CALLER_CHOICES
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.artifacts import ArtifactValidationError
-from dokimi.commands.datagen_rundir import LeafRun, add_out_dir, copy_out, leaf_run, output_path, refuse_run_files
+from dokimi.commands.datagen_rundir import (LeafRun, add_out_dir, copy_out, invalid_if_rejected, leaf_run, output_path,
+                                            refuse_run_files)
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.personas.analyzer import PersonaAnalyzer
 from dokimi.personas.generator import PersonaGenerator, ModelCallFailed, UnusableReply, check_can_generate, estimate_generation
@@ -100,11 +101,12 @@ def _generate(generator, args, analysis, saved_analysis, est) -> dict:
         return _generation_failure(f"model call to {args.model}", exc.error, saved_analysis, est, 0)
 
 
-def _save_analysis(analyzer, analysis: dict, analysis_path: Path) -> None:
+def _save_analysis(analyzer, analysis: dict, analysis_path: Path, run: LeafRun | None) -> None:
     """The analysis save, before the paid call: nothing was spent yet, so a failure is an input error (exit 2) or
-    a rejected artifact (exit 1)."""
+    a rejected artifact (exit 1, the run's cell ``invalid``)."""
     try:
-        analyzer.save_analysis(analysis, analysis_path)
+        with invalid_if_rejected(run, "persona_analysis"):
+            analyzer.save_analysis(analysis, analysis_path)
     except OSError as exc:
         raise InputError(f"cannot write {analysis_path}: {exc}") from exc
     except ArtifactValidationError as exc:
@@ -176,7 +178,7 @@ def _generate_and_save(args: argparse.Namespace, generator, analyzer, analysis: 
     if args.repo and args.save_analysis:
         analysis_path = run.path("persona_analysis") if run is not None else \
             output_path(args, None, "personas", default).parent / f"{args.product}_analysis.json"
-        _save_analysis(analyzer, analysis, analysis_path)
+        _save_analysis(analyzer, analysis, analysis_path, run)
         saved_analysis = analysis_path
         print(f"✓ Saved analysis to {analysis_path}")
 
@@ -187,8 +189,9 @@ def _generate_and_save(args: argparse.Namespace, generator, analyzer, analysis: 
     out = output_path(args, run, "personas", default)
     failed = personas if "stop" in personas else _save_after_call(generator, personas, out, est)
     if failed is not None:
-        if run is not None:
-            run.record("infra_error", failed["stop"])
+        if run is not None:  # a save the schema refused is invalid; a failed call or write, infra_error
+            rejected = failed is not personas and not failed["write_error"]
+            run.record("invalid" if rejected else "infra_error", failed["stop"])
         return failed
     count = len(personas["personas"])
     if run is not None:

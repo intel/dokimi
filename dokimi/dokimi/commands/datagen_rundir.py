@@ -131,6 +131,20 @@ def _plan(leaf: str, model: str | None, task: str, inputs: dict[str, Any], setti
     }
 
 
+@contextlib.contextmanager
+def invalid_if_rejected(run: LeafRun | None, kind: str) -> Iterator[None]:
+    """Record the cell ``invalid`` with the error when the ``kind`` schema refuses a save inside the block, then
+    let the refusal go on to the leaf's own exit (docs/run-directories.md: a set the save refuses is invalid)."""
+    from dokimi.artifacts import ArtifactValidationError
+
+    try:
+        yield
+    except ArtifactValidationError as exc:
+        if run is not None:
+            run.record("invalid", f"{kind} artifact rejected: {exc}")
+        raise
+
+
 def copy_out(args: argparse.Namespace, kind: str, saved: Path | None) -> None:
     """The --out copy of the run's ``kind`` artifact at ``saved``, written once the run has ended, as tools
     preference and repo scan write theirs; nothing without --out-dir (--out is then the artifact itself) or

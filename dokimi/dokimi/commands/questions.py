@@ -18,7 +18,8 @@ from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.commands._shared import stop_if_priced_plans
-from dokimi.commands.datagen_rundir import add_out_dir, copy_out, leaf_run, read_run, refuse_run_files
+from dokimi.commands.datagen_rundir import (add_out_dir, copy_out, invalid_if_rejected, leaf_run, read_run,
+                                            refuse_run_files)
 from dokimi.commands.datagen_rundir import output_path as out_path
 from dokimi.commands import questions_rundir
 from dokimi.commands.questions_rundir import print_validation_stats as print_validation_stats  # its old home
@@ -240,7 +241,8 @@ def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
         with leaf_run(args, leaf="questions review", model=f"{args.provider}/{args.model}", task=args.product,
                       inputs={"--questions": questions}, settings={"reviewers": reviewers, "limit": args.limit}) as run:
             output_path = out_path(args, run, "question_panel", str(output_path))
-            with exit_on_unwritable(output_path), exit_on_rejected("question_panel"):
+            with exit_on_unwritable(output_path), exit_on_rejected("question_panel"), \
+                    invalid_if_rejected(run, "question_panel"):
                 report = reviewer.review_questions(questions, library_name=args.product,
                                                     output_path=output_path, limit=args.limit)
             votes = [vote for q in report.questions for vote in q["votes"]]  # one call per reviewer per question

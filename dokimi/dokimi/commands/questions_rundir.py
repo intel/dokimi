@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
-from dokimi.commands.datagen_rundir import LeafRun
+from dokimi.commands.datagen_rundir import LeafRun, invalid_if_rejected
 from dokimi.commands.datagen_rundir import output_path as out_path
 from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
@@ -177,7 +177,8 @@ def analyze_into(args: argparse.Namespace, analyzer, questions: list, state: dic
             print(f"  … and {len(report.trivial_questions) - 5} more (see report file)")
 
     output_path = out_path(args, run, "question_quality", f"reports/{args.product}_question_quality.json")
-    with exit_on_unwritable(output_path), exit_on_rejected("question_quality"):
+    with exit_on_unwritable(output_path), exit_on_rejected("question_quality"), \
+            invalid_if_rejected(run, "question_quality"):
         analyzer.save_report(report, output_path)
     print(f"\n✅ Full report saved to {output_path}")
     state.update(data={"product": args.product, "total": report.total, "trivial_count": report.trivial_count,

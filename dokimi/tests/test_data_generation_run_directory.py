@@ -387,3 +387,36 @@ def test_refine_fill_gaps_refuses_a_set_it_cannot_extend_before_the_run_director
     assert _leaf(monkeypatch, "refine", "--fill-gaps", "--out-dir", "out") == 2
     assert "validation failed" in capsys.readouterr().err
     assert not (work / "out").exists()
+
+
+def _reject(*_a, **_k):
+    from dokimi.artifacts import ArtifactValidationError
+
+    raise ArtifactValidationError("schema says no")
+
+
+#: Where each leaf's save meets its schema, and the extra flags that reach it.
+REJECTED = {
+    "discover": ("dokimi.personas.generator.PersonaGenerator.save_personas", []),
+    "analysis": ("dokimi.personas.analyzer.PersonaAnalyzer.save_analysis", ["--save-analysis"]),
+    "analyze": ("dokimi.questions.quality_analyzer.QuestionQualityAnalyzer.save_report", []),
+    "review": ("dokimi.questions.panel_reviewer.save_artifact", []),
+}
+
+
+@pytest.mark.parametrize("case", sorted(REJECTED))
+def test_a_save_the_schema_refuses_records_the_cell_invalid_and_exits_1(work, monkeypatch, case):
+    """docs/run-directories.md: "A set the save refuses is `invalid` (exit 1)"."""
+    from dokimi.personas.analyzer import PersonaAnalyzer
+
+    target, extra = REJECTED[case]
+    monkeypatch.setattr(target, _reject)
+    analysis = PersonaAnalyzer.create_minimal_analysis(library_name="oneTBB", description="A threading library")
+    monkeypatch.setattr(PersonaAnalyzer, "analyze_repository", lambda self, _repo: analysis)
+    argv = (["personas", "discover", "--product", "oneTBB", "--repo", "a/b"] if case == "analysis"
+            else LEAVES[case][0])
+    assert _cli(monkeypatch, "eval", *argv, *extra, "--out-dir", "out") == 1
+    run, _, result = _ended(work / "out")
+    (cell,) = result["cells"]
+    assert run["status"] == "incomplete"
+    assert cell["status"] == "invalid" and "schema says no" in cell["detail"]
