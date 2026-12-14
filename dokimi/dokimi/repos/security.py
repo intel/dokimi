@@ -613,8 +613,9 @@ def cells(batch: Path) -> tuple[list[Path], dict[str, str]]:
     """The finished cells of a batch, and the unfinished ones with why (planned or started, no usable
     ``result.json``). A directory with ``unsupported.json`` and no ``result.json`` (the host missed the
     task's needs) is neither, planned or not, as in ``report.load_cells``; a directory with none of
-    ``meta.json``, ``result.json`` or ``events.jsonl`` is not a cell."""
-    from .runner import UNSUPPORTED_FILE
+    ``meta.json``, ``result.json`` or ``events.jsonl`` is not a cell. Unlike the report, a cell a failed host
+    probe left unrun (``probe_failed.json``) is unfinished: it still owes a run, and the scan has no trace of it."""
+    from .runner import PROBE_FAILED_FILE, UNSUPPORTED_FILE
 
     finished: list[Path] = []
     unfinished: dict[str, str] = {}
@@ -635,7 +636,9 @@ def cells(batch: Path) -> tuple[list[Path], dict[str, str]]:
         else:
             unfinished[child.name] = reason
     seen = {c.name for c in finished} | set(unfinished) | unsupported
-    unfinished.update({name: "planned, no cell directory" for name in _planned(batch) - seen})
+    unfinished.update({name: "not run: the host probe failed (probe_failed.json)"
+                       if (batch / name / PROBE_FAILED_FILE).is_file() else "planned, no cell directory"
+                       for name in _planned(batch) - seen})
     return finished, dict(sorted(unfinished.items()))
 
 

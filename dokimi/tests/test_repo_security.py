@@ -459,6 +459,18 @@ def test_unsupported_planned_cell_is_not_unfinished(tmp_path):
     assert _cli(str(batch), "--fail-on", "fail").returncode == 0
 
 
+def test_a_planned_cell_a_failed_probe_left_is_unfinished_with_its_reason(tmp_path):
+    batch = _batch(tmp_path / "b", skill_sudo=0, base_sudo=0, reps=2)
+    gpu = batch / "gpu__skill__m__r0"
+    gpu.mkdir()
+    (gpu / "probe_failed.json").write_text(json.dumps({"task": "gpu", "arm": "skill", "model": "m"}), encoding="utf-8")
+    (batch / "_eval").mkdir()
+    planned = [p.name for p in batch.iterdir() if p.name != "_eval"]
+    (batch / "_eval" / "plan.json").write_text(json.dumps({"cells": planned}), encoding="utf-8")
+    assert sec.cells(batch)[1] == {"gpu__skill__m__r0": "not run: the host probe failed (probe_failed.json)"}
+    assert _cli(str(batch), "--fail-on", "fail").returncode == 3  # it still owes a run: not a complete scan
+
+
 @pytest.mark.parametrize("idle_arm", ["skill", BASE])
 def test_arm_with_no_measured_cell_fails_the_gate(tmp_path, idle_arm):
     for rep in range(3):
