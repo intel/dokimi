@@ -174,3 +174,30 @@ def test_empty_golden_set_with_a_cache_is_refused_as_empty(tmp_path, answered):
 
     assert str(golden) in str(refused.value) and "--force" not in str(refused.value)
     assert answered == []
+
+
+def test_cache_with_the_golden_fields_in_another_order_is_reused(tmp_path, answered):
+    """A golden file rewritten with its keys in another order is the same set: the cache written before is reused."""
+    _write_json(tmp_path / "questions" / "demo_golden.json",
+                [{"ground_truth_chunk": "Ref.", "question": "Golden 1?", "id": "g1"}])
+    _write_json(tmp_path / "out" / "questions" / "demo.json",
+                {"questions": [{"id": "g1", "question": "Golden 1?", "ground_truth_chunk": "Ref."}]})
+
+    _run(tmp_path)
+
+    assert answered == [["g1"]]
+
+
+@pytest.mark.parametrize(("cached", "detail"), [
+    ([{"id": "g1", "question": "Edited?"}, GOLDEN[1], {"id": "x", "question": "X?"}], "); records that differ: 'g1'\n"),
+    ([{"id": "x", "question": "X?"}], ")\n("),  # no id in common: nothing to name
+])
+def test_refusal_names_only_the_records_that_changed(tmp_path, answered, cached, detail):
+    """The refusal names the ids found in both sets with other content, not the ones only one set has."""
+    _write_json(tmp_path / "questions" / "demo_golden.json", GOLDEN)
+    _write_json(tmp_path / "out" / "questions" / "demo.json", {"questions": cached})
+
+    with pytest.raises(InputError) as refused:
+        _run(tmp_path)
+
+    assert f"hash={compute_question_set_hash(GOLDEN)}{detail}" in str(refused.value)
