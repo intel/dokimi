@@ -15,6 +15,7 @@ import shlex
 import shutil
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -449,6 +450,18 @@ def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any
     return channel
 
 
+def _install_parts(script: str) -> Iterator[str]:
+    """Shell invocations whose attribution does not depend on which side of an `||` chain ran."""
+    parts = split_script(unwrap_shell(script))
+    start = 0
+    for end, part in enumerate(parts):
+        if part.after not in {"&&", "||"}:
+            chain = parts[start:end + 1]
+            if all(item.after != "||" for item in chain):
+                yield from (item.text for item in chain)
+            start = end + 1
+
+
 def detect_channel(commands: list[str], packages: list[str], *, manifest: dict[str, Any] | None = None) -> dict[str, Any]:
     """Which channel installed one of ``packages``, from the agent's commands (in order).
 
@@ -460,17 +473,17 @@ def detect_channel(commands: list[str], packages: list[str], *, manifest: dict[s
     source_names = {_package_name(p) for p in packages}
     hits = []
     for script in commands:
-        for part in split_script(unwrap_shell(script)):
-            words = _install_words(part.text)
+        for invocation in _install_parts(script):
+            words = _install_words(invocation)
             cid = _classify_words(words)
             if _product_checkout(words, source_names):
                 cid = "source"
             elif cid is not None and cid in {"conda-default", "pypi"}:
                 cid = _environment_channel(cid, words, manifest or {}, source_names)
-            elif cid == "source" or not (pk and pk.search(part.text)):
+            elif cid == "source" or not (pk and pk.search(invocation)):
                 cid = None
             if cid:
-                hits.append((cid, part.text))
+                hits.append((cid, invocation))
     if not hits:
         return {"channel": None, "command": None, "all": []}
     return {"channel": hits[-1][0], "command": hits[-1][1], "all": [h[0] for h in hits]}

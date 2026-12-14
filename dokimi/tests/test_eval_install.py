@@ -88,6 +88,12 @@ def test_detector_attributes_only_the_product_invocation(command: str) -> None:
     }
 
 
+def test_detector_skips_ambiguous_install_alternatives() -> None:
+    alternatives = "pip install scikit-learn-intelex || conda install -c conda-forge scikit-learn-intelex"
+    assert detect(alternatives) is None
+    assert detect(f"{alternatives}; pip install scikit-learn-intelex") == "pypi"
+
+
 @pytest.mark.parametrize(("command", "channel"), [
     ("conda install -c acme scikit-learn-intelex", "corp"),
     ("conda install --channel=acme scikit-learn-intelex", "corp"),
