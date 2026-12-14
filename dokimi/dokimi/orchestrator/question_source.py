@@ -57,4 +57,5 @@ def cache_unlike_golden(cache: Path, cached: List[Dict[str, Any]], golden_path: 
     detail = f"; records that differ: {', '.join(changed)}" if changed else ""
     return (f"the cached question set {cache} (n={len(cached)}, hash={compute_question_set_hash(cached)}) differs "
             f"from the golden set {golden_path} (n={len(golden)}, hash={compute_question_set_hash(golden)}){detail}\n"
-            "(benchmark run: --force answers the golden set and replaces the cache; or use a fresh output directory)")
+            "(benchmark run or batch: --force answers the golden set and replaces the cache; evaluate: use a fresh output "
+            "directory)")

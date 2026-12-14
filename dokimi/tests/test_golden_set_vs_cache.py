@@ -72,7 +72,7 @@ def test_cache_that_differs_from_the_golden_set_is_refused_until_force(tmp_path,
     assert str(cache) in message and str(golden) in message
     assert f"n=1, hash={compute_question_set_hash(stale)}" in message
     assert f"n=2, hash={compute_question_set_hash(GOLDEN)}" in message
-    assert "--force" in message
+    assert "benchmark run or batch: --force" in message and "evaluate: use a fresh output directory" in message
     assert answered == []
     assert json.loads(cache.read_text(encoding="utf-8")) == {"questions": stale}  # a refused run writes nothing
 
