@@ -25,7 +25,6 @@ commit date less the version's commit date. A shallow clone sees only its own hi
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -36,6 +35,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
 
 from dokimi import process
+from dokimi.digest import git_blob_id
 from dokimi.files import InputError
 from dokimi.frontmatter import parse_frontmatter
 
@@ -55,12 +55,12 @@ def _is_zero(sha: str) -> bool:
 
 def blob_sha(raw: bytes) -> str:
     """The git blob sha of ``raw``: what ``git hash-object`` prints for the same bytes."""
-    return hashlib.sha1(b"blob %d\0" % len(raw) + raw, usedforsecurity=False).hexdigest()
+    return git_blob_id(raw)
 
 
 def blob_sha256(raw: bytes) -> str:
     """The blob id of ``raw`` in a sha-256 repository (``git init --object-format=sha256``), as ``ls-tree`` prints it."""
-    return hashlib.sha256(b"blob %d\0" % len(raw) + raw).hexdigest()
+    return git_blob_id(raw, "sha256")
 
 
 def _exact_rank(version: "Version") -> tuple:

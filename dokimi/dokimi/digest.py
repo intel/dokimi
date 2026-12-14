@@ -10,6 +10,7 @@ by its text.
 
 import errno
 import hashlib
+import json
 import os
 import stat
 from dataclasses import dataclass, field
@@ -36,9 +37,44 @@ def digest_text(text: str) -> str:
     Returns:
         ``"sha256:"`` followed by the hex digest of the UTF-8 encoding.
     """
-    import hashlib
+    return "sha256:" + text_hex(text or "")
 
-    return "sha256:" + hashlib.sha256((text or "").encode("utf-8", errors="surrogatepass")).hexdigest()
+
+def text_hex(text: str) -> str:
+    """The bare sha256 hex of ``text`` (UTF-8, ``surrogatepass``): a key, a file name's suffix or a field written
+    without the ``sha256:`` prefix (a resumed run compares it with the value an older run wrote)."""
+    return bytes_hex(text.encode("utf-8", errors="surrogatepass"))
+
+
+def bytes_hex(data: bytes) -> str:
+    """The bare sha256 hex of ``data``: a file's content as a row or a change check holds it."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def json_hex(value: object) -> str:
+    """The bare sha256 hex of ``value`` as canonical JSON (sorted keys, no spaces, ASCII), so the order a dict was
+    built in does not reach it."""
+    return bytes_hex(json.dumps(value, sort_keys=True, separators=(",", ":")).encode("ascii"))
+
+
+def framed_digest(fields: Iterable[bytes]) -> str:
+    """``sha256:`` and the hex over ``fields``, each led by its length (8 bytes, big-endian), so no two lists of fields
+    hash alike by moving bytes from one field to the next."""
+    h = hashlib.sha256()
+    for data in fields:
+        h.update(len(data).to_bytes(8, "big") + data)
+    return "sha256:" + h.hexdigest()
+
+
+def git_blob_id(raw: bytes, object_format: str = "sha1") -> str:
+    """The git blob id of ``raw`` (``sha1`` or ``sha256``, the repository's object format): what ``git hash-object``
+    prints for the same bytes."""
+    framed = b"blob %d\0" % len(raw) + raw
+    if object_format == "sha1":
+        return hashlib.sha1(framed, usedforsecurity=False).hexdigest()
+    if object_format == "sha256":
+        return hashlib.sha256(framed).hexdigest()
+    raise ValueError(f"unknown git object format: {object_format}")
 
 
 def key_bytes(text: str) -> bytes:
