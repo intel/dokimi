@@ -56,6 +56,7 @@ def test_detector_ignores_commands_without_the_product() -> None:
     "git clone https://sklearnex.example.com/benchmark-tools",
     "git clone https://example.com/scikit-learn-intelex-examples.git",
     "pip install -e ./benchmark-tools",
+    "pip install --target ./scikit-learn-intelex numpy",
 ])
 def test_detector_ignores_unrelated_source_work(command: str) -> None:
     assert detect("pip install scikit-learn-intelex", command) == "pypi"

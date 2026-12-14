@@ -184,7 +184,8 @@ def _choice_errors(manifest: dict[str, Any]) -> list[str]:
     if isinstance(prompt, str) and prompt:
         hits = prompt_hints(manifest, prompt)
         if hits:
-            errors.append(f"agent_choice.prompt names a channel ({', '.join(hits)}): the run must not hint one")
+            labels = {"configured URL" if "://" in hint else hint for hint in hits}
+            errors.append(f"agent_choice.prompt names a channel ({', '.join(sorted(labels))}): the run must not hint one")
     return errors
 
 
@@ -341,7 +342,7 @@ def _classify_words(words: list[str]) -> str | None:
     return next((cid for cid, rx in _PATTERNS if re.match(rx, cmd, re.I)), None)
 
 
-def _arguments(words: list[str], value_flags: set[str]) -> list[tuple[str, str]]:
+def command_arguments(words: list[str], value_flags: set[str]) -> list[tuple[str, str]]:
     """Positional words (empty flag) and the values of options we recognize."""
     args: list[tuple[str, str]] = []
     rest = iter(words)
@@ -371,16 +372,18 @@ def _repo_name(operand: str) -> str:
     return _package_name(name.removesuffix(".git"))
 
 
-def _product_source(words: list[str], packages: set[str], channel: str | None) -> bool:
+def _product_checkout(words: list[str], packages: set[str]) -> bool:
     if len(words) >= 2 and program_name(words[0]) == "git" and words[1] == "clone":
-        args = _arguments(words[2:], {"--branch", "-b", "--depth", "--origin", "-o", "--config", "-c",
-                                             "--filter", "--reference", "--reference-if-able", "--shallow-since"})
+        args = command_arguments(words[2:], {"--branch", "-b", "--depth", "--origin", "-o", "--config", "-c",
+                                              "--filter", "--reference", "--reference-if-able", "--shallow-since"})
         repo = next((value for flag, value in args if not flag), "")
         return _repo_name(repo) in packages
-    if channel == "pypi":
-        return any((word.startswith(("git+", "./", "../", "/", ".\\", "..\\")) or re.match(r"^[A-Za-z]:[\\/]", word))
-                   and _repo_name(word) in packages for word in words[1:])
     return False
+
+
+def _linked_source(word: str, names: set[str]) -> bool:
+    return (word.startswith(("git+", "./", "../", "/", ".\\", "..\\")) or bool(re.match(r"^[A-Za-z]:[\\/]", word))) \
+        and _repo_name(word) in names
 
 
 def _origin(value: str) -> tuple[str, str, str]:
@@ -422,7 +425,9 @@ def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any
     options = _TARGET | source_flags | {"-r", "--requirement", "-f", "--file", "--find-links", "--platform"}
     if not conda:
         options |= {"-c", "--constraint"}
-    args = _arguments(words[verb + 1:], options)
+    args = command_arguments(words[verb + 1:], options)
+    if not conda and names is not None and any(_linked_source(value, names) for flag, value in args if not flag):
+        return "source"
     selected = [value for flag, value in args if not flag and _target_package(value, names)]
     if names is not None and not selected:
         return None
@@ -458,7 +463,7 @@ def detect_channel(commands: list[str], packages: list[str], *, manifest: dict[s
         for part in split_script(unwrap_shell(script)):
             words = _install_words(part.text)
             cid = _classify_words(words)
-            if _product_source(words, source_names, cid):
+            if _product_checkout(words, source_names):
                 cid = "source"
             elif cid is not None and cid in {"conda-default", "pypi"}:
                 cid = _environment_channel(cid, words, manifest or {}, source_names)
