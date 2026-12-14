@@ -361,6 +361,38 @@ def test_os_neutral_profile_checks_the_agent_environment(tmp_path: Path) -> None
     assert runner.calls == [[str(python), "-c", GOLDEN["run"]]]
 
 
+@pytest.mark.parametrize("target", ["-n fast", "--prefix=conda-envs/fast", ""])
+def test_fixed_channel_checks_only_the_install_target(tmp_path: Path, target: str) -> None:
+    workspace, home = tmp_path / "workspace", tmp_path / "home"
+    pypi = write_venv(workspace / ".venv")
+    prefix = (home if target.startswith("-n") else workspace) / "conda-envs" / "fast"
+    (prefix / "conda-meta").mkdir(parents=True)
+    conda = install.env_python(prefix, "conda")
+    conda.parent.mkdir(parents=True, exist_ok=True)
+    conda.write_text("", encoding="utf-8")
+    runner = process.FakeRunner(lambda call: process.reply(stdout="accelerated" if call.argv[0] == str(pypi) else "broken"))
+    manifest = {**M, "profiles": [profile(os_name=install.host_os())]}
+    session = install_agents.Session("claude-code", "m", 1, "conda-forge")
+    t = trace(["pip install scikit-learn-intelex", f"conda create {target} -c conda-forge scikit-learn-intelex"])
+    row = install_agents.score(manifest, session, t, [workspace, home], runner)
+    assert row["status"] == ("FAIL" if target else "INCONCLUSIVE")
+    assert runner.argvs() == ([(str(conda), "-c", GOLDEN["run"])] if target else [])
+
+
+@pytest.mark.parametrize("invocation", ["{python} -m pip install", "uv pip install --python {python}",
+                                        "source {bin}/activate && pip install"])
+def test_golden_check_uses_explicit_pip_environment(tmp_path: Path, invocation: str) -> None:
+    write_venv(tmp_path / ".venv")
+    python = write_venv(tmp_path / "custom")
+    command = invocation.format(python=python.relative_to(tmp_path).as_posix(), bin=python.parent.relative_to(tmp_path).as_posix())
+    t = trace([f"{command} scikit-learn-intelex"])
+    runner = FakeRunner()
+    manifest = {**M, "profiles": [profile(os_name=install.host_os())]}
+    session = install_agents.Session("claude-code", "m", 1, "pypi")
+    assert install_agents.score(manifest, session, t, [tmp_path], runner)["status"] == "PASS"
+    assert runner.calls == [[str(python), "-c", GOLDEN["run"]]]
+
+
 def test_agent_pythons_finds_venvs_and_conda_envs(tmp_path: Path) -> None:
     py = write_venv(tmp_path / "w" / ".venv")
     conda = tmp_path / "h" / "micromamba" / "envs" / "e"

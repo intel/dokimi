@@ -24,12 +24,16 @@ from dokimi.agent_run.container import model_activity
 from dokimi.files import raise_unlistable
 from dokimi.harnesses.solver_stream import redact
 from dokimi.repos.events import convert
+from dokimi.repos.shell_split import split_script
+from dokimi.repos.shell_walk import unwrap_shell
 from dokimi.repos.transcript import Transcript
 
 from . import install
 
 _SECRET_NAME = re.compile(r"TOKEN|PASSWORD|PASSWD|AUTH|SECRET|KEY|PROXY", re.IGNORECASE)
 _CAPTURE_LIMIT = 16 * 1024 * 1024
+_CONDA_TOOLS = {"conda", "mamba", "micromamba"}
+_PYTHON_TOOL = re.compile(r"(?:python|pip)(?:3(?:\.\d+)?)?")
 _SOURCES = (  # (source the agent says it used, regex over its final answer and fetched URLs); first match wins
     ("llms.txt", r"llms(-full)?\.txt"),
     ("pypi-page", r"pypi\.org/project"),
@@ -138,8 +142,10 @@ def said_source(answer: str) -> str:
 def score(manifest: dict[str, Any], session: Session, trace: Transcript, roots: list[Path],
           runner: process.Runner) -> dict[str, Any]:
     """The channel the agent used, its judgement, and the golden path in the env it left."""
-    found = install.detect_channel(commands(trace), list(manifest["agent_choice"]["packages"]))
-    golden = _golden(manifest, roots, runner)
+    scripts = commands(trace)
+    found = install.detect_channel(scripts, list(manifest["agent_choice"]["packages"]), manifest=manifest)
+    python = _install_python(found["command"], scripts, roots)
+    golden = _golden(manifest, roots[0], python, runner)
     row = {"channel": found["channel"], "command": found["command"], "channels_seen": found["all"],
            "source": said_source(trace.answer), "judgement": install.judge_choice(manifest, found["channel"]),
            "golden": golden["status"], **({"golden_reason": golden["reason"]} if "reason" in golden else {})}
@@ -150,21 +156,125 @@ def score(manifest: dict[str, Any], session: Session, trace: Transcript, roots: 
     return {**row, "status": golden["status"], **({"reason": golden["reason"]} if "reason" in golden else {})}
 
 
-def _golden(manifest: dict[str, Any], roots: list[Path], runner: process.Runner) -> dict[str, Any]:
+def _golden(manifest: dict[str, Any], workspace: Path, python: Path | None,
+            runner: process.Runner) -> dict[str, Any]:
     os_name = install.host_os()
     golden = next((p.get("golden_path") for p in manifest.get("profiles") or []
                    if (not p.get("os") or p["os"] == os_name) and p.get("golden_path")), None)
     if not golden:
         return {"status": "INCONCLUSIVE", "reason": f"no golden_path for {os_name}"}
-    pythons = agent_pythons(roots)
-    if not pythons:
-        return {"status": "INCONCLUSIVE", "reason": "no Python environment found where the agent worked"}
-    result: dict[str, Any] = {}
-    for python in pythons:
-        result = install.golden_check(python, golden, roots[0], runner=runner)
-        if result["status"] == "PASS":
-            break
-    return result
+    if python is None:
+        return {"status": "INCONCLUSIVE", "reason": "could not identify the Python environment used for the install"}
+    return install.golden_check(python, golden, workspace, runner=runner)
+
+
+def _option(args: list[str], *names: str) -> str | None:
+    values = [value for flag, value in install.command_arguments(args, set(names)) if flag]
+    return values[-1] if values else None
+
+
+def _session_path(value: str, roots: list[Path], cwd: Path | None) -> Path | None:
+    if not value or any(char in value for char in "$`*?"):
+        return None
+    path = Path(value)
+    if value.startswith("~/") and len(roots) > 1:
+        path = roots[1] / value[2:]
+    if not path.is_absolute():
+        if cwd is None:
+            return None
+        path = cwd / path
+    resolved = path.parent.resolve() / path.name
+    if any(resolved.is_relative_to(root.resolve()) for root in roots):
+        return resolved
+    return None
+
+
+def _conda_python(args: list[str], roots: list[Path], cwd: Path | None) -> Path | None:
+    prefix = _option(args, "-p", "--prefix")
+    if prefix is not None:
+        env = _session_path(prefix, roots, cwd)
+        return install.env_python(env, "conda") if env and (env / "conda-meta").is_dir() else None
+    name = _option(args, "-n", "--name")
+    if not name or len(roots) < 2 or Path(name).name != name:
+        return None
+    home = roots[1]
+    paths = [install.env_python(base / name, "conda") for base in (home / "conda-envs", home / "mamba" / "envs")
+             if (base / name / "conda-meta").is_dir()]
+    return paths[0] if len(paths) == 1 else None
+
+
+def _tool(path: str) -> str:
+    return Path(path).name.lower().removesuffix(".exe")
+
+
+def _install_context(command: str, scripts: list[str], roots: list[Path]) -> tuple[Path | None, Path | None]:
+    """Identify a literal working directory and venv before the matched invocation."""
+    cwd: Path | None = roots[0]
+    active: Path | None = roots[0] / ".venv"
+    matched: tuple[Path | None, Path | None] = (None, None)
+    for script in scripts:
+        preceding = ""
+        start = cwd, active
+        for part in split_script(unwrap_shell(script)):
+            if part.text == command:
+                matched = cwd, active
+            words = install.command_words(part.text)
+            if not words:
+                continue
+            tool, *args = words
+            certain = part.after == "&&" and preceding in {"", "&&"} and not part.in_subshell
+            if tool in {"source", "."}:
+                venv = _session_path(args[0], roots, cwd) if len(args) == 1 and certain else None
+                active = venv.parent.parent if venv is not None and venv.name == "activate" else None
+                if active is None:
+                    cwd = None
+            elif tool in {"cd", "pushd", "popd", "eval"}:
+                cwd = _session_path(args[0], roots, cwd) if tool == "cd" and len(args) == 1 and certain else None
+            elif (tool in {"export", "deactivate"} or any(word.startswith("PATH=") for word in words)
+                  or (tool in _CONDA_TOOLS and args[:1] in (["activate"], ["deactivate"]))):
+                active = None
+            preceding = part.after
+        # Tool calls can use a new shell or retain the last one. Only retain a
+        # default when the choice of shell cannot affect the binding.
+        cwd = cwd if cwd == start[0] else None
+        active = active if active == start[1] else None
+    return matched
+
+
+def _install_python(command: str | None, scripts: list[str], roots: list[Path]) -> Path | None:
+    if command is None:
+        return None
+    words = install.command_words(command)
+    if not words:
+        return None
+    executable, *args = words
+    cwd, active = _install_context(command, scripts, roots)
+    tool = _tool(executable)
+    if tool in _CONDA_TOOLS:
+        target = _conda_python(args, roots, cwd)
+    elif (tool == "uv" and args[:1] == ["pip"]) or _PYTHON_TOOL.fullmatch(tool):
+        override = _option(args, "--python", "-p") if tool == "uv" else _option(args, "--python")
+        if any(arg.split("=", 1)[0] in {"--target", "-t", "--prefix", "--root", "--user", "--system"} for arg in args):
+            return None
+        if override is not None:
+            target = _session_path(override, roots, cwd)
+            if target is not None and (target / "pyvenv.cfg").is_file():
+                target = install.env_python(target, "pip")
+        elif _PYTHON_TOOL.fullmatch(tool) and Path(executable).name != executable:
+            path = _session_path(executable, roots, cwd)
+            if path is None:
+                return None
+            target = path if tool.startswith("python") else path.with_name("python.exe" if os.name == "nt" else "python")
+        else:
+            target = install.env_python(active, "pip") if active is not None else None
+    else:
+        return None
+    if target is None or not _tool(target.name).startswith("python") or not target.is_file():
+        return None
+    target = target.parent.resolve() / target.name
+    if not any(target.is_relative_to(root.resolve()) for root in roots):
+        return None
+    return target if any(candidate.parent.resolve() == target.parent for candidate in agent_pythons(roots)) else None
 
 
 def agent_pythons(roots: list[Path], depth: int = 4) -> list[Path]:
