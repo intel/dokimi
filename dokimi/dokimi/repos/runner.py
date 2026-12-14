@@ -23,7 +23,7 @@ A cell is a run directory under the batch directory:
   that meets them runs it.
 - a cell such a task has when the host probe itself failed is not run either:
   ``probe_failed.json`` with the reason joins what an earlier run left in its
-  directory. It is no verdict on the host, so not unsupported, and not missing;
+  directory, except an old ``unsupported.json``, which goes. It is no verdict on the host, so not unsupported, and not missing;
   a later run whose probe works removes it.
 
 The agent must reach its model. The contract gives it one route, a proxy that
@@ -703,7 +703,7 @@ def _unsupported_cell(rd: Path, cell: tuple[Task, str, AgentOptions, int], why: 
     if batch_ledger.is_done(rd):
         finished_result(rd / "result.json", KEPT_HINT)
         return "skipped"
-    if by == "host-probe":  # a failed probe is no verdict on the cell: what an earlier run left stays
+    if by == "host-probe":  # no verdict: an earlier run's files stay, but for unsupported.json
         _note_probe_failed(rd, cell, why)
     else:
         _mark_unsupported(rd, cell, why, host)
