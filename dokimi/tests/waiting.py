@@ -63,20 +63,25 @@ def wait_for_event(event: threading.Event, timeout: float, *, what: str) -> None
         pytest.fail(f"gave up after {timeout} s waiting for {what}")
 
 
+#: Under pytest-timeout's 60 s, so that a gate that gives up fails with its own message.
+GATE_WITHIN = 45.0
+
+
 def fire_timeout_once(monkeypatch: pytest.MonkeyPatch, ready: Callable[[], object], *, what: str,
-                      argv_has: str | None = None, within: float = 120.0) -> list[float]:
+                      argv_has: str | None = None, within: float = GATE_WITHIN) -> list[float]:
     """Make the timeout of ``process.run`` fire only once ``ready()`` holds (a file the child wrote, an event
     a tool call set), not at a wall-clock time a starved host can pass before the child has got there.
     Returns a list that holds ``time.monotonic()`` of the firing once it happened, for a test to measure the
     grace from. With ``argv_has``, only a call whose argv holds that word is gated; the others run as they
-    would. The pipes are not read before the firing: a child that writes more than a pipe holds before it is
-    ready needs ``hold_the_clock_until``."""
+    would. A child that exits first is collected at once, so its exit and output are what the test sees. The
+    pipes are not read before the firing: a child that writes more than a pipe holds before it is ready needs
+    ``hold_the_clock_until``."""
     real_collect, fired = process._collect, []
 
     def collect_once_ready(proc, pipes, deadline, job, term_grace=0.0):
         if argv_has is not None and argv_has not in map(str, proc.args):
             return real_collect(proc, pipes, deadline, job, term_grace)
-        wait_until(ready, within, what=what, interval=0.05)
+        wait_until(lambda: ready() or proc.poll() is not None, within, what=what, interval=0.05)
         fired.append(time.monotonic())
         return real_collect(proc, pipes, fired[0], job, term_grace)
 
@@ -84,10 +89,11 @@ def fire_timeout_once(monkeypatch: pytest.MonkeyPatch, ready: Callable[[], objec
     return fired
 
 
-def fire_timeout_once_written(monkeypatch: pytest.MonkeyPatch, marker: Path, argv_has: str | None = None) -> list[float]:
+def fire_timeout_once_written(monkeypatch: pytest.MonkeyPatch, marker: Path, argv_has: str | None = None,
+                              within: float = GATE_WITHIN) -> list[float]:
     """``fire_timeout_once`` on the child having written ``marker`` (a file with something in it)."""
     return fire_timeout_once(monkeypatch, lambda: marker.is_file() and marker.read_text(),
-                             what=f"{marker} to be written", argv_has=argv_has)
+                             what=f"{marker} to be written", argv_has=argv_has, within=within)
 
 
 class _HeldClock:
@@ -113,8 +119,9 @@ class _HeldClock:
 
 
 def hold_the_clock_until(monkeypatch: pytest.MonkeyPatch, ready: Callable[[], object], *, what: str,
-                         within: float = 120.0) -> None:
+                         within: float = GATE_WITHIN) -> None:
     """Stop ``process``'s clock until ``ready()`` holds: a timeout of ``process.run`` counts from then, and the
     pipes are read meanwhile, so a child can flood them first (``fire_timeout_once`` reads nothing before it
-    fires). The test fails when ``ready()`` does not hold within ``within`` seconds."""
+    fires); a child that exits closes them and ends the call. The test fails when ``ready()`` does not hold
+    within ``within`` seconds."""
     monkeypatch.setattr(process, "time", _HeldClock(ready, within, what))

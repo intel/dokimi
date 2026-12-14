@@ -13,8 +13,8 @@ import pytest
 
 from dokimi import process
 from tests import waiting
-from tests.waiting import (fire_timeout_once_written, hold_the_clock_until, poll_until, wait_for_event,
-                           wait_until)
+from tests.waiting import (fire_timeout_once, fire_timeout_once_written, hold_the_clock_until, poll_until,
+                           wait_for_event, wait_until)
 
 
 def test_wait_until_returns_the_value_of_the_call_that_turned_truthy():
@@ -122,7 +122,18 @@ def test_a_held_clock_reads_the_pipes_until_the_child_is_ready(tmp_path, monkeyp
     assert done.timed_out and done.stdout_bytes == b"x" * (1 << 20)
 
 
-def test_a_held_clock_fails_the_test_when_the_child_is_never_ready(monkeypatch):
-    hold_the_clock_until(monkeypatch, lambda: False, what="nothing", within=0)
-    with pytest.raises(pytest.fail.Exception, match=r"gave up after 0 s waiting for nothing"):
+def test_a_gate_collects_a_child_that_exits_before_it_is_ready(tmp_path, monkeypatch):
+    fire_timeout_once_written(monkeypatch, tmp_path / "never", within=30)
+    done = process.run([sys.executable, "-c", "raise SystemExit('boom')"], timeout=1, env=process.Env.inherit())
+    assert (done.timed_out, done.returncode, done.stderr) == (False, 1, "boom\n")
+
+
+@pytest.mark.parametrize("hold", [True, False])
+def test_a_gate_fails_the_test_naming_what_a_live_child_never_reached(tmp_path, monkeypatch, hold):
+    marker = tmp_path / "never"
+    if hold:
+        hold_the_clock_until(monkeypatch, marker.exists, what="the marker", within=0.5)
+    else:
+        fire_timeout_once(monkeypatch, marker.exists, what="the marker", within=0.5)
+    with pytest.raises(pytest.fail.Exception, match=r"gave up after 0.5 s waiting for the marker"):
         process.run([sys.executable, "-c", "import time; time.sleep(60)"], timeout=30, env=process.Env.inherit())
