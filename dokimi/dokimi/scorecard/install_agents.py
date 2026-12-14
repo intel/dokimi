@@ -214,6 +214,11 @@ def _tool(path: str) -> str:
     return Path(path).name.lower().removesuffix(".exe")
 
 
+def _changes_active_environment(tool: str, args: list[str]) -> bool:
+    return tool in {"export", "unset"} and any(
+        word.partition("=")[0] in {"PATH", "VIRTUAL_ENV", "CONDA_PREFIX"} for word in args)
+
+
 def _install_context(command: str, scripts: list[str], roots: list[Path]) -> tuple[Path | None, Path | None]:
     """Identify a literal working directory and venv before the matched invocation."""
     cwd: Path | None = roots[0]
@@ -239,7 +244,8 @@ def _install_context(command: str, scripts: list[str], roots: list[Path]) -> tup
                     cwd = None
             elif tool in {"cd", "pushd", "popd", "eval"}:
                 cwd = _session_path(args[0], roots, cwd) if tool == "cd" and len(args) == 1 and certain else None
-            elif (tool in {"export", "deactivate"} or any(word.startswith("PATH=") for word in words)
+            elif (tool == "deactivate" or _changes_active_environment(tool, args)
+                  or any(word.startswith(("PATH=", "VIRTUAL_ENV=", "CONDA_PREFIX=")) for word in words)
                   or (tool in _CONDA_TOOLS and args[:1] in (["activate"], ["deactivate"]))):
                 active = None
             preceding = part.after

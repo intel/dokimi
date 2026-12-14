@@ -164,6 +164,35 @@ def test_detector_resolves_manifest_origins(command: str, channel: str | None) -
     assert install.detect_channel([command], PK, manifest=manifest)["channel"] == channel
 
 
+@pytest.mark.parametrize(("command", "channel"), [
+    ("export PIP_INDEX_URL=https://packages.example/simple && pip install scikit-learn-intelex", "private"),
+    ("export PIP_INDEX_URL='https://packages.example/simple'; pip install scikit-learn-intelex", "private"),
+    ("export PIP_INDEX_URL=https://packages.example/simple; "
+     "pip install -i https://pypi.org/simple scikit-learn-intelex", "pypi"),
+    ("export PIP_INDEX_URL=https://packages.example/simple; "
+     "PIP_INDEX_URL=https://pypi.org/simple pip install scikit-learn-intelex", "pypi"),
+    ("export PIP_EXTRA_INDEX_URL=https://packages.example/simple; pip install scikit-learn-intelex", "private"),
+    ("export UV_DEFAULT_INDEX=https://packages.example/simple; uv pip install scikit-learn-intelex", "private"),
+    ("export PIP_NO_INDEX=1 && pip install scikit-learn-intelex", None),
+    ("export PIP_NO_INDEX=$DISABLE; pip install scikit-learn-intelex", None),
+    ("export PIP_INDEX_URL=https://packages.example/simple && "
+     "unset PIP_INDEX_URL && pip install scikit-learn-intelex", "pypi"),
+    ("false && export PIP_INDEX_URL=https://packages.example/simple; pip install scikit-learn-intelex", None),
+    ("export PIP_INDEX_URL=https://packages.example/simple; uv pip install scikit-learn-intelex", "pypi"),
+])
+def test_detector_tracks_exported_indexes_in_the_same_shell(command: str, channel: str | None) -> None:
+    manifest = {"install": {"channels": {"private": {"kind": "pip", "index_url": "https://packages.example/simple"}}}}
+    result = install.detect_channel([command], PK, manifest=manifest, confirmed=True)
+    assert result["channel"] == channel
+    assert result["command"] is not None
+    assert "export" not in result["command"]
+
+
+def test_detector_does_not_carry_exported_indexes_between_shell_events() -> None:
+    assert detect("export PIP_INDEX_URL=https://packages.example/simple",
+                  "pip install scikit-learn-intelex") == "pypi"
+
+
 @pytest.mark.parametrize(("channel", "judgement"), [
     ("pypi", "yes"), ("conda-forge", "acceptable"), ("intel-conda", "no"), ("apt", "no"), (None, "none")])
 def test_judge(channel: str | None, judgement: str) -> None:
@@ -442,6 +471,17 @@ def test_os_neutral_profile_checks_the_agent_environment(tmp_path: Path) -> None
     manifest = {**M, "profiles": [{"id": "portable", "golden_path": GOLDEN}]}
     session = install_agents.Session("claude-code", "m", 1, "pypi")
     row = install_agents.score(manifest, session, trace(["pip install scikit-learn-intelex"]), [tmp_path], runner)
+    assert row["status"] == "PASS"
+    assert runner.calls == [[str(python), "-c", GOLDEN["run"]]]
+
+
+def test_exported_index_preserves_the_install_interpreter(tmp_path: Path) -> None:
+    python = write_venv(tmp_path / ".venv")
+    runner = FakeRunner()
+    manifest = {**M, "profiles": [{"id": "portable", "channel": "intel-pypi", "golden_path": GOLDEN}]}
+    session = install_agents.Session("claude-code", "m", 1, "intel-pypi")
+    script = "export PIP_INDEX_URL=https://software.repos.intel.com/python/pypi && pip install scikit-learn-intelex"
+    row = install_agents.score(manifest, session, trace([script]), [tmp_path], runner)
     assert row["status"] == "PASS"
     assert runner.calls == [[str(python), "-c", GOLDEN["run"]]]
 

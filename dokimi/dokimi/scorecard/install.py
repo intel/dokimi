@@ -306,6 +306,8 @@ _PATTERNS = [  # (channel id, regex over one shell command); first match per com
 _CONDA_CHANNEL = {"-c", "--channel"}
 _PIP_INDEX = {"-i", "--index-url", "--extra-index-url", "--index", "--default-index"}
 _PIP_LINKS = {"-f", "--find-links"}
+_PIP_INDEX_ENV = {"PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_NO_INDEX", "PIP_FIND_LINKS"}
+_UV_INDEX_ENV = {"UV_INDEX_URL", "UV_DEFAULT_INDEX", "UV_EXTRA_INDEX_URL", "UV_INDEX", "UV_NO_INDEX", "UV_FIND_LINKS"}
 _CONDA_MANAGERS = {"conda", "mamba", "micromamba"}
 _CONDA_VALUES = _CONDA_CHANNEL | {"-n", "--name", "-p", "--prefix", "-f", "--file", "--platform",
                                   "--solver", "--repodata-fn"}
@@ -337,7 +339,7 @@ def classify(cmd: str) -> str | None:
     words = _install_words(argv)
     kind = _classify_words(words)
     if kind in {"conda-default", "pypi"}:
-        return _environment_channel(kind, words, {}, None, prefixes) or None
+        return _environment_channel(kind, words, {}, None, _index_assignments(prefixes)) or None
     return kind
 
 
@@ -486,17 +488,26 @@ def _package_channel(channel: str, selected: list[str], explicit: list[str], man
     return next(iter(choices)) if len(choices) == 1 else _UNKNOWN_CHANNEL if choices else channel
 
 
-def _pip_indexes(args: list[tuple[str, str]], prefixes: list[str]) -> list[str]:
+def _pip_indexes(args: list[tuple[str, str]], variables: dict[str, str | None], program: str) -> list[str]:
     values = [value for flag, value in args if flag in _PIP_INDEX]
-    values.extend(word.partition("=")[2] for word in prefixes
-                  if word.partition("=")[0] in {"PIP_INDEX_URL", "UV_INDEX_URL", "UV_DEFAULT_INDEX"})
-    if any(flag in _PIP_LINKS for flag, _ in args):
+    prefix = "UV" if program == "uv" else "PIP"
+    flags = {flag for flag, _ in args}
+    default_index = next((name for name in ("UV_DEFAULT_INDEX", "UV_INDEX_URL") if name in variables), "UV_DEFAULT_INDEX")
+    source_vars = [(default_index if program == "uv" else "PIP_INDEX_URL", {"-i", "--index-url", "--default-index"}),
+                   (f"{prefix}_EXTRA_INDEX_URL", {"--extra-index-url"})]
+    if program == "uv":
+        source_vars.append(("UV_INDEX", {"--index"}))
+    for name, overriding_flags in source_vars:
+        if name in variables and not flags & overriding_flags:
+            value = variables[name]
+            values.extend(value.split() if value is not None else [_UNKNOWN_CHANNEL])
+    if flags & _PIP_LINKS or variables.get(f"{prefix}_FIND_LINKS", "") != "":
         values.append(_UNKNOWN_CHANNEL)
     return values
 
 
 def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any], names: set[str] | None,
-                         prefixes: list[str]) -> str | None:
+                         variables: dict[str, str | None]) -> str | None:
     conda = channel == "conda-default"
     program = words[0]
     options = _CONDA_VALUES if conda else {"uv": _UV_VALUES, "poetry": _POETRY_VALUES,
@@ -526,16 +537,25 @@ def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any
     selected = [value for value in operands if _target_package(value, names)]
     if names is not None and not selected:
         return None
-    if not conda and ("--no-index" in flags or _pip_no_index(prefixes)):
+    if not conda and ("--no-index" in flags or _pip_no_index(variables, program)):
         return _UNKNOWN_CHANNEL
-    explicit = [value for flag, value in args if flag in source_flags] if conda else _pip_indexes(args, prefixes)
+    explicit = [value for flag, value in args if flag in source_flags] if conda else _pip_indexes(args, variables, program)
     return _package_channel(channel, selected, explicit, manifest)
 
 
-def _pip_no_index(prefixes: list[str]) -> bool:
-    variables = dict(word.split("=", 1) for word in prefixes if "=" in word)
-    return any(variables.get(name, "").casefold() in {"1", "true", "yes", "on", "y", "t"}
-               for name in ("PIP_NO_INDEX", "UV_NO_INDEX"))
+def _pip_no_index(variables: dict[str, str | None], program: str) -> bool:
+    value = variables.get("UV_NO_INDEX" if program == "uv" else "PIP_NO_INDEX", "")
+    return value is None or value.casefold() in {"1", "true", "yes", "on", "y", "t"}
+
+
+def _index_assignments(words: list[str]) -> dict[str, str | None]:
+    """Index variables as written in the shell event. Unknown expansions carry no origin evidence."""
+    values: dict[str, str | None] = {}
+    for word in words:
+        name, equals, value = word.partition("=")
+        if name in _PIP_INDEX_ENV or name in _UV_INDEX_ENV:
+            values[name] = value if equals and not re.search(r"[$`]", value) else None
+    return values
 
 
 def completed_parts(parts: list[Part]) -> list[Part]:
@@ -549,19 +569,41 @@ def completed_parts(parts: list[Part]) -> list[Part]:
     return [part for part in final_chain if not part.in_subshell and not re.search(r"(?<!>)\|", masked(part.text))]
 
 
-def _install_parts(script: str, confirmed: bool) -> Iterator[str]:
+def _install_parts(parts: list[Part], confirmed: bool) -> Iterator[Part]:
     """Shell invocations whose attribution does not depend on which side of an `||` chain ran."""
-    parts = split_script(unwrap_shell(script))
     if confirmed:
-        yield from (part.text for part in completed_parts(parts))
+        yield from completed_parts(parts)
         return
     start = 0
     for end, part in enumerate(parts):
         if part.after not in {"&&", "||"}:
             chain = parts[start:end + 1]
             if all(item.after != "||" for item in chain):
-                yield from (item.text for item in chain)
+                yield from chain
             start = end + 1
+
+
+def _script_invocations(script: str, confirmed: bool) -> Iterator[tuple[str, list[str], dict[str, str | None]]]:
+    parts = split_script(unwrap_shell(script))
+    included = {id(part) for part in _install_parts(parts, confirmed)}
+    exported: dict[str, str | None] = {}
+    previous = ""
+    for part in parts:
+        prefixes, argv = invocation_words(part.text)
+        if not part.in_subshell and part.after != "&" and not re.search(r"(?<!>)\|", masked(part.text)):
+            action = argv[0] if argv and not prefixes else None
+            if action in {"export", "unset"} or not argv:
+                words = argv[1:] if argv else [word for word in prefixes if word.partition("=")[0] in exported]
+                certain = previous not in {"&&", "||"} or (confirmed and id(part) in included)
+                values = _index_assignments(words)
+                for name, value in values.items():
+                    if action == "unset" and certain:
+                        exported.pop(name, None)
+                    else:
+                        exported[name] = value if certain else None
+        if id(part) in included:
+            yield part.text, argv, {**exported, **_index_assignments(prefixes)}
+        previous = part.after
 
 
 def detect_channel(commands: list[str], packages: list[str], *, manifest: dict[str, Any] | None = None,
@@ -576,14 +618,13 @@ def detect_channel(commands: list[str], packages: list[str], *, manifest: dict[s
     source_names = {_package_name(p) for p in packages}
     hits = []
     for script in commands:
-        for invocation in _install_parts(script, confirmed):
-            prefixes, argv = invocation_words(invocation)
+        for invocation, argv, variables in _script_invocations(script, confirmed):
             words = _install_words(argv)
             cid = _classify_words(words)
             if _product_checkout(words, source_names):
                 cid = "source"
             elif cid is not None and cid in {"conda-default", "pypi"}:
-                cid = _environment_channel(cid, words, manifest or {}, source_names, prefixes)
+                cid = _environment_channel(cid, words, manifest or {}, source_names, variables)
             elif cid == "source" or not _other_package(cid, words[2:], source_names):
                 cid = None
             if cid is not None:
