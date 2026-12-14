@@ -157,7 +157,7 @@ def test_a_capped_run_ends_incomplete_with_its_partial_file_inside(skill, tmp_pa
     assert run["status"] == "incomplete" and run["stop"]["reason"] == "spend_cap"
     assert run["stop"]["detail"].startswith("--max-usd stopped the probes with 2 of ")
     assert sorted((a["kind"], a["path"]) for a in run["artifacts"]) == [
-        ("novelty", "novelty.v1.partial.json"), ("plan", "plan.v1.json"), ("result", "result.v1.json")]
+        ("plan", "plan.v1.json"), ("result", "result.v1.json")]  # the partial file is no artifact runs reads
     assert [c["status"] for c in result["cells"]] == ["not_run", "not_run"]
     assert all("(spend_cap)" in c["detail"] for c in result["cells"])
     assert not completeness(plan, result).complete
@@ -274,6 +274,30 @@ def test_runs_list_show_export_and_rm_treat_the_directory_as_one_run(skill, tmp_
     out("rm", "run-a")
     assert not [p for p in run_a.rglob("*") if p.name in ("run.json", "novelty.v1.json")]
     assert (tmp_path / "results" / "run-b" / "run.json").is_file()
+
+
+def test_runs_list_show_and_export_take_a_capped_run_as_its_record_plan_and_result(skill, tmp_path, monkeypatch,
+                                                                                  capsysbinary):
+    """docs/run-directories.md, `content novelty analyze`: run.json does not list the partial file, so `runs`
+    takes the stopped run as one run and `runs export` bundles it."""
+    _models(monkeypatch, _answers_cost)
+    monkeypatch.setenv("DOKIMI_RUN_ID", "run-cap")
+    with refusal() as stopped:
+        _analyze(monkeypatch, "--out-dir", "results/run-cap", "--max-usd", "1")
+    assert stopped.code == 3
+    monkeypatch.delenv("DOKIMI_RUN_ID")
+    capsysbinary.readouterr()
+
+    def out(*argv: str) -> bytes:
+        _run(monkeypatch, "runs", *argv)
+        return capsysbinary.readouterr().out
+
+    assert [r["run_id"] for r in json.loads(out("list", "--json"))["data"]["runs"]] == ["run-cap"]
+    assert sorted(a["path"] for a in json.loads(out("show", "run-cap", "--json"))["data"]["artifacts"]) == [
+        "run-cap/plan.v1.json", "run-cap/result.v1.json", "run-cap/run.json"]
+    with tarfile.open(fileobj=io.BytesIO(out("export", "run-cap")), mode="r:gz") as bundle:
+        assert {Path(n).name for n in bundle.getnames()} == {"bundle.json", "run.json", "plan.v1.json",
+                                                             "result.v1.json"}
 
 
 def test_retest_reads_the_analysis_of_a_run_directory_and_not_its_partial_file(skill, tmp_path, monkeypatch):

@@ -308,8 +308,11 @@ out/
   annotated.html                   the view (annotated.md with --format md)
 ```
 
-`run.json` lists `novelty.v1.json` (or the partial file) and the atom verdicts; the
-other files have no artifact kind and are not listed. `content novelty retest` reads a
+`run.json` lists `novelty.v1.json` and the atom verdicts; the other files have no
+artifact kind and are not listed. Nor is the partial file: it opens with `status`, not
+its `schema_version`, so `runs` never reads it as a finished analysis
+([skill-novelty.md](skill-novelty.md)), and `runs list`, `show` and `export` take a
+stopped run as its record, plan and result. `content novelty retest` reads a
 `novelty.v1.json` in a directory as it reads a `novelty.json`.
 
 A planned cell is one arm (`--arms`) over the artifact: its model the answerer, its
