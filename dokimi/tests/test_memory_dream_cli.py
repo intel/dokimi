@@ -266,9 +266,12 @@ def test_apply_reports_an_installed_update_with_incomplete_cleanup(sample, tmp_p
     transaction = tmp_path / ".memory.dokimi-dream"
     rmtree = publish.shutil.rmtree
 
-    def leave_transaction(path, **options):
-        if path != transaction:
-            rmtree(path, **options)
+    def leave_transaction(path, *, onerror=None, **options):
+        if path == transaction:
+            error = PermissionError("synthetic cleanup denial")
+            onerror(os.rmdir, str(path), (PermissionError, error, None))
+        else:
+            rmtree(path, onerror=onerror, **options)
 
     with monkeypatch.context() as patch:
         patch.setattr(publish.shutil, "rmtree", leave_transaction)
@@ -277,6 +280,28 @@ def test_apply_reports_an_installed_update_with_incomplete_cleanup(sample, tmp_p
     assert str(transaction) in result["error"]["message"]
     assert (transaction / "original" / "router.md").read_bytes() == TOPIC
     assert (current / "archive" / "router.md").read_bytes() == TOPIC
+
+
+def test_apply_does_not_mistake_the_next_transaction_for_failed_cleanup(sample, tmp_path, monkeypatch):
+    from dokimi.memory import publish
+
+    current, _, _ = sample
+    _reply(monkeypatch, OPERATIONS)
+    plan = tmp_path / "plan.json"
+    _dream(current, plan)
+    transaction = tmp_path / ".memory.dokimi-dream"
+    rmtree = publish.shutil.rmtree
+
+    def start_next_transaction(path, **options):
+        rmtree(path, **options)
+        if path == transaction:
+            transaction.mkdir()
+            (transaction / "next-update").touch()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publish.shutil, "rmtree", start_next_transaction)
+        assert _cli("apply", current, plan)["data"]["changed"]
+    assert (transaction / "next-update").exists()
 
 
 @pytest.mark.parametrize("note", ["router.md", "topic.MD", ".md"])

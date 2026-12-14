@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi.digest_entries import listed_entries
-from dokimi.files import InputError, retry_writable
+from dokimi.files import InputError
 from dokimi.memory.inventory import Notes
 from dokimi.memory.snapshots import entry_stat, read_snapshot
 from dokimi.memory.store import ARCHIVE_DIR
@@ -111,14 +111,15 @@ def _remove(transaction: Path) -> None:
         if parent.is_relative_to(transaction):
             with suppress(OSError):
                 os.chmod(parent, stat.S_IMODE(os.lstat(parent).st_mode) | stat.S_IRWXU)
-        retry_writable(func, path, exc)
+        if func not in (os.unlink, os.remove, os.rmdir):
+            raise exc[1]
+        with suppress(FileNotFoundError):
+            mode = os.lstat(path).st_mode
+            if not stat.S_ISLNK(mode):
+                os.chmod(path, stat.S_IMODE(mode) | stat.S_IWRITE)
+            func(path)
 
     shutil.rmtree(transaction, onerror=retry)
-    try:
-        transaction.lstat()
-    except FileNotFoundError:
-        return
-    raise OSError(f"cleanup left a transaction at {transaction}")
 
 
 def publish(directory: str, source: Notes, target: Notes) -> bool:
