@@ -30,6 +30,8 @@ def detect(*cmds: str) -> str | None:
 @pytest.mark.parametrize(("cmd", "channel"), [
     ("pip install scikit-learn-intelex", "pypi"),
     ("uv pip install -U scikit-learn-intelex", "pypi"),
+    ("uv add scikit-learn-intelex", "pypi"),
+    ("poetry add scikit-learn-intelex", "pypi"),
     ("conda install -c conda-forge scikit-learn-intelex -y", "conda-forge"),
     ("conda install scikit-learn-intelex", "conda-default"),
     ("conda install -c https://software.repos.intel.com/python/conda/ scikit-learn-intelex", "intel-conda"),

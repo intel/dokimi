@@ -286,7 +286,7 @@ _PATTERNS = [  # (channel id, regex over one shell command); first match per com
     ("conda-forge", r"\b(conda|mamba|micromamba)\b.*\b(install|create)\b.*(-c|--channel)[ =]?conda-forge\b"),
     ("conda-default", r"\b(conda|mamba|micromamba)\b.*\b(install|create)\b"),
     ("intel-pypi", r"\bpip3?\b.*\binstall\b.*--(extra-)?index-url[ =]?\S*(intel\.com|software\.repos\.intel)"),
-    ("pypi", r"\b(pip3?|uv\s+pip|pipx|poetry\s+add|uv\s+add)\b.*\b(install|add)\b"),
+    ("pypi", r"\b(pip3?|uv\s+pip|pipx)\b.*\binstall\b|\b(uv|poetry)\s+add\b"),
     ("apt", r"\bapt(-get)?\s+install\b"),
     ("yum", r"\b(yum|dnf)\s+install\b"),
     (_CONTAINER, r"\b(docker|podman)\s+(pull|run)\b"),
