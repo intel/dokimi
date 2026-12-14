@@ -144,6 +144,17 @@ def test_tasks_run_resume_takes_its_existing_out_dir_with_no_run_directory(tasks
     assert not (cwd / "out" / "run.json").exists()
 
 
+@pytest.mark.parametrize("journal", ["out", "out/toy-a"])
+def test_tasks_run_resume_refuses_an_out_dir_in_a_run_directory(tasks_root, cwd, monkeypatch, journal):
+    """docs/run-directories.md: "A run never writes into another run's directory", --resume's journal included."""
+    _tasks_run(monkeypatch, "--out-dir", "out")
+    before = sorted(p.relative_to(cwd).as_posix() for p in (cwd / "out").rglob("*"))
+    with refusal() as out:
+        _tasks_run(monkeypatch, "--out-dir", journal, "--resume")
+    assert out.code == 2 and f"--out-dir {journal} is in a run directory" in out.err
+    assert sorted(p.relative_to(cwd).as_posix() for p in (cwd / "out").rglob("*")) == before
+
+
 def test_tasks_run_a_ctrl_c_leaves_the_run_incomplete_with_the_cell_before_it(tasks_root, cwd, monkeypatch):
     """docs/run-directories.md: Ctrl-C leaves `incomplete`, `interrupted`, the cells left `not_run`."""
     from dokimi.harnesses import runner as runner_mod

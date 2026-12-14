@@ -49,6 +49,26 @@ def refuse_own_names(home: Path, kind: str, names: Iterable[str], own: tuple[str
                          "run's own; rename it (docs/run-directories.md)")
 
 
+def refuse_in_a_run(flag: str, path: str | Path) -> None:
+    """Refuse a directory ``path`` that a command writes as before, outside a run directory (``tasks run --resume``'s
+    journal), when it holds a ``run.json`` or is inside a directory that does: a run never writes into another
+    run's directory.
+
+    Raises:
+        InputError: such a directory, or one that cannot be resolved.
+    """
+    from dokimi.runs.rundir import RUN_FILE
+
+    try:
+        real = Path(path).resolve()
+        inside = any((d / RUN_FILE).exists() for d in (real, *real.parents))
+    except (OSError, RuntimeError) as exc:  # a symlink loop raises RuntimeError before Python 3.13
+        raise InputError(f"cannot resolve {flag} {path}: {exc}") from exc
+    if inside:
+        raise InputError(f"{flag} {path} is in a run directory, which belongs to the run that made it: give a "
+                         "directory outside every run directory (docs/run-directories.md)")
+
+
 def open_dir(home: Path) -> RunDir:
     """Open the run directory :func:`checked_dir` checked."""
     from dokimi.runs.rundir import open_run

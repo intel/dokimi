@@ -294,7 +294,8 @@ each cell's own directory, and the artifact that `run.json` lists (`task_runs.js
 with its report `task_runs.md`, `agent-run.json`, `explore_runs.json`). Without
 `--out-dir`, `tasks run` writes to `results/task-runs` and `explore run` to
 `results/explore-runs` as before, with no run directory, and so does
-`tasks run --resume`, whose journal is the existing `--out-dir`. With `--out-dir`,
+`tasks run --resume`, whose journal is the existing `--out-dir`; it refuses (exit 2)
+an `--out-dir` that holds a `run.json` or is inside a directory that does. With `--out-dir`,
 `--out FILE` gets a copy of the artifact once the run has ended (for `tasks run`
 `--out-md FILE` a copy of the report, beside `--out` by default), and
 `explore run --out-md FILE` writes the report then. Before any cell runs, the command refuses

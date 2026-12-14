@@ -347,6 +347,9 @@ def _run_tasks(args: argparse.Namespace, result: dict) -> None:
     from .tasks_checkpoint import locked_run
 
     if getattr(args, "resume", False):
+        from dokimi.commands.harness_rundir import refuse_in_a_run
+
+        refuse_in_a_run("--out-dir", _output_dir(args))  # before the lock file is made there
         with locked_run(_output_dir(args)):
             _run_task_matrix(args, result)
     else:
@@ -412,8 +415,8 @@ def _copies(args: argparse.Namespace) -> tuple[Path | None, Path | None]:
 
 def _run_home(args: argparse.Namespace) -> Path | None:
     """The run directory, ``--out-dir`` (docs/run-directories.md), checked before anything runs; None without
-    --out-dir, and with --resume, whose journal is the existing --out-dir."""
-    if args.output_dir is None or getattr(args, "resume", False):
+    --out-dir, and with --resume, whose journal is the existing --out-dir: refused in a run directory."""
+    if args.output_dir is None or getattr(args, "resume", False):  # _run_tasks checked --resume's directory
         return None
     from dokimi.commands.harness_rundir import checked_dir
 
@@ -546,7 +549,7 @@ def register(sub, positive_int, eval_sub) -> None:
     cli_flags.add(run_p, "output", "--out-dir", default=None, dest="output_dir",
                   help="Run directory: new or empty, it gets run.json, the plan, the result and the per-task run "
                   "output (docs/run-directories.md). Without it the output goes to results/task-runs, with no "
-                  "run directory; with --resume it is the journal's directory, as before")
+                  "run directory; with --resume it is the journal's directory, as before, outside every run directory")
     cli_flags.add(run_p, "output", "--out", default=None, dest="out_json",
                   help="task_runs JSON path (default: task_runs.json in --out-dir); with --out-dir, a copy of the file "
                   "written there")
