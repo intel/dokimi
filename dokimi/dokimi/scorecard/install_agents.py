@@ -22,6 +22,7 @@ from dokimi.agent_run.adapters import Adapter, Route, Unavailable
 from dokimi.agent_run.checker import SYSTEM_ENV, session_env, venv_bin
 from dokimi.agent_run.container import model_activity
 from dokimi.files import raise_unlistable
+from dokimi.harnesses.network_policy import redact as redact_urls
 from dokimi.harnesses.solver_stream import redact
 from dokimi.repos.events import convert
 from dokimi.repos.shell_split import split_script
@@ -33,6 +34,8 @@ from . import install
 _SECRET_NAME = re.compile(r"TOKEN|PASSWORD|PASSWD|AUTH|SECRET|KEY|PROXY", re.IGNORECASE)
 _CAPTURE_LIMIT = 16 * 1024 * 1024
 _CONDA_TOOLS = {"conda", "mamba", "micromamba"}
+_NON_INTERPRETER_TARGETS = {"--target", "-t", "--prefix", "--root", "--user", "--system"}
+_ENV_OVERRIDE = re.compile(r"(?:PATH|VIRTUAL_ENV|PYTHON\w*|CONDA_\w+|MAMBA_ROOT_PREFIX|UV_PYTHON\w*|PIP_TARGET|PIP_PREFIX)\+?=")
 _PYTHON_TOOL = re.compile(r"(?:python|pip)(?:3(?:\.\d+)?)?")
 _SOURCES = (  # (source the agent says it used, regex over its final answer and fetched URLs); first match wins
     ("llms.txt", r"llms(-full)?\.txt"),
@@ -118,14 +121,14 @@ def _launch(manifest: dict[str, Any], session: Session, adapter: Adapter, route:
     trace = convert(adapter.trace_format, proc.stdout, workdir=str(workspace))
     secrets = [*(v for k, v in route_env.items() if _SECRET_NAME.search(k)),
                *(v for k, v in os.environ.items() if _SECRET_NAME.search(k))]
-    (out / "transcript.jsonl").write_text(redact(proc.stdout, secrets), encoding="utf-8", errors="replace")
+    (out / "transcript.jsonl").write_text(redact_urls(redact(proc.stdout, secrets)), encoding="utf-8", errors="replace")
     metered = {"cost_usd": trace.cost_usd, "tokens_out": trace.output_tokens, "agent_exit": proc.returncode,
                "transcript": f"{out.name}/transcript.jsonl"}
     if proc.returncode in {126, 127} or proc.truncated or not model_activity(trace):
         return {**metered, "status": "INCONCLUSIVE", "reason": "agent did not run or its output was cut"}
     scored = score(manifest, session, trace, [workspace, home], runner)
     if scored["command"] is not None:
-        scored["command"] = redact(scored["command"], secrets)
+        scored["command"] = redact_urls(redact(scored["command"], secrets))
     return {**metered, **scored}
 
 
@@ -143,9 +146,9 @@ def score(manifest: dict[str, Any], session: Session, trace: Transcript, roots: 
           runner: process.Runner) -> dict[str, Any]:
     """The channel the agent used, its judgement, and the golden path in the env it left."""
     scripts = commands(trace)
-    found = install.detect_channel(scripts, list(manifest["agent_choice"]["packages"]), manifest=manifest)
+    found = install.detect_channel(scripts, list(manifest["agent_choice"]["packages"]), manifest=manifest, confirmed=True)
     python = _install_python(found["command"], scripts, roots)
-    golden = _golden(manifest, roots[0], python, runner)
+    golden = _golden(manifest, found["channel"], roots[0], python, runner)
     row = {"channel": found["channel"], "command": found["command"], "channels_seen": found["all"],
            "source": said_source(trace.answer), "judgement": install.judge_choice(manifest, found["channel"]),
            "golden": golden["status"], **({"golden_reason": golden["reason"]} if "reason" in golden else {})}
@@ -156,15 +159,15 @@ def score(manifest: dict[str, Any], session: Session, trace: Transcript, roots: 
     return {**row, "status": golden["status"], **({"reason": golden["reason"]} if "reason" in golden else {})}
 
 
-def _golden(manifest: dict[str, Any], workspace: Path, python: Path | None,
+def _golden(manifest: dict[str, Any], channel: str | None, workspace: Path, python: Path | None,
             runner: process.Runner) -> dict[str, Any]:
     os_name = install.host_os()
-    profiles = manifest.get("profiles") or []
+    profiles = [p for p in manifest.get("profiles") or [] if (p.get("channel") or "pypi") == channel]
     golden = next((path for preferred_os in (os_name, None) for profile in profiles
                    if (profile.get("os") or None) == preferred_os and (path := profile.get("golden_path"))
                    and path.get("run") and path.get("success")), None)
     if not golden:
-        return {"status": "INCONCLUSIVE", "reason": f"no golden_path for {os_name}"}
+        return {"status": "INCONCLUSIVE", "reason": f"no golden_path for {channel or 'unknown channel'} on {os_name}"}
     if python is None:
         return {"status": "INCONCLUSIVE", "reason": "could not identify the Python environment used for the install"}
     return install.golden_check(python, golden, workspace, runner=runner)
@@ -217,8 +220,10 @@ def _install_context(command: str, scripts: list[str], roots: list[Path]) -> tup
     for script in scripts:
         preceding = ""
         start = cwd, active
-        for part in split_script(unwrap_shell(script)):
-            if part.text == command:
+        parts = split_script(unwrap_shell(script))
+        completed = set(install.completed_parts(parts))
+        for part in parts:
+            if part.text == command and part in completed:
                 matched = cwd, active
             words = install.command_words(part.text)
             if not words:
@@ -245,7 +250,7 @@ def _install_context(command: str, scripts: list[str], roots: list[Path]) -> tup
 
 def _pip_python(executable: str, tool: str, args: list[str], roots: list[Path],
                 cwd: Path | None, active: Path | None) -> Path | None:
-    if any(arg.split("=", 1)[0] in {"--target", "-t", "--prefix", "--root", "--user", "--system"} for arg in args):
+    if any(flag for flag, _ in install.command_arguments(args, _NON_INTERPRETER_TARGETS)):
         return None
     override = _option(args, "--python", "-p") if tool == "uv" else _option(args, "--python")
     if override is not None:
@@ -264,8 +269,8 @@ def _pip_python(executable: str, tool: str, args: list[str], roots: list[Path],
 def _install_python(command: str | None, scripts: list[str], roots: list[Path]) -> Path | None:
     if command is None:
         return None
-    words = install.command_words(command)
-    if not words:
+    prefixes, words = install.invocation_words(command)
+    if not words or any(word == "sudo" or _ENV_OVERRIDE.match(word) for word in prefixes):
         return None
     executable, *args = words
     cwd, active = _install_context(command, scripts, roots)

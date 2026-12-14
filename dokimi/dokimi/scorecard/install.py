@@ -26,9 +26,10 @@ from dokimi import process
 from dokimi.agent_run.checker import SYSTEM_ENV
 from dokimi.eval.binary_stats import wilson_interval
 from dokimi.files import InputError
-from dokimi.repos.shell_split import split_script
+from dokimi.repos.shell_redirects import masked, without_redirects
+from dokimi.repos.shell_split import Part, split_script
 from dokimi.repos.shell_walk import unwrap_shell
-from dokimi.repos.shell_words import program_name
+from dokimi.repos.shell_words import ASSIGN, program_name
 
 BUILTIN: dict[str, dict[str, Any]] = {
     "pypi": {"kind": "pip"},
@@ -304,13 +305,17 @@ _CONDA_CHANNEL = {"-c", "--channel"}
 _PIP_INDEX = {"-i", "--index-url", "--extra-index-url", "--index", "--default-index"}
 _TARGET = {"-p", "--prefix", "-n", "--name", "--python", "--target", "-t", "--root"}
 _PACKAGE_PREFIX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
+_UNKNOWN_CHANNEL = ""  # a product install with no attributable channel still supersedes earlier installs
 
 
 def classify(cmd: str) -> str | None:
     """Channel id one shell command installs from, or None. No package filter (see detect_channel)."""
-    words = _install_words(cmd)
+    prefixes, argv = invocation_words(cmd)
+    words = _install_words(argv)
     kind = _classify_words(words)
-    return _environment_channel(kind, words, {}, None) if kind is not None and kind in {"conda-default", "pypi"} else kind
+    if kind in {"conda-default", "pypi"}:
+        return _environment_channel(kind, words, {}, None, prefixes) or None
+    return kind
 
 
 def command_words(cmd: str) -> list[str]:
@@ -326,10 +331,15 @@ def command_words(cmd: str) -> list[str]:
         return []
 
 
-def _install_words(cmd: str) -> list[str]:
-    words = command_words(cmd)
-    while words and (words[0] in {"sudo", "command", "env"} or re.match(r"^[A-Za-z_]\w*=", words[0])):
-        words = words[1:]
+def invocation_words(cmd: str) -> tuple[list[str], list[str]]:
+    """The leading assignments and wrappers, and the command and its arguments."""
+    words = command_words(without_redirects(cmd))
+    start = next((i for i, word in enumerate(words)
+                  if word not in {"sudo", "command", "env"} and not ASSIGN.match(word)), len(words))
+    return words[:start], words[start:]
+
+
+def _install_words(words: list[str]) -> list[str]:
     if not words:
         return []
     name = program_name(words[0])
@@ -416,7 +426,38 @@ def _target_package(word: str, names: set[str] | None) -> bool:
     return bool(package and (names is None or _package_name(package[0]) in names))
 
 
-def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any], names: set[str] | None) -> str | None:
+def _declared_channel(kind: str, value: str, manifest: dict[str, Any]) -> str:
+    if matched := _manifest_channel(kind, [value], manifest):
+        return matched
+    _, host, path = _origin(value)
+    if kind == "conda" and not host:
+        return {"defaults": "conda-default", "conda-forge": "conda-forge", "intel": "intel-conda"}.get(path, _UNKNOWN_CHANNEL)
+    hostname = host.partition(":")[0]
+    if kind == "conda" and hostname == "conda.anaconda.org" and path == "/conda-forge":
+        return "conda-forge"
+    if kind == "pip" and hostname == "pypi.org" and path == "/simple":
+        return "pypi"
+    if hostname.endswith(".intel.com") or hostname == "intel.com":
+        return "intel-conda" if kind == "conda" else "intel-pypi"
+    return _UNKNOWN_CHANNEL
+
+
+def _package_channel(channel: str, selected: list[str], explicit: list[str], manifest: dict[str, Any]) -> str:
+    if channel == "conda-default":
+        qualified = [word.split("::", 1)[0] for word in selected if "::" in word]
+        values = qualified or explicit[:1]
+        kind = "conda"
+    else:
+        if any("@" in word for word in selected):
+            return _UNKNOWN_CHANNEL
+        values = explicit
+        kind = "pip"
+    choices = {_declared_channel(kind, value, manifest) for value in values}
+    return next(iter(choices)) if len(choices) == 1 else _UNKNOWN_CHANNEL if choices else channel
+
+
+def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any], names: set[str] | None,
+                         prefixes: list[str]) -> str | None:
     conda = channel == "conda-default"
     verbs = {"install", "create"} if conda else {"install", "add"}
     verb = next((i for i, word in enumerate(words[1:], 1) if word.casefold() in verbs), None)
@@ -433,26 +474,29 @@ def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any
     if names is not None and not selected:
         return None
     explicit = [value for flag, value in args if flag in source_flags]
-    if conda:
-        qualified = [word.split("::", 1)[0] for word in selected if "::" in word]
-        values = (qualified or explicit)[:1]
-    else:
-        values = explicit
-    if matched := _manifest_channel("conda" if conda else "pip", values, manifest):
-        return matched
-    for value in values:
-        _, host, path = _origin(value)
-        if conda and not host and path == "conda-forge":
-            return "conda-forge"
-        hostname = host.partition(":")[0]
-        if hostname.endswith(".intel.com") or hostname == "intel.com" or (conda and not host and path == "intel"):
-            return "intel-conda" if conda else "intel-pypi"
-    return channel
+    if not conda:
+        explicit.extend(word.partition("=")[2] for word in prefixes
+                        if word.partition("=")[0] in {"PIP_INDEX_URL", "UV_INDEX_URL", "UV_DEFAULT_INDEX"})
+    return _package_channel(channel, selected, explicit, manifest)
 
 
-def _install_parts(script: str) -> Iterator[str]:
+def completed_parts(parts: list[Part]) -> list[Part]:
+    """Foreground invocations confirmed by the exit status of a successful shell event."""
+    if not parts or parts[-1].after == "&":
+        return []
+    boundary = next((i for i in range(len(parts) - 2, -1, -1) if parts[i].after in {";", "&"}), -1)
+    final_chain = parts[boundary + 1:]
+    if any(part.after == "||" for part in final_chain):
+        return []
+    return [part for part in final_chain if not part.in_subshell and not re.search(r"(?<!>)\|", masked(part.text))]
+
+
+def _install_parts(script: str, confirmed: bool) -> Iterator[str]:
     """Shell invocations whose attribution does not depend on which side of an `||` chain ran."""
     parts = split_script(unwrap_shell(script))
+    if confirmed:
+        yield from (part.text for part in completed_parts(parts))
+        return
     start = 0
     for end, part in enumerate(parts):
         if part.after not in {"&&", "||"}:
@@ -462,31 +506,40 @@ def _install_parts(script: str) -> Iterator[str]:
             start = end + 1
 
 
-def detect_channel(commands: list[str], packages: list[str], *, manifest: dict[str, Any] | None = None) -> dict[str, Any]:
+def detect_channel(commands: list[str], packages: list[str], *, manifest: dict[str, Any] | None = None,
+                   confirmed: bool = False) -> dict[str, Any]:
     """Which channel installed one of ``packages``, from the agent's commands (in order).
 
     Only invocations that install a product package or name a linked checkout count, so ``pip install numpy``
     before ``conda install -c conda-forge scikit-learn-intelex`` reports conda-forge. Returns
-    {"channel": id|None, "command": str|None, "all": [ids in order]}.
+    {"channel": id|None, "command": str|None, "all": [ids in order]}. For successful events,
+    ``confirmed`` restricts detection to invocations whose status is established by the shell exit code.
     """
-    pk = re.compile("|".join(re.escape(p) for p in packages), re.I) if packages else None
     source_names = {_package_name(p) for p in packages}
     hits = []
     for script in commands:
-        for invocation in _install_parts(script):
-            words = _install_words(invocation)
+        for invocation in _install_parts(script, confirmed):
+            prefixes, argv = invocation_words(invocation)
+            words = _install_words(argv)
             cid = _classify_words(words)
             if _product_checkout(words, source_names):
                 cid = "source"
             elif cid is not None and cid in {"conda-default", "pypi"}:
-                cid = _environment_channel(cid, words, manifest or {}, source_names)
-            elif cid == "source" or not (pk and pk.search(invocation)):
+                cid = _environment_channel(cid, words, manifest or {}, source_names, prefixes)
+            elif cid == "source" or not _other_package(cid, words[2:], source_names):
                 cid = None
-            if cid:
+            if cid is not None:
                 hits.append((cid, invocation))
     if not hits:
         return {"channel": None, "command": None, "all": []}
-    return {"channel": hits[-1][0], "command": hits[-1][1], "all": [h[0] for h in hits]}
+    return {"channel": hits[-1][0] or None, "command": hits[-1][1], "all": [cid for cid, _ in hits if cid]}
+
+
+def _other_package(channel: str | None, operands: list[str], names: set[str]) -> bool:
+    if channel == _CONTAINER:
+        return any(_repo_name(word.rsplit("/", 1)[-1].split(":", 1)[0]) in names
+                   for word in operands if not word.startswith("-"))
+    return any(_target_package(word, names) for word in operands if not word.startswith("-"))
 
 
 def judge_choice(manifest: dict[str, Any], channel: str | None) -> str:

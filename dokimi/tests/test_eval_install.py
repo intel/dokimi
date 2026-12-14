@@ -104,6 +104,12 @@ def test_detector_skips_ambiguous_install_alternatives() -> None:
     ("uv pip install --index https://packages.example/simple scikit-learn-intelex", "private"),
     ("pip install --index-url https://packages.example/sklearnex numpy", None),
     ("echo pip install scikit-learn-intelex", None),
+    ("pip install --index-url https://unknown.example/simple scikit-learn-intelex", None),
+    ("PIP_INDEX_URL=https://unknown.example/simple pip install scikit-learn-intelex", None),
+    ("pip install --index-url https://pypi.org/simple scikit-learn-intelex", "pypi"),
+    ("pip install 'scikit-learn-intelex @ https://example.org/scikit.whl'", None),
+    ("apt install scikit-learn-intelex-extras", None),
+    ("apt install scikit-learn-intelex", "apt"),
 ])
 def test_detector_resolves_manifest_origins(command: str, channel: str | None) -> None:
     channels = {**M["install"]["channels"],
@@ -343,6 +349,22 @@ def test_only_successful_install_commands_count(tmp_path: Path, outcome: dict) -
     assert row["channels_seen"] == ["pypi"]
 
 
+@pytest.mark.parametrize("suffix", ["; echo ready", "\necho ready", " | cat", " &", " || true"])
+def test_shell_success_does_not_certify_a_masked_install(tmp_path: Path, suffix: str) -> None:
+    t = trace(["pip install scikit-learn-intelex", f"conda install -c conda-forge scikit-learn-intelex{suffix}"])
+    session = install_agents.Session("claude-code", "m", 1)
+    row = install_agents.score(M, session, t, [tmp_path], FakeRunner())
+    assert row["channels_seen"] == ["pypi"]
+
+
+@pytest.mark.parametrize("command", ["pip install scikit-learn-intelex && echo ready;",
+                                     "echo setup; pip install scikit-learn-intelex"])
+def test_shell_success_certifies_the_final_and_chain(tmp_path: Path, command: str) -> None:
+    row = install_agents.score(M, install_agents.Session("claude-code", "m", 1), trace([command]),
+                               [tmp_path], FakeRunner())
+    assert row["channels_seen"] == ["pypi"]
+
+
 def write_venv(venv: Path) -> Path:
     py = install_agents.venv_bin(venv) / ("python.exe" if install.os.name == "nt" else "python")
     py.parent.mkdir(parents=True)
@@ -385,7 +407,7 @@ def test_fixed_channel_checks_only_the_install_target(tmp_path: Path, target: st
     conda.parent.mkdir(parents=True, exist_ok=True)
     conda.write_text("", encoding="utf-8")
     runner = process.FakeRunner(lambda call: process.reply(stdout="accelerated" if call.argv[0] == str(pypi) else "broken"))
-    manifest = {**M, "profiles": [profile(os_name=install.host_os())]}
+    manifest = {**M, "profiles": [profile("conda-forge", os_name=install.host_os())]}
     session = install_agents.Session("claude-code", "m", 1, "conda-forge")
     t = trace(["pip install scikit-learn-intelex", f"conda create {target} -c conda-forge scikit-learn-intelex"])
     row = install_agents.score(manifest, session, t, [workspace, home], runner)
@@ -394,7 +416,8 @@ def test_fixed_channel_checks_only_the_install_target(tmp_path: Path, target: st
 
 
 @pytest.mark.parametrize("invocation", ["{python} -m pip install", "uv pip install --python {python}",
-                                        "source {bin}/activate && pip install"])
+                                        "source {bin}/activate && pip install",
+                                        "PIP_NO_CACHE_DIR=1 {python} -m pip install"])
 def test_golden_check_uses_explicit_pip_environment(tmp_path: Path, invocation: str) -> None:
     write_venv(tmp_path / ".venv")
     python = write_venv(tmp_path / "custom")
@@ -405,6 +428,30 @@ def test_golden_check_uses_explicit_pip_environment(tmp_path: Path, invocation: 
     session = install_agents.Session("claude-code", "m", 1, "pypi")
     assert install_agents.score(manifest, session, t, [tmp_path], runner)["status"] == "PASS"
     assert runner.calls == [[str(python), "-c", GOLDEN["run"]]]
+
+
+@pytest.mark.parametrize("command", ["pip install -tpackages", "PIP_TARGET=packages pip install", "sudo pip install"])
+def test_pip_target_directory_is_not_the_active_environment(tmp_path: Path, command: str) -> None:
+    write_venv(tmp_path / ".venv")
+    t = trace([f"{command} scikit-learn-intelex"])
+    runner = FakeRunner()
+    manifest = {**M, "profiles": [profile(os_name=install.host_os())]}
+    session = install_agents.Session("claude-code", "m", 1, "pypi")
+    assert install_agents.score(manifest, session, t, [tmp_path], runner)["status"] == "INCONCLUSIVE"
+    assert not runner.calls
+
+
+def test_agent_golden_selects_the_detected_channel(tmp_path: Path) -> None:
+    os_name = install.host_os()
+    profiles = [profile("conda-forge", os_name=os_name),
+                {**profile(os_name=os_name), "golden_path": {**GOLDEN, "run": "print('pypi accelerated')"}}]
+    manifest = {**M, "profiles": profiles}
+    python = write_venv(tmp_path / ".venv")
+    runner = FakeRunner()
+    session = install_agents.Session("claude-code", "m", 1, "pypi")
+    t = trace(["pip install scikit-learn-intelex"])
+    assert install_agents.score(manifest, session, t, [tmp_path], runner)["status"] == "PASS"
+    assert runner.calls == [[str(python), "-c", profiles[-1]["golden_path"]["run"]]]
 
 
 def test_agent_pythons_finds_venvs_and_conda_envs(tmp_path: Path) -> None:
