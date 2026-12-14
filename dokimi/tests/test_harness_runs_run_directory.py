@@ -338,6 +338,15 @@ def test_explore_run_without_out_dir_writes_where_it_always_did(explore_root, cw
     assert not (cwd / "results" / "explore-runs" / "run.json").exists()
 
 
+def test_explore_run_refuses_a_task_named_twice_before_any_arm(explore_root, cwd, monkeypatch):
+    """A plan's cell ids are unique: `--tasks find-a,find-a` would plan one cell twice."""
+    with refusal() as out:
+        _run(monkeypatch, "explore", "run", "--tasks", "find-a,find-a", "--tasks-root", "explore", "--repo-root", ".",
+             "--out-dir", "out")
+    assert out.code == 2 and "Repeated task: find-a" in out.err
+    assert not (cwd / "out").exists()
+
+
 def test_explore_run_a_failed_explorer_is_an_infra_error(explore_root, cwd, monkeypatch):
     _explore_run(monkeypatch, "--out-dir", "out", "--arm", "command:false")
     _, plan, result = _ended(cwd / "out")

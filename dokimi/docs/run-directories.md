@@ -300,8 +300,8 @@ with its report `task_runs.md`, `agent-run.json`, `explore_runs.json`). Without
 `explore run --out-md FILE` writes the report then. Before any cell runs, the command refuses
 (exit 2) a `DIR` that is not new or empty or cannot be made, a copy in a run directory, holding
 `DIR` or that cannot be written, a task whose directory would be one of the
-run's own files (`run.json`, `task_runs.json`, ...), and an `agent run` `DIR`
-inside a task directory.
+run's own files (`run.json`, `task_runs.json`, ...), an `explore run` task named
+twice, and an `agent run` `DIR` inside a task directory.
 
 ```text
 out/                                     tasks run --out-dir out

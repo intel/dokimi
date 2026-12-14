@@ -143,6 +143,10 @@ def _run_home(args: argparse.Namespace, tasks: list) -> Path | None:
         return None
     from dokimi.commands.harness_rundir import checked_dir, refuse_own_names
 
+    ids = [task.id for task in tasks]
+    repeated = sorted({i for i in ids if ids.count(i) > 1})
+    if repeated:  # a plan's cell ids are unique, and two command arms would write one directory
+        raise InputError(f"Repeated task: {', '.join(repeated)}. List each once with --out-dir.")
     home = checked_dir(args.output_dir, [("--out", args.out_json), ("--out-md", args.out_md)])
     refuse_own_names(home, "task", (task.id for task in tasks), (EXPLORE_RUNS_FILE,))
     return home
