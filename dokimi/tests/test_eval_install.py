@@ -361,6 +361,20 @@ def test_os_neutral_profile_checks_the_agent_environment(tmp_path: Path) -> None
     assert runner.calls == [[str(python), "-c", GOLDEN["run"]]]
 
 
+@pytest.mark.parametrize("portable", [
+    {"id": "incomplete", "golden_path": {"install": ["scikit-learn-intelex"]}},
+    {"id": "portable", "golden_path": {**GOLDEN, "run": "print('portable')"}},
+])
+def test_agent_golden_prefers_a_complete_host_profile(tmp_path: Path, portable: dict) -> None:
+    python = write_venv(tmp_path / ".venv")
+    runner = FakeRunner()
+    manifest = {**M, "profiles": [portable, profile(os_name=install.host_os())]}
+    session = install_agents.Session("claude-code", "m", 1, "pypi")
+    t = trace(["pip install scikit-learn-intelex"])
+    assert install_agents.score(manifest, session, t, [tmp_path], runner)["status"] == "PASS"
+    assert runner.calls == [[str(python), "-c", GOLDEN["run"]]]
+
+
 @pytest.mark.parametrize("target", ["-n fast", "--prefix=conda-envs/fast", ""])
 def test_fixed_channel_checks_only_the_install_target(tmp_path: Path, target: str) -> None:
     workspace, home = tmp_path / "workspace", tmp_path / "home"

@@ -159,8 +159,10 @@ def score(manifest: dict[str, Any], session: Session, trace: Transcript, roots: 
 def _golden(manifest: dict[str, Any], workspace: Path, python: Path | None,
             runner: process.Runner) -> dict[str, Any]:
     os_name = install.host_os()
-    golden = next((p.get("golden_path") for p in manifest.get("profiles") or []
-                   if (not p.get("os") or p["os"] == os_name) and p.get("golden_path")), None)
+    profiles = manifest.get("profiles") or []
+    golden = next((path for preferred_os in (os_name, None) for profile in profiles
+                   if (profile.get("os") or None) == preferred_os and (path := profile.get("golden_path"))
+                   and path.get("run") and path.get("success")), None)
     if not golden:
         return {"status": "INCONCLUSIVE", "reason": f"no golden_path for {os_name}"}
     if python is None:
