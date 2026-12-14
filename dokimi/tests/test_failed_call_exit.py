@@ -160,7 +160,7 @@ def test_novelty_probe_without_a_failed_call_exits_0(tmp_path, monkeypatch):
 def test_novelty_analyze_with_a_failed_wording_call_writes_its_artifact_and_exits_1(tmp_path, monkeypatch, capsys):
     argv = _analyze_argv(tmp_path)
     assert _run(monkeypatch, argv, _respond("Rewrite each statement", nth=1)) == 1
-    artifact = json.loads((tmp_path / "out" / "novelty.json").read_text(encoding="utf-8"))
+    artifact = json.loads((tmp_path / "out" / "novelty.v1.json").read_text(encoding="utf-8"))
     assert any("1 wording call(s) failed" in warning for warning in artifact["warnings"])
     assert "1 wording call(s) failed" in capsys.readouterr().err
 

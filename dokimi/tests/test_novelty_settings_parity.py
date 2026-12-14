@@ -103,8 +103,8 @@ CASES: dict[str, list[list[str]]] = {
 
 def _kept(argv: list[str], work: Path) -> dict[str, Any]:
     """What the flags decided in the files one invocation wrote."""
-    if argv[2] == "analyze" and (work / "out" / "novelty.json").exists():
-        artifact = json.loads((work / "out" / "novelty.json").read_text(encoding="utf-8"))
+    if argv[2] == "analyze" and _record(work).exists():
+        artifact = json.loads(_record(work).read_text(encoding="utf-8"))
         run_config = dict(artifact["run_config"])
         run_config.pop("prompts_sha256")   # a prompt edit elsewhere is not this module's
         return {"run_config": run_config, "warnings": artifact["warnings"]}
@@ -117,6 +117,18 @@ def _kept(argv: list[str], work: Path) -> dict[str, Any]:
         return {"probe_kinds": sorted({run["probe_kind"] for run in saved["runs"]}),
                 "arms": sorted({run["arm"] for run in saved["runs"]})}
     return {}
+
+
+def _record(work: Path) -> Path:
+    """The novelty record of an analyze run: ``novelty.v1.json`` in its run directory ``out``, ``novelty.json`` on
+    main, which wrote no run directory (docs/run-directories.md)."""
+    run = work / "out" / "novelty.v1.json"
+    return run if run.exists() else work / "out" / "novelty.json"
+
+
+def _as_on_main(stdout: str) -> str:
+    """The saved files' lines as main printed them: the run directory names them by the schema version."""
+    return stdout.replace("out/novelty.v1.", "out/novelty.")
 
 
 COVERAGE_LINES = ("coverage: ", "WARNING: only ")
@@ -136,7 +148,7 @@ def _without_coverage_headline(text: str) -> str:
 def _headline_coverage(text: str, work: Path) -> dict[str, Any]:
     """The coverage lines stdout printed, beside the ``bundle`` figures in the record."""
     printed = [line for line in text.splitlines() if line.startswith(COVERAGE_LINES)]
-    record = work / "out" / "novelty.json"
+    record = _record(work)
     saved = json.loads(record.read_text(encoding="utf-8")) if record.exists() else {}
     extraction = saved.get("extraction") or {}
     return {"printed": printed, "measured_share": (saved.get("bundle") or {}).get("measured_share"),
@@ -197,7 +209,7 @@ def _capture(name: str, tmp_path: Path) -> list[dict[str, Any]]:
                     err.write(f"{exc}\n")
             steps.append({
                 "status": status,
-                "stdout": (_without_coverage_headline(out.getvalue())
+                "stdout": (_as_on_main(_without_coverage_headline(out.getvalue()))
                            if argv[2] == "analyze" else None),
                 "coverage": (_headline_coverage(out.getvalue(), work)
                              if argv[2] == "analyze" else None),

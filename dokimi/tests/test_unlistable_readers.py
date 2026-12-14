@@ -143,7 +143,7 @@ def test_novelty_retest_refuses_a_runs_directory_it_cannot_list(tmp_path: Path):
 def test_novelty_retest_keeps_its_message_for_a_listable_tree_with_no_artifact(tmp_path: Path):
     _write(tmp_path, "runs/sub/other.json")
     for runs in (tmp_path / "runs", tmp_path / "missing"):
-        with pytest.raises(InputError, match="no novelty.json under"):
+        with pytest.raises(InputError, match="no novelty.json or novelty.v1.json under"):
             load_runs(runs)
 
 
