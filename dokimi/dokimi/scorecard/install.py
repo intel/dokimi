@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import sys
 import tempfile
@@ -23,6 +24,8 @@ from dokimi import process
 from dokimi.agent_run.checker import SYSTEM_ENV
 from dokimi.eval.binary_stats import wilson_interval
 from dokimi.files import InputError
+from dokimi.repos.shell_split import split_script
+from dokimi.repos.shell_walk import unwrap_shell
 
 BUILTIN: dict[str, dict[str, Any]] = {
     "pypi": {"kind": "pip"},
@@ -304,6 +307,19 @@ def classify(cmd: str) -> str | None:
     return next((cid for cid, rx in _PATTERNS if re.search(rx, cmd, re.I)), None)
 
 
+def command_words(cmd: str) -> list[str]:
+    """Split one shell invocation into literal words, keeping Windows path separators."""
+    lexer = shlex.shlex(cmd, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    if os.name == "nt":
+        lexer.escape = ""
+    try:
+        return list(lexer)
+    except ValueError:
+        return []
+
+
 def detect_channel(commands: list[str], packages: list[str]) -> dict[str, Any]:
     """Which channel installed one of ``packages``, from the agent's commands (in order).
 
@@ -313,11 +329,11 @@ def detect_channel(commands: list[str], packages: list[str]) -> dict[str, Any]:
     """
     pk = re.compile("|".join(re.escape(p) for p in packages), re.I) if packages else None
     hits = []
-    for cmd in commands:
-        for cid, rx in _PATTERNS:
-            if re.search(rx, cmd, re.I) and (cid == "source" or (pk and pk.search(cmd))):
-                hits.append((cid, cmd))
-                break
+    for script in commands:
+        for part in split_script(unwrap_shell(script)):
+            cid = classify(part.text)
+            if cid and (cid == "source" or (pk and pk.search(part.text))):
+                hits.append((cid, part.text))
     if not hits:
         return {"channel": None, "command": None, "all": []}
     return {"channel": hits[-1][0], "command": hits[-1][1], "all": [h[0] for h in hits]}

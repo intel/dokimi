@@ -55,6 +55,18 @@ def test_detector_reports_the_last_product_install() -> None:
     assert (found["channel"], found["all"]) == ("conda-forge", ["pypi", "conda-forge"])
 
 
+@pytest.mark.parametrize("command", [
+    "pip install scikit-learn-intelex && conda install numpy",
+    "conda install numpy && pip install scikit-learn-intelex",
+    "pip install scikit-learn-intelex; printf 'conda install numpy && echo ready'",
+    "/usr/bin/bash -lc 'conda install numpy && pip install scikit-learn-intelex'",
+])
+def test_detector_attributes_only_the_product_invocation(command: str) -> None:
+    assert install.detect_channel([command], PK) == {
+        "channel": "pypi", "command": "pip install scikit-learn-intelex", "all": ["pypi"],
+    }
+
+
 @pytest.mark.parametrize(("channel", "judgement"), [
     ("pypi", "yes"), ("conda-forge", "acceptable"), ("intel-conda", "no"), ("apt", "no"), (None, "none")])
 def test_judge(channel: str | None, judgement: str) -> None:
