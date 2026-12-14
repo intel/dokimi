@@ -84,6 +84,8 @@ def _settings(config, env_block) -> None:
 
 
 def test_tasks_run_passes_exactly_the_pinned_names_and_prefixes():
+    assert allowlist.sandbox_names() == TASKS_RUN
+    assert allowlist.SANDBOX_PREFIXES == ("LC_", "AWS_CONTAINER_CREDENTIALS_", "VERTEX_REGION_")
     source = _every_name()
     expected = {n: source[n] for n in (*TASKS_RUN, *TASKS_RUN_BY_PREFIX)}
     assert agent_env(source) == {**expected, **SEAL}
