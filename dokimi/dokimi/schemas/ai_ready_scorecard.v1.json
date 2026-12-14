@@ -25,6 +25,7 @@
     "release": {"enum": ["RED", "YELLOW", "GREEN", "OPEN"]},
     "points": {"type": "integer", "minimum": 0, "maximum": 12},
     "badge": {"type": "string", "minLength": 1},
+    "findings_record": {"type": "string", "minLength": 1},
     "usage": {"type": "array", "items": {"type": "object", "required": ["agent", "model", "usage", "coverage"]}},
     "choice": {"$ref": "#/$defs/score"},
     "choice_modes": {"type": "object", "required": ["training", "web"], "additionalProperties": {"$ref": "#/$defs/score"}},
@@ -43,7 +44,9 @@
       "properties": {"action": {"type": "integer", "minimum": 1, "maximum": 12}, "name": {"type": "string"},
                      "status": {"$ref": "#/$defs/status"}, "measurement": {"type": "string"},
                      "record": {"type": ["string", "null"]},
-                     "related_records": {"type": "array", "items": {"type": "string"}}}
+                     "related_records": {"type": "array", "items": {"type": "string"}},
+                     "findings": {"type": "array", "uniqueItems": true,
+                                  "items": {"type": "string", "pattern": "^F-[0-9A-F]{12}$"}}}
     }
   }
 }

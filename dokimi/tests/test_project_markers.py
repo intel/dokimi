@@ -39,7 +39,7 @@ def test_make_adapter_detect_set_is_unchanged():
 def test_root_files_set_is_unchanged():
     assert core.ROOT_FILES == frozenset({
         "Makefile", "makefile", "GNUmakefile", "CMakeLists.txt", "MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel",
-        "BUILD", "BUILD.bazel", ".bazelrc", ".bazelversion", "pyproject.toml", "setup.py", "setup.cfg",
+        "BUILD", "BUILD.bazel", "meson.build", "meson.options", ".bazelrc", ".bazelversion", "pyproject.toml", "setup.py", "setup.cfg",
         "conftest.py", "pytest.ini", "tox.ini", "requirements.txt", ".pre-commit-config.yaml", ".clang-format",
         ".editorconfig", ".gitignore", "Dockerfile",
     })

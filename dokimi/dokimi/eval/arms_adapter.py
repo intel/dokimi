@@ -17,8 +17,8 @@ binary artifacts. ``report model-compare`` reads the arms file itself.
   with no baseline arm among them, with a baseline arm of another kind, or whose other arm is not a docs arm, is a
   :class:`RecordError`, and so is a session run (``session_turns``), whose answers are the last turn's.
 * **Answers.** A cell keeps its fields; its ``context_chunks`` become ``retrieved_docs``, and ``doc_source`` is
-  the first chunk's source, as the answerer writes it. An errored or empty cell is ``null``, and the record's
-  ``error`` names it, as a failed condition is in an answers file.
+  the first chunk's source, as answers files before #228 step 6 have it. An errored or empty cell is ``null``,
+  and the record's ``error`` names it, as a failed condition is in an answers file.
 * **Scores.** A score block is copied. ``delta``, ``diagnosis`` and ``retrieval_hit`` are derived as the judge
   derives them (:meth:`dokimi.eval.judge.Judge.evaluate_answers`), from the scores and the answers above;
   ``evaluated_at`` is the run's ``generated_at``, stamped when the judged run was assembled.
@@ -70,7 +70,7 @@ def to_binary(data: Mapping[str, Any], *, source: str = "<arms>") -> Tuple[Dict[
     stop = _stop_block(data)
     context, baseline = _binary_arms(run, source, stopped=stop is not None)
     intent = KNOWLEDGE_INTENT if context is None else PAIRED_INTENT
-    # Ask questions keep their rows, stamped expected_outcome: ask as the answerer and the judge stamped them: the
+    # Ask questions keep their rows, stamped expected_outcome: ask as the judge stamps them: the
     # readers of these files leave them out of the headline (the pipeline saves no arms file to keep them in).
     rows = list(run)
     answers = [_answers_record(r, context, baseline) for r in rows]

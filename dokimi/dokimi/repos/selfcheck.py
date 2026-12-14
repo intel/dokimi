@@ -19,7 +19,8 @@ and stays out of paid runs. A ``dokimi:hidden_tests`` task runs null and oracle
 twice each, and is ``flaky`` (not ok) when the two runs of one step differ. A task whose network needs the egress proxy is
 ``unsupported`` until the proxy exists, and so is a task whose ``host``
 requirements (:mod:`.host`) the evaluation's containers do not meet: its bug
-cannot show here, so null and oracle would say nothing. ``--warm`` runs null
+cannot show here, so null and oracle would say nothing. An oracle still run there (only CPUs short) that is
+broken or flaky is reported so, not unsupported. ``--warm`` runs null
 and oracle with network so the caches fill before offline runs (§2), and judges the host the same way.
 """
 
@@ -98,10 +99,10 @@ def check_task(ctx: EvalContext, task: Task, work_dir: Path, warm: bool = False,
     if not res["problems"]:
         res["isolation"] = isolation_probe(ctx, [task], work_dir / f"{task.id}__null", guidance_names)
         res["problems"] += [f"isolation: {p}" for p in res["isolation"]]
-    if reason and not res["problems"]:
-        res.update(verdict="unsupported", unsupported_by=unsupported_by or "host", problems=[f"host: {reason}"])
-    elif res.get("flaky") and not res["problems"]:
+    if res.get("flaky") and not res["problems"]:  # seen on this host, as a broken oracle is: the host cannot hide it
         res.update(verdict="flaky", problems=[f"flaky: {f}" for f in res["flaky"]])
+    elif reason and not res["problems"]:
+        res.update(verdict="unsupported", unsupported_by=unsupported_by or "host", problems=[f"host: {reason}"])
     else:
         res["verdict"] = "broken" if res["problems"] else "ok"
     return res

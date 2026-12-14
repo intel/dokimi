@@ -3,8 +3,8 @@
 
 """#1477: `benchmark run|batch` refuse a missing `local:`/`okf:` doc source that the output directory would create.
 
-Same promise as `evaluate` (tests/test_missing_doc_source_refused.py, "an `InputError`, exit 2 ... before a client, an
-`Answerer` or a pipeline step is reached"): the check runs before `EvaluationPipeline(...)` makes `personas/`,
+Same promise as `evaluate` (tests/test_missing_doc_source_refused.py, "an `InputError`, exit 2 ... before a client, the
+answering arms or a pipeline step is reached"): the check runs before `EvaluationPipeline(...)` makes `personas/`,
 `questions/`, `answers/`, `eval/` and `reports/` under the output directory.
 """
 

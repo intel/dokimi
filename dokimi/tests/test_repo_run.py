@@ -14,7 +14,8 @@ import pytest
 import yaml
 
 from dokimi.repos.container import CONTENT_DIR, HARNESS_DIR, RUN_DIR, SOURCE_DIR, WORKSPACE
-from dokimi.repos.report import format_report, summarize, wilson
+from dokimi.eval.binary_stats import wilson_interval
+from dokimi.repos.report import format_report, summarize
 from dokimi.model_names import same_model
 from repo_eval_fixture import FakeRunner, cli_parser, fake_harness, git, make_repo
 
@@ -461,10 +462,10 @@ def test_a_batch_keeps_its_eval_tree(setup, capsys):
 
 
 def test_wilson_interval():
-    assert wilson(0, 0) == (0.0, 1.0)
-    lo, hi = wilson(3, 3)
+    assert wilson_interval(0, 0) == (0.0, 1.0)
+    lo, hi = wilson_interval(3, 3)
     assert hi == 1.0 and 0.4 < lo < 0.5
-    lo, hi = wilson(5, 10)
+    lo, hi = wilson_interval(5, 10)
     assert lo < 0.5 < hi and round(lo + hi, 3) == 1.0
 
 
@@ -765,19 +766,6 @@ def test_an_agent_that_makes_git_read_only_fails_its_cell_and_a_forced_rerun_cle
     assert rec["agent"]["charged_usd"] == 0.01 and "1 ran" in capsys.readouterr().out
     _run(setup, "--arm", "guidance:raw", "--task", "fix_add", "--force")  # rmtree of the read-only tree
     assert "1 ran" in capsys.readouterr().out and _only_cell(setup)["grade"]["status"] == "grader_failure"
-
-
-@posix_only
-def test_rmtree_clears_directories_an_agent_made_read_only(tmp_path):
-    from dokimi.repos.runner import _rmtree
-
-    deep = tmp_path / "rd/workspace/.git/objects"
-    deep.mkdir(parents=True)
-    (deep / "x").write_text("x")
-    for d in (deep, deep.parent, tmp_path / "rd/workspace"):
-        d.chmod(0o555)
-    _rmtree(tmp_path / "rd")
-    assert not (tmp_path / "rd").exists()
 
 
 @posix_only

@@ -59,6 +59,9 @@ Then follow [reviewing a skill or repository](dokimi/docs/reviewing.md) for the 
 For scored coding-agent sessions and offline pilot replay, use `dokimi agent run` and `dokimi agent replay`. Use `dokimi eval check --controls` to verify the correct and look-alike wrong solutions. Use the `--arms base,assets` option to measure each shipping helper. See [AI-Ready coding-agent tests](dokimi/docs/coding-harnesses.md#ai-ready-coding-agent-test).
 
 Use `dokimi scorecard build` to turn saved evidence into the AI-Ready badge and twelve-action report. See [AI-Ready scorecards](dokimi/docs/ai-ready-scorecards.md).
+
+Use `dokimi scorecard findings` with release, agent and Choice records to publish grouped findings. Use `dokimi recheck` to rerun the release item, agent sessions or Choice answers for one finding. See the [findings guide](dokimi/docs/ai-ready-scorecards.md#publish-findings-and-recheck-a-fix).
+
 For Level 1 checks of installation, retirements, listings and documentation, use `dokimi release check`. See [AI-Ready release checks](dokimi/docs/start/automation.md#ai-ready-release-checks).
 
 For AI recommendation scans and offline Choice replay, see [AI-Ready visibility scans](dokimi/docs/start/experiments.md#ai-ready-visibility-scans).

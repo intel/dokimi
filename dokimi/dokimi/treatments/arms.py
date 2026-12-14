@@ -40,7 +40,7 @@ class DocTreatment(Treatment):
 
     ``retrieval_tokens`` is the doc budget sent as ``max_tokens``; ``None`` sends
     none, so the client's default applies. The arms commands leave it unset; the
-    ``Answerer`` passes its retrieval budget (#228 step 3).
+    pipeline's docs arm passes its retrieval budget (#228 step 3).
     """
 
     def __init__(

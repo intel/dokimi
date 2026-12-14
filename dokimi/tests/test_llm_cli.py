@@ -508,12 +508,10 @@ def test_a_cli_judge_given_a_non_claude_model_is_refused_at_parse_time(command):
     assert (implicit.judge_model, implicit.judge_provider) == ("opus", "claude-cli")
 
 
-def test_answerer_and_generators_accept_the_cli_provider(runner):
-    from dokimi.eval.answerer import Answerer
+def test_generators_accept_the_cli_provider(runner):
     from dokimi.personas.generator import PersonaGenerator
     from dokimi.questions.llm_gen import QuestionGenerator
 
-    Answerer(model="haiku", provider="claude-cli")
     runner.answers.extend([reply(_ok("persona")), reply(_ok("question"))])
     assert PersonaGenerator(model="haiku", provider="claude-cli").llm.invoke("p").content == "persona"
     assert QuestionGenerator(model="haiku", provider="claude-cli").llm.invoke("q").content == "question"

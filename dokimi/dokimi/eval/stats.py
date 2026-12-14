@@ -415,11 +415,13 @@ _Z95 = 1.959963984540054
 
 
 def wilson(p: float, n: int, z: float = _Z95) -> Tuple[float, float]:
-    """Wilson interval (95% by default) for a mean ``p`` observed over ``n`` trials.
+    """Wilson interval (95% by default) for a mean ``p`` observed over ``n`` trials; ``(0.0, 1.0)`` at n = 0.
 
-    Shared by the judge-validity gate and the task track
-    (``binary_stats.wilson_interval``).
+    The one Wilson formula: judge validity, and the count callers through ``binary_stats.wilson_interval``.
+    No trial bounds nothing, which is also the interval's limit as n -> 0.
     """
+    if n == 0:
+        return (0.0, 1.0)
     z2 = z * z
     denom = 1.0 + z2 / n
     centre = (p + z2 / (2 * n)) / denom
@@ -427,10 +429,6 @@ def wilson(p: float, n: int, z: float = _Z95) -> Tuple[float, float]:
     # Clamped to contain p: at p = 1.0, centre + half is 0.9999999999999999 for
     # some n, so 10/10 cleared a 1.0 gate while 20/20 straddled it.
     return (max(0.0, min(p, centre - half)), min(1.0, max(p, centre + half)))
-
-
-# judge_validity imports the private name; dropped when #1416 moves it to ``wilson``.
-_wilson = wilson
 
 
 def paired_differences(treatment: Sequence[float], control: Sequence[float]) -> List[float]:

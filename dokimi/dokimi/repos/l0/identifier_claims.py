@@ -22,8 +22,34 @@ CONVENTION_WORDS = frozenset({"CamelCase", "camelCase", "PascalCase", "snake_cas
 _ALLCAPS = re.compile(r"^[A-Z][A-Z0-9_]{3,}$")
 
 
+def call_head(span: str) -> str:
+    """``name`` of a span ``name(...)`` whose first ``(`` closes at the last character (a parenthesis in a quoted string does not count); else ``span``. Whether ``name`` is an identifier is left to the caller."""
+    cut = span.find("(")
+    if cut < 1:
+        return span
+    depth = 0
+    quote = ""
+    skip = False
+    for i, ch in enumerate(span[cut:], cut):
+        if skip:
+            skip = False
+        elif quote:
+            skip = ch == "\\"
+            quote = "" if ch == quote else quote
+        elif ch in "\"'":
+            quote = ch
+        else:
+            depth += (ch == "(") - (ch == ")")
+            if depth == 0:
+                return span[:cut] if i == len(span) - 1 else span
+    return span
+
+
 def check_identifier(scan: Scan, file: str, line: int, span: str, ctx: str) -> None:
-    """The claim of ``span`` if it is an identifier: ``ok`` when a tracked non-doc file has it, else ``unresolved`` (ALL_CAPS) or ``fail``."""
+    """The claim of ``span`` if it is an identifier: ``ok`` when a tracked non-doc file has it, else ``unresolved`` (ALL_CAPS) or ``fail``.
+
+    A call ``name(...)`` is the claim of ``name`` (``call_head``)."""
+    span = call_head(span)
     if is_identifier(span) and span not in CONVENTION_WORDS:
         tok = span.split("::")[-1]
         if tok in scan.words():
