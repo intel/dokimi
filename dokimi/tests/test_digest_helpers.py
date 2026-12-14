@@ -54,6 +54,15 @@ def test_validate_content_digest_is_the_bare_hex_of_skill_md(tmp_path):
     assert _skill_digest(load_skill(_skill(tmp_path))) == SKILL_HEX
 
 
+def test_scan_row_digest_of_an_unloaded_skill_is_the_bare_hex_of_skill_md(tmp_path):
+    from types import SimpleNamespace
+
+    from dokimi.commands.catalog_scan import _listing_source
+
+    entry = SimpleNamespace(skill=None, path=_skill(tmp_path).parent, source_root=tmp_path)
+    assert _listing_source(entry)[5] == SKILL_HEX
+
+
 def test_novelty_skill_digest_and_output_directory_keep_their_values(tmp_path):
     from dokimi.commands.catalog_novelty import _dirname, _skill_digest
 
