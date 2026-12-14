@@ -22,7 +22,7 @@ class Claim:
     generated: str = ""  # the build rule that declares it as an output, as `meson.build:3 (`custom_target` `gen`)`
     dependency: dict[str, str] | None = None  # the declared dependency its first part is: name, source, table
     reaches: str = ""  # the path a link checked; read inside the scan, never written to the report
-    match: str = ""  # the tree path a bare name resolved to (the nearest of its matches); empty when it names none
+    match: str = ""  # the tree path a path claim resolved to (a bare name: the nearest of its matches); empty when it names none
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"file": self.file, "line": self.line, "kind": self.kind, "claim": self.claim,

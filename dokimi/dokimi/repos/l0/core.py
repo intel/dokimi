@@ -313,6 +313,7 @@ class Scan:
         is_dir, tried = rel.endswith("/"), "tried " + ", ".join(cands)
         for c in cands:
             if self.exists(c):
+                self.matched = c
                 return ("fail", f"{c} is a file, not a directory") if is_dir and self.is_file(c) else ("ok", c)
         target = posixpath.normpath(rel).strip("/")
         if "/" not in target:
@@ -328,6 +329,7 @@ class Scan:
         hits = [] if parent_relative else [x for x in self._named(posixpath.basename(target), is_dir)
                                           if x.endswith("/" + target)]
         if hits:
+            self.matched = hits[0]
             return "ok_suffix", f"below a directory the text does not name; {len(hits)} match(es), e.g. {hits[0]}"
         return self._unplaced(target, paths, is_dir, tried + self._unread_note(p, cands))
 
@@ -592,7 +594,7 @@ class Scan:
             if toks[0] in ("python", "python3") and len(toks) > 1 and toks[1].endswith(".py"):
                 r = self.resolve_path(file, toks[1])
                 if r:
-                    self.add(file, line, "script_path", toks[1], r[0], r[1], text)
+                    self.add(file, line, "script_path", toks[1], r[0], r[1], text, match=self.matched if r[0].startswith("ok") else "")
             entry = adapters.COMMANDS.get(toks[0])
             if entry is not None and entry[0] in self.adapters:
                 entry[1](self, file, line, toks, text)

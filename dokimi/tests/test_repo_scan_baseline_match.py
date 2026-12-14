@@ -194,3 +194,88 @@ def test_a_match_that_is_a_directory_or_below_a_tracked_link_is_held():
         payload = _payload(_claim("ok", why, match="z/a.py"))
         apply_baseline(payload, {"claims": [_claim("ok", why, match=old)]}, "base.json", files=["d/inner.py", "link", "z/a.py"])
         assert payload["claims"][0]["status"] == "ok"
+
+
+SUB = {
+    ".github/dokimi/repo.yaml": MANIFEST.replace("  also_scan: [bench/README.md]\n", ""),
+    "README.md": "# Root\n",
+    "sub/README.md": "# Sub\n",
+    "sub/x.py": "x = 1\n",
+    "sub/AGENTS.md": "# Sub\n\n- See `README.md` for the sub package.\n",
+}
+
+
+def test_a_path_claim_records_the_file_it_resolved_to(tmp_path, capsys):
+    files = {**SUB, "tools/run.py": "", "AGENTS.md": "- Run `python tools/run.py`.\n- Data in `sub/`.\n- See `sub/*.py` and `src/a.{h,cpp}`.\n"}
+    claims = {c["claim"]: c for c in _first(capsys, _write(tmp_path / "r", files), tmp_path / "before.json")["claims"]}
+    assert claims["README.md"]["match"] == "sub/README.md" and claims["README.md"]["why"] == "sub/README.md"
+    assert claims["tools/run.py"]["match"] == "tools/run.py" and claims["tools/run.py"]["kind"] == "script_path"
+    assert claims["sub/"]["match"] == "sub"
+    assert "match" not in claims["sub/*.py"] and claims["sub/*.py"]["status"] == "ok"
+
+
+@pytest.mark.parametrize(("guidance", "files", "claim", "status", "match"), [
+    ("AGENTS.md", {"x/pkg/mod.py": ""}, "pkg/mod.py", "ok_suffix", "x/pkg/mod.py"),
+    ("AGENTS.md", {"pkg/mod.py": ""}, "mod.py", "ok", "pkg/mod.py"),
+    (".github/AGENTS.md", {".github/workflows/ci.yml": "on: push\n"}, "ci.yml", "ok", ".github/workflows/ci.yml"),
+])
+def test_a_resolved_claim_records_the_file_whatever_the_rule_that_found_it(tmp_path, capsys, guidance, files, claim, status, match):
+    text = "- `pkg/` modules\n  - `mod.py` the module\n" if claim == "mod.py" else f"- Uses `{claim}`.\n"
+    found = _by_claim(_first(capsys, _write(tmp_path / "r", {".github/dokimi/repo.yaml": MANIFEST, guidance: text, **files}), tmp_path / "b.json"))[claim]
+    assert (found["status"], found["match"]) == (status, match)
+
+
+def test_a_path_claim_whose_file_was_deleted_and_now_resolves_to_another_is_a_new_failure(tmp_path, capsys):
+    root, base = _write(tmp_path / "r", SUB), tmp_path / "before.json"
+    _first(capsys, root, base)
+    (root / "sub/README.md").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(base))
+    claim = _by_claim(data)["README.md"]
+    assert code == 1 and data["baseline"]["new"] == 1 and (claim["status"], claim["baselined"]) == ("fail_regressed", False)
+    assert claim["why"] == "resolved at the baseline to sub/README.md, which the tree no longer holds; resolves now to README.md; README.md"
+    assert claim["match"] == "sub/README.md" and (data["counts"]["ok"], data["counts"]["fail"]) == (0, 1)
+
+
+def test_a_path_claim_whose_file_is_still_there_is_no_failure_with_a_baseline(tmp_path, capsys):
+    root, base = _write(tmp_path / "r", SUB), tmp_path / "before.json"
+    _first(capsys, root, base)
+    (root / "README.md").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(base))
+    assert code == 0 and data["baseline"]["new"] == 0 and _by_claim(data)["README.md"]["status"] == "ok"
+
+
+def _without_match(base: Path, **why: str) -> None:
+    report = json.loads(base.read_text(encoding="utf-8"))
+    for claim in report["claims"]:
+        claim.pop("match", None)
+        claim["why"] = why.get(claim["claim"], claim["why"])
+    base.write_text(json.dumps(report), encoding="utf-8")
+
+
+def test_a_baseline_without_match_reads_the_path_its_ok_claim_gave_as_the_reason(tmp_path, capsys):
+    root, base = _write(tmp_path / "r", SUB), tmp_path / "before.json"
+    _first(capsys, root, base)
+    _without_match(base)
+    (root / "sub/README.md").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(base))
+    assert code == 1 and _by_claim(data)["README.md"]["status"] == "fail_regressed" and data["baseline"]["new"] == 1
+
+
+def test_a_baseline_without_match_whose_reason_is_prose_turns_no_claim(tmp_path, capsys):
+    root, base = _write(tmp_path / "r", SUB), tmp_path / "before.json"
+    _first(capsys, root, base)
+    _without_match(base, **{"README.md": "used by actions/checkout"})
+    (root / "sub/README.md").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(base))
+    assert code == 0 and _by_claim(data)["README.md"]["status"] == "ok" and data["baseline"]["new"] == 0
+
+
+@pytest.mark.parametrize("claim", [{"status": "ok_suffix"}, {"kind": "link"}, {"source": "repository"}])
+def test_a_baseline_without_match_reads_only_an_ok_path_claim_of_the_scan_itself(claim):
+    kind = {"kind": claim["kind"]} if "kind" in claim else {}
+    payload = _payload(_claim("ok", "w", match="z/a.py", **kind))
+    old = {**_claim("ok", "gone/a.py"), **claim}
+    assert apply_baseline(payload, {"claims": [old]}, "base.json", files=["z/a.py"])["new"] == 0
+    assert payload["claims"][0]["status"] == "ok"
+    control = _payload(_claim("ok", "w", match="z/a.py"))
+    assert apply_baseline(control, {"claims": [_claim("ok", "gone/a.py")]}, "base.json", files=["z/a.py"])["new"] == 1

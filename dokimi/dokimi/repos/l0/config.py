@@ -385,9 +385,17 @@ def _ambiguous(claim: dict[str, Any]) -> bool:
 
 def _meant(claim: dict[str, Any]) -> str | None:
     """The file the guidance meant at the baseline: the claim's ``match``, but of a guess only when it had several
-    matches (a name that had one and moved is the same file)."""
+    matches (a name that had one and moved is the same file).
+
+    A path claim of a report with no ``match`` field (older, and only the scan's own claims) that was ``ok`` has its
+    ``why`` read as the file when that is a bare path: the other reasons of an ``ok`` path claim hold a space (a glob,
+    an Action, a directory a placeholder stands for, a branch)."""
+    if "match" not in claim:
+        why = str(claim.get("why"))
+        old = claim.get("kind") == "path" and claim.get("status") == "ok" and claim.get("source") == "framework"
+        return why if old and why and " " not in why else None
     guess = claim.get("status") in ("ok_basename", "ok_suffix")
-    return str(claim["match"]) if claim.get("match") and (not guess or _ambiguous(claim)) else None
+    return str(claim["match"]) if claim["match"] and (not guess or _ambiguous(claim)) else None
 
 
 def _held(match: str, files: set[str], dirs: set[str]) -> bool:

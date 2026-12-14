@@ -30,6 +30,7 @@ def under_verdict(scan: Scan, under: str | None, name: str) -> tuple[str, str] |
     if sub := scan.submodule_of([path]):
         return "unresolved", f"inside the submodule {sub}, which this snapshot does not hold"
     if scan.exists(path):
+        scan.matched = path
         return "ok", path
     if _suffix(scan, name):
         return None
@@ -105,6 +106,7 @@ def workflow_verdict(scan: Scan, file: str, name: str, is_dir: bool) -> tuple[st
     if sub := scan.submodule_of([path]):
         return "unresolved", f"inside the submodule {sub}, which this snapshot does not hold"
     if scan.exists(path):
+        scan.matched = path
         return "ok", path
     if scan._named(name, False) or _suffix(scan, name):
         return None
