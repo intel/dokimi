@@ -293,19 +293,21 @@ def _emit_saved(kind: str, args: argparse.Namespace, done: tuple, stopped: Syste
 def _refuse_no_queries(args: argparse.Namespace, queries: list[str], self_derived: bool,
                        out: Path, n_candidates: int,
                        queries_source: str | None = None) -> NoReturn:
-    """Write the ``no_queries`` record, then exit saying why no query was scored. A routing result already
-    at ``out`` (a finished, partial or failed measurement) is kept and the record is not written (#687)."""
+    """Save the ``no_queries`` record (``routing.v1``), then exit saying why no query was scored. A routing
+    result already at ``out`` (a finished, partial or failed measurement) is kept and the record is not
+    written (#687)."""
+    from dokimi.artifacts import save_artifact
+
     # Written too, so a batch run leaves a record of why it has no rate.
     reason = no_queries_reason(args, queries, self_derived)
     hint = (f"no usable queries: {reason}. Pass --queries <file> with requests written independently "
             f"of the artifact, one per line or a JSON list.")
     if _holds_result(out):
         raise InputError(f"{hint} Kept the finished result in {out}; no no_queries record was written")
-    out.write_text(json.dumps({"artifact": args.artifact, "status": "no_queries",
-                               "reason": reason, "queries_self_derived": self_derived,
-                               "queries_source": queries_source or ("none" if self_derived else None),
-                               "n_candidates": n_candidates}, indent=2),
-                   encoding="utf-8", errors="replace")
+    save_artifact("routing", {"artifact": args.artifact, "status": "no_queries", "reason": reason,
+                              "queries_self_derived": self_derived,
+                              "queries_source": queries_source or ("none" if self_derived else None),
+                              "n_candidates": n_candidates}, out)
     raise InputError(f"{hint} Wrote {out} with status no_queries")
 
 

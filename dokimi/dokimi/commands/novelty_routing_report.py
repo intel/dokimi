@@ -554,7 +554,7 @@ def _is_partial_file(path: Path) -> bool:
 
 def _takes_partial(candidate: Path) -> bool:
     """Whether a partial result may go to ``candidate``: nothing is there, or a regular file holding
-    one (:func:`_wrote` tries the write). A FIFO or device is never opened: its read blocks (#516).
+    one (:func:`_takes_write` tries it). A FIFO or device is never opened: its read blocks (#516).
     A symlink, dangling or a loop, is not followed and is skipped: a write would land at its target.
     Any other error is raised, since every later name can fail the same way and the search would
     not end. A name too long does not reach here: :func:`partial_destinations` shortens the stem."""
@@ -626,38 +626,44 @@ def partial_destinations(out: Path) -> Iterator[Path]:
         number += 1
 
 
-def _wrote(path: Path, text: str) -> bool:
-    """Write ``text`` to ``path``; False when the file is there and refuses the write. The write is
-    the test, since ``os.access`` on Windows reads the read-only attribute and not the file's ACL.
-    A refused new file is raised: the directory refuses it, and would refuse every later name."""
+def _takes_write(path: Path) -> bool:
+    """False when a file is at ``path`` and refuses a write. Opening it for update is the test (it neither
+    creates nor truncates), since ``os.access`` on Windows reads the read-only attribute and not the file's
+    ACL, and :func:`~dokimi.artifacts.save_artifact` replaces a read-only file by rename. A new file the
+    directory refuses is raised by the save: the directory would refuse every later name."""
     try:
-        path.write_text(text, encoding="utf-8", errors="replace")
+        with open(path, "r+b"):
+            pass
+    except FileNotFoundError:
+        return True
     except PermissionError:
-        if not path.exists():
-            raise
         return False
     return True
 
 
-def save_result(payload: dict, out: Path, model_arm: dict) -> Path:
-    """Write a routing result and return where it went.
+def save_result(payload: dict, out: Path, model_arm: dict, kind: str = "routing") -> Path:
+    """Save a routing result as a ``kind`` artifact (``routing.v1``, ``skill_sensitivity.v1``) and return
+    where it went.
 
     ``model_arm`` is the arm the cap may have stopped: its ``partial`` block, if any, marks the
     result (:func:`partial_block`). A partial result goes to ``out`` unless ``out`` already holds
     something that is not itself a partial result (a finished measurement, or a file this cannot
     read): then it goes to the first sidecar beside it (:func:`partial_destinations`) that is free
-    or a writable partial result, so a cap does not replace a complete run with a prefix.
+    or a writable partial result, so a cap does not replace a complete run with a prefix. ``payload``
+    becomes the document saved.
     """
-    payload.update(partial_block(model_arm))
+    from dokimi.artifacts import save_artifact
     from dokimi.process_io import checked_json_text
 
+    payload.update(partial_block(model_arm))
     try:
-        text = checked_json_text(json.dumps(payload, indent=2))
+        checked_json_text(json.dumps(payload, indent=2))
     except ValueError as exc:  # two skill names that are one once read back: nothing is written (#1163)
         raise InputError(f"cannot write the routing result to {out}: {exc}") from exc
     if "partial" in payload and out.exists() and not _is_partial_file(out):
-        return next(side for side in partial_destinations(out) if _wrote(side, text))
-    out.write_text(text, encoding="utf-8", errors="replace")
+        out = next(side for side in partial_destinations(out) if _takes_write(side))
+    written = save_artifact(kind, payload, out)
+    payload.update(written)  # --json prints the document saved, its schema_version and envelope included
     return out
 
 

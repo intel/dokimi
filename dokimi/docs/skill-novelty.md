@@ -957,7 +957,12 @@ every skill that has queries the gold in turn, routed against the whole field. T
 JSON object of skill name to the requests that should select it, each written without the
 skill's own text. A skill named twice in the file is refused. `--out` must name a file: a directory, a
 path under a non-directory, a FIFO or device, a symlink loop (ELOOP, or WinError 1921 on Windows), or a path that refuses a trial write (an existing file opened for append, nothing truncated; a directory given a temporary file as long as the output's own name, so a name over the file system's limit is refused) is refused before any model call (the same
-check is made for a single-artifact `routing --out`); a missing parent directory is created. The output has a confusion
+check is made for a single-artifact `routing --out`); a missing parent directory is created. The file
+`skill routing` and `catalog routing` save is a `routing.v1` artifact (`dokimi/schemas/routing.v1.json`):
+it opens with `schema_version` and the run envelope (`run_id`, `dokimi_version`, `dokimi_commit`), so
+`runs list` finds it; `mode` `all_vs_all` marks this all-skills run. Only a record with `status` `ok`, or an
+all-vs-all one with no `status`, is a finished measurement: `dokimi.artifacts.load_artifact` refuses a
+`partial` or `no_queries` one. The output has a confusion
 matrix (gold to picked to count, with `(none)` for a query no card shares a word with or, in
 the model arm, an abstention, and `(tie)` for a query on which two or more other cards tie for
 the top lexical score, so no field order decides it), an own rate per skill, and an attractor
@@ -1039,8 +1044,9 @@ JSON; `discordant` keeps the pair counts). For example, 10 distinct queries with
 on none give p = 0.0625, not significant at 0.05, and 6 and 0 give p = 0.03125. A pair is right when
 the pick is the gold; when both runs name the same `acceptable` for it, the gold or one of those names. When
 only one run names alternatives, or the two differ, that pair is scored on the gold alone and the report prints a note, so the
-two runs are never scored on different keys. `--out` writes the same figures as JSON (`mode` `routing_compare`; no schema, as
-for `catalog routing --out`).
+two runs are never scored on different keys. `--out` writes the same figures as JSON (`mode` `routing_compare`; no schema). The two
+inputs are read by `mode` alone: a file `catalog routing` saved before it wrote `routing.v1` (no
+`schema_version`, no envelope) compares as before.
 
 **Cost of `--model` in all-vs-all.** The model arm makes one selector call per query and repeat,
 across every skill in the field: the call count is the number of queries in `queries.json` that have a
