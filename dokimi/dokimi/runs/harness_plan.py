@@ -40,9 +40,13 @@ def _content_digest(items: Iterable[tuple[str, str]]) -> str:
 
 
 def _values_digest(values: Iterable[str]) -> str:
-    from dokimi.subjects.scorecard import _digest_values
+    """Of each value, its text only: a value is a name or a setting, never a path to read."""
+    from dokimi.subjects.scorecard import _field
 
-    return str(_digest_values(tuple(values)))
+    h = hashlib.sha256()
+    for value in values:
+        h.update(_field(value))
+    return "sha256:" + h.hexdigest()
 
 
 def _plan(*, subjects: list[dict[str, Any]], suite: dict[str, Any], cells: list[dict[str, Any]],

@@ -358,6 +358,17 @@ def test_explore_run_refuses_a_task_named_twice_before_any_arm(explore_root, cwd
     assert not (cwd / "out").exists()
 
 
+def test_explore_run_the_plan_reads_an_arm_spec_as_text_not_as_a_file(explore_root, cwd, monkeypatch):
+    """A file named as an arm in the working directory is not the arm: the plan stays the same."""
+    from dokimi.runner.plan import plan_digest
+
+    _explore_run(monkeypatch, "--out-dir", "one")
+    (cwd / "oracle").write_text("unrelated\n", encoding="utf-8")
+    _explore_run(monkeypatch, "--out-dir", "two")
+    one, two = (plan_digest(load_artifact("plan", cwd / d / "plan.v1.json")) for d in ("one", "two"))
+    assert one == two
+
+
 def test_explore_run_a_failed_explorer_is_an_infra_error(explore_root, cwd, monkeypatch):
     _explore_run(monkeypatch, "--out-dir", "out", "--arm", "command:false")
     _, plan, result = _ended(cwd / "out")
