@@ -120,6 +120,25 @@ def test_a_git_that_cannot_be_started_is_told_apart_by_its_cause(tmp_path, monke
     assert not isinstance(caught.value, GitNotFoundError)
 
 
+def test_a_work_tree_with_no_git_started_answers_false_for_a_plain_root_and_refuses_one_with_a_git_entry(
+        tmp_path, monkeypatch):
+    from dokimi.repos import source
+    from dokimi.repos.source_errors import GitNotFoundError, SourceArgumentError
+
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(source.process, "git", missing)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert not any(os.path.lexists(d / ".git") for d in plain.resolve().parents), "tmp_path sits inside a repository"
+    assert source.WorkTree(plain)._inside_git_work_tree() is False
+    (plain / ".git").mkdir()
+    with pytest.raises(SourceArgumentError) as caught:
+        source.WorkTree(plain)._inside_git_work_tree()
+    assert not isinstance(caught.value, GitNotFoundError)
+
+
 def test_budget_of_a_working_tree_is_refused(tmp_path):
     root = _tree(tmp_path / "repo")
     (root / ".git").mkdir()
