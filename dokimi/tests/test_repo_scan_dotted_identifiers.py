@@ -195,6 +195,16 @@ def test_a_dotted_name_with_a_non_ascii_segment_is_a_claim(tmp_path, capsys):
         (1, "pkg.café_name", "fail"), (1, "pkg.café_name_v2", "ok")]
 
 
+COMBINED = "cafe\u0301_name"
+RENAMED_MARK = "cafe\u0301_other"
+
+
+@pytest.mark.parametrize(("defined", "status"), [(COMBINED, "ok"), (RENAMED_MARK, "fail")], ids=["defined", "renamed"])
+def test_a_name_with_a_combining_mark_is_one_word_of_the_tree(tmp_path, capsys, defined, status):
+    files = {"pkg/__init__.py": f"def {defined}():\n    pass\n"}
+    assert _verdicts(tmp_path, capsys, files, f"- `pkg.{COMBINED}()` reports it.\n") == [(1, f"pkg.{COMBINED}", status)]
+
+
 def test_a_directory_of_a_dependency_name_that_is_no_package_gives_no_claim(tmp_path, capsys):
     files = {**NUMPY, "numpy/data.txt": "x\n"}
     assert _verdicts(tmp_path, capsys, files, "- `numpy.random.default_rng` draws.\n") == []
