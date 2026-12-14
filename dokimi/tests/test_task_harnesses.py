@@ -746,13 +746,13 @@ def test_command_harness_leaves_nothing_of_the_agent_running(tmp_path, monkeypat
         assert (result.returncode, result.reward, result.passed) == (0, 1.0, True)
 
 
-# A `harbor` that, on SIGTERM, takes a moment to remove its trial container (a marker
-# file) before it exits; `up` says its trap is set and its line printed, and the timeout fires then.
+# A `harbor` that on SIGTERM takes a moment to remove its trial container (a marker file); `up` fires the
+# timeout once its trap, line and trial exist (a SIGTERM before `sleep` misses it, which holds the 60 s grace).
 _HARBOR_THAT_CLEANS_UP = """for a; do last=$a; done
 trap 'sleep 0.2; echo yes > "$last/removed"; exit 143' TERM
 echo "trial running"
-echo u > "$last/up"
 sleep 60 &
+echo u > "$last/up"
 wait $!
 """
 
