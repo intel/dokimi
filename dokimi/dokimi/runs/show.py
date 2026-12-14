@@ -171,9 +171,12 @@ def show(root: Path, address: str) -> Shown:
 
 def _in_its_run(root: Path, path: Path, artifact: Artifact) -> Artifact:
     """``artifact`` marked with the run whose ``run.json`` beside it lists it, for an input kind with no
-    ``run_id`` (:func:`dokimi.runs.scan.adopt_listed`): runs list, show RUN, rm and gc take it with that run."""
+    ``run_id`` (:func:`dokimi.runs.scan.adopt_listed`): runs list, show RUN, rm and gc take it with that run. A
+    ``run.json`` linked outside the root is not read, as the scan skips it."""
     record = path.parent / RUN_FILE
     if artifact.run_id is not None or artifact.kind not in INPUT_KINDS or not record.is_file():
+        return artifact
+    if not inside(os.path.realpath(root), os.path.realpath(record)):
         return artifact
     try:
         run = read_artifact(root, record, "run.v1")

@@ -471,3 +471,17 @@ def test_refine_fill_gaps_is_an_infra_error_when_every_gap_fill_call_failed(work
     run, _, result = _ended(work / "out")
     (cell,) = result["cells"]
     assert ((run["status"], cell["status"]), cell["detail"]) == (ended, detail)
+
+
+def test_runs_show_reads_no_run_json_linked_outside_the_root(work, monkeypatch, capsys):
+    """docs/runs.md: nothing outside the root is read; a run.json linked there puts no question set in a run."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "gen")
+    assert _leaf(monkeypatch, "generate", "--out-dir", "results/gen") == 0
+    record = work / "results" / "gen" / "run.json"
+    (work / "elsewhere.json").write_bytes(record.read_bytes())
+    record.unlink()
+    record.symlink_to(work / "elsewhere.json")
+    capsys.readouterr()
+    assert _cli(monkeypatch, "runs", "show", "gen/questions.v2.json") == 0
+    out = capsys.readouterr().out
+    assert "run_id:     - (an input kind: no envelope)\n" in out and "in run gen" not in out
