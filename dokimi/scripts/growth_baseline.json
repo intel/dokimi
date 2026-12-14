@@ -28,7 +28,7 @@
     "dokimi/harnesses/benchflow.py::BenchflowHarness.run": {"complexity": 19},
     "dokimi/harnesses/benchflow.py::skill_loads": {"complexity": 12},
     "dokimi/harnesses/command.py::CommandHarness.run": {"complexity": 14, "rationale": "pre-existing when the gate was introduced"},
-    "dokimi/harnesses/docker_solver.py::DockerSolverHarness.run": {"complexity": 14},
+    "dokimi/harnesses/docker_solver.py::DockerSolverHarness.run": {"complexity": 11},
     "dokimi/harnesses/registry.py::_create": {"complexity": 17, "rationale": "pre-existing when the gate was introduced"},
     "dokimi/harnesses/skill_treatment.py::stream_stats": {"complexity": 16},
     "dokimi/harnesses/tasks.py::harbor_task_problem": {"complexity": 11},
