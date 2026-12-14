@@ -338,12 +338,21 @@ def _turnable(claim: dict[str, Any]) -> bool:
         claim.get("gitignore") or claim.get("generated") or claim.get("dependency"))
 
 
-def _meants(claims: list[dict[str, Any]]) -> dict[tuple[str, str, str], list[str]]:
-    """For each key, the file each of its ``claims`` meant (:func:`_meant`; empty for none), in the order of the claims."""
-    out: dict[tuple[str, str, str], list[str]] = {}
+def _meants(claims: list[dict[str, Any]], keep: Callable[[dict[str, Any]], bool]) -> dict[tuple[str, str, str], list[tuple[int, str]]]:
+    """For each key, the claims ``keep`` selects as (their place among all the claims of the key, the file each meant: :func:`_meant`, empty for none)."""
+    out: dict[tuple[str, str, str], list[tuple[int, str]]] = {}
+    seen: Counter = Counter()
     for c in claims:
-        out.setdefault(_key(c), []).append(_meant(c) or "")
+        key = _key(c)
+        seen[key] += 1
+        if keep(c):
+            out.setdefault(key, []).append((seen[key] - 1, _meant(c) or ""))
     return out
+
+
+def _position(entries: list[tuple[int, str]], place: int, default: int) -> int:
+    """The position in ``entries`` of the one at ``place`` among the claims of its key, else ``default``."""
+    return next((i for i, (p, _) in enumerate(entries) if p == place), default)
 
 
 def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -> None:
@@ -362,14 +371,17 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
     ok_left = Counter(_key(c) for c in resolved)
     ok_left.subtract(still_ok)  # an occurrence that still resolves is matched first; only the rest can regress
     unresolved_left = Counter(_key(c) for c in claims if _turnable(c))  # an exempt duplicate matches only itself
-    meant = _meants(resolved)
-    held = _meants([c for c in claims if c.get("status") == "fail_regressed"])
+    meant = _meants(claims, lambda c: status_class(str(c.get("status", ""))) == "ok")
+    held = _meants(claims, lambda c: c.get("status") == "fail_regressed")
+    places: Counter = Counter()
     for claim in payload["claims"]:
         key = _key(claim)
+        places[key] += 1
+        place = places[key] - 1  # a claim keeps the file its own occurrence meant, whichever others still resolve
         if not _turnable(claim):
             continue
         if held.get(key) and left[key] > 0:
-            match = held[key].pop(0)
+            match = held[key].pop(_position(held[key], place, 0))[1]
             left[key] -= 1
             claim["baselined"] = True
             claim["why"] = f"resolves nowhere, as at the baseline, where it had stopped resolving; {claim.get('why')}"
@@ -377,7 +389,7 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
             unresolved_left[key] -= 1  # unresolved at the baseline too: unchanged
             continue
         elif ok_left[key] > 0:
-            match = meant[key][len(meant[key]) - ok_left[key]]  # the occurrences that still resolve are the earlier ones
+            match = meant[key][_position(meant[key], place, len(meant[key]) - ok_left[key])][1]  # else the later occurrences turn first
             ok_left[key] -= 1
             claim["baselined"] = False
             claim["why"] = f"resolved at the baseline ({why[key]}), resolves nowhere now; {claim.get('why')}"

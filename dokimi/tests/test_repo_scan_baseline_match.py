@@ -376,3 +376,29 @@ def test_a_brace_in_a_script_claim_records_no_single_match(tmp_path, capsys):
     (root / "b.py").rename(root / "pkg/b.py")
     code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(base))
     assert code == 0 and data["baseline"]["new"] == 0
+
+
+def test_an_unresolved_duplicate_keeps_the_file_its_own_occurrence_meant():
+    payload = _payload(_claim("unresolved", "no such file"), _claim("ok", "w", match="right/run.py"))
+    base = {"claims": [_claim("ok", "w", match="left/run.py"), _claim("ok", "w", match="right/run.py")]}
+    block = apply_baseline(payload, base, "base.json", files=["right/run.py"])
+    assert [(c["status"], c.get("match")) for c in payload["claims"]] == [("fail_regressed", "left/run.py"), ("ok", "right/run.py")]
+    assert block["new"] == 1
+
+
+def test_an_unresolved_duplicate_the_baseline_held_keeps_the_file_its_own_occurrence_meant():
+    payload = _payload(_claim("ok", "w", match="left/run.py"), _claim("unresolved", "no such file"))
+    base = {"claims": [_claim("fail_regressed", "w", match="left/run.py"), _claim("fail_regressed", "w", match="right/run.py")]}
+    apply_baseline(payload, base, "base.json", files=["left/run.py"])
+    assert [(c["status"], c.get("match")) for c in payload["claims"]] == [("ok", "left/run.py"), ("fail_regressed", "right/run.py")]
+
+
+def test_an_unresolved_claim_with_no_baseline_claim_of_its_reading_at_its_place_takes_the_first_one_the_baseline_has():
+    base = {"claims": [_claim("ok", "w", match="a/run.py"), _claim("fail_regressed", "w", match="b/run.py")]}
+    held = _payload(_claim("unresolved", "no such file"))
+    apply_baseline(held, base, "base.json", files=["z/run.py"])
+    assert (held["claims"][0]["status"], held["claims"][0]["match"]) == ("fail_regressed", "b/run.py")
+    resolved = _payload(_claim("unresolved", "no such file"))
+    base = {"claims": [_claim("fail", "w"), _claim("ok", "w", match="c/run.py"), _claim("ok", "w", match="d/run.py")]}
+    apply_baseline(resolved, base, "base.json", files=["z/run.py"])
+    assert (resolved["claims"][0]["status"], resolved["claims"][0]["match"]) == ("fail_regressed", "c/run.py")
