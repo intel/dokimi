@@ -258,3 +258,35 @@ def test_cli_dry_run_prints_plan(monkeypatch: pytest.MonkeyPatch, capsys: pytest
     data = json.loads(capsys.readouterr().out)["data"]
     assert [r["status"] for r in data["coverage"]] == ["PLANNED"] * 5
     assert len(data["choice_runs"]) == 5 and data["coverage"][-1]["badge"] is False
+
+
+def run_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, rows: list[dict], *extra: str) -> tuple[int, list]:
+    """Run ``eval install`` on a two-profile manifest with run_profile answering ``rows``; (exit code, calls)."""
+    from dokimi.cli import main
+
+    path = tmp_path / "m.yaml"
+    path.write_text(json.dumps({**M, "profiles": [profile(), profile("conda-forge")]}), encoding="utf-8")
+    calls: list = []
+    monkeypatch.setattr(install, "host_os", lambda: "linux")
+    monkeypatch.setattr(install, "run_profile", lambda m, p, **_: calls.append(p) or rows[len(calls) - 1])
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "install", str(path), *extra])
+    try:
+        main()
+    except SystemExit as exc:
+        return int(exc.code or 0), calls
+    return 0, calls
+
+
+def row(status: str, badge: bool = True) -> dict:
+    return {"profile": status, "os": "linux", "channel": "pypi", "badge": badge, "status": status}
+
+
+@pytest.mark.parametrize("extra", [
+    ["--os", "windows"],
+])
+def test_cli_refuses_before_any_install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, extra: list[str]) -> None:
+    assert run_cli(monkeypatch, tmp_path, [row("PASS")] * 2, *extra) == (2, [])
+
+
+def test_cli_plans_another_os_with_dry_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    assert run_cli(monkeypatch, tmp_path, [], "--os", "windows", "--dry-run")[0] == 0

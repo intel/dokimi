@@ -74,6 +74,8 @@ def _run(args: argparse.Namespace) -> None:
         raise InputError("--choice and --fixed-channel need --out-dir for transcripts")
     if args.out_dir and args.out_dir.exists():
         raise InputError(f"output directory already exists: {args.out_dir}")
+    if args.os and args.os != install.host_os() and not args.dry_run:
+        raise InputError(f"--os {args.os}: this host is {install.host_os()}; another OS only plans, with --dry-run")
     manifest = install.load_manifest(args.manifest)
     os_name = args.os or install.host_os()
     coverage = [] if args.skip_coverage else _coverage(manifest, args, os_name)
