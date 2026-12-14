@@ -11,6 +11,7 @@ Part of #94.
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -396,3 +397,47 @@ def test_reach_from_a_saved_probe_with_a_receipt_json_names_the_receipt_beside_i
     assert code == 0 and doc["status"] == "complete" and doc["data"]["scenarios"][0]["id"] == "root"
     assert doc["artifacts"] == {"receipt": str(saved_file.parent / "effective_instructions.json")}
     assert reach_run["calls"] == 0
+
+
+@pytest.mark.parametrize("stop, json_flag, exit_code", [("trace", True, 5), ("reach", True, 1), ("trace", False, 5)])
+def test_reach_stopped_after_paid_calls_reports_each_call_made(monkeypatch, capsys, tmp_path, stop, json_flag,
+                                                               exit_code):
+    """The real run_reach, its harness calls faked at 0.001 each: the second scenario's call is made, then its trace
+    write fails (OSError), or that call raises (ReachError). --json counts the preflight and every call that returned;
+    plain output prints no document."""
+    import dokimi.repos.reach as reach
+
+    def fake_version(*_args, on_preflight_cost=None, **_kwargs):
+        if on_preflight_cost is not None:
+            on_preflight_cost(0.001)
+        return "1.0"
+
+    made: list[str] = []
+
+    def fake_run_one(profile, scenario, *_args):
+        made.append(scenario.id)
+        if len(made) == 2 and stop == "reach":
+            raise reach.ReachError("the harness stopped")
+        if len(made) == 2:  # the trace write of this call meets a directory
+            (out / "traces" / f"01-{re.sub(r'[^A-Za-z0-9._-]+', '_', scenario.id)}.stdout").mkdir(parents=True)
+        return None, {"id": scenario.id, "error": None, "cost_usd": 0.001, "_stdout": ""}
+
+    monkeypatch.setattr(reach, "checked_version", fake_version)
+    monkeypatch.setattr(reach, "_run_one", fake_run_one)
+    out = tmp_path / "o"
+    argv = _args(tmp_path, "--out-dir", str(out), "--work-dir", str(tmp_path / "w"), *(["--json"] if json_flag else []))
+    (tmp_path / "w").mkdir()
+    monkeypatch.setattr("sys.argv", ["dokimi", *argv])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    printed = capsys.readouterr().out
+
+    assert exc.value.code == exit_code and len(made) == 2
+    if not json_flag:
+        assert not printed.lstrip().startswith("{")
+        return
+    doc = json.loads(printed)
+    assert doc["status"] == "failed" and doc["data"] is None
+    calls = 3 if stop == "trace" else 2
+    assert doc["cost"]["calls"] == calls and doc["cost"]["spent_usd"] == pytest.approx(calls * 0.001)
+    assert (doc["error"] or {}).get("code") == ("infra" if stop == "trace" else None)

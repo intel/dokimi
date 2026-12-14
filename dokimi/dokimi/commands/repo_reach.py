@@ -142,7 +142,7 @@ def _emit_reach(payload: dict, paths: dict[str, str], cost: dict | None = None) 
     return reason
 
 
-def _emit_write_failure(payload: dict, paths: dict[str, str], path: Path, exc: OSError, *,
+def _emit_write_failure(payload: dict | None, paths: dict[str, str], path: Path, exc: OSError, *,
                         exit_code: int, cost: dict | None = None) -> NoReturn:
     """Keep the run and its accounting in JSON even if an artifact could not be written."""
     from dokimi import cli_output
@@ -262,7 +262,6 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
     from dokimi.repos import RepoSource, SourceError
     from dokimi.repos.harness_profile import ProfileError, load_profile
     from dokimi.repos.login_carry import LoginError, with_login
-    from dokimi.repos.sign_in import NotSignedIn
     from dokimi.repos.reach import ReachError, check_flags, check_kinds, check_shadow, run_reach, save_reach
     from dokimi.repos.reach_held import OptionError, check_options
     from dokimi.repos.reach_reps import CONFIRM_REPS
@@ -294,23 +293,16 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
     from dokimi import cli_output
 
     preflight_costs: list[float | None] = []  # the sign-in preflight is a paid call too
-    try:  # the harness runs, or with --dry-run every check before the first: a runtime failure
-        with cli_output.quiet_stdout() if args.json else contextlib.nullcontext():
-            payload = run_reach(
-                tree=tree, manifest=manifest, profile=profile, model=args.model, out_dir=out_dir,
-                bin_path=args.bin, work_dir=Path(args.work_dir) if args.work_dir else None, kinds=kinds,
-                only=only, salt=args.salt, max_turns=args.max_turns, budget_usd=args.budget,
-                timeout_s=args.timeout, keep=args.keep, dry_run=args.dry_run, reps=args.reps,
-                approve_external_imports=args.approve_external_imports, confirm_surprises=args.confirm_surprises,
-                on_preflight_cost=preflight_costs.append if args.json else None,
-            )
-    except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no scenario run
-        _emit_paid_preflight_failure(args, preflight_costs, exc, input_error=True)
-        raise InputError(str(exc)) from exc
-    except (SourceError, ProfileError, ReachError) as exc:  # ProfileError: --bin cannot run its version command
-        _emit_paid_preflight_failure(args, preflight_costs, exc, input_error=False)
-        print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(EXIT_FAILURE)
+    call_costs: list[float | None] = []  # each scenario rep, for a run that fails before its payload
+    payload = _run_paid(args, out_dir, preflight_costs, call_costs, lambda: run_reach(
+        tree=tree, manifest=manifest, profile=profile, model=args.model, out_dir=out_dir,
+        bin_path=args.bin, work_dir=Path(args.work_dir) if args.work_dir else None, kinds=kinds,
+        only=only, salt=args.salt, max_turns=args.max_turns, budget_usd=args.budget,
+        timeout_s=args.timeout, keep=args.keep, dry_run=args.dry_run, reps=args.reps,
+        approve_external_imports=args.approve_external_imports, confirm_surprises=args.confirm_surprises,
+        on_preflight_cost=preflight_costs.append if args.json else None,
+        on_call_cost=call_costs.append if args.json else None,
+    ))
     if args.dry_run:
         if args.json:  # the plan under data; no model was called
             cli_output.emit_estimate(REACH_KIND, payload, cap_usd=None)
@@ -326,6 +318,33 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
         reason = _scenario_errors(payload)
     if reason is not None:
         sys.exit(EXIT_FAILURE)
+
+
+def _run_paid(args: argparse.Namespace, out_dir: Path, preflight_costs: list[float | None],
+              call_costs: list[float | None], run: Callable[[], dict]) -> dict:
+    """Run the probe (or, with --dry-run, every check before its first call); a failure after a paid call keeps the
+    calls made in the --json document."""
+    from dokimi import cli_output
+    from dokimi.repos import SourceError
+    from dokimi.repos.harness_profile import ProfileError
+    from dokimi.repos.reach import ReachError
+    from dokimi.repos.sign_in import NotSignedIn
+
+    try:
+        with cli_output.quiet_stdout() if args.json else contextlib.nullcontext():
+            return run()
+    except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no scenario run
+        _emit_paid_preflight_failure(args, preflight_costs, exc, input_error=True)
+        raise InputError(str(exc)) from exc
+    except (SourceError, ProfileError, ReachError) as exc:  # ProfileError: --bin cannot run its version command
+        _emit_paid_preflight_failure(args, [*preflight_costs, *call_costs], exc, input_error=False)
+        print(f"✗ {exc}", file=sys.stderr)
+        sys.exit(EXIT_FAILURE)
+    except OSError as exc:  # a trace write after paid calls: still exit 5, with the calls made
+        if not (preflight_costs or call_costs):
+            raise
+        _emit_write_failure(None, {}, Path(exc.filename or out_dir), exc, exit_code=EXIT_INFRA,
+                            cost=_probe_cost(None, [*preflight_costs, *call_costs]))
 
 
 def _publish_probe_json(args: argparse.Namespace, tree, profile, payload: dict, out_dir: Path,
