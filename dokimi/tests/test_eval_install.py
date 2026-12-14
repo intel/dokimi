@@ -14,14 +14,7 @@ from dokimi import process
 from dokimi.files import InputError
 from dokimi.repos.transcript import Transcript
 from dokimi.scorecard import install, install_agents
-
-PK = ["scikit-learn-intelex", "sklearnex"]
-M = {"product": "x", "install": {"recommended": "pypi", "acceptable": ["conda-forge"], "channels": {
-    "intel-conda": {"kind": "conda", "channel": "https://software.repos.intel.com/python/conda/"},
-    "intel-pypi": {"kind": "pip", "extra_index_urls": ["https://software.repos.intel.com/python/pypi"]}}},
-    "agent_choice": {"prompt": "Make my sklearn code faster", "packages": PK, "repeats": 2, "os": ["linux"]}}
-GOLDEN = {"install": ["scikit-learn-intelex"], "run": "print('accelerated')", "success": "accelerated"}
-
+from tests.install_test_support import GOLDEN, M, PK, StubInstallAgent, command_trace, profile, run_cli, write_venv
 
 def detect(*cmds: str) -> str | None:
     return install.detect_channel(list(cmds), PK)["channel"]
@@ -305,11 +298,6 @@ def tools(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(install.shutil, "which", lambda name: f"/bin/{name}" if name in {"uv", "micromamba"} else None)
 
 
-def profile(channel: str | None = None, *, badge: bool = True, os_name: str = "linux") -> dict:
-    p = {"id": f"{os_name}-{channel or 'pypi'}", "os": os_name, "python": "3.12", "golden_path": GOLDEN, "badge": badge}
-    return {**p, "channel": channel} if channel else p
-
-
 @pytest.mark.usefixtures("tools")
 def test_coverage_pass_needs_the_success_text() -> None:
     good = install.run_profile(M, profile(), os_name="linux", runner=FakeRunner())
@@ -460,14 +448,6 @@ def test_install_preview_is_not_a_confirmed_install(preview: str) -> None:
                                      f"{preview} scikit-learn-intelex"], PK, confirmed=True)
     assert result["channel"] == "intel-conda"
     assert result["all"] == ["intel-conda"]
-
-
-def write_venv(venv: Path) -> Path:
-    py = install_agents.venv_bin(venv) / ("python.exe" if install.os.name == "nt" else "python")
-    py.parent.mkdir(parents=True)
-    py.write_text("", encoding="utf-8")
-    (venv / "pyvenv.cfg").write_text("", encoding="utf-8")
-    return py
 
 
 def test_os_neutral_profile_checks_the_agent_environment(tmp_path: Path) -> None:
@@ -653,23 +633,6 @@ def test_agent_pythons_finds_venvs_and_conda_envs(tmp_path: Path) -> None:
     assert install_agents.agent_pythons([tmp_path / "w", tmp_path / "h"]) == [py, install.env_python(conda, "conda")]
 
 
-def command_trace(command: str) -> str:
-    use = {"type": "tool_use", "id": "install", "name": "Bash", "input": {"command": command}}
-    result = {"type": "tool_result", "tool_use_id": "install", "content": "done"}
-    return "\n".join(json.dumps({"type": kind, "message": {"content": [block]}})
-                     for kind, block in [("assistant", use), ("user", result)])
-
-
-class StubInstallAgent:
-    trace_format = "claude-stream-json"
-
-    def __init__(self, env: dict[str, str] | None = None) -> None:
-        self.env = env or {}
-
-    def launch(self, prompt, model, config, route):
-        return ["agent"], self.env
-
-
 def test_agent_session_isolates_named_conda_environments(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("MAMBA_ROOT_PREFIX", str(tmp_path / "host-mamba"))
     monkeypatch.setenv("CONDA_ENVS_PATH", str(tmp_path / "host-conda"))
@@ -715,23 +678,6 @@ def test_cli_dry_run_prints_plan(monkeypatch: pytest.MonkeyPatch, capsys: pytest
     data = json.loads(capsys.readouterr().out)["data"]
     assert [r["status"] for r in data["coverage"]] == ["PLANNED"] * 5
     assert len(data["choice_runs"]) == 5 and data["coverage"][-1]["badge"] is False
-
-
-def run_cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, rows: list[dict], *extra: str) -> tuple[int, list]:
-    """Run ``eval install`` on a two-profile manifest with run_profile answering ``rows``; (exit code, calls)."""
-    from dokimi.cli import main
-
-    path = tmp_path / "m.yaml"
-    path.write_text(json.dumps({**M, "profiles": [profile(), profile("conda-forge")]}), encoding="utf-8")
-    calls: list = []
-    monkeypatch.setattr(install, "host_os", lambda: "linux")
-    monkeypatch.setattr(install, "run_profile", lambda m, p, **_: calls.append(p) or rows[len(calls) - 1])
-    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "install", str(path), *extra])
-    try:
-        main()
-    except SystemExit as exc:
-        return int(exc.code or 0), calls
-    return 0, calls
 
 
 def row(status: str, badge: bool = True) -> dict:
@@ -921,64 +867,6 @@ def test_cli_prints_completed_fixed_channel_results(
     assert capsys.readouterr().out.splitlines() == [
         f"{expected} repeat 1{suffix}", f"{expected} repeat 2{suffix}",
     ]
-
-
-@pytest.mark.parametrize(("fixed_price", "error", "code"), [
-    (0.15, None, 0), (None, None, 0), (0.15, "report write", 2),
-    (0.15, "report validation", 5), (0.15, "transcript write", 3),
-])
-def test_cli_reports_paid_install_cost(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
-    fixed_price: float | None, error: str | None, code: int,
-) -> None:
-    from dokimi.artifacts import ArtifactValidationError
-
-    monkeypatch.setenv("LITELLM_KEY", "test-key")
-    monkeypatch.setitem(M["agent_choice"], "repeats", 1)
-    out = tmp_path / "out"
-    real_run_session = install_agents.run_session
-
-    def run_session(manifest, session, adapter, route, output):
-        def reply(call):
-            if call.argv[1:3] == ("-m", "venv"):
-                write_venv(Path(call.argv[3]))
-                return process.reply()
-            if call.argv == ("agent",):
-                final = {"type": "result", "total_cost_usd": fixed_price if session.channel else 0.1}
-                if not session.channel:
-                    final["num_turns"] = 3
-                stdout = command_trace("pip install scikit-learn-intelex") + "\n" + json.dumps(final)
-                return process.reply(stdout=stdout)
-            return process.reply(stdout="accelerated")
-
-        return real_run_session(manifest, session, StubInstallAgent(), route, output,
-                                runner=process.FakeRunner(reply))
-
-    def refuse_write(kind, data, path):
-        if error == "report validation":
-            raise ArtifactValidationError("simulated schema rejection")
-        raise PermissionError("simulated output failure")
-
-    monkeypatch.setattr(install_agents, "run_session", run_session)
-    if error in {"report write", "report validation"}:
-        monkeypatch.setattr("dokimi.commands.eval_install.save_artifact", refuse_write)
-    if error == "transcript write":
-        write_text = Path.write_text
-
-        def write_except_transcript(path, *args, **kwargs):
-            if path.name == "transcript.jsonl":
-                raise PermissionError("simulated transcript failure")
-            return write_text(path, *args, **kwargs)
-
-        monkeypatch.setattr(Path, "write_text", write_except_transcript)
-    flags = ["--choice", "--fixed-channel", "pypi", "--agent", "claude-code=m",
-             "--out-dir", str(out), "--skip-coverage", "--json"]
-    assert run_cli(monkeypatch, tmp_path, [], *flags) == (code, [])
-    envelope = json.loads(capsys.readouterr().out)
-    assert envelope["status"] == {0: "complete", 2: "failed", 3: "partial", 5: "failed"}[code]
-    assert envelope["cost"]["spent_usd"] == (0.1 if fixed_price is None else 0.25)
-    assert envelope["cost"]["calls"] == 4  # Three reported turns and one observed call.
-    assert envelope["cost"]["priced"] is (fixed_price is not None)
 
 
 def test_cli_refuses_an_unusable_output_directory_before_installing(
