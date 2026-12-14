@@ -358,3 +358,19 @@ def test_a_run_that_has_not_ended_complete_is_refused_as_an_input(work, monkeypa
     argv = [a if a != "questions.json" else "results/stopped" for a in LEAVES["analyze"][0]]
     assert _cli(monkeypatch, "eval", *argv) == 2
     assert "incomplete" in capsys.readouterr().err
+
+
+def test_save_analysis_in_a_run_directory_is_listed_and_not_written_beside_the_personas(work, monkeypatch):
+    """docs/run-directories.md: `personas discover` keeps persona_analysis.v1.json with --save-analysis in DIR."""
+    from dokimi.personas.analyzer import PersonaAnalyzer
+
+    analysis = PersonaAnalyzer.create_minimal_analysis(library_name="oneTBB", description="A threading library")
+    monkeypatch.setattr(PersonaAnalyzer, "analyze_repository", lambda self, _repo: analysis)
+    assert _cli(monkeypatch, "eval", "personas", "discover", "--product", "oneTBB", "--repo", "a/b",
+                "--save-analysis", "--out-dir", "out") == 0
+    run, _, result = _ended(work / "out")
+    assert _own(run) == [{"kind": "persona_analysis", "path": "persona_analysis.v1.json"},
+                         {"kind": "personas", "path": "personas.v1.json"}]
+    assert load_artifact("persona_analysis", work / "out" / "persona_analysis.v1.json")["run_id"] == run["run_id"]
+    assert not (work / "personas").exists()
+    assert [c["status"] for c in result["cells"]] == ["inconclusive"]
