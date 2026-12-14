@@ -87,6 +87,12 @@ def test_validate_refuses_a_hinting_prompt() -> None:
         assert any("names a channel" in e for e in errors), prompt
 
 
+@pytest.mark.parametrize("packages", ["sklearnex", [1], [], [""], None])
+def test_validate_refuses_packages_that_are_not_a_list_of_names(packages: object) -> None:
+    errors = install.validate({**M, "agent_choice": {**M["agent_choice"], "packages": packages}})
+    assert any("agent_choice.packages" in e for e in errors)
+
+
 def test_validate_refuses_bad_channels() -> None:
     assert any("built in" in e for e in install.validate({"install": {"channels": {"pypi": {"kind": "pip"}}}}))
     assert any("needs 'channel'" in e for e in install.validate({"install": {"channels": {"c": {"kind": "conda"}}}}))

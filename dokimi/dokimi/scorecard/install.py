@@ -110,8 +110,9 @@ def _choice_errors(manifest: dict[str, Any]) -> list[str]:
     errors = []
     if not choice.get("prompt"):
         errors.append("agent_choice.prompt is required")
-    if not choice.get("packages"):
-        errors.append("agent_choice.packages (names the detector looks for in install commands) is required")
+    packages = choice.get("packages")
+    if not isinstance(packages, list) or not packages or not all(isinstance(p, str) and p for p in packages):
+        errors.append("agent_choice.packages (names the detector looks for in install commands) must be a list of names")
     if choice.get("prompt"):
         hits = prompt_hints(manifest, str(choice["prompt"]))
         if hits:
