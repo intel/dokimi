@@ -42,8 +42,10 @@ def checked_dir(out_dir: str | Path, copies: list[tuple[str, str | Path | None]]
 
 def refuse_own_names(home: Path, kind: str, names: Iterable[str], own: tuple[str, ...]) -> None:
     """Refuse a ``kind`` (a task) whose directory in the run directory ``home`` would be one of the run's own files
-    (``run.json``, the plan, the result, the leaf's ``own`` files): one would replace the other."""
-    taken = sorted(set(names) & {*_RUN_FILES, *own})
+    (``run.json``, the plan, the result, the leaf's ``own`` files): one would replace the other. Names are compared
+    case-folded, as a Windows or macOS file system finds them: ``Run.json`` is ``run.json`` there."""
+    reserved = {name.casefold() for name in (*_RUN_FILES, *own)}
+    taken = sorted({name for name in names if name.casefold() in reserved})
     if taken:
         raise InputError(f"{kind} {', '.join(taken)}: its directory in run directory {home} would be a file of the "
                          "run's own; rename it (docs/run-directories.md)")

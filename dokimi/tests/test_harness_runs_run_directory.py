@@ -207,6 +207,16 @@ def test_tasks_run_refuses_a_task_named_as_a_file_of_the_run(cwd, monkeypatch):
     assert not (cwd / "out").exists()
 
 
+def test_tasks_run_refuses_a_task_named_as_a_file_of_the_run_in_another_case(cwd, monkeypatch):
+    """On a case-insensitive file system (Windows, macOS) the directory `Run.json` is the file `run.json`."""
+    _task(cwd / "tasks", "Run.json")
+    with refusal() as out:
+        _run(monkeypatch, "tasks", "run", "--tasks", "Run.json", "--tasks-root", "tasks", "--harness", "codex",
+             "--out-dir", "out")
+    assert out.code == 2 and "task Run.json: its directory in run directory out" in out.err
+    assert not (cwd / "out").exists()
+
+
 def test_tasks_run_the_plan_pins_the_tasks_content(tasks_root, cwd, monkeypatch):
     from dokimi.runner.plan import plan_digest
 
