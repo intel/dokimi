@@ -318,7 +318,7 @@ persona generation or for analyze and review calls that failed). A set the save
 refuses is `invalid` (exit 1).
 On Ctrl-C or a signal the cell is `not_run` and the run `incomplete`. A `--max-usd`
 stop mid-run ends it `incomplete` with `stop.reason` `spend_cap`: `questions review`
-exits 3 with the reviews so far in `question_panel.v1.json` (1 when none was saved),
+exits 3 with the reviews so far in `question_panel.v1.json` and its `--out` copy (1 when none was saved),
 and `questions analyze` exits 1 and writes no report.
 
 A question set (`questions`) is an input kind and carries no `run_id`

@@ -187,10 +187,13 @@ def test_a_ctrl_c_leaves_run_json_incomplete_and_a_result_with_the_cell_not_run(
 
 def test_a_spend_cap_mid_review_ends_the_run_incomplete_with_the_reviews_so_far(work, monkeypatch):
     """docs/run-directories.md: a stop the spend cap makes is "incomplete" with stop.reason spend_cap; the
-    question_panel.v1.json rewritten after each question keeps the reviews made, and the leaf exits 3."""
+    question_panel.v1.json rewritten after each question keeps the reviews made, --out gets its copy, and the leaf
+    exits 3."""
     monkeypatch.setattr(panel_reviewer, "llm_call_with_usage", lambda *a, **k: _reply(cost=0.02))
-    assert _leaf(monkeypatch, "review", "--out-dir", "out", "--max-usd", "0.07") == 3
+    assert _leaf(monkeypatch, "review", "--out-dir", "out", "--out", "copy.json", "--max-usd", "0.07") == 3
     run, _, result = _ended(work / "out")
+    assert load_artifact("question_panel", work / "copy.json") == load_artifact(
+        "question_panel", work / "out" / "question_panel.v1.json")
     assert (run["status"], run["stop"]["reason"]) == ("incomplete", "spend_cap")
     assert _own(run) == [{"kind": "question_panel", "path": "question_panel.v1.json"}]
     report = load_artifact("question_panel", work / "out" / "question_panel.v1.json")

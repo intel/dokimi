@@ -256,6 +256,7 @@ def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
         print(f"Error: the --max-usd cap was reached: {exc}; {kept}", file=sys.stderr)
         state.update(reason=f"the --max-usd cap was reached: {exc}; {kept}")
         _record_review_checkpoint(state, args.product, output_path, reviewer.reviews_saved)
+        copy_out(args, "question_panel", output_path if reviewer.reviews_saved else None)
         sys.exit(EXIT_INCONCLUSIVE if reviewer.reviews_saved else EXIT_FAILURE)
     except (SystemExit, Exception):
         if getattr(args, "json", False):
