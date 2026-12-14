@@ -874,7 +874,7 @@ that never hits.
 
 A replayed entry reports the **stored** usage record — tokens, cost and latency
 as measured when the call was really made, not `$0`/`0s`, so cost stays
-comparable across runs. The run's `cost` totals (`skill novelty analyze`, `novelty
+comparable across runs. The run's `cost` totals (`content novelty analyze`, `novelty
 routing --model`) are what this run spent, so they leave replayed records out of
 the token and `usd` sums and count them in `replayed_calls`; `llm_calls` still
 counts them. The flip side: latency from a cached run is a recording,
@@ -1006,7 +1006,7 @@ An artifact of a registered run kind carries the run's envelope right after its
   from when it is 40 digits (the `git_commit` of a `novelty` provenance block records any HEAD, so a
   `--object-format=sha256` checkout has one there and `null` here), else `null`: an install from an
   index (PyPI) names none. The key is never required, so a
-  file written before it is valid. `plan_digest`, `headroom` and `novelty view` leave it out as they
+  file written before it is valid. `plan_digest`, `headroom` and `content novelty view` leave it out as they
   leave out `run_id`. `--json` documents carry it as `summary.dokimi_commit`, and `report summary`
   shows its first 12 digits above the table.
 
@@ -1020,14 +1020,19 @@ An artifact of a registered run kind carries the run's envelope right after its
 - `DOKIMI_RUN_ID` gives several commands one id, for example the steps of a CI job. It is 1-128
   letters, digits, `.`, `_` or `-` and starts with a letter or a digit, so it can name a
   directory. Any other value exits 2 before a command runs (`--help` and `--version` still work).
+  A command that writes a run directory (`evaluate`, `benchmark run|batch`, `subjects run`)
+  names it by the run id, and a run never writes into another run's directory: with one shared
+  id, the second such step exits 2 unless it is given a directory of its own (`--name NAME`, or
+  `--out-dir` where that is the run directory; [run-directories.md](run-directories.md)).
   A dokimi process started by another (`scripts/reach_conformance.py` runs `repo reach` per
   fixture) makes its own id unless `DOKIMI_RUN_ID` is set; that script passes it through.
 - A file saved again records the process that saved it, and so does an artifact built from a
   loaded one (`repo reach --from`).
-- The `--name` flag of `answers generate`, `eval score pointwise` and `report eval` names the
-  output directory only; the envelope's `run_id` is the process's. The `run_id` of each
+- The `--name` flag of `eval score pointwise` and `report eval` names the
+  output directory only; the envelope's `run_id` is the process's. That of `answers generate` names its
+  [run directory](run-directories.md), and `run.json` records it as the run's `name`. The `run_id` of each
   `effective_instructions` receipt is that receipt's own, not the envelope.
-- The input kinds carry no envelope: `questions`, `dokimi_config`, `repo_ledger` and
+- The input kinds carry no envelope: `questions`, `repo_ledger` and
   `need_graph` are what a run is given, and `cli_routes` describes the CLI. A question set is
   reused across runs (`--questions-from`, a curated set, the pipeline's cache), and a subject
   scorecard's `question_set_hash` digests its bytes, so a `run_id` in it would change that hash

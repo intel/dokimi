@@ -38,9 +38,12 @@ _HTML_PREAMBLE = re.compile(
 
 
 class EvidenceError(RuntimeError):
-    def __init__(self, status: str, reason: str):
+    def __init__(self, status: str, reason: str, *, http_status: int | None = None,
+                 location: str | None = None):
         super().__init__(reason)
         self.status = status
+        self.http_status = http_status
+        self.location = location
 
 
 def declared_sources(spec: dict[str, Any]) -> Iterator[tuple[str, str]]:
@@ -77,14 +80,19 @@ def source_url(target: str) -> bool:
 
 
 def read_source(target: str, base: Path, *, accept: str = "text/html, text/plain, application/json") -> str:
-    if source_url(target):
-        try:
-            return asyncio.run(_read_remote_source(target, accept))
-        except TimeoutError as exc:
-            raise EvidenceError("INCONCLUSIVE", "source exceeded the download deadline") from exc
-        except (httpx.HTTPError, httpx.InvalidURL) as exc:
-            raise EvidenceError("INCONCLUSIVE", "could not reach source") from exc
-    return _read_local_source(base / target)
+    remote = source_url(target)
+    try:
+        if remote:
+            try:
+                return asyncio.run(_read_remote_source(target, accept))
+            except TimeoutError as exc:
+                raise EvidenceError("INCONCLUSIVE", "source exceeded the download deadline") from exc
+            except (httpx.HTTPError, httpx.InvalidURL) as exc:
+                raise EvidenceError("INCONCLUSIVE", "could not reach source") from exc
+        return _read_local_source(base / target)
+    except EvidenceError as exc:
+        exc.location = target
+        raise
 
 
 async def _read_remote_source(target: str, accept: str) -> str:
@@ -107,9 +115,9 @@ async def _read_remote_source(target: str, accept: str) -> str:
 
 async def _remote_text(response: httpx.Response) -> str:
     if response.status_code in {404, 410}:
-        raise EvidenceError("FAIL", "source does not exist")
+        raise EvidenceError("FAIL", "source does not exist", http_status=response.status_code)
     if response.status_code != 200:
-        raise EvidenceError("INCONCLUSIVE", f"source returned HTTP {response.status_code}")
+        raise EvidenceError("INCONCLUSIVE", f"source returned HTTP {response.status_code}", http_status=response.status_code)
     if response.headers.get("Content-Encoding", "identity").lower() != "identity":
         raise EvidenceError("INCONCLUSIVE", "source sent compressed evidence despite requesting identity")
     data = bytearray()

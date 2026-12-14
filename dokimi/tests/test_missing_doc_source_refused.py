@@ -4,7 +4,7 @@
 """#1368: `answers generate`, `evaluate` and a `local:`/`okf:` treatment arm refuse a missing doc-source path.
 
 Each is refused as `eval questions generate` refuses it (`require_local_doc_source`, #1086): an `InputError`,
-exit 2 through `cli.main`, before a client, an `Answerer` or a pipeline step is reached.
+exit 2 through `cli.main`, before a client, the answering arms or a pipeline step is reached.
 """
 
 from __future__ import annotations
@@ -82,7 +82,7 @@ def test_answers_generate_refused_on_a_missing_doc_source_makes_no_out_directory
 
 @pytest.mark.parametrize("prefix", PREFIXES)
 def test_answers_generate_runs_on_an_existing_doc_source(tmp_path, monkeypatch, prefix):
-    from tests.test_answers_command import _Docs, _args, _stub_generate
+    from tests.answers_command_helpers import _Docs, _args, _stub_generate
 
     _stub_generate(monkeypatch, tmp_path)
     clients = {}

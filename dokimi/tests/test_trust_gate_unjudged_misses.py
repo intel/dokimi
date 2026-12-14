@@ -14,6 +14,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from dokimi.eval.grader import GraderUsage
 from dokimi.eval.diagnoser import EMPTY_RETRIEVAL, INSUFFICIENT_DATA, summarise_diagnoses
 from dokimi.eval.judge import Judge
 from dokimi.gate.trust_gate import evaluate_trust
@@ -38,7 +39,7 @@ MISS = {
 def _rows(n_hit, n_miss):
     """Judge n_hit questions with a document and n_miss without, as the judge does."""
     judge = Judge.__new__(Judge)
-    judge._accumulate_usage = lambda usage: None
+    judge.usage = GraderUsage()
     judge.temperature = judge.seed = None
     judge.llm = MagicMock()
     judge.llm.invoke.return_value = GOOD

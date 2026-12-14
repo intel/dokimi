@@ -4,6 +4,7 @@
 """Tests for trust gate — 'Can we trust this run?' check."""
 import pytest
 
+from dokimi.eval.grader import GraderUsage
 from dokimi.gate.trust_gate import (
     evaluate_trust,
     format_trust_block,
@@ -164,14 +165,14 @@ class TestRetrievalHitRate:
             '"code_quality": 60, "actionability": 60, "aggregate": 0}'
         ))
         judge = Judge.__new__(Judge)
-        judge._accumulate_usage = lambda usage: None
+        judge.usage = GraderUsage()
         judge.temperature = judge.seed = None
         judge.llm = MagicMock()
         judge.llm.invoke.return_value = reply
         hit = {"answer": "use parallel_for", "doc_source": "context7",
                "retrieved_docs": [{"source": "context7", "snippet": "parallel_for ...",
                                    "relevance_score": 0.8}]}
-        # What Answerer writes when retrieval or reranking returned nothing.
+        # What answers.v1 files before #228 step 6 hold when retrieval or reranking returned nothing.
         miss = {"answer": "[FALLBACK: No relevant documentation found]",
                 "doc_source": "fallback_none", "retrieved_docs": []}
         return [

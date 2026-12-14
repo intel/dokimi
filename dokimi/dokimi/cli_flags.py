@@ -130,6 +130,20 @@ CONCEPTS: tuple[Concept, ...] = (
         ),
     ),
     Concept(
+        name="findings",
+        help="AI-Ready findings, their history and a targeted re-test",
+        canonical=(
+            Flag("--findings", "PATH", "path"),
+            Flag("--evidence", "PATH", "path"),
+            Flag("--release-spec", "PATH", "path"),
+            Flag("--previous", "PATH", "path"),
+            Flag("--issue-drafts", kind="flag"),
+            Flag("--publish", kind="flag"),
+            Flag("--cwd", "DIR", "path"),
+            Flag("--pass-env", "NAME", repeatable=True),
+        ),
+    ),
+    Concept(
         name="role_models",
         help="the model a role runs on: judge, extractor, escalation, fill, RAGAS",
         canonical=(
@@ -402,14 +416,14 @@ CONCEPTS: tuple[Concept, ...] = (
         help="a C header whose declared names a veto may check",
         canonical=(Flag("--header", "PATH", "path", repeatable=True,
                         meaning="a C header of the API (glob ok)"),),
-        note="Used with --prefix (and --shared-lib) by skill novelty ground.",
+        note="Used with --prefix (and --shared-lib) by content novelty ground.",
     ),
     Concept(
         name="shared_library",
         help="a shared library whose exported symbols a veto may check",
         canonical=(Flag("--shared-lib", "PATH", "path", repeatable=True,
                         meaning="a shared library whose exported (nm -D) names are known"),),
-        note="Used with --prefix (and --header) by skill novelty ground.",
+        note="Used with --prefix (and --header) by content novelty ground.",
     ),
     Concept(
         name="symbol_prefix",
@@ -489,7 +503,8 @@ class JoinedValues(argparse.Action):
         setattr(namespace, self.dest, values if prior is None else f"{prior},{values}")
 
 
-def add(parser: argparse.ArgumentParser, concept: str, *args: str, **kwargs: object) -> argparse.Action:
+def add(parser: argparse.ArgumentParser | argparse._MutuallyExclusiveGroup, concept: str,
+        *args: str, **kwargs: object) -> argparse.Action:
     """Add a flag of ``concept`` to ``parser``. Every option string must be a canonical spelling of it."""
     spellings = {flag.spelling for c in CONCEPTS if c.name == concept for flag in c.canonical}
     if not spellings:
@@ -515,6 +530,16 @@ class FlagMove:
     prefix: str = ""
     split: str = ""  # a value that held several items (``--judges a,b``) becomes one ``new`` per item
 
+    def rewrite(self, tokens: list[str], index: int, equals: str, value: str) -> tuple[list[str], int]:
+        """Rewrite a single-value flag, consuming its next token when a prefix requires it."""
+        if not self.prefix:
+            return [self.new if "=" in self.new else f"{self.new}{equals}{value}"], index + 1
+        if equals:
+            return [f"{self.new}={self.prefix}{value}"], index + 1
+        if index + 1 < len(tokens) and not tokens[index + 1].startswith("-"):
+            return [self.new, self.prefix + tokens[index + 1]], index + 2
+        return [self.new, self.prefix], index + 1
+
 
 @dataclass(frozen=True)
 class FlagJoin:
@@ -538,8 +563,8 @@ MODEL_MOVED_LEAVES: tuple[tuple[str, ...], ...] = (
     ("eval", "personas", "discover"), ("eval", "questions", "analyze"),
     ("eval", "questions", "generate"), ("eval", "questions", "review"),
     ("eval", "score", "panel"), ("eval", "triggers", "generate"), ("evaluate",),
-    ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"), ("skill", "novelty", "probe"),
-    ("skill", "routing"), ("skill", "shorten"), ("skill", "sensitivity"),
+    ("content", "novelty", "analyze"), ("content", "novelty", "atoms"), ("content", "novelty", "probe"),
+    ("skill", "routing"), ("content", "shorten"), ("skill", "sensitivity"),
     ("subjects", "run"), ("tools", "preference"),
 )
 
@@ -560,18 +585,18 @@ FLAG_JOINS: tuple[FlagJoin, ...] = (
     FlagJoin("--provider", "--model", "--model", leaves=MODEL_MOVED_LEAVES),
     FlagJoin("--judge-provider", "--judge-model", "--judge", leaves=JUDGE_MOVED_LEAVES),
     FlagJoin("--extract-provider", "--extract-model", "--extract-model", leaves=(
-        ("catalog", "novelty"), ("skill", "novelty", "analyze"), ("skill", "novelty", "probe"),
+        ("catalog", "novelty"), ("content", "novelty", "analyze"), ("content", "novelty", "probe"),
     )),
 )
 
 
 # Leaves that take `--out-dir`; `--output-dir` moves to it on each.
 OUT_DIR_LEAVES: tuple[tuple[str, ...], ...] = (
-    ("agent", "run"), ("arms", "matrix-run"), ("benchmark", "batch"), ("benchmark", "preflight"),
+    ("agent", "run"), ("arms", "matrix-run"), ("arms", "run"), ("benchmark", "batch"), ("benchmark", "preflight"),
     ("benchmark", "run"), ("catalog", "eval"), ("catalog", "novelty"), ("dashboard", "generate"),
     ("data", "export"), ("data", "import", "docling"), ("eval", "check"), ("eval", "tasks", "generate"),
     ("evaluate",), ("explore", "run"), ("repo", "reach"), ("repo", "run"), ("repo", "skill-reach"),
-    ("skill", "novelty", "analyze"), ("skill", "novelty", "retest"), ("subjects", "run"), ("tasks", "run"),
+    ("content", "novelty", "analyze"), ("content", "novelty", "retest"), ("subjects", "run"), ("tasks", "run"),
 )
 
 # Leaves where `--out` names a directory (it moves to `--out-dir` below); `--out` is a file on every other leaf.
@@ -593,9 +618,9 @@ OUT_FILE_LEAVES: tuple[tuple[str, ...], ...] = (
     ("eval", "score", "reference"), ("eval", "skill-coverage"), ("eval", "triggers", "generate"), ("explore", "run"),
     ("repo", "budget"), ("repo", "hits", "sheet"), ("repo", "inspect"), ("repo", "scan"), ("repo", "security"),
     ("report", "eval"), ("report", "generate"), ("report", "model-compare"), ("report", "opportunities"),
-    ("report", "summary"), ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"),
-    ("skill", "novelty", "ground"), ("skill", "novelty", "items"), ("skill", "novelty", "probe"),
-    ("skill", "novelty", "view"), ("skill", "routing"), ("skill", "sensitivity"), ("skill", "shorten"),
+    ("report", "summary"), ("content", "novelty", "analyze"), ("content", "novelty", "atoms"),
+    ("content", "novelty", "ground"), ("content", "novelty", "items"), ("content", "novelty", "probe"),
+    ("content", "novelty", "view"), ("skill", "routing"), ("skill", "sensitivity"), ("content", "shorten"),
     ("subjects", "evidence"), ("subjects", "run"), ("tasks", "run"), ("tools", "preference"),
 )
 
@@ -613,8 +638,8 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
         ("eval", "score", "panel"), ("eval", "score", "pointwise"), ("eval", "score", "reference"),
         ("report", "generate"),
     )),
-    # The view file of `skill novelty analyze` is a render format, as `skill novelty view --format` is.
-    FlagMove("--view-format", "--format", leaves=(("skill", "novelty", "analyze"),)),
+    # The view file of `content novelty analyze` is a render format, as `content novelty view --format` is.
+    FlagMove("--view-format", "--format", leaves=(("content", "novelty", "analyze"),)),
     # `--out` names a file everywhere else, so the directory leaves move on their own.
     FlagMove("--out", "--out-dir", leaves=OUT_AS_DIR_LEAVES),
     # Tokens concept (F1b): `--max-tokens` was retrieval on four leaves and the output ceiling on eleven.
@@ -623,13 +648,13 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     )),
     FlagMove("--max-tokens", "--max-output-tokens", leaves=(
         ("arms", "run"), ("arms", "matrix-run"), ("subjects", "run"), ("tools", "preference"),
-        ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"),
-        ("skill", "novelty", "probe"), ("skill", "shorten"),
+        ("content", "novelty", "analyze"), ("content", "novelty", "atoms"),
+        ("content", "novelty", "probe"), ("content", "shorten"),
         ("skill", "routing"), ("skill", "sensitivity"), ("catalog", "routing"), ("catalog", "novelty"),
     )),
     FlagMove("--budgets", "--token-budgets", leaves=(
-        ("skill", "novelty", "analyze"), ("skill", "novelty", "atoms"),
-        ("skill", "novelty", "probe"), ("skill", "shorten"), ("catalog", "novelty"),
+        ("content", "novelty", "analyze"), ("content", "novelty", "atoms"),
+        ("content", "novelty", "probe"), ("content", "shorten"), ("catalog", "novelty"),
     )),
     # Reps concept (F1b): each old spelling counted the same thing on its one leaf, so the move
     # is limited to that leaf (elsewhere the hint would name a flag the command does not take).
@@ -669,7 +694,7 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     # Dry-run concept (F1b): estimate, make no paid call. `subjects run --work-dry-run` is not moved:
     # it gates only executable-task agents, so it has no matching canonical meaning (see the allowlist).
     FlagMove("--estimate-only", "--dry-run", leaves=(
-        ("catalog", "routing"), ("skill", "routing"), ("skill", "novelty", "analyze"),
+        ("catalog", "routing"), ("skill", "routing"), ("content", "novelty", "analyze"),
     )),
     # Timeout concept (F1b): the phase is a prefix of the value. A bare SEC on `repo run` stays the agent run.
     FlagMove("--build-timeout", "--timeout", leaves=(("repo", "run"), ("eval", "check")), prefix="build="),

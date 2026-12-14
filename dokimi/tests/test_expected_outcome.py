@@ -11,12 +11,13 @@ clarifying question refuses such a record before any judge call.
 from __future__ import annotations
 
 import json
-import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from tests.panel_llm import with_usage
+from dokimi.eval.grader import GraderUsage
 from dokimi.artifacts import ArtifactValidationError, validate_artifact
 from dokimi.eval.ask_outcome import (
     ASK, ANSWER, ASK_JUDGE_PROMPT, ASK_JUDGE_PROMPT_SHA256, AskOutcomeError, outcome_fields, outcome_of,
@@ -70,17 +71,12 @@ class _FakeLLM:
 def _judge(reply):
     judge = Judge.__new__(Judge)
     judge.llm = _FakeLLM(reply)
-    from dokimi.spend import Spend
-
-    judge._spend = Spend()
     judge.temperature = judge.seed = judge.unsupported_seed = None
     judge.prompt_template = None
     judge.model, judge.provider = "fake-judge", "openai"
     judge.run_metadata, judge.answers_method_version, judge.judge_placeholder = {}, 2, False
     judge.prompt_sha256 = JUDGE_PROMPT_SHA256
-    judge._usage_lock, judge._redrawn_judgements = threading.Lock(), 0
-    judge._resolved_models = set()
-    judge._accumulate_usage = lambda usage: None
+    judge.usage = GraderUsage()
     return judge
 
 
@@ -174,7 +170,7 @@ def test_record_refuses_an_unknown_outcome():
         record(_answers_record("q1", "How?", "refuse"))
 
 
-# ── the answerer and the arms question record write it ───────────────────
+# ── answers generate and the arms question record write it ───────────────────
 
 def test_question_record_writes_ask_and_leaves_answer_records_alone():
     asked = question_record("lib", {"expected_outcome": "ask"}, "q1", "How?", None, {}, grounded_from_topics=False)
@@ -183,34 +179,25 @@ def test_question_record_writes_ask_and_leaves_answer_records_alone():
     assert "expected_outcome" not in plain
 
 
-def test_answerer_pair_carries_the_outcome_of_its_question():
-    from dokimi.eval.answerer import Answerer
+def test_answers_generate_preserves_the_outcome_when_only_context_succeeded(tmp_path, monkeypatch):
+    from dokimi.commands import answers
+    from tests.answers_command_helpers import _args, _stub_generate
 
-    answerer = Answerer.__new__(Answerer)
-    answerer.mcp_client = None
-    answerer.model, answerer.provider = "m", "openai"
-    answerer._generate_without_docs = lambda question, verbatim=False: {"answer": "x", "token_usage": {}}
-    pair = answerer._generate_answer_pair("lib", "lib/id", {"question": ASK_QUESTION, "id": "q1",
-                                                           "expected_outcome": "ask"}, 100)
-    assert pair["expected_outcome"] == "ask"
-    plain = answerer._generate_answer_pair("lib", "lib/id", {"question": ASK_QUESTION, "id": "q1"}, 100)
-    assert "expected_outcome" not in plain
+    _stub_generate(monkeypatch, tmp_path, questions=[{"question": ASK_QUESTION, "id": "k1", "expected_outcome": "ask"}])
 
+    def call(**kwargs):  # the baseline is asked first, then the docs arm
+        if "Relevant context" not in kwargs["prompt"]:
+            raise RuntimeError("baseline unavailable")
+        return REPLY, {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
 
-def test_answerer_preserves_the_outcome_when_only_context_succeeded():
-    from dokimi.eval.answerer import Answerer
-
-    answerer = Answerer.__new__(Answerer)
-    answerer.mcp_client = object()
-    answerer._retrieve_docs = MagicMock(return_value=([{"snippet": "s"}], {}))
-    answerer._generate_with_docs = MagicMock(return_value={"answer": REPLY})
-    answerer._generate_without_docs = MagicMock(side_effect=RuntimeError("baseline unavailable"))
-    [pair] = answerer.generate_answers("lib", "lib/id", [{"question": ASK_QUESTION, "id": "k1",
-                                                         "expected_outcome": "ask"}])
-    assert pair["expected_outcome"] == "ask"
-    assert pair["with_docs"]["answer"] == REPLY
-    assert pair["without_docs"] is None
-    assert pair["error"] == "baseline unavailable"
+    monkeypatch.setattr(arm_runner_module, "llm_call_with_usage", call)
+    out = tmp_path / "answers.json"
+    answers.cmd_answers_generate(_args(output=str(out)))
+    [row] = json.loads(out.read_text(encoding="utf-8"))["answers"]
+    assert row["expected_outcome"] == "ask"
+    assert row["with_docs"]["answer"] == REPLY
+    assert row["without_docs"] is None
+    assert "baseline unavailable" in row["error"]
 
 
 # ── Judge: the rubric is routed on the record's outcome ──────────────────
@@ -300,7 +287,7 @@ def _panel(monkeypatch, reply):
         prompts.append(text)
         return reply
 
-    monkeypatch.setattr(panel_mod, "llm_call", fake_llm_call)
+    monkeypatch.setattr(panel_mod, "llm_call_with_usage", with_usage(fake_llm_call))
     panel = JudgePanel(judges=[JudgeConfig(role="technical_expert", model="m", provider="openai")])
     return panel, prompts
 

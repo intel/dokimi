@@ -38,12 +38,14 @@ def test_a_scan_with_no_guidance_file_reports_its_warnings_in_summary_and_annota
     assert doc["data"]["warnings"] == warnings
     assert doc["subjects"] == [{"subject": "scan-warnings-repro", "verdict": None, "findings": [
         {"level": "warn", "code": "scan-warning", "message": warnings[0], "file": MANIFEST, "line": None},
-        {"level": "warn", "code": "scan-warning", "message": warnings[1], "file": None, "line": None}]}]
+        {"level": "warn", "code": "scan-warning", "message": warnings[1], "file": None, "line": None},
+        {"level": "info", "code": "settings", "message": "settings: none (defaults)", "file": MANIFEST, "line": None}]}]
     report = _report(tmp_path, doc)
     md = render(report, "markdown")
     assert "| repo scan |" in md and "| scan-warnings-repro | repo scan | warn | " + MANIFEST + " | scan-warning |" in md
     assert "| scan-warnings-repro | repo scan | warn | — | scan-warning | no guidance file to scan |" in md
-    assert render(report, "annotations").splitlines() == [
+    annotations = render(report, "annotations").splitlines()
+    assert [line for line in annotations if not line.startswith("::notice")] == [  # the settings notice is no warning
         f"::warning file={MANIFEST},title=repo scan scan-warning::scan-warnings-repro: {warnings[0]}",
         f"::warning title=repo scan scan-warning::scan-warnings-repro: {warnings[1]}"]
 
@@ -53,8 +55,10 @@ def test_a_settings_error_is_at_scan_toml_and_not_under_the_guidance_file(tmp_pa
                                             ".dokimi/scan.toml": 'gitignore = "ignore"\n'})
     by_subject = {s["subject"]: s["findings"] for s in doc["subjects"]}
     assert [f["code"] for f in by_subject["AGENTS.md"]] == []
-    finding, note = by_subject["scan-warnings-repro"]  # README.md, named and not scanned: the note of #1731
+    finding, note, settings = by_subject["scan-warnings-repro"]  # README.md, named and not scanned: the note of #1731
     assert (note["code"], note["file"]) == ("referenced-unscanned", MANIFEST)
+    assert (settings["code"], settings["file"], settings["message"]) == (
+        "settings", ".dokimi/scan.toml", "settings: .dokimi/scan.toml (not applied: 1 error)")
     assert (finding["file"], finding["message"]) == (".dokimi/scan.toml", ".dokimi/scan.toml: unknown key(s) gitignore")
     assert "::warning file=.dokimi/scan.toml,title=repo scan scan-warning::" in render(_report(tmp_path, doc), "annotations")
     assert list(by_subject) == ["AGENTS.md", "scan-warnings-repro"]
@@ -119,7 +123,7 @@ def test_an_unreadable_build_file_has_its_warning_at_that_file(tmp_path, capsys)
 
 def test_the_warning_file_comes_from_the_settings_and_the_manifest_the_payload_names():
     def files(payload, **kw):
-        return [f["file"] for f in scan_subjects(payload, **kw)[-1]["findings"]]
+        return [f["file"] for f in scan_subjects(payload, **kw)[-1]["findings"] if f["code"] == "scan-warning"]
 
     settings = {"source": ".dokimi/scan.toml", "errors": ["bad key"]}
     warnings = ["bad key", "guidance glob matches no file: x"]

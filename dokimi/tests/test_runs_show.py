@@ -30,6 +30,7 @@ CONTENTS = {
     "release_check_spec.v1": {"retirements": 0, "listings": 1, "pages": 1},
     "release_check.v1": {"items": 6},
     "ai_ready_scorecard.v1": {"actions": 12, "fixes": 12},
+    "findings.v1": {"findings": 1},
     "explore_runs.v1": {"tasks": 1, "arms": 2, "results": 2},
     "guidance_reach.v1": {"files": 5, "scenarios": 5, "records": 25},
     "skill_discovery.v1": {"cases": 4, "scenarios": 1, "records": 4},
@@ -64,8 +65,8 @@ CONTENTS = {
     "catalog_eval.v1": {"skills": 1, "problems": 0},
     "need_graph.v1": {"nodes": 3, "edges": 1},
     "task_inspect.v1": {"items": 4},
-    "dokimi_config.v1": {"subjects": 2, "shared": 1},
     "delivery.v1": {"required": 2, "observations": 2},
+    "task_journal.v1": {"data.tasks": 1, "data.harnesses": 2},
     "task_runs.v1": {"tasks": 6, "harnesses": 2, "results": 24},
     "agent_run.v1": {"sessions": 1, "usage": 1},
     "tool_preference.v1": {"items": 16, "results": 16},
@@ -85,6 +86,7 @@ CONTENTS = {
     "docs_run.v1": {"docs": 2},
     "dashboard.v1": {"products": 1},
     "baseline_manifest.v1": {"baselines": 2},
+    "memory_probe.v1": {"trials": 1},
     "opportunities.v1": {"inputs": 1, "items": 1},
 }
 
@@ -127,6 +129,12 @@ def _fails(monkeypatch, capsys, *argv: str) -> str:
 def test_every_count_is_a_top_level_list_of_the_kinds_schema(kind):
     schema = json.loads((SCHEMA_DIR / f"{SCHEMA_VERSIONS[kind]}.json").read_text("utf-8"))
     for key in kinds.FIELDS[kind].counts:
+        if kind == "task_journal":
+            # Each receipt type declares its own data object in one of the schema's alternatives.
+            parent, field = key.split(".")
+            assert any(case["properties"][parent]["properties"].get(field, {}).get("type") == "object"
+                       for case in schema["oneOf"]), key
+            continue
         declared = schema["properties"][key].get("type")
         assert declared == "array" or "array" in (declared or []), (kind, key)
 

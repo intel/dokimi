@@ -18,6 +18,7 @@ from dokimi.eval.binary_stats import mcnemar_test
 from dokimi.eval.sign_flip import sign_flip_p
 from dokimi.repos import compare as compare_mod
 from dokimi.repos.compare import CompareError, compare, format_compare, parse_selector
+from dokimi.repos.report import summarize
 from repo_eval_fixture import cli_parser
 from tests.cli_refusal import refusal
 
@@ -971,3 +972,13 @@ def test_the_printed_statistics_stay_rounded_and_full_precision_is_opt_in():
     assert plain["delta"]["mean"] == round(sum(deltas) / 3, 4)
     assert exact["delta"]["mean"] == sum(deltas) / 3
     assert plain["p"] == round(exact["p"], 6)
+
+
+@pytest.mark.parametrize(("wins", "n", "rate", "ci95"), [(10, 10, 1.0, (0.7225, 1.0)), (0, 10, 0.0, (0.0, 0.2775)),
+                                                       (1, 3, 0.3333, (0.0615, 0.7923))])
+def test_a_report_gate_row_has_the_shared_wilson_interval(tmp_path, wins, n, rate, ci95):
+    # a row always has a cell, so n = 0 does not reach it
+    for rep in range(n):
+        _cell(tmp_path / "b1", "t", "guidance:raw", rep, success=rep < wins)
+    row = summarize(tmp_path / "b1")["rows"][0]
+    assert (row["successes"], row["success_rate"], row["ci95"]) == (wins, rate, ci95)

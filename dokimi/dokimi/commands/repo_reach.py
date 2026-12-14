@@ -9,6 +9,7 @@ The tree and manifest helpers stay in repo.py, which hands them in, so this modu
 from __future__ import annotations
 
 import argparse
+import contextlib
 import functools
 import json
 import sys
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from dokimi import cli_flags
-from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INFRA, EXIT_USAGE
 from dokimi.files import InputError
 from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 
@@ -27,6 +28,7 @@ _PROBE_ONLY = {"only": None, "salt": None, "work_dir": None, "keep": False, "bin
                "timeout": None, "out": None, "reps": None, "approve_external_imports": False,
                "confirm_surprises": False}
 _PROBE_DEFAULTS = {"scenarios": "root,cwd,read", "max_turns": 4, "budget": 0.10, "timeout": 300, "reps": 1}
+REACH_KIND = "repo reach"  # the cli_output.v1 kind of this leaf
 
 
 def _reach_entry(args: argparse.Namespace, *, open_tree: Callable, load_manifest: Callable) -> None:
@@ -91,14 +93,97 @@ def _reach_from_saved(args: argparse.Namespace, open_tree: Callable, load_manife
             check_saved_guidance(reach, profile.guidance)
     except (SourceError, ManifestError, ReachError) as exc:
         _refuse_tree_read(exc)
-    if args.format == "receipt":
-        _print_receipt(tree, profile, reach, Path(args.from_file).parent)
-        print(f"wrote {_receipt_path(args.from_file)}", file=sys.stderr)
+    from dokimi import cli_output
+
+    def show() -> None:
+        if args.format == "receipt":
+            _print_receipt(tree, profile, reach, Path(args.from_file).parent, print_body=not args.json)
+            print(f"wrote {_receipt_path(args.from_file)}", file=sys.stderr)
+        else:
+            print(format_matrix(reach))
+            _print_findings(reach.get("findings", []))  # as saved: the tree may have changed since the probe
+
+    if args.json:  # no harness runs, so the document costs nothing
+        try:
+            with cli_output.quiet_stdout():
+                show()
+        except OSError as exc:
+            if args.format != "receipt":
+                raise
+            _emit_write_failure(reach, {}, _receipt_path(args.from_file), exc, exit_code=EXIT_FAILURE)
+        reason = _emit_reach(reach, _receipt_paths(args, Path(args.from_file).parent))
     else:
-        print(format_matrix(reach))
-        _print_findings(reach.get("findings", []))  # as saved: the tree may have changed since the probe
-    if any(s["error"] for s in reach["scenarios"]):
+        show()
+        reason = _scenario_errors(reach)
+    if reason is not None:
         sys.exit(EXIT_FAILURE)
+
+
+def _scenario_errors(payload: dict) -> str | None:
+    """The reason a probe is a failed run: how many of its scenarios errored, None when none did."""
+    errored = sum(1 for s in payload["scenarios"] if s["error"])
+    return f"{errored} scenario(s) errored" if errored else None
+
+
+def _receipt_paths(args: argparse.Namespace, out_dir: Path) -> dict[str, str]:
+    """The receipt file of a --format receipt run, for the document's artifacts; none for the matrix."""
+    return {"receipt": str(out_dir / RECEIPT_NAME)} if args.format == "receipt" else {}
+
+
+def _emit_reach(payload: dict, paths: dict[str, str], cost: dict | None = None) -> str | None:
+    """The cli_output.v1 document of a probe or of --from: the guidance_reach.v1 payload under data, as given (a saved
+    probe keeps its own run_id). A scenario that errored makes the run failed (exit 1); its reason is returned."""
+    from dokimi import cli_output
+
+    reason = _scenario_errors(payload)
+    cli_output.emit_leaf(REACH_KIND, payload,
+                         status="failed" if reason is not None else "complete", reason=reason,
+                         cost=cost, artifacts=paths or None)
+    return reason
+
+
+def _emit_write_failure(payload: dict | None, paths: dict[str, str], path: Path, exc: OSError, *,
+                        exit_code: int, cost: dict | None = None) -> NoReturn:
+    """Keep the run and its accounting in JSON even if an artifact could not be written."""
+    from dokimi import cli_output
+
+    reason = f"cannot write {path}: {exc}"
+    print(f"✗ {reason}", file=sys.stderr)
+    error = cli_output.error_object("infra", reason) if exit_code == EXIT_INFRA else None
+    cli_output.emit_leaf(REACH_KIND, payload, status="failed", reason=reason, error=error,
+                         cost=cost, artifacts=paths or None)
+    sys.exit(exit_code)
+
+
+def _probe_cost(payload: dict | None, preflight: list[float | None]) -> dict:
+    """The spend of a probe: the sign-in preflight call, then the summed cost of its scenarios, over every rep (and
+    confirmation rep) of each. One call without a price makes it unpriced: a merged row's cost is the subtotal of its
+    priced reps (merged_row)."""
+    from dokimi import cli_output
+
+    rows = payload["scenarios"] if payload is not None else []
+    costs = [*preflight, *(rep.get("cost_usd") for row in rows for rep in (row.get("reps") or [row]))]
+    spent = (payload["summary"]["cost_usd"] if payload is not None else 0.0) or 0.0
+    return cli_output.cost_of(spent_usd=spent + sum(c or 0.0 for c in preflight),
+                              calls=len(costs), priced=None not in costs if costs else None)
+
+
+def _emit_paid_preflight_failure(args: argparse.Namespace, costs: list[float | None], exc: Exception,
+                                 *, input_error: bool) -> None:
+    """A preflight call can incur spend before the command has scenario results."""
+    from dokimi import cli_output
+
+    if not costs:
+        return
+    reason = str(exc)
+    cost = _probe_cost(None, costs)
+    if input_error:
+        doc = cli_output.error_document(REACH_KIND, "input", reason, run_id=cli_output.current_run_id(),
+                                        reason=reason, cost=cost)
+        doc["next"] = cli_output.input_help_steps(cli_output.input_help_argv(args))
+        cli_output.emit(doc)
+    else:
+        cli_output.emit_leaf(REACH_KIND, None, status="failed", reason=reason, cost=cost)
 
 
 def _tree_read_exit_code(exc: Exception) -> int:
@@ -177,7 +262,6 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
     from dokimi.repos import RepoSource, SourceError
     from dokimi.repos.harness_profile import ProfileError, load_profile
     from dokimi.repos.login_carry import LoginError, with_login
-    from dokimi.repos.sign_in import NotSignedIn
     from dokimi.repos.reach import ReachError, check_flags, check_kinds, check_shadow, run_reach, save_reach
     from dokimi.repos.reach_held import OptionError, check_options
     from dokimi.repos.reach_reps import CONFIRM_REPS
@@ -206,31 +290,90 @@ def cmd_repo_reach(args: argparse.Namespace, open_tree: Callable, load_manifest:
         print(f"{len(files)} guidance files, {planned_count} scenarios{reps}{more}, {cap}", file=sys.stderr)
     out_dir = Path(args.out or "reach-out")
     _refuse_receipt_over_probe(args, out_dir)
-    try:  # the harness runs, or with --dry-run every check before the first: a runtime failure
-        payload = run_reach(
-            tree=tree, manifest=manifest, profile=profile, model=args.model, out_dir=out_dir,
-            bin_path=args.bin, work_dir=Path(args.work_dir) if args.work_dir else None, kinds=kinds,
-            only=only, salt=args.salt, max_turns=args.max_turns, budget_usd=args.budget,
-            timeout_s=args.timeout, keep=args.keep, dry_run=args.dry_run, reps=args.reps,
-            approve_external_imports=args.approve_external_imports, confirm_surprises=args.confirm_surprises,
-        )
-    except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no scenario run
-        raise InputError(str(exc)) from exc
-    except (SourceError, ProfileError, ReachError) as exc:  # ProfileError: --bin cannot run its version command
-        print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(EXIT_FAILURE)
+    from dokimi import cli_output
+
+    preflight_costs: list[float | None] = []  # the sign-in preflight is a paid call too
+    call_costs: list[float | None] = []  # each scenario rep, for a run that fails before its payload
+    payload = _run_paid(args, out_dir, preflight_costs, call_costs, lambda: run_reach(
+        tree=tree, manifest=manifest, profile=profile, model=args.model, out_dir=out_dir,
+        bin_path=args.bin, work_dir=Path(args.work_dir) if args.work_dir else None, kinds=kinds,
+        only=only, salt=args.salt, max_turns=args.max_turns, budget_usd=args.budget,
+        timeout_s=args.timeout, keep=args.keep, dry_run=args.dry_run, reps=args.reps,
+        approve_external_imports=args.approve_external_imports, confirm_surprises=args.confirm_surprises,
+        on_preflight_cost=preflight_costs.append if args.json else None,
+        on_call_cost=call_costs.append if args.json else None,
+    ))
     if args.dry_run:
-        print(json.dumps(payload, indent=2))
+        if args.json:  # the plan under data; no model was called
+            cli_output.emit_estimate(REACH_KIND, payload, cap_usd=None)
+        else:
+            print(json.dumps(payload, indent=2))
         return
     payload["findings"] = _findings(tree, profile, payload)
-    path = save_reach(payload, out_dir)
-    _print_reach_output(tree, profile, payload, out_dir, path, receipt=args.format == "receipt")
-    if any(s["error"] for s in payload["scenarios"]):
+    if args.json:
+        reason = _publish_probe_json(args, tree, profile, payload, out_dir, preflight_costs)
+    else:
+        path = save_reach(payload, out_dir)
+        _print_reach_output(tree, profile, payload, out_dir, path, receipt=args.format == "receipt")
+        reason = _scenario_errors(payload)
+    if reason is not None:
         sys.exit(EXIT_FAILURE)
+
+
+def _run_paid(args: argparse.Namespace, out_dir: Path, preflight_costs: list[float | None],
+              call_costs: list[float | None], run: Callable[[], dict]) -> dict:
+    """Run the probe (or, with --dry-run, every check before its first call); a failure after a paid call keeps the
+    calls made in the --json document."""
+    from dokimi import cli_output
+    from dokimi.repos import SourceError
+    from dokimi.repos.harness_profile import ProfileError
+    from dokimi.repos.reach import ReachError
+    from dokimi.repos.sign_in import NotSignedIn
+
+    try:
+        with cli_output.quiet_stdout() if args.json else contextlib.nullcontext():
+            return run()
+    except NotSignedIn as exc:  # the sign-in preflight: a missing credential, exit 2, no scenario run
+        _emit_paid_preflight_failure(args, preflight_costs, exc, input_error=True)
+        raise InputError(str(exc)) from exc
+    except (SourceError, ProfileError, ReachError) as exc:  # ProfileError: --bin cannot run its version command
+        _emit_paid_preflight_failure(args, [*preflight_costs, *call_costs], exc, input_error=False)
+        print(f"✗ {exc}", file=sys.stderr)
+        sys.exit(EXIT_FAILURE)
+    except OSError as exc:  # a trace write after paid calls: still exit 5, with the calls made
+        if not (preflight_costs or call_costs):
+            raise
+        _emit_write_failure(None, {}, Path(exc.filename or out_dir), exc, exit_code=EXIT_INFRA,
+                            cost=_probe_cost(None, [*preflight_costs, *call_costs]))
+
+
+def _publish_probe_json(args: argparse.Namespace, tree, profile, payload: dict, out_dir: Path,
+                         preflight_costs: list[float | None]) -> str | None:
+    from dokimi import artifacts, cli_output
+    from dokimi.repos.reach import save_reach
+
+    data = artifacts.stamp("guidance_reach", payload)
+    cost = _probe_cost(payload, preflight_costs)
+    try:
+        path = save_reach(payload, out_dir)
+    except OSError as exc:
+        _emit_write_failure(data, {}, out_dir / "reach.json", exc, exit_code=EXIT_INFRA, cost=cost)
+    paths = {"out": str(path)}
+    if args.format == "receipt":
+        try:
+            _print_receipt(tree, profile, payload, out_dir, print_body=False)
+        except OSError as exc:
+            _emit_write_failure(data, paths, out_dir / RECEIPT_NAME, exc, exit_code=EXIT_FAILURE, cost=cost)
+        print(f"wrote {path}", file=sys.stderr)
+        paths.update(_receipt_paths(args, out_dir))
+    else:
+        with cli_output.quiet_stdout():
+            _print_reach_output(tree, profile, payload, out_dir, path, receipt=False)
+    return _emit_reach(data, paths, cost)
 
 
 def _print_reach_output(tree, profile, payload: dict, out_dir: Path, path: Path, receipt: bool) -> None:
-    """The matrix on stdout; with ``receipt``, the effective-instructions receipt on stdout and the note on stderr."""
+    """Print the matrix or the saved receipt in text mode."""
     from dokimi.repos.reach import format_matrix
 
     if receipt:
@@ -287,7 +430,7 @@ def _receipt_would_overwrite(probe: Path, receipt: Path) -> bool:
         raise ReachError(f"cannot resolve {receipt}: {exc}") from exc
 
 
-def _print_receipt(tree, profile, payload: dict, out_dir: Path) -> None:
+def _print_receipt(tree, profile, payload: dict, out_dir: Path, *, print_body: bool = True) -> None:
     """The effective-instructions receipt of a probe: budget's start-up chain, reach's observed states."""
     from dokimi.artifacts import save_artifact
     from dokimi.repos.budget import budget
@@ -299,9 +442,12 @@ def _print_receipt(tree, profile, payload: dict, out_dir: Path) -> None:
     try:  # a directory that is not writable, or one already named effective_instructions.json: a runtime failure
         written = save_artifact("effective_instructions", receipt, out_dir / RECEIPT_NAME)
     except OSError as exc:
+        if not print_body:
+            raise
         print(f"✗ cannot write {out_dir / RECEIPT_NAME}: {exc}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
-    print(json.dumps(written, indent=2))
+    if print_body:
+        print(json.dumps(written, indent=2))
 
 
 def add_reach_parser(repo_sub, positive_int, source_help: str, cache_help: str, open_tree: Callable,
@@ -368,6 +514,10 @@ def add_reach_parser(repo_sub, positive_int, source_help: str, cache_help: str, 
     reach_p.add_argument("--dry-run", action="store_true", dest="dry_run",
                          help="Print the files and the exact argv of every scenario; run no harness. It makes the "
                          "checks a run makes before its first harness call, so it builds the workspace and removes it")
+    cli_flags.add(reach_p, "output", "--json", action="store_true",
+                  help="Print cli_output.v1 on stdout (the guidance_reach.v1 payload under data; the plan under data "
+                  "for --dry-run; the receipt file under artifacts with --format receipt)")
     reach_p.add_argument("--cache-dir", default=None, dest="cache_dir", help=cache_help)
     add_preflight_flag(reach_p)
-    reach_p.set_defaults(func=functools.partial(_reach_entry, open_tree=open_tree, load_manifest=load_manifest))
+    reach_p.set_defaults(func=functools.partial(_reach_entry, open_tree=open_tree, load_manifest=load_manifest),
+                         emits_cli_output=True, cli_kind=REACH_KIND)

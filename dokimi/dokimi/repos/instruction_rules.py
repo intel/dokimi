@@ -33,6 +33,7 @@ class Rule:
     nested: tuple[str, str] | None = None  # (scope, activation) when the file is below the root
     notes: tuple[str, ...] = ()
     globs: tuple[str, ...] = ()  # the files the rule matches, as manifest globs; none for a local-private rule
+    skill_reference: bool = False  # the file belongs to the skill whose SKILL.md is above it; its directory is that skill's
 
 
 @dataclass
@@ -75,6 +76,15 @@ def _parent(p: str) -> str:
     return posixpath.dirname(p) or "."
 
 
+def _ancestors(p: str) -> list[str]:
+    """The directories above ``p``, the closest first."""
+    out = []
+    while "/" in p:
+        p = p.rsplit("/", 1)[0]
+        out.append(p)
+    return out
+
+
 def _nested_cursor_rule(p: str) -> bool:
     """A ``<dir>/.cursor/rules/*.mdc`` below the root; one under the root ``.cursor/rules/`` is the root rule's."""
     return not p.startswith(".cursor/rules/") and re.match(r"^.+/\.cursor/rules/.+\.mdc$", p) is not None
@@ -90,6 +100,29 @@ def _roo_mode(p: str) -> str:
     if p.startswith(".roo/rules-"):
         return p.split("/")[1].removeprefix("rules-")
     return re.sub(r"\.(md|txt)$", "", p.removeprefix(".roorules-"))
+
+
+_SKILL_FILE = r"(?!(SKILL|CLAUDE\.local)\.md$)[^/]+\.md$"  # a Markdown file that is no SKILL.md (the skill rules match that) and no CLAUDE.local.md (local-private)
+_SKILL_FILE_NOTES = ("a file of a skill other than its SKILL.md: read when SKILL.md sends the agent to it",)
+
+
+def _claude_skill_file(p: str) -> bool:
+    return re.match(r"^\.claude/skills/(.+/)?" + _SKILL_FILE, p) is not None
+
+
+def _codex_skill_file(p: str) -> bool:
+    return re.match(r"^\.(codex|agents)/skills/(.+/)?" + _SKILL_FILE, p) is not None
+
+
+def is_skill_file(path: str) -> bool:
+    """A ``*.md`` below a skills directory other than a ``SKILL.md``: a reference file of the skill, counted under it."""
+    return _claude_skill_file(path) or _codex_skill_file(path)
+
+
+def is_skill_reference(record: dict[str, Any]) -> bool:
+    """An instruction record (as :meth:`Instruction.to_dict` gives it) made by a skill-reference rule for a file of a
+    skill, not by another rule that matches the same path (an ``AGENTS.md`` below the skill keeps its own record)."""
+    return bool(record["directory"]) and record["scope"] == "capability" and is_skill_file(record["path"])
 
 
 RULES: tuple[Rule, ...] = (
@@ -108,6 +141,13 @@ RULES: tuple[Rule, ...] = (
          notes=("activation depends on the rule's frontmatter",), globs=(".claude/rules/**/*.md",)),
     Rule(_under(".claude/skills/", r"(^|/)SKILL\.md$"), ("claude-code",), "capability", "on-demand",
          directory=_parent, globs=(".claude/skills/**/SKILL.md",)),
+    Rule(lambda p: re.match(r"^\.(codex|agents)/skills/(.+/)?SKILL\.md$", p) is not None, ("codex",),
+         "capability", "on-demand", directory=_parent,
+         globs=(".codex/skills/**/SKILL.md", ".agents/skills/**/SKILL.md")),
+    Rule(_claude_skill_file, ("claude-code",), "capability", "on-demand", notes=_SKILL_FILE_NOTES,
+         globs=(".claude/skills/**/?*.md",), skill_reference=True),
+    Rule(_codex_skill_file, ("codex",), "capability", "on-demand", notes=_SKILL_FILE_NOTES,
+         globs=(".codex/skills/**/?*.md", ".agents/skills/**/?*.md"), skill_reference=True),
     Rule(_named(".github/copilot-instructions.md"), ("github-copilot",), "root", "always",
          globs=(".github/copilot-instructions.md",)),
     Rule(_under(".github/instructions/", r"\.instructions\.md$"), ("github-copilot",), "path-specific",
@@ -160,6 +200,7 @@ def detect_instructions(files: list[str], sizes: dict[str, int] | None = None) -
     out: list[Instruction] = []
     # Claude Code reads AGENTS.md only when the repository has no CLAUDE.md.
     claude_reads_agents = not {"CLAUDE.md", ".claude/CLAUDE.md"} & set(files)
+    skills = {_parent(f) for f in files if posixpath.basename(f) == "SKILL.md" and any(r.match(f) for r in RULES)}
     for path in files:
         for rule in RULES:
             if not rule.match(path):
@@ -169,6 +210,8 @@ def detect_instructions(files: list[str], sizes: dict[str, int] | None = None) -
             item = Instruction(path, list(rule.harnesses), scope, activation, directory=rule.directory(path),
                                mode=rule.mode(path), legacy=rule.legacy, local_private=rule.local_private,
                                notes=list(rule.notes))
+            if rule.skill_reference:
+                item.directory = next((d for d in _ancestors(path) if d in skills), None)
             if path == "AGENTS.md" and claude_reads_agents:
                 item.harnesses.append("claude-code")
             size = (sizes or {}).get(path)

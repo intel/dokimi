@@ -63,14 +63,14 @@ def test_probe_and_shorten_hand_the_answer_key_checks_a_parsed_record(tmp_path, 
     atoms = tmp_path / "atoms.json"
     save_atoms([], segment(bundle.text), atoms, extractor="e", cap=None, bundle=bundle.summary())
     (root / "references" / "tuning.md").write_text("Never exceed 128 threads.\n", encoding="utf-8")
-    probe = _parse("skill", "novelty", "probe", "--artifact", f"skill:{root}",
+    probe = _parse("content", "novelty", "probe", "--artifact", f"skill:{root}",
                    "--atoms", str(atoms))
     with pytest.raises(InputError, match="files changed"):
         probe.func(probe)
     assert seen == [AnswerKeyRecord]
 
     seen.clear()
-    shorten = _parse("skill", "shorten", "--artifact", f"skill:{root}", "--atoms", str(atoms),
+    shorten = _parse("content", "shorten", "--artifact", f"skill:{root}", "--atoms", str(atoms),
                      "--lexical-only")
     shorten.func(shorten)
     assert seen == [AnswerKeyRecord]
@@ -92,7 +92,7 @@ def test_atoms_and_shorten_route_the_extractor_override(tmp_path, monkeypatch, r
     monkeypatch.setattr("dokimi.novelty.cost.client", expect_client)
     root = _bundle_skill(tmp_path)
     artifact = f"skill:{root}"
-    argv = ["skill", *command, "--artifact", artifact, "--extract-model", ref]
+    argv = ["content", *command, "--artifact", artifact, "--extract-model", ref]
     if role == "oracle":
         bundle = load_bundle(artifact)
         atoms = tmp_path / "atoms.json"

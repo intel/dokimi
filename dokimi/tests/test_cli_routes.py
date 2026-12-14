@@ -88,6 +88,7 @@ def test_help_lists_each_root_under_its_section():
                 "subjects",
                 "tasks",
                 "agent",
+                "recheck",
                 "explore",
             ),
             loop,
@@ -96,7 +97,7 @@ def test_help_lists_each_root_under_its_section():
             ("delivery", "docs", "catalog", "memory", "release", "repo", "scan", "scorecard", "skill"), subjects
         ),
         **dict.fromkeys(("eval",), evals),
-        **dict.fromkeys(("tools", "trace", "runs", "backends", "data"), data),
+        **dict.fromkeys(("content", "tools", "trace", "runs", "backends", "data"), data),
     }
 
 
@@ -105,6 +106,7 @@ def test_help_lists_each_root_under_its_section():
 PAID_PATHS = {
     ("delivery", "scan"),
     ("evaluate",),
+    ("recheck",),
     ("answers", "generate"),
     ("benchmark", "run"),
     ("benchmark", "batch"),
@@ -117,10 +119,10 @@ PAID_PATHS = {
     ("catalog", "trigger-probe"),
     ("catalog", "routing"),
     ("catalog", "novelty"),
-    ("skill", "novelty", "analyze"),
-    ("skill", "novelty", "atoms"),
-    ("skill", "novelty", "probe"),
-    ("skill", "shorten"),
+    ("content", "novelty", "analyze"),
+    ("content", "novelty", "atoms"),
+    ("content", "novelty", "probe"),
+    ("content", "shorten"),
     ("skill", "routing"),
     ("skill", "sensitivity"),
     ("repo", "reach"),

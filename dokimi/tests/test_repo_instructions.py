@@ -8,11 +8,16 @@ from __future__ import annotations
 from dokimi.repos.instruction_rules import detect_instructions
 
 INSTRUCTION_TABLE = [
+    (".agents/skills/a/SKILL.md", ('codex',), "capability", "on-demand", False),
+    (".agents/skills/g/a/SKILL.md", ('codex',), "capability", "on-demand", False),
+    (".agents/skills/g/a/references/x.md", ('codex',), "capability", "on-demand", False),
     (".claude/CLAUDE.md", ('claude-code',), "root", "always", False),
     (".claude/rules/a.md", ('claude-code',), "unknown", "unknown", False),
     (".claude/skills/x/SKILL.md", ('claude-code',), "capability", "on-demand", False),
+    (".claude/skills/x/reference.md", ('claude-code',), "capability", "on-demand", False),
     (".clinerules", ('cline',), "legacy", "always", True),
     (".clinerules/a.md", ('cline',), "root", "unknown", False),
+    (".codex/skills/b/SKILL.md", ('codex',), "capability", "on-demand", False),
     (".cursor/rules/a.mdc", ('cursor',), "unknown", "unknown", False),
     (".cursorrules", ('cursor', 'cline'), "legacy", "always", True),
     (".github/agents/a.agent.md", ('github-copilot',), "capability", "manual", False),

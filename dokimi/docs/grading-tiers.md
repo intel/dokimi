@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 # Design note: a grading ladder beyond the LLM judge
 
 **Status:** partly implemented. Implemented: `grading` on atoms and probes, check roles
-(`veto`, `sufficient`, `evidence`), the `identifiers` check, `skill novelty ground` (a veto
+(`veto`, `sufficient`, `evidence`), the `identifiers` check, `content novelty ground` (a veto
 from a tool's own `--help`) and the judge-against-checks block of the probe record (see
 [What is implemented](#what-is-implemented)). Proposed only: the `exec` and `source` checks,
 derived answer slots and source drift. The prototype numbers come from
@@ -67,7 +67,7 @@ with the docs, not knowledge of the skill) and is still a model grading free tex
 | Roles: a failed `veto` gives `wrong_other`; a `sufficient` check decides; `evidence` is recorded only; an abstention is never overruled into a pass | `measure.py` `resolve_verdict` |
 | `judge_verdict`, `verdict_source`, `checks` on each checked run; a record-level `checks` block (`checked_runs`, `overruled`, `vetoed`, `judge_passed_vetoed`, `decided`, `judge_agreed`) | `measure.py` `ProbeRun`, `MeasureResult.checks_summary`, `report.py` |
 | `identifiers` check: every identifier the answer names (long options by default, inside `within`) is in `known`; `--no-x` counts when `--x` is known and the check sets `negations: true` or the help lists `--[no-]x`. Two words and an option after a command read as another command, so `and add --x` after it is not checked. `role` and `tier` validated on every check | `dokimi/eval/reference_checks.py` |
-| `skill novelty ground --atoms A --tool "perf report" [--tool ...]`: runs the tool's `--help`, writes an `identifiers` veto with the help's sha256 into the atoms that name the tool. `--header PATH` (glob ok; a directory the glob has to list but cannot is refused, exit 2) and `--shared-lib PATH` with `--prefix cblas_` (repeatable) do the same for a C API: the prefixed names a header declares, and the exported symbols of a shared library (`nm -D --defined-only`), each input pinned by its sha256 | `dokimi/novelty/grounding.py`, `novelty/symbols.py`, `commands/novelty_ground.py` |
+| `content novelty ground --atoms A --tool "perf report" [--tool ...]`: runs the tool's `--help`, writes an `identifiers` veto with the help's sha256 into the atoms that name the tool. `--header PATH` (glob ok; a directory the glob has to list but cannot is refused, exit 2) and `--shared-lib PATH` with `--prefix cblas_` (repeatable) do the same for a C API: the prefixed names a header declares, and the exported symbols of a shared library (`nm -D --defined-only`), each input pinned by its sha256 | `dokimi/novelty/grounding.py`, `novelty/symbols.py`, `commands/novelty_ground.py` |
 | Key verification: the same command writes `meta.key_status` on each checked atom (`verified`, `not_found` with the `missing` names, `unverifiable` when the key names no option, names one only a link context exempts, or one of its checks could not finish) and prints the counts. A `not_found` is a review flag, not an error | `grounding.py` `verify_keys` |
 
 A `--tool` check applies only where the tool's name is followed directly by an option, so a
@@ -90,9 +90,9 @@ operand, or a sentence with `link with`, `link against`, `linking`, `link line`,
 `linked list`, a `hyperlink` or `std::x` is no link context. A called name (`mkl_x(`) is always an API claim.
 
 ```bash
-python cli.py skill novelty ground --atoms atoms.json --tool "perf report" --tool "perf record" --tool-version 6.17
-python cli.py skill novelty ground --atoms atoms.json --header "include/mkl_*.h" --shared-lib libmkl_rt.so --prefix cblas_ --prefix LAPACKE_
-python cli.py skill novelty probe --artifact skill:linux-perf --atoms atoms.json --out probes.json
+python cli.py content novelty ground --atoms atoms.json --tool "perf report" --tool "perf record" --tool-version 6.17
+python cli.py content novelty ground --atoms atoms.json --header "include/mkl_*.h" --shared-lib libmkl_rt.so --prefix cblas_ --prefix LAPACKE_
+python cli.py content novelty probe --artifact skill:linux-perf --atoms atoms.json --out probes.json
 ```
 
 ## Proposed design (the rest)
@@ -331,5 +331,5 @@ false pass, and a narrow rule for `without`, `no` and `if you can't` forms is tr
 
 The three prototype scripts and their outputs are not in the repository. They read the
 study's atoms, probes and probe results and need perf, gcc, binutils, cmake and outbound
-HTTPS. Round 3's perf check is now `skill novelty ground`; the router of round 2 and the
+HTTPS. Round 3's perf check is now `content novelty ground`; the router of round 2 and the
 `source` check are not in the repo.

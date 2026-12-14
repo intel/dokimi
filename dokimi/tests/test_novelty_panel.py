@@ -269,7 +269,7 @@ def test_estimate_only_counts_each_panel_judge_at_the_command(tmp_path, capsys):
                                        encoding="utf-8")
     def estimate(*judges):
         flags = [f for j in judges for f in ("--judge", j)]
-        args = build_parser().parse_args(["skill", "novelty", "analyze", "--artifact",
+        args = build_parser().parse_args(["content", "novelty", "analyze", "--artifact",
                                           f"skill:{tmp_path}", "--dry-run", *flags])
         args.func(args)
         out = json.loads(capsys.readouterr().out)
@@ -286,7 +286,7 @@ def test_estimate_only_refuses_an_unusable_judge(tmp_path):
 
     (tmp_path / "SKILL.md").write_text("---\nname: s\ndescription: d\n---\n\n# S\n\nText.\n",
                                        encoding="utf-8")
-    args = build_parser().parse_args(["skill", "novelty", "analyze", "--artifact",
+    args = build_parser().parse_args(["content", "novelty", "analyze", "--artifact",
                                       f"skill:{tmp_path}", "--dry-run", "--judge", "nope/x"])
     with pytest.raises(InputError, match="PROVIDER/MODEL"):
         args.func(args)
@@ -375,7 +375,7 @@ def test_analyze_refuses_a_panel_member_that_answers_before_any_paid_call(tmp_pa
 
     (tmp_path / "SKILL.md").write_text("---\nname: s\ndescription: d\n---\n\n# S\n\nText.\n",
                                        encoding="utf-8")
-    base = ["skill", "novelty", "analyze", "--artifact", f"skill:{tmp_path}"]
+    base = ["content", "novelty", "analyze", "--artifact", f"skill:{tmp_path}"]
     answer_model, answer_provider = cost.role_models(build_parser().parse_args(base))["answerer"]
     calls: list[str] = []
 
@@ -421,7 +421,7 @@ def test_the_answerer_reaches_the_panel_record_so_the_vendor_warning_shows(
            "--judge", "anthropic/claude-opus-5", "--judge", "openai/gpt-6-luna"]
     for argv in ([["atoms", "--out", str(atoms)], [*run, "--atoms", str(atoms)]] if sub == "probe"
                  else [run]):
-        args = build_parser().parse_args(["skill", "novelty", argv[0], "--artifact", f"skill:{skill}",
+        args = build_parser().parse_args(["content", "novelty", argv[0], "--artifact", f"skill:{skill}",
                                           *argv[1:]])
         args.func(args)
     assert json.loads(out.read_text())["judge_panel"]["same_vendor_as_answerer"] == ["claude-opus-5"]

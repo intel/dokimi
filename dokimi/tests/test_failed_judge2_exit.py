@@ -20,7 +20,7 @@ from dokimi.novelty.judge2 import regrade
 from dokimi.novelty.client import LLMClient
 from dokimi.novelty.measure import MeasureResult, Probe, ProbeRun
 from tests.waiting import poll_until
-from tests.test_failed_call_exit import Unforeseen, _analyze_argv, _probe_argv, _respond, _run
+from tests.failed_call_helpers import Unforeseen, _analyze_argv, _probe_argv, _respond, _run
 
 BROKEN = Unforeseen("the second judge broke")
 RIGHT = "correct_complete"

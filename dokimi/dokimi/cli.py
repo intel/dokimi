@@ -23,6 +23,7 @@ from dokimi.commands import (
     baseline,
     benchmark,
     catalog,
+    content,
     context,
     dashboard,
     data,
@@ -307,13 +308,14 @@ def build_parser() -> argparse.ArgumentParser:
     tasks.register(sub, positive_int, eval_sub)  # tasks; eval tasks list, eval inspect
     catalog.register(sub, positive_int, eval_sub)  # catalog; eval triggers generate; catalog intents
     explore.register(sub, positive_int)         # explore (ExploreBench)
-    skill.register(sub, positive_int)           # skill: novelty, shorten (#94 M2)
+    skill.register(sub, positive_int)           # skill: check, routing, sensitivity
+    content.register(sub, positive_int)         # content: novelty, shorten
     release_check.register(sub)
     scan_choice.register(sub, positive_int)
     scorecard_build.register(sub)
     repo.register(sub, positive_int, eval_sub)  # repo; eval check
     tools.register(sub, positive_int)           # tools (tool-choice probes)
-    memory.register(sub, positive_int)          # memory: lint (#728)
+    memory.register(sub, positive_int)          # memory: lint, brief, diff (#728)
     context.register(sub, positive_int)         # trace: inspect, consistency, prefilter (#94 M2)
     runs.register(sub, positive_int)            # runs (the artifacts under the runs root)
     delivery.register(sub)
@@ -384,7 +386,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     args.judge_provider_named = bool(getattr(args, "judge_provider_named", False)) or any(
         _names_judge_provider(t) for t in raw)
     args.model_named = any(_names_model(t) for t in raw)
-    separate_judge_flags = args.cmd in {"arms", "subjects", "skill", "catalog"}
+    separate_judge_flags = args.cmd in {"arms", "subjects", "skill", "catalog", "content"}
     # A command that reads its answerer from a descriptor (subjects run) resolves the judge itself, once it is loaded.
     _fill_default_judge(parser, args, separate_flags=separate_judge_flags)
     # An explicit --judge-model on a CLI answerer judges on its CLI too, unless --judge-provider names one.
@@ -438,7 +440,7 @@ def _exit_with_document(args: argparse.Namespace, code: str, message: str) -> No
 
     kind = getattr(args, "cli_kind", args.cmd)  # a group leaf names itself, e.g. "runs list"
     doc = cli_output.error_document(kind, code, message, run_id=cli_output.current_run_id(), reason=message)
-    if code == "input":  # the default (#94 F2): the free --help of this leaf names what it accepts
+    if code in ("input", "no_credentials"):  # the default (#94 F2): the free --help of this leaf names what it accepts
         doc["next"] = cli_output.input_help_steps(cli_output.input_help_argv(args))
     cli_output.emit(doc)
     sys.exit(cli_output.EXIT_OF_ERROR[code])
@@ -480,7 +482,8 @@ def main() -> None:
         args.func(args)
     except (InputError, llm_cli.SamplingError) as exc:  # bad input, not a bug: no traceback
         if _emits_cli_output(args) and not cli_output.printed():  # a leaf that printed its own document keeps it
-            _exit_with_document(args, "input", str(exc) or type(exc).__name__)
+            code = exc.error_code if isinstance(exc, InputError) else "input"  # no_credentials for a sign-in
+            _exit_with_document(args, code, str(exc) or type(exc).__name__)
         print(f"Error: {exc}", file=sys.stderr)
         # 2 is the one code for bad input: 1 is the verdict of `eval judge validate` and of the
         # --strict gates, and a malformed file must not read as a failed gate.

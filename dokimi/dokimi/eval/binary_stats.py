@@ -77,8 +77,8 @@ def exact_binomial_two_sided(successes: int, trials: int) -> Optional[float]:
 
 def wilson_interval(
     successes: int, trials: int, confidence: float = PASS_RATE_CI_CONFIDENCE,
-) -> tuple[Optional[float], Optional[float]]:
-    """Wilson score interval for one arm's pass rate, ``(None, None)`` at n = 0.
+) -> tuple[float, float]:
+    """Wilson score interval for one arm's pass rate at 4 places, ``(0.0, 1.0)`` at n = 0.
 
     Wilson rather than the normal approximation because executable suites are
     small and pass rates sit near 0 or 1, where ``p ± z·sqrt(p(1-p)/n)``
@@ -94,9 +94,7 @@ def wilson_interval(
         raise ValueError(f"successes must be in [0, {trials}], got {successes}")
     if not 0.0 < confidence < 1.0:
         raise ValueError(f"confidence must be in (0, 1), got {confidence}")
-    if trials == 0:
-        return None, None
-    lo, hi = wilson(successes / trials, trials, NormalDist().inv_cdf(0.5 + confidence / 2))
+    lo, hi = wilson(successes / trials if trials else 0.0, trials, NormalDist().inv_cdf(0.5 + confidence / 2))
     return round(lo, 4), round(hi, 4)
 
 

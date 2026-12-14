@@ -1,6 +1,7 @@
 ---
 depends_on:
   - dokimi/dokimi/runs/rundir.py
+  - dokimi/dokimi/commands/pipeline_run.py
   - dokimi/dokimi/schemas/run.v1.json
 ---
 <!--
@@ -13,8 +14,9 @@ SPDX-License-Identifier: Apache-2.0
 A run directory keeps one run's record, plan, result and artifacts together, and
 it still holds a result when the run is stopped part way: a signal, Ctrl-C or
 the spend cap ([#94](https://github.com/intel/dokimi/issues/94) §2.3, stage R2).
-The module that writes it is `dokimi/runs/rundir.py`. `subjects run` and
-`tools preference --out-dir` write one (see below); the other command families
+The module that writes it is `dokimi/runs/rundir.py`. `subjects run`, `arms run`,
+`arms matrix-run`, `answers generate`, `tools preference --out-dir`, `repo scan --out-dir`, `evaluate` and `benchmark run|batch` write one
+(see below); the other command families
 move to it one by one in later PRs, each with its `--out-dir` and a run name.
 `runs export` and `runs import` move one to another machine ([runs.md](runs.md#moving-a-run-runs-export-and-runs-import)).
 
@@ -137,6 +139,83 @@ two `suite.tasks` with one name are refused (exit 2), since a plan's cell ids
 are unique. A run-wide failure in an arms cell (a usage limit, no login)
 exits 1, so the run ends `incomplete` by its cells, with no `stop`.
 
+## `arms run` and `arms matrix-run`
+
+`arms run` and `arms matrix-run` run in a run directory: `--out-dir DIR`, else
+`<runs root>/NAME` with `--name NAME`, else `<runs root>/<run_id>`. `--out FILE` and
+`--out-md FILE` also get copies of the comparison (of the rollup, for `matrix-run`) and
+its report once the run has ended; `--out` alone puts the report's copy beside it, as `.md`.
+Before any paid call, the command refuses (exit 2) a directory that is not new or empty or cannot
+be made (a runs root or a parent that is a file, no permission), a bad
+`--name`, `--name` with `--out-dir`, a `--out` and `--out-md` that name one file or are inside
+each other, and a copy that is in a run directory, would hold this run's directory, is a directory
+or has a parent it cannot write (at a symlink: the file it points to). A copy that still cannot be
+written after the run exits 2, and the run stays recorded by its cells.
+
+```text
+results/20261207T101500Z-1a2b3c4d/       arms run
+  run.json, plan.v1.json, result.v1.json
+  arms.v1.json, arms.v1.md               the comparison and its report
+  arms.v1.partial.json                   the answers so far, left by a stop or a crash
+  arms.v1.rep<k>.json, arms.v1.rep<k>.md with --reps N, each repetition
+  arms_reps.v1.json, arms_reps.v1.md     with --reps N, the pooled comparison
+results/oneTBB-matrix/                   arms matrix-run --name oneTBB-matrix
+  run.json, plan.v1.json, result.v1.json
+  cells/<cell>.json, cells/<cell>.md     one arms.v1 per matrix cell
+  matrix-rollup.json, matrix-rollup.md   the rollup
+  plugin-delta-<cell>-to-<cell>.json     per no-plugin/plugin pair, with its report
+```
+
+A planned cell is one arm over the question set, its task the product: arm `<arm>` for
+`arms run` (one cell per rep with `--reps N`), `<matrix cell>/<arm>` for `arms matrix-run`, as in
+`subjects run`. The plan's subjects are the arm specs, each pinned by the digest of the
+content it reads, and what the arms answer under, pinned by its provider, model, harness and
+plugins: for `arms run` one `answerer` subject, for `matrix-run` each matrix cell; its suite is
+the question file. An arm has no verdict of its own, so a
+cell whose arm answered a question is `inconclusive` (its detail `N of M questions answered`),
+and one whose arm answered none, or whose run stopped on a run-wide failure (a usage limit, no
+login), is `infra_error`. A cell is recorded once its `arms.v1` file is saved (the run, a
+repetition, a matrix cell), so a stop in a later one keeps it.
+
+A run-wide failure exits 1 and the run ends `incomplete` by its cells, with no `stop`; so does a
+matrix cell that fails while it runs. Another failure of `arms run` while it answers (a judge
+error, say) exits 1 and ends the run `failed`, with `arms.v1.partial.json` listed when it kept
+answers. `arms matrix-run` makes the directory only
+once every cell is set up, so a cell refused in setup (exit 2) leaves none.
+
+## `answers generate`
+
+`answers generate` runs in a run directory: `--out-dir DIR`, else `<runs root>/NAME` with
+`--name NAME`, else `<runs root>/<run_id>`. `--out FILE` writes the answers file there, as before,
+and makes no run directory; with `--name` or `--out-dir` it is refused (exit 2). Before the doc
+source is built and any paid call, the command refuses (exit 2) a directory that is not new or
+empty or cannot be made, a bad `--name`, and `--name` with `--out-dir`, as `arms run` does.
+
+```text
+results/20261214T101500Z-1a2b3c4d/
+  run.json, plan.v1.json, result.v1.json
+  answers.v1.json                  the answers of both conditions
+  answers.v1.partial.json          the answers so far (arms.v1), left by a stop or a crash
+  answers.v1_ragas.json            with --ragas
+```
+
+A planned cell is one arm over the question set: `baseline` (the `without_docs` answers), and
+`docs` (`with_docs`) unless `--doc-source none`; its model is `PROVIDER/MODEL` of `--model`, its
+task the product. The plan's subjects are the arms (`baseline`, and the docs arm as
+`docs:<doc source>`, pinned by the library it reads, as resolved or given by `--context7-id`, by
+its retrieval settings (`--top-k`, also from the config, `--rerank-threshold`, `--retrieval-tokens`),
+and by the files of a local one) and the `answerer` (provider, model,
+harness); its suite is the question file. An arm has no verdict of its own, so a cell whose arm
+answered a question is `inconclusive`, and one that answered none, or whose run stopped on a
+run-wide failure (a usage limit, no login), is `infra_error`. The cells are recorded once `answers.v1.json` is saved. A run-wide failure
+exits 1 and the run ends `incomplete` by its cells, with no `stop`. On Ctrl-C or a signal the
+run ends `incomplete` with every cell `not_run`, and `answers.v1.partial.json` keeps the
+questions answered before it. `answers generate` has no `--max-usd`, so no spend cap stops it.
+`--ragas` runs inside the run, once the cells are recorded: a RAGAS error it prints leaves the run
+as its cells say, and a RAGAS result it cannot save (exit 2) ends the run `failed`, with
+`answers.v1.json` and the cells' statuses kept.
+`eval score pointwise --answers RUN` reads the run's `answers.v1.json` ([runs.md](runs.md#reading-a-run---eval-run)).
+
 ## `tools preference`
 
 `tools preference --out-dir DIR` runs in the run directory `DIR`; without
@@ -170,6 +249,99 @@ stop is left out of both, though it may still be billed: on Ctrl-C the process
 lets it finish before it exits.
 When every call fails the command exits 1 and the run is
 `incomplete` by its cells.
+
+## `repo scan`
+
+`repo scan --out-dir DIR` runs in the run directory `DIR`; without `--out-dir` it
+writes nothing but `--out FILE`, and prints the same text and `--json` document as
+before. With `--out-dir`, `--out FILE` gets a copy of the report, written after the
+run has ended, the text report ends with the file it wrote in `DIR`, and the `--json`
+document's `artifacts` name it (`out`) and the copy (`copy`). An `--out-dir` that
+exists and is not an empty directory, a `--out` file in this run's directory or in
+another's (one holding a `run.json`), that would hold `DIR` or that cannot be written
+(a directory, a parent that is a file or takes no write), and a `--baseline`
+that cannot be read are refused (exit 2) before the scan.
+
+```text
+out/
+  run.json, plan.v1.json, result.v1.json
+  repo_readiness.v1.json           the report, as --out writes it
+```
+
+The plan has one cell: the scan (arm `scan`, no model, task the manifest's `id`),
+its subject the repository (`sha` the commit of a pinned source, else `null`; its
+`fingerprint` a digest of the tree's paths and, without a `sha`, of each file's content) and
+its suite the guidance the scan reads, pinned by the manifest's globs and by the content
+of each file it reads: the files they match, and with the default guidance the rules and
+`@` imports Claude Code loads with them; its grader (`l0-claims`) is pinned by a digest
+of what decides whether a claim fails: the scan settings it applies (`scan.toml`:
+`identifiers`, the ignores and the other policies, not where they sit in the file), the
+manifest's `build_systems` and `source` URL, the `--static` document, the `--baseline` report and the `--typecheck` tool and interpreter. A scan has a verdict only
+under `--fail-on fail`, so the cell is `pass` or `fail` as that gate goes, and
+`inconclusive` without it; its detail counts the claims that fail and says how many of
+them the baseline knows, and whether the scan is incomplete or a `--static` output was not merged. The gate's exit 1
+leaves the run `complete`; a scan that raises (a `--typecheck` tool that cannot
+run, exit 2) ends it `failed`, the cell `not_run`.
+
+## `evaluate` and `benchmark`
+
+`evaluate`, `benchmark run` and `benchmark batch` run in a run directory
+under the runs root: `<runs root>/NAME` with `--name NAME`, else
+`<runs root>/<run_id>`. Steps that share one `DOKIMI_RUN_ID` (a CI job's)
+take a `--name` each: the second run of one id is refused (exit 2), as
+above. Their `--out-dir` is the
+pipeline's output directory as before, not the run directory: the personas
+and questions cached there for the next run, and the answers, eval and report
+at the same paths (`answers/<target>.json`, ...). Once a pipeline run ends, the
+files it wrote there are copied into the run directory. A run that returns keeps
+each file as it was when it returned (another process writing the same
+`--out-dir` later does not change that copy). A stopped or failed run never
+returns: its files are copied at its end, so a write there before then is kept.
+A file it did not write (one an earlier run left) is not, nor one that holds
+another run's `run_id` (another run wrote the same path after this one did), which a warning
+names. `benchmark`'s default `--out-dir`,
+`results/<target>_final`, is under the default runs root, so `runs show` lists
+both copies of the run's answers and eval, and `runs rm` removes both, as it
+removed the output directory's files before; `baseline:NAME` reads the one in
+the run directory. An `--out-dir` in a run directory (in
+or under a directory holding a `run.json`), or one whose `personas/`,
+`questions/`, `answers/`, `eval/` or `reports/` is one, is refused (exit 2)
+before the run starts.
+
+```text
+results/20261209T101500Z-1a2b3c4d/
+  run.json, plan.v1.json, result.v1.json
+  questions.v2.json, answers.v1.json, eval.v1.json
+  report.md                        the report, copied but not listed: it has no artifact kind
+  answers.partial.json             on a stop while answering: the questions answered so far (arms.v1)
+```
+
+`benchmark run --reps N` keeps each pass in `rep<i>/` (as it keeps it in
+`<out>_run<i>`), and `benchmark batch` each library in `<key>/`; a library
+named twice in `--libraries`, in any case, runs once. Two libraries whose keys
+make one directory name (`foo+bar` and `foo-bar`: other characters than letters,
+digits, `-`, `_` and `.` become `-`) are refused (exit 2) before the run, and so
+is a key named as a file of the run's own (`run.json`, `plan.v1.json`,
+`result.v1.json`) or `.` or `..`.
+
+A planned cell is one arm, `baseline` or `docs`, of one pipeline run: one
+target (task: the `--product` or registry key) and rep; its model is
+`PROVIDER/MODEL` of `--model`, as the grader is of `--judge`, so one model on
+two providers makes two plans. Its subject is the doc source, and with
+`evaluate --context7-id ID`, or in `benchmark run|batch` the registry's
+`context7_id` of a `context7` source or an `mcp:` source without its own `;id=`,
+the source and the library (`context7;id=ID`), so two libraries make two plans. A pipeline run has
+scores and no verdict, so both cells of one that ends are `inconclusive`, their
+detail the arm's average score; both are `infra_error` when it raises an
+error. `evaluate` then exits 1, `benchmark batch` goes on to the next library
+and exits 1 at the end; either way the run ends `incomplete` by its cells,
+with no `stop`. In `evaluate` and `benchmark run`, an input the pipeline
+refuses only once it runs (a cached question set it cannot read, an empty
+reused one) exits 2 and ends the run `failed` with that error. Any other
+error in a `benchmark run` pass ends it `failed` too, and stops the command. On Ctrl-C or a signal the cells left are `not_run`. Since a
+run directory with one eval is what `--eval RUN` reads (docs/runs.md), a
+finished `evaluate` or one-pass `benchmark run` can be given to `report eval
+--eval RUN`.
 
 ## In code
 

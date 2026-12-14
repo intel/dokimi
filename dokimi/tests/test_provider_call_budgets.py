@@ -34,7 +34,7 @@ from dokimi.cli import build_parser
 from dokimi.eval.judge import Judge
 from dokimi.eval.panel import DEFAULT_PANEL, JudgeConfig, JudgePanel
 # Before answers generate runs under a patched dokimi.mcp.factory: the pipeline binds its functions on import.
-import dokimi.orchestrator  # noqa: F401
+import dokimi.orchestrator  # noqa: F401 - the import is the point: it binds the pipeline's functions before a patch
 
 ANSWERS = [
     {
@@ -238,12 +238,14 @@ def test_panel_judge_transient_error_makes_4_provider_calls(provider_calls):
 
 
 def test_answer_transient_error_makes_4_provider_calls(provider_calls):
-    from dokimi.eval.answerer import Answerer
+    from dokimi.eval.arm_runner import ArmRunner
+    from dokimi.treatments import BaselineTreatment
 
     provider_calls.push(*[RATE_LIMITED] * 4)
-    with pytest.raises(RuntimeError, match="rate limit"):
-        Answerer(model="gpt-x", provider="openai")._generate_without_docs("How?")
+    [record] = ArmRunner([BaselineTreatment()], model="gpt-x", provider="openai").run(
+        "lib", [{"id": "q1", "question": "How?"}], concurrency=1)
     assert provider_calls.by_purpose() == Counter({"answer:without_docs": 4})
+    assert "rate limit" in record["arms"]["baseline"]["error"]
 
 
 # ── question validation (the baselined embeddings client) ───────────────────

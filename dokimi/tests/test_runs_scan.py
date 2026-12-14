@@ -41,6 +41,7 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "delivery.v1": ({}, "linux-cpu", None, "2026-11-23T12:00:00Z"),
     "novelty_retest.v1": ({}, "skill:/s/one", None, None),
     "task_runs.v1": ({}, None, "haiku", "2026-01-01T00:00:00Z"),
+    "task_journal.v1": ({}, "grade", None, None),
     "agent_run.v1": ({}, None, "fixture-model", "2026-11-01T00:00:00+00:00"),
     "eval_controls.v1": ({}, None, None, None),
     "answer_key.v1": ({}, 'example', None, None),
@@ -48,6 +49,7 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "release_check_spec.v1": ({}, 'example', None, None),
     "release_check.v1": ({}, 'example', None, None),
     "ai_ready_scorecard.v1": ({}, 'Example', None, '2026-12-02T00:00:00Z'),
+    "findings.v1": ({}, "Example", None, None),
     "explore_runs.v1": ({"model": "explorer-m"}, None, "explorer-m", "2026-10-04T17:47:15.816155Z"),
     "guidance_reach.v1": ({}, "toy", "m", "2026-10-06T04:30:15.383519+00:00"),
     "skill_discovery.v1": ({}, None, "m", "2026-11-01T10:00:00+00:00"),
@@ -65,7 +67,6 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "cli_routes.v1": ({}, None, None, None),
     "report_summary.v1": ({}, None, None, None),
     "repo_ledger.v1": ({}, None, None, None),
-    "dokimi_config.v1": ({}, "skill/onetbb, repo", None, None),
     "headroom.v1": ({}, None, None, None),
     "arms_reps.v1": ({}, "onetbb", None, None),
     "redteam.v1": ({}, "questions.json", None, None),
@@ -93,6 +94,7 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "docs_run.v1": ({}, None, None, "2026-11-01T00:00:00+00:00"),
     "dashboard.v1": ({}, "demo", "demo-judge", "2026-11-01T00:00:00+00:00"),
     "baseline_manifest.v1": ({}, "demo", None, None),
+    "memory_probe.v1": ({}, None, "synthetic-fixture", None),
     "opportunities.v1": ({}, "static.json:AGENTS.md", None, None),
 }
 
