@@ -45,7 +45,7 @@ def test_a_rerun_with_no_usable_query_keeps_the_finished_result(tmp_path):
     assert out.read_text(encoding="utf-8") == finished
     message = str(refused.value)
     assert message.startswith("no usable queries: ")
-    assert f"Kept the finished result in {out}" in message
+    assert f"Kept the earlier routing result in {out}" in message
 
 
 @pytest.mark.parametrize("earlier", [None, "no_queries"])

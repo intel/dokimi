@@ -305,7 +305,7 @@ def _refuse_no_queries(args: argparse.Namespace, queries: list[str], self_derive
     hint = (f"no usable queries: {reason}. Pass --queries <file> with requests written independently "
             f"of the artifact, one per line or a JSON list.")
     if _holds_result(out):
-        raise InputError(f"{hint} Kept the finished result in {out}; no no_queries record was written")
+        raise InputError(f"{hint} Kept the earlier routing result in {out}; no no_queries record was written")
     save_artifact("routing", {"artifact": args.artifact, "status": "no_queries", "reason": reason,
                               "queries_self_derived": self_derived,
                               "queries_source": queries_source or ("none" if self_derived else None),
