@@ -157,6 +157,12 @@ class Resume:
             held = self.kept.pending.setdefault(cell, [])
             held[:] = [r for r in held if r.get("prompt_sha256") != sha] + [record]
 
+    def hold_earlier(self, cell: str) -> None:
+        """Hold every label an earlier run left for the cell, also of the pairs after a stop, before its file goes."""
+        held = self.kept.pending.setdefault(cell, [])
+        shas = {r.get("prompt_sha256") for r in held}
+        held += [record for (c, sha), record in self.earlier.items() if c == cell and sha not in shas]
+
     def save(self, spent_usd: float, calls: int, unpriced: int, written: Optional[str] = None) -> None:
         """Save the totals with this run's spend; ``written`` is a cell whose file now holds its records."""
         if written is not None:

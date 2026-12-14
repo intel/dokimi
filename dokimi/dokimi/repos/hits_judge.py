@@ -571,7 +571,8 @@ def judge_cells(batch_dir: Path, found: dict[str, Any], pairs: list[Pair], judge
             done.stopped.append(cell["cell"])
         except _Failing:
             failing = done.meter.repeated_failure()
-        if doc is None:  # before an earlier file goes: the labels it held stay pending
+        if doc is None:  # before an earlier file goes: the labels it held stay pending, after the stop point too
+            resume.hold_earlier(cell["cell"])
             save(None)
         _keep(batch_dir / cell["cell"] / HITS_JUDGED, doc, done)
         if doc is not None and cell["cell"] in resume.kept.pending:

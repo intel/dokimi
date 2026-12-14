@@ -107,6 +107,17 @@ def test_a_stop_in_a_cell_whose_earlier_file_goes_keeps_the_labels_that_file_hel
     assert (code, len(fake.requests), doc["data"]["reused"]) == (0, 1, 3)  # RAW's first pair from the removed file
 
 
+def test_a_stop_on_a_cell_s_first_pair_keeps_the_earlier_label_of_the_pair_after_it(tmp_path, capsys):
+    out = batch(tmp_path)
+    assert _run(capsys, judge(), str(out), "--judge", JUDGE)[0] == 0  # $1.60
+    put(out, RAW, answer(CELLS[RAW], rules=("correctness", "")))  # RAW's first pair is asked again
+    assert _run(capsys, judge(), str(out), "--judge", JUDGE, "--max-usd", "1.6")[0] == 3  # stops on it
+    assert not (cell_dir(out, RAW) / HITS_JUDGED).exists()
+    fake = judge()
+    code, doc = _run(capsys, fake, str(out), "--judge", JUDGE)
+    assert (code, len(fake.requests), doc["data"]["reused"]) == (0, 1, 3)  # RAW's second pair was never reached
+
+
 def test_a_kept_label_outside_the_three_is_asked_again_not_counted(tmp_path, capsys):
     out = _stopped_after_three(tmp_path, capsys)
     state = out / "_eval" / STATE_FILE
