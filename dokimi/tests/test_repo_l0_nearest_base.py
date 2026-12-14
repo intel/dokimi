@@ -55,9 +55,9 @@ def test_a_name_both_directories_hold_resolves_to_the_nested_file_and_the_list_n
     root = _repo(tmp_path, _both_readmes())
     assert _claims(root, capsys)[("sub/AGENTS.md", "README.md")] == ("ok", "sub/README.md")
     out = _scan(root, capsys)
-    assert "named by the guidance, not scanned: sub/README.md (sub/AGENTS.md:3)" in out
+    assert "named by the guidance, not scanned: sub/README.md (sub/AGENTS.md:3, sub/AGENTS.md:4)" in out
     data = json.loads(_scan(root, capsys, "--json"))["data"]
-    assert data["referenced_unscanned"] == [{"file": "sub/README.md", "named_by": ["sub/AGENTS.md:3"]}]
+    assert data["referenced_unscanned"] == [{"file": "sub/README.md", "named_by": ["sub/AGENTS.md:3", "sub/AGENTS.md:4"]}]
 
 
 def test_a_name_only_the_root_holds_still_resolves_to_the_root_file(tmp_path, capsys):

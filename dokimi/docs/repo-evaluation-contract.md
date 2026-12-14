@@ -2462,11 +2462,13 @@ With `--json`, every warning is also a `warn` finding `scan-warning` of the subj
 build file that was not scanned. A manifest outside the tree, or the built-in default, is no file: those findings have none.
 
 A doc the guidance sends the reader to is checked only when the manifest scans it. The report's
-`referenced_unscanned` lists each tracked Markdown (`.md`) file that a resolved path claim of a scanned file
-(`kind` `path`, status `ok`) names exactly and that the scan does not read (no file `guidance.globs` or `also_scan` matches is it or a link
+`referenced_unscanned` lists each tracked Markdown (`.md`) file that a resolved path claim or a resolved Markdown link
+claim of a scanned file (`kind` `path` or `link`, status `ok`) names exactly and that the scan does not read (no file `guidance.globs` or `also_scan` matches is it or a link
 to it), with the
 claims that name it: `[{"file": "ci/README.md", "named_by": ["AGENTS.md:3"]}]`, sorted by file, then by file and
-line. It is one hop (a listed file's own references are not followed), and a claim that is ignored, unresolved or
+line. It is one hop (a listed file's own references are not followed). A link to an anchor of another doc
+(`CONTRIBUTING.md#build`) names that doc; a link to a directory, to an anchor of its own file, or to a file that is
+not Markdown names nothing. A claim that is ignored, unresolved or
 failed, or a bare-name or suffix match (`ok_basename`, `ok_suffix`), names nothing to list. The list is `[]` when
 there is none, and it changes no count, status, warning, `incomplete` or exit code: `--fail-on fail` does not read
 it. The text output prints one line after `claims:`, `named by the guidance, not scanned: ci/README.md
