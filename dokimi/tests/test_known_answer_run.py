@@ -388,10 +388,14 @@ def test_writers_of_the_arms_file_print_the_same_numbers_but_one_row(scenario):
     name, outcome = scenario
     writers = dict(outcome.arms_writers)
     if name == "context_gap":
-        summary_context, summary_baseline, _ = writers.pop("arms run report")
-        assert writers.pop("arms run console")[:2] == (summary_context, summary_baseline), "report and console differ"
-        compare_context, compare_baseline, _ = writers["report model-compare"]
+        summary_context, summary_baseline, report_delta = writers.pop("arms run report")
+        console_context, console_baseline, console_delta = writers.pop("arms run console")
+        assert (console_context, console_baseline) == (summary_context, summary_baseline), "report and console differ"
+        compare_context, compare_baseline, compare_delta = writers["report model-compare"]
         assert summary_context == compare_context, f"{name}: the context mean is over the pairs in both writers"
+        assert (report_delta, console_delta) == (compare_delta, compare_delta), (
+            f"{name}: the Summary's delta is paired: report {report_delta}, console {console_delta}, "
+            f"model-compare {compare_delta}")
         assert summary_baseline != compare_baseline, (
             f"{name}: the Summary's baseline mean is over every question the baseline scored ({summary_baseline}), "
             f"model-compare's over the pairs ({compare_baseline}): the two must differ")
