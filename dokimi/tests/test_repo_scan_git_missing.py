@@ -11,6 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 
 
@@ -86,6 +88,36 @@ def test_a_manifest_in_the_working_tree_is_refused(tmp_path):
     (root / ".git").mkdir()
     (root / "repo-eval.yaml").write_text(MANIFEST, encoding="utf-8")
     _refused(_scan(tmp_path, root, "--manifest", "repo-eval.yaml"), root)
+
+
+def test_no_git_work_tree_answers_false_without_a_git_entry_and_refuses_with_one(tmp_path):
+    from dokimi.repos.source_errors import SourceArgumentError, no_git_work_tree
+
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert not any(os.path.lexists(d / ".git") for d in plain.resolve().parents), "tmp_path sits inside a repository"
+    assert no_git_work_tree(plain.resolve()) is False
+    (tmp_path / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    with pytest.raises(SourceArgumentError, match="is inside a git working tree but git was not found on PATH"):
+        no_git_work_tree(plain.resolve())
+
+
+def test_a_git_that_cannot_be_started_is_told_apart_by_its_cause(tmp_path, monkeypatch):
+    from dokimi.repos import source
+    from dokimi.repos.source_errors import GitNotFoundError
+
+    def _boom(exc):
+        def run(*args, **kwargs):
+            raise exc
+        return run
+
+    monkeypatch.setattr(source.process, "git", _boom(FileNotFoundError("git")))
+    with pytest.raises(GitNotFoundError):
+        source._git(tmp_path, "status")
+    monkeypatch.setattr(source.process, "git", _boom(PermissionError("denied")))
+    with pytest.raises(source.SourceError) as caught:
+        source._git(tmp_path, "status")
+    assert not isinstance(caught.value, GitNotFoundError)
 
 
 def test_budget_of_a_working_tree_is_refused(tmp_path):
