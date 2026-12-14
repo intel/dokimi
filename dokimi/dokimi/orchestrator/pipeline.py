@@ -19,7 +19,7 @@ from dokimi.files import InputError, read_json_input, refuse_device
 from dokimi.digest import key_bytes
 
 from dokimi.orchestrator.pipeline_settings import EvaluationSettings
-from dokimi.orchestrator.question_source import warn_unpinned_questions
+from dokimi.orchestrator.question_source import cache_unlike_golden, warn_unpinned_questions
 from dokimi.orchestrator.question_sets import (
     compute_question_set_hash, load_questions_payload, resolve_questions_from_path)
 
@@ -543,13 +543,8 @@ class EvaluationPipeline:
         golden_path = self.custom_questions_path
         assert golden_path is not None  # golden_pinned is set with it
         golden = _read_input_set(golden_path, "the golden set")
-        cached_hash, golden_hash = compute_question_set_hash(cached), compute_question_set_hash(golden)
-        if cached_hash != golden_hash:
-            raise InputError(
-                f"the cached question set {self.questions_path} (n={len(cached)}, hash={cached_hash}) differs from "
-                f"the golden set {golden_path} (n={len(golden)}, hash={golden_hash})\n"
-                "(benchmark run: --force answers the golden set and replaces the cache; or use a fresh output directory)"
-            )
+        if problem := cache_unlike_golden(self.questions_path, cached, golden_path, golden):
+            raise InputError(problem)
 
     def _load_custom_questions(self) -> List[Dict[str, Any]]:
         """The --questions (or auto-included golden) set, tagged ``source_type: manual``.

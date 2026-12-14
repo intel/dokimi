@@ -83,9 +83,9 @@ def test_cache_that_differs_from_the_golden_set_is_refused_until_force(tmp_path,
 
 
 @pytest.mark.outcome("pinned-questions-root", "cjm-question-cache")
-def test_cache_with_the_golden_ids_and_texts_is_reused(tmp_path, answered):
-    """Only the ids and texts make a set (question_set_hash): a cache that adds fields to the golden records is the
-    golden set, so it is answered, in its own order."""
+def test_cache_of_the_golden_records_with_the_run_labels_is_reused(tmp_path, answered):
+    """The labels a run adds on reading (source_type, persona_id) do not make a cache stale: it is answered, in its
+    own order."""
     _write_json(tmp_path / "questions" / "demo_golden.json", GOLDEN)
     cached = [{**q, "source_type": "manual", "persona_id": "manual"} for q in reversed(GOLDEN)]
     _write_json(tmp_path / "out" / "questions" / "demo.json", {"questions": cached})
@@ -95,10 +95,31 @@ def test_cache_with_the_golden_ids_and_texts_is_reused(tmp_path, answered):
     assert answered == [["g2", "g1"]]
 
 
+@pytest.mark.outcome("pinned-questions-root", "cjm-question-cache")
+def test_golden_reference_corrected_after_the_cache_was_written_is_refused(tmp_path, answered):
+    """A rerun reuses the cache the golden run wrote, every v2 field included; once the golden set's reference and
+    outcome are corrected, the cache (same ids and texts, same question_set_hash) is refused, naming the record."""
+    golden = tmp_path / "questions" / "demo_golden.json"
+    record = {"id": "g1", "question": "A?", "ground_truth_chunk": "old", "difficulty": "hard",
+              "metadata": {"topic": "loops"}}
+    _write_json(golden, {"schema_version": "questions.v2", "questions": [record]})
+    _run(tmp_path)
+    _run(tmp_path)
+    assert answered == [["g1"], ["g1"]]
+
+    _write_json(golden, {"schema_version": "questions.v2",
+                         "questions": [{**record, "ground_truth_chunk": "new", "expected_outcome": "ask"}]})
+    with pytest.raises(InputError, match="records that differ: 'g1'"):
+        _run(tmp_path)
+
+    assert answered == [["g1"], ["g1"]]
+
+
 @pytest.mark.parametrize("cached", [
     [{"id": "g1", "question": "Golden 1?"}],  # a question short
     [*GOLDEN, {"id": "q_001", "question": "Generated?"}],  # one more
     [{"id": "g1", "question": "Golden 1, edited?"}, GOLDEN[1]],  # same ids, a text edited since
+    [{**GOLDEN[0], "ground_truth_chunk": "Old reference."}, GOLDEN[1]],  # same ids and texts, a reference since dropped
 ])
 def test_every_kind_of_stale_cache_is_refused(tmp_path, answered, cached):
     _write_json(tmp_path / "questions" / "demo_golden.json", GOLDEN)

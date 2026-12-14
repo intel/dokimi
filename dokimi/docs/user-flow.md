@@ -59,8 +59,9 @@ compared. When the output directory already holds `questions/<target>.json` (and
 it does. See [external-content.md](external-content.md).
 
 A `questions/<target>.json` already in the output directory is reused with
-`--questions-root` only while it is the golden set (the same ids and texts). If it
-differs, for instance after the golden file changed, the run stops with exit 2
+`--questions-root` only while it holds the golden set's records, every field
+compared (the `source_type` and `persona_id` a run adds aside). If it differs,
+for instance after a question or its reference changed in the golden file, the run stops with exit 2
 before any model call, naming both files and their `question_set_hash`. Use a
 fresh `--out-dir`, or `--force` to answer the golden set and replace the cache. With a golden set under
 `--questions-root`, or with `--questions-from`, persona discovery is skipped,
