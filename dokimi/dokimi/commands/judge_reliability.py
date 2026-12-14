@@ -268,9 +268,11 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
         if not report.verdicts:
             raise InputError("no question in the answers file has expected_topics in --questions")
         out = path_of("checklist")
+        # an arm answer with no point the judge scored has no coverage, so it is not in n
+        scored = sum(row["n"] for row in report.summary()["arms"].values())
         md = save_report("checklist", {**report.to_dict(), "judge_temperature": args.judge_temperature},
-                         report.format_markdown, out, scoring, len(report.verdicts),
-                         f"{len(report.verdicts)} questions checked")
+                         report.format_markdown, out, scoring, scored,
+                         f"{scored} arm answers scored over {len(report.verdicts)} questions")
         print()
         print(md)
         print(f"✅ Coverage report saved to {out} (+ .md)")

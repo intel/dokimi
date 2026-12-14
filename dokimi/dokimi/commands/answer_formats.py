@@ -66,8 +66,9 @@ def cmd_eval_reference(args: argparse.Namespace) -> None:
     def scored(path_of: PathOf, scoring: ScoreRun | None) -> None:
         result = _score_into(args, data, questions, path_of)
         if scoring is not None:
-            count = len(result.evaluations)
-            scoring.scored(count, f"{count} answers scored, {len(result.missing)} with no grading block")
+            count = sum(t.n for t in result.tally.values())  # an errored or unscored grade is not in n
+            scoring.scored(count, f"{count} grades scored over {len(result.evaluations)} answers, "
+                                  f"{len(result.missing)} with no grading block")
 
     judge = None if args.no_judge else f"{args.judge_provider}/{args.judge_model}"
     score_into(args, scored, leaf="reference", judge=judge, task=task_of(data, None, args.answers),

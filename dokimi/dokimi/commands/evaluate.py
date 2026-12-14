@@ -211,7 +211,9 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
     def judged(path_of: PathOf, scoring: ScoreRun | None) -> None:
         evaluations = _judge_into(judge, args, answers, path_of("eval"))
         if scoring is not None:
-            count = sum(1 for e in evaluations if not e.get("error"))
+            # a row the judge scored on at least one side: an errored row, an answer error or a skipped
+            # placeholder has none
+            count = sum(1 for e in evaluations if e.get("with_docs") is not None or e.get("without_docs") is not None)
             scoring.scored(count, f"{count} of {len(evaluations)} answers judged")
 
     score_into(args, judged, leaf="pointwise", judge=f"{args.judge_provider}/{args.judge_model}", task=args.product,

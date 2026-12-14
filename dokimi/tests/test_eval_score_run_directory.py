@@ -137,8 +137,10 @@ def test_the_cell_says_what_was_scored(leaf, tmp_path, monkeypatch):
     """docs/run-directories.md: the cell's detail counts what the leaf scored; the model is the judge's."""
     _score(monkeypatch, leaf, "--out-dir", "out")
 
-    detail = {"pointwise": "1 of 1 answers judged", "reference": "1 answers scored, 0 with no grading block",
-              "pairwise": "1 arms with verdicts, 0 comparisons failed", "checklist": "1 questions checked"}[leaf]
+    detail = {"pointwise": "1 of 1 answers judged",
+              "reference": "2 grades scored over 1 answers, 0 with no grading block",  # one per condition
+              "pairwise": "1 arms with verdicts, 0 comparisons failed",
+              "checklist": "2 arm answers scored over 1 questions"}[leaf]
     assert _cells(tmp_path / "out")[0][2] == f"{detail}; a score has no verdict of its own"
     result = load_artifact("result", tmp_path / "out" / "result.v1.json")
     assert result["cells"][0]["model"] == (None if leaf == "reference" else JUDGE)  # --no-judge calls no model
@@ -303,3 +305,51 @@ def test_a_stopped_pointwise_run_keeps_and_lists_the_evaluations_so_far(tmp_path
     assert _listed(tmp_path / "out") == {("eval", "eval.v1.json")}
     saved = load_artifact("eval", tmp_path / "out" / "eval.v1.json")["evaluations"]
     assert [e["question_id"] for e in saved] == ["Q1"]
+
+
+def _unscored_pointwise(monkeypatch, tmp_path) -> None:
+    """An answer-error record: no side has a text to judge, so the row has no error and no score."""
+    errored = {"answers": [{"question_id": "Q1", "question_text": "q", "question": "q", "error": "timeout",
+                            "with_docs": {"answer": ""}, "without_docs": {"answer": ""}}]}
+    (tmp_path / "answers.json").write_text(json.dumps(errored), encoding="utf-8")
+    _stub_pointwise(monkeypatch, stop=False)
+
+
+def _unscored_reference(monkeypatch, tmp_path) -> None:
+    """Only a `judge` check, under --no-judge: every grade is unscored."""
+    only_judge = {"questions": [{"id": "Q1", "question": "q", "grading": {"checks": [
+        {"type": "judge", "criterion": "polite"}]}}]}
+    (tmp_path / "q.json").write_text(json.dumps(only_judge), encoding="utf-8")
+
+
+def _unscored_checklist(monkeypatch, tmp_path) -> None:
+    """Every judge call fails: check_answer leaves each point unscored, so no arm answer has a coverage."""
+    def invoke(prompt, **_):
+        raise RuntimeError("bad key")
+
+    class FakeJudge:
+        def __init__(self, **_):
+            self.llm = SimpleNamespace(invoke=invoke)
+
+    monkeypatch.setattr(judge_mod, "Judge", FakeJudge)
+
+
+@pytest.mark.parametrize("name, unscored, detail", [
+    ("pointwise", _unscored_pointwise, "0 of 1 answers judged"),
+    ("reference", _unscored_reference, "0 grades scored over 1 answers, 0 with no grading block"),
+    ("checklist", _unscored_checklist, "0 arm answers scored over 1 questions"),
+])
+def test_a_run_where_nothing_got_a_score_is_an_infra_error(tmp_path, monkeypatch, name, unscored, detail):
+    """docs/run-directories.md: the cell is `infra_error` when nothing got a score, so the run ends incomplete
+    by its cell; the leaf's file is still saved and listed."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("DOKIMI_RUNS_DIR", raising=False)
+    (tmp_path / "answers.json").write_text(json.dumps(LEAVES[name][3]), encoding="utf-8")
+    (tmp_path / "q.json").write_text(json.dumps(QUESTIONS), encoding="utf-8")
+    unscored(monkeypatch, tmp_path)  # may replace an input
+    _run(monkeypatch, "eval", "score", name, *LEAVES[name][0], "--out-dir", "out")
+
+    record = load_artifact("run", tmp_path / "out" / "run.json")
+    assert (record["status"], record["stop"]) == ("incomplete", None)
+    assert _cells(tmp_path / "out") == [(name, "infra_error", detail)]
+    assert _listed(tmp_path / "out") == {LEAVES[name][2]}
