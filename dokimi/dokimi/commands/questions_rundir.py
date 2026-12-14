@@ -3,14 +3,15 @@
 
 """`eval questions generate|analyze|refine` inside the run directory of ``--out-dir`` (#94 R2, R-18;
 docs/run-directories.md), kept out of commands/questions.py, which is at its size cap: the calls, the save of the
-artifact, where ``output_path`` puts it, and the cell's result.v1 status (commands/datagen_rundir.py)."""
+artifact, where ``output_path`` puts it, and the cell's result.v1 status (commands/datagen_rundir.py); with the
+validation stats and the failed-call status they print and set."""
 
 from __future__ import annotations
 
 import argparse
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict
 
 from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
 from dokimi.commands.datagen_rundir import LeafRun
@@ -19,12 +20,46 @@ from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
 
 
+def record_question_call_results(state: dict[str, Any], failed: int, total: int) -> None:
+    """Set the envelope status from the result of each paid classification or vote."""
+    state["data"]["failed_calls"] = failed
+    if failed:
+        state["status"] = "failed" if failed == total else "partial"
+        state["reason"] = f"{failed} of {total} model calls failed"
+
+
+def print_validation_stats(stats: Dict[str, Any]) -> None:
+    """Print what `validate_and_dedupe` actually did, including the no-ops."""
+    print("✓ Validation complete:")
+    print(f"  Initial: {stats['initial_count']}")
+    print(f"  After validation: {stats['after_validation']}")
+    print(f"  After deduplication: {stats['after_deduplication']}")
+    print(f"  Removed (low score): {stats['removed_low_score']}")
+    print(f"  Removed (duplicates): {stats['removed_duplicates']}")
+    if stats["embedding_provider"] == "none":
+        print("  Embeddings: none")
+    else:
+        print(f"  Embeddings: {stats['embedding_provider']}"
+              f":{stats['embedding_model']} @ {stats['similarity_threshold']}")
+    if not stats["after_prefilter"]:
+        # Nothing reached the scorer, so nothing "passed through" either.
+        print("  ⚠ No questions left to validate (none generated, or all "
+              "removed by the synthetic-framing pre-filter)")
+    elif not stats["validation_performed"]:
+        print("  ⚠ NO questions were scored — all passed through unvalidated")
+    elif stats["unscored_questions"]:
+        print(f"  ⚠ {stats['unscored_questions']} questions passed through "
+              f"unscored (validation call failed)")
+    if not stats["deduplication_performed"]:
+        reason = f" ({stats['deduplication_error']})" if stats.get("deduplication_error") else ""
+        print(f"  ⚠ Deduplication did NOT run{reason} — duplicates were kept")
+
+
 def generate_into(args: argparse.Namespace, subject: str, personas: list, topics: list,
                   run: LeafRun | None) -> tuple[list, Path]:
     """The generation, the optional validation and the save of `eval questions generate`, in the run directory
     of --out-dir when given, whose cell it records: ``inconclusive`` with questions, ``infra_error`` with none,
     ``invalid`` for a set the save refuses."""
-    from dokimi.commands.questions import print_validation_stats
     from dokimi.questions import QuestionGenerator, QuestionValidator
 
     # Generate questions
@@ -105,8 +140,6 @@ def analyze_into(args: argparse.Namespace, analyzer, questions: list, state: dic
     """The classification calls, the summary and the report's save of `eval questions analyze`, in the run
     directory of --out-dir when given, whose cell it records: ``inconclusive``, or ``infra_error`` when every
     call failed. ``state`` gets the --json data, as before."""
-    from dokimi.commands.questions import _record_question_call_results
-
     report = analyzer.analyze(questions, library_name=args.product)
 
     # Print summary
@@ -137,7 +170,7 @@ def analyze_into(args: argparse.Namespace, analyzer, questions: list, state: dic
                        "difficulty_distribution": dist, "recommendations": report.recommendations},
                  artifacts={"out": str(output_path)})
     failed = sum(q["error"] is not None for q in report.questions)
-    _record_question_call_results(state, failed, report.total)
+    record_question_call_results(state, failed, report.total)
     if run is not None:
         run.made(failed < report.total or not report.total,
                  f"{report.total - failed} of {report.total} questions classified")

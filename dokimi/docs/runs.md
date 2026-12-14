@@ -190,7 +190,9 @@ run removes those files and, in a run directory (below), their reports. Other fi
 are not artifacts (a report saved with `--out`) stay, and so do the directories, bar the
 subdirectories of a run directory that its removal leaves empty (below).
 An artifact with no `run_id` (an input kind such as a question set, or a file saved
-before the envelope) is in no run: only `runs rm PATH` removes it. Neither command
+before the envelope) is in no run, unless the `run.json` of a run directory lists it (the
+question set an `evaluate` run reads, the one `eval questions generate --out-dir` writes):
+`runs show`, `rm` and `gc` take that one with its run; any other only `runs rm PATH` removes. Neither command
 touches a path outside the root. A run with a directory of its own
 ([#94](https://github.com/intel/dokimi/issues/94) R2, docs/run-directories.md) also
 takes the report beside each of its artifacts there (`arms.v1.md` beside

@@ -9,7 +9,7 @@ import argparse
 import hashlib
 import sys
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Union
+from typing import Any, Callable, Optional, Union
 
 from dokimi import cli_flags, spend_preview
 from dokimi.cli_model_ref import add_model_flag
@@ -21,6 +21,8 @@ from dokimi.commands._shared import stop_if_priced_plans
 from dokimi.commands.datagen_rundir import add_out_dir, copy_out, leaf_run, read_run, refuse_run_files
 from dokimi.commands.datagen_rundir import output_path as out_path
 from dokimi.commands import questions_rundir
+from dokimi.commands.questions_rundir import print_validation_stats as print_validation_stats  # its old home
+from dokimi.commands.questions_rundir import record_question_call_results
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.files import InputError, read_json_input
 from dokimi.digest import key_bytes
@@ -104,14 +106,6 @@ def _question_output_error(kind: str, args: argparse.Namespace, state: dict[str,
         doc.update(status="partial", data=state["data"], artifacts=state["artifacts"])
     doc["next"] = cli_output.input_help_steps(cli_output.input_help_argv(args))
     return doc
-
-
-def _record_question_call_results(state: dict[str, Any], failed: int, total: int) -> None:
-    """Set the envelope status from the result of each paid classification or vote."""
-    state["data"]["failed_calls"] = failed
-    if failed:
-        state["status"] = "failed" if failed == total else "partial"
-        state["reason"] = f"{failed} of {total} model calls failed"
 
 
 def _emit_questions(kind: str, args: argparse.Namespace, state: dict[str, Any], stop: SystemExit | None) -> None:
@@ -279,7 +273,7 @@ def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
     print(f"\n✅ Full report: {output_path}")
     state.update(data={"product": args.product, "total": report.total, "summary": s},
                  artifacts={"out": str(output_path)})
-    _record_question_call_results(state, failed, len(votes))
+    record_question_call_results(state, failed, len(votes))
     copy_out(args, "question_panel", output_path)
 
 
@@ -442,33 +436,6 @@ def _questions_analyze(args: argparse.Namespace, state: dict[str, Any]) -> None:
     copy_out(args, "question_quality", output_path)
 
 
-def print_validation_stats(stats: Dict[str, Any]) -> None:
-    """Print what `validate_and_dedupe` actually did, including the no-ops."""
-    print("✓ Validation complete:")
-    print(f"  Initial: {stats['initial_count']}")
-    print(f"  After validation: {stats['after_validation']}")
-    print(f"  After deduplication: {stats['after_deduplication']}")
-    print(f"  Removed (low score): {stats['removed_low_score']}")
-    print(f"  Removed (duplicates): {stats['removed_duplicates']}")
-    if stats["embedding_provider"] == "none":
-        print("  Embeddings: none")
-    else:
-        print(f"  Embeddings: {stats['embedding_provider']}"
-              f":{stats['embedding_model']} @ {stats['similarity_threshold']}")
-    if not stats["after_prefilter"]:
-        # Nothing reached the scorer, so nothing "passed through" either.
-        print("  ⚠ No questions left to validate (none generated, or all "
-              "removed by the synthetic-framing pre-filter)")
-    elif not stats["validation_performed"]:
-        print("  ⚠ NO questions were scored — all passed through unvalidated")
-    elif stats["unscored_questions"]:
-        print(f"  ⚠ {stats['unscored_questions']} questions passed through "
-              f"unscored (validation call failed)")
-    if not stats["deduplication_performed"]:
-        reason = f" ({stats['deduplication_error']})" if stats.get("deduplication_error") else ""
-        print(f"  ⚠ Deduplication did NOT run{reason} — duplicates were kept")
-
-
 LABEL_SHARE = 0.25
 _DOC_TEXT_CAP = 20_000_000  # mutation-ok[bump-int]: a cap one character larger stops the read at the same file
 
@@ -578,7 +545,8 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
         )
         print(f"✓ Extracted {len(topics)} seed topics")
 
-    settings = {"subject": subject, "count": args.count, "validate": args.validate, "embeddings": args.embeddings}
+    settings = {"subject": subject, "count": args.count, "validate": args.validate,
+                "embeddings": getattr(args, "embeddings", None)}
     with leaf_run(args, leaf="questions generate", model=f"{args.provider}/{args.model}", task=args.product,
                   inputs={"--personas": personas, "topics": topics}, settings=settings) as run:
         questions, output_path = questions_rundir.generate_into(args, subject, personas, topics, run)
