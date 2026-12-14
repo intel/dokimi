@@ -125,6 +125,17 @@ def _create(harness: str, command_template: str | None):
     )
 
 
+def content_refs(harness: str, command_template: str | None = None) -> list[str]:
+    """The local skill or skills directories ``harness`` runs with (``docker-claude-skill:<skill>``,
+    ``benchflow-skill:<agent>:<dir>``, ...), as given; none for an id that names none or does not parse."""
+    try:
+        adapter = _create(harness, command_template)
+    except ValueError:
+        return []
+    refs = (getattr(adapter, name, None) for name in ("skill_path", "skills_dir", "skill_creator_dir"))
+    return [ref for ref in refs if ref]
+
+
 def with_skill_counterpart(harness: str) -> str | None:
     """The with-skill arm a ``docker-claude[-host]-skill-discover:<skill>`` arm pairs with.
 

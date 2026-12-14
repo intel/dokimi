@@ -49,6 +49,20 @@ def _values_digest(values: Iterable[str]) -> str:
     return "sha256:" + h.hexdigest()
 
 
+def _harness_fingerprint(harness: str, settings: tuple[str, ...], command_template: str | None) -> str:
+    """Of ``harness``: its text and ``settings``, and the content of the skill or skills directory it names
+    (``docker-claude-skill:<skill>``, ``benchflow-skill:<agent>:<dir>``, ...), which it runs with."""
+    from dokimi.harnesses.registry import content_refs
+    from dokimi.subjects.scorecard import _digest_ref, _field
+
+    h = hashlib.sha256()
+    for value in (harness, *settings):
+        h.update(_field(value))
+    for ref in content_refs(harness, command_template):
+        h.update(_field(str(_digest_ref(ref, base=Path.cwd()))))
+    return "sha256:" + h.hexdigest()
+
+
 def _plan(*, subjects: list[dict[str, Any]], suite: dict[str, Any], cells: list[dict[str, Any]],
           harnesses: list[str], grader: str, varied: str) -> dict[str, Any]:
     return {
@@ -71,12 +85,12 @@ def task_cell(harness: str, model: str | None, task: str, rep: int) -> dict[str,
 def tasks_plan(tasks: dict[str, Path], harnesses: list[str], *, model: str | None, repeats: int,
                command_template: str | None, network: tuple[str, ...], reason: str) -> dict[str, Any]:
     """The plan of a ``tasks run``: every task x harness x rep, in the order the runner runs them. Each harness
-    is a subject, pinned by the ``--command-template`` and ``--network`` it runs under; the suite is the tasks
-    (``tasks``: each name -> its directory), pinned by their content."""
+    is a subject, pinned by the ``--command-template`` and ``--network`` it runs under and the content of the skill
+    it names; the suite is the tasks (``tasks``: each name -> its directory), pinned by their content."""
     cells = [task_cell(h, model, name, rep) for name in tasks for h in harnesses for rep in range(1, repeats + 1)]
     settings = (command_template or "", *network)
-    subjects = [{"id": h, "kind": "harness", "sha": None, "fingerprint": _values_digest((h, *settings))}
-                for h in harnesses]
+    subjects = [{"id": h, "kind": "harness", "sha": None,
+                 "fingerprint": _harness_fingerprint(h, settings, command_template)} for h in harnesses]
     suite = {"id": "tasks", "hash": _content_digest((n, str(p)) for n, p in tasks.items()), "reasons": [reason]}
     return _plan(subjects=subjects, suite=suite, cells=cells, harnesses=harnesses, grader="task-verifier",
                  varied="harness")

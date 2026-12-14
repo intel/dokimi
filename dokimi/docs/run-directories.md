@@ -323,8 +323,9 @@ out/                                     explore run --out-dir out
 A `tasks run` cell is one harness on one task and rep (arm `<harness>`, its model
 `--model`): `pass` or `fail` by the task's verifier, `infra_error` for a cell with
 no verdict (the harness raised, the solver made no attempt), `not_run` under
-`--dry-run`. The plan's subjects are the harnesses, pinned by `--command-template`
-and `--network`; its suite is the tasks, pinned by their content. An `agent run`
+`--dry-run`. The plan's subjects are the harnesses, pinned by `--command-template`,
+`--network` and the content of the skill directory a harness names
+(`docker-claude-skill:<skill>`, `benchflow-skill:<agent>:<dir>`, ...); its suite is the tasks, pinned by their content. An `agent run`
 cell is one session (arm `<agent>/<arm>`, `base` or a helper's name; its model the
 agent's): `pass`, `fail` or `inconclusive` as its checker decided, the reason in
 its detail. Its subjects are the agents, pinned by the mode and the model route,

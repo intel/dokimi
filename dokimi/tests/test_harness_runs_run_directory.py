@@ -217,6 +217,40 @@ def test_tasks_run_refuses_a_task_named_as_a_file_of_the_run_in_another_case(cwd
     assert not (cwd / "out").exists()
 
 
+def test_tasks_plan_pins_the_skill_a_harness_names(cwd):
+    """`docker-claude-skill:./skill` runs with the skill's files: an edit to them is another subject."""
+    from dokimi.runs.harness_plan import tasks_plan
+
+    (cwd / "skill").mkdir()
+    (cwd / "skill" / "SKILL.md").write_text("One way.", encoding="utf-8")
+
+    def fingerprint(harness: str) -> str:
+        plan = tasks_plan({"toy-a": cwd / "toy-a"}, [harness], model=None, repeats=1, command_template=None,
+                          network=(), reason="--tasks")
+        return plan["subjects"][0]["fingerprint"]
+
+    before = fingerprint("docker-claude-skill:./skill")
+    assert fingerprint("docker-claude-skill:./skill") == before
+    (cwd / "skill" / "SKILL.md").write_text("Another way.", encoding="utf-8")
+    assert fingerprint("docker-claude-skill:./skill") != before
+    codex = fingerprint("codex")
+    (cwd / "codex").mkdir()  # a harness id that names no skill is its text alone, whatever cwd holds
+    (cwd / "codex" / "notes.txt").write_text("stray", encoding="utf-8")
+    assert fingerprint("codex") == codex
+
+
+@pytest.mark.parametrize(("harness", "refs"), [
+    ("docker-probe:skill", ["skill"]), ("benchflow-skill:claude-agent-acp:skills", ["skills"]),
+    ("benchflow-selfgen:claude-agent-acp:creator", ["creator"]), ("benchflow-skill:claude-agent-acp", []),
+    ("docker-claude-skill:missing", []), ("codex", []),
+])
+def test_harness_content_refs_name_the_directories_a_harness_runs_with(cwd, harness, refs):
+    from dokimi.harnesses.registry import content_refs
+
+    (cwd / "skill").mkdir()
+    assert content_refs(harness) == refs
+
+
 def test_tasks_run_the_plan_pins_the_tasks_content(tasks_root, cwd, monkeypatch):
     from dokimi.runner.plan import plan_digest
 
