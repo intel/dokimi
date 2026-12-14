@@ -169,6 +169,8 @@ def _price_pairwise(args: argparse.Namespace, records, library: str, baseline: s
     temperature = getattr(args, "judge_temperature", None)
     _check_judge_temperature(judges, temperature, probe=False)  # a rejected setting refuses the plan too, no call
     prompts = pairwise_prompts(records, library=library, baseline_arm=baseline, arms=arms)
+    if not prompts:  # the run's refusal of the same input
+        raise InputError(f"no question has both a `{baseline}` answer and another arm's")
     sampling_probe = temperature is not None
     plans = [(model, provider, prompts, sampling_probe) for model, provider in judges]
     names = " → ".join(f"{provider}/{model}" for model, provider in judges)
@@ -221,6 +223,8 @@ def _price_checklist(args: argparse.Namespace, records, points, arms, asks) -> b
 
     _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature, probe=False)
     prompts = checklist_prompts(records, points, arms=arms, asks=asks)
+    if not prompts:  # the run's refusal of the same input
+        raise InputError("no question in the answers file has expected_topics in --questions")
     label = (f"eval score checklist, {args.judge_provider}/{args.judge_model}: {len(prompts)} judge call(s), "
              "both polarities of every expected point")
     return stop_if_priced(prompts, args=args, label=label,

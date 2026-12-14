@@ -198,3 +198,33 @@ def test_pairwise_plan_prompts_are_the_runs_prompts(tmp_path):
     run_arm_pairwise(records, PairwiseJudge(ask=ask), label="test", library=LIBRARY, baseline_arm="baseline")
     assert sent == pairwise_prompts(records, library=LIBRARY, baseline_arm="baseline")
     assert len(sent) == 6
+
+
+# ── a plan with nothing to judge is the run's input refusal ───────────────────
+
+
+@pytest.mark.parametrize("plan", [["--dry-run"], ["--max-usd", "1000"]])
+@pytest.mark.parametrize("select", [[], ["--arms", "no-such-arm"]])
+def test_pairwise_plan_with_no_pair_is_refused_as_the_run_is(provider_calls, no_judge, tmp_path, monkeypatch, capsys,
+                                                             plan, select):
+    argv = _pairwise_argv(tmp_path, *select, *plan)
+    if not select:  # a baseline-only answers file
+        only = tmp_path / "baseline_only.json"
+        only.write_text(json.dumps([{"question_id": "Q0", "question_text": "How?", "arms": {"baseline": {"answer": LONG}}}]),
+                        encoding="utf-8")
+        argv[argv.index("--answers") + 1] = str(only)
+    assert _cli(monkeypatch, *argv) == 2
+    assert "no question has both a `baseline` answer and another arm's" in capsys.readouterr().err
+    assert provider_calls.calls == []
+
+
+@pytest.mark.parametrize("plan", [["--dry-run"], ["--max-usd", "1000"]])
+def test_checklist_plan_with_no_point_is_refused_as_the_run_is(provider_calls, no_judge, tmp_path, monkeypatch, capsys,
+                                                              plan):
+    other = tmp_path / "other_q.json"
+    other.write_text(json.dumps({"questions": [{"id": "Q9", "text": "x?", "expected_topics": ["x"]}]}), encoding="utf-8")
+    argv = ["eval", "score", "checklist", "--answers", _answers_file(tmp_path), "--questions", str(other),
+            "--judge", "openai/gpt-x", *plan]
+    assert _cli(monkeypatch, *argv) == 2
+    assert "no question in the answers file has expected_topics" in capsys.readouterr().err
+    assert provider_calls.calls == []
