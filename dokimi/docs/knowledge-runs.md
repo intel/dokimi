@@ -2,7 +2,7 @@
 depends_on:
   - dokimi/dokimi/eval/arms_run.py
   - dokimi/dokimi/eval/arms_refusals.py
-  - dokimi/dokimi/eval/answerer.py
+  - dokimi/dokimi/commands/answers.py
   - dokimi/dokimi/eval/reference_run.py
   - dokimi/dokimi/commands/answer_formats.py
   - dokimi/dokimi/llm_cli.py

@@ -21,7 +21,9 @@ reason = "sibling packages in other repositories"
 
 A baseline is an earlier ``repo_readiness.v1`` report (``repo scan --out``). With it, a gate
 fails only on a ``fail`` claim the baseline does not hold: drift a change introduced, not the
-state the repository started from.
+state the repository started from. A claim the baseline resolved (``ok``, ``ok_basename``, ...) and that is
+``unresolved`` now, a path under a renamed directory or a bare name whose file is gone, is such a claim too:
+``fail_regressed`` (#1857, #1729).
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from ..source import SourceError
+from ..static import status_class
 from .core import is_doc
 
 CONFIG_PATHS = (".github/dokimi/scan.toml", ".dokimi/scan.toml")  # the lookup order of the repository config (#318)
@@ -312,8 +315,66 @@ def _key(claim: dict[str, Any]) -> tuple[str, str, str]:
     return str(claim.get("file")), str(claim.get("kind")), str(claim.get("claim"))
 
 
+def _count_as_fail(payload: dict[str, Any], claim: dict[str, Any]) -> None:
+    """Move ``claim`` from ``unresolved`` to ``fail`` in the counts of the report, its groups included."""
+    tables = (payload.get("counts"), (payload.get("by_source") or {}).get(claim.get("source")),
+              (payload.get("by_kind") or {}).get(str(claim.get("kind") or "unknown")), (payload.get("by_file") or {}).get(str(claim.get("file") or "unknown")))
+    for table in tables:
+        if table:
+            table["unresolved"] -= 1
+            table["fail"] += 1
+
+
+def _turnable(claim: dict[str, Any]) -> bool:
+    """A plain ``unresolved`` claim nothing settles: the only reading that can turn, or match one at the baseline."""
+    return claim.get("status") == "unresolved" and claim.get("kind") != "python_fence" and not (
+        claim.get("gitignore") or claim.get("generated") or claim.get("dependency"))
+
+
+def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -> None:
+    """Turn each ``unresolved`` claim whose key the baseline resolved into ``fail_regressed`` (#1857, #1729).
+
+    A key the baseline resolved n times turns at most n claims, as a new failure. A key the baseline holds as
+    ``fail_regressed`` keeps a claim that is still ``unresolved`` known, and ``left`` (the baseline's failures not
+    failed now) gives it up, one baseline failure covering at most one claim. A claim a ``.gitignore`` rule
+    (``gitignore``), a build rule (``generated``) or a declared dependency (``dependency``) settles keeps its
+    reading, and so does an ``unresolved_*`` one and a ``python_fence``, whose ``unresolved`` means not
+    type-checked (no ``--python-env``, an older tool, a module the environment lacks), not gone."""
+    claims = baseline.get("claims") or []
+    resolved = [c for c in claims if status_class(str(c.get("status", ""))) == "ok"]
+    why = {_key(c): str(c.get("why")) for c in resolved}
+    still_ok = Counter(_key(c) for c in payload["claims"] if status_class(str(c.get("status", ""))) == "ok")
+    ok_left = Counter(_key(c) for c in resolved)
+    ok_left.subtract(still_ok)  # an occurrence that still resolves is matched first; only the rest can regress
+    unresolved_left = Counter(_key(c) for c in claims if _turnable(c))  # an exempt duplicate matches only itself
+    held = Counter(_key(c) for c in claims if c.get("status") == "fail_regressed")
+    for claim in payload["claims"]:
+        key = _key(claim)
+        if not _turnable(claim):
+            continue
+        if held[key] > 0 and left[key] > 0:
+            held[key] -= 1
+            left[key] -= 1
+            claim["baselined"] = True
+            claim["why"] = f"resolves nowhere, as at the baseline, where it had stopped resolving; {claim.get('why')}"
+        elif unresolved_left[key] > 0:
+            unresolved_left[key] -= 1  # unresolved at the baseline too: unchanged
+            continue
+        elif ok_left[key] > 0:
+            ok_left[key] -= 1
+            claim["baselined"] = False
+            claim["why"] = f"resolved at the baseline ({why[key]}), resolves nowhere now; {claim.get('why')}"
+        else:
+            continue
+        claim["status"] = "fail_regressed"
+        _count_as_fail(payload, claim)
+
+
 def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: str) -> dict[str, Any]:
-    """Mark each ``fail`` claim the baseline report also fails ``baselined``; the ``baseline`` block of the report."""
+    """Mark each ``fail`` claim the baseline report also fails ``baselined``; the ``baseline`` block of the report.
+
+    A claim the baseline resolved and that is ``unresolved`` now becomes the new failure ``fail_regressed``, and the
+    counts of the report follow."""
     old = Counter(_key(c) for c in baseline.get("claims") or [] if str(c.get("status", "")).startswith("fail"))
     now_fail = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     left = Counter(old)  # a key the baseline holds n times covers n claims; the rest are new
@@ -321,8 +382,10 @@ def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: st
         claim["baselined"] = left[_key(claim)] > 0
         if claim["baselined"]:
             left[_key(claim)] -= 1
-    block = {"source": source, "known": sum(c["baselined"] for c in now_fail),
-             "new": sum(not c["baselined"] for c in now_fail), "fixed": sum(left.values())}
+    _regress(payload, baseline, left)
+    failing = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
+    block = {"source": source, "known": sum(c["baselined"] for c in failing),
+             "new": sum(not c["baselined"] for c in failing), "fixed": sum(left.values())}
     payload["baseline"] = block
     return block
 

@@ -6,13 +6,17 @@
 from __future__ import annotations
 
 import hashlib
+from itertools import product
 import re
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from statistics import mean
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .task_journal import TaskJournal
 
 from dokimi import process
 from dokimi.eval import binary_stats
@@ -21,7 +25,7 @@ from dokimi.measure import as_float
 from dokimi.digest import key_bytes
 
 from .docker_solver import DockerSolverHarness
-from .models import HarnessResult, OperationRecord, TaskRunResult
+from .models import DockerAddressPoolExhausted, HarnessResult, OperationRecord, TaskRunResult
 from .network_policy import parse_override
 from .registry import create_harness, find_with_skill_arm
 from .tasks import TaskSpec
@@ -49,6 +53,8 @@ class TaskSuiteRunner:
     runner: process.Runner = field(default=process.run, repr=False)
     # Called with each results[] row once its cell ends, so a caller keeps the verdicts of a sweep that stops.
     on_row: Callable[[dict[str, Any]], None] = field(default=lambda row: None, repr=False)
+
+    journal: TaskJournal | None = field(default=None, repr=False)
 
     def validate_harnesses(self) -> None:
         """Build every harness id once; a bad id (e.g. a missing skill path)
@@ -81,17 +87,27 @@ class TaskSuiteRunner:
                 if callable(preflight) and type(harness) not in checked:
                     checked.add(type(harness))
                     preflight()
-        for task in self.tasks:
-            for harness_id in self.harnesses:
-                for rep in range(1, repeats + 1):
-                    row = self._run_cell(task, harness_id, rep)
-                    if repeats > 1:
-                        row["repeat"] = rep
-                    rows.append(row)
-                    self.on_row(row)
+        cells = product(self.tasks, self.harnesses, range(1, repeats + 1))
+        for task, harness_id, rep in cells:
+            row = self._cell_with_receipt(task, harness_id, rep)
+            if repeats > 1:
+                row["repeat"] = rep
+            rows.append(row)
+            self.on_row(row)
+            if row["metrics"].get("setup_error_code") == DockerAddressPoolExhausted.code:
+                break
 
+        unattempted = []
+        for task, harness_id, rep in cells:
+            cached = self.journal.completed(task.name, harness_id, rep) if self.journal else None
+            if cached is None:
+                unattempted.append({"task": task.name, "harness": harness_id, "repeat": rep})
+            else:
+                rows.append(cached)
+                self.on_row(cached)
         summary = summarize_task_results(rows, baseline_harness=self.baseline_harness)
         return {
+            **({"unattempted": unattempted} if unattempted else {}),
             "schema_version": "task_runs.v1",
             "generated_at": generated_at,
             "model": self.model,
@@ -103,7 +119,23 @@ class TaskSuiteRunner:
             "summary": summary,
         }
 
-    def _run_cell(self, task: TaskSpec, harness_id: str, rep: int) -> dict[str, Any]:
+    def _cell_with_receipt(self, task: TaskSpec, harness_id: str, rep: int) -> dict[str, Any]:
+        if self.journal is None:
+            return self._run_cell(task, harness_id, rep)
+        cached = self.journal.completed(task.name, harness_id, rep)
+        if cached is not None:
+            return cached
+        identity = self.journal.identity(task.name, harness_id, rep)
+        attempt = self.journal.start(identity)
+        row = self.journal.recover(task, identity, attempt, self.runner)
+        if row is None:
+            row = self._run_cell(task, harness_id, rep, attempt, identity)
+        row["repeat"] = rep
+        self.journal.record(attempt, identity, row)
+        return row
+
+    def _run_cell(self, task: TaskSpec, harness_id: str, rep: int, output_dir: Path | None = None,
+                  identity: dict | None = None) -> dict[str, Any]:
         harness = self._create(harness_id)
         solver_started: bool | None = None
 
@@ -113,7 +145,9 @@ class TaskSuiteRunner:
 
         if isinstance(harness, DockerSolverHarness) and harness.mode == "claude":
             harness = replace(harness, on_solver_state=observe_solver)
-        output_dir = cell_output_dir(self.output_root, task.name, harness_id, rep)
+        if identity is not None:
+            harness = replace(harness, submission_identity=identity)
+        output_dir = output_dir or cell_output_dir(self.output_root, task.name, harness_id, rep)
         try:
             result = harness.run(task, model=self.model, output_dir=output_dir, dry_run=self.dry_run)
         except Exception as exc:  # noqa: BLE001 - a bad cell leaves the rest of the sweep running
@@ -152,6 +186,10 @@ def _new_task_stats() -> dict[str, Any]:
         # telemetry accumulators (LLM-backed harnesses only)
         "_cost_sum": 0.0,
         "_cost_known": 0,
+        "_complete_receipts": 0,
+        "_receipt_rows": 0,
+        "_partially_priced": False,
+        "_partial_cost": 0.0,
         "_tokens": {k: 0 for k in _COST_KEYS if k != "cost_usd"},
         "_tokens_known": {k: 0 for k in _COST_KEYS if k != "cost_usd"},
         "_by_task": {},   # task -> {"n", "passed", "errored"}
@@ -177,10 +215,7 @@ def _accumulate(stats: dict[str, Any], row: dict[str, Any]) -> None:
         stats["operations_by_type"][op_type] = stats["operations_by_type"].get(op_type, 0) + count
     # Cost/token telemetry (present when an LLM harness emitted a UsageRecord).
     # bool is an int subclass: cost_usd=True is not a price.
-    cost = as_float(metrics.get("cost_usd"))
-    if cost is not None:
-        stats["_cost_sum"] += cost
-        stats["_cost_known"] += 1
+    _accumulate_cost(stats, metrics)
     for key in stats["_tokens"]:
         val = as_float(metrics.get(key))
         if val is not None:
@@ -199,6 +234,21 @@ def _accumulate(stats: dict[str, Any], row: dict[str, Any]) -> None:
         bucket["n"] += 1
         bucket["passed"] += 1 if passed else 0
         bucket["errored"] += 1 if errored else 0
+
+
+def _accumulate_cost(stats: dict[str, Any], metrics: dict[str, Any]) -> None:
+    cost = as_float(metrics.get("cost_usd"))
+    if cost is not None and cost >= 0:
+        stats["_cost_sum"] += cost
+        stats["_cost_known"] += 1
+    coverage = metrics.get("cost_coverage")
+    if isinstance(coverage, dict):
+        stats["_receipt_rows"] += 1
+        if coverage.get("status") == "complete" and cost is not None and cost >= 0:
+            stats["_complete_receipts"] += 1
+        elif coverage.get("status") == "partial":
+            stats["_partially_priced"] = True
+            stats["_partial_cost"] += as_float(coverage.get("known_subtotal_usd")) or 0.0
 
 
 def _finish(stats: dict[str, Any]) -> None:
@@ -225,17 +275,27 @@ def _finish(stats: dict[str, Any]) -> None:
     # rows without usage, such as a provider that never answered).
     known = stats.pop("_tokens_known")
     tokens = {k: (v if known[k] else None) for k, v in stats.pop("_tokens").items()}
+    total = as_float(cost_sum) if cost_known else None
     stats["cost"] = {
-        "total_cost_usd": round(cost_sum, 6) if cost_known else None,
+        "total_cost_usd": round(total, 6) if total is not None else None,
         "cost_known_n": cost_known,
         # Only when every row was priced: a partial sum over passes would
         # understate what a pass costs.
         "cost_per_pass_usd": (
-            round(cost_sum / stats["passed"], 6)
-            if stats["passed"] and cost_known == stats["n"] else None
+            round(total / stats["passed"], 6)
+            if total is not None and stats["passed"] and cost_known == stats["n"] else None
         ),
         **tokens,
     }
+    complete = stats.pop("_complete_receipts")
+    any_priced = stats.pop("_partially_priced") or cost_known
+    partial_cost = stats.pop("_partial_cost")
+    if stats.pop("_receipt_rows"):
+        known_usd = as_float(cost_sum + partial_cost) if any_priced else None
+        stats["cost"]["known_subtotal_usd"] = known_usd
+        stats["cost"]["receipt_coverage"] = (
+            "unknown" if known_usd is None else "complete" if complete == stats["n"] else "partial"
+        )
     by_task = stats.pop("_by_task")
     stats["per_task"] = {
         t: {"n": v["n"], "passed": v["passed"], "errored": v["errored"],
@@ -570,6 +630,10 @@ def _error_result(harness_id: str, task: TaskSpec, output_dir: Path, exc: Except
     """Build a failed result for a cell whose harness raised, so the sweep
     survives. ``reward`` is ``None`` (the cell did not produce a verdict —
     distinct from a verified 0), and ``metrics.error`` carries the cause."""
+    error = f"{type(exc).__name__}: {exc}"
+    metrics: dict[str, Any] = {"error": error}
+    if isinstance(exc, DockerAddressPoolExhausted):
+        metrics.update(setup_error_code=exc.code, solver_started=False)
     return HarnessResult(
         harness=harness_id,
         task=task.name,
@@ -578,11 +642,11 @@ def _error_result(harness_id: str, task: TaskSpec, output_dir: Path, exc: Except
         elapsed_sec=0.0,
         reward=None,
         passed=False,
-        stderr_tail=f"{type(exc).__name__}: {exc}",
+        stderr_tail=error,
         output_dir=str(output_dir),
         operations=[OperationRecord(type="harness", name=harness_id, status="error",
                                     metadata={"task": task.name})],
-        metrics={"error": f"{type(exc).__name__}: {exc}"},
+        metrics=metrics,
     )
 
 

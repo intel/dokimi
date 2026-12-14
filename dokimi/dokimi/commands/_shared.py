@@ -105,8 +105,9 @@ def _print_notes(payload: dict) -> None:
             print(f"  {note}")
 
 
-def print_scan_text(manifest, payload: dict, out: str | None) -> None:
-    """The text report of ``repo scan``: the counts, the warnings, the typecheck and static lines, the FAIL lines."""
+def print_scan_text(manifest, payload: dict, written: list[str]) -> None:
+    """The text report of ``repo scan``: the counts, the warnings, the typecheck and static lines, the FAIL lines,
+    then a ``wrote`` line for each of ``written``."""
     c = payload["counts"]
     detected = " (detected)" if payload["adapters_detected"] else ""
     print(f"{manifest.id}: {len(payload['files'])} guidance files in {payload['repo']['tree']}; "
@@ -138,8 +139,8 @@ def print_scan_text(manifest, payload: dict, out: str | None) -> None:
             mark = "known" if claim.get("baselined") else "FAIL"
             print(f"  {mark} {claim['file']}:{claim['line']} [{claim.get('kind')}] "
                   f"{str(claim.get('claim'))[:90]} -- {claim.get('why')}")
-    if out:
-        print(f"wrote {out}")
+    for what in written:
+        print(f"wrote {what}")
 
 
 def scan_gate(payload: dict, gate: bool) -> None:

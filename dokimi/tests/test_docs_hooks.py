@@ -81,6 +81,33 @@ def _element(tree: Path, tag: str, attr: str, target: str, page: str = "a.md"):
     return root.find(tag)
 
 
+def test_site_publishes_markdown_and_agent_index(tmp_path: Path) -> None:
+    # docs/llms-txt.md promises source copies, directory indexes and an HTML API reference.
+    pages = [
+        SimpleNamespace(src_uri="README.md", content_bytes=b"# Dokimi\n", generated_by=None),
+        SimpleNamespace(src_uri="start/README.md", content_bytes=b"# Start here\r\n", generated_by=None),
+        SimpleNamespace(src_uri="quickstart.md", content_bytes=b"# Q&A pipeline\n", generated_by=None),
+        SimpleNamespace(src_uri="reference/cli/index.md", content_bytes=b"# CLI reference\n",
+                        generated_by="gen-files"),
+        SimpleNamespace(src_uri="reference/api/dokimi/index.md", content_bytes=b"::: dokimi\n",
+                        generated_by="gen-files"),
+    ]
+    files = SimpleNamespace(documentation_pages=lambda: pages)
+    config = {"site_dir": str(tmp_path), "site_url": "https://example.test/dokimi/"}
+
+    hooks.on_env(None, config, files)
+
+    index = (tmp_path / "llms.txt").read_text(encoding="utf-8")
+    assert index.startswith("# Dokimi\n")
+    assert "https://example.test/dokimi/start/index.md" in index
+    assert (tmp_path / "index.md").read_bytes() == pages[0].content_bytes
+    assert (tmp_path / "start/index.md").read_bytes() == pages[1].content_bytes
+    assert (tmp_path / "start/README.md").read_bytes() == pages[1].content_bytes
+    assert (tmp_path / "quickstart.md").read_bytes() == pages[2].content_bytes
+    assert (tmp_path / "reference/cli/index.md").read_bytes() == pages[3].content_bytes
+    assert not (tmp_path / "reference/api/dokimi/index.md").exists()
+
+
 def site_html(tree: Path, source: str, page: str = "a.md") -> str:
     markdown = pytest.importorskip("markdown")
     config = _config(tree)

@@ -68,9 +68,7 @@ class Scan:
         return values
 
     def _validated_questions(self) -> list[dict[str, Any]]:
-        questions = _questions(self.key)
-        if len({q["id"] for q in questions}) != len(questions):
-            raise InputError("answer-key question IDs must be unique across the core and migration prompts")
+        questions = list(_indexed_questions(self.key).values())
         for question in questions:
             _check_page(question)
         if self.web_routes.keys() - self.web_key_envs.keys():
@@ -90,6 +88,29 @@ class Scan:
             rows.extend(self._measure(client, judge, mode, question, p, r, secrets, web_spend)
                         for question in questions
                         for p in range(1, len(question["phrasings"]) + 1) for r in range(1, self.repeats + 1))
+        return self._result(rows, secrets, usage, web_spend, sources)
+
+    def run_cells(self, question_id: str, mode: str, cells: list[tuple[str, int, int]],
+                  component: str | None) -> tuple[dict[str, Any], Spend]:
+        question = next((q for q in self._validated_questions() if q["id"] == question_id), None)
+        if question is None or component and question.get("component") != component:
+            raise InputError("the answer key must contain the selected question for this component")
+        if any(phrasing > len(question["phrasings"]) for _, phrasing, _ in cells):
+            raise InputError("the answer key lacks a phrasing needed by the finding")
+        secrets = [v for k, v in os.environ.items() if _CREDENTIAL.search(k) or k in self.web_key_envs.values()]
+        sources = self._owner_sources(secrets)
+        usage = SpendCap(limit_usd=None)
+        spend = Spend()
+        judge = LLMClient(provider=self.judge[0], model=self.judge[1], role="choice-judge", cap=usage)
+        rows = []
+        for model_ref, phrasing, repeat in cells:
+            provider, model = model_ref.split("/", 1)
+            client = LLMClient(provider=provider, model=model, role="choice-answer", cap=usage)
+            rows.append(self._measure(client, judge, mode, question, phrasing, repeat, secrets, spend))
+        return self._result(rows, secrets, usage, spend, sources)
+
+    def _result(self, rows: list[dict[str, Any]], secrets: list[str],
+                usage: SpendCap, web_spend: Spend, sources: list[str]) -> tuple[dict[str, Any], Spend]:
         # Only the final reply can return usage. Count earlier failed attempts and retries as unpriced.
         for _ in range(usage.started_calls - (usage.calls - usage.replayed_calls)):
             web_spend.add_call(None)
@@ -155,6 +176,30 @@ def _web_evidence(answer: WebAnswer, secrets: list[str]) -> dict[str, Any]:
 
 def _questions(key: dict[str, Any]) -> list[dict[str, Any]]:
     return key["questions"] + [{**q, "migration": origin} for origin, questions in key.get("migration", {}).items() for q in questions]
+
+def _indexed_questions(key: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    questions = _questions(key)
+    indexed = {q["id"]: q for q in questions}
+    if len(indexed) != len(questions):
+        raise InputError("answer-key question IDs must be unique across the core and migration prompts")
+    return indexed
+
+
+def model_route(provider: str, model: str) -> str:
+    from dokimi.llm import resolve_model
+    from dokimi.llm_cli import backend
+    from dokimi.llm_providers import canonical_provider, check_caller_provider
+
+    try:
+        check_caller_provider(provider)
+    except ValueError as exc:
+        raise InputError(str(exc)) from exc
+    if backend(provider):
+        return f"{provider}/{model}"
+    route = resolve_model(model, canonical_provider(provider))
+    # LiteLLM may leave recognized OpenAI names bare or accept an explicit openai/ prefix.
+    return route if "/" in route else f"openai/{route}"
+
 
 
 def _mention_pattern(name: str) -> re.Pattern[str]:

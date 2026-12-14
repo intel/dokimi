@@ -1,0 +1,3 @@
+### Fixed
+
+- **`repo scan` resolves a relative path in a nested guidance file at the file's own directory before the root.** A `` `README.md` `` in `sub/AGENTS.md` is `sub/README.md` when both it and the root `README.md` exist; before, it was the root file, so `why` and the named-but-not-scanned list named the wrong file and deleting `sub/README.md` left the claim `ok`. The bases are tried in the order the file's directory, each directory above it, the root, for a path, a glob, a `cd`, a `cmake -S` directory and a list item under a directory item. A `name/` claim is judged at the nearest base that holds `name`: a file there is now `fail`, a directory `ok`, whichever the root holds.

@@ -99,6 +99,29 @@ def test_release_records_evidence_and_launch_errors(tmp_path, spec, missing_evid
     assert row["reason"] == reason
 
 
+@pytest.mark.parametrize("failure", ["fence", "run", "install", "markdown"])
+def test_release_attributes_failures_to_the_actual_source(tmp_path, spec, failure):
+    setup = spec["quickstart"]
+    setup["run"] = {"source": "run.md", "block": 1}
+    (tmp_path / "run.md").write_text(
+        "# No runnable example" if failure == "fence" else "```sh\nfalse\n```",
+        encoding="utf-8",
+    )
+    (tmp_path / "rendered.md").write_text("<html><body>not Markdown</body></html>", encoding="utf-8")
+    spec["pages"][0]["markdown"] = "rendered.md" if failure == "markdown" else "guide.md"
+    spec["retirements"] = []
+
+    def run(argv, **kwargs):
+        executes_quickstart = "DOKIMI_RELEASE_PHASE" in kwargs["env"].set
+        if failure != "install":
+            _mark_quickstart(kwargs["env"])
+        return process.Completed(tuple(map(str, argv)), int(executes_quickstart and failure in {"install", "run"}))
+
+    [row] = [item for item in checks(spec, tmp_path, runner=run)["items"] if item["status"] == "FAIL"]
+    assert row["location"] == {"fence": "run.md", "run": "run.md", "install": "guide.md",
+                               "markdown": "rendered.md"}[failure]
+
+
 def test_import_information_is_not_considered_a_retirement_warning(tmp_path, spec):
     def run(argv, **kwargs):
         _mark_quickstart(kwargs["env"])

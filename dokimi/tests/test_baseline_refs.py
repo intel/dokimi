@@ -17,7 +17,8 @@ import pytest
 from dokimi import cli
 from dokimi.artifacts import save_artifact
 from dokimi.commands import baseline as manifest_baseline
-from dokimi.commands.repo_scan import baseline_from
+from dokimi.commands.repo_scan import read_baseline
+from dokimi.repos.l0.config import apply_baseline
 from dokimi.files import InputError
 from dokimi.runs import baseline
 
@@ -262,7 +263,7 @@ def test_repo_scan_marks_the_failures_the_baseline_s_report_also_fails(results, 
     for ref in (report.as_posix(), "baseline:main"):  # a path is kept as given: give it with / here
         payload = {"claims": [dict(old_fails[0]),
                               {"file": "AGENTS.md", "kind": "link", "claim": "new.md", "status": "fail"}]}
-        baseline_from(argparse.Namespace(baseline=ref), payload)
+        apply_baseline(payload, *read_baseline(argparse.Namespace(baseline=ref)))
         blocks.append(payload["baseline"])
     assert blocks[0] == blocks[1] == {"source": "results/a/readiness.json", "known": 1, "new": 1,
                                       "fixed": len(old_fails) - 1}
@@ -270,7 +271,7 @@ def test_repo_scan_marks_the_failures_the_baseline_s_report_also_fails(results, 
 
 def test_repo_scan_refuses_a_baseline_name_that_is_not_one(results):
     with pytest.raises(InputError, match="is not a baseline name"):
-        baseline_from(argparse.Namespace(baseline="baseline:-x"), {"claims": []})
+        read_baseline(argparse.Namespace(baseline="baseline:-x"))
 
 
 def _eval(delta: float, answer: str = "gpt-6.1-sol") -> dict:

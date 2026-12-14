@@ -2200,8 +2200,10 @@ An example of adding a prefix, such as “For example, `src/a.py` would be refer
 contributes no path claims for that pair. The prefix is a directory path: a URL (`https://host/src/a.py`) is not one.
 Other path references on the same line are checked, and a workflow the pair names still anchors the line's
 Python-version claim.
-A path in a code span is tried at the file's directory and each of its
-ancestors. If none has it, the path is `fail` when its parent directory exists
+A path in a code span is tried at the file's directory, then at each directory
+above it, then at the root, and the nearest base that
+holds it decides (`sub/AGENTS.md` naming `README.md` means `sub/README.md` when
+both exist). If none has it, the path is `fail` when its parent directory exists
 at one of those bases (a rename or a deleted file), `ok_suffix` when it ends a
 longer path in the tree (a root file naming paths inside a subproject), and
 `unresolved` otherwise (a build output, a path inside a submodule). A code span equal to the `owner/name` of a GitHub `source.url` (letter case ignored) is `ok`, as this repository, unless the tree holds a path of that name; an operand of a command is always a path. A missing
@@ -2248,12 +2250,16 @@ explains only its own alternative; a gitignored alternative beside one no rule e
 directory or file of the tree is judged as any other path. A path a `.gitignore` rule made `unresolved` keeps that
 reason and has no `dependency`. `dependencies = "ignore"` in `scan.toml` counts such a claim as ignored. `ok_suffix`
 and `ok_basename` resolve a path but cannot see it renamed, which then reads as
-`unresolved`; guidance the gate must protect names its paths from the repository
+`unresolved`, which `--fail-on fail` alone does not count; with `--baseline`, a claim that resolved at the baseline and is `unresolved`
+now is `fail_regressed`, so a bare name whose file was renamed or deleted fails (see `--baseline` below).
+Guidance the gate must protect without a baseline names its paths from the repository
 root, with two exceptions for a bare name. A bare name in a list item nested under
 one whose code span names a directory of the tree (``- **Workflows:** `.github/workflows/` ``
 then ``  - `lint.yml` ``) is read in that directory: `ok` there, else `fail` with
 `.github/workflows/ exists but .github/workflows/lint.yml does not`, and a file of that name
-elsewhere does not help. Only the nearest item above with a code span counts, and none when it
+elsewhere does not help. Only the first code span of the nested item (the name it lists) is read there; a later
+span of the same item, on its first line or a continuation line, is read as outside a list, so a root file its
+description names (``- `ci.yml` — builds the `pyproject.toml` project``) resolves from the guidance file's directory and its ancestors. Only the nearest item above with a code span counts, and none when it
 names no directory or two; an item is nested in the one above when its marker starts at or after that
 item's content (two columns after `- `, three after `1. `), a line indented under an item belongs to it, so its
 code spans count as the item's, and an unindented fence ends the list. A name in a submodule or
@@ -2537,7 +2543,7 @@ the repository cannot fix:
 - `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
   `repo_readiness.v1` report of the run a [runs baseline](runs.md#reading-a-baseline-baselinename) points to. A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate
-  counts only the rest. A key the baseline fails n times covers n claims; a repeat beyond that is new. The `baseline` block gives `known`, `new` and `fixed`. A repository commits
+  counts only the rest. A key the baseline fails n times covers n claims; a repeat beyond that is new. A claim that resolved at the baseline (`ok`, `ok_basename`, `ok_suffix` or any other `ok_*`), matched the same way by file, kind and text, and is `unresolved` now (a path under a renamed or deleted directory, a bare name whose file was renamed or deleted) is `fail_regressed`: a new failure that `new` counts and the gate fails on, once per claim the baseline resolved, with the baseline's reason in its `why`. A claim still `unresolved` that the baseline holds as `fail_regressed` is `fail_regressed` and `baselined` (`known`), as for any other failure the baseline holds. A claim `unresolved_*` now, one a `.gitignore` rule (`gitignore`), a build rule (`generated`) or a declared dependency (`dependency`) settles, a `python_fence` (its `unresolved` means not type-checked), one `unresolved` or `fail` at the baseline, and one the baseline does not hold keep their status. Without `--baseline` nothing reads the earlier state, and a rename stays `unresolved`. The `baseline` block gives `known`, `new` and `fixed`. A repository commits
   one report as its baseline, so adoption needs no cleanup first and a PR fails only on drift it
   adds. Not implemented yet: the pre-commit↔CI
 file-set parity check.
@@ -3333,7 +3339,7 @@ jobs:
       warm: true
 ```
 
-A caller that only checks the claims of its guidance files (a guidance-only manifest, `scan-fail-on: fail`, `.dokimi/scan.toml`) is shown in [Check the guidance in CI](start/repositories.md#check-the-guidance-in-ci).
+A caller that only checks the claims of its guidance files (a guidance-only manifest, `scan-fail-on: fail`, `.github/dokimi/scan.toml`) is shown in [Check the guidance in CI](start/repositories.md#check-the-guidance-in-ci).
 
 dokimi runs the workflow on its own `.agent-eval/` (`repo-eval-self.yml`), with
 the commit under test as `dokimi-ref`, and its own repository for both repository inputs.
@@ -3366,8 +3372,12 @@ python cli.py repo reach <source> --manifest <path> --model <id> [--harness clau
 
 ```bash
 python cli.py repo scan <source> --manifest <path> [--static <repo_static.json>] [--out readiness.json] \
-    [--json] [--fail-on fail] [--baseline <earlier readiness.json>]
+    [--out-dir DIR] [--json] [--fail-on fail] [--baseline <earlier readiness.json>]
 ```
+
+`--out-dir DIR` runs the scan in a [run directory](run-directories.md#repo-scan) of its own: `run.json`,
+a plan of one cell and its result beside `repo_readiness.v1.json`, so `runs list`, `runs show`,
+`runs export` and `runs baseline save` take it as one run.
 
 `repo budget` sizes what the tree puts into an agent's context (no manifest,
 no LLM call): root CLAUDE.md files and their `@` imports plus the skill listing at
