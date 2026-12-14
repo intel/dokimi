@@ -34,7 +34,6 @@ import contextlib
 import math
 import os
 import re
-import shutil
 import stat
 import subprocess
 import sys
@@ -79,6 +78,7 @@ from .batch_ledger import (  # re-exported: the names callers and tests take fro
     harness_sha256,
     write_json as _write_json,
 )
+from .cell_replace import kept_until_replaced, remove_tree, settle_replaced
 from .bases import MCP_CONFIG, NOT_UTF8, mcp_config_error
 from .batch_spend import SPEND_FILE, _read_batch_spend, _reserve, _write_batch_spend
 from .events import convert
@@ -268,7 +268,7 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
     caps = task_caps(task, opts)
     cpus = getattr(ctx.runner, "cpus", None)
     if rd.exists():
-        _rmtree(rd)
+        remove_tree(rd)
     rd.mkdir(parents=True)
     meta = prepare_workspace(ctx.git_dir, ctx.manifest, task, arm, rd, opts.profile, ctx.content_dir,
                              base_git_dir=ctx.git_dir_for(task.id))
@@ -441,7 +441,8 @@ def _refuse_a_crash_before_the_trace(opts: AgentOptions, raw: str, transcript: T
 
 class CellCrash(Exception):
     """A cell whose agent ran but whose ``result.json`` could not be written, or whose harness exited nonzero before
-    any trace line (no result is written, so the next run runs the cell again): its cost still counts."""
+    any trace line (no result is written, so the next run runs the cell again; a ``--force`` rerun's keeps the one it
+    would replace): its cost still counts."""
 
     def __init__(self, message: str, charged_usd: float):
         super().__init__(message)
@@ -517,6 +518,8 @@ def run_batch(ctx: EvalContext, tasks: list[Task], arms: list[str], options: lis
     validate_tasks(tasks)
     cells = [(t, a, o, r) for t in tasks for a in arms for o in options for r in range(1, reps + 1)]
     _refuse_shared_cells(cells)
+    execution_of = _plan_execution(cells, ctx.manifest.probes)
+    settle_replaced(batch_dir, execution_of, log)  # what a killed --force run left aside, before any cell is read
     check_batch_executions(batch_dir, options, {cell_name(t.id, a, o.model, r) for t, a, o, r in cells} if force else None,
                            manifest_probes=ctx.manifest.probes)
     host = probe_host(ctx, batch_dir / "_eval")
@@ -555,7 +558,8 @@ def run_batch(ctx: EvalContext, tasks: list[Task], arms: list[str], options: lis
             return
         charged, rec = 0.0, None
         try:
-            rec = run_cell(ctx, task, arm, rep, batch_dir, opts, force=force, host=host, match=matches.get(task.id))
+            with kept_until_replaced(batch_dir / name, force, execution_of, log):  # no new result: the old one
+                rec = run_cell(ctx, task, arm, rep, batch_dir, opts, force=force, host=host, match=matches.get(task.id))
         except BatchInterrupted as exc:  # dropped, with nothing recorded: only the charge of an agent that ran
             charged = exc.charged_usd
             raise
@@ -581,6 +585,13 @@ def run_batch(ctx: EvalContext, tasks: list[Task], arms: list[str], options: lis
 
 
 KILL_RETRY_S = 2.0
+
+
+def _plan_execution(cells: list[tuple[Task, str, AgentOptions, int]],
+                    probes: dict[str, tuple[str, ...]] | None) -> Callable[[str], str | None]:
+    """The execution id this run gives a cell of its plan, by name; None for a cell outside it."""
+    plan = {cell_name(t.id, a, o.model, r): (a, o) for t, a, o, r in cells}
+    return lambda name: execution_record(plan[name][1], plan[name][0], manifest_probes=probes)["id"] if name in plan else None
 
 
 def _drop_if_halted(name: str) -> None:
@@ -696,7 +707,7 @@ def _mark_unsupported(rd: Path, cell: tuple[Task, str, AgentOptions, int], reaso
     """Leave only ``unsupported.json`` in the cell's directory: what an earlier, unfinished run left goes."""
     task, arm, opts, rep = cell
     if rd.exists():
-        _rmtree(rd)
+        remove_tree(rd)
     rd.mkdir(parents=True)
     _write_json(rd / UNSUPPORTED_FILE, {"task": task.id, "family": task.family, "arm": arm, "model": opts.model,
                                         "rep": rep, "harness": opts.profile.name, "reason": reason, "host": host})
@@ -765,14 +776,3 @@ def harness_mounts(opts: AgentOptions) -> list[Mount]:
 
 def container_name(cell: str, kind: str) -> str:
     return f"{DEFAULT_NAME_PREFIX}-{slug(cell)[:90]}-{kind}-{uuid.uuid4().hex[:8]}"
-
-
-def _rmtree(path: Path) -> None:
-    """``shutil.rmtree`` after making every directory writable again: an agent may leave ``chmod 555``."""
-    pending = [path]
-    while pending:
-        here = pending.pop()
-        with contextlib.suppress(OSError):
-            here.chmod(0o700)
-            pending.extend(p for p in here.iterdir() if p.is_dir() and not p.is_symlink())
-    shutil.rmtree(path)

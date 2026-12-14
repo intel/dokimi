@@ -738,7 +738,9 @@ For every task, before any paid run:
 
 A task whose `host` requirements (§3) the probe container does not meet is
 `unsupported` with the reason, like a task whose `egress` needs the missing
-proxy, and `eval check` exits 1 for it. With `--allow-unsupported` it is
+proxy, and `eval check` exits 1 for it. When only CPUs are short its oracle still runs (the null step is skipped):
+an oracle seen to fail or to differ between its two runs makes the task `broken` or `flaky`, not `unsupported`, as
+on any host. With `--allow-unsupported` it is
 still printed with its reason but does not make the exit code 1 unless no task
 is ok (below); broken tasks, tasks that need egress and tasks whose host probe
 failed still do. The probed facts are recorded in `check.json` `host`, and for
@@ -748,7 +750,8 @@ apart, neither failed nor missing. If the probe itself fails, a task with
 `host` requirements is not run either, and `repo run` exits 1 when one of its
 cells is left unrun; a cell that already has a `result.json` keeps it. A harness that exits nonzero
 before its first trace line is not a verdict on the cell: the cell is a crash, the batch exits 5, and it writes
-no `result.json`, so the next run runs it again. A harness the cap killed before its first trace line is a fail
+no `result.json`, so the next run runs it again (a `--force` rerun that crashes keeps the result it would replace,
+§9). A harness the cap killed before its first trace line is a fail
 cell, as before.
 
 The probe also fingerprints the host (`dokimi/repos/host_fingerprint.py`, `collectors_version` 1).
@@ -2861,7 +2864,15 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   still run; the file is left in place, and removing it or `--force` runs the
   cell again. The same holds for a finished cell of a task this host cannot
   run, except that `--force` keeps it: once its file is removed, the cell runs
-  on a host that meets the task's requirements. A `--force` run that stops part
+  on a host that meets the task's requirements. `--force` keeps a finished cell until its rerun writes
+  `result.json`: meanwhile the old cell waits in `_eval/replaced/`, and a rerun that writes none (a crash, an
+  error, Ctrl-C) puts it back when its `execution` `id` is this run's, so the next run reuses it unless `--force`; the log says
+  so, and the files of that rerun (its `agent.stderr`, ...) go to `_eval/unfinished/<cell>`, the last one's only.
+  An old cell of another `id` (a `--force` after the harness changed), which the next run would refuse, stays in
+  `_eval/replaced/`, named in the log, and the cell has no result until it runs again. A run killed while a cell
+  is aside leaves it there: the next run of the batch settles it the same way (it drops the old cell when the
+  rerun's `result.json` was written) before it reads any cell, and `repo report` counts the cell missing until then. An `_eval/replaced/`
+  that cannot be listed refuses the run before any agent starts, as a batch directory that cannot be listed does. A `--force` run that stops part
   way (Ctrl-C, a crash, a failed cell), or a harness binary replaced while the
   batch runs, can leave finished cells of two `id`s in one arm and model; `repo
   report` refuses such a batch and `repo compare` such a compared row, naming
@@ -2871,7 +2882,7 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   Ctrl-C starts no queued cell: it sets the halt first, and a cell a worker takes after that is dropped before it
   reserves budget or prepares a workspace (a cell a worker took before the main thread ran the handler is not
   stopped by that). It kills, by name, the agent containers the running cells started; a cell whose
-  agent was killed is not recorded and runs again on the next invocation (what a killed agent spent without
+  agent was killed is not recorded and runs again on the next invocation (under `--force`, the result it replaced is kept) (what a killed agent spent without
   reporting a cost is open: #834). A cell past its agent is not killed: its grading container finishes (Ctrl-C
   waits for it), the cell is recorded, and its agent is not run again on resume. A batch stays on the eval tree it
   started with: its revision, or for a working tree the digests of its `eval_dir`
