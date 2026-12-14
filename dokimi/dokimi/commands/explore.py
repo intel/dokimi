@@ -161,7 +161,7 @@ def _run_in_dir(args: argparse.Namespace, runner, home: Path) -> dict:
     out_json = home / EXPLORE_RUNS_FILE
     with open_dir(home) as run:
         run.write_plan(explore_plan([(task.id, task.path, task.repo_root) for task in runner.tasks],
-                                    list(runner.arms), model=runner.model))
+                                    list(runner.arms), model=runner.model, home=home))
         runner.on_row = lambda row: record_explore(run, row)
         output = runner.run()
         run.add_artifact("explore_runs", out_json)

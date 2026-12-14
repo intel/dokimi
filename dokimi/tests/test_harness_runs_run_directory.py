@@ -444,14 +444,40 @@ def test_explore_run_refuses_a_task_named_twice_before_any_arm(explore_root, cwd
 
 
 def test_explore_run_the_plan_reads_an_arm_spec_as_text_not_as_a_file(explore_root, cwd, monkeypatch):
-    """A file named as an arm in the working directory is not the arm: the plan stays the same."""
-    from dokimi.runner.plan import plan_digest
-
+    """A file named as an arm in the working directory is not the arm: the arm's subject stays the same (the
+    repository is the working directory here, so the suite changes with the file)."""
     _explore_run(monkeypatch, "--out-dir", "one")
     (cwd / "oracle").write_text("unrelated\n", encoding="utf-8")
     _explore_run(monkeypatch, "--out-dir", "two")
-    one, two = (plan_digest(load_artifact("plan", cwd / d / "plan.v1.json")) for d in ("one", "two"))
-    assert one == two
+    one, two = (load_artifact("plan", cwd / d / "plan.v1.json")["subjects"] for d in ("one", "two"))
+    assert one == two and [s["id"] for s in one] == ["oracle", "empty"]
+
+
+def test_explore_run_the_plan_pins_the_repository_the_task_is_scored_against(explore_root, cwd, monkeypatch):
+    """The explorer reads `--repo-root`: an edit to a source file there is another plan, the YAML unchanged."""
+    from dokimi.runner.plan import plan_digest
+
+    def run(out: str) -> str:
+        _run(monkeypatch, "explore", "run", "--all", "--tasks-root", "explore", "--repo-root", "src",
+             "--out-dir", out)
+        return plan_digest(load_artifact("plan", cwd / out / "plan.v1.json"))
+
+    one = run("one")
+    assert run("two") == one
+    (cwd / "src" / "answer.py").write_text("a = 1\nb = 3\n", encoding="utf-8")
+    assert run("three") != one
+
+
+def test_explore_plan_leaves_its_run_directory_out_of_the_repository(cwd):
+    from dokimi.runs.harness_plan import explore_plan
+
+    (cwd / "repo" / "out").mkdir(parents=True)
+    (cwd / "repo" / "a.py").write_text("a = 1\n", encoding="utf-8")
+    task = [("find-a", cwd / "find-a.yaml", cwd / "repo")]
+    before = explore_plan(task, ["oracle"], model=None, home=cwd / "repo" / "out")["suites"]
+    (cwd / "repo" / "out" / "explore_runs.json").write_text("{}", encoding="utf-8")
+    assert explore_plan(task, ["oracle"], model=None, home=cwd / "repo" / "out")["suites"] == before
+    assert explore_plan(task, ["oracle"], model=None, home=cwd / "elsewhere")["suites"] != before
 
 
 def test_explore_run_a_failed_explorer_is_an_infra_error(explore_root, cwd, monkeypatch):

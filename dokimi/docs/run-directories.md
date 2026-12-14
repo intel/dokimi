@@ -331,7 +331,9 @@ agent's): `pass`, `fail` or `inconclusive` as its checker decided, the reason in
 its detail. Its subjects are the agents, pinned by the mode and the model route,
 and the helpers, pinned by their content. An `explore run` cell is one arm on one
 task; it has scores and no verdict, so a cell is `inconclusive` with its file F1,
-or `infra_error` when the explorer failed. Each cell is recorded once it ends, so
+or `infra_error` when the explorer failed; its subjects are the arm specs, pinned by their
+text, and its suite is the task files, pinned by their content and by the content of the
+`--repo-root` tree each is scored against (as git stores it, the run directory left out). Each cell is recorded once it ends, so
 a stop keeps the cells before it. The artifact is written once every cell has run:
 a run stopped by Ctrl-C or a signal has `result.v1.json`, and no `task_runs.json`,
 `agent-run.json` or `explore_runs.json`. None of the three has a spend cap. A

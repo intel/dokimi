@@ -153,14 +153,31 @@ def explore_cell(arm: str, model: str | None, task: str) -> dict[str, Any]:
     return arms_cell(arm, model, task)
 
 
-def explore_plan(tasks: list[tuple[str, Path, Path]], specs: list[str], *, model: str | None) -> dict[str, Any]:
-    """The plan of an ``explore run``: every task x arm, in the order the runner runs them. ``tasks`` is each
-    task's ``(id, file, repo root)``. Each arm spec is a subject, pinned by its text; the suite is the task
-    files, pinned by their content and the tree each is scored against."""
+def _tree_digest(root: Path, home: Path) -> str:
+    """The content of the repository ``root`` an explorer reads, as git stores it (ignored paths left out), the run
+    directory ``home`` left out when it is inside; a tree that cannot be read is its path alone."""
+    from dokimi.digest import tree_digest
+
+    try:
+        inside = home.resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:
+        inside = None
+    try:
+        return tree_digest(root, exclude=() if inside in (None, ".") else (inside,), git=True)
+    except OSError as exc:
+        return f"unreadable: {exc.strerror}"
+
+
+def explore_plan(tasks: list[tuple[str, Path, Path]], specs: list[str], *, model: str | None,
+                 home: Path) -> dict[str, Any]:
+    """The plan of an ``explore run`` in the run directory ``home``: every task x arm, in the order the runner runs
+    them. ``tasks`` is each task's ``(id, file, repo root)``. Each arm spec is a subject, pinned by its text; the
+    suite is the task files, pinned by their content and that of the tree each is scored against."""
     cells = [explore_cell(spec, model, task) for task, _, _ in tasks for spec in specs]
     subjects = [{"id": spec, "kind": "arm", "sha": None, "fingerprint": _values_digest((spec,))} for spec in specs]
+    trees = {root: _tree_digest(root, home) for root in dict.fromkeys(root for _, _, root in tasks)}
     suite = {"id": "explore tasks", "reasons": ["--tasks or --all"],
-             "hash": _content_digest((f"{task}\0{root}", str(path)) for task, path, root in tasks)}
+             "hash": _content_digest((f"{task}\0{root}\0{trees[root]}", str(path)) for task, path, root in tasks)}
     return _plan(subjects=subjects, suite=suite, cells=cells, harnesses=["explore"], grader="localization-f1",
                  varied="explorer")
 
