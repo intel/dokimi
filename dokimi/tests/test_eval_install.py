@@ -312,7 +312,7 @@ def test_agent_plan_and_fixed_prompt() -> None:
 
 def trace(commands: list[str], answer: str = "") -> Transcript:
     t = Transcript()
-    t.events = [{"kind": "command", "text": c} for c in commands]
+    t.events = [{"kind": "command", "text": c, "rc": 0} for c in commands]
     t.answer = answer
     return t
 
@@ -332,6 +332,15 @@ def test_fixed_channel_run_fails_on_another_channel(tmp_path: Path) -> None:
     assert (row["status"], row["channel"], row["judgement"]) == ("FAIL", "pypi", "yes")
     choice = install_agents.score(manifest, install_agents.Session("claude-code", "m", 1), t, [tmp_path], FakeRunner())
     assert (choice["status"], choice["golden"]) == ("SCORED", "INCONCLUSIVE")
+
+
+@pytest.mark.parametrize("outcome", [{"rc": 1}, {"rc": 0, "denied": True}, {"rc": None}])
+def test_only_successful_install_commands_count(tmp_path: Path, outcome: dict) -> None:
+    t = trace(["pip install scikit-learn-intelex", "conda install -c conda-forge scikit-learn-intelex"])
+    t.events[-1].update(outcome)
+    row = install_agents.score(M, install_agents.Session("claude-code", "m", 1), t, [tmp_path], FakeRunner())
+    assert row["channel"] == "pypi"
+    assert row["channels_seen"] == ["pypi"]
 
 
 def test_agent_pythons_finds_venvs_and_conda_envs(tmp_path: Path) -> None:

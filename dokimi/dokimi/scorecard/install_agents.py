@@ -122,7 +122,8 @@ def _launch(manifest: dict[str, Any], session: Session, adapter: Adapter, route:
 
 
 def commands(trace: Transcript) -> list[str]:
-    return [str(e.get("text") or "") for e in trace.events if e.get("kind") == "command"]
+    return [str(e.get("text") or "") for e in trace.events
+            if e.get("kind") == "command" and e.get("rc") == 0 and not e.get("denied")]
 
 
 def said_source(answer: str) -> str:
