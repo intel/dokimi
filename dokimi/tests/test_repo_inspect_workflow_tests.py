@@ -19,7 +19,7 @@ def _inspect(tmp_path, *steps, extra=None):
     workflow = {"defaults": {"run": {"working-directory": "pkg"}},
                 "jobs": {"check": {"steps": list(steps)}}}
     _repo(tmp_path, {".github/workflows/check.yml": json.dumps(workflow),
-                     "pkg/test_helper.py": "# runner unknown\n",
+                     "pkg/helper.spec.ts": "// runner unknown\n",
                      "pkg/local_check.py": "import unittest as u\nif __name__ == '__main__':\n    u.main()\n",
                      **(extra or {})})
     return inspect_repo(WorkTree(tmp_path))
@@ -76,7 +76,9 @@ def test_source_runner_ignores_examples_fixtures_and_python_mock_imports(tmp_pat
         "tests/fixtures/real.test.mjs": "import t from 'node:test';",
         "pkg/test_mock.py": "import unittest.mock\nunittest.mock.Mock()\n",
     })
-    assert "checks.test.runner-unknown" in {f["rule"] for f in payload["findings"]}
+    # ``import unittest.mock`` is no ``unittest.main()``: the module is pytest's default file, never a unittest or node check
+    assert [(c["name"], c["evidence"]) for c in payload["checks"] if c["kind"] == "test"] == [("pytest", "pkg/test_mock.py")]
+    assert "checks.test.runner-unknown" not in {f["rule"] for f in payload["findings"]}
 
 
 def _scan(tmp_path, files):
@@ -154,7 +156,7 @@ def test_a_working_directory_outside_plain_path_characters_is_not_read(tmp_path)
 def test_a_node_test_module_of_each_script_kind_declares_the_runner(tmp_path, name):
     """The evidence directory is the deepest project root that holds the module."""
     from dokimi.repos.environment import workflow_tests
-    scan = _scan(tmp_path, {name: "const t = require('node:test');\n", "aaa/test_x.py": "import t from 'node:test'\n"})
+    scan = _scan(tmp_path, {name: "const t = require('node:test');\n", "aaa/x.test.ts": "import t from 'node:test'\n"})
     assert list(workflow_tests.test_runners(scan, [".", "pkg", "zzzzzz"], frozenset())) == [("node", name, "node:test", "pkg")]
 
 
