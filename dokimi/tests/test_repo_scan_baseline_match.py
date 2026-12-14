@@ -140,7 +140,7 @@ def test_a_fail_regressed_claim_keeps_the_file_meant_and_is_known_in_the_next_ba
     code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(second))
     claim = _by_claim(data)["config.yml"]
     assert code == 0 and (claim["status"], claim["baselined"]) == ("fail_regressed", True)
-    assert data["baseline"] == {"source": str(second), "known": 1, "new": 0, "fixed": 0}
+    assert {"source": str(second), "known": 1, "new": 0, "fixed": 0}.items() <= data["baseline"].items()
     assert "resolves now to ci/config.yml" in claim["why"]
     (root / ".github/ISSUE_TEMPLATE/config.yml").write_text("back: 1\n", encoding="utf-8")
     code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(second))

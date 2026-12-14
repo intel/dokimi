@@ -265,8 +265,8 @@ def test_repo_scan_marks_the_failures_the_baseline_s_report_also_fails(results, 
                               {"file": "AGENTS.md", "kind": "link", "claim": "new.md", "status": "fail"}]}
         apply_baseline(payload, *read_baseline(argparse.Namespace(baseline=ref)))
         blocks.append(payload["baseline"])
-    assert blocks[0] == blocks[1] == {"source": "results/a/readiness.json", "known": 1, "new": 1,
-                                      "fixed": len(old_fails) - 1}
+    assert blocks[0] == blocks[1]
+    assert {"source": "results/a/readiness.json", "known": 1, "new": 1, "fixed": len(old_fails) - 1}.items() <= blocks[0].items()
 
 
 def test_repo_scan_refuses_a_baseline_name_that_is_not_one(results):

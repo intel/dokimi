@@ -110,6 +110,19 @@ def _print_notes(payload: dict) -> None:
             print(f"  {note}")
 
 
+def _baseline_lines(base: dict | None) -> list[str]:
+    """The text of the ``baseline`` block: the fail counts, then the claims added, gone and changed (when the block has them)
+    and one line per changed claim; the added and gone ones are in the report only."""
+    if not base:
+        return []
+    line = f"  baseline {base['source']}: {base['new']} new fail, {base['known']} known, {base['fixed']} fixed"
+    if "n_added" not in base:
+        return [line]
+    by = ", ".join(f"{pair}: {n}" for pair, n in (base.get("changed_by") or {}).items())
+    line += f"; {base['n_added']} added, {base['n_gone']} gone, {base.get('n_changed', 0)} changed" + (f" ({by})" if by else "")
+    return [line] + [f"    {c['file']}:{c['line']} {c['kind']} {str(c['claim'])[:90]} {c['old']} -> {c['new']}" for c in base.get("changed") or []]
+
+
 def print_scan_text(manifest, payload: dict, written: list[str]) -> None:
     """The text report of ``repo scan``: the counts, the warnings, the typecheck and static lines, the FAIL lines,
     then a ``wrote`` line for each of ``written``."""
@@ -136,9 +149,8 @@ def print_scan_text(manifest, payload: dict, written: list[str]) -> None:
         r = payload["by_source"]["repository"]
         print(f"  repository static: {r['total']} claims, {r['fail']} fail; "
               f"{static_info['superseded']} framework claims replaced")
-    base = payload.get("baseline")
-    if base:
-        print(f"  baseline {base['source']}: {base['new']} new fail, {base['known']} known, {base['fixed']} fixed")
+    for line in _baseline_lines(payload.get("baseline")):
+        print(line)
     for claim in payload["claims"]:
         if claim["status"].split("_", 1)[0] == "fail":
             mark = "known" if claim.get("baselined") else "FAIL"

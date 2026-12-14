@@ -457,9 +457,38 @@ def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: st
         _moved(payload, baseline, files, left)
     failing = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     block = {"source": source, "known": sum(c["baselined"] for c in failing),
-             "new": sum(not c["baselined"] for c in failing), "fixed": sum(left.values())}
+             "new": sum(not c["baselined"] for c in failing), "fixed": sum(left.values()),
+             **claim_drift(payload["claims"], baseline.get("claims") or [])}
     payload["baseline"] = block
     return block
+
+
+def _entry(claim: dict[str, Any]) -> dict[str, Any]:
+    return {"file": claim.get("file"), "line": claim.get("line"), "kind": claim.get("kind"), "claim": claim.get("claim")}
+
+
+def claim_drift(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> dict[str, Any]:
+    """The claims added, gone and changed in status between the baseline's ``old`` and ``claims`` (#1886): the lists and their counts.
+
+    A claim is matched to the baseline's by :func:`_key` and its order among the claims of that key, not by line, so an
+    edit above it moves it without making it gone and added. ``changed`` compares the final statuses (``old``, ``new``) and
+    ``changed_by`` counts them per ``"<old> -> <new>"``."""
+    before: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for c in old:
+        before.setdefault(_key(c), []).append(c)
+    seen: Counter = Counter()
+    added, changed = [], []
+    for c in claims:
+        key = _key(c)
+        seen[key] += 1
+        if seen[key] > len(before.get(key, [])):
+            added.append({**_entry(c), "status": c.get("status")})
+        elif (was := before[key][seen[key] - 1].get("status")) != c.get("status"):
+            changed.append({**_entry(c), "old": was, "new": c.get("status")})
+    gone = [{**_entry(c), "status": c.get("status")} for key, cs in before.items() for c in cs[seen[key]:]]
+    by = Counter(f"{c['old']} -> {c['new']}" for c in changed)
+    return {"n_added": len(added), "n_gone": len(gone), "n_changed": len(changed), "changed_by": dict(by),
+            "added": added, "gone": gone, "changed": changed}
 
 
 def new_failures(payload: dict[str, Any]) -> int:
