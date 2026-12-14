@@ -55,6 +55,10 @@ FILLER = ("Zentrix modules are configured through the zentrix.toml file. Each mo
 QUESTION = "What is the activation code of Zentrix module {m}? Give the code exactly. [set 0]"
 ASKED = re.compile(r"activation code of Zentrix module (\w+)\? Give the code exactly\. \[set 0\]")
 TOLERANCE = 0.15  # three numbers, each rounded to 0.1
+# llm.Request has no task field, so the model tells the calls apart by these phrases of the prompts; a reworded prompt changes them here.
+JUDGE_PROMPT = "evaluating the quality of an answer"
+PERSONA_PROMPT = "identifying user personas"
+QUESTIONS_PROMPT = "generating technical questions"
 
 Triple = tuple[Optional[float], Optional[float], Optional[float]]  # context mean, baseline mean, delta
 
@@ -62,7 +66,7 @@ Triple = tuple[Optional[float], Optional[float], Optional[float]]  # context mea
 @dataclass(frozen=True)
 class Scenario:
     planted: bool = True
-    empty: frozenset = frozenset()  # (module, arm) pairs whose answer is empty
+    empty: frozenset[tuple[str, str]] = frozenset()  # (module, arm) pairs whose answer is empty
 
 
 SCENARIOS = {
@@ -90,20 +94,20 @@ def _text(request: llm.Request) -> str:
 class KnownAnswerModel:
     """Answers from its prompt only, judges by the code the answer names. Anything else it is asked gets ``{}``."""
 
-    def __init__(self, empty: frozenset, noise: int = 10) -> None:
+    def __init__(self, empty: frozenset[tuple[str, str]], noise: int = 10) -> None:
         self.empty, self.noise = empty, noise
         self.answers = self.judged = 0
 
     def __call__(self, request: llm.Request) -> llm.Reply:
         text = _text(request)
-        if "evaluating the quality of an answer" in text:
+        if JUDGE_PROMPT in text:
             reply = self._judge(text)
         elif ASKED.search(text):
             reply = self._answer(text)
-        elif "identifying user personas" in text:  # one persona, so the run reaches the golden questions
+        elif PERSONA_PROMPT in text:  # one persona, so the run reaches the golden questions
             reply = json.dumps({"personas": [{"id": "integrator", "name": "Integrator", "description": "wires",
                                               "skill_level": "intermediate", "concerns": [], "typical_questions": []}]})
-        elif "generating technical questions" in text:  # none generated: the set is the golden one
+        elif QUESTIONS_PROMPT in text:  # none generated: the set is the golden one
             reply = "[]"
         else:
             reply = "{}"
@@ -426,9 +430,4 @@ def test_the_planted_fact_gives_an_interval_above_zero_and_the_placebo_one_with_
     ci = re.search(r"95% CI on the delta \| \[([-\d.]+), ([-\d.]+)\]", outcomes[name].report_eval_md)
     assert ci, f"{name}: report eval prints no interval of the delta"
     low, high = float(ci.group(1)), float(ci.group(2))
-    assert (low <= 0 <= high) == holds_zero, f"{name}: report eval's interval is [{low}, {high}]"
-
-
-# ── The runs ───────────────────────────────────────────────────────────────────────────────────────────────
-
-
+    assert (low <= 0 <= high if holds_zero else 0 < low <= high), f"{name}: report eval's interval is [{low}, {high}]"
