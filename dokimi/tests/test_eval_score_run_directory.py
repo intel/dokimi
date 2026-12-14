@@ -375,3 +375,16 @@ def test_an_input_with_nothing_to_score_is_refused_before_the_run_directory(tmp_
 
     assert out.code == 2 and message in out.err
     assert not (tmp_path / "results").exists()
+
+
+def test_an_empty_product_falls_back_on_the_answers_file_for_the_task(tmp_path, monkeypatch):
+    """plan.v1 needs a task: `eval score pointwise --product ''` plans the answers file's library, else its name,
+    as the other leaves do, instead of a schema error."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "answers.json").write_text(json.dumps(BINARY), encoding="utf-8")
+    _stub_pointwise(monkeypatch, stop=False)
+    _run(monkeypatch, "eval", "score", "pointwise", "--product", "", "--answers", "answers.json", "--judge", JUDGE,
+         "--out-dir", "out")
+
+    assert [c["task"] for c in load_artifact("plan", tmp_path / "out" / "plan.v1.json")["cells"]] == ["answers"]
+    assert load_artifact("run", tmp_path / "out" / "run.json")["status"] == "complete"

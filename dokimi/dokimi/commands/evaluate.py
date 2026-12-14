@@ -31,7 +31,7 @@ from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.files import InputError
 from dokimi.model_names import warn_judge_independence, warn_recorded_self_judge
 from dokimi.commands._shared import require_ragas, run_ragas_eval, stop_if_priced
-from dokimi.commands.score_rundir import PathOf, ScoreRun, add_run_flags, refuse_run_flags, score_into
+from dokimi.commands.score_rundir import PathOf, ScoreRun, add_run_flags, refuse_run_flags, score_into, task_of
 
 
 _warn_judge_independence = warn_judge_independence
@@ -216,7 +216,7 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
             count = sum(1 for e in evaluations if e.get("with_docs") is not None or e.get("without_docs") is not None)
             scoring.scored(count, f"{count} of {len(evaluations)} answers judged")
 
-    score_into(args, judged, leaf="pointwise", judge=f"{args.judge_provider}/{args.judge_model}", task=args.product,
+    score_into(args, judged, leaf="pointwise", judge=f"{args.judge_provider}/{args.judge_model}", task=task_of(run.meta, args.product, args.answers),
                inputs=[("--answers", args.answers)], settings=("judge_temperature", "judge_placeholder"))
 
 
