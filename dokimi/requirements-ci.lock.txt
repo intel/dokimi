@@ -531,9 +531,9 @@ deptry==0.25.1 \
     --hash=sha256:e3fa3321078e11cd1ac3f10ce3ff0547731c53f9253b87c757a8749c76fe8fa9 \
     --hash=sha256:e6f7b8fa72932e51e86799b10dcd29381b2132dc799c790dca3b28ab08dffb28
     # via -r requirements-ci.txt
-diff-cover==11.0.5 \
-    --hash=sha256:8249318eac961dffd034c6ec055b0cd975c4f2f4157430790816a696f19c4cd0 \
-    --hash=sha256:96713fb087a714c33c9a94ae8821cab3954b45b630e64fb39cca916c73b6da99
+diff-cover==12.0.0 \
+    --hash=sha256:2781d647f53f05745fda6e429de4de8d4c21acac423daa9914c94b564f5d4b83 \
+    --hash=sha256:c42473c76db8d8e78477e8562988aab1dcfa4da9637dda7e09df746e2383ad55
     # via
     #   -c requirements.lock.txt
     #   -r requirements-ci.txt
@@ -1702,7 +1702,9 @@ tomli==2.5.0 \
 tomli-w==1.2.0 \
     --hash=sha256:188306098d013b691fcadc011abd66727d3c414c571bb01b1a174ba8c983cf90 \
     --hash=sha256:2dd14fac5a47c27be9cd4c976af5a12d87fb1f0b4512f81d69cce3b35ae25021
-    # via pip-audit
+    # via
+    #   -c requirements.lock.txt
+    #   pip-audit
 twine==7.0.0 \
     --hash=sha256:85cdb29c518efef867360ae4acd4b0dfd61c8654a22fca08e6f8539f05022177 \
     --hash=sha256:b854164df26db268af05f49aa5c0344b10e27a494343ff05b1e0bad3b135f5a7
