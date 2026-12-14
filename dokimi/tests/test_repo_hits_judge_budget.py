@@ -190,6 +190,40 @@ def test_a_crash_mid_cell_keeps_the_spend_and_the_pairs_paid_before_it(tmp_path,
     assert math.isclose(doc["data"]["earlier_spent_usd"], 1.2)
 
 
+def test_a_crash_in_a_pair_s_redraw_keeps_the_spend_of_its_paid_first_draw(tmp_path, capsys):
+    out = batch(tmp_path)
+    calls = []
+
+    def unparsed_then_crash(request):
+        calls.append(request)
+        if len(calls) == 2:
+            raise KeyboardInterrupt
+        return "no label here"
+
+    args = cli_parser().parse_args(["repo", "hits", "judge", str(out), "--judge", JUDGE, "--max-usd", "1"])
+    fake = judge()
+    fake.respond = unparsed_then_crash
+    with llm.use_adapter(fake), pytest.raises(KeyboardInterrupt):
+        args.func(args)
+    code, doc = _run(capsys, judge(), str(out), "--judge", JUDGE, "--max-usd", "1")
+    assert math.isclose(doc["data"]["earlier_spent_usd"], 0.4)  # the first draw, paid before the redraw crashed
+    assert (code, doc["data"]["budget_stopped"]) == (3, [cell_dir(out, RAW).name])
+
+
+def test_a_spend_that_cannot_be_saved_stops_the_run_after_the_call_it_paid(tmp_path, capsys, monkeypatch):
+    out = batch(tmp_path)
+
+    def no_room(path, doc):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("dokimi.repos.batch_ledger.write_json", no_room)
+    fake = judge()
+    fake.respond = lambda request: "no label here"  # each draw unparsed: a redraw would be the next paid call
+    code, doc = _run(capsys, fake, str(out), "--judge", JUDGE, "--max-usd", "1")
+    assert (code, len(fake.requests), doc["status"]) == (2, 1, "failed")  # no redraw after a spend not saved
+    assert doc["reason"].startswith(f"cannot write {out / '_eval' / STATE_FILE}: No space left on device")
+
+
 def test_dry_run_counts_only_the_pairs_not_judged_before(tmp_path, capsys, monkeypatch):
     out = _stopped_after_three(tmp_path, capsys)
     monkeypatch.setattr("dokimi.llm_pricing.list_cost_usd", lambda *a: 0.25)

@@ -322,7 +322,8 @@ class Meter:
     of a provider error is its type and ``status_code``, as its text differs per call (a request id); a cache
     miss of the replay-only probe before a live call (:class:`dokimi.caching.CacheMiss`) is not a failed call.
     ``earlier_usd`` and ``earlier_unpriced`` are what earlier runs of the judge on the batch spent
-    (:mod:`.hits_judge_resume`): the cap counts them, and ``spent_usd``, ``calls``, ``unpriced`` are this run's."""
+    (:mod:`.hits_judge_resume`): the cap counts them, and ``spent_usd``, ``calls``, ``unpriced`` are this run's.
+    ``on_paid`` runs after each live call is counted, before another can start (a redraw of the same pair)."""
 
     max_usd: Optional[float] = None
     spent_usd: float = 0.0
@@ -332,6 +333,7 @@ class Meter:
     failing: list[tuple[str, str]] = field(default_factory=list)
     earlier_usd: float = 0.0
     earlier_unpriced: int = 0
+    on_paid: Optional[Callable[[], None]] = None
 
     def repeated_failure(self) -> Optional[str]:
         """The error of the last :data:`FAILING` calls when they all failed with it (an auth error, a missing key)."""
@@ -374,6 +376,8 @@ class Meter:
                     if self.max_usd is not None:
                         self.stop = (f"no price is known for {llm.model}, so --max-usd cannot be enforced; stopped "
                                      f"after {self.calls} judge call(s). Drop --max-usd to run unmetered")
+                if self.on_paid is not None:
+                    self.on_paid()
             return reply.text or ""
         return ask
 
@@ -511,8 +515,8 @@ def _saver(batch_dir: Path, resume: Resume, done: Judged) -> Callable[[Optional[
 
 def _judge_cell(ask: Ask, done: Judged, pairs: list[Pair], resume: Resume,
                 save: Callable[[Optional[str]], None]) -> list[dict[str, Any]]:
-    """The cell's records: a label an earlier run gave is taken, any other pair judged; each paid call is saved
-    with the labels so far, so a stop or a crash after it keeps them."""
+    """The cell's records: a label an earlier run gave is taken, any other pair judged; each paid call's spend is
+    saved by the meter (``Meter.on_paid``) and each paid pair's label after it, so a stop or a crash keeps them."""
     judged = []
     for pair in pairs:
         calls = done.meter.calls
@@ -568,6 +572,7 @@ def judge_cells(batch_dir: Path, found: dict[str, Any], pairs: list[Pair], judge
     _remove_stale(batch_dir, found, done)
     ask = done.meter.asking(LLM(judge[1], judge[0]))
     save = _saver(batch_dir, resume, done)
+    done.meter.on_paid = lambda: save(None)  # a write error: the pair's error record, raised again by its save
     for cell in found["cells"]:
         doc: Optional[dict[str, Any]] = None
         failing: Optional[str] = None
