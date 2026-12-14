@@ -460,12 +460,23 @@ def _package_channel(channel: str, selected: list[str], explicit: list[str], man
     return next(iter(choices)) if len(choices) == 1 else _UNKNOWN_CHANNEL if choices else channel
 
 
+def _pip_indexes(args: list[tuple[str, str]], prefixes: list[str]) -> list[str]:
+    values = [value for flag, value in args if flag in _PIP_INDEX]
+    values.extend(word.partition("=")[2] for word in prefixes
+                  if word.partition("=")[0] in {"PIP_INDEX_URL", "UV_INDEX_URL", "UV_DEFAULT_INDEX"})
+    if any(flag == "--find-links" for flag, _ in args):
+        values.append(_UNKNOWN_CHANNEL)
+    return values
+
+
 def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any], names: set[str] | None,
                          prefixes: list[str]) -> str | None:
     conda = channel == "conda-default"
     verbs = {"install", "create"} if conda else {"install", "add"}
     verb = next((i for i, word in enumerate(words[1:], 1) if word.casefold() in verbs), None)
     if verb is None:
+        return None
+    if "--dry-run" in words or (conda and "-d" in words):
         return None
     source_flags = _CONDA_CHANNEL if conda else _PIP_INDEX
     options = _TARGET | source_flags | {"-r", "--requirement", "-f", "--file", "--find-links", "--platform"}
@@ -477,10 +488,9 @@ def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any
     selected = [value for flag, value in args if not flag and _target_package(value, names)]
     if names is not None and not selected:
         return None
-    explicit = [value for flag, value in args if flag in source_flags]
-    if not conda:
-        explicit.extend(word.partition("=")[2] for word in prefixes
-                        if word.partition("=")[0] in {"PIP_INDEX_URL", "UV_INDEX_URL", "UV_DEFAULT_INDEX"})
+    if not conda and "--no-index" in words:
+        return _UNKNOWN_CHANNEL
+    explicit = [value for flag, value in args if flag in source_flags] if conda else _pip_indexes(args, prefixes)
     return _package_channel(channel, selected, explicit, manifest)
 
 

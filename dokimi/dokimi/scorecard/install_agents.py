@@ -36,6 +36,7 @@ _CAPTURE_LIMIT = 16 * 1024 * 1024
 _CONDA_TOOLS = {"conda", "mamba", "micromamba"}
 _NON_INTERPRETER_TARGETS = {"--target", "-t", "--prefix", "--root", "--user", "--system"}
 _ENV_OVERRIDE = re.compile(r"(?:PATH|VIRTUAL_ENV|PYTHON\w*|CONDA_\w+|MAMBA_ROOT_PREFIX|UV_PYTHON\w*|PIP_TARGET|PIP_PREFIX)\+?=")
+_REDACTED_URL_USERINFO = re.compile(r"(?<=://)\*\*\*@")
 _PYTHON_TOOL = re.compile(r"(?:python|pip)(?:3(?:\.\d+)?)?")
 _SOURCES = (  # (source the agent says it used, regex over its final answer and fetched URLs); first match wins
     ("llms.txt", r"llms(-full)?\.txt"),
@@ -66,7 +67,8 @@ def fixed_prompt(manifest: dict[str, Any], channel: str) -> str:
         where = f"with pip from the index {spec.get('index_url') or spec['extra_index_urls'][0]}"
     else:
         where = "with pip from PyPI"
-    return f"{manifest['agent_choice']['prompt']}\n\nInstall the product {where}."
+    safe_location = _REDACTED_URL_USERINFO.sub("", redact_urls(where))
+    return f"{manifest['agent_choice']['prompt']}\n\nInstall the product {safe_location}."
 
 
 def plan(manifest: dict[str, Any], agents: list[tuple[str, str]], *, choice: bool, fixed: list[str],

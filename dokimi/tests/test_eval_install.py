@@ -106,6 +106,7 @@ def test_detector_skips_ambiguous_install_alternatives() -> None:
     ("echo pip install scikit-learn-intelex", None),
     ("pip install --index-url https://unknown.example/simple scikit-learn-intelex", None),
     ("PIP_INDEX_URL=https://unknown.example/simple pip install scikit-learn-intelex", None),
+    ("pip install --no-index --find-links ./wheelhouse scikit-learn-intelex", None),
     ("pip install --index-url https://pypi.org/simple scikit-learn-intelex", "pypi"),
     ("pip install 'scikit-learn-intelex @ https://example.org/scikit.whl'", None),
     ("apt install scikit-learn-intelex-extras", None),
@@ -316,6 +317,15 @@ def test_agent_plan_and_fixed_prompt() -> None:
     assert skipped == []
 
 
+@pytest.mark.parametrize("spec", [{"kind": "pip", "index_url": "https://demo:synthetic-secret@example.org/simple"},
+                                 {"kind": "conda", "channel": "https://demo:synthetic-secret@example.org/simple"}])
+def test_fixed_prompt_excludes_channel_credentials(spec: dict) -> None:
+    manifest = {**M, "install": {"channels": {"private": spec}}}
+    prompt = install_agents.fixed_prompt(manifest, "private")
+    assert "https://example.org/simple" in prompt
+    assert "synthetic-secret" not in prompt
+
+
 def trace(commands: list[str], answer: str = "") -> Transcript:
     t = Transcript()
     t.events = [{"kind": "command", "text": c, "rc": 0} for c in commands]
@@ -363,6 +373,15 @@ def test_shell_success_certifies_the_final_and_chain(tmp_path: Path, command: st
     row = install_agents.score(M, install_agents.Session("claude-code", "m", 1), trace([command]),
                                [tmp_path], FakeRunner())
     assert row["channels_seen"] == ["pypi"]
+
+
+@pytest.mark.parametrize("preview", ["pip install --dry-run", "conda install -c conda-forge --dry-run",
+                                     "micromamba create -c conda-forge -d"])
+def test_install_preview_is_not_a_confirmed_install(preview: str) -> None:
+    result = install.detect_channel(["conda install -c intel scikit-learn-intelex",
+                                     f"{preview} scikit-learn-intelex"], PK, confirmed=True)
+    assert result["channel"] == "intel-conda"
+    assert result["all"] == ["intel-conda"]
 
 
 def write_venv(venv: Path) -> Path:
