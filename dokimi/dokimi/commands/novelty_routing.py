@@ -293,13 +293,27 @@ def _emit_saved(kind: str, args: argparse.Namespace, done: tuple, stopped: Syste
 def _refuse_no_queries(args: argparse.Namespace, queries: list[str], self_derived: bool,
                        out: Path, n_candidates: int,
                        queries_source: str | None = None) -> NoReturn:
-    """Write the ``no_queries`` record, then exit saying why no query was scored."""
+    """Write the ``no_queries`` record, then exit saying why no query was scored. A routing result already
+    at ``out`` (a finished, partial or failed measurement) is kept and the record is not written (#687)."""
     # Written too, so a batch run leaves a record of why it has no rate.
     reason = no_queries_reason(args, queries, self_derived)
+    hint = (f"no usable queries: {reason}. Pass --queries <file> with requests written independently "
+            f"of the artifact, one per line or a JSON list.")
+    if _holds_result(out):
+        raise InputError(f"{hint} Kept the finished result in {out}; no no_queries record was written")
     out.write_text(json.dumps({"artifact": args.artifact, "status": "no_queries",
                                "reason": reason, "queries_self_derived": self_derived,
                                "queries_source": queries_source or ("none" if self_derived else None),
                                "n_candidates": n_candidates}, indent=2),
                    encoding="utf-8", errors="replace")
-    raise InputError(f"no usable queries: {reason}. Pass --queries <file> with requests written independently "
-               f"of the artifact, one per line or a JSON list. Wrote {out} with status no_queries")
+    raise InputError(f"{hint} Wrote {out} with status no_queries")
+
+
+def _holds_result(out: Path) -> bool:
+    """Whether ``out`` holds a routing result a ``no_queries`` record must not replace: a JSON object with a
+    status other than ``no_queries``. A file that is missing, unreadable or not one is replaced, as before."""
+    try:
+        earlier = json.loads(out.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):  # RecursionError: nesting too deep for json
+        return False
+    return isinstance(earlier, dict) and earlier.get("status", "no_queries") != "no_queries"

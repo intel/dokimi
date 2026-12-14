@@ -1100,7 +1100,8 @@ Three properties worth knowing before quoting either:
   underlined by `---`. A skill whose headings give none has no self-derived query: its
   description is not used as one. `queries_source` (`headings`, `none`, or `null` for `--queries`) says what was used.
   A run with no usable query exits non-zero,
-  says why, and still writes the result with `"status": "no_queries"`. Every rate line
+  says why, and still writes the result with `"status": "no_queries"`, unless `--out` already holds
+  a routing result (finished, partial or failed): that one is kept. Every rate line
   prints its `n_queries` (and `triage: self-derived` when it is self-derived), and fewer
   than five scored queries draw a warning.
 
