@@ -281,12 +281,53 @@ def row(status: str, badge: bool = True) -> dict:
     return {"profile": status, "os": "linux", "channel": "pypi", "badge": badge, "status": status}
 
 
+@pytest.mark.parametrize(("statuses", "code", "verdict"), [
+    ([row("PASS"), row("PASS")], 0, "pass"),
+    ([row("PASS"), row("FAIL")], 1, "fail"),
+    ([row("PASS"), row("INCONCLUSIVE")], 3, None),
+    ([row("PASS"), row("FAIL", badge=False)], 0, "pass"),
+])
+def test_cli_exit_code_follows_the_badge_verdict(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+                                                 capsys: pytest.CaptureFixture[str], statuses: list, code: int,
+                                                 verdict: str | None) -> None:
+    assert run_cli(monkeypatch, tmp_path, statuses, "--json")[0] == code
+    assert json.loads(capsys.readouterr().out)["verdict"] == verdict
+
+
 @pytest.mark.parametrize("extra", [
+    ["--choice", "--dry-run"],
+    ["--choice", "--agent", "claude-code=m"],
+    ["--out-dir", "{tmp}"],
     ["--os", "windows"],
 ])
 def test_cli_refuses_before_any_install(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, extra: list[str]) -> None:
-    assert run_cli(monkeypatch, tmp_path, [row("PASS")] * 2, *extra) == (2, [])
+    args = [a.replace("{tmp}", str(tmp_path)) for a in extra]
+    assert run_cli(monkeypatch, tmp_path, [row("PASS")] * 2, *args) == (2, [])
 
 
 def test_cli_plans_another_os_with_dry_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert run_cli(monkeypatch, tmp_path, [], "--os", "windows", "--dry-run")[0] == 0
+
+
+def test_cli_refuses_an_unknown_fixed_channel(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    args = ["--skip-coverage", "--fixed-channel", "nope", "--agent", "claude-code=m", "--out-dir", str(tmp_path / "o")]
+    assert run_cli(monkeypatch, tmp_path, [], *args)[0] == 2
+
+
+def test_transcript_never_holds_a_route_or_host_secret(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    route_key, host_token = "rk-route-secret-123456", "host-token-secret-654321"
+    monkeypatch.setenv("FOO_TOKEN", host_token)
+
+    class Agent:
+        trace_format = "claude-stream-json"
+
+        def launch(self, prompt, model, config, route):
+            return ["agent"], {"ROUTE_API_KEY": route_key}
+
+    line = json.dumps({"type": "result", "result": f"{route_key} {host_token}"}).encode() + b"\n"
+    runner = process.FakeRunner(lambda call: process.Completed(call.argv, 0, line) if call.argv[0] == "agent" else None)
+    session = install_agents.Session("claude-code", "m", 1)
+    install_agents.run_session(M, session, Agent(), install_agents.Route("litellm", None, None), tmp_path / "out",
+                               runner=runner)
+    text = (tmp_path / "out" / "transcript.jsonl").read_text(encoding="utf-8")
+    assert "result" in text and route_key not in text and host_token not in text
