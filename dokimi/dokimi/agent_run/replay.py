@@ -22,7 +22,8 @@ def replay(folder: Path, profile: str) -> dict[str, Any]:
         rows = _sklearnex(folder) if profile == "sklearnex" else _toolkit(folder)
         if not rows:
             raise ValueError("no eligible pilot sessions")
-        return {"mode": "replay", "profile": profile, "repeats": 3, "sessions": rows,
+        return {"mode": "replay", "profile": profile, "observed_at": "2026-11-24T00:00:00+00:00",
+                "repeats": 3, "sessions": rows,
                 "usage": usage_summary(rows, 3), "pilot_usage": usage_summary(rows, 3, pilot=True)}
     except (OSError, ValueError, KeyError, TypeError, SyntaxError) as exc:
         raise InputError(f"cannot read the {profile} pilot archive ({type(exc).__name__})") from exc

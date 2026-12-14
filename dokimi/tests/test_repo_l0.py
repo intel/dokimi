@@ -305,7 +305,7 @@ def test_a_missing_also_scan_file_is_named_as_the_cause(tmp_path, capsys):
     captured = capsys.readouterr()
     assert captured.err == ""  # without --fail-on fail the reason is only in the summary
     lines = captured.out.splitlines()
-    assert lines[1:5] == ["  claims: 0 (ok 0, unresolved 0, fail 0)", f"  warning: {NO_CLAUDE}",
+    assert lines[1:6] == ["  claims: 0 (ok 0, unresolved 0, fail 0)", "  settings: none (defaults)", f"  warning: {NO_CLAUDE}",
                           f"  warning: {reason}", f"  incomplete: {reason} (repo scan --fail-on fail exits 1)"]
     data = load_artifact("repo_readiness", out)
     assert data["warnings"] == [NO_CLAUDE, reason]

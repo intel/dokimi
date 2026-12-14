@@ -431,13 +431,13 @@ def test_exec_of_a_help_request_still_ends_the_scan():
 def test_a_deeply_nested_baseline_is_refused_as_input_not_a_crash(tmp_path):
     import argparse
 
-    from dokimi.commands.repo_scan import baseline_from
+    from dokimi.commands.repo_scan import read_baseline
     from dokimi.files import InputError
 
     path = tmp_path / "deep.json"
     path.write_text("[" * 5000 + "]" * 5000, encoding="utf-8")
     with pytest.raises(InputError, match="--baseline"):
-        baseline_from(argparse.Namespace(baseline=str(path)), {"claims": []})
+        read_baseline(argparse.Namespace(baseline=str(path)))
 
 
 def test_an_explicit_map_tag_on_a_sequence_is_a_value_error(tmp_path):

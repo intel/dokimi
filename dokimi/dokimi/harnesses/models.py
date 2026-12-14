@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from subprocess import TimeoutExpired
 from typing import Any
 
 
@@ -15,6 +16,16 @@ class PreflightError(RuntimeError):
     Raised once, before the first cell, so a sweep stops with one message
     instead of recording the same errored cell for every task.
     """
+
+
+class DockerAddressPoolExhausted(RuntimeError):
+    """The daemon could not allocate the isolated network before the solve."""
+
+    code = "docker_address_pool_exhausted"
+
+
+class TaskBudgetTimeout(TimeoutExpired):
+    """A timed-out task command with its own budget, such as the solver or verifier."""
 
 
 @dataclass(frozen=True)

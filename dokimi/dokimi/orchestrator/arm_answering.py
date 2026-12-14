@@ -178,7 +178,7 @@ def _print_averages(evaluations: List[Dict[str, Any]]) -> None:
 
 
 def _add_retrieval_metadata(answer: Optional[Dict[str, Any]]) -> None:
-    """``--debug-retrieval``: the docs arm's retrieval counts as ``retrieval_metadata``, as the answerer wrote them."""
+    """``--debug-retrieval``: the docs arm's retrieval counts as ``retrieval_metadata``, the key older files use."""
     if answer is None:
         return
     meta = dict(answer.get("metadata") or {})

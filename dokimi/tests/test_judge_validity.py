@@ -39,6 +39,7 @@ from dokimi.eval.judge_validity import (
     evaluate_pairs,
     run_validity,
 )
+from dokimi.eval.stats import wilson
 from tests.cli_refusal import refusal
 
 ANSWER = (
@@ -724,13 +725,13 @@ class TestGateResolution:
     def test_pairs_for_resolution_is_the_real_crossing(self, k, n, lo, hi):
         """It must name a count at which the interval actually stops straddling,
         and never fewer pairs than the run already has."""
-        from dokimi.eval.judge_validity import _pairs_for_resolution, _wilson
+        from dokimi.eval.judge_validity import _pairs_for_resolution
 
         need = _pairs_for_resolution(k / n, n, 0.80)
         assert lo <= need <= hi
-        low, high = _wilson(k / n, need)
+        low, high = wilson(k / n, need)
         assert not (low < 0.80 <= high)
-        low, high = _wilson(k / n, need - 1)
+        low, high = wilson(k / n, need - 1)
         assert low < 0.80 <= high
 
     def test_an_unreachable_resolution_is_not_called_on_the_gate(self):
@@ -824,8 +825,6 @@ class TestGateResolution:
         assert "needs over 1000000 pairs" in text
 
     def test_the_per_variant_interval_counts_errors_as_misordered(self):
-        from dokimi.eval.judge_validity import _wilson
-
         pairs = self._pairs(10)
 
         def flaky(lib, q, a):
@@ -835,12 +834,10 @@ class TestGateResolution:
 
         report = evaluate_pairs(flaky, pairs)
         stats = report.summary()["per_variant"]["truncate_20"]
-        assert stats["accuracy_ci"] == pytest.approx(list(_wilson(0.7, 10)))
+        assert stats["accuracy_ci"] == pytest.approx(list(wilson(0.7, 10)))
         assert "accuracy     : 0.700" in report.format_summary()
 
     def test_neutral_errors_stay_out_of_the_pooled_interval(self):
-        from dokimi.eval.judge_validity import _wilson
-
         pairs = self._pairs(20) + [
             {**p, "variant": "padding", "degraded": p["intact"] + " pad"} for p in self._pairs(5)
         ]
@@ -851,7 +848,7 @@ class TestGateResolution:
             return 1.0 if a.startswith("good") else 0.0
 
         summary = evaluate_pairs(scorer, pairs).summary()
-        assert summary["accuracy_ci"] == pytest.approx(list(_wilson(1.0, 20)))
+        assert summary["accuracy_ci"] == pytest.approx(list(wilson(1.0, 20)))
         assert summary["conclusive"] is True
 
     def test_an_accuracy_equal_to_the_gate_passes(self):
@@ -1093,10 +1090,8 @@ def test_a_move_of_exactly_the_tolerance_is_unmoved(intact, degraded):
 
 @pytest.mark.parametrize("n", [10, 13, 20, 25])
 def test_the_interval_always_contains_its_point_estimate(n):
-    from dokimi.eval.judge_validity import _wilson
-
-    assert _wilson(1.0, n)[1] == 1.0
-    assert _wilson(0.0, n)[0] == 0.0
+    assert wilson(1.0, n)[1] == 1.0
+    assert wilson(0.0, n)[0] == 0.0
 
 
 def test_an_all_correct_run_is_judged_alike_at_every_size_against_a_gate_of_one():

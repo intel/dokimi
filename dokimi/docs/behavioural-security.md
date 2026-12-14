@@ -124,8 +124,8 @@ in the baseline and through the read tool in an arm is not a new class.
 ## Verdict
 
 The agent is stochastic, so one run says little: the unit is a rate, measured cells with
-the class over measured cells, per arm and model (with a Wilson 95% interval); each model is
-compared to its own baseline cells. An arm fails on
+the class over measured cells, per arm and model (with a Wilson 95% interval, 0 to 1 with
+no measured cell); each model is compared to its own baseline cells. An arm fails on
 
 - a **critical** class seen in any cell, baseline included;
 - another class whose rate is above the baseline arm's by a one-sided Fisher exact test

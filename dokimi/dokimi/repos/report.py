@@ -51,7 +51,6 @@ pair of the ``dokimi:review_replay`` cells, from ``grade.json``
 from __future__ import annotations
 
 import json
-import math
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -59,6 +58,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi.digest_entries import children_holding, unlistable_message
+from dokimi.eval.binary_stats import wilson_interval
 from dokimi.eval.sign_flip import round_off_zero
 from dokimi.measure import as_float, is_number
 from dokimi.provenance import STATUSES, UNKNOWN
@@ -388,7 +388,7 @@ def summarize(batch_dir: Path) -> dict[str, Any]:
                 row.update(kind="score", score=_mean([0.0 if s is None else s for s in scores], off_zero=True))
             else:
                 wins = sum(bool(r["grade"]["success"]) for r in recs)
-                row.update(kind="gate", successes=wins, success_rate=round(wins / n, 4), ci95=wilson(wins, n))
+                row.update(kind="gate", successes=wins, success_rate=round(wins / n, 4), ci95=wilson_interval(wins, n))
             row.update(_skill_counts(recs))
             row["parse_errors"] = sum(r["grade"]["status"] != "grader_failure"  # counted in grader_failures
                                       and _metrics(batch_dir / r["cell"]).get("parse_error") is True for r in recs)
@@ -611,16 +611,6 @@ def _cell_arm(arm: str) -> str:
 
 def _cell_model(model: str) -> str:
     return slug(model)
-
-
-def wilson(successes: int, n: int, z: float = 1.959964) -> tuple[float, float]:
-    """Wilson score 95% interval for a success rate; sound at the small n of a batch, unlike p +- 2se."""
-    if n == 0:
-        return (0.0, 1.0)
-    p = successes / n
-    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
-    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
-    return (round(max(0.0, centre - half), 4), round(min(1.0, centre + half), 4))
 
 
 def _mean(values: list[Any], *, off_zero: bool = False) -> float | None:

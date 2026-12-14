@@ -28,6 +28,7 @@ _spec.loader.exec_module(scs)
 UNCAPPED = frozenset(
     """
 agent run
+recheck
 answers generate
 arms matrix-run
 arms run
@@ -38,8 +39,6 @@ delivery scan
 eval install
 eval questions generate
 eval redteam
-eval score checklist
-eval score pairwise
 eval score panel
 eval score ragas
 eval score reference

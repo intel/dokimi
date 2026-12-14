@@ -264,13 +264,23 @@ def _verdict(entry: dict[str, Any], alpha: float) -> tuple[str, str]:
         return INSUFFICIENT, (f"no significant difference from {entry['baseline']} (p {entry['p']:.4f}, alpha "
                               f"{alpha}); with {entry['changed']} changed case(s) no outcome reaches "
                               f"p < {alpha}: link more cases (not in the Holm family)")
+    return _holm_verdict(entry, alpha)
+
+
+def _holm_verdict(entry: dict[str, Any], alpha: float) -> tuple[str, str]:
+    """The verdict of a result in the Holm family, its reason saying what ``decide`` read (#687)."""
     p, mean = entry["p_holm"], entry["delta"]["mean"]
-    verdict = decide(mean, significant=p < alpha, eps=EPS)
+    significant = p < alpha
+    verdict = decide(mean, significant=significant, eps=EPS)
     if verdict is ComparisonVerdict.IMPROVED:
         return KEEP, f"beats {entry['baseline']} on its linked cases (p_holm {p:.4f} < {alpha})"
     if verdict is ComparisonVerdict.REGRESSED:
         return REVIEW, (f"{entry['baseline']} beats it on its linked cases (p_holm {p:.4f} < {alpha}): "
                         "a person decides whether to fix or cut the rule")
+    if significant:
+        why = f"within the tie width {EPS:g} of 0" if abs(mean) <= EPS else "not a number"
+        return INSUFFICIENT, (f"significant (p_holm {p:.4f} < {alpha}), but the mean delta {mean:g} is {why}: "
+                              "no direction to read")
     return INSUFFICIENT, f"no significant difference from {entry['baseline']} (p_holm {p:.4f}, alpha {alpha})"
 
 

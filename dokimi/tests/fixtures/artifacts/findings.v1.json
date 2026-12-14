@@ -1,0 +1,29 @@
+{
+  "schema_version": "findings.v1",
+  "product": "Example",
+  "profile": "Linux CPU wheel",
+  "component": null,
+  "findings": [
+    {
+      "id": "F-0123456789AB",
+      "signature": "example/wheel/packaging",
+      "action": 1,
+      "level": 1,
+      "type": "code/package",
+      "severity": "blocker",
+      "symptom": "First import fails on a clean profile",
+      "location": "wheel Requires-Dist",
+      "cause": "The release omits a required dependency.",
+      "scope": {"affected": 1, "total": 2, "sessions": ["fixture"], "profiles": ["Linux CPU wheel"], "agents": ["codex"]},
+      "evidence": {"checker": "fixture.log", "checked": "2026-11-28", "transcripts": ["fixture.jsonl#L4"]},
+      "repro": ["python", "-c", "import example"],
+      "fix": "Add the dependency to the wheel metadata.",
+      "done_when": "The first import succeeds in the clean profile.",
+      "retest": ["python", "-c", "import example"],
+      "owner": "Wheel packaging",
+      "status": "open",
+      "trend": "new",
+      "badge_effect": "Holds Level 1."
+    }
+  ]
+}

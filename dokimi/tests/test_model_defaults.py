@@ -83,7 +83,6 @@ def test_each_surface_takes_the_central_defaults(argv, expected):
 
 
 @pytest.mark.parametrize("target, params, expected", [
-    ("dokimi.eval.answerer:Answerer", ("model", "provider"), ANSWER),
     ("dokimi.eval.arm_runner:ArmRunner", ("model", "provider"), ANSWER),
     ("dokimi.eval.judge:Judge", ("model", "provider"), JUDGE),
     ("dokimi.eval.panel:JudgePanel", ("default_model", "default_provider"), JUDGE),

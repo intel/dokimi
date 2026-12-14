@@ -177,7 +177,7 @@ Rules:
 
 - Every path is relative to the repository root.
 - A glob of `guidance.globs`, `guidance.also_scan` and `useful.edit` is matched by `match_glob`: `*` and `?` stay inside one path segment, `**/` matches zero or more directories, and a `{a,b}` brace lists alternatives (`**/{AGENTS,CLAUDE}.md`, `src/a.{h,cpp}`; a nested brace and an empty alternative `a{,b}` too). A brace with no comma (`{b}`) or no closing `}` is literal. A glob that would spell more than 16 alternatives reads each such brace as `*`.
-- `guidance.instructions: all` adds every instruction file `repo inspect` lists (`dokimi.repos.instruction_rules.RULES`: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, skills, Copilot, Cursor, Windsurf, Cline and Roo Code files), minus the local-private ones (`CLAUDE.local.md`), as plain globs after `globs`. `globs` may then be omitted; a manifest with neither is refused. On a manifest that also runs tasks the expanded globs are the guidance globs of `repo run` as well (§3, §4.1). The expanded globs give no "matches no file" warning for a kind the tree lacks, and a tree with none of them is still incomplete (`no guidance file to scan`).
+- `guidance.instructions: all` adds every instruction file `repo inspect` lists (`dokimi.repos.instruction_rules.RULES`: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, the `SKILL.md` of a skill under `.claude/skills/`, `.agents/skills/` or `.codex/skills/` (nested `skills/<group>/<skill>` included) and every other `*.md` file below those directories (a `reference.md` or `references/*.md` of a skill, or a README of the directory), Copilot, Cursor, Windsurf, Cline and Roo Code files), minus the local-private ones (`CLAUDE.local.md`; a glob cannot exclude one name, so the `*.md` globs below the skills directories still select a `CLAUDE.local.md` there, which `repo inspect` lists as local-private and not as a skill file), as plain globs after `globs`. `globs` may then be omitted; a manifest with neither is refused. On a manifest that also runs tasks the expanded globs are the guidance globs of `repo run` as well (§3, §4.1). The expanded globs give no "matches no file" warning for a kind the tree lacks, and a tree with none of them is still incomplete (`no guidance file to scan`).
 - `eval_dir` and `tasks` come together or not at all, and `entry_points` needs both. Without
   them the manifest is *guidance-only*: `scan` and `reach` run on it and `validate` checks its
   globs, while `eval check` and `run` refuse it. `entry_points` may be left out when every
@@ -2200,8 +2200,10 @@ An example of adding a prefix, such as “For example, `src/a.py` would be refer
 contributes no path claims for that pair. The prefix is a directory path: a URL (`https://host/src/a.py`) is not one.
 Other path references on the same line are checked, and a workflow the pair names still anchors the line's
 Python-version claim.
-A path in a code span is tried at the file's directory and each of its
-ancestors. If none has it, the path is `fail` when its parent directory exists
+A path in a code span is tried at the file's directory, then at each directory
+above it, then at the root, and the nearest base that
+holds it decides (`sub/AGENTS.md` naming `README.md` means `sub/README.md` when
+both exist). If none has it, the path is `fail` when its parent directory exists
 at one of those bases (a rename or a deleted file), `ok_suffix` when it ends a
 longer path in the tree (a root file naming paths inside a subproject), and
 `unresolved` otherwise (a build output, a path inside a submodule). A code span equal to the `owner/name` of a GitHub `source.url` (letter case ignored) is `ok`, as this repository, unless the tree holds a path of that name; an operand of a command is always a path. A missing
@@ -2248,12 +2250,16 @@ explains only its own alternative; a gitignored alternative beside one no rule e
 directory or file of the tree is judged as any other path. A path a `.gitignore` rule made `unresolved` keeps that
 reason and has no `dependency`. `dependencies = "ignore"` in `scan.toml` counts such a claim as ignored. `ok_suffix`
 and `ok_basename` resolve a path but cannot see it renamed, which then reads as
-`unresolved`; guidance the gate must protect names its paths from the repository
+`unresolved`, which `--fail-on fail` alone does not count; with `--baseline`, a claim that resolved at the baseline and is `unresolved`
+now is `fail_regressed`, so a bare name whose file was renamed or deleted fails (see `--baseline` below).
+Guidance the gate must protect without a baseline names its paths from the repository
 root, with two exceptions for a bare name. A bare name in a list item nested under
 one whose code span names a directory of the tree (``- **Workflows:** `.github/workflows/` ``
 then ``  - `lint.yml` ``) is read in that directory: `ok` there, else `fail` with
 `.github/workflows/ exists but .github/workflows/lint.yml does not`, and a file of that name
-elsewhere does not help. Only the nearest item above with a code span counts, and none when it
+elsewhere does not help. Only the first code span of the nested item (the name it lists) is read there; a later
+span of the same item, on its first line or a continuation line, is read as outside a list, so a root file its
+description names (``- `ci.yml` — builds the `pyproject.toml` project``) resolves from the guidance file's directory and its ancestors. Only the nearest item above with a code span counts, and none when it
 names no directory or two; an item is nested in the one above when its marker starts at or after that
 item's content (two columns after `- `, three after `1. `), a line indented under an item belongs to it, so its
 code spans count as the item's, and an unindented fence ends the list. A name in a submodule or
@@ -2456,11 +2462,13 @@ With `--json`, every warning is also a `warn` finding `scan-warning` of the subj
 build file that was not scanned. A manifest outside the tree, or the built-in default, is no file: those findings have none.
 
 A doc the guidance sends the reader to is checked only when the manifest scans it. The report's
-`referenced_unscanned` lists each tracked Markdown (`.md`) file that a resolved path claim of a scanned file
-(`kind` `path`, status `ok`) names exactly and that the scan does not read (no file `guidance.globs` or `also_scan` matches is it or a link
+`referenced_unscanned` lists each tracked Markdown (`.md`) file that a resolved path claim or a resolved Markdown link
+claim of a scanned file (`kind` `path` or `link`, status `ok`) names exactly and that the scan does not read (no file `guidance.globs` or `also_scan` matches is it or a link
 to it), with the
 claims that name it: `[{"file": "ci/README.md", "named_by": ["AGENTS.md:3"]}]`, sorted by file, then by file and
-line. It is one hop (a listed file's own references are not followed), and a claim that is ignored, unresolved or
+line. It is one hop (a listed file's own references are not followed). A link to an anchor of another doc
+(`CONTRIBUTING.md#build`) names that doc; a link to a directory, to an anchor of its own file, or to a file that is
+not Markdown names nothing. A claim that is ignored, unresolved or
 failed, or a bare-name or suffix match (`ok_basename`, `ok_suffix`), names nothing to list. The list is `[]` when
 there is none, and it changes no count, status, warning, `incomplete` or exit code: `--fail-on fail` does not read
 it. The text output prints one line after `claims:`, `named by the guidance, not scanned: ci/README.md
@@ -2486,6 +2494,7 @@ the repository cannot fix:
   name that is a builtin of the running Python (`dir(builtins)`: `` `ImportError` ``, `` `TypeError` ``) is
   `ok_builtin`, with either `identifiers` setting, so an `[[ignore]]` entry for it matches nothing
   (`hits: 0`); a misspelt one, or a builtin newer than the running Python, keeps its verdict.
+  A call span (`` `is_patched()` ``, `` `get_version(x, y)` ``) is the identifier claim of its name (a parenthesis inside a quoted argument, `` `get_version(")", x)` ``, is not counted); a span with text after the closing parenthesis, unbalanced parentheses or a dotted head (`` `pkg.is_patched()` ``) gives no claim.
   Paths, links, scripts and labels still fail when the tree lacks them. The identifier check does not read dokimi's own files as code: everything under `.dokimi/`, `.github/dokimi/scan.toml` (that file alone: the other files of `.github/dokimi/` are read), the manifest (in a working tree or a pinned `<dir>@<rev>`: with `--manifest-file`, the path the tree lists for that file, which a pinned commit finds under `<dir>` and a link there is followed; a `--manifest-file` outside the tree or one the commit does not list leaves nothing out), and any `repo_readiness.v1` report in the tree (the `--out` file, the `--json` document, a baseline), so a name only they hold is not found.
 - `.github/dokimi/scan.toml` or `.dokimi/scan.toml` in the tree is the repository's own setting; the scan reads the first of the two that the tree lists, in that order, and `scan_config.source` names it. When the tree lists both, the scan reads `.github/dokimi/scan.toml`, ignores the other, and says so in `scan_config.warnings` and in `warnings`; this warning does not make the scan `incomplete`. A file with an error is not replaced by the other one. `identifiers = "fail"` restores
   failing on a missing identifier. Each `[[ignore]]` entry (`pattern`, an fnmatch on the claim text;
@@ -2506,10 +2515,10 @@ the repository cannot fix:
   block lists `gitignored` and `gitignored_hits`. A `fail` claim and an `unresolved` claim no `.gitignore`
   rule matches (a build output the tree merely lacks) are not touched. Any other value is an error, as for
   `identifiers`. An `[[ignore]]` entry that matched no claim is an `info` finding `unused_ignore`, and with
-  `gitignored = "ignore"` an entry whose matched claims that setting would all settle anyway is an `info` finding
-  `redundant_ignore`; both are at `scan_config.source` and the line of the entry's `[[ignore]]` header (no line when
+  `gitignored = "ignore"`, `generated = "ignore"` or `dependencies = "ignore"` an entry whose matched claims those settings would all settle anyway is an `info` finding
+  `redundant_ignore`, whose message names the setting and its rule (`only matches claims that generated = "ignore" settles (meson.build:2 (`custom_target` `gen`)); remove it`); both are at `scan_config.source` and the line of the entry's `[[ignore]]` header (no line when
   the file's headers do not map one to one to its entries), on the subject named by the manifest `id`. They change no
-  count, verdict or exit code, and `scan_config.ignore[]` adds `line`, `redundant` and `gitignore` to `hits`. A rule that is not anchored, such as `.asv/` or `*.cxx`, matches at every directory, so it
+  count, verdict or exit code, and `scan_config.ignore[]` adds `line`, `redundant`, `gitignore` and `settled_by` to `hits`: `settled_by` is `null` for an entry that is needed or matched nothing, else `{"setting": "gitignored" | "generated" | "dependencies", "rule": ...}` for the setting that settles its first matched claim, by the order `gitignored`, `generated`, `dependencies` (`rule`: the `.gitignore` rule, the build rule, or `numpy (pyproject.toml)` for a dependency); an entry whose matches are settled by different settings is still redundant and names the first one's. An entry still applies first, so the claim stays its own and `*_hits` do not count it. A rule that is not anchored, such as `.asv/` or `*.cxx`, matches at every directory, so it
   explains a missing path only when the directory above the segment it matched is the root or a directory of the
   tree (`pkg/core/mod.cxx` with `pkg/core/` present, `build/`, `build/lib.linux-x86_64/`); a path under a directory the tree
   lacks (`pkg/legacy/old.cxx`, `docs/build/`) carries no rule and keeps the status and reason it has without one. A glob is
@@ -2522,6 +2531,8 @@ the repository cannot fix:
   names the dependency and `pyproject.toml`, and ends with `was:` and the earlier reason. The `scan_config` block lists
   `dependencies` and `dependencies_hits`. An `[[ignore]]` entry that also matches a claim is applied first, and a claim counts for
   that rule only. A `fail` claim is not touched, and any other value is an error, as for `identifiers`.
+  A setting that is off and would settle an `unresolved` claim is named (#1874): for each of `gitignored`, `generated` and `dependencies` that is `"unresolved"`, the `scan_config` block counts in `gitignored_open`, `generated_open` and `dependencies_open` the claims that carry its rule (`gitignore`, `generated`, `dependency`) and that it would make `unresolved_ignored`; the keys are 0 for a setting that is on, and `*_hits` keep counting only a setting that is on. A claim an `[[ignore]]` entry settles is counted in neither, and a claim two rules cover is counted once, under the setting that would settle it by the order `gitignored`, `generated`, `dependencies`. When any count is above 0 the text output prints one line after `claims:`, `unresolved and settled by a scan.toml setting that is off: 1 gitignored (gitignored = "ignore"), 1 in a declared dependency (dependencies = "ignore"), 1 generated by a build rule (generated = "ignore")` (only the settings with a count, in that order), and `report summary` shows the same text as an `info` finding `settings-hint` of the subject named by the manifest `id`, at the manifest (none outside the tree). No status, count, `incomplete` or exit code changes.
+  The settings the scan applied are named (#1858), so a `scan.toml` at a path the scan does not read is visible: the text output prints `settings: .github/dokimi/scan.toml (identifiers fail, gitignored ignore, 2 [[ignore]] entries)` as its first line after `claims:` (`print_scan_text`), and `report summary` shows the same text as an `info` finding `settings` of the subject named by the manifest `id`, at `scan_config.source` (at the manifest when no file was read, and none outside the tree). The line lists the settings the file sets to a value other than the default, in the order `identifiers fail`, `gitignored ignore`, `generated ignore`, `dependencies ignore`, then `N [[ignore]] entries` (`1 [[ignore]] entry`); a file that sets only default values reads `(defaults)`, and a file with an error `(not applied: 1 error)`, since an error discards every setting. A scan that read no file says `settings: none (defaults)`. When both files exist the line names the one that is read and does not repeat the warning that says the other is not. The finding is made for every report whose `scan_config` is a dict and for none other (an older report). It changes no status, count, `incomplete` or exit code: a gate that passes without the file still passes, and the line is how a reader sees it. The `summary` of the `repo scan` output repeats both lines without their prefix as `settings` and `settings_off` (only when a count is above 0), so the check row of `report summary` names them when the findings table is cut off.
 - An `ok_basename` claim (a bare name that names some file) and an `ok_suffix` claim (a path found only below a
   directory the text does not name) stay in the `ok` class, but the gate does not protect them: deleting or
   moving the file leaves the claim `ok` or turns it `unresolved`, never `fail`. `counts`, `by_file`, `by_kind`,
@@ -2535,7 +2546,7 @@ the repository cannot fix:
 - `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
   `repo_readiness.v1` report of the run a [runs baseline](runs.md#reading-a-baseline-baselinename) points to. A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate
-  counts only the rest. A key the baseline fails n times covers n claims; a repeat beyond that is new. The `baseline` block gives `known`, `new` and `fixed`. A repository commits
+  counts only the rest. A key the baseline fails n times covers n claims; a repeat beyond that is new. A claim that resolved at the baseline (`ok`, `ok_basename`, `ok_suffix` or any other `ok_*`), matched the same way by file, kind and text, and is `unresolved` now (a path under a renamed or deleted directory, a bare name whose file was renamed or deleted) is `fail_regressed`: a new failure that `new` counts and the gate fails on, once per claim the baseline resolved, with the baseline's reason in its `why`. A claim still `unresolved` that the baseline holds as `fail_regressed` is `fail_regressed` and `baselined` (`known`), as for any other failure the baseline holds. A claim `unresolved_*` now, one a `.gitignore` rule (`gitignore`), a build rule (`generated`) or a declared dependency (`dependency`) settles, a `python_fence` (its `unresolved` means not type-checked), one `unresolved` or `fail` at the baseline, and one the baseline does not hold keep their status. Without `--baseline` nothing reads the earlier state, and a rename stays `unresolved`. The `baseline` block gives `known`, `new` and `fixed`. A repository commits
   one report as its baseline, so adoption needs no cleanup first and a PR fails only on drift it
   adds. Not implemented yet: the pre-commit↔CI
 file-set parity check.
@@ -2562,7 +2573,7 @@ The report keeps observations apart from findings:
   with its `scope` (`root`, `path-specific`, `mode-specific`, `local-private`,
   `legacy`, `capability`, `unknown`), `activation`, the `directory` it applies to
   (for a record whose scope is `unknown`, the one it would apply to) and its size
-  (for a link, the size of the file it names). A file the harness cannot load (a link that loops, dangles, escapes the tree or names a directory, a pipe or device, a file that cannot be opened, or an empty file) is left out, with an `instructions.unusable` warning and a `not_observed` line. A source directory that cannot be listed is refused with
+  (for a link, the size of the file it names). A `*.md` file of a skill other than its `SKILL.md` is a `capability`, `on-demand` record whose `directory` is the closest directory above it that holds a `SKILL.md` (`null` for a file below a skills directory outside any skill); the text summary counts it apart (`4 instruction files (1 root), plus 3 skill reference files`) and not among the instruction files, when it has a skill. A file the harness cannot load (a link that loops, dangles, escapes the tree or names a directory, a pipe or device, a file that cannot be opened, or an empty file) is left out, with an `instructions.unusable` warning and a `not_observed` line. A source directory that cannot be listed is refused with
   exit 2. This is what each
   harness documents; which files a given harness version loads is measured by
   the reach probe (§7).
@@ -2588,7 +2599,12 @@ The report keeps observations apart from findings:
   a workflow declares a test for that root, a standalone test file under it can identify its own runner
   through a `unittest.main()` entry point or a literal JavaScript import or
   require of `node:test` (also a side-effect `import 'node:test'`, and in a file
-  `node --test` runs by default, such as `test.mjs`). A test check in one root does not hide the runner of
+  `node --test` runs by default, such as `test.mjs`). A root still without a
+  test check after that gets a `pytest` check from a file pytest collects by
+  default (`test_*.py` or `*_test.py`, outside generated paths), the first in
+  path order as its evidence: `repo scan` turns its pytest adapter on by the
+  same rule. A test file no rule assigns (`tests/helpers.py`, a `.spec.ts` file
+  with no node runner, a JVM test) leaves `checks.test.runner-unknown`. A test check in one root does not hide the runner of
   another. The evidence path identifies the source of each declaration.
 - `capabilities`: what the harness gets from the repository: MCP configs,
   Claude Code hooks of any type (`command`, `http`, `prompt`, `agent`) and
@@ -3331,7 +3347,7 @@ jobs:
       warm: true
 ```
 
-A caller that only checks the claims of its guidance files (a guidance-only manifest, `scan-fail-on: fail`, `.dokimi/scan.toml`) is shown in [Check the guidance in CI](start/repositories.md#check-the-guidance-in-ci).
+A caller that only checks the claims of its guidance files (a guidance-only manifest, `scan-fail-on: fail`, `.github/dokimi/scan.toml`) is shown in [Check the guidance in CI](start/repositories.md#check-the-guidance-in-ci).
 
 dokimi runs the workflow on its own `.agent-eval/` (`repo-eval-self.yml`), with
 the commit under test as `dokimi-ref`, and its own repository for both repository inputs.
@@ -3360,12 +3376,23 @@ python cli.py repo reach <source> --manifest <path> --model <id> [--harness clau
     [--bin <cli>] [--scenarios root,cwd,read[,shadow]] [--only <scenario>] [--dry-run]
 ```
 
+With `--json`, stdout holds one `cli_output.v1` document: the `guidance_reach.v1` payload under `data`, or the plan
+under `data` with `--dry-run`. A scenario that errored makes it `status: failed` and exit 1. A `--format receipt` run
+writes the receipt body to the file named by `artifacts.receipt`. Use that file to read the receipt.
+`--from` reads the saved probe and costs nothing.
+If writing a probe or receipt fails, the failure document retains the completed probe and its cost.
+It lists any artifact written successfully. A failed probe write exits 5 and a failed receipt write exits 1.
+
 ### Scan guidance and estimate its size
 
 ```bash
 python cli.py repo scan <source> --manifest <path> [--static <repo_static.json>] [--out readiness.json] \
-    [--json] [--fail-on fail] [--baseline <earlier readiness.json>]
+    [--out-dir DIR] [--json] [--fail-on fail] [--baseline <earlier readiness.json>]
 ```
+
+`--out-dir DIR` runs the scan in a [run directory](run-directories.md#repo-scan) of its own: `run.json`,
+a plan of one cell and its result beside `repo_readiness.v1.json`, so `runs list`, `runs show`,
+`runs export` and `runs baseline save` take it as one run.
 
 `repo budget` sizes what the tree puts into an agent's context (no manifest,
 no LLM call): root CLAUDE.md files and their `@` imports plus the skill listing at

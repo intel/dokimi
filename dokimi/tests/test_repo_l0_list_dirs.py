@@ -280,3 +280,57 @@ def test_a_bare_name_whose_only_match_is_a_submodule_stays_unresolved(tmp_path):
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 def test_a_bare_name_matching_a_submodule_and_a_held_directory_is_ok_basename(tmp_path):
     assert [c.status for c in _git_scan(tmp_path, {"docs/mod/x.md": "x\n"}).claims] == ["ok_basename"]
+
+
+DESCRIBED = "- **Workflows:** `.github/workflows/`\n  - `ci.yml` — builds the `pyproject.toml` project and checks every `AGENTS.md`\n"
+PYPROJECT = '[project]\nname = "r"\n'
+
+
+def test_a_root_file_a_description_names_is_ok_at_the_root(tmp_path):
+    got = _claims(tmp_path, {"AGENTS.md": DESCRIBED, ".github/workflows/ci.yml": FLOW, "pyproject.toml": PYPROJECT})
+    assert got[(2, "ci.yml")] == ("ok", ".github/workflows/ci.yml")
+    assert got[(2, "pyproject.toml")][0] == "ok"
+    assert got[(2, "AGENTS.md")][0] == "ok"
+    assert not [c for c in got.values() if c[0] == "fail"]
+
+
+def test_a_later_span_that_resolves_nowhere_is_unresolved_not_a_fail_in_the_parents_directory(tmp_path):
+    text = LIST.replace("lint checks", "runs after `nowhere.cfg`")
+    got = _claims(tmp_path, {"AGENTS.md": text, ".github/workflows/lint.yml": FLOW})
+    assert got[(4, "lint.yml")] == ("ok", ".github/workflows/lint.yml")
+    assert got[(4, "nowhere.cfg")][0] == "unresolved"
+
+
+def test_a_later_span_on_a_continuation_line_is_read_outside_the_list(tmp_path):
+    text = "- **Workflows:** `.github/workflows/`\n  - `lint.yml` runs\n    after `pyproject.toml`\n"
+    got = _claims(tmp_path, {"AGENTS.md": text, ".github/workflows/lint.yml": FLOW, "pyproject.toml": PYPROJECT})
+    assert got[(2, "lint.yml")][0] == "ok"
+    assert got[(3, "pyproject.toml")][0] == "ok"
+
+
+def test_a_later_span_that_names_a_file_of_the_parents_directory_is_ok_basename(tmp_path):
+    text = LIST.replace("lint checks", "runs before `build.yml`")
+    got = _claims(tmp_path, {"AGENTS.md": text, ".github/workflows/lint.yml": FLOW, ".github/workflows/build.yml": FLOW})
+    assert got[(4, "build.yml")][0] == "ok_basename"
+
+
+def test_a_sibling_item_has_its_own_first_span_read_in_the_parents_directory(tmp_path):
+    text = "- `.github/workflows/`\n  - `lint.yml` and `pyproject.toml`\n  - `gone.yml` and `AGENTS.md`\n"
+    got = _claims(tmp_path, {"AGENTS.md": text, ".github/workflows/lint.yml": FLOW, "pyproject.toml": PYPROJECT})
+    assert got[(2, "lint.yml")][0] == "ok"
+    assert got[(3, "gone.yml")][0] == "fail"
+    assert got[(3, "AGENTS.md")][0] == "ok"
+
+
+def test_a_deeper_item_keeps_its_own_first_span_reading(tmp_path):
+    text = "- `ci/`\n  - `ci/jobs/` run by `pyproject.toml`\n    - `lint.yml` and `pyproject.toml`\n"
+    got = _claims(tmp_path, {"AGENTS.md": text, "ci/jobs/lint.yml": FLOW, "pyproject.toml": PYPROJECT})
+    assert got[(3, "lint.yml")] == ("ok", "ci/jobs/lint.yml")
+    assert got[(3, "pyproject.toml")][0] == "ok"
+
+
+def test_a_later_path_span_of_an_item_keeps_its_reading(tmp_path):
+    text = "- `.github/workflows/`\n  - `lint.yml` and `ci/build.yml`\n"
+    got = _claims(tmp_path, {"AGENTS.md": text, ".github/workflows/lint.yml": FLOW, "ci/build.yml": FLOW})
+    assert got[(2, "lint.yml")][0] == "ok"
+    assert got[(2, "ci/build.yml")] == ("ok", "ci/build.yml")

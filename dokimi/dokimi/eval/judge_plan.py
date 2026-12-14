@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The paid calls of the judge leaves, planned with no judge client: ``--dry-run`` and the ``--max-usd`` refusal
-for ``eval score pointwise``, ``eval judge wording`` and ``eval judge validate``.
+for ``eval score pointwise``, ``eval score checklist``, ``eval score pairwise``, ``eval judge wording`` and
+``eval judge validate``.
 
 Validity and wording run ``build_validity_pairs`` and ``evaluate_pairs`` with a recording scorer. Pointwise
 builds its own list of prompts using the scorer's side selection (``judged_sides``) and the same prompt
@@ -101,6 +102,24 @@ def wording_prompts(answers: Sequence[Any], *, n_bases: int, seed: int, variants
     templates: list[Optional[str]] = [None] * (1 + max(0, redraws)) + [reword(JUDGE_PROMPT, name) for name in wordings]
     prompts = [judge_prompt(lib, q, a, ctx, template=t) for t in templates for lib, q, a, ctx in calls]
     return prompts, len(templates)
+
+
+def checklist_prompts(records: Sequence[Any], points_by_qid: Mapping[Any, list], *, arms: Optional[Sequence[str]] = None,
+                      asks: Any = frozenset()) -> list[str]:
+    """The prompts `eval score checklist` sends: both polarities of every point of every checked answer."""
+    from dokimi.eval.checklist import checklist_jobs, point_prompts
+
+    return [p for _, _, question, answer, points in checklist_jobs(records, dict(points_by_qid), arms=arms, asks=asks)
+            for p in point_prompts(question, answer, points)]
+
+
+def pairwise_prompts(records: Sequence[Any], *, library: str, baseline_arm: str,
+                     arms: Optional[Sequence[str]] = None) -> list[str]:
+    """The prompts `eval score pairwise` sends for the cheap judge: both orders of every compared pair."""
+    from dokimi.eval.pairwise import both_order_prompts, pairwise_jobs
+
+    return [p for _, _, question, answer, base in pairwise_jobs(records, baseline_arm=baseline_arm, arms=arms)
+            for p in both_order_prompts(library, question, answer, base)]
 
 
 def _add_estimates(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:

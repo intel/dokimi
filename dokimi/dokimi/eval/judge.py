@@ -310,7 +310,7 @@ class Judge:
 
         Args:
             library_name: Library name for context
-            answers: Answers records (from Answerer, or read by dokimi/records.py)
+            answers: Answers records (an answers.v1 file's, or read by dokimi/records.py)
             output_path: If set, write incrementally after each evaluation
             concurrency: Number of parallel judge calls (default: 1 = sequential)
 
