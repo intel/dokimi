@@ -215,7 +215,8 @@ def _cell_files(batch_dir: Path, name: str) -> list[Path]:
 
 
 def load_cells(batch_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
-    """Finished cells (their ``result.json``) and the names of missing ones."""
+    """Finished cells (their ``result.json``) and the names of missing ones: not those the runner did not run
+    (``unsupported.json``, ``probe_failed.json``)."""
     started = {p.parent.name for p in _cell_files(batch_dir, "meta.json")}  # first: it names a directory that cannot be listed
     plan_path = batch_dir / "_eval" / "plan.json"
     planned = _planned_cells(plan_path) if plan_path.is_file() else set()
@@ -231,8 +232,8 @@ def load_cells(batch_dir: Path) -> tuple[list[dict[str, Any]], list[str]]:
             rec["score_task"] = bool(rec["score_task"] if "score_task" in rec else rec["grade"]["score_only"])
         finished.append(rec)
     done = {r["cell"] for r in finished}
-    unsupported = {p.parent.name for p in _cell_files(batch_dir, UNSUPPORTED_FILE)}
-    return finished, sorted((planned | started) - done - unsupported)
+    not_run = {p.parent.name for marker in (UNSUPPORTED_FILE, PROBE_FAILED_FILE) for p in _cell_files(batch_dir, marker)}
+    return finished, sorted((planned | started) - done - not_run)
 
 
 def _task_status(rec: dict[str, Any]) -> str:
@@ -335,8 +336,6 @@ def _row_missing(missing_by: dict[tuple[str, str, str, str | None], int], unplac
 
 def summarize(batch_dir: Path) -> dict[str, Any]:
     cells, missing = load_cells(batch_dir)
-    probe_failed = load_unsupported(batch_dir, PROBE_FAILED_FILE)  # no verdict, apart from missing
-    missing = sorted(set(missing) - {u["cell"] for u in probe_failed})
     # one directory is one batch: the rows below pool by task, arm and model, so the batch name cannot split them
     refuse_mixed_executions([{**c, "batch": ""} for c in cells], str(batch_dir))
     # One row per (task, arm, model) and host fingerprint: cells run on different hosts never pool in a row.
@@ -401,7 +400,7 @@ def summarize(batch_dir: Path) -> dict[str, Any]:
             rows.append(row)
     return {"batch": str(batch_dir), "cells": len(cells), "missing": missing, "rows": rows,
             "unsupported": load_unsupported(batch_dir),
-            "probe_failed": probe_failed,
+            "probe_failed": load_unsupported(batch_dir, PROBE_FAILED_FILE),
             "total_cost_usd": round(sum(r["agent"]["cost_usd"] or 0 for r in cells), 6),
             "unproxied_network": sorted({str(r["agent"].get("network")) for r in cells} - {"none"}),
             "model_mismatch": model_mismatch(cells)}

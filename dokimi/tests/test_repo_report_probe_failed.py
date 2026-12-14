@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from dokimi.repos.compare import load_batches
 from dokimi.repos.report import format_report, summarize
 from repo_host_fakes import AMD_CPUINFO, HostRunner, probe_out, race_repo, run_repo
 
@@ -25,6 +26,7 @@ def test_a_failed_probe_leaves_its_cells_probe_failed_not_missing(tmp_path, monk
     assert summary["missing"] == [] and summary["unsupported"] == []
     assert [u["cell"] for u in summary["probe_failed"]] == RACE_CELLS
     assert all("cannot tell on this host" in u["reason"] for u in summary["probe_failed"])
+    assert load_batches([out / "b1"])[1] == []  # `repo compare` counts them missing no more than the report does
     text = format_report(summary)
     assert "2 finished cells, 0 missing" in text
     assert "probe failed (not run; rerun on a host whose probe works): fix_race, 2 cell(s): needs" in text
