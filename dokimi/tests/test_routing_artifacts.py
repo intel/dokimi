@@ -213,3 +213,21 @@ def test_a_status_that_is_not_a_string_is_an_input_error_naming_the_file(tmp_pat
 
     with pytest.raises(InputError, match=f"{path.name} is not a finished routing measurement"):
         load_artifact("routing", path)
+
+
+def test_a_sensitivity_rerun_whose_every_call_failed_keeps_the_finished_result_at_out(tmp_path, monkeypatch):
+    monkeypatch.setattr(llm, "llm_call_with_usage", lambda *_a, **_k: ('{"pick": 1}', UsageRecord(cost_usd=0.001)))
+    out = tmp_path / "sensitivity.json"
+    (tmp_path / "earlier").mkdir()
+    _sensitivity(tmp_path / "earlier", out)
+    finished = out.read_bytes()
+
+    def fail(*_a, **_k):
+        raise RuntimeError("upstream said no")
+
+    monkeypatch.setattr(llm, "llm_call_with_usage", fail)
+    with pytest.raises(SystemExit, match="sensitivity.partial.json"):
+        _sensitivity(tmp_path, out)
+
+    assert out.read_bytes() == finished
+    assert json.loads((tmp_path / "sensitivity.partial.json").read_text(encoding="utf-8"))["status"] == "failed"

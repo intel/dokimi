@@ -30,8 +30,9 @@ reports `partial` or `failed`, and an exit-3 budget stop is `budget_stopped`.
 The saved file is a `skill_sensitivity.v1` artifact (`dokimi/schemas/skill_sensitivity.v1.json`):
 it opens with `schema_version` and the run envelope (`run_id`, `dokimi_version`, `dokimi_commit`),
 so `runs list` finds it. Its `status` is `ok` for a measurement; `partial` and `failed` are not
-finished ones, and `dokimi.artifacts.load_artifact` refuses them. A file saved before the schema has
-neither key.
+finished ones, and `dokimi.artifacts.load_artifact` refuses them. When `--out` already holds a
+finished result, a `partial` or `failed` one goes to `<out stem>.partial.json` beside it instead.
+A file saved before the schema has neither key.
 
 | Field | Meaning |
 |---|---|

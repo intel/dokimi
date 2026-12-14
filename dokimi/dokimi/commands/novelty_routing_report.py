@@ -543,18 +543,19 @@ def partial_block(model_arm: dict) -> dict:
     return {"status": "partial", "partial": model_arm["partial"]} if "partial" in model_arm else {}
 
 
-def _is_partial(result: object) -> bool:
-    """Whether ``result`` is a partial one: a cap's ``partial`` block, or ``status`` partial (failed calls)."""
-    return isinstance(result, dict) and ("partial" in result or result.get("status") == "partial")
+def _is_unfinished(result: object) -> bool:
+    """Whether ``result`` is not a finished measurement: a cap's ``partial`` block, ``status`` partial
+    (failed calls), or ``status`` failed (a sensitivity run whose every call failed)."""
+    return isinstance(result, dict) and ("partial" in result or result.get("status") in ("partial", "failed"))
 
 
 def _is_partial_file(path: Path) -> bool:
-    """Whether ``path`` holds a partial result; a file this cannot read is not one."""
+    """Whether ``path`` holds a partial or failed result (:func:`_is_unfinished`); a file this cannot read is not one."""
     try:
         earlier = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):  # RecursionError: nesting too deep for json
         return False
-    return _is_partial(earlier)
+    return _is_unfinished(earlier)
 
 
 def _takes_partial(candidate: Path) -> bool:
@@ -651,7 +652,7 @@ def save_result(payload: dict, out: Path, model_arm: dict, kind: str = "routing"
     where it went.
 
     ``model_arm`` is the arm the cap may have stopped: its ``partial`` block, if any, marks the
-    result (:func:`partial_block`), as ``status`` partial from failed calls does. A partial result goes to ``out`` unless ``out`` already holds
+    result (:func:`partial_block`), as ``status`` partial or failed from failed calls does. A partial result goes to ``out`` unless ``out`` already holds
     something that is not itself a partial result (a finished measurement, or a file this cannot
     read): then it goes to the first sidecar beside it (:func:`partial_destinations`) that is free
     or a writable partial result, so a cap does not replace a complete run with a prefix. ``payload``
@@ -665,7 +666,7 @@ def save_result(payload: dict, out: Path, model_arm: dict, kind: str = "routing"
         checked_json_text(json.dumps(payload, indent=2))
     except ValueError as exc:  # two skill names that are one once read back: nothing is written (#1163)
         raise InputError(f"cannot write the routing result to {out}: {exc}") from exc
-    if _is_partial(payload) and out.exists() and not _is_partial_file(out):
+    if _is_unfinished(payload) and out.exists() and not _is_partial_file(out):
         out = next(side for side in partial_destinations(out) if _takes_write(side))
     written = save_artifact(kind, payload, out)
     payload.update(written)  # --json prints the document saved, its schema_version and envelope included
