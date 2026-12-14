@@ -140,6 +140,13 @@ def test_coverage_pass_needs_the_success_text() -> None:
     assert (good["status"], wrong["status"]) == ("PASS", "FAIL")
 
 
+@pytest.mark.parametrize(("rc", "timed_out", "reason"), [(1, False, "exit 1"), (124, True, "timed out")])
+def test_golden_marker_requires_successful_completion(tmp_path: Path, rc: int, timed_out: bool, reason: str) -> None:
+    runner = process.FakeRunner(lambda call: process.Completed(call.argv, rc, b"accelerated\n", timed_out=timed_out))
+    result = install.golden_check(Path("python"), GOLDEN, tmp_path, runner=runner)
+    assert result["status"] == "FAIL" and reason in result["reason"]
+
+
 @pytest.mark.usefixtures("tools")
 def test_coverage_installs_through_the_profile_channel() -> None:
     runner = FakeRunner()

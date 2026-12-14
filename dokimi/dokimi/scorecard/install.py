@@ -320,14 +320,19 @@ def _install_failure(log: str) -> dict[str, Any]:
 
 def golden_check(python: Path, golden: dict[str, Any], cwd: Path, *, runner: process.Runner = process.run,
                  timeout: float = 600) -> dict[str, Any]:
-    """PASS only when the golden path's success text appears in its output."""
+    """PASS when the golden path completes successfully and prints its success text."""
     done = runner([str(python), "-c", str(golden["run"])], cwd=cwd, timeout=timeout, env=tool_env())
     output = done.stdout + done.stderr
-    if str(golden["success"]) in output:
+    if done.ok and str(golden["success"]) in output:
         return {"status": "PASS"}
     if _ENV_ERROR.search(output):
         return {"status": "INCONCLUSIVE", "reason": "golden path hit a network or disk error", "log_tail": _tail(output)}
-    reason = "golden path timed out" if done.timed_out else f"success text {golden['success']!r} not in the output"
+    if done.timed_out:
+        reason = "golden path timed out"
+    elif not done.ok:
+        reason = f"golden path failed with exit {done.returncode}"
+    else:
+        reason = f"success text {golden['success']!r} not in the output"
     return {"status": "FAIL", "reason": reason, "log_tail": _tail(output)}
 
 
