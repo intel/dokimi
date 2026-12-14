@@ -749,7 +749,8 @@ def test_cli_omits_url_credentials_from_install_evidence(
     marker = "synthetic-credential-marker"
     url = f"https://demo:{marker}@packages.example.invalid/simple"
     channel = "private_index.v1"
-    manifest = {"product": "x", "install": {"channels": {channel: {"kind": "pip", "index_url": url}}},
+    spec = {"kind": "pip", "index_url": url, "id": "ignored display label"}
+    manifest = {"product": "x", "install": {"channels": {channel: spec}},
                 "profiles": [profile(channel)]}
     path = tmp_path / "m.yaml"
     path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -777,6 +778,7 @@ def test_cli_omits_url_credentials_from_install_evidence(
         assert marker not in evidence
         assert "packages.example.invalid/simple" in evidence
     record = json.loads(saved)
+    assert record["coverage"][0]["channel"] == channel
     if not dry_run:
         assert record["findings"][0]["id"] == "INST-private_index.v1-1"
         assert "packages.example.invalid/simple" in record["coverage"][0]["log_tail"]

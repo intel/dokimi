@@ -224,7 +224,7 @@ def resolve(manifest: dict[str, Any], name: str | None) -> tuple[dict[str, Any] 
     spec = ((manifest.get("install") or {}).get("channels") or {}).get(name) or BUILTIN.get(name)
     if not spec:
         return None, f"channel '{name}' is not in install.channels and is not built in ({', '.join(BUILTIN)})"
-    return {"id": name, **spec}, None
+    return {**spec, "id": name}, None
 
 
 def conda_tool() -> str | None:
