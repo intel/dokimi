@@ -229,9 +229,9 @@ mdurl==0.1.2 \
     # via
     #   -c requirements.lock.txt
     #   markdown-it-py
-mutmut==3.9.0 \
-    --hash=sha256:2edf21298646f088d86f516b81514aa3da4f58eacd85750fba73b362daeaa64e \
-    --hash=sha256:4b6158a61fea77886dd9d1e879c33d7f9afdc2ea6058091f8acdd23a71cc2bea
+mutmut==3.10.0 \
+    --hash=sha256:2448fb3ce300a8d54d5e01a088f41bc573b216ab23a9f1b07a7514968e84ef14 \
+    --hash=sha256:b97a9de08e33c1548ab74abdb23c04536ed6ea11a73cea5951e05dcca24758bb
     # via -r requirements-mutation.txt
 packaging==26.4 \
     --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2 \
