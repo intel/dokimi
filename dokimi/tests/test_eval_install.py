@@ -91,6 +91,33 @@ def test_detector_preserves_install_evidence_after_help(command: str) -> None:
 
 
 @pytest.mark.parametrize("command", [
+    "pip install --report scikit-learn-intelex numpy",
+    "pip install --log sklearnex numpy",
+    "pip --log install list sklearnex",
+    "uv pip install --cache-dir scikit-learn-intelex numpy",
+    "uv pip install -n --refresh-package sklearnex numpy",
+    "uv add --group scikit-learn-intelex numpy",
+    "poetry add --group scikit-learn-intelex numpy",
+    "conda install --repodata-fn sklearnex numpy",
+])
+def test_detector_ignores_product_names_used_as_option_values(command: str) -> None:
+    initial = "conda install -c conda-forge scikit-learn-intelex"
+    assert install.detect_channel([initial, command], PK, confirmed=True)["all"] == ["conda-forge"]
+
+
+@pytest.mark.parametrize("command", [
+    "pip install --report --help scikit-learn-intelex",
+    "uv pip install -n scikit-learn-intelex",
+    "pip install --report=sklearnex scikit-learn-intelex",
+    "uv --cache-dir temp pip install scikit-learn-intelex",
+    "pip --log install install scikit-learn-intelex",
+    "uv add --no-binary --editable scikit-learn-intelex",
+])
+def test_detector_distinguishes_option_values_from_flags(command: str) -> None:
+    assert detect(command) == "pypi"
+
+
+@pytest.mark.parametrize("command", [
     "pip install scikit-learn-intelex && conda install numpy",
     "conda install numpy && pip install scikit-learn-intelex",
     "pip install scikit-learn-intelex; printf 'conda install numpy && echo ready'",
