@@ -77,6 +77,20 @@ def test_detector_reports_the_last_product_install() -> None:
 
 
 @pytest.mark.parametrize("command", [
+    "pip install scikit-learn-intelex --help",
+    "python -m pip -h install scikit-learn-intelex",
+    "uv pip install -h scikit-learn-intelex",
+    "poetry add scikit-learn-intelex --help",
+    "conda install -c defaults scikit-learn-intelex -h",
+])
+def test_detector_preserves_install_evidence_after_help(command: str) -> None:
+    initial = "conda install -c conda-forge scikit-learn-intelex"
+    assert install.detect_channel([initial, command], PK, confirmed=True) == {
+        "channel": "conda-forge", "command": initial, "all": ["conda-forge"],
+    }
+
+
+@pytest.mark.parametrize("command", [
     "pip install scikit-learn-intelex && conda install numpy",
     "conda install numpy && pip install scikit-learn-intelex",
     "pip install scikit-learn-intelex; printf 'conda install numpy && echo ready'",

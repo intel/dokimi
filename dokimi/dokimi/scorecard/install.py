@@ -477,7 +477,7 @@ def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any
     verb = next((i for i, word in enumerate(words[1:], 1) if word.casefold() in verbs), None)
     if verb is None:
         return None
-    if "--dry-run" in words or (conda and "-d" in words):
+    if {"-h", "--help", "--dry-run"} & set(words) or (conda and "-d" in words):
         return None
     source_flags = _CONDA_CHANNEL if conda else _PIP_INDEX
     options = _TARGET | source_flags | {"-r", "--requirement", "--platform"}
