@@ -228,6 +228,13 @@ def test_a_claim_unresolved_now_that_the_baseline_failed_plainly_stays_unresolve
     assert block == {"source": "base.json", "known": 0, "new": 0, "fixed": 1}
 
 
+def test_a_python_fence_checked_at_the_baseline_and_not_type_checked_now_is_no_failure():
+    fence = {"kind": "python_fence", "claim": "x: int = 1"}
+    payload = _payload(_claim("unresolved", why="unknown: no repository environment (--python-env), not type-checked", **fence))
+    block = apply_baseline(payload, {"claims": [_claim("ok", why="mypy: no error", **fence)]}, "base.json")
+    assert payload["claims"][0]["status"] == "unresolved" and block["new"] == 0 and new_failures(payload) == 0
+
+
 def test_a_baseline_with_no_claims_list_turns_nothing():
     payload = {"claims": [_claim("unresolved")]}
     block = apply_baseline(payload, {"claims": None}, "base.json")

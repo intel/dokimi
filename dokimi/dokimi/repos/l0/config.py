@@ -318,7 +318,8 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
     ``fail_regressed`` keeps a claim that is still ``unresolved`` known, and ``left`` (the baseline's failures not
     failed now) gives it up, one baseline failure covering at most one claim. A claim a ``.gitignore`` rule
     (``gitignore``), a build rule (``generated``) or a declared dependency (``dependency``) settles keeps its
-    reading, and so does an ``unresolved_*`` one."""
+    reading, and so does an ``unresolved_*`` one and a ``python_fence``, whose ``unresolved`` means not
+    type-checked (no ``--python-env``, an older tool, a module the environment lacks), not gone."""
     claims = baseline.get("claims") or []
     resolved = [c for c in claims if status_class(str(c.get("status", ""))) == "ok"]
     why = {_key(c): str(c.get("why")) for c in resolved}
@@ -329,7 +330,8 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
     held = Counter(_key(c) for c in claims if c.get("status") == "fail_regressed")
     for claim in payload["claims"]:
         key = _key(claim)
-        if claim.get("status") != "unresolved" or claim.get("gitignore") or claim.get("generated") or claim.get("dependency"):
+        if claim.get("status") != "unresolved" or claim.get("gitignore") or claim.get("generated") or claim.get("dependency") \
+                or claim.get("kind") == "python_fence":
             continue
         if held[key] > 0 and left[key] > 0:
             held[key] -= 1
