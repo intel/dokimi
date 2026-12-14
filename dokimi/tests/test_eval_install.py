@@ -756,6 +756,7 @@ def test_cli_choice_verdict_requires_evidence(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
     os_name: str, coverage: list[dict], session_status: str, code: int,
 ) -> None:
+    monkeypatch.setenv("LITELLM_KEY", "test-key")
     monkeypatch.setitem(M["agent_choice"], "os", [os_name])
     calls = []
 
@@ -781,6 +782,8 @@ def test_cli_mixed_choice_evidence_preserves_failure_precedence(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
     channel: str, code: int, verdict: str | None,
 ) -> None:
+    monkeypatch.setenv("LITELLM_KEY", "test-key")
+
     def run_session(manifest, session, *args):
         status = "SCORED" if session.repeat == 1 else "INCONCLUSIVE"
         return {"agent": session.agent, "model": session.model, "repeat": session.repeat,
@@ -830,6 +833,25 @@ def test_cli_validates_paid_inputs_before_installing(
     assert not out.exists()
 
 
+@pytest.mark.parametrize(("agent", "route_flags", "error"), [
+    ("codex", ["--route", "bedrock"], "input"),
+    ("claude-code", ["--key-env", "DOKIMI_TEST_INSTALL_KEY"], "no_credentials"),
+])
+def test_cli_preflights_live_routes_before_coverage(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    agent: str, route_flags: list[str], error: str,
+) -> None:
+    monkeypatch.delenv("DOKIMI_TEST_INSTALL_KEY", raising=False)
+    monkeypatch.setattr(install_agents, "run_session", lambda *args: pytest.fail("started paid session"))
+    out = tmp_path / "o"
+    flags = ["--choice", "--agent", f"{agent}=m", "--out-dir", str(out), "--json", *route_flags]
+    assert run_cli(monkeypatch, tmp_path, [row("PASS")] * 2, *flags) == (2, [])
+    assert not out.exists()
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == error
+    assert run_cli(monkeypatch, tmp_path, [], *flags, "--dry-run") == (0, [])
+    assert json.loads(capsys.readouterr().out)["data"]["choice_runs"][0]["status"] == "PLANNED"
+
+
 @pytest.mark.parametrize(("status", "reason", "code"), [
     ("FAIL", "expected pypi", 1),
     ("INCONCLUSIVE", "agent unavailable", 3),
@@ -839,6 +861,8 @@ def test_cli_prints_completed_fixed_channel_results(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
     status: str, reason: str | None, code: int,
 ) -> None:
+    monkeypatch.setenv("LITELLM_KEY", "test-key")
+
     def run_session(manifest, session, *args):
         return {"agent": session.agent, "model": session.model, "repeat": session.repeat,
                 "requested_channel": session.channel, "status": status, "reason": reason}

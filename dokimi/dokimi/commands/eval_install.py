@@ -14,7 +14,7 @@ from dokimi import cli_flags, cli_output
 from dokimi.artifacts import save_artifact, stamp
 from dokimi.commands._output import check_artifact_output, exit_on_unwritable
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
-from dokimi.files import InputError
+from dokimi.files import CredentialsError, InputError
 
 if TYPE_CHECKING:
     from dokimi.agent_run.adapters import Adapter, Route
@@ -76,6 +76,19 @@ def _verdict(data: dict[str, Any]) -> str | None:
     return "pass" if "PASS" in statuses else None
 
 
+def _preflight_routes(adapters: dict[str, Adapter], route: Route) -> None:
+    from dokimi.agent_run.adapters import ClaudeCode, Codex, MissingCredential, Unavailable
+
+    for name, adapter in adapters.items():
+        if isinstance(adapter, (ClaudeCode, Codex)):
+            try:
+                adapter.route_env(route)
+            except MissingCredential as exc:
+                raise CredentialsError(f"{name}: {exc}") from exc
+            except Unavailable as exc:
+                raise InputError(f"{name}: {exc}") from exc
+
+
 def _run(args: argparse.Namespace) -> None:
     from dokimi.agent_run.adapters import Route, adapter_for
     from dokimi.scorecard import install
@@ -95,6 +108,8 @@ def _run(args: argparse.Namespace) -> None:
     route = Route(args.route, args.endpoint, args.key_env) if paid else None
     adapters = {name: adapter_for(name) for name, _ in args.agent} if paid else {}
     profiles = [] if args.skip_coverage else install.select_profiles(manifest, args.profile)
+    if route is not None and sessions and not args.dry_run:
+        _preflight_routes(adapters, route)
     if args.out_dir:
         with exit_on_unwritable(args.out_dir):
             args.out_dir.mkdir(parents=True)
