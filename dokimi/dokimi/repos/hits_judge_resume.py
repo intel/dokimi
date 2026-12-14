@@ -26,6 +26,8 @@ from . import batch_ledger
 STATE_FILE = "hits_judge.json"
 #: A fully judged cell's file (``repo_hits_judged.v1``), which :mod:`.hits_judge` writes.
 HITS_JUDGED = "hits_judged.json"
+#: The judge's labels (:mod:`.hits_judge` imports them): a record with another is not reused.
+LABELS = ("same point", "related", "unrelated")
 
 
 def prompt_sha256(prompt: str) -> str:
@@ -120,12 +122,13 @@ def _written(path: Path, judge: tuple[str, str]) -> list[Any]:
 def earlier_labels(batch_dir: Path, cells: list[str], judge: tuple[str, str],
                    kept: Kept) -> dict[tuple[str, str], dict[str, Any]]:
     """The labelled records the judge left for ``cells``, by ``(cell, prompt_sha256)``: from each cell's
-    ``hits_judged.json``, then the pending ones (a later run's)."""
+    ``hits_judged.json``, then the pending ones (a later run's). A record with a label outside :data:`LABELS` (a
+    hand edit) is left out, so its pair is asked again."""
     found: dict[tuple[str, str], dict[str, Any]] = {}
     for cell in cells:
         for record in [*_written(batch_dir / cell / HITS_JUDGED, judge), *kept.pending.get(cell, [])]:
             if (isinstance(record, dict) and isinstance(record.get("prompt_sha256"), str)
-                    and record.get("label") is not None and isinstance(record.get("reason"), str)):
+                    and record.get("label") in LABELS and isinstance(record.get("reason"), str)):
                 found[(cell, record["prompt_sha256"])] = record
     return found
 

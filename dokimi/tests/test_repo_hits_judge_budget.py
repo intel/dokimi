@@ -107,6 +107,19 @@ def test_a_stop_in_a_cell_whose_earlier_file_goes_keeps_the_labels_that_file_hel
     assert (code, len(fake.requests), doc["data"]["reused"]) == (0, 1, 3)  # RAW's first pair from the removed file
 
 
+def test_a_kept_label_outside_the_three_is_asked_again_not_counted(tmp_path, capsys):
+    out = _stopped_after_three(tmp_path, capsys)
+    state = out / "_eval" / STATE_FILE
+    kept = json.loads(state.read_text())
+    kept["judges"][JUDGE]["pending"][cell_dir(out, RAW).name][0]["label"] = "Same point"  # a hand edit
+    state.write_text(json.dumps(kept))
+    fake = judge()
+    code, doc = _run(capsys, fake, str(out), "--judge", JUDGE, "--max-usd", "2.1")
+    assert (code, len(fake.requests), doc["data"]["reused"]) == (0, 2, 2)  # RAW's both pairs, NONE's taken
+    raw = load_artifact("repo_hits_judged", cell_dir(out, RAW) / HITS_JUDGED)
+    assert [p["label"] for p in raw["pairs"]] == ["same point", "unrelated"]
+
+
 def test_another_judge_neither_reuses_the_labels_nor_counts_the_spend(tmp_path, capsys):
     out = _stopped_after_three(tmp_path, capsys)
     fake = judge()
