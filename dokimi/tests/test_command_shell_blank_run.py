@@ -29,6 +29,11 @@ def test_a_run_of_blanks_before_other_text_leaves_it_as_it_was(run):
     assert _blanked(code) == f'a; {run}ls "xy" ; {run}\n{run}$({run}echo " ")'
 
 
+@pytest.mark.parametrize("code", ['ls echo "xy"', 'ls  \techo "xy"', 'a; ls echo "xy"', 'x=1 ls printf "xy"'])
+def test_an_echo_word_after_another_command_word_is_not_a_command(code):
+    assert _blanked(code) == code
+
+
 def test_a_run_of_blanks_is_read_in_linear_time():
     ratio, blanked = growth(lambda k: partial(_blanked, " " * k + "x"), 200)
     assert ratio < GROWTH_LIMIT

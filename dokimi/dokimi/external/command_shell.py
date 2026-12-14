@@ -178,6 +178,7 @@ def _commands(code: str, out: list[tuple[int, ...]], i: int, stop: str, scan: Sh
     while i < len(code) and code[i] not in CODE_BOUNDARIES and not (code[i] == stop and depth == 0):
         c = code[i]
         blank = c in " \t"  # the match at the run's first non-blank ends where one from a blank would: blanks are not tried
+        # mutation-ok[drop-clause]: ``start`` is False for as long as an echo is read, so ``echo is None`` holds whenever ``start`` does
         match = ECHO_COMMAND.match(code, i) if start and echo is None and not blank else None
         if match:
             echo, start, i = [], False, match.end()
