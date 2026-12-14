@@ -26,7 +26,7 @@ def batch_document(args: argparse.Namespace, batch_dir: Path, summary: dict[str,
     ``stop`` the exit that ended the run (None for exit 0)."""
     code = 0 if stop is None else stop.code
     started = bool(summary and (summary["ran"] or summary["skipped"]))  # some cell has a result
-    cost = cli_output.cost_of(spent_usd=summary["batch_spent_usd"] if summary else 0.0, cap_usd=args.max_batch_usd)
+    cost = _cost(args, batch_dir, summary)
     common: dict[str, Any] = {"run_id": cli_output.current_run_id(), "cost": cost, "data": summary,
                               "artifacts": {"batch_dir": str(batch_dir)}, "summary": _counts(args, summary)}
     if code == 0:  # every cell ran or was already done; the cells' grades are in data
@@ -46,6 +46,20 @@ def batch_document(args: argparse.Namespace, batch_dir: Path, summary: dict[str,
         return cli_output.envelope(KIND, status="partial" if started else "failed", verdict="fail",
                                    reason=_failure_reason(summary), **common)
     return cli_output.envelope(KIND, status="failed", reason=f"exit {code}: see stderr", **common)
+
+
+def _cost(args: argparse.Namespace, batch_dir: Path, summary: dict[str, Any] | None) -> dict[str, Any]:
+    """The batch's spend against --max-usd. A run stopped before its summary still has what earlier invocations
+    charged (``_eval/spend.json``); a total that cannot be read states no remainder, never the whole cap."""
+    from dokimi.repos.batch_spend import _read_batch_spend
+
+    if summary is not None:
+        return cli_output.cost_of(spent_usd=summary["batch_spent_usd"], cap_usd=args.max_batch_usd)
+    try:
+        spent = _read_batch_spend(batch_dir)
+    except ValueError:
+        return cli_output.cost_of(spent_usd=None, cap_usd=args.max_batch_usd, priced=False)
+    return cli_output.cost_of(spent_usd=spent, cap_usd=args.max_batch_usd)
 
 
 def _counts(args: argparse.Namespace, summary: dict[str, Any] | None) -> dict[str, Any]:

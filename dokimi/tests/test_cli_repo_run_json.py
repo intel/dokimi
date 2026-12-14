@@ -113,6 +113,28 @@ def test_a_docker_failure_before_the_batch_exits_5_with_its_message(setup, monke
     assert doc["error"]["message"] == "the docker daemon is not running"
 
 
+def test_a_resume_stopped_before_its_summary_reports_what_earlier_runs_spent(setup, monkeypatch):
+    spend = setup["out"] / "b1" / "_eval" / "spend.json"
+    spend.parent.mkdir(parents=True)
+    spend.write_text('{"spent_usd": 0.75}', encoding="utf-8")
+    _canned(monkeypatch, raises=DockerError("the docker daemon is not running"))
+    res = run_main(_argv(setup, "--arm", "guidance:none", "--task", "fix_add", "--max-usd", "1"))
+    assert res.returncode == 5
+    cost = _document(res)["cost"]
+    assert cost["spent_usd"] == 0.75 and cost["remaining_usd"] == 0.25
+
+
+def test_a_batch_spend_that_cannot_be_read_states_no_remainder(setup):
+    spend = setup["out"] / "b1" / "_eval" / "spend.json"
+    spend.parent.mkdir(parents=True)
+    spend.write_text("not json", encoding="utf-8")
+    res = run_main(_argv(setup, "--arm", "guidance:none", "--task", "fix_add", "--max-usd", "1"))
+    assert res.returncode == 1
+    doc = _document(res)
+    assert doc["verdict"] == "invalid" and "cannot read the batch spend" in doc["reason"]
+    assert doc["cost"]["cap_usd"] == 1.0 and doc["cost"]["remaining_usd"] is None
+
+
 def test_a_crashed_cell_that_is_not_infra_exits_1_as_fail(setup, monkeypatch):
     _canned(monkeypatch, _summary(errors=[{"cell": "c1", "error": "bad grade", "infra": False}]))
     res = run_main(_argv(setup, "--arm", "guidance:none", "--task", "fix_add"))
