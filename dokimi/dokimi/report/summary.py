@@ -283,6 +283,7 @@ def render_markdown(summary: dict[str, Any]) -> str:
             if len(listed) > MAX_LISTED:
                 lines += ["", f"{len(listed) - MAX_LISTED} more findings in the JSON summary and the annotations"]
     for c in summary["checks"]:
+        lines += ["", f"baseline: {c['baseline']}"] if c.get("baseline") else []
         lines += _by_name_block(c)
     return "\n".join(lines) + "\n"
 

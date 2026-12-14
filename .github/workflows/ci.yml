@@ -393,6 +393,8 @@ jobs:
           "$bin/python" -c 'from dokimi.repos import load_manifest; from dokimi.repos.source import WorkTree; print(load_manifest(WorkTree("."), "repo.yaml").tasks)'
           "$bin/dokimi" repo scan . --manifest repo.yaml --out "$RUNNER_TEMP/repo-readiness.json" --json > "$RUNNER_TEMP/scan.json"
           "$bin/dokimi" repo scan . --manifest repo.yaml --out "$RUNNER_TEMP/repo-readiness.json" --json --fail-on fail > "$RUNNER_TEMP/scan.json"
+          "$bin/dokimi" repo scan . --manifest repo.yaml --out "$RUNNER_TEMP/repo-baseline.json" > /dev/null
+          "$bin/dokimi" repo scan . --manifest repo.yaml --out "$RUNNER_TEMP/repo-readiness.json" --json --baseline "$RUNNER_TEMP/repo-baseline.json" > "$RUNNER_TEMP/scan.json"
           "$bin/dokimi" report summary "$RUNNER_TEMP/scan.json"
           "$bin/dokimi" report summary "$RUNNER_TEMP/scan.json" --format annotations
 

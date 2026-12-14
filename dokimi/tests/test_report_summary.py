@@ -315,6 +315,14 @@ def test_a_malformed_baseline_block_is_left_out_of_the_notice(tmp_path, baseline
     assert render(summarize([str(p)]), "annotations") == "::notice title=repo scan::claims: 1 (ok 1, unresolved 0, fail 0)\n"
 
 
+def test_the_markdown_summary_shows_the_baseline_line_of_a_baselined_scan_only(tmp_path):
+    counts = {"ok": 1, "unresolved": 0, "fail": 2, "total": 3}
+    with_baseline = _data_doc(tmp_path, "with.json", counts=counts, baseline={"known": 1, "new": 1, "fixed": 0})
+    without = _data_doc(tmp_path, "without.json", counts=counts)
+    assert "\nbaseline: 1 new fail, 1 known, 0 fixed\n" in render(summarize([str(with_baseline)]), "markdown")
+    assert "baseline:" not in render(summarize([str(without)]), "markdown")
+
+
 def test_another_kind_with_counts_in_its_data_gets_no_notice(tmp_path):
     p = _doc(tmp_path, "x.json", "memory lint", data={"counts": {"ok": 1, "unresolved": 0, "fail": 0, "total": 1}})
     assert render(summarize([str(p)]), "annotations") == ""
