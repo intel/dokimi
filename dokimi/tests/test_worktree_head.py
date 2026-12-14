@@ -137,6 +137,23 @@ def test_a_hook_of_the_checkout_does_not_run_when_status_refreshes_the_index(wor
     assert (repo.get("head"), repo.get("dirty"), marker.exists()) == (git(work, "rev-parse", "HEAD"), False, False)
 
 
+def test_a_promised_object_is_not_fetched_over_a_transport_of_the_checkout(work, tmp_path, monkeypatch):
+    """§8: reading the head runs no program of the checkout: a promisor remote whose `HEAD` commit is missing is not
+    fetched from, so the `core.sshCommand` its ssh URL would run does not run, and `head` and `dirty` are null."""
+    marker = tmp_path / "ran"
+    ssh = tmp_path / "ssh.sh"
+    write(tmp_path, "ssh.sh", f"#!/bin/sh\ntouch {marker}\nexit 1\n")
+    ssh.chmod(0o755)
+    git(work, "config", "core.sshCommand", str(ssh))
+    git(work, "config", "remote.origin.url", "ssh://example.invalid/repo.git")
+    git(work, "config", "remote.origin.promisor", "true")
+    git(work, "config", "extensions.partialClone", "origin")
+    commit = git(work, "rev-parse", "HEAD")
+    (work / ".git" / "objects" / commit[:2] / commit[2:]).unlink()
+    repo = _scan(monkeypatch, tmp_path, str(work))
+    assert (repo.get("head", "absent"), repo.get("dirty", "absent"), marker.exists()) == (None, None, False)
+
+
 @pytest.mark.parametrize("failure", ["missing", "exit", "status-exit", "ls-files-exit"])
 def test_a_git_that_fails_for_the_head_leaves_it_null_and_the_scan_succeeds(work, tmp_path, monkeypatch, failure):
     """§8: when git fails (not found, or a non-zero exit as for `dubious ownership`, also of `status` alone) `head` and

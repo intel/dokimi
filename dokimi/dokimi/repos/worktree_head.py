@@ -17,10 +17,10 @@ _GIT_TIMEOUT_S = 60  # mutation-ok[bump-int]: the exact bound is no behaviour a 
 
 
 def _git(root: Path, *args: str) -> process.Completed:
-    # core.fsmonitor=false and core.hooksPath: a repository's own config and hooks must not run when it is read
-    # (status refreshes the index, which runs post-index-change).
-    return process.git("-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}", "-C", str(root), *args,
-                       timeout=_GIT_TIMEOUT_S, env=process.git_env_unpinned())
+    # No fsmonitor, hook or transport of the checkout runs when it is read: status refreshes the index (post-index-change),
+    # and protocol.allow=never stops a promised object being fetched over core.sshCommand or ext::.
+    return process.git("-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}", "-c", "protocol.allow=never",
+                       "-C", str(root), *args, timeout=_GIT_TIMEOUT_S, env=process.git_env_unpinned())
 
 
 def _safe_to_inspect(root: Path) -> bool:
