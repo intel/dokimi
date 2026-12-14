@@ -189,10 +189,10 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
     library = args.product or (data.get("library_name") if isinstance(data, dict) else None) or "the library"
     arms = [a.strip() for a in args.arms.split(",")] if args.arms else None
     _require_arms(args.answers, records, "eval score pairwise")
-    # before the probe call and the run directory: no pair to compare, or a blank question
-    if not pairwise_jobs(records, baseline_arm=baseline, arms=arms):
-        raise InputError(f"no question has both a `{baseline}` answer and another arm's")
+    jobs = pairwise_jobs(records, baseline_arm=baseline, arms=arms)  # refuse a blank question before the probe call
     warn_recorded_self_judge(data, pairwise_judges(args), "eval score pairwise")
+    if not jobs:  # before the probe call and the run directory, as the in-run check below would after them
+        raise InputError(f"no question has both a `{baseline}` answer and another arm's")
     if _price_pairwise(args, records, library, baseline, arms):
         return
     judge, label = pairwise_judge(args)
@@ -247,10 +247,10 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
     baseline = args.baseline_arm or (data.get("baseline_arm") if isinstance(data, dict) else None) or "baseline"
     arms = [a.strip() for a in args.arms.split(",")] if args.arms else None
     _require_arms(args.answers, records, "eval score checklist")
-    # before the probe call and the run directory: no point to check, or a blank question
-    if not checklist_jobs(records, points, arms=arms, asks=asks):
-        raise InputError("no question in the answers file has expected_topics in --questions")
+    jobs = checklist_jobs(records, points, arms=arms, asks=asks)  # refuse a blank question before the probe call
     warn_recorded_self_judge(data, [(args.judge_model, args.judge_provider)], "eval score checklist")
+    if not jobs:  # before the probe call and the run directory, as the in-run check below would after them
+        raise InputError("no question in the answers file has expected_topics in --questions")
     if _price_checklist(args, records, points, arms, asks):
         return
     _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature)
