@@ -307,6 +307,7 @@ _PATTERNS = [  # (channel id, regex over one shell command); first match per com
 ]
 _CONDA_CHANNEL = {"-c", "--channel"}
 _PIP_INDEX = {"-i", "--index-url", "--extra-index-url", "--index", "--default-index"}
+_PIP_LINKS = {"-f", "--find-links"}
 _TARGET = {"-p", "--prefix", "-n", "--name", "--python", "--target", "-t", "--root"}
 _PACKAGE_PREFIX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 _UNKNOWN_CHANNEL = ""  # a product install with no attributable channel still supersedes earlier installs
@@ -464,7 +465,7 @@ def _pip_indexes(args: list[tuple[str, str]], prefixes: list[str]) -> list[str]:
     values = [value for flag, value in args if flag in _PIP_INDEX]
     values.extend(word.partition("=")[2] for word in prefixes
                   if word.partition("=")[0] in {"PIP_INDEX_URL", "UV_INDEX_URL", "UV_DEFAULT_INDEX"})
-    if any(flag == "--find-links" for flag, _ in args):
+    if any(flag in _PIP_LINKS for flag, _ in args):
         values.append(_UNKNOWN_CHANNEL)
     return values
 
@@ -479,19 +480,24 @@ def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any
     if "--dry-run" in words or (conda and "-d" in words):
         return None
     source_flags = _CONDA_CHANNEL if conda else _PIP_INDEX
-    options = _TARGET | source_flags | {"-r", "--requirement", "-f", "--file", "--find-links", "--platform"}
-    if not conda:
-        options |= {"-c", "--constraint"}
+    options = _TARGET | source_flags | {"-r", "--requirement", "--platform"}
+    options |= {"-f", "--file"} if conda else _PIP_LINKS | {"-c", "--constraint"}
     args = command_arguments(words[verb + 1:], options)
     if not conda and names is not None and any(_linked_source(value, names) for flag, value in args if not flag):
         return "source"
     selected = [value for flag, value in args if not flag and _target_package(value, names)]
     if names is not None and not selected:
         return None
-    if not conda and "--no-index" in words:
+    if not conda and ("--no-index" in words or _pip_no_index(prefixes)):
         return _UNKNOWN_CHANNEL
     explicit = [value for flag, value in args if flag in source_flags] if conda else _pip_indexes(args, prefixes)
     return _package_channel(channel, selected, explicit, manifest)
+
+
+def _pip_no_index(prefixes: list[str]) -> bool:
+    variables = dict(word.split("=", 1) for word in prefixes if "=" in word)
+    return any(variables.get(name, "").casefold() in {"1", "true", "yes", "on", "y", "t"}
+               for name in ("PIP_NO_INDEX", "UV_NO_INDEX"))
 
 
 def completed_parts(parts: list[Part]) -> list[Part]:
