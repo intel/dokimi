@@ -353,3 +353,25 @@ def test_a_run_where_nothing_got_a_score_is_an_infra_error(tmp_path, monkeypatch
     assert (record["status"], record["stop"]) == ("incomplete", None)
     assert _cells(tmp_path / "out") == [(name, "infra_error", detail)]
     assert _listed(tmp_path / "out") == {LEAVES[name][2]}
+
+
+@pytest.mark.parametrize("name, message", [
+    ("reference", "no answered question has a grading block"),
+    ("pairwise", "no question has both a `baseline` answer and another arm's"),
+    ("checklist", "no question in the answers file has expected_topics"),
+])
+def test_an_input_with_nothing_to_score_is_refused_before_the_run_directory(tmp_path, monkeypatch, name, message):
+    """An input refusal that needs no judge call (exit 2) leaves no run directory, so a rerun with the same
+    --name after the input is fixed is not refused as taken."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("DOKIMI_RUNS_DIR", raising=False)
+    skill_only = {**ARMS, "answers": [{"question_id": "Q1", "question_text": "q", "arms": {"skill": {"answer": "s"}}}]}
+    other_id = {"questions": [{**QUESTIONS["questions"][0], "id": "Q9"}]}  # no question of the answers has a check
+    (tmp_path / "answers.json").write_text(json.dumps(skill_only if name == "pairwise" else LEAVES[name][3]),
+                                           encoding="utf-8")
+    (tmp_path / "q.json").write_text(json.dumps(other_id), encoding="utf-8")
+    with refusal() as out:
+        _score(monkeypatch, name, "--name", "exp1", stop=True)  # a judge call: KeyboardInterrupt
+
+    assert out.code == 2 and message in out.err
+    assert not (tmp_path / "results").exists()

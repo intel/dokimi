@@ -171,8 +171,6 @@ def _price_pairwise(args: argparse.Namespace, records, library: str, baseline: s
     temperature = getattr(args, "judge_temperature", None)
     _check_judge_temperature(judges, temperature, probe=False)  # a rejected setting refuses the plan too, no call
     prompts = pairwise_prompts(records, library=library, baseline_arm=baseline, arms=arms)
-    if not prompts:  # the run's refusal of the same input
-        raise InputError(f"no question has both a `{baseline}` answer and another arm's")
     sampling_probe = temperature is not None
     plans = [(model, provider, prompts, sampling_probe) for model, provider in judges]
     names = " → ".join(f"{provider}/{model}" for model, provider in judges)
@@ -191,7 +189,9 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
     library = args.product or (data.get("library_name") if isinstance(data, dict) else None) or "the library"
     arms = [a.strip() for a in args.arms.split(",")] if args.arms else None
     _require_arms(args.answers, records, "eval score pairwise")
-    pairwise_jobs(records, baseline_arm=baseline, arms=arms)  # refuse a blank question before the probe call
+    # before the probe call and the run directory: no pair to compare, or a blank question
+    if not pairwise_jobs(records, baseline_arm=baseline, arms=arms):
+        raise InputError(f"no question has both a `{baseline}` answer and another arm's")
     warn_recorded_self_judge(data, pairwise_judges(args), "eval score pairwise")
     if _price_pairwise(args, records, library, baseline, arms):
         return
@@ -230,8 +230,6 @@ def _price_checklist(args: argparse.Namespace, records, points, arms, asks) -> b
 
     _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature, probe=False)
     prompts = checklist_prompts(records, points, arms=arms, asks=asks)
-    if not prompts:  # the run's refusal of the same input
-        raise InputError("no question in the answers file has expected_topics in --questions")
     label = (f"eval score checklist, {args.judge_provider}/{args.judge_model}: {len(prompts)} judge call(s), "
              "both polarities of every expected point")
     return stop_if_priced(prompts, args=args, label=label,
@@ -249,7 +247,9 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
     baseline = args.baseline_arm or (data.get("baseline_arm") if isinstance(data, dict) else None) or "baseline"
     arms = [a.strip() for a in args.arms.split(",")] if args.arms else None
     _require_arms(args.answers, records, "eval score checklist")
-    checklist_jobs(records, points, arms=arms, asks=asks)  # refuse a blank question before the probe call
+    # before the probe call and the run directory: no point to check, or a blank question
+    if not checklist_jobs(records, points, arms=arms, asks=asks):
+        raise InputError("no question in the answers file has expected_topics in --questions")
     warn_recorded_self_judge(data, [(args.judge_model, args.judge_provider)], "eval score checklist")
     if _price_checklist(args, records, points, arms, asks):
         return

@@ -62,6 +62,7 @@ def cmd_eval_reference(args: argparse.Namespace) -> None:
         from dokimi.model_names import warn_recorded_self_judge
 
         warn_recorded_self_judge(data, [(args.judge_model, args.judge_provider)], "eval score reference")
+    _refuse_ungraded(args, data, questions)
 
     def scored(path_of: PathOf, scoring: ScoreRun | None) -> None:
         result = _score_into(args, data, questions, path_of)
@@ -73,6 +74,18 @@ def cmd_eval_reference(args: argparse.Namespace) -> None:
     judge = None if args.no_judge else f"{args.judge_provider}/{args.judge_model}"
     score_into(args, scored, leaf="reference", judge=judge, task=task_of(data, None, args.answers),
                inputs=[("--answers", args.answers), ("--questions", args.questions)])
+
+
+def _refuse_ungraded(args: argparse.Namespace, data, questions: list) -> None:
+    """Exit 2 before any judge call and the run directory when no answered question has a grading block."""
+    from dokimi.eval.reference_run import any_graded
+
+    try:
+        graded = any_graded(data, questions, source=args.answers)
+    except ValueError as e:  # a malformed answers file: the refusal score gives it
+        raise InputError(str(e)) from e
+    if not graded:
+        raise InputError("no answered question has a grading block in --questions")
 
 
 def _score_into(args: argparse.Namespace, data, questions: list, path_of: PathOf):
