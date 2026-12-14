@@ -748,8 +748,10 @@ failed still do. The probed facts are recorded in `check.json` `host`, and for
 each holds an `unsupported.json` with the reason, and `repo report` lists them
 apart, neither failed nor missing. If the probe itself fails, a task with
 `host` requirements is not run either, and `repo run` exits 1 when one of its
-cells is left unrun; a cell that already has a `result.json` keeps it. A harness that exits nonzero
-before its first trace line is not a verdict on the cell: the cell is a crash, the batch exits 5, and it writes
+cells is left unrun; a cell that already has a `result.json` keeps it. Each unrun cell gets a
+`probe_failed.json` with the reason, beside whatever an earlier run left there, and `repo report` lists it
+apart as probe failed, neither missing nor unsupported; a later run whose probe works removes it. A harness that
+exits nonzero before its first trace line is not a verdict on the cell: the cell is a crash, the batch exits 5, and it writes
 no `result.json`, so the next run runs it again (a `--force` rerun that crashes keeps the result it would replace,
 §9). A harness the cap killed before its first trace line is a fail
 cell, as before.

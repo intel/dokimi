@@ -687,9 +687,9 @@ def test_run_exits_1_when_the_probe_failed_and_still_runs_unconstrained_tasks(tm
     logged = capsys.readouterr()
     assert "2 ran, 0 already done, 0 crashed" in logged.out
     assert "the host probe failed, so these tasks have cells that were not run: fix_race" in logged.err
-    # A probe failure says nothing about the cells: no marker, so report counts them missing, not unsupported.
+    # A probe failure says nothing about the cells: report counts them probe failed, not unsupported (#687).
     assert summarize(out / "b1")["unsupported"] == []
-    assert len(summarize(out / "b1")["missing"]) == 2
+    assert len(summarize(out / "b1")["probe_failed"]) == 2
 
 
 def test_a_complete_batch_rerun_on_a_failed_probe_exits_0(finished, monkeypatch, capsys):
