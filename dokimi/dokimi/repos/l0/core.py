@@ -28,7 +28,7 @@ from .dependencies import PYPROJECT, declared, found_in, note_of, recorded
 from .generated import GENERATES_IT
 from .gitignore import IGNORES_IT, GitIgnore, Rule, literal_dir, rule_of
 from .held import held_dirs
-from .identifier_claims import check_identifier, check_suffix_pair
+from .identifier_claims import call_head, check_identifier, check_suffix_pair
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
 from .own_files import corpus_words, is_own_file, lexical
 from .rule_links import loaded_text, rule_link_targets
@@ -564,7 +564,7 @@ class Scan:
             self.check_command(file, line, span, ctx)
             self._cd, self._cd_stack = None, []
             return
-        if "//" in span and adapters.label_claims(self, file, line, span):
+        if "//" in span and adapters.label_claims(self, file, line, span) and call_head(span) == span:
             return
         if check_suffix_pair(self, self._is_dir, ancestors(file) if self._cd is None else self._cd, file, line, span, ctx):
             return

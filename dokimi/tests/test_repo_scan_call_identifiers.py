@@ -47,6 +47,15 @@ def test_a_call_span_is_the_claim_of_its_name(tmp_path, capsys, code, status):
                                                      (3, "get_version", status)]
 
 
+@pytest.mark.parametrize("bazel", [False, True], ids=["no-bazel", "bazel"])
+def test_a_call_with_a_label_argument_is_the_claim_of_its_name(tmp_path, capsys, bazel):
+    if bazel:
+        (tmp_path / "repo").mkdir()
+        (tmp_path / "repo" / "MODULE.bazel").write_text("", encoding="utf-8")
+    assert _scan(tmp_path, RENAMED, '- `get_version("//src:version")` gives it.\n', capsys) == [
+        (1, "get_version", "fail")]
+
+
 @pytest.mark.parametrize("span", ['get_version(")", x)', 'get_version("(", x)', "get_version('\")', x)",
                                   'get_version("a\\"(", x)'])
 def test_a_parenthesis_inside_a_quoted_argument_is_not_a_delimiter(tmp_path, capsys, span):
