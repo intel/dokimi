@@ -346,6 +346,8 @@ def test_a_file_with_no_marker_is_still_parsed_for_its_syntax():
     ("import time\nt = time.time()\nassert 5 > time.time() - t\n", "clock-bound assert"),
     ("import time as t\nassert 0 < t.monotonic() - 1 < 2\n", "clock-bound assert"),
     ("import time\nassert done and (time.monotonic() - 1 < 2)\n", "clock-bound assert"),
+    ("import time\nassert all(time.monotonic() - t < 2 for t in starts)\n", "clock-bound assert"),
+    ("import time\nassert time.monotonic() - 1 < 2 and time.monotonic() - 1 < 3\n", "clock-bound assert"),
     ("import threading\nthreading.Event().wait(0.05)\n", "Event().wait"),
     ("from threading import Event\nEvent().wait(1)\n", "Event().wait"),
 ])
@@ -361,6 +363,10 @@ def test_a_wall_clock_bound_or_a_wait_on_a_fresh_event_is_counted(source, kind):
     "import time\nassert time.process_time() - 1 < 2\n",  # CPU time, which a busy host does not inflate
     "def monotonic():\n    return 0\n\n\nassert monotonic() - 1 < 2\n",
     "import threading\ndone = threading.Event()\ndone.wait(1)\n",  # an event something can set
+    # a comprehension's or a lambda's own name shadows the module
+    "import time\nassert all(time.monotonic() - 1 < 2 for time in clocks)\n",
+    "import time\nassert check(lambda time: time.monotonic() - 1 < 2)\n",
+    "import time\nassert ok, time.monotonic() - 1 < 2\n",  # the message bounds nothing
 ])
 def test_a_bound_on_a_name_a_lower_bound_or_a_wait_on_a_kept_event_is_not_counted(source):
     assert ctt.scan(source, "x.py") == ({}, [])

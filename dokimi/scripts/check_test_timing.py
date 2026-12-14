@@ -350,22 +350,17 @@ def _elapsed(node: ast.AST, scopes: list[Scope]) -> bool:
             and _resolve(node.left, scopes, CLOCKS) is not None)
 
 
-def _bounds_a_clock(test: ast.AST, scopes: list[Scope]) -> bool:
-    """Whether an ``assert``'s test bounds an elapsed time from above: ``e < n``, ``e <= n``, ``n > e``,
-    ``n >= e``, also as one link of a chain (``a < e < b``)."""
-    for compare in (n for n in ast.walk(test) if isinstance(n, ast.Compare)):
-        sides = [compare.left, *compare.comparators]
-        for i, op in enumerate(compare.ops):
-            if isinstance(op, (ast.Lt, ast.LtE)) and _elapsed(sides[i], scopes) or \
-                    isinstance(op, (ast.Gt, ast.GtE)) and _elapsed(sides[i + 1], scopes):
-                return True
-    return False
+def _bounds_a_clock(compare: ast.Compare, scopes: list[Scope]) -> bool:
+    """Whether a comparison in an ``assert``'s test bounds an elapsed time from above: ``e < n``, ``e <= n``,
+    ``n > e``, ``n >= e``, also as one link of a chain (``a < e < b``)."""
+    sides = [compare.left, *compare.comparators]
+    return any(isinstance(op, (ast.Lt, ast.LtE)) and _elapsed(sides[i], scopes)
+               or isinstance(op, (ast.Gt, ast.GtE)) and _elapsed(sides[i + 1], scopes)
+               for i, op in enumerate(compare.ops))
 
 
-def _target(node: ast.Assert | ast.Call, scopes: list[Scope]) -> str | None:
-    """What ``node`` counts as: a sleep or timer call, a wait on a fresh event, a clock-bound ``assert``."""
-    if isinstance(node, ast.Assert):
-        return CLOCK_BOUND if _bounds_a_clock(node.test, scopes) else None
+def _target(node: ast.Call, scopes: list[Scope]) -> str | None:
+    """What ``node`` counts as: a sleep or timer call, or a wait on a fresh event."""
     func = node.func
     if (isinstance(func, ast.Attribute) and func.attr == "wait" and isinstance(func.value, ast.Call)
             and _resolve(func.value, scopes, EVENT)):
@@ -419,6 +414,7 @@ class _Walker:
         self.found: list[tuple[ast.Assert | ast.Call, str]] = []
         self.done: set[int] = set()  # the first iterable of a comprehension, walked in the outer scope
         self.in_function = False  # ``x: T`` in a function body never evaluates ``T``
+        self.asserting: ast.Assert | None = None  # the ``assert`` whose test is being walked
 
     def comprehension(self, node: ast.AST, scopes: list[Scope]) -> None:
         first = node.generators[0].iter  # type: ignore[attr-defined]
@@ -441,15 +437,30 @@ class _Walker:
             self.walk(child, inner)
         self.in_function = outer
 
+    def assertion(self, node: ast.Assert, scopes: list[Scope]) -> None:
+        """A comparison in the test is read in the scope it stands in: a comprehension or a lambda in it
+        binds its own names."""
+        self.asserting = node
+        self.walk(node.test, scopes)
+        self.asserting = None
+        if node.msg is not None:
+            self.walk(node.msg, scopes)
+
     def walk(self, node: ast.AST, scopes: list[Scope]) -> None:
         if id(node) in self.done:
             return
         if isinstance(node, COMPREHENSIONS):
             self.comprehension(node, scopes)
             return
-        target = _target(node, scopes) if isinstance(node, (ast.Assert, ast.Call)) else None
+        if isinstance(node, ast.Assert):
+            self.assertion(node, scopes)
+            return
+        target = _target(node, scopes) if isinstance(node, ast.Call) else None
         if target:
             self.found.append((node, target))
+        if (isinstance(node, ast.Compare) and self.asserting is not None and _bounds_a_clock(node, scopes)
+                and (self.asserting, CLOCK_BOUND) not in self.found):
+            self.found.append((self.asserting, CLOCK_BOUND))
         if isinstance(node, (*FUNCTIONS, ast.ClassDef)):
             self.definition(node, scopes)
             return
