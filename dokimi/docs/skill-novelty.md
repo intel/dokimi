@@ -1071,7 +1071,7 @@ top level (and under the model arm), and no `partial` key when the run finished.
 only when partial, which it also is when a model call failed and the run went on), so a script that checks `status == "ok"` does not take a prefix of the run for
 a finished measurement. The model line says `partial: N of M calls` in place of the query count,
 and warns when fewer than five calls were answered. When `--out` already holds a result that is
-not itself partial, the partial one goes to the first of `<out stem>.partial.json`,
+not itself partial, the partial one (a stop's, or one with a failed model call) goes to the first of `<out stem>.partial.json`,
 `<out stem>.partial2.json`, ... beside it that is free or a partial result it can write (a
 sidecar that is not a regular file, such as a FIFO or a symlink, is skipped without being
 opened or followed; a stem that fits its own sidecar name keeps it (bar the digest-shaped case below), and one too long for a name to

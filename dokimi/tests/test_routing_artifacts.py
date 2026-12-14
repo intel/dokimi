@@ -149,6 +149,27 @@ def test_an_all_vs_all_run_with_a_failed_model_call_is_saved_partial_and_refused
         load_artifact("routing", out)
 
 
+def test_a_rerun_with_a_failed_model_call_keeps_the_finished_result_at_out(tmp_path, monkeypatch):
+    out = tmp_path / "routing.json"
+    (tmp_path / "earlier").mkdir()
+    _catalog(tmp_path / "earlier", out)
+    finished = out.read_bytes()
+    calls = iter([None, RuntimeError("upstream said no")])
+
+    def reply(*_a, **_k):
+        if isinstance(error := next(calls, None), Exception):
+            raise error
+        return '{"pick": 1}', UsageRecord(cost_usd=0.001)
+
+    monkeypatch.setattr(llm, "llm_call_with_usage", reply)
+    with pytest.raises(SystemExit):
+        _catalog(tmp_path, out, "--model", "selector-m")
+
+    assert out.read_bytes() == finished
+    side = json.loads((tmp_path / "routing.partial.json").read_text(encoding="utf-8"))
+    assert (side["status"], side["result"]["model"]["n_failed"]) == ("partial", 1)
+
+
 def _sensitivity(tmp_path, out, *extra):
     gold = _skill(tmp_path / "skills", "perf", "Profile a binary with perf record. Use it for hot loops.")
     rival = _skill(tmp_path / "skills", "tbb", "Parallelize loops with task groups.")
