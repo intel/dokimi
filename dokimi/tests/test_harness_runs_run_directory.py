@@ -218,6 +218,27 @@ def test_tasks_run_the_plan_pins_the_tasks_content(tasks_root, cwd, monkeypatch)
     assert len(set(digests)) == 3
 
 
+def test_tasks_run_swe_bench_all_reads_the_rows_once_and_warns_once(cwd, monkeypatch, capsys):
+    from dokimi.harnesses import runner as runner_mod
+    from dokimi.harnesses import swebench
+
+    class Harness:
+        def run(self, task, *, model, output_dir, dry_run):
+            return HarnessResult("docker-oracle", task.name, [], 0, 0, 1.0, True)
+
+    monkeypatch.setattr(runner_mod, "create_harness", lambda hid, **kw: Harness())
+    monkeypatch.setitem(swebench.KNOWN_BAD, SWE_BENCH_ID, "known bad in this test")
+    reads = []
+    real = swebench.read_instances
+    monkeypatch.setattr(swebench, "read_instances", lambda path: reads.append(path) or real(path))
+    _run(monkeypatch, "tasks", "run", "--swe-bench", str(SWE_BENCH_ROWS), "--all", "--harness", "docker-oracle",
+         "--out-dir", "out")
+    assert capsys.readouterr().err.count("known-bad rows") == 1
+    assert len(reads) == 2  # the known-bad count and the rows, once each, as without --out-dir
+    _, plan, _ = _ended(cwd / "out")
+    assert [c["task"] for c in plan["cells"]] == ["django__django-11099"]
+
+
 def test_tasks_run_swe_bench_rows_are_staged_in_the_run_directory(cwd, monkeypatch):
     from dokimi.harnesses import runner as runner_mod
     seen = []

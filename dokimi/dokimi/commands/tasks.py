@@ -135,9 +135,16 @@ def _launch_mismatches(harnesses: list[str], baseline: str | None) -> list[str]:
             for h in harnesses if h != baseline and (loc := location(h)) not in (None, base)]
 
 
-def _select_swebench(args: argparse.Namespace, *, write: bool = True) -> list:
-    """Stage the selected rows of a SWE-bench dataset file under the output dir (``write`` False: check them only)."""
-    from dokimi.harnesses.swebench import KNOWN_BAD, load_swebench, read_instances
+def _select_swebench(args: argparse.Namespace) -> list:
+    """Stage the selected rows of a SWE-bench dataset file under the output dir."""
+    built = _swebench_rows(args)
+    _stage(built)
+    return [task for task, _ in built]
+
+
+def _swebench_rows(args: argparse.Namespace) -> list:
+    """The selected rows of a SWE-bench dataset file, each a task and its files, checked and not written yet."""
+    from dokimi.harnesses.swebench import KNOWN_BAD, build_swebench, read_instances
 
     ids = None if args.all else [t.strip() for t in (args.tasks or "").split(",") if t.strip()]
     if ids == []:
@@ -149,13 +156,22 @@ def _select_swebench(args: argparse.Namespace, *, write: bool = True) -> list:
             if skipped:
                 print(f"--swe-bench --all skips {len(skipped)} known-bad rows (name them in --tasks to run them): "
                       + ", ".join(skipped), file=sys.stderr)
-        tasks = load_swebench(Path(args.swe_bench), _output_dir(args) / SWE_BENCH_DIR, ids, write=write)
+        built = build_swebench(Path(args.swe_bench), _output_dir(args) / SWE_BENCH_DIR, ids)
     except (OSError, ValueError) as exc:  # SweBenchError and bad JSON are ValueErrors
         raise InputError(f"--swe-bench: {exc}") from exc
-    if not tasks:  # an empty run must not exit 0 with an empty artifact
+    if not built:  # an empty run must not exit 0 with an empty artifact
         raise InputError(f"--swe-bench: no runnable rows in {args.swe_bench} "
                          "(--all skips the known-bad rows)")
-    return tasks
+    return built
+
+
+def _stage(built: list) -> None:
+    from dokimi.harnesses.swebench import write_staged
+
+    try:
+        write_staged(built)
+    except OSError as exc:
+        raise InputError(f"--swe-bench: {exc}") from exc
 
 
 def _refuse_repeats(kind: str, names: list[str]) -> None:
@@ -361,7 +377,8 @@ def _run_task_matrix(args: argparse.Namespace, result: dict) -> None:
 
     home = _run_home(args)
     # a run directory stages the --swe-bench rows once it is open: a directory written before is refused
-    tasks = _select_swebench(args, write=False) if home is not None and args.swe_bench else _select_tasks(args)
+    staged = _swebench_rows(args) if home is not None and args.swe_bench else []
+    tasks = [task for task, _ in staged] if staged else _select_tasks(args)
     harnesses = _harness_list(args)
     runner = TaskSuiteRunner(
         tasks=tasks,
@@ -383,7 +400,7 @@ def _run_task_matrix(args: argparse.Namespace, result: dict) -> None:
         out_json = Path(args.out_json) if args.out_json else _output_dir(args) / TASK_RUNS_FILE
         _save_outputs(args, output, result, out_json, Path(args.out_md) if args.out_md else out_json.with_suffix(".md"))
     else:
-        output = _run_in_dir(args, runner, home, result)
+        output = _run_in_dir(args, runner, home, result, staged)
     _print_summary(output)
     null_ok = _print_null_check(output) if "docker-null" in harnesses and not args.dry_run else True
     _check_completion(output, dry_run=args.dry_run)
@@ -424,9 +441,10 @@ def _run_home(args: argparse.Namespace) -> Path | None:
     return checked_dir(args.output_dir, [("--out", out_json), ("--out-md", out_md)])
 
 
-def _run_in_dir(args: argparse.Namespace, runner, home: Path, result: dict) -> dict:
-    """The matrix in the run directory ``home``: its plan, a result.v1 status per cell as it ends, task_runs.json
-    and its report beside the cells' directories; then the --out and --out-md copies."""
+def _run_in_dir(args: argparse.Namespace, runner, home: Path, result: dict, staged: list) -> dict:
+    """The matrix in the run directory ``home``, the ``staged`` --swe-bench rows written in it first: its plan, a
+    result.v1 status per cell as it ends, task_runs.json and its report beside the cells' directories; then the --out
+    and --out-md copies."""
     from dokimi.commands.harness_rundir import copy_out, open_dir, refuse_own_names
     from dokimi.runs.harness_plan import record_task, tasks_plan
 
@@ -434,8 +452,7 @@ def _run_in_dir(args: argparse.Namespace, runner, home: Path, result: dict) -> d
     refuse_own_names(home, "task", (task.name for task in runner.tasks), own)
     out_json = home / TASK_RUNS_FILE
     with open_dir(home) as run:
-        if args.swe_bench:
-            runner.tasks = _select_swebench(args)
+        _stage(staged)  # the --swe-bench rows checked before the directory was opened
         run.write_plan(tasks_plan({task.name: task.path for task in runner.tasks}, runner.harnesses,
                                   model=runner.model, repeats=runner.repeats, command_template=runner.command_template,
                                   network=runner.network, reason="--swe-bench" if args.swe_bench else "--tasks or --all"))
