@@ -157,8 +157,7 @@ def bootstrap_ci(
     so it is safe to use in tests and reproducible runs.
 
     This is the eval-side bootstrap, built on :func:`bootstrap_statistics`: its
-    seed is an integer fed to ``random.Random(seed)``, the scheme the McNemar and
-    grounding intervals already used, and the one ``--seed`` means on the CLI.
+    seed is an integer fed to ``random.Random(seed)``, the one ``--seed`` means on the CLI.
     Novelty's ``clustered_ci`` resamples atoms through the same function. Callers
     pass ``n_resamples`` when they need a count other than the default.
 
