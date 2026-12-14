@@ -40,8 +40,8 @@ def _word_pattern(text: str) -> str:
     """``\\w+``, widened for a non-ASCII text by the characters that continue an identifier but are no ``\\w`` (a combining mark), so ``cafe\\u0301_name`` is one word."""
     if text.isascii():
         return r"\w+"
-    marks = {c for c in set(text) if not c.isascii() and not c.isalnum() and f"a{c}".isidentifier()}
-    return rf"[\w{re.escape(''.join(sorted(marks)))}]+" if marks else r"\w+"
+    continuing = {c for c in set(text) if f"a{c}".isidentifier()}
+    return rf"[\w{re.escape(''.join(sorted(continuing)))}]+"
 
 
 def corpus_words(texts: Iterable[str]) -> set[str]:

@@ -205,6 +205,12 @@ def test_a_name_with_a_combining_mark_is_one_word_of_the_tree(tmp_path, capsys, 
     assert _verdicts(tmp_path, capsys, files, f"- `pkg.{COMBINED}()` reports it.\n") == [(1, f"pkg.{COMBINED}", status)]
 
 
+def test_a_non_ascii_character_that_cannot_continue_an_identifier_ends_a_word_of_the_tree(tmp_path, capsys):
+    files = {"pkg/__init__.py": "# see—old_name\n"}
+    assert _verdicts(tmp_path, capsys, files, "- `pkg.old_name` and `pkg.see` are named.\n") == [
+        (1, "pkg.old_name", "ok"), (1, "pkg.see", "ok")]
+
+
 def test_a_directory_of_a_dependency_name_that_is_no_package_gives_no_claim(tmp_path, capsys):
     files = {**NUMPY, "numpy/data.txt": "x\n"}
     assert _verdicts(tmp_path, capsys, files, "- `numpy.random.default_rng` draws.\n") == []
