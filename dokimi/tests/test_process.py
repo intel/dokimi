@@ -101,7 +101,8 @@ def test_input_reaches_stdin_and_stdin_is_closed_otherwise():
     assert _py(echo, input=b"\x00bin\n").stdout_bytes == b"\x00bin\n"
     assert _py(echo, input="text é").stdout == "text é"
     done = _py(echo, timeout=30)
-    assert done.stdout == "" and not done.timed_out  # EOF at once, not the caller's terminal
+    assert done.stdout == ""
+    assert not done.timed_out  # EOF at once, not the caller's terminal
 
 
 @_POSIX_ONLY

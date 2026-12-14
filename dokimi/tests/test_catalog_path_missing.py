@@ -742,7 +742,8 @@ def test_1092_unclosed_labels_after_thematic_breaks_are_read_in_linear_time():
     from tests.growth_timing import GROWTH_LIMIT, growth
 
     ratio, pieces = growth(lambda k: partial(link_pieces, ["---", "[x"] * k), 500)  # 1,000 and 16,000 lines
-    assert ratio < GROWTH_LIMIT and pieces == ([], [])
+    assert pieces == ([], [])
+    assert ratio < GROWTH_LIMIT
 
 
 def test_1092_labels_that_are_only_code_spans_are_different_keys(tmp_path):
