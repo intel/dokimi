@@ -71,7 +71,13 @@ def _refuse_run_flags(args: argparse.Namespace) -> None:
         flag = "--name" if args.run_id else "--out-dir"
         raise InputError(f"--out {args.output} writes one answers file and no run directory, which {flag} names: "
                          "give one of them (docs/run-directories.md)")
-    if not args.output:
+    if args.output:  # as arms run refuses its --out: a file in a run directory could replace that run's answers
+        from dokimi.artifacts import run_id
+        from dokimi.runs.rundir import refuse_copies
+        from dokimi.runs.scan import runs_root
+
+        refuse_copies(runs_root().path / run_id(), [("--out", args.output)])
+    else:
         checked_home(args.run_id, args.out_dir)
 
 

@@ -163,6 +163,23 @@ def test_a_refused_directory_is_refused_before_any_call(calls, tmp_path, monkeyp
     assert not (tmp_path / "out").exists() and not (tmp_path / "results").exists() and not (tmp_path / "a.json").exists()
 
 
+@pytest.mark.parametrize("first, run_dir", [(("--name", "r1"), "results/r1"), (("--out-dir", "out"), "out")])
+def test_out_never_replaces_the_answers_of_another_run(calls, tmp_path, monkeypatch, first, run_dir):
+    """docs/run-directories.md "No clobbering": `--out` into a run's directory is refused (exit 2) before any
+    call, as `arms run` refuses its --out, and that run's answers stay as they were."""
+    _run(monkeypatch, *_generate(*first))
+    kept = (tmp_path / run_dir / "answers.v1.json").read_bytes()
+    calls.clear()
+    monkeypatch.setenv("DOKIMI_RUN_ID", "second")
+    with refusal() as out:
+        _run(monkeypatch, *_generate("--out", f"elsewhere/../{run_dir}/answers.v1.json", "--model", "other"))
+    assert out.code == 2 and "is in a run directory" in out.err
+    assert calls == [] and (tmp_path / run_dir / "answers.v1.json").read_bytes() == kept
+
+    _run(monkeypatch, *_generate("--out", "elsewhere/a.json"))  # a file outside every run is still written
+    assert (tmp_path / "elsewhere" / "a.json").is_file()
+
+
 def test_a_stopped_run_leaves_run_json_incomplete_the_answers_so_far_and_a_result(calls, tmp_path, monkeypatch):
     """docs/run-directories.md: "gets Ctrl-C (KeyboardInterrupt) | incomplete | interrupted | the cells left are
     not_run"; answers.v1.partial.json holds the answers so far."""
