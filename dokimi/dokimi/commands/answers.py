@@ -14,6 +14,7 @@ from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.llm import CALLER_CHOICES
 from dokimi.commands._shared import load_runtime_config, ragas_path, require_ragas, run_ragas_eval
+from dokimi.commands.score_rundir import refuse_run_flags
 from dokimi.eval.arms_refusals import refuse_knowledge_provider
 from dokimi.records import BASELINE, CONTEXT, question_id, records
 from dokimi.exit_codes import EXIT_FAILURE
@@ -61,26 +62,6 @@ def _refuse_two_texts(q: dict, path: str, index: int) -> None:
                          f"{text!r}; keep the one to answer")
 
 
-def _refuse_run_flags(args: argparse.Namespace) -> None:
-    """``--out`` writes one answers file and opens no run directory, so ``--name`` and ``--out-dir``, which name
-    that directory, have nothing to name; without ``--out`` the run directory is checked, as ``arms run`` checks it,
-    before the doc source is built (docs/run-directories.md, ``answers generate``)."""
-    from dokimi.commands.arms_rundir import checked_home
-
-    if args.output and (args.run_id or args.out_dir):
-        flag = "--name" if args.run_id else "--out-dir"
-        raise InputError(f"--out {args.output} writes one answers file and no run directory, which {flag} names: "
-                         "give one of them (docs/run-directories.md)")
-    if args.output:  # as arms run refuses its --out: a file in a run directory could replace that run's answers
-        from dokimi.artifacts import run_id
-        from dokimi.runs.rundir import refuse_copies
-        from dokimi.runs.scan import runs_root
-
-        refuse_copies(runs_root().path / run_id(), [("--out", args.output)])
-    else:
-        checked_home(args.run_id, args.out_dir)
-
-
 def cmd_answers_generate(args: argparse.Namespace) -> None:
     """Generate context-arm and baseline answers for questions, through ``ArmRunner`` (#228 step 6): in a run
     directory, or into the one file ``--out`` names (docs/run-directories.md)."""
@@ -96,7 +77,7 @@ def cmd_answers_generate(args: argparse.Namespace) -> None:
             raise InputError(f"retrieval.top_k in the config must be a positive integer, "
                              f"got {args.top_k!r}")
 
-    _refuse_run_flags(args)
+    refuse_run_flags(args, "answers", out_in_a_run=True)  # before the doc source is built
     questions = _load_questions(args.questions)
     if not questions:  # as evaluate refuses one: the arms adapter cannot write an answers file of no records
         raise InputError(f"No questions to answer: {args.questions} has no questions")
