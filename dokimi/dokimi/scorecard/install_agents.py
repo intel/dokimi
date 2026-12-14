@@ -217,7 +217,13 @@ def _conda_python(tool: str, args: list[str], roots: list[Path], cwd: Path | Non
     root = _option(args, *install.MAMBA_ROOT_OPTIONS) if tool in {"mamba", "micromamba"} else None
     if root is not None:
         env_root = _session_path(root, roots, cwd)
-        bases = [env_root / "envs"] if env_root else []
+        if env_root is None:
+            return None
+        # The session sets CONDA_ENVS_PATH. Mamba checks it first even with an explicit root.
+        bases = [roots[1] / "conda-envs"] if len(roots) > 1 else []
+        bases.append(env_root / "envs")
+        return next((install.env_python(base / name, "conda") for base in bases
+                     if (base / name / "conda-meta").is_dir()), None)
     else:
         bases = [roots[1] / "conda-envs", roots[1] / "mamba" / "envs"] if len(roots) > 1 else []
     paths = [install.env_python(base / name, "conda") for base in bases

@@ -582,20 +582,27 @@ def test_fixed_channel_checks_only_the_install_target(tmp_path: Path, target: st
     assert runner.argvs() == ([(str(conda), "-c", GOLDEN["run"])] if target else [])
 
 
-def test_fixed_channel_checks_the_micromamba_root_prefix(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("bases", "selected"), [
+    (["custom"], "custom"),
+    (["session"], "session"),
+    (["custom", "session"], "session"),
+])
+def test_fixed_channel_checks_the_micromamba_root_prefix(tmp_path: Path, bases: list[str], selected: str) -> None:
     workspace, home = tmp_path / "workspace", tmp_path / "home"
-    prefix = workspace / "custom" / "envs" / "fast"
-    (prefix / "conda-meta").mkdir(parents=True)
-    python = install.env_python(prefix, "conda")
-    python.parent.mkdir(parents=True, exist_ok=True)
-    python.write_text("", encoding="utf-8")
+    prefixes = {"custom": workspace / "custom" / "envs" / "fast", "session": home / "conda-envs" / "fast"}
+    for base in bases:
+        prefix = prefixes[base]
+        (prefix / "conda-meta").mkdir(parents=True)
+        python = install.env_python(prefix, "conda")
+        python.parent.mkdir(parents=True, exist_ok=True)
+        python.write_text("", encoding="utf-8")
     runner = FakeRunner()
     session = install_agents.Session("claude-code", "m", 1, "conda-forge")
     manifest = {**M, "profiles": [profile("conda-forge", os_name=install.host_os())]}
     script = "micromamba -r custom install -n fast -c conda-forge scikit-learn-intelex"
     row = install_agents.score(manifest, session, trace([script]), [workspace, home], runner)
     assert row["status"] == "PASS"
-    assert runner.calls == [[str(python), "-c", GOLDEN["run"]]]
+    assert runner.calls == [[str(install.env_python(prefixes[selected], "conda")), "-c", GOLDEN["run"]]]
 
 
 @pytest.mark.parametrize("invocation", ["{python} -m pip install", "uv pip install --python {python}",
