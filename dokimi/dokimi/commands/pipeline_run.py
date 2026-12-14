@@ -65,7 +65,8 @@ def golden_set(questions_root: str | Path | None, key: str) -> Path | None:
 
 def cached_set(out_dir: str | Path, key: str, force: bool) -> Path | None:
     """The questions an earlier run left in ``out_dir``, which a run without ``--questions-from`` answers ahead of
-    ``--questions`` and the golden set (``EvaluationPipeline._questions_step``): ``<out>/questions/<key>.json``
+    ``--questions`` and in place of the golden set, which must equal it (``EvaluationPipeline._questions_step``,
+    #687): ``<out>/questions/<key>.json``
     when it is a file and ``--force`` is not given; else None."""
     if force:
         return None

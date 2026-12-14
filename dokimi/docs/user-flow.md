@@ -58,9 +58,11 @@ compared. When the output directory already holds `questions/<target>.json` (and
 `--force` is not given), the bare run **reuses** that file instead, and logs that
 it does. See [external-content.md](external-content.md).
 
-A `questions/<target>.json` already in the output directory is reused instead of
-the root, even after the golden file changed. Use a fresh `--out-dir`, or
-`--force` to answer the golden set. With a golden set under
+A `questions/<target>.json` already in the output directory is reused with
+`--questions-root` only while it is the golden set (the same ids and texts). If it
+differs, for instance after the golden file changed, the run stops with exit 2
+before any model call, naming both files and their `question_set_hash`. Use a
+fresh `--out-dir`, or `--force` to answer the golden set and replace the cache. With a golden set under
 `--questions-root`, or with `--questions-from`, persona discovery is skipped,
 even with `--force`.
 
