@@ -469,3 +469,23 @@ def test_cli_without_counted_evidence_is_inconclusive(
 ) -> None:
     flags = ["--skip-coverage"] if skip_coverage else []
     assert run_cli(monkeypatch, tmp_path, [row("PASS", badge=False)] * 2, *flags)[0] == 3
+
+
+@pytest.mark.parametrize("problem", ["missing choice block", "unknown channel", "unknown adapter", "invalid route"])
+def test_cli_validates_paid_inputs_before_installing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, problem: str
+) -> None:
+    def unexpected_session(*args, **kwargs):
+        pytest.fail("started an agent with invalid inputs")
+
+    monkeypatch.setattr(install_agents, "run_session", unexpected_session)
+    out = tmp_path / "out"
+    flags = ["--out-dir", str(out)]
+    flags += ["--agent", "missing-test-adapter=m" if problem == "unknown adapter" else "claude-code=m"]
+    flags += ["--fixed-channel", "unknown"] if problem == "unknown channel" else ["--choice"]
+    if problem == "missing choice block":
+        monkeypatch.delitem(M, "agent_choice")
+    if problem == "invalid route":
+        flags += ["--key-env", "not-a-variable"]
+    assert run_cli(monkeypatch, tmp_path, [row("PASS")] * 2, *flags) == (2, [])
+    assert not out.exists()

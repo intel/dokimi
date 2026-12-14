@@ -8,13 +8,17 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from dokimi import cli_flags, cli_output
 from dokimi.artifacts import save_artifact, stamp
 from dokimi.commands._output import exit_on_unwritable
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.files import InputError
+
+if TYPE_CHECKING:
+    from dokimi.agent_run.adapters import Adapter, Route
+    from dokimi.scorecard.install_agents import Session
 
 
 def _agent(value: str) -> tuple[str, str]:
@@ -35,8 +39,7 @@ def _coverage(manifest: dict[str, Any], args: argparse.Namespace, os_name: str) 
     return [install.run_profile(manifest, p, os_name=os_name) for p in profiles]
 
 
-def _agents(manifest: dict[str, Any], args: argparse.Namespace, os_name: str) -> tuple[list[dict[str, Any]], list[str]]:
-    from dokimi.agent_run.adapters import Route, adapter_for
+def _plan_agents(manifest: dict[str, Any], args: argparse.Namespace, os_name: str) -> tuple[list[Session], list[str]]:
     from dokimi.scorecard import install, install_agents
 
     if not manifest.get("agent_choice"):
@@ -44,16 +47,20 @@ def _agents(manifest: dict[str, Any], args: argparse.Namespace, os_name: str) ->
     for channel in args.fixed_channel or []:
         if install.resolve(manifest, channel)[0] is None:
             raise InputError(f"--fixed-channel {channel}: not in install.channels and not built in")
-    sessions, skipped = install_agents.plan(manifest, args.agent, choice=args.choice, fixed=args.fixed_channel or [],
-                                            os_name=os_name)
+    return install_agents.plan(manifest, args.agent, choice=args.choice, fixed=args.fixed_channel or [],
+                               os_name=os_name)
+
+
+def _run_agents(manifest: dict[str, Any], args: argparse.Namespace, sessions: list[Session],
+                adapters: dict[str, Adapter], route: Route) -> list[dict[str, Any]]:
+    from dokimi.scorecard import install_agents
+
     if args.dry_run or not sessions:
         return [{"agent": s.agent, "model": s.model, "repeat": s.repeat, "requested_channel": s.channel,
-                 "status": "PLANNED"} for s in sessions], skipped
-    route = Route(args.route, args.endpoint, args.key_env)
-    adapters = {name: adapter_for(name) for name, _ in args.agent}
+                 "status": "PLANNED"} for s in sessions]
     out = args.out_dir.resolve()
     return [install_agents.run_session(manifest, s, adapters[s.agent], route, out / f"session-{i:05d}")
-            for i, s in enumerate(sessions, 1)], skipped
+            for i, s in enumerate(sessions, 1)]
 
 
 def _verdict(data: dict[str, Any]) -> str | None:
@@ -70,6 +77,7 @@ def _verdict(data: dict[str, Any]) -> str | None:
 
 
 def _run(args: argparse.Namespace) -> None:
+    from dokimi.agent_run.adapters import Route, adapter_for
     from dokimi.scorecard import install
 
     paid = args.choice or bool(args.fixed_channel)
@@ -83,8 +91,11 @@ def _run(args: argparse.Namespace) -> None:
         raise InputError(f"--os {args.os}: this host is {install.host_os()}; another OS only plans, with --dry-run")
     manifest = install.load_manifest(args.manifest)
     os_name = args.os or install.host_os()
+    sessions, skipped = _plan_agents(manifest, args, os_name) if paid else ([], [])
+    route = Route(args.route, args.endpoint, args.key_env) if paid else None
+    adapters = {name: adapter_for(name) for name, _ in args.agent} if paid else {}
     coverage = [] if args.skip_coverage else _coverage(manifest, args, os_name)
-    runs, skipped = _agents(manifest, args, os_name) if paid else ([], [])
+    runs = _run_agents(manifest, args, sessions, adapters, route) if route is not None else []
     data: dict[str, Any] = {"product": manifest["product"], "os": os_name, "dry_run": args.dry_run,
                             "coverage": coverage, "install_badge": install.worst(coverage) if coverage and not args.dry_run else None,
                             "fixed_channel": [r for r in runs if r["requested_channel"]], "not_run": skipped,
