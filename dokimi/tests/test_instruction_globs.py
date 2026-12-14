@@ -23,15 +23,20 @@ MATCHED = [
     ".cursor/rules/a.mdc", ".cursor/rules/.mdc", ".cursor/rules/x/y.mdc", "lib/.cursor/rules/a.mdc", ".cursorrules",
     "lib/.cursor/rules/sub/.mdc", "lib/.cursor/rules/sub/x/.mdc", "lib/.cursor/rules/sub/a.mdc",
     "GEMINI.md", "a/GEMINI.md", ".windsurf/rules/a.md", ".windsurfrules",
+    ".codex/skills/b/SKILL.md", ".agents/skills/a/SKILL.md", ".agents/skills/g/a/SKILL.md", ".agents/skills/SKILL.md",
+    ".claude/skills/s/other.md", ".claude/skills/s/references/api.md", ".claude/skills/README.md", ".claude/skills/xSKILL.md",
+    ".agents/skills/a/reference.md", ".agents/skills/g/a/references/x.md", ".codex/skills/b/notes.md",
     ".clinerules", ".clinerules/a.md", ".clinerules/x/a.txt",
     ".roo/rules/a.md", ".roo/rules/a/b.txt", ".roo/rules-code/a.md", ".roo/rules-code/x/y.txt",
     ".roo/rules-code/x/.md", ".roorules", ".roorules-code", ".roorules-code.md", ".roomodes",
 ]
 NOT_MATCHED = [
     "CLAUDE.local.md", "src/CLAUDE.local.md", "docs/CLAUDE.md.bak", "CLAUDE.md/x", "AGENTS.md.orig", "README.md",
-    ".claude/rules/a.txt", ".claude/skills/s/other.md", ".claude/skills/xSKILL.md",
+    ".claude/rules/a.txt", ".claude/skills/s/run.sh", ".claude/skills/s/.md",
+    ".agents/skills/a/data.json", ".codex/skills/b/notes.txt", ".agents/other/reference.md",
     ".github/instructions/x.md", ".github/instructions.md", ".github/agents/a.md", "docs/.github/copilot-instructions.md",
     ".cursor/rules/a.md", "lib/.cursor/rules/.mdc", "cursor/rules/a.mdc",
+    ".agents/other/SKILL.md", ".codex/SKILL.md", "docs/.agents/skills/a/SKILL.md", ".agents/skills/a/xSKILL.md.bak",
     ".windsurf/rules/a.txt", ".clinerules/a.yaml", ".roo/rules-code/a.json", ".roo/rules-code/.md",
     ".roo/rules-/a.md", ".roorules-", "src/main.py",
 ]
@@ -50,6 +55,14 @@ def test_the_globs_match_a_path_exactly_when_a_rule_does(path):
     """What keeps ``RULES`` and its globs in step: a rule added without its globs, or a glob that drifts from its
     rule's predicate, makes a path of the corpus differ."""
     assert _by_globs(path) == _by_rules(path) == (path in MATCHED)
+
+
+@pytest.mark.parametrize("path", MATCHED)
+def test_each_rule_has_globs_for_every_path_its_predicate_matches(path):
+    """A glob dropped from one rule is not noticed through another rule's wider glob (``?*.md`` also matches a SKILL.md)."""
+    for rule in RULES:
+        if rule.match(path) and not rule.local_private:
+            assert any(match_posix_glob(g, path) for g in rule.globs), (path, rule.globs)
 
 
 def test_every_rule_but_a_local_private_one_has_globs():
