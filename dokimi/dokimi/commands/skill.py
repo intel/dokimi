@@ -12,14 +12,16 @@ def register(sub, positive_int) -> None:
     """Add the `skill` subcommand group."""
     skill_p = sub.add_parser(
         "skill",
-        help="Check a skill and measure when it is selected",
+        help="Check a skill, measure when it is selected, or propose improvements to it",
     )
     skill_sub = skill_p.add_subparsers(dest="skill_cmd", required=True)
     register_check(skill_sub)
     from dokimi.commands.routing_parser import add_skill_routing, add_skill_sensitivity
+    from dokimi.commands.skill_propose import register_propose
 
     add_skill_routing(skill_sub, positive_int)
     add_skill_sensitivity(skill_sub, positive_int)
+    register_propose(skill_sub, positive_int)
 
 
 def cmd_skill_check(args: argparse.Namespace) -> None:
