@@ -62,8 +62,16 @@ def test_novelty_skill_digest_and_output_directory_keep_their_values(tmp_path):
     assert _dirname("skills/a b/\udcff") == "skills_a_b-9ba7d391"
 
 
-def test_text_hex_encodes_a_lone_surrogate_as_the_placebo_fingerprint_did():
-    assert text_hex("placebo \udcff") == "83a8f3ada98ffd8d59c0413c2033801091665135f1c24f83d8e4898757c590ef"
+def test_the_placebo_fingerprint_a_resumed_run_compares_keeps_its_bare_hex(tmp_path):
+    from dokimi.cli import build_parser
+    from dokimi.commands.catalog_novelty import _fingerprint
+
+    args = build_parser().parse_args(["catalog", "novelty", str(tmp_path), "--out-dir", str(tmp_path / "out"),
+                                      "--model", "answerer-m", "--judge-model", "judge-m"])
+    expected = "83a8f3ada98ffd8d59c0413c2033801091665135f1c24f83d8e4898757c590ef"
+    assert _fingerprint(args, "placebo \udcff")["placebo_text"] == expected
+    assert text_hex("placebo \udcff") == expected
+    assert _fingerprint(args, "")["placebo_text"] is None
 
 
 def test_framed_digest_leads_each_field_with_its_length():
