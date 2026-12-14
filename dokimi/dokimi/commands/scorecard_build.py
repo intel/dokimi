@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from argparse import Namespace
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -85,8 +86,10 @@ def _build(args: Namespace) -> None:
         raise InputError("component label must be non-empty")
     try:
         inputs = _pilot(args) if args.pilot else _recorded(args)
+        if args.findings:
+            inputs = replace(inputs, findings=_evidence("findings", args.findings))
         data = build(inputs)
-        report = markdown(data)
+        report = markdown(data, directory=args.out_dir.resolve())
     except InputError:
         raise
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -108,6 +111,8 @@ def _build(args: Namespace) -> None:
 
 
 def register(sub) -> None:
+    from dokimi.commands.scorecard_findings import register_findings, register_recheck
+
     root = sub.add_parser("scorecard", help="Build release and quarterly AI-Ready scorecards")
     leaves = root.add_subparsers(dest="scorecard_cmd", required=True)
     p = leaves.add_parser("build", help="Build a 12-action AI-Ready card from saved evidence",
@@ -121,6 +126,9 @@ def register(sub) -> None:
     cli_flags.add(p, "scorecard", "--choice", type=Path, help="Current Choice scan artifact")
     cli_flags.add(p, "scorecard", "--previous-choice", type=Path, action="append", default=[], help="Previous quarterly Choice artifacts")
     cli_flags.add(p, "scorecard", "--pilot", type=Path, help="Rebuild directly from the saved November pilot archive")
+    cli_flags.add(p, "findings", "--findings", type=Path, help="Compiled findings.json for this profile")
     cli_flags.add(p, "output", "--out-dir", type=Path, required=True, help="Write JSON and Markdown to this new directory")
     cli_flags.add(p, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
     p.set_defaults(func=_build, emits_cli_output=True, cli_kind="scorecard build")
+    register_findings(leaves)
+    register_recheck(sub)

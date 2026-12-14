@@ -11,6 +11,7 @@ for) every queued question before the error surfaced.
 from __future__ import annotations
 
 import json
+import re
 import time
 from unittest.mock import Mock, patch
 
@@ -19,7 +20,7 @@ import pytest
 from dokimi.artifacts import ArtifactValidationError
 from tests.waiting import poll_until
 
-# question_id 1.5 is neither a string nor an integer: answers.v1 and eval.v1 reject it
+# question_id 1.5 is neither a string nor an integer: arms.v1 and eval.v1 reject it
 
 
 def _ids():
@@ -33,27 +34,6 @@ def _hold_q0_until_rejected(out, qid, concurrency):
         rejected = out.with_name(out.name + ".rejected")
         poll_until(rejected.exists, 5, interval=0.01)
         time.sleep(0.2)  # timing-ok: the time a run that went on would use to start a queued question
-
-
-def _answers_run(tmp_path, concurrency):
-    from dokimi.eval.answerer import Answerer
-
-    calls = []
-
-    def pair(library_name, library_id, question, max_tokens):
-        calls.append(question["id"])
-        _hold_q0_until_rejected(out, question["id"], concurrency)
-        return {"question_id": question["id"], "question_text": "t", "library_name": library_name,
-                "with_docs": {"answer": "a"}, "without_docs": {"answer": "b"}}
-
-    out = tmp_path / "answers.json"
-    with patch("dokimi.eval.answerer.LANGCHAIN_AVAILABLE", True):
-        answerer = Answerer(mcp_client=Mock())
-        with patch.object(answerer, "_generate_answer_pair", side_effect=pair), \
-             pytest.raises(ArtifactValidationError, match="question_id"):
-            answerer.generate_answers("lib", "org/lib", [{"id": i, "text": "?"} for i in _ids()],
-                                      concurrency=concurrency, output_path=out)
-    return calls, out
 
 
 def _judge_run(tmp_path, concurrency):
@@ -80,17 +60,68 @@ def _judge_run(tmp_path, concurrency):
     return calls, out
 
 
-@pytest.mark.parametrize("run, key", [(_answers_run, "answers"), (_judge_run, "evaluations")])
-def test_a_rejected_save_stops_the_run_and_keeps_the_paid_results(run, key, tmp_path):
-    calls, out = run(tmp_path, 1)
+def test_a_rejected_save_stops_the_run_and_keeps_the_paid_results(tmp_path):
+    calls, out = _judge_run(tmp_path, 1)
     assert calls == ["q0", 1.5]  # nothing is paid for after the rejected save
-    kept = json.loads((tmp_path / (out.name + ".rejected")).read_text(encoding="utf-8"))[key]
+    kept = json.loads((tmp_path / (out.name + ".rejected")).read_text(encoding="utf-8"))["evaluations"]
     assert [r["question_id"] for r in kept] == ["q0", 1.5]
     assert not any(r.get("error") for r in kept)  # the paid result is not rewritten as an error
-    assert [r["question_id"] for r in json.loads(out.read_text(encoding="utf-8"))[key]] == ["q0"]
+    assert [r["question_id"] for r in json.loads(out.read_text(encoding="utf-8"))["evaluations"]] == ["q0"]
 
 
-@pytest.mark.parametrize("run", [_answers_run, _judge_run])
-def test_a_rejected_save_under_concurrency_does_not_pay_for_the_queue(run, tmp_path):
-    calls, _ = run(tmp_path, 2)
+def test_a_rejected_save_under_concurrency_does_not_pay_for_the_queue(tmp_path):
+    calls, _ = _judge_run(tmp_path, 2)
     assert sorted(map(str, calls)) == ["1.5", "q0"]
+
+
+def _answers_generate_run(tmp_path, monkeypatch, concurrency):
+    """``answers generate`` over :func:`_ids`; with two workers q0's answers wait until 1.5's checkpoint is refused."""
+    import threading
+
+    import dokimi.eval.arm_runner
+    from dokimi.commands import answers
+    from dokimi.commands.arms import _Partial
+    from dokimi.records import RecordError
+    from tests.answers_command_helpers import _args, _stub_generate
+
+    _stub_generate(monkeypatch, tmp_path, questions=[{"id": i, "question": f"Question {i}?"} for i in _ids()])
+    refused, asked = threading.Event(), []
+    real_save = _Partial.save
+
+    def save(self, output):
+        try:
+            real_save(self, output)
+        except BaseException:
+            refused.set()
+            raise
+
+    def call(**kwargs):
+        asked.append(kwargs["prompt"])
+        if concurrency > 1 and "Question q0?" in kwargs["prompt"]:
+            poll_until(refused.is_set, 5, interval=0.01)
+            time.sleep(0.2)  # timing-ok: the time a run that went on would use to start a queued question
+        return "an answer", {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+
+    monkeypatch.setattr(_Partial, "save", save)
+    monkeypatch.setattr(dokimi.eval.arm_runner, "llm_call_with_usage", call)
+    out = tmp_path / "answers.json"
+    with pytest.raises(RecordError, match="question_id must be a string or an integer, got 1.5"):
+        answers.cmd_answers_generate(_args(output=str(out), concurrency=concurrency))
+    assert not out.exists()
+    return asked
+
+
+def test_answers_generate_stops_at_a_rejected_checkpoint_and_keeps_what_came_before(
+        tmp_path, monkeypatch, capsys):
+    asked = _answers_generate_run(tmp_path, monkeypatch, 1)
+    assert len(asked) == 4 and not any("Question q2?" in p for p in asked)  # q0 and 1.5, both arms; nothing after
+    partial = tmp_path / "answers.partial.json"
+    assert [r["question_id"] for r in json.loads(partial.read_text(encoding="utf-8"))["answers"]] == ["q0"]
+    assert f"1 answered questions are kept in {partial}" in capsys.readouterr().err
+
+
+def test_answers_generate_under_concurrency_does_not_pay_for_the_queue_after_a_rejected_checkpoint(
+        tmp_path, monkeypatch):
+    asked = _answers_generate_run(tmp_path, monkeypatch, 2)
+    assert sorted(re.search(r"Question (\S+)\?", p).group(1) for p in asked) == ["1.5", "1.5", "q0"]
+    # q0's first arm was in flight; its second arm and the queued questions are not paid for after the refusal.

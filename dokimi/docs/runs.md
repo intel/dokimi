@@ -24,6 +24,8 @@ static pass does not establish a skill's runtime outcome.
 AI-Ready agent evidence (`agent_run.v1`) lists the session models and, for
 archived replays, the product profile. `runs show` counts sessions and Usage
 rows, including historical Usage rows when the replay supplies them.
+Use `runs list --kind findings` to find AI-Ready findings reports (`findings.v1`)
+by component or product. `runs show` counts the findings in the report.
 
 Memory recall recordings (`memory_probe.v1`) list the recorded model and the
 number of matched trials. See [Agent memory](memory.md#compare-recall-after-dream).
@@ -362,7 +364,7 @@ A command that reads an earlier result can take the run that wrote it in place
 of the file ([#94](https://github.com/intel/dokimi/issues/94) §2.3): `report eval
 --eval RUN` reads the run's eval, `eval score pointwise --answers RUN` its answers.
 Other readers with `--eval` or `--answers` take a file only, for now. Only `subjects run`, `arms run`,
-`arms matrix-run`, `answers generate`, `tools preference --out-dir`, `evaluate` and
+`arms matrix-run`, `answers generate`, `tools preference --out-dir`, `repo scan --out-dir`, `evaluate` and
 `benchmark run|batch` write a [run directory](run-directories.md) so far; of them `answers generate`,
 `evaluate` and `benchmark run|batch` list `answers`, and `evaluate` and `benchmark run|batch` an `eval`:
 until the other command families move to it, an artifact another command wrote is read by its path. `RUN` is one of:

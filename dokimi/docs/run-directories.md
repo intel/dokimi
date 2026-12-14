@@ -15,7 +15,7 @@ A run directory keeps one run's record, plan, result and artifacts together, and
 it still holds a result when the run is stopped part way: a signal, Ctrl-C or
 the spend cap ([#94](https://github.com/intel/dokimi/issues/94) §2.3, stage R2).
 The module that writes it is `dokimi/runs/rundir.py`. `subjects run`, `arms run`,
-`arms matrix-run`, `answers generate`, `tools preference --out-dir`, `evaluate` and `benchmark run|batch` write one
+`arms matrix-run`, `answers generate`, `tools preference --out-dir`, `repo scan --out-dir`, `evaluate` and `benchmark run|batch` write one
 (see below); the other command families
 move to it one by one in later PRs, each with its `--out-dir` and a run name.
 `runs export` and `runs import` move one to another machine ([runs.md](runs.md#moving-a-run-runs-export-and-runs-import)).
@@ -249,6 +249,39 @@ stop is left out of both, though it may still be billed: on Ctrl-C the process
 lets it finish before it exits.
 When every call fails the command exits 1 and the run is
 `incomplete` by its cells.
+
+## `repo scan`
+
+`repo scan --out-dir DIR` runs in the run directory `DIR`; without `--out-dir` it
+writes nothing but `--out FILE`, and prints the same text and `--json` document as
+before. With `--out-dir`, `--out FILE` gets a copy of the report, written after the
+run has ended, the text report ends with the file it wrote in `DIR`, and the `--json`
+document's `artifacts` name it (`out`) and the copy (`copy`). An `--out-dir` that
+exists and is not an empty directory, a `--out` file in this run's directory or in
+another's (one holding a `run.json`), that would hold `DIR` or that cannot be written
+(a directory, a parent that is a file or takes no write), and a `--baseline`
+that cannot be read are refused (exit 2) before the scan.
+
+```text
+out/
+  run.json, plan.v1.json, result.v1.json
+  repo_readiness.v1.json           the report, as --out writes it
+```
+
+The plan has one cell: the scan (arm `scan`, no model, task the manifest's `id`),
+its subject the repository (`sha` the commit of a pinned source, else `null`; its
+`fingerprint` a digest of the tree's paths and, without a `sha`, of each file's content) and
+its suite the guidance the scan reads, pinned by the manifest's globs and by the content
+of each file it reads: the files they match, and with the default guidance the rules and
+`@` imports Claude Code loads with them; its grader (`l0-claims`) is pinned by a digest
+of what decides whether a claim fails: the scan settings it applies (`scan.toml`:
+`identifiers`, the ignores and the other policies, not where they sit in the file), the
+manifest's `build_systems` and `source` URL, the `--static` document, the `--baseline` report and the `--typecheck` tool and interpreter. A scan has a verdict only
+under `--fail-on fail`, so the cell is `pass` or `fail` as that gate goes, and
+`inconclusive` without it; its detail counts the claims that fail and says how many of
+them the baseline knows, and whether the scan is incomplete or a `--static` output was not merged. The gate's exit 1
+leaves the run `complete`; a scan that raises (a `--typecheck` tool that cannot
+run, exit 2) ends it `failed`, the cell `not_run`.
 
 ## `evaluate` and `benchmark`
 

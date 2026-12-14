@@ -3,8 +3,7 @@
 
 """Evaluation module: answer generation and judging."""
 
-from .answerer import Answerer
 from .judge import Judge
 from .panel import JudgePanel
 
-__all__ = ["Answerer", "Judge", "JudgePanel"]
+__all__ = ["Judge", "JudgePanel"]

@@ -4,7 +4,7 @@
 """#1368: `answers generate`, `evaluate` and a `local:`/`okf:` treatment arm refuse a missing doc-source path.
 
 Each is refused as `eval questions generate` refuses it (`require_local_doc_source`, #1086): an `InputError`,
-exit 2 through `cli.main`, before a client, an `Answerer` or a pipeline step is reached.
+exit 2 through `cli.main`, before a client, the answering arms or a pipeline step is reached.
 """
 
 from __future__ import annotations

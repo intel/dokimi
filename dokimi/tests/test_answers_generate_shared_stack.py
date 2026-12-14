@@ -4,9 +4,9 @@
 """``answers generate`` answers through the pipeline's ``ArmRunner`` arms (#228 step 6).
 
 On the parity fixture of ``test_answering_stack_parity.py`` the command makes the retrieval requests and
-the answer calls ``evaluate`` makes, and writes the answers file ``evaluate`` writes; it never builds the
-``Answerer``. ``eval score`` still reads the answers files the ``Answerer`` wrote (method version 3), and
-warns only for the new ones, whose method its judge does not share.
+the answer calls ``evaluate`` makes, and writes the answers file ``evaluate`` writes. ``eval score`` still
+reads the answers files the command wrote before (method version 3), and warns only for the new ones, whose
+method its judge does not share.
 """
 
 from __future__ import annotations
@@ -35,19 +35,12 @@ from tests.answering_stack_parity import (
 )
 
 
-def _unreached(*args, **kwargs):
-    raise AssertionError("answers generate built the Answerer")
-
-
 def _answers_generate(monkeypatch, tmp_path, provider_calls) -> Observed:
     """``answers generate`` on the parity fixture, with the pipeline's settings, through the CLI parser."""
-    from dokimi.eval.answerer import Answerer
-
     client, reranker = RecordingDocClient(), StubReranker()
     install_common(monkeypatch, client, reranker)
     answer_with_canned_reply(provider_calls)
     monkeypatch.setattr(dokimi.mcp.factory, "create_doc_source_client", lambda source: client)
-    monkeypatch.setattr(Answerer, "__init__", _unreached)
     monkeypatch.setattr("dokimi.config.runtime_config_path", lambda: tmp_path / "absent.yaml")
     tmp_path.mkdir(parents=True, exist_ok=True)
     questions = tmp_path / "questions.json"
@@ -70,7 +63,7 @@ def _without_time(artifact: dict) -> dict:
 
 
 def test_answers_generate_answers_as_the_pipeline_does(monkeypatch, tmp_path, provider_calls):
-    """Before #228 step 6 the Answerer's prompts, placeholder and 200-character snippets made another file."""
+    """Before #228 step 6 the command's own prompts, placeholder and 200-character snippets made another file."""
     with pytest.MonkeyPatch.context() as mp:
         pipeline = run_stack_p(mp, tmp_path / "p", provider_calls)
     with pytest.MonkeyPatch.context() as mp:
@@ -83,8 +76,8 @@ def test_answers_generate_answers_as_the_pipeline_does(monkeypatch, tmp_path, pr
     assert generated.artifact["method_version"] == ANSWERING_METHOD_VERSION
 
 
-# An answers file as the Answerer wrote it (method version 3): its token usage summary, 200-character snippets and
-# the placeholder of a question with no docs found, which the arms adapter never writes.
+# An answers file as answers generate wrote it before #228 step 6 (method version 3): its token usage summary,
+# 200-character snippets and the placeholder of a question with no docs found, which the arms adapter never writes.
 ANSWERER_FILE = {
     "generated_at": "2026-12-01T00:00:00Z", "method_version": 3, "run_intent": "paired", "model": "m",
     "provider": "openai", "total_questions": 2,
@@ -131,13 +124,13 @@ def _generated_file(monkeypatch, tmp_path) -> dict:
 @pytest.mark.parametrize("written_by", ["answerer", "shared stack"])
 def test_eval_score_reads_answers_files_of_either_method(monkeypatch, tmp_path, judge_calls, capsys,
                                                          written_by):
-    """The Answerer's files (version 3) are judged as before; a new file warns that this judge's method differs."""
+    """The version 3 files are judged as before; a new file warns that this judge's method differs."""
     doc = ANSWERER_FILE if written_by == "answerer" else _generated_file(monkeypatch, tmp_path)
     capsys.readouterr()
 
     out = _eval_score(tmp_path, doc)
 
-    # Both arms of both questions; not the Answerer's placeholder for q2's docs, which is judged only on request.
+    # Both arms of both questions; not the version 3 placeholder for q2's docs, which is judged only on request.
     old = written_by == "answerer"
     assert len(judge_calls) == (3 if old else 4)
     assert [(e["question_id"], e["delta"]) for e in out["evaluations"]] == [("q1", 0), ("q2", None if old else 0)]

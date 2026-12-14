@@ -261,7 +261,7 @@ def _scores(qid="q1", **scores) -> Dict[str, Any]:
 
 
 def test_a_failed_cell_is_a_null_condition_named_in_the_error_and_judged_nowhere():
-    # As the answerer writes a failed condition: null, with the record's error (eval/answerer.py).
+    # As answers.v1 holds a failed condition: null, with the record's error.
     failed = {"error": "generation_failed: boom", "answer": None, "metadata": {"arm_kind": "docs"}}
     answers, evaluation = to_binary(_arms(
         _question(baseline=_cell(kind="baseline"), docs=failed),

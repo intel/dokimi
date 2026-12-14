@@ -88,6 +88,7 @@ def test_help_lists_each_root_under_its_section():
                 "subjects",
                 "tasks",
                 "agent",
+                "recheck",
                 "explore",
             ),
             loop,
@@ -105,6 +106,7 @@ def test_help_lists_each_root_under_its_section():
 PAID_PATHS = {
     ("delivery", "scan"),
     ("evaluate",),
+    ("recheck",),
     ("answers", "generate"),
     ("benchmark", "run"),
     ("benchmark", "batch"),
