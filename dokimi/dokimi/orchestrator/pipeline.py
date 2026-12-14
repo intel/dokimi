@@ -543,6 +543,8 @@ class EvaluationPipeline:
         golden_path = self.custom_questions_path
         assert golden_path is not None  # golden_pinned is set with it
         golden = _read_input_set(golden_path, "the golden set")
+        if not golden:  # as without a cache (_golden_questions): --force would only end in this error
+            raise InputError(f"Golden set is empty: {golden_path}")
         if problem := cache_unlike_golden(self.questions_path, cached, golden_path, golden):
             raise InputError(problem)
 

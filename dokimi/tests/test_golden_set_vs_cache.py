@@ -161,3 +161,16 @@ def test_questions_file_merged_into_the_cache_is_not_checked_against_it(tmp_path
     )).run(concurrency=1)
 
     assert answered == [["g1", "g2", "x"]]
+
+
+def test_empty_golden_set_with_a_cache_is_refused_as_empty(tmp_path, answered):
+    """The refusal a run without a cache gives, not "differs" and a --force that would end in it."""
+    golden = tmp_path / "questions" / "demo_golden.json"
+    _write_json(golden, [])
+    _write_json(tmp_path / "out" / "questions" / "demo.json", {"questions": GOLDEN})
+
+    with pytest.raises(InputError, match="Golden set is empty") as refused:
+        _run(tmp_path)
+
+    assert str(golden) in str(refused.value) and "--force" not in str(refused.value)
+    assert answered == []
