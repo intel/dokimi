@@ -5,8 +5,8 @@
 
 The tool-preference group CI is ``eval.stats.mean_ci`` over one value per group (a Student-t interval; the percentile
 bootstrap covered 69-92% at 3-12 groups); these tests pin the wiring, the bounds and the golden values. Novelty's atom-clustered
-``clustered_ci`` resamples through ``eval.stats.bootstrap_statistics`` with the same integer seed, so with one probe per
-atom it is the same interval as ``bootstrap_ci``. The resampler inventory matches functions by name ("bootstrap" or
+``clustered_ci`` is ``eval.proportion_ci.clopper_pearson`` at an effective sample size, so with one probe per atom it is the
+Clopper-Pearson interval over the atoms. The resampler inventory matches functions by name ("bootstrap" or
 "boot"), so it does not see a resampler under another name.
 """
 
@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 import dokimi
-from dokimi.eval import arm_runner
+from dokimi.eval import arm_runner, proportion_ci
 from dokimi.eval import stats
 from dokimi.novelty.controls import clustered_ci
 from dokimi.records import BASELINE, CONTEXT
@@ -47,11 +47,11 @@ def test_group_boot_of_three_groups_is_wider_than_their_range_and_inside_the_bou
     assert effects["ci95"][0] < 0.2 < effects["mean"] < 0.9 <= effects["ci95"][1]
 
 
-def test_novelty_clustered_ci_is_the_shared_bootstrap_when_each_atom_has_one_probe():
-    # One probe per atom: the pooled rate of a resample is its plain mean, so the interval is bootstrap_ci's.
+def test_novelty_clustered_ci_is_the_shared_clopper_pearson_when_each_atom_has_one_probe():
+    # One probe per atom: the effective size is the atom count, so the interval is clopper_pearson's over the atoms.
     values = [float((i * 7) % 10 < 4) for i in range(40)]
-    shared = stats.bootstrap_ci(values, n_resamples=400, seed=0)
-    assert clustered_ci({f"a{i}": [v] for i, v in enumerate(values)}) == [shared["lo"], shared["hi"]]
+    shared = proportion_ci.clopper_pearson(sum(values), len(values))
+    assert clustered_ci({f"a{i}": [v] for i, v in enumerate(values)}) == [round(shared[0], 4), round(shared[1], 4)]
 
 
 def test_group_boot_of_nothing_and_of_one_group():
@@ -114,7 +114,7 @@ def _bootstrap_definitions() -> set[tuple[str, str]]:
 
 def test_no_second_resampler_named_bootstrap_or_boot():
     # A new resampler must be added here on purpose, after checking it cannot be a call to eval.stats.bootstrap_ci.
-    # bootstrap_statistics is the one RNG draw of the eval side; bootstrap_ci and novelty's clustered_ci call it.
+    # bootstrap_statistics is the one RNG draw of the eval side; bootstrap_ci calls it.
     assert _bootstrap_definitions() == {
         ("eval/stats.py", "bootstrap_ci"),
         ("eval/stats.py", "bootstrap_statistics"),

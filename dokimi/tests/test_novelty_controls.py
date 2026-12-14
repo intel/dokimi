@@ -176,15 +176,21 @@ def test_degraded_strictly_inside_the_floor_is_within_noise_and_beyond_it_is_not
 def test_clustered_ci_has_a_minimum_of_five_atoms_and_a_pinned_interval():
     five = {"a": [1.0], "b": [0.0], "c": [1.0], "d": [1.0], "e": [0.0]}
     assert clustered_ci({k: five[k] for k in "abcd"}) is None
-    assert clustered_ci(five) == [0.2, 1.0]
+    # 3 hits of 5 atoms: Clopper-Pearson, as scipy.stats.binomtest(3, 5).proportion_ci(method="exact").
+    assert clustered_ci(five) == [0.1466, 0.9473]
 
 
-def test_clustered_ci_weights_by_probes_and_pins_both_percentile_bounds():
-    # Unequal clusters: the rate divides by the probes picked, not the atoms picked,
-    # so atom a weighs three times f; with equal sizes the two would agree.
+def test_clustered_ci_weights_by_probes_at_an_effective_size_between_atoms_and_probes():
+    # Unequal clusters: the rate is 5 of 9 probes, so atom a weighs three times f; the effective
+    # size is neither the 6 atoms nor the 9 probes.
+    from dokimi.eval.proportion_ci import clopper_pearson
+
     per_atom = {"a": [1.0, 1.0, 1.0], "b": [0.0, 1.0], "c": [0.0], "d": [0.0], "e": [0.0],
                 "f": [1.0]}
-    assert clustered_ci(per_atom) == [0.1429, 0.8333]
+    interval = clustered_ci(per_atom)
+    assert interval == [0.117, 0.9337]
+    assert interval not in ([round(x, 4) for x in clopper_pearson(5 / 9 * 6, 6)],
+                            [round(x, 4) for x in clopper_pearson(5, 9)])
 
 
 class _Stub:
@@ -256,14 +262,14 @@ def test_the_floor_interval_counts_wrong_then_right_flips():
     runs = _arms_of({"no_artifact": [W, W, W, R, W, W, W, R],
                      "no_artifact_repeat": [R, R, R, W, W, W, W, R], "full": [R] * 8})
     floor = paired_outcomes(runs)["noise_floor"]
-    assert (floor["added"], floor["degraded"], floor["ci95_added"]) == (0.375, 0.125, [0.125, 0.75])
+    assert (floor["added"], floor["degraded"], floor["ci95_added"]) == (0.375, 0.125, [0.0852, 0.7551])
 
 
 def test_added_over_placebo_carries_the_atom_clustered_interval():
     runs = _arms_of({"no_artifact": [WRONG] * 8, "placebo": [WRONG] * 8,
                      "full": [RIGHT, RIGHT] + [WRONG] * 6})
     gated = paired_outcomes(runs)["added_over_placebo"]
-    assert (gated["rate"], gated["ci95"]) == (0.25, [0.0, 0.625])
+    assert (gated["rate"], gated["ci95"]) == (0.25, [0.0319, 0.6509])
 
 
 def test_placebo_gated_does_not_measure_the_placebo_against_itself():

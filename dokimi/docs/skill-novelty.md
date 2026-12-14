@@ -1199,9 +1199,12 @@ run, so on a two-arm run too `ci95_added` changes (and is null below 5 atoms).
     An injected transport is not given the `draw`, so there the repeat is no new sample.
 
 - **Atom-clustered interval.** The paraphrases of one atom succeed or fail together, so
-  `ci95_added` (and the placebo-gated `ci95`) resamples atoms, not probes
-  (`ci_cluster: "atom"`). A probe-level bootstrap reads three correlated wordings as three
-  data points, so its interval comes out too narrow. A record or scorecard cell without
+  `ci95_added` (and the placebo-gated `ci95`) is a Korn-Graubard (Clopper-Pearson) interval
+  at the atom-clustered effective sample size, which lies between the atom count and the
+  probe count (`ci_cluster: "atom"`), so the paraphrases of an atom are not counted as
+  independent trials: three correlated wordings read as three would give too narrow an
+  interval. With one probe per atom it is the Clopper-Pearson interval over the atoms; without
+  SciPy, Wilson's at the same size. A record or scorecard cell without
   `ci_cluster` (or with it null) predates this change and its interval is probe-level.
 
 `--context-framing neutral` changes the preamble from "Reference material:" to "Below is a

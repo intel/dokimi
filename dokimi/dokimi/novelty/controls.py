@@ -5,12 +5,12 @@
 
 Each answers a reviewer question the raw ``added`` rate cannot: is the gain just context
 (placebo), is it above run-to-run noise (a repeat of the baseline), and how wide is the
-interval when the paraphrases of one atom are not independent (resample atoms).
+interval when the paraphrases of one atom are not independent (an atom-clustered effective size).
 """
 
 from __future__ import annotations
 
-from dokimi.eval.stats import bootstrap_statistics, percentile_bounds
+from dokimi.eval.proportion_ci import clopper_pearson, student_t_ppf
 
 # A second no-artifact answer of the same probe, sampled as a new draw. Its flips against
 # the baseline are what ``added`` and ``degraded`` would be if the artifact did nothing.
@@ -27,25 +27,37 @@ def _usable(runs, arm: str) -> dict:
             if r.arm == arm and r.probe_kind != "reversal" and not r.errored}
 
 
-def clustered_ci(
-    per_atom: dict[str, list[float]], *, iterations: int = 400, seed: int = 0
-) -> list[float] | None:
-    """Percentile bootstrap of a probe rate that resamples atoms, not probes.
+def _effective_size(clusters: list[list[float]]) -> float:
+    """The atom-clustered effective sample size of the pooled rate, between the atom and probe counts."""
+    k = len(clusters)
+    total = sum(len(c) for c in clusters)
+    p = sum(sum(c) for c in clusters) / total
+    mbar = total / k
+    var = sum((sum(c) - p * len(c)) ** 2 for c in clusters) / (k * (k - 1) * mbar ** 2)
+    n_eff = min(total, max(k, p * (1 - p) / var)) if var > 0 and 0 < p < 1 else float(k)
+    # Korn-Graubard's degrees-of-freedom adjustment: 1 with one probe per atom, 1 without SciPy.
+    t_probes, t_atoms = student_t_ppf(0.975, total - 1), student_t_ppf(0.975, k - 1)
+    if t_probes is not None and t_atoms is not None:  # mutation-ok[drop-clause]: one SciPy, both or neither
+        n_eff = max(1.0, n_eff * (t_probes / t_atoms) ** 2)
+    return n_eff
 
-    The paraphrases of one atom succeed or fail together, so a probe-level bootstrap
-    reads three correlated wordings as three data points and comes out too narrow.
+
+def clustered_ci(per_atom: dict[str, list[float]]) -> list[float] | None:
+    """Korn-Graubard 95% interval of a probe rate at the atom-clustered effective sample size.
+
+    The paraphrases of one atom succeed or fail together, so counting three correlated wordings
+    as three trials comes out too narrow. The effective size lies between the atom count, as if an
+    atom's paraphrases were one probe, and the probe count, as if they were independent; with one
+    probe per atom this is exactly the Clopper-Pearson interval over the atoms, which covers at
+    least 95% at 5 to 30 atoms where a percentile bootstrap covered as little as 22.5% (#1589).
+    Without SciPy it is Wilson's interval at the effective size, with no degrees-of-freedom factor.
     """
     clusters = [values for values in per_atom.values() if values]
     if len(clusters) < 5:
         return None
-
-    def pooled_rate(picked: list[int]) -> float:
-        chosen = [clusters[i] for i in picked]
-        total = sum(len(c) for c in chosen)
-        return sum(sum(c) for c in chosen) / total
-
-    means = bootstrap_statistics(len(clusters), pooled_rate, n_resamples=iterations, seed=seed)
-    lo, hi = percentile_bounds(means, 0.95)
+    total = sum(len(c) for c in clusters)
+    n_eff = _effective_size(clusters)
+    lo, hi = clopper_pearson(sum(sum(c) for c in clusters) / total * n_eff, n_eff)
     return [round(lo, 4), round(hi, 4)]
 
 

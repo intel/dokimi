@@ -9,7 +9,8 @@ third-party packages. The paired tests (:func:`paired_test`,
 :mod:`dokimi.eval.interactions`) are one two-sided sign-flip test on the
 per-question deltas, and their 95% interval inverts it
 (:mod:`dokimi.eval.sign_flip`, NumPy only), so the interval excludes 0 exactly
-when the raw p is below :data:`ALPHA`. Only :func:`mean_ci` reads SciPy.
+when the raw p is below :data:`ALPHA`. Only :func:`mean_ci` reads SciPy here (and
+:mod:`dokimi.eval.proportion_ci` through :func:`_sp_stats`).
 
 Public API
 ----------
@@ -123,9 +124,8 @@ def bootstrap_statistics(
     """``statistic`` of each of ``n_resamples`` bootstrap resamples of ``range(n)``, sorted ascending.
 
     A resample is ``n`` draws ``randrange(n)`` with replacement from ``random.Random(seed)``, in order, and
-    ``statistic`` receives its indices. This is the one resampler of the eval side: :func:`bootstrap_ci` and
-    novelty's atom-clustered ``clustered_ci`` both call it with an integer seed. ``--seed`` on the CLI reaches
-    ``bootstrap_ci``; novelty's CI callers pass no seed, so they use seed 0.
+    ``statistic`` receives its indices. This is the one resampler of the eval side: :func:`bootstrap_ci` calls it
+    with an integer seed, and ``--seed`` on the CLI reaches ``bootstrap_ci``.
     """
     rng = random.Random(seed)
     out = [statistic([rng.randrange(n) for _ in range(n)]) for _ in range(n_resamples)]
@@ -158,7 +158,7 @@ def bootstrap_ci(
 
     This is the eval-side bootstrap, built on :func:`bootstrap_statistics`: its
     seed is an integer fed to ``random.Random(seed)``, the one ``--seed`` means on the CLI.
-    Novelty's ``clustered_ci`` resamples atoms through the same function. Callers
+    Its package caller is :func:`mean_ci`, below two values or where SciPy does not load. Callers
     pass ``n_resamples`` when they need a count other than the default.
 
     Prefer :func:`mean_ci` on continuous data: the percentile bootstrap
@@ -413,7 +413,7 @@ def _sample_sd(vals: Sequence[float]) -> float:
 _Z95 = 1.959963984540054
 
 
-def wilson(p: float, n: int, z: float = _Z95) -> Tuple[float, float]:
+def wilson(p: float, n: float, z: float = _Z95) -> Tuple[float, float]:
     """Wilson interval (95% by default) for a mean ``p`` observed over ``n`` trials; ``(0.0, 1.0)`` at n = 0.
 
     The one Wilson formula: judge validity, and the count callers through ``binary_stats.wilson_interval``.
