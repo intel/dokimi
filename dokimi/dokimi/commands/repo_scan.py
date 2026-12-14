@@ -367,7 +367,7 @@ def _claim_finding(claim: dict, severity: str) -> dict:
 
 def _ignore_findings(scan_config: object) -> list[dict]:
     """An `info` finding per `[[ignore]]` entry of the scan settings that matched no claim (`unused_ignore`) or only
-    claims `gitignored = "ignore"` settles anyway (`redundant_ignore`), at the entry's header in the settings file."""
+    claims a setting that is `ignore` settles anyway (`redundant_ignore`), at the entry's header in the settings file."""
     from dokimi.cli_output import finding
 
     if not isinstance(scan_config, dict) or not isinstance(scan_config.get("source"), str):
@@ -382,10 +382,34 @@ def _ignore_findings(scan_config: object) -> list[dict]:
             out.append(finding("info", "unused_ignore", f"{what} matched no claim; remove it or fix its pattern",
                                scan_config["source"], line))
         elif entry.get("redundant") is True:
-            out.append(finding("info", "redundant_ignore", f"{what} only matches claims that gitignored = \"ignore\" "
-                                                          f"settles ({entry.get('gitignore')}); remove it",
-                               scan_config["source"], line))
+            setting, rule = _settled_by(entry)
+            out.append(finding("info", "redundant_ignore", f"{what} only matches claims that {setting} = \"ignore\" "
+                                                          f"settles ({rule}); remove it", scan_config["source"], line))
     return out
+
+
+def _settings_findings(scan_config: object, manifest: str | None) -> list[dict]:
+    """An `info` finding `settings` naming the settings the scan applied, at the settings file (else the manifest), and
+    an `info` finding `settings-hint` naming a setting that is off and would settle an open claim, at the manifest."""
+    from dokimi.cli_output import finding
+    from dokimi.repos.l0.settings_note import applied_settings_note, open_settings_note
+
+    out = []
+    if applied := applied_settings_note(scan_config):
+        source = scan_config.get("source") if isinstance(scan_config, dict) else None  # a dict, as the note was made
+        out.append(finding("info", "settings", applied, source if isinstance(source, str) else manifest))
+    if hint := open_settings_note(scan_config):
+        out.append(finding("info", "settings-hint", hint, manifest))
+    return out
+
+
+def _settled_by(entry: dict) -> tuple[object, object]:
+    """The setting and rule that settle a redundant entry: its ``settled_by``, else (a report that has only the
+    ``gitignore`` field) ``gitignored`` and that rule."""
+    by = entry.get("settled_by")
+    if isinstance(by, dict) and isinstance(by.get("setting"), str):
+        return by["setting"], by.get("rule")
+    return "gitignored", entry.get("gitignore")
 
 
 def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
@@ -398,7 +422,10 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
     Every scan warning is a `warn` finding `scan-warning` of one more subject, last, named by the manifest `id`: it exists
     only when it has a finding, guidance file or not, and each finding is at the file its warning is about.
     The docs the guidance names and the scan does not read are an `info` finding `referenced-unscanned` of that subject,
-    at the manifest, whose `guidance.also_scan` would list them.
+    at the manifest, whose `guidance.also_scan` would list them. A `scan.toml` setting that is off and would settle
+    an unresolved claim is an `info` finding `settings-hint` of that subject, at the manifest. The settings the scan
+    applied are an `info` finding `settings` of that subject, at `scan_config.source` (the manifest when no file was read),
+    for every payload with a `scan_config` dict.
     `manifest_source` are the tree paths a `--manifest-file` was read from (none when it lies outside the tree); None
     takes `repo.manifest` of the payload. `tree_files` are the paths a `<file>: <why>` warning may name besides the guidance files.
     An `[[ignore]]` entry that is unused or redundant is an `info` finding of that subject, at its line of
@@ -434,6 +461,7 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
               for w in payload.get("warnings") or []]
     if note := unscanned_note(payload):
         warned.append(finding("info", "referenced-unscanned", note, manifest))
+    warned.extend(_settings_findings(payload.get("scan_config"), manifest))
     warned.extend(_ignore_findings(payload.get("scan_config")))
     return [{"subject": f, "verdict": verdict, "findings": by_file.get(f, [])} for f in names] + (
         [{"subject": str((payload.get("repo") or {}).get("id") or "repository"), "verdict": verdict,

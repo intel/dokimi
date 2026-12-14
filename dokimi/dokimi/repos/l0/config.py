@@ -48,6 +48,7 @@ IDENTIFIER_POLICIES = ("unresolved", "fail")
 GITIGNORED_POLICIES = ("unresolved", "ignore")
 GENERATED_POLICIES = ("unresolved", "ignore")
 DEPENDENCIES_POLICIES = ("unresolved", "ignore")
+SETTINGS = ("gitignored", "generated", "dependencies")  # the settings that settle an unresolved claim, in the order they apply
 NOT_FOUND = "not found in tracked non-doc files"
 IGNORE_HEADER = re.compile(r"\s*\[\[ignore\]\]\s*(#.*)?")
 ONE_LINE_STRING = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
@@ -200,21 +201,18 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
     """
     where = config.source or CONFIG_PATH  # no source: the defaults, which only the identifier hint names
     hits = [0] * len(config.ignore)
-    needed = [False] * len(config.ignore)  # the entry matched a claim that gitignored = "ignore" would not settle
+    needed = [False] * len(config.ignore)  # the entry matched a claim that no setting that is "ignore" settles
     rules: list[str | None] = [None] * len(config.ignore)  # the first .gitignore rule of a claim the entry matched
+    first_by: list[tuple[str, str] | None] = [None] * len(config.ignore)  # the setting and rule of its first settled match
+    on = {s for s in SETTINGS if getattr(config, s) == "ignore"}
     demoted = 0
-    settled = {"gitignored": 0, "generated": 0, "dependencies": 0, "": 0}  # "": a claim no setting settles
+    settled = dict.fromkeys(SETTINGS, 0)
+    opened = dict.fromkeys(SETTINGS, 0)  # unresolved claims a setting that is off would settle
     stems = file_stems(list(files))
     for claim in claims:
         status = str(claim.get("status", ""))
         framework = claim.get("source", "framework") == "framework"  # a repository's own verdict is not re-read
-        if framework and claim.get("kind") == "identifier" and not status.startswith("ok") \
-                and (stem := stems.get(str(claim.get("claim")))):
-            claim["status"], claim["why"] = "ok_stem", f"`{claim['claim']}` names {stem} (no extension)"
-            continue
-        if framework and claim.get("kind") == "identifier" and not status.startswith("ok") \
-                and _is_builtin(claim.get("claim")):
-            claim["status"], claim["why"] = "ok_builtin", f"`{claim['claim']}` is a Python builtin"
+        if framework and _settle_name(claim, status, stems):
             continue
         if framework and config.identifiers == "unresolved" and claim.get("kind") == "identifier" and status == "fail" \
                 and NOT_FOUND in str(claim.get("why")):
@@ -225,58 +223,74 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
             status = claim["status"]
         if status.startswith("ok"):
             continue
-        by_gitignore = framework and config.gitignored == "ignore" and status == "unresolved" and claim.get("gitignore")
+        by = _settler(claim, framework, status, on)
         for i, rule in enumerate(config.ignore):
             if rule.matches(claim):
                 hits[i] += 1
-                if by_gitignore:
-                    rules[i] = rules[i] or str(claim["gitignore"])
-                else:
+                if by is None:
                     needed[i] = True
+                else:
+                    first_by[i] = first_by[i] or by
+                    rules[i] = rules[i] or (by[1] if by[0] == "gitignored" else None)
                 claim["status"] = "unresolved_ignored"
                 claim["why"] = f"ignored by {where} (`{rule.pattern}`: {rule.reason}); was: {claim.get('why')}"
                 break
         else:  # an [[ignore]] entry that matched has the claim already: it counts for one rule only
-            by_generated = framework and config.generated == "ignore" and status == "unresolved" \
-                and bool(claim.get("generated"))
-            by_dependency = _settled_by_dependency(claim, config, framework, status)
-            settled[_settle_by_policy(claim, where, by_gitignore, by_generated, by_dependency)] += 1
+            if by is not None:
+                _settle(claim, where, *by)
+                settled[by[0]] += 1
+            elif would := _settler(claim, framework, status, SETTINGS):
+                opened[would[0]] += 1  # none was on, so the first that would settle it is off
     return {"source": config.source, "identifiers": config.identifiers, "identifiers_demoted": demoted,
             "gitignored": config.gitignored, "gitignored_hits": settled["gitignored"],
+            "gitignored_open": opened["gitignored"],
             "generated": config.generated, "generated_hits": settled["generated"],
+            "generated_open": opened["generated"],
             "dependencies": config.dependencies, "dependencies_hits": settled["dependencies"],
+            "dependencies_open": opened["dependencies"],
             "ignore": [{"pattern": r.pattern, "kind": r.kind, "reason": r.reason, "hits": n, "line": r.line,
-                        "redundant": n > 0 and not need, "gitignore": None if need else rule}
-                       # mutation-ok[flip-bool]: the four lists are built with one length, so strict=True never differs
-                       for r, n, need, rule in zip(config.ignore, hits, needed, rules, strict=True)],
+                        "redundant": n > 0 and not need, "gitignore": None if need else rule,
+                        "settled_by": None if need or by is None else {"setting": by[0], "rule": by[1]}}
+                       # mutation-ok[flip-bool]: the five lists are built with one length, so strict=True never differs
+                       for r, n, need, rule, by in zip(config.ignore, hits, needed, rules, first_by, strict=True)],
             "errors": list(config.errors), "warnings": list(config.warnings)}
 
 
-def _settle_by_policy(claim: dict[str, Any], where: str, by_gitignore: Any, by_generated: bool,
-                      by_dependency: bool) -> str:
-    """Settle ``claim`` by ``gitignored = "ignore"``, else ``generated = "ignore"``, else ``dependencies = "ignore"``;
-    the setting that did, or ``""``."""
-    if by_gitignore:
-        claim["status"] = "unresolved_ignored"
-        claim["why"] = (f"ignored by {where} (`gitignored = \"ignore\"`): {claim['gitignore']}; "
-                        f"was: {claim.get('why')}")
-        return "gitignored"
-    if by_generated:
-        claim["status"] = "unresolved_ignored"
-        claim["why"] = (f"ignored by {where} (`generated = \"ignore\"`): {claim['generated']}; "
-                        f"was: {claim.get('why')}")
-        return "generated"
-    if by_dependency:
-        claim["status"] = "unresolved_ignored"
-        claim["why"] = (f"ignored by {where} (`dependencies = \"ignore\"`): {claim['dependency']['name']} is a "
-                        f"dependency declared in {claim['dependency']['source']}; was: {claim.get('why')}")
-        return "dependencies"
-    return ""
+def _settle_name(claim: dict[str, Any], status: str, stems: dict[str, str]) -> bool:
+    """Make a bare identifier claim that is not ``ok`` ``ok_stem`` (it names a tracked file) or ``ok_builtin``; whether it did."""
+    if claim.get("kind") != "identifier" or status.startswith("ok"):
+        return False
+    if stem := stems.get(str(claim.get("claim"))):
+        claim["status"], claim["why"] = "ok_stem", f"`{claim['claim']}` names {stem} (no extension)"
+        return True
+    if _is_builtin(claim.get("claim")):
+        claim["status"], claim["why"] = "ok_builtin", f"`{claim['claim']}` is a Python builtin"
+        return True
+    return False
 
 
-def _settled_by_dependency(claim: dict[str, Any], config: ScanConfig, framework: bool, status: str) -> bool:
-    """``dependencies = "ignore"`` settles an ``unresolved`` claim of the scan that names a declared dependency."""
-    return framework and config.dependencies == "ignore" and status == "unresolved" and bool(claim.get("dependency"))
+def _settler(claim: dict[str, Any], framework: bool, status: str, on: Iterable[str]) -> tuple[str, str] | None:
+    """The setting of ``on`` that settles ``claim`` and the rule it names, by the order ``gitignored``, ``generated``,
+    ``dependencies``; None when none does. Only an ``unresolved`` claim of the scan itself is settled."""
+    if not framework or status != "unresolved":
+        return None
+    on = set(on)
+    if "gitignored" in on and claim.get("gitignore"):
+        return "gitignored", str(claim["gitignore"])
+    if "generated" in on and claim.get("generated"):
+        return "generated", str(claim["generated"])
+    if "dependencies" in on and claim.get("dependency"):
+        return "dependencies", f"{claim['dependency']['name']} ({claim['dependency']['source']})"
+    return None
+
+
+def _settle(claim: dict[str, Any], where: str, setting: str, rule: str) -> None:
+    """Make ``claim`` ``unresolved_ignored`` by ``setting``, with the rule in its reason."""
+    detail = rule
+    if setting == "dependencies":
+        detail = f"{claim['dependency']['name']} is a dependency declared in {claim['dependency']['source']}"
+    claim["status"] = "unresolved_ignored"
+    claim["why"] = f"ignored by {where} (`{setting} = \"ignore\"`): {detail}; was: {claim.get('why')}"
 
 
 def _is_builtin(name: Any) -> bool:
