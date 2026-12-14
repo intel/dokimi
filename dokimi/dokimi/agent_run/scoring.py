@@ -26,7 +26,7 @@ def _summarize(agent: str, model: str, arm: str, rows: list[dict[str, Any]], rep
     tasks: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
         task_rows = tasks[row["task"]]
-        if pilot or _identified(row):
+        if pilot or has_repeat_identity(row):
             task_rows.append(row)
     groups: dict[str, list[float]] = defaultdict(list)
     stable = 0
@@ -40,12 +40,12 @@ def _summarize(agent: str, model: str, arm: str, rows: list[dict[str, Any]], rep
     return _usage_record(agent, model, arm, measured, groups, stable, len(tasks), repeats, pilot)
 
 
-def _identified(row: dict[str, Any]) -> bool:
+def has_repeat_identity(row: dict[str, Any]) -> bool:
     return row.get("repeat_identity") != "ambiguous"
 
 
 def _passing_repeats(scored: list[dict[str, Any]]) -> set[int]:
-    return {row.get("repeat", 1) for row in scored if row["verdict"] == "PASS" and _identified(row)}
+    return {row.get("repeat", 1) for row in scored if row["verdict"] == "PASS" and has_repeat_identity(row)}
 
 
 def _usage_record(agent: str, model: str, arm: str, rows: list[dict[str, Any]], groups: dict[str, list[float]],

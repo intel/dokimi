@@ -5,8 +5,8 @@
 
 Two stacks answer a question with an LLM and judge the answer:
 
-* Stack P: :class:`dokimi.orchestrator.pipeline.EvaluationPipeline` driving
-  :class:`dokimi.eval.answerer.Answerer`.
+* Stack P: :class:`dokimi.orchestrator.pipeline.EvaluationPipeline`, which answers and judges
+  through ``ArmRunner`` since #228 step 4c.
 * Stack A: :class:`dokimi.eval.arm_runner.ArmRunner` with a
   :class:`dokimi.treatments.arms.BaselineTreatment` arm and a
   :class:`dokimi.treatments.arms.DocTreatment` arm.
@@ -20,7 +20,6 @@ the clock are the only things replaced, and the provider seam is the real
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -77,10 +76,8 @@ QUESTIONS: List[Dict[str, Any]] = [
 CONTEXT7_DEFAULTS = {"max_results": 5, "max_tokens": 8000}
 RESOLVED_BY_CLIENT = "client/resolved"
 
-# Prompt markers. Stack P's with-docs prompt has "**Relevant documentation:**";
-# Stack A's has "**Relevant context:**". The plain prompt is what the
-# baseline arm sends, and what Stack A's docs arm sends when it has no docs.
-P_DOCS_MARKER = "**Relevant documentation:**"
+# The with-docs prompt's marker. The plain prompt is what the baseline arm sends,
+# and what a docs arm sends when it has no docs.
 A_DOCS_MARKER = "**Relevant context:**"
 JUDGE_PURPOSE = "judge"
 
@@ -234,7 +231,6 @@ def answer_with_canned_reply(provider_calls) -> None:
 
 def install_common(monkeypatch, client: RecordingDocClient, reranker: StubReranker) -> None:
     """Replace the doc source, the reranker class and the answering modules' clock; nothing else."""
-    from dokimi.eval import answerer as answerer_mod
     from dokimi.eval import arm_runner as arm_runner_mod
     from dokimi.eval import reranker as reranker_mod
     from dokimi.orchestrator import pipeline as pipeline_mod
@@ -243,7 +239,6 @@ def install_common(monkeypatch, client: RecordingDocClient, reranker: StubRerank
     monkeypatch.setattr(pipeline_mod, "create_doc_source_client", lambda kind: client)
     monkeypatch.setattr(reranker_mod, "SENTENCE_TRANSFORMERS_AVAILABLE", False)
     monkeypatch.setattr(reranker_mod, "SimpleReranker", lambda threshold: reranker)
-    monkeypatch.setattr(answerer_mod, "time", clock)
     monkeypatch.setattr(arm_runner_mod, "time", clock)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-used")
 
@@ -373,7 +368,7 @@ def answer_calls(obs: Observed, question_text: str) -> List[Tuple[str, llm.Reque
         text = llm.prompt_text(request)
         if question_text not in text:
             continue
-        kind = "docs" if (P_DOCS_MARKER in text or A_DOCS_MARKER in text) else "plain"
+        kind = "docs" if A_DOCS_MARKER in text else "plain"
         out.append((kind, request))
     return out
 
@@ -393,11 +388,9 @@ def docs_block(obs: Observed, rec: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def classify_answer(text: Optional[str]) -> str:
-    """The fallback placeholder, the no-docs marker, a model reply, or nothing."""
+    """The no-docs marker, a model reply, or nothing."""
     if not text:
         return "none"
-    if text.startswith("[FALLBACK"):
-        return "placeholder"
     if text.startswith("[No documentation"):
         return "no_docs_marker"
     return "model_reply"
@@ -427,11 +420,9 @@ def prompt_shape(text: str) -> Dict[str, Any]:
     labels = {
         "question": "**Question:**",
         "context": A_DOCS_MARKER,
-        "documentation": P_DOCS_MARKER,
     }
     present = sorted((text.find(marker), name) for name, marker in labels.items() if marker in text)
     guidance = {
-        "only_docs": "ONLY the provided documentation",
         "where_relevant": "where relevant",
     }
     return {
@@ -442,11 +433,8 @@ def prompt_shape(text: str) -> Dict[str, Any]:
 
 
 def context_shape(text: str, question_text: str) -> Dict[str, Any]:
-    """Shape of one judge context: opening words, chunk count, and whether the first passage arrives whole.
-
-    Stack P's judge sees the 200-character report snippet (see `answerer.py`), so its passage is cut.
-    """
-    chunks = len(re.findall(r"^Doc \d+: ", text, re.M)) or (text.count("\n\n---\n\n") + 1)
+    """Shape of one judge context: opening words, chunk count, and whether the first passage arrives whole."""
+    chunks = text.count("\n\n---\n\n") + 1
     return {
         "starts_with": text[:7],
         "chunks": chunks,

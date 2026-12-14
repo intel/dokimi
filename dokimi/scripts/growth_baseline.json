@@ -69,10 +69,10 @@
     "scripts/research_register.py::main": {"complexity": 15, "rationale": "added on main in #139 (research register) before the ratchet landed; split it in its own PR"},
     "scripts/stack_health.py::main": {"complexity": 11},
     "tests/docker_cli_fake.py::DockerCLI._handle": {"complexity": 12, "rationale": "pre-existing when the gate was introduced"},
+    "tests/novelty_scripted.py::_scripted": {"complexity": 12, "rationale": "moved unchanged from tests/test_novelty_analyze.py so test modules stop importing each other; splitting the scripted transport is a follow-up"},
+    "tests/novelty_scripted.py::_scripted.transport": {"complexity": 11, "rationale": "moved unchanged from tests/test_novelty_analyze.py with _scripted; same follow-up"},
     "tests/outcomes/journeys.py::check": {"complexity": 11, "rationale": "pre-existing when the gate was introduced"},
     "tests/outcomes/journeys.py::parse_catalog": {"complexity": 15, "rationale": "pre-existing when the gate was introduced"},
-    "tests/outcomes/journeys.py::static_problems": {"complexity": 25, "rationale": "pre-existing when the gate was introduced"},
-    "tests/test_novelty_analyze.py::_scripted": {"complexity": 12},
-    "tests/test_novelty_analyze.py::_scripted.transport": {"complexity": 11}
+    "tests/outcomes/journeys.py::static_problems": {"complexity": 25, "rationale": "pre-existing when the gate was introduced"}
   }
 }
