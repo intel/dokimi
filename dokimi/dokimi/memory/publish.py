@@ -17,6 +17,7 @@ from dokimi.digest_entries import listed_entries
 from dokimi.files import InputError, retry_writable
 from dokimi.memory.inventory import Notes
 from dokimi.memory.snapshots import entry_stat, read_snapshot
+from dokimi.memory.store import ARCHIVE_DIR
 
 
 FileState = tuple[int, int, int, str]
@@ -59,11 +60,12 @@ def _relocate(stage: Path, source: Notes, target: Notes) -> Notes:
     """Move unchanged notes between the active store and its archive on the staged copy."""
     staged = source.copy()
     added = target.keys() - source.keys()
+    archive = f"{ARCHIVE_DIR}/"
     for old in source.keys() - target.keys():
-        topic = old.removeprefix("archive/")
+        topic = old.removeprefix(archive)
         if "/" in topic:
             continue
-        new = f"archive/{topic}" if old == topic else topic
+        new = f"{archive}{topic}" if old == topic else topic
         if new in added and source[old] == target[new]:
             destination = stage / new
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -112,6 +114,11 @@ def _remove(transaction: Path) -> None:
         retry_writable(func, path, exc)
 
     shutil.rmtree(transaction, onerror=retry)
+    try:
+        transaction.lstat()
+    except FileNotFoundError:
+        return
+    raise OSError(f"cleanup left a transaction at {transaction}")
 
 
 def publish(directory: str, source: Notes, target: Notes) -> bool:
@@ -142,4 +149,9 @@ def publish(directory: str, source: Notes, target: Notes) -> bool:
         return True
     finally:
         if installed or not os.path.lexists(original):
-            _remove(transaction)
+            try:
+                _remove(transaction)
+            except OSError as exc:
+                if installed:
+                    raise InputError(f"memory update installed but could not clean up {transaction}: {exc}") from exc
+                raise

@@ -256,6 +256,29 @@ def test_interrupted_install_restores_original(sample, tmp_path, monkeypatch):
     assert "interrupted transaction" in _cli("apply", current, out, code=1)["reason"]
 
 
+def test_apply_reports_an_installed_update_with_incomplete_cleanup(sample, tmp_path, monkeypatch):
+    from dokimi.memory import publish
+
+    current, _, _ = sample
+    _reply(monkeypatch, OPERATIONS)
+    plan = tmp_path / "plan.json"
+    _dream(current, plan)
+    transaction = tmp_path / ".memory.dokimi-dream"
+    rmtree = publish.shutil.rmtree
+
+    def leave_transaction(path, **options):
+        if path != transaction:
+            rmtree(path, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publish.shutil, "rmtree", leave_transaction)
+        result = _cli("apply", current, plan, code=2)
+    assert "update installed" in result["error"]["message"]
+    assert str(transaction) in result["error"]["message"]
+    assert (transaction / "original" / "router.md").read_bytes() == TOPIC
+    assert (current / "archive" / "router.md").read_bytes() == TOPIC
+
+
 @pytest.mark.parametrize("note", ["router.md", "topic.MD", ".md"])
 def test_dream_rejects_new_stale_references(sample, tmp_path, monkeypatch, note):
     from dokimi import process

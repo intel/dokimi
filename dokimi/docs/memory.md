@@ -290,7 +290,8 @@ the original or cleaning up the transaction. Apply stops if the staged copy
 cannot preserve the current files, modes, ownership and group. A note moved
 to the archive keeps its mode through apply and rollback. An empty archive
 directory can remain after rollback. A failed apply that left the live
-directory in place removes its staged copy.
+directory in place removes its staged copy. If cleanup fails after installation,
+the command reports that the update was installed and names the transaction.
 
 A scheduler such as cron can run the following command once per day. Use
 absolute paths for the memory directory, saved baseline and proposal directory
