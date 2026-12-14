@@ -121,7 +121,8 @@ def check_fillable(refiner, raw: list, before_fill) -> None:
 
 def refine_into(args: argparse.Namespace, refiner, raw: list, before_fill, run: LeafRun | None) -> Path:
     """The refinement (with its gap fill) and the save of `eval questions refine`, in the run directory of
-    --out-dir when given, whose cell it records: ``inconclusive``, or ``invalid`` for a set the save refuses."""
+    --out-dir when given, whose cell it records: ``inconclusive``, ``infra_error`` when every gap-fill call failed,
+    or ``invalid`` for a set the save refuses."""
     from dokimi.artifacts import ArtifactValidationError
     from dokimi.questions.artifact import save_questions_artifact
 
@@ -146,7 +147,10 @@ def refine_into(args: argparse.Namespace, refiner, raw: list, before_fill, run: 
             run.record("invalid", f"the refined set is not valid: {exc}")
         sys.exit(EXIT_FAILURE)
     if run is not None:
-        run.made(True, f"{len(report.questions)} questions")
+        detail = f"{len(report.questions)} questions"
+        if report.fill_calls:
+            detail += f"; {report.fill_failed} of {report.fill_calls} gap-fill calls failed"
+        run.made(report.fill_failed < report.fill_calls or not report.fill_calls, detail)
     return out
 
 

@@ -450,3 +450,21 @@ def test_a_github_token_on_the_command_line_is_not_kept_in_the_run(work, monkeyp
     run, _, _ = _ended(work / "out")
     assert run["argv"] == [a.replace("ghp_secret", "<redacted>") for a in argv]
     assert not [p for p in _files(work / "out") if "ghp_secret" in (work / "out" / p).read_text("utf-8")]
+
+
+def _gap_fill_fails(*_a, **_k):
+    raise RuntimeError("401 bad key")
+
+
+@pytest.mark.parametrize(("call", "ended", "detail"), [
+    (_gap_fill_fails, ("incomplete", "infra_error"), "0 questions; 3 of 3 gap-fill calls failed"),
+    (lambda *_a, **_k: json.dumps(["How do I start a task?"]), ("complete", "inconclusive"),
+     "3 questions; 0 of 3 gap-fill calls failed; no verdict of its own")])
+def test_refine_fill_gaps_is_an_infra_error_when_every_gap_fill_call_failed(work, monkeypatch, call, ended, detail):
+    """docs/run-directories.md: `infra_error` when every call failed; a fill that came back is `inconclusive`."""
+    monkeypatch.setattr("dokimi.questions.refiner.llm_call", call)
+    (work / "questions.json").write_text('{"questions": []}', encoding="utf-8")
+    assert _leaf(monkeypatch, "refine", "--fill-gaps", "--out-dir", "out") == 0
+    run, _, result = _ended(work / "out")
+    (cell,) = result["cells"]
+    assert ((run["status"], cell["status"]), cell["detail"]) == (ended, detail)
