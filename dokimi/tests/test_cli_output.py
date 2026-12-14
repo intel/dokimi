@@ -689,6 +689,8 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("catalog", "routing"), ("eval", "questions", "analyze"), ("eval", "questions", "review"),
     ("content", "novelty", "analyze"), ("skill", "sensitivity"),
     ("content", "novelty", "atoms"), ("content", "novelty", "probe"), ("content", "shorten"),
+    # Z2 (#94 F2): the paid reach probe; a success prints no `next`, an input error prints the help step
+    ("repo", "reach"),
 }
 
 

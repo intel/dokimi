@@ -3366,6 +3366,13 @@ python cli.py repo reach <source> --manifest <path> --model <id> [--harness clau
     [--bin <cli>] [--scenarios root,cwd,read[,shadow]] [--only <scenario>] [--dry-run]
 ```
 
+With `--json`, stdout holds one `cli_output.v1` document: the `guidance_reach.v1` payload under `data`, or the plan
+under `data` with `--dry-run`. A scenario that errored makes it `status: failed` and exit 1. A `--format receipt` run
+writes the receipt body to the file named by `artifacts.receipt`. Use that file to read the receipt.
+`--from` reads the saved probe and costs nothing.
+If writing a probe or receipt fails, the failure document retains the completed probe and its cost.
+It lists any artifact written successfully. A failed probe write exits 5 and a failed receipt write exits 1.
+
 ### Scan guidance and estimate its size
 
 ```bash
