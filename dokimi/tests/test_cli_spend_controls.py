@@ -38,8 +38,6 @@ catalog trigger-probe
 delivery scan
 eval questions generate
 eval redteam
-eval score checklist
-eval score pairwise
 eval score panel
 eval score ragas
 eval score reference
