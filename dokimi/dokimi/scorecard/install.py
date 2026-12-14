@@ -26,6 +26,7 @@ from dokimi import process
 from dokimi.agent_run.checker import SYSTEM_ENV
 from dokimi.eval.binary_stats import wilson_interval
 from dokimi.files import InputError
+from dokimi.harnesses.network_policy import redact as redact_url_credentials
 from dokimi.repos.shell_redirects import masked, without_redirects
 from dokimi.repos.shell_split import Part, split_script
 from dokimi.repos.shell_walk import unwrap_shell
@@ -38,6 +39,7 @@ BUILTIN: dict[str, dict[str, Any]] = {
 KINDS = frozenset({"pip", "conda"})
 RANK = {"PASS": 0, "INCONCLUSIVE": 1, "FAIL": 2}
 JUDGEMENTS = ("yes", "acceptable", "no", "none")
+_CHANNEL_ID = re.compile(r"[A-Za-z0-9_.-]+")
 # Names a package manager or index needs from the host: the conda root and caches, uv's cache.
 _TOOL_ENV = ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "MAMBA_ROOT_PREFIX", "CONDA_PKGS_DIRS",
              "CONDARC", "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR", "PIP_CACHE_DIR")
@@ -82,8 +84,10 @@ def validate(manifest: dict[str, Any]) -> list[str]:
     channels = install.get("channels", {})
     if channels is None:
         channels = {}
-    if not isinstance(channels, dict) or not all(_name(cid) for cid in channels):
-        return ["install.channels must be a map with channel names as keys"]
+    if not isinstance(channels, dict):
+        return ["install.channels must be a map with channel IDs as keys"]
+    if any(not isinstance(cid, str) or not _CHANNEL_ID.fullmatch(cid) for cid in channels):
+        return ["install.channels channel IDs must use ASCII letters, digits, '.', '_' or '-'"]
     errors = [*_channel_errors(channels), *_profile_errors(manifest)]
     recommended = install.get("recommended")
     if recommended is not None and not isinstance(recommended, str):
@@ -253,7 +257,7 @@ def install_cmds(spec: dict[str, Any], env: Path, python: str, packages: list[st
 
 
 def shell_line(cmds: list[list[str]]) -> str:
-    return " && ".join(" ".join(c) for c in cmds)
+    return " && ".join(" ".join(redact_url_credentials(word) for word in cmd) for cmd in cmds)
 
 
 def tool_env(extra: dict[str, str] | None = None) -> process.Env:
@@ -633,7 +637,7 @@ def golden_check(python: Path, golden: dict[str, Any], cwd: Path, *, runner: pro
 
 
 def _tail(text: str, lines: int = 15) -> str:
-    return "\n".join(text.strip().splitlines()[-lines:])
+    return redact_url_credentials("\n".join(text.strip().splitlines()[-lines:]))
 
 
 def worst(rows: list[dict[str, Any]]) -> str:

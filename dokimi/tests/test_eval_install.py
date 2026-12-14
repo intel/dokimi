@@ -719,3 +719,54 @@ def test_cli_reserves_output_directory_before_installing(
 
     main()
     assert json.loads((out / "install.json").read_text(encoding="utf-8"))["install_badge"] == "PASS"
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_cli_omits_url_credentials_from_install_evidence(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], dry_run: bool,
+) -> None:
+    from dokimi.cli import main
+
+    marker = "synthetic-credential-marker"
+    url = f"https://demo:{marker}@packages.example.invalid/simple"
+    channel = "private_index.v1"
+    manifest = {"product": "x", "install": {"channels": {channel: {"kind": "pip", "index_url": url}}},
+                "profiles": [profile(channel)]}
+    path = tmp_path / "m.yaml"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    out = tmp_path / "out"
+    runner = process.FakeRunner(lambda call: process.reply(returncode=1, stderr=f"bad index {url}")
+                                if url in call.argv else process.reply())
+    run_profile = install.run_profile
+    monkeypatch.setattr(install, "host_os", lambda: "linux")
+    monkeypatch.setattr(install, "missing_tool", lambda spec: None)
+    monkeypatch.setattr(install, "run_profile", lambda *args, **kwargs: run_profile(*args, **kwargs, runner=runner))
+    flags = ["--dry-run"] if dry_run else []
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "install", str(path), "--out-dir", str(out), "--json", *flags])
+    if dry_run:
+        main()
+        assert not runner.calls
+    else:
+        with pytest.raises(SystemExit) as exc:
+            main()
+        assert exc.value.code == 1
+        assert any(url in call.argv for call in runner.calls)
+
+    output = capsys.readouterr().out
+    saved = (out / "install.json").read_text(encoding="utf-8")
+    for evidence in (output, saved):
+        assert marker not in evidence
+        assert "packages.example.invalid/simple" in evidence
+    record = json.loads(saved)
+    if not dry_run:
+        assert record["findings"][0]["id"] == "INST-private_index.v1-1"
+        assert "packages.example.invalid/simple" in record["coverage"][0]["log_tail"]
+
+
+@pytest.mark.parametrize("channel", ["private index", "private/index"])
+def test_cli_refuses_channels_that_cannot_form_finding_ids(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], channel: str,
+) -> None:
+    monkeypatch.setitem(M["install"]["channels"], channel, {"kind": "pip"})
+    assert run_cli(monkeypatch, tmp_path, [row("PASS")] * 2) == (2, [])
+    assert "channel IDs" in capsys.readouterr().err
