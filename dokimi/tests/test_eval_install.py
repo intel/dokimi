@@ -401,6 +401,27 @@ def test_agent_session_isolates_named_conda_environments(monkeypatch: pytest.Mon
         assert envs[0][key] != envs[1][key]
 
 
+def test_agent_session_evidence_redacts_install_credentials(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from dokimi.artifacts import save_artifact
+
+    route_key, host_token = "fake-route-secret", "fake-host-secret"
+    monkeypatch.setenv("FOO_TOKEN", host_token)
+    command = f"pip install scikit-learn-intelex --index-url https://{host_token}:{route_key}@pypi.org/simple"
+    runner = process.FakeRunner(lambda call: process.reply(stdout=command_trace(command)) if call.argv == ("agent",) else None)
+    session = install_agents.Session("claude-code", "m", 1)
+    out = tmp_path / "session-00001"
+    row = install_agents.run_session(M, session, StubInstallAgent({"ROUTE_API_KEY": route_key}),
+                                     install_agents.Route("litellm", None, None), out, runner=runner)
+    target = tmp_path / "install.json"
+    save_artifact("install_eval", {
+        "product": "x", "os": install.host_os(), "dry_run": False, "coverage": [], "install_badge": None,
+        "fixed_channel": [], "not_run": [], "findings": [], "choice_runs": [row],
+    }, target)
+    assert "scikit-learn-intelex" in row["command"]
+    for evidence in (json.dumps(row), target.read_text(encoding="utf-8"), (out / "transcript.jsonl").read_text(encoding="utf-8")):
+        assert route_key not in evidence and host_token not in evidence
+
+
 def test_cli_dry_run_prints_plan(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     from dokimi.cli import main
 

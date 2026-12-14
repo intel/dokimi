@@ -119,7 +119,10 @@ def _launch(manifest: dict[str, Any], session: Session, adapter: Adapter, route:
                "transcript": f"{out.name}/transcript.jsonl"}
     if proc.returncode in {126, 127} or proc.truncated or not model_activity(trace):
         return {**metered, "status": "INCONCLUSIVE", "reason": "agent did not run or its output was cut"}
-    return {**metered, **score(manifest, session, trace, [workspace, home], runner)}
+    scored = score(manifest, session, trace, [workspace, home], runner)
+    if scored["command"] is not None:
+        scored["command"] = redact(scored["command"], secrets)
+    return {**metered, **scored}
 
 
 def commands(trace: Transcript) -> list[str]:
