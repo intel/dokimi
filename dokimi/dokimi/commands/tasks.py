@@ -424,20 +424,15 @@ def _harness_list(args: argparse.Namespace) -> list[str]:
     return harnesses
 
 
-def _copies(args: argparse.Namespace) -> tuple[Path | None, Path | None]:
-    """--out and --out-md; --out alone puts the report beside it, as without a run directory."""
-    out_json = Path(args.out_json) if args.out_json else None
-    return out_json, Path(args.out_md) if args.out_md else (out_json.with_suffix(".md") if out_json else None)
-
-
 def _run_home(args: argparse.Namespace) -> Path | None:
     """The run directory, ``--out-dir`` (docs/run-directories.md), checked before anything runs; None without
     --out-dir, and with --resume, whose journal is the existing --out-dir: refused in a run directory."""
     if args.output_dir is None or getattr(args, "resume", False):  # _run_tasks checked --resume's directory
         return None
+    from dokimi.commands.arms_rundir import _copies
     from dokimi.commands.harness_rundir import checked_dir
 
-    out_json, out_md = _copies(args)
+    out_json, out_md = _copies(args)  # --out alone puts the report beside it, as without a run directory
     return checked_dir(args.output_dir, [("--out", out_json), ("--out-md", out_md)])
 
 
@@ -445,6 +440,7 @@ def _run_in_dir(args: argparse.Namespace, runner, home: Path, result: dict, stag
     """The matrix in the run directory ``home``, the ``staged`` --swe-bench rows written in it first: its plan, a
     result.v1 status per cell as it ends, task_runs.json and its report beside the cells' directories; then the --out
     and --out-md copies."""
+    from dokimi.commands.arms_rundir import _copies
     from dokimi.commands.harness_rundir import copy_out, open_dir, refuse_own_names
     from dokimi.runs.harness_plan import record_task, tasks_plan
 
