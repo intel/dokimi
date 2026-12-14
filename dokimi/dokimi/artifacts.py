@@ -492,6 +492,8 @@ def _unfinished_routing(kind: str, data: dict) -> str | None:
     if kind not in ("routing", "skill_sensitivity"):
         return None
     status = data.get("status", "ok")  # a finished all-vs-all record has none
+    if status == "ok" and "partial" in data:  # the block alone marks a stop, as in _is_partial_novelty
+        status = "partial"
     if status == "ok":
         return None
     why = {"partial": "the run stopped early or left failed model calls out of its rates",

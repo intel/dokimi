@@ -92,6 +92,19 @@ def test_the_schema_refuses_a_finished_record_that_carries_a_partial_block(tmp_p
                                               "message": "m"}}, tmp_path / "routing.json")
 
 
+@pytest.mark.parametrize("validate", [True, False])
+@pytest.mark.parametrize("status", [{}, {"status": "ok"}])
+def test_a_record_with_a_partial_block_is_refused_whatever_its_status_says(tmp_path, validate, status):
+    path = tmp_path / "routing.json"
+    record = {"schema_version": "routing.v1", "mode": "all_vs_all", "queries_by_skill": "q.json",
+              "n_candidates": 2, "result": {}, **status,
+              "partial": {"reason": "spend_cap", "message": "stopped", "calls_done": 1, "calls_planned": 4}}
+    path.write_text(json.dumps(record), encoding="utf-8")
+
+    with pytest.raises(InputError, match="not a finished routing measurement \\(status partial\\)"):
+        load_artifact("routing", path, validate=validate)
+
+
 def _catalog(tmp_path, out, *extra):
     root = tmp_path / "catalog"
     _skill(root, "perf", "profile a binary with perf record")
