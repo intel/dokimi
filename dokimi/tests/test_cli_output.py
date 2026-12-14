@@ -681,6 +681,7 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("runs", "baseline", "list"), ("runs", "baseline", "rm"), ("runs", "baseline", "save"),
     ("scan", "choice"), ("scan", "replay"), ("scan", "review"),
     ("scorecard", "build"),
+    ("recheck",), ("scorecard", "findings"), ("scorecard", "export-findings"),
     ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
     ("eval", "personas", "discover"), ("eval", "skill-coverage"), ("tools", "preference"),
     ("repo", "skill-reach"), ("tasks", "run"), ("tasks", "regrade"),

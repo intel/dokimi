@@ -7,12 +7,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from os.path import relpath
 from pathlib import Path, PureWindowsPath
 from typing import Any
 from urllib.parse import quote
 
 from dokimi.agent_run.scoring import usage_summary
+from dokimi.files import InputError
 
+from .findings import UNSCORED, blocks_release_action, same_context
 from .visibility import meets_choice_threshold, visibility_actions
 
 _NAMES = (
@@ -52,6 +55,7 @@ class Inputs:
     historical: dict[int, tuple[str, str, str]] = field(default_factory=dict)
     notes: tuple[str, ...] = ()
     pilot: bool = False
+    findings: Evidence = field(default_factory=Evidence)
 
 
 def build(inputs: Inputs) -> dict[str, Any]:
@@ -71,6 +75,7 @@ def build(inputs: Inputs) -> dict[str, Any]:
     for n, (status, measurement, record) in inputs.historical.items():
         if rows[n - 1]["status"] == "NOT RUN":
             _apply(rows, n, status, measurement, record)
+    _findings(rows, inputs)
     selected_choice = choice["web"] if choice["web"] is not None or not inputs.pilot else choice["training"]
     release = _release_flag(rows, choice["web"])
     level = _level(rows)
@@ -80,6 +85,7 @@ def build(inputs: Inputs) -> dict[str, Any]:
         "observed_at": inputs.choice.data.get("observed_at") or datetime.now(timezone.utc).isoformat(),
         "level": level, "release": release, "usage": usage, "choice": selected_choice,
         "choice_modes": {key: choice[key] for key in ("training", "web")}, "badge": badge, "actions": rows,
+        **({"findings_record": inputs.findings.record} if inputs.findings.record else {}),
         "points": sum(row["status"] == "PASS" for row in rows), "notes": list(inputs.notes),
         "fixes": [{"action": row["action"], "text": _FIXES[row["action"] - 1], "status": row["status"]}
                   for row in rows if row["status"] != "PASS"],
@@ -88,6 +94,21 @@ def build(inputs: Inputs) -> dict[str, Any]:
 
 def _empty(number: int) -> dict[str, Any]:
     return {"action": number, "name": _NAMES[number - 1], "status": "NOT RUN", "measurement": "No evidence supplied", "record": None}
+
+
+def _findings(rows: list[dict[str, Any]], inputs: Inputs) -> None:
+    if not inputs.findings.data:
+        return
+    if not same_context(vars(inputs), inputs.findings.data):
+        raise InputError("findings must match the scorecard product, profile and component")
+    for finding in inputs.findings.data["findings"]:
+        if finding["type"] not in UNSCORED:
+            row = rows[finding["action"] - 1]
+            row.setdefault("findings", []).append(finding["id"])
+            if blocks_release_action(finding):
+                if row["status"] == "NOT RUN":
+                    row["measurement"] = finding["symptom"]
+                row.update(status="FAIL", record=row["record"] or inputs.findings.record)
 
 
 def _apply(rows: list[dict[str, Any]], n: int, status: str, measurement: str, record: str | None) -> None:
@@ -211,28 +232,31 @@ def _format(value: float | None, missing: str) -> str:
     return f"{value:.1f}" if value is not None else missing
 
 
-def _record_url(record: str) -> str:
+def _record_url(record: str, directory: Path | None = None) -> str:
+    path = Path(record)
+    if directory is not None and path.is_absolute() and path.is_relative_to(directory.parent):
+        return quote(Path(relpath(path, directory)).as_posix(), errors="replace")
     windows = PureWindowsPath(record)
     if windows.is_absolute():
-        path = windows.as_posix()
-        if path[:8].lower() == "//?/unc/":
-            path = "//" + path[8:]
+        target = windows.as_posix()
+        if target[:8].lower() == "//?/unc/":
+            target = "//" + target[8:]
         elif windows.drive.endswith(":"):
-            path = path.removeprefix("//?/")
-        prefix = "file:" if path.startswith("//") else "file:///"
-        return prefix + quote(path, safe="/:", errors="replace")
+            target = target.removeprefix("//?/")
+        prefix = "file:" if target.startswith("//") else "file:///"
+        return prefix + quote(target, safe="/:", errors="replace")
     prefix = "file://" if record.startswith("/") else ""
     return prefix + quote(record, errors="replace")
 
 
-def markdown(card: dict[str, Any]) -> str:
+def markdown(card: dict[str, Any], *, directory: Path | None = None) -> str:
     component = f" · {card['component']}" if card.get("component") else ""
     lines = [f"# {card['product']}{component}", "", f"**{card['badge']}**", "", card["profile"], "",
              "| Action | Measured | Status | Record |", "|---|---|---|---|"]
     for row in card["actions"]:
-        links = [f"[Evidence]({_record_url(row['record'])})"] if row["record"] else []
-        links.extend(f"[Previous evidence]({_record_url(record)})" for record in row.get("related_records", []))
-        link = ", ".join(links) or "—"
+        links = [f"[Evidence]({_record_url(row['record'], directory)})"] if row["record"] else []
+        links.extend(f"[Previous evidence]({_record_url(record, directory)})" for record in row.get("related_records", []))
+        link = _action_links(card, row, ", ".join(links) or "—", directory)
         measured = " ".join(row["measurement"].replace("|", r"\|").splitlines())
         lines.append(f"| {row['action']}. {row['name']} | {measured} | {row['status']} | {link} |")
     lines += ["", "## Fixes", ""]
@@ -240,3 +264,11 @@ def markdown(card: dict[str, Any]) -> str:
     if card["notes"]:
         lines += ["", "## Evidence notes", "", *[f"- {note}" for note in card["notes"]]]
     return "\n".join(lines) + "\n"
+
+
+def _action_links(card: dict, row: dict, evidence: str, directory: Path | None) -> str:
+    record = card.get("findings_record")
+    if not record or not row.get("findings"):
+        return evidence
+    uri = _record_url(record.removesuffix(".json") + ".md", directory)
+    return " · ".join([evidence, *(f"[{identifier}]({uri}#{identifier})" for identifier in row["findings"])])

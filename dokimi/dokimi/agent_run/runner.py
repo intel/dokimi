@@ -52,6 +52,9 @@ class Agent:
     model: str
 
 
+SessionCell = tuple[str, Agent, int, str]
+
+
 @dataclass(frozen=True)
 class Run:
     tasks: list[TaskSpec]
@@ -63,27 +66,33 @@ class Run:
     runner: process.Runner = process.run
     helpers: tuple[Helper, ...] | None = None
 
-    def execute(self) -> dict[str, Any]:
+    def execute(self, *, cells: tuple[SessionCell, ...] | None = None) -> dict[str, Any]:
         if not self.helpers:
-            return self._execute(())
+            return self._execute((), cells)
         with tempfile.TemporaryDirectory(prefix="dokimi-helpers-", ignore_cleanup_errors=True) as snapshot:
-            return self._execute(self._prepare_helpers(Path(snapshot)))
+            return self._execute(self._prepare_helpers(Path(snapshot)), cells)
 
-    def _execute(self, helpers: tuple[Helper, ...]) -> dict[str, Any]:
+    def _execute(self, helpers: tuple[Helper, ...], selected: tuple[SessionCell, ...] | None) -> dict[str, Any]:
         adapters = self._validate(helpers)
+        tasks = {task.name: task for task in self.tasks}
+        arms: dict[str, Helper | None] = {"base": None, **{helper.name: helper for helper in helpers}}
+        if selected is not None and (not selected or len(set(selected)) != len(selected) or any(
+            task not in tasks or agent not in self.agents or not 1 <= rep <= self.repeats or arm not in arms
+            for task, agent, rep, arm in selected
+        )):
+            raise InputError("selected sessions must be distinct cells in the run plan")
+        cells = selected if selected is not None else itertools.product(tasks, self.agents, range(1, self.repeats + 1), arms)
         try:
             self.output.mkdir(parents=True, exist_ok=False)
         except FileExistsError as exc:
             raise InputError(f"output directory already exists: {self.output}") from exc
         controls = check_controls(self.tasks, "host" if self.mode == "host" else "docker", runner=self.runner)
         control_rows = {row["task"]: row for row in controls["tasks"]}
-        arms = [None, *helpers]
-        cells = itertools.product(self.tasks, self.agents, range(1, self.repeats + 1), arms)
-        rows = [self.session(task, agent, rep, adapters.get(agent.name), index, control_rows[task.name], helper)
-                for index, (task, agent, rep, helper) in enumerate(cells, 1)]
+        rows = [self.session(tasks[task], agent, rep, adapters.get(agent.name), index, control_rows[task], arms[arm])
+                for index, (task, agent, rep, arm) in enumerate(cells, 1)]
         result = {"mode": self.mode, "repeats": self.repeats, "sessions": rows,
-                  "usage": usage_summary(rows, self.repeats), "controls": controls}
-        if self.helpers is not None:
+                  "usage": usage_summary(rows, self.repeats) if selected is None else [], "controls": controls}
+        if self.helpers is not None and selected is None:
             result["helpers"] = helper_effects(rows, helpers, self.repeats)
         return result
 
