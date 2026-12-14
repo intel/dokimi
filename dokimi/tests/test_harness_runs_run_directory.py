@@ -370,6 +370,26 @@ def test_explore_run_without_out_dir_writes_where_it_always_did(explore_root, cw
     assert not (cwd / "results" / "explore-runs" / "run.json").exists()
 
 
+@pytest.mark.parametrize("argv, message", [
+    (("--out-dir", "out", "--out", "out/x.json"), "--out out/x.json is in a run directory"),
+    (("--out-dir", "out", "--out-md", "out/x.md"), "--out-md out/x.md is in a run directory"),
+])
+def test_explore_run_refuses_a_copy_in_its_run_directory_before_any_arm(explore_root, cwd, monkeypatch, argv,
+                                                                       message):
+    with refusal() as out:
+        _explore_run(monkeypatch, *argv)
+    assert out.code == 2 and message in out.err
+    assert not (cwd / "out").exists()
+
+
+def test_explore_run_refuses_a_task_named_as_a_file_of_the_run(explore_root, cwd, monkeypatch):
+    (explore_root / "bad.yaml").write_text(EXPLORE_TASK.format(id="explore_runs.json"), encoding="utf-8")
+    with refusal() as out:
+        _explore_run(monkeypatch, "--out-dir", "out")
+    assert out.code == 2 and "task explore_runs.json: its directory in run directory out" in out.err
+    assert not (cwd / "out").exists()
+
+
 def test_explore_run_refuses_a_task_named_twice_before_any_arm(explore_root, cwd, monkeypatch):
     """A plan's cell ids are unique: `--tasks find-a,find-a` would plan one cell twice."""
     with refusal() as out:
