@@ -714,7 +714,6 @@ def _note_probe_failed(rd: Path, cell: tuple[Task, str, AgentOptions, int], reas
     """Add ``probe_failed.json`` to the cell's directory, so ``repo report`` does not count it missing. An
     ``unsupported.json`` an earlier probe left goes: this run could not tell, and a cell has one state."""
     task, arm, opts, rep = cell
-    rd.mkdir(parents=True, exist_ok=True)
     (rd / UNSUPPORTED_FILE).unlink(missing_ok=True)
     _write_json(rd / PROBE_FAILED_FILE, {"task": task.id, "family": task.family, "arm": arm, "model": opts.model,
                                          "rep": rep, "harness": opts.profile.name, "reason": reason})
