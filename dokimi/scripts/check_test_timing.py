@@ -350,7 +350,7 @@ def _elapsed(node: ast.AST, scopes: list[Scope]) -> bool:
             and _resolve(node.left, scopes, CLOCKS) is not None)
 
 
-def _bounds_a_clock(compare: ast.Compare, scopes: list[Scope], negated: bool = False) -> bool:
+def _bounds_a_clock(compare: ast.Compare, scopes: list[Scope], negated: bool | None = False) -> bool:
     """Whether a comparison in an ``assert``'s test bounds an elapsed time from above: ``e < n``, ``e <= n``,
     ``n > e``, ``n >= e``, also as one link of a chain (``a < e < b``). Under an odd number of ``not`` the
     whole chain is negated: it bounds from above when it bounds from below (``n < e``) and not from above,
@@ -363,6 +363,8 @@ def _bounds_a_clock(compare: ast.Compare, scopes: list[Scope], negated: bool = F
                    or isinstance(op, above) and _elapsed(sides[i + 1], scopes)
                    for i, op in enumerate(compare.ops))
 
+    if negated is None:
+        return False
     upper = links(lt, gt)
     return links(gt, lt) and not upper if negated else upper
 
@@ -391,12 +393,19 @@ def _loaded(load: ast.Call, meanings: Callable[[str], list[str | None]]) -> str 
     return arg.value if found else None
 
 
-def _negates(node: ast.AST, negated: bool) -> bool:
+def _negates(node: ast.AST, negated: bool | None, scopes: list[Scope]) -> bool | None:
     """Whether the operands of ``node`` stand under an odd number of ``not``, when ``node`` does by
-    ``negated``: only ``not`` (which flips it) and ``and``/``or`` carry it down."""
+    ``negated``: only ``not`` (which flips it) and ``and``/``or`` carry it down. ``None``: their bounds say
+    nothing, as in a negated ``and`` with an operand bounding the elapsed time from above, which is read like
+    a negated chain (``not (e > 0 and e < 2)`` holds for any large ``e``)."""
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-        return not negated
-    return negated and isinstance(node, ast.BoolOp)
+        return None if negated is None else not negated
+    if not (negated is not False and isinstance(node, ast.BoolOp)):
+        return False
+    if negated and isinstance(node.op, ast.And) and any(
+            isinstance(v, ast.Compare) and _bounds_a_clock(v, scopes) for v in node.values):
+        return None
+    return negated
 
 
 def _outer_parts(node: ast.AST) -> list[ast.AST]:
@@ -431,7 +440,7 @@ class _Walker:
         self.done: set[int] = set()  # the first iterable of a comprehension, walked in the outer scope
         self.in_function = False  # ``x: T`` in a function body never evaluates ``T``
         self.asserting: ast.Assert | None = None  # the ``assert`` whose test is being walked
-        self.negated = False  # the node being walked stands under an odd number of ``not`` in that test
+        self.negated: bool | None = False  # the node being walked stands under an odd number of ``not`` in that test
 
     def comprehension(self, node: ast.AST, scopes: list[Scope]) -> None:
         first = node.generators[0].iter  # type: ignore[attr-defined]
@@ -485,7 +494,7 @@ class _Walker:
         for child in ast.iter_child_nodes(node):
             if isinstance(node, ast.AnnAssign) and child is node.annotation and (self.postponed or self.in_function):
                 continue
-            self.negated = _negates(node, negated)
+            self.negated = _negates(node, negated, scopes)
             self.walk(child, scopes)
 
 
