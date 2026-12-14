@@ -319,8 +319,19 @@ def test_the_markdown_summary_shows_the_baseline_line_of_a_baselined_scan_only(t
     counts = {"ok": 1, "unresolved": 0, "fail": 2, "total": 3}
     with_baseline = _data_doc(tmp_path, "with.json", counts=counts, baseline={"known": 1, "new": 1, "fixed": 0})
     without = _data_doc(tmp_path, "without.json", counts=counts)
-    assert "\nbaseline: 1 new fail, 1 known, 0 fixed\n" in render(summarize([str(with_baseline)]), "markdown")
-    assert "baseline:" not in render(summarize([str(without)]), "markdown")
+    assert f"\nbaseline of `{with_baseline}`: 1 new fail, 1 known, 0 fixed\n" in render(summarize([str(with_baseline)]), "markdown")
+    assert "baseline" not in render(summarize([str(without)]), "markdown")
+
+
+def test_merged_markdown_names_the_scan_each_baseline_line_belongs_to(tmp_path):
+    counts = {"ok": 1, "unresolved": 0, "fail": 2, "total": 3}
+    a = _data_doc(tmp_path, "a.json", counts=counts, baseline={"known": 1, "new": 1, "fixed": 0})
+    plain = _data_doc(tmp_path, "plain.json", counts=counts)
+    b = _data_doc(tmp_path, "b.json", counts=counts, baseline={"known": 0, "new": 2, "fixed": 3})
+    md = render(summarize([str(a), str(plain), str(b)]), "markdown")
+    assert f"\nbaseline of `{a}`: 1 new fail, 1 known, 0 fixed\n" in md
+    assert f"\nbaseline of `{b}`: 2 new fail, 0 known, 3 fixed\n" in md
+    assert md.count("baseline of") == 2
 
 
 def test_another_kind_with_counts_in_its_data_gets_no_notice(tmp_path):
