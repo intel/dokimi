@@ -5,7 +5,7 @@
 
 A hand-built artifact fixture is a claim about what a producer writes. A reader tested against a
 fixture the producer would never write passes its tests and fails on real runs: the panel judge
-read ``question``/``text`` while the answerer writes ``question_text``, and its fixture used the
+read ``question``/``text`` while the answers writer writes ``question_text``, and its fixture used the
 reader's guess. :func:`artifact_fixture` holds a fixture to the schema ``save_artifact`` holds the
 producer to, plus one closed-world step the open schemas do not take: a key the schema does not
 declare, at a level where it declares any, is rejected. The schema is where a producer documents

@@ -169,6 +169,11 @@ python cli.py content novelty items --probes model-a.json model-b.json model-c.j
 An atom every model knows separates nothing (true, but not worth probe budget); a
 **negative** discrimination is the defect to look at.
 
+Every paid leaf in this path takes `--json` (`content novelty analyze`, `atoms`, `probe` and `shorten`): one
+`cli_output.v1` document on stdout, with the result under `data` and the saved file under `artifacts.out`. The
+progress or the candidate table goes to stderr, so `--json` output pipes straight into `jq`. A cap stop of
+`atoms` or `probe` is `budget_stopped` (exit 3) and keeps the partial file; see `docs/skill-novelty.md`.
+
 ## 6. Read the view, not the number
 
 `analyze` writes `annotated.html`: the artifact's own text, coloured per span — green

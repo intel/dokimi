@@ -8,7 +8,7 @@ import argparse
 
 import pytest
 
-from dokimi.commands.repo_scan import baseline_from
+from dokimi.commands.repo_scan import read_baseline
 from dokimi.files import InputError
 
 
@@ -16,7 +16,7 @@ def test_a_deeply_nested_baseline_is_an_input_error(tmp_path):
     deep = tmp_path / "deep.json"
     deep.write_text("[" * 2000 + "0" + "]" * 2000, encoding="utf-8")
     with pytest.raises(InputError, match="--baseline"):
-        baseline_from(argparse.Namespace(baseline=str(deep)), {})
+        read_baseline(argparse.Namespace(baseline=str(deep)))
 
 
 def test_a_baseline_past_the_decoder_nesting_limit_is_an_input_error(tmp_path, monkeypatch):
@@ -25,7 +25,7 @@ def test_a_baseline_past_the_decoder_nesting_limit_is_an_input_error(tmp_path, m
     deep.write_text("[" * 2000 + "0" + "]" * 2000, encoding="utf-8")
     monkeypatch.setattr("json.loads", _too_deep)
     with pytest.raises(InputError, match="--baseline"):
-        baseline_from(argparse.Namespace(baseline=str(deep)), {})
+        read_baseline(argparse.Namespace(baseline=str(deep)))
 
 
 def _too_deep(text, *args, **kwargs):

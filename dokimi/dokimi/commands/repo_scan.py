@@ -2,16 +2,20 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """`repo scan` helpers kept out of commands/repo.py, which is at its size cap: the `--typecheck` check, the text
-report, and the reason and gate of a failed --json or --fail-on fail run."""
+report, the reason and gate of a failed --json or --fail-on fail run, and the run directory of `--out-dir`."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from pathlib import Path
 import posixpath
 import re
 import sys
+from typing import Any
 
 from dokimi.files import InputError, read_json_input
 
@@ -192,14 +196,14 @@ def _listed(tree, listed: set[str], path: str) -> str | None:
     return target if target in listed else None
 
 
-def baseline_from(args: argparse.Namespace, payload: dict) -> None:
-    """--baseline FILE|baseline:NAME: mark the fail claims that earlier report also fails; a file that cannot be read
-    is exit 2. A baseline's name reads the repo_readiness.v1 report of the run it points to, and records its path."""
-    from dokimi.repos.l0.config import apply_baseline
+def read_baseline(args: argparse.Namespace) -> tuple[dict, str] | None:
+    """--baseline FILE|baseline:NAME, read before the scan: the earlier report and its source (a name reads the
+    repo_readiness.v1 report of the run it points to, and records its path), or None without --baseline; a file
+    that cannot be read is exit 2. :func:`dokimi.repos.l0.config.apply_baseline` marks the claims it also fails."""
     from dokimi.runs.baseline import is_ref, resolve_ref
 
     if not getattr(args, "baseline", None):
-        return
+        return None
     named = is_ref(args.baseline)
     source = resolve_ref(args.baseline, "repo_readiness").as_posix() if named else args.baseline  # a path as given
     doc = read_json_input(source, flag="--baseline")
@@ -208,7 +212,146 @@ def baseline_from(args: argparse.Namespace, payload: dict) -> None:
         raise InputError(f"--baseline {source}: not a repo_readiness.v1 report (no claims list)")
     if not all(isinstance(c, dict) for c in doc["claims"]):
         raise InputError(f"--baseline {source}: every entry of claims must be an object")
-    apply_baseline(payload, doc, source)
+    return doc, source
+
+
+def refuse_run_files(args: argparse.Namespace) -> None:
+    """With --out-dir, before the scan: --out is a file outside every run directory that does not hold it, as for
+    any run's copy, and one a save can write (docs/run-directories.md, `repo scan`); ``open_run`` refuses a
+    directory that is taken."""
+    from dokimi.commands._output import check_artifact_output
+    from dokimi.runs.rundir import refuse_copies
+
+    if args.out_dir is None:
+        return
+    refuse_copies(Path(args.out_dir), [("--out", args.out)])
+    if args.out:
+        check_artifact_output(args.out)
+
+
+def scan_failed(payload: dict, gate: bool) -> bool:
+    """Whether the scan failed, as its --json document says: under --fail-on fail (``gate``) a failing claim the
+    baseline does not hold or an incomplete scan, and with or without it a --static output that was not merged."""
+    from dokimi.repos.l0.config import new_failures
+
+    static = payload["static"]
+    return bool(gate and (new_failures(payload) or payload["incomplete"]) or (static is not None and static["errors"]))
+
+
+def grading_inputs(static: Any, check, base: tuple[dict, str] | None) -> dict:
+    """The inputs beside the tree that decide whether a claim fails, as the plan pins them: the digest of the --static
+    document and of the --baseline report, and the --typecheck tool and interpreter; None for each not given."""
+    return {"static": None if static is None else _digest(json.dumps(static, sort_keys=True)),
+            "baseline": None if base is None else _digest(json.dumps(base[0], sort_keys=True)),
+            "typecheck": None if check is None else [check.tool, check.python]}
+
+
+def scan_into(args: argparse.Namespace, tree, manifest, loaded: tuple[str, ...],
+              scan: Callable[[], dict], grading: dict) -> tuple[dict, Path | None]:
+    """The report ``scan`` makes and where the run directory of --out-dir keeps it: ``repo_readiness.v1.json``,
+    beside a plan of one cell and its result, all listed in its run.json (docs/run-directories.md, `repo scan`).
+    ``loaded`` are the files the scan reads beyond the manifest's globs (:func:`loaded_with_default`), ``grading``
+    the flags' inputs the plan's grader pins (:func:`grading_inputs`). Without --out-dir, only the report."""
+    from dokimi.artifacts import save_artifact
+    from dokimi.runs.rundir import open_run
+    from dokimi.runs.scan import runs_root
+
+    if args.out_dir is None:
+        return scan(), None
+    with open_run(runs_root().path, out_dir=args.out_dir) as run:
+        cell = run.write_plan(_scan_plan(tree, manifest, loaded, grading))["cells"][0]["cell_id"]
+        payload = scan()
+        path = run.artifact_path("repo_readiness")
+        try:
+            save_artifact("repo_readiness", payload, path)
+        except OSError as exc:  # the run ends failed with this error, and the command exits 2 as for --out
+            raise InputError(f"cannot write {path}: {exc.strerror or exc}") from exc
+        status, detail = _cell_status(payload, args.fail_on == "fail")
+        run.record_cell(cell, status, detail=detail)
+    return payload, path
+
+
+def _scan_plan(tree, manifest, loaded: tuple[str, ...], grading: dict) -> dict:
+    """The plan.v1 of a scan: one cell, arm ``scan`` over the repository (task the manifest id), with no model and
+    no call. The subject's fingerprint digests the tree's paths and, unpinned, each file's content; the suite's
+    hash, the guidance the scan reads (the files its globs match and ``loaded``): the globs, and each file with its
+    content's digest. The grader's digest, what decides whether a claim fails: the scan settings it applies
+    (:func:`dokimi.repos.l0.config.load_config`), the manifest's build systems and source URL, and ``grading``."""
+    from dokimi.repos.l0 import guidance_files
+    from dokimi.runner.plan import plan_cells
+
+    sha = getattr(tree, "sha", None)  # a pinned commit pins each file's content, so only the paths are digested
+    files = [[f, None if sha else _content_digest(tree, f)] for f in sorted(tree.files())]
+    guidance = [[f, _content_digest(tree, f)] for f in sorted(guidance_files(tree, manifest, loaded))]
+    suite = {"guidance": list(manifest.guidance_globs), "also_scan": list(manifest.also_scan), "files": guidance}
+    return {
+        "subjects": [{"id": manifest.id, "kind": "repo", "sha": sha,
+                      "fingerprint": _digest(json.dumps(files))}],
+        "suites": [{"id": "guidance", "reasons": [manifest.path], "hash": _digest(json.dumps(suite, sort_keys=True))}],
+        "models": [None],
+        "harnesses": ["repo-scan"],
+        "grader": {"id": "l0-claims", "digest": _digest(json.dumps(
+            {"config": _applied_settings(tree), "build_systems": sorted(manifest.build_systems),
+             "repo_url": manifest.source_url, **grading}, sort_keys=True))},
+        "varied_variable": "none",
+        "cells": plan_cells(["scan"], [None], [manifest.id]),
+        "budget": {"cells": 1, "agent_calls": 0, "cost_usd": 0},
+    }
+
+
+def _applied_settings(tree) -> dict:
+    """The scan settings :func:`dokimi.repos.l0.config.load_config` applies to ``tree``: the policies, each ignore's
+    pattern, kind and reason, the file and its errors; not an ignore's line or the warnings, which a comment moves."""
+    from dokimi.repos.l0.config import load_config
+
+    config = load_config(tree)
+    return {"source": config.source, "errors": list(config.errors), "identifiers": config.identifiers,
+            "gitignored": config.gitignored, "generated": config.generated, "dependencies": config.dependencies,
+            "ignore": [[i.pattern, i.kind, i.reason] for i in config.ignore]}
+
+
+def _digest(text: str) -> str:
+    return "sha256:" + hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()
+
+
+def _content_digest(tree, path: str) -> str | None:
+    """The sha256 of a listed file's bytes, or None for one the tree cannot read: the scan reports that one itself."""
+    try:
+        return hashlib.sha256(tree.read_bytes(path)).hexdigest()
+    except (OSError, ValueError):  # a SourceError is a ValueError
+        return None
+
+
+def _cell_status(payload: dict, gate: bool) -> tuple[str, str]:
+    """The result.v1 status of the scan's cell and its detail, as the --json verdict goes: ``pass`` or ``fail`` under
+    --fail-on fail, else ``inconclusive``, since a scan without the gate is report only. The detail says what the
+    verdict or the exit code read: the failing claims the baseline knows, an incomplete scan, an unmerged --static."""
+    counts = payload["counts"]
+    known = (payload.get("baseline") or {}).get("known")
+    static = payload["static"]
+    detail = "".join([f"{counts['fail']} of {counts['total']} claims fail",
+                      f", {known} known from the baseline" if known else "",
+                      "; incomplete" if payload["incomplete"] else "",
+                      "; --static output not merged" if static is not None and static["errors"] else ""])
+    if not gate:
+        return "inconclusive", detail
+    return ("fail" if scan_failed(payload, gate) else "pass"), detail
+
+
+def scan_written(args: argparse.Namespace, saved: Path | None) -> list[str]:
+    """What the text report says the scan wrote: --out, then the report in the run directory of --out-dir."""
+    written = [args.out] if args.out else []
+    if saved is not None:
+        written.append(f"{saved} (run directory {saved.parent})")
+    return written
+
+
+def scan_artifacts(args: argparse.Namespace, saved: Path | None) -> dict[str, str] | None:
+    """The ``artifacts`` of the --json document: the run directory's report and the --out copy; None without
+    --out-dir, as before it."""
+    if saved is None:
+        return None
+    return {"out": str(saved), **({"copy": args.out} if args.out else {})}
 
 
 def _claim_finding(claim: dict, severity: str) -> dict:
@@ -224,7 +367,7 @@ def _claim_finding(claim: dict, severity: str) -> dict:
 
 def _ignore_findings(scan_config: object) -> list[dict]:
     """An `info` finding per `[[ignore]]` entry of the scan settings that matched no claim (`unused_ignore`) or only
-    claims `gitignored = "ignore"` settles anyway (`redundant_ignore`), at the entry's header in the settings file."""
+    claims a setting that is `ignore` settles anyway (`redundant_ignore`), at the entry's header in the settings file."""
     from dokimi.cli_output import finding
 
     if not isinstance(scan_config, dict) or not isinstance(scan_config.get("source"), str):
@@ -239,10 +382,34 @@ def _ignore_findings(scan_config: object) -> list[dict]:
             out.append(finding("info", "unused_ignore", f"{what} matched no claim; remove it or fix its pattern",
                                scan_config["source"], line))
         elif entry.get("redundant") is True:
-            out.append(finding("info", "redundant_ignore", f"{what} only matches claims that gitignored = \"ignore\" "
-                                                          f"settles ({entry.get('gitignore')}); remove it",
-                               scan_config["source"], line))
+            setting, rule = _settled_by(entry)
+            out.append(finding("info", "redundant_ignore", f"{what} only matches claims that {setting} = \"ignore\" "
+                                                          f"settles ({rule}); remove it", scan_config["source"], line))
     return out
+
+
+def _settings_findings(scan_config: object, manifest: str | None) -> list[dict]:
+    """An `info` finding `settings` naming the settings the scan applied, at the settings file (else the manifest), and
+    an `info` finding `settings-hint` naming a setting that is off and would settle an open claim, at the manifest."""
+    from dokimi.cli_output import finding
+    from dokimi.repos.l0.settings_note import applied_settings_note, open_settings_note
+
+    out = []
+    if applied := applied_settings_note(scan_config):
+        source = scan_config.get("source") if isinstance(scan_config, dict) else None  # a dict, as the note was made
+        out.append(finding("info", "settings", applied, source if isinstance(source, str) else manifest))
+    if hint := open_settings_note(scan_config):
+        out.append(finding("info", "settings-hint", hint, manifest))
+    return out
+
+
+def _settled_by(entry: dict) -> tuple[object, object]:
+    """The setting and rule that settle a redundant entry: its ``settled_by``, else (a report that has only the
+    ``gitignore`` field) ``gitignored`` and that rule."""
+    by = entry.get("settled_by")
+    if isinstance(by, dict) and isinstance(by.get("setting"), str):
+        return by["setting"], by.get("rule")
+    return "gitignored", entry.get("gitignore")
 
 
 def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
@@ -255,7 +422,10 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
     Every scan warning is a `warn` finding `scan-warning` of one more subject, last, named by the manifest `id`: it exists
     only when it has a finding, guidance file or not, and each finding is at the file its warning is about.
     The docs the guidance names and the scan does not read are an `info` finding `referenced-unscanned` of that subject,
-    at the manifest, whose `guidance.also_scan` would list them.
+    at the manifest, whose `guidance.also_scan` would list them. A `scan.toml` setting that is off and would settle
+    an unresolved claim is an `info` finding `settings-hint` of that subject, at the manifest. The settings the scan
+    applied are an `info` finding `settings` of that subject, at `scan_config.source` (the manifest when no file was read),
+    for every payload with a `scan_config` dict.
     `manifest_source` are the tree paths a `--manifest-file` was read from (none when it lies outside the tree); None
     takes `repo.manifest` of the payload. `tree_files` are the paths a `<file>: <why>` warning may name besides the guidance files.
     An `[[ignore]]` entry that is unused or redundant is an `info` finding of that subject, at its line of
@@ -291,6 +461,7 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
               for w in payload.get("warnings") or []]
     if note := unscanned_note(payload):
         warned.append(finding("info", "referenced-unscanned", note, manifest))
+    warned.extend(_settings_findings(payload.get("scan_config"), manifest))
     warned.extend(_ignore_findings(payload.get("scan_config")))
     return [{"subject": f, "verdict": verdict, "findings": by_file.get(f, [])} for f in names] + (
         [{"subject": str((payload.get("repo") or {}).get("id") or "repository"), "verdict": verdict,

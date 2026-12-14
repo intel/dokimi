@@ -16,7 +16,7 @@ Usage:
     from dokimi.eval.ragas_eval import RagasEvaluator
 
     evaluator = RagasEvaluator()   # the default judge (dokimi.defaults)
-    results = evaluator.evaluate(answers)   # answers from Answerer.generate_answers()
+    results = evaluator.evaluate(answers)   # the records of an answers.v1 file
     print(results.summary)
 """
 
@@ -70,7 +70,7 @@ def _import_ragas_runtime():
 class RagasEvaluator:
     """Compute RAGAS meta-evaluation metrics on answer pairs.
 
-    Wraps the ragas library to score answers produced by Answerer.
+    Wraps the ragas library to score the answers of an answers.v1 file.
     Works with the existing answer format — no pipeline changes needed.
 
     Attributes:
@@ -125,7 +125,7 @@ class RagasEvaluator:
         """Run RAGAS evaluation on a list of answer pairs.
 
         Args:
-            answers:               Output from Answerer.generate_answers().
+            answers:               The records of an answers.v1 file.
             include_without_docs:  Also score without_docs answers on answer_relevancy.
 
         Returns:

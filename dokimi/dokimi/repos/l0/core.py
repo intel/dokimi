@@ -28,7 +28,7 @@ from .dependencies import PYPROJECT, declared, found_in, note_of, recorded
 from .generated import GENERATES_IT
 from .gitignore import IGNORES_IT, GitIgnore, Rule, literal_dir, rule_of
 from .held import held_dirs
-from .identifier_claims import check_identifier, check_suffix_pair
+from .identifier_claims import call_head, check_identifier, check_suffix_pair
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
 from .own_files import corpus_words, is_own_file, lexical
 from .rule_links import loaded_text, rule_link_targets
@@ -37,7 +37,7 @@ from .rule_links import loaded_text, rule_link_targets
 DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")
 ROOT_FILES = frozenset({
     *MAKEFILE_NAMES, "CMakeLists.txt", "MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel",
-    "BUILD", "BUILD.bazel", ".bazelrc", ".bazelversion", *PYTHON_MANIFESTS,
+    "BUILD", "BUILD.bazel", "meson.build", "meson.options", ".bazelrc", ".bazelversion", *PYTHON_MANIFESTS,
     "conftest.py", "pytest.ini", "tox.ini", "requirements.txt", ".pre-commit-config.yaml", ".clang-format",
     ".editorconfig", ".gitignore", "Dockerfile",
 })
@@ -251,13 +251,13 @@ class Scan:
         link = self.own_link(url)
         return link[0] if link else None
 
-    def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "") -> None:
+    def add(self, file: str, line: int, kind: str, claim: str, status: str, why: str, ctx: str = "", reaches: str = "") -> None:
         mixed = braces.MIXED in why
         dep = None if mixed else recorded(self.cached("dependencied", dict), status, why)  # the dependency `_unplaced` found for this reason
         if dep:
             why = f"{why}; {note_of(dep)}"
         ignored, built = ("" if mixed else rule_of(self.cached(k, dict), why, m) for k, m in (("gitignored", IGNORES_IT), ("generated", GENERATES_IT)))
-        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), ignored, built, dep))
+        self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), ignored, built, dep, reaches))
 
     def _explanation(self, status: str, why: str) -> frozenset[str]:
         """What explains an ``unresolved`` reason: ``dependency``, or ``gitignore`` and ``generated`` (each that applies); empty when nothing does."""
@@ -555,7 +555,7 @@ class Scan:
             else:
                 more = f"; none of the {splits} splits of ref and path is in the tree" if splits > 1 and not found else ""
                 why = f"resolves to {path}" if found else f"{path} does not exist"
-                self.add(file, line, "link", target, "ok" if found else "fail", why + more, ctx)
+                self.add(file, line, "link", target, "ok" if found else "fail", why + more, ctx, reaches=path)
 
     def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None) -> None:
         from . import adapters
@@ -564,7 +564,7 @@ class Scan:
             self.check_command(file, line, span, ctx)
             self._cd, self._cd_stack = None, []
             return
-        if "//" in span and adapters.label_claims(self, file, line, span):
+        if "//" in span and adapters.label_claims(self, file, line, span) and call_head(span) == span:
             return
         if check_suffix_pair(self, self._is_dir, ancestors(file) if self._cd is None else self._cd, file, line, span, ctx):
             return
@@ -658,21 +658,21 @@ class Scan:
         for n, target, ctx in pieces.links:
             self.check_link(file, n, target, ctx)
         under = bare_names.list_dirs(self, pieces, ancestors(file))
-        for n, span, ctx in pieces.spans:
-            self.check_span(file, n, span, ctx, under.get(n))
+        for i, (n, span, ctx) in enumerate(pieces.spans):
+            self.check_span(file, n, span, ctx, under.get(i))
         for fence in pieces.fences:
             self.check_fence(file, fence)
         versions.check(self, file, pieces)
 
 
 def ancestors(file: str) -> list[str]:
-    """The root, then the directory of ``file`` and each directory above it: where a relative path in it is tried."""
-    bases = [""]
+    """The directory of ``file``, each directory above it, then the root (nearest first): where a relative path in it is tried."""
+    bases = []
     d = posixpath.dirname(file)
     while d:
         bases.append(d)
         d = posixpath.dirname(d)
-    return bases
+    return [*bases, ""]
 
 
 def _heredoc_tag(text: str) -> tuple[str, bool]:

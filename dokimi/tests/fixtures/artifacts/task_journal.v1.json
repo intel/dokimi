@@ -1,0 +1,30 @@
+{
+  "schema_version": "task_journal.v1",
+  "run_id": "20261209T233826Z-f745956b",
+  "dokimi_version": "0.2.0",
+  "dokimi_commit": "46003e6fb18358eac8f2a591d0fbc981a0a08e5a",
+  "kind": "plan",
+  "data": {
+    "version": "0.2.0",
+    "commit": "46003e6fb18358eac8f2a591d0fbc981a0a08e5a",
+    "routing": {
+      "AWS_REGION": "us-east-2",
+      "CLAUDE_CODE_USE_BEDROCK": "1"
+    },
+    "tasks": {
+      "grade": {
+        "image": "sha256:2d7c046d5c7337217e4a2d45f6d2c2cee916c6a4701f40119a3f035e4f3b16c5",
+        "task": "14ee93f41fe27d983afeaa2aecfaf5fd07167b3495d4cbdea3e0fb401fc1ec1a",
+        "verifier": "2916e35a0dd39171a61ab162c4b395b882dbb1f3a4677a58bd47cf92b3111908"
+      }
+    },
+    "harnesses": {
+      "docker-oracle": null,
+      "docker-null": null
+    },
+    "model": null,
+    "network": [],
+    "repeats": 1,
+    "baseline_harness": null
+  }
+}

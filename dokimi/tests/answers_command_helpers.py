@@ -21,7 +21,7 @@ from dokimi.orchestrator import arm_answering  # noqa: F401 - the import is the 
 def _args(**overrides) -> argparse.Namespace:
     base = dict(product="Lib", questions="q.json", top_k=None, model="gpt-x", provider="openai",
                 rerank_threshold=0.5, debug_retrieval=False, max_tokens=100, concurrency=1,
-                output=None, run_id=None, doc_source="context7", context7_id=None)
+                output=None, run_id=None, out_dir=None, doc_source="context7", context7_id=None)
     base.update(overrides)
     return argparse.Namespace(**base)
 

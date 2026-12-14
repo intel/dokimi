@@ -196,7 +196,8 @@ REPO=uxlfoundation/oneTBB
 dokimi eval personas discover --product $PRODUCT --repo $REPO --count 5 && \
 dokimi eval personas validate --file personas/$PRODUCT.json && \
 dokimi eval questions generate --product $PRODUCT --personas personas/$PRODUCT.json --validate && \
-dokimi answers generate --product $PRODUCT --questions questions/$PRODUCT.json --model gpt-6.1-sol && \
+dokimi answers generate --product $PRODUCT --questions questions/$PRODUCT.json --model gpt-6.1-sol \
+  --out answers/$PRODUCT.json && \
 dokimi eval score pointwise --product $PRODUCT --answers answers/$PRODUCT.json --judge anthropic/claude-sonnet-5-5 && \
 dokimi report generate --product $PRODUCT --eval eval/$PRODUCT.json --questions questions/$PRODUCT.json --out reports/$PRODUCT.md
 ```
@@ -268,6 +269,8 @@ failed check.
 
 The codes are the names `EXIT_USAGE`, `EXIT_FAILURE`, `EXIT_INCONCLUSIVE`, `EXIT_INVALID` and `EXIT_INFRA` in
 `dokimi/exit_codes.py`, and the commands exit with those names; that module and this table list the same codes.
+
+`repo run --json` prints one `cli_output.v1` document on stdout instead of the summary line: the batch summary under `data`, the batch directory under `artifacts.batch_dir`, and a verdict from the exit code (`pass` for 0, `inconclusive` for 3, `fail` for 1, `infra_error` for 5, `invalid` when the batch never started). Its own lines go to stderr. Each cell's grade stays in that cell's `result.json`.
 
 A command that validates its input and then runs exits 2 for the first and 1
 for the second. Not every command follows this yet: `repo run` and

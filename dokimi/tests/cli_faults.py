@@ -43,6 +43,10 @@ FILLERS: dict[tuple[str, str], list[str]] = {
     ("scan choice", "--mode"): ["web"],
     ("scorecard build", "product"): ["Fixture"],
     ("scorecard build", "--profile"): ["wheel"],
+    ("skill propose", "--training"): ["training.json"],
+    ("skill propose", "--skillopt-python"): ["python"],
+    ("recheck", "id"): ["F-0123456789AB"],
+    ("recheck", "--dry-run"): [],
     ("tasks run", "--all"): [],
 }
 
@@ -89,6 +93,8 @@ GOOD_CONTENT: dict[tuple[str, str], str] = {
     ("memory rollback", "plan"): _DREAM_PLAN,
     ("memory usage", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
     ("scan review", "scan"): (Path(__file__).parent / "fixtures/artifacts/choice_scan.v1.json").read_text(encoding="utf-8"),
+    ("recheck", "--findings"): (Path(__file__).parent / "fixtures/artifacts/findings.v1.json").read_text(encoding="utf-8"),
+    ("scorecard findings", "observations"): '{"product":"fixture","profile":"wheel","component":null,"findings":[]}',
     ("scan choice", "--answer-key"): (Path(__file__).parent / "fixtures/artifacts/answer_key.v1.json").read_text(encoding="utf-8"),
     ("release check", "spec"): '{"schema_version":"release_check_spec.v1","product":"fixture","profile":"wheel"}',
     ("report eval", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',

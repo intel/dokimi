@@ -4,7 +4,7 @@
 """A ``--provider`` whose command builds the answerer or a generator offers what they take (#404).
 
 ``answers generate``, ``eval questions generate``, ``eval personas discover``, ``evaluate`` and
-``benchmark run|preflight|batch`` offered ``openai-codex``, which ``Answerer``,
+``benchmark run|preflight|batch`` offered ``openai-codex``, which the answerer,
 ``QuestionGenerator`` and ``PersonaGenerator`` refuse: the run stopped on a traceback, after
 ``evaluate`` had made its output directories, and ``benchmark preflight`` passed a plan that
 ``benchmark run`` refuses. The other ``--provider`` flags call :mod:`dokimi.llm` directly, which
@@ -36,7 +36,7 @@ LLM_FLAGS = [
     "delivery scan",
     "eval questions analyze", "eval questions review", "eval score panel", "arms run",
     "arms matrix-run", "subjects run", "content novelty analyze", "content novelty atoms",
-    "content novelty probe", "content shorten", "skill routing", "skill sensitivity", "catalog routing", "catalog novelty",
+    "content novelty probe", "skill propose", "content shorten", "skill routing", "skill sensitivity", "catalog routing", "catalog novelty",
     "tools preference", "eval triggers generate", "memory dream", "memory recall",
 ]
 

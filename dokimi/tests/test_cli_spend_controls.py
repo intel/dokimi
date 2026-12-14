@@ -23,11 +23,12 @@ assert _spec and _spec.loader
 scs = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(scs)
 
-# Paid leaves with no cap flag yet: the cost is not metered per invocation.
-# Delivery scan records usage after each paid call.
+# Delivery scan records each call. Skill proposal searches have a --max-evals threshold
+# and a --max-proposals limit. Holdout evaluation adds answer and judge calls.
 UNCAPPED = frozenset(
     """
 agent run
+recheck
 answers generate
 arms matrix-run
 arms run
@@ -37,8 +38,6 @@ catalog trigger-probe
 delivery scan
 eval questions generate
 eval redteam
-eval score checklist
-eval score pairwise
 eval score panel
 eval score ragas
 eval score reference
@@ -47,6 +46,7 @@ explore run
 repo reach
 repo skill-reach
 scan choice
+skill propose
 subjects run
 tasks run
 """.split("\n")

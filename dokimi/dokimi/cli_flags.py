@@ -130,6 +130,20 @@ CONCEPTS: tuple[Concept, ...] = (
         ),
     ),
     Concept(
+        name="findings",
+        help="AI-Ready findings, their history and a targeted re-test",
+        canonical=(
+            Flag("--findings", "PATH", "path"),
+            Flag("--evidence", "PATH", "path"),
+            Flag("--release-spec", "PATH", "path"),
+            Flag("--previous", "PATH", "path"),
+            Flag("--issue-drafts", kind="flag"),
+            Flag("--publish", kind="flag"),
+            Flag("--cwd", "DIR", "path"),
+            Flag("--pass-env", "NAME", repeatable=True),
+        ),
+    ),
+    Concept(
         name="role_models",
         help="the model a role runs on: judge, extractor, escalation, fill, RAGAS",
         canonical=(
@@ -489,7 +503,8 @@ class JoinedValues(argparse.Action):
         setattr(namespace, self.dest, values if prior is None else f"{prior},{values}")
 
 
-def add(parser: argparse.ArgumentParser, concept: str, *args: str, **kwargs: object) -> argparse.Action:
+def add(parser: argparse.ArgumentParser | argparse._MutuallyExclusiveGroup, concept: str,
+        *args: str, **kwargs: object) -> argparse.Action:
     """Add a flag of ``concept`` to ``parser``. Every option string must be a canonical spelling of it."""
     spellings = {flag.spelling for c in CONCEPTS if c.name == concept for flag in c.canonical}
     if not spellings:
@@ -515,6 +530,16 @@ class FlagMove:
     prefix: str = ""
     split: str = ""  # a value that held several items (``--judges a,b``) becomes one ``new`` per item
 
+    def rewrite(self, tokens: list[str], index: int, equals: str, value: str) -> tuple[list[str], int]:
+        """Rewrite a single-value flag, consuming its next token when a prefix requires it."""
+        if not self.prefix:
+            return [self.new if "=" in self.new else f"{self.new}{equals}{value}"], index + 1
+        if equals:
+            return [f"{self.new}={self.prefix}{value}"], index + 1
+        if index + 1 < len(tokens) and not tokens[index + 1].startswith("-"):
+            return [self.new, self.prefix + tokens[index + 1]], index + 2
+        return [self.new, self.prefix], index + 1
+
 
 @dataclass(frozen=True)
 class FlagJoin:
@@ -539,7 +564,7 @@ MODEL_MOVED_LEAVES: tuple[tuple[str, ...], ...] = (
     ("eval", "questions", "generate"), ("eval", "questions", "review"),
     ("eval", "score", "panel"), ("eval", "triggers", "generate"), ("evaluate",),
     ("content", "novelty", "analyze"), ("content", "novelty", "atoms"), ("content", "novelty", "probe"),
-    ("skill", "routing"), ("content", "shorten"), ("skill", "sensitivity"),
+    ("skill", "propose"), ("skill", "routing"), ("content", "shorten"), ("skill", "sensitivity"),
     ("subjects", "run"), ("tools", "preference"), ("memory", "dream"), ("memory", "recall"),
 )
 
@@ -551,7 +576,7 @@ JUDGE_MOVED_LEAVES: tuple[tuple[str, ...], ...] = (
     ("eval", "judge", "validate"), ("eval", "judge", "wording"),
     ("eval", "score", "checklist"), ("eval", "score", "pairwise"),
     ("eval", "score", "pointwise"), ("eval", "score", "reference"),
-    ("evaluate",),
+    ("evaluate",), ("skill", "propose"),
 )
 
 
@@ -617,14 +642,14 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     FlagMove("--view-format", "--format", leaves=(("content", "novelty", "analyze"),)),
     # `--out` names a file everywhere else, so the directory leaves move on their own.
     FlagMove("--out", "--out-dir", leaves=OUT_AS_DIR_LEAVES),
-    # Tokens concept (F1b): `--max-tokens` was retrieval on four leaves and the output ceiling on eleven.
+    # Tokens concept (F1b): `--max-tokens` maps to retrieval or output based on the leaf.
     FlagMove("--max-tokens", "--retrieval-tokens", leaves=(
         ("answers", "generate"), ("benchmark", "run"), ("benchmark", "preflight"), ("benchmark", "batch"),
     )),
     FlagMove("--max-tokens", "--max-output-tokens", leaves=(
         ("arms", "run"), ("arms", "matrix-run"), ("subjects", "run"), ("tools", "preference"),
         ("content", "novelty", "analyze"), ("content", "novelty", "atoms"),
-        ("content", "novelty", "probe"), ("content", "shorten"),
+        ("content", "novelty", "probe"), ("skill", "propose"), ("content", "shorten"),
         ("skill", "routing"), ("skill", "sensitivity"), ("catalog", "routing"), ("catalog", "novelty"),
     )),
     FlagMove("--budgets", "--token-budgets", leaves=(

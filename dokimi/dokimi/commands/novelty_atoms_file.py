@@ -171,7 +171,8 @@ def _verdicts_hint(oracle, cache_dir, stop) -> str:
     return "no retention call had been paid for yet"
 
 
-def score_candidates(args: argparse.Namespace, spans: list, atoms: list, scored: list):
+def score_candidates(args: argparse.Namespace, spans: list, atoms: list, scored: list,
+                     *, clients: list | None = None):
     """The shortening candidates scored by a retention oracle, and that oracle.
 
     A stop at ``--max-usd`` exits with a message that says no candidate table and no ``--out``
@@ -186,6 +187,8 @@ def score_candidates(args: argparse.Namespace, spans: list, atoms: list, scored:
     cache_dir = usable_cache_dir(args.cache_dir)
     client = cost.client(args.extract_model or args.model, args.extract_provider or args.provider, "oracle", args) \
         if not args.lexical_only else None
+    if client is not None and clients is not None:  # the run's calls, for the document's cost (#94 F2)
+        clients.append(client)
     oracle = RetentionOracle(client=client, cache_dir=cache_dir)
     try:
         candidates = build_candidates(spans, atoms, oracle=oracle, budgets=tuple(args.budgets),

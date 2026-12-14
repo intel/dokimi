@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 
 import pytest
+from task_cli_helpers import _harbor
 
 from dokimi.harnesses import load_task
 from dokimi.harnesses.docker_solver import (
@@ -71,17 +72,6 @@ def _task_md(root: Path, name: str = "sb-task", text: str = _TASK_MD) -> Path:
     (task / "oracle" / "solve.sh").write_text("#!/bin/bash\n", encoding="utf-8")
     (task / "verifier" / "test.sh").write_text("#!/bin/bash\n", encoding="utf-8")
     (task / "task.md").write_text(text, encoding="utf-8")
-    return task
-
-
-def _harbor(root: Path, name: str = "hb-task") -> Path:
-    task = root / name
-    for sub in ("environment", "solution", "tests"):
-        (task / sub).mkdir(parents=True)
-    (task / "instruction.md").write_text("Fix it.", encoding="utf-8")
-    (task / "task.toml").write_text(
-        '[metadata]\ntags = ["onedal"]\n\n[environment]\nworkdir = "/app"\n', encoding="utf-8"
-    )
     return task
 
 

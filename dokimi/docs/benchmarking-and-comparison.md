@@ -837,7 +837,10 @@ pays off mainly for the `baseline` arm, which is identical across treatment runs
 and for re-running a pipeline after changing only the reporting code. The judge
 is covered on every provider. A judge call the cache replays was not paid for by
 this run: `judge_metrics` counts it in `replayed_calls` and adds no tokens and no
-`cost_usd` for it.
+`cost_usd` for it. The per-arm `cost_summary` records replayed answer calls at
+zero cost. Its token and cache-hit totals retain the replayed answers' measured
+usage for comparisons, and `paid_tokens` gives the current run's tokens when a
+replay occurred.
 
 A request can also carry a **draw** index, for when a caller wants a second,
 independent sample of the same prompt: the judge's retry after an unparseable
@@ -1020,12 +1023,17 @@ An artifact of a registered run kind carries the run's envelope right after its
 - `DOKIMI_RUN_ID` gives several commands one id, for example the steps of a CI job. It is 1-128
   letters, digits, `.`, `_` or `-` and starts with a letter or a digit, so it can name a
   directory. Any other value exits 2 before a command runs (`--help` and `--version` still work).
+  A command that writes a run directory (`evaluate`, `benchmark run|batch`, `subjects run`)
+  names it by the run id, and a run never writes into another run's directory: with one shared
+  id, the second such step exits 2 unless it is given a directory of its own (`--name NAME`, or
+  `--out-dir` where that is the run directory; [run-directories.md](run-directories.md)).
   A dokimi process started by another (`scripts/reach_conformance.py` runs `repo reach` per
   fixture) makes its own id unless `DOKIMI_RUN_ID` is set; that script passes it through.
 - A file saved again records the process that saved it, and so does an artifact built from a
   loaded one (`repo reach --from`).
-- The `--name` flag of `answers generate`, `eval score pointwise` and `report eval` names the
-  output directory only; the envelope's `run_id` is the process's. The `run_id` of each
+- The `--name` flag of `eval score pointwise` and `report eval` names the
+  output directory only; the envelope's `run_id` is the process's. That of `answers generate` names its
+  [run directory](run-directories.md), and `run.json` records it as the run's `name`. The `run_id` of each
   `effective_instructions` receipt is that receipt's own, not the envelope.
 - The input kinds carry no envelope: `questions`, `repo_ledger` and
   `need_graph` are what a run is given, and `cli_routes` describes the CLI. A question set is
