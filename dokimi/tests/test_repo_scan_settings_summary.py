@@ -33,10 +33,12 @@ def _summary(capsys, root: Path, files: dict[str, str]) -> tuple[dict, str]:
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(text, encoding="utf-8")
     args = cli_parser().parse_args(["repo", "scan", str(root), "--manifest", str(root / MANIFEST), "--json"])
+    code = 0
     try:
         args.func(args)
     except SystemExit as exc:
-        assert not exc.code
+        code = exc.code
+    assert not code
     out = capsys.readouterr().out
     scan = root.parent / f"{root.name}.json"
     scan.write_text(out, encoding="utf-8")
