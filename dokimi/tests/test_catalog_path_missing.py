@@ -736,14 +736,13 @@ def test_1089_a_definition_with_an_escaped_bracket_in_its_label_names_its_file(t
 
 def test_1092_unclosed_labels_after_thematic_breaks_are_read_in_linear_time():
     """#1092: an unclosed `[` after each `---` must not scan the rest of the paragraph for its `]`."""
-    import time
+    from functools import partial
 
     from dokimi.external.skill_markdown import link_pieces
+    from tests.growth_timing import GROWTH_LIMIT, growth
 
-    lines = ["---", "[x"] * 40000
-    started = time.monotonic()
-    assert link_pieces(lines) == ([], [])
-    assert time.monotonic() - started < 10  # timing-ok: 80,000 lines; a scan to the paragraph's end per `[` takes minutes
+    ratio, pieces = growth(lambda k: partial(link_pieces, ["---", "[x"] * k), 500)  # 1,000 and 16,000 lines
+    assert ratio < GROWTH_LIMIT and pieces == ([], [])
 
 
 def test_1092_labels_that_are_only_code_spans_are_different_keys(tmp_path):
