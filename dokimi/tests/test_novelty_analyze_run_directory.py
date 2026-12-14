@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import tarfile
 from pathlib import Path
@@ -205,6 +206,20 @@ def test_out_with_out_dir_gets_a_copy_and_the_json_document_names_both(skill, tm
     assert copy.read_bytes() == (tmp_path / "out" / "novelty.v1.json").read_bytes()
     assert _files(tmp_path / "copies") == ["novelty.json"]  # the sidecars stay in the run directory
     assert load_artifact("run", tmp_path / "out" / "run.json")["status"] == "complete"
+
+
+@pytest.mark.skipif(os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0,
+                    reason="a read-only file is still writable here")
+def test_a_read_only_out_file_the_check_lets_through_gets_the_copy(skill, tmp_path, monkeypatch):
+    """docs/run-directories.md: a --out that cannot be written is refused before the first call; a read-only
+    file in a writable directory can be (the copy replaces it, as tools preference's and repo scan's do)."""
+    _models(monkeypatch)
+    copy = tmp_path / "copies" / "novelty.json"
+    copy.parent.mkdir()
+    copy.write_text("old", encoding="utf-8")
+    copy.chmod(0o444)
+    _analyze(monkeypatch, "--out-dir", "out", "--out", "copies/novelty.json")
+    assert copy.read_bytes() == (tmp_path / "out" / "novelty.v1.json").read_bytes()
 
 
 @pytest.mark.parametrize(("argv", "message"), [

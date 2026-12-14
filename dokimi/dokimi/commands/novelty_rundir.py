@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -113,7 +112,7 @@ def analyze_in_run(args: argparse.Namespace, plan: dict, run_analysis: Callable[
             raise
         raise kept from None
     if args.out_json:
-        saved["copy"] = _copy(cast(Path, saved["novelty artifact"]), Path(args.out_json))
+        saved["copy"] = _copy(result.artifact, Path(args.out_json))
     return result, saved
 
 
@@ -130,11 +129,14 @@ def _record_arms(run, plan: dict, result) -> None:
                         detail=f"{answered} of {len(mine)} probes answered")
 
 
-def _copy(path: Path, dest: Path) -> Path:
-    """The --out copy of ``novelty.v1.json``, written once the run has ended; exit 2 when it cannot be."""
+def _copy(payload: dict, dest: Path) -> Path:
+    """The --out copy of ``novelty.v1.json``, written once the run has ended as tools preference and repo scan
+    write theirs (save_artifact: a whole file or none, a read-only one replaced, as check_artifact_output
+    lets through before the run); exit 2 when it cannot be."""
+    from dokimi.artifacts import save_artifact
+
     try:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, dest)
+        save_artifact("novelty", payload, dest)
     except OSError as exc:
         raise InputError(f"cannot write {dest}: {exc.strerror or exc}") from exc
     return dest
