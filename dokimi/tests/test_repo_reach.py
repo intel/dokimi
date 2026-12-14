@@ -30,8 +30,8 @@ from dokimi.repos.events import convert
 from dokimi.repos.transcript import OUTPUT_KEEP, OUTPUT_LIMIT, clip_output
 from dokimi.repos.harness_profile import ProfileError, load_profile, parse_profile
 from tests.pid_state import describe, wait_until_gone
-from tests.test_process import _fire_timeout_once_written, _gone_soon
-from tests.waiting import poll_until
+from tests.test_process import _gone_soon
+from tests.waiting import fire_timeout_once_written, poll_until
 from dokimi.repos.reach import (
     ReachError,
     SeededFile,
@@ -645,7 +645,7 @@ def test_an_answer_with_a_failed_exit_or_an_error_result_is_not_scored(tmp_path,
                                          ("orphan", "exit 0 (no answer)")])
 def test_reach_timeout_kills_the_harness_process_tree(tmp_path, monkeypatch, mode, error):
     if mode == "hang":  # the harness's timeout fires once it has written the helper's pid, not before
-        _fire_timeout_once_written(monkeypatch, tmp_path / "grandchild.pid", argv_has="-p")
+        fire_timeout_once_written(monkeypatch, tmp_path / "grandchild.pid", argv_has="-p")
     start = time.monotonic()
     # orphan: a slow start must not reach the timeout; a helper killed only at it fails both checks below
     payload = _reach(tmp_path, monkeypatch, mode=mode, kinds=("root",), timeout_s=1 if mode == "hang" else 9)

@@ -15,7 +15,7 @@ import pytest
 
 from dokimi import process, process_io
 from dokimi.process import TIMEOUT_RC, Env, FakeRunner, Limits, reply
-from tests.waiting import poll_until, wait_until
+from tests.waiting import fire_timeout_once_written, poll_until, wait_until
 
 PY = sys.executable
 INHERIT = Env.inherit()
@@ -60,24 +60,6 @@ def _gone_soon(pid: int, within: float = 30.0) -> bool:
 def _wait_for(path: Path, within: float = 60.0) -> str:
     return wait_until(lambda: path.is_file() and path.read_text(), within, what=f"{path} to be written",
                       interval=0.05)
-
-
-def _fire_timeout_once_written(monkeypatch, marker: Path, argv_has: str | None = None) -> list[float]:
-    """Make the timeout of `process.run` fire only once the child has written ``marker``, not at a
-    wall-clock time a starved host can pass before the child has started. Returns a list that holds
-    `time.monotonic()` of the firing once it happened, for a test to measure the grace from. With
-    ``argv_has``, only a call whose argv holds that word is gated; the others run as they would."""
-    real_collect, fired = process._collect, []
-
-    def collect_once_written(proc, pipes, deadline, job, term_grace=0.0):
-        if argv_has is not None and argv_has not in map(str, proc.args):
-            return real_collect(proc, pipes, deadline, job, term_grace)
-        _wait_for(marker, 120)
-        fired.append(time.monotonic())
-        return real_collect(proc, pipes, fired[0], job, term_grace)
-
-    monkeypatch.setattr(process, "_collect", collect_once_written)
-    return fired
 
 
 # ── exit, output, encoding ──────────────────────────────────────────────────
@@ -189,7 +171,7 @@ time.sleep(60)
 
 def test_timeout_kills_grandchildren_and_keeps_partial_output(tmp_path, monkeypatch):
     pid_file = tmp_path / "pid"
-    fired = _fire_timeout_once_written(monkeypatch, pid_file)  # after the prints: the partial output is there
+    fired = fire_timeout_once_written(monkeypatch, pid_file)  # after the prints: the partial output is there
     done = _py(_TREE, str(pid_file), timeout=1)
     assert time.monotonic() - fired[0] < process.DRAIN_GRACE_SEC + 3
     assert done.timed_out is True and done.returncode == TIMEOUT_RC and not done.ok
@@ -250,7 +232,7 @@ time.sleep(60)
 def test_term_grace_lets_the_group_clean_up_on_timeout(tmp_path, monkeypatch):
     """What the child prints while it handles the SIGTERM is kept: its output is still read."""
     up = tmp_path / "up"
-    fired = _fire_timeout_once_written(monkeypatch, up)
+    fired = fire_timeout_once_written(monkeypatch, up)
     done = _py(_TRAP_TERM, str(up), timeout=1, term_grace=10)
     assert time.monotonic() - fired[0] < 5  # it exited on SIGTERM, well inside the grace
     assert done.timed_out and done.returncode == TIMEOUT_RC
@@ -262,7 +244,7 @@ def test_term_grace_ends_in_sigkill_for_a_child_that_ignores_sigterm(tmp_path, m
     up = tmp_path / "up"
     code = ("import signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('up', flush=True); "
             "open(sys.argv[1], 'w').write('u'); time.sleep(60)")
-    fired = _fire_timeout_once_written(monkeypatch, up)
+    fired = fire_timeout_once_written(monkeypatch, up)
     done = _py(code, str(up), timeout=1, term_grace=1)
     elapsed = time.monotonic() - fired[0]
     assert 1 - 0.5 < elapsed < 1 + process.DRAIN_GRACE_SEC + 3
@@ -285,7 +267,7 @@ def test_term_grace_waits_for_the_whole_group_not_only_the_child(tmp_path, monke
             "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n"
             "open(sys.argv[3], 'w').write('u')\n"
             "time.sleep(60)\n")
-    fired = _fire_timeout_once_written(monkeypatch, up)
+    fired = fire_timeout_once_written(monkeypatch, up)
     done = _py(code, str(pid_file), str(got_term), str(up), timeout=1, term_grace=1.5)
     elapsed = time.monotonic() - fired[0]
     assert done.timed_out and 1.5 - 0.5 < elapsed < 1.5 + process.DRAIN_GRACE_SEC + 3
@@ -302,7 +284,7 @@ def test_term_grace_applies_when_the_output_closed_before_the_timeout(tmp_path, 
             "os.close(1); os.close(2)\n"
             "open(sys.argv[2], 'w').write('u')\n"
             "time.sleep(60)\n")
-    fired = _fire_timeout_once_written(monkeypatch, up)
+    fired = fire_timeout_once_written(monkeypatch, up)
     done = _py(code, str(marker), str(up), timeout=1, term_grace=10)
     assert done.timed_out and time.monotonic() - fired[0] < 5
     assert marker.read_text() == "t"
@@ -320,7 +302,7 @@ def test_term_grace_keeps_waiting_when_the_output_closes_during_the_cleanup(tmp_
             "signal.signal(signal.SIGTERM, bye)\n"
             "open(sys.argv[2], 'w').write('u')\n"
             "time.sleep(60)\n")
-    _fire_timeout_once_written(monkeypatch, up)
+    fire_timeout_once_written(monkeypatch, up)
     done = _py(code, str(marker), str(up), timeout=1, term_grace=10)
     assert done.timed_out and marker.read_text() == "cleaned"
 
@@ -378,7 +360,7 @@ def test_an_interrupt_during_the_grace_of_a_closed_output_sends_one_sigterm(tmp_
             "os.close(1); os.close(2)\n"
             "open(sys.argv[2], 'w').write('u')\n"
             "time.sleep(60)\n")
-    _fire_timeout_once_written(monkeypatch, up)
+    fire_timeout_once_written(monkeypatch, up)
     real_wait_group, calls = process._wait_group, []
 
     def wait_group(proc, until):
@@ -822,7 +804,7 @@ _IGNORE_TERM_CLOSED = ("import os, signal, sys, time\n"
 @_POSIX_ONLY
 def test_term_grace_is_honoured_then_killed_when_the_output_closed_first(tmp_path, monkeypatch):
     log = tmp_path / "term"
-    fired = _fire_timeout_once_written(monkeypatch, Path(str(log) + ".pid"))
+    fired = fire_timeout_once_written(monkeypatch, Path(str(log) + ".pid"))
     done = _py(_IGNORE_TERM_CLOSED, str(log), timeout=0.5, term_grace=1.5)
     elapsed = time.monotonic() - fired[0]
     assert done.timed_out and 1.5 - 0.3 < elapsed < 1.5 + 3
@@ -864,7 +846,7 @@ def test_an_interrupt_during_the_grace_sends_no_second_sigterm(tmp_path, monkeyp
             "signal.signal(signal.SIGTERM, term)\n"
             "open(sys.argv[2], 'w').write('u')\n"
             "time.sleep(60)\n")
-    fired = _fire_timeout_once_written(monkeypatch, up)
+    fired = fire_timeout_once_written(monkeypatch, up)
     real_wait_group = process._wait_group
     calls = []
 

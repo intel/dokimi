@@ -5,13 +5,16 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 from types import SimpleNamespace
 
 import pytest
 
+from dokimi import process
 from tests import waiting
-from tests.waiting import poll_until, wait_for_event, wait_until
+from tests.waiting import (fire_timeout_once_written, hold_the_clock_until, poll_until, wait_for_event,
+                           wait_until)
 
 
 def test_wait_until_returns_the_value_of_the_call_that_turned_truthy():
@@ -95,3 +98,31 @@ def test_wait_for_event_returns_at_once_for_a_set_event():
 def test_wait_for_event_fails_naming_what_it_waited_for_when_the_event_is_never_set():
     with pytest.raises(pytest.fail.Exception, match=r"waiting for the worker to start"):
         wait_for_event(threading.Event(), 0.01, what="the worker to start")
+
+
+_UP = "import pathlib, sys, time; print('up', flush=True); pathlib.Path(sys.argv[1]).write_text('u'); time.sleep(60)"
+
+
+def test_a_gated_timeout_fires_once_the_child_is_ready_and_only_for_the_gated_call(tmp_path, monkeypatch):
+    marker = tmp_path / "up"
+    fired = fire_timeout_once_written(monkeypatch, marker, argv_has="gated")
+    done = process.run([sys.executable, "-c", _UP, str(marker), "gated"], timeout=0.001, env=process.Env.inherit())
+    assert done.timed_out and done.stdout == "up\n" and len(fired) == 1  # 1 ms is over before python starts
+    other = process.run([sys.executable, "-c", _UP, str(tmp_path / "other")], timeout=0.001, env=process.Env.inherit())
+    assert other.timed_out and len(fired) == 1
+
+
+def test_a_held_clock_reads_the_pipes_until_the_child_is_ready(tmp_path, monkeypatch):
+    flooded = tmp_path / "flooded"
+    hold_the_clock_until(monkeypatch, flooded.exists, what="the flood")
+    code = ("import pathlib, sys, time; sys.stdout.write('x' * (1 << 20)); sys.stdout.flush(); "
+            "pathlib.Path(sys.argv[1]).write_text('f'); time.sleep(60)")  # 1 MiB: far more than a pipe holds
+    done = process.run([sys.executable, "-c", code, str(flooded)], timeout=0.001, env=process.Env.inherit(),
+                       capture_limit=None)
+    assert done.timed_out and done.stdout_bytes == b"x" * (1 << 20)
+
+
+def test_a_held_clock_fails_the_test_when_the_child_is_never_ready(monkeypatch):
+    hold_the_clock_until(monkeypatch, lambda: False, what="nothing", within=0)
+    with pytest.raises(pytest.fail.Exception, match=r"gave up after 0 s waiting for nothing"):
+        process.run([sys.executable, "-c", "import time; time.sleep(60)"], timeout=30, env=process.Env.inherit())
