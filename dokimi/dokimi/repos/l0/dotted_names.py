@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import re
 from typing import TYPE_CHECKING
 
 from .dependencies import PYPROJECT, declared, normalize
@@ -14,7 +13,6 @@ from .identifier_claims import call_head, identifier_verdict
 if TYPE_CHECKING:
     from .core import Scan
 
-_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def _walk(scan: Scan, segs: list[str]) -> tuple[int, str, str | None]:
@@ -48,7 +46,7 @@ def check(scan: Scan, file: str, line: int, span: str, ctx: str) -> bool:
     """
     claim = call_head(span)
     segs = claim.split(".")
-    if len(segs) < 2 or not all(_NAME.match(s) for s in segs):
+    if len(segs) < 2 or not all(s.isidentifier() for s in segs):
         return False
     first = segs[0]
     if not (scan.is_file(f"{first}/__init__.py") or scan.is_file(f"{first}.py")):

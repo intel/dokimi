@@ -215,7 +215,7 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
         if framework and _settle_name(claim, status, stems):
             continue
         if framework and config.identifiers == "unresolved" and claim.get("kind") == "identifier" and status == "fail" \
-                and NOT_FOUND in str(claim.get("why")):
+                and NOT_FOUND in str(claim.get("why")) and "." not in str(claim.get("claim")):  # a dotted name starts at the tree's own package
             claim["status"] = "unresolved_identifier"
             claim["why"] = (f"{claim['why']}; a bare name may be external (an API, a sibling package, a builtin), "
                             f"so it does not fail unless {where} sets identifiers = \"fail\"")
@@ -258,8 +258,9 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
 
 def _settle_name(claim: dict[str, Any], status: str, stems: dict[str, str]) -> bool:
     """Make a bare identifier claim that is not ``ok`` ``ok_stem`` (it names a tracked file) or ``ok_builtin``; whether it did."""
-    if claim.get("kind") != "identifier" or status.startswith("ok"):
-        return False
+    if claim.get("kind") != "identifier" or status.startswith("ok") or "." in str(claim.get("claim")):
+        # a dotted name is no bare name: a file stem or a builtin does not settle `pkg.gone.name`
+        return False  # mutation-ok[return-none]: the one caller only tests the result for truth, so None reads as False
     if stem := stems.get(str(claim.get("claim"))):
         claim["status"], claim["why"] = "ok_stem", f"`{claim['claim']}` names {stem} (no extension)"
         return True

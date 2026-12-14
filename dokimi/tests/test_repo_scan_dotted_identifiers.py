@@ -175,6 +175,26 @@ def test_a_tree_package_of_a_dependency_name_is_judged_as_the_tree_has_it(tmp_pa
     assert _verdicts(tmp_path, capsys, files, "- `numpy.is_patched` reports it.\n") == [(1, "numpy.is_patched", "fail")]
 
 
+@pytest.mark.parametrize(("span", "status"), [("pkg.gone.is_patched", "fail"), ("numpy.random.default_rng", "unresolved")])
+def test_a_file_named_as_a_dotted_name_does_not_settle_it(tmp_path, capsys, span, status):
+    files = {**NUMPY, "pkg/__init__.py": "", f"examples/{span}.json": "{}\n"}
+    assert _verdicts(tmp_path, capsys, files, f"- `{span}` reports it.\n") == [(1, span, status)]
+
+
+def test_a_renamed_dotted_name_fails_under_the_default_identifier_setting_and_a_bare_one_does_not(tmp_path, capsys):
+    files = {"pkg/__init__.py": RENAMED, ".dokimi/scan.toml": ""}
+    code, data = _report(tmp_path, capsys, files, "- `pkg.is_patched` and `is_patched` differ.\n", "--fail-on", "fail")
+    assert [(c["claim"], c["status"]) for c in data["claims"] if c["kind"] == "identifier"] == [
+        ("pkg.is_patched", "fail"), ("is_patched", "unresolved_identifier")]
+    assert code != 0 and data["scan_config"]["identifiers_demoted"] == 1
+
+
+def test_a_dotted_name_with_a_non_ascii_segment_is_a_claim(tmp_path, capsys):
+    files = {"pkg/__init__.py": "def café_name_v2():\n    pass\n"}
+    assert _verdicts(tmp_path, capsys, files, "- `pkg.café_name` and `pkg.café_name_v2` differ.\n") == [
+        (1, "pkg.café_name", "fail"), (1, "pkg.café_name_v2", "ok")]
+
+
 def test_a_directory_of_a_dependency_name_that_is_no_package_gives_no_claim(tmp_path, capsys):
     files = {**NUMPY, "numpy/data.txt": "x\n"}
     assert _verdicts(tmp_path, capsys, files, "- `numpy.random.default_rng` draws.\n") == []
