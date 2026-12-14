@@ -177,7 +177,8 @@ def _commands(code: str, out: list[tuple[int, ...]], i: int, stop: str, scan: Sh
     echo: list[tuple[int, int]] | None = None  # the text pieces of the echo or printf being read
     while i < len(code) and code[i] not in CODE_BOUNDARIES and not (code[i] == stop and depth == 0):
         c = code[i]
-        match = ECHO_COMMAND.match(code, i) if start and echo is None else None
+        blank = c in " \t"  # the match at the run's first non-blank ends where one from a blank would: blanks are not tried
+        match = ECHO_COMMAND.match(code, i) if start and echo is None and not blank else None
         if match:
             echo, start, i = [], False, match.end()
         elif c in "'\"" and (quoted := _quoted(code, i, scan, level))[0] >= 0:
