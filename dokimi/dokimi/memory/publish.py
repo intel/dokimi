@@ -55,6 +55,23 @@ def _tree(path: Path) -> dict[str, FileState]:
     return tree
 
 
+def _relocate(stage: Path, source: Notes, target: Notes) -> Notes:
+    """Move unchanged notes between the active store and its archive on the staged copy."""
+    staged = source.copy()
+    added = target.keys() - source.keys()
+    for old in source.keys() - target.keys():
+        topic = old.removeprefix("archive/")
+        if "/" in topic:
+            continue
+        new = f"archive/{topic}" if old == topic else topic
+        if new in added and source[old] == target[new]:
+            destination = stage / new
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            (stage / old).rename(destination)
+            staged[new] = staged.pop(old)
+    return staged
+
+
 def _rewrite(stage: Path, source: Notes, target: Notes) -> None:
     for name in source.keys() - target.keys():
         (stage / name).unlink()
@@ -119,7 +136,7 @@ def publish(directory: str, source: Notes, target: Notes) -> bool:
         shutil.copytree(live, stage, symlinks=True)
         if _tree(stage) != captured:
             raise PublishConflict("staged copy could not preserve the live directory's files and ownership")
-        _rewrite(stage, source, target)
+        _rewrite(stage, _relocate(stage, source, target), target)
         _install(live, stage, original, captured)
         installed = True
         return True

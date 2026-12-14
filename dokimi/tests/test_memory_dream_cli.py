@@ -396,6 +396,19 @@ _POSIX_USER = pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="n
 
 
 @_POSIX_USER
+def test_archive_and_rollback_preserve_moved_note_permissions(sample, tmp_path, monkeypatch):
+    current, _, _ = sample
+    (current / "router.md").chmod(0o664)
+    _reply(monkeypatch, OPERATIONS)
+    plan = tmp_path / "plan.json"
+    _dream(current, plan)
+    _cli("apply", current, plan)
+    assert (current / "archive" / "router.md").stat().st_mode & 0o777 == 0o664
+    _cli("rollback", current, plan)
+    assert (current / "router.md").stat().st_mode & 0o777 == 0o664
+
+
+@_POSIX_USER
 @pytest.mark.parametrize("locked", [".", "archive"])
 def test_failed_apply_does_not_block_the_next_apply(sample, tmp_path, monkeypatch, locked):
     current, _, _ = sample

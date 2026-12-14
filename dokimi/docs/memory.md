@@ -287,8 +287,10 @@ If the process is interrupted between directory renames, the old directory
 is available under `.<directory>.dokimi-dream/original` next to the live
 directory. Inspect those directories with writers stopped before restoring
 the original or cleaning up the transaction. Apply stops if the staged copy
-cannot preserve the current files, modes, ownership and group. A failed
-apply that left the live directory in place removes its staged copy.
+cannot preserve the current files, modes, ownership and group. A note moved
+to the archive keeps its mode through apply and rollback. An empty archive
+directory can remain after rollback. A failed apply that left the live
+directory in place removes its staged copy.
 
 A scheduler such as cron can run the following command once per day. Use
 absolute paths for the memory directory, saved baseline and proposal directory
