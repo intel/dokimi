@@ -229,10 +229,16 @@ def test_tasks_plan_pins_the_skill_a_harness_names(cwd):
                           network=(), reason="--tasks")
         return plan["subjects"][0]["fingerprint"]
 
-    before = fingerprint("docker-claude-skill:./skill")
-    assert fingerprint("docker-claude-skill:./skill") == before
+    (cwd / "skill" / "scripts").mkdir()
+    (cwd / "skill" / "scripts" / "h.py").write_text("print(1)\n", encoding="utf-8")
+    forms = ("docker-claude-skill:./skill", "docker-claude-skill:./skill/SKILL.md")
+    before = [fingerprint(h) for h in forms]
+    assert [fingerprint(h) for h in forms] == before
     (cwd / "skill" / "SKILL.md").write_text("Another way.", encoding="utf-8")
-    assert fingerprint("docker-claude-skill:./skill") != before
+    edited = [fingerprint(h) for h in forms]
+    assert all(a != b for a, b in zip(edited, before, strict=True))
+    (cwd / "skill" / "scripts" / "h.py").write_text("print(2)\n", encoding="utf-8")  # the SKILL.md form too
+    assert all(a != b for a, b in zip((fingerprint(h) for h in forms), edited, strict=True))
     codex = fingerprint("codex")
     (cwd / "codex").mkdir()  # a harness id that names no skill is its text alone, whatever cwd holds
     (cwd / "codex" / "notes.txt").write_text("stray", encoding="utf-8")
@@ -240,15 +246,17 @@ def test_tasks_plan_pins_the_skill_a_harness_names(cwd):
 
 
 @pytest.mark.parametrize(("harness", "refs"), [
-    ("docker-probe:skill", ["skill"]), ("benchflow-skill:claude-agent-acp:skills", ["skills"]),
+    ("docker-probe:skill", ["skill"]), ("docker-claude-skill:skill/SKILL.md", ["skill"]), ("benchflow-skill:claude-agent-acp:skills", ["skills"]),
     ("benchflow-selfgen:claude-agent-acp:creator", ["creator"]), ("benchflow-skill:claude-agent-acp", []),
-    ("docker-claude-skill:missing", []), ("codex", []),
+    ("docker-claude-skill:missing", []), ("docker-claude-skill:skill/other.md", []), ("codex", []),
 ])
 def test_harness_content_refs_name_the_directories_a_harness_runs_with(cwd, harness, refs):
     from dokimi.harnesses.registry import content_refs
 
     (cwd / "skill").mkdir()
-    assert content_refs(harness) == refs
+    (cwd / "skill" / "SKILL.md").write_text("One way.", encoding="utf-8")
+    (cwd / "skill" / "other.md").write_text("Not a skill.", encoding="utf-8")  # the harness refuses it
+    assert [Path(ref).absolute().relative_to(cwd).as_posix() for ref in content_refs(harness)] == refs
 
 
 def test_tasks_run_the_plan_pins_the_tasks_content(tasks_root, cwd, monkeypatch):
