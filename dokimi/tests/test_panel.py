@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -248,7 +247,7 @@ def test_verdict_to_dict_structure():
 # ── evaluate_answers end-to-end ───────────────────────────────────────────────
 
 def _fake_answers(n=2):
-    """Answer records in the shape ``Answerer`` writes (validated as answers.v1)."""
+    """Answer records in the shape answers.v1 holds (validated)."""
     answers = [
         {
             "question_id": f"q{i}",
@@ -269,37 +268,23 @@ def _fake_answers(n=2):
     return answers
 
 
-def _real_answerer_output(tmp_path):
-    """An answers.v1 artifact written by the real ``Answerer`` (LLM and MCP mocked)."""
-    from dokimi.eval.answerer import Answerer
-    from dokimi.eval.reranker import SimpleReranker
+def _answers_generate_output(tmp_path, monkeypatch):
+    """An answers.v1 artifact written by the real ``answers generate`` (LLM and doc source faked)."""
+    from dokimi.commands import answers
+    from tests.answers_command_helpers import _args, _stub_generate
 
-    mcp = MagicMock()
-    mcp.get_library_docs.return_value = [{
-        "content": "Use tbb::parallel_for(range, body) to split a loop. " * 10,
-        "source": "context7",
-    }]
-    answerer = Answerer.__new__(Answerer)
-    answerer.mcp_client = mcp
-    answerer.model, answerer.provider, answerer.api_key = "m", "openai", None
-    answerer.top_k, answerer.debug_retrieval = 5, False
-    answerer.reranker = SimpleReranker(threshold=0.0)
-    questions = [{"id": "q_pf", "text": "How do I parallelize a loop with parallel_for?"}]
-    with patch("dokimi.eval.answerer.llm_call_with_usage",
-               return_value=("an answer", {"prompt_tokens": 1, "completion_tokens": 1,
-                                           "total_tokens": 2})):
-        answers = answerer.generate_answers("oneTBB", "uxlfoundation/oneTBB", questions)
+    _stub_generate(monkeypatch, tmp_path, questions=[{"id": "q_pf", "question": "How do I parallelize a loop?"}])
     out = tmp_path / "answers.json"
-    answerer.save_answers(answers, out)
+    answers.cmd_answers_generate(_args(output=str(out), rerank_threshold=0.0))
     data = json.loads(out.read_text())
     validate_artifact("answers", data)
     return data
 
 
-def test_panel_judges_real_answerer_output_with_question_and_context(tmp_path):
-    """The panel read ``question``/``retrieved_docs[].content``, which the answerer
+def test_panel_judges_real_answers_generate_output_with_question_and_context(tmp_path, monkeypatch):
+    """The panel read ``question``/``retrieved_docs[].content``, which the answers writer
     never writes, so every answer was judged on an empty question and no context."""
-    data = _real_answerer_output(tmp_path)
+    data = _answers_generate_output(tmp_path, monkeypatch)
     record = data["answers"][0]
     snippet = record["with_docs"]["retrieved_docs"][0]["snippet"]
     prompts = []
