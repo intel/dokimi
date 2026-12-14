@@ -352,13 +352,19 @@ def _elapsed(node: ast.AST, scopes: list[Scope]) -> bool:
 
 def _bounds_a_clock(compare: ast.Compare, scopes: list[Scope], negated: bool = False) -> bool:
     """Whether a comparison in an ``assert``'s test bounds an elapsed time from above: ``e < n``, ``e <= n``,
-    ``n > e``, ``n >= e``, also as one link of a chain (``a < e < b``); under an odd number of ``not``,
-    ``e > n``, ``e >= n``, ``n < e``, ``n <= e``."""
+    ``n > e``, ``n >= e``, also as one link of a chain (``a < e < b``). Under an odd number of ``not`` the
+    whole chain is negated: it bounds from above when it bounds from below (``n < e``) and not from above,
+    since ``not (a < e < b)`` holds for any large ``e``."""
     sides = [compare.left, *compare.comparators]
-    below, above = ((ast.Gt, ast.GtE), (ast.Lt, ast.LtE)) if negated else ((ast.Lt, ast.LtE), (ast.Gt, ast.GtE))
-    return any(isinstance(op, below) and _elapsed(sides[i], scopes)
-               or isinstance(op, above) and _elapsed(sides[i + 1], scopes)
-               for i, op in enumerate(compare.ops))
+    lt, gt = (ast.Lt, ast.LtE), (ast.Gt, ast.GtE)
+
+    def links(below: tuple[type[ast.cmpop], ...], above: tuple[type[ast.cmpop], ...]) -> bool:
+        return any(isinstance(op, below) and _elapsed(sides[i], scopes)
+                   or isinstance(op, above) and _elapsed(sides[i + 1], scopes)
+                   for i, op in enumerate(compare.ops))
+
+    upper = links(lt, gt)
+    return links(gt, lt) and not upper if negated else upper
 
 
 def _target(node: ast.Call, scopes: list[Scope]) -> str | None:
