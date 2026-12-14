@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from functools import cached_property
 from pathlib import Path
@@ -16,9 +17,10 @@ _GIT_TIMEOUT_S = 60  # mutation-ok[bump-int]: the exact bound is no behaviour a 
 
 
 def _git(root: Path, *args: str) -> process.Completed:
-    # core.fsmonitor=false: a repository's own config must not run a command when it is read.
-    return process.git("-c", "core.fsmonitor=false", "-C", str(root), *args, timeout=_GIT_TIMEOUT_S,
-                       env=process.git_env_unpinned())
+    # core.fsmonitor=false and core.hooksPath: a repository's own config and hooks must not run when it is read
+    # (status refreshes the index, which runs post-index-change).
+    return process.git("-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}", "-C", str(root), *args,
+                       timeout=_GIT_TIMEOUT_S, env=process.git_env_unpinned())
 
 
 def _safe_to_inspect(root: Path) -> bool:
@@ -27,7 +29,7 @@ def _safe_to_inspect(root: Path) -> bool:
     and filters would be read too). Anything git does not answer is unsafe."""
     filters = _git(root, "config", "--includes", "--name-only", "--get-regexp", r"^filter\..*\.(clean|smudge|process)$")
     if filters.returncode != 1:  # 0: a filter is configured; other: git failed
-        return False
+        return False  # mutation-ok[return-none]: the caller tests the result for truth only, so None and False agree
     staged = _git(root, "ls-files", "-z", "--stage")
     return staged.returncode == 0 and not any(entry.startswith(b"160000 ") for entry in staged.stdout_bytes.split(b"\0"))
 

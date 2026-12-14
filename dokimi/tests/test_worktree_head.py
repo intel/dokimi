@@ -124,12 +124,25 @@ def test_a_repository_with_no_commit_has_no_head(tmp_path, monkeypatch):
     assert (repo.get("head", "absent"), repo.get("dirty", "absent")) == (None, None)
 
 
-@pytest.mark.parametrize("failure", ["missing", "exit", "status-exit"])
+def test_a_hook_of_the_checkout_does_not_run_when_status_refreshes_the_index(work, tmp_path, monkeypatch):
+    """§8: reading the head runs no hook of the checkout: a `post-index-change` hook, also one `core.hooksPath` names,
+    does not run when `git status` rewrites the index after a tracked file's timestamp changed."""
+    marker = tmp_path / "ran"
+    hooks = tmp_path / "hooks"
+    write(hooks, "post-index-change", f"#!/bin/sh\ntouch {marker}\n")
+    (hooks / "post-index-change").chmod(0o755)
+    git(work, "config", "core.hooksPath", str(hooks))
+    (work / "AGENTS.md").touch()
+    repo = _scan(monkeypatch, tmp_path, str(work))
+    assert (repo.get("head"), repo.get("dirty"), marker.exists()) == (git(work, "rev-parse", "HEAD"), False, False)
+
+
+@pytest.mark.parametrize("failure", ["missing", "exit", "status-exit", "ls-files-exit"])
 def test_a_git_that_fails_for_the_head_leaves_it_null_and_the_scan_succeeds(work, tmp_path, monkeypatch, failure):
     """§8: when git fails (not found, or a non-zero exit as for `dubious ownership`, also of `status` alone) `head` and
     `dirty` are null; the scan itself does not refuse. Only the calls that read the head fail: the listing still runs git."""
     real = process.git
-    failing = ("status",) if failure == "status-exit" else ("status", "--show-toplevel", "HEAD^{commit}")
+    failing = {"status-exit": ("status",), "ls-files-exit": ("ls-files",)}.get(failure, ("status", "--show-toplevel", "HEAD^{commit}"))
 
     def flaky(*args, **kwargs):
         if not any(a in args for a in failing):
