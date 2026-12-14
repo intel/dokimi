@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""#1922: a backticked dotted name whose first segment is a package or module of the tree is checked against it."""
+"""A backticked dotted name whose first segment is a package or module of the tree (#1922) or a declared dependency (#1923)."""
 
 from __future__ import annotations
 
@@ -23,6 +23,11 @@ RENAMED = CODE.replace("is_patched", "is_patched_v2")
 
 
 def _scan(tmp_path: Path, capsys, files: dict[str, str], agents: str, *extra: str) -> tuple[int, list[dict]]:
+    code, data = _report(tmp_path, capsys, files, agents, *extra)
+    return code, [c for c in data["claims"] if c["kind"] == "identifier"]
+
+
+def _report(tmp_path: Path, capsys, files: dict[str, str], agents: str, *extra: str) -> tuple[int, dict]:
     for rel, text in {**BASE, **files, "AGENTS.md": agents}.items():
         path = tmp_path / "repo" / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -33,8 +38,7 @@ def _scan(tmp_path: Path, capsys, files: dict[str, str], agents: str, *extra: st
         args.func(args)
     except SystemExit as exc:
         code = int(exc.code or 0)
-    data = json.loads(capsys.readouterr().out)["data"]
-    return code, [c for c in data["claims"] if c["kind"] == "identifier"]
+    return code, json.loads(capsys.readouterr().out)["data"]
 
 
 def _verdicts(tmp_path, capsys, files, agents, *extra):
@@ -97,6 +101,49 @@ def test_a_span_that_is_not_a_dotted_name_of_a_package_of_the_tree_gives_no_clai
     assert _verdicts(tmp_path, capsys, {"pkg/__init__.py": RENAMED}, f"- `{span}` reports it.\n") == []
 
 
+def test_a_plain_word_that_names_a_package_still_gives_no_claim(tmp_path, capsys):
+    assert _verdicts(tmp_path, capsys, {"pkg/__init__.py": RENAMED}, "- `pkg` is the package.\n") == []
+
+
 def test_a_name_that_is_a_path_stays_a_path(tmp_path, capsys):
     _, claims = _scan(tmp_path, capsys, {"pkg/__init__.py": RENAMED, "pkg.py": ""}, "- `pkg.py` is a file.\n")
     assert claims == []
+
+
+NUMPY = {"pyproject.toml": '[project]\nname = "mine"\ndependencies = ["numpy>=1"]\n'}
+SPANS = "- `numpy.random.default_rng` and `numpy.random.default_rng(1)` draw.\n- `os.path.join` and `github.head_ref` are not.\n"
+
+
+def test_a_dotted_name_that_starts_with_a_declared_dependency_is_unresolved_and_names_it(tmp_path, capsys):
+    _, claims = _scan(tmp_path, capsys, NUMPY, SPANS)
+    assert [(c["claim"], c["status"], c["dependency"]["name"]) for c in claims] == [
+        ("numpy.random.default_rng", "unresolved", "numpy"), ("numpy.random.default_rng", "unresolved", "numpy")]
+    assert claims[0]["why"].endswith("numpy is a dependency declared in pyproject.toml ([project].dependencies), so this is likely a path in that package")
+
+
+def test_dependencies_ignore_settles_a_dotted_name_of_a_dependency(tmp_path, capsys):
+    files = {**NUMPY, ".dokimi/scan.toml": 'identifiers = "fail"\ndependencies = "ignore"\n'}
+    assert _verdicts(tmp_path, capsys, files, SPANS) == [(1, "numpy.random.default_rng", "unresolved_ignored")] * 2
+
+
+def test_the_settings_hint_counts_a_dotted_name_of_a_dependency_while_the_setting_is_off(tmp_path, capsys):
+    _, data = _report(tmp_path, capsys, NUMPY, SPANS)
+    assert data["scan_config"]["dependencies_open"] == 2
+
+
+@pytest.mark.parametrize("files", [{}, {"pyproject.toml": '[project]\nname = "mine"\ndependencies = ["scipy"]\n'},
+                                   {"pyproject.toml": '[project]\nname = "numpy"\ndependencies = ["scipy"]\n'}],
+                         ids=["no-pyproject", "undeclared", "own-name"])
+def test_a_dotted_name_of_a_project_that_is_not_declared_gives_no_claim(tmp_path, capsys, files):
+    assert _verdicts(tmp_path, capsys, files, SPANS) == []
+
+
+@pytest.mark.parametrize("tree", [{"numpy/__init__.py": RENAMED}, {"numpy.py": RENAMED}], ids=["package", "module"])
+def test_a_tree_package_of_a_dependency_name_is_judged_as_the_tree_has_it(tmp_path, capsys, tree):
+    files = {**NUMPY, **tree}
+    assert _verdicts(tmp_path, capsys, files, "- `numpy.is_patched` reports it.\n") == [(1, "numpy.is_patched", "fail")]
+
+
+def test_a_directory_of_a_dependency_name_that_is_no_package_gives_no_claim(tmp_path, capsys):
+    files = {**NUMPY, "numpy/data.txt": "x\n"}
+    assert _verdicts(tmp_path, capsys, files, "- `numpy.random.default_rng` draws.\n") == []

@@ -1,13 +1,14 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The claim of a backticked dotted name ``pkg.sub.name`` whose first segment is a package of the tree (#1922), contract §8."""
+"""The claim of a backticked dotted name ``pkg.sub.name`` whose first segment is a package of the tree (#1922) or a declared dependency (#1923), contract §8."""
 
 from __future__ import annotations
 
 import re
 from typing import TYPE_CHECKING
 
+from .dependencies import PYPROJECT, declared, normalize
 from .identifier_claims import call_head, identifier_verdict
 
 if TYPE_CHECKING:
@@ -39,10 +40,11 @@ def _walk(scan: Scan, segs: list[str]) -> tuple[int, str, str | None]:
 
 
 def check(scan: Scan, file: str, line: int, span: str, ctx: str) -> bool:
-    """Claim ``span`` when it is a dotted name of Python names that starts with a package or module of the tree; ``False`` when it is not.
+    """Claim ``span`` when it is a dotted name of Python names that starts with a package or module of the tree, or with a declared dependency; ``False`` when it is not.
 
     A trailing argument list is dropped first. The module part is resolved against the tree and a segment that is no module and
-    no word of the tree is a module part it lacks (``fail``); the last segment is checked as an identifier.
+    no word of the tree is a module part it lacks (``fail``); the last segment is checked as an identifier. A first segment the
+    tree lacks but ``pyproject.toml`` declares is ``unresolved`` and names the dependency, as a path that starts with one does.
     """
     claim = call_head(span)
     segs = claim.split(".")
@@ -50,7 +52,13 @@ def check(scan: Scan, file: str, line: int, span: str, ctx: str) -> bool:
         return False
     first = segs[0]
     if not (scan.is_file(f"{first}/__init__.py") or scan.is_file(f"{first}.py")):
-        return False
+        dep = None if scan.exists(first) else scan.cached("declared", lambda: declared(scan.text(PYPROJECT))).get(normalize(first))
+        if not dep:
+            return False
+        why = f"`{first}` is not a package or module of this tree"
+        scan.cached("dependencied", dict)[why] = dep
+        scan.add(file, line, "identifier", claim, "unresolved", why, ctx)
+        return True
     n, where, pkg = _walk(scan, segs)
     if n == len(segs):
         scan.add(file, line, "identifier", claim, "ok", f"`{where}` is in the tree", ctx)
