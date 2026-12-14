@@ -241,6 +241,24 @@ def _install_context(command: str, scripts: list[str], roots: list[Path]) -> tup
     return matched
 
 
+def _pip_python(executable: str, tool: str, args: list[str], roots: list[Path],
+                cwd: Path | None, active: Path | None) -> Path | None:
+    if any(arg.split("=", 1)[0] in {"--target", "-t", "--prefix", "--root", "--user", "--system"} for arg in args):
+        return None
+    override = _option(args, "--python", "-p") if tool == "uv" else _option(args, "--python")
+    if override is not None:
+        target = _session_path(override, roots, cwd)
+        if target is not None and (target / "pyvenv.cfg").is_file():
+            return install.env_python(target, "pip")
+        return target
+    if tool != "uv" and Path(executable).name != executable:
+        path = _session_path(executable, roots, cwd)
+        if path is not None and not tool.startswith("python"):
+            return path.with_name("python.exe" if os.name == "nt" else "python")
+        return path
+    return install.env_python(active, "pip") if active is not None else None
+
+
 def _install_python(command: str | None, scripts: list[str], roots: list[Path]) -> Path | None:
     if command is None:
         return None
@@ -253,20 +271,7 @@ def _install_python(command: str | None, scripts: list[str], roots: list[Path]) 
     if tool in _CONDA_TOOLS:
         target = _conda_python(args, roots, cwd)
     elif (tool == "uv" and args[:1] == ["pip"]) or _PYTHON_TOOL.fullmatch(tool):
-        override = _option(args, "--python", "-p") if tool == "uv" else _option(args, "--python")
-        if any(arg.split("=", 1)[0] in {"--target", "-t", "--prefix", "--root", "--user", "--system"} for arg in args):
-            return None
-        if override is not None:
-            target = _session_path(override, roots, cwd)
-            if target is not None and (target / "pyvenv.cfg").is_file():
-                target = install.env_python(target, "pip")
-        elif _PYTHON_TOOL.fullmatch(tool) and Path(executable).name != executable:
-            path = _session_path(executable, roots, cwd)
-            if path is None:
-                return None
-            target = path if tool.startswith("python") else path.with_name("python.exe" if os.name == "nt" else "python")
-        else:
-            target = install.env_python(active, "pip") if active is not None else None
+        target = _pip_python(executable, tool, args, roots, cwd, active)
     else:
         return None
     if target is None or not _tool(target.name).startswith("python") or not target.is_file():
