@@ -60,3 +60,16 @@ def test_the_record_is_written_where_no_result_is(tmp_path, earlier):
     record = json.loads(out.read_text(encoding="utf-8"))
     assert record["status"] == "no_queries" and record["reason"] != "an earlier run"
     assert str(refused.value).endswith(f"Wrote {out} with status no_queries")
+
+
+@pytest.mark.parametrize("earlier", [{"mode": "all_vs_all", "n_candidates": 2, "result": {"lexical": {}}},
+                                     {"artifact": "skill:x", "status": "partial", "n_candidates": 2}],
+                         ids=["all-vs-all", "partial"])
+def test_an_all_vs_all_or_partial_result_is_kept_too(tmp_path, earlier):
+    out = tmp_path / "routing.json"
+    out.write_text(json.dumps(earlier), encoding="utf-8")
+
+    with pytest.raises(InputError):
+        _route(tmp_path, out, ["the a of"])
+
+    assert json.loads(out.read_text(encoding="utf-8")) == earlier

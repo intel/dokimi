@@ -315,9 +315,12 @@ def _refuse_no_queries(args: argparse.Namespace, queries: list[str], self_derive
 
 def _holds_result(out: Path) -> bool:
     """Whether ``out`` holds a routing result a ``no_queries`` record must not replace: a JSON object with a
-    status other than ``no_queries``. A file that is missing, unreadable or not one is replaced, as before."""
+    status other than ``no_queries``, or an all-vs-all one (a finished one has no status). A file that is
+    missing, unreadable or not one is replaced, as before."""
     try:
         earlier = json.loads(out.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):  # RecursionError: nesting too deep for json
         return False
-    return isinstance(earlier, dict) and earlier.get("status", "no_queries") != "no_queries"
+    if not isinstance(earlier, dict):
+        return False
+    return earlier.get("mode") == "all_vs_all" or earlier.get("status", "no_queries") != "no_queries"
