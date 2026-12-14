@@ -127,6 +127,22 @@ def test_an_arm_that_answered_no_probe_is_infra_error(skill, tmp_path, monkeypat
     assert (run["status"], run["stop"]) == ("incomplete", None)  # by its cells: infra_error is not measured
 
 
+def test_an_analysis_with_nothing_to_measure_is_inconclusive_not_infra_error(skill, tmp_path, monkeypatch):
+    """docs/run-directories.md, `content novelty analyze`: an arm with no probe failed nothing."""
+    base = _scripted("informed")
+
+    def no_atoms(prompt, system=None):
+        return ("[]", None) if "Extract the checkable knowledge" in prompt else base(prompt, system)
+
+    clients = tuple(LLMClient(model=f"{role}-m", role=role, transport=no_atoms)
+                    for role in ("extractor", "answerer", "judge"))
+    monkeypatch.setattr(novelty_cost, "clients", lambda args: clients)
+    _analyze(monkeypatch, "--out-dir", "out")  # exit 0: no call failed
+    run, _plan, result = _ended(tmp_path / "out")
+    assert [(c["status"], c["detail"]) for c in result["cells"]] == [("inconclusive", "0 of 0 probes answered")] * 2
+    assert (run["status"], run["stop"]) == ("complete", None)
+
+
 def test_a_capped_run_ends_incomplete_with_its_partial_file_inside(skill, tmp_path, monkeypatch):
     """docs/run-directories.md, `content novelty analyze`: a --max-usd stop keeps novelty.v1.partial.json, exit 3."""
     _models(monkeypatch, _answers_cost)

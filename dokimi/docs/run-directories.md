@@ -319,7 +319,8 @@ by that digest, the extractor and the settings that decide them (`run_config`: t
 seed, the atom cap, the probe kinds, the arms, the prompts' digest, ...); its grader by
 the judges, `--judge-aggregate`, `--judge2` and the prompts' digest. An arm has no
 verdict of its own, so an arm that answered a probe is `inconclusive` (its detail
-`N of M probes answered`), and one that answered none `infra_error`. The cells are
+`N of M probes answered`), one whose every probe failed `infra_error`, and one
+with no probe (the extractor found nothing to measure) `inconclusive`, `0 of 0`. The cells are
 recorded once `novelty.v1.json` and the files beside it are written. When `--max-usd`
 (or `--max-calls`, or a call with no price) stops the analysis, `novelty.v1.partial.json`
 keeps what it paid for, `run.json` is `incomplete` with `stop.reason` `spend_cap`

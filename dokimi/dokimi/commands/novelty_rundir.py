@@ -119,12 +119,13 @@ def analyze_in_run(args: argparse.Namespace, plan: dict, run_analysis: Callable[
 
 def _record_arms(run, plan: dict, result) -> None:
     """Each arm's result.v1 status: an arm has no verdict of its own, so one that answered a probe is
-    ``inconclusive`` (its detail ``N of M probes answered``), and one that answered none ``infra_error``."""
+    ``inconclusive`` (its detail ``N of M probes answered``), and one whose every probe failed ``infra_error``.
+    An arm with no probe (the extractor found nothing to measure) failed nothing: ``inconclusive``, ``0 of 0``."""
     runs = list(getattr(result.measure_result, "runs", None) or [])
     for cell in plan["cells"]:
         mine = [r for r in runs if r.arm == cell["arm"]]
         answered = sum(not r.errored for r in mine)
-        status = "inconclusive" if answered else "infra_error"
+        status = "infra_error" if mine and not answered else "inconclusive"
         run.record_cell(cell["cell_id"], status, model=cell["model"],
                         detail=f"{answered} of {len(mine)} probes answered")
 
