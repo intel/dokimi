@@ -1,0 +1,168 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""`repo hits judge` across runs (#687): ``--max-usd`` counts what earlier runs of the judge spent on the batch, and
+a pair judged before (in a cell the budget stopped, or a cell written) is not paid for again."""
+
+from __future__ import annotations
+
+import json
+import math
+
+import pytest
+
+from dokimi import caching, llm
+from dokimi.artifacts import load_artifact, schema_errors
+from dokimi.repos.hits_judge import HITS_JUDGED
+from repo_eval_fixture import cli_parser
+from tests.cli_refusal import refusal
+from tests.hits_judge_batch import CELLS, JUDGE, answer, batch, cell_dir, judge, put, reply
+
+NONE, RAW = "guidance:none", "guidance:raw"
+STATE_FILE = "hits_judge.json"  # under the batch's _eval/
+
+
+@pytest.fixture(autouse=True)
+def _no_response_cache(monkeypatch):
+    monkeypatch.delenv(caching.RESPONSE_CACHE_ENV, raising=False)
+
+
+def _run(capsys, fake: llm.FakeAdapter, *argv: str) -> tuple[int, dict]:
+    """``repo hits judge --json`` on ``argv`` with the judge ``fake``; the exit code and the cli_output document."""
+    args = cli_parser().parse_args(["repo", "hits", "judge", *argv, "--json"])
+    with llm.use_adapter(fake), refusal() as outcome:
+        args.func(args)
+    captured = capsys.readouterr()
+    assert captured.out, captured.err
+    doc = json.loads(captured.out)
+    assert schema_errors("cli_output.v1", doc) == []
+    return outcome.code, doc
+
+
+def _stopped_after_three(tmp_path, capsys):
+    """A run stopped by --max-usd 1 at $0.40 a call: the third call starts at $0.80, so RAW's second pair is left."""
+    out = batch(tmp_path)
+    fake = judge()
+    code, doc = _run(capsys, fake, str(out), "--judge", JUDGE, "--max-usd", "1")
+    assert (code, len(fake.requests), doc["data"]["budget_stopped"]) == (3, 3, [cell_dir(out, RAW).name])
+    return out
+
+
+def test_a_rerun_under_the_same_cap_starts_from_what_the_stopped_run_spent(tmp_path, capsys):
+    out = _stopped_after_three(tmp_path, capsys)
+    fake = judge()
+    code, doc = _run(capsys, fake, str(out), "--judge", JUDGE, "--max-usd", "1")
+    assert (code, len(fake.requests)) == (3, 0)  # $1.20 of the cap was spent before: no call starts
+    assert (doc["status"], doc["reason"]) == ("budget_stopped", "--max-usd spent")
+    assert (doc["cost"]["spent_usd"], doc["cost"]["remaining_usd"]) == (0.0, 0.0)
+    assert math.isclose(doc["data"]["earlier_spent_usd"], 1.2)
+
+
+def test_a_raised_cap_pays_only_for_the_pair_the_stop_left(tmp_path, capsys):
+    out = _stopped_after_three(tmp_path, capsys)
+    fake = judge()
+    code, doc = _run(capsys, fake, str(out), "--judge", JUDGE, "--max-usd", "2")
+    assert (code, len(fake.requests), doc["data"]["reused"]) == (0, 1, 3)  # RAW's second pair alone, at $1.20
+    assert '"text": "operator: unrelated"' in llm.prompt_text(fake.requests[0])
+    raw = load_artifact("repo_hits_judged", cell_dir(out, RAW) / HITS_JUDGED)
+    assert [(p["label"], p["reason"]) for p in raw["pairs"]] == [("same point", "the judge read same point"),
+                                                                 ("unrelated", "the judge read unrelated")]
+    assert (raw["recall_judged"], doc["cost"]["remaining_usd"]) == (0.5, 0.4)  # $2 - $1.20 before - $0.40 now
+
+
+def test_a_finished_batch_judged_again_makes_no_call_and_writes_the_same_labels(tmp_path, capsys):
+    out = batch(tmp_path)
+    assert _run(capsys, judge(), str(out), "--judge", JUDGE)[0] == 0
+    before = {arm: load_artifact("repo_hits_judged", cell_dir(out, arm) / HITS_JUDGED)["pairs"] for arm in (NONE, RAW)}
+    fake = judge()
+    code, doc = _run(capsys, fake, str(out), "--judge", JUDGE)
+    assert (code, len(fake.requests), doc["data"]["reused"], doc["data"]["written"]) == (0, 0, 4, 2)
+    assert {arm: load_artifact("repo_hits_judged", cell_dir(out, arm) / HITS_JUDGED)["pairs"]
+            for arm in (NONE, RAW)} == before
+
+
+def test_a_pair_whose_full_text_changed_since_it_was_judged_is_judged_again(tmp_path, capsys):
+    out = batch(tmp_path)
+    assert _run(capsys, judge(), str(out), "--judge", JUDGE)[0] == 0
+    # the rule is in the judge's prompt but not in the grade: the pair keeps its identity, its text is another
+    put(out, RAW, answer(CELLS[RAW], rules=("correctness", "correctness")))
+    fake = judge()
+    code, doc = _run(capsys, fake, str(out), "--judge", JUDGE)
+    assert (code, len(fake.requests), doc["data"]["reused"]) == (0, 2, 2)
+
+
+def test_a_stop_in_a_cell_whose_earlier_file_goes_keeps_the_labels_that_file_held(tmp_path, capsys):
+    out = batch(tmp_path)
+    assert _run(capsys, judge(), str(out), "--judge", JUDGE)[0] == 0  # $1.60
+    put(out, RAW, answer(CELLS[RAW], rules=("", "correctness")))  # RAW's second pair is asked again
+    args = cli_parser().parse_args(["repo", "hits", "judge", str(out), "--judge", JUDGE, "--max-usd", "1.6"])
+    with llm.use_adapter(judge()) as fake, refusal() as outcome:
+        args.func(args)
+    assert (outcome.code, len(fake.requests)) == (3, 0)  # NONE's and RAW's first pair taken, the cap spent before
+    assert not (cell_dir(out, RAW) / HITS_JUDGED).exists()
+    assert ("the pairs judged so far are kept in _eval/hits_judge.json: a rerun with this judge does not ask them "
+            "again, and its --max-usd counts what this run spent") in capsys.readouterr().out.splitlines()
+    fake = judge()
+    code, doc = _run(capsys, fake, str(out), "--judge", JUDGE)
+    assert (code, len(fake.requests), doc["data"]["reused"]) == (0, 1, 3)  # RAW's first pair from the removed file
+
+
+def test_another_judge_neither_reuses_the_labels_nor_counts_the_spend(tmp_path, capsys):
+    out = _stopped_after_three(tmp_path, capsys)
+    fake = judge()
+    code, doc = _run(capsys, fake, str(out), "--judge", "openai/gpt-5.1", "--max-usd", "1")
+    assert (code, len(fake.requests), doc["data"]["reused"], doc["data"]["earlier_spent_usd"]) == (3, 3, 0, 0.0)
+
+
+def test_earlier_calls_with_no_known_price_stop_a_capped_rerun_before_any_call(tmp_path, capsys):
+    out = batch(tmp_path)
+    assert _run(capsys, judge(None), str(out), "--judge", JUDGE, "--max-usd", "1")[0] == 3  # one unpriced call
+    fake = judge()
+    code, doc = _run(capsys, fake, str(out), "--judge", JUDGE, "--max-usd", "1")
+    assert (code, len(fake.requests)) == (3, 0)
+    assert doc["reason"] == ("earlier runs of this judge made 1 call(s) with no known price, so --max-usd cannot be "
+                             "enforced. Drop --max-usd to run unmetered")
+    assert doc["cost"]["remaining_usd"] is None
+
+
+@pytest.mark.parametrize("text", ["{", '{"judges": {"anthropic/claude-opus-5-5": {"spent_usd": NaN}}}',
+                                  '{"judges": {"anthropic/claude-opus-5-5": {"spent_usd": -1}}}'])
+def test_a_spend_record_that_cannot_be_read_refuses_a_capped_run_before_any_call(tmp_path, capsys, text):
+    out = batch(tmp_path)
+    (out / "_eval" / STATE_FILE).write_text(text)
+    fake = judge()
+    code, doc = _run(capsys, fake, str(out), "--judge", JUDGE, "--max-usd", "1")
+    assert (code, len(fake.requests), doc["status"]) == (2, 0, "failed")
+    assert str(out / "_eval" / STATE_FILE) in doc["reason"] and "remove it to start the cap again" in doc["reason"]
+    code, doc = _run(capsys, fake, str(out), "--judge", JUDGE)  # no cap to enforce: the run replaces it
+    assert (code, len(fake.requests)) == (0, 4)
+    assert json.loads((out / "_eval" / STATE_FILE).read_text())["judges"][JUDGE]["spent_usd"] == pytest.approx(1.6)
+
+
+def test_a_crash_mid_cell_keeps_the_spend_and_the_pairs_paid_before_it(tmp_path, capsys):
+    out = batch(tmp_path)
+    calls = []
+
+    def crash_on_the_fourth(request):
+        calls.append(request)
+        if len(calls) == 4:
+            raise KeyboardInterrupt
+        return reply(request)
+
+    args = cli_parser().parse_args(["repo", "hits", "judge", str(out), "--judge", JUDGE, "--max-usd", "1.5"])
+    fake = judge()
+    fake.respond = crash_on_the_fourth
+    with llm.use_adapter(fake), pytest.raises(KeyboardInterrupt):
+        args.func(args)
+    assert not (cell_dir(out, RAW) / HITS_JUDGED).exists()
+    fake = judge()
+    code, doc = _run(capsys, fake, str(out), "--judge", JUDGE, "--max-usd", "1.5")
+    assert (code, len(fake.requests), doc["data"]["reused"]) == (0, 1, 3)  # $1.20 before, the fourth starts there
+    assert math.isclose(doc["data"]["earlier_spent_usd"], 1.2)
+
+
+def test_dry_run_counts_only_the_pairs_not_judged_before(tmp_path, capsys, monkeypatch):
+    out = _stopped_after_three(tmp_path, capsys)
+    monkeypatch.setattr("dokimi.llm_pricing.list_cost_usd", lambda *a: 0.25)
+    code, doc = _run(capsys, judge(), str(out), "--judge", JUDGE, "--dry-run")
+    assert (code, doc["data"]["pairs"], doc["data"]["to_judge"], doc["data"]["estimated_usd"]) == (0, 4, 1, 0.25)

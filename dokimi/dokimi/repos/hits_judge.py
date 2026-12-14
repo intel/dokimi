@@ -35,6 +35,7 @@ from dokimi.llm import LLM, Ask, Unparseable
 from dokimi.llm_json import extract_json_object
 
 from .graders.review import CUT, finding_fields, findings_of
+from .hits_judge_resume import STATE_FILE, Resume, prompt_sha256
 from .report import REPLAY, load_cells, load_hits, resolved_models
 
 LABELS = ("same point", "related", "unrelated")
@@ -321,7 +322,9 @@ class Meter:
     through :func:`dokimi.caching.replay_only` (as :func:`dokimi.judged.judged_reply` probes before each live call).
     ``failing`` holds ``(kind, error)`` of the calls that failed since the last reply (not in ``calls``); the kind
     of a provider error is its type and ``status_code``, as its text differs per call (a request id); a cache
-    miss of the replay-only probe before a live call (:class:`dokimi.caching.CacheMiss`) is not a failed call."""
+    miss of the replay-only probe before a live call (:class:`dokimi.caching.CacheMiss`) is not a failed call.
+    ``earlier_usd`` and ``earlier_unpriced`` are what earlier runs of the judge on the batch spent
+    (:mod:`.hits_judge_resume`): the cap counts them, and ``spent_usd``, ``calls``, ``unpriced`` are this run's."""
 
     max_usd: Optional[float] = None
     spent_usd: float = 0.0
@@ -329,19 +332,27 @@ class Meter:
     unpriced: int = 0
     stop: Optional[str] = None
     failing: list[tuple[str, str]] = field(default_factory=list)
+    earlier_usd: float = 0.0
+    earlier_unpriced: int = 0
 
     def repeated_failure(self) -> Optional[str]:
         """The error of the last :data:`FAILING` calls when they all failed with it (an auth error, a missing key)."""
         last = self.failing[-FAILING:]
         return last[-1][1] if len(last) == FAILING and len({kind for kind, _ in last}) == 1 else None
 
+    def _check_cap(self, max_usd: float) -> None:
+        if self.earlier_unpriced:
+            self.stop = self.stop or (f"earlier runs of this judge made {self.earlier_unpriced} call(s) with no known "
+                                      "price, so --max-usd cannot be enforced. Drop --max-usd to run unmetered")
+        if self.earlier_usd + self.spent_usd >= max_usd:
+            self.stop = self.stop or "--max-usd spent"
+        if self.stop:
+            raise BudgetSpent()
+
     def asking(self, llm: LLM) -> Ask:
         def ask(prompt: str, *, draw: int = 0, cache_if: Optional[Callable[[str], bool]] = None) -> str:
             if not caching.replaying_only() and self.max_usd is not None:
-                if self.spent_usd >= self.max_usd:
-                    self.stop = self.stop or "--max-usd spent"
-                if self.stop:
-                    raise BudgetSpent()
+                self._check_cap(self.max_usd)
             try:
                 reply = llm.complete(prompt, draw=draw, cache_if=cache_if)
             except caching.CacheMiss:  # a replay-only probe before the live call (first_replayed): no call failed
@@ -372,17 +383,33 @@ def spend_text(spent_usd: float, unpriced: int) -> str:
     return known if not unpriced else f"{known}, and {unpriced} call(s) with no known price: the spend is not known"
 
 
+def _record(pair: Pair) -> dict[str, Any]:
+    return {"thread": pair.hit.get("thread"), "finding": pair.hit.get("finding"), "comment": pair.hit.get("comment"),
+            "message": pair.hit.get("message"), "label": None, "reason": None}
+
+
+def reused_record(resume: Resume, pair: Pair) -> Optional[dict[str, Any]]:
+    """The pair's record with the label an earlier run of the judge gave its prompt as it is now, or ``None``."""
+    if pair.problem is not None:
+        return None
+    sha = prompt_sha256(prompt_for(pair))
+    earlier = resume.label_of(pair.cell, sha)
+    if earlier is None:
+        return None
+    return {**_record(pair), "label": earlier["label"], "reason": earlier["reason"], "prompt_sha256": sha}
+
+
 def judge_pair(ask: Ask, pair: Pair) -> dict[str, Any]:
     """The pair's record in ``hits_judged.json``; ``label`` null when its texts were not found, no reply parsed,
     or the judge call failed (a provider error past the client's retries). :class:`BudgetSpent` propagates.
     ``comment`` and ``message`` are the grader's cuts the match holds: ``repo compare`` checks the grade still has them."""
-    out: dict[str, Any] = {"thread": pair.hit.get("thread"), "finding": pair.hit.get("finding"),
-                           "comment": pair.hit.get("comment"), "message": pair.hit.get("message"),
-                           "label": None, "reason": None}
+    out = _record(pair)
     if pair.problem is not None:
         return {**out, "error": f"not judged: {pair.problem}"}
+    prompt = prompt_for(pair)
+    out["prompt_sha256"] = prompt_sha256(prompt)
     try:
-        (label, reason), _ = judged_reply(ask, prompt_for(pair), parse_label, pinned=False, label="hits judge")
+        (label, reason), _ = judged_reply(ask, prompt, parse_label, pinned=False, label="hits judge")
     except Unparseable as exc:
         return {**out, "error": f"no reply parsed: {exc}"}
     except BudgetSpent:
@@ -424,6 +451,8 @@ class Judged:
     stopped: list[str] = field(default_factory=list)
     meter: Meter = field(default_factory=Meter)
     stale: list[str] = field(default_factory=list)
+    #: The pairs labelled by an earlier run of the judge (:mod:`.hits_judge_resume`), taken with no call.
+    reused: int = 0
 
     def labels(self) -> dict[tuple[str, str], str]:
         """The judge's label of each judged pair, by :func:`pair_key`."""
@@ -465,11 +494,34 @@ def _remove_stale(batch_dir: Path, found: dict[str, Any], done: Judged) -> None:
         done.stale.append(rec["cell"])
 
 
-def _judge_cell(ask: Ask, meter: Meter, pairs: list[Pair]) -> list[dict[str, Any]]:
+def _saver(batch_dir: Path, resume: Resume, done: Judged) -> Callable[[Optional[str]], None]:
+    """Save the judge's spend and pending records (``written``: a cell whose file now holds its records)."""
+    def save(written: Optional[str] = None) -> None:
+        meter = done.meter
+        try:
+            resume.save(meter.spent_usd, meter.calls, meter.unpriced, written)
+        except OSError as exc:  # no paid call follows a spend that cannot be kept
+            raise HitsWriteError("write", batch_dir / "_eval" / STATE_FILE, exc, done) from exc
+    return save
+
+
+def _judge_cell(ask: Ask, done: Judged, pairs: list[Pair], resume: Resume,
+                save: Callable[[Optional[str]], None]) -> list[dict[str, Any]]:
+    """The cell's records: a label an earlier run gave is taken, any other pair judged; each paid call is saved
+    with the labels so far, so a stop or a crash after it keeps them."""
     judged = []
     for pair in pairs:
-        judged.append(judge_pair(ask, pair))
-        if meter.repeated_failure():
+        calls = done.meter.calls
+        record = reused_record(resume, pair)
+        if record is None:
+            record = judge_pair(ask, pair)
+        else:
+            done.reused += 1
+        resume.keep(pair.cell, record)
+        if done.meter.calls != calls:
+            save(None)
+        judged.append(record)
+        if done.meter.repeated_failure():
             raise _Failing()
     return judged
 
@@ -490,6 +542,10 @@ def judge_cells(batch_dir: Path, found: dict[str, Any], pairs: list[Pair], judge
     """Judge every pair, one call each through :func:`dokimi.judged.judged_reply`, and write each fully judged
     cell's ``hits_judged.json``. A cell the budget stopped gets no file (one left by an earlier run goes).
 
+    A pair the judge labelled in an earlier run on the batch is not asked again, and ``max_usd`` counts what those
+    runs spent (:mod:`.hits_judge_resume`, ``_eval/hits_judge.json``): the spend and the labels of the cells not
+    written yet are saved after each paid call, so a budget stop or a crash keeps them.
+
     First, before any call, it removes the ``hits_judged.json`` an earlier run left in every other finished cell
     of the batch (:func:`.report.load_cells`): one regraded since into a state ``found["cells"]`` leaves out (a
     grader failure, a grade with no ``matches`` that is not a parse error, another grader). ``Judged.stale``
@@ -503,18 +559,25 @@ def judge_cells(batch_dir: Path, found: dict[str, Any], pairs: list[Pair], judge
     for pair in pairs:
         by_cell[pair.cell].append(pair)
     done = Judged(meter=Meter(max_usd)) if done is None else done
+    resume = Resume.load(batch_dir, judge, [cell["cell"] for cell in found["cells"]], max_usd is not None)
+    done.meter.earlier_usd, done.meter.earlier_unpriced = resume.kept.spent_usd, resume.kept.unpriced
     _remove_stale(batch_dir, found, done)
     ask = done.meter.asking(LLM(judge[1], judge[0]))
+    save = _saver(batch_dir, resume, done)
     for cell in found["cells"]:
         doc: Optional[dict[str, Any]] = None
         failing: Optional[str] = None
         try:
-            doc = cell_doc(cell, judge, _judge_cell(ask, done.meter, by_cell.get(cell["cell"], [])))
+            doc = cell_doc(cell, judge, _judge_cell(ask, done, by_cell.get(cell["cell"], []), resume, save))
         except BudgetSpent:
             done.stopped.append(cell["cell"])
         except _Failing:
             failing = done.meter.repeated_failure()
+        if doc is None:  # before an earlier file goes: the labels it held stay pending
+            save(None)
         _keep(batch_dir / cell["cell"] / HITS_JUDGED, doc, done)
+        if doc is not None and cell["cell"] in resume.kept.pending:
+            save(cell["cell"])
         if failing:
             raise JudgeFailing(failing, done)
     return done
@@ -548,7 +611,9 @@ def summary(found: dict[str, Any], pairs: list[Pair], judge: tuple[str, str], do
     earlier ``hits_judged.json`` :func:`judge_cells` removed (``Judged.stale``). ``budget_stop``: why no new call
     started (``Meter.stop``) when ``budget_stopped`` names a cell, else null. ``unpriced_calls``: the live calls
     with no known price, counted as 0 in ``spent_usd``. ``unjudged_cells``: the cells written with an unjudged
-    pair, whose ``recall_judged`` is null and left out of the means of ``rows``."""
+    pair, whose ``recall_judged`` is null and left out of the means of ``rows``. ``reused``: the pairs labelled by
+    an earlier run of the judge, taken with no call; ``earlier_spent_usd``: what those runs spent, which
+    ``--max-usd`` counts with ``spent_usd`` (this run's)."""
     table = rows(done.docs)
     calibrated = {(c["arm"], c["model"]) for c in calibration or [] if c["labelled"]}
     return {"batch": found["batch"], "judge": {"provider": judge[0], "model": judge[1]},
@@ -560,7 +625,8 @@ def summary(found: dict[str, Any], pairs: list[Pair], judge: tuple[str, str], do
             "unjudged_cells": [d["cell"] for d in done.docs if d["counts"][UNJUDGED]], "budget_stopped": done.stopped,
             "budget_stop": done.meter.stop if done.stopped else None, "stale_removed": done.stale,
             "calls": done.meter.calls, "spent_usd": round(done.meter.spent_usd, 6),
-            "unpriced_calls": done.meter.unpriced, "calibration": calibration,
+            "unpriced_calls": done.meter.unpriced, "reused": done.reused,
+            "earlier_spent_usd": round(done.meter.earlier_usd, 6), "calibration": calibration,
             "uncalibrated_rows": [{"arm": arm, "model": model}
                                   for arm, model in sorted({(r["arm"], r["model"]) for r in table} - calibrated)]}
 
@@ -622,30 +688,39 @@ def format_summary(s: dict[str, Any]) -> str:
     if s["budget_stopped"]:
         lines.append(f"{len(s['budget_stopped'])} cell(s) not fully judged ({s['budget_stop']}), no {HITS_JUDGED}: "
                      + ", ".join(s["budget_stopped"]))
+        lines.append(f"the pairs judged so far are kept in _eval/{STATE_FILE}: a rerun with this judge does not ask "
+                     "them again, and its --max-usd counts what this run spent")
     if s["stale_removed"]:
         lines.append(f"removed the earlier {HITS_JUDGED} of {len(s['stale_removed'])} cell(s) not judged now "
                      "(a grader failure, a grade without hit details, another grader): " + _named(s["stale_removed"]))
     lines += _calibration_lines(s["calibration"], s["uncalibrated_rows"])
-    lines.append(f"{s['calls']} judge call(s), {spend_text(s['spent_usd'], s['unpriced_calls'])}")
+    lines.append(f"{s['calls']} judge call(s), {spend_text(s['spent_usd'], s['unpriced_calls'])}"
+                 + (f"; {s['reused']} pair(s) judged by an earlier run, not asked again" if s["reused"] else "")
+                 + (f"; earlier runs of this judge spent ${s['earlier_spent_usd']:.4f}" if s["earlier_spent_usd"] else ""))
     return "\n".join(lines)
 
 
-def estimate(found: dict[str, Any], pairs: list[Pair], judge: tuple[str, str]) -> dict[str, Any]:
-    """``--dry-run``: the pairs a run would judge and their list-price cost at one call each (``None``: unpriced).
+def estimate(batch_dir: Path, found: dict[str, Any], pairs: list[Pair], judge: tuple[str, str]) -> dict[str, Any]:
+    """``--dry-run``: the pairs a run would judge and their list-price cost at one call each (``None``: unpriced);
+    a pair an earlier run of the judge labelled (``reused``) is not asked again.
 
     Prompt tokens are the prompt's characters over 4; the reply is :data:`OUTPUT_TOKENS`."""
     from dokimi.llm_pricing import list_cost_usd
 
-    todo = [p for p in pairs if p.problem is None]
+    resume = Resume.load(batch_dir, judge, [cell["cell"] for cell in found["cells"]], capped=False)
+    found_texts = [p for p in pairs if p.problem is None]
+    todo = [p for p in found_texts if reused_record(resume, p) is None]
     costs = [list_cost_usd(judge[1], judge[0], len(prompt_for(p)) // 4 + 1, OUTPUT_TOKENS) for p in todo]
     usd = None if None in costs else round(sum(c for c in costs if c is not None), 6)
     return {"batch": found["batch"], "judge": {"provider": judge[0], "model": judge[1]},
-            "cells": len(found["cells"]), "pairs": len(pairs), "to_judge": len(todo), "estimated_usd": usd}
+            "cells": len(found["cells"]), "pairs": len(pairs), "to_judge": len(todo),
+            "reused": len(found_texts) - len(todo), "estimated_usd": usd}
 
 
 def format_estimate(e: dict[str, Any]) -> str:
     judge = f"{e['judge']['provider']}/{e['judge']['model']}"
     cost = ("unavailable (no list price for the judge)" if e["estimated_usd"] is None
             else f"${e['estimated_usd']:.4f} at list price, one call per pair (a redraw adds a call)")
-    return (f"{e['batch']}: {e['to_judge']} of {e['pairs']} credited pair(s) to judge in {e['cells']} cell(s) "
+    reused = f" ({e['reused']} judged by an earlier run, not asked again)" if e["reused"] else ""
+    return (f"{e['batch']}: {e['to_judge']} of {e['pairs']} credited pair(s) to judge{reused} in {e['cells']} cell(s) "
             f"with {judge}; estimated cost {cost}; dry run, no call made")
