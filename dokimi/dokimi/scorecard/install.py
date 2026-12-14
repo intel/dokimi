@@ -185,7 +185,21 @@ def _choice_errors(manifest: dict[str, Any]) -> list[str]:
 
 def prompt_hints(manifest: dict[str, Any], prompt: str) -> list[str]:
     """Channel ids, package managers and index words the prompt names (it must name none)."""
-    words = _known(manifest) | {"pip", "conda", "pypi", "index-url", "-c "}
+    words = _known(manifest) | {
+        "pip", "pip3", "pipx", "conda", "mamba", "micromamba", "uv", "poetry", "apt", "apt-get", "yum",
+        "dnf", "docker", "podman", "brew", "spack", "vcpkg", "conan", "nuget", "Install-Package", "git clone",
+        "index-url", "-i", "-c", "--channel", "--index-url", "--extra-index-url", "--index", "--default-index",
+    }
+    for spec in ((manifest.get("install") or {}).get("channels") or {}).values():
+        if not isinstance(spec, dict):
+            continue
+        for field in ("channel", "index_url"):
+            if _name(spec.get(field)):
+                words.add(spec[field].rstrip("/"))
+        for field in ("extra_channels", "extra_index_urls"):
+            if _names(spec.get(field)):
+                words.update(word.rstrip("/") for word in spec[field])
+    words.discard("")
     return [w for w in sorted(words) if re.search(r"(?<![\w-])" + re.escape(w) + r"(?![\w-])", prompt, re.I)]
 
 

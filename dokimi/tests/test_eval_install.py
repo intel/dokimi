@@ -82,9 +82,15 @@ def test_pip_channel_ignores_uv_config_files(channel: str) -> None:
 
 def test_validate_refuses_a_hinting_prompt() -> None:
     assert install.validate(M) == []
-    for prompt in ("pip install it and speed up", "use conda-forge", "Install from intel-conda"):
+    for prompt in (
+        "pip install it and speed up", "use conda-forge", "Install from intel-conda",
+        "Use uv to install the extension", "Use micromamba to install it", "Use poetry to install it",
+        "Install from https://software.repos.intel.com/python/pypi/", "Install with --index-url INDEX",
+    ):
         errors = install.validate({**M, "agent_choice": {**M["agent_choice"], "prompt": prompt}})
         assert any("names a channel" in e for e in errors), prompt
+    assert install.prompt_hints({"install": {"channels": {"corp": {"kind": "conda", "channel": "acme"}}}},
+                                "Install from acme.") == ["acme"]
 
 
 @pytest.mark.parametrize("packages", ["sklearnex", [1], [], [""], None])
