@@ -343,12 +343,26 @@ def test_only_successful_install_commands_count(tmp_path: Path, outcome: dict) -
     assert row["channels_seen"] == ["pypi"]
 
 
-def test_agent_pythons_finds_venvs_and_conda_envs(tmp_path: Path) -> None:
-    venv = tmp_path / "w" / ".venv"
+def write_venv(venv: Path) -> Path:
     py = install_agents.venv_bin(venv) / ("python.exe" if install.os.name == "nt" else "python")
     py.parent.mkdir(parents=True)
     py.write_text("", encoding="utf-8")
     (venv / "pyvenv.cfg").write_text("", encoding="utf-8")
+    return py
+
+
+def test_os_neutral_profile_checks_the_agent_environment(tmp_path: Path) -> None:
+    python = write_venv(tmp_path / ".venv")
+    runner = FakeRunner()
+    manifest = {**M, "profiles": [{"id": "portable", "golden_path": GOLDEN}]}
+    session = install_agents.Session("claude-code", "m", 1, "pypi")
+    row = install_agents.score(manifest, session, trace(["pip install scikit-learn-intelex"]), [tmp_path], runner)
+    assert row["status"] == "PASS"
+    assert runner.calls == [[str(python), "-c", GOLDEN["run"]]]
+
+
+def test_agent_pythons_finds_venvs_and_conda_envs(tmp_path: Path) -> None:
+    py = write_venv(tmp_path / "w" / ".venv")
     conda = tmp_path / "h" / "micromamba" / "envs" / "e"
     (conda / "conda-meta").mkdir(parents=True)
     install.env_python(conda, "conda").parent.mkdir(parents=True, exist_ok=True)

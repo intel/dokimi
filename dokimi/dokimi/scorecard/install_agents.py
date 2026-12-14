@@ -148,10 +148,11 @@ def score(manifest: dict[str, Any], session: Session, trace: Transcript, roots: 
 
 
 def _golden(manifest: dict[str, Any], roots: list[Path], runner: process.Runner) -> dict[str, Any]:
+    os_name = install.host_os()
     golden = next((p.get("golden_path") for p in manifest.get("profiles") or []
-                   if p.get("os") == install.host_os() and p.get("golden_path")), None)
+                   if (not p.get("os") or p["os"] == os_name) and p.get("golden_path")), None)
     if not golden:
-        return {"status": "INCONCLUSIVE", "reason": f"no golden_path for {install.host_os()}"}
+        return {"status": "INCONCLUSIVE", "reason": f"no golden_path for {os_name}"}
     pythons = agent_pythons(roots)
     if not pythons:
         return {"status": "INCONCLUSIVE", "reason": "no Python environment found where the agent worked"}
