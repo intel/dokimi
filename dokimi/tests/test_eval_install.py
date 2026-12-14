@@ -74,6 +74,12 @@ def test_resolve_and_install_commands() -> None:
     assert "--override-channels" not in loose[0]
 
 
+@pytest.mark.parametrize("channel", ["pypi", "intel-pypi"])
+def test_pip_channel_ignores_uv_config_files(channel: str) -> None:
+    for cmd in install.install_cmds(install.resolve(M, channel)[0], Path("e"), "3.12", ["p"]):
+        assert cmd[0] == "uv" and "--no-config" in cmd
+
+
 def test_validate_refuses_a_hinting_prompt() -> None:
     assert install.validate(M) == []
     for prompt in ("pip install it and speed up", "use conda-forge", "Install from intel-conda"):

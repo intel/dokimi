@@ -155,8 +155,9 @@ def install_cmds(spec: dict[str, Any], env: Path, python: str, packages: list[st
             index += ["--index-url", spec["index_url"]]
         for url in spec.get("extra_index_urls", []):
             index += ["--extra-index-url", url]
-        return [["uv", "venv", "-q", "-p", str(python), str(env)],
-                ["uv", "pip", "install", "-q", "-p", str(env_python(env, "pip")), *index, *packages]]
+        # --no-config: a uv.toml in the cwd or the user's config must not replace the channel's index.
+        return [["uv", "venv", "--no-config", "-q", "-p", str(python), str(env)],
+                ["uv", "pip", "install", "--no-config", "-q", "-p", str(env_python(env, "pip")), *index, *packages]]
     channels: list[str] = []
     for channel in [spec["channel"], *spec.get("extra_channels", [])]:
         channels += ["-c", channel]
