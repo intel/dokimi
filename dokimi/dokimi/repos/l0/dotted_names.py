@@ -18,16 +18,16 @@ _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def _walk(scan: Scan, segs: list[str]) -> tuple[int, str, str | None]:
-    """Where the module part of ``segs`` ends: the number of segments the tree holds as modules, the file of the last one, and the package directory it is (``None`` for a module).
+    """Where the module part of ``segs`` ends: the number of segments the tree holds as modules, the file of the last one beyond the first (empty when none), and the package directory it is (``None`` for a module).
 
     The first segment is a package or module of the tree. Each next one is a subpackage (``<dir>/<seg>/__init__.py``) or a module
     (``<dir>/<seg>.py``) while the current one is a package; the walk stops at the first segment that is neither.
     """
     first = segs[0]
     pkg: str | None = first if scan.is_file(f"{first}/__init__.py") else None
-    where = f"{first}/__init__.py" if pkg else f"{first}.py"
+    where = ""
     n = 1
-    while pkg is not None and n < len(segs):
+    while pkg is not None and n < len(segs):  # mutation-ok[drop-clause]: a module has no members, `None/<seg>.py` names no file, so the loop breaks at once
         seg = segs[n]
         if scan.is_file(f"{pkg}/{seg}/__init__.py"):
             pkg, where = f"{pkg}/{seg}", f"{pkg}/{seg}/__init__.py"

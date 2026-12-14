@@ -10,6 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from dokimi.repos.l0 import dotted_names
+from dokimi.repos.l0.core import Scan
+from dokimi.repos.source import WorkTree
 from repo_eval_fixture import cli_parser
 
 MANIFEST = ".github/dokimi/repo.yaml"
@@ -105,12 +108,40 @@ def test_a_plain_word_that_names_a_package_still_gives_no_claim(tmp_path, capsys
     assert _verdicts(tmp_path, capsys, {"pkg/__init__.py": RENAMED}, "- `pkg` is the package.\n") == []
 
 
+NUMPY = {"pyproject.toml": '[project]\nname = "mine"\ndependencies = ["numpy>=1"]\n'}
+TREE = {"pkg/__init__.py": CODE, "pkg/sub.py": "", "mod.py": CODE, "mod/sub.py": "", **NUMPY}
+
+
+def _checked(tmp_path, span: str) -> tuple[bool, list[tuple[str, str]]]:
+    for rel, text in TREE.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    scan = Scan(WorkTree(tmp_path), frozenset())
+    return dotted_names.check(scan, "AGENTS.md", 1, span, f"- `{span}`"), [(c.claim, c.status) for c in scan.claims]
+
+
+@pytest.mark.parametrize("span", ["pkg", "pkg.", "pkg..x", "pkg-x.y", ".pkg", "pkg.1x", "github.head_ref", "os.path.join", "numpy"])
+def test_check_leaves_a_span_that_is_no_dotted_name_of_a_known_head_unclaimed(tmp_path, span):
+    assert _checked(tmp_path, span) == (False, [])
+
+
+@pytest.mark.parametrize(("span", "claim"), [
+    ("pkg.is_patched()", ("pkg.is_patched", "ok")),
+    ("pkg.sub", ("pkg.sub", "ok")),
+    ("pkg.gone.is_patched", ("pkg.gone.is_patched", "fail")),
+    ("mod.gone.is_patched", ("mod.gone.is_patched", "ok")),
+    ("mod.sub", ("mod.sub", "fail")),
+    ("numpy.random.default_rng", ("numpy.random.default_rng", "unresolved")),
+], ids=["last-segment", "whole-module", "module-part-lacked", "attribute-of-a-module", "dir-of-a-module-is-no-package", "dependency"])
+def test_check_claims_a_dotted_name_of_a_known_head(tmp_path, span, claim):
+    assert _checked(tmp_path, span) == (True, [claim])
+
+
 def test_a_name_that_is_a_path_stays_a_path(tmp_path, capsys):
     _, claims = _scan(tmp_path, capsys, {"pkg/__init__.py": RENAMED, "pkg.py": ""}, "- `pkg.py` is a file.\n")
     assert claims == []
 
 
-NUMPY = {"pyproject.toml": '[project]\nname = "mine"\ndependencies = ["numpy>=1"]\n'}
 SPANS = "- `numpy.random.default_rng` and `numpy.random.default_rng(1)` draw.\n- `os.path.join` and `github.head_ref` are not.\n"
 
 
