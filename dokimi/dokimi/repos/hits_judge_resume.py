@@ -24,8 +24,8 @@ from dokimi.files import InputError
 from . import batch_ledger
 
 STATE_FILE = "hits_judge.json"
-#: The judged file of a cell, as :data:`.hits_judge.HITS_JUDGED` names it (that module imports this one).
-_JUDGED = "hits_judged.json"
+#: A fully judged cell's file (``repo_hits_judged.v1``), which :mod:`.hits_judge` writes.
+HITS_JUDGED = "hits_judged.json"
 
 
 def prompt_sha256(prompt: str) -> str:
@@ -123,7 +123,7 @@ def earlier_labels(batch_dir: Path, cells: list[str], judge: tuple[str, str],
     ``hits_judged.json``, then the pending ones (a later run's)."""
     found: dict[tuple[str, str], dict[str, Any]] = {}
     for cell in cells:
-        for record in [*_written(batch_dir / cell / _JUDGED, judge), *kept.pending.get(cell, [])]:
+        for record in [*_written(batch_dir / cell / HITS_JUDGED, judge), *kept.pending.get(cell, [])]:
             if (isinstance(record, dict) and isinstance(record.get("prompt_sha256"), str)
                     and record.get("label") is not None and isinstance(record.get("reason"), str)):
                 found[(cell, record["prompt_sha256"])] = record
@@ -138,7 +138,6 @@ class Resume:
     judge: tuple[str, str]
     kept: Kept
     earlier: dict[tuple[str, str], dict[str, Any]]
-    reused: int = 0
 
     @classmethod
     def load(cls, batch_dir: Path, judge: tuple[str, str], cells: list[str], capped: bool) -> "Resume":

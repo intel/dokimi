@@ -35,12 +35,11 @@ from dokimi.llm import LLM, Ask, Unparseable
 from dokimi.llm_json import extract_json_object
 
 from .graders.review import CUT, finding_fields, findings_of
-from .hits_judge_resume import STATE_FILE, Resume, prompt_sha256
+from .hits_judge_resume import HITS_JUDGED, STATE_FILE, Resume, prompt_sha256
 from .report import REPLAY, load_cells, load_hits, resolved_models
 
 LABELS = ("same point", "related", "unrelated")
 UNJUDGED = "unjudged"
-HITS_JUDGED = "hits_judged.json"
 #: The reply's tokens in the dry-run estimate: one short JSON object.
 OUTPUT_TOKENS = 100
 #: Judge calls failing in a row with one error that stop the run: an auth error or a missing key fails them all.
