@@ -374,3 +374,16 @@ def test_save_analysis_in_a_run_directory_is_listed_and_not_written_beside_the_p
     assert load_artifact("persona_analysis", work / "out" / "persona_analysis.v1.json")["run_id"] == run["run_id"]
     assert not (work / "personas").exists()
     assert [c["status"] for c in result["cells"]] == ["inconclusive"]
+
+
+def test_refine_fill_gaps_refuses_a_set_it_cannot_extend_before_the_run_directory(work, monkeypatch, capsys):
+    """A set the gap filler would refuse is exit 2 with no directory left, as with --max-usd."""
+    def no_call(*_a, **_k):
+        pytest.fail("a model was called")
+
+    monkeypatch.setattr("dokimi.questions.refiner.GapFiller.fill", no_call)
+    (work / "questions.json").write_text(json.dumps({"questions": [
+        {"id": "q0", "question": QUESTIONS[0], "difficulty": "beginner", "category": 5}]}), encoding="utf-8")
+    assert _leaf(monkeypatch, "refine", "--fill-gaps", "--out-dir", "out") == 2
+    assert "validation failed" in capsys.readouterr().err
+    assert not (work / "out").exists()

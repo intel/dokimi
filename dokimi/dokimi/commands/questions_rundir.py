@@ -104,6 +104,21 @@ def generate_into(args: argparse.Namespace, subject: str, personas: list, topics
     return questions, output_path
 
 
+def check_fillable(refiner, raw: list, before_fill) -> None:
+    """Exit 2 before `eval questions refine --fill-gaps` opens its run directory when the cleaned set has gaps
+    and ``before_fill`` refuses it, as the refinement would before its first call: a refused input leaves no
+    failed directory to remove (docs/run-directories.md, `eval questions`)."""
+    from dokimi.artifacts import ArtifactValidationError
+
+    report, gaps = refiner.clean(raw)
+    if not gaps:
+        return
+    try:
+        before_fill(report.questions)
+    except ArtifactValidationError as exc:
+        raise InputError(str(exc)) from exc
+
+
 def refine_into(args: argparse.Namespace, refiner, raw: list, before_fill, run: LeafRun | None) -> Path:
     """The refinement (with its gap fill) and the save of `eval questions refine`, in the run directory of
     --out-dir when given, whose cell it records: ``inconclusive``, or ``invalid`` for a set the save refuses."""

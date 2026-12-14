@@ -330,6 +330,8 @@ def cmd_questions_refine(args: argparse.Namespace) -> None:
     if args.dry_run or args.max_usd is not None:
         if _price_refine(args, refiner, raw, gap_filler, _validate_before_fill):
             return
+    if gap_filler is not None:  # a set the filler cannot extend is refused before the run directory is made
+        questions_rundir.check_fillable(refiner, raw, _validate_before_fill)
     model = f"{args.fill_provider}/{args.fill_model}" if gap_filler else None
     settings = {"target": target, "sim_threshold": args.sim_threshold, "fill_gaps": bool(gap_filler)}
     with leaf_run(args, leaf="questions refine", model=model, task=args.product, inputs={"--questions": raw},
