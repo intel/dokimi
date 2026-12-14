@@ -14,13 +14,16 @@ from pathlib import Path
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 
 
-def _scan(tmp_path: Path, root: Path, *flags: str) -> subprocess.CompletedProcess:
-    """`repo scan <root>` in a child whose PATH is an empty directory (so there is no git)."""
+def _run(tmp_path: Path, *argv: str) -> subprocess.CompletedProcess:
+    """`repo <argv>` in a child whose PATH is an empty directory (so there is no git)."""
     empty = tmp_path / "empty-path"
     empty.mkdir(exist_ok=True)
-    env = {**os.environ, "PATH": str(empty)}
-    return subprocess.run([sys.executable, "cli.py", "repo", "scan", str(root), *flags],
-                          capture_output=True, text=True, cwd=PACKAGE_DIR, env=env, timeout=60)
+    return subprocess.run([sys.executable, "cli.py", "repo", *argv], capture_output=True, text=True, cwd=PACKAGE_DIR,
+                          env={**os.environ, "PATH": str(empty)}, timeout=60)
+
+
+def _scan(tmp_path: Path, root: Path, *flags: str) -> subprocess.CompletedProcess:
+    return _run(tmp_path, "scan", str(root), *flags)
 
 
 def _tree(root: Path) -> Path:
@@ -31,6 +34,9 @@ def _tree(root: Path) -> Path:
     (root / ".gitignore").write_text("secret.md\n", encoding="utf-8")
     (root / "secret.md").write_text("Run `src/never_read.py`.\n", encoding="utf-8")
     return root
+
+
+MANIFEST = "schema: repo_manifest.v1\nid: t\nguidance:\n  globs: [CLAUDE.md]\n"
 
 
 def _refused(done: subprocess.CompletedProcess, root: Path) -> None:
@@ -65,3 +71,24 @@ def test_a_git_file_is_refused_as_a_directory_is(tmp_path):
     root = _tree(tmp_path / "worktree")
     (root / ".git").write_text("gitdir: /elsewhere/.git/worktrees/w\n", encoding="utf-8")
     _refused(_scan(tmp_path, root), root)
+
+
+def test_a_manifest_file_beside_a_working_tree_is_refused(tmp_path):
+    root = _tree(tmp_path / "repo")
+    (root / ".git").mkdir()
+    manifest = tmp_path / "m.yaml"
+    manifest.write_text(MANIFEST, encoding="utf-8")
+    _refused(_scan(tmp_path, root, "--manifest-file", str(manifest)), root)
+
+
+def test_a_manifest_in_the_working_tree_is_refused(tmp_path):
+    root = _tree(tmp_path / "repo")
+    (root / ".git").mkdir()
+    (root / "repo-eval.yaml").write_text(MANIFEST, encoding="utf-8")
+    _refused(_scan(tmp_path, root, "--manifest", "repo-eval.yaml"), root)
+
+
+def test_budget_of_a_working_tree_is_refused(tmp_path):
+    root = _tree(tmp_path / "repo")
+    (root / ".git").mkdir()
+    _refused(_run(tmp_path, "budget", str(root)), root)
