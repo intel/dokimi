@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -350,3 +351,31 @@ def test_the_plans_grader_pins_static_baseline_and_typecheck(repo, tmp_path, mon
         digests[name] = load_artifact("plan", tmp_path / name / "plan.v1.json")["grader"]["digest"]
     assert digests["ok"] == digests["ok-again"]
     assert len({digests[n] for n in ("plain", "ok", "fail", "baseline", "typecheck")}) == 5
+
+
+def _gated(monkeypatch, out: str, *flags: str) -> tuple[str, str]:
+    """The cell's status and the result's plan digest of `repo scan repo --fail-on fail --out-dir OUT`."""
+    with contextlib.suppress(SystemExit):
+        _scan(monkeypatch, "--fail-on", "fail", "--out-dir", out, *flags)
+    result = load_artifact("result", Path(out) / "result.v1.json")
+    return result["cells"][0]["status"], result["plan_digest"]
+
+
+@pytest.mark.parametrize(("notes", "one", "other"), [
+    ("- Run `make missing` to build.\n", MANIFEST + "build_systems: [make]\n", MANIFEST + "build_systems: [cmake]\n"),
+    ("- See [the notes](https://github.com/example/scan-run/blob/main/nowhere.md).\n", MANIFEST,
+     MANIFEST.replace("example/scan-run", "example/other")),
+], ids=["build_systems", "source"])
+def test_the_plans_grader_pins_the_manifests_build_systems_and_source(repo, tmp_path, monkeypatch, notes, one, other):
+    """A scan that fails under one manifest and passes under the other is two plans: the build systems pick the
+    adapters that check a `make` target, the source URL which links name the repository's own files (#1916 review).
+    The --manifest-file lies outside the tree, so the tree does not pin it."""
+    (repo / "AGENTS.md").write_text(notes, encoding="utf-8")
+    (repo / "Makefile").write_text("all:\n", encoding="utf-8")
+    manifest = tmp_path / "manifest.yaml"
+    manifest.write_text(one, encoding="utf-8")
+    failed = _gated(monkeypatch, "one", "--manifest-file", str(manifest))
+    manifest.write_text(other, encoding="utf-8")
+    passed = _gated(monkeypatch, "other", "--manifest-file", str(manifest))
+    assert (failed[0], passed[0]) == ("fail", "pass")
+    assert failed[1] != passed[1]

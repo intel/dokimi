@@ -276,7 +276,7 @@ def _scan_plan(tree, manifest, loaded: tuple[str, ...], grading: dict) -> dict:
     no call. The subject's fingerprint digests the tree's paths, which a path claim is checked against; the suite's
     hash, the guidance the scan reads (the files its globs match and ``loaded``): the globs, and each file with its
     content's digest. The grader's digest, what decides whether a claim fails: the scan settings it applies
-    (:func:`dokimi.repos.l0.config.load_config`) and ``grading``."""
+    (:func:`dokimi.repos.l0.config.load_config`), the manifest's build systems and source URL, and ``grading``."""
     from dokimi.repos.l0 import guidance_files
     from dokimi.runner.plan import plan_cells
 
@@ -289,8 +289,9 @@ def _scan_plan(tree, manifest, loaded: tuple[str, ...], grading: dict) -> dict:
         "suites": [{"id": "guidance", "reasons": [manifest.path], "hash": _digest(json.dumps(suite, sort_keys=True))}],
         "models": [None],
         "harnesses": ["repo-scan"],
-        "grader": {"id": "l0-claims", "digest": _digest(json.dumps({"config": _applied_settings(tree), **grading},
-                                                                 sort_keys=True))},
+        "grader": {"id": "l0-claims", "digest": _digest(json.dumps(
+            {"config": _applied_settings(tree), "build_systems": sorted(manifest.build_systems),
+             "repo_url": manifest.source_url, **grading}, sort_keys=True))},
         "varied_variable": "none",
         "cells": plan_cells(["scan"], [None], [manifest.id]),
         "budget": {"cells": 1, "agent_calls": 0, "cost_usd": 0},
