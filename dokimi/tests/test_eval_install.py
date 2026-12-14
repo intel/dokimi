@@ -356,6 +356,37 @@ def test_agent_pythons_finds_venvs_and_conda_envs(tmp_path: Path) -> None:
     assert install_agents.agent_pythons([tmp_path / "w", tmp_path / "h"]) == [py, install.env_python(conda, "conda")]
 
 
+def command_trace(command: str) -> str:
+    use = {"type": "tool_use", "id": "install", "name": "Bash", "input": {"command": command}}
+    result = {"type": "tool_result", "tool_use_id": "install", "content": "done"}
+    return "\n".join(json.dumps({"type": kind, "message": {"content": [block]}})
+                     for kind, block in [("assistant", use), ("user", result)])
+
+
+class StubInstallAgent:
+    trace_format = "claude-stream-json"
+
+    def __init__(self, env: dict[str, str] | None = None) -> None:
+        self.env = env or {}
+
+    def launch(self, prompt, model, config, route):
+        return ["agent"], self.env
+
+
+def test_agent_session_isolates_named_conda_environments(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("MAMBA_ROOT_PREFIX", str(tmp_path / "host-mamba"))
+    monkeypatch.setenv("CONDA_ENVS_PATH", str(tmp_path / "host-conda"))
+    runner = process.FakeRunner()
+    session = install_agents.Session("claude-code", "m", 1)
+    for index in range(2):
+        install_agents.run_session(M, session, StubInstallAgent(), install_agents.Route("litellm", None, None),
+                                   tmp_path / f"out-{index}", runner=runner)
+    envs = [call.env for call in runner.calls if call.argv == ("agent",)]
+    for key in ("MAMBA_ROOT_PREFIX", "CONDA_ENVS_PATH"):
+        assert all(Path(env[key]).is_relative_to(Path(env["HOME"])) for env in envs)
+        assert envs[0][key] != envs[1][key]
+
+
 def test_cli_dry_run_prints_plan(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     from dokimi.cli import main
 

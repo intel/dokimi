@@ -105,9 +105,10 @@ def _launch(manifest: dict[str, Any], session: Session, adapter: Adapter, route:
                   env=process.Env.only(SYSTEM_ENV, env)).ok:
         raise Unavailable("could not create a clean Python environment")
     cmd, route_env = adapter.launch(prompt, session.model, config, route)
+    manager_env = {"MAMBA_ROOT_PREFIX": str(home / "mamba"), "CONDA_ENVS_PATH": str(home / "conda-envs")}
     try:
         proc = runner(cmd, cwd=workspace, timeout=timeout, capture_limit=_CAPTURE_LIMIT,
-                      env=process.Env.only((*SYSTEM_ENV, "MAMBA_ROOT_PREFIX"), {**env, **route_env}))
+                      env=process.Env.only(SYSTEM_ENV, {**env, **route_env, **manager_env}))
     except FileNotFoundError:
         raise Unavailable(f"agent executable {Path(cmd[0]).name!r} was not found") from None
     trace = convert(adapter.trace_format, proc.stdout, workdir=str(workspace))
