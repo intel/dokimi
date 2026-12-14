@@ -71,7 +71,7 @@ def git_blob_id(raw: bytes, object_format: str = "sha1") -> str:
     prints for the same bytes."""
     framed = b"blob %d\0" % len(raw) + raw
     if object_format == "sha1":
-        return hashlib.sha1(framed, usedforsecurity=False).hexdigest()
+        return hashlib.sha1(framed, usedforsecurity=False).hexdigest()  # mutation-ok[flip-bool]: the flag does not change the hash
     if object_format == "sha256":
         return hashlib.sha256(framed).hexdigest()
     raise ValueError(f"unknown git object format: {object_format}")
