@@ -31,8 +31,8 @@ def add_harness_env(profile: HarnessProfile, env: dict[str, str], config_dir: st
     return passed
 
 
-# The sandbox passes the claude-code profile's env_allow without these two (its sandbox sets HOME itself), plus the
-# names below, which repo run does not forward yet (#229 P2-2).
+# The sandbox passes the claude-code profile's env_allow without these two, plus the names below, which repo run does
+# not forward yet (#229 P2-2). HOME: the sandbox sets its own. SYSTEMROOT: never passed by the sandbox, a gap (#229).
 _SANDBOX_SKIPS = frozenset({"HOME", "SYSTEMROOT"})
 _SANDBOX_ONLY = frozenset({
     "LANGUAGE", "TERM", "TZ", "SHELL", "USER", "LOGNAME",
