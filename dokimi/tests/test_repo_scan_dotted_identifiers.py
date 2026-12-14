@@ -118,7 +118,7 @@ def test_a_dotted_name_that_starts_with_a_declared_dependency_is_unresolved_and_
     _, claims = _scan(tmp_path, capsys, NUMPY, SPANS)
     assert [(c["claim"], c["status"], c["dependency"]["name"]) for c in claims] == [
         ("numpy.random.default_rng", "unresolved", "numpy"), ("numpy.random.default_rng", "unresolved", "numpy")]
-    assert claims[0]["why"].endswith("numpy is a dependency declared in pyproject.toml ([project].dependencies), so this is likely a path in that package")
+    assert claims[0]["why"].endswith("numpy is a dependency declared in pyproject.toml ([project].dependencies), so this is likely a name in that package")
 
 
 def test_dependencies_ignore_settles_a_dotted_name_of_a_dependency(tmp_path, capsys):
