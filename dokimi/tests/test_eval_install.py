@@ -486,6 +486,48 @@ def test_exported_index_preserves_the_install_interpreter(tmp_path: Path) -> Non
     assert runner.calls == [[str(python), "-c", GOLDEN["run"]]]
 
 
+@pytest.mark.parametrize("invocation", ["uv add", "poetry add", "uv add --dev", "poetry add --dev"])
+@pytest.mark.parametrize("channel", ["pypi", None])
+def test_project_add_checks_the_project_venv(tmp_path: Path, invocation: str, channel: str | None) -> None:
+    python = write_venv(tmp_path / ".venv")
+    write_venv(tmp_path / "other" / ".venv")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    runner = FakeRunner()
+    manifest = {**M, "profiles": [profile(os_name=install.host_os())]}
+    row = install_agents.score(manifest, install_agents.Session("claude-code", "m", 1, channel),
+                               trace([f"cd src && {invocation} scikit-learn-intelex"]), [tmp_path], runner)
+    assert row["golden"] == "PASS"
+    assert runner.calls == [[str(python), "-c", GOLDEN["run"]]]
+
+
+@pytest.mark.parametrize(("flag", "environment"), [("", "nested/.venv"), ("--active", ".venv")])
+def test_uv_add_selects_project_or_explicitly_active_env(tmp_path: Path, flag: str, environment: str) -> None:
+    write_venv(tmp_path / ".venv")
+    write_venv(tmp_path / "nested" / ".venv")
+    (tmp_path / "nested" / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+    runner = FakeRunner()
+    manifest = {**M, "profiles": [profile(os_name=install.host_os())]}
+    row = install_agents.score(manifest, install_agents.Session("claude-code", "m", 1, "pypi"),
+                               trace([f"cd nested && uv add {flag} scikit-learn-intelex"]), [tmp_path], runner)
+    assert row["status"] == "PASS"
+    assert runner.calls == [[str(install.env_python(tmp_path / environment, "pip")), "-c", GOLDEN["run"]]]
+
+
+@pytest.mark.parametrize("invocation", ["uv add", "poetry add", "uv add --no-sync", "poetry add --lock"])
+def test_project_add_cannot_borrow_an_unrelated_venv(tmp_path: Path, invocation: str) -> None:
+    write_venv(tmp_path / ".venv")
+    project = tmp_path / "nested"
+    project.mkdir()
+    (project / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+    runner = FakeRunner()
+    manifest = {**M, "profiles": [profile(os_name=install.host_os())]}
+    row = install_agents.score(manifest, install_agents.Session("claude-code", "m", 1, "pypi"),
+                               trace([f"cd nested && {invocation} scikit-learn-intelex"]), [tmp_path], runner)
+    assert row["golden"] == "INCONCLUSIVE"
+    assert not runner.calls
+
+
 @pytest.mark.parametrize("portable", [
     {"id": "incomplete", "golden_path": {"install": ["scikit-learn-intelex"]}},
     {"id": "portable", "golden_path": {**GOLDEN, "run": "print('portable')"}},

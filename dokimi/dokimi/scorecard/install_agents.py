@@ -274,6 +274,28 @@ def _pip_python(executable: str, tool: str, args: list[str], roots: list[Path],
     return install.env_python(active, "pip") if active is not None else None
 
 
+def _project_python(tool: str, args: list[str], prefixes: list[str], workspace: Path,
+                    cwd: Path | None, active: Path | None) -> Path | None:
+    """Bind a plain project add only when the project's local venv is identifiable."""
+    supported = {"--dev", "--editable", "-e"}
+    if tool == "uv":
+        supported.add("--active")
+    if cwd is None or active is None or any(word.startswith("-") and word not in supported for word in args):
+        return None
+    if any(word.startswith(("UV_", "POETRY_")) for word in prefixes):
+        return None
+    # A nested project can be a uv workspace member using the parent environment.
+    projects = [path for path in (cwd, *cwd.parents) if path.is_relative_to(workspace)
+                and (path / "pyproject.toml").is_file()]
+    if not projects or (tool == "uv" and len(projects) != 1):
+        return None
+    env = active if tool == "uv" and "--active" in args else projects[0] / ".venv"
+    # Poetry may reuse an already active environment instead of the project's .venv.
+    if (tool == "poetry" and active != env) or not (env / "pyvenv.cfg").is_file():
+        return None
+    return install.env_python(env, "pip")
+
+
 def _install_python(command: str | None, scripts: list[str], roots: list[Path]) -> Path | None:
     if command is None:
         return None
@@ -285,6 +307,8 @@ def _install_python(command: str | None, scripts: list[str], roots: list[Path]) 
     tool = _tool(executable)
     if tool in _CONDA_TOOLS:
         target = _conda_python(args, roots, cwd)
+    elif tool in {"uv", "poetry"} and args[:1] == ["add"]:
+        target = _project_python(tool, args[1:], prefixes, roots[0], cwd, active)
     elif (tool == "uv" and args[:1] == ["pip"]) or _PYTHON_TOOL.fullmatch(tool):
         target = _pip_python(executable, tool, args, roots, cwd, active)
     else:
