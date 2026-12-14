@@ -699,14 +699,16 @@ jobs:
           "$RUNNER_TEMP/build-venv/bin/python" -m pip install --require-hashes -r requirements-ci.lock.txt
           "$RUNNER_TEMP/build-venv/bin/python" -m build --no-isolation --outdir dist
           "$RUNNER_TEMP/build-venv/bin/twine" check --strict dist/*
-      - name: Install the wheel
-        run: pip install dist/*.whl
+      - name: Install the wheel with the GEPA extra
+        run: |
+          wheel=(dist/*.whl)
+          pip install "${wheel[0]}[gepa]"
       # From outside the checkout, so `import dokimi` gets the installed wheel
       # and not the source tree in the working directory.
       - name: Smoke-test the installed wheel
         run: |
           smoke="$PWD/scripts/smoke_installed.py"
-          cd "$RUNNER_TEMP" && python "$smoke"
+          cd "$RUNNER_TEMP" && python "$smoke" --expect-gepa
 
   # Windows sanity check, not a full validation: the wheel builds, installs and
   # passes the installed-package smoke test, and a few fast unit tests run. It
