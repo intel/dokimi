@@ -43,7 +43,9 @@ def _rules(payload):
     ({"pkg/tests/test_one.py": _TEST}, "pkg/tests/test_one.py"),
     ({"pkg/foo_test.py": _TEST}, "pkg/foo_test.py"),
     ({"pkg/b_test.py": _TEST, "pkg/a/test_z.py": _TEST, "pkg/test_m.py": _TEST}, "pkg/a/test_z.py"),
-], ids=["test-prefix", "test-suffix", "first-in-path-order"])
+    ({"pkg/test_.py": _TEST}, "pkg/test_.py"),
+    ({"pkg/_test.py": _TEST}, "pkg/_test.py"),
+], ids=["test-prefix", "test-suffix", "first-in-path-order", "empty-prefix-wildcard", "empty-suffix-wildcard"])
 def test_a_default_collected_file_declares_pytest_for_the_root(tmp_path, files, evidence):
     _repo(tmp_path, {"pyproject.toml": _PROJECT, **files})
     payload = inspect_repo(WorkTree(tmp_path))
@@ -103,7 +105,8 @@ def test_each_project_root_decides_for_itself(tmp_path):
 @pytest.mark.parametrize("files", [
     {"pkg/tests/test_one.py": _TEST}, {"foo_test.py": _TEST}, {"tests/helpers.py": "x = 1\n", "tests/__init__.py": ""},
     {"tests/test_dir.py/data.txt": "x\n"}, {"src/a.py": "x = 1\n"}, {"pkg/test_one.py": _TEST, "web/a.test.js": "x\n"},
-], ids=["tests-dir", "suffix", "helpers", "directory", "no-tests", "mixed"])
+    {"pkg/test_.py": _TEST}, {"pkg/_test.py": _TEST},
+], ids=["tests-dir", "suffix", "helpers", "directory", "no-tests", "mixed", "bare-test_", "bare-_test"])
 def test_inspect_and_scan_share_the_default_collection_rule(tmp_path, files):
     _repo(tmp_path, {"pyproject.toml": _PROJECT, **files})
     pytest_check = [c for c in _tests(inspect_repo(WorkTree(tmp_path))) if c[1] == "pytest"]

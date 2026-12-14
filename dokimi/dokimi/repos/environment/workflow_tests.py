@@ -213,7 +213,8 @@ def test_runners(scan: Scan, roots: list[str], covered: frozenset[str]) -> Itera
     workflows = [(e, path, r, root_of(d)) for e, path, r, d in _workflow_runners(scan) if root_of(d) not in covered]
     yield from dict.fromkeys(workflows)
     covered = covered | {w[3] for w in workflows}
-    candidates = [f for f in scan.files if (is_test_file(f) or _NODE_DEFAULT_TEST.search(f)) and not is_generated(f)]
+    candidates = [f for f in scan.files if (is_test_file(f) or _NODE_DEFAULT_TEST.search(f) or _pytest_collects(f))
+                  and not is_generated(f)]
     groups: dict[str, list[str]] = {}  # the candidates under each deepest project root, so each root has its own check
     for f in candidates:
         if (root := root_of(f)) not in covered:
@@ -233,5 +234,9 @@ def test_runners(scan: Scan, roots: list[str], covered: frozenset[str]) -> Itera
 
 def _default_pytest_file(scan: Scan, files: list[str]) -> str | None:
     """The first file, in path order, that pytest collects by default (the rule of ``repo scan``'s pytest adapter)."""
-    return next((f for f in sorted(files) if any(fnmatch.fnmatchcase(posixpath.basename(f), pattern)
-                                                 for pattern in DEFAULT_TEST_FILES) and scan.is_file(f)), None)
+    return next((f for f in sorted(files) if _pytest_collects(f) and scan.is_file(f)), None)
+
+
+def _pytest_collects(path: str) -> bool:
+    """A name pytest collects by default, also ``test_.py`` and ``_test.py``, which :func:`is_test_file` does not name."""
+    return any(fnmatch.fnmatchcase(posixpath.basename(path), pattern) for pattern in DEFAULT_TEST_FILES)
