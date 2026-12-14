@@ -272,7 +272,9 @@ def test_runs_list_show_export_and_rm_treat_the_directory_as_one_run(skill, tmp_
         assert {"run.json", "plan.v1.json", "result.v1.json", "novelty.v1.json",
                 "novelty.v1.atom_verdicts.json"} <= {Path(n).name for n in bundle.getnames()}
     out("rm", "run-a")
-    assert not [p for p in run_a.rglob("*") if p.name in ("run.json", "novelty.v1.json")]
+    # docs/run-directories.md, `content novelty analyze`: rm takes the run's artifacts and the report beside
+    # novelty.v1.json; the files with no artifact kind are no run's, so they stay
+    assert _files(run_a) == ["annotated.html", "novelty.v1.atoms.json"]
     assert (tmp_path / "results" / "run-b" / "run.json").is_file()
 
 

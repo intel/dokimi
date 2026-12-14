@@ -312,7 +312,10 @@ out/
 artifact kind and are not listed. Nor is the partial file: it opens with `status`, not
 its `schema_version`, so `runs` never reads it as a finished analysis
 ([skill-novelty.md](skill-novelty.md)), and `runs list`, `show` and `export` take a
-stopped run as its record, plan and result. `content novelty retest` reads a
+stopped run as its record, plan and result. `runs rm` removes the listed files, `run.json` and
+`novelty.v1.md`; the atoms, the judge verdicts, the view and a partial file belong to
+no run ([runs.md](runs.md#removing-runs-runs-rm-and-runs-gc)), so they stay, and the
+directory takes a new run only once they are removed too. `content novelty retest` reads a
 `novelty.v1.json` in a directory as it reads a `novelty.json`.
 
 A planned cell is one arm (`--arms`) over the artifact: its model the answerer, its
