@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.digest import bytes_hex, framed_digest, git_blob_id, json_hex, text_hex
+from dokimi.digest import bytes_hex, digest_text, framed_digest, git_blob_id, json_hex, text_hex
 
 SKILL = b"---\nname: alpha\ndescription: Use when testing.\n---\nBody\n"
 SKILL_HEX = "fd226763a227d715113163a2ea37a18e417b660486a68e68a2fa0075dc01c6bb"
@@ -81,6 +81,11 @@ def test_the_placebo_fingerprint_a_resumed_run_compares_keeps_its_bare_hex(tmp_p
     assert _fingerprint(args, "placebo \udcff")["placebo_text"] == expected
     assert text_hex("placebo \udcff") == expected
     assert _fingerprint(args, "")["placebo_text"] is None
+
+
+def test_digest_text_is_the_prefixed_hex_main_wrote():
+    assert digest_text("placebo \udcff") == "sha256:83a8f3ada98ffd8d59c0413c2033801091665135f1c24f83d8e4898757c590ef"
+    assert digest_text("") == "sha256:" + hashlib.sha256(b"").hexdigest()
 
 
 def test_framed_digest_leads_each_field_with_its_length():
