@@ -238,12 +238,14 @@ def test_panel_judge_transient_error_makes_4_provider_calls(provider_calls):
 
 
 def test_answer_transient_error_makes_4_provider_calls(provider_calls):
-    from dokimi.eval.answerer import Answerer
+    from dokimi.eval.arm_runner import ArmRunner
+    from dokimi.treatments import BaselineTreatment
 
     provider_calls.push(*[RATE_LIMITED] * 4)
-    with pytest.raises(RuntimeError, match="rate limit"):
-        Answerer(model="gpt-x", provider="openai")._generate_without_docs("How?")
+    [record] = ArmRunner([BaselineTreatment()], model="gpt-x", provider="openai").run(
+        "lib", [{"id": "q1", "question": "How?"}], concurrency=1)
     assert provider_calls.by_purpose() == Counter({"answer:without_docs": 4})
+    assert "rate limit" in record["arms"]["baseline"]["error"]
 
 
 # ── question validation (the baselined embeddings client) ───────────────────

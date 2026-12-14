@@ -24,27 +24,11 @@ from dokimi.novelty.client import LLMClient, SpendCap, SpendCapReached
 from dokimi.files import InputError
 from tests.cli_paths import novelty_argv
 
-ROWS = "\n\n".join(f"Setting number {i} defaults to {i * 10}." for i in range(1, 201)) + "\n"
+from tests.novelty_scripted import ROWS, _one_atom_per_span, _paid_extractor
 
 
 def _parse(*argv):
     return build_parser().parse_args(list(argv))
-
-
-def _one_atom_per_span(prompt, system=None):
-    """The extractor gives each span one atom, and each call costs ``0.6`` USD."""
-    rows = [{"statement": f"{sid} holds a default.", "question": f"What of {sid}?",
-             "answer": "a value", "kind": "proposition", "tags": [], "span_ids": [sid]}
-            for sid in re.findall(r"^\[(s\d+)\]", prompt, flags=re.M)]
-    return json.dumps(rows), UsageRecord(cost_usd=0.6)
-
-
-def _paid_extractor(cap: SpendCap, calls: list) -> LLMClient:
-    def transport(prompt, system=None):
-        calls.append(prompt)
-        return _one_atom_per_span(prompt, system)
-
-    return LLMClient(model="e", role="extractor", transport=transport, cap=cap)
 
 
 def test_extraction_stops_at_the_cap_and_marks_the_unread_spans():

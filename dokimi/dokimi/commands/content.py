@@ -99,16 +99,24 @@ def register(sub, positive_int) -> None:
     atoms_p.add_argument("--no-verify", action="store_true", dest="no_verify",
                          help="Skip the per-atom faithfulness check")
     atoms_p.add_argument("--out", default=None, help="atoms.json output path")
+    cli_flags.add(atoms_p, "output", "--json", action="store_true",
+                  help="Print cli_output.v1 on stdout (the counts and span summary under data; "
+                       "the atoms under artifacts.out); the progress goes to stderr")
     add_spend_cap(atoms_p)
     add_bundle_args(atoms_p, positive_int)
-    atoms_p.set_defaults(func=stops_at_cap(cmd_novelty_atoms))
+    atoms_p.set_defaults(func=stops_at_cap(cmd_novelty_atoms), emits_cli_output=True,
+                         cli_kind="content novelty atoms")
 
     probe_p = novelty_sub.add_parser("probe", help="Run paired probes against a saved atom set")
     add_common_args(probe_p, positive_int)
     add_model_args(probe_p, positive_int)
     probe_p.add_argument("--atoms", required=True, help="atoms.json from `content novelty atoms`")
     probe_p.add_argument("--out", default=None, help="probes.json output path")
-    probe_p.set_defaults(func=stops_at_cap(cmd_novelty_probe))
+    cli_flags.add(probe_p, "output", "--json", action="store_true",
+                  help="Print cli_output.v1 on stdout (the probe record under data); the progress "
+                       "goes to stderr")
+    probe_p.set_defaults(func=stops_at_cap(cmd_novelty_probe), emits_cli_output=True,
+                         cli_kind="content novelty probe")
 
     ground_p = novelty_sub.add_parser(
         "ground", help="Add identifier vetoes from a tool's --help or a C API to an atoms file"
@@ -206,5 +214,9 @@ def register(sub, positive_int) -> None:
     shorten_p.add_argument("--allow-unsafe", action="store_true", dest="allow_unsafe",
                            help="Allow a best-candidate pick that drops protected spans")
     shorten_p.add_argument("--out", default=None, help="Write the chosen candidate here")
+    cli_flags.add(shorten_p, "output", "--json", action="store_true",
+                  help="Print cli_output.v1 on stdout (the candidate table and the best candidate "
+                       "under data); the table goes to stderr")
     add_spend_cap(shorten_p)
-    shorten_p.set_defaults(func=stops_at_cap(cmd_novelty_shorten))
+    shorten_p.set_defaults(func=stops_at_cap(cmd_novelty_shorten), emits_cli_output=True,
+                           cli_kind="content shorten")

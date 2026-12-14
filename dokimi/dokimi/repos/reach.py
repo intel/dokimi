@@ -517,12 +517,15 @@ def run_reach(
     reps: int = 1,
     approve_external_imports: bool = False,
     confirm_surprises: bool = False,
+    on_preflight_cost: Callable[[float | None], None] | None = None,
+    on_call_cost: Callable[[float | None], None] | None = None,
 ) -> dict[str, Any]:
     """Run every scenario ``reps`` times and return the guidance_reach.v1 payload (unsaved); a cell's class is the
     majority of its reps (reach_reps). With ``approve_external_imports`` each scenario's config directory approves
     external imports; without it an external import held for that approval is ``held`` (reach_held). With
     ``confirm_surprises`` a scenario holding a cell that contradicts the profile's rules runs CONFIRM_REPS more
-    times and only those cells are voted again over every rep (reach_reps.surprises).
+    times and only those cells are voted again over every rep (reach_reps.surprises). ``on_call_cost`` gets the
+    cost of each scenario rep as it ends, so a run that fails before its payload can still report its spend.
 
     With ``dry_run``, stop before the first harness call (the version command) and return ``{"files", "runs"}``,
     the files and the planned runs: the dry run makes every check a run makes up to there, the built workspace
@@ -546,7 +549,8 @@ def run_reach(
             profile.check_config_values(host_config_values(base / "cfg-version"))
             return dry_run_plan(files, planned(probed, profile, model, kinds, only, bin_path, max_turns, budget_usd,
                                                shadows), reps, confirm_surprises)
-        version = checked_version(profile, profile.env(base / "cfg-version"), model, bin_path, timeout_s, config_dir=base / "cfg-version", cwd=workspace)
+        version = checked_version(profile, profile.env(base / "cfg-version"), model, bin_path, timeout_s, config_dir=base / "cfg-version", cwd=workspace,
+                                  on_preflight_cost=on_preflight_cost)
         trace_dir = out_dir / "traces"
         trace_dir.mkdir(parents=True, exist_ok=True)
         clear_old_traces(trace_dir)
@@ -564,6 +568,8 @@ def run_reach(
                 with _shadowed(workspace, shadow):
                     transcript, row = _run_one(profile, scenario, model, workspace, base / f"cfg-{n}{suffix}",
                                                bin_path, max_turns, budget_usd, timeout_s, approve_external_imports)
+                if on_call_cost is not None:  # before the trace write: a run that stops there still counts the call
+                    on_call_cost(row.get("cost_usd"))
                 slug = f"{n:02d}-" + re.sub(r"[^A-Za-z0-9._-]+", "_", scenario.id) + suffix
                 (trace_dir / f"{slug}.stdout").write_text(row.pop("_stdout"), encoding="utf-8", errors="replace")
                 if transcript is not None:

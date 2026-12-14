@@ -21,7 +21,6 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from unittest import mock
 
 import pytest
 
@@ -625,31 +624,19 @@ def test_arms_run_sends_a_verbatim_question_unwrapped(monkeypatch, demo_skill):
     assert "Relevant context" in (skill["cache_prefix"] or skill["prompt"])
 
 
-def test_answerer_sends_a_verbatim_question_unwrapped():
-    from dokimi.eval.answerer import Answerer
+def test_answers_generate_sends_a_verbatim_question_unwrapped_after_the_docs(tmp_path, monkeypatch):
+    from dokimi.commands import answers
+    from tests.answers_command_helpers import _args, _stub_generate
 
-    answerer = Answerer(mcp_client=None, model="m", provider="openai")
-    with mock.patch("dokimi.eval.answerer.llm_call_with_usage", return_value=("ANSWER: B", {})) as call:
-        pair = answerer._generate_answer_pair("lib", "lib", {"id": "1", "question": "Pick one.",
-                                                             "prompt_style": "verbatim"}, 1000)
-        assert call.call_args.kwargs["prompt"] == "Pick one."
-        answerer._generate_answer_pair("lib", "lib", {"id": "2", "question": "Pick one."}, 1000)
-        assert call.call_args.kwargs["prompt"] != "Pick one."
-    assert pair["without_docs"]["answer"] == "ANSWER: B"
+    calls = _stub_generate(monkeypatch, tmp_path, questions=[
+        {"id": "1", "question": "Pick one.", "prompt_style": "verbatim"}, {"id": "2", "question": "Pick one."}])
+    answers.cmd_answers_generate(_args(output=str(tmp_path / "answers.json")))
 
-
-def test_answerer_puts_docs_before_an_unwrapped_verbatim_question():
-    from dokimi.eval.answerer import Answerer
-
-    answerer = Answerer(mcp_client=object(), model="m", provider="openai")
-    docs = [{"content": "DOC TEXT", "source": "s"}]
-    with mock.patch.object(Answerer, "_retrieve_docs", return_value=(docs, {})), \
-            mock.patch("dokimi.eval.answerer.llm_call_with_usage", return_value=("ANSWER: B", {})) as call:
-        answerer._generate_answer_pair("lib", "lib", {"id": "1", "question": "Pick one.",
-                                                      "prompt_style": "verbatim"}, 1000)
-    with_docs, without = (c.kwargs["prompt"] for c in call.call_args_list)
-    assert with_docs == "Relevant documentation:\nDOC TEXT\n\n---\n\nPick one."
-    assert without == "Pick one."
+    baseline, with_docs, plain_baseline, _ = (c["prompt"] for c in calls)
+    assert baseline == "Pick one."
+    assert with_docs == ("You are answering a user question.\n\n**Relevant context:**\n"
+                         "Pick one. Use parallel_for over a blocked_range.\n\nPick one.")
+    assert plain_baseline != "Pick one."  # a question without the style is wrapped
 
 
 _M = {"ignore_punctuation": False, "strip": False}

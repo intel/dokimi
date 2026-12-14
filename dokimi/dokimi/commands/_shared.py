@@ -25,6 +25,7 @@ from dokimi.defaults import (
 )
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.repos.l0.config import new_failures
+from dokimi.repos.l0.settings_note import applied_settings_note, open_settings_note
 from dokimi.files import InputError
 
 if TYPE_CHECKING:
@@ -35,6 +36,11 @@ def require_ragas() -> None:
     """Exit before any model call when the ragas extra is not installed."""
     if importlib.util.find_spec("ragas") is None:
         sys.exit("RAGAS meta-evaluation needs the ragas extra: pip install 'dokimi[ragas]'")
+
+
+def ragas_path(output_path: Path) -> Path:
+    """Where :func:`run_ragas_eval` saves the RAGAS result of the answers file ``output_path``: beside it."""
+    return output_path.with_name(output_path.stem + "_ragas.json")
 
 
 def run_ragas_eval(answers, output_path, args) -> None:
@@ -55,12 +61,12 @@ def run_ragas_eval(answers, output_path, args) -> None:
         result = evaluator.evaluate(answers, include_without_docs=True)
 
         # Save ragas results alongside answers
-        ragas_path = output_path.with_name(output_path.stem + "_ragas.json")
+        saved = ragas_path(output_path)
         payload = {**result.to_dict(), "ragas_model": f"{ragas_provider}/{ragas_model}"}
-        save_artifact_or_exit("ragas", payload, ragas_path, code=EXIT_USAGE)
+        save_artifact_or_exit("ragas", payload, saved, code=EXIT_USAGE)
 
         print(result.format_summary())
-        print(f"✅ Saved RAGAS results to {ragas_path}")
+        print(f"✅ Saved RAGAS results to {saved}")
 
     except (AskOutcomeError, EmptyQuestionError):
         raise  # a bad input record is a refusal, not a RAGAS failure: cli.main reports it (exit 2)
@@ -95,8 +101,18 @@ def unscanned_note(payload: dict) -> str | None:
     return f"named by the guidance, not scanned: {', '.join(parts)}; list {pronoun} under guidance.also_scan to check {pronoun}"
 
 
-def print_scan_text(manifest, payload: dict, out: str | None) -> None:
-    """The text report of ``repo scan``: the counts, the warnings, the typecheck and static lines, the FAIL lines."""
+def _print_notes(payload: dict) -> None:
+    """The lines after the claim counts: the settings applied, the docs the guidance names and the scan does not read,
+    and the settings that are off."""
+    config = payload.get("scan_config")
+    for note in (applied_settings_note(config), unscanned_note(payload), open_settings_note(config)):
+        if note:
+            print(f"  {note}")
+
+
+def print_scan_text(manifest, payload: dict, written: list[str]) -> None:
+    """The text report of ``repo scan``: the counts, the warnings, the typecheck and static lines, the FAIL lines,
+    then a ``wrote`` line for each of ``written``."""
     c = payload["counts"]
     detected = " (detected)" if payload["adapters_detected"] else ""
     print(f"{manifest.id}: {len(payload['files'])} guidance files in {payload['repo']['tree']}; "
@@ -105,8 +121,7 @@ def print_scan_text(manifest, payload: dict, out: str | None) -> None:
     by_name = [f"{c[key]} by {what}" for key, what in (("basename", "bare name"), ("suffix", "suffix")) if c.get(key)]
     unguarded = f" ({', '.join(by_name)})" if by_name else ""
     print(f"  claims: {c['total']} (ok {c['ok']}{unguarded}, unresolved {c['unresolved']}{ignored}, fail {c['fail']})")
-    if note := unscanned_note(payload):
-        print(f"  {note}")
+    _print_notes(payload)
     for warning in payload["warnings"]:
         print(f"  warning: {warning}")
     if payload["incomplete"]:
@@ -129,8 +144,8 @@ def print_scan_text(manifest, payload: dict, out: str | None) -> None:
             mark = "known" if claim.get("baselined") else "FAIL"
             print(f"  {mark} {claim['file']}:{claim['line']} [{claim.get('kind')}] "
                   f"{str(claim.get('claim'))[:90]} -- {claim.get('why')}")
-    if out:
-        print(f"wrote {out}")
+    for what in written:
+        print(f"wrote {what}")
 
 
 def scan_gate(payload: dict, gate: bool) -> None:

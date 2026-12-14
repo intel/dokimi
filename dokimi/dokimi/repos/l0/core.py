@@ -37,7 +37,7 @@ from .rule_links import loaded_text, rule_link_targets
 DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")
 ROOT_FILES = frozenset({
     *MAKEFILE_NAMES, "CMakeLists.txt", "MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel",
-    "BUILD", "BUILD.bazel", ".bazelrc", ".bazelversion", *PYTHON_MANIFESTS,
+    "BUILD", "BUILD.bazel", "meson.build", "meson.options", ".bazelrc", ".bazelversion", *PYTHON_MANIFESTS,
     "conftest.py", "pytest.ini", "tox.ini", "requirements.txt", ".pre-commit-config.yaml", ".clang-format",
     ".editorconfig", ".gitignore", "Dockerfile",
 })
@@ -658,21 +658,21 @@ class Scan:
         for n, target, ctx in pieces.links:
             self.check_link(file, n, target, ctx)
         under = bare_names.list_dirs(self, pieces, ancestors(file))
-        for n, span, ctx in pieces.spans:
-            self.check_span(file, n, span, ctx, under.get(n))
+        for i, (n, span, ctx) in enumerate(pieces.spans):
+            self.check_span(file, n, span, ctx, under.get(i))
         for fence in pieces.fences:
             self.check_fence(file, fence)
         versions.check(self, file, pieces)
 
 
 def ancestors(file: str) -> list[str]:
-    """The root, then the directory of ``file`` and each directory above it: where a relative path in it is tried."""
-    bases = [""]
+    """The directory of ``file``, each directory above it, then the root (nearest first): where a relative path in it is tried."""
+    bases = []
     d = posixpath.dirname(file)
     while d:
         bases.append(d)
         d = posixpath.dirname(d)
-    return bases
+    return [*bases, ""]
 
 
 def _heredoc_tag(text: str) -> tuple[str, bool]:
