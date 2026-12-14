@@ -38,6 +38,15 @@ from dokimi.repos.sign_in import NotSignedIn, check_container_signed_in
 from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
 
 
+class BatchExit(SystemExit):
+    """A `repo run` that exits before its batch summary exists (exit 1 or 5), with its ✗ line as ``message``: the
+    ``--json`` document names it. Printed and raised as the plain ``sys.exit`` it replaces when nothing catches it."""
+
+    def __init__(self, code: int, message: str) -> None:
+        super().__init__(code)
+        self.message = message
+
+
 def refuse_typed(source, args: argparse.Namespace) -> None:
     """Exit 2 for what the user typed, and for a ``--manifest`` or ``--suite`` leaving the tree.
     Task links are checked in ``_context``; other tree paths fail later, with exit 1."""
@@ -49,7 +58,7 @@ def refuse_typed(source, args: argparse.Namespace) -> None:
         raise InputError(str(exc)) from exc
     except ValueError as exc:  # SourceError: git cannot read the pinned path; or a prefix that is not UTF-8
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(EXIT_FAILURE)
+        raise BatchExit(EXIT_FAILURE, str(exc)) from exc
     if args.manifest and not args.manifest_file:
         _refuse_escape(args.manifest)
     if getattr(args, "suite", None) is not None:  # an empty path is given, not omitted: refused below, not skipped
@@ -425,15 +434,36 @@ def cmd_repo_tasks_authoring(args: argparse.Namespace) -> None:
 
 
 def cmd_repo_run(args: argparse.Namespace) -> None:
-    """Run agents on the tasks, grade every run, write one result.json per cell."""
+    """Run agents on the tasks, grade every run, write one result.json per cell. With --json (#94 F2) stdout holds
+    the one cli_output.v1 document and the run's own lines go to stderr."""
     apply_preflight_flag(args)
     arms = [a for spec in args.arm for a in spec.split(",") if a]
     batch_dir = (Path(args.out) / args.batch).resolve()
+    if args.json:
+        return _run_document(args, arms, batch_dir)
     with contextlib.ExitStack() as lock:  # held until every cell is graded
-        _run_locked(args, arms, batch_dir, lock)
+        summary = _run_locked(args, arms, batch_dir, lock)
+    _exit_of_batch(summary)
 
 
-def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock: contextlib.ExitStack) -> None:
+def _run_document(args: argparse.Namespace, arms: list[str], batch_dir: Path) -> None:
+    """`repo run --json`: the batch's document, then the exit code the batch table gives it."""
+    from dokimi import cli_output
+    from dokimi.commands.repo_run_json import batch_document
+
+    summary, stop = None, None
+    try:
+        with cli_output.quiet_stdout(), contextlib.ExitStack() as lock:
+            summary = _run_locked(args, arms, batch_dir, lock)
+        _exit_of_batch(summary)
+    except SystemExit as exc:  # _exit_of_batch's code for a batch that ran, or a BatchExit before any summary
+        stop = exc
+    cli_output.emit(batch_document(args, batch_dir, summary, stop))
+    if stop is not None:
+        raise stop  # the document is printed; cli.main keeps the exit code
+
+
+def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock: contextlib.ExitStack) -> dict:
     from dokimi.repos import open_source
     from dokimi.repos.arms import check_arms
     from dokimi.repos.batch_ledger import pin_arms, pin_skills, write_skill_pin
@@ -492,19 +522,19 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
         raise
     except DockerError as exc:  # the docker CLI or daemon failed: infrastructure, not a verdict (§2.6)
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(EXIT_INFRA)
+        raise BatchExit(EXIT_INFRA, str(exc)) from exc
     except (LoginError, ConfigRefused, NotSignedIn) as exc:  # no login to carry, a config the agent's CLI rejects, or
         raise InputError(str(exc)) from exc  # no credential: refused before any cell, not rerun (cli.main exits 2)
     except run_errors() as exc:
         print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(EXIT_FAILURE)
+        raise BatchExit(EXIT_FAILURE, str(exc)) from exc
     print(f"{summary['ran']} ran, {summary['skipped']} already done, {len(summary['errors'])} crashed, "
           f"{summary['budget_stopped']} not started (batch budget), {summary['unsupported']} unsupported; "
           f"${summary['spent_usd']:.4f}")
     if summary["probe_failed"]:
         print(f"✗ the host probe failed, so these tasks have cells that were not run: {', '.join(summary['probe_failed'])}",
               file=sys.stderr)
-    _exit_of_batch(summary)
+    return summary
 
 
 def _refuse_before_any_cell(ctx, tasks, option) -> None:
@@ -728,7 +758,9 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
                        "the cells unsupported; results carry the host fingerprint, so `repo report` groups them by it. "
                        "Default: the manifest's label_host (off); --no-label-host overrides a manifest that sets it")
     add_preflight_flag(run_p)
-    run_p.set_defaults(func=cmd_repo_run)
+    cli_flags.add(run_p, "output", "--json", action="store_true",
+                  help="Print cli_output.v1 on stdout (the batch summary under data); the run's own lines go to stderr")
+    run_p.set_defaults(func=cmd_repo_run, emits_cli_output=True, cli_kind="repo run")
 
     report_p = repo_sub.add_parser("report", help="Per (task, arm, model) table over a batch directory")
     report_p.add_argument("batch_dir", help="<out>/<batch> of `repo run`")

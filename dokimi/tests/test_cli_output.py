@@ -688,6 +688,7 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     # F2 slice 2 (#94): paid leaves; a success prints no `next`, an input error prints the help step
     ("catalog", "routing"), ("eval", "questions", "analyze"), ("eval", "questions", "review"),
     ("content", "novelty", "analyze"), ("skill", "sensitivity"),
+    ("repo", "run"),  # paid (W2, #94): a success has no next; the batch's own exit codes are its verdict
     # F2 (#94): the local report leaves; a success prints no `next`, an input error prints the help step
     ("report", "eval"), ("report", "generate"), ("report", "model-compare"), ("report", "opportunities"),
     ("report", "summary"),

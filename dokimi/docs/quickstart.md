@@ -270,6 +270,8 @@ failed check.
 The codes are the names `EXIT_USAGE`, `EXIT_FAILURE`, `EXIT_INCONCLUSIVE`, `EXIT_INVALID` and `EXIT_INFRA` in
 `dokimi/exit_codes.py`, and the commands exit with those names; that module and this table list the same codes.
 
+`repo run --json` prints one `cli_output.v1` document on stdout instead of the summary line: the batch summary under `data`, the batch directory under `artifacts.batch_dir`, and a verdict from the exit code (`pass` for 0, `inconclusive` for 3, `fail` for 1, `infra_error` for 5, `invalid` when the batch never started). Its own lines go to stderr. Each cell's grade stays in that cell's `result.json`.
+
 A command that validates its input and then runs exits 2 for the first and 1
 for the second. Not every command follows this yet: `repo run` and
 `eval check` exit 2 for a source that does not parse, a pinned local path inside a repository, a `--cache-dir` (or `$DOKIMI_REPO_CACHE`) that is not a usable directory or a `--cache-root` or `--cache NAME=DIR` that is not one (and, with `--schema-only` only, a task `setup_patch` or `review_patch` link that a run would refuse because it leaves the repository or the task directory),
