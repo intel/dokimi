@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from dokimi.agent_profiles import AgentProfile
 from dokimi.skills import Skill
+from dokimi.skills.loader import SKILL_CONTEXT_MAX_CHARS
 from dokimi.digest import digest_text
 
 from .base import AgentConfig, Treatment
@@ -331,7 +332,7 @@ class SkillTreatment(Treatment):
 
     arm_kind = "skill"
 
-    def __init__(self, skill: Skill, name: Optional[str] = None, max_chars: int = 12_000):
+    def __init__(self, skill: Skill, name: Optional[str] = None, max_chars: int = SKILL_CONTEXT_MAX_CHARS):
         self.skill = skill
         self.max_chars = max_chars
         self.name = name or f"skill:{skill.name}"
@@ -366,6 +367,7 @@ class SkillTreatment(Treatment):
                 "arm_kind": "skill",
                 "skill_name": self.skill.name,
                 "skill_path": str(self.skill.path),
+                "skill_context_sha256": digest_text(content),
                 # Three sizes, because two of them are easy to confuse. `skill_chars` is
                 # the body after the cap, so it pairs with `skill_chars_source` the way
                 # `profile_prompt_chars` pairs with its source and the difference is what
