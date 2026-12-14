@@ -9,7 +9,7 @@ instead. So does one that asserts the time a call took is under a bound. This co
 ``tests/``, the calls the file's imports resolve to ``time.sleep`` or ``threading.Timer``, a
 ``threading.Event().wait(...)`` on an event made for it (nothing can set it: a sleep), and an
 ``assert`` that bounds a clock difference from above: ``time.monotonic() - start < 2`` (also with
-``<=``, ``>``, in a chain, or of ``perf_counter`` or ``time.time``); a name assigned such a difference is
+``<=``, ``>``, in a chain, under ``not`` as ``not (... >= 2)``, or of ``perf_counter`` or ``time.time``); a name assigned such a difference is
 not followed, and ``tests/growth_timing.py`` measures growth with no such bound. Imports resolve as for a
 sleep (``import time``, ``import time as t``, ``from time import
 sleep as nap``, ``from time import *``, and the same for ``threading``), and the calls on a module
@@ -350,12 +350,14 @@ def _elapsed(node: ast.AST, scopes: list[Scope]) -> bool:
             and _resolve(node.left, scopes, CLOCKS) is not None)
 
 
-def _bounds_a_clock(compare: ast.Compare, scopes: list[Scope]) -> bool:
+def _bounds_a_clock(compare: ast.Compare, scopes: list[Scope], negated: bool = False) -> bool:
     """Whether a comparison in an ``assert``'s test bounds an elapsed time from above: ``e < n``, ``e <= n``,
-    ``n > e``, ``n >= e``, also as one link of a chain (``a < e < b``)."""
+    ``n > e``, ``n >= e``, also as one link of a chain (``a < e < b``); under an odd number of ``not``,
+    ``e > n``, ``e >= n``, ``n < e``, ``n <= e``."""
     sides = [compare.left, *compare.comparators]
-    return any(isinstance(op, (ast.Lt, ast.LtE)) and _elapsed(sides[i], scopes)
-               or isinstance(op, (ast.Gt, ast.GtE)) and _elapsed(sides[i + 1], scopes)
+    below, above = ((ast.Gt, ast.GtE), (ast.Lt, ast.LtE)) if negated else ((ast.Lt, ast.LtE), (ast.Gt, ast.GtE))
+    return any(isinstance(op, below) and _elapsed(sides[i], scopes)
+               or isinstance(op, above) and _elapsed(sides[i + 1], scopes)
                for i, op in enumerate(compare.ops))
 
 
@@ -381,6 +383,14 @@ def _loaded(load: ast.Call, meanings: Callable[[str], list[str | None]]) -> str 
         found = (isinstance(fn, ast.Attribute) and fn.attr == "import_module" and isinstance(fn.value, ast.Name)
                  and "importlib" in meanings(fn.value.id))
     return arg.value if found else None
+
+
+def _negates(node: ast.AST, negated: bool) -> bool:
+    """Whether the operands of ``node`` stand under an odd number of ``not``, when ``node`` does by
+    ``negated``: only ``not`` (which flips it) and ``and``/``or`` carry it down."""
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        return not negated
+    return negated and isinstance(node, ast.BoolOp)
 
 
 def _outer_parts(node: ast.AST) -> list[ast.AST]:
@@ -415,6 +425,7 @@ class _Walker:
         self.done: set[int] = set()  # the first iterable of a comprehension, walked in the outer scope
         self.in_function = False  # ``x: T`` in a function body never evaluates ``T``
         self.asserting: ast.Assert | None = None  # the ``assert`` whose test is being walked
+        self.negated = False  # the node being walked stands under an odd number of ``not`` in that test
 
     def comprehension(self, node: ast.AST, scopes: list[Scope]) -> None:
         first = node.generators[0].iter  # type: ignore[attr-defined]
@@ -449,6 +460,7 @@ class _Walker:
     def walk(self, node: ast.AST, scopes: list[Scope]) -> None:
         if id(node) in self.done:
             return
+        negated, self.negated = self.negated, False
         if isinstance(node, COMPREHENSIONS):
             self.comprehension(node, scopes)
             return
@@ -458,7 +470,7 @@ class _Walker:
         target = _target(node, scopes) if isinstance(node, ast.Call) else None
         if target:
             self.found.append((node, target))
-        if (isinstance(node, ast.Compare) and self.asserting is not None and _bounds_a_clock(node, scopes)
+        if (isinstance(node, ast.Compare) and self.asserting is not None and _bounds_a_clock(node, scopes, negated)
                 and (self.asserting, CLOCK_BOUND) not in self.found):
             self.found.append((self.asserting, CLOCK_BOUND))
         if isinstance(node, (*FUNCTIONS, ast.ClassDef)):
@@ -467,6 +479,7 @@ class _Walker:
         for child in ast.iter_child_nodes(node):
             if isinstance(node, ast.AnnAssign) and child is node.annotation and (self.postponed or self.in_function):
                 continue
+            self.negated = _negates(node, negated)
             self.walk(child, scopes)
 
 
