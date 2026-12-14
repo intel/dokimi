@@ -18,7 +18,7 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from dokimi.artifacts import SCHEMA_VERSIONS, safe_file_name
 from dokimi.files import InputError
@@ -72,6 +72,25 @@ def cached_set(out_dir: str | Path, key: str, force: bool) -> Path | None:
         return None
     found = Path(out_dir) / "questions" / f"{key}.json"
     return found if found.is_file() else None
+
+
+def check_cached_set(out_dir: str | Path, key: str, golden: Path, golden_questions: list[dict[str, Any]],
+                     refuse: Callable[[str], None]) -> None:
+    """``benchmark preflight``: the set cached in ``out_dir`` must be the golden set, as the run requires (#687).
+    Preflight takes no ``--force``, so it checks the run without one."""
+    from dokimi.orchestrator.question_sets import load_questions_payload
+    from dokimi.orchestrator.question_source import cache_unlike_golden
+
+    cache = cached_set(out_dir, key, force=False)
+    if cache is None:
+        return
+    try:
+        cached = load_questions_payload(cache)
+    except Exception as exc:  # noqa: BLE001 - the run refuses an unreadable cache too
+        refuse(f"cached question set invalid: {cache} ({exc})")
+        return
+    if problem := cache_unlike_golden(cache, cached, golden, golden_questions):
+        refuse(problem)
 
 
 def refuse_out_dir_in_a_run(out_dir: Path | str, name: str | None) -> None:

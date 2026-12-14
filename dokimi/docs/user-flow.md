@@ -34,7 +34,8 @@ It checks:
 - writable output directory: it creates the directory when it is missing, and creates and removes a scratch file in it, so a refused preflight can still leave `results/<target>_final/` behind
 - judge/answer independence warning
 - optional `--questions-from` path and JSON shape
-- optional `--questions-root`: the directory exists and holds a readable, non-empty `<target>_golden.json`
+- optional `--questions-root`: the directory exists and holds a readable, non-empty `<target>_golden.json`,
+  and a `questions/<target>.json` cached in the output directory is that set (preflight takes no `--force`)
 
 It also reports the resolved fixed retrieval policy: semantic-only, `top_k=3`.
 

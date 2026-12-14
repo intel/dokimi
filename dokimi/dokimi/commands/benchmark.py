@@ -322,8 +322,9 @@ def _check_questions_from(questions_from: str, key: str) -> tuple[Path, list, st
     return qf, records, None
 
 
-def _check_golden_set(questions_root: str, key: str, refuse: Callable[[str], None]) -> None:
-    """Preflight the golden set under a questions root; each problem is an input refusal."""
+def _check_golden_set(questions_root: str, key: str, refuse: Callable[[str], None], out_dir: str) -> None:
+    """Preflight the golden set under a questions root, and the set cached in ``out_dir`` against it; each
+    problem is an input refusal."""
     from dokimi.orchestrator.pipeline import load_questions_payload
 
     root = Path(questions_root)
@@ -343,8 +344,13 @@ def _check_golden_set(questions_root: str, key: str, refuse: Callable[[str], Non
         bad = next((i for i, q in enumerate(cast(List[Any], golden_questions)) if not isinstance(q, dict)), None)
         if bad is not None:
             refuse(f"golden set item {bad} is not a dict: {golden}")
+            return
     except Exception as exc:  # noqa: BLE001 - any load failure refuses the run, with its message
         refuse(f"golden set invalid: {golden} ({exc})")
+        return
+    from dokimi.commands.pipeline_run import check_cached_set
+
+    check_cached_set(out_dir, key, golden, golden_questions, refuse)
 
 
 def _check_doc_source(plan: dict, entry: Any, refuse: Callable[[str], None], errors: list[str],
@@ -412,7 +418,7 @@ def cmd_benchmark_preflight(args: argparse.Namespace) -> None:
 
     # Check golden set only if no external questions source (--questions-from takes precedence)
     if plan["questions_root"] and not plan["questions_from"]:
-        _check_golden_set(plan["questions_root"], entry.key, refuse)
+        _check_golden_set(plan["questions_root"], entry.key, refuse, plan["output_dir"])
 
     same = _warn_judge_independence(
         answer_provider=args.provider,
