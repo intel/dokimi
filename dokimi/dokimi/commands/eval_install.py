@@ -59,9 +59,14 @@ def _agents(manifest: dict[str, Any], args: argparse.Namespace, os_name: str) ->
 def _verdict(data: dict[str, Any]) -> str | None:
     statuses = {r["status"] for r in data["coverage"] if r.get("badge", True)}
     statuses |= {r["status"] for r in data["fixed_channel"]}
-    if "FAIL" in statuses or (data.get("choice") or {}).get("choice_risk"):
+    choice = data.get("choice")
+    if "FAIL" in statuses or (choice and choice["choice_risk"]):
         return "fail"
-    return None if "INCONCLUSIVE" in statuses else "pass"
+    if "INCONCLUSIVE" in statuses or data["not_run"]:
+        return None
+    if choice is not None:
+        return "pass" if choice["scored"] else None
+    return "pass" if "PASS" in statuses else None
 
 
 def _run(args: argparse.Namespace) -> None:

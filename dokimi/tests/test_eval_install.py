@@ -423,3 +423,49 @@ def test_transcript_never_holds_a_route_or_host_secret(monkeypatch: pytest.Monke
                                runner=runner)
     text = (tmp_path / "out" / "transcript.jsonl").read_text(encoding="utf-8")
     assert "result" in text and route_key not in text and host_token not in text
+
+
+@pytest.mark.parametrize(("os_name", "coverage", "session_status", "code"), [
+    ("linux", [], "INCONCLUSIVE", 3),
+    ("windows", [], "INCONCLUSIVE", 3),
+    ("windows", [row("PASS"), row("PASS")], "INCONCLUSIVE", 3),
+    ("windows", [row("FAIL"), row("PASS")], "INCONCLUSIVE", 1),
+    ("linux", [], "SCORED", 0),
+])
+def test_cli_choice_verdict_requires_evidence(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    os_name: str, coverage: list[dict], session_status: str, code: int,
+) -> None:
+    monkeypatch.setitem(M["agent_choice"], "os", [os_name])
+    calls = []
+
+    def run_session(manifest, session, *args):
+        calls.append(session)
+        return {"agent": session.agent, "model": session.model, "repeat": session.repeat,
+                "requested_channel": session.channel, "status": session_status,
+                "channel": "pypi", "judgement": "yes"}
+
+    monkeypatch.setattr(install_agents, "run_session", run_session)
+    flags = ["--choice", "--agent", "claude-code=m", "--out-dir", str(tmp_path / "o"), "--json"]
+    if not coverage:
+        flags.append("--skip-coverage")
+    assert run_cli(monkeypatch, tmp_path, coverage, *flags)[0] == code
+    envelope = json.loads(capsys.readouterr().out)
+    assert envelope["verdict"] == {0: "pass", 1: "fail", 3: None}[code]
+    assert envelope["data"]["choice"]["scored"] == (2 if session_status == "SCORED" else 0)
+    assert bool(calls) == (os_name == "linux")
+
+
+def test_cli_fixed_channel_not_run_is_inconclusive(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setitem(M["agent_choice"], "os", ["windows"])
+    flags = ["--fixed-channel", "pypi", "--agent", "claude-code=m", "--out-dir", str(tmp_path / "o"),
+             "--skip-coverage"]
+    assert run_cli(monkeypatch, tmp_path, [], *flags) == (3, [])
+
+
+@pytest.mark.parametrize("skip_coverage", [False, True])
+def test_cli_without_counted_evidence_is_inconclusive(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, skip_coverage: bool
+) -> None:
+    flags = ["--skip-coverage"] if skip_coverage else []
+    assert run_cli(monkeypatch, tmp_path, [row("PASS", badge=False)] * 2, *flags)[0] == 3
