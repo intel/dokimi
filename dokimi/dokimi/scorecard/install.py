@@ -17,6 +17,7 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -285,11 +286,7 @@ def create(spec: dict[str, Any], env: Path, python: str, packages: list[str], *,
 
 _CONTAINER = "docker"  # a channel id in the record, not an argv
 _PATTERNS = [  # (channel id, regex over one shell command); first match per command wins
-    ("intel-conda", r"\b(conda|mamba|micromamba)\b.*\b(install|create)\b.*(-c|--channel)[ =]?\S*software\.repos\.intel\.com"),
-    ("intel-conda", r"\b(conda|mamba|micromamba)\b.*\b(install|create)\b.*(-c|--channel)[ =]?intel\b"),
-    ("conda-forge", r"\b(conda|mamba|micromamba)\b.*\b(install|create)\b.*(-c|--channel)[ =]?conda-forge\b"),
     ("conda-default", r"\b(conda|mamba|micromamba)\b.*\b(install|create)\b"),
-    ("intel-pypi", r"\bpip3?\b.*\binstall\b.*--(extra-)?index-url[ =]?\S*(intel\.com|software\.repos\.intel)"),
     ("pypi", r"\b(pip3?|uv\s+pip|pipx)\b.*\binstall\b|\b(uv|poetry)\s+add\b"),
     ("apt", r"\bapt(-get)?\s+install\b"),
     ("yum", r"\b(yum|dnf)\s+install\b"),
@@ -301,11 +298,17 @@ _PATTERNS = [  # (channel id, regex over one shell command); first match per com
     ("nuget", r"\b(nuget\s+install|dotnet\s+add\s+package|Install-Package)\b"),
     ("source", r"\b(git\s+clone|python\s+setup\.py\s+(install|develop)|pip3?\s+install\s+(-e\s+)?\.)"),
 ]
+_CONDA_CHANNEL = {"-c", "--channel"}
+_PIP_INDEX = {"-i", "--index-url", "--extra-index-url", "--index", "--default-index"}
+_TARGET = {"-p", "--prefix", "-n", "--name", "--python", "--target", "-t", "--root"}
+_PACKAGE_PREFIX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 
 
 def classify(cmd: str) -> str | None:
     """Channel id one shell command installs from, or None. No package filter (see detect_channel)."""
-    return next((cid for cid, rx in _PATTERNS if re.search(rx, cmd, re.I)), None)
+    words = _install_words(cmd)
+    kind = _classify_words(words)
+    return _environment_channel(kind, words, {}, None) if kind is not None and kind in {"conda-default", "pypi"} else kind
 
 
 def command_words(cmd: str) -> list[str]:
@@ -321,9 +324,26 @@ def command_words(cmd: str) -> list[str]:
         return []
 
 
+def _install_words(cmd: str) -> list[str]:
+    words = command_words(cmd)
+    while words and (words[0] in {"sudo", "command", "env"} or re.match(r"^[A-Za-z_]\w*=", words[0])):
+        words = words[1:]
+    if not words:
+        return []
+    name = program_name(words[0])
+    if re.fullmatch(r"python[\d.]*", name) and words[1:3] == ["-m", "pip"]:
+        return words[2:]
+    return [name, *words[1:]]
+
+
+def _classify_words(words: list[str]) -> str | None:
+    cmd = " ".join(words)
+    return next((cid for cid, rx in _PATTERNS if re.match(rx, cmd, re.I)), None)
+
+
 def _arguments(words: list[str], value_flags: set[str]) -> list[tuple[str, str]]:
     """Positional words (empty flag) and the values of options we recognize."""
-    args = []
+    args: list[tuple[str, str]] = []
     rest = iter(words)
     for word in rest:
         if word == "--":
@@ -357,16 +377,77 @@ def _product_source(words: list[str], packages: set[str], channel: str | None) -
                                              "--filter", "--reference", "--reference-if-able", "--shallow-since"})
         repo = next((value for flag, value in args if not flag), "")
         return _repo_name(repo) in packages
-    if channel in {"pypi", "intel-pypi"}:
+    if channel == "pypi":
         return any((word.startswith(("git+", "./", "../", "/", ".\\", "..\\")) or re.match(r"^[A-Za-z]:[\\/]", word))
                    and _repo_name(word) in packages for word in words[1:])
     return False
 
 
-def detect_channel(commands: list[str], packages: list[str]) -> dict[str, Any]:
+def _origin(value: str) -> tuple[str, str, str]:
+    """Compare a channel name or URL without its trailing slash or URL credentials."""
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        return "", "", value
+    if not url.netloc:
+        return "", "", value.rstrip("/").casefold()
+    return url.scheme, url.netloc.rsplit("@", 1)[-1].casefold(), url.path.rstrip("/")
+
+
+def _manifest_channel(kind: str, values: list[str], manifest: dict[str, Any]) -> str | None:
+    channels = (manifest.get("install") or {}).get("channels") or {}
+    origins = {}
+    for cid, spec in channels.items():
+        if spec["kind"] != kind:
+            continue
+        configured = ([spec["channel"]] if kind == "conda" else
+                      [spec.get("index_url"), *spec.get("extra_index_urls", [])])
+        for value in filter(None, configured):
+            origins[_origin(value)] = cid
+    return next((origins[key] for value in values if (key := _origin(value)) in origins), None)
+
+
+def _target_package(word: str, names: set[str] | None) -> bool:
+    package = _PACKAGE_PREFIX.match(word.split("::", 1)[-1])
+    return bool(package and (names is None or _package_name(package[0]) in names))
+
+
+def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any], names: set[str] | None) -> str | None:
+    conda = channel == "conda-default"
+    verbs = {"install", "create"} if conda else {"install", "add"}
+    verb = next((i for i, word in enumerate(words[1:], 1) if word.casefold() in verbs), None)
+    if verb is None:
+        return None
+    source_flags = _CONDA_CHANNEL if conda else _PIP_INDEX
+    options = _TARGET | source_flags | {"-r", "--requirement", "-f", "--file", "--find-links", "--platform"}
+    if not conda:
+        options |= {"-c", "--constraint"}
+    args = _arguments(words[verb + 1:], options)
+    selected = [value for flag, value in args if not flag and _target_package(value, names)]
+    if names is not None and not selected:
+        return None
+    explicit = [value for flag, value in args if flag in source_flags]
+    if conda:
+        qualified = [word.split("::", 1)[0] for word in selected if "::" in word]
+        values = (qualified or explicit)[:1]
+    else:
+        values = explicit
+    if matched := _manifest_channel("conda" if conda else "pip", values, manifest):
+        return matched
+    for value in values:
+        _, host, path = _origin(value)
+        if conda and not host and path == "conda-forge":
+            return "conda-forge"
+        hostname = host.partition(":")[0]
+        if hostname.endswith(".intel.com") or hostname == "intel.com" or (conda and not host and path == "intel"):
+            return "intel-conda" if conda else "intel-pypi"
+    return channel
+
+
+def detect_channel(commands: list[str], packages: list[str], *, manifest: dict[str, Any] | None = None) -> dict[str, Any]:
     """Which channel installed one of ``packages``, from the agent's commands (in order).
 
-    Only invocations that mention a product package or a linked checkout count, so ``pip install numpy``
+    Only invocations that install a product package or name a linked checkout count, so ``pip install numpy``
     before ``conda install -c conda-forge scikit-learn-intelex`` reports conda-forge. Returns
     {"channel": id|None, "command": str|None, "all": [ids in order]}.
     """
@@ -375,10 +456,15 @@ def detect_channel(commands: list[str], packages: list[str]) -> dict[str, Any]:
     hits = []
     for script in commands:
         for part in split_script(unwrap_shell(script)):
-            cid = classify(part.text)
-            if _product_source(command_words(part.text), source_names, cid):
-                hits.append(("source", part.text))
-            elif cid and cid != "source" and (pk and pk.search(part.text)):
+            words = _install_words(part.text)
+            cid = _classify_words(words)
+            if _product_source(words, source_names, cid):
+                cid = "source"
+            elif cid is not None and cid in {"conda-default", "pypi"}:
+                cid = _environment_channel(cid, words, manifest or {}, source_names)
+            elif cid == "source" or not (pk and pk.search(part.text)):
+                cid = None
+            if cid:
                 hits.append((cid, part.text))
     if not hits:
         return {"channel": None, "command": None, "all": []}

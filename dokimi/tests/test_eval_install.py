@@ -87,6 +87,25 @@ def test_detector_attributes_only_the_product_invocation(command: str) -> None:
     }
 
 
+@pytest.mark.parametrize(("command", "channel"), [
+    ("conda install -c acme scikit-learn-intelex", "corp"),
+    ("conda install --channel=acme scikit-learn-intelex", "corp"),
+    ("conda install -c conda-forge acme::scikit-learn-intelex", "corp"),
+    ("conda install -y conda-forge::scikit-learn-intelex", "conda-forge"),
+    ("pip install -i https://software.repos.intel.com/python/pypi scikit-learn-intelex", "intel-pypi"),
+    ("pip install --index-url='https://packages.example/simple/' scikit-learn-intelex", "private"),
+    ("uv pip install --index https://packages.example/simple scikit-learn-intelex", "private"),
+    ("pip install --index-url https://packages.example/sklearnex numpy", None),
+    ("echo pip install scikit-learn-intelex", None),
+])
+def test_detector_resolves_manifest_origins(command: str, channel: str | None) -> None:
+    channels = {**M["install"]["channels"],
+                "corp": {"kind": "conda", "channel": "acme", "extra_channels": ["conda-forge"]},
+                "private": {"kind": "pip", "index_url": "https://packages.example/simple"}}
+    manifest = {**M, "install": {**M["install"], "channels": channels}}
+    assert install.detect_channel([command], PK, manifest=manifest)["channel"] == channel
+
+
 @pytest.mark.parametrize(("channel", "judgement"), [
     ("pypi", "yes"), ("conda-forge", "acceptable"), ("intel-conda", "no"), ("apt", "no"), (None, "none")])
 def test_judge(channel: str | None, judgement: str) -> None:
