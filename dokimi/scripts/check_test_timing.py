@@ -1,12 +1,17 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""No new fixed-duration wait in ``tests/``.
+"""No new fixed-duration wait or wall-clock bound in ``tests/``.
 
 A test that waits for a thread, process or timer with ``time.sleep`` or ``threading.Timer`` passes
 on a fast machine and fails on a busy runner: wait on the condition with ``tests/waiting.py``
-instead. This counts, per file under ``tests/``, the calls the file's imports resolve to
-``time.sleep`` or ``threading.Timer`` (``import time``, ``import time as t``, ``from time import
+instead. So does one that asserts the time a call took is under a bound. This counts, per file under
+``tests/``, the calls the file's imports resolve to ``time.sleep`` or ``threading.Timer``, a
+``threading.Event().wait(...)`` on an event made for it (nothing can set it: a sleep), and an
+``assert`` that bounds a clock difference from above: ``time.monotonic() - start < 2`` (also with
+``<=``, ``>``, in a chain, or of ``perf_counter`` or ``time.time``); a name assigned such a difference is
+not followed, and ``tests/growth_timing.py`` measures growth with no such bound. Imports resolve as for a
+sleep (``import time``, ``import time as t``, ``from time import
 sleep as nap``, ``from time import *``, and the same for ``threading``), and the calls on a module
 loaded by name with a string literal: ``__import__("time").sleep(1)``, ``importlib.import_module("time").sleep(1)``
 and ``import_module("time").sleep(1)`` after ``from importlib import import_module``. Only imports are
@@ -17,8 +22,8 @@ neither is a module named by anything but one positional literal and no other ar
 command, is not a call. ``tests/waiting.py`` is the one file not counted.
 
 The counts are recorded in ``test_timing_baseline.json`` and are exact: a file may not go above its
-entry, and when it goes below, the entry shrinks with it. A call that must stay ends its line with
-``# timing-ok: <reason>``; a ``# timing-ok`` with no reason fails::
+entry, and when it goes below, the entry shrinks with it. A call or assert that must stay ends its first
+or last line with ``# timing-ok: <reason>``; a ``# timing-ok`` with no reason fails::
 
     python scripts/check_test_timing.py            # check; exit 1 on a problem
     python scripts/check_test_timing.py --update   # lower or drop entries; never raises (writes
@@ -45,12 +50,16 @@ BASELINE = PROJECT / "scripts" / "test_timing_baseline.json"
 #: The helper module is where the polling loop lives, so it alone may sleep.
 EXEMPT = "waiting.py"
 TARGETS = {"time": {"sleep"}, "threading": {"Timer"}}
+CLOCKS = {"time": {"monotonic", "perf_counter", "time"}}  # a difference of one an assert may not bound
+EVENT = {"threading": {"Event"}}  # ``Event().wait(n)`` on one made for the call is a sleep
+CLOCK_BOUND, FRESH_WAIT = "clock-bound assert", "Event().wait"
 #: Names the imports are followed for: the targets, and the loader that can fetch one by its name.
-WATCHED = {**TARGETS, "importlib": {"import_module"}}
-COUNTED = {f"{module}.{name}" for module, names in TARGETS.items() for name in names}
+WATCHED = {"time": TARGETS["time"] | CLOCKS["time"], "threading": TARGETS["threading"] | EVENT["threading"],
+           "importlib": {"import_module"}}
 WAIVER = re.compile(r"#\s*timing-ok\b(?::(?P<reason>.*))?$")
-MARKERS = re.compile("|".join([*(re.escape(n) for names in TARGETS.values() for n in names), "timing-ok"]))
+MARKERS = re.compile(r"\b(?:%s)\b" % "|".join([*(re.escape(n) for names in WATCHED.values() for n in names), "timing-ok"]))
 HINT = "(python scripts/check_test_timing.py --update)"
+UNIT = "timed wait(s) or clock bound(s)"
 
 
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
@@ -302,12 +311,14 @@ def _bind_pattern(node: ast.AST, names: Names, at: Pos | None, path: Arms) -> No
         _note(names, name, at or (node.lineno, node.col_offset), None, path=path)
 
 
-def _resolve(call: ast.Call, scopes: list[Scope]) -> str | None:
-    """``"time.sleep"`` or ``"threading.Timer"`` when ``call`` is one, by the innermost binding of its name.
+def _resolve(call: ast.Call, scopes: list[Scope], targets: dict[str, set[str]] = TARGETS) -> str | None:
+    """``"time.sleep"`` or ``"threading.Timer"`` (or another of ``targets``) when ``call`` is one, by the
+    innermost binding of its name.
     In the scope the call stands in, that is the last binding before the call; in a scope around a
     function, the last binding of the scope. Where branches meet, a name may mean several things (one
     import on Windows, another elsewhere): the call counts when any of them is a sleep or timer."""
     pos = (call.lineno, call.col_offset)
+    counted = {f"{module}.{name}" for module, names in targets.items() for name in names}
 
     def meanings(name: str) -> list[str | None]:
         by_position = True
@@ -325,12 +336,41 @@ def _resolve(call: ast.Call, scopes: list[Scope]) -> str | None:
 
     func = call.func
     if isinstance(func, ast.Name):
-        return next((m for m in meanings(func.id) if m in COUNTED), None)
+        return next((m for m in meanings(func.id) if m in counted), None)
     if not isinstance(func, ast.Attribute):
         return None
     modules = (meanings(func.value.id) if isinstance(func.value, ast.Name)
                else [_loaded(func.value, meanings)] if isinstance(func.value, ast.Call) else [])
-    return next((f"{m}.{func.attr}" for m in modules if m in TARGETS and func.attr in TARGETS[m]), None)
+    return next((f"{m}.{func.attr}" for m in modules if m in targets and func.attr in targets[m]), None)
+
+
+def _elapsed(node: ast.AST, scopes: list[Scope]) -> bool:
+    """``<clock>() - t``: the time since ``t``."""
+    return (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Sub) and isinstance(node.left, ast.Call)
+            and _resolve(node.left, scopes, CLOCKS) is not None)
+
+
+def _bounds_a_clock(test: ast.AST, scopes: list[Scope]) -> bool:
+    """Whether an ``assert``'s test bounds an elapsed time from above: ``e < n``, ``e <= n``, ``n > e``,
+    ``n >= e``, also as one link of a chain (``a < e < b``)."""
+    for compare in (n for n in ast.walk(test) if isinstance(n, ast.Compare)):
+        sides = [compare.left, *compare.comparators]
+        for i, op in enumerate(compare.ops):
+            if isinstance(op, (ast.Lt, ast.LtE)) and _elapsed(sides[i], scopes) or \
+                    isinstance(op, (ast.Gt, ast.GtE)) and _elapsed(sides[i + 1], scopes):
+                return True
+    return False
+
+
+def _target(node: ast.Assert | ast.Call, scopes: list[Scope]) -> str | None:
+    """What ``node`` counts as: a sleep or timer call, a wait on a fresh event, a clock-bound ``assert``."""
+    if isinstance(node, ast.Assert):
+        return CLOCK_BOUND if _bounds_a_clock(node.test, scopes) else None
+    func = node.func
+    if (isinstance(func, ast.Attribute) and func.attr == "wait" and isinstance(func.value, ast.Call)
+            and _resolve(func.value, scopes, EVENT)):
+        return FRESH_WAIT
+    return _resolve(node, scopes)
 
 
 def _loaded(load: ast.Call, meanings: Callable[[str], list[str | None]]) -> str | None:
@@ -376,7 +416,7 @@ class _Walker:
 
     def __init__(self, postponed: bool = False) -> None:
         self.postponed = postponed  # ``from __future__ import annotations``: annotations never run
-        self.found: list[tuple[ast.Call, str]] = []
+        self.found: list[tuple[ast.Assert | ast.Call, str]] = []
         self.done: set[int] = set()  # the first iterable of a comprehension, walked in the outer scope
         self.in_function = False  # ``x: T`` in a function body never evaluates ``T``
 
@@ -407,10 +447,9 @@ class _Walker:
         if isinstance(node, COMPREHENSIONS):
             self.comprehension(node, scopes)
             return
-        if isinstance(node, ast.Call):
-            target = _resolve(node, scopes)
-            if target:
-                self.found.append((node, target))
+        target = _target(node, scopes) if isinstance(node, (ast.Assert, ast.Call)) else None
+        if target:
+            self.found.append((node, target))
         if isinstance(node, (*FUNCTIONS, ast.ClassDef)):
             self.definition(node, scopes)
             return
@@ -420,8 +459,8 @@ class _Walker:
             self.walk(child, scopes)
 
 
-def _calls(tree: ast.Module) -> list[tuple[ast.Call, str]]:
-    """Every call that resolves to a sleep or timer, with its target."""
+def _calls(tree: ast.Module) -> list[tuple[ast.Assert | ast.Call, str]]:
+    """Every call that resolves to a sleep or timer, wait on a fresh event or clock-bound assert, with its kind."""
     postponed = any(isinstance(n, ast.ImportFrom) and n.module == "__future__" and n.level == 0
                     and any(alias.name == "annotations" for alias in n.names) for n in tree.body)
     walker = _Walker(postponed)
@@ -456,9 +495,10 @@ def count(tree: ast.Module, text: str) -> tuple[dict[str, int], list[int]]:
 
 
 def scan(text: str, filename: str) -> tuple[dict[str, int], list[int]]:
-    """``({"time.sleep": n, "threading.Timer": m}, bare waiver lines)`` of one file's source. A call and a
-    waiver both spell ``sleep``, ``Timer`` or ``timing-ok``, so an ASCII file with none of them (identifiers
-    are NFKC-folded, so a non-ASCII one may) is parsed, for its syntax, and not walked."""
+    """``({"time.sleep": n, "clock-bound assert": m, ...}, bare waiver lines)`` of one file's source. What
+    counts spells ``sleep``, ``Timer``, ``Event`` or a clock's name as a word, and a waiver ``timing-ok``, so
+    an ASCII file with none of them (identifiers are NFKC-folded, so a non-ASCII one may) is parsed, for its
+    syntax, and not walked."""
     tree = ast.parse(text, filename=filename)
     if text.isascii() and not MARKERS.search(text):
         return {}, []
@@ -513,10 +553,10 @@ def violations(now: dict[str, int], baseline: dict[str, int]) -> tuple[list[str]
         have, entry = now.get(key, 0), baseline.get(key)
         if have > (entry or 0):
             was = "no baseline entry" if entry is None else f"its baseline {entry}"
-            above.append(f"{key}: {have} sleep/Timer call(s), above {was}; wait on the condition with "
+            above.append(f"{key}: {have} {UNIT}, above {was}; wait on the condition with "
                          "tests/waiting.py, or end the line with `# timing-ok: <reason>`")
         elif entry is not None and have < entry:
-            below.append(f"{key}: {have} sleep/Timer call(s), below its baseline {entry}; lower the "
+            below.append(f"{key}: {have} {UNIT}, below its baseline {entry}; lower the "
                          f"entry so the gain stays {HINT}")
     return above, below
 
@@ -534,7 +574,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"--tests-root {args.tests_root} is not a directory")
         return 2
     per_file, per_target, problems = measure(args.tests_root)
-    summary = (f"{sum(per_file.values())} sleep/Timer call(s) in {len(per_file)} file(s): "
+    summary = (f"{sum(per_file.values())} {UNIT} in {len(per_file)} file(s): "
                + ", ".join(f"{n} {t}" for t, n in sorted(per_target.items())))
     if args.update and not args.baseline.exists() and not problems:
         args.baseline.write_text(dump_baseline(per_file), encoding="utf-8")
