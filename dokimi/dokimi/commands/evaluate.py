@@ -211,13 +211,17 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
     def judged(path_of: PathOf, scoring: ScoreRun | None) -> None:
         evaluations = _judge_into(judge, args, answers, path_of("eval"))
         if scoring is not None:
+            from dokimi.records import records
+
             # a row the judge scored on at least one side: an errored row, an answer error or a skipped
             # placeholder has none
-            count = sum(1 for e in evaluations if e.get("with_docs") is not None or e.get("without_docs") is not None)
+            count = sum(1 for r in records(evaluations, kind="evaluations")
+                        if any(r.score(condition) is not None for condition in r.scores))
             scoring.scored(count, f"{count} of {len(evaluations)} answers judged")
 
-    score_into(args, judged, leaf="pointwise", judge=f"{args.judge_provider}/{args.judge_model}", task=task_of(run.meta, args.product, args.answers),
-               inputs=[("--answers", args.answers)], settings=("judge_temperature", "judge_placeholder"))
+    score_into(args, judged, leaf="pointwise", judge=f"{args.judge_provider}/{args.judge_model}",
+               task=task_of(run.meta, args.product, args.answers), inputs=[("--answers", args.answers)],
+               settings=("judge_temperature", "judge_placeholder"))
 
 
 def _judge_into(judge, args: argparse.Namespace, answers: list, output_path: Path) -> list:
