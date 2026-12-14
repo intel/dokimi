@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 from dokimi.repos.report import format_report, summarize
-from repo_host_fakes import HostRunner, probe_out, race_repo, run_repo
+from repo_host_fakes import AMD_CPUINFO, HostRunner, probe_out, race_repo, run_repo
 
 RACE_CELLS = ["fix_race__guidance-raw__m-1__r1", "fix_race__guidance-raw__m-1__r2"]
 
@@ -51,3 +51,16 @@ def test_a_cell_the_failed_probe_left_keeps_what_an_earlier_run_wrote(tmp_path, 
     capsys.readouterr()
     assert (out / "b1" / RACE_CELLS[0] / "meta.json").is_file()  # a failed probe is no verdict: nothing is removed
     assert [u["cell"] for u in summarize(out / "b1")["probe_failed"]] == RACE_CELLS
+
+
+def test_a_failed_probe_after_an_unsupported_verdict_leaves_the_cells_one_state(tmp_path, monkeypatch, capsys):
+    root, out = race_repo(tmp_path), tmp_path / "runs"
+    with pytest.raises(SystemExit):  # the probe works and the host misses the task
+        run_repo(root, out, HostRunner(probe_out(cpuinfo=AMD_CPUINFO)), monkeypatch, "--task", "fix_race")
+    assert [u["cell"] for u in summarize(out / "b1")["unsupported"]] == RACE_CELLS
+    with pytest.raises(SystemExit):
+        run_repo(root, out, HostRunner(None), monkeypatch, "--task", "fix_race")
+    capsys.readouterr()
+    summary = summarize(out / "b1")
+    assert summary["unsupported"] == [] and [u["cell"] for u in summary["probe_failed"]] == RACE_CELLS
+    assert "unsupported (not run" not in format_report(summary)
