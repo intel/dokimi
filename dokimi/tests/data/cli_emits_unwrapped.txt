@@ -64,11 +64,6 @@ explore run
 repo hits sheet
 repo run
 repo security
-report eval
-report generate
-report model-compare
-report opportunities
-report summary
 runs export
 skill check
 subjects evidence
