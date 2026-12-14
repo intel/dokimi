@@ -11,6 +11,7 @@ key has the meaning the proposal gives it. The schema is ``dokimi/schemas/cli_ou
 from __future__ import annotations
 
 import json
+import math
 from argparse import Namespace
 from typing import TYPE_CHECKING, Any
 
@@ -98,6 +99,30 @@ def cost_from_spend(spend: Spend, *, cap_usd: float | None = None) -> dict[str, 
     """Keep the known subtotal and flag any unpriced calls in a metered run."""
     return cost_of(spent_usd=spend.spent_usd, calls=spend.calls, cap_usd=cap_usd,
                    priced=not spend.unpriced_calls if spend.calls else None)
+
+
+def agent_session_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Add metered agent-session spend and count the calls that the available evidence supports."""
+    calls = priced_calls = 0
+    spent = 0.0
+    for row in rows:
+        price = row.get("cost_usd")
+        turns = row.get("turns")
+        count = turns if isinstance(turns, int) and not isinstance(turns, bool) and turns > 0 else 0
+        if not count and (row.get("model_activity")
+                          or any((row.get(key) or 0) > 0 for key in ("cost_usd", "tokens_in", "tokens_out"))):
+            count = 1  # One observed call is a lower bound when the adapter cannot count the turns.
+        calls += count
+        if price is None or not count:
+            continue
+        try:
+            total = spent + price
+        except OverflowError:
+            continue
+        if math.isfinite(total):
+            spent = total
+            priced_calls += count
+    return {"spent_usd": round(spent, 6), "calls": calls, "priced": priced_calls == calls if calls else None}
 
 
 def emit_estimate(kind: str, data: Any, *, cap_usd: float | None,

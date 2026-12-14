@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import math
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,34 +13,12 @@ from typing import TYPE_CHECKING, Any
 
 from dokimi import cli_flags, cli_output
 from dokimi.artifacts import save_artifact, stamp
+from dokimi.cli_output import agent_session_cost as _live_cost
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.files import InputError
 
 if TYPE_CHECKING:
     from dokimi.harnesses.tasks import TaskSpec
-
-
-def _live_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    calls = priced_calls = 0
-    spent = 0.0
-    for row in rows:
-        price = row.get("cost_usd")
-        turns = row.get("turns")
-        count = turns if isinstance(turns, int) and not isinstance(turns, bool) and turns > 0 else 0
-        if not count and (row.get("model_activity")
-                          or any((row.get(key) or 0) > 0 for key in ("cost_usd", "tokens_in", "tokens_out"))):
-            count = 1  # One observed call is a lower bound when the adapter cannot count the turns.
-        calls += count
-        if price is None or not count:
-            continue
-        try:
-            total = spent + price
-        except OverflowError:
-            continue
-        if math.isfinite(total):
-            spent = total
-            priced_calls += count
-    return {"spent_usd": round(spent, 6), "calls": calls, "priced": priced_calls == calls if calls else None}
 
 
 def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:

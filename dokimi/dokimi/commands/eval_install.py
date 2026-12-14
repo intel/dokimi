@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from dokimi import cli_flags, cli_output
-from dokimi.artifacts import save_artifact, stamp
+from dokimi.artifacts import ArtifactValidationError, save_artifact, stamp
 from dokimi.commands._output import check_artifact_output, exit_on_unwritable
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.files import CredentialsError, InputError
@@ -131,15 +131,26 @@ def _run(args: argparse.Namespace) -> None:
 
 
 def _publish(args: argparse.Namespace, data: dict[str, Any]) -> None:
+    cost = cli_output.agent_session_cost(data["fixed_channel"] + data.get("choice_runs", [])) if args.json else None
     if args.out_dir:
         target = args.out_dir / "install.json"
-        with exit_on_unwritable(target):
+        try:
             data = save_artifact("install_eval", data, target)
+        except OSError as exc:
+            error = InputError(f"cannot write {target}: {exc}")
+            if cost and cost["calls"]:
+                cli_output.emit(cli_output.write_failure_document(
+                    "eval install", error, cost, help_argv=cli_output.input_help_argv(args)))
+            raise error from exc
+        except ArtifactValidationError as exc:
+            if cost and cost["calls"]:
+                cli_output.emit(cli_output.write_failure_document("eval install", exc, cost))
+            raise
     else:
         data = stamp("install_eval", data)
     verdict = None if data["dry_run"] else _verdict(data)
     if args.json:
-        cli_output.emit_leaf("eval install", data, status="complete" if verdict else "partial", verdict=verdict)
+        cli_output.emit_leaf("eval install", data, status="complete" if verdict else "partial", verdict=verdict, cost=cost)
     else:
         _print(data)
     if verdict == "fail":

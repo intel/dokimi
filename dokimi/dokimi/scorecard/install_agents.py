@@ -91,9 +91,9 @@ def run_session(manifest: dict[str, Any], session: Session, adapter: Adapter, ro
     """Run one session and score it. Never raises for an environment problem: it records INCONCLUSIVE."""
     row: dict[str, Any] = {"agent": session.agent, "model": session.model, "repeat": session.repeat,
                            "requested_channel": session.channel}
-    out.mkdir(parents=True)
     prompt = fixed_prompt(manifest, session.channel) if session.channel else manifest["agent_choice"]["prompt"]
     try:
+        out.mkdir(parents=True)
         with tempfile.TemporaryDirectory(prefix="dokimi-choice-", ignore_cleanup_errors=True) as scratch:
             row.update(_launch(manifest, session, adapter, route, prompt, Path(scratch), out, runner, timeout))
     except Unavailable as exc:
@@ -121,14 +121,24 @@ def _launch(manifest: dict[str, Any], session: Session, adapter: Adapter, route:
     except FileNotFoundError:
         raise Unavailable(f"agent executable {Path(cmd[0]).name!r} was not found") from None
     trace = convert(adapter.trace_format, proc.stdout, workdir=str(workspace))
+    activity = model_activity(trace) or (adapter.trace_format == "text" and proc.ok and bool(trace.answer))
+    metered: dict[str, Any] = {
+        "cost_usd": trace.cost_usd, "tokens_in": trace.input_tokens, "tokens_out": trace.output_tokens,
+        "turns": trace.num_turns, "model_activity": activity, "agent_exit": proc.returncode,
+    }
     secrets = [*(v for k, v in route_env.items() if _SECRET_NAME.search(k)),
                *(v for k, v in os.environ.items() if _SECRET_NAME.search(k))]
-    (out / "transcript.jsonl").write_text(redact_urls(redact(proc.stdout, secrets)), encoding="utf-8", errors="replace")
-    metered = {"cost_usd": trace.cost_usd, "tokens_out": trace.output_tokens, "agent_exit": proc.returncode,
-               "transcript": f"{out.name}/transcript.jsonl"}
+    try:
+        (out / "transcript.jsonl").write_text(redact_urls(redact(proc.stdout, secrets)), encoding="utf-8", errors="replace")
+    except OSError:
+        return {**metered, "status": "INCONCLUSIVE", "reason": "runner could not save the transcript"}
+    metered["transcript"] = f"{out.name}/transcript.jsonl"
     if proc.returncode in {126, 127} or proc.truncated or not model_activity(trace):
         return {**metered, "status": "INCONCLUSIVE", "reason": "agent did not run or its output was cut"}
-    scored = score(manifest, session, trace, [workspace, home], runner)
+    try:
+        scored = score(manifest, session, trace, [workspace, home], runner)
+    except OSError:
+        return {**metered, "status": "INCONCLUSIVE", "reason": "runner could not check the installed environment"}
     if scored["command"] is not None:
         scored["command"] = redact_urls(redact(scored["command"], secrets))
     return {**metered, **scored}
