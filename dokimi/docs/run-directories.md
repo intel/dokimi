@@ -323,7 +323,7 @@ and `questions analyze` exits 1 and writes no report.
 
 A question set (`questions`) is an input kind and carries no `run_id`
 (`artifacts.INPUT_KINDS`), so `run.json` is what puts `questions.v2.json` in the run:
-`runs show`, `runs rm`, `runs gc` and `runs export` take the files of an input kind
+`runs list`, `runs show`, `runs rm`, `runs gc` and `runs export` take the files of an input kind
 that the run's own `run.json` lists. `eval questions analyze|refine|review --questions
 RUN` reads a run's `questions` and `eval questions generate --personas RUN` its
 `personas` ([runs.md](runs.md#reading-a-run---eval-run)).

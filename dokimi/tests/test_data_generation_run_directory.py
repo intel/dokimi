@@ -274,7 +274,13 @@ def test_runs_list_show_export_and_rm_treat_the_directory_as_one_run(work, monke
         assert _cli(monkeypatch, "runs", *argv) == 0
         return capsysbinary.readouterr().out
 
-    assert sorted(r["run_id"] for r in json.loads(out("list", "--json"))["data"]["runs"]) == ["run-a", "run-b"]
+    listed = json.loads(out("list", "--json"))["data"]["runs"]
+    assert sorted(r["run_id"] for r in listed) == ["run-a", "run-b"]
+    # the leaf's artifact is in its run, an input kind (questions, no run_id) too, as run.json lists it
+    assert {r["run_id"]: r["kinds"] for r in listed}["run-a"] == sorted({"plan", "result", "run", LEAVES[leaf][1]})
+    text = out("list").decode()
+    assert "no run_id" not in text and f"run-a/{name}" in text
+    assert next(line for line in text.splitlines() if f"run-a/{name}" in line).split()[0] == "run-a"
     assert sorted(a["path"] for a in json.loads(out("show", "run-a", "--json"))["data"]["artifacts"]) == sorted(
         f"run-a/{f}" for f in ("plan.v1.json", "result.v1.json", "run.json", name))
     with tarfile.open(fileobj=io.BytesIO(out("export", "run-a")), mode="r:gz") as bundle:

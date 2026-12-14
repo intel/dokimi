@@ -71,14 +71,14 @@ def _table(artifacts: list[Artifact], with_run: bool = True) -> list[str]:
     rows: list[tuple[str, ...]] = [("RUN", *head) if with_run else head]
     for a in artifacts:
         cells = (a.schema_version, a.subject or "-", a.model or "-", _when(a), a.path.as_posix())
-        rows.append(tuple(plain(c) for c in ((a.run_id or "-", *cells) if with_run else cells)))
+        rows.append(tuple(plain(c) for c in ((a.run or "-", *cells) if with_run else cells)))
     widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]) - 1)]
     return ["  ".join(row[i].ljust(w) for i, w in enumerate(widths)) + "  " + row[-1]
             for row in rows]
 
 
 def _runs_line(groups: list[list[Artifact]]) -> str:
-    runs = [g for g in groups if g[0].run_id is not None]
+    runs = [g for g in groups if g[0].run is not None]
     line = f"runs: {len(runs)}"
     if runs:
         line += f" ({_count(sum(len(g) for g in runs), 'artifact')})"
@@ -112,9 +112,9 @@ def _summary(result: ScanResult, groups: list[list[Artifact]], root: str) -> lis
 
 
 def _runs_json(groups: list[list[Artifact]]) -> list[dict]:
-    return [{"run_id": g[0].run_id, "kinds": sorted({a.kind for a in g}),
+    return [{"run_id": g[0].run, "kinds": sorted({a.kind for a in g}),
              "paths": [a.path.as_posix() for a in g]}
-            for g in groups if g[0].run_id is not None]
+            for g in groups if g[0].run is not None]
 
 
 def _unreadable_status(unreadable: list) -> dict:
@@ -344,7 +344,7 @@ def cmd_runs_rm(args: argparse.Namespace) -> None:
     """The artifacts of one run, or one file under the runs root; never a path outside it."""
     root = existing_root()
     removal = plan_rm(root.path, args.path)
-    run_id = removal.runs[0][0].run_id if removal.runs else None
+    run_id = removal.runs[0][0].run if removal.runs else None
     _finish("runs rm", removal, args, {"run_id": run_id},
             lambda verb: _rm_text(removal, verb, run_id))
 
