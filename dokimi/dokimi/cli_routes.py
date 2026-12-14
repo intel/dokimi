@@ -121,7 +121,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("arms", "plugin-delta"), FREE),
     Leaf(("subjects", "run"), PAID),
     Leaf(("subjects", "evidence"), FREE),
-    Leaf(("tasks", "harnesses"), FREE),
+    *(Leaf(("tasks", name), FREE) for name in ("harnesses", "regrade")),
     Leaf(("tasks", "run"), PAID),
     Leaf(("agent", "run"), PAID),
     Leaf(("agent", "replay"), FREE),
