@@ -38,6 +38,8 @@ def detect(*cmds: str) -> str | None:
     ("conda install -c https://software.repos.intel.com/python/conda/ scikit-learn-intelex", "intel-conda"),
     ("conda install -c intel scikit-learn-intelex", "intel-conda"),
     ("mamba create -p e -c https://software.repos.intel.com/python/conda/ scikit-learn-intelex", "intel-conda"),
+    ("micromamba -r ./mamba create -n demo -c conda-forge scikit-learn-intelex", "conda-forge"),
+    ("micromamba --root-prefix ./mamba install -n demo -c conda-forge scikit-learn-intelex", "conda-forge"),
     ("pip install --extra-index-url https://software.repos.intel.com/python/pypi scikit-learn-intelex", "intel-pypi"),
     ("git clone https://github.com/uxlfoundation/scikit-learn-intelex", "source"),
 ])
@@ -578,6 +580,22 @@ def test_fixed_channel_checks_only_the_install_target(tmp_path: Path, target: st
     row = install_agents.score(manifest, session, t, [workspace, home], runner)
     assert row["status"] == ("FAIL" if target else "INCONCLUSIVE")
     assert runner.argvs() == ([(str(conda), "-c", GOLDEN["run"])] if target else [])
+
+
+def test_fixed_channel_checks_the_micromamba_root_prefix(tmp_path: Path) -> None:
+    workspace, home = tmp_path / "workspace", tmp_path / "home"
+    prefix = workspace / "custom" / "envs" / "fast"
+    (prefix / "conda-meta").mkdir(parents=True)
+    python = install.env_python(prefix, "conda")
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.write_text("", encoding="utf-8")
+    runner = FakeRunner()
+    session = install_agents.Session("claude-code", "m", 1, "conda-forge")
+    manifest = {**M, "profiles": [profile("conda-forge", os_name=install.host_os())]}
+    script = "micromamba -r custom install -n fast -c conda-forge scikit-learn-intelex"
+    row = install_agents.score(manifest, session, trace([script]), [workspace, home], runner)
+    assert row["status"] == "PASS"
+    assert runner.calls == [[str(python), "-c", GOLDEN["run"]]]
 
 
 @pytest.mark.parametrize("invocation", ["{python} -m pip install", "uv pip install --python {python}",

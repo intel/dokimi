@@ -206,16 +206,21 @@ def _session_path(value: str, roots: list[Path], cwd: Path | None) -> Path | Non
     return None
 
 
-def _conda_python(args: list[str], roots: list[Path], cwd: Path | None) -> Path | None:
+def _conda_python(tool: str, args: list[str], roots: list[Path], cwd: Path | None) -> Path | None:
     prefix = _option(args, "-p", "--prefix")
     if prefix is not None:
         env = _session_path(prefix, roots, cwd)
         return install.env_python(env, "conda") if env and (env / "conda-meta").is_dir() else None
     name = _option(args, "-n", "--name")
-    if not name or len(roots) < 2 or Path(name).name != name:
+    if not name or Path(name).name != name or name in {".", ".."}:
         return None
-    home = roots[1]
-    paths = [install.env_python(base / name, "conda") for base in (home / "conda-envs", home / "mamba" / "envs")
+    root = _option(args, *install.MAMBA_ROOT_OPTIONS) if tool in {"mamba", "micromamba"} else None
+    if root is not None:
+        env_root = _session_path(root, roots, cwd)
+        bases = [env_root / "envs"] if env_root else []
+    else:
+        bases = [roots[1] / "conda-envs", roots[1] / "mamba" / "envs"] if len(roots) > 1 else []
+    paths = [install.env_python(base / name, "conda") for base in bases
              if (base / name / "conda-meta").is_dir()]
     return paths[0] if len(paths) == 1 else None
 
@@ -315,7 +320,7 @@ def _install_python(command: str | None, scripts: list[str], roots: list[Path]) 
     cwd, active = _install_context(command, scripts, roots)
     tool = _tool(executable)
     if tool in _CONDA_TOOLS:
-        target = _conda_python(args, roots, cwd)
+        target = _conda_python(tool, args, roots, cwd)
     elif tool in {"uv", "poetry"} and args[:1] == ["add"]:
         target = _project_python(tool, args[1:], prefixes, roots[0], cwd, active)
     elif (tool == "uv" and args[:1] == ["pip"]) or _PYTHON_TOOL.fullmatch(tool):

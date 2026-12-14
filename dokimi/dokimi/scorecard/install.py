@@ -310,6 +310,7 @@ _PIP_INDEX_ENV = {"PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_NO_INDEX", "PIP_F
 _UV_INDEX_ENV = {"UV_INDEX_URL", "UV_DEFAULT_INDEX", "UV_EXTRA_INDEX_URL", "UV_INDEX", "UV_NO_INDEX", "UV_FIND_LINKS"}
 INDEX_ENV = frozenset(_PIP_INDEX_ENV | _UV_INDEX_ENV)
 _CONDA_MANAGERS = {"conda", "mamba", "micromamba"}
+MAMBA_ROOT_OPTIONS = {"-r", "--root-prefix"}
 _CONDA_VALUES = _CONDA_CHANNEL | {"-n", "--name", "-p", "--prefix", "-f", "--file", "--platform",
                                   "--solver", "--repodata-fn"}
 _PIP_VALUES = _PIP_INDEX | _PIP_LINKS | {"--prefix", "--python", "--target", "-t", "--root",
@@ -513,6 +514,8 @@ def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any
     program = words[0]
     options = _CONDA_VALUES if conda else {"uv": _UV_VALUES, "poetry": _POETRY_VALUES,
                                             "pipx": _PIPX_VALUES}.get(program, _PIP_VALUES)
+    if program in {"mamba", "micromamba"}:
+        options = options | MAMBA_ROOT_OPTIONS
     parsed = list(_arguments(words[1:], options))
     verb = next((value for flag, value in parsed if not flag), None)
     if program == "uv" and verb == "add":
@@ -529,7 +532,7 @@ def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any
         positional, verbs = positional[1:], {"install"}
     if not positional or positional[0] not in verbs:
         return None
-    if program in {"poetry", "pipx"} or "--isolated" in flags:
+    if program == "poetry" or "--isolated" in flags:
         variables = {}
     if program == "poetry" and any(flag in {"-s", "--source"} for flag, _ in parsed):
         return _UNKNOWN_CHANNEL if any(_target_package(value, names) for value in positional[1:]) else None
