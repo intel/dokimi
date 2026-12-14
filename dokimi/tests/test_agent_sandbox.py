@@ -487,6 +487,7 @@ def test_a_timed_out_host_agent_leaves_none_of_its_tools_running(tmp_path, monke
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
     cli = _docker_cli()
     cli.real = ("sh", "claude")
+    fire_timeout_once_written(monkeypatch, pid_file, argv_has="claude")  # once the tool runs, not before
 
     result = create_harness("docker-claude-host", runner=cli).run(
         task, output_dir=tmp_path / "out", timeout_sec=1.5)
@@ -494,8 +495,7 @@ def test_a_timed_out_host_agent_leaves_none_of_its_tools_running(tmp_path, monke
     assert result.returncode == 124 and result.reward == 0.0
     assert [Path(c.argv[0]).name for c in cli.solver_calls()] == ["claude"]
     tool = int(pid_file.read_text())
-    poll_until(lambda: not _alive(tool), 5, interval=0.05)
-    assert not _alive(tool), "the agent's tool process outlived the cell"
+    assert poll_until(lambda: not _alive(tool), 30, interval=0.05), "the agent's tool process outlived the cell"
 
 
 def _run_fake_claude(tmp_path, monkeypatch, stdout, *, edit=False, fail_copy_back=False,

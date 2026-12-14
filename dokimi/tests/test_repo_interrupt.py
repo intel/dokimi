@@ -148,17 +148,25 @@ def test_a_ctrl_c_as_the_kills_start_still_kills_and_waits_for_the_workers(monke
 def test_an_error_in_a_cell_cancels_the_cells_not_started(monkeypatch):
     from dokimi.repos import runner as runner_mod
 
-    ran = []
+    ran, cancelled = [], threading.Event()
+
+    class Pool(runner_mod.ThreadPoolExecutor):
+        def shutdown(self, wait=True, *, cancel_futures=False):
+            if cancel_futures:
+                cancelled.set()
+            super().shutdown(wait=wait, cancel_futures=cancel_futures)
 
     def one(cell):
         ran.append(cell)
         if cell == 0:
             raise ValueError("cell 0 failed")
-        threading.Event().wait(0.05)
+        if cell == 1:  # the worker stays in it until the failure has cancelled the cells queued behind it
+            cancelled.wait(30)
 
+    monkeypatch.setattr(runner_mod, "ThreadPoolExecutor", Pool)
     with pytest.raises(ValueError):
         runner_mod._run_cells(list(range(10)), one, 1)
-    assert len(ran) <= 3  # a cell that was queued behind the failure does not start (pool.map cancelled them)
+    assert ran in ([0], [0, 1])  # a cell that was queued behind the failure does not start (pool.map cancelled them)
 
 
 def test_a_ctrl_c_during_one_kill_still_kills_the_other_containers():

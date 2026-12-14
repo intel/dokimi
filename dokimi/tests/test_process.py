@@ -15,7 +15,7 @@ import pytest
 
 from dokimi import process, process_io
 from dokimi.process import TIMEOUT_RC, Env, FakeRunner, Limits, reply
-from tests.waiting import fire_timeout_once_written, poll_until, wait_until
+from tests.waiting import fire_timeout_once_written, hold_the_clock_until, poll_until, wait_until
 
 PY = sys.executable
 INHERIT = Env.inherit()
@@ -100,9 +100,8 @@ def test_input_reaches_stdin_and_stdin_is_closed_otherwise():
     echo = "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"
     assert _py(echo, input=b"\x00bin\n").stdout_bytes == b"\x00bin\n"
     assert _py(echo, input="text é").stdout == "text é"
-    start = time.monotonic()
-    assert _py(echo, timeout=10).stdout == ""  # EOF at once, not the caller's terminal
-    assert time.monotonic() - start < 5
+    done = _py(echo, timeout=30)
+    assert done.stdout == "" and not done.timed_out  # EOF at once, not the caller's terminal
 
 
 @_POSIX_ONLY
@@ -173,21 +172,22 @@ def test_timeout_kills_grandchildren_and_keeps_partial_output(tmp_path, monkeypa
     pid_file = tmp_path / "pid"
     fired = fire_timeout_once_written(monkeypatch, pid_file)  # after the prints: the partial output is there
     done = _py(_TREE, str(pid_file), timeout=1)
-    assert time.monotonic() - fired[0] < process.DRAIN_GRACE_SEC + 3
+    assert time.monotonic() - fired[0] < process.DRAIN_GRACE_SEC + 3  # timing-ok: from the gated firing: the kill
     assert done.timed_out is True and done.returncode == TIMEOUT_RC and not done.ok
     assert done.stdout == "partial out\n" and done.stderr == "partial err\n"
     assert _gone_soon(int(pid_file.read_text()))
 
 
 @_POSIX_ONLY
-def test_a_background_job_is_killed_when_the_command_exits(tmp_path):
+def test_a_background_job_is_killed_when_the_command_exits(tmp_path, monkeypatch):
     """The job holds stdout open; the call returns when the command exits, not
     when the job would, and does not leave the job running."""
     pid_file = tmp_path / "pid"
+    monkeypatch.setattr(process, "DRAIN_GRACE_SEC", 30.0)  # a grace no start-up of bash comes near
     start = time.monotonic()
     done = process.run(["bash", "-c", f"sleep 60 & echo $! > '{pid_file}'; echo done"], timeout=30,
                        env=INHERIT)
-    assert time.monotonic() - start < process.DRAIN_GRACE_SEC  # killed at the exit, not after the grace
+    assert time.monotonic() - start < 15  # timing-ok: killed at the exit, not after the 30 s grace
     assert done.ok and done.stdout == "done\n"
     assert _gone_soon(int(pid_file.read_text()))
 
@@ -234,7 +234,7 @@ def test_term_grace_lets_the_group_clean_up_on_timeout(tmp_path, monkeypatch):
     up = tmp_path / "up"
     fired = fire_timeout_once_written(monkeypatch, up)
     done = _py(_TRAP_TERM, str(up), timeout=1, term_grace=10)
-    assert time.monotonic() - fired[0] < 5  # it exited on SIGTERM, well inside the grace
+    assert time.monotonic() - fired[0] < 5  # timing-ok: from the gated firing: it exited on SIGTERM, inside the 10 s grace
     assert done.timed_out and done.returncode == TIMEOUT_RC
     assert done.stdout == "started\ncleaned up\n"
 
@@ -286,7 +286,7 @@ def test_term_grace_applies_when_the_output_closed_before_the_timeout(tmp_path, 
             "time.sleep(60)\n")
     fired = fire_timeout_once_written(monkeypatch, up)
     done = _py(code, str(marker), str(up), timeout=1, term_grace=10)
-    assert done.timed_out and time.monotonic() - fired[0] < 5
+    assert done.timed_out and time.monotonic() - fired[0] < 5  # timing-ok: from the gated firing, inside the 10 s grace
     assert marker.read_text() == "t"
 
 
@@ -349,7 +349,7 @@ def test_an_interrupt_waits_for_a_helper_that_outlives_its_leader(tmp_path, monk
     with pytest.raises(KeyboardInterrupt):
         _py(leader, str(done), str(up), timeout=30, term_grace=5)
     assert done.read_text() == "done"  # the group got the grace, not only the leader
-    assert time.monotonic() - at[0] < 5
+    assert time.monotonic() - at[0] < 5  # timing-ok: the helper ends 0.8 s after the SIGTERM, inside the 5 s grace
 
 
 @_POSIX_ONLY
@@ -441,7 +441,7 @@ def test_a_signal_between_popen_and_registration_still_kills_the_child(monkeypat
         done = _py("import time; time.sleep(60)", timeout=20)
     finally:
         signal.signal(signal.SIGTERM, before)
-    assert done.returncode == -signal.SIGKILL and time.monotonic() - start < 10
+    assert done.returncode == -signal.SIGKILL and time.monotonic() - start < 10  # timing-ok: killed as it starts, not at 20 s
     assert calls == [signal.SIGTERM] and process._live == {}
     monkeypatch.setattr(process.subprocess, "Popen", _Recorded)
     assert _py("pass").ok  # the earlier handler returned: the process goes on, and so does run()
@@ -627,9 +627,13 @@ def test_capture_limit_none_keeps_everything_and_a_small_limit_is_honoured():
     assert small.stderr_bytes == b"HEADTAIL"
 
 
-def test_a_flood_until_the_timeout_is_bounded():
+def test_a_flood_until_the_timeout_is_bounded(tmp_path, monkeypatch):
     """The example-runner case: a snippet writing stderr nonstop until it is killed."""
-    done = _py("import sys\nwhile True: sys.stderr.write('x' * 65536)", timeout=2)
+    flooded = tmp_path / "flooded"
+    hold_the_clock_until(monkeypatch, flooded.exists, what="2 MiB of stderr")  # the timeout counts from then
+    code = ("import sys\nfor _ in range(32): sys.stderr.write('x' * 65536)\n"
+            "open(sys.argv[1], 'w').close()\nwhile True: sys.stderr.write('x' * 65536)")
+    done = _py(code, str(flooded), timeout=0.5)
     assert done.timed_out and done.truncated
     assert len(done.stderr_bytes) < process.CAPTURE_LIMIT + 200
 
@@ -863,7 +867,7 @@ def test_an_interrupt_during_the_grace_sends_no_second_sigterm(tmp_path, monkeyp
     elapsed = time.monotonic() - fired[0]
     assert log.read_text() == "T"
     assert calls[1] == calls[0]  # the same grace, not a fresh one
-    assert elapsed < 2 + 1.5
+    assert elapsed < 2 + 5  # the call returned at the grace's end; calls[1] == calls[0] tells it was not a fresh one
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="PR_SET_CHILD_SUBREAPER and /proc are Linux")

@@ -44,6 +44,7 @@ from dokimi.report.exploration_report import (
     render_explore_report,
     render_exploration_metrics,
 )
+from tests.waiting import fire_timeout_once_written
 
 
 # ── task loading ─────────────────────────────────────────────────────────────
@@ -290,17 +291,19 @@ def test_command_explorer_timeout_returns_error_result(tmp_path):
     assert result.returncode == 124
 
 
-def test_command_explorer_timeout_preserves_partial_telemetry(tmp_path):
+def test_command_explorer_timeout_preserves_partial_telemetry(tmp_path, monkeypatch):
     from dokimi.explore import CommandExplorer
 
-    writer = tmp_path / "slow.py"
+    writer, written = tmp_path / "slow.py", tmp_path / "written"
     writer.write_text(
         "import os, time\n"
         "open(os.environ['DOKIMI_OPERATIONS_FILE'], 'a')."
         "write('{\"type\": \"read\", \"name\": \"pre-timeout\"}\\n')\n"
-        "time.sleep(5)\n",
+        f"open({str(written)!r}, 'w').write('1')\n"
+        "time.sleep(60)\n",
         encoding="utf-8",
     )
+    fire_timeout_once_written(monkeypatch, written)  # not before the op line: a cold python start takes longer
     result = CommandExplorer(
         f"python {writer.as_posix()}", timeout_sec=0.5, output_root=tmp_path / "o"
     ).explore("q", repo_root=tmp_path)

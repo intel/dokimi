@@ -68,6 +68,7 @@ if mode == "config":  # the profile's config file must be in the per-run config 
 if mode == "line_then_hang":  # some trace, then nothing until it is killed
     import time
     print(json.dumps({"type": "system", "subtype": "init", "claude_code_version": "9.8.7"}), flush=True)
+    Path(__file__).with_name("printed").write_text("1")
     time.sleep(30)
 if mode in ("hang", "orphan"):  # a helper holding stdout, which killing the harness alone leaves running
     import subprocess, time
@@ -645,11 +646,11 @@ def test_an_answer_with_a_failed_exit_or_an_error_result_is_not_scored(tmp_path,
                                          ("orphan", "exit 0 (no answer)")])
 def test_reach_timeout_kills_the_harness_process_tree(tmp_path, monkeypatch, mode, error):
     if mode == "hang":  # the harness's timeout fires once it has written the helper's pid, not before
-        fire_timeout_once_written(monkeypatch, tmp_path / "grandchild.pid", argv_has="-p")
+        fired = fire_timeout_once_written(monkeypatch, tmp_path / "grandchild.pid", argv_has="-p")
     start = time.monotonic()
     # orphan: a slow start must not reach the timeout; a helper killed only at it fails both checks below
     payload = _reach(tmp_path, monkeypatch, mode=mode, kinds=("root",), timeout_s=1 if mode == "hang" else 9)
-    assert time.monotonic() - start < 10
+    assert time.monotonic() - (fired[0] if mode == "hang" else start) < 10  # timing-ok: from the firing, or a start 9 s from its timeout
     assert payload["scenarios"][0]["error"].startswith(error)
     helper = int((tmp_path / "grandchild.pid").read_text())
     # not wait_until_gone: its os.kill(pid, 0) terminates a live process on Windows, where this test runs too

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from dokimi import process
 from dokimi.metrics.example_runner import ExecutionPolicy, run_example
 from tests.waiting import fire_timeout_once_written, poll_until
 
@@ -64,15 +65,16 @@ def _gone_soon(pid: int) -> bool:
 
 
 @_POSIX_ONLY
-def test_subprocess_background_job_is_killed_on_exit(tmp_path):
+def test_subprocess_background_job_is_killed_on_exit(tmp_path, monkeypatch):
     pidfile = tmp_path / "pid"
+    monkeypatch.setattr(process, "DRAIN_GRACE_SEC", 30.0)  # a grace no start-up of bash comes near
     start = time.monotonic()
     res = run_example(
         "bash", f"sleep 60 & echo $! > '{pidfile}'",
         ExecutionPolicy(backend="subprocess", allow_host=True, mem_mb=HOST_MEMORY_MB, timeout=10),
     )
     assert res.status == "passed", res.error
-    assert time.monotonic() - start < 5  # the run does not wait for the background job
+    assert time.monotonic() - start < 15  # timing-ok: the run does not wait for the job, nor the 30 s grace
     assert _gone_soon(int(pidfile.read_text()))
 
 
