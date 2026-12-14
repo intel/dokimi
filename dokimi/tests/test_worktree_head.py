@@ -23,6 +23,7 @@ from dokimi import cli, process
 from dokimi.artifacts import ArtifactValidationError, load_artifact, validate_artifact
 from dokimi.repos.receipt import check_receipt_provenance
 from dokimi.repos.reach import ReachError
+from dokimi.repos.worktree_head import read_head
 from tests.repo_eval_fixture import git, write
 
 MANIFEST = """schema: repo_manifest.v1
@@ -140,6 +141,54 @@ def test_a_git_that_fails_for_the_head_leaves_it_null_and_the_scan_succeeds(work
     monkeypatch.setattr(process, "git", flaky)
     repo = _scan(monkeypatch, tmp_path, str(work))
     assert (repo.get("head", "absent"), repo.get("dirty", "absent")) == (None, None)
+
+
+def test_a_checkout_with_a_content_filter_has_no_head_and_runs_no_filter(work, tmp_path, monkeypatch):
+    """§8: `head` and `dirty` are null for a checkout that configures a content filter: `git status` would run it."""
+    marker = tmp_path / "ran"
+    write(work, ".gitattributes", "*.md filter=spy\n")
+    git(work, "config", "filter.spy.clean", f"touch {marker}; cat")
+    write(work, "AGENTS.md", NOTES.replace("Build", "Guild"))  # same size: git runs the clean filter to tell if it changed
+    repo = _scan(monkeypatch, tmp_path, str(work))
+    assert (repo.get("head", "absent"), repo.get("dirty", "absent"), marker.exists()) == (None, None, False)
+
+
+@pytest.mark.parametrize("ignore", [None, "all"])
+def test_a_checkout_with_a_submodule_has_no_head_whatever_its_ignore_setting(work, tmp_path, monkeypatch, ignore):
+    """§8: `head` and `dirty` are null for a checkout that tracks a submodule, also one set to `ignore=all`, which
+    would hide a submodule at another commit: `dirty` is never false for it."""
+    inner = tmp_path / "inner"
+    write(inner, "a.txt", "a\n")
+    git(inner, "init", "-q")
+    git(inner, "add", "-A")
+    git(inner, "commit", "-qm", "inner")
+    git(work, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(inner), "mod")
+    git(work, "commit", "-qm", "add submodule")
+    if ignore:
+        git(work, "config", "submodule.mod.ignore", ignore)
+    write(work / "mod", "b.txt", "b\n")
+    git(work / "mod", "add", "-A")
+    git(work / "mod", "commit", "-qm", "moved")
+    repo = _scan(monkeypatch, tmp_path, str(work))
+    assert (repo.get("head", "absent"), repo.get("dirty", "absent")) == (None, None)
+
+
+def test_a_clean_top_level_whose_name_ends_in_a_space_keeps_its_head(tmp_path, monkeypatch):
+    """§8: the directory name is compared as git prints it, minus the line end only: `work ` is a top level."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "no-config"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    root = _tree(tmp_path / "work ")
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "init")
+    assert read_head(root) == (git(root, "rev-parse", "HEAD"), False)
+
+
+def test_an_out_dir_inside_the_tree_does_not_make_a_clean_tree_dirty(work, tmp_path, monkeypatch):
+    """§8: `head` and `dirty` describe the tree as the scan opened it, not with the run directory the scan writes."""
+    repo = _scan(monkeypatch, tmp_path, str(work), "--out-dir", str(work / "scan-run"))
+    assert (work / "scan-run" / "run.json").is_file()
+    assert (repo.get("head"), repo.get("dirty")) == (git(work, "rev-parse", "HEAD"), False)
 
 
 def test_a_repository_with_another_object_format_has_no_head(tmp_path, monkeypatch):

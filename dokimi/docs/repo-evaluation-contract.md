@@ -2132,8 +2132,10 @@ change after the scan. `head` is the commit `HEAD` pointed at when the scan open
 git working tree whose top level is the scanned directory, and `dirty` is whether a
 tracked file differs from it or an untracked file that is not ignored exists. Both are
 `null` for a pinned source and for a directory that is no git top level (a plain
-directory, a subdirectory of a repository, a repository with no commit), and when git
-is missing or fails: a git failure is never a refusal or a warning. A report written
+directory, a subdirectory of a repository, a repository with no commit), for a checkout
+that configures a git content filter (`filter.<name>.clean`, `.smudge` or `.process`) or
+tracks a submodule, since `git status` would run the filter's command or read the
+submodule's own configuration, and when git is missing or fails: a git failure is never a refusal or a warning. A report written
 before them has neither key. The receipt check reads `sha`, not `head`, so a probe of
 a working tree is still refused there.
 
