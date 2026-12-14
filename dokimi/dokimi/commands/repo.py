@@ -166,6 +166,8 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
                              verdict=passed,
                              subjects=scan_subjects(payload, manifest_files, tree.files(), verdict=passed, gate=gate),
                              summary={"claims": dict(payload["counts"]), "files": len(payload["files"]),
+                                      **({"also_scan_files": len(payload["also_scan_files"])}
+                                         if payload.get("also_scan_files") else {}),
                                       "adapters": ", ".join(payload.get("adapters") or []) or "none",
                                       **settings_summary(payload.get("scan_config"))},
                              artifacts=scan_artifacts(args, saved))
