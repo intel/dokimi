@@ -373,6 +373,7 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
     unresolved_left = Counter(_key(c) for c in claims if _turnable(c))  # an exempt duplicate matches only itself
     meant = _meants(claims, lambda c: status_class(str(c.get("status", ""))) == "ok")
     held = _meants(claims, lambda c: c.get("status") == "fail_regressed")
+    total = Counter(_key(c) for c in payload["claims"])
     places: Counter = Counter()
     for claim in payload["claims"]:
         key = _key(claim)
@@ -380,8 +381,12 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
         place = places[key] - 1  # a claim keeps the file its own occurrence meant, whichever others still resolve
         if not _turnable(claim):
             continue
-        if held.get(key) and left[key] > 0:
-            match = held[key].pop(_position(held[key], place, 0))[1]
+        entries = held.get(key, [])
+        # an entry at a place of another claim now is that claim's (see :func:`_moved`); only one past the last claim is free
+        spare = next((i for i, (p, _) in enumerate(entries) if p >= total[key]), None)
+        pick = _position(entries, place, spare if spare is not None else -1)
+        if pick >= 0 and left[key] > 0:
+            match = held[key].pop(pick)[1]
             left[key] -= 1
             claim["baselined"] = True
             claim["why"] = f"resolves nowhere, as at the baseline, where it had stopped resolving; {claim.get('why')}"

@@ -393,6 +393,14 @@ def test_an_unresolved_duplicate_the_baseline_held_keeps_the_file_its_own_occurr
     assert [(c["status"], c.get("match")) for c in payload["claims"]] == [("ok", "left/run.py"), ("fail_regressed", "right/run.py")]
 
 
+def test_a_held_failure_of_a_resolving_occurrence_is_not_spent_on_an_unresolved_one():
+    base = {"claims": [_claim("fail_regressed", "w", match="a/run.py"), _claim("unresolved", "no such file")]}
+    payload = _payload(_claim("ok", "w", match="z/run.py"), _claim("unresolved", "no such file"))
+    block = apply_baseline(payload, base, "base.json", files=["z/run.py"])
+    assert [(c["status"], c.get("baselined")) for c in payload["claims"]] == [("fail_regressed", True), ("unresolved", None)]
+    assert (block["known"], block["new"]) == (1, 0)
+
+
 def test_an_unresolved_claim_with_no_baseline_claim_of_its_reading_at_its_place_takes_the_first_one_the_baseline_has():
     base = {"claims": [_claim("ok", "w", match="a/run.py"), _claim("fail_regressed", "w", match="b/run.py")]}
     held = _payload(_claim("unresolved", "no such file"))
