@@ -29,6 +29,7 @@ def detect(*cmds: str) -> str | None:
 
 @pytest.mark.parametrize(("cmd", "channel"), [
     ("pip install scikit-learn-intelex", "pypi"),
+    ("pip3.13 install scikit-learn-intelex", "pypi"),
     ("uv pip install -U scikit-learn-intelex", "pypi"),
     ("uv add scikit-learn-intelex", "pypi"),
     ("poetry add scikit-learn-intelex", "pypi"),
@@ -179,6 +180,8 @@ def test_detector_resolves_manifest_origins(command: str, channel: str | None) -
      "unset PIP_INDEX_URL && pip install scikit-learn-intelex", "pypi"),
     ("false && export PIP_INDEX_URL=https://packages.example/simple; pip install scikit-learn-intelex", None),
     ("export PIP_INDEX_URL=https://packages.example/simple; uv pip install scikit-learn-intelex", "pypi"),
+    ("export PIP_INDEX_URL=https://packages.example/simple; poetry add scikit-learn-intelex", "pypi"),
+    ("export PIP_INDEX_URL=https://packages.example/simple; pip --isolated install scikit-learn-intelex", "pypi"),
 ])
 def test_detector_tracks_exported_indexes_in_the_same_shell(command: str, channel: str | None) -> None:
     manifest = {"install": {"channels": {"private": {"kind": "pip", "index_url": "https://packages.example/simple"}}}}
@@ -484,6 +487,23 @@ def test_exported_index_preserves_the_install_interpreter(tmp_path: Path) -> Non
     row = install_agents.score(manifest, session, trace([script]), [tmp_path], runner)
     assert row["status"] == "PASS"
     assert runner.calls == [[str(python), "-c", GOLDEN["run"]]]
+
+
+@pytest.mark.parametrize("script", [
+    "export PIP_TARGET=vendor && pip install scikit-learn-intelex",
+    "export UV_PROJECT_ENVIRONMENT=custom && uv add scikit-learn-intelex",
+    "export UV_NO_SYNC=true && uv add scikit-learn-intelex",
+    "PIP_TARGET=vendor pip install scikit-learn-intelex",
+])
+def test_golden_does_not_reuse_venv_after_target_override(tmp_path: Path, script: str) -> None:
+    write_venv(tmp_path / ".venv")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+    runner = FakeRunner()
+    manifest = {**M, "profiles": [{"id": "portable", "golden_path": GOLDEN}]}
+    session = install_agents.Session("claude-code", "m", 1, "pypi")
+    row = install_agents.score(manifest, session, trace([script]), [tmp_path], runner)
+    assert row["status"] == "INCONCLUSIVE"
+    assert not runner.calls
 
 
 @pytest.mark.parametrize("invocation", ["uv add", "poetry add", "uv add --dev", "poetry add --dev"])

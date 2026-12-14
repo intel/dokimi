@@ -225,8 +225,7 @@ def _tool(path: str) -> str:
 
 
 def _changes_active_environment(tool: str, args: list[str]) -> bool:
-    return tool in {"export", "unset"} and any(
-        word.partition("=")[0] in {"PATH", "VIRTUAL_ENV", "CONDA_PREFIX"} for word in args)
+    return tool in {"export", "unset"} and any(word.partition("=")[0] not in install.INDEX_ENV for word in args)
 
 
 def _install_context(command: str, scripts: list[str], roots: list[Path]) -> tuple[Path | None, Path | None]:

@@ -30,7 +30,7 @@ from dokimi.harnesses.network_policy import redact as redact_url_credentials
 from dokimi.repos.shell_redirects import masked, without_redirects
 from dokimi.repos.shell_split import Part, split_script
 from dokimi.repos.shell_walk import unwrap_shell
-from dokimi.repos.shell_words import ASSIGN, program_name
+from dokimi.repos.shell_words import ASSIGN, PIP, program_name
 
 BUILTIN: dict[str, dict[str, Any]] = {
     "pypi": {"kind": "pip"},
@@ -308,6 +308,7 @@ _PIP_INDEX = {"-i", "--index-url", "--extra-index-url", "--index", "--default-in
 _PIP_LINKS = {"-f", "--find-links"}
 _PIP_INDEX_ENV = {"PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "PIP_NO_INDEX", "PIP_FIND_LINKS"}
 _UV_INDEX_ENV = {"UV_INDEX_URL", "UV_DEFAULT_INDEX", "UV_EXTRA_INDEX_URL", "UV_INDEX", "UV_NO_INDEX", "UV_FIND_LINKS"}
+INDEX_ENV = frozenset(_PIP_INDEX_ENV | _UV_INDEX_ENV)
 _CONDA_MANAGERS = {"conda", "mamba", "micromamba"}
 _CONDA_VALUES = _CONDA_CHANNEL | {"-n", "--name", "-p", "--prefix", "-f", "--file", "--platform",
                                   "--solver", "--repodata-fn"}
@@ -376,7 +377,7 @@ def _install_words(words: list[str]) -> list[str]:
 def _classify_words(words: list[str]) -> str | None:
     if words and words[0] in _CONDA_MANAGERS:
         return "conda-default"
-    if words and words[0] in {"pip", "pip3", "pipx", "uv", "poetry"}:
+    if words and (words[0] in {"pipx", "uv", "poetry"} or PIP.fullmatch(words[0])):
         return "pypi"
     cmd = " ".join(words)
     return next((cid for cid, rx in _PATTERNS if re.match(rx, cmd, re.I)), None)
@@ -518,9 +519,9 @@ def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any
         # These switches take values for uv pip install, but are boolean for uv add.
         parsed = list(_arguments(words[1:], options - {"--editable", "--no-binary"}))
     flags = {flag for flag, value in parsed if value is None}
-    previews = {"conda-default": {"-d", "--download-only"}, "uv": {"--no-sync"},
-                "poetry": {"--lock"}, "pip": {"--only-deps"}, "pip3": {"--only-deps"}}
-    if flags & ({"-h", "--help", "--dry-run", "--version"} | previews.get(channel if conda else program, set())):
+    previews = {"conda-default": {"-d", "--download-only"}, "uv": {"--no-sync"}, "poetry": {"--lock"}}
+    no_install = {"-h", "--help", "--dry-run", "--version"} | previews.get(channel if conda else program, set())
+    if flags & no_install or ("--only-deps" in flags and PIP.fullmatch(program)):
         return None
     positional = [value for flag, value in parsed if not flag and value is not None]
     verbs = {"install", "create"} if conda else {"add"} if program in {"uv", "poetry"} else {"install"}
@@ -528,6 +529,10 @@ def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any
         positional, verbs = positional[1:], {"install"}
     if not positional or positional[0] not in verbs:
         return None
+    if program in {"poetry", "pipx"} or "--isolated" in flags:
+        variables = {}
+    if program == "poetry" and any(flag in {"-s", "--source"} for flag, _ in parsed):
+        return _UNKNOWN_CHANNEL if any(_target_package(value, names) for value in positional[1:]) else None
     operands = positional[1:]
     args = [(flag, value) for flag, value in parsed if flag and value is not None]
     source_flags = _CONDA_CHANNEL if conda else _PIP_INDEX
@@ -553,7 +558,7 @@ def _index_assignments(words: list[str]) -> dict[str, str | None]:
     values: dict[str, str | None] = {}
     for word in words:
         name, equals, value = word.partition("=")
-        if name in _PIP_INDEX_ENV or name in _UV_INDEX_ENV:
+        if name in INDEX_ENV:
             values[name] = value if equals and not re.search(r"[$`]", value) else None
     return values
 
