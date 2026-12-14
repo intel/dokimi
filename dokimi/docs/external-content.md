@@ -813,6 +813,10 @@ skill:demo-skill
 profile:demo-expert
 ```
 
+For an external skill, an evaluated training arm also provides evidence for
+[generating a SkillOpt candidate](features/skills.md#propose-edits-from-failed-training-answers).
+The candidate carries its own copy of the bundle.
+
 A path that does not exist fails immediately, before any model call:
 
 ```text

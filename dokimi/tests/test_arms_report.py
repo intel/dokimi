@@ -3,7 +3,7 @@
 
 """Tests for the arms-comparison Markdown report."""
 
-from dokimi.eval.arm_summary import TOOL_COUNTS, TOOL_COUNTS_MIXED
+from dokimi.eval.arm_summary import TOOL_COUNTS, TOOL_COUNTS_MIXED, cost_summary
 from dokimi.report.arms_report import render_arms_report, _md_cell
 
 
@@ -52,9 +52,26 @@ def test_report_renders_cost_and_latency_section():
     md = render_arms_report(data)
     assert "- Matrix cell: `agent-caveman`" in md
     assert "## Cost & latency" in md
+    assert "USD excludes replayed answers" not in md
     assert "$0.0042 (1/2)" in md  # partial-coverage flag: 1 of 2 rows priced
     assert "50.0%" in md          # cache-hit ratio rendered as percent
     assert "0.300" in md          # ttft for skill arm
+
+
+def test_cost_report_explains_replayed_usage():
+    metrics = {"cost_usd": 0.5, "prompt_tokens": 100, "completion_tokens": 20, "n_calls": 1}
+    answers = [
+        {"question_id": str(replayed), "arms": {"baseline": {
+            "answer": "A", "replayed": replayed, "metrics": metrics,
+        }}}
+        for replayed in (True, False)
+    ]
+    report = render_arms_report({
+        "arms": ["baseline"], "baseline_arm": "baseline", "answers": answers,
+        "cost_summary": cost_summary(answers),
+    })
+    assert "| `baseline` | $0.5000 | 200 | 40 |" in report
+    assert "USD excludes replayed answers. Token totals include their recorded usage." in report
 
 
 def test_report_renders_paired_significance_section():
