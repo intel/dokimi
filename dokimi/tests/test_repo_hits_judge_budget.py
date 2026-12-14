@@ -53,7 +53,9 @@ def test_a_rerun_under_the_same_cap_starts_from_what_the_stopped_run_spent(tmp_p
     fake = judge()
     code, doc = _run(capsys, fake, str(out), "--judge", JUDGE, "--max-usd", "1")
     assert (code, len(fake.requests)) == (3, 0)  # $1.20 of the cap was spent before: no call starts
-    assert (doc["status"], doc["reason"]) == ("budget_stopped", "--max-usd spent")
+    assert (doc["status"], doc["reason"]) == ("budget_stopped", (
+        "--max-usd spent, counting $1.2000 that earlier runs of this judge spent on the batch: pass a higher "
+        "--max-usd, or remove _eval/hits_judge.json to start the cap again (the labels kept there go with it)"))
     assert (doc["cost"]["spent_usd"], doc["cost"]["remaining_usd"]) == (0.0, 0.0)
     assert math.isclose(doc["data"]["earlier_spent_usd"], 1.2)
 
@@ -101,7 +103,7 @@ def test_a_stop_in_a_cell_whose_earlier_file_goes_keeps_the_labels_that_file_hel
     assert (outcome.code, len(fake.requests)) == (3, 0)  # NONE's and RAW's first pair taken, the cap spent before
     assert not (cell_dir(out, RAW) / HITS_JUDGED).exists()
     assert ("the pairs judged so far are kept in _eval/hits_judge.json: a rerun with this judge does not ask them "
-            "again, and its --max-usd counts what this run spent") in capsys.readouterr().out.splitlines()
+            "again, and its --max-usd counts what every run of this judge on the batch spent") in capsys.readouterr().out.splitlines()
     fake = judge()
     code, doc = _run(capsys, fake, str(out), "--judge", JUDGE)
     assert (code, len(fake.requests), doc["data"]["reused"]) == (0, 1, 3)  # RAW's first pair from the removed file
@@ -145,7 +147,8 @@ def test_earlier_calls_with_no_known_price_stop_a_capped_rerun_before_any_call(t
     code, doc = _run(capsys, fake, str(out), "--judge", JUDGE, "--max-usd", "1")
     assert (code, len(fake.requests)) == (3, 0)
     assert doc["reason"] == ("earlier runs of this judge made 1 call(s) with no known price, so --max-usd cannot be "
-                             "enforced. Drop --max-usd to run unmetered")
+                             "enforced. Drop --max-usd to run unmetered, or remove _eval/hits_judge.json to "
+                             "start the cap again (the labels kept there go with it)")
     assert doc["cost"]["remaining_usd"] is None
 
 

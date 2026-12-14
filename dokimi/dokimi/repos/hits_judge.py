@@ -339,11 +339,17 @@ class Meter:
         return last[-1][1] if len(last) == FAILING and len({kind for kind, _ in last}) == 1 else None
 
     def _check_cap(self, max_usd: float) -> None:
+        """Set ``stop`` and raise :class:`BudgetSpent` when no new call may start; a stop that earlier runs' calls
+        decide names the way out, since a rerun with the same cap stops the same way."""
+        reset = f"remove _eval/{STATE_FILE} to start the cap again (the labels kept there go with it)"
         if self.earlier_unpriced:
             self.stop = self.stop or (f"earlier runs of this judge made {self.earlier_unpriced} call(s) with no known "
-                                      "price, so --max-usd cannot be enforced. Drop --max-usd to run unmetered")
+                                      f"price, so --max-usd cannot be enforced. Drop --max-usd to run unmetered, or "
+                                      f"{reset}")
         if self.earlier_usd + self.spent_usd >= max_usd:
-            self.stop = self.stop or "--max-usd spent"
+            self.stop = self.stop or ("--max-usd spent" if not self.earlier_usd else
+                                      f"--max-usd spent, counting ${self.earlier_usd:.4f} that earlier runs of this "
+                                      f"judge spent on the batch: pass a higher --max-usd, or {reset}")
         if self.stop:
             raise BudgetSpent()
 
@@ -688,7 +694,7 @@ def format_summary(s: dict[str, Any]) -> str:
         lines.append(f"{len(s['budget_stopped'])} cell(s) not fully judged ({s['budget_stop']}), no {HITS_JUDGED}: "
                      + ", ".join(s["budget_stopped"]))
         lines.append(f"the pairs judged so far are kept in _eval/{STATE_FILE}: a rerun with this judge does not ask "
-                     "them again, and its --max-usd counts what this run spent")
+                     "them again, and its --max-usd counts what every run of this judge on the batch spent")
     if s["stale_removed"]:
         lines.append(f"removed the earlier {HITS_JUDGED} of {len(s['stale_removed'])} cell(s) not judged now "
                      "(a grader failure, a grade without hit details, another grader): " + _named(s["stale_removed"]))

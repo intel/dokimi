@@ -202,7 +202,8 @@ def register(repo_sub, positive_int, usd: Callable[[str], float]) -> None:
                          "per arm and answer model between the person and the judge")
     judge_p.add_argument("--max-usd", type=usd, default=None, dest="max_usd", metavar="X",
                          help="Start no new judge call once this much has been spent, counting what earlier runs "
-                         "of this judge spent on the batch (_eval/hits_judge.json; exit 3 if a cell was left); "
+                         "of this judge spent on the batch (_eval/hits_judge.json: pass a higher X, or remove the file to start "
+                         "the cap again; exit 3 if a cell was left); "
                          "after a judge reply with no known price no further call starts, since the cap cannot "
                          "be enforced (drop --max-usd to run unmetered)")
     judge_p.add_argument("--dry-run", action="store_true", dest="dry_run",

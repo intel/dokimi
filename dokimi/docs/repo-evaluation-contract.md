@@ -3015,8 +3015,11 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   `hits_judge.json` that cannot be read, or whose `spent_usd` is not a
   finite number of 0 or more, refuses a capped run with exit 2 before any
   call (remove it to start the cap again); a run without `--max-usd` replaces
-  it. When an earlier run made a call with no known price, a capped run
-  starts no live call (drop `--max-usd` to run unmetered). After a live judge reply with no known price, such a run
+  it. The total only grows, uncapped runs included: when the earlier spend
+  alone reaches X, the stop's reason gives it and the way out (a higher
+  `--max-usd`, or removing `_eval/hits_judge.json`, which also drops the
+  labels kept there). When an earlier run made a call with no known price, a capped run
+  starts no live call (drop `--max-usd` to run unmetered, or remove the file). After a live judge reply with no known price, such a run
   starts no further live call, as `novelty`'s spend cap does: the cap cannot
   be enforced on spend it cannot see. That reply still labels its pair when
   it parses (a redraw would be a further call), and pairs replayed from the
