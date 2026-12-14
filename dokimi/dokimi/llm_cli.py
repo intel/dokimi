@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from dokimi import process
+from dokimi.measure import as_float
 from dokimi.metrics.usage import UsageRecord
 from dokimi.process_io import joined_pairs
 
@@ -203,7 +204,8 @@ def _main_model(model_usage: Dict[str, Any], requested: str) -> Optional[str]:
     """The model the CLI answered with: the requested family if listed, else the one with most output.
 
     ``modelUsage`` also lists the helper models a call used (a title or a classifier), so
-    its first key is not always the answering model.
+    its first key is not always the answering model. An ``outputTokens`` that is not a finite
+    number of 0 or more counts as 0.
     """
     names = [n for n in model_usage if isinstance(n, str)]
     if not names:
@@ -212,9 +214,11 @@ def _main_model(model_usage: Dict[str, Any], requested: str) -> Optional[str]:
     for name in names:
         if wanted is not None and family(name) == wanted:
             return name
-    def output(name: str) -> int:
+    def output(name: str) -> float:
         stats = model_usage.get(name)
-        return int(stats.get("outputTokens") or 0) if isinstance(stats, dict) else 0
+        tokens = as_float(stats.get("outputTokens")) if isinstance(stats, dict) else None
+        # mutation-ok[shift-boundary,bump-int]: a count of 0 is 0 either way, and no whole count lies between 0 and 1
+        return tokens if tokens is not None and tokens >= 0 else 0.0
     return max(names, key=output)
 
 
