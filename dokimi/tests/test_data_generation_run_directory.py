@@ -420,3 +420,18 @@ def test_a_save_the_schema_refuses_records_the_cell_invalid_and_exits_1(work, mo
     (cell,) = result["cells"]
     assert run["status"] == "incomplete"
     assert cell["status"] == "invalid" and "schema says no" in cell["detail"]
+
+
+def test_runs_show_path_and_baseline_save_count_a_listed_question_set_in_its_run(work, monkeypatch, capsys):
+    """The run of a questions file with no run_id is the one whose run.json lists it (docs/runs.md)."""
+    monkeypatch.setenv("DOKIMI_RUN_ID", "gen")
+    assert _leaf(monkeypatch, "generate", "--out-dir", "results/gen") == 0
+    monkeypatch.delenv("DOKIMI_RUN_ID")
+    (work / "results" / "loose.json").write_text((work / "results/gen/questions.v2.json").read_text(), "utf-8")
+    capsys.readouterr()
+    assert _cli(monkeypatch, "runs", "show", "gen/questions.v2.json") == 0
+    assert "in run gen, whose run.json lists it" in capsys.readouterr().out
+    assert _cli(monkeypatch, "runs", "show", "loose.json") == 0
+    assert "run_id:     - (an input kind: no envelope)\n" in capsys.readouterr().out
+    assert _cli(monkeypatch, "runs", "baseline", "save", "b1", "gen") == 0
+    assert "(4 artifacts)" in capsys.readouterr().out

@@ -12,11 +12,12 @@ import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from dokimi.artifacts import is_run_id, schema_errors, schema_version_for, summary_errors
+from dokimi.artifacts import INPUT_KINDS, is_run_id, schema_errors, schema_version_for, summary_errors
 from dokimi.runs.kinds import VERSION_KINDS, contents
 from dokimi.runs.scan import (
     Artifact,
     Unreadable,
+    adopt_listed,
     head_version,
     inside,
     load_document,
@@ -27,6 +28,7 @@ from dokimi.runs.scan import (
     scan,
 )
 from dokimi.files import InputError
+from dokimi.runs.rundir import RUN_FILE
 
 #: Entries of the artifact's directory that ``runs show`` names; the rest are only counted.
 MAX_SIBLINGS = 20
@@ -156,7 +158,7 @@ def show(root: Path, address: str) -> Shown:
     kind = VERSION_KINDS[version]
     try:
         data = load_document(path, version)
-        artifact = read_artifact(base, path, version, data)
+        artifact = _in_its_run(base, path, read_artifact(base, path, version, data))
     except (OSError, ValueError, RecursionError) as exc:
         raise InputError(f"{plain(address)}: {read_error_reason(exc)}") from exc
     schema = schema_version_for(kind, data)
@@ -165,6 +167,19 @@ def show(root: Path, address: str) -> Shown:
                   contents=contents(kind, data))
     _siblings(shown, path, os.path.realpath(root))
     return shown
+
+
+def _in_its_run(root: Path, path: Path, artifact: Artifact) -> Artifact:
+    """``artifact`` marked with the run whose ``run.json`` beside it lists it, for an input kind with no
+    ``run_id`` (:func:`dokimi.runs.scan.adopt_listed`): runs list, show RUN, rm and gc take it with that run."""
+    record = path.parent / RUN_FILE
+    if artifact.run_id is not None or artifact.kind not in INPUT_KINDS or not record.is_file():
+        return artifact
+    try:
+        run = read_artifact(root, record, "run.v1")
+    except (OSError, ValueError, RecursionError):  # a run.json that cannot be read marks nothing, as in the scan
+        return artifact
+    return adopt_listed(root, [run, artifact])[1]
 
 
 @dataclass

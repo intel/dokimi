@@ -169,6 +169,8 @@ def _show_json(shown: Shown, root: str) -> dict:
 
 
 def _no_run_id(shown: Shown) -> str:
+    if shown.artifact.listed_by is not None:
+        return f"- (an input kind: no envelope; in run {shown.artifact.listed_by}, whose run.json lists it)"
     if shown.artifact.kind in INPUT_KINDS:
         return "- (an input kind: no envelope)"
     if any(e.startswith("run_id:") for e in shown.errors):

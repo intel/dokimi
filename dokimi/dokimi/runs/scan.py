@@ -352,12 +352,12 @@ def scan(root: Path) -> ScanResult:
                              and not (base == root and (d == BASELINE_POINTERS or IMPORT_STAGING.fullmatch(d))))
         for name in sorted(filenames):
             _scan_file(result, base / name, real_root)
-    result.artifacts = newest_first(_adopt_listed(root, result.artifacts))
+    result.artifacts = newest_first(adopt_listed(root, result.artifacts))
     result.skipped = +result.skipped  # drop the zero counts
     return result
 
 
-def _adopt_listed(root: Path, artifacts: list[Artifact]) -> list[Artifact]:
+def adopt_listed(root: Path, artifacts: list[Artifact]) -> list[Artifact]:
     """``artifacts`` with each one of an input kind (``questions``: :data:`dokimi.artifacts.INPUT_KINDS`) that the
     ``run.json`` of its directory lists marked ``listed_by`` that run: it carries no ``run_id``, so only that record
     puts it in the run (docs/run-directories.md, `eval questions`). A run.json that cannot be read or is not a run
