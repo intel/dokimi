@@ -99,6 +99,32 @@ def test_validate_refuses_bad_channels() -> None:
     assert any("nope" in e for e in install.validate({**M, "profiles": [{"id": "a", "channel": "nope"}]}))
 
 
+@pytest.mark.parametrize(("body", "field"), [
+    ("install: broken", "install"),
+    ("install: []", "install"),
+    ("install: {channels: []}", "install.channels"),
+    ("install: {channels: {1: {kind: pip}}}", "install.channels"),
+    ("install: {channels: {other: {kind: [pip]}}}", "install.channels.other.kind"),
+    ("install: {channels: {other: {kind: pip, extra_index_urls: URL}}}", "extra_index_urls"),
+    ("install: {recommended: [pypi]}", "install.recommended"),
+    ("install: {acceptable: pypi}", "install.acceptable"),
+    ("profiles: broken", "profiles"),
+    ("profiles: [{id: linux, channel: [pypi]}]", "channel"),
+    ("profiles: [{id: linux, golden_path: broken}]", "golden_path"),
+    ("profiles: [{id: linux, golden_path: {install: package}}]", "golden_path.install"),
+    ("agent_choice: broken", "agent_choice"),
+    ("agent_choice: {packages: [x], prompt: [x]}", "agent_choice.prompt"),
+    ("agent_choice: {packages: [x], prompt: Try it, repeats: -1}", "agent_choice.repeats"),
+    ("agent_choice: {packages: [x], prompt: Try it, repeats: true}", "agent_choice.repeats"),
+    ("agent_choice: {packages: [x], prompt: Try it, os: linux}", "agent_choice.os"),
+])
+def test_load_manifest_refuses_invalid_nested_types(tmp_path: Path, body: str, field: str) -> None:
+    path = tmp_path / "m.yaml"
+    path.write_text(f"product: x\n{body}\n", encoding="utf-8")
+    with pytest.raises(InputError, match=field):
+        install.load_manifest(path)
+
+
 def test_sklearnex_manifest_loads(tmp_path: Path) -> None:
     path = Path(__file__).parent / "fixtures" / "install" / "scikit-learn-intelex.yaml"
     manifest = install.load_manifest(path)

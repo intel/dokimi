@@ -67,54 +67,117 @@ def _known(manifest: dict[str, Any]) -> set[str]:
 
 def validate(manifest: dict[str, Any]) -> list[str]:
     """The errors of the scanner's install check (``schema._check_install``), its warnings left out."""
-    install = manifest.get("install") or {}
-    channels = install.get("channels") or {}
-    if not isinstance(channels, dict):
-        return ["install.channels must be a map: id -> {kind, ...}"]
+    install = manifest.get("install", {})
+    if install is None:
+        install = {}
+    if not isinstance(install, dict):
+        return ["install must be a map"]
+    channels = install.get("channels", {})
+    if channels is None:
+        channels = {}
+    if not isinstance(channels, dict) or not all(_name(cid) for cid in channels):
+        return ["install.channels must be a map with channel names as keys"]
     errors = [*_channel_errors(channels), *_profile_errors(manifest)]
     recommended = install.get("recommended")
-    if recommended and recommended not in _known(manifest):
+    if recommended is not None and not isinstance(recommended, str):
+        errors.append("install.recommended must be a channel name")
+    elif recommended and recommended not in _known(manifest):
         errors.append(f"install.recommended '{recommended}' is not a known channel ({', '.join(sorted(_known(manifest)))})")
+    if install.get("acceptable") is not None and not _names(install["acceptable"]):
+        errors.append("install.acceptable must be a list of channel names")
     return [*errors, *_choice_errors(manifest)]
+
+
+def _name(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _names(value: Any) -> bool:
+    return isinstance(value, list) and all(_name(item) for item in value)
 
 
 def _channel_errors(channels: dict[str, Any]) -> list[str]:
     errors = []
     for cid, spec in channels.items():
-        if not isinstance(spec, dict) or spec.get("kind") not in KINDS:
-            errors.append(f"install.channels.{cid}.kind must be one of {sorted(KINDS)}")
-        elif spec["kind"] == "conda" and not spec.get("channel"):
-            errors.append(f"install.channels.{cid}: conda channel needs 'channel'")
+        path = f"install.channels.{cid}"
+        kind = spec.get("kind") if isinstance(spec, dict) else None
+        if not isinstance(kind, str) or kind not in KINDS:
+            errors.append(f"{path}.kind must be one of {sorted(KINDS)}")
+            continue
+        if kind == "conda" and not _name(spec.get("channel")):
+            errors.append(f"{path}: conda channel needs 'channel' as a string")
+        if spec.get("index_url") is not None and not isinstance(spec["index_url"], str):
+            errors.append(f"{path}.index_url must be a string")
+        for field in ("extra_channels", "extra_index_urls"):
+            if field in spec and not _names(spec[field]):
+                errors.append(f"{path}.{field} must be a list of strings")
+        if "strict" in spec and not isinstance(spec["strict"], bool):
+            errors.append(f"{path}.strict must be true or false")
         if cid in BUILTIN:
-            errors.append(f"install.channels.{cid}: '{cid}' is built in; give a redefined channel its own id")
+            errors.append(f"{path}: '{cid}' is built in; give a redefined channel its own id")
     return errors
 
 
 def _profile_errors(manifest: dict[str, Any]) -> list[str]:
+    profiles = manifest.get("profiles")
+    if profiles is None:
+        return []
+    if not isinstance(profiles, list):
+        return ["profiles must be a list"]
     errors = []
-    for i, profile in enumerate(manifest.get("profiles") or []):
-        if not isinstance(profile, dict) or not profile.get("id"):
-            errors.append(f"profiles[{i}] needs an id")
+    known = _known(manifest)
+    for i, profile in enumerate(profiles):
+        path = f"profiles[{i}]"
+        if not isinstance(profile, dict) or not _name(profile.get("id")):
+            errors.append(f"{path} needs a string id")
             continue
-        if profile.get("channel") and profile["channel"] not in _known(manifest):
-            errors.append(f"profiles[{i}].channel '{profile['channel']}' is not in install.channels")
+        channel = profile.get("channel")
+        if channel is not None and not isinstance(channel, str):
+            errors.append(f"{path}.channel must be a channel name")
+        elif channel and channel not in known:
+            errors.append(f"{path}.channel '{channel}' is not in install.channels")
         if "badge" in profile and not isinstance(profile["badge"], bool):
-            errors.append(f"profiles[{i}].badge must be true or false")
+            errors.append(f"{path}.badge must be true or false")
+        if profile.get("os") is not None and not isinstance(profile["os"], str):
+            errors.append(f"{path}.os must be a string")
+        if profile.get("python") is not None and type(profile["python"]) not in (str, int, float):
+            errors.append(f"{path}.python must be a version")
+        errors.extend(_golden_errors(profile.get("golden_path"), f"{path}.golden_path"))
+    return errors
+
+
+def _golden_errors(golden: Any, path: str) -> list[str]:
+    if golden is None:
+        return []
+    if not isinstance(golden, dict):
+        return [f"{path} must be a map"]
+    errors = [f"{path}.{field} must be a string" for field in ("run", "success")
+              if golden.get(field) is not None and not isinstance(golden[field], str)]
+    if golden.get("install") is not None and not _names(golden["install"]):
+        errors.append(f"{path}.install must be a list of package names")
     return errors
 
 
 def _choice_errors(manifest: dict[str, Any]) -> list[str]:
     choice = manifest.get("agent_choice")
-    if not choice:
+    if choice is None:
         return []
+    if not isinstance(choice, dict):
+        return ["agent_choice must be a map"]
     errors = []
-    if not choice.get("prompt"):
-        errors.append("agent_choice.prompt is required")
+    prompt = choice.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        errors.append("agent_choice.prompt must be a nonempty string")
+    repeats = choice.get("repeats")
+    if repeats is not None and (type(repeats) is not int or repeats <= 0):
+        errors.append("agent_choice.repeats must be a positive integer")
+    if choice.get("os") is not None and not _names(choice["os"]):
+        errors.append("agent_choice.os must be a list of OS names")
     packages = choice.get("packages")
-    if not isinstance(packages, list) or not packages or not all(isinstance(p, str) and p for p in packages):
+    if not packages or not _names(packages):
         errors.append("agent_choice.packages (names the detector looks for in install commands) must be a list of names")
-    if choice.get("prompt"):
-        hits = prompt_hints(manifest, str(choice["prompt"]))
+    if isinstance(prompt, str) and prompt:
+        hits = prompt_hints(manifest, prompt)
         if hits:
             errors.append(f"agent_choice.prompt names a channel ({', '.join(hits)}): the run must not hint one")
     return errors
