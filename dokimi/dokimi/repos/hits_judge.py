@@ -420,7 +420,7 @@ def judge_pair(ask: Ask, pair: Pair) -> dict[str, Any]:
         (label, reason), _ = judged_reply(ask, prompt, parse_label, pinned=False, label="hits judge")
     except Unparseable as exc:
         return {**out, "error": f"no reply parsed: {exc}"}
-    except BudgetSpent:
+    except (BudgetSpent, HitsWriteError):  # HitsWriteError: the spend of a paid draw not saved (Meter.on_paid)
         raise
     except Exception as exc:  # noqa: BLE001 - a 5xx or 429 past the retries, an auth error: this pair is unjudged, the run goes on
         return {**out, "error": f"{CALL_FAILED}: {type(exc).__name__}: {exc}"}
@@ -572,7 +572,7 @@ def judge_cells(batch_dir: Path, found: dict[str, Any], pairs: list[Pair], judge
     _remove_stale(batch_dir, found, done)
     ask = done.meter.asking(LLM(judge[1], judge[0]))
     save = _saver(batch_dir, resume, done)
-    done.meter.on_paid = lambda: save(None)  # a write error: the pair's error record, raised again by its save
+    done.meter.on_paid = lambda: save(None)
     for cell in found["cells"]:
         doc: Optional[dict[str, Any]] = None
         failing: Optional[str] = None

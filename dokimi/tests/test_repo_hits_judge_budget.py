@@ -13,6 +13,7 @@ import pytest
 
 from dokimi import caching, llm
 from dokimi.artifacts import load_artifact, schema_errors
+from dokimi.repos import batch_ledger
 from dokimi.repos.hits_judge import HITS_JUDGED
 from repo_eval_fixture import cli_parser
 from tests.cli_refusal import refusal
@@ -222,6 +223,23 @@ def test_a_spend_that_cannot_be_saved_stops_the_run_after_the_call_it_paid(tmp_p
     code, doc = _run(capsys, fake, str(out), "--judge", JUDGE, "--max-usd", "1")
     assert (code, len(fake.requests), doc["status"]) == (2, 1, "failed")  # no redraw after a spend not saved
     assert doc["reason"].startswith(f"cannot write {out / '_eval' / STATE_FILE}: No space left on device")
+
+
+def test_a_spend_save_that_fails_once_stops_the_run_and_is_not_a_failed_judge_call(tmp_path, capsys, monkeypatch):
+    out = batch(tmp_path)
+    write_json, failed = batch_ledger.write_json, []
+
+    def no_room_once(path, doc):
+        if not failed:
+            failed.append(path)
+            raise OSError(28, "No space left on device")
+        write_json(path, doc)
+
+    monkeypatch.setattr("dokimi.repos.batch_ledger.write_json", no_room_once)
+    fake = judge()
+    code, doc = _run(capsys, fake, str(out), "--judge", JUDGE)
+    assert (code, len(fake.requests), doc["status"]) == (2, 1, "failed")  # the save after the pair would work
+    assert not (cell_dir(out, NONE) / HITS_JUDGED).exists()
 
 
 def test_dry_run_counts_only_the_pairs_not_judged_before(tmp_path, capsys, monkeypatch):
