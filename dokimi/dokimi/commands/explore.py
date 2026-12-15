@@ -138,10 +138,14 @@ def cmd_explore_run(args: argparse.Namespace) -> None:
 
 
 def _run_home(args: argparse.Namespace, tasks: list) -> Path | None:
-    """The run directory, ``--out-dir`` (docs/run-directories.md), checked before any arm runs; None without it."""
+    """The run directory, ``--out-dir`` (docs/run-directories.md), checked before any arm runs; None without it:
+    then the output directory and the --out and --out-md files are refused in a run directory, which they would
+    overwrite."""
+    from dokimi.commands.harness_rundir import checked_dir, refuse_outputs_in_a_run, refuse_own_names
+
     if args.output_dir is None:
+        refuse_outputs_in_a_run(DEFAULT_OUT_DIR, [("--out", args.out_json), ("--out-md", args.out_md)])
         return None
-    from dokimi.commands.harness_rundir import checked_dir, refuse_own_names
 
     ids = [task.id for task in tasks]
     repeated = sorted({i for i in ids if ids.count(i) > 1})

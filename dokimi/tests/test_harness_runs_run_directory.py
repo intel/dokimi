@@ -133,6 +133,22 @@ def test_tasks_run_without_out_dir_writes_where_it_always_did(tasks_root, cwd, m
     assert not (out / "run.json").exists()
 
 
+@pytest.mark.parametrize("earlier, argv, message", [
+    ("results/task-runs", (), "the output directory results/task-runs is in a run directory"),
+    ("prev", ("--out", "prev/x.json"), "--out prev/x.json is in a run directory"),
+])
+def test_tasks_run_without_out_dir_leaves_a_run_directory_there_as_it_was(tasks_root, cwd, monkeypatch, earlier,
+                                                                          argv, message):
+    """A run made with `--out-dir` is not overwritten by a later run without --out-dir."""
+    _tasks_run(monkeypatch, "--out-dir", earlier)
+    before = {p: p.read_bytes() for p in (cwd / earlier).rglob("*") if p.is_file()}
+    with refusal() as refused:
+        _run(monkeypatch, "tasks", "run", "--tasks", "toy-a", "--tasks-root", "tasks", "--harness", "codex",
+             "--model", "other", *argv)
+    assert refused.code == 2 and message in refused.err
+    assert {p: p.read_bytes() for p in (cwd / earlier).rglob("*") if p.is_file()} == before
+
+
 def test_tasks_run_resume_takes_its_existing_out_dir_with_no_run_directory(tasks_root, cwd, monkeypatch):
     """docs/run-directories.md: `tasks run --resume` writes as before, its journal in the existing --out-dir: the
     directory is not refused as taken (the journal's own check refuses a task with no pinned image next)."""
@@ -414,6 +430,16 @@ def test_explore_run_out_dir_holds_the_run_and_explore_runs_json(explore_root, c
     assert details == {"file_f1 1.000", "file_f1 0.000"}
     assert load_artifact("explore_runs", cwd / "out" / "explore_runs.json")["run_id"] == run["run_id"]
     assert (cwd / "report.md").is_file()
+
+
+def test_explore_run_without_out_dir_leaves_a_run_directory_there_as_it_was(explore_root, cwd, monkeypatch):
+    _explore_run(monkeypatch, "--out-dir", "results/explore-runs")
+    out = cwd / "results" / "explore-runs"
+    before = {p: p.read_bytes() for p in out.rglob("*") if p.is_file()}
+    with refusal() as refused:
+        _explore_run(monkeypatch, "--arm", "oracle")
+    assert refused.code == 2 and "the output directory results/explore-runs is in a run directory" in refused.err
+    assert {p: p.read_bytes() for p in out.rglob("*") if p.is_file()} == before
 
 
 def test_explore_run_without_out_dir_writes_where_it_always_did(explore_root, cwd, monkeypatch):

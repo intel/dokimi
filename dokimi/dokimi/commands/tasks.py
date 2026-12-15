@@ -426,13 +426,16 @@ def _harness_list(args: argparse.Namespace) -> list[str]:
 
 def _run_home(args: argparse.Namespace) -> Path | None:
     """The run directory, ``--out-dir`` (docs/run-directories.md), checked before anything runs; None without
-    --out-dir, and with --resume, whose journal is the existing --out-dir: refused in a run directory."""
-    if args.output_dir is None or getattr(args, "resume", False):  # _run_tasks checked --resume's directory
-        return None
+    --out-dir, and with --resume, whose journal is the existing --out-dir: then the output directory and the
+    --out and --out-md files are refused in a run directory, which they would overwrite."""
     from dokimi.commands.arms_rundir import _copies
-    from dokimi.commands.harness_rundir import checked_dir
+    from dokimi.commands.harness_rundir import checked_dir, refuse_outputs_in_a_run
 
     out_json, out_md = _copies(args)  # --out alone puts the report beside it, as without a run directory
+    if args.output_dir is None or getattr(args, "resume", False):  # _run_tasks checked --resume's directory
+        default = DEFAULT_OUT_DIR if args.output_dir is None else None
+        refuse_outputs_in_a_run(default, [("--out", out_json), ("--out-md", out_md)])
+        return None
     return checked_dir(args.output_dir, [("--out", out_json), ("--out-md", out_md)])
 
 

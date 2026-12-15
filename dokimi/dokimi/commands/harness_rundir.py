@@ -77,6 +77,17 @@ def refuse_in_a_run(flag: str, path: str | Path) -> None:
                          "directory outside every run directory (docs/run-directories.md)")
 
 
+def refuse_outputs_in_a_run(out_dir: str | Path | None, copies: list[tuple[str, str | Path | None]]) -> None:
+    """Without a run directory: refuse the output directory the command writes by default (``out_dir``, ``None``:
+    one given and checked already) and the ``copies`` (``(flag, path)``) in a run directory, which they would
+    overwrite (:func:`refuse_in_a_run`)."""
+    if out_dir is not None:
+        refuse_in_a_run("the output directory", out_dir)
+    for flag, path in copies:
+        if path is not None:
+            refuse_in_a_run(flag, path)
+
+
 def open_dir(home: Path) -> RunDir:
     """Open the run directory :func:`checked_dir` checked."""
     from dokimi.runs.rundir import open_run
