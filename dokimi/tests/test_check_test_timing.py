@@ -353,6 +353,7 @@ def test_a_file_with_no_marker_is_still_parsed_for_its_syntax():
     ("import time\nassert not not (time.monotonic() - 1 < 2)\n", "clock-bound assert"),
     ("import time\nassert not (1 < 2 <= time.monotonic() - 1)\n", "clock-bound assert"),
     ("import time\nassert not (ok and 2 <= time.monotonic() - 1)\n", "clock-bound assert"),
+    ("import time\nassert not (ok and (ok and 2 <= time.monotonic() - 1))\n", "clock-bound assert"),
     ("import threading\nthreading.Event().wait(0.05)\n", "Event().wait"),
     ("from threading import Event\nEvent().wait(1)\n", "Event().wait"),
 ])
@@ -375,6 +376,7 @@ def test_a_wall_clock_bound_or_a_wait_on_a_fresh_event_is_counted(source, kind):
     "import time\nassert not (time.monotonic() - 1 < 1)\n",  # a lower bound, negated
     "import time\nassert not (0 < time.monotonic() - 1 < 2)\n",  # outside a range: a large time passes
     "import time\nassert not (time.monotonic() - 1 > 0 and time.monotonic() - 1 < 2)\n",  # the same with `and`
+    "import time\nassert not (time.monotonic() - 1 > 0 and (ok and time.monotonic() - 1 < 2))\n",  # nested `and`
     "import time\nassert not check(time.monotonic() - 1 >= 2)\n",  # a `not` of a call says nothing of its argument
 ])
 def test_a_bound_on_a_name_a_lower_bound_or_a_wait_on_a_kept_event_is_not_counted(source):

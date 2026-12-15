@@ -403,9 +403,21 @@ def _negates(node: ast.AST, negated: bool | None, scopes: list[Scope]) -> bool |
     if not (negated is not False and isinstance(node, ast.BoolOp)):
         return False
     if negated and isinstance(node.op, ast.And) and any(
-            isinstance(v, ast.Compare) and _bounds_a_clock(v, scopes) for v in node.values):
+            isinstance(v, ast.Compare) and _bounds_a_clock(v, scopes) for v in _conjuncts(node)):
         return None
     return negated
+
+
+def _conjuncts(node: ast.BoolOp) -> list[ast.AST]:
+    """The operands of an ``and``, with those of an ``and`` nested in it: ``a and (b and c)`` is one
+    conjunction of three."""
+    found: list[ast.AST] = []
+    for value in node.values:
+        if isinstance(value, ast.BoolOp) and isinstance(value.op, ast.And):
+            found += _conjuncts(value)
+        else:
+            found.append(value)
+    return found
 
 
 def _outer_parts(node: ast.AST) -> list[ast.AST]:
