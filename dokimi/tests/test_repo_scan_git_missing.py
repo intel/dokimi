@@ -16,11 +16,11 @@ import pytest
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 
 
-def _run(tmp_path: Path, *argv: str) -> subprocess.CompletedProcess:
-    """`repo <argv>` in a child whose PATH is an empty directory (so there is no git)."""
+def _run(tmp_path: Path, *argv: str, group: str = "repo") -> subprocess.CompletedProcess:
+    """`<group> <argv>` in a child whose PATH is an empty directory (so there is no git)."""
     empty = tmp_path / "empty-path"
     empty.mkdir(exist_ok=True)
-    return subprocess.run([sys.executable, "cli.py", "repo", *argv], capture_output=True, text=True, cwd=PACKAGE_DIR,
+    return subprocess.run([sys.executable, "cli.py", group, *argv], capture_output=True, text=True, cwd=PACKAGE_DIR,
                           env={**os.environ, "PATH": str(empty)}, timeout=60)
 
 
@@ -143,3 +143,17 @@ def test_budget_of_a_working_tree_is_refused(tmp_path):
     root = _tree(tmp_path / "repo")
     (root / ".git").mkdir()
     _refused(_run(tmp_path, "budget", str(root)), root)
+
+
+@pytest.mark.parametrize("argv", [
+    ["tasks", "generate", "{root}", "--from", "replay", "--threads", "{prs}", "--out-dir", "{out}"],
+    ["tasks", "generate", "{root}", "--from", "prs", "--prs", "{prs}", "--out-dir", "{out}"],
+    ["check", "{root}", "--out-dir", "{out}"],
+], ids=["replay", "prs", "check"])
+def test_eval_commands_refuse_a_working_tree_as_a_usage_error(argv, tmp_path):
+    root = _tree(tmp_path / "repo")
+    (root / ".git").mkdir()
+    prs = tmp_path / "prs.json"
+    prs.write_text('[{"number": 7, "reviewThreads": {"nodes": []}, "mergeCommit": null}]', encoding="utf-8")
+    values = {"root": str(root), "prs": str(prs), "out": str(tmp_path / "out")}
+    _refused(_run(tmp_path, *(a.format(**values) for a in argv), group="eval"), root)

@@ -24,6 +24,21 @@ from dokimi.files import InputError, read_json_input
 from dokimi.repos.l0.settings_note import settings_summary
 
 
+def open_listed(source: RepoSource, cache_dir):
+    """``open_source``, with a working tree listed once: one git cannot list (no git on PATH, #1953) is a usage error (2)
+    for the commands that open the source inside their own run-error handler, not a failed run (1)."""
+    from dokimi.repos import WorkTree, open_source
+    from dokimi.repos.source import SourceArgumentError
+
+    tree = open_source(source, cache_dir)
+    if isinstance(tree, WorkTree):
+        try:
+            tree.files()
+        except SourceArgumentError as exc:
+            raise InputError(str(exc)) from exc
+    return tree
+
+
 def _open_tree(source: RepoSource, args: argparse.Namespace):
     """The source's tree, cloned into ``--cache-dir`` when remote: a bad ``--cache-dir`` or a pinned local path that is not the repository root is a usage error (2); a clone, fetch or pin resolution failure is 1."""
     from dokimi.repos import SourceError, WorkTree, open_source
