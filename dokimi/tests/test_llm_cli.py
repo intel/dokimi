@@ -590,6 +590,44 @@ def test_a_reply_names_the_main_model_the_cli_resolved(runner):
     assert out.model_id == "claude-sonnet-5-5"
 
 
+@pytest.mark.parametrize("bad", [
+    pytest.param("n/a", id="text"), pytest.param(float("nan"), id="nan"),
+    pytest.param(float("inf"), id="inf"), pytest.param(-5, id="negative"), pytest.param([3], id="list"),
+])
+def test_a_token_count_that_does_not_parse_counts_as_0_and_the_reply_is_kept(runner, bad):
+    runner.answers.append(reply(_ok(usage={"input_tokens": bad, "cache_creation_input_tokens": bad,
+                                           "cache_read_input_tokens": bad, "output_tokens": bad})))
+    out = llm_cli.call("claude-cli", model="sonnet", prompt="p")
+    assert out.text == "PONG"
+    assert (out.usage.prompt_tokens, out.usage.completion_tokens, out.usage.cache_read_tokens) == (0, 0, 0)
+
+
+def test_a_usage_that_is_not_an_object_gives_no_tokens(runner):
+    runner.answers.append(reply(_ok(usage=[2, 3])))
+    out = llm_cli.call("claude-cli", model="sonnet", prompt="p")
+    assert out.text == "PONG" and (out.usage.prompt_tokens, out.usage.completion_tokens) == (0, 0)
+
+
+@pytest.mark.parametrize("bad", [
+    pytest.param(True, id="true"), pytest.param(float("nan"), id="nan"), pytest.param(float("inf"), id="inf"),
+    pytest.param(-0.5, id="negative"), pytest.param("0.5", id="string"),
+])
+def test_a_list_cost_that_is_not_a_finite_number_of_0_or_more_is_unknown(runner, bad):
+    runner.answers.append(reply(_ok(total_cost_usd=bad)))
+    assert llm_cli.call("claude-cli", model="sonnet", prompt="p").list_cost_usd is None
+
+
+def test_a_list_cost_of_0_is_kept(runner):
+    runner.answers.append(reply(_ok(total_cost_usd=0)))
+    assert llm_cli.call("claude-cli", model="sonnet", prompt="p").list_cost_usd == 0.0
+
+
+def test_a_model_usage_that_is_not_an_object_names_no_model(runner):
+    runner.answers.append(reply(_ok(modelUsage=["claude-haiku-5-5"])))
+    out = llm_cli.call("claude-cli", model="sonnet", prompt="p")
+    assert out.text == "PONG" and out.model_id is None
+
+
 def test_an_empty_reply_gives_no_model_no_tokens_and_no_text(runner):
     # The parser's empty branches: no modelUsage entries, a null usage and a null result.
     runner.answers.append(reply(_ok(modelUsage={}, usage=None, result=None)))
