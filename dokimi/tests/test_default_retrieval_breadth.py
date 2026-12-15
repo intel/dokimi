@@ -209,6 +209,16 @@ def test_a_caller_that_omits_the_breadth_below_the_commands_does_not_get_5_back(
     assert inspect.signature(owner).parameters[parameter].default == DEFAULT_RETRIEVAL_TOP_K
 
 
+def test_a_doc_query_tool_built_without_keep_hands_the_model_3_docs():
+    class _Client:
+        def get_library_docs(self, **_):
+            return [{"content": f"doc{i}"} for i in range(6)]
+
+    tool = DocQueryTool(_Client(), "lib")
+    assert tool.keep == 3
+    assert tool.call("q") == "doc0\n\n---\n\ndoc1\n\n---\n\ndoc2"
+
+
 class _Stop(Exception):
     pass
 
