@@ -164,6 +164,37 @@ def test_event_conservatively_falls_back(snapshots, tmp_path, fault, reason):
     assert "Full context" in _cli("event", *snapshots, log, json_output=False)
 
 
+@pytest.mark.parametrize(("tool", "target", "in_store"), [
+    ("Grep", "live-memory", True),
+    ("Glob", "live-memory/archive", True),
+    ("Grep", "live-memory-other", False),
+    ("Bash", None, False),
+])
+def test_event_uses_structured_tool_paths_to_detect_uncertain_scope(snapshots, tmp_path, tool, target, in_store):
+    root = tmp_path / "live-memory"
+    calls = {
+        "Grep": {"pattern": "Delivery"},
+        "Glob": {"pattern": "*.md"},
+        "Bash": {"command": f"cat {root / 'idle.md'}"},
+    }
+    if target is not None:
+        calls[tool]["path"] = str(tmp_path / target)
+    log = _log(tmp_path / "session.jsonl", _record("assistant", "search", [
+        {"type": "tool_use", "name": tool, "id": "tool1", "input": calls[tool]},
+    ]), _result())
+    event = _cli("event", *snapshots, log, "--memory-root", root)
+    brief = _brief(tmp_path, snapshots, event)
+    if in_store:
+        assert event["scope"] is None
+        assert event["fallback_reasons"] == ["unresolved_access"]
+        assert brief["mode"] == "full" and "idle.md" in brief["notes"]
+    else:
+        assert event["scope"] == sorted(event["paths"])
+        assert event["fallback_reasons"] == []
+        assert brief["mode"] == "scoped" and "idle.md" not in brief["notes"]
+    assert "PRIVATE_RESULT" not in json.dumps(event)
+
+
 def test_no_evidence_on_an_unchanged_snapshot(snapshots, tmp_path):
     _, after = snapshots
     log = _log(tmp_path / "session.jsonl", _record("user", "u", "A generic task."))

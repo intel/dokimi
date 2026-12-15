@@ -55,6 +55,8 @@ def _read_sources(event: Event, succeeded: set[str], roots: tuple[PurePath, ...]
     elif event.kind == "tool" and event.tool_name == "Read":
         reason = "read"
     else:
+        if event.kind == "tool" and any(_relative(path, roots) is not None for path in event.paths):
+            gaps.add("unresolved_access")
         return []
     if not event.paths:
         gaps.add("unresolved_access")

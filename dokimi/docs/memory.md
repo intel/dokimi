@@ -165,8 +165,10 @@ as `` `memory:defaults.md` ``, and new, changed or exactly moved notes. It
 follows rendered relative Markdown links to other notes and wikilinks that
 match a path or unique filename. It treats `MEMORY.md` as a catalog.
 The event's `paths` lists the signals for each selected path. The generated
-`note` contains the selected filenames and signal labels. Use a hand-written
-event when evidence depends on interpreting prose or an unsupported tool.
+`note` contains the selected filenames and signal labels. If another tool, such
+as `Grep` or `Glob`, explicitly names a path in the store, the command records
+`unresolved_access`. Use a hand-written event when evidence depends on prose
+or on interpreting other tool inputs, such as shell command strings.
 
 Session read errors, unconfirmed in-store reads, unresolved memory paths or
 note links, unpaired removals, or no path evidence leave `scope` null with
