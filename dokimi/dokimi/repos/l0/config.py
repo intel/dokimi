@@ -209,13 +209,14 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
     settled = dict.fromkeys(SETTINGS, 0)
     opened = dict.fromkeys(SETTINGS, 0)  # unresolved claims a setting that is off would settle
     stems = file_stems(list(files))
+    tree_files = set(files)
     for claim in claims:
         status = str(claim.get("status", ""))
         framework = claim.get("source", "framework") == "framework"  # a repository's own verdict is not re-read
         if framework and _settle_name(claim, status, stems):
             continue
         if framework and config.identifiers == "unresolved" and claim.get("kind") == "identifier" and status == "fail" \
-                and NOT_FOUND in str(claim.get("why")) and "." not in str(claim.get("claim")):  # a dotted name starts at the tree's own package
+                and NOT_FOUND in str(claim.get("why")) and not ("." in str(claim.get("claim")) and str(claim.get("claim")).split(".")[0] + "/__init__.py" in tree_files):  # a dotted name that starts at a package of the tree is not a bare name; one on a root module (`app.log`) is
             claim["status"] = "unresolved_identifier"
             claim["why"] = (f"{claim['why']}; a bare name may be external (an API, a sibling package, a builtin), "
                             f"so it does not fail unless {where} sets identifiers = \"fail\"")

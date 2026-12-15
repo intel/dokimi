@@ -211,6 +211,39 @@ def test_a_non_ascii_character_that_cannot_continue_an_identifier_ends_a_word_of
         (1, "pkg.old_name", "ok"), (1, "pkg.see", "ok")]
 
 
+def test_a_file_name_on_a_root_module_is_unresolved_under_the_default_setting_and_exits_zero(tmp_path, capsys):
+    files = {"app.py": CODE, ".dokimi/scan.toml": ""}
+    code, data = _report(tmp_path, capsys, files, "- Logs go to `app.log` and `app.service`.\n", "--fail-on", "fail")
+    assert [(c["claim"], c["status"]) for c in data["claims"] if c["kind"] == "identifier"] == [
+        ("app.log", "unresolved_identifier"), ("app.service", "unresolved_identifier")]
+    assert code == 0
+
+
+def test_a_root_module_name_fails_with_identifiers_fail(tmp_path, capsys):
+    assert _verdicts(tmp_path, capsys, {"app.py": CODE}, "- `app.log` is read.\n") == [(1, "app.log", "fail")]
+
+
+@pytest.mark.parametrize(("module", "span"), [("pkg/plugins/foo.py", "pkg.plugins.foo.is_patched"),
+                                              ("pkg/_speedy.pyx", "pkg._speedy.is_patched"),
+                                              ("pkg/_speedy.pyi", "pkg._speedy.is_patched")],
+                         ids=["namespace-subpackage", "pyx", "pyi"])
+def test_a_namespace_subpackage_and_an_extension_or_stub_module_are_modules_of_the_tree(tmp_path, capsys, module, span):
+    files = {"pkg/__init__.py": "", module: CODE}
+    assert _verdicts(tmp_path, capsys, files, f"- `{span}` and `pkg.gone.is_patched` are named.\n") == [
+        (1, span, "ok"), (1, "pkg.gone.is_patched", "fail")]
+
+
+@pytest.mark.parametrize("span", ["gunicorn.conf", "gunicorn.service", "gunicorn.py", "gunicorn.toml"])
+def test_a_file_name_that_starts_with_a_declared_dependency_gives_no_claim(tmp_path, capsys, span):
+    files = {"pyproject.toml": '[project]\nname = "mine"\ndependencies = ["gunicorn"]\n'}
+    assert _verdicts(tmp_path, capsys, files, f"- see `{span}`.\n") == []
+
+
+def test_a_separator_that_continues_an_identifier_ends_a_word_of_the_tree(tmp_path, capsys):
+    files = {"tool.py": "LABEL = 'état: run_fast·now'\n", ".dokimi/scan.toml": ""}
+    assert _verdicts(tmp_path, capsys, files, "- `run_fast` is the label.\n") == [(1, "run_fast", "ok")]
+
+
 def test_a_directory_of_a_dependency_name_that_is_no_package_gives_no_claim(tmp_path, capsys):
     files = {**NUMPY, "numpy/data.txt": "x\n"}
     assert _verdicts(tmp_path, capsys, files, "- `numpy.random.default_rng` draws.\n") == []

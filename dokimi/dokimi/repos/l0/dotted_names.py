@@ -13,13 +13,15 @@ from .identifier_claims import call_head, identifier_verdict
 if TYPE_CHECKING:
     from .core import Scan
 
-
+MODULE_SUFFIXES = (".py", ".pyi", ".pyx")
+FILE_EXTENSIONS = frozenset({"cfg", "conf", "env", "ini", "json", "lock", "log", "md", "py", "rst", "service", "sh", "toml", "txt", "xml", "yaml", "yml"})  # `gunicorn.conf` is a file of the repository, not a name in the package
 
 def _walk(scan: Scan, segs: list[str]) -> tuple[int, str, str | None]:
     """Where the module part of ``segs`` ends: the number of segments the tree holds as modules, the file of the last one beyond the first (empty when none), and the package directory it is (``None`` for a module).
 
-    The first segment is a package or module of the tree. Each next one is a subpackage (``<dir>/<seg>/__init__.py``) or a module
-    (``<dir>/<seg>.py``) while the current one is a package; the walk stops at the first segment that is neither.
+    The first segment is a package or module of the tree. Each next one is a subpackage (``<dir>/<seg>/__init__.py``, or a
+    tracked directory), or a module (``<dir>/<seg>.py``, ``.pyi`` or ``.pyx``) while the current one is a package; the walk
+    stops at the first segment that is neither.
     """
     first = segs[0]
     pkg: str | None = first if scan.is_file(f"{first}/__init__.py") else None
@@ -27,10 +29,13 @@ def _walk(scan: Scan, segs: list[str]) -> tuple[int, str, str | None]:
     n = 1
     while pkg is not None and n < len(segs):  # mutation-ok[drop-clause]: a module has no members, `None/<seg>.py` names no file, so the loop breaks at once
         seg = segs[n]
+        module = next((f"{pkg}/{seg}{ext}" for ext in MODULE_SUFFIXES if scan.is_file(f"{pkg}/{seg}{ext}")), "")
         if scan.is_file(f"{pkg}/{seg}/__init__.py"):
             pkg, where = f"{pkg}/{seg}", f"{pkg}/{seg}/__init__.py"
-        elif scan.is_file(f"{pkg}/{seg}.py"):
-            pkg, where = None, f"{pkg}/{seg}.py"
+        elif module:
+            pkg, where = None, module
+        elif f"{pkg}/{seg}" in scan.dir_set:  # a namespace package: a directory with no `__init__.py`
+            pkg, where = f"{pkg}/{seg}", f"{pkg}/{seg}"
         else:
             break
         n += 1
@@ -50,7 +55,7 @@ def check(scan: Scan, file: str, line: int, span: str, ctx: str) -> bool:
         return False
     first = segs[0]
     if not (scan.is_file(f"{first}/__init__.py") or scan.is_file(f"{first}.py")):
-        dep = None if scan.exists(first) else scan.cached("declared", lambda: declared(scan.text(PYPROJECT))).get(normalize(first))
+        dep = None if scan.exists(first) or segs[-1] in FILE_EXTENSIONS else scan.cached("declared", lambda: declared(scan.text(PYPROJECT))).get(normalize(first))
         if not dep:
             return False
         why = f"`{first}` is not a package or module of this tree"

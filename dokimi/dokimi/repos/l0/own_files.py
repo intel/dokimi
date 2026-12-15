@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Iterable
 
 from ...artifacts import SCHEMA_VERSIONS
@@ -37,10 +38,10 @@ def is_scan_report(text: str) -> bool:
 
 
 def _word_pattern(text: str) -> str:
-    """``\\w+``, widened for a non-ASCII text by the characters that continue an identifier but are no ``\\w`` (a combining mark), so ``cafe\\u0301_name`` is one word."""
+    """``\\w+``, widened for a non-ASCII text by the combining marks (categories Mn and Mc) the text holds, which continue an identifier but may be no ``\\w``; a separator such as ``·`` (U+00B7) still ends a word. So ``cafe\\u0301_name`` is one word."""
     if text.isascii():
         return r"\w+"
-    continuing = {c for c in set(text) if f"a{c}".isidentifier()}
+    continuing = {c for c in set(text) if unicodedata.category(c) in ("Mn", "Mc")}
     return rf"[\w{re.escape(''.join(sorted(continuing)))}]+"
 
 
