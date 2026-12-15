@@ -96,7 +96,6 @@ class KnownAnswerModel:
 
     def __init__(self, empty: frozenset[tuple[str, str]], noise: int = 10) -> None:
         self.empty, self.noise = empty, noise
-        self.answers = self.judged = 0
 
     def __call__(self, request: llm.Request) -> llm.Reply:
         text = _text(request)
@@ -116,7 +115,6 @@ class KnownAnswerModel:
         return llm.Reply(text=reply, usage=usage, finish_reason="stop")
 
     def _answer(self, text: str) -> str:
-        self.answers += 1
         asked = ASKED.search(text)
         assert asked, "the caller found the question"
         module = asked.group(1)
@@ -129,7 +127,6 @@ class KnownAnswerModel:
         return f"NOTFOUND ({arm}): I do not know the activation code of module {module}; ask the vendor."
 
     def _judge(self, text: str) -> str:
-        self.judged += 1
         answer = re.search(r"(FOUND: the activation code of module (\w+) is (ZQX-\d+)|NOTFOUND \(\w+\)[^\n]*)", text)
         question = ASKED.search(text)
         key = (question.group(0) if question else "") + "|" + (answer.group(1) if answer else "")
