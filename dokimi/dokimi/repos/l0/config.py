@@ -372,6 +372,23 @@ def _still_ok(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> Counte
     return out
 
 
+def _reservations(claims: list[dict[str, Any]], meant: dict[tuple[str, str, str], list[tuple[int, str]]]) -> tuple[
+        dict[tuple[str, str, str], set[int]], dict[tuple[str, str, str], set[int]]]:
+    """Per key, the entries of ``meant`` a claim that still resolves keeps (its own place's), and the places of the
+    unresolved claims, whose own entry no other claim takes."""
+    used: dict[tuple[str, str, str], set[int]] = defaultdict(set)
+    reserved: dict[tuple[str, str, str], set[int]] = defaultdict(set)
+    counted: Counter = Counter()
+    for claim in claims:
+        key = _key(claim)
+        counted[key] += 1
+        if _turnable(claim):
+            reserved[key].add(counted[key] - 1)
+        elif status_class(str(claim.get("status", ""))) == "ok":
+            used[key].update(i for i, (p, _) in enumerate(meant.get(key, [])) if p == counted[key] - 1)
+    return used, reserved
+
+
 def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -> None:
     """Turn each ``unresolved`` claim whose key the baseline resolved into ``fail_regressed`` (#1857, #1729).
 
@@ -390,13 +407,7 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
     meant = _meants(claims, lambda c: status_class(str(c.get("status", ""))) == "ok")
     held = _meants(claims, lambda c: c.get("status") == "fail_regressed")
     total = Counter(_key(c) for c in payload["claims"])
-    used: dict[tuple[str, str, str], set[int]] = defaultdict(set)  # the entries of ``meant`` a claim has taken
-    reserved: dict[tuple[str, str, str], set[int]] = defaultdict(set)  # the places of the unresolved claims, whose own entry no other claim takes
-    counted: Counter = Counter()
-    for claim in payload["claims"]:
-        counted[_key(claim)] += 1
-        if _turnable(claim):
-            reserved[_key(claim)].add(counted[_key(claim)] - 1)
+    used, reserved = _reservations(payload["claims"], meant)
     places: Counter = Counter()
     for claim in payload["claims"]:
         key = _key(claim)
