@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 
-_PROJECT_SEPARATORS = re.compile(r"[-_.]+")
+from packaging.utils import canonicalize_name, parse_wheel_filename
+from packaging.version import InvalidVersion, Version
+
 _WHEEL_TAG = re.compile(r"[a-z0-9_]+(?:\.[a-z0-9_]+)*")
 
 
@@ -24,45 +27,44 @@ def check_http_exists(receipt: dict) -> dict:
     return {"status": verdict, "reason": reason, "observed": status}
 
 
-def _project(name: str) -> str:
-    return _PROJECT_SEPARATORS.sub("-", name).lower()
-
-
-def _files(text: str, project: str, version: str) -> list | None:
+def _files(text: str, project: str, version: Version) -> list | None:
     try:
         data = json.loads(text)
         info, files = data["info"], data["urls"]
-        if _project(info["name"]) == _project(project) and info["version"] == version.removeprefix("v"):
+        if canonicalize_name(info["name"]) == project and Version(info["version"]) == version:
             return files if isinstance(files, list) else None
     except (TypeError, KeyError, ValueError, RecursionError):
         pass
     return None
 
 
-def _available_wheels(files: list) -> list[str]:
-    wheels = []
+def _wheel_files(files: list) -> Iterator[tuple[str, bool]]:
     for row in files:
         kind = row.get("packagetype") if isinstance(row, dict) else None
-        if not isinstance(kind, str) or not kind.strip():
+        if not isinstance(kind, str) or not kind.isidentifier():
             raise ValueError("invalid PyPI file type")
         if kind != "bdist_wheel":
             continue
         filename, yanked = row["filename"], row["yanked"]
         if not isinstance(filename, str) or not isinstance(yanked, bool):
             raise ValueError("invalid wheel listing")
-        if not yanked:
-            wheels.append(filename)
-    return wheels
+        yield filename, yanked
 
 
-def _wheel_tags(filename: str) -> tuple[set[str], ...] | None:
+def _wheel_tags(filename: str, project: str, version: Version) -> tuple[set[str], ...]:
     stem = filename.removesuffix(".whl")
     prefix, *tags = stem.rsplit("-", 3)
-    if stem == filename or "-" not in prefix or len(tags) != 3:
-        return None
-    if not all(_WHEEL_TAG.fullmatch(tag) for tag in tags):
-        return None
-    return tuple(set(tag.split(".")) for tag in tags)
+    if stem == filename or len(tags) != 3 or not all(_WHEEL_TAG.fullmatch(tag) for tag in tags):
+        raise ValueError("invalid wheel filename")
+    groups = tuple(set(tag.split(".")) for tag in tags)
+    if not all(tag.isidentifier() for tag in groups[0]):
+        raise ValueError("invalid wheel interpreter tag")
+    # Use packaging to validate the prefix while keeping the real tag groups
+    # compact. Parsing the full filename would expand their Cartesian product.
+    name, wheel_version, _, _ = parse_wheel_filename(f"{prefix}-py3-none-any.whl")
+    if name != project or wheel_version != version:
+        raise ValueError("wheel does not belong to the requested release")
+    return groups
 
 
 def _wheel_matches(tags: tuple[set[str], ...], accepted: list[str]) -> bool:
@@ -75,17 +77,22 @@ def check_pypi_wheel(text: str, project: str, target: dict) -> dict:
     accepted = target.get("wheel_tags")
     if not accepted:
         return {"status": "unverified", "reason": "target has no wheel tags"}
-    files = _files(text, project, target["version"])
+    try:
+        version = Version(target["version"])
+    except InvalidVersion:
+        return {"status": "unverified", "reason": "target version is not a PyPI release version"}
+    project = canonicalize_name(project)
+    files = _files(text, project, version)
     if files is None:
         return {"status": "unverified", "reason": "evidence is not a matching PyPI release response"}
+    match = None
     try:
-        for wheel in _available_wheels(files):
-            tags = _wheel_tags(wheel)
-            if tags is None:
-                raise ValueError("invalid wheel filename")
-            if _wheel_matches(tags, accepted):
-                return {"status": "supported", "reason": "published wheel matches a target tag",
-                        "observed": wheel}
+        for wheel, yanked in _wheel_files(files):
+            tags = _wheel_tags(wheel, project, version)
+            if match is None and not yanked and _wheel_matches(tags, accepted):
+                match = wheel
     except (TypeError, KeyError, ValueError):
         return {"status": "unverified", "reason": "invalid file listing in PyPI release response"}
+    if match is not None:
+        return {"status": "supported", "reason": "published wheel matches a target tag", "observed": match}
     return {"status": "contradicted", "reason": "release publishes no unyanked wheel matching the target tags"}

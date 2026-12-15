@@ -343,9 +343,15 @@ def test_snapshot_output_conflicts_fail_before_fetching(monkeypatch, capsys, cas
     ("cp39-cp39-manylinux_2_28_x86_64", "1.0", [("pkg-1.0-cp311-cp311-manylinux_2_28_x86_64.whl", False)], "contradicted"),
     ("cp311-cp311-manylinux_2_28_x86_64", "1.0", [("pkg-1.0-cp311-cp311-manylinux_2_28_x86_64.whl", False)], "supported"),
     ("py3-none-any", "1.0", [("pkg-1.0-py2.py3-none-any.whl", False)], "supported"),
+    ("py3-none-any", "1.0", [("pkg-1.0-1build-py2.py3-none-any.whl", False)], "supported"),
     ("py3-none-any", "1.0", [("pkg-1.0-py3-none-any.whl", True)], "contradicted"),
     ("py3-none-any", "1.0", [("pkg-1.0-py3-none-any.whl", "false")], "unverified"),
     ("py3-none-any", "1.0", [("not-a-wheel.whl", False)], "unverified"),
+    ("py3-none-any", "1.0", [("pkg--py3-none-any.whl", False)], "unverified"),
+    ("py3-none-any", "1.0", [("other-9.0-py3-none-any.whl", False)], "unverified"),
+    ("py3-none-any", "1.0", [("pkg-9.0-py3-none-any.whl", False)], "unverified"),
+    ("py3-none-any", "1.0", [("pkg-1.0-build-py3-none-any.whl", False)], "unverified"),
+    ("py3-none-any", "1.0", [("pkg-1.0-py3-none-any.whl", False), ("not-a-wheel.whl", True)], "unverified"),
     ("py3-none-any", "9.0", [], "unverified"),
     (None, "1.0", [], "unverified"),
 ])
@@ -381,6 +387,18 @@ def test_invalid_pypi_package_type_leaves_wheel_evidence_unverified(invalid, has
     result = check_pypi_wheel(json.dumps(evidence), "pkg", {"version": "1.0", "wheel_tags": ["py3-none-any"]})
 
     assert result["status"] == "unverified"
+
+
+@pytest.mark.parametrize(("version", "expected"), [("v1.0.0", "supported"), ("unknown", "unverified")])
+def test_pypi_wheel_normalizes_release_identity(version, expected):
+    evidence = {
+        "info": {"name": "Some.Pkg", "version": "1.0"},
+        "urls": [{"filename": "some_pkg-1.0-py3-none-any.whl", "packagetype": "bdist_wheel", "yanked": False}],
+    }
+
+    result = check_pypi_wheel(json.dumps(evidence), "some-pkg", {"version": version, "wheel_tags": ["py3-none-any"]})
+
+    assert result["status"] == expected
 
 
 def test_capture_help_runs_an_explicit_cli_and_preserves_existing_file(monkeypatch, capsys, tmp_path):

@@ -392,7 +392,7 @@ def test_core_lock_is_the_closure_of_the_core_requirements_inside_the_main_lock(
         for line in (ROOT / "requirements-core.txt").read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.startswith("#")
     }
-    assert direct == {"pyyaml", "jsonschema", "regex", "markdown-it-py"}
+    assert direct == {"pyyaml", "jsonschema", "regex", "markdown-it-py", "packaging"}
     closure = set(direct)
     while grown := {name for name, who in parents.items() if who & closure} - closure:
         closure |= grown

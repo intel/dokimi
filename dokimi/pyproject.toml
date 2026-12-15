@@ -40,6 +40,7 @@ dependencies = [
   "markdown-it-py>=4.2,<5",
   "Pygments>=2.17,<3",
   "tomli-w>=1.2,<2",
+  "packaging>=23.2",
 ]
 
 [project.optional-dependencies]

@@ -289,9 +289,10 @@ release job and the eval image use (`requirements-ci.txt`) from
 package-smoke and the release job build with `python -m build --no-isolation`,
 so the published sdist and wheel are not built by a backend resolved fresh from
 PyPI. The core lock, `requirements-core.lock.txt` (input `requirements-core.txt`: the
-same ranges of PyYAML, jsonschema, regex and markdown-it-py as `requirements.txt`), holds
-the nine packages the guidance-only path imports (`eval check --schema-only`, `repo scan`,
-`report summary`). `actions/setup` installs it for `deps: core`, which the `validate` and
+same ranges of PyYAML, jsonschema, regex, markdown-it-py and packaging as
+`requirements.txt`), supports the guidance-only path (`eval check --schema-only`,
+`repo scan`, `report summary`) and offline `skill drift` replay.
+`actions/setup` installs it for `deps: core`, which the `validate` and
 `scan` jobs of `repo-eval.yml` pass; `deps: full`, the default and what `tasks-check`
 uses, installs `requirements.lock.txt`. ci.yml's `core-lock` job installs only the core
 lock and runs those commands on `tests/fixtures/core_lock_guidance/`, so an import of
