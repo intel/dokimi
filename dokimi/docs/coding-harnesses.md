@@ -1491,10 +1491,10 @@ the arms are `base` and one per `--helper`) and the tasks whose controls a real
 run would check. It still validates the inputs (exit 2 on a bad task, helper or
 existing `--out-dir`), runs no control, starts no session and makes no directory.
 
-`--max-usd X` stops the run before the next session once the finished sessions
-have cost $X, and `--max-calls N` before the (N+1)th session: the unit of
-`--max-calls` is a session, not a model call. A running session can overshoot
-`--max-usd`. A finished session that used a model and reported no cost also
+`--max-usd X` starts no further session once the finished sessions have cost
+$X, and `--max-calls N` stops before the (N+1)th session: the unit of
+`--max-calls` is a session, not a model call. `--max-usd` is checked between
+sessions, so a session that started below $X can take the total past it. A finished session that used a model and reported no cost also
 stops a `--max-usd` run, since the cap cannot be enforced on spend it cannot
 see, and `--max-usd` is refused with exit 2 before any session on an agent whose
 transcript reports no price (`codex`). A stop keeps every finished session
