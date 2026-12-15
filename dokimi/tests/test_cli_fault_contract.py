@@ -10,7 +10,8 @@ in-process as ``cli.main`` runs it, offline: provider keys unset, every model ca
 fake, ``PATH`` holding only ``git``. A command must exit with the code the quickstart gives, print
 no traceback, leave nothing behind, and make no model call before it refuses a path it cannot read.
 
-The failures known today are rows of ``tests/data/cli_fault_allowlist.txt``; the list only shrinks.
+The failures known today are rows of ``tests/data/cli_fault_allowlist.txt``; a row is added only for a case that
+a better good value made the contract reach (#1976), and is deleted when the command is fixed.
 A case the command answers in the same words as a good value, the path it was given aside, is skipped as not
 reached, never passed (#1961): a command that refuses the good value by its name never read the bad file.
 """
@@ -248,10 +249,9 @@ UNREACHED_PARAMS = Path(__file__).parent / "data" / "cli_fault_unreached_params.
 
 @pytest.mark.skipif(not faults.MODES_ENFORCED, reason="the unreadable case needs mode bits that are honoured")
 def test_the_parameters_whose_content_cases_never_read_their_file_are_the_ones_listed():
-    """#1976: a content-fault case answered as the good value is answered never read its file; the parameters that
-    still have one are the rows of `cli_fault_unreached_params.txt`, so a new one, or one reached now, fails here."""
-    listed = {" | ".join(part.strip() for part in raw.split("|")[:2]) for raw in UNREACHED_PARAMS.read_text(
-        encoding="utf-8").splitlines() if raw.strip() and not raw.lstrip().startswith("#")}
+    """#1976: a content-fault case that the command answers as it answers the good value never read its file. The
+    parameters that still have such a case must be exactly the rows of `cli_fault_unreached_params.txt`."""
+    listed = set(faults.load_unreached(UNREACHED_PARAMS))
     exempt = {c for c, name, _f, _r, _g in ROWS if name == "*"}  # an `unreached` row says why none is reached
     found = set()
     for command, params in PARAMS.items():
@@ -262,6 +262,19 @@ def test_the_parameters_whose_content_cases_never_read_their_file_are_the_ones_l
                 found.add(f"{command} | {param.name}")
     assert not found - listed, f"content cases never read their file; give a good value or filler, or list them: {sorted(found - listed)}"
     assert not listed - found, f"every case reads its file now; delete the rows: {sorted(listed - found)}"
+
+
+def test_the_unreached_list_reads_its_rows_and_names_the_line_of_a_malformed_one(tmp_path):
+    """#1976: a row without a parameter or a reason, or a parameter listed twice, fails with its line number."""
+    good = tmp_path / "good.txt"
+    good.write_text("# c\n\na b | --x | refuses first | and more\n", encoding="utf-8")
+    assert faults.load_unreached(good) == {"a b | --x": "refuses first | and more"}
+    for text, line in (("a b --x reason\n", 1), ("# c\na b | --x\n", 2), ("a b | | why\n", 1), ("a | --x | \n", 1),
+                       ("a | --x | one\n\na | --x | two\n", 3)):
+        bad = tmp_path / "bad.txt"
+        bad.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError, match=rf"^bad\.txt:{line}: "):
+            faults.load_unreached(bad)
 
 
 def _digest() -> str:

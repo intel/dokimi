@@ -287,6 +287,8 @@ GOOD_TREE.update({
     ("skill routing", "artifact"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("skill sensitivity", "artifact"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("repo security", "batch"): {"c/result.json": '{"task":"t","arm":"guidance:none","model":"m"}'},
+    ("benchmark preflight", "--questions-root"): {"y_golden.json": _QUESTIONS},
+    ("eval graph", "skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
 })
 
 # A reader the command refuses unless its name ends so: the good file and every bad one carry the suffix (#1961).
@@ -343,7 +345,8 @@ GIT_DIRS: set[tuple[str, str]] = {
     ("memory ground", "--repo"),
 }
 
-# The allowlist only shrinks: any row added, deleted or swapped changes this count or digest (#1294), so review sees it.
+# Any row added, deleted or swapped changes this count or digest (#1294), so review sees it; a row is added only for a
+# case that a better good value made the contract reach (#1976), never to excuse a new failure.
 ALLOWLIST_ROWS = 62
 ALLOWLIST_DIGEST = "170f27d6d17c"
 
@@ -856,4 +859,23 @@ def load_allowlist(path: Path) -> list[tuple[str, str, str, str, str]]:
         if extra and _importable(extra.group(1)):
             gate = "off"
         rows.append((command, name, fault, reason, gate))
+    return rows
+
+
+def load_unreached(path: Path) -> dict[str, str]:
+    """``command | parameter`` -> what refuses first, from the rows ``command | parameter | reason`` of ``path``.
+
+    A row without the three parts, or a parameter given twice, raises ``ValueError`` naming the line (#1976).
+    """
+    rows: dict[str, str] = {}
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        parts = [part.strip() for part in raw.split("|", 2)]
+        if len(parts) != 3 or not all(parts):
+            raise ValueError(f"{path.name}:{number}: expected `command | parameter | reason`, got {raw!r}")
+        key = f"{parts[0]} | {parts[1]}"
+        if key in rows:
+            raise ValueError(f"{path.name}:{number}: `{key}` is listed twice")
+        rows[key] = parts[2]
     return rows
