@@ -37,6 +37,7 @@ def test_generate_reads_commit_and_validates_drafts(tmp_path, monkeypatch, capsy
                     evidence_refs=[dict(path='details.rst', start_line=1, end_line=1)],
                     usage_draft=dict(environment='CPU', observable_result='Two partitions',
                                      verifier_checks=['Compare labels'], invalid_solution='Constant labels'))
+    valid_draft = dict(scenario)
 
     drafts = [scenario]
 
@@ -74,6 +75,14 @@ def test_generate_reads_commit_and_validates_drafts(tmp_path, monkeypatch, capsy
     failed = json.loads(capsys.readouterr().out)
     assert exc.value.code == 1 and failed['status'] == 'failed'
     assert 'Expected exactly 1 scenarios' in failed['reason']
+    assert json.loads(output.read_text()) == data
+
+    drafts.append(dict(valid_draft, scenario_id=[]))
+    with pytest.raises(SystemExit) as exc:
+        args.func(args)
+    failed = json.loads(capsys.readouterr().out)
+    assert exc.value.code == 1 and failed['status'] == 'failed'
+    assert 'scenario_id' in failed['reason']
     assert json.loads(output.read_text()) == data
 
     args.evidence_only = True

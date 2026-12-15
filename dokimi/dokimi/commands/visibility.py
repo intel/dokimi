@@ -109,12 +109,12 @@ def _generate_drafts(args: argparse.Namespace, data: dict[str, Any], aliases: li
     paths = {entry['path'] for entry in data['evidence']}
     try:
         data['scenarios'] = visibility.parse_scenarios(response.content, aliases, paths, args.count)
+        validate_artifact('visibility_scenarios', stamp('visibility_scenarios', data))
         visibility.validate_family_allocation(data['scenarios'], quotas)
         for scenario_id, scenario in zip(visibility.scenario_ids(data), data['scenarios'], strict=True):
             if 'evidence_refs' not in scenario or 'usage_draft' not in scenario:
                 raise ValueError('Generated scenarios require evidence_refs and usage_draft')
             scenario['scenario_id'] = scenario_id
-        validate_artifact('visibility_scenarios', stamp('visibility_scenarios', data))
         visibility.validate_evidence_refs(data)
     except ValueError as exc:
         reason = f'Invalid model-generated scenarios: {exc}'
