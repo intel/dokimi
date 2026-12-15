@@ -64,7 +64,7 @@ made and again when the run ends:
 | --- | --- |
 | `run_id`, `dokimi_version`, `dokimi_commit` | the run envelope, as on every artifact |
 | `name` | the run's name, `null` when it has none |
-| `argv` | the command line after the program name |
+| `argv` | the command line after the program name, the value of `--github-token` replaced by `<redacted>` |
 | `started_at`, `finished_at` | ISO 8601 UTC; `finished_at` is `null` while the run runs |
 | `status` | `running`, `complete`, `incomplete` or `failed` |
 | `stop` | `{reason, detail}` when the run ended on a stop or an error, else `null` |
@@ -315,6 +315,51 @@ under `--fail-on fail`, so the cell is `pass` or `fail` as that gate goes, and
 them the baseline knows, and whether the scan is incomplete or a `--static` output was not merged. The gate's exit 1
 leaves the run `complete`; a scan that raises (a `--typecheck` tool that cannot
 run, exit 2) ends it `failed`, the cell `not_run`.
+
+## `eval personas discover` and `eval questions`
+
+`eval personas discover --out-dir DIR` and `eval questions generate|analyze|refine|review
+--out-dir DIR` run in the run directory `DIR`; without `--out-dir` each writes where it
+wrote before (`--out FILE`, else its default path). With `--out-dir`, `--out FILE` gets
+a copy of the artifact, written after the run has ended. An `--out-dir` that exists and
+is not an empty directory, and a `--out` file in this run's directory or in another's,
+that would hold `DIR` or that cannot be written, are refused (exit 2) before anything
+is read. `--dry-run`, and a `--max-usd` that refuses the run before its first call,
+make no directory.
+
+```text
+out/
+  run.json, plan.v1.json, result.v1.json
+  personas.v1.json                 personas discover (persona_analysis.v1.json with --save-analysis)
+  questions.v2.json                questions generate and questions refine
+  question_quality.v1.json         questions analyze
+  question_panel.v1.json           questions review, rewritten after each question
+```
+
+The plan has one cell: the leaf (arm `personas discover`, `questions generate`, ...)
+over the product (`--product`, the task) with its model (`PROVIDER/MODEL`; `null` for
+`questions refine` without `--fill-gaps`, which calls none). Its subjects are what the
+leaf read, by flag, pinned by a digest of their content (`--questions`, `--personas`
+and the topics, the repository analysis or `--description` of `personas discover`);
+its grader by the settings that change the artifact (`--count`, `--reviewers`,
+`--limit`, the refine targets and `--sim-threshold`, ...). A generated or reviewed set
+has no verdict of its own, so the cell is `inconclusive` once the artifact is saved,
+its detail what came out (`2 questions`, `3 of 3 questions classified`), and
+`infra_error` when every call failed or no persona came back, which leaves the run
+`incomplete` by its cell; the exit code is the leaf's own, as before (1 for a failed
+persona generation or for analyze and review calls that failed). A set the save
+refuses is `invalid` (exit 1).
+On Ctrl-C or a signal the cell is `not_run` and the run `incomplete`. A `--max-usd`
+stop mid-run ends it `incomplete` with `stop.reason` `spend_cap`: `questions review`
+exits 3 with the reviews so far in `question_panel.v1.json` and its `--out` copy (1 when none was saved),
+and `questions analyze` exits 1 and writes no report.
+
+A question set (`questions`) is an input kind and carries no `run_id`
+(`artifacts.INPUT_KINDS`), so `run.json` is what puts `questions.v2.json` in the run:
+`runs list`, `runs show`, `runs rm`, `runs gc` and `runs export` take the files of an input kind
+that the run's own `run.json` lists. `eval questions analyze|refine|review --questions
+RUN` reads a run's `questions` and `eval questions generate --personas RUN` its
+`personas` ([runs.md](runs.md#reading-a-run---eval-run)).
 
 ## `evaluate` and `benchmark`
 

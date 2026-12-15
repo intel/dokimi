@@ -33,6 +33,7 @@ from dokimi.repos.task_source import (
 from dokimi.digest import tree_digest
 from dokimi.files import InputError
 from dokimi.commands._shared import run_errors
+from dokimi.commands.repo_run_caches import _check_cache_flags, _check_cache_paths, _pair
 from dokimi.commands.repo_run_reports import cmd_repo_compare, cmd_repo_report
 from dokimi.repos.sign_in import NotSignedIn, check_container_signed_in
 from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
@@ -75,8 +76,27 @@ def _refuse_escape(path: str) -> None:
         raise InputError(f"path escapes the repository: {path}") from exc
 
 
-def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
+def _read_inputs(args: argparse.Namespace, source):
+    """The source tree, its manifest and the ``--suite`` file: the reads that need no output directory.
+    Both commands do them before they create one, so a refusal of ``--manifest`` or ``--suite`` leaves nothing."""
+    from ._shared import cache_dir_from_args
+    from .repo import manifest_for_tree, open_listed
+
+    tree = open_listed(source, cache_dir_from_args(args))
+    manifest = manifest_for_tree(tree, args)
+    suite = None
+    if args.suite is not None:
+        from dokimi.repos.suite import load_suite
+
+        suite = load_suite(tree, args.suite, args.allow_floating_suite_revs)
+    return tree, manifest, suite
+
+
+def _context(args: argparse.Namespace, out: Path, source, pin: bool = False, inputs=None):
     """Source, manifest, exported eval dir, image and caches shared by `eval check` and `run`.
+
+    ``inputs`` is the result of :func:`_read_inputs`, read by the caller before ``out`` was created; without it
+    ``_context`` reads them itself.
 
     With ``pin`` (a batch), the batch keeps the eval tree it started with: a later invocation
     from another revision would grade new cells with other graders, so it is refused. A working
@@ -84,7 +104,6 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
     (whose tag is the build context's digest). ``source`` is the source as typed (``parse_source``), already refused
     by :func:`refuse_typed` when the user mistyped it.
     """
-    from dokimi.repos import open_source
     from dokimi.repos.container import DockerRunner
     from dokimi.repos.grading import EvalContext
     from dokimi.repos.graders import graders_digest
@@ -95,10 +114,8 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
     from dokimi.repos.manifest import require_runnable
 
     from ._shared import cache_dir_from_args
-    from .repo import manifest_for_tree
 
-    tree = open_source(source, cache_dir_from_args(args))
-    manifest = manifest_for_tree(tree, args)
+    tree, manifest, suite_file = inputs or _read_inputs(args, source)
     _check_task_json_links(tree, manifest)  # refuse task paths that leave the source repository
     require_runnable(manifest)
     if manifest.image is None:
@@ -110,7 +127,7 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
     staged = export_eval_dir(tree, manifest, content.with_name("content.next") if pin else content)
     _check_exported_task_json_links(staged, manifest)
     _require_grade(staged, manifest, args.task)  # before the pin and the image build
-    suite = _suite_bases(args, tree, staged, manifest, cache_dir_from_args(args))  # its pins go in the batch pin
+    suite = _suite_bases(suite_file, staged, manifest, cache_dir_from_args(args))  # its pins go in the batch pin
     cpus = getattr(args, "cpus", None)
     prefix = getattr(args, "container_prefix", DEFAULT_NAME_PREFIX)
     runner = DockerRunner(args.docker, name_prefix=prefix, cpus=cpus)
@@ -153,14 +170,14 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
     return ctx, tree
 
 
-def _suite_bases(args: argparse.Namespace, tree, content: Path, manifest: RepoManifest, cache_dir: Path | None):
-    """The base checkouts of ``--suite`` (contract §2.1), or None: every base is then in the eval source."""
-    if args.suite is None:
+def _suite_bases(suite, content: Path, manifest: RepoManifest, cache_dir: Path | None):
+    """The base checkouts of the loaded ``--suite`` file (contract §2.1), or None: every base is then in the eval
+    source. The file itself is read by :func:`_read_inputs`."""
+    if suite is None:
         return None
-    from dokimi.repos.suite import SuiteError, load_suite, resolve_suite
+    from dokimi.repos.suite import SuiteError, resolve_suite
     from dokimi.repos.workspace import PrepError, load_tasks
 
-    suite = load_suite(tree, args.suite, args.allow_floating_suite_revs)
     try:  # only the listed tasks are read: an unrelated malformed task.json is not this run's
         found = {t.id: t for t in load_tasks(content, manifest, list(suite.tasks))}
     except PrepError as exc:
@@ -231,56 +248,6 @@ def _pin_batch(batch_dir: Path, pin: dict[str, Any]) -> None:
     write_text_atomic(path, json.dumps(stored) + "\n")
 
 
-def _pair(text: str) -> tuple[str, str]:
-    name, sep, path = text.partition("=")
-    if not sep or not name or not path:
-        raise ValueError(f"--cache takes NAME=DIR, got {text!r}")
-    return name, path
-
-
-def _check_cache_flags(args: argparse.Namespace) -> None:
-    """Refuse a ``--cache-root`` or a ``--cache NAME=DIR`` path no cache directory can be made in (exit 2) (#826).
-
-    They need no manifest, so they are checked before the source is opened (a remote one is cloned or fetched).
-    A ``--cache`` that is not ``NAME=DIR`` is left to ``_context``.
-    """
-    from dokimi.commands.cache_dir import CACHE_USE, resolved_cache_dir
-
-    if args.cache_root:
-        resolved_cache_dir(args.cache_root, CACHE_USE, label="--cache-root")
-    for name, sep, path in (c.partition("=") for c in args.cache or ()):
-        if name and sep and path:
-            resolved_cache_dir(path, CACHE_USE, label=f"--cache {name}")
-
-
-def _check_cache_paths(args: argparse.Namespace, manifest: RepoManifest) -> None:
-    """Refuse a cache under the root no cache directory can be made in (usage error, exit 2) (#826).
-
-    Each cache with no ``--cache`` is checked under ``--cache-root``, or else under the default root ``_context``
-    uses. Checked before the image build: ``_context`` makes each cache directory after it. A ``--cache`` naming
-    no cache of the manifest is a usage error too.
-    """
-    from dokimi.commands.cache_dir import CACHE_USE, resolved_cache_dir
-    from dokimi.repos.source import default_cache_dir
-
-    def check(path: str, label: str) -> None:  # the resolved path, as `_context` makes it
-        resolved_cache_dir(path, CACHE_USE, label=label)
-
-    overrides = dict(_pair(c) for c in args.cache or ())
-    names = [c.name for c in manifest.image.caches] if manifest.image is not None else []
-    unknown = sorted(set(overrides) - set(names))
-    if unknown:
-        raise InputError(f"--cache names no cache of the manifest: {', '.join(unknown)}")
-    for name in names:  # the root and the overrides are checked by `_check_cache_flags`
-        if name in overrides:
-            continue
-        if args.cache_root:
-            check(str(Path(args.cache_root) / name), "--cache-root")
-        else:  # the default root `_context` uses, below $DOKIMI_REPO_CACHE when it is set
-            env = " (from $DOKIMI_REPO_CACHE)" if os.environ.get("DOKIMI_REPO_CACHE") else ""
-            check(str(default_cache_dir().parent / "caches" / manifest.id / name), f"the build cache root{env}")
-
-
 def _progress(line: str) -> None:
     """One progress line, flushed: under a pipe (CI) stdout is block-buffered and the per-task
     lines would otherwise all appear when the command exits."""
@@ -320,7 +287,7 @@ def cmd_repo_tasks_check(args: argparse.Namespace) -> None:
     refuse_typed(source, args)  # before the manifest, the image build and the tasks
     _check_cache_flags(args)  # before the source is opened
     try:
-        ctx, _ = _context(args, out, source)
+        ctx, _ = _context(args, out, source)  # reads the manifest and the suite before it creates `out`
         tasks = load_tasks(ctx.content_dir, ctx.manifest, args.task)
         arms = [a for spec in args.arm or () for a in spec.split(",") if a]
         check_arms([parse_arm(a) for a in arms], ctx.content_dir, tasks, ctx.git_dir, ctx.manifest.guidance_globs,
@@ -356,12 +323,11 @@ def cmd_repo_tasks_check(args: argparse.Namespace) -> None:
 
 def cmd_repo_tasks_replay(args: argparse.Namespace) -> None:
     """One dokimi:review_replay task per merged PR of a recorded threads file (contract §4.6; no LLM, no GitHub)."""
-    from dokimi.repos import open_source
     from dokimi.repos.replay import DEFAULT_PROMPT, History, Options, build_all, read_threads
     from dokimi.repos.workspace import source_git_dir
 
     from ._shared import cache_dir_from_args, parse_source
-    from .repo import manifest_for_tree
+    from .repo import manifest_for_tree, open_listed
 
     source = parse_source(args)
     refuse_typed(source, args)  # before the input files: a source refusal is not masked by an unreadable one
@@ -370,10 +336,12 @@ def cmd_repo_tasks_replay(args: argparse.Namespace) -> None:
         prompt = Path(args.prompt_file).read_text(encoding="utf-8").strip() if args.prompt_file else DEFAULT_PROMPT
         if not prompt:
             raise ValueError(f"the prompt file {args.prompt_file} is empty")
-        tree = open_source(source, cache_dir_from_args(args))
+        tree = open_listed(source, cache_dir_from_args(args))
         manifest = manifest_for_tree(tree, args)
         opts = Options(out=Path(args.out), window=args.window, prompt=prompt, force=args.force, fetch=source.remote)
         outcomes = build_all(History(source_git_dir(source, tree, cache_dir_from_args(args))), manifest, prs, opts)
+    except InputError:  # see cmd_repo_tasks_check (#826)
+        raise
     except run_errors() as exc:
         print(f"✗ {exc}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
@@ -392,7 +360,6 @@ def cmd_repo_tasks_replay(args: argparse.Namespace) -> None:
 
 def cmd_repo_tasks_authoring(args: argparse.Namespace) -> None:
     """One dokimi:hidden_tests task per merged PR of a recorded PR file (contract §4.8; no LLM, no GitHub)."""
-    from dokimi.repos import open_source
     from dokimi.repos.replay import History, read_threads
     from dokimi.repos.replay.authoring import Options
     from dokimi.repos.replay.authoring_prompt import DEFAULT_INSTRUCTION
@@ -400,7 +367,7 @@ def cmd_repo_tasks_authoring(args: argparse.Namespace) -> None:
     from dokimi.repos.workspace import source_git_dir
 
     from ._shared import cache_dir_from_args, parse_source
-    from .repo import manifest_for_tree
+    from .repo import manifest_for_tree, open_listed
 
     source = parse_source(args)
     refuse_typed(source, args)  # before the input files: a source refusal is not masked by an unreadable one
@@ -409,11 +376,13 @@ def cmd_repo_tasks_authoring(args: argparse.Namespace) -> None:
         text = Path(args.prompt_file).read_text(encoding="utf-8").strip() if args.prompt_file else DEFAULT_INSTRUCTION
         if not text:
             raise ValueError(f"the prompt file {args.prompt_file} is empty")
-        tree = open_source(source, cache_dir_from_args(args))
+        tree = open_listed(source, cache_dir_from_args(args))
         manifest = manifest_for_tree(tree, args)
         opts = Options(out=Path(args.out), max_lines=args.max_lines, instruction=text, force=args.force,
                        fetch=source.remote)
         outcomes = build_all(History(source_git_dir(source, tree, cache_dir_from_args(args))), manifest, prs, opts)
+    except InputError:  # see cmd_repo_tasks_check (#826)
+        raise
     except run_errors() as exc:
         print(f"✗ {exc}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
@@ -464,7 +433,6 @@ def _run_document(args: argparse.Namespace, arms: list[str], batch_dir: Path) ->
 
 
 def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock: contextlib.ExitStack) -> dict:
-    from dokimi.repos import open_source
     from dokimi.repos.arms import check_arms
     from dokimi.repos.batch_ledger import pin_arms, pin_skills, write_skill_pin
     from dokimi.repos.bases import ConfigRefused, check_mcp_configs
@@ -478,6 +446,7 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
     from dokimi.repos.workspace import load_tasks, parse_arm, source_git_dir
 
     from ._shared import cache_dir_from_args, parse_source
+    from .repo import open_listed
 
     source = parse_source(args)  # as typed, before the build and the pin: a usage error
     refuse_typed(source, args)  # before the arms and the harness
@@ -489,10 +458,11 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
         candidates = load_candidate_file(args.candidates) if args.candidates else None
         profile.tool_args(args.tools, args.delegation)  # a profile that cannot turn subagents off: refuse now
         harness_bin = _harness_bin(args.bin or profile.bin)
-        arms = pin_arms(parsed, source_git_dir(source, open_source(source, cache_dir_from_args(args)), cache_dir_from_args(args)),
+        arms = pin_arms(parsed, source_git_dir(source, open_listed(source, cache_dir_from_args(args)), cache_dir_from_args(args)),
                         args.source)
+        inputs = _read_inputs(args, source)  # a bad --manifest or --suite is refused before the batch is created
         lock.enter_context(batch_lock(batch_dir))  # before _context, which rewrites _eval/content
-        ctx, _ = _context(args, batch_dir, source, pin=True)
+        ctx, _ = _context(args, batch_dir, source, pin=True, inputs=inputs)
         tasks = load_tasks(ctx.content_dir, ctx.manifest, args.task)
         check_arms(arms, ctx.content_dir, tasks, ctx.git_dir, ctx.manifest.guidance_globs, ctx.manifest.id,
                    ctx.base_dirs())  # skill paths exist, catalogs hold each expected_skill

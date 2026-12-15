@@ -42,6 +42,12 @@ The last two run through a tool-calling loop
 it actually did (the faithful test of whether a doc source or skill is *usable by
 an agent*, not just whether its text is relevant). The rest are single-shot.
 
+The `docs`, `mcp:` and `agent` arms ask the doc source for `--top-k` docs per question, before reranking.
+Left out, `arms run`, `arms matrix-run` and `subjects run` use what `evaluate` and `answers generate` use:
+`retrieval.top_k` of the runtime config (3, fixed there), else 3. A run that left `--top-k` out before this
+default was unified asked for 5; pass `--top-k 5` to repeat it. An arms file does not record the breadth, so
+arms files made without `--top-k` before and after the change are not comparable.
+
 Each arm is a [`Treatment`](../dokimi/treatments/base.py) that produces
 an `AgentConfig` (system prompt + injected context) per question. The answers
 are scored by the same LLM-as-judge used elsewhere, and the report shows each
@@ -163,7 +169,7 @@ digests. Missing question text in both runs for a pair also gives a warning.
 > `evaluate`, `benchmark run` and `answers generate` answer through the same arms
 > runner, but with two fixed arms, a baseline and a docs arm (`with_docs`/`without_docs`
 > in their files): no `--arm` flag and no system prompt, so a `profile:` arm cannot
-> be expressed there. `explore --arm` is an unrelated flag (`oracle`/`empty`/`command:`), not
+> be expressed there. `explore run --arm` is an unrelated flag (`oracle`/`empty`/`command:`), not
 > a treatment list.
 
 ## Quick start
@@ -375,6 +381,10 @@ report (`matrix-rollup.json`, `--out` and `--out-md` get copies), and paired
     which is why it exceeds the source for a skill that was never truncated and is not the
     number to compare against the cap. `ViewSkillTool` records `skill_file_truncated` /
     `skill_file_chars_source` when an agent views a bundled file that exceeds the cap.
+    `skill_context_sha256` identifies the rendered skill context. The arm's answer also
+    records `truncated` if the provider reports hitting its answer token ceiling.
+    [Skill proposal generation](features/skills.md#propose-edits-from-failed-training-answers)
+    uses these fields to validate the seed and training answers.
 
     `profile_prompt_sha256` is the profile's *contribution*, not always the whole prompt sent:
     a `prompt_middleware` plugin appends to the system prompt after the arm has already

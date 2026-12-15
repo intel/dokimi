@@ -129,6 +129,16 @@ CI additionally holds a PR to:
   now, delete it and lower `BASELINE_ROWS`. A reader is added as one function and one
   entry in `READERS` in `tests/markdown_reference.py`, its discrepancies as rows. Inline
   structure and the line numbers a reader reports are not compared (#1672).
+- **The writers of one result file print the same numbers.** `tests/test_known_answer_run.py`
+  runs `evaluate` and `arms run` on one fake model that knows a planted fact only when the doc
+  that holds it is in its prompt, in four scenarios (the planted fact, a placebo, one baseline
+  answer empty, one context answer empty). Every writer of the eval file (the pipeline's
+  summary, `report generate`, `report eval`, `dashboard generate`) and of the arms file
+  (`report model-compare`, the `arms run` report and console summary) prints the same context
+  mean, baseline mean and delta, and a delta is the difference of the means beside it. One row
+  is expected to differ: with the context arm short of a pair, the `arms run` Summary's
+  baseline mean covers every question the baseline scored, with the note of
+  `report/arms_pairs.py`. A new writer of either file joins the test (#1815).
 - **No gate passes on a NaN.** `tests/test_gate_nonfinite.py` holds each entry of
   `tests/gate_registry.py` (a comparison that decides a verdict, an exit code, a pass
   flag or a spend stop) to one property: a NaN as the value or as the threshold gives a
@@ -295,8 +305,10 @@ x86_64: atheris has no sdist), which nothing else installs, and pip-audit audits
 from `dokimi/`, and add `--upgrade` to pick up new versions (without it, uv
 keeps the current pins). The main and tools lock headers pass
 `--override=requirements-overrides.txt`, which keeps filelock at 4.2.1 or later
-against litellm's declared cap, and so every install of `requirements.lock.txt`
-passes `--no-deps` (`SECURITY.md` says why). The command's `--exclude-newer=P7D` skips releases
+against the `filelock<4.0` cap of litellm before 1.108.4. Every install of
+`requirements.lock.txt` still passes `--no-deps` until
+[#383](https://github.com/intel/dokimi/issues/383) drops both (`SECURITY.md` says
+why). The command's `--exclude-newer=P7D` skips releases
 less than 7 days old; if a security fix is newer than that, its vulnerability PR
 fails to resolve, so regenerate the lock by hand without the flag. The docs lock
 and the tools locks (`requirements-ci.lock.txt`, `requirements-core.lock.txt`,
@@ -366,8 +378,9 @@ a banned synonym is not a `FLAG_MOVES` tombstone for its leaf and has no reason 
 `tests/data/cli_flags_allowlist.txt`, or a local flag ends in a stem the registry owns
 (`out`, `model`, `judge`, `usd`, `budget`, `token`, `reps`, `json`, `format`, `strict`)
 without one, or a local flag is not lower kebab-case (`--sample_out`, `--sampleOut`)
-without one. The canonical spelling is named in the message. Until the flags
-move onto the registry, `cli_flags.py` is data only: no command reads it.
+without one. The canonical spelling is named in the message. A command adds a flag with
+`cli_flags.add(parser, concept, ...)`, which refuses a spelling that is not canonical for the
+concept, and the CLI answers a `FLAG_MOVES` spelling with the new argv (exit 2).
 
 - **New flag.** Use the canonical spelling of its concept. A new concept needs a row in
   `CONCEPTS`, which reviewers look at.

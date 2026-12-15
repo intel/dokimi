@@ -15,6 +15,8 @@ from dokimi.cli_types import positive_usd
 from dokimi.llm import CALLER_CHOICES
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.artifacts import ArtifactValidationError
+from dokimi.commands.datagen_rundir import (LeafRun, add_out_dir, copy_out, invalid_if_rejected, leaf_run, output_path,
+                                            refuse_run_files)
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.personas.analyzer import PersonaAnalyzer
 from dokimi.personas.generator import PersonaGenerator, ModelCallFailed, UnusableReply, check_can_generate, estimate_generation
@@ -99,11 +101,12 @@ def _generate(generator, args, analysis, saved_analysis, est) -> dict:
         return _generation_failure(f"model call to {args.model}", exc.error, saved_analysis, est, 0)
 
 
-def _save_analysis(analyzer, analysis: dict, analysis_path: Path) -> None:
+def _save_analysis(analyzer, analysis: dict, analysis_path: Path, run: LeafRun | None) -> None:
     """The analysis save, before the paid call: nothing was spent yet, so a failure is an input error (exit 2) or
-    a rejected artifact (exit 1)."""
+    a rejected artifact (exit 1, the run's cell ``invalid``)."""
     try:
-        analyzer.save_analysis(analysis, analysis_path)
+        with invalid_if_rejected(run, "persona_analysis"):
+            analyzer.save_analysis(analysis, analysis_path)
     except OSError as exc:
         raise InputError(f"cannot write {analysis_path}: {exc}") from exc
     except ArtifactValidationError as exc:
@@ -131,7 +134,9 @@ def _discover(args: argparse.Namespace) -> dict:
 
     if not args.repo and not args.description:
         raise InputError("Either --repo or --description must be provided.")
+    refuse_run_files(args)
     generator = _early_generator(args)
+    analyzer = None
 
     if args.repo:
         # GitHub-based discovery
@@ -156,11 +161,24 @@ def _discover(args: argparse.Namespace) -> dict:
         est = estimate_generation(args.product, analysis, args.model, args.provider)
     if generator is None:  # a capped run that may call: built before anything is written, as on a plain run
         generator = PersonaGenerator(model=args.model, provider=args.provider)
+    source = "--repo" if args.repo else "--description"
+    with leaf_run(args, leaf="personas discover", model=f"{args.provider}/{args.model}", task=args.product,
+                  inputs={source: analysis}, settings={"count": args.count}) as run:
+        outcome = _generate_and_save(args, generator, analyzer, analysis, est, run)
+    copy_out(args, "personas", outcome["output"])
+    return outcome
+
+
+def _generate_and_save(args: argparse.Namespace, generator, analyzer, analysis: dict, est: dict | None,
+                       run: LeafRun | None) -> dict:
+    """The analysis save (--save-analysis), the one generation call and the personas save, in the run directory
+    of --out-dir when given, whose cell it records: ``inconclusive`` with the personas saved, else ``infra_error``."""
+    default = f"personas/{args.product}.json"
     saved_analysis: Path | None = None
     if args.repo and args.save_analysis:
-        output_path = Path(args.output) if args.output else Path(f"personas/{args.product}.json")
-        analysis_path = output_path.parent / f"{args.product}_analysis.json"
-        _save_analysis(analyzer, analysis, analysis_path)
+        analysis_path = run.path("persona_analysis") if run is not None else \
+            output_path(args, None, "personas", default).parent / f"{args.product}_analysis.json"
+        _save_analysis(analyzer, analysis, analysis_path, run)
         saved_analysis = analysis_path
         print(f"✓ Saved analysis to {analysis_path}")
 
@@ -168,19 +186,24 @@ def _discover(args: argparse.Namespace) -> dict:
     print(f"Generating personas using {args.model}...")
     personas = _generate(generator, args, analysis, saved_analysis, est)
 
-    output_path = Path(args.output) if args.output else Path(f"personas/{args.product}.json")
-    failed = personas if "stop" in personas else _save_after_call(generator, personas, output_path, est)
+    out = output_path(args, run, "personas", default)
+    failed = personas if "stop" in personas else _save_after_call(generator, personas, out, est)
     if failed is not None:
+        if run is not None:  # a save the schema refused is invalid; a failed call or write, infra_error
+            rejected = failed is not personas and not failed["write_error"]
+            run.record("invalid" if rejected else "infra_error", failed["stop"])
         return failed
+    count = len(personas["personas"])
+    if run is not None:
+        run.made(bool(count), f"{count} personas")
 
-    print(f"\n✓ Generated {len(personas['personas'])} personas for {args.product}")
-    print(f"✓ Saved to {output_path}")
+    print(f"\n✓ Generated {count} personas for {args.product}")
+    print(f"✓ Saved to {out}")
     print("\nNext steps:")
-    print(f"  1. Review: cat {output_path}")
+    print(f"  1. Review: cat {out}")
     print("  2. Edit if needed")
-    print(f"  3. Approve: dokimi eval personas validate --file {output_path}")
-    return {"dry_run": False, "est": est, "refusal": None, "output": output_path,
-            "count": len(personas["personas"])}
+    print(f"  3. Approve: dokimi eval personas validate --file {out}")
+    return {"dry_run": False, "est": est, "refusal": None, "output": out, "count": count}
 
 
 def _emit_discover(args: argparse.Namespace, outcome: dict) -> None:
@@ -270,7 +293,9 @@ def register(eval_sub, positive_int) -> None:
     discover_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
     discover_p.add_argument("--repo", default=None, help="GitHub repo (e.g., uxlfoundation/oneTBB). Optional if --description is given.")
     discover_p.add_argument("--description", default=None, help="Plain-text product description (used when --repo is not available).")
-    cli_flags.add(discover_p, "output", "--out", dest="output", default=None, help="Output file (default: personas/{product}.json)")
+    cli_flags.add(discover_p, "output", "--out", dest="output", default=None,
+                  help="Output file (default: personas/{product}.json; with --out-dir, a copy only when given)")
+    add_out_dir(discover_p, "personas.v1.json (persona_analysis.v1.json with --save-analysis)")
     discover_p.add_argument("--count", type=int, default=5, help="Target number of personas (5-8)")
     add_model_flag(
         discover_p, "--model", dest="model", provider_dest="provider",

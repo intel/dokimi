@@ -75,6 +75,8 @@ JUDGE_MODEL_HELP = (f"Judge model (default: the default judge for the judge prov
 
 # Decision (2026-03-04): one fixed semantic retrieval config.
 DEFAULT_RETRIEVAL_TOP_K = 3
+TOP_K_HELP = (f"Docs to ask the doc source for, before reranking (default: retrieval.top_k of config/products.yaml, "
+              f"else {DEFAULT_RETRIEVAL_TOP_K})")
 
 # Answering/judging method version, stamped into answers and eval artifacts; bump it when a change moves scores.
 # v1 unstamped (before #228 step 2), v3 DocTreatment retrieval (3), v4 ArmRunner (4c, 6); compare is to refuse a mix.

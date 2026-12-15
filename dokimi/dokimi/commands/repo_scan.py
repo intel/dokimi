@@ -484,7 +484,8 @@ def _warning_file(payload: dict, warning: str, manifest: str | None, named: list
 
     A settings error is at `scan_config["source"]`, a guidance glob or `guidance/also_scan` with no match at the manifest
     (when it is in the tree), and `guidance file not scanned: <file>: <why>` or `build file not scanned: <file>: <why>`
-    at that file, the longest of `named` that the text starts with."""
+    at that file, the longest of `named` that the text starts with. `<file> is not read: ...` (a stray `scan.toml`) is at
+    that file."""
     config = payload.get("scan_config") or {}
     if config.get("source") and warning in (config.get("errors") or []):
         return str(config["source"])
@@ -494,4 +495,4 @@ def _warning_file(payload: dict, warning: str, manifest: str | None, named: list
         if warning.startswith(prefix):
             rest = warning.removeprefix(prefix)
             return next((f for f in named if rest.startswith(f + ": ")), None)
-    return None
+    return next((f for f in named if warning.startswith(f + " is not read: ")), None)

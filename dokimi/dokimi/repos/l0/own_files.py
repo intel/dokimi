@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Iterable
 
 from ...artifacts import SCHEMA_VERSIONS
@@ -36,10 +37,18 @@ def is_scan_report(text: str) -> bool:
     return doc.get("schema_version") == version or (isinstance(data, dict) and data.get("schema_version") == version)
 
 
+def _word_pattern(text: str) -> str:
+    """``\\w+``, widened for a non-ASCII text by the characters it holds that continue an identifier but may be no ``\\w``: the combining marks (categories Mn and Mc) and the starters such as ``℘`` (U+2118); a separator such as ``·`` (U+00B7) still ends a word. So ``cafe\\u0301_name`` is one word."""
+    if text.isascii():
+        return r"\w+"
+    continuing = {c for c in set(text) if unicodedata.category(c) in ("Mn", "Mc") or c.isidentifier()}
+    return rf"[\w{re.escape(''.join(sorted(continuing)))}]+"
+
+
 def corpus_words(texts: Iterable[str]) -> set[str]:
     """The words of the files' texts for the identifier check, added to one set a file at a time; a scan report has none."""
     words: set[str] = set()
     for text in texts:
         if not is_scan_report(text):
-            words.update(re.findall(r"\w+", text))
+            words.update(re.findall(_word_pattern(text), text))
     return words
