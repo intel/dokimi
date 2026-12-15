@@ -376,3 +376,13 @@ def test_a_run_ignores_an_inherited_response_cache(monkeypatch, tmp_path):
     monkeypatch.setattr(faults.cli, "main", lambda: seen.append(os.environ.get("DOKIMI_RESPONSE_CACHE")))
     faults.run("repo scan", None)
     assert seen == [None]
+
+
+def test_a_run_drops_an_inherited_git_config_set(monkeypatch):
+    """#1961: `GIT_CONFIG_COUNT` left without its `GIT_CONFIG_KEY_0` makes every git call of a good value fail."""
+    for key, value in {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.x", "GIT_CONFIG_VALUE_0": "1"}.items():
+        monkeypatch.setenv(key, value)
+    seen = []
+    monkeypatch.setattr(faults.cli, "main", lambda: seen.append(sorted(k for k in os.environ if k.startswith("GIT_CONFIG_"))))
+    faults.run("repo scan", None)
+    assert seen == [[]]

@@ -596,7 +596,8 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
         argv = _argv(command, param, value, root)
         before = _snapshot(base)
         with pytest.MonkeyPatch.context() as patch:
-            for key in [k for k in os.environ if _ISOLATED_ENV_DROP.search(k)]:
+            # GIT_CONFIG_COUNT without the GIT_CONFIG_KEY_<n> dropped above makes every git call exit 128: drop the set.
+            for key in [k for k in os.environ if _ISOLATED_ENV_DROP.search(k) or k.startswith("GIT_CONFIG_")]:
                 patch.delenv(key)
             patch.delenv("DOKIMI_RESPONSE_CACHE", raising=False)  # a cached reply hides the request and lands outside
             patch.setenv("PATH", str(tools))
