@@ -285,10 +285,11 @@ run, exit 2) ends it `failed`, the cell `not_run`.
 
 ## `eval personas discover` and `eval questions`
 
-`eval personas discover --out-dir DIR` and `eval questions generate|analyze|refine|review
---out-dir DIR` run in the run directory `DIR`; without `--out-dir` each writes where it
-wrote before (`--out FILE`, else its default path). With `--out-dir`, `--out FILE` gets
-a copy of the artifact, written after the run has ended. An `--out-dir` that exists and
+`eval personas discover --out-dir DIR` and
+`eval questions generate|analyze|refine|review --out-dir DIR` run in the run directory `DIR`;
+without `--out-dir` each writes where it wrote before (`--out FILE`, else its default
+path). With `--out-dir`, `--out FILE` gets a copy of the artifact, written after the
+run has ended. An `--out-dir` that exists and
 is not an empty directory, and a `--out` file in this run's directory or in another's,
 that would hold `DIR` or that cannot be written, are refused (exit 2) before anything
 is read. `--dry-run`, and a `--max-usd` that refuses the run before its first call,
@@ -303,11 +304,11 @@ out/
   question_panel.v1.json           questions review, rewritten after each question
 ```
 
-The plan has one cell: the leaf (arm `personas discover`, `questions generate`, ...)
+The plan has one cell: the leaf (arm `"personas discover"`, `"questions generate"`, ...)
 over the product (`--product`, the task) with its model (`PROVIDER/MODEL`; `null` for
-`questions refine` without `--fill-gaps`, which calls none). Its subjects are what the
+`eval questions refine` without `--fill-gaps`, which calls none). Its subjects are what the
 leaf read, by flag, pinned by a digest of their content (`--questions`, `--personas`
-and the topics, the repository analysis or `--description` of `personas discover`);
+and the topics, the repository analysis or `--description` of `eval personas discover`);
 its grader by the settings that change the artifact (`--count`, `--reviewers`,
 `--limit`, the refine targets and `--sim-threshold`, ...). A generated or reviewed set
 has no verdict of its own, so the cell is `inconclusive` once the artifact is saved,
@@ -317,9 +318,9 @@ its detail what came out (`2 questions`, `3 of 3 questions classified`), and
 persona generation or for analyze and review calls that failed). A set the save
 refuses is `invalid` (exit 1).
 On Ctrl-C or a signal the cell is `not_run` and the run `incomplete`. A `--max-usd`
-stop mid-run ends it `incomplete` with `stop.reason` `spend_cap`: `questions review`
+stop mid-run ends it `incomplete` with `stop.reason` `spend_cap`: `eval questions review`
 exits 3 with the reviews so far in `question_panel.v1.json` and its `--out` copy (1 when none was saved),
-and `questions analyze` exits 1 and writes no report.
+and `eval questions analyze` exits 1 and writes no report.
 
 A question set (`questions`) is an input kind and carries no `run_id`
 (`artifacts.INPUT_KINDS`), so `run.json` is what puts `questions.v2.json` in the run:
