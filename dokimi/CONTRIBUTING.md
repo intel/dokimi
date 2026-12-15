@@ -129,6 +129,16 @@ CI additionally holds a PR to:
   now, delete it and lower `BASELINE_ROWS`. A reader is added as one function and one
   entry in `READERS` in `tests/markdown_reference.py`, its discrepancies as rows. Inline
   structure and the line numbers a reader reports are not compared (#1672).
+- **The writers of one result file print the same numbers.** `tests/test_known_answer_run.py`
+  runs `evaluate` and `arms run` on one fake model that knows a planted fact only when the doc
+  that holds it is in its prompt, in four scenarios (the planted fact, a placebo, one baseline
+  answer empty, one context answer empty). Every writer of the eval file (the pipeline's
+  summary, `report generate`, `report eval`, `dashboard generate`) and of the arms file
+  (`report model-compare`, the `arms run` report and console summary) prints the same context
+  mean, baseline mean and delta, and a delta is the difference of the means beside it. One row
+  is expected to differ: with the context arm short of a pair, the `arms run` Summary's
+  baseline mean covers every question the baseline scored, with the note of
+  `report/arms_pairs.py`. A new writer of either file joins the test (#1815).
 - **No gate passes on a NaN.** `tests/test_gate_nonfinite.py` holds each entry of
   `tests/gate_registry.py` (a comparison that decides a verdict, an exit code, a pass
   flag or a spend stop) to one property: a NaN as the value or as the threshold gives a
