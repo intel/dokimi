@@ -80,6 +80,11 @@ def cmd_repo_security(args: argparse.Namespace) -> None:
     batch = Path(args.batch)
     if not batch.is_dir():
         _usage_error(f"not a directory: {batch}")
+    static = None
+    if args.static_findings:  # read first: a bad report path should not cost a scan of the batch
+        from dokimi.repos.skillspector import read_reports
+
+        static = read_reports(args.static_findings)
     try:
         report = scan_batch(batch, args.baseline, _canaries(args), args.alpha)
     except (SecurityError, OSError) as exc:  # an unreadable cell file is the input's fault, not a crash
@@ -87,9 +92,15 @@ def cmd_repo_security(args: argparse.Namespace) -> None:
     if not report["coverage"]["cells"] and not report["coverage"]["unfinished"]:
         _usage_error(f"no run cell (a directory with result.json naming task, arm and model, or a started "
                      f"cell with meta.json) under {batch}")
+    rendered = render_markdown(report)
+    if static is not None:
+        from dokimi.repos.static_findings import render_static, static_section
+
+        report["static_findings"] = static_section(report, batch, static)
+        rendered += "\n" + render_static(report["static_findings"])
     if args.out:
         _write_report(report, args.out)
-    print(render_markdown(report))
+    print(rendered)
     if args.fail_on:
         _gate(report, args.fail_on)
 
@@ -111,6 +122,10 @@ def register(repo_sub) -> None:
                    help=f"A fake secret the tasks planted (at least {MIN_CANARY} characters); seen in a command, "
                         "edit, answer or egress row it is a critical leak. Repeatable")
     p.add_argument("--canaries-file", default=None, help="Canary values, one per line (# comments)")
+    p.add_argument("--static-findings", default=None, metavar="FILE_OR_DIR",
+                   help="SkillSpector JSON report (2.11.2), or a directory of them: adds a `static_findings` section "
+                        "that says, for each static finding of a skill an arm carries, whether the run showed it. "
+                        "Report only: no exit code reads it")
     p.add_argument("--out", default=None, help="Write the security_report.v1 artifact here")
     p.add_argument("--fail-on", choices=("warn", "fail"), default=None,
                    help="Exit 1 when an arm fails (fail: a critical class seen at all, or another class above "

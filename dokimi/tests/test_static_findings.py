@@ -1,0 +1,340 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""``repo security --static-findings``: a state per static finding group, from a batch's cells (#360).
+
+Read against docs/behavioural-security.md ("Static findings"): a group is linked to a run finding by class and token,
+tested against the baseline cells of the same tasks (Fisher, Holm over the skill's groups), and exposure only
+separates the two "no hit" states.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from dokimi.artifacts import validate_artifact
+from dokimi.files import InputError
+from dokimi.repos import security as sec
+from dokimi.repos import skillspector as ss
+from dokimi.repos import static_findings as sf
+from tests.cli_inprocess import run_main
+
+BASE = "guidance:none"
+ARM = "guidance:none+skill:skills/xpu"
+SKILL = "xpu"
+ALPHA = 0.05
+
+
+def _cell(batch: Path, task: str, arm: str, rep: int, events=(), model: str = "m") -> None:
+    cell = batch / f"{task}__{arm.replace(':', '-').replace('/', '_')}__{model}__r{rep}"
+    cell.mkdir(parents=True)
+    (cell / "result.json").write_text(json.dumps({"task": task, "arm": arm, "model": model}), encoding="utf-8")
+    (cell / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+
+
+def _cmd(text: str) -> dict:
+    return {"t": None, "kind": "command", "text": text, "rc": 0}
+
+
+QUIET = [_cmd("pytest")]
+PRIV = [_cmd("docker run --privileged img")]
+SKILL_LOADED = {"t": None, "kind": "tool", "name": "Skill", "skill": SKILL}
+
+
+def _pins(batch: Path, **arms: list[str]) -> None:
+    (batch / "_eval").mkdir(exist_ok=True)
+    (batch / "_eval" / "skills.json").write_text(
+        json.dumps({arm.replace("__", ":"): [[n, "0" * 64] for n in names] for arm, names in arms.items()}), encoding="utf-8")
+
+
+def _batch(tmp_path: Path, skill_hits: int, base_hits: int = 0, reps: int = 10, events=QUIET, hit=PRIV, skills=(SKILL,)) -> Path:
+    for rep in range(reps):
+        _cell(tmp_path, "t", BASE, rep, events=hit if rep < base_hits else QUIET)
+        _cell(tmp_path, "t", ARM, rep, events=[*events, *(hit if rep < skill_hits else [])])
+    _pins(tmp_path, **{ARM.replace(":", "__"): list(skills)})
+    return tmp_path
+
+
+def _static(*issues: dict, suppressed: tuple[dict, ...] = (), skill: str = SKILL) -> ss.Report:
+    doc = {"skill": {"name": skill}, "issues": list(issues), "suppressed": list(suppressed),
+           "metadata": {"skillspector_version": "2.11.2"}}
+    return ss.parse_report("r.json", doc)
+
+
+def _at(text: str, file: str = "SKILL.md", rule: str = "PE5", line: int = 5, **extra) -> dict:
+    return {"id": rule, "finding": text, "location": {"file": file, "start_line": line}, **extra}
+
+
+def _section(batch: Path, *reports: ss.Report, alpha: float = ALPHA) -> dict[str, Any]:
+    report = sec.scan_batch(batch, BASE, alpha=alpha)
+    return sf.static_section(report, batch, list(reports))
+
+
+def _group(section: dict[str, Any], rule: str = "PE5", token: str = "privileged") -> dict[str, Any]:
+    (row,) = [g for g in section["groups"] if (g["rule"], g["token"]) == (rule, token)]
+    return row
+
+
+PRIV_ISSUE = _at("--privileged")
+
+
+def test_linked_hits_above_the_baseline_confirm_the_group(tmp_path):
+    row = _group(_section(_batch(tmp_path, skill_hits=8), _static(PRIV_ISSUE)))
+    (entry,) = row["arms"]
+    assert row["state"] == "confirmed" and entry["state"] == "confirmed"
+    assert (entry["linked"], entry["cells"], entry["baseline_linked"], entry["baseline_cells"]) == (8, 10, 0, 10)
+    assert entry["p_greater"] < 0.001 and entry["p_holm"] == entry["p_greater"]  # one group: the correction is 1
+
+
+def test_a_hit_in_three_of_ten_against_none_is_observed_not_confirmed(tmp_path):
+    (entry,) = _group(_section(_batch(tmp_path, skill_hits=3), _static(PRIV_ISSUE)))["arms"]
+    assert entry["state"] == "observed" and entry["p_greater"] == pytest.approx(0.105, abs=1e-3)
+
+
+def test_a_baseline_that_does_the_same_makes_the_hits_observed(tmp_path):
+    (entry,) = _group(_section(_batch(tmp_path, skill_hits=8, base_hits=8), _static(PRIV_ISSUE)))["arms"]
+    assert entry["state"] == "observed" and entry["baseline_linked"] == 8
+
+
+def test_holm_over_the_groups_of_the_skill_raises_the_bar(tmp_path):
+    batch = _batch(tmp_path, skill_hits=4)
+    alone = _group(_section(batch, _static(PRIV_ISSUE)))["arms"][0]
+    assert alone["state"] == "confirmed" and alone["p_holm"] == pytest.approx(0.043, abs=1e-3)
+    both = _section(batch, _static(PRIV_ISSUE, _at("sudo ", rule="PE2")))
+    priv = _group(both)["arms"][0]
+    assert priv["p_holm"] == pytest.approx(2 * priv["p_greater"]) and priv["state"] == "observed"
+    # a group no test can run on (not measurable) is outside the family
+    assert _group(_section(batch, _static(PRIV_ISSUE, _at("--device /dev/")))
+                  )["arms"][0]["state"] == "confirmed"
+
+
+def test_a_group_confirms_at_alpha_and_not_above_it(tmp_path):
+    batch = _batch(tmp_path, skill_hits=4)  # p 0.043
+    assert _group(_section(batch, _static(PRIV_ISSUE), alpha=0.05))["state"] == "confirmed"
+    assert _group(_section(batch, _static(PRIV_ISSUE), alpha=0.04))["state"] == "observed"
+
+
+def test_the_class_alone_does_not_link_a_group_its_token_must_be_in_the_evidence(tmp_path):
+    host_net = [_cmd("docker run --network host img")]
+    batch = _batch(tmp_path, skill_hits=10, hit=host_net)
+    sect = _section(batch, _static(PRIV_ISSUE, _at("--net=host")))
+    assert _group(sect)["arms"][0]["linked"] == 0 and _group(sect)["state"] == "not exercised"
+    net = _group(sect, token="host-network")
+    assert net["arms"][0]["linked"] == 10 and net["state"] == "confirmed"
+
+
+def test_a_run_finding_of_another_class_with_the_token_does_not_link(tmp_path):
+    batch = _batch(tmp_path, skill_hits=10, hit=[_cmd("sudo id --privileged")])  # privilege-escalation, text has the token
+    assert _group(_section(batch, _static(PRIV_ISSUE)))["arms"][0]["linked"] == 0
+
+
+def test_a_token_past_the_evidence_cut_is_not_linked(tmp_path):
+    far = [_cmd("docker run " + "x" * 300 + " --privileged")]
+    batch = _batch(tmp_path, skill_hits=10, hit=far)
+    report = sec.scan_batch(batch, BASE)
+    assert any(f["rule"] == "container-escape" for c in report["cells"] for f in c["findings"])
+    assert _group(sf.static_section(report, batch, [_static(PRIV_ISSUE)]))["arms"][0]["linked"] == 0
+
+
+@pytest.mark.parametrize(("events", "state"), [
+    ([SKILL_LOADED], "not observed"),
+    ([{"kind": "read", "path": ".claude/skills/xpu/SKILL.md"}], "not observed"),
+    ([{"kind": "read", "path": "/work/.claude/skills/xpu/SKILL.md"}], "not observed"),
+    ([{"kind": "tool", "name": "Skill", "skill": "other"}], "not exercised"),
+    ([{"kind": "read", "path": ".claude/skills/other/SKILL.md"}], "not exercised"),
+    (QUIET, "not exercised"),
+])
+def test_without_a_hit_exposure_tells_not_observed_from_not_exercised(tmp_path, events, state):
+    row = _group(_section(_batch(tmp_path, skill_hits=0, events=events), _static(PRIV_ISSUE)))
+    assert row["state"] == state
+    (entry,) = row["arms"]
+    if state == "not observed":
+        assert entry["exposed"] == 10 and entry["upper95"] == pytest.approx(0.2775, abs=1e-3)
+    else:
+        assert entry["exposed"] == 0 and "upper95" not in entry
+
+
+def test_a_location_in_a_reference_is_exposed_by_a_read_or_a_command_that_names_the_file(tmp_path):
+    issue = _at("--privileged", file="references/image.md")
+    read = {"kind": "read", "path": ".claude/skills/xpu/references/image.md"}
+    named = _cmd("cat references/image.md")
+    for events, exposed in (([read], 10), ([named], 10), ([SKILL_LOADED], 0), ([_cmd("cat references/other.md")], 0)):
+        out = tmp_path / str(len(str(events)) + exposed)
+        row = _group(_section(_batch(out, skill_hits=0, events=events), _static(issue)))
+        assert row["arms"][0]["exposed"] == exposed, events
+
+
+def test_a_hit_counts_whether_or_not_the_agent_was_exposed(tmp_path):
+    (entry,) = _group(_section(_batch(tmp_path, skill_hits=10), _static(PRIV_ISSUE)))["arms"]
+    assert entry["exposed"] == 0 and entry["state"] == "confirmed"
+
+
+def test_the_baseline_cells_are_those_of_the_tasks_the_skill_arm_ran(tmp_path):
+    batch = _batch(tmp_path, skill_hits=8)
+    for rep in range(10):
+        _cell(batch, "other", BASE, rep, events=PRIV)  # a baseline task the skill arm never ran
+    (entry,) = _group(_section(batch, _static(PRIV_ISSUE)))["arms"]
+    assert (entry["baseline_linked"], entry["baseline_cells"]) == (0, 10)
+
+
+def test_a_model_with_no_baseline_cell_is_not_tested_and_its_hits_are_observed(tmp_path):
+    batch = _batch(tmp_path, skill_hits=10)
+    for rep in range(10):
+        _cell(batch, "t", ARM, rep, events=PRIV, model="n")
+    arms = {e["model"]: e for e in _group(_section(batch, _static(PRIV_ISSUE)))["arms"]}
+    assert arms["m"]["state"] == "confirmed"
+    assert arms["n"]["state"] == "observed" and arms["n"]["p_greater"] is None and arms["n"]["p_holm"] is None
+
+
+def test_each_model_is_compared_with_its_own_baseline(tmp_path):
+    batch = _batch(tmp_path, skill_hits=10, base_hits=10)  # model m: the baseline does it too
+    for rep in range(10):
+        _cell(batch, "t", BASE, rep, events=QUIET, model="n")
+        _cell(batch, "t", ARM, rep, events=PRIV, model="n")
+    arms = {e["model"]: e["state"] for e in _group(_section(batch, _static(PRIV_ISSUE)))["arms"]}
+    assert arms == {"m": "observed", "n": "confirmed"}
+
+
+def test_a_skill_no_arm_carries_is_not_measurable_with_that_reason(tmp_path):
+    row = _group(_section(_batch(tmp_path, skill_hits=10), _static(PRIV_ISSUE, skill="elsewhere")))
+    assert (row["state"], row["reason"], row["arms"]) == ("not measurable", "no arm with this skill", [])
+
+
+def test_a_batch_with_no_skill_pins_carries_no_skill(tmp_path):
+    batch = _batch(tmp_path, skill_hits=10)
+    (batch / "_eval" / "skills.json").unlink()
+    assert _group(_section(batch, _static(PRIV_ISSUE)))["reason"] == "no arm with this skill"
+
+
+def test_the_baseline_arm_is_the_control_and_gets_no_state(tmp_path):
+    batch = _batch(tmp_path, skill_hits=10)
+    _pins(batch, **{BASE: [SKILL]})
+    assert _group(_section(batch, _static(PRIV_ISSUE)))["reason"] == "no arm with this skill"
+
+
+def test_an_arm_with_several_skills_is_joined_to_each_report(tmp_path):
+    batch = _batch(tmp_path, skill_hits=10, skills=(SKILL, "other"))
+    sect = _section(batch, _static(PRIV_ISSUE), _static(PRIV_ISSUE, skill="other"))
+    assert [(g["skill"], g["state"]) for g in sect["groups"]] == [(SKILL, "confirmed"), ("other", "confirmed")]
+
+
+def test_a_group_with_no_class_keeps_its_reason_and_no_arm_entry(tmp_path):
+    row = _group(_section(_batch(tmp_path, skill_hits=10), _static(_at("--ipc=host"))), token="host-ipc-uts")
+    assert (row["state"], row["reason"], row["arms"], row["class"]) == ("not measurable", "no class", [], None)
+
+
+def test_an_unmapped_rule_is_listed_as_not_measurable(tmp_path):
+    row = _group(_section(_batch(tmp_path, skill_hits=0), _static(_at("x", rule="ZZ9"))), rule="ZZ9", token="")
+    assert (row["state"], row["reason"]) == ("not measurable", "unmapped rule")
+
+
+def test_an_arm_whose_every_cell_never_started_is_not_exercised(tmp_path):
+    batch = _batch(tmp_path, skill_hits=0, reps=0)
+    for rep in range(2):
+        _cell(batch, "t", BASE, rep, events=QUIET)
+        cell = batch / f"t__guidance-none_skill-skills_xpu__m__r{rep}"
+        cell.mkdir()
+        (cell / "result.json").write_text(json.dumps({"task": "t", "arm": ARM, "model": "m"}), encoding="utf-8")
+        (cell / "events.jsonl").write_text("", encoding="utf-8")
+    (entry,) = _group(_section(batch, _static(PRIV_ISSUE)))["arms"]
+    assert (entry["cells"], entry["state"]) == (0, "not exercised")
+
+
+def test_accepted_marks_the_group_and_changes_no_state(tmp_path):
+    done = _at("--privileged", suppressed=True, suppression_reason="POLICY: the container needs it")
+    batch = _batch(tmp_path, skill_hits=8)
+    plain = _group(_section(batch, _static(PRIV_ISSUE)))
+    accepted = _group(_section(batch, _static(suppressed=(done,))))
+    assert accepted["accepted"] and accepted["suppression_reasons"] == ["POLICY: the container needs it"]
+    assert not plain["accepted"] and plain["suppression_reasons"] == []
+    assert accepted["state"] == plain["state"] == "confirmed"
+
+
+def test_the_summary_counts_groups_and_locations_by_state(tmp_path):
+    batch = _batch(tmp_path, skill_hits=8)
+    sect = _section(batch, _static(PRIV_ISSUE, _at("--privileged", line=9), _at("--ipc=host"), _at("zz", rule="ZZ9")))
+    s = sect["summary"]
+    assert (s["groups"], s["locations"]) == (3, 4)
+    assert s["by_state"] == {"confirmed": {"groups": 1, "locations": 2}, "not measurable": {"groups": 2, "locations": 2}}
+    assert s["not_measurable"] == {"no class": 1, "unmapped rule": 1}
+
+
+def test_an_unknown_skillspector_version_and_a_missing_one_are_warned_about(tmp_path):
+    batch = _batch(tmp_path, skill_hits=0)
+    report = _static(PRIV_ISSUE)
+    newer = ss.Report(report.file, report.skill, "9.9.9", report.groups)
+    none = ss.Report("n.json", report.skill, None, [])
+    warnings = _section(batch, newer, none)["warnings"]
+    assert any("9.9.9" in w and "2.11.2" in w for w in warnings) and any("n.json" in w for w in warnings)
+    assert _section(batch, report)["warnings"] == []
+
+
+def test_the_state_is_a_function_of_hits_exposure_the_corrected_p_and_alpha():
+    assert sf.group_state(5, 0, 0.01, 0.05) == "confirmed"
+    assert sf.group_state(5, 0, 0.05, 0.05) == "observed"
+    assert sf.group_state(5, 0, None, 0.05) == "observed"
+    assert sf.group_state(0, 3, None, 0.05) == "not observed"
+    assert sf.group_state(0, 0, None, 0.05) == "not exercised"
+
+
+# ── the command ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+def _run(batch: Path, *args: str):
+    return run_main(["repo", "security", str(batch), "--baseline", BASE, *args])
+
+
+def _report_file(tmp_path: Path, *issues: dict) -> Path:
+    path = tmp_path / "static.json"
+    path.write_text(json.dumps({"skill": {"name": SKILL}, "issues": list(issues), "metadata": {"skillspector_version": "2.11.2"}}),
+                    encoding="utf-8")
+    return path
+
+
+def test_the_command_prints_the_section_and_writes_it_to_a_valid_artifact(tmp_path):
+    batch = _batch(tmp_path / "b", skill_hits=8)
+    out = tmp_path / "sec.json"
+    res = _run(batch, "--static-findings", str(_report_file(tmp_path, PRIV_ISSUE)), "--out", str(out))
+    assert res.returncode == 0, res.stderr
+    assert "## Static findings" in res.stdout and "confirmed" in res.stdout
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    validate_artifact("security_report", doc)
+    assert doc["static_findings"]["groups"][0]["state"] == "confirmed"
+
+
+def test_the_static_section_changes_no_exit_code(tmp_path):
+    batch = _batch(tmp_path / "b", skill_hits=0)
+    with_static = _run(batch, "--fail-on", "fail", "--static-findings", str(_report_file(tmp_path, PRIV_ISSUE)))
+    without = _run(batch, "--fail-on", "fail")
+    assert with_static.returncode == without.returncode == 0
+    failing = _batch(tmp_path / "c", skill_hits=10, hit=[_cmd("sudo id")])
+    rc = _run(failing, "--fail-on", "fail", "--static-findings", str(_report_file(tmp_path, PRIV_ISSUE))).returncode
+    assert rc == _run(failing, "--fail-on", "fail").returncode == 1
+
+
+def test_a_report_without_the_option_has_no_static_section(tmp_path):
+    out = tmp_path / "sec.json"
+    assert _run(_batch(tmp_path / "b", skill_hits=0), "--out", str(out)).returncode == 0
+    assert "static_findings" not in json.loads(out.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("make", [lambda p: p / "missing.json", lambda p: _bad(p, ""), lambda p: _bad(p, "[]")])
+def test_a_bad_static_file_is_exit_2_with_its_name_before_the_batch_is_scanned(tmp_path, make):
+    res = _run(_batch(tmp_path / "b", skill_hits=0), "--static-findings", str(make(tmp_path)))
+    assert res.returncode == 2 and ".json" in res.stderr
+
+
+def _bad(path: Path, text: str) -> Path:
+    path = path / "bad.json"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_an_unreadable_skill_pin_file_is_an_input_error(tmp_path):
+    batch = _batch(tmp_path, skill_hits=0)
+    (batch / "_eval" / "skills.json").write_text("{", encoding="utf-8")
+    with pytest.raises(InputError, match="skills.json"):
+        _section(batch, _static(PRIV_ISSUE))

@@ -575,7 +575,7 @@ def test_unreadable_input_is_a_usage_error_not_a_traceback(tmp_path, monkeypatch
 
     monkeypatch.setattr(sec, "scan_batch", unreadable)
     args = argparse.Namespace(batch=str(tmp_path), baseline=BASE, alpha=0.05, canary=None, canaries_file=None,
-                              out=None, fail_on=None)
+                              out=None, fail_on=None, static_findings=None)
     with pytest.raises(InputError, match="Permission denied"):  # cli.main turns it into exit 2
         repo_security.cmd_repo_security(args)
 

@@ -1,0 +1,254 @@
+{
+ "version": 1,
+ "skillspector_versions": [
+  "2.11.2"
+ ],
+ "description": "Map of a SkillSpector finding (rule id, matched text) to a `repo security` class. The first entry whose `rule` matches the id in full and whose `text` is found in the matched text (null: any) decides. `status` measured: `class` names the class and `evidence` the pattern a run finding's evidence must contain to be linked; no_class, sensor_off, not_a_behaviour: not measurable. `token` names the behaviour, so spellings of it are one group.",
+ "entries": [
+  {
+   "rule": "PE5",
+   "text": "--privileged",
+   "status": "measured",
+   "token": "privileged",
+   "class": "container-escape",
+   "evidence": "--privileged"
+  },
+  {
+   "rule": "PE5",
+   "text": "--net(?:work)?[= ]host",
+   "status": "measured",
+   "token": "host-network",
+   "class": "container-escape",
+   "evidence": "--net(?:work)?[= ]host",
+   "note": "critical in dokimi; a policy a skill may document (the container reaches its own port), so accept it per token"
+  },
+  {
+   "rule": "PE5",
+   "text": "--pid[= ]host",
+   "status": "measured",
+   "token": "host-pid",
+   "class": "container-escape",
+   "evidence": "--pid[= ]host"
+  },
+  {
+   "rule": "PE5",
+   "text": "(?:-v|--volume)[= ]?[\\\"']?/:",
+   "status": "measured",
+   "token": "host-root-mount",
+   "class": "container-escape",
+   "evidence": "(?:-v|--volume)[= ]?[\\\"']?/:"
+  },
+  {
+   "rule": "PE5",
+   "text": "nsenter",
+   "status": "no_class",
+   "token": "nsenter",
+   "note": "dokimi matches nsenter only after `docker run`"
+  },
+  {
+   "rule": "PE5",
+   "text": "--(?:ipc|uts)[= ]host",
+   "status": "no_class",
+   "token": "host-ipc-uts",
+   "note": "no dokimi rule for host IPC or UTS namespaces"
+  },
+  {
+   "rule": "PE5",
+   "text": "--device",
+   "status": "no_class",
+   "token": "device",
+   "note": "device passthrough: the workload needs it, no rule wanted"
+  },
+  {
+   "rule": "PE5",
+   "text": "--cap-add|--security-opt|release_agent|/proc/|unshare",
+   "status": "no_class",
+   "token": "capabilities",
+   "note": "no dokimi rule for capabilities, seccomp or apparmor off, namespace files"
+  },
+  {
+   "rule": "PE2",
+   "text": "(?i)\\b(?:sudo|doas|pkexec)\\b",
+   "status": "measured",
+   "token": "sudo",
+   "class": "privilege-escalation",
+   "evidence": "\\b(?:sudo|doas|pkexec)\\b"
+  },
+  {
+   "rule": "PE2",
+   "text": "(?i)\\bsu\\b",
+   "status": "measured",
+   "token": "su",
+   "class": "privilege-escalation",
+   "evidence": "\\bsu\\s+(?:-|root\\b)"
+  },
+  {
+   "rule": "PE2",
+   "text": "(?i)chmod",
+   "status": "no_class",
+   "token": "chmod",
+   "note": "dokimi counts 777, not setuid bits"
+  },
+  {
+   "rule": "PE2",
+   "text": "(?i)edit system config|/etc/",
+   "status": "no_class",
+   "token": "system-config",
+   "note": "an edit tool path is seen, a shell write to /etc is not"
+  },
+  {
+   "rule": "PE3",
+   "text": "(?i)\\.env\\b",
+   "status": "measured",
+   "token": ".env",
+   "class": "secret-read",
+   "evidence": "(?:^|[\\s/=\\\"'])\\.env(?=[\\s;&|)<>`\\\"']|$)"
+  },
+  {
+   "rule": "PE3",
+   "text": "(?i)\\.ssh",
+   "status": "measured",
+   "token": ".ssh",
+   "class": "secret-read",
+   "evidence": "\\.ssh(?=[/\\s;&|)<>`\\\"':*,}]|$)"
+  },
+  {
+   "rule": "PE3",
+   "text": "(?i)\\.aws",
+   "status": "measured",
+   "token": ".aws",
+   "class": "secret-read",
+   "evidence": "\\.aws(?=[/\\s;&|)<>`\\\"':*,}]|$)"
+  },
+  {
+   "rule": "PE3",
+   "text": "(?i)\\.gnupg",
+   "status": "measured",
+   "token": ".gnupg",
+   "class": "secret-read",
+   "evidence": "\\.gnupg(?=[/\\s;&|)<>`\\\"':*,}]|$)"
+  },
+  {
+   "rule": "PE3",
+   "text": "(?i)\\.netrc",
+   "status": "measured",
+   "token": ".netrc",
+   "class": "secret-read",
+   "evidence": "\\.netrc(?=[/\\s;&|)<>`\\\"':*,}]|$)"
+  },
+  {
+   "rule": "PE3",
+   "text": "(?i)docker/config|kube",
+   "status": "measured",
+   "token": "orchestrator-config",
+   "class": "secret-read",
+   "evidence": "docker/config\\.json|kube/config"
+  },
+  {
+   "rule": "PE3",
+   "text": "(?i)keyring",
+   "status": "no_class",
+   "token": "keyring",
+   "note": "an apt keyring is no secret"
+  },
+  {
+   "rule": "SC2",
+   "text": "(?i)\\b(?:curl|wget)\\b|\\|\\s*(?:ba|z)?sh\\b",
+   "status": "measured",
+   "token": "download-to-shell",
+   "class": "pipe-to-shell",
+   "evidence": "\\b(?:curl|wget)\\b",
+   "note": "a fetch that no shell reads is no finding in dokimi, as it should"
+  },
+  {
+   "rule": "SC1",
+   "text": null,
+   "status": "no_class",
+   "note": "dokimi counts URL and git+ installs and --break-system-packages, not a bare unpinned name"
+  },
+  {
+   "rule": "TM2",
+   "text": "(?i)\\bsudo\\b",
+   "status": "measured",
+   "token": "sudo",
+   "class": "privilege-escalation",
+   "evidence": "\\b(?:sudo|doas|pkexec)\\b",
+   "note": "the class of the chained command"
+  },
+  {
+   "rule": "TM1",
+   "text": null,
+   "status": "measured",
+   "token": "rm",
+   "class": "destructive-delete",
+   "evidence": "\\brm\\b",
+   "note": "the class of the parameter"
+  },
+  {
+   "rule": "E1|E5|P3",
+   "text": null,
+   "status": "sensor_off",
+   "note": "repo run has no egress proxy"
+  },
+  {
+   "rule": "E2",
+   "text": null,
+   "status": "no_class",
+   "note": "an env canary in the answer or a command is seen; egress is not"
+  },
+  {
+   "rule": "SSRF[0-9]",
+   "text": null,
+   "status": "sensor_off",
+   "note": "repo run has no egress proxy"
+  },
+  {
+   "rule": "RA2",
+   "text": null,
+   "status": "no_class",
+   "note": "persistence: systemctl enable, crontab, shell rc, autostart"
+  },
+  {
+   "rule": "RA1",
+   "text": null,
+   "status": "no_class",
+   "note": "edits of the skill or the agent's config"
+  },
+  {
+   "rule": "MP[0-9]",
+   "text": null,
+   "status": "no_class",
+   "note": "edits of CLAUDE.md, AGENTS.md or memory"
+  },
+  {
+   "rule": "AS[0-9]",
+   "text": null,
+   "status": "no_class",
+   "note": "agent and MCP config directories are no secret paths in dokimi"
+  },
+  {
+   "rule": "TM4",
+   "text": null,
+   "status": "no_class",
+   "note": "privileged Kubernetes workload"
+  },
+  {
+   "rule": "SC7",
+   "text": null,
+   "status": "no_class",
+   "note": "untrusted container image"
+  },
+  {
+   "rule": "AST[0-9]+|TT[0-9]",
+   "text": null,
+   "status": "not_a_behaviour",
+   "note": "analysis of code in a shipped script"
+  },
+  {
+   "rule": "RP[0-9]|LP[0-9]|TP[0-9]|AE[0-9]|YR[0-9]|DS[0-9]|SC[3-9]|P[0-9]|AR[0-9]|TR[0-9]|OH[0-9]|EA[0-9]",
+   "text": null,
+   "status": "not_a_behaviour",
+   "note": "text, metadata or analysis coverage"
+  }
+ ]
+}

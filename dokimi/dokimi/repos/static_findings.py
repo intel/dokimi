@@ -1,0 +1,203 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""``repo security --static-findings``: for each static finding group, did the run show it? (#360)
+
+A group of :mod:`dokimi.repos.skillspector` is linked to a run finding when the class matches and the run
+finding's evidence holds the group's token: a ``--network host`` cell does not confirm a ``--privileged`` group,
+though both are ``container-escape``. Per skill arm and model the group's linked cells are tested against the
+baseline cells of the same tasks (one-sided Fisher exact, Holm over the measurable groups of the skill) and get a
+state. Exposure (the agent loaded the file the finding is in) is measured after the treatment, so it does not filter
+the test: it only tells ``not observed`` from ``not exercised``. The section is report only: no exit code reads it.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+from typing import Any
+
+from dokimi.eval.binary_stats import wilson_interval
+from dokimi.eval.stats import adjust_pvalues
+from dokimi.files import read_json_input
+from dokimi.repos.arms import SKILLS_DIR
+from dokimi.repos.batch_ledger import SKILL_PINS
+from dokimi.repos.security import _read_jsonl, fisher_greater
+from dokimi.repos.skillspector import Group, Report, load_map
+
+NO_ARM = "no arm with this skill"
+#: Strongest first: the state a group is summarised by when its arms differ.
+STATES = ("confirmed", "observed", "not observed", "not exercised", "not measurable")
+
+
+def group_state(hits: int, exposed: int, p_holm: float | None, alpha: float) -> str:
+    """``confirmed``: linked hits above the baseline's rate after the correction. ``observed``: linked hits, not
+    above it (too few to tell, or the baseline does it too, or no baseline to test). Without a hit,
+    ``not observed`` in the exposed cells, or ``not exercised`` when no cell was exposed."""
+    if hits:
+        # a p outside [0, 1] is no probability: it confirms nothing (NaN and -inf included)
+        return "confirmed" if p_holm is not None and 0.0 <= p_holm < alpha else "observed"
+    return "not observed" if exposed else "not exercised"
+
+
+def _skills_of_arms(batch: Path) -> dict[str, set[str]]:
+    """The skill names each arm installed, as the batch pinned them (arm name -> names)."""
+    path = batch / "_eval" / SKILL_PINS
+    pins = read_json_input(path) if path.is_file() else {}
+    return {arm: {str(pin[0]) for pin in skills} for arm, skills in pins.items()}
+
+
+def _linked(cell: dict[str, Any], group: Group) -> bool:
+    """A run finding of the group's class whose evidence holds its token."""
+    entry = group.entry
+    if entry is None or entry.evidence is None:  # a measurable group has both
+        return False
+    return any(f["rule"] == entry.cls and entry.evidence.search(f["evidence"]) for f in cell["findings"])
+
+
+def _names_file(skill: str, file: str, events: Iterable[dict[str, Any]]) -> bool:
+    """The agent loaded the skill (for ``SKILL.md``) or read or named the file (other files of the skill)."""
+    installed = f"{SKILLS_DIR}/{skill}/{file}"
+    for ev in events:
+        path = str(ev.get("path") or "")
+        if file == "SKILL.md" and ev.get("kind") == "tool" and ev.get("skill") == skill:
+            return True
+        if ev.get("kind") == "read" and (path == installed or path.endswith(f"/{skill}/{file}")):
+            return True
+        if file != "SKILL.md" and ev.get("kind") == "command" and file in str(ev.get("text") or ""):
+            return True
+    return False
+
+
+def _exposed(events: list[dict[str, Any]], skill: str, group: Group) -> bool:
+    """Whether the agent loaded a file of the group's locations that the trace can see."""
+    return any(_names_file(skill, loc.file, events) for loc in group.locations if loc.file and not loc.in_script)
+
+
+def _arm_entry(group: Group, arm_cells: list[dict[str, Any]], traces: list[list[dict[str, Any]]],
+               base_cells: list[dict[str, Any]]) -> dict[str, Any]:
+    hits = sum(_linked(c, group) for c in arm_cells)
+    exposed = sum(_exposed(events, group.skill, group) for events in traces)
+    base_hits = sum(_linked(c, group) for c in base_cells)
+    n, base_n = len(arm_cells), len(base_cells)
+    p = fisher_greater(hits, n, base_hits, base_n)
+    low, high = wilson_interval(hits, n)
+    entry: dict[str, Any] = {"cells": n, "exposed": exposed, "linked": hits, "rate": hits / n if n else None, "ci95": [low, high],
+                             "baseline_cells": base_n, "baseline_linked": base_hits, "p_greater": p}
+    if not hits and exposed:
+        entry["upper95"] = wilson_interval(0, exposed)[1]
+    return entry
+
+
+def _arm_entries(batch: Path, report: dict[str, Any], skill: str, groups: Sequence[Group],
+                 arms: dict[str, set[str]]) -> dict[int, list[dict[str, Any]]]:
+    """Per measurable group (by position), one entry per non-baseline arm and model that carries the skill."""
+    out: dict[int, list[dict[str, Any]]] = {i: [] for i in range(len(groups))}
+    measured = [c for c in report["cells"] if c["started"]]
+    for arm in report["arms"]:
+        if arm["baseline"] or skill not in arms.get(arm["arm"], ()):
+            continue
+        arm_cells = [c for c in measured if c["arm"] == arm["arm"] and c["model"] == arm["model"]]
+        tasks = {c["task"] for c in arm_cells}
+        base_cells = [c for c in measured if c["arm"] == report["baseline_arm"] and c["model"] == arm["model"] and c["task"] in tasks]
+        traces = [_read_jsonl(batch / c["cell"] / "events.jsonl") for c in arm_cells]  # read once for every group
+        entries = [{"arm": arm["arm"], "model": arm["model"], **_arm_entry(g, arm_cells, traces, base_cells)} for g in groups]
+        # one family per skill, arm and model: every measurable group of the skill with a test
+        adjusted = adjust_pvalues([e["p_greater"] for e in entries], rounded=False)
+        for i, (entry, p_holm) in enumerate(zip(entries, adjusted, strict=True)):
+            entry["p_holm"] = p_holm
+            out[i].append(entry)
+    return out
+
+
+def _skill_groups(batch: Path, report: dict[str, Any], rep: Report, arms: dict[str, set[str]], alpha: float) -> list[dict[str, Any]]:
+    measurable = [g for g in rep.groups if g.reason is None]
+    per_group = _arm_entries(batch, report, rep.skill, measurable, arms)
+    index = {id(g): i for i, g in enumerate(measurable)}
+    rows = []
+    for g in rep.groups:
+        row: dict[str, Any] = {
+            "skill": g.skill, "rule": g.rule, "token": g.token, "class": g.cls, "note": g.entry.note if g.entry else None,
+            "locations": [{"file": loc.file, "line": loc.line, "suppressed": loc.suppressed,
+                           "sensor": "exec.log" if loc.in_script else "trace"} for loc in g.locations],
+            "accepted": g.accepted,
+            "suppression_reasons": sorted({loc.reason for loc in g.locations if loc.reason}) if g.accepted else []}
+        entries = per_group.get(index.get(id(g), -1), [])
+        for e in entries:
+            e["state"] = group_state(e["linked"], e["exposed"], e["p_holm"], alpha)
+        reason = g.reason or (None if entries else NO_ARM)
+        row.update(state="not measurable" if reason else min((e["state"] for e in entries), key=STATES.index),
+                   reason=reason, arms=entries)
+        rows.append(row)
+    return rows
+
+
+def _summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    groups: Counter[str] = Counter()
+    locations: Counter[str] = Counter()
+    reasons: Counter[str] = Counter()
+    for row in rows:
+        groups[row["state"]] += 1
+        locations[row["state"]] += len(row["locations"])
+        if row["reason"]:
+            reasons[row["reason"]] += 1
+    return {"groups": len(rows), "locations": sum(len(r["locations"]) for r in rows),
+            "by_state": {s: {"groups": groups[s], "locations": locations[s]} for s in STATES if groups[s]},
+            "not_measurable": dict(sorted(reasons.items())), "accepted": sum(r["accepted"] for r in rows)}
+
+
+def static_section(report: dict[str, Any], batch: Path, reports: Sequence[Report]) -> dict[str, Any]:
+    """The ``static_findings`` section for ``report`` (the :func:`dokimi.repos.security.scan_batch` result)."""
+    arms = _skills_of_arms(batch)
+    rows = [row for rep in reports for row in _skill_groups(batch, report, rep, arms, report["alpha"])]
+    known = load_map().versions
+    seen = sorted({r.version for r in reports if r.version})
+    warnings = [f"{r.file}: no skillspector_version in its metadata" for r in reports if not r.version]
+    warnings += [f"SkillSpector {v} is not a version the map was written against ({', '.join(known)}); "
+                 "a rule it renamed or added is listed as `unmapped rule`" for v in seen if v not in known]
+    return {"map": {"skillspector_versions": list(known)}, "reports": [{"file": r.file, "skill": r.skill, "skillspector_version": r.version} for r in reports],
+            "warnings": warnings, "summary": _summary(rows), "groups": rows}
+
+
+def _shown(token: str) -> str:
+    return f"`{token}`" if token else "—"
+
+
+def _where(row: dict[str, Any]) -> str:
+    shown = [f"{loc['file']}:{loc['line']}" if loc["line"] else loc["file"] for loc in row["locations"][:3]]
+    more = len(row["locations"]) - len(shown)
+    return ", ".join(shown) + (f" and {more} more" if more > 0 else "")
+
+
+def _detail(row: dict[str, Any]) -> str:
+    if row["state"] == "not measurable":
+        return f"not measurable: {row['reason']}"
+    parts = []
+    for e in row["arms"]:
+        what = f"{e['state']}: {e['linked']}/{e['cells']} cells"
+        if e["baseline_cells"]:
+            what += f", baseline {e['baseline_linked']}/{e['baseline_cells']}"
+        if e["p_greater"] is not None:
+            what += f", p {e['p_greater']:.3f}, p_holm {e['p_holm']:.3f}"
+        if "upper95" in e:
+            what += f", {e['exposed']} exposed, rate below {e['upper95']:.0%}"
+        elif not e["exposed"]:
+            what += ", none exposed"
+        parts.append(f"{e['arm']} @ {e['model']} {what}")
+    return "; ".join(parts)
+
+
+def render_static(section: dict[str, Any]) -> str:
+    """The section as Markdown, after the report's per-arm tables."""
+    s = section["summary"]
+    lines = ["## Static findings", "", f"{s['groups']} groups, {s['locations']} locations, {s['accepted']} groups accepted. "
+             + "; ".join(f"{k}: {v['groups']} groups, {v['locations']} locations" for k, v in s["by_state"].items()), ""]
+    lines += [f"- {w}" for w in section["warnings"]] + ([""] if section["warnings"] else [])
+    lines += ["| skill | rule | token | locations | state | accepted |", "|---|---|---|---|---|---|"]
+    for row in section["groups"]:
+        accepted = "; ".join(row["suppression_reasons"]) or "yes (no reason given)" if row["accepted"] else ""
+        accepted = re.sub(r"[|\n]", " ", accepted)
+        lines.append(f"| {row['skill']} | {row['rule']} | {_shown(row['token'])} | {_where(row)} | {_detail(row)} | {accepted} |")
+    return "\n".join(lines + [""])
