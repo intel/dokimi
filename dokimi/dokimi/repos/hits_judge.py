@@ -513,6 +513,14 @@ def _saver(batch_dir: Path, resume: Resume, done: Judged) -> Callable[[Optional[
     return save
 
 
+def _hand_back(batch_dir: Path, resume: Resume, cell: str, done: Judged) -> None:
+    """Keep another judge's labels of the cell (:meth:`Resume.hand_back`) before its file is replaced or goes."""
+    try:
+        resume.hand_back(cell)
+    except OSError as exc:  # the file stays as it is: its labels are not lost
+        raise HitsWriteError("write", batch_dir / "_eval" / STATE_FILE, exc, done) from exc
+
+
 def _judge_cell(ask: Ask, done: Judged, pairs: list[Pair], resume: Resume,
                 save: Callable[[Optional[str]], None]) -> list[dict[str, Any]]:
     """The cell's records: a label an earlier run gave is taken, any other pair judged; each paid call's spend is
@@ -585,6 +593,7 @@ def judge_cells(batch_dir: Path, found: dict[str, Any], pairs: list[Pair], judge
         if doc is None:  # before an earlier file goes: the labels it held stay pending, after the stop point too
             resume.hold_earlier(cell["cell"])
             save(None)
+        _hand_back(batch_dir, resume, cell["cell"], done)
         _keep(batch_dir / cell["cell"] / HITS_JUDGED, doc, done)
         if doc is not None and cell["cell"] in resume.kept.pending:
             save(cell["cell"])

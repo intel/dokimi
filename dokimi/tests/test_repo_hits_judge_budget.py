@@ -141,6 +141,20 @@ def test_another_judge_neither_reuses_the_labels_nor_counts_the_spend(tmp_path, 
     assert (code, len(fake.requests), doc["data"]["reused"], doc["data"]["earlier_spent_usd"]) == (3, 3, 0, 0.0)
 
 
+def test_a_judge_run_again_after_another_takes_its_labels_back_with_no_call(tmp_path, capsys):
+    out = batch(tmp_path)
+    assert _run(capsys, judge(), str(out), "--judge", JUDGE)[0] == 0  # $1.60
+    assert _run(capsys, judge(), str(out), "--judge", "openai/gpt-5.1")[0] == 0  # replaces both cells' files
+    fake = judge()
+    code, doc = _run(capsys, fake, str(out), "--judge", JUDGE, "--max-usd", "1.6")  # the cap A has spent
+    assert (code, len(fake.requests), doc["data"]["reused"], doc["data"]["written"]) == (0, 0, 4, 2)
+    raw = load_artifact("repo_hits_judged", cell_dir(out, RAW) / HITS_JUDGED)
+    assert (raw["judge"]["provider"], [p["label"] for p in raw["pairs"]]) == ("anthropic", ["same point", "unrelated"])
+    fake = judge()  # and the other judge's labels, replaced now, are kept for it the same way
+    assert _run(capsys, fake, str(out), "--judge", "openai/gpt-5.1")[0] == 0
+    assert len(fake.requests) == 0
+
+
 def test_earlier_calls_with_no_known_price_stop_a_capped_rerun_before_any_call(tmp_path, capsys):
     out = batch(tmp_path)
     assert _run(capsys, judge(None), str(out), "--judge", JUDGE, "--max-usd", "1")[0] == 3  # one unpriced call

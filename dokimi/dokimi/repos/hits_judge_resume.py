@@ -108,16 +108,35 @@ def save_kept(batch_dir: Path, judge: tuple[str, str], kept: Kept) -> None:
     batch_ledger.write_json(path, {"judges": judges})
 
 
-def _written(path: Path, judge: tuple[str, str]) -> list[Any]:
-    """The pair records of a cell's ``hits_judged.json`` by ``judge``; none when it cannot be read or is another's."""
+def _cell_file(path: Path) -> tuple[Optional[tuple[str, str]], list[Any]]:
+    """The judge that wrote a cell's ``hits_judged.json`` and its pair records; none when it cannot be read."""
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
-        return []
-    if not isinstance(doc, dict) or doc.get("judge") != {"provider": judge[0], "model": judge[1]}:
-        return []
+        return None, []
+    judge = doc.get("judge") if isinstance(doc, dict) else None
+    if not isinstance(judge, dict) or not isinstance(judge.get("provider"), str) or not isinstance(
+            judge.get("model"), str):
+        return None, []
     pairs = doc.get("pairs")
-    return pairs if isinstance(pairs, list) else []
+    return (judge["provider"], judge["model"]), pairs if isinstance(pairs, list) else []
+
+
+def _written(path: Path, judge: tuple[str, str]) -> list[Any]:
+    """The pair records of a cell's ``hits_judged.json`` by ``judge``; none when it cannot be read or is another's."""
+    writer, pairs = _cell_file(path)
+    return pairs if writer == judge else []
+
+
+def _reusable(record: Any) -> bool:
+    return (isinstance(record, dict) and isinstance(record.get("prompt_sha256"), str)
+            and record.get("label") in LABELS and isinstance(record.get("reason"), str))
+
+
+def _held(held: list[dict[str, Any]], records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``held`` and the ``records`` of the prompts it has none for."""
+    shas = {r.get("prompt_sha256") for r in held}
+    return held + [r for r in records if r.get("prompt_sha256") not in shas]
 
 
 def earlier_labels(batch_dir: Path, cells: list[str], judge: tuple[str, str],
@@ -128,8 +147,7 @@ def earlier_labels(batch_dir: Path, cells: list[str], judge: tuple[str, str],
     found: dict[tuple[str, str], dict[str, Any]] = {}
     for cell in cells:
         for record in [*_written(batch_dir / cell / HITS_JUDGED, judge), *kept.pending.get(cell, [])]:
-            if (isinstance(record, dict) and isinstance(record.get("prompt_sha256"), str)
-                    and record.get("label") in LABELS and isinstance(record.get("reason"), str)):
+            if _reusable(record):
                 found[(cell, record["prompt_sha256"])] = record
     return found
 
@@ -161,8 +179,22 @@ class Resume:
     def hold_earlier(self, cell: str) -> None:
         """Hold every label an earlier run left for the cell, also of the pairs after a stop, before its file goes."""
         held = self.kept.pending.setdefault(cell, [])
-        shas = {r.get("prompt_sha256") for r in held}
-        held += [record for (c, sha), record in self.earlier.items() if c == cell and sha not in shas]
+        held[:] = _held(held, [record for (c, _), record in self.earlier.items() if c == cell])
+
+    def hand_back(self, cell: str) -> None:
+        """Before the cell's file is replaced or removed: the labels another judge left in it go to that judge's
+        pending records, so a later run of that judge takes them with no call (a switch A, B, A pays for none
+        again). An entry of that judge that cannot be read is left as it is: its spend counts more than labels."""
+        writer, pairs = _cell_file(self.batch_dir / cell / HITS_JUDGED)
+        records = [r for r in pairs if _reusable(r)]
+        if writer is None or writer == self.judge or not records:
+            return
+        try:
+            other = read_kept(self.batch_dir, writer, capped=True)
+        except InputError:
+            return
+        other.pending[cell] = _held(other.pending.get(cell, []), records)
+        save_kept(self.batch_dir, writer, other)
 
     def save(self, spent_usd: float, calls: int, unpriced: int, written: Optional[str] = None) -> None:
         """Save the totals with this run's spend; ``written`` is a cell whose file now holds its records."""

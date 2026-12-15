@@ -2980,7 +2980,8 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   `prompt_sha256`, instead of a new call (`reused`, under `data`; a pair left
   unjudged, or whose full text changed since, is asked again); the labels of a
   cell whose file is not written yet are kept in `<batch>/_eval/hits_judge.json`
-  after each paid call. Before its first call, a run that judges (not `--dry-run`)
+  after each paid call, as are another judge's labels of a cell before its
+  file is replaced, so that judge run again takes them back. Before its first call, a run that judges (not `--dry-run`)
   removes the `hits_judged.json` an earlier run left in every other finished
   cell of the batch, one regraded since into a grader failure, a grade
   without `matches` that is not a parse error, or another grader, and a line names those cells
