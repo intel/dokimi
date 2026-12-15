@@ -442,6 +442,15 @@ def test_explore_run_refuses_a_task_named_as_a_file_of_the_run(explore_root, cwd
     assert not (cwd / "out").exists()
 
 
+def test_explore_run_refuses_a_task_whose_path_starts_with_a_file_of_the_run(explore_root, cwd, monkeypatch):
+    """A command arm writes `out/<id>/<arm>`: the id `run.json/child` would put a directory where run.json is."""
+    (explore_root / "bad.yaml").write_text(EXPLORE_TASK.format(id="run.json/child"), encoding="utf-8")
+    with refusal() as out:
+        _explore_run(monkeypatch, "--arm", "command:true", "--out-dir", "out")
+    assert out.code == 2 and "task run.json/child: its directory in run directory out" in out.err
+    assert not (cwd / "out").exists()
+
+
 def test_explore_run_refuses_a_task_named_twice_before_any_arm(explore_root, cwd, monkeypatch):
     """A plan's cell ids are unique: `--tasks find-a,find-a` would plan one cell twice."""
     with refusal() as out:
