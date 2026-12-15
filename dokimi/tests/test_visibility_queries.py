@@ -118,7 +118,7 @@ def test_import_generate_and_review_keep_the_holdout_out_of_generation(tmp_path,
                     usage_draft=dict(environment='Linux', observable_result='A JSON record',
                                      verifier_checks=['Check key'], invalid_solution='Return YAML'))
 
-    def invoke(prompt):
+    def invoke(prompt, **_):
         if prompt.startswith('Draft'):
             assert json.dumps({top: 1}) in prompt
             assert all(intent['problem'] not in prompt for intent in holdout['intents'])

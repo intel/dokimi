@@ -15,6 +15,7 @@ from dokimi.files import InputError
 from dokimi import process, visibility
 from dokimi.cli import build_parser
 from dokimi.commands import visibility as command
+from dokimi.metrics.usage import UsageRecord
 
 
 def test_generate_reads_commit_and_validates_drafts(tmp_path, monkeypatch, capsys):
@@ -41,10 +42,10 @@ def test_generate_reads_commit_and_validates_drafts(tmp_path, monkeypatch, capsy
 
     drafts = [scenario]
 
-    def invoke(prompt):
+    def invoke(prompt, **_):
         assert 'CPU clustering example' in prompt
         assert 'Uncommitted change' not in prompt
-        return SimpleNamespace(content=json.dumps(drafts))
+        return SimpleNamespace(content=json.dumps(drafts), usage=UsageRecord(cost_usd=0.013))
 
     monkeypatch.setattr(command, 'get_llm', lambda *args: SimpleNamespace(invoke=invoke))
     output = tmp_path / 'scenarios.json'
@@ -61,11 +62,15 @@ def test_generate_reads_commit_and_validates_drafts(tmp_path, monkeypatch, capsy
         dict(path='details.rst', line=1, kind='example', target='examples/oneapi/cpp/cluster.cpp'),
     ]
     args.json = True
+    args.func(args)
+    cost = json.loads(capsys.readouterr().out)['cost']
+    assert (cost['calls'], cost['spent_usd'], cost['priced']) == (1, 0.013, True)
     scenario.pop('usage_draft')
     with pytest.raises(SystemExit) as exc:
         args.func(args)
     failed = json.loads(capsys.readouterr().out)
     assert exc.value.code == 1 and failed['status'] == 'failed'
+    assert failed['cost'] == cost
     assert 'require evidence_refs and usage_draft' in failed['reason']
     assert json.loads(output.read_text()) == data
 
@@ -91,9 +96,19 @@ def test_generate_reads_commit_and_validates_drafts(tmp_path, monkeypatch, capsy
     assert json.loads(output.read_text()) == data
     args.alias = []
 
+    drafts[:] = [valid_draft]
+    args.output = tmp_path
+    with pytest.raises(InputError):
+        args.func(args)
+    failure = json.loads(capsys.readouterr().out)
+    assert failure['error']['code'] == 'input' and failure['cost'] == cost
+    args.output = output
+
     args.evidence_only = True
     args.func(args)
     assert json.loads(output.read_text())['scenarios'] == []
+    free = json.loads(capsys.readouterr().out)['cost']
+    assert (free['calls'], free['spent_usd'], free['priced']) == (0, 0, None)
 
 
 @pytest.mark.parametrize(('field', 'value', 'message'), [
@@ -114,6 +129,7 @@ def test_rejects_invalid_scenarios(field, value, message):
 
 def test_run_compares_recall_and_search_and_saves_partial_results(tmp_path, monkeypatch, capsys):
     from dokimi.artifacts import save_artifact
+    from dokimi.scorecard import web
 
     scenario = dict(role='Analyst', discovery_prompt='Which library runs on CPU?',
                     negative_control='Which library runs on CUDA?',
@@ -124,13 +140,14 @@ def test_run_compares_recall_and_search_and_saves_partial_results(tmp_path, monk
                   commit='a' * 40, scenarios=[scenario], edges=[],
                   evidence=[dict(path='README.md', start_line=1, end_line=1, text='CPU support')]), source)
 
-    def invoke(prompt):
+    def invoke(prompt, **_):
         assert 'demo/lib' not in prompt
         if prompt.startswith('Turn the user question'):
-            return SimpleNamespace(content='cluster CUDA' if 'CUDA' in prompt else 'cluster CPU')
+            return SimpleNamespace(content='cluster CUDA' if 'CUDA' in prompt else 'cluster CPU',
+                                   usage=UsageRecord(cost_usd=0.002))
         question = json.loads(prompt.split('\n', 1)[1])
         if question['search_candidates'] is None:
-            return SimpleNamespace(content='[]')
+            return SimpleNamespace(content='[]', usage=UsageRecord(cost_usd=0.01, replayed=True))
         answer = [dict(name='Demo Library', rationale='It supports CPU', sources=['https://example.test'])]
         return SimpleNamespace(content=json.dumps(answer))
 
@@ -171,6 +188,21 @@ def test_run_compares_recall_and_search_and_saves_partial_results(tmp_path, monk
     assert failed['error_stage'] == 'search' and 'retrieval_rank' not in failed
     assert 'retrieved on 1/1' in capsys.readouterr().out
 
+    def web_search(prompt, **_):
+        if 'CUDA' in prompt:
+            return web.WebAnswer('INCONCLUSIVE', 'missing credentials', calls=0)
+        return web.WebAnswer('COMPLETE', answer='[]', calls=1)
+
+    monkeypatch.setattr(web, 'responses_search', web_search)
+    args.web_route = 'https://example.test/responses'
+    args.json = True
+    with pytest.raises(SystemExit, match='1'):
+        args.func(args)
+    envelope = json.loads(capsys.readouterr().out)
+    assert envelope['status'] == 'partial'
+    cost = envelope['cost']
+    assert (cost['calls'], cost['spent_usd'], cost['priced']) == (6, 0.004, False)
+
 
 @pytest.mark.parametrize('raw', ['{}', '[{}]', '[{"name": "", "rationale": "CPU", "sources": []}]',
                                   '[{"name": "Tool", "rationale": "CPU", "sources": ["invalid"]}]'])
@@ -179,7 +211,20 @@ def test_recommendation_parser_rejects_invalid_replies(raw):
         visibility._parse_recommendations(raw)
 
 
-def test_usage_resolves_links_and_runs_external_tasks(tmp_path, monkeypatch):
+def test_discovery_does_not_count_a_local_credential_failure(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv('OPENAI_API_KEY', f'file:{tmp_path / "missing-key"}')
+    scenarios = Path(__file__).parent / 'fixtures' / 'artifacts' / 'visibility_scenarios.v1.json'
+    args = build_parser().parse_args(['visibility', 'run', str(scenarios), '--model', 'openai/gpt-4o',
+                                      '--out', str(tmp_path / 'output.json'), '--json'])
+    with pytest.raises(SystemExit, match='1'):
+        args.func(args)
+    envelope = json.loads(capsys.readouterr().out)
+    assert envelope['cost'] == dict(spent_usd=0, cap_usd=None, remaining_usd=None,
+                                    estimate_kind=None, calls=0, priced=None)
+    assert all('Cannot read API key' in row['error'] for row in envelope['data']['results'])
+
+
+def test_usage_resolves_links_and_runs_external_tasks(tmp_path, monkeypatch, capsys):
     from dokimi.artifacts import save_artifact
 
     root = tmp_path / 'tasks'
@@ -204,10 +249,13 @@ def test_usage_resolves_links_and_runs_external_tasks(tmp_path, monkeypatch):
     output = tmp_path / 'usage.json'
     args = build_parser().parse_args(['visibility', 'usage', str(source), '--tasks-root', str(root),
                                       '--harness', 'codex', '--phase', 'clean-install', '--out', str(output), '--dry-run',
-                                      '--reps', '2'])
+                                      '--reps', '2', '--json'])
     monkeypatch.chdir(tmp_path)
     (tmp_path / task.name).mkdir()  # The current directory must not override the explicit root.
     args.func(args)
+    cost = json.loads(capsys.readouterr().out)['cost']
+    assert (cost['calls'], cost['spent_usd'], cost['priced']) == (0, 0, None)
+    args.json = False
     data = json.loads(output.read_text())
     assert data['visibility']['phase'] == 'clean-install'
     assert data['visibility']['scenario_tasks'] == {
@@ -236,6 +284,31 @@ def test_usage_resolves_links_and_runs_external_tasks(tmp_path, monkeypatch):
     failed = json.loads(output.read_text())
     assert failed['summary']['per_harness']['codex']['errored'] == 2
     assert failed['summary']['per_harness']['codex']['scored'] == 0
+
+    args.json = True
+    capsys.readouterr()
+    data['results'][0]['metrics']['cost_usd'] = 0.025
+    data['results'][1]['metrics']['solver_started'] = False
+    with pytest.raises(SystemExit, match='1'):
+        args.func(args)
+    cost = json.loads(capsys.readouterr().out)['cost']
+    assert (cost['calls'], cost['spent_usd'], cost['priced']) == (1, 0.025, True)
+    data['results'][0]['metrics'].pop('cost_usd')
+    data['results'][0]['metrics']['cost_coverage'] = dict(
+        source='claude_code', scope='steps', status='partial', known_subtotal_usd=0.015)
+    with pytest.raises(SystemExit, match='1'):
+        args.func(args)
+    cost = json.loads(capsys.readouterr().out)['cost']
+    assert (cost['calls'], cost['spent_usd'], cost['priced']) == (1, 0.015, False)
+    for row in data['results']:
+        row['harness'] = 'docker-oracle'
+    with pytest.raises(SystemExit, match='1'):
+        args.func(args)
+    free = json.loads(capsys.readouterr().out)['cost']
+    assert (free['calls'], free['spent_usd'], free['priced']) == (0, 0, None)
+    for row in data['results']:
+        row['harness'] = 'codex'
+    args.json = False
 
     addon = tmp_path / 'addon.md'
     addon.write_text('Install the missing dependency.\n')
@@ -341,7 +414,7 @@ def test_documents_without_git_generate_review_and_recall(tmp_path, monkeypatch,
     judge = dict(intent_id='lookup', realistic=True, grounded=True, valid_control=True,
                  measurable_usage=True, reason='The product supports a lookup from known IDs.')
 
-    def invoke(prompt):
+    def invoke(prompt, **_):
         if prompt.startswith('Draft'):
             assert '{"Object retrieval": 1}' in prompt
             return SimpleNamespace(content=json.dumps([scenario]))
@@ -414,7 +487,7 @@ def test_documents_without_git_generate_review_and_recall(tmp_path, monkeypatch,
     (None, 0, 0, 0, 0, 1),
 ])
 def test_review_uses_second_judge_for_confirmed_coverage(
-    second_verdict, question_disputes, usage_disputes, coverage, usage, errors, tmp_path, monkeypatch,
+    second_verdict, question_disputes, usage_disputes, coverage, usage, errors, tmp_path, monkeypatch, capsys,
 ):
     from dokimi.artifacts import save_artifact
 
@@ -430,14 +503,14 @@ def test_review_uses_second_judge_for_confirmed_coverage(
     def get_model(provider, model):
         assert provider == 'amazon-bedrock'
 
-        def invoke(prompt):
+        def invoke(prompt, **_):
             prompts.append(prompt)
             if model == 'claude-opus-5-5':
                 if second_verdict is None:
                     raise RuntimeError('Second judge unavailable')
-                return SimpleNamespace(content=json.dumps(verdict | second_verdict))
+                return SimpleNamespace(content=json.dumps(verdict | second_verdict), usage=None)
             assert model == 'claude-sonnet-5-5'
-            return SimpleNamespace(content=json.dumps(verdict))
+            return SimpleNamespace(content=json.dumps(verdict), usage=UsageRecord(cost_usd=0.008))
 
         return SimpleNamespace(invoke=invoke)
 
@@ -452,6 +525,8 @@ def test_review_uses_second_judge_for_confirmed_coverage(
     else:
         args.func(args)
     saved = json.loads(output.read_text())
+    cost = json.loads(capsys.readouterr().out)['cost']
+    assert (cost['calls'], cost['spent_usd'], cost['priced']) == (1 if errors else 2, 0.008, bool(errors))
     assert len(prompts) == 2 and prompts[0] == prompts[1]
     assert saved['second_judge'] == {'model': 'claude-opus-5-5', 'provider': 'amazon-bedrock'}
     summary = saved['summary']

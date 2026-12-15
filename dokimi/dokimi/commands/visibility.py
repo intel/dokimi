@@ -18,26 +18,48 @@ from typing import TYPE_CHECKING, Any, Callable, Iterable
 from dokimi import cli_flags, cli_output, visibility
 from dokimi.artifacts import load_artifact, save_artifact, stamp, validate_artifact
 from dokimi.cli_model_ref import add_model_flag
+from dokimi.commands._output import task_run_cost
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
-from dokimi.llm import CALLER_CHOICES, Invoker, LLM, resolve_model
+from dokimi.llm import CALLER_CHOICES, ChatModel, ChatResponse, Invoker, LLM, resolve_model
+from dokimi.spend import Spend
 
 
 if TYPE_CHECKING:
     from dokimi.harnesses.tasks import TaskSpec
+    from dokimi.scorecard.web import WebAnswer
 
 
 _QUERY_FAMILIES = 'query-families.json'
 _HOLDOUT_INTENTS = 'holdout-intents.json'
 
 
-def _publish(args: argparse.Namespace, payload: Any, *, failed: bool = False) -> None:
-    cli_output.emit_leaf(args.cli_kind, payload, status='partial' if failed else 'complete')
+def _publish(args: argparse.Namespace, payload: Any, *, failed: bool = False,
+             cost: dict[str, Any] | None = None) -> None:
+    cli_output.emit_leaf(args.cli_kind, payload, status='partial' if failed else 'complete', cost=cost)
+
+
+def _publish_paid_failure(args: argparse.Namespace, exc: Exception, cost: dict[str, Any]) -> None:
+    if args.json and cost['calls']:
+        cli_output.emit(cli_output.write_failure_document(
+            args.cli_kind, exc, cost, help_argv=cli_output.input_help_argv(args)))
 
 
 def get_llm(provider: str, model: str) -> Invoker:
     return Invoker(LLM(model, provider=provider))
+
+
+class _MeteredModel:
+    """Record model usage before its caller parses the reply."""
+
+    def __init__(self, model: ChatModel, spend: Spend):
+        self.model, self.spend = model, spend
+
+    def invoke(self, prompt: str, draw: int = 0, cache_if: Callable[[str], bool] | None = None) -> ChatResponse:
+        reply = self.model.invoke(prompt, draw=draw, cache_if=cache_if)
+        self.spend.add_call(getattr(reply, 'usage', None))
+        return reply
 
 
 def _collect(args: argparse.Namespace) -> dict[str, Any]:
@@ -101,10 +123,10 @@ def _generation_families(args: argparse.Namespace) -> tuple[list[str], str | Non
 
 
 def _generate_drafts(args: argparse.Namespace, data: dict[str, Any], aliases: list[str],
-                     quotas: dict[str, int]) -> None:
+                     quotas: dict[str, int], spend: Spend) -> None:
     evidence = {key: data[key] for key in ('evidence', 'edges')}
     prompt = visibility.prompt(args.product, aliases, args.count, evidence, quotas=quotas)
-    response = get_llm(args.provider, args.model).invoke(prompt)
+    response = _MeteredModel(get_llm(args.provider, args.model), spend).invoke(prompt)
     data.update(prompt_chars=len(prompt), model=args.model, provider=args.provider)
     paths = {entry['path'] for entry in data['evidence']}
     try:
@@ -119,13 +141,15 @@ def _generate_drafts(args: argparse.Namespace, data: dict[str, Any], aliases: li
     except ValueError as exc:
         reason = f'Invalid model-generated scenarios: {exc}'
         if args.json:
-            cli_output.emit_leaf(args.cli_kind, None, status='failed', reason=reason)
+            cli_output.emit_leaf(args.cli_kind, None, status='failed', reason=reason,
+                                 cost=cli_output.cost_from_spend(spend))
         else:
             print(reason, file=sys.stderr)
         raise SystemExit(EXIT_FAILURE) from exc
 
 
 def generate(args: argparse.Namespace) -> None:
+    spend = Spend()
     try:
         if not args.product.strip():
             raise ValueError('Product name is required')
@@ -144,18 +168,21 @@ def generate(args: argparse.Namespace) -> None:
         if family_digest is not None:
             data['query_families_sha256'] = family_digest
         if not args.evidence_only:
-            _generate_drafts(args, data, aliases, quotas)
+            _generate_drafts(args, data, aliases, quotas, spend)
         saved = save_artifact('visibility_scenarios', data, args.output)
     except (OSError, ValueError) as exc:
-        raise InputError(str(exc)) from exc
+        error = InputError(str(exc))
+        _publish_paid_failure(args, error, cli_output.cost_from_spend(spend))
+        raise error from exc
 
     if args.json:
-        _publish(args, saved)
+        _publish(args, saved, cost=cli_output.cost_from_spend(spend))
 
 
 def run(args: argparse.Namespace) -> None:
     from dokimi.scorecard.web import check_route, public_url, responses_search
 
+    spend = Spend()
     try:
         if args.limit > 100:
             raise ValueError('Search limit cannot exceed 100')
@@ -165,12 +192,13 @@ def run(args: argparse.Namespace) -> None:
         web = None
         if args.web_route:
             check_route(args.web_route)
-            web = partial(responses_search, model=args.model,
-                          endpoint=args.web_route, key_env=args.web_key_env)
+            search = partial(responses_search, model=args.model, endpoint=args.web_route, key_env=args.web_key_env)
+            web = partial(_metered_web_search, search, spend)
         target_urls = tuple(url.rstrip('/') for url in args.target_url)
         if target_urls and (not web or any(public_url(url) != url for url in target_urls)):
             raise ValueError('--target-url requires --web-route and public HTTP(S) URL prefixes')
-        rows = visibility.run_discovery(bundle, args.target_repository, get_llm(args.provider, args.model),
+        model = _MeteredModel(get_llm(args.provider, args.model), spend)
+        rows = visibility.run_discovery(bundle, args.target_repository, model,
                                         args.limit, web=web, target_urls=target_urls)
         saved = save_artifact('visibility_discovery', dict(
             product=bundle['product'], **visibility.source_identity(bundle), aliases=bundle['aliases'],
@@ -180,16 +208,25 @@ def run(args: argparse.Namespace) -> None:
             limit=args.limit, results=rows,
         ), args.output)
     except (OSError, ValueError) as exc:
-        raise InputError(str(exc)) from exc
+        error = InputError(str(exc))
+        _publish_paid_failure(args, error, cli_output.cost_from_spend(spend))
+        raise error from exc
     errors = sum('error' in row for row in rows)
     if args.json:
-        _publish(args, saved, failed=bool(errors))
+        _publish(args, saved, failed=bool(errors), cost=cli_output.cost_from_spend(spend))
         if errors:
             raise SystemExit(EXIT_FAILURE)
         return
     _print_discovery(args, rows)
     if errors:
         raise SystemExit(f'{errors} trial(s) failed. Partial results saved to {args.output}')
+
+
+def _metered_web_search(search: Callable[[str], WebAnswer], spend: Spend, prompt: str) -> WebAnswer:
+    answer = search(prompt)
+    for _ in range(answer.calls):
+        spend.add_call(None)
+    return answer
 
 
 def _print_discovery(args: argparse.Namespace, rows: list[dict[str, Any]]) -> None:
@@ -267,6 +304,7 @@ def usage(args: argparse.Namespace) -> None:
     from dokimi.harnesses.task_identity import shared_task_digest
     from dokimi.report.task_runs_report import render_task_runs_report
 
+    cost = cli_output.cost_of()
     try:
         report = args.output.with_suffix('.md') if args.output.suffix != '.md' else args.output.with_suffix('.report.md')
         if args.scenarios.resolve() in {args.output.resolve(), report.resolve()}:
@@ -290,14 +328,17 @@ def usage(args: argparse.Namespace) -> None:
         ).run()
         if not args.dry_run:
             _record_verifier_results(output)
+            cost = task_run_cost(output, command_template=None)
         output['visibility'] = context
         saved = save_artifact('task_runs', output, args.output)
         report.write_text(render_task_runs_report(output), encoding='utf-8', errors='replace')
     except (OSError, ValueError, PreflightError) as exc:
-        raise InputError(str(exc)) from exc
+        error = InputError(str(exc))
+        _publish_paid_failure(args, error, cost)
+        raise error from exc
     failed = any(is_errored(row) for row in output['results'])
     if args.json:
-        _publish(args, saved, failed=failed)
+        _publish(args, saved, failed=failed, cost=cost)
     else:
         _print_usage(args, output, len(links))
     if failed:
@@ -332,34 +373,38 @@ def report(args: argparse.Namespace) -> None:
         print(f'Saved visibility report to {args.output}')
 
 
-def _second_judge(args: argparse.Namespace) -> Invoker | None:
+def _second_judge(args: argparse.Namespace, spend: Spend) -> ChatModel | None:
     if args.second_model is None:
         return None
     if resolve_model(args.model, args.provider) == resolve_model(args.second_model, args.second_provider):
         raise ValueError('Use different model routes for --model and --judge')
-    return get_llm(args.second_provider, args.second_model)
+    return _MeteredModel(get_llm(args.second_provider, args.second_model), spend)
 
 
 def review(args: argparse.Namespace) -> None:
     from dokimi.visibility_review import review_scenarios
 
+    spend = Spend()
     try:
         if args.output.resolve() in {args.scenarios.resolve(), args.intents.resolve()}:
             raise ValueError('Review output must differ from its inputs')
         bundle = load_artifact('visibility_scenarios', args.scenarios)
         reference = load_artifact('visibility_intents', args.intents)
-        second = _second_judge(args)
-        output = review_scenarios(bundle, reference, get_llm(args.provider, args.model), second=second)
+        second = _second_judge(args, spend)
+        model = _MeteredModel(get_llm(args.provider, args.model), spend)
+        output = review_scenarios(bundle, reference, model, second=second)
         if second is not None:
             output['second_judge'] = dict(model=args.second_model, provider=args.second_provider)
         output.update(model=args.model, provider=args.provider,
                       reference_sha256=hashlib.sha256(args.intents.read_bytes()).hexdigest())
         saved = save_artifact('visibility_review', output, args.output)
     except (OSError, ValueError) as exc:
-        raise InputError(str(exc)) from exc
+        error = InputError(str(exc))
+        _publish_paid_failure(args, error, cli_output.cost_from_spend(spend))
+        raise error from exc
     summary = output['summary']
     if args.json:
-        _publish(args, saved, failed=bool(summary['errors']))
+        _publish(args, saved, failed=bool(summary['errors']), cost=cli_output.cost_from_spend(spend))
     else:
         print(f"{summary['question_pass']}/{summary['reviewed']} reviewed questions passed, "
               f"intent coverage {summary['coverage']:.0%}. Saved {args.output}")

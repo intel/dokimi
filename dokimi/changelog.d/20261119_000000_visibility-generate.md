@@ -8,3 +8,4 @@
 - Measure discovery from model recall and optional GitHub or web search, with retrieval and recommendation ranks.
 - Link scenarios to executable user tasks, qualify verifiers with oracle and negative solutions, and join discovery and usage results in a Markdown report.
 - Compare usage across instruction variants and install phases, with optional verifier stage markers.
+- Report model call counts, known spend, and unpriced calls in visibility JSON output.
