@@ -54,8 +54,7 @@ def run_config_from_args(args: argparse.Namespace, **overrides) -> ArmsRunConfig
 
     values = {f.name: getattr(args, f.name) for f in fields(ArmsRunConfig) if hasattr(args, f.name)}
     values.update(overrides)
-    if "top_k" in values:
-        values["top_k"] = resolve_top_k(values["top_k"])  # the flag, else the config, else the default (#1969)
+    values["top_k"] = resolve_top_k(values["top_k"])  # the flag, else the config, else the default (#1969)
     return ArmsRunConfig(**values)
 
 
