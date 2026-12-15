@@ -85,6 +85,12 @@ def test_generate_reads_commit_and_validates_drafts(tmp_path, monkeypatch, capsy
     assert 'scenario_id' in failed['reason']
     assert json.loads(output.read_text()) == data
 
+    args.alias = ['']
+    with pytest.raises(InputError, match='aliases must be nonempty'):
+        args.func(args)
+    assert json.loads(output.read_text()) == data
+    args.alias = []
+
     args.evidence_only = True
     args.func(args)
     assert json.loads(output.read_text())['scenarios'] == []
