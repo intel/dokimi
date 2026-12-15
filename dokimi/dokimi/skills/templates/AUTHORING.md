@@ -61,18 +61,12 @@ The answer-text-only note under `lossy` describes the import mode. Investigate a
 
 ## Compare answers
 
-Ask the owner to approve the data sent, model routes, and budget before the paid run. Set `PRODUCT` to the product label and `ANSWER_MODEL` to a configured `provider/model` route. Choose an independent judge and set `JUDGE_PROVIDER` and `JUDGE_MODEL` to its provider and model ID. Start with a small pilot. For each case, budget for two answers, two general scores and four judge calls per expectation across both arms, plus preflight and retries. These commands have no spending cap. Estimate cost from the provider rates and check actual usage before extending the run.
+Ask the owner to approve the data sent, model routes, and budget before the paid run. Use the product label for `--product` and a configured `provider/model` route for `--model`. Choose an independent judge and use its provider and model ID in both commands. Start with a small pilot. For each case, budget for two answers, two general scores and four judge calls per expectation across both arms, plus preflight and retries. These commands have no spending cap. Estimate cost from the provider rates and check actual usage before extending the run.
 
 ```bash
-dokimi arms run --product "$PRODUCT" --questions questions.json \
-  --arm baseline --arm "skill:./skills/{{skill_name}}" \
-  --model "$ANSWER_MODEL" --judge --judge-context baseline \
-  --judge-provider "$JUDGE_PROVIDER" --judge-model "$JUDGE_MODEL" \
-  --out-dir results/pilot
+dokimi arms run --product {{skill_name}} --questions questions.json --arm baseline --arm "skill:./skills/{{skill_name}}" --model openai/gpt-4.1-mini --judge --judge-context baseline --judge-provider anthropic --judge-model claude-sonnet-4-6 --out-dir results/pilot
 
-dokimi eval score reference --answers results/pilot/arms.v1.json \
-  --questions questions.json --judge "$JUDGE_PROVIDER/$JUDGE_MODEL" \
-  --out results/pilot-reference.json
+dokimi eval score reference --answers results/pilot/arms.v1.json --questions questions.json --judge anthropic/claude-sonnet-4-6 --out results/pilot-reference.json
 ```
 
 Both arms get the same questions and answer model. The skill arm injects the skill text into context. This tests the value of supplied guidance. Discovery, bundled file access, and tool execution require separate tests. `--judge` produces the general arm judge scores with a common judge context in this example. The separate reference-scoring command applies the imported expectations to the saved answers. Use the reference-scored copy for the per-case checks and keep the original.
@@ -81,6 +75,8 @@ Inspect the run for errors, missing or empty answers, and skill truncation befor
 
 ## Decide and hand off
 
-Read the paired answers and their check decisions by need. Examine gains, regressions, baseline ceiling cases, negative controls, and judge disagreements. Record costs, failed calls, and untested needs. A small pilot is diagnostic. Repeat independent paired runs when the stakes or observed variation warrant it, then use the frozen settings on the held-out cases. If held-out feedback informs a revision, reserve fresh held-out cases for the next confirmation.
+Read the paired answers and their check decisions by need. Examine gains, regressions, baseline ceiling cases, negative controls, and judge disagreements. Record costs, failed calls, and untested needs. A small pilot is diagnostic. Repeat independent paired runs when the stakes or observed variation warrant it.
+
+For the holdout, freeze the settings, import the reserved cases as `questions-holdout.json`, and check it for leakage. Repeat both commands with `--questions questions-holdout.json` in each. Give `arms run` a new directory with `--out-dir results/holdout`. Score that run with `--answers results/holdout/arms.v1.json` and write to a fresh path with `--out results/holdout-reference.json`. If held-out feedback informs a revision, reserve fresh held-out cases for the next confirmation.
 
 Give the owner the skill and its supported versions, the completed brief and source decisions, the eval and run paths, representative wins and failures, the cost, and any open gaps. Record the candidate revision, Dokimi version, model routes, and commands so the comparison can be repeated. Ask the owner to confirm the release or revision decision.

@@ -13,6 +13,8 @@ Install Dokimi from a source checkout and activate the virtual environment befor
 
 Run these commands in your own content checkout, outside Dokimi. A local skill comparison accepts a product label directly. You can leave Dokimi’s product registry unchanged. The parent must exist and `parcelbridge-workspace` must be new. Choose a short skill name for your own product using 1–64 lowercase ASCII letters, digits and single hyphens between groups.
 
+The catalog skips directories named `template`, `templates`, `venv` and `site-packages`, so `dokimi skill init` refuses those names. For portability, avoid Windows reserved device names such as `con`.
+
 ```bash
 dokimi skill init parcelbridge --out-dir parcelbridge-workspace
 cd parcelbridge-workspace
@@ -147,15 +149,9 @@ For this paid step, budget for six answers and six general scores. The reference
 Configure the credentials for your answer and judge providers. The example uses `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`. Substitute model IDs you can access. Check provider prices first and use only data you can send to those providers. [Provider credential setup](../reviewing.md)
 
 ```bash
-dokimi arms run --product ParcelBridge --questions questions.json \
-  --arm baseline,skill:skills/parcelbridge \
-  --model openai/gpt-4.1-mini --judge --judge-provider anthropic \
-  --judge-model claude-sonnet-4-6 --judge-context baseline \
-  --out-dir results/parcelbridge-dev-first
+dokimi arms run --product ParcelBridge --questions questions.json --arm "baseline,skill:skills/parcelbridge" --model openai/gpt-4.1-mini --judge --judge-provider anthropic --judge-model claude-sonnet-4-6 --judge-context baseline --out-dir results/parcelbridge-dev-first
 
-dokimi eval score reference --answers results/parcelbridge-dev-first/arms.v1.json \
-  --questions questions.json --judge anthropic/claude-sonnet-4-6 \
-  --out results/parcelbridge-reference.json
+dokimi eval score reference --answers results/parcelbridge-dev-first/arms.v1.json --questions questions.json --judge anthropic/claude-sonnet-4-6 --out results/parcelbridge-reference.json
 ```
 
 Both arms receive the same questions and use the same answering model. The skill arm injects the skill text into the model’s context. A separate discovery test can check whether the agent would choose to load the skill in its normal environment. [Test skill discovery](../features/discovery.md)
@@ -168,6 +164,10 @@ Open `arms.v1.md` and `arms.v1.json` in the run directory for the overall compar
 
 Compare the two answers on each prompt, review the judge’s decisions against the criteria, and check the recorded usage and cost. Look for an improvement on purchase recovery and no regression on adjacent requests. If a failure points to an instruction, change that instruction and rerun the same development questions with the same model and judge in a new output directory. If the criterion itself is ambiguous, revise it and rerun both arms before comparing scores.
 
-Before the holdout run, record what would justify shipping. For example, require more correct purchase recoveries than the baseline, no new incorrect purchase advice on tracking cases, and an acceptable cost. Freeze the candidate, import the holdout into a separate questions file, check for leakage, and run the same comparison with that file. Review disagreements by hand. A three-case development run can expose obvious problems. Use an independent set and repeated runs for decisions sensitive to sampling noise. If you use holdout results to edit the skill, get fresh cases for the next independent check. [Repeat and interpret a comparison](../evaluating-treatments.md)
+Before the holdout run, record what would justify shipping. For example, require more correct purchase recoveries than the baseline, no new incorrect purchase advice on tracking cases, and an acceptable cost. Freeze the candidate, import the holdout as `questions-holdout.json`, and check it for leakage.
+
+Repeat both commands from step 5 with `--questions questions-holdout.json` in each. For `arms run`, use a new run directory such as `--out-dir results/parcelbridge-holdout`. For `eval score reference`, read the new answers with `--answers results/parcelbridge-holdout/arms.v1.json` and write the scores to a fresh path with `--out results/parcelbridge-holdout-reference.json`.
+
+Review disagreements by hand. A three-case development run can expose obvious problems. Use an independent set and repeated runs for decisions sensitive to sampling noise. If you use holdout results to edit the skill, get fresh cases for the next independent check. [Repeat and interpret a comparison](../evaluating-treatments.md)
 
 When handing off the skill, share the reviewed `skills/parcelbridge/` folder with the agent that will use it. Keep the brief, evaluation cases and results with the owner. Record the tested revision, models, commands, cost, unresolved gaps and the decision in `brief.md` so a new maintainer can repeat the check after the next product release.

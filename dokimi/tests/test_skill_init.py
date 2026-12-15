@@ -58,6 +58,27 @@ def test_skill_init_refuses_invalid_names_without_creating_workspace(tmp_path, n
     assert list(tmp_path.iterdir()) == []
 
 
+@pytest.mark.parametrize("name", ["template", "templates", "site-packages", "venv"])
+def test_skill_init_refuses_catalog_exclusions_before_creating_workspace(tmp_path, name):
+    # The workspace in docs/start/create-skill.md §1 uses discovery from docs/external-content.md.
+    out = tmp_path / "workspace"
+    result = run_main(["skill", "init", name, "--out-dir", str(out)])
+    assert result.returncode == 2
+    assert repr(name) in result.stderr and "catalog discovery skips" in result.stderr
+    assert "Choose a different skill name" in result.stderr
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_skill_init_accepts_a_similar_name_and_strict_check_finds_it(tmp_path):
+    # docs/start/create-skill.md §§1 and 4: initialize, then check from the workspace.
+    name = "venv-templates"
+    out = tmp_path / "workspace"
+    init = run_main(["skill", "init", name, "--out-dir", str(out)])
+    assert init.returncode == 0, init.stderr
+    check = run_main(["skill", "check", "--root", ".", name, "--strict"], cwd=out)
+    assert check.returncode == 0, check.stderr
+
+
 def test_skill_init_refuses_existing_workspace_and_preserves_files(tmp_path):
     out = tmp_path / "existing"
     out.mkdir()

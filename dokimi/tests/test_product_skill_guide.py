@@ -9,7 +9,6 @@ import json
 import re
 import shlex
 from pathlib import Path
-from string import Template
 
 import pytest
 
@@ -23,8 +22,7 @@ GUIDE = Path(__file__).resolve().parents[1] / "docs/start/create-skill.md"
 
 
 def _commands(guide: str) -> list[list[str]]:
-    lines = guide.replace("\\\n", " ").splitlines()
-    return [shlex.split(line)[1:] for line in lines if line.startswith("dokimi ")]
+    return [shlex.split(line)[1:] for line in guide.splitlines() if line.startswith("dokimi ")]
 
 
 def _run(command: list[str], cwd: Path) -> None:
@@ -50,10 +48,7 @@ def test_product_skill_walkthrough(tmp_path, monkeypatch, fake_llm, route):
     _run(init, tmp_path)
     workspace = tmp_path / "parcelbridge-workspace"
     if route == "agent":
-        instructions = Template((workspace / "AUTHORING.md").read_text(encoding="utf-8"))
-        steps = _commands(instructions.substitute(
-            PRODUCT="ParcelBridge", ANSWER_MODEL="openai/gpt-4.1-mini",
-            JUDGE_PROVIDER="anthropic", JUDGE_MODEL="claude-sonnet-4-6"))
+        steps = _commands((workspace / "AUTHORING.md").read_text(encoding="utf-8"))
     check, convert, leak, compare, score = steps
     for lang, path in [("markdown", "skills/parcelbridge/SKILL.md"), ("json", "evals.json")]:
         block, = re.findall(rf"^```{lang}\n(.*?)^```", guide, re.MULTILINE | re.DOTALL)

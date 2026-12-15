@@ -51,11 +51,16 @@ def _write_workspace(out_dir: Path, content: dict[Path, str], skill_file: Path) 
 def cmd_skill_init(args: argparse.Namespace) -> None:
     """Scaffold an authoring interview, skill and evals without running a model."""
     from dokimi.skills.formats import SPEC_NAME_MAX, valid_skill_name
+    from dokimi.skills.loader import TEMPLATE_DIR_NAMES, VENDORED_DIR_NAMES
 
     name, out_dir = args.name, args.out_dir
     if not valid_skill_name(name):
         raise InputError(f"Invalid skill name {name!r}. Use 1–{SPEC_NAME_MAX} characters made up of "
                          "lowercase ASCII letters, digits and single hyphens between groups.")
+    # The workspace in docs/start/create-skill.md §1 uses discovery from docs/external-content.md.
+    if name in TEMPLATE_DIR_NAMES or name in VENDORED_DIR_NAMES:
+        raise InputError(f"Skill name {name!r} would create a directory that catalog discovery skips. "
+                         "Choose a different skill name.")
     paths = {
         "AUTHORING.md": out_dir / "AUTHORING.md",
         "brief.md": out_dir / "brief.md",
