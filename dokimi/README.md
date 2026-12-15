@@ -9,6 +9,8 @@ Will the agent pick your skill when a user needs it? Does a new build instructio
 
 [Choose a workflow](https://intel.github.io/dokimi/) · [Install Dokimi](https://intel.github.io/dokimi/start/#install) · [See measurements from oneDAL](https://intel.github.io/dokimi/preparing-a-repository-evidence/#e1)
 
+[Create your first product skill](https://intel.github.io/dokimi/start/create-skill/) with an expert interview, example prompts and a controlled comparison.
+
 Context layers it can measure: local Markdown/URL documentation, Context7 and
 real MCP servers, skills (`SKILL.md` and bundles), agent profiles (system
 prompts), plugins, and whole code repositories with their own tasks and graders

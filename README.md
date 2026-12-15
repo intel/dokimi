@@ -13,6 +13,8 @@ Find out whether your agent's skills, documentation and repository instructions 
 
 ![The same eval set runs on agent A as it is and on agent B with one change; the same grader scores both, and the difference with its p-value decides](dokimi/docs/assets/readme/ab-test.png)
 
+**Asked to build a skill for your product?** [Start with an expert interview](dokimi/docs/start/create-skill.md), write realistic evaluation cases and compare answers with and without your first draft.
+
 ## What did the skill teach this model?
 
 Dokimi asks the same question with and without the skill. Compare the answers to see which claims helped, which the model already knew, and which deserve a closer look.
