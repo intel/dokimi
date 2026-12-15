@@ -31,8 +31,11 @@ def _files(text: str, project: str, version: Version) -> list | None:
     try:
         data = json.loads(text)
         info, files = data["info"], data["urls"]
-        if canonicalize_name(info["name"]) == project and Version(info["version"]) == version:
-            return files if isinstance(files, list) else None
+        name = info["name"]
+        if not isinstance(name, str) or not isinstance(files, list):
+            return None
+        if canonicalize_name(name) == project and Version(info["version"]) == version:
+            return files
     except (TypeError, KeyError, ValueError, RecursionError):
         pass
     return None

@@ -411,6 +411,15 @@ def test_pypi_wheel_normalizes_release_identity(version, expected):
     assert result["status"] == expected
 
 
+@pytest.mark.parametrize("invalid", [None, 42, ["pkg"]])
+def test_invalid_pypi_project_name_leaves_wheel_evidence_unverified(invalid):
+    evidence = {"info": {"name": invalid, "version": "1.0"}, "urls": []}
+
+    result = check_pypi_wheel(json.dumps(evidence), "pkg", {"version": "1.0", "wheel_tags": ["py3-none-any"]})
+
+    assert result["status"] == "unverified"
+
+
 def test_capture_help_runs_an_explicit_cli_and_preserves_existing_file(monkeypatch, capsys, tmp_path):
     out = tmp_path / "new" / "help.txt"
     args = ["--out", out, "--", sys.executable, "-m", "json.tool", "--help"]
