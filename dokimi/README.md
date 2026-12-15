@@ -128,21 +128,21 @@ Context benchmark
 Executable and agentic tracks
   tasks               Run Docker coding tasks through Codex, Claude Code or Harbor harnesses
   explore             Run file/line localization tasks (ExploreBench)
-  repo                Validate a repository's repo-eval.yaml, fetch pinned sources, size its context, probe guidance reach
+  repo                Scan a repository's guidance, fetch pinned sources, size its context, probe guidance reach
   catalog             Check which skills/tasks in an external checkout load cleanly
-  context             Read a run's context window from its trace (no LLM call)
+  trace               Read a run's context window from its trace (no LLM call)
 
 Content analysis
-  novelty             Measure what an artifact's content adds to a model
-  run                 Run the static documentation benchmark
-  ingest              Convert PDF/Office/HTML to Markdown via Docling
+  content novelty     Measure what an artifact's content adds to a model
+  docs check          Run the static documentation benchmark
+  data import         Convert PDF/Office/HTML to Markdown via Docling
 
 Results and registries
   report              Render reports (incl. model-compare)
-  compare             Compare static benchmark snapshots
+  docs compare        Compare static benchmark snapshots
   baseline            Save and compare evaluation baselines
   dashboard           Generate dashboard Markdown/JSON
-  dataset             Export artifacts to JSONL/Parquet/Hugging Face
+  data export         Export artifacts to JSONL/Parquet/Hugging Face
   catalog             List/show products and subject descriptors; check external skill catalogs
 ```
 
