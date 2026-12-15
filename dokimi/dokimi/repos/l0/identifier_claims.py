@@ -45,20 +45,22 @@ def call_head(span: str) -> str:
     return span
 
 
+def identifier_verdict(scan: Scan, name: str, tok: str) -> tuple[str, str]:
+    """(status, why) of the token ``tok`` of ``name``: ``ok`` when a tracked non-doc file has it, else ``unresolved`` (``name`` ALL_CAPS) or ``fail``."""
+    if tok in scan.words():
+        return "ok", f"`{tok}` found in tracked non-doc files"
+    if _ALLCAPS.match(name):  # often an environment variable read by a tool, not by this code
+        return "unresolved", f"`{tok}` not in tracked non-doc files; it may be read outside this tree"
+    return "fail", f"`{tok}` not found in tracked non-doc files"
+
+
 def check_identifier(scan: Scan, file: str, line: int, span: str, ctx: str) -> None:
     """The claim of ``span`` if it is an identifier: ``ok`` when a tracked non-doc file has it, else ``unresolved`` (ALL_CAPS) or ``fail``.
 
     A call ``name(...)`` is the claim of ``name`` (``call_head``)."""
     span = call_head(span)
     if is_identifier(span) and span not in CONVENTION_WORDS:
-        tok = span.split("::")[-1]
-        if tok in scan.words():
-            scan.add(file, line, "identifier", span, "ok", f"`{tok}` found in tracked non-doc files", ctx)
-        elif _ALLCAPS.match(span):  # often an environment variable read by a tool, not by this code
-            scan.add(file, line, "identifier", span, "unresolved",
-                     f"`{tok}` not in tracked non-doc files; it may be read outside this tree", ctx)
-        else:
-            scan.add(file, line, "identifier", span, "fail", f"`{tok}` not found in tracked non-doc files", ctx)
+        scan.add(file, line, "identifier", span, *identifier_verdict(scan, span, span.split("::")[-1]), ctx)
 
 
 def check_suffix_pair(scan: Scan, is_dir: Callable[[str], bool], bases: list[str], file: str, line: int, span: str,

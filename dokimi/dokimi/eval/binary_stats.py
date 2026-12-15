@@ -43,11 +43,11 @@ from __future__ import annotations
 
 import math
 from statistics import NormalDist
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, Optional, Sequence
 
 # Both tracks must round p-values and bound rates the same way, or the two
 # reports disagree on what "0.0" means: round_p and wilson are the shared ones.
-from dokimi.eval.stats import ALPHA, round_p, wilson, bootstrap_ci
+from dokimi.eval.stats import ALPHA, round_p, wilson
 
 #: Fewest paired tasks before a result is returned at all. Unlike the judged
 #: track this is not a power threshold — McNemar's exact p is honest at any n —
@@ -138,12 +138,70 @@ def normalized_change(arm_rate: Optional[float], base_rate: Optional[float]) -> 
     return round(delta / room, 4)
 
 
+#: Distance kept from the delta's ends of -1 and 1, where the score statistic's variance is 0.
+_DELTA_EDGE = 1e-12
+
+
+def _tango_statistic(d: float, gained: int, lost: int, n: int) -> float:
+    """Tango's continuity-corrected score statistic for ``p10 - p01 = d``; it decreases in ``d``."""
+    b, c = gained, lost
+    a2 = 2 * n
+    bq = -b - c + (2 * n - b + c) * d
+    cq = -c * d * (1 - d)
+    # The restricted maximum-likelihood estimate of p01 under the candidate delta.
+    q = (-bq + math.sqrt(max(bq * bq - 4 * a2 * cq, 0.0))) / (2 * a2)
+    var = n * (2 * q + d * (1 - d))
+    dev = b - c - n * d
+    dev_cc = math.copysign(max(abs(dev) - 0.5, 0.0), dev)
+    return dev_cc / math.sqrt(var)
+
+
+def _root(f: Callable[[float], float], target: float, lo: float, hi: float) -> float:
+    """Bisection for ``f(d) = target`` on ``[lo, hi]``, ``f`` decreasing, ``f(lo) >= target >= f(hi)``."""
+    for _ in range(80):  # mutation-ok[bump-int]: more halvings move no end at 4 places
+        mid = (lo + hi) / 2
+        if f(mid) > target:  # mutation-ok[shift-boundary]: a tie moves the end by 2**-80
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def paired_delta_interval(
+    gained: int, lost: int, n: int, confidence: float = PASS_RATE_CI_CONFIDENCE,
+) -> tuple[float, float]:
+    """Tango's (1998) score interval for the paired delta ``(gained - lost) / n``, at 4 places.
+
+    With a continuity correction of 0.5: it covers the true paired delta in at least 95% of
+    samples at 8 to 30 pairs, computed exactly over every outcome (#1588), where a percentile
+    bootstrap or a t interval on the ``{-1, 0, +1}`` deltas covers 72.5% when one direction
+    never occurs. Like :func:`mcnemar_test` it assumes independent pairs. Solved by bisection,
+    so no SciPy.
+    """
+    if n < 1 or gained < 0 or lost < 0 or gained + lost > n:
+        raise ValueError(
+            f"need n >= 1 and 0 <= gained, 0 <= lost, gained + lost <= n: got {gained}, {lost} of {n}"
+        )
+    if not 0.0 < confidence < 1.0:
+        raise ValueError(f"confidence must be in (0, 1), got {confidence}")
+    z = NormalDist().inv_cdf(0.5 + confidence / 2)
+    est = (gained - lost) / n
+
+    def stat(d: float) -> float:
+        return _tango_statistic(d, gained, lost, n)
+
+    # mutation-ok[swap-addsub]: an edge 1e-12 inside or outside -1 and 1 rounds to the same end
+    lo_edge, hi_edge = -1.0 + _DELTA_EDGE, 1.0 - _DELTA_EDGE
+    lo = -1.0 if stat(lo_edge) <= z else _root(stat, z, lo_edge, est)  # mutation-ok[take-branch]: -1.0 either way
+    hi = 1.0 if stat(hi_edge) >= -z else _root(stat, -z, est, hi_edge)  # mutation-ok[take-branch]: 1.0 either way
+    return round(lo, 4), round(hi, 4)
+
+
 def mcnemar_test(
     treatment: Sequence[bool],
     control: Sequence[bool],
     *,
     confidence: float = 0.95,
-    seed: int = 0,
     units: Optional[Sequence[Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """McNemar's exact test on paired pass/fail outcomes.
@@ -172,8 +230,11 @@ def mcnemar_test(
         over the *shared* cells only. The two disagree whenever any cell is
         excluded, and sharing a name invited reading one number as the other.
     ``ci_lo`` / ``ci_hi``
-        Percentile bootstrap interval for ``paired_pass_rate_delta``, resampling
-        the per-task ``{-1, 0, +1}`` outcomes.
+        Tango's score interval for ``paired_pass_rate_delta`` with a 0.5 continuity
+        correction, at ``ci_confidence`` (:func:`paired_delta_interval`), which covers the
+        true paired delta in at least 95% of samples at 8 to 30 pairs in the coverage check
+        of #1588. Like ``p_exact`` it assumes independent pairs: the ``pseudo_replicated``
+        caveat of the module docstring applies to it too.
     ``p_exact``
         Two-sided exact binomial p, or ``None`` with no discordant pair.
     ``significant``
@@ -192,24 +253,20 @@ def mcnemar_test(
         )
 
     gained = lost = both_passed = both_failed = 0
-    deltas: List[float] = []
     for t, c in zip(treatment, control, strict=True):
         t, c = bool(t), bool(c)
         if t and not c:
             gained += 1
-            deltas.append(1.0)
         elif c and not t:
             lost += 1
-            deltas.append(-1.0)
         else:
             both_passed += 1 if t else 0
             both_failed += 0 if t else 1
-            deltas.append(0.0)
 
-    n = len(deltas)
+    n = len(treatment)
     n_units = len(set(units)) if units is not None else n
     p_exact = round_p(exact_binomial_two_sided(gained, gained + lost))
-    ci = bootstrap_ci(deltas, confidence=confidence, seed=seed)
+    ci_lo, ci_hi = paired_delta_interval(gained, lost, n, confidence)
     return {
         "test": "mcnemar_exact",
         "n": n,
@@ -221,8 +278,8 @@ def mcnemar_test(
         "n_both_failed": both_failed,
         "n_discordant": gained + lost,
         "paired_pass_rate_delta": round((gained - lost) / n, 4),
-        "ci_lo": ci["lo"],
-        "ci_hi": ci["hi"],
+        "ci_lo": ci_lo,
+        "ci_hi": ci_hi,
         "ci_confidence": confidence,
         "p_exact": p_exact,
         "significant": None if p_exact is None else p_exact < ALPHA,
