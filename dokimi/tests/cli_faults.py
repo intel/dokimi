@@ -471,7 +471,12 @@ def _commit(target: Path) -> None:
         return
     identity = ["-c", "user.name=x", "-c", "user.email=x@example.invalid", "-c", "commit.gpgsign=false"]
     for words in (["init", "-q"], ["add", "-A"], [*identity, "commit", "-q", "-m", "x"]):
-        subprocess.run([git, "-C", str(target), *words], check=True, capture_output=True)
+        subprocess.run([git, "-C", str(target), *words], check=True, capture_output=True, env=_git_env())
+
+
+def _git_env() -> dict[str, str]:
+    """The environment without any ``GIT_*`` variable, so a fixture's git never reaches another checkout's repository or index."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 
 def _typed(param: Param, value: str, root: Path) -> str:
@@ -588,7 +593,7 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
             except (OSError, NotImplementedError):  # no symlink privilege: a copy of the executable serves
                 shutil.copy2(git, tools / Path(git).name)
         if git and command in GIT_ROOT and param and (command, param.name) in WHEN_TESTING:
-            subprocess.run([git, "init", "-q", str(root)], check=True, capture_output=True)
+            subprocess.run([git, "init", "-q", str(root)], check=True, capture_output=True, env=_git_env())
             for name, text in ROOT_FILES.items():
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(text, encoding="utf-8")
@@ -596,8 +601,8 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
         argv = _argv(command, param, value, root)
         before = _snapshot(base)
         with pytest.MonkeyPatch.context() as patch:
-            # GIT_CONFIG_COUNT without the GIT_CONFIG_KEY_<n> dropped above makes every git call exit 128: drop the set.
-            for key in [k for k in os.environ if _ISOLATED_ENV_DROP.search(k) or k.startswith("GIT_CONFIG_")]:
+            # GIT_CONFIG_COUNT without the GIT_CONFIG_KEY_<n> dropped above makes every git call exit 128, and GIT_DIR or GIT_INDEX_FILE points git at another checkout: drop every GIT_*.
+            for key in [k for k in os.environ if _ISOLATED_ENV_DROP.search(k) or k.startswith("GIT_")]:
                 patch.delenv(key)
             patch.delenv("DOKIMI_RESPONSE_CACHE", raising=False)  # a cached reply hides the request and lands outside
             patch.setenv("PATH", str(tools))

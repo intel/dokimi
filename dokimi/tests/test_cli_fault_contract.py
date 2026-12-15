@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import subprocess
 import tempfile
 from functools import cache
 from pathlib import Path
@@ -384,5 +385,27 @@ def test_a_run_drops_an_inherited_git_config_set(monkeypatch):
         monkeypatch.setenv(key, value)
     seen = []
     monkeypatch.setattr(faults.cli, "main", lambda: seen.append(sorted(k for k in os.environ if k.startswith("GIT_CONFIG_"))))
+    faults.run("repo scan", None)
+    assert seen == [[]]
+
+
+def test_a_git_fixture_ignores_an_inherited_repository_override(monkeypatch, tmp_path):
+    """A `GIT_DIR` or `GIT_INDEX_FILE` of another checkout reaches neither the fixture's git nor the command."""
+    git = shutil.which("git")
+    if not git:
+        pytest.skip("git is not installed")
+    other = tmp_path / "other"
+    other.mkdir()
+    subprocess.run([git, "init", "-q", str(other)], check=True, capture_output=True)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(other / ".git" / "index"))
+    fixture = tmp_path / "fixture"
+    fixture.mkdir()
+    (fixture / "a.txt").write_text("a", encoding="utf-8")
+    faults._commit(fixture)
+    assert (fixture / ".git" / "HEAD").is_file()
+    assert not (other / ".git" / "index").exists()
+    seen = []
+    monkeypatch.setattr(faults.cli, "main", lambda: seen.append(sorted(k for k in os.environ if k.startswith("GIT_"))))
     faults.run("repo scan", None)
     assert seen == [[]]
