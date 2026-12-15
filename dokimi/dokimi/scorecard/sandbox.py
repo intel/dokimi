@@ -40,6 +40,22 @@ def _convert(scan: dict, manifest: dict, profile: str, source: str) -> dict[str,
     if type(eligible) is not bool or metadata.get("badge", eligible) is not eligible:
         raise InputError("invalid or conflicting Sandbox badge eligibility")
 
+    items = _release_items(scan, profile, source)
+    actions = {}
+    for action in range(1, 5):
+        verdicts = {item["source_verdict"] for item in items if item["action"] == action}
+        actions[str(action)] = _aggregate(verdicts)
+        if not verdicts:
+            items.append({"action": action, "item": "No Sandbox checks recorded",
+                          "status": "INCONCLUSIVE", "reason": "no items declared"})
+    observed = date.fromisoformat(metadata.get("date", scan["date"]))
+    return {
+        "product": scan["product"], "profile": profile, "items": items, "actions": actions,
+        "badge_eligible": eligible, "source_version": version, "observed_at": f"{observed.isoformat()}T00:00:00Z",
+    }
+
+
+def _release_items(scan: dict, profile: str, source: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     for index, check in enumerate(scan["checks"]):
         action = check["action"]
@@ -55,18 +71,7 @@ def _convert(scan: dict, manifest: dict, profile: str, source: str) -> dict[str,
             "source_verdict": verdict, "location": f"{source}#/checks/{index}",
         })
 
-    actions = {}
-    for action in range(1, 5):
-        verdicts = {item["source_verdict"] for item in items if item["action"] == action}
-        actions[str(action)] = _aggregate(verdicts)
-        if not verdicts:
-            items.append({"action": action, "item": "No Sandbox checks recorded",
-                          "status": "INCONCLUSIVE", "reason": "no items declared"})
-    observed = date.fromisoformat(metadata.get("date", scan["date"]))
-    return {
-        "product": scan["product"], "profile": profile, "items": items, "actions": actions,
-        "badge_eligible": eligible, "source_version": version, "observed_at": f"{observed.isoformat()}T00:00:00Z",
-    }
+    return items
 
 
 def _aggregate(verdicts: set[str]) -> str:

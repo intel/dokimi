@@ -333,4 +333,4 @@ for attribution. Contributions are accepted under the same license — see
 
 For AI-Ready delivery evidence, import saved Sandbox v0.4 scans with
 `dokimi scorecard import-sandbox --help`. See the
-[AI-Ready scorecard guide](docs/ai-ready-scorecards.md) for assembly and re-testing.
+[AI-Ready scorecard guide](https://github.com/intel/dokimi/blob/main/dokimi/docs/ai-ready-scorecards.md) for assembly and re-testing.
