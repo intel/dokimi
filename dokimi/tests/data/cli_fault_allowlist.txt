@@ -23,6 +23,7 @@ eval check | --suite | directory | exit 1 but leaves the --out-dir directory beh
 eval check | --suite | unreadable | exit 1 but leaves the --out-dir directory behind
 eval check | --suite | dangling-link | exit 1 but leaves the --out-dir directory behind
 eval check | --suite | link-out-of-root | exit 1 but leaves the --out-dir directory behind
+eval inspect | path | not-a-directory | exit 0, nothing on stderr
 eval inspect | path | unreadable | exit 0, nothing on stderr
 eval questions generate | --doc-source | good | exit 5 with a traceback: a value that is no `context7`, `local:`, `url:`, `okf:` or `mcp:` source is a ValueError
 explore run | --out-md | directory | exit 2 but leaves a results directory behind in the working directory

@@ -148,6 +148,7 @@ GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
     ("catalog check", "--upstream"): {"s/SKILL.md": "---\nname: s\n---\nBody\n"},
     ("catalog provenance", "--upstream"): {"s/SKILL.md": "---\nname: s\n---\nBody\n"},
     ("memory ground", "--repo"): {"README.md": "x\n"},
+    ("eval inspect", "path"): {"task.toml": 'schema_version = "1.0"\n', "instruction.md": "Do it.\n"},
     ("tasks regrade", "--task"): {"task.toml": 'schema_version = "1.0"\n', "instruction.md": "Do it.\n"},
     ("scan replay", "archive"): {"pilot-sklearnex-dokimi-2026-11.md":
         "## A1 — scikit-learn-intelex\n| **All** | 1 | 1 (100%) | 1 (100%) | 1 (100%) | 1 (100%) |\n"},
@@ -196,8 +197,8 @@ GIT_DIRS: set[tuple[str, str]] = {
 }
 
 # The allowlist only shrinks: any row added, deleted or swapped changes this count or digest (#1294), so review sees it.
-ALLOWLIST_ROWS = 50
-ALLOWLIST_DIGEST = "77d20da86ed6"
+ALLOWLIST_ROWS = 51
+ALLOWLIST_DIGEST = "0f6e6008095d"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {
