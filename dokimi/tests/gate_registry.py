@@ -365,7 +365,8 @@ def _reward_file(value: float, threshold: float | None) -> Outcome:
 
 
 def _visibility_reward(value: float, *, negative: bool) -> Outcome:
-    context = dict(product="Demo", snapshot="a" * 64, scenario_tasks={"scenario": "task"})
+    context = dict(product="Demo", snapshot="a" * 64, scenario_tasks={"scenario": "task"},
+                   task_input_sha256={"task": "b" * 64})
     oracle = dict(visibility=context, harnesses=["oracle"],
                   results=[dict(task="task", reward=1 if negative else value, metrics={})])
     control = dict(visibility=context, harnesses=["control"],
