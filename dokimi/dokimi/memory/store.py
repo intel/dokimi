@@ -117,7 +117,7 @@ class MemoryStore:
 
     @staticmethod
     def markdown_targets(text: str) -> list[tuple[int, str, bool]]:
-        """Return ``(1-based line, decoded target without fragment, checked)`` for relative destinations.
+        """Return ``(1-based line, decoded target without fragment, checked)`` for non-URL destinations.
         A checked target is an inline link or a reference definition used by a rendered link."""
         source = text.split("\n")
         lines, filled = _blank_blocks(source)  # blanked to the same columns, so a label is read from the raw text
