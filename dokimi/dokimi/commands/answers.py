@@ -226,7 +226,10 @@ def _doc_source(args: argparse.Namespace) -> tuple:
         refuse_knowledge_provider(args.provider)
         return None, args.product
     require_local_doc_source(doc_source)
-    mcp_client = create_doc_source_client(doc_source)
+    try:
+        mcp_client = create_doc_source_client(doc_source)
+    except ValueError as exc:  # an unknown format (an InputError is a ValueError and passes as it is)
+        raise InputError(str(exc)) from exc
     if context7_id:
         print(f"Using explicit Context7 library ID: {context7_id}")
     try:

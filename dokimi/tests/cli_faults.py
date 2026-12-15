@@ -344,8 +344,8 @@ GIT_DIRS: set[tuple[str, str]] = {
 }
 
 # The allowlist only shrinks: any row added, deleted or swapped changes this count or digest (#1294), so review sees it.
-ALLOWLIST_ROWS = 83
-ALLOWLIST_DIGEST = "b4f015bed0a2"
+ALLOWLIST_ROWS = 62
+ALLOWLIST_DIGEST = "170f27d6d17c"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {

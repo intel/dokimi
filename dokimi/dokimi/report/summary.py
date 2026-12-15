@@ -5,7 +5,7 @@
 
 It reads envelope keys only (``kind``, ``status``, ``verdict``, ``reason``, ``error``,
 ``subjects``, ``cost``), so a new leaf needs no change here; the one exception is the claims of a ``repo scan``
-document that resolve by name (``by_name``, #1715). It computes no verdict: each row
+document that resolve by name (``by_name``, #1715) and its claim and baseline counts (``counts``, ``baseline``, #1861). It computes no verdict: each row
 shows the verdict its document carries, and ``verdict: null`` is report-only. A document that is
 unreadable or of another schema stays a row (``invalid``); it is never dropped and never shown as a
 pass. A missing path stays a ``not_run`` row here, but ``dokimi report summary`` refuses it (exit 2).
@@ -129,6 +129,7 @@ def load(path: Path) -> tuple[dict[str, Any], dict[str, Any] | None]:
                cost=cost, subjects=len(doc.get("subjects") or []))
     row["summary"] = _flat(doc.get("summary"))
     row.update(_by_name(doc))
+    row.update(_counts(doc))
     commit = doc["summary"].get("dokimi_commit") if isinstance(doc.get("summary"), dict) else None
     if is_commit(commit):
         row["dokimi_commit"] = commit
@@ -151,6 +152,28 @@ def _by_name(doc: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
                         "line": line if isinstance(line, int) and not isinstance(line, bool) else None,
                         "claim": str(c.get("claim")), "status": c["status"], "matched": matched})
     return {"by_name": out} if out else {}
+
+
+def _int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _counts(doc: dict[str, Any]) -> dict[str, str]:
+    """``{"counts": ..., "baseline": ...}`` of a ``repo scan`` document (#1861, #1878), each key only when the document
+    holds it: ``claims: <total> (ok <ok>, unresolved <n>[ (<n> ignored)], fail <n>)`` from ``data.counts``, and
+    ``<new> new fail, <known> known, <fixed> fixed`` from ``data.baseline``, which a ``--baseline`` scan writes."""
+    data = doc.get("data")
+    if doc.get("kind") != "repo scan" or not isinstance(data, dict):
+        return {}
+    out: dict[str, str] = {}
+    c = data.get("counts")
+    if isinstance(c, dict) and all(_int(c.get(k)) for k in ("total", "ok", "unresolved", "fail")):
+        ignored = f" ({c['ignored']} ignored)" if _int(c.get("ignored")) and c["ignored"] else ""
+        out["counts"] = f"claims: {c['total']} (ok {c['ok']}, unresolved {c['unresolved']}{ignored}, fail {c['fail']})"
+    b = data.get("baseline")
+    if isinstance(b, dict) and all(_int(b.get(k)) for k in ("new", "known", "fixed")):
+        out["baseline"] = f"{b['new']} new fail, {b['known']} known, {b['fixed']} fixed"
+    return out
 
 
 def _flat(summary: Any, prefix: str = "") -> dict[str, Any]:
@@ -260,6 +283,7 @@ def render_markdown(summary: dict[str, Any]) -> str:
             if len(listed) > MAX_LISTED:
                 lines += ["", f"{len(listed) - MAX_LISTED} more findings in the JSON summary and the annotations"]
     for c in summary["checks"]:
+        lines += ["", f"baseline of `{_cell(c['source'])}`: {c['baseline']}"] if c.get("baseline") else []
         lines += _by_name_block(c)
     return "\n".join(lines) + "\n"
 
@@ -290,13 +314,23 @@ def _prop(text: str) -> str:
     return _escape(text).replace(",", "%2C").replace(":", "%3A")
 
 
+def _counts_notice(check: dict[str, Any], name: str) -> list[str]:
+    """The ``::notice`` of a check's claim counts and baseline (#1861); none when the row holds no counts."""
+    if not check.get("counts"):
+        return []
+    baseline = f"; baseline: {check['baseline']}" if check.get("baseline") else ""
+    return [f"::notice title={name}::{_escape(check['counts'] + baseline)}"]
+
+
 def render_annotations(summary: dict[str, Any]) -> str:
     """One ``::error`` per check that failed or could not be read, one ``::warning`` per bad verdict, and one
     line per subject finding (``::error`` for level error, ``::notice`` for info, ``::warning`` else) with ``file=`` and ``line=`` when known.
+    A ``repo scan`` document that holds its claim counts gets a ``::notice`` with them (and the baseline's), before its other lines (#1861).
     """
     out = []
     for c in summary["checks"]:
         name = _prop(c["kind"] or c["source"])
+        out += _counts_notice(c, name)
         msg = _escape(f"{c['state']}: {c['reason'] or c['source']}")
         if c["state"] in ("failed", "invalid", "not_run", "infra_error"):
             out.append(f"::error title={name}::{msg}")
