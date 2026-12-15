@@ -34,7 +34,8 @@ def test_an_echo_word_after_another_command_word_is_not_a_command(code):
     assert _blanked(code) == code
 
 
-def test_a_run_of_blanks_is_read_in_linear_time():
-    ratio, blanked = growth(lambda k: partial(_blanked, " " * k + "x"), 200)
+@pytest.mark.parametrize("blank", [" ", "\t"])
+def test_a_run_of_blanks_is_read_in_linear_time(blank):
+    ratio, blanked = growth(lambda k: partial(_blanked, blank * k + "x"), 200)
     assert ratio < GROWTH_LIMIT
-    assert blanked == " " * 3200 + "x"
+    assert blanked == blank * 3200 + "x"
