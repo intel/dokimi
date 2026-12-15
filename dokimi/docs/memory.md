@@ -146,6 +146,36 @@ printf '%s\n' '["defaults.md"]' > protect.json
 dokimi memory diff pre-dream post-dream --protect protect.json --json > retention.json
 ```
 
+### Derive an event from Claude Code sessions
+
+With frozen baseline and target snapshots, pass the JSONL logs from the
+sessions that belong to that interval. If the target is a copy, pass the
+original absolute memory directory to match the logged tool paths.
+
+```bash
+set -o pipefail
+dokimi memory event last-snapshot pre-dream session.jsonl \
+  --memory-root /original/memory --json | jq '.data' > event.json
+dokimi memory brief last-snapshot pre-dream --event event.json --json > brief.json
+```
+
+The free, offline command emits `memory_event.v1` under `data`. It records
+confirmed `Read` calls, explicit memory injections, user references written
+as `` `memory:defaults.md` ``, and new, changed or exactly moved notes. It
+follows rendered relative Markdown links to other notes and wikilinks that
+match a path or unique filename. It treats `MEMORY.md` as a catalog.
+The event's `paths` lists the signals for each selected path. The generated
+`note` contains the selected filenames and signal labels. Use a hand-written
+event when evidence depends on interpreting prose or an unsupported tool.
+
+Session read errors, unconfirmed in-store reads, unresolved memory paths or
+note links, unpaired removals, or no path evidence leave `scope` null with
+`fallback_reasons`. Brief then reads the full target. A generated event also
+falls back to a full brief if the target's Markdown bytes or paths have
+changed since generation. An unreadable input log or invalid snapshot is an
+input error (exit 2). Use `set -o pipefail` in Bash to propagate errors from
+`memory event` through the pipeline.
+
 ### memory brief
 
 The caller supplies the session evidence in the optional string field `note`

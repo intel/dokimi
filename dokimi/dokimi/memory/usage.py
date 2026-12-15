@@ -70,29 +70,38 @@ def _counts_as_access(event: Event) -> bool:
     return event.kind == "memory_injection" or (event.kind == "tool" and event.tool_name == "Read")
 
 
-def report(store: MemoryStore, logs: list[str], source: str | None = None) -> UsageReport:
-    root = _path_spec(source if source is not None else os.path.abspath(store.root))
+def memory_roots(snapshot: Path, source: str | None) -> tuple[PurePath, ...]:
+    root = _path_spec(source if source is not None else os.path.abspath(snapshot))
     if not root.is_absolute() or ".." in root.parts or "\x00" in str(root):
         raise InputError("--memory-root must be an absolute path without parent traversal")
-    roots = (root,) if source is not None else (root, _path_spec(str(store.root.resolve())))
-    relative_paths = [entry.path for entry in store.entries]
-    if store.index is not None:
-        relative_paths.append(INDEX_NAME)
-    names = {base / name: name for base in roots for name in relative_paths}
+    return (root,) if source is not None else (root, _path_spec(str(snapshot.resolve())))
+
+
+def read_memory_logs(logs: list[str]) -> tuple[list[Session], int, int]:
     paths = sorted({Path(log).absolute() for log in logs})
     logs_read = [read_session_tree(path, memory_signals=True) for path in paths]
     omitted = sum(len(session.errors) + session.errors_dropped for session in logs_read)
     sessions, _ = merge_repeats(logs_read)
+    return sessions, len(paths), omitted
+
+
+def report(store: MemoryStore, logs: list[str], source: str | None = None) -> UsageReport:
+    roots = memory_roots(store.root, source)
+    relative_paths = [entry.path for entry in store.entries]
+    if store.index is not None:
+        relative_paths.append(INDEX_NAME)
+    names = {base / name: name for base in roots for name in relative_paths}
+    sessions, log_count, omitted = read_memory_logs(logs)
     totals = {name: Usage() for name in sorted(relative_paths)}
     for session in sessions:
-        for name, counts in _memory_events(session, root, names).items():
+        for name, counts in _memory_events(session, roots[0], names).items():
             total = totals[name]
             total.read_requests += counts.read_requests
             total.reads += counts.reads
             total.injections += counts.injections
             total.sessions += int(counts.observed)
     return {
-        "logs": len(paths),
+        "logs": log_count,
         "sessions": len(sessions),
         "read_errors": omitted,
         "notes": {name: asdict(counts) for name, counts in totals.items()},

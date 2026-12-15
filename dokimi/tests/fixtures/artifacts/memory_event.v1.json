@@ -1,0 +1,11 @@
+{
+  "schema_version": "memory_event.v1",
+  "note": "Observed memory paths from Claude Code logs and snapshot changes.\n- \"defaults.md\" (read)",
+  "scope": ["defaults.md"],
+  "target_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "paths": {"defaults.md": ["read"]},
+  "fallback_reasons": [],
+  "logs": 1,
+  "sessions": 1,
+  "read_errors": 0
+}

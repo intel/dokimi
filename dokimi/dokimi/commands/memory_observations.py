@@ -44,6 +44,27 @@ def cmd_usage(args: Namespace) -> None:
               f"injections={note['injections']}  sessions={note['sessions']}")
 
 
+def cmd_event(args: Namespace) -> None:
+    from dokimi import cli_output
+    from dokimi.artifacts import stamp, validate_artifact
+    from dokimi.context.session_log import SessionError
+    from dokimi.memory.event import report
+
+    try:
+        data = stamp("memory_event", dict(report(args.before, args.after, args.logs, args.memory_root)))
+    except SessionError as exc:
+        raise InputError(str(exc)) from None
+    validate_artifact("memory_event", data)
+    if args.json:
+        cli_output.emit_leaf("memory event", data)
+        return
+    if data["scope"] is None:
+        print(f"Full context ({', '.join(data['fallback_reasons'])})")
+    else:
+        print(f"Scoped context ({len(data['scope'])} paths)")
+    print(data["note"])
+
+
 def cmd_ground(args: Namespace) -> None:
     from dokimi import cli_output
     from dokimi.memory.ground import report
@@ -78,6 +99,14 @@ def cmd_probe(args: Namespace) -> None:
 
 
 def register(sub: _SubParsersAction[ArgumentParser]) -> None:
+    event = sub.add_parser("event", help="Build a Dream event from observed Claude Code memory paths.")
+    event.add_argument("before", metavar="BEFORE", help="Baseline memory snapshot directory")
+    event.add_argument("after", metavar="AFTER", help="Target memory snapshot directory")
+    event.add_argument("logs", nargs="+", help="Claude Code JSONL session log paths")
+    event.add_argument("--memory-root", help="Original absolute memory directory when the snapshots were copied")
+    event.add_argument("--json", action="store_true", help="Print cli_output.v1 with the event artifact under data")
+    event.set_defaults(func=cmd_event, cli_kind="memory event", emits_cli_output=True)
+
     usage = sub.add_parser("usage", help="Count observed reads and injections from Claude Code session logs.")
     usage.add_argument("snapshot", help="Claude Code memory snapshot directory")
     usage.add_argument("logs", nargs="+", help="Claude Code JSONL session log paths")

@@ -5,12 +5,15 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import stat
 from collections import defaultdict
 from pathlib import Path, PureWindowsPath
 from typing import Literal, TypedDict
 
+from dokimi.digest import digest_text
 from dokimi.digest_entries import listed_entries
 from dokimi.files import InputError, read_json_input
 
@@ -18,6 +21,7 @@ from dokimi.files import InputError, read_json_input
 class Event(TypedDict, total=False):
     note: str
     scope: list[str] | None
+    scope_reason: str
 
 
 class PathChanges(TypedDict):
@@ -82,6 +86,11 @@ def _read_note(path: Path) -> bytes | None:
     return path.read_bytes()
 
 
+def snapshot_digest(snapshot: dict[str, bytes]) -> str:
+    by_path = {path: hashlib.sha256(content).hexdigest() for path, content in snapshot.items()}
+    return digest_text(json.dumps(by_path, sort_keys=True))
+
+
 def _paths(value: object, source: str, snapshot: dict[str, bytes]) -> list[str]:
     if not isinstance(value, list) or not all(isinstance(path, str) for path in value):
         raise InputError(f"{source}: expected an array of relative paths")
@@ -110,7 +119,24 @@ def read_event(path: str, after: dict[str, bytes]) -> Event:
     if "scope" in value:
         scope = value["scope"]
         event["scope"] = None if scope is None else _paths(scope, f"--event {path} scope", after)
+    version = value.get("schema_version")
+    if isinstance(version, str) and version.startswith("memory_event."):
+        _verify_generated_event(path, value, after, event)
     return event
+
+
+def _verify_generated_event(path: str, value: dict, after: dict[str, bytes], event: Event) -> None:
+    from dokimi.artifacts import ArtifactValidationError, validate_artifact
+
+    try:
+        validate_artifact("memory_event", value)
+    except ArtifactValidationError as exc:
+        raise InputError(f"--event {path}: {exc}") from None
+    if value["target_digest"] != snapshot_digest(after):
+        event["scope"] = None
+        event["scope_reason"] = "generated event targets a different snapshot"
+    elif event.get("scope") is None:
+        event["scope_reason"] = "generated event scope is unknown: " + ", ".join(value["fallback_reasons"])
 
 
 def read_protection(path: str, before: dict[str, bytes]) -> list[str]:
@@ -155,7 +181,7 @@ def _brief_reason(event: Event | None, after: dict[str, bytes]) -> tuple[Literal
         return "full", "no event supplied"
     scope = event.get("scope")
     if scope is None:
-        return "full", "event scope is unknown"
+        return "full", event.get("scope_reason", "event scope is unknown")
     if missing := sorted(set(scope) - after.keys()):
         return "full", f"event scope paths missing from AFTER: {missing!r}"
     return "scoped", "event scope is available" if scope else "event scope is empty"

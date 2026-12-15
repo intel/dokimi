@@ -62,6 +62,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("arms matrix-run", "--arm"),
     ("arms run", "--arm"),
     ("memory usage", "--memory-root"),
+    ("memory event", "--memory-root"),
     ("report eval", "--name"),
     ("runs export", "run"),
     ("content novelty analyze", "--model"),
@@ -108,6 +109,7 @@ _RUNNABLE_MANIFEST = (
 
 # What a good file of a reader holds when `{}` is refused first: (command, option) -> text.
 GOOD_CONTENT: dict[tuple[str, str], str] = {
+    ("memory event", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
     ("memory usage", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
     ("scan review", "scan"): (Path(__file__).parent / "fixtures/artifacts/choice_scan.v1.json").read_text(encoding="utf-8"),
     ("recheck", "--findings"): (Path(__file__).parent / "fixtures/artifacts/findings.v1.json").read_text(encoding="utf-8"),
