@@ -17,8 +17,6 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlsplit
 
-import httpx
-
 from dokimi import process
 from dokimi.digest_entries import listed_entries
 from dokimi.llm import ChatModel
@@ -326,6 +324,8 @@ def _search_query(question: str, model: ChatModel) -> str:
 
 
 def github_search(query: str, limit: int) -> list[dict[str, str]]:
+    import httpx
+
     headers = {'Accept': 'application/vnd.github+json'}
     token = os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN')
     if token:

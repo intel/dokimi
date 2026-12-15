@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from dokimi.files import InputError
@@ -119,7 +120,7 @@ def test_run_compares_recall_and_search_and_saves_partial_results(tmp_path, monk
         assert params['q'] == 'cluster CPU in:readme'
         return SearchResponse()
 
-    monkeypatch.setattr(visibility.httpx, 'get', search)
+    monkeypatch.setattr(httpx, 'get', search)
     monkeypatch.setattr(command, 'get_llm', lambda *args: SimpleNamespace(invoke=invoke))
     output = tmp_path / 'discovery.json'
     args = build_parser().parse_args(['visibility', 'run', str(source), '--target-repository',
@@ -483,3 +484,13 @@ def test_scip_adds_definition_spans_from_the_pinned_tree(monkeypatch):
     assert all(any(excerpt['path'] == edge['target'] and
                    excerpt['start_line'] <= edge['target_line'] <= excerpt['end_line']
                    for excerpt in evidence) for edge in edges)
+
+
+def test_cli_starts_without_optional_httpx():
+    import sys
+
+    completed = process.run([
+        sys.executable, '-c', 'import sys; sys.modules["httpx"] = None; '
+        'from dokimi.cli import build_parser; build_parser()',
+    ], cwd=Path(__file__).resolve().parents[1], timeout=30, env=process.Env.inherit())
+    assert completed.returncode == 0, completed.stderr
