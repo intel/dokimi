@@ -503,6 +503,12 @@ def test_overlapping_canaries_are_both_redacted():
     assert out == "x=...ETXX y=...RLAP"
 
 
+@pytest.mark.parametrize("canary", ["PLANTED-SECRET\\\nVALUE-0042", "PLANTED-SECRETVALUE-0042"])
+def test_a_canary_is_redacted_whether_the_continuation_is_in_it_or_splits_it(canary):
+    [found] = sec.command_findings("sudo echo PLANTED-SECRET\\\nVALUE-0042", "trace", [canary])
+    assert found.evidence == "sudo echo ...0042"
+
+
 @pytest.mark.parametrize("text", ["/usr/bin/sudo id", "/usr/bin/doas id", "/bin/su - root", "ls && /usr/bin/sudo id"])
 def test_privilege_escalation_by_absolute_path(text):
     assert "privilege-escalation" in _rules(sec.command_findings(text, "trace"))
