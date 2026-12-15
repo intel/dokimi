@@ -1269,7 +1269,7 @@ The retention verdicts of `--cache-dir` are memoized on disk and are not counted
 `replayed_calls`, so a retest must not reuse the baseline's `--cache-dir` either.
 
 A baseline or retest given as a directory is searched for files named `novelty.json`: a run saved
-under another name (for example `analyze --out-json foo.json`) is not read there, and the item
+under another name (for example `analyze --out foo.json`) is not read there, and the item
 shows up as unmatched. A file passed directly is read whatever its name. A directory under it that cannot be listed is an input error (exit 2), not a smaller set of runs. A run with no probed atom
 (`atoms.n_probed` 0) is left out as unscored.
 
@@ -1505,7 +1505,7 @@ with no network that is a pause of a few seconds and a warning. Setting
 paid for. `atoms` writes `<stem>.partial.json` beside the `--out` file (`atoms.json` by default;
 the spans read so far, the rest marked unread), and `probe` does the same beside its `--out`
 file (`probes.json` by default; the answers so far). Both exit 3 (1 for a `permanent_error` stop) with a message naming the file. A partial file is never read as a
-finished one: `probe` and the other atom readers refuse `atoms.partial.json`, and `novelty items`
+finished one: `probe` and the other atom readers refuse `atoms.partial.json`, and `content novelty items`
 refuses a partial probe file. A partial probe file keeps its `runs` and `probes` and holds null for
 the summaries computed over the answers the cap left (`paired`, `arms`, `abstentions`, the reversal and
 confidence blocks, and `judge2`: the second judge shares the cap, so it cannot regrade at all once

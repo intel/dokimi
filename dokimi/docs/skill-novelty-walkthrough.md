@@ -101,7 +101,7 @@ What a stopped run leaves behind depends on the step:
   `error` too. If the cap stops it while the
   paraphrase or reversal wordings are built, nothing is written.
 - Each exits 3 (1 when a permanent provider error stopped it) with a message that names the partial file. A partial file is never read as a
-  finished one: the atom readers and `novelty items` refuse it. A later stopped run replaces
+  finished one: the atom readers and `content novelty items` refuse it. A later stopped run replaces
   an earlier partial file, but never a finished one: if `<stem>.partial.json` holds anything
   other than a partial result, the new one goes to `<stem>.partial2.json` (and so on).
 - `analyze` keeps nothing as a finished result when the measurement is cut short: it stops before

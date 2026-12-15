@@ -163,7 +163,7 @@ digests. Missing question text in both runs for a pair also gives a warning.
 > `evaluate`, `benchmark run` and `answers generate` answer through the same arms
 > runner, but with two fixed arms, a baseline and a docs arm (`with_docs`/`without_docs`
 > in their files): no `--arm` flag and no system prompt, so a `profile:` arm cannot
-> be expressed there. `explore --arm` is an unrelated flag (`oracle`/`empty`/`command:`), not
+> be expressed there. `explore run --arm` is an unrelated flag (`oracle`/`empty`/`command:`), not
 > a treatment list.
 
 ## Quick start

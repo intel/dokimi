@@ -140,8 +140,8 @@ Lives under `dokimi/{personas,questions,mcp,eval,report,gate,dashboard,orchestra
    (`orchestrator/arm_answering.py`) and writes `answers.v1`/`eval.v1`
    through `eval/arms_adapter.py`.
 
-Entry points: `python cli.py {personas,questions,answers,eval,report,
-dashboard,evaluate}`.
+Entry points: `python cli.py {answers,eval,report,dashboard,evaluate}`
+(personas and questions: `eval personas`, `eval questions`).
 
 The full step-by-step recipe is in [quickstart.md](quickstart.md).
 
@@ -409,7 +409,7 @@ next release.
   `dokimi/repos/code_index/`. `eval tasks generate --from graph|replay|prs|history` is the
   command that writes into a repository's tasks directory.
 
-Entry points: `python cli.py repo {validate,scan,fetch,reach,budget,run,report}` (replay and authoring tasks: `eval tasks generate --from replay|prs|history`)
+Entry points: `python cli.py repo {scan,fetch,reach,budget,run,report}` (manifest check: `eval check --schema-only`; replay and authoring tasks: `eval tasks generate --from replay|prs|history`)
 (`python cli.py repo --help` is the current list). The interface a repository
 codes against is [repo-evaluation-contract.md](repo-evaluation-contract.md).
 Its core is implemented, but the per-host egress proxy (§2) is not, so
@@ -425,7 +425,7 @@ reference locations. `explore/runner.py` runs each task through explorer arms
 references with `dokimi/metrics/exploration.py`, into an `explore_runs.v1`
 artifact with per-arm rollups and baseline deltas;
 `report/exploration_report.py` renders it. Entry points:
-`python cli.py explore {list,run}`.
+`python cli.py explore run` (task list: `eval tasks list --format localization`).
 
 ## Tool choice
 

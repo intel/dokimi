@@ -82,7 +82,7 @@ context artifact improve answers?"
 
 Every command takes its models from `dokimi/defaults.py`, and every surface
 (`benchmark`, `answers`, `eval`, `arms`, `subjects`, `evaluate`, `eval questions`,
-`eval personas`, `novelty`) uses the same three:
+`eval personas`, `content novelty`) uses the same three:
 
 | Role | Default | List price, input/output per MTok |
 | --- | --- | --- |
@@ -100,7 +100,7 @@ names `claude-sonnet-5-5`, `claude-opus-5-5` and `claude-haiku-5-5` resolve to t
 `us.anthropic.*` inference profiles of the same name; outside the US, set
 `ANTHROPIC_DEFAULT_SONNET_MODEL` (or `_OPUS_`/`_HAIKU_`) to the regional profile of
 the same model (`eu.anthropic.claude-sonnet-5-5`), or pass the full profile id or ARN.
-A variable naming another model is ignored for these names. The `novelty` judge no
+A variable naming another model is ignored for these names. The `content novelty` judge no
 longer follows `--model`: with no judge flags it runs on `anthropic`, so a
 Bedrock-only run passes `--judge-provider amazon-bedrock` (and `atoms`/`shorten`
 `--model amazon-bedrock/<model>`). On `arms run`, `arms matrix-run` and `subjects run`,
