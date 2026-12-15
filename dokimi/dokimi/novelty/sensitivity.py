@@ -22,6 +22,7 @@ import re
 from dataclasses import dataclass
 from statistics import fmean
 
+from dokimi.eval.stats import percentile_bounds
 from dokimi.novelty.noise import partial_record
 from dokimi.novelty.routing import Candidate, model_routing
 
@@ -128,9 +129,7 @@ def paired_delta(baseline_rows: list[dict], ablated_rows: list[dict], *, seed: i
     rng = random.Random(seed)
     draws = sorted(fmean(per_query[rng.randrange(len(per_query))] for _ in per_query)
                    for _ in range(resamples))
-    tail = (1 - CONFIDENCE) / 2
-    low = draws[int(tail * resamples)]
-    high = draws[min(resamples - 1, int((1 - tail) * resamples))]
+    low, high = percentile_bounds(draws, CONFIDENCE)
     return {
         "n_queries": len(shared),
         "n_queries_dropped": dropped,

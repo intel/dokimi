@@ -188,10 +188,10 @@ def test_a_run_directory_is_one_run_for_runs_list_export_show_and_rm(offline, mo
     assert names == ["run/answers.v1.json", "run/eval.v1.json", "run/plan.v1.json", "run/questions.v2.json",
                      "run/result.v1.json", "run/run.json"]
     shown = json.loads(out("show", "eval-1", "--json"))["data"]
-    assert {a["kind"] for a in shown["artifacts"]} == {"run", "plan", "result", "answers", "eval"}
+    assert {a["kind"] for a in shown["artifacts"]} == {"run", "plan", "result", "answers", "eval", "questions"}
     out("rm", "eval-1")
-    # questions are an input kind, with no run_id, so no run's (docs/runs.md); the report has no kind
-    assert sorted(p.name for p in (offline / "runs" / "eval-1").iterdir()) == ["questions.v2.json", "report.md"]
+    # questions are an input kind, with no run_id, which the run's run.json lists (docs/runs.md); the report has no kind
+    assert sorted(p.name for p in (offline / "runs" / "eval-1").iterdir()) == ["report.md"]
 
 
 def test_report_eval_reads_the_eval_of_a_run(offline, monkeypatch):

@@ -923,3 +923,17 @@ def test_a_schema_rejected_artifact_is_not_reported_as_a_write_failure(monkeypat
     assert exc.code == 1
     assert "tool_preference artifact rejected" in err
     assert "cannot write" not in err
+
+
+def test_the_schema_description_names_the_interval_the_summary_computes():
+    """#1982: the description said "bootstrap CI over groups" after #1590 made the interval Student-t."""
+    import dokimi.artifacts as artifacts
+    from dokimi.eval import stats
+
+    path = artifacts.SCHEMA_DIR / f"{artifacts.SCHEMA_VERSIONS['tool_preference']}.json"
+    description = json.loads(path.read_text(encoding="utf-8"))["description"]
+    assert tp.mean_ci is stats.mean_ci
+    assert "Student-t" in description
+    assert "percentile bootstrap" in description
+    assert "when SciPy is not installed" in description
+    assert "95% bootstrap CI over groups" not in description

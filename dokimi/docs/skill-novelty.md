@@ -1199,9 +1199,18 @@ run, so on a two-arm run too `ci95_added` changes (and is null below 5 atoms).
     An injected transport is not given the `draw`, so there the repeat is no new sample.
 
 - **Atom-clustered interval.** The paraphrases of one atom succeed or fail together, so
-  `ci95_added` (and the placebo-gated `ci95`) resamples atoms, not probes
-  (`ci_cluster: "atom"`). A probe-level bootstrap reads three correlated wordings as three
-  data points, so its interval comes out too narrow. A record or scorecard cell without
+  `ci95_added` (and the placebo-gated `ci95`) is a Korn-Graubard (Clopper-Pearson) interval
+  at the atom-clustered effective sample size (`ci_cluster: "atom"`), so the paraphrases of an
+  atom are not counted as independent trials: three correlated wordings read as three would
+  give too narrow an interval. The size is at most the probe count; before Korn-Graubard's
+  degrees-of-freedom factor it is at least the atom count (Kish's size of the atoms weighted by
+  their probes when the counts differ), and the factor, below 1 whenever atoms have more probes
+  than there are atoms, takes it lower: 5 atoms of 3 probes, every probe a miss, give a size of
+  2.98 and `[0.0, 0.7096]`, wider than the `[0.0, 0.5218]` of 5 atoms of one miss. With one probe
+  per atom it is the Clopper-Pearson interval over the atoms, which covers at least 95% at 5 to
+  30 atoms. With several probes per atom the coverage is simulated, not guaranteed: at least
+  94.2% over 72 scenarios, and about 93% for 30 atoms of 3 probes at rate 0.1 with half the atoms
+  all-or-nothing. Without SciPy it is Wilson's at the same size, with no such factor. A record or scorecard cell without
   `ci_cluster` (or with it null) predates this change and its interval is probe-level.
 
 `--context-framing neutral` changes the preamble from "Reference material:" to "Below is a
@@ -1271,7 +1280,7 @@ The retention verdicts of `--cache-dir` are memoized on disk and are not counted
 A baseline or retest given as a directory is searched for files named `novelty.json`, and
 `novelty.v1.json`, the name `analyze --out-dir` gives it in its run directory
 ([run-directories.md](run-directories.md#content-novelty-analyze)): a run saved
-under another name (for example `analyze --out-json foo.json`) is not read there, and the item
+under another name (for example `analyze --out foo.json`) is not read there, and the item
 shows up as unmatched. A file passed directly is read whatever its name. A directory under it that cannot be listed is an input error (exit 2), not a smaller set of runs. A run with no probed atom
 (`atoms.n_probed` 0) is left out as unscored.
 
@@ -1507,7 +1516,7 @@ with no network that is a pause of a few seconds and a warning. Setting
 paid for. `atoms` writes `<stem>.partial.json` beside the `--out` file (`atoms.json` by default;
 the spans read so far, the rest marked unread), and `probe` does the same beside its `--out`
 file (`probes.json` by default; the answers so far). Both exit 3 (1 for a `permanent_error` stop) with a message naming the file. A partial file is never read as a
-finished one: `probe` and the other atom readers refuse `atoms.partial.json`, and `novelty items`
+finished one: `probe` and the other atom readers refuse `atoms.partial.json`, and `content novelty items`
 refuses a partial probe file. A partial probe file keeps its `runs` and `probes` and holds null for
 the summaries computed over the answers the cap left (`paired`, `arms`, `abstentions`, the reversal and
 confidence blocks, and `judge2`: the second judge shares the cap, so it cannot regrade at all once
