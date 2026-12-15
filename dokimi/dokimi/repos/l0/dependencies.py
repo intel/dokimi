@@ -44,8 +44,9 @@ def recorded(seen: dict[str, dict[str, str]], status: str, why: str) -> dict[str
     return None
 
 
-def note_of(dep: dict[str, str]) -> str:
-    return f"{dep['name']} is a dependency declared in {dep['source']} ({dep['table']}), so this is likely a path in that package"
+def note_of(dep: dict[str, str], kind: str = "path") -> str:
+    what = "a name" if kind == "identifier" else "a path"
+    return f"{dep['name']} is a dependency declared in {dep['source']} ({dep['table']}), so this is likely {what} in that package"
 
 
 def _names(table: str, requirements: Any) -> list[tuple[str, str]]:

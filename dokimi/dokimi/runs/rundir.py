@@ -37,11 +37,37 @@ Status = Literal["complete", "incomplete", "failed"]
 _OWN_KINDS = ("plan", "result", "run")
 #: ``sys.exit`` codes of a run that ran (exit_codes.py: a verdict, inconclusive): its cells decide how it ended.
 _RAN_EXITS = (None, 0, EXIT_FAILURE, EXIT_INCONCLUSIVE)
+#: The options whose value is a credential: ``run.json`` keeps ``argv`` with that value replaced (``--opt=v`` too).
+SECRET_OPTIONS = ("--github-token",)
+#: What stands in ``argv`` for a credential's value.
+REDACTED = "<redacted>"
 StopReason = Literal["interrupted", "terminated", "spend_cap", "call_cap", "no_price", "run_stopped", "error"]
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _secret(option: str) -> bool:
+    """Whether ``option`` names one of :data:`SECRET_OPTIONS`, also by the prefix argparse takes for it."""
+    return len(option) > 2 and any(name.startswith(option) for name in SECRET_OPTIONS)
+
+
+def redact_argv(argv: list[str]) -> list[str]:
+    """``argv`` with the value of each option of :data:`SECRET_OPTIONS` (``--opt VALUE``, ``--opt=VALUE``)
+    replaced by :data:`REDACTED`, so ``run.json`` (exported and shared with the run) holds no credential."""
+    out: list[str] = []
+    hide = False
+    for arg in argv:
+        option, eq, _value = arg.partition("=")
+        if hide:
+            out.append(REDACTED)
+        elif eq and option.startswith("--") and _secret(option):
+            out.append(f"{option}={REDACTED}")
+        else:
+            out.append(arg)
+        hide = not hide and not eq and _secret(arg)
+    return out
 
 
 def open_run(root: Path | str, name: str | None = None, out_dir: Path | str | None = None) -> RunDir:
@@ -66,7 +92,7 @@ def open_run(root: Path | str, name: str | None = None, out_dir: Path | str | No
     """
     path = run_path(root, name, out_dir)
     made = _claim(path)
-    run = RunDir(path, {"name": name, "argv": sys.argv[1:], "started_at": _now(), "finished_at": None,
+    run = RunDir(path, {"name": name, "argv": redact_argv(sys.argv[1:]), "started_at": _now(), "finished_at": None,
                         "status": "running", "stop": None})
     try:
         run._save(run._record)
