@@ -81,7 +81,7 @@ def _element(tree: Path, tag: str, attr: str, target: str, page: str = "a.md"):
     return root.find(tag)
 
 
-def test_site_publishes_markdown_and_agent_index(tmp_path: Path) -> None:
+def test_site_publishes_markdown_and_agent_index(tmp_path: Path, tree: Path) -> None:
     # docs/llms-txt.md promises source copies, directory indexes and an HTML API reference.
     pages = [
         SimpleNamespace(src_uri="README.md", content_bytes=b"# Dokimi\n", generated_by=None),
@@ -93,7 +93,7 @@ def test_site_publishes_markdown_and_agent_index(tmp_path: Path) -> None:
                         generated_by="gen-files"),
     ]
     files = SimpleNamespace(documentation_pages=lambda: pages)
-    config = {"site_dir": str(tmp_path), "site_url": "https://example.test/dokimi/"}
+    config = {**_config(tree), "site_dir": str(tmp_path), "site_url": "https://example.test/dokimi/"}
 
     hooks.on_env(None, config, files)
 
@@ -106,6 +106,63 @@ def test_site_publishes_markdown_and_agent_index(tmp_path: Path) -> None:
     assert (tmp_path / "quickstart.md").read_bytes() == pages[2].content_bytes
     assert (tmp_path / "reference/cli/index.md").read_bytes() == pages[3].content_bytes
     assert not (tmp_path / "reference/api/dokimi/index.md").exists()
+
+
+def test_published_quickstart_links_to_repository(tmp_path: Path) -> None:
+    # docs/llms-txt.md describes how Markdown links reach the source repository.
+    project = Path(__file__).resolve().parents[1]
+    page = SimpleNamespace(src_uri="quickstart.md", generated_by=None,
+                           content_bytes=(project / "docs/quickstart.md").read_bytes())
+    config = {**_config(project), "repo_url": "https://github.com/intel/dokimi",
+              "site_dir": str(tmp_path), "site_url": "https://example.test/dokimi/"}
+
+    hooks.on_env(None, config, SimpleNamespace(documentation_pages=lambda: [page]))
+
+    copy = (tmp_path / "quickstart.md").read_text(encoding="utf-8")
+    assert "[`data/README.md`](https://github.com/intel/dokimi/blob/main/dokimi/data/README.md)" in copy
+
+
+def test_markdown_copy_preserves_examples_and_rewrites_links(tree: Path, tmp_path: Path) -> None:
+    # docs/llms-txt.md promises that repository links work from Markdown copies.
+    source = rb"""# Guide
+
+`[unchanged](../../../README.md)`
+[Literal path with a Markdown escape](dokimi\-link-0/page)
+
+[`example`](../../../README.md?plain=1#section "Readme title")
+[local](b.md#section) [anchor](#section) [external](https://example.test/../a)
+[missing](../missing.md) [reference][source]
+
+[source]: <../../pkg/my file.py> 'File title'
+
+> [Directory](
+> ../../pkg/)
+
+![image](../../pkg/x.png) ![reference image][picture]
+
+[picture]: ../../pkg/x.png
+
+<!-- [unchanged](../../../README.md) -->
+
+```markdown
+[unchanged](../../../README.md)
+```
+
+    [unchanged](../../../README.md)
+""".replace(b"\n", b"\r\n")
+    page = SimpleNamespace(src_uri="sub/README.md", generated_by=None, content_bytes=source)
+    config = {**_config(tree), "site_dir": str(tmp_path), "site_url": "https://example.test/dokimi/"}
+
+    hooks.on_env(None, config, SimpleNamespace(documentation_pages=lambda: [page]))
+
+    expected = (
+        source.replace(b"../../../README.md?plain=1#section", f"{BASE}/blob/main/README.md?plain=1#section".encode())
+        .replace(b"../../pkg/my file.py", f"{BASE}/blob/main/proj/pkg/my%20file.py".encode())
+        .replace(b"../../pkg/)", f"{BASE}/tree/main/proj/pkg)".encode())
+        .replace(b"../../pkg/x.png", f"{BASE}/raw/main/proj/pkg/x.png".encode())
+    )
+    assert (tmp_path / "sub/README.md").read_bytes() == expected
+    assert (tmp_path / "sub/index.md").read_bytes() == expected
 
 
 def site_html(tree: Path, source: str, page: str = "a.md") -> str:

@@ -21,7 +21,8 @@ nest differently on the site than under CommonMark gets a warning naming the fir
 item that differs, which fails ``--strict``.
 
 The generated ``reference/*/SUMMARY.md`` nav files are kept out of the built site.
-Published guides and CLI reference pages are copied as Markdown beside the HTML.
+Published guides and CLI reference pages are copied as Markdown beside the HTML,
+with repository links rewritten to GitHub in both formats.
 """
 
 from __future__ import annotations
@@ -29,11 +30,13 @@ from __future__ import annotations
 import logging
 import posixpath
 import re
+from functools import partial
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote, unquote
 
 from markdown_it import MarkdownIt
+from markdown_it.common.utils import unescapeAll
 
 log = logging.getLogger("mkdocs.hooks.dokimi")
 
@@ -63,22 +66,22 @@ def _rewrite(target: str, *, image: bool, docs_dir: Path, repo_root: Path, base:
     return f"{base}/{kind}/main/{quote(rel)}{qsep}{query}{hsep}{frag}"
 
 
-def rewrite_tree(root, page, config) -> None:
-    """Rewrite link and image targets on a parsed element tree. Code is not an element."""
+def _page_rewriter(config, page_uri: str):
     docs_dir = Path(config["docs_dir"]).resolve()
     repo_root = Path(config["config_file_path"]).resolve().parents[1]
     base = config["repo_url"].rstrip("/")
-    page_dir = posixpath.dirname(page.file.src_uri)
-    page_uri = page.file.src_uri
+    return partial(_rewrite, docs_dir=docs_dir, repo_root=repo_root, base=base,
+                   page_dir=posixpath.dirname(page_uri), page_uri=page_uri)
+
+
+def rewrite_tree(root, page, config) -> None:
+    """Rewrite link and image targets on a parsed element tree. Code is not an element."""
+    rewrite = _page_rewriter(config, page.file.src_uri)
     for el in root.iter():
         if el.tag == "a" and el.get("href"):
-            el.set("href", _rewrite(el.get("href"), image=False, docs_dir=docs_dir,
-                                    repo_root=repo_root, base=base, page_dir=page_dir,
-                                    page_uri=page_uri))
+            el.set("href", rewrite(el.get("href"), image=False))
         elif el.tag == "img" and el.get("src"):
-            el.set("src", _rewrite(el.get("src"), image=True, docs_dir=docs_dir,
-                                   repo_root=repo_root, base=base, page_dir=page_dir,
-                                   page_uri=page_uri))
+            el.set("src", rewrite(el.get("src"), image=True))
 
 
 class _RawHtmlLinks(HTMLParser):
@@ -173,6 +176,64 @@ _COMMONMARK = MarkdownIt("commonmark").enable("table")
 # a table, so its list is neither side's list items. Supports optional UTF-8 BOM,
 # flexible line endings (LF/CRLF), and handles pages ending without a final newline.
 _FRONT_MATTER = re.compile(r"\A\ufeff?---[ \t]*\r?\n.*?\n---[ \t]*(?:\r?\n|$)", re.DOTALL)
+_DESTINATION_START = re.compile(r"\](?:\(|:)[ \t]*(?:\r?\n[> \t]*)*")
+
+
+def _mark_destinations(source: str) -> tuple[str, dict[str, tuple[int, int, str]]]:
+    # Inline tokens lack source offsets. Mark candidate destinations so the parser
+    # can identify which spans are links while leaving code and other text intact.
+    prefix = "dokimi-link-"
+    unescaped = unescapeAll(source)
+    while prefix in unescaped:
+        prefix += "-"
+    spans: dict[str, tuple[int, int, str]] = {}
+    pieces = []
+    previous = 0
+    for match in _DESTINATION_START.finditer(source):
+        start = match.end()
+        dest = _COMMONMARK.helpers.parseLinkDestination(source, start, len(source))
+        path = dest.str.partition("#")[0].partition("?")[0]
+        if not dest.ok or ".." not in unquote(path).split("/"):
+            continue
+        marker = f"{prefix}{len(spans)}"
+        offset = start + source.startswith("<", start)
+        spans[marker] = (start, dest.pos, _COMMONMARK.normalizeLink(dest.str))
+        pieces.extend((source[previous:offset], marker, "/"))
+        previous = offset
+    pieces.append(source[previous:])
+    return "".join(pieces), spans
+
+
+def _markdown_targets(source: str) -> tuple[set[str], set[str]]:
+    env: dict = {}
+    blocks = _COMMONMARK.parse(source, env)
+    links = {ref["href"].partition("/")[0] for ref in env.get("references", {}).values()}
+    images = set()
+    for block in blocks:
+        for token in block.children or ():
+            if token.type == "link_open":
+                links.add(token.attrs["href"].partition("/")[0])
+            elif token.type == "image":
+                images.add(token.attrs["src"].partition("/")[0])
+    return links, images
+
+
+def _rewrite_markdown(source: str, config, page_uri: str) -> str:
+    marked, spans = _mark_destinations(source)
+    if not spans:
+        return source
+    links, images = _markdown_targets(_FRONT_MATTER.sub("", marked, count=1))
+    rewrite = _page_rewriter(config, page_uri)
+    for marker, (start, end, target) in reversed(spans.items()):
+        if marker not in links and marker not in images:
+            continue
+        url = rewrite(target, image=marker in images)
+        if url == target:
+            continue
+        if source[start] == "<" or "(" in url or ")" in url:
+            url = f"<{url}>"
+        source = source[:start] + url + source[end:]
+    return source
 
 
 def list_mismatch(source: str, html: str) -> str | None:
@@ -212,7 +273,8 @@ def on_env(env, config, files):
             continue
         target = site / file.src_uri
         target.parent.mkdir(parents=True, exist_ok=True)
-        content = file.content_bytes
+        source = file.content_bytes.decode("utf-8")
+        content = _rewrite_markdown(source, config, file.src_uri).encode("utf-8")
         target.write_bytes(content)
         if target.name == "README.md":
             target.with_name("index.md").write_bytes(content)
