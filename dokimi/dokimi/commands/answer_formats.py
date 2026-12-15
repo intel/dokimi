@@ -31,7 +31,7 @@ def cmd_questions_import(args: argparse.Namespace) -> None:
     try:
         save_questions_artifact(imported.artifact(), args.output)
     except OSError as exc:  # -o names a directory, or sits under one that takes no write (#1961)
-        raise InputError(f"cannot write {args.output}: {exc}") from exc
+        raise InputError(f"cannot write {args.output}: {exc.strerror or exc}") from exc
     print(json.dumps(imported.report(), indent=2))
     print(f"Wrote {len(imported.questions)} questions to {args.output}")
 

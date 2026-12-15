@@ -326,6 +326,13 @@ def test_a_case_that_differs_from_the_good_value_by_its_path_alone_is_not_reache
     assert not faults.reached(in_tree_bad, in_tree_good)
 
 
+def test_a_value_inside_a_longer_name_in_the_answer_is_not_replaced():
+    """A short value (`bad`) is replaced as a whole path, never as the start of another word (`bados`, `manifestos`) that would make two different names one."""
+    good = _answer(err="Error: cannot read good/manifestos\n", given="good/manifest")
+    case = _answer(err="Error: cannot read bados\n", given="bad")
+    assert faults.reached(case, good)
+
+
 def test_a_case_the_command_answers_by_what_the_file_holds_is_reached():
     """#1961: a refusal that names the content (not UTF-8, truncated) is the file read, so the case counts."""
     good = _answer(err="Error: cannot load subject: <path> is not valid TOML\n", given=str(_run_dir("a1") / "good" / "s"))

@@ -46,7 +46,8 @@ def test_eval_import_refuses_an_output_that_is_a_directory(tmp_path):
     with refusal() as outcome:
         args.func(args)
     assert outcome.code == 2
-    assert f"cannot write {out}" in outcome.err and "Traceback" not in outcome.err
+    assert f"cannot write {out}: " in outcome.err and "Traceback" not in outcome.err
+    assert "[Errno" not in outcome.err
 
 
 def test_eval_import_writes_the_questions_it_read(tmp_path):

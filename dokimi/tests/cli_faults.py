@@ -632,8 +632,8 @@ def _normal(text: str) -> str:
 def _answer(result: Result) -> tuple[int, str, str]:
     """A result as the command answered it: the value it was given and the temporary directory replaced."""
     def clean(text: str) -> str:
-        if result.path:
-            text = text.replace(result.path, "<path>")
+        if result.path:  # the whole path, not a piece of a longer name or path
+            text = re.sub(rf"(?<![\w./-]){re.escape(result.path)}(?![\w-])", "<path>", text)
         return _normal(text)
 
     return result.code, clean(result.out), clean(result.err)
