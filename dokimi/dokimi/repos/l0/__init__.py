@@ -141,7 +141,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     if static_info is not None:
         static_info["superseded"] = len(framework) - len(kept)
     claims = sorted(repository + kept, key=lambda c: (c["file"], c["line"], c["source"]))
-    scan_config = apply_config(claims, load_config(tree), scan.files)  # the ignores cover the repository's claims too
+    scan_config = apply_config(claims, load_config(tree), scan.files, scan.is_file)  # the ignores cover the repository's claims too
 
     warnings, reasons = _coverage_warnings(tree, manifest, files)
     warnings += _unscanned_instructions(tree, files)
