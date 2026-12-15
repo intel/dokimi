@@ -262,6 +262,7 @@ def _usage_context(bundle: dict[str, Any], links: dict[str, str], addon: str | N
 def usage(args: argparse.Namespace) -> None:
     from dokimi.harnesses import PreflightError, TaskSuiteRunner
     from dokimi.harnesses.runner import is_errored
+    from dokimi.harnesses.task_identity import shared_task_digest
     from dokimi.report.task_runs_report import render_task_runs_report
 
     try:
@@ -277,6 +278,9 @@ def usage(args: argparse.Namespace) -> None:
         if not links:
             raise ValueError('No usage tasks linked. Add usage_task_id to the scenarios to run.')
         tasks, addon = _task_specs(args, links.values())
+        context = _usage_context(bundle, links, addon, args)
+        context['task_input_sha256'] = {task.name: digest for task in tasks
+                                        if (digest := shared_task_digest(task)) is not None}
         output = TaskSuiteRunner(
             tasks=tasks, harnesses=[args.harness], model=args.model,
             output_root=args.output.parent / f'{args.output.name}.work',
@@ -284,7 +288,7 @@ def usage(args: argparse.Namespace) -> None:
         ).run()
         if not args.dry_run:
             _record_verifier_results(output)
-        output['visibility'] = _usage_context(bundle, links, addon, args)
+        output['visibility'] = context
         saved = save_artifact('task_runs', output, args.output)
         report.write_text(render_task_runs_report(output), encoding='utf-8', errors='replace')
     except (OSError, ValueError, PreflightError) as exc:

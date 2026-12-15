@@ -83,13 +83,18 @@ def test_qualify_usage_requires_a_scored_negative_verdict():
     from dokimi.report.visibility_report import qualify_usage
 
     oracle = dict(harnesses=['command:oracle'], visibility=dict(
-        product='Demo', snapshot='a' * 64, scenario_tasks={'demo': 'demo-task'}),
+        product='Demo', snapshot='a' * 64, scenario_tasks={'demo': 'demo-task'},
+        task_input_sha256={'demo-task': 'b' * 64}),
         results=[dict(task='demo-task', passed=True, reward=1, metrics={})])
     negative = deepcopy(oracle)
     negative['results'][0].update(passed=False, reward=0)
     assert qualify_usage(oracle, negative) == {'demo-task': True}
     negative['results'][0]['metrics']['timed_out'] = True
     assert qualify_usage(oracle, negative) == {'demo-task': False}
+    legacy = deepcopy(negative)
+    del legacy['visibility']['task_input_sha256']
+    with pytest.raises(ValueError, match='Rerun visibility usage'):
+        qualify_usage(oracle, legacy)
     negative['visibility']['snapshot'] = 'b' * 64
     with pytest.raises(ValueError, match='same product snapshot'):
         qualify_usage(oracle, negative)
@@ -102,7 +107,8 @@ def test_qualify_usage_refuses_a_docker_timeout_as_negative_evidence(returncode,
     from dokimi.report.visibility_report import qualify_usage
 
     oracle = dict(harnesses=['docker-oracle'], visibility=dict(
-        product='Demo', snapshot='a' * 64, scenario_tasks={'demo': 'demo-task'}),
+        product='Demo', snapshot='a' * 64, scenario_tasks={'demo': 'demo-task'},
+        task_input_sha256={'demo-task': 'b' * 64}),
         results=[dict(task='demo-task', passed=True, returncode=0, reward=1, metrics={})])
     negative = deepcopy(oracle)
     negative['results'][0].update(passed=False, reward=0, returncode=returncode, metrics=metrics)

@@ -39,6 +39,16 @@
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
         },
+        "task_input_sha256": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        },
         "scenario_tasks": {
           "type": "object",
           "minProperties": 1,

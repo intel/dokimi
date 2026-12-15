@@ -241,7 +241,10 @@ Author a validated draft as an [executable task](contributing-terminal-bench-tas
 in a content checkout. Set the scenario's `usage_task_id` to the task directory
 name. Run an oracle and a plausible incorrect solution as separate
 `visibility usage` trials against the same verifier. Confirm that the oracle
-passes and the negative solution scores zero.
+passes and the negative solution scores zero. Qualification compares the
+shared task inputs, including the effective instruction, verifier and
+environment. Keep these inputs as self-contained regular files in the task
+directory. Rerun older usage artifacts to record the required fingerprints.
 
 ```bash
 python cli.py visibility qualify --oracle results/visibility/oracle.json \

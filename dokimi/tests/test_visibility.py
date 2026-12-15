@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -249,6 +250,42 @@ def test_usage_resolves_links_and_runs_external_tasks(tmp_path, monkeypatch):
     assert {row['metrics']['visibility_stage'] for row in corrected['results']} == {'import'}
     assert (task / 'instruction.md').read_text() == 'Cluster the data.'
 
+
+
+def test_usage_qualification_requires_shared_task_inputs(tmp_path):
+    from dokimi.report.visibility_report import qualify_usage
+
+    source = Path(__file__).parent / 'fixtures' / 'artifacts' / 'visibility_scenarios.v1.json'
+    task_name = json.loads(source.read_text())['scenarios'][0]['usage_task_id']
+    oracle_task = tmp_path / 'oracle' / task_name
+    for directory in ('environment', 'solution', 'tests'):
+        (oracle_task / directory).mkdir(parents=True)
+    inputs = {'task.toml': 'version = "1.0"\n', 'instruction.md': 'Cluster the data.',
+              'environment/Dockerfile': 'FROM python:3.12\n', 'tests/test.sh': '#!/bin/sh\nexit 0\n',
+              'solution/solve.sh': '#!/bin/sh\ntrue\n'}
+    for name, contents in inputs.items():
+        (oracle_task / name).write_text(contents)
+    negative_task = tmp_path / 'negative' / task_name
+    shutil.copytree(oracle_task, negative_task)
+    (negative_task / 'solution' / 'solve.sh').write_text('#!/bin/sh\nfalse\n')
+
+    def usage(task, reward):
+        output = tmp_path / f'{task.parent.name}.json'
+        args = build_parser().parse_args(['visibility', 'usage', str(source), '--tasks-root', str(task.parent),
+                                          '--harness', 'codex', '--out', str(output), '--dry-run'])
+        args.func(args)
+        artifact = json.loads(output.read_text())
+        artifact['results'][0].update(passed=bool(reward), reward=reward, metrics={})
+        return artifact
+
+    oracle = usage(oracle_task, 1)
+    negative = usage(negative_task, 0)
+    assert qualify_usage(oracle, negative) == {task_name: True}
+    for changed in ('tests/test.sh', 'environment/Dockerfile', 'instruction.md'):
+        (negative_task / changed).write_text(inputs[changed] + '\nChanged\n')
+        with pytest.raises(ValueError, match='same shared task inputs'):
+            qualify_usage(oracle, usage(negative_task, 0))
+        (negative_task / changed).write_text(inputs[changed])
 
 
 def test_duplicate_scenario_ids_are_rejected():

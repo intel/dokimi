@@ -5,7 +5,7 @@
 
 from collections import Counter, defaultdict
 from html import escape
-from typing import Any
+from typing import Any, Iterable
 
 from dokimi.harnesses.runner import is_errored
 from dokimi.visibility import source_identity
@@ -117,6 +117,16 @@ def render_visibility_report(discovery: dict[str, Any], usage_runs: list[dict[st
     return '\n'.join(lines) + '\n'
 
 
+def _require_matching_task_inputs(left: dict[str, Any], right: dict[str, Any], tasks: Iterable[str]) -> None:
+    left_hashes, right_hashes = left.get('task_input_sha256', {}), right.get('task_input_sha256', {})
+    for task in tasks:
+        if task not in left_hashes or task not in right_hashes:
+            raise ValueError(f'{task} lacks a shared task input fingerprint. Rerun visibility usage with '
+                             'self-contained regular task files.')
+        if left_hashes[task] != right_hashes[task]:
+            raise ValueError(f'Control runs must use the same shared task inputs for {task}')
+
+
 def qualify_usage(oracle: dict[str, Any], negative: dict[str, Any]) -> dict[str, bool]:
     """Require a scored pass for the oracle and a scored zero for the negative solution."""
     left, right = oracle.get('visibility'), negative.get('visibility')
@@ -129,6 +139,8 @@ def qualify_usage(oracle: dict[str, Any], negative: dict[str, Any]) -> dict[str,
         raise ValueError('Each control artifact must contain one harness')
     if left.get('instruction_addon_sha256') != right.get('instruction_addon_sha256'):
         raise ValueError('Control runs must use the same task instruction')
+    tasks = dict.fromkeys(left['scenario_tasks'].values())
+    _require_matching_task_inputs(left, right, tasks)
 
     def valid(run: dict[str, Any], task: str, reward: int) -> bool:
         rows = [row for row in run['results'] if row['task'] == task]
@@ -137,5 +149,4 @@ def qualify_usage(oracle: dict[str, Any], negative: dict[str, Any]) -> dict[str,
                                           ('dry_run', 'timed_out', 'task_budget_timeout')) and
                                   row.get('reward') == reward for row in rows)
 
-    return {task: valid(oracle, task, 1) and valid(negative, task, 0)
-            for task in dict.fromkeys(left['scenario_tasks'].values())}
+    return {task: valid(oracle, task, 1) and valid(negative, task, 0) for task in tasks}
