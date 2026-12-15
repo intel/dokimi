@@ -617,3 +617,26 @@ def test_dream_prices_and_uses_the_requested_reply_budget(sample, tmp_path, monk
     monkeypatch.setattr(LLM, "chat", chat)
     _dream(current, path, *opts)
     assert calls == [8192]
+    assert json.loads(path.read_bytes())["max_output_tokens"] == 8192
+
+
+def test_recall_matches_legacy_proposal_budget(sample, tmp_path, monkeypatch):
+    from dokimi.memory.recall import matched_plans
+
+    current, _, event = sample
+    _reply(monkeypatch, [])
+    full, scoped = tmp_path / "full.json", tmp_path / "scoped.json"
+    unknown = _json(tmp_path / "unknown.json", {**json.loads(event.read_bytes()), "scope": None})
+    _dream(current, full, "--event", unknown)
+    legacy = json.loads(full.read_bytes())
+    del legacy["max_output_tokens"]
+    _json(full, legacy)
+    _dream(current, scoped, "--event", event)
+    assert len(matched_plans(str(full), str(scoped))) == 3
+    larger = tmp_path / "larger.json"
+    _dream(current, larger, "--event", event, "--max-output-tokens", "8192")
+    out = tmp_path / "recall.json"
+    result = _cli("recall", full, larger, _json(tmp_path / "cases.json", CASES),
+                  "--model", MODEL, "--out", out, code=2)
+    assert "output token limit" in result["error"]["message"]
+    assert not out.exists()

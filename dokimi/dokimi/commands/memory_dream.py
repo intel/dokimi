@@ -146,6 +146,7 @@ def cmd_dream(args: Namespace) -> None:
         report = dream.assess(notes, inventory.unpack(candidate), protected, args.repo, args.gh, None)
         plan = {**summary, "before": source, "after": candidate, "operations": operations,
                 "report": report, "model": model, "provider": args.provider, "usage": totals,
+                "max_output_tokens": args.max_output_tokens,
                 "baseline_sha256": previous_digest, "evidence_sha256": dream.evidence_sha256(brief)}
         inventory.save("memory_dream", args.out, plan)
         patch = dream.patch(source, candidate)

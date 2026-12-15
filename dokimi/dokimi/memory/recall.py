@@ -60,6 +60,9 @@ def matched_plans(full_path: str, scoped_path: str) -> dict[str, Snapshot]:
     matched_fields = ("before", "baseline_sha256", "evidence_sha256", "protected_paths", "model", "provider")
     if any(full[field] != scoped[field] for field in matched_fields):
         raise InputError("recall plans must match on snapshots, evidence, protection and Dream model")
+    # Older proposals were generated with a fixed 4096-token ceiling.
+    if full.get("max_output_tokens", 4096) != scoped.get("max_output_tokens", 4096):
+        raise InputError("recall plans must match on the Dream output token limit")
     return {arm: record for arm, record in zip(ARMS, (full["before"], full["after"], scoped["after"]), strict=True)}
 
 

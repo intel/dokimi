@@ -18,6 +18,10 @@
     "provider": {
       "type": "string"
     },
+    "max_output_tokens": {
+      "type": "integer",
+      "minimum": 1
+    },
     "brief": {
       "type": "object",
       "properties": {
