@@ -99,7 +99,10 @@ def cmd_repo_security(args: argparse.Namespace) -> None:
     if static is not None:
         from dokimi.repos.static_findings import render_static, static_section
 
-        report["static_findings"] = static_section(report, batch, static)
+        try:
+            report["static_findings"] = static_section(report, batch, static)
+        except OSError as exc:  # the exposure pass reads each trace again: a file gone unreadable since the scan
+            _usage_error(str(exc))
         rendered += "\n" + render_static(report["static_findings"])
     if args.out:
         _write_report(report, args.out)

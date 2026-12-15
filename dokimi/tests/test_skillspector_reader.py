@@ -177,6 +177,7 @@ def test_an_empty_file_and_text_that_is_not_json_are_refused_with_the_file_name(
     {"skill": {"name": "s"}, "issues": [{"id": "PE5", "finding": 5}]},
     {"skill": {"name": "s"}, "issues": [{"id": "PE5", "location": "SKILL.md"}]},
     {"skill": {"name": "s"}, "issues": [], "suppressed": "x"},
+    {"skill": {"name": "s"}, "issues": [], "suppressed": None},
 ])
 def test_json_of_the_wrong_shape_is_refused_with_the_file_name(tmp_path, doc):
     with pytest.raises(InputError, match="r.json: not a SkillSpector report"):

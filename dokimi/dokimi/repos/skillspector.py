@@ -139,9 +139,9 @@ def _location(path: str, issue: dict[str, Any], suppressed: bool) -> Location:
 def _issues(path: str, doc: dict[str, Any]) -> list[tuple[dict[str, Any], bool]]:
     found: list[tuple[dict[str, Any], bool]] = []
     for key, listed_suppressed in (("issues", False), ("suppressed", True)):
-        items = doc.get(key)
-        if items is None and key == "suppressed":
+        if key == "suppressed" and key not in doc:
             continue  # a report with nothing suppressed may leave the list out
+        items = doc.get(key)
         if not isinstance(items, list):
             raise _wrong(path, f"`{key}` is not a list")
         for i, item in enumerate(items):

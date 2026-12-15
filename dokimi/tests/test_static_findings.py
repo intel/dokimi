@@ -465,6 +465,15 @@ def test_an_empty_static_findings_path_is_exit_2_not_the_same_as_leaving_it_out(
     assert res.returncode == 2 and "--static-findings" in res.stderr and "empty" in res.stderr
 
 
+def test_a_trace_unreadable_at_the_exposure_pass_is_exit_2_not_a_traceback(tmp_path, monkeypatch):
+    def unreadable(path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(sf, "_read_jsonl", unreadable)
+    res = _run(_batch(tmp_path / "b", skill_hits=0, events=[SKILL_LOADED]), "--static-findings", str(_report_file(tmp_path, PRIV_ISSUE)))
+    assert res.returncode == 2 and "events.jsonl" in res.stderr and "Traceback" not in res.stderr
+
+
 def _bad(path: Path, text: str) -> Path:
     path = path / "bad.json"
     path.write_text(text, encoding="utf-8")
