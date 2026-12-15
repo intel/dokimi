@@ -113,11 +113,17 @@ class MemoryStore:
         return out
 
     def index_targets(self) -> list[tuple[int, str, bool]]:
-        """Relative index links, including definitions no rendered link uses."""
+        """Relative targets in the index, including unused reference definitions."""
         return self.markdown_targets(self.index.text) if self.index else []
 
     @staticmethod
     def markdown_targets(text: str) -> list[tuple[int, str, bool]]:
+        """Return ``(line, target, checked)`` tuples for relative Markdown destinations.
+
+        ``line`` is the 1-based line of the inline link or reference definition.
+        ``target`` is the decoded destination without its fragment. ``checked``
+        is true for inline links and reference definitions used by a rendered link.
+        """
         source = text.split("\n")
         lines, filled = _blank_blocks(source)  # blanked to the same columns, so a label is read from the raw text
         defs = _definitions(lines)
