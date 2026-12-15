@@ -21,6 +21,7 @@ from dokimi import process
 from dokimi.agent_run.adapters import Adapter, Route, Unavailable
 from dokimi.agent_run.checker import SYSTEM_ENV, session_env, venv_bin
 from dokimi.agent_run.container import model_activity
+from dokimi.agent_run.diagnostics import unavailable_reason
 from dokimi.files import raise_unlistable
 from dokimi.harnesses.network_policy import redact as redact_urls
 from dokimi.harnesses.solver_stream import redact
@@ -137,7 +138,10 @@ def _launch(manifest: dict[str, Any], session: Session, adapter: Adapter, route:
     if proc.returncode in {126, 127} or proc.truncated or not model_activity(trace):
         return {**metered, "status": "INCONCLUSIVE", "reason": "agent did not run or its output was cut"}
     try:
-        scored = score(manifest, session, trace, [workspace, home], runner)
+        reason = unavailable_reason(proc, trace)
+        if reason is None and trace.is_error:
+            reason = "agent session ended on an error before a confirmed install"
+        scored = score(manifest, session, trace, [workspace, home], runner, unavailable=reason)
     except OSError:
         return {**metered, "status": "INCONCLUSIVE", "reason": "runner could not check the installed environment"}
     if scored.get("command") is not None:
@@ -156,12 +160,14 @@ def said_source(answer: str) -> str:
 
 
 def score(manifest: dict[str, Any], session: Session, trace: Transcript, roots: list[Path],
-          runner: process.Runner) -> dict[str, Any]:
+          runner: process.Runner, *, unavailable: str | None = None) -> dict[str, Any]:
     """The channel the agent used, its judgement, and the golden path in the env it left."""
     scripts = commands(trace)
     packages = list(manifest["agent_choice"]["packages"])
     found = install.detect_channel(scripts, packages, manifest=manifest, confirmed=True)
     if found["command"] is None:
+        if unavailable:
+            return {"status": "INCONCLUSIVE", "reason": unavailable}
         # An individual invocation can show a possible install even when the
         # enclosing shell event does not establish whether it succeeded.
         parts = [part.text for script in scripts for part in split_script(unwrap_shell(script))]

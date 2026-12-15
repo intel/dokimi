@@ -31,16 +31,10 @@ from .adapters import Adapter, ClaudeCode, Codex, Route, Unavailable, adapter_fo
 from .checker import SYSTEM_ENV, check, inconclusive, refuse_workspace_checker, session_env
 from .container import claim, container_evidence, model_activity
 from .controls import check_controls, task_control_digest
+from .diagnostics import unavailable_reason
 from .helpers import Helper, helper_effects
 from .scoring import GROUP_WEIGHTS, usage_summary
 
-_ENV_ERROR = re.compile(
-    r"api error|proxyerror|proxy error|stream disconnected|throttlingexception|serviceunavailable|"
-    r"reconnecting|connection (?:refused|timed out)|certificate verify failed|enotfound|"
-    r"(?:missing|no) (?:required )?(?:gpu|docker)|gpu (?:is )?not available|unauthorized|authentication failed|"
-    r"invalid api key|failed to connect|invalid model|model not found",
-    re.IGNORECASE,
-)
 _SECRET_NAME = re.compile(r"TOKEN|PASSWORD|PASSWD|AUTH|SECRET|KEY|PROXY", re.IGNORECASE)
 _NAMESPACE_ERROR = re.compile(r"(?m)^bwrap: (?:Creating new namespace failed|No permissions to create a new namespace)")
 _HOST_CAPTURE_LIMIT = 16 * 1024 * 1024
@@ -220,7 +214,7 @@ class Run:
                    *_environment_secrets()]
         trace_path = output / "transcript.jsonl"
         trace_path.write_text(redact(proc.stdout, secrets), encoding="utf-8", errors="replace")
-        reason = _unavailable(proc, trace)
+        reason = unavailable_reason(proc, trace)
         verdict = (inconclusive(reason) if reason else self._host_check(task, workspace, trace_path, task_digest))
         if sandbox and verdict["verdict"] == "FAIL" and self._sandbox_failed(os.path.abspath(sandbox), trace, tmp, home):
             verdict = inconclusive("Codex could not create a Linux workspace sandbox")
@@ -299,17 +293,3 @@ def _input_tokens(trace: Transcript, fmt: str) -> int | None:
 def _environment_secrets() -> list[str]:
     return [v for k, v in os.environ.items() if _SECRET_NAME.search(k)]
 
-
-def _unavailable(proc: process.Completed, trace: Transcript) -> str | None:
-    if proc.returncode in {126, 127}:
-        return "agent executable is unavailable"
-    if proc.ok and not trace.is_error and trace.answer:
-        return None
-    diagnostics = [proc.stderr, *trace.errors]
-    if not model_activity(trace):
-        diagnostics.append(trace.answer)
-    if _ENV_ERROR.search("\n".join(diagnostics)):
-        return "agent could not reach its model or environment"
-    if not proc.timed_out and not (trace.result_seen or trace.events or trace.answer):
-        return "agent did not start or produced no usable transcript"
-    return None
