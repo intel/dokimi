@@ -366,8 +366,9 @@ a banned synonym is not a `FLAG_MOVES` tombstone for its leaf and has no reason 
 `tests/data/cli_flags_allowlist.txt`, or a local flag ends in a stem the registry owns
 (`out`, `model`, `judge`, `usd`, `budget`, `token`, `reps`, `json`, `format`, `strict`)
 without one, or a local flag is not lower kebab-case (`--sample_out`, `--sampleOut`)
-without one. The canonical spelling is named in the message. Until the flags
-move onto the registry, `cli_flags.py` is data only: no command reads it.
+without one. The canonical spelling is named in the message. A command adds a flag with
+`cli_flags.add(parser, concept, ...)`, which refuses a spelling that is not canonical for the
+concept, and the CLI answers a `FLAG_MOVES` spelling with the new argv (exit 2).
 
 - **New flag.** Use the canonical spelling of its concept. A new concept needs a row in
   `CONCEPTS`, which reviewers look at.
