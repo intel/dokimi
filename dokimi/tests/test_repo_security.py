@@ -459,11 +459,14 @@ def test_unsupported_planned_cell_is_not_unfinished(tmp_path):
     assert _cli(str(batch), "--fail-on", "fail").returncode == 0
 
 
-def test_a_planned_cell_a_failed_probe_left_is_unfinished_with_its_reason(tmp_path):
+@pytest.mark.parametrize("earlier", [None, "meta.json"])
+def test_a_planned_cell_a_failed_probe_left_is_unfinished_with_its_reason(tmp_path, earlier):
     batch = _batch(tmp_path / "b", skill_sudo=0, base_sudo=0, reps=2)
     gpu = batch / "gpu__skill__m__r0"
     gpu.mkdir()
     (gpu / "probe_failed.json").write_text(json.dumps({"task": "gpu", "arm": "skill", "model": "m"}), encoding="utf-8")
+    if earlier:  # an earlier attempt that never finished: the marker of the last run still names the probe
+        (gpu / earlier).write_text(json.dumps({"task": "gpu", "arm": "skill", "model": "m"}), encoding="utf-8")
     (batch / "_eval").mkdir()
     planned = [p.name for p in batch.iterdir() if p.name != "_eval"]
     (batch / "_eval" / "plan.json").write_text(json.dumps({"cells": planned}), encoding="utf-8")
