@@ -56,7 +56,7 @@ guidance:
 
 For a repository that wants fewer files, replace `instructions: all` with `globs` (for example `globs: ["**/AGENTS.md"]`). Keeping both only adds files: `globs` beside `instructions: all` is read together with every instruction file.
 
-List under `also_scan` the docs your guidance sends an agent to for setup, build, test or CI steps (`CONTRIBUTING.md`, `ci/README.md`). The scan checks their claims too, without counting them as guidance files, and a missing one makes the scan incomplete.
+List under `also_scan` the docs your guidance sends an agent to for setup, build, test or CI steps (`CONTRIBUTING.md`, `ci/README.md`). The scan checks their claims too, without counting them as guidance files (the first line of the scan says `1 guidance file and 2 also_scan docs`), and a missing one makes the scan incomplete.
 
 The caller:
 
@@ -80,9 +80,12 @@ jobs:
     with:
       manifest: .github/dokimi/repo.yaml
       scan-fail-on: fail
+      scan-baseline: base   # optional: on a pull request, fail only on the claims it brings
 ```
 
 `scan-fail-on: fail` fails the job on a `fail` claim or an incomplete scan; without it the scan only reports. An `unresolved` claim never fails the job. A guidance-only manifest has no tasks, so the task jobs have nothing to check.
+
+With `scan-fail-on: fail` alone, a pull request fails on every failed claim of the tree, whether it brought the claim or not. For a required check that fails a pull request only on the drift it brings, add `scan-baseline: base`. On a `pull_request` event the job then scans the base commit (the first parent of the test merge commit that the checkout holds) and passes that report to the head scan as `--baseline`; the log's claims notice ends with `; baseline: <n> new fail, <n> known, <n> fixed`, the summary shows ``baseline of `repo-scan.json`: <n> new fail, <n> known, <n> fixed``, and the baseline report is uploaded beside the scan report. On a `push`, a `workflow_dispatch`, a `schedule` or a `merge_group` event the input changes nothing, so a push to the default branch still fails on every failed claim, and a merge queue that runs this job on `merge_group` scans with no baseline: a required `scan-fail-on: fail` check there fails on the base's known failed claims, even when the pull request passed on `pull_request`. When the base commit has no manifest (the pull request that adds the caller), or its scan fails, the head scan runs without a baseline, with a notice or a warning. The gate counts failed claims: a claim that resolved at the base and resolves nowhere at the head, such as a path under a renamed directory, is a new failure (`fail_regressed`). The other limits of `--baseline` apply: a claim that changes to `unresolved_ignored`, `unresolved_identifier` or another unresolved status the gate does not count, and a pin bump or a manifest change that adds, drops or reopens claims, leave no trace in it (#1886).
 
 Settle the claims that are not stale in `.github/dokimi/scan.toml`, next to the manifest. The scan reads one file: `.github/dokimi/scan.toml`, or `.dokimi/scan.toml` only when the first is absent. When both exist, the settings of `.dokimi/scan.toml` are not applied and the report warns; the files are not merged, and a broken first file does not fall back to the second:
 
@@ -106,11 +109,11 @@ kind = "path"              # optional
 reason = "lives in the sibling repository"   # required
 ```
 
-A claim settled this way is counted as `unresolved` and `ignored`, not as `fail`. A key the file does not know, or an `[[ignore]]` without a `reason`, discards the whole file and makes the scan incomplete, so `scan-fail-on: fail` fails until it is fixed.
+A claim settled this way is counted as `unresolved` and `ignored`, not as `fail`. A key the file does not know, or an `[[ignore]]` without a `reason`, discards the whole file and makes the scan incomplete, so `scan-fail-on: fail` fails until it is fixed. A `scan.toml`, `scan.yaml` or `scan.yml` directly in `dokimi/`, `.dokimi/`, `.github/dokimi/` or `.github/` (other than the two paths above) is not read, and the report names it in a warning.
 
 To get the counts the CI job reports, run the same scan locally: `dokimi repo scan . --manifest .github/dokimi/repo.yaml --fail-on fail`.
 
-Pin the workflow in `uses:` to the commit of a release tag; Dependabot bumps that line. `scan-fail-on`, `instructions: all` and `scan.toml` (its path `.github/dokimi/scan.toml` and every setting of the sample above) are in the workflow and package only from the commit they were added in, so a caller that needs one that no release has yet pins a `main` commit and bumps it by hand, with `ignore: [{dependency-name: "intel/dokimi/*"}]` in its Dependabot config (`intel/dokimi` alone does not match, because Dependabot names a reusable workflow by its path). The full input list is in [CI for a repository](../repo-evaluation-contract.md#9-running).
+Pin the workflow in `uses:` to the commit of a release tag; Dependabot bumps that line. `scan-fail-on`, `scan-baseline`, `instructions: all` and `scan.toml` (its path `.github/dokimi/scan.toml` and every setting of the sample above) are in the workflow and package only from the commit they were added in, so a caller that needs one that no release has yet pins a `main` commit and bumps it by hand, with `ignore: [{dependency-name: "intel/dokimi/*"}]` in its Dependabot config (`intel/dokimi` alone does not match, because Dependabot names a reusable workflow by its path). The full input list is in [CI for a repository](../repo-evaluation-contract.md#9-running).
 
 ## 2. Check that instructions reach the agent
 

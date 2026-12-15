@@ -22,6 +22,7 @@ from dokimi.commands._output import save_artifact_or_exit
 from dokimi.defaults import (
     DEFAULT_JUDGE_MODEL,
     DEFAULT_JUDGE_PROVIDER,
+    DEFAULT_RETRIEVAL_TOP_K,
 )
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.repos.l0.config import new_failures
@@ -110,12 +111,21 @@ def _print_notes(payload: dict) -> None:
             print(f"  {note}")
 
 
+def _scanned_files_text(payload: dict) -> str:
+    """``1 guidance file and 2 also_scan docs``: the files a scan read, split as ``eval check`` counts guidance.
+    A report written before ``also_scan_files`` counts every file as guidance."""
+    docs = len(payload.get("also_scan_files") or [])
+    guidance = len(payload["files"]) - docs
+    text = f"{guidance} guidance file{'' if guidance == 1 else 's'}"
+    return text + (f" and {docs} also_scan doc{'' if docs == 1 else 's'}" if docs else "")
+
+
 def print_scan_text(manifest, payload: dict, written: list[str]) -> None:
     """The text report of ``repo scan``: the counts, the warnings, the typecheck and static lines, the FAIL lines,
     then a ``wrote`` line for each of ``written``."""
     c = payload["counts"]
     detected = " (detected)" if payload["adapters_detected"] else ""
-    print(f"{manifest.id}: {len(payload['files'])} guidance files in {payload['repo']['tree']}; "
+    print(f"{manifest.id}: {_scanned_files_text(payload)} in {payload['repo']['tree']}; "
           f"adapters: {', '.join(payload['adapters']) or 'none'}{detected}")
     ignored = f" ({c['ignored']} ignored)" if c.get("ignored") else ""
     by_name = [f"{c[key]} by {what}" for key, what in (("basename", "bare name"), ("suffix", "suffix")) if c.get(key)]
@@ -301,3 +311,14 @@ def load_runtime_config() -> dict:
         if config.get(key) is not None and not isinstance(config[key], dict):
             raise InputError(f"'{key}' in {config_path} must be a mapping")
     return config
+
+
+def resolve_top_k(flag: int | None) -> int:
+    """The docs a command asks the doc source for: ``--top-k``, else the config's ``retrieval.top_k``, else
+    ``DEFAULT_RETRIEVAL_TOP_K``. Every command that takes ``--top-k`` resolves it here (#1969)."""
+    if flag is not None:
+        return flag
+    value = (load_runtime_config().get("retrieval") or {}).get("top_k", DEFAULT_RETRIEVAL_TOP_K)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise InputError(f"retrieval.top_k in the config must be a positive integer, got {value!r}")
+    return value

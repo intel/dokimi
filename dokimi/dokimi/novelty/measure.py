@@ -664,7 +664,7 @@ def paired_outcomes(
         "counts": counts,
         **rates,
         "k0": round(sum(r.correct(scoring) for r in k0_rows) / len(k0_rows), 4) if k0_rows else 0.0,
-        # Atoms are resampled: the paraphrases of one atom are not independent probes.
+        # Clustered by atom: the paraphrases of one atom are not independent probes.
         "ci95_added": clustered_ci(added_by_atom),
         "ci_cluster": "atom",
         "atoms_added": sorted(a for a, names in per_atom.items() if "added" in names),

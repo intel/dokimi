@@ -59,8 +59,9 @@ def test_a_gated_failed_claim_is_an_error_annotation_at_its_line(tmp_path, capsy
     code, doc = _scan(tmp_path / "r", capsys, "--fail-on", "fail")
     assert code == 1 and doc["status"] == "failed" and doc["verdict"] is None
     lines = _render(tmp_path, doc, "annotations").splitlines()
-    assert lines[0] == "::error title=repo scan::failed: 1 claim(s) failed"
-    assert lines[1].startswith("::error file=AGENTS.md,line=4,title=repo scan fail::AGENTS.md: path: `scripts/release.sh`")
+    assert lines[0] == "::notice title=repo scan::claims: 2 (ok 1, unresolved 0, fail 1)"  # the counts lead (#1861)
+    assert lines[1] == "::error title=repo scan::failed: 1 claim(s) failed"
+    assert lines[2].startswith("::error file=AGENTS.md,line=4,title=repo scan fail::AGENTS.md: path: `scripts/release.sh`")
     assert not [line for line in lines if line.startswith("::warning file=AGENTS.md")]
     assert _sarif_levels(tmp_path, doc) == ["error"]
 
@@ -69,7 +70,8 @@ def test_an_ungated_scan_keeps_the_failed_claim_a_warning(tmp_path, capsys):
     code, doc = _scan(tmp_path / "r", capsys)
     assert code == 0
     lines = _render(tmp_path, doc, "annotations").splitlines()
-    assert lines[0].startswith("::warning file=AGENTS.md,line=4,title=repo scan fail::AGENTS.md: path:")
+    assert lines[0] == "::notice title=repo scan::claims: 2 (ok 1, unresolved 0, fail 1)"  # the counts lead (#1861)
+    assert lines[1].startswith("::warning file=AGENTS.md,line=4,title=repo scan fail::AGENTS.md: path:")
     assert not [line for line in lines if line.startswith("::error")]
 
 def test_scan_subjects_makes_only_a_counted_failure_an_error_under_the_gate():

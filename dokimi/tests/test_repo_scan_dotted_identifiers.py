@@ -1,0 +1,276 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""A backticked dotted name whose first segment is a package or module of the tree (#1922) or a declared dependency (#1923)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from dokimi.repos.l0 import dotted_names
+from dokimi.repos.l0.config import NOT_FOUND, apply_config, parse_config
+from dokimi.repos.l0.core import Scan
+from dokimi.repos.source import WorkTree
+from repo_eval_fixture import cli_parser
+
+MANIFEST = ".github/dokimi/repo.yaml"
+BASE = {
+    MANIFEST: "schema: repo_manifest.v1\nid: dotted-repro\nsource: {url: https://github.com/example/dotted-repro}\n"
+              'guidance:\n  globs: ["**/AGENTS.md"]\n',
+    ".dokimi/scan.toml": 'identifiers = "fail"\n',
+}
+CODE = "def is_patched():\n    return False\n"
+RENAMED = CODE.replace("is_patched", "is_patched_v2")
+
+
+def _scan(tmp_path: Path, capsys, files: dict[str, str], agents: str, *extra: str) -> tuple[int, list[dict]]:
+    code, data = _report(tmp_path, capsys, files, agents, *extra)
+    return code, [c for c in data["claims"] if c["kind"] == "identifier"]
+
+
+def _report(tmp_path: Path, capsys, files: dict[str, str], agents: str, *extra: str) -> tuple[int, dict]:
+    for rel, text in {**BASE, **files, "AGENTS.md": agents}.items():
+        path = tmp_path / "repo" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    args = cli_parser().parse_args(["repo", "scan", str(tmp_path / "repo"), "--manifest", MANIFEST, "--json", *extra])
+    code = 0
+    try:
+        args.func(args)
+    except SystemExit as exc:
+        code = int(exc.code or 0)
+    return code, json.loads(capsys.readouterr().out)["data"]
+
+
+def _verdicts(tmp_path, capsys, files, agents, *extra):
+    return [(c["line"], c["claim"], c["status"]) for c in _scan(tmp_path, capsys, files, agents, *extra)[1]]
+
+
+@pytest.mark.parametrize(("code", "status"), [(CODE, "ok"), (RENAMED, "fail")], ids=["defined", "renamed"])
+def test_a_dotted_name_of_a_package_of_the_tree_is_checked_as_its_last_segment(tmp_path, capsys, code, status):
+    agents = "- `pkg.is_patched` reports it.\n- `pkg.is_patched()` reports it.\n"
+    assert _verdicts(tmp_path, capsys, {"pkg/__init__.py": code}, agents) == [
+        (1, "pkg.is_patched", status), (2, "pkg.is_patched", status)]
+
+
+def test_a_renamed_dotted_name_exits_as_a_renamed_bare_name_does(tmp_path, capsys):
+    files = {"pkg/__init__.py": RENAMED}
+    dotted, _ = _scan(tmp_path / "a", capsys, files, "- `pkg.is_patched` reports it.\n", "--fail-on", "fail")
+    bare, _ = _scan(tmp_path / "b", capsys, files, "- `is_patched` reports it.\n", "--fail-on", "fail")
+    assert dotted == bare != 0
+
+
+@pytest.mark.parametrize("module", ["pkg/sub.py", "pkg/sub/__init__.py"])
+def test_a_module_of_the_package_is_resolved_and_the_name_in_it_checked(tmp_path, capsys, module):
+    files = {"pkg/__init__.py": "", module: CODE}
+    assert _verdicts(tmp_path, capsys, files, "- `pkg.sub.is_patched` and `pkg.sub.gone_name` differ.\n") == [
+        (1, "pkg.sub.is_patched", "ok"), (1, "pkg.sub.gone_name", "fail")]
+
+
+def test_a_module_part_the_tree_lacks_fails_with_both_paths_tried(tmp_path, capsys):
+    files = {"pkg/__init__.py": "", "other.py": CODE}
+    _, claims = _scan(tmp_path, capsys, files, "- `pkg.gone.is_patched` reports it.\n")
+    assert [(c["status"], c["why"]) for c in claims] == [("fail", "pkg/gone.py or pkg/gone/__init__.py not in the tree")]
+
+
+def test_a_name_the_package_file_defines_is_an_attribute_not_a_module(tmp_path, capsys):
+    files = {"pkg/__init__.py": "class Klass:\n    def method(self):\n        pass\n"}
+    assert _verdicts(tmp_path, capsys, files, "- `pkg.Klass.method` and `pkg.Klass.gone_method` differ.\n") == [
+        (1, "pkg.Klass.method", "ok"), (1, "pkg.Klass.gone_method", "fail")]
+
+
+@pytest.mark.parametrize("module", ["pkg/sub.py", "pkg/sub/__init__.py"])
+def test_a_dotted_name_the_tree_holds_whole_as_a_module_is_ok(tmp_path, capsys, module):
+    assert _verdicts(tmp_path, capsys, {"pkg/__init__.py": "", module: ""}, "- `pkg.sub` is the module.\n") == [
+        (1, "pkg.sub", "ok")]
+
+
+def test_a_top_level_module_is_a_head(tmp_path, capsys):
+    files = {"mod.py": CODE}
+    assert _verdicts(tmp_path, capsys, files, "- `mod.is_patched()` and `mod.gone_name` differ.\n") == [
+        (1, "mod.is_patched", "ok"), (1, "mod.gone_name", "fail")]
+
+
+def test_an_all_caps_last_segment_is_unresolved(tmp_path, capsys):
+    assert _verdicts(tmp_path, capsys, {"pkg/__init__.py": ""}, "- `pkg.SOME_SETTING` is read.\n") == [
+        (1, "pkg.SOME_SETTING", "unresolved")]
+
+
+@pytest.mark.parametrize("span", ["github.head_ref", "os.path.join", "pkg-x.y", "pkg..x", "pkg.", ".pkg", "pkg.is-patched",
+                                  "pkg.f(x).g", "pkg.1x"])
+def test_a_span_that_is_not_a_dotted_name_of_a_package_of_the_tree_gives_no_claim(tmp_path, capsys, span):
+    assert _verdicts(tmp_path, capsys, {"pkg/__init__.py": RENAMED}, f"- `{span}` reports it.\n") == []
+
+
+def test_a_plain_word_that_names_a_package_still_gives_no_claim(tmp_path, capsys):
+    assert _verdicts(tmp_path, capsys, {"pkg/__init__.py": RENAMED}, "- `pkg` is the package.\n") == []
+
+
+NUMPY = {"pyproject.toml": '[project]\nname = "mine"\ndependencies = ["numpy>=1"]\n'}
+TREE = {"pkg/__init__.py": CODE, "pkg/sub.py": "", "mod.py": CODE, "mod/sub.py": "", **NUMPY}
+
+
+def _checked(tmp_path, span: str) -> tuple[bool, list[tuple[str, str]]]:
+    for rel, text in TREE.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    scan = Scan(WorkTree(tmp_path), frozenset())
+    return dotted_names.check(scan, "AGENTS.md", 1, span, f"- `{span}`"), [(c.claim, c.status) for c in scan.claims]
+
+
+@pytest.mark.parametrize("span", ["pkg", "pkg.", "pkg..x", "pkg-x.y", ".pkg", "pkg.1x", "github.head_ref", "os.path.join", "numpy"])
+def test_check_leaves_a_span_that_is_no_dotted_name_of_a_known_head_unclaimed(tmp_path, span):
+    assert _checked(tmp_path, span) == (False, [])
+
+
+@pytest.mark.parametrize(("span", "claim"), [
+    ("pkg.is_patched()", ("pkg.is_patched", "ok")),
+    ("pkg.sub", ("pkg.sub", "ok")),
+    ("pkg.gone.is_patched", ("pkg.gone.is_patched", "fail")),
+    ("mod.gone.is_patched", ("mod.gone.is_patched", "ok")),
+    ("mod.sub", ("mod.sub", "fail")),
+    ("numpy.random.default_rng", ("numpy.random.default_rng", "unresolved")),
+], ids=["last-segment", "whole-module", "module-part-lacked", "attribute-of-a-module", "dir-of-a-module-is-no-package", "dependency"])
+def test_check_claims_a_dotted_name_of_a_known_head(tmp_path, span, claim):
+    assert _checked(tmp_path, span) == (True, [claim])
+
+
+def test_a_name_that_is_a_path_stays_a_path(tmp_path, capsys):
+    _, claims = _scan(tmp_path, capsys, {"pkg/__init__.py": RENAMED, "pkg.py": ""}, "- `pkg.py` is a file.\n")
+    assert claims == []
+
+
+SPANS = "- `numpy.random.default_rng` and `numpy.random.default_rng(1)` draw.\n- `os.path.join` and `github.head_ref` are not.\n"
+
+
+def test_a_dotted_name_that_starts_with_a_declared_dependency_is_unresolved_and_names_it(tmp_path, capsys):
+    _, claims = _scan(tmp_path, capsys, NUMPY, SPANS)
+    assert [(c["claim"], c["status"], c["dependency"]["name"]) for c in claims] == [
+        ("numpy.random.default_rng", "unresolved", "numpy"), ("numpy.random.default_rng", "unresolved", "numpy")]
+    assert claims[0]["why"].endswith("numpy is a dependency declared in pyproject.toml ([project].dependencies), so this is likely a name in that package")
+
+
+def test_dependencies_ignore_settles_a_dotted_name_of_a_dependency(tmp_path, capsys):
+    files = {**NUMPY, ".dokimi/scan.toml": 'identifiers = "fail"\ndependencies = "ignore"\n'}
+    assert _verdicts(tmp_path, capsys, files, SPANS) == [(1, "numpy.random.default_rng", "unresolved_ignored")] * 2
+
+
+def test_the_settings_hint_counts_a_dotted_name_of_a_dependency_while_the_setting_is_off(tmp_path, capsys):
+    _, data = _report(tmp_path, capsys, NUMPY, SPANS)
+    assert data["scan_config"]["dependencies_open"] == 2
+
+
+@pytest.mark.parametrize("files", [{}, {"pyproject.toml": '[project]\nname = "mine"\ndependencies = ["scipy"]\n'},
+                                   {"pyproject.toml": '[project]\nname = "numpy"\ndependencies = ["scipy"]\n'}],
+                         ids=["no-pyproject", "undeclared", "own-name"])
+def test_a_dotted_name_of_a_project_that_is_not_declared_gives_no_claim(tmp_path, capsys, files):
+    assert _verdicts(tmp_path, capsys, files, SPANS) == []
+
+
+@pytest.mark.parametrize("tree", [{"numpy/__init__.py": RENAMED}, {"numpy.py": RENAMED}], ids=["package", "module"])
+def test_a_tree_package_of_a_dependency_name_is_judged_as_the_tree_has_it(tmp_path, capsys, tree):
+    files = {**NUMPY, **tree}
+    assert _verdicts(tmp_path, capsys, files, "- `numpy.is_patched` reports it.\n") == [(1, "numpy.is_patched", "fail")]
+
+
+@pytest.mark.parametrize(("span", "status"), [("pkg.gone.is_patched", "fail"), ("numpy.random.default_rng", "unresolved")])
+def test_a_file_named_as_a_dotted_name_does_not_settle_it(tmp_path, capsys, span, status):
+    files = {**NUMPY, "pkg/__init__.py": "", f"examples/{span}.json": "{}\n"}
+    assert _verdicts(tmp_path, capsys, files, f"- `{span}` reports it.\n") == [(1, span, status)]
+
+
+def test_a_renamed_dotted_name_fails_under_the_default_identifier_setting_and_a_bare_one_does_not(tmp_path, capsys):
+    files = {"pkg/__init__.py": RENAMED, ".dokimi/scan.toml": ""}
+    code, data = _report(tmp_path, capsys, files, "- `pkg.is_patched` and `is_patched` differ.\n", "--fail-on", "fail")
+    assert [(c["claim"], c["status"]) for c in data["claims"] if c["kind"] == "identifier"] == [
+        ("pkg.is_patched", "fail"), ("is_patched", "unresolved_identifier")]
+    assert code != 0 and data["scan_config"]["identifiers_demoted"] == 1
+
+
+def test_a_dotted_name_with_a_non_ascii_segment_is_a_claim(tmp_path, capsys):
+    files = {"pkg/__init__.py": "def café_name_v2():\n    pass\n"}
+    assert _verdicts(tmp_path, capsys, files, "- `pkg.café_name` and `pkg.café_name_v2` differ.\n") == [
+        (1, "pkg.café_name", "fail"), (1, "pkg.café_name_v2", "ok")]
+
+
+COMBINED = "cafe\u0301_name"
+RENAMED_MARK = "cafe\u0301_other"
+
+
+@pytest.mark.parametrize(("defined", "status"), [(COMBINED, "ok"), (RENAMED_MARK, "fail")], ids=["defined", "renamed"])
+def test_a_name_with_a_combining_mark_is_one_word_of_the_tree(tmp_path, capsys, defined, status):
+    files = {"pkg/__init__.py": f"def {defined}():\n    pass\n"}
+    assert _verdicts(tmp_path, capsys, files, f"- `pkg.{COMBINED}()` reports it.\n") == [(1, f"pkg.{COMBINED}", status)]
+
+
+def test_a_non_ascii_character_that_cannot_continue_an_identifier_ends_a_word_of_the_tree(tmp_path, capsys):
+    files = {"pkg/__init__.py": "# see—old_name\n"}
+    assert _verdicts(tmp_path, capsys, files, "- `pkg.old_name` and `pkg.see` are named.\n") == [
+        (1, "pkg.old_name", "ok"), (1, "pkg.see", "ok")]
+
+
+def test_a_file_name_on_a_root_module_is_unresolved_under_the_default_setting_and_exits_zero(tmp_path, capsys):
+    files = {"app.py": CODE, ".dokimi/scan.toml": ""}
+    code, data = _report(tmp_path, capsys, files, "- Logs go to `app.log` and `app.service`.\n", "--fail-on", "fail")
+    assert [(c["claim"], c["status"]) for c in data["claims"] if c["kind"] == "identifier"] == [
+        ("app.log", "unresolved_identifier"), ("app.service", "unresolved_identifier")]
+    assert code == 0
+
+
+def test_a_root_module_name_fails_with_identifiers_fail(tmp_path, capsys):
+    assert _verdicts(tmp_path, capsys, {"app.py": CODE}, "- `app.log` is read.\n") == [(1, "app.log", "fail")]
+
+
+@pytest.mark.parametrize(("module", "span"), [("pkg/plugins/foo.py", "pkg.plugins.foo.is_patched"),
+                                              ("pkg/_speedy.pyx", "pkg._speedy.is_patched"),
+                                              ("pkg/_speedy.pyi", "pkg._speedy.is_patched")],
+                         ids=["namespace-subpackage", "pyx", "pyi"])
+def test_a_namespace_subpackage_and_an_extension_or_stub_module_are_modules_of_the_tree(tmp_path, capsys, module, span):
+    files = {"pkg/__init__.py": "", module: CODE}
+    assert _verdicts(tmp_path, capsys, files, f"- `{span}` and `pkg.gone.is_patched` are named.\n") == [
+        (1, span, "ok"), (1, "pkg.gone.is_patched", "fail")]
+
+
+@pytest.mark.parametrize("span", ["gunicorn.conf", "gunicorn.service", "gunicorn.py", "gunicorn.toml"])
+def test_a_file_name_that_starts_with_a_declared_dependency_gives_no_claim(tmp_path, capsys, span):
+    files = {"pyproject.toml": '[project]\nname = "mine"\ndependencies = ["gunicorn"]\n'}
+    assert _verdicts(tmp_path, capsys, files, f"- see `{span}`.\n") == []
+
+
+def test_a_separator_that_continues_an_identifier_ends_a_word_of_the_tree(tmp_path, capsys):
+    files = {"tool.py": "LABEL = 'état: run_fast·now'\n", ".dokimi/scan.toml": ""}
+    assert _verdicts(tmp_path, capsys, files, "- `run_fast` is the label.\n") == [(1, "run_fast", "ok")]
+
+
+def test_a_directory_of_a_dependency_name_that_is_no_package_gives_no_claim(tmp_path, capsys):
+    files = {**NUMPY, "numpy/data.txt": "x\n"}
+    assert _verdicts(tmp_path, capsys, files, "- `numpy.random.default_rng` draws.\n") == []
+
+
+def _renamed_claim() -> dict:
+    return {"kind": "identifier", "claim": "pkg.old_name", "status": "fail", "why": f"`old_name` {NOT_FOUND}"}
+
+
+def test_apply_config_reads_a_one_shot_files_iterable_as_a_list_does():
+    from_list, from_iterator = [_renamed_claim()], [_renamed_claim()]
+    apply_config(from_list, parse_config(""), ["pkg/__init__.py"])
+    apply_config(from_iterator, parse_config(""), iter(["pkg/__init__.py"]))
+    assert from_iterator == from_list and from_list[0]["status"] == "fail"
+
+
+def test_a_package_that_is_a_link_to_a_directory_keeps_its_dotted_name_a_failure_under_the_default_setting(tmp_path, capsys):
+    (tmp_path / "repo" / "realpkg").mkdir(parents=True)
+    (tmp_path / "repo" / "pkg").symlink_to("realpkg", target_is_directory=True)
+    files = {"realpkg/__init__.py": "def old_name_v2():\n    pass\n", ".dokimi/scan.toml": ""}
+    code, data = _report(tmp_path, capsys, files, "- `pkg.old_name` is called.\n", "--fail-on", "fail")
+    assert [(c["claim"], c["status"]) for c in data["claims"] if c["kind"] == "identifier"] == [("pkg.old_name", "fail")]
+    assert code != 0 and data["scan_config"]["identifiers_demoted"] == 0
+
+
+@pytest.mark.parametrize(("defined", "status"), [("℘_value", "ok"), ("℘_other", "fail")], ids=["defined", "renamed"])
+def test_a_name_that_starts_with_a_non_word_identifier_character_is_one_word_of_the_tree(tmp_path, capsys, defined, status):
+    files = {"pkg/__init__.py": f"def {defined}():\n    pass\n"}
+    assert _verdicts(tmp_path, capsys, files, "- `pkg.℘_value()` reports it.\n") == [(1, "pkg.℘_value", status)]

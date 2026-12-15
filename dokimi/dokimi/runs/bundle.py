@@ -273,9 +273,9 @@ def resolve(root: Path, target: str) -> str:
 
 
 def _run_record(root: Path, run_id: str) -> tuple[Path, list[Path]]:
-    """The ``run.json`` (relative to the root) of ``run_id``, and every artifact that carries it."""
+    """The ``run.json`` (relative to the root) of ``run_id``, and every artifact in the run (``Artifact.run``)."""
     result = scan(root)
-    found = [a for a in result.artifacts if a.run_id == run_id]
+    found = [a for a in result.artifacts if a.run == run_id]
     records = [a.path for a in found if a.kind == "run" and a.path.name == RUN_FILE]
     if not found:
         unread = len(result.unreadable)
@@ -530,7 +530,7 @@ def install(root: Path, bundle: Bundle) -> Installed:
 
 def _install(root: Path, bundle: Bundle) -> Installed:
     target = root / bundle.directory
-    carried = [a.path for a in scan(root).artifacts if a.run_id == bundle.run_id]
+    carried = [a.path for a in scan(root).artifacts if a.run == bundle.run_id]
     if not carried:
         _publish(target, bundle)
         return Installed(target.relative_to(root), True)
