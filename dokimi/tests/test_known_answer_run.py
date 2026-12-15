@@ -10,18 +10,23 @@ source, the answer and judge loops, the result files, the statistics and the wri
 Each scenario is run once; the relations are checked on what the writers print:
 
 - every writer of the eval file prints the same context mean, baseline mean and delta (the pipeline's summary,
-  ``report generate``, ``report eval``, ``dashboard generate``), and every writer of the arms file does
-  (``report model-compare``, the ``arms run`` report, its console summary);
+  ``report generate`` as JSON and as Markdown, ``report eval``, ``dashboard generate`` as JSON and as DASHBOARD.md,
+  and the closing lines of the judge step, in the pipeline and in ``eval score pointwise``), the two decimals of
+  ``baseline save`` and ``baseline compare`` agree with them within 0.05, and every writer of the arms file
+  prints the same (``report model-compare``, the ``arms run`` report, its console summary);
 - a printed delta is the difference of the means printed beside it, within the rounding;
 - one row is excepted from both: when the context arm lacks a pair, the ``arms run`` Summary prints the baseline's
   mean over every question the baseline scored, with the note of ``report/arms_pairs.py`` (#1584);
+- ``evaluate`` and ``arms run``, neither given ``--top-k``, print the same numbers on the same docs: both ask the
+  doc source for the default 3 docs (#1969);
 - swapping the conditions in a file swaps the means and flips the sign of the delta;
 - the planted fact gives an interval above 0 and the placebo one that holds 0, read from ``report eval``.
 
 Left out:
 
-- ``evaluate`` against ``arms run`` on the same docs: they differ (80.7 against 85.1 with the planted fact) because
-  one asks the doc source for 3 docs and the other for 5, and the default retrieval breadth is undecided (#1595).
+- ``benchmark run --reps N``'s mean of the runs' context means (``commands/benchmark.py``, ``_run_reps``): it reads
+  ``with_avg`` of the pipeline's own result, the number the pipeline's summary prints, and averages it over the runs.
+- An HTML report of ``report/generator.py``: ``report generate`` writes Markdown and JSON only.
 - A verdict from the arms flow: one run prints ``1 run`` in its Sig. column, so it needs ``arms run --reps 2``.
 - The other partial outcomes (an answer call that raises, an answer cut at the output ceiling, a judge reply that
   is not JSON, a judge call that raises): they add 14 s and found nothing.
@@ -228,10 +233,50 @@ def printed_by_report_eval(eval_file: Path, out: Path) -> tuple[Triple, str]:
     return _triple(m, (1, 2, 3), "report eval's All row"), md
 
 
-def printed_by_dashboard(results_dir: Path, out: Path) -> Triple:
+def printed_by_dashboard(results_dir: Path, out: Path) -> tuple[Triple, Triple, Triple]:
+    """dashboard.json, then DASHBOARD.md's Overview row and its product section."""
     ok(run_cli(["dashboard", "generate", "--results-dir", str(results_dir), "--out-dir", str(out)]), "dashboard")
     product = json.loads((out / "dashboard.json").read_text(encoding="utf-8"))["products"][0]
-    return product["avg_with_docs"], product["avg_without_docs"], product["avg_delta"]
+    md = (out / "DASHBOARD.md").read_text(encoding="utf-8")
+    row = re.search(r"\| \*\*[^*|]+\*\* \| " + NUM + r" \| " + NUM + r" \| " + NUM + r" \|", md)
+    section = re.search(r"Context-arm score\*\*: " + NUM + r"/100\n- \*\*Baseline score\*\*: " + NUM
+                        + r"/100\n- \*\*Delta \(context benefit\)\*\*: " + NUM + r"\n", md)
+    return ((product["avg_with_docs"], product["avg_without_docs"], product["avg_delta"]),
+            _triple(row, (1, 2, 3), "DASHBOARD.md's Overview row"),
+            _triple(section, (1, 2, 3), "DASHBOARD.md's product section"))
+
+
+def printed_by_markdown_report(eval_file: Path, questions: Path, out: Path) -> Triple:
+    ok(run_cli(["report", "generate", "--product", PRODUCT, "--eval", str(eval_file), "--questions", str(questions),
+                "--out", str(out), "--format", "markdown"]), "report generate --format markdown")
+    m = re.search(r"\| Average \| " + NUM + r" \| " + NUM + r" \| \*\*" + NUM + r"\*\* \|",
+                  out.read_text(encoding="utf-8"))
+    return _triple(m, (1, 2, 3), "the Markdown report's Average row")
+
+
+def printed_by_closing_lines(out: str, what: str) -> Triple:
+    """The judge step's closing lines (``orchestrator/arm_answering.py``, ``eval/judge.py``)."""
+    m = re.search(r"Evaluation complete:\s*\n\s*Context avg:\s*" + NUM + r"\s*\n\s*Baseline avg:\s*" + NUM
+                  + r"\s*\n\s*Average delta:\s*" + NUM, out)
+    return _triple(m, (1, 2, 3), what)
+
+
+def printed_by_pointwise(answers_file: Path, out: Path, model: "KnownAnswerModel") -> Triple:
+    run = ok(run_cli(["eval", "score", "pointwise", "--product", PRODUCT, "--answers", str(answers_file), "--out",
+                      str(out), "--judge", "openai/judge-m", "--concurrency", "2"], model), "eval score pointwise")
+    return printed_by_closing_lines(run["out"], "eval score pointwise's closing lines")
+
+
+def printed_by_baseline(eval_file: Path, name: str) -> dict[str, Triple]:
+    """``baseline save``'s line and the Current column of ``baseline compare``'s table: two decimals each."""
+    saved = ok(run_cli(["baseline", "save", "--from-eval", str(eval_file), "--name", name]), "baseline save")
+    m = re.search(r"with=" + NUM + r"\s+without=" + NUM + r"\s+delta=" + NUM, saved["out"])
+    compared = ok(run_cli(["baseline", "compare", "--eval", str(eval_file), "--baseline", name]), "baseline compare")
+    table = re.search(r"Context avg\s+" + NUM + r"\s+" + NUM + r"\s+\S+\s*\n\s*Baseline avg\s+" + NUM + r"\s+" + NUM
+                      + r"\s+\S+\s*\n\s*Avg delta\s+" + NUM + r"\s+" + NUM, compared["out"])
+    assert table, f"baseline compare's table is not where it is printed:\n{compared['out'][-600:]}"
+    return {"baseline save": _triple(m, (1, 2, 3), "baseline save's line"),
+            "baseline compare": (_f(table.group(2)), _f(table.group(4)), _f(table.group(6)))}
 
 
 def printed_by_arms_report(md: str) -> Triple:
@@ -285,6 +330,9 @@ class Outcome:
     eval_writers: dict[str, Triple]
     swapped_eval_writers: dict[str, Triple]
     arms_writers: dict[str, Triple]
+    judge_writers: dict[str, Triple]  # the closing lines of the judge step, from the answers
+    baseline_writers: dict[str, Triple]  # two decimals
+    swapped_baseline_writers: dict[str, Triple]
     swapped_compare: Triple
     report_eval_md: str
     arms_md: str
@@ -300,9 +348,11 @@ def eval_writers(eval_file: Path, questions: Path, results_dir: Path, tmp: Path)
     """What each writer of the eval file prints for it, and report eval's text. ``tmp`` is new for each call."""
     tmp.mkdir()
     report_eval, md = printed_by_report_eval(eval_file, tmp / "report-eval.md")
+    dashboard, overview, section = printed_by_dashboard(results_dir, tmp / "dashboard")
     return {"report generate": printed_by_generate(eval_file, questions, tmp / "generate.json"),
+            "report generate (markdown)": printed_by_markdown_report(eval_file, questions, tmp / "generate.md"),
             "report eval": report_eval,
-            "dashboard": printed_by_dashboard(results_dir, tmp / "dashboard")}, md
+            "dashboard": dashboard, "dashboard overview": overview, "dashboard section": section}, md
 
 
 def run_scenario(root: Path, sc: Scenario) -> Outcome:
@@ -319,6 +369,11 @@ def run_scenario(root: Path, sc: Scenario) -> Outcome:
     swapped_dir = root / "swapped"
     swapped = swapped_eval(eval_file, swapped_dir / "eval" / "swapped.json")
     swapped_writers, _ = eval_writers(swapped, questions_file, swapped_dir, root / "sw")
+    model = KnownAnswerModel(sc.empty)
+    judge_writers = {"pipeline judge step": printed_by_closing_lines(ev["out"], "the pipeline's judge step"),
+                     "eval score pointwise": printed_by_pointwise(artifact(runs / "ev", "answers"),
+                                                                  root / "pointwise.json", model)}
+    baselines, swapped_baselines = printed_by_baseline(eval_file, "b"), printed_by_baseline(swapped, "s")
 
     run = ok(run_cli(["arms", "run", "--product", PRODUCT, "--questions", str(questions), "--arm",
                       f"baseline,docs:local:{docs}", "--model", "openai/answer-m", "--judge", "--judge-model",
@@ -328,7 +383,8 @@ def run_scenario(root: Path, sc: Scenario) -> Outcome:
     arms_md = (root / "arms.md").read_text(encoding="utf-8")
     (root / "mc").mkdir()
     return Outcome(
-        eval_writers=writers, swapped_eval_writers=swapped_writers,
+        eval_writers=writers, swapped_eval_writers=swapped_writers, judge_writers=judge_writers,
+        baseline_writers=baselines, swapped_baseline_writers=swapped_baselines,
         arms_writers={"report model-compare": printed_by_compare(arms_file, root / "mc" / "a.md"),
                       "arms run report": printed_by_arms_report(arms_md),
                       "arms run console": printed_by_arms_console(run["out"])},
@@ -382,6 +438,19 @@ def test_writers_of_the_eval_file_print_the_same_numbers(scenario):
     assert not (diff := disagreement(outcome.eval_writers)), f"{name}: one eval file, different numbers: {diff}"
 
 
+def test_the_judge_step_closing_lines_print_the_numbers_of_the_eval_file_they_write(scenario):
+    name, outcome = scenario
+    writers = {"report eval": outcome.eval_writers["report eval"], **outcome.judge_writers}
+    assert not (diff := disagreement(writers)), f"{name}: the judge step and the eval file, different numbers: {diff}"
+
+
+def test_the_baseline_writers_print_the_numbers_of_the_eval_file_to_two_decimals(scenario):
+    name, outcome = scenario
+    reference = outcome.eval_writers["report eval"]
+    for writer, printed in outcome.baseline_writers.items():
+        assert printed == pytest.approx(reference, abs=0.051), f"{name}: {writer} prints {printed}, not {reference}"
+
+
 def test_writers_of_the_arms_file_print_the_same_numbers_but_one_row(scenario):
     name, outcome = scenario
     writers = dict(outcome.arms_writers)
@@ -400,6 +469,12 @@ def test_writers_of_the_arms_file_print_the_same_numbers_but_one_row(scenario):
     assert not (diff := disagreement(writers)), f"{name}: one arms file, different numbers: {diff}"
 
 
+def test_evaluate_and_arms_run_print_the_same_numbers_on_the_same_docs(scenario):
+    name, outcome = scenario  # neither command is given --top-k: one default breadth for both (#1969)
+    both = {"evaluate": outcome.eval_writers["pipeline"], "arms run": outcome.arms_writers["report model-compare"]}
+    assert not (diff := disagreement(both)), f"{name}: the same docs, the same model, different numbers: {diff}"
+
+
 def test_the_summary_says_when_its_baseline_covers_more_questions_than_the_pairs(scenario):
     name, outcome = scenario
     assert (PAIRS_NOTE in outcome.arms_md) == (name == "context_gap"), f"{name}: the note under the Summary"
@@ -408,7 +483,8 @@ def test_the_summary_says_when_its_baseline_covers_more_questions_than_the_pairs
 
 def test_a_printed_delta_is_the_difference_of_the_means_beside_it(scenario):
     name, outcome = scenario
-    for writer, (context, baseline, delta) in {**outcome.eval_writers, **outcome.arms_writers}.items():
+    printed = {**outcome.eval_writers, **outcome.judge_writers, **outcome.baseline_writers, **outcome.arms_writers}
+    for writer, (context, baseline, delta) in printed.items():
         if name == "context_gap" and writer.startswith("arms run"):
             continue  # the excepted row: the baseline mean covers more questions than the delta does
         assert context is not None and baseline is not None and delta is not None, f"{name}: {writer} prints a dash"
@@ -420,6 +496,10 @@ def test_swapping_the_conditions_swaps_the_means_and_flips_the_delta(scenario):
     name, outcome = scenario
     for writer, swapped in outcome.swapped_eval_writers.items():
         context, baseline, delta = outcome.eval_writers[writer]
+        assert swapped == pytest.approx((baseline, context, -delta), abs=1e-6), (
+            f"{name}: {writer} prints {swapped} for the swapped eval file, not {(baseline, context, -delta)}")
+    for writer, swapped in outcome.swapped_baseline_writers.items():
+        context, baseline, delta = outcome.baseline_writers[writer]
         assert swapped == pytest.approx((baseline, context, -delta), abs=1e-6), (
             f"{name}: {writer} prints {swapped} for the swapped eval file, not {(baseline, context, -delta)}")
     context, baseline, delta = outcome.arms_writers["report model-compare"]

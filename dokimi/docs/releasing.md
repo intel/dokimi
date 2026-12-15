@@ -160,4 +160,4 @@ A new dependency it fails on goes to staged-recipes first; one whose
 conda-forge name differs from its PyPI name goes in `CONDA_NAMES` of
 `scripts/conda_forge_specs.py`. The recipe's `run:` list is a copy of the
 dependencies: a change to them goes into the version-bump PR by hand. An optional extra
-(`ragas`, `ocr`, `mcp`, `embeddings`, `typed-scorer`) is not part of the conda package.
+(`ragas`, `ocr`, `mcp`, `embeddings`, `gepa`, `typed-scorer`) is not part of the conda package.

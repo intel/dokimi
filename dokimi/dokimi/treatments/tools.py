@@ -16,6 +16,7 @@ track. These tools are read-only.
 import logging
 from typing import Dict
 
+from dokimi.defaults import DEFAULT_RETRIEVAL_TOP_K
 from dokimi.skills import Skill
 
 from .base import Tool
@@ -44,7 +45,7 @@ class DocQueryTool(Tool):
         "required": ["query"],
     }
 
-    def __init__(self, mcp_client, library_id: str, max_results: int = 5, keep: int = 3):
+    def __init__(self, mcp_client, library_id: str, max_results: int = DEFAULT_RETRIEVAL_TOP_K, keep: int = 3):
         self.mcp_client = mcp_client
         self.library_id = library_id
         self.max_results = max_results
