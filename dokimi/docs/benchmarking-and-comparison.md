@@ -82,7 +82,7 @@ context artifact improve answers?"
 
 Every command takes its models from `dokimi/defaults.py`, and every surface
 (`benchmark`, `answers`, `eval`, `arms`, `subjects`, `evaluate`, `eval questions`,
-`eval personas`, `novelty`) uses the same three:
+`eval personas`, `content novelty`) uses the same three:
 
 | Role | Default | List price, input/output per MTok |
 | --- | --- | --- |
@@ -100,7 +100,7 @@ names `claude-sonnet-5-5`, `claude-opus-5-5` and `claude-haiku-5-5` resolve to t
 `us.anthropic.*` inference profiles of the same name; outside the US, set
 `ANTHROPIC_DEFAULT_SONNET_MODEL` (or `_OPUS_`/`_HAIKU_`) to the regional profile of
 the same model (`eu.anthropic.claude-sonnet-5-5`), or pass the full profile id or ARN.
-A variable naming another model is ignored for these names. The `novelty` judge no
+A variable naming another model is ignored for these names. The `content novelty` judge no
 longer follows `--model`: with no judge flags it runs on `anthropic`, so a
 Bedrock-only run passes `--judge-provider amazon-bedrock` (and `atoms`/`shorten`
 `--model amazon-bedrock/<model>`). On `arms run`, `arms matrix-run` and `subjects run`,
@@ -119,7 +119,7 @@ judge for all its cells; a cell whose model is that judge is warned about, not r
 **Defaults changed on 2026-10-13: results are not comparable with older baselines;
 re-baseline.** Before, `benchmark`/`answers`/`eval` answered with `gpt-5.5` and
 judged with `claude-sonnet-4-5-20250929`, while `arms`, `subjects`, `evaluate`,
-`eval questions`, `eval personas` and `novelty` answered, judged and generated with an
+`eval questions`, `eval personas` and `content novelty` answered, judged and generated with an
 obsolete small OpenAI model. A score, delta or cost produced with default flags before that date
 is not comparable with one produced after: re-run the baseline (the same question
 set via `--questions-from`, the same arms) under the new defaults, or pin the old

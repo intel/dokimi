@@ -4,6 +4,7 @@
 """Tests for McNemar's exact test on the execution-verified task track."""
 
 import math
+from statistics import NormalDist
 
 import pytest
 
@@ -11,6 +12,7 @@ from dokimi.eval import binary_stats
 from dokimi.eval.binary_stats import (
     exact_binomial_two_sided,
     mcnemar_test,
+    paired_delta_interval,
 )
 
 
@@ -204,24 +206,84 @@ def test_the_interval_follows_the_confidence():
     narrow = mcnemar_test(treat, control, confidence=0.5)
     assert narrow["ci_confidence"] == 0.5
     assert wide["ci_lo"] < narrow["ci_lo"] <= narrow["ci_hi"] < wide["ci_hi"]
-    deltas = [1.0] * 3 + [0.0] * 7
-    boot = binary_stats.bootstrap_ci(deltas)
-    assert (wide["ci_lo"], wide["ci_hi"]) == (boot["lo"], boot["hi"])
-    # The seed is pinned by test_the_seed_reaches_an_interval_that_depends_on_it: these deltas give
-    # (0.0, 0.6) for every seed, so no seed assertion can fail on them.
+    # 3 gained, 0 lost of 10: Tango's corrected score interval, whose ends solve |T(d)| = z.
+    assert (wide["ci_lo"], wide["ci_hi"]) == (-0.1288, 0.6463)
+    z = NormalDist().inv_cdf(0.975)
+    for end, target in ((-0.128827484275781, z), (0.6463292764888311, -z)):
+        assert _tango_by_hand(end, 3, 0, 10) == pytest.approx(target, abs=1e-6)
 
 
-def test_the_seed_reaches_an_interval_that_depends_on_it():
-    # 6 gained, 6 lost, 3 both-pass: the bootstrap bounds differ between seeds (the case above gives
-    # (0.0, 0.6) for every seed, so it cannot tell a forwarded seed from a dropped one).
+def test_the_interval_depends_only_on_the_counts():
+    # 6 gained, 6 lost, 3 both-pass, in two orders: no resampling, so no order or seed reaches it.
     treat = [True] * 6 + [False] * 6 + [True] * 3
     control = [False] * 6 + [True] * 6 + [True] * 3
-    default = mcnemar_test(treat, control)
-    seeded = mcnemar_test(treat, control, seed=7)
-    assert (default["ci_lo"], default["ci_hi"]) == (-0.4, 0.4667)
-    assert (seeded["ci_lo"], seeded["ci_hi"]) == (-0.4667, 0.4667)
+    first = mcnemar_test(treat, control)
+    shuffled = mcnemar_test(treat[::-1], control[::-1])
+    assert (first["ci_lo"], first["ci_hi"]) == (shuffled["ci_lo"], shuffled["ci_hi"]) == (-0.4417, 0.4417)
 
 
 def test_the_paired_delta_keeps_four_decimals():
     res = mcnemar_test([True, False, False], [False, False, False])
     assert res["paired_pass_rate_delta"] == 0.3333
+
+
+# ---------------------------------------------------------------------------
+# paired_delta_interval: the ci_lo / ci_hi of mcnemar_test (#1588)
+# ---------------------------------------------------------------------------
+
+
+def _tango_by_hand(d, b, c, n):
+    """Tango's score statistic with a 0.5 continuity correction, written out from the formula."""
+    big_b = -b - c + (2 * n - b + c) * d
+    big_c = -c * d * (1 - d)
+    q = (-big_b + math.sqrt(big_b ** 2 - 8 * n * big_c)) / (4 * n)
+    dev = b - c - n * d
+    return math.copysign(max(abs(dev) - 0.5, 0), dev) / math.sqrt(n * (2 * q + d * (1 - d)))
+
+
+def _coverage(n, cells, delta):
+    """Exact probability, over every multinomial outcome of ``n`` pairs, that the interval holds ``delta``."""
+    p11, p10, p01, p00 = cells
+    held: dict = {}
+    total = 0.0
+    for b in range(n + 1):
+        for c in range(n + 1 - b):
+            for a in range(n - b - c + 1):
+                d = n - a - b - c
+                prob = math.factorial(n) / math.prod(math.factorial(k) for k in (a, b, c, d))
+                prob *= p11 ** a * p10 ** b * p01 ** c * p00 ** d
+                if prob == 0.0:
+                    continue
+                if (b, c) not in held:  # only the discordant counts reach the interval
+                    res = mcnemar_test([True] * b + [False] * c + [True] * (n - b - c),
+                                       [False] * b + [True] * c + [True] * (n - b - c))
+                    held[(b, c)] = res["ci_lo"] <= delta <= res["ci_hi"]
+                total += prob * held[(b, c)]
+    return total
+
+
+@pytest.mark.parametrize("n,cells,delta", [
+    # Treatment 0.95, control 0.8, correlated: the control never wins alone (the bootstrap: 0.725).
+    (8, (0.8, 0.15, 0.0, 0.05), 0.15),
+    # Independent arms at 0.7 and 0.5 (the bootstrap: 0.906).
+    (12, (0.35, 0.35, 0.15, 0.15), 0.2),
+    # Independent arms at 0.5, no effect (the bootstrap: 0.890; Tango without the correction: 0.948).
+    (8, (0.25, 0.25, 0.25, 0.25), 0.0),
+])
+def test_the_interval_covers_the_true_paired_delta_at_95_percent(n, cells, delta):
+    # binary_stats.mcnemar_test docstring, ci_lo / ci_hi: at least 95% at 8 to 30 pairs.
+    assert _coverage(n, cells, delta) >= 0.95
+
+
+def test_no_discordant_pair_still_gives_an_interval_of_positive_width_around_zero():
+    res = mcnemar_test([True] * 8, [True] * 8)
+    assert res["ci_lo"] < 0.0 < res["ci_hi"]
+
+
+@pytest.mark.parametrize("gained,lost,n,confidence", [
+    (-1, 0, 5, 0.95), (0, -1, 5, 0.95), (3, 3, 5, 0.95), (0, 0, 0, 0.95),
+    (1, 1, 5, 0.0), (1, 1, 5, 1.0),
+])
+def test_paired_delta_interval_rejects_impossible_counts_and_confidences(gained, lost, n, confidence):
+    with pytest.raises(ValueError):
+        paired_delta_interval(gained, lost, n, confidence)
