@@ -4,8 +4,7 @@
 """Read a Claude Code auto-memory directory into entries: the index, topic files, the archive.
 
 Layout (https://code.claude.com/docs/en/memory): ``MEMORY.md`` is the index, every other
-``*.md`` is a topic file with optional YAML frontmatter (``name``, ``description``, ``type``,
-``modified``). Files under ``archive/`` are kept but not linked from the index.
+``*.md`` is a topic file with optional YAML frontmatter. Files under ``archive/`` are kept outside the index.
 """
 
 from __future__ import annotations
@@ -118,12 +117,8 @@ class MemoryStore:
 
     @staticmethod
     def markdown_targets(text: str) -> list[tuple[int, str, bool]]:
-        """Return ``(line, target, checked)`` tuples for relative Markdown destinations.
-
-        ``line`` is the 1-based line of the inline link or reference definition.
-        ``target`` is the decoded destination without its fragment. ``checked``
-        is true for inline links and reference definitions used by a rendered link.
-        """
+        """Return ``(1-based line, decoded target without fragment, checked)`` for relative destinations.
+        A checked target is an inline link or a reference definition used by a rendered link."""
         source = text.split("\n")
         lines, filled = _blank_blocks(source)  # blanked to the same columns, so a label is read from the raw text
         defs = _definitions(lines)
