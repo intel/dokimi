@@ -676,7 +676,10 @@ def test_cli_dry_run_prints_plan(monkeypatch: pytest.MonkeyPatch, capsys: pytest
     monkeypatch.setattr("sys.argv", ["dokimi", "eval", "install", str(manifest), "--dry-run", "--choice",
                                      "--agent", "claude-code=m", "--os", "linux", "--json"])
     main()
-    data = json.loads(capsys.readouterr().out)["data"]
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["status"] == "complete" and doc["verdict"] is None
+    assert doc["reason"] == "dry run: no installs or agent sessions ran"
+    data = doc["data"]
     assert [r["status"] for r in data["coverage"]] == ["PLANNED"] * 5
     assert len(data["choice_runs"]) == 5 and data["coverage"][-1]["badge"] is False
 

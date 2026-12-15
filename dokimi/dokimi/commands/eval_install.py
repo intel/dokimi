@@ -150,7 +150,9 @@ def _publish(args: argparse.Namespace, data: dict[str, Any]) -> None:
         data = stamp("install_eval", data)
     verdict = None if data["dry_run"] else _verdict(data)
     if args.json:
-        cli_output.emit_leaf("eval install", data, status="complete" if verdict else "partial", verdict=verdict, cost=cost)
+        status = "complete" if data["dry_run"] or verdict else "partial"
+        reason = "dry run: no installs or agent sessions ran" if data["dry_run"] else None
+        cli_output.emit_leaf("eval install", data, status=status, verdict=verdict, reason=reason, cost=cost)
     else:
         _print(data)
     if verdict == "fail":
