@@ -138,7 +138,7 @@ def _launch(manifest: dict[str, Any], session: Session, adapter: Adapter, route:
     if proc.returncode in {126, 127} or proc.truncated or not model_activity(trace):
         return {**metered, "status": "INCONCLUSIVE", "reason": "agent did not run or its output was cut"}
     try:
-        reason = unavailable_reason(proc, trace)
+        reason = unavailable_reason(proc, trace, install_session=True)
         if reason is None and trace.is_error:
             reason = "agent session ended on an error before a confirmed install"
         scored = score(manifest, session, trace, [workspace, home], runner, unavailable=reason)

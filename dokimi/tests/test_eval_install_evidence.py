@@ -26,11 +26,15 @@ def test_masked_product_install_is_inconclusive(tmp_path: Path, suffix: str, cha
     assert not runner.calls
 
 
-@pytest.mark.parametrize("location", ["stderr", "transcript"])
+@pytest.mark.parametrize(("location", "error"), [
+    ("stderr", "API Error: 503 service unavailable"),
+    ("stderr", "Agent was rate limited"),
+    ("transcript", "API Error: 503 service unavailable"),
+])
 @pytest.mark.parametrize("command", ["ls", "pip install scikit-learn-intelex"])
-def test_install_session_after_route_error(tmp_path: Path, command: str, location: str) -> None:
+def test_install_session_after_route_error(tmp_path: Path, command: str, location: str, error: str) -> None:
     stdout = command_trace(command)
-    stderr = "API Error: 503 service unavailable"
+    stderr = error
     if location == "transcript":
         stdout += "\n" + json.dumps({"type": "result", "subtype": "error_during_execution",
                                      "is_error": True, "errors": [stderr]})
