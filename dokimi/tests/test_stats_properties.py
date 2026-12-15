@@ -62,6 +62,7 @@ def test_mcnemar_swapping_arms_mirrors_the_result(rng):
     assert fwd["p_exact"] == rev["p_exact"]
     assert (fwd["n_gained"], fwd["n_lost"]) == (rev["n_lost"], rev["n_gained"])
     assert fwd["paired_pass_rate_delta"] == -rev["paired_pass_rate_delta"]
+    assert (fwd["ci_lo"], fwd["ci_hi"]) == (-rev["ci_hi"], -rev["ci_lo"])
     assert fwd["n_gained"] + fwd["n_lost"] + fwd["n_both_passed"] + fwd["n_both_failed"] == fwd["n"]
 
 

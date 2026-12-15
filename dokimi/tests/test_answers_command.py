@@ -27,6 +27,7 @@ from tests.answers_command_helpers import _args, _Docs, _point_config, _stub_gen
 from tests.cli_refusal import refusal
 
 _real_load_questions = dokimi.questions.artifact.load_questions
+_real_create_doc_source_client = dokimi.mcp.factory.create_doc_source_client
 
 
 def test_missing_config_is_empty(tmp_path, monkeypatch):
@@ -396,3 +397,30 @@ def test_a_chunk_grounded_question_keeps_its_question_source_beside_its_chunk(tm
     answers.cmd_answers_generate(_args(output=str(tmp_path / "a.json")))
     (record,) = json.loads((tmp_path / "a.json").read_text(encoding="utf-8"))["answers"]
     assert (record["ground_truth_chunk"], record["question_source"]) == ("parallel_for splits a range.", "chunk")
+
+
+@pytest.mark.parametrize(("source", "message"), [
+    ("nowhere/docs", "Unknown --doc-source format: 'nowhere/docs'. Valid formats: 'context7', 'local:<path>'"),
+    ("", "Unknown --doc-source format: ''. Valid formats:"),
+    ("local:", "'local:' source requires a path"),
+], ids=["bare-path", "empty", "local-without-path"])
+def test_answers_generate_refuses_a_doc_source_the_factory_rejects_with_exit_2(tmp_path, monkeypatch, source, message):
+    """#1974: the factory's `ValueError` for a format it does not know is an input error, not a traceback (exit 5)."""
+    calls = _stub_generate(monkeypatch, tmp_path)
+    monkeypatch.setattr(dokimi.mcp.factory, "create_doc_source_client", _real_create_doc_source_client)
+    target = tmp_path / "a.json"
+    with refusal() as exc:
+        answers.cmd_answers_generate(_args(output=str(target), doc_source=source))
+    assert exc.code == 2
+    assert message in exc.err and "Traceback" not in exc.err
+    assert calls == [] and not target.exists()
+
+
+def test_answers_generate_still_refuses_a_missing_local_doc_source_by_its_path(tmp_path, monkeypatch):
+    """The path check runs first: a `local:` source that is not there keeps its own message (#1368)."""
+    _stub_generate(monkeypatch, tmp_path)
+    monkeypatch.setattr(dokimi.mcp.factory, "create_doc_source_client", _real_create_doc_source_client)
+    with refusal() as exc:
+        answers.cmd_answers_generate(_args(output=str(tmp_path / "a.json"), doc_source=f"local:{tmp_path / 'nope'}"))
+    assert exc.code == 2
+    assert f"doc source path does not exist: local:{tmp_path / 'nope'}" in exc.err
