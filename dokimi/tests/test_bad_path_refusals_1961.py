@@ -14,6 +14,7 @@ import json
 import pytest
 
 from dokimi.cli import build_parser
+from dokimi.external.upstream import load_checkout
 from tests.cli_faults import MODES_ENFORCED
 from tests.cli_refusal import refusal
 
@@ -59,3 +60,9 @@ def test_eval_import_writes_the_questions_it_read(tmp_path):
         args.func(args)
     assert outcome.code == 0
     assert [q["question"] for q in json.loads(out.read_text(encoding="utf-8"))["questions"]] == ["p"]
+
+
+def test_a_missing_git_is_not_blamed_on_the_upstream_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path / "no-bin"))
+    with pytest.raises(FileNotFoundError):
+        load_checkout(tmp_path, 0)
