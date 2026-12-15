@@ -347,7 +347,7 @@ $ python cli.py arms plugin-delta --baseline baseline:main --plugin-json results
   the message names up to three of them, and the one to compare against is then given
   by its path. A run with a run directory whose `run.json` lists one artifact of the kind
   reads that one, as `--eval RUN` does: `evaluate` and `benchmark` keep a copy of their
-  files in `--out-dir` too, under the root by default ([run-directories.md](run-directories.md#evaluate-and-benchmark)).
+  files in `--out-dir` too: `benchmark`'s default is under the root, `evaluate`'s the working directory ([run-directories.md](run-directories.md#evaluate-and-benchmark)).
   The listed file wins over every unlisted one with the same run id, also one that differs
   from it, and those are not named: the run's `run.json` says which file is its result.
   A listed file out of the run's directory (a `..` or absolute path), or one that does not

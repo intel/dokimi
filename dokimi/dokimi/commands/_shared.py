@@ -110,12 +110,21 @@ def _print_notes(payload: dict) -> None:
             print(f"  {note}")
 
 
+def _scanned_files_text(payload: dict) -> str:
+    """``1 guidance file and 2 also_scan docs``: the files a scan read, split as ``eval check`` counts guidance.
+    A report written before ``also_scan_files`` counts every file as guidance."""
+    docs = len(payload.get("also_scan_files") or [])
+    guidance = len(payload["files"]) - docs
+    text = f"{guidance} guidance file{'' if guidance == 1 else 's'}"
+    return text + (f" and {docs} also_scan doc{'' if docs == 1 else 's'}" if docs else "")
+
+
 def print_scan_text(manifest, payload: dict, written: list[str]) -> None:
     """The text report of ``repo scan``: the counts, the warnings, the typecheck and static lines, the FAIL lines,
     then a ``wrote`` line for each of ``written``."""
     c = payload["counts"]
     detected = " (detected)" if payload["adapters_detected"] else ""
-    print(f"{manifest.id}: {len(payload['files'])} guidance files in {payload['repo']['tree']}; "
+    print(f"{manifest.id}: {_scanned_files_text(payload)} in {payload['repo']['tree']}; "
           f"adapters: {', '.join(payload['adapters']) or 'none'}{detected}")
     ignored = f" ({c['ignored']} ignored)" if c.get("ignored") else ""
     by_name = [f"{c[key]} by {what}" for key, what in (("basename", "bare name"), ("suffix", "suffix")) if c.get(key)]

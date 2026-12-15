@@ -44,6 +44,9 @@ from .core import is_doc
 
 CONFIG_PATHS = (".github/dokimi/scan.toml", ".dokimi/scan.toml")  # the lookup order of the repository config (#318)
 CONFIG_PATH = CONFIG_PATHS[1]
+STRAY_CONFIG_DIRS = ("dokimi", ".dokimi", ".github/dokimi", ".github")  # root-anchored: a fixture sits deeper (#1929)
+STRAY_CONFIG_NAMES = ("scan.toml", "scan.yaml", "scan.yml")
+STRAY_CONFIG_PATHS = tuple(f"{d}/{n}" for d in STRAY_CONFIG_DIRS for n in STRAY_CONFIG_NAMES if f"{d}/{n}" not in CONFIG_PATHS)
 IDENTIFIER_POLICIES = ("unresolved", "fail")
 GITIGNORED_POLICIES = ("unresolved", "ignore")
 GENERATED_POLICIES = ("unresolved", "ignore")
@@ -173,22 +176,22 @@ def load_config(tree: Any) -> ScanConfig:
     """The first of :data:`CONFIG_PATHS` the tree lists, or the defaults when it has none.
 
     One file is read, and its errors are the verdict: a broken first file does not fall back to the second. When the
-    tree lists both, the settings of the second are left out and ``warnings`` says so.
+    tree lists both, the settings of the second are left out and ``warnings`` says so. A listed file of
+    :data:`STRAY_CONFIG_PATHS` is never read, and ``warnings`` names it (#1929).
     """
     listed = set(tree.files())
     found = [p for p in CONFIG_PATHS if p in listed]
+    stray = tuple(f"{p} is not read: the scan reads {' or '.join(CONFIG_PATHS)}" for p in sorted(STRAY_CONFIG_PATHS) if p in listed)
     if not found:
-        return ScanConfig()
+        return ScanConfig(warnings=stray)
     path = found[0]
     try:
         config = parse_config(tree.read_text(path), path)
     except (OSError, UnicodeDecodeError, SourceError, RuntimeError) as exc:  # SourceError: a dangling or escaping
         # symlink; RuntimeError: a symlink loop, which Path.resolve() raises before Python 3.13
         config = ScanConfig(source=path, errors=(f"{path}: {exc}",))
-    if len(found) > 1:
-        config = replace(config, warnings=(f"{' and '.join(found)} both exist: {path} is read, "
-                                           f"the settings in {found[1]} are not applied",))
-    return config
+    both = (f"{' and '.join(found)} both exist: {path} is read, the settings in {found[1]} are not applied",) if len(found) > 1 else ()
+    return replace(config, warnings=both + stray)
 
 
 def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterable[str] = ()) -> dict[str, Any]:

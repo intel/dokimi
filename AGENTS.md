@@ -156,7 +156,7 @@ Measure each shipping helper on the same tasks and agents with `dokimi agent run
   `baselines/`. Logs, coverage files and tarballs stay local too.
 - `dokimi/data/` holds only the fixtures this repo's own tests and
   examples read: `data/skills/fastcontext/`, `data/agent_profiles/`,
-  `data/explore_tasks/`. The other skills there, `data/skills/dokimi-design-evals/`
+  `data/explore_tasks/`, `data/reach-conformance/`, `data/suites/`. The other skills there, `data/skills/dokimi-design-evals/`
   and `data/skills/dokimi-fix-opportunities/`, are guidance for using dokimi itself.
   `tests/test_bundled_skills.py` checks their links and commands. Question sets,
   product skills and tasks belong in their content repository.
