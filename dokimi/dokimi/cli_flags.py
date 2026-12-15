@@ -647,6 +647,7 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
         ("answers", "generate"), ("benchmark", "run"), ("benchmark", "preflight"), ("benchmark", "batch"),
     )),
     FlagMove("--max-tokens", "--max-output-tokens", leaves=(
+        ("memory", "dream"),
         ("arms", "run"), ("arms", "matrix-run"), ("subjects", "run"), ("tools", "preference"),
         ("content", "novelty", "analyze"), ("content", "novelty", "atoms"),
         ("content", "novelty", "probe"), ("skill", "propose"), ("content", "shorten"),
