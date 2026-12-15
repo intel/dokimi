@@ -73,6 +73,23 @@ def test_a_whole_count_is_summed_exactly_past_the_float_range_of_whole_numbers()
     assert _usage(modelUsage={"m": {**_TREE, "inputTokens": big}}).prompt_tokens == big
 
 
+@pytest.mark.parametrize("value, reported", [(-2.5, False), (-0.5, False), (0.0, True), (0.5, True)])
+def test_a_float_count_is_reported_from_0_up(value, reported):
+    obj = {"modelUsage": {"m": {**_TREE, "outputTokens": value}}}
+    assert ("output" in reported_counts(json.loads(_record(**obj)))) is reported
+    assert _usage(**obj).completion_tokens == 0
+
+
+def test_a_whole_count_past_the_float_range_is_a_count():
+    huge = 10**400
+    obj = {"modelUsage": {"m": {**_TREE, "outputTokens": huge}}, "num_turns": huge}
+    usage = _usage(**obj)
+    assert usage.completion_tokens == huge
+    assert usage.n_calls == huge
+    assert "output" in reported_counts(json.loads(_record(**obj)))
+    assert solver_error(_error(usage={"output_tokens": huge}, num_turns=huge)) is None
+
+
 def test_a_count_of_0_is_a_reported_count():
     obj = {"modelUsage": {"m": {**_TREE, "cacheReadInputTokens": 0}}}
     assert _usage(**obj).cache_read_tokens == 0

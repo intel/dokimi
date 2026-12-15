@@ -102,11 +102,14 @@ def _count(value: object) -> int | None:
     """*value* as a count when it is a finite number of 0 or more, else ``None`` (not reported).
 
     A bool, a string, NaN, an infinity, a negative and a non-scalar are not counts.
+    A whole number is kept exactly, also past the range of a float.
     """
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value if value >= 0 else None
     num = as_float(value)
     if num is None or num < 0:
         return None
-    return value if isinstance(value, int) else int(num)
+    return int(num)
 
 
 def reported_counts(obj: dict) -> frozenset[str]:
@@ -208,6 +211,7 @@ def solver_error(stdout: str, edited: bool = False) -> Optional[str]:
         return None
     usage = obj.get("usage")
     output_tokens = (_count(usage.get("output_tokens")) or 0) if isinstance(usage, dict) else 0
+    # mutation-ok[bump-int]: a missing count is 0 or 1 turns here, and neither is above 1
     if output_tokens > 0 and (_count(obj.get("num_turns")) or 0) > 1:
         return None  # it tried; the error ends an attempt, it does not replace one
     errors = obj.get("errors")
