@@ -14,6 +14,7 @@ constants below; ``test_cli_fault_contract.py`` fails when one no longer names a
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import logging
@@ -192,7 +193,7 @@ def _plugin_run(plugin_set: str) -> str:
     scores = {"q1": {"baseline": {"aggregate": 60}, "skill": {"aggregate": 80}}}
     return json.dumps({
         "schema_version": "arms.v1", "library_name": "x", "model": "m", "provider": "openai", "harness": "agent",
-        "judge_model": "j", "judge_provider": "openai", "plugin_set": plugin_set, "plugin_set_id": f"sha256:{plugin_set}",
+        "judge_model": "j", "judge_provider": "openai", "plugin_set": plugin_set, "plugin_set_id": "sha256:" + hashlib.sha256(plugin_set.encode()).hexdigest(),
         "plugins": [], "arms": ["baseline", "skill"], "baseline_arm": "baseline", "total_questions": 1,
         "answers": [{"question_id": "q1", "question_text": "t",
                      "arms": {a: {"answer": f"{a} answer", "metrics": {"raw_answer_chars": 9, "final_answer_chars": 9}}

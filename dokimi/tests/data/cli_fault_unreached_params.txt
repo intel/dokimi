@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-# Path parameters of a command that has a reached parameter, whose content-fault cases (`unreadable` and the
+# Parameters the harness treats as path-like (some take a name or a `NAME=DIR` pair, which the row says) of a command that has a reached parameter, whose content-fault cases (`unreadable` and the
 # `empty`, `invalid-utf8`, `truncated-json`, `json-*` cases) still never read their file (#1976): the command
 # refuses the good value, or the filler of a required argument, before it opens the file, and no table entry of
 # tests/cli_faults.py gets past that. One row per parameter: `command | parameter | what refuses first`.

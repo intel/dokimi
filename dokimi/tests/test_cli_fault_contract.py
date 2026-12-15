@@ -19,7 +19,9 @@ reached, never passed (#1961): a command that refuses the good value by its name
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -275,6 +277,13 @@ def test_the_unreached_list_reads_its_rows_and_names_the_line_of_a_malformed_one
         bad.write_text(text, encoding="utf-8")
         with pytest.raises(ValueError, match=rf"^bad\.txt:{line}: "):
             faults.load_unreached(bad)
+
+
+def test_a_good_arms_run_names_its_plugin_set_by_a_sha256_digest():
+    """#1976: `plugin_set_id` of the good `arms.v1` runs is `sha256:` and 64 hex digits, one per plugin set."""
+    ids = {name: json.loads(faults._plugin_run(name))["plugin_set_id"] for name in ("none", "caveman")}
+    assert all(re.fullmatch(r"sha256:[0-9a-f]{64}", v) for v in ids.values())
+    assert ids["none"] != ids["caveman"]
 
 
 def _digest() -> str:
