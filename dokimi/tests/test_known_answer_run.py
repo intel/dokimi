@@ -291,6 +291,7 @@ class Outcome:
     swapped_compare: Triple
     report_eval_md: str
     arms_md: str
+    arms_console: str
     one_armed: dict[str, int]  # per file: its records that carry no score in one condition
 
 
@@ -335,7 +336,7 @@ def run_scenario(root: Path, sc: Scenario) -> Outcome:
                       "arms run report": printed_by_arms_report(arms_md),
                       "arms run console": printed_by_arms_console(run["out"])},
         swapped_compare=printed_by_compare(swapped_arms(arms_file, root / "swapped-arms.json"), root / "mc" / "s.md"),
-        report_eval_md=report_eval_md, arms_md=arms_md,
+        report_eval_md=report_eval_md, arms_md=arms_md, arms_console=run["out"],
         one_armed={"eval": count_one_armed(eval_file), "arms": count_one_armed(arms_file)})
 
 
@@ -405,6 +406,7 @@ def test_writers_of_the_arms_file_print_the_same_numbers_but_one_row(scenario):
 def test_the_summary_says_when_its_baseline_covers_more_questions_than_the_pairs(scenario):
     name, outcome = scenario
     assert (PAIRS_NOTE in outcome.arms_md) == (name == "context_gap"), f"{name}: the note under the Summary"
+    assert (PAIRS_NOTE in outcome.arms_console) == (name == "context_gap"), f"{name}: the note under the console summary"
 
 
 def test_a_printed_delta_is_the_difference_of_the_means_beside_it(scenario):
