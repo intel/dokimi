@@ -1,0 +1,3 @@
+### Fixed
+
+- **A refused `--manifest` or `--suite` leaves no directory behind** — `dokimi repo run` with a `--manifest` or `--suite` that is missing, a directory, unreadable, a dangling link or a link out of the tree (for `--manifest` also empty, not UTF-8 or not a JSON object) exits 1 without creating `<out-dir>/<name>/_eval`, and `dokimi eval check` with such a `--suite` exits 1 without creating its `--out-dir` (default `repo-check`). Both commands now read the manifest and the suite file before they create the output directory or take the batch lock; a batch that already exists is left as it was.

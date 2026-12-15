@@ -813,7 +813,7 @@ def test_an_install_without_no_deps_is_reported_and_one_with_it_is_not() -> None
 
 
 def test_every_install_of_the_main_lock_passes_no_deps() -> None:
-    """SECURITY.md: the main lock overrides litellm's filelock cap, so an install without --no-deps cannot resolve.
+    """SECURITY.md: every install of the main lock passes --no-deps until #383 drops it with the filelock override.
     Not covered: a command built at run time (a variable holding the file name or the pip command, eval)
     and Markdown examples."""
     found = {name: _installs_of_the_main_lock(script) for name, script in _install_scripts().items()}
