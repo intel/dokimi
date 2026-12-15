@@ -31,6 +31,7 @@ from dokimi.defaults import (
     DEFAULT_JUDGE_PROVIDER,
     JUDGE_MODEL_FOR_PROVIDER,
     JUDGE_MODEL_HELP,
+    TOP_K_HELP,
 )
 from dokimi.eval.question_text import EmptyQuestionError
 from dokimi.artifacts import safe_file_name
@@ -48,10 +49,14 @@ def run_config_from_args(args: argparse.Namespace, **overrides) -> ArmsRunConfig
     """
     from dataclasses import fields
 
+    from dokimi.commands._shared import resolve_top_k
     from dokimi.eval.arms_run import ArmsRunConfig
 
     values = {f.name: getattr(args, f.name) for f in fields(ArmsRunConfig) if hasattr(args, f.name)}
-    return ArmsRunConfig(**{**values, **overrides})
+    values.update(overrides)
+    if "top_k" in values:
+        values["top_k"] = resolve_top_k(values["top_k"])  # the flag, else the config, else the default (#1969)
+    return ArmsRunConfig(**values)
 
 
 def _flags_config(args: argparse.Namespace) -> ArmsRunConfig:
@@ -368,8 +373,7 @@ def register(sub, positive_int) -> None:
     arms_run_p.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, dest="judge_provider",
                             choices=JUDGE_PROVIDERS, help="Provider the judge model runs on (see --judge-model)")
     _add_judge_context(arms_run_p)
-    arms_run_p.add_argument("--top-k", type=positive_int, default=5, dest="top_k",
-                            help="Docs to retrieve before reranking, for doc/MCP arms (default: 5)")
+    arms_run_p.add_argument("--top-k", type=positive_int, default=None, dest="top_k", help=TOP_K_HELP)
     arms_run_p.add_argument("--rerank-threshold", type=float, default=0.3, dest="rerank_threshold",
                             help="Min relevance score for a doc to be kept after reranking")
     arms_run_p.add_argument("--max-iterations", type=positive_int, default=6, dest="max_iterations",
@@ -507,8 +511,7 @@ def _add_common_run_args(parser, positive_int, *, matrix_required: bool = False)
     parser.add_argument("--judge-provider", default=DEFAULT_JUDGE_PROVIDER, dest="judge_provider",
                         choices=JUDGE_PROVIDERS, help="Provider the judge model runs on (see --judge-model)")
     _add_judge_context(parser)
-    parser.add_argument("--top-k", type=positive_int, default=5, dest="top_k",
-                        help="Docs to retrieve before reranking, for doc/MCP arms (default: 5)")
+    parser.add_argument("--top-k", type=positive_int, default=None, dest="top_k", help=TOP_K_HELP)
     parser.add_argument("--rerank-threshold", type=float, default=0.3, dest="rerank_threshold",
                         help="Min relevance score for a doc to be kept after reranking")
     parser.add_argument("--max-iterations", type=positive_int, default=6, dest="max_iterations",

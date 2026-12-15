@@ -15,13 +15,13 @@ Each scenario is run once; the relations are checked on what the writers print:
 - a printed delta is the difference of the means printed beside it, within the rounding;
 - one row is excepted from both: when the context arm lacks a pair, the ``arms run`` Summary prints the baseline's
   mean over every question the baseline scored, with the note of ``report/arms_pairs.py`` (#1584);
+- ``evaluate`` and ``arms run``, neither given ``--top-k``, print the same numbers on the same docs: both ask the
+  doc source for the default 3 docs (#1969);
 - swapping the conditions in a file swaps the means and flips the sign of the delta;
 - the planted fact gives an interval above 0 and the placebo one that holds 0, read from ``report eval``.
 
 Left out:
 
-- ``evaluate`` against ``arms run`` on the same docs: they differ (80.7 against 85.1 with the planted fact) because
-  one asks the doc source for 3 docs and the other for 5, and the default retrieval breadth is undecided (#1595).
 - A verdict from the arms flow: one run prints ``1 run`` in its Sig. column, so it needs ``arms run --reps 2``.
 - The other partial outcomes (an answer call that raises, an answer cut at the output ceiling, a judge reply that
   is not JSON, a judge call that raises): they add 14 s and found nothing.
@@ -398,6 +398,12 @@ def test_writers_of_the_arms_file_print_the_same_numbers_but_one_row(scenario):
             f"{name}: the Summary's baseline mean is over every question the baseline scored ({summary_baseline}), "
             f"model-compare's over the pairs ({compare_baseline}): the two must differ")
     assert not (diff := disagreement(writers)), f"{name}: one arms file, different numbers: {diff}"
+
+
+def test_evaluate_and_arms_run_print_the_same_numbers_on_the_same_docs(scenario):
+    name, outcome = scenario  # neither command is given --top-k: one default breadth for both (#1969)
+    both = {"evaluate": outcome.eval_writers["pipeline"], "arms run": outcome.arms_writers["report model-compare"]}
+    assert not (diff := disagreement(both)), f"{name}: the same docs, the same model, different numbers: {diff}"
 
 
 def test_the_summary_says_when_its_baseline_covers_more_questions_than_the_pairs(scenario):

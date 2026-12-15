@@ -25,11 +25,11 @@ from dokimi.defaults import (
     DEFAULT_CONCURRENCY,
     DEFAULT_JUDGE_PROVIDER,
     DEFAULT_MAX_TOKENS_PER_QUESTION,
-    DEFAULT_RETRIEVAL_TOP_K,
     DEFAULT_RESULTS_SUFFIX,
     JUDGE_MODEL_FOR_PROVIDER,
     JUDGE_MODEL_HELP,
 )
+from dokimi.commands._shared import resolve_top_k
 from dokimi.commands.library import load_registry
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.llm_cli import SamplingError
@@ -94,6 +94,7 @@ def _run_single_library(entry, output_dir: str, model: str, provider: str, judge
         context7_id=None,
         doc_source=doc_source,
         max_tokens_per_question=max_tokens_per_question,
+        top_k=resolve_top_k(None),
         force_regen=force_regen,
         questions_from=questions_from,
         product_key=entry.key,
@@ -288,7 +289,7 @@ def _resolved_benchmark_plan(entry, args: argparse.Namespace) -> dict:
         "judge": f"{args.judge_provider}/{args.judge_model}",
         "questions_from": getattr(args, "questions_from", None),
         "questions_root": getattr(args, "questions_root", None),
-        "retrieval": f"semantic-only, top_k={DEFAULT_RETRIEVAL_TOP_K}",
+        "retrieval": f"semantic-only, top_k={resolve_top_k(None)}",
         "arms": "without_docs vs with_docs",
         "max_tokens_per_question": getattr(args, "max_tokens", DEFAULT_MAX_TOKENS_PER_QUESTION),
         "concurrency": getattr(args, "concurrency", DEFAULT_CONCURRENCY),

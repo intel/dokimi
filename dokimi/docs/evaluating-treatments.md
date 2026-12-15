@@ -42,6 +42,12 @@ The last two run through a tool-calling loop
 it actually did (the faithful test of whether a doc source or skill is *usable by
 an agent*, not just whether its text is relevant). The rest are single-shot.
 
+The `docs`, `mcp:` and `agent` arms ask the doc source for `--top-k` docs per question, before reranking.
+Left out, `arms run`, `arms matrix-run` and `subjects run` use what `evaluate` and `answers generate` use:
+`retrieval.top_k` of the runtime config (3, fixed there), else 3. A run that left `--top-k` out before this
+default was unified asked for 5; pass `--top-k 5` to repeat it. An arms file does not record the breadth, so
+arms files made without `--top-k` before and after the change are not comparable.
+
 Each arm is a [`Treatment`](../dokimi/treatments/base.py) that produces
 an `AgentConfig` (system prompt + injected context) per question. The answers
 are scored by the same LLM-as-judge used elsewhere, and the report shows each
