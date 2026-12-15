@@ -2121,7 +2121,7 @@ harnesses and versions, is the reach conformance matrix; see
 ## 8. L0 scan (`repo_readiness.v1`)
 
 `repo scan <source>` checks every mechanically checkable claim in the guidance
-files (`guidance.globs` plus `also_scan`) against the same snapshot. It makes
+files and the `also_scan` docs against the same snapshot. It makes
 no LLM call and needs no checkout: a blob-less clone fetches the blobs it reads
 in one request.
 
@@ -2138,6 +2138,8 @@ tracks a submodule, since `git status` would run the filter's command or read th
 submodule's own configuration, and when git is missing or fails: a git failure is never a refusal or a warning. A report written
 before them has neither key. The receipt check reads `sha`, not `head`, so a probe of
 a working tree is still refused there.
+
+The report's `files` lists every file the guidance globs and `also_scan` match, including a match the scan could not read (a link to a directory, say), which a `guidance file not scanned` warning names. `also_scan_files` lists those that only `also_scan` names (no guidance glob matches them); the other files of `files` are the guidance files, the number `eval check` prints as `guidance files`. A report written before the field has no `also_scan_files`: read it as empty. The first line of the text output gives the two counts, `count-repro: 1 guidance file and 2 also_scan docs in <tree>; adapters: none (detected)`, and leaves out `also_scan docs` when there are none (`toy: 2 guidance files in <tree>; ...`). The `summary` of the `repo scan` output keeps `files` as the number of entries in the report's `files` and adds `also_scan_files` when it is above 0.
 
 | Check | Claims |
 |---|---|

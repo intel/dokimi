@@ -33,6 +33,12 @@ def guidance_files(tree: RepoTree, manifest: RepoManifest, also: tuple[str, ...]
     return [f for f in tree.files() if f in named or any(match_glob(p, f) for p in patterns)]
 
 
+def also_scan_docs(files: list[str], manifest: RepoManifest, also: tuple[str, ...] = ()) -> list[str]:
+    """The ``files`` that are only ``also_scan`` docs: no guidance glob matches them and ``also`` does not name them."""
+    named = set(also)
+    return [f for f in files if f not in named and not any(match_glob(g, f) for g in manifest.guidance_globs)]
+
+
 def _coverage_warnings(tree: RepoTree, manifest: RepoManifest, files: list[str]) -> tuple[list[str], list[str]]:
     """Warnings about guidance the manifest names but the tree lacks, and those of them that fail a gate.
 
@@ -162,6 +168,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
         "repo": {"id": manifest.id, "tree": tree.label, "sha": sha, "head": head, "dirty": dirty,
                  "manifest": manifest.path},
         "files": files,
+        "also_scan_files": also_scan_docs(files, manifest, also),
         "adapters": adapters,
         "adapters_detected": detected,
         "counts": _counts(claims),

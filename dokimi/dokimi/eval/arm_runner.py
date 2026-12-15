@@ -416,8 +416,6 @@ class ArmRunner:
         if is_empty_reply(answer_text):  # an error cell, as a session's empty turn; the usage still counts
             return empty_reply_cell(rec, cfg_metadata, t0)
         final_text = self._apply_shapers(shapers, answer_text)
-        raw_chars = len(answer_text or "")
-        final_chars = len(final_text or "")
         return {
             "answer": final_text,
             "raw_answer": answer_text if shapers else None,
@@ -427,6 +425,7 @@ class ArmRunner:
             "plugin_set_id": self.plugin_set["plugin_set_id"],
             "used_system_prompt": bool(cfg.system_prompt),
             "replayed": rec.replayed,  # served from the response cache: not a fresh sample (#370)
+            "truncated": rec.truncated,
             "context_chunks": [
                 {
                     "source": c.get("source", "unknown"),
@@ -436,7 +435,7 @@ class ArmRunner:
                 for c in cfg.injected_context
             ],
             "token_usage": rec.as_token_usage_dict(),
-            "metrics": rec.as_metrics_dict(answer_chars=raw_chars, final_chars=final_chars),
+            "metrics": rec.as_metrics_dict(answer_chars=len(answer_text or ""), final_chars=len(final_text or "")),
             "metadata": cfg_metadata,
             "elapsed_sec": round(time.time() - t0, 2),
         }

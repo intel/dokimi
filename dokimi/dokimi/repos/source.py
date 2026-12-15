@@ -30,11 +30,13 @@ from typing import Callable, Protocol
 from dokimi import process
 from dokimi.repos.links import LinkLoop, _is_link, names_dir, require_dir, walk_links
 from dokimi.repos.source_errors import (
+    GitNotFoundError,
     LinkLoopError,
     LinkToDirectoryError,
     SourceArgumentError,
     SourceError,
     _NoSuchPath,
+    no_git_work_tree,
 )
 from dokimi.digest import key_bytes
 from dokimi.repos.worktree_head import HeadState
@@ -188,6 +190,12 @@ class WorkTree(HeadState):
             self.skipped_paths.append(path)
         return False
 
+    def _inside_git_work_tree(self) -> bool:
+        try:
+            return _git(self.root, "rev-parse", "--is-inside-work-tree", check=False).strip() == "true"
+        except GitNotFoundError:  # no git on PATH: a root with no .git above it is no working tree, any other is refused
+            return no_git_work_tree(self.root)
+
     def files(self) -> list[str]:
         """Every file, or inside a git working tree the files git would show: tracked or not ignored.
         A listed path that cannot be looked at (an unsearchable directory above it) is left out and named in ``skipped``.
@@ -196,7 +204,7 @@ class WorkTree(HeadState):
         """
         if self._files is None:
             self.check_listable()
-        if self._files is None and _git(self.root, "rev-parse", "--is-inside-work-tree", check=False).strip() == "true":
+        if self._files is None and self._inside_git_work_tree():
             listed = _git_entries(self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
                                   check=False, warn=True)
             if listed:  # a link is an entry even when it dangles or names a directory, as in git
@@ -788,7 +796,7 @@ def _run_git(git_dir: Path | None, args: list[str], stdin: bytes | None, check: 
     try:
         proc = process.git(*where, *args, input=stdin, timeout=_GIT_TIMEOUT_S, env=policy)
     except OSError as exc:
-        raise SourceError(f"git {args[0]} failed: {exc}") from exc
+        raise (GitNotFoundError if isinstance(exc, FileNotFoundError) else SourceError)(f"git {args[0]} failed: {exc}") from exc
     if proc.timed_out:
         raise SourceError(f"git {args[0]} failed: timed out after {_GIT_TIMEOUT_S} seconds")
     if proc.returncode != 0 and check:
