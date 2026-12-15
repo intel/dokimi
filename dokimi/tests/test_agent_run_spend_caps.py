@@ -144,6 +144,28 @@ def test_a_timed_out_session_with_no_cost_stops_a_max_usd_run(tmp_path, monkeypa
     assert saved["partial"]["reason"] == "no_price" and saved["partial"]["sessions_done"] == 1
 
 
+def test_a_stopped_run_says_so_for_a_person(tmp_path, monkeypatch, capsys):
+    make_run = runner.Run
+    monkeypatch.setattr(runner, "Run", lambda *args, **kwargs: make_run(*args, runner=Agents(), **kwargs))
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(_task(tmp_path / "task")), "--agent",
+                                     "claude-code=m", "--reps", "3", "--max-calls", "1", "--out-dir", str(tmp_path / "runs")])
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    text = capsys.readouterr()
+    assert stop.value.code == 3
+    assert ("Stopped: session cap reached: 1 of 1 sessions made. Raise --max-calls, or run fewer sessions "
+            "(a lower --reps, fewer --agent or tasks) (1 of 3 sessions finished; usage and helper effect are not "
+            "scored)") in text.err
+    assert f"Evidence written to {tmp_path / 'runs' / 'agent-run.json'}" in text.out
+
+
+def test_a_run_with_no_cap_asks_nothing_before_a_session(tmp_path, monkeypatch, capsys):
+    fake = Agents(cost=None)
+    code, doc, out = _agent_run(monkeypatch, capsys, tmp_path, fake, "--reps", "2")
+    saved = json.loads((out / "agent-run.json").read_text(encoding="utf-8"))
+    assert code == 0 and fake.sessions == 2 and "partial" not in saved  # unpriced sessions are no stop without --max-usd
+
+
 def test_a_stopped_run_scores_no_usage_and_no_helper_effect(tmp_path, monkeypatch, capsys):
     helper = _helper(tmp_path / "helper")
     code, doc, out = _agent_run(monkeypatch, capsys, tmp_path, Agents(), "--arms", "base,assets",
