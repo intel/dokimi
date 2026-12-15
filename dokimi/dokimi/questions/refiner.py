@@ -51,6 +51,9 @@ class RefinementReport:
     difficulty_before: Dict[str, int] = field(default_factory=dict)
     difficulty_after: Dict[str, int] = field(default_factory=dict)
     target_distribution: Dict[str, int] = field(default_factory=dict)
+    #: The gap filler's calls, one per difficulty level with a gap, and how many of them failed.
+    fill_calls: int = 0
+    fill_failed: int = 0
 
     def summary(self) -> str:
         lines = [
@@ -174,6 +177,7 @@ class QuestionRefiner:
             if before_fill is not None:
                 before_fill(report.questions)
             filled_questions, _ = self.gap_filler.fill(report.questions, gaps)
+            report.fill_calls, report.fill_failed = len(gaps), len(self.gap_filler.failed)
             report.questions = report.questions + filled_questions
             report.difficulty_after = _count_difficulty(report.questions)
         return report
@@ -264,6 +268,8 @@ class GapFiller:
         self.model = model
         self.provider = provider
         self.api_key = api_key
+        #: The levels whose call failed in the last :meth:`fill`.
+        self.failed: List[str] = []
 
     def prompt_for(self, questions: List[Dict[str, Any]], level: str, count: int) -> str:
         """The prompt of one gap-fill call: no model call and no client, so a plan prices the same text."""
@@ -294,6 +300,7 @@ class GapFiller:
         new_questions: List[Dict[str, Any]] = []
         filled: Dict[str, int] = {}
         taken = {str(q["id"]) for q in questions if "id" in q}
+        self.failed = []
 
         for level, count in gaps.items():
             if count <= 0:
@@ -319,6 +326,7 @@ class GapFiller:
             except Exception as exc:  # noqa: BLE001 - logged; that level is filled with 0
                 logger.error(f"Gap fill failed for {level}: {exc}")
                 filled[level] = 0
+                self.failed.append(level)
 
         return new_questions, filled
 
