@@ -132,9 +132,10 @@ def qualify_usage(oracle: dict[str, Any], negative: dict[str, Any]) -> dict[str,
 
     def valid(run: dict[str, Any], task: str, reward: int) -> bool:
         rows = [row for row in run['results'] if row['task'] == task]
-        return bool(rows) and all(not is_errored(row) and not row['metrics'].get('dry_run') and
-                                  not row['metrics'].get('timed_out') and row.get('reward') == reward
-                                  for row in rows)
+        return bool(rows) and all(not is_errored(row) and row.get('returncode') != 124 and
+                                  not any(row['metrics'].get(flag) for flag in
+                                          ('dry_run', 'timed_out', 'task_budget_timeout')) and
+                                  row.get('reward') == reward for row in rows)
 
     return {task: valid(oracle, task, 1) and valid(negative, task, 0)
             for task in dict.fromkeys(left['scenario_tasks'].values())}
