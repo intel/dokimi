@@ -83,6 +83,17 @@ class ScoreRun:
         self.run.record_cell(self._cell_id, status, model=self._judge, detail=said)
 
 
+class CallRejected(SystemExit):
+    """A paid call the model rejected (the sampling probe): exit 1, as a failed model call; in a scoring run the cell
+    is ``infra_error`` with ``reason``, so run.json and result.v1 say why, not stderr alone."""
+
+    def __init__(self, reason: str) -> None:
+        from dokimi.exit_codes import EXIT_FAILURE
+
+        super().__init__(EXIT_FAILURE)
+        self.reason = reason
+
+
 #: Where a leaf saves its artifact of a kind: the ``--out`` file, or the run directory's file of that kind.
 PathOf = Callable[[str], Path]
 
@@ -105,9 +116,13 @@ def score_into(args: argparse.Namespace, score: Callable[[PathOf, ScoreRun | Non
     cell = arms_cell(leaf, judge, task)
     values = tuple(f"{name}={getattr(args, name, None)!r}" for name in settings)
     with open_run(runs_root().path, name=args.run_id, out_dir=args.out_dir) as run:
+        scoring = ScoreRun(run, cell["cell_id"], judge)
         try:
             run.write_plan(_plan(leaf, judge, task, inputs, values, cell))
-            score(run.artifact_path, ScoreRun(run, cell["cell_id"], judge))
+            score(run.artifact_path, scoring)
+        except CallRejected as exc:
+            scoring.scored(0, exc.reason)
+            raise
         finally:
             print(f"OK Run directory: {run.path}")
 

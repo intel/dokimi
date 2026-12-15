@@ -25,7 +25,7 @@ from dokimi.model_names import warn_recorded_self_judge
 from dokimi.commands._output import save_artifact_or_exit, write_text_or_exit
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INVALID, EXIT_USAGE
 from dokimi.commands._shared import pairwise_judges, stop_if_priced, stop_if_priced_plans
-from dokimi.commands.score_rundir import PathOf, add_run_flags, refuse_run_flags, save_report, score_into, task_of
+from dokimi.commands.score_rundir import CallRejected, PathOf, add_run_flags, refuse_run_flags, save_report, score_into, task_of
 
 if TYPE_CHECKING:
     from dokimi.commands.score_rundir import ScoreRun
@@ -128,9 +128,9 @@ def _check_judge_temperature(judges: list[tuple[str, str]], temperature, *, prob
         try:
             probe_sampling(model, provider, temperature, None)
         except ProbeError as exc:
-            print(f"Error: --judge-temperature {temperature} is rejected by judge {provider}/{model}: {exc}",
-                  file=sys.stderr)
-            sys.exit(EXIT_FAILURE)
+            said = f"--judge-temperature {temperature} is rejected by judge {provider}/{model}: {exc}"
+            print(f"Error: {said}", file=sys.stderr)
+            raise CallRejected(said) from exc  # exit 1; in a scoring run the cell says why
         except ValueError as exc:  # refused by litellm's provider table before any request
             raise InputError(f"--judge-temperature {temperature} is rejected by judge {provider}/{model}: {exc}") from exc
 

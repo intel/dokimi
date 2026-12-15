@@ -219,6 +219,31 @@ def test_a_stop_in_the_sampling_probe_leaves_an_incomplete_run(name, tmp_path, m
     assert _cells(tmp_path / "out") == [(name, "not_run", "the run stopped before this cell (interrupted)")]
 
 
+@pytest.mark.parametrize("name", ["pairwise", "checklist"])
+def test_a_sampling_probe_the_judge_rejects_is_an_infra_error_with_its_reason(name, tmp_path, monkeypatch):
+    """docs/run-directories.md: a probe the judge rejects exits 1 with the cell infra_error, its detail the
+    judge's error, so the run ends incomplete by its cells, with no stop."""
+    from dokimi.eval.arms_run import ProbeError
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("DOKIMI_RUNS_DIR", raising=False)
+    (tmp_path / "answers.json").write_text(json.dumps(ARMS), encoding="utf-8")
+    (tmp_path / "q.json").write_text(json.dumps(QUESTIONS), encoding="utf-8")
+
+    def probe(*_):
+        raise ProbeError("only temperature=1 is supported")
+
+    monkeypatch.setattr("dokimi.eval.arms_run.probe_sampling", probe)
+    with pytest.raises(SystemExit) as exited:
+        _run(monkeypatch, "eval", "score", name, *LEAVES[name][0], "--judge-temperature", "0.3", "--out-dir", "out")
+
+    assert exited.value.code == 1
+    record = load_artifact("run", tmp_path / "out" / "run.json")
+    assert (record["status"], record["stop"]) == ("incomplete", None)
+    assert _cells(tmp_path / "out") == [(name, "infra_error", "--judge-temperature 0.3 is rejected by judge "
+                                         "amazon-bedrock/us.anthropic.x: only temperature=1 is supported")]
+
+
 def test_a_pairwise_run_whose_every_comparison_failed_is_an_infra_error(tmp_path, monkeypatch):
     """docs/run-directories.md: every comparison failed exits 1, the cell is infra_error and the run ends
     incomplete by its cells, with the errors in pairwise.v1.json."""
