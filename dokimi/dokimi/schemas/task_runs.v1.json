@@ -11,6 +11,63 @@
     "summary"
   ],
   "properties": {
+    "visibility": {
+      "type": "object",
+      "required": [
+        "product",
+        "scenario_tasks"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "product": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^([a-f0-9]{40}|[a-f0-9]{64})$"
+        },
+        "phase": {
+          "enum": [
+            "preinstalled",
+            "clean-install"
+          ]
+        },
+        "arm": {
+          "type": "string"
+        },
+        "instruction_addon_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "scenario_tasks": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          }
+        },
+        "snapshot": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "commit"
+          ]
+        },
+        {
+          "required": [
+            "snapshot"
+          ]
+        }
+      ]
+    },
     "schema_version": {
       "const": "task_runs.v1"
     },

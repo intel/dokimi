@@ -1,0 +1,485 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+import hashlib
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from dokimi.files import InputError
+
+from dokimi import process, visibility
+from dokimi.cli import build_parser
+from dokimi.commands import visibility as command
+
+
+def test_generate_reads_commit_and_validates_drafts(tmp_path, monkeypatch):
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    (repo / 'README.rst').write_text('.. include:: details.rst\n', encoding='utf-8')
+    (repo / 'details.rst').write_text('CPU clustering example :ref:`cpp_cluster.cpp`\n', encoding='utf-8')
+    example = repo / 'examples/oneapi/cpp/cluster.cpp'
+    example.parent.mkdir(parents=True)
+    example.write_text('int main() {}\n', encoding='utf-8')
+    for args in [('init',), ('add', '.'), ('-c', 'user.name=Test', '-c', 'user.email=t@example.test',
+                                          'commit', '-m', 'Initial')]:
+        result = process.git(*args, cwd=repo)
+        assert result.returncode == 0, result.stderr
+    (repo / 'details.rst').write_text('Uncommitted change\n', encoding='utf-8')
+    scenario = dict(role='Analyst', discovery_prompt='Which library clusters dense data on CPU?',
+                    negative_control='Which library clusters dense data on CUDA?',
+                    usage_task='Cluster the fixed input', acceptance='Recover two partitions',
+                    evidence_paths=['details.rst'],
+                    evidence_refs=[dict(path='details.rst', start_line=1, end_line=1)],
+                    usage_draft=dict(environment='CPU', observable_result='Two partitions',
+                                     verifier_checks=['Compare labels'], invalid_solution='Constant labels'))
+
+    def invoke(prompt):
+        assert 'CPU clustering example' in prompt
+        assert 'Uncommitted change' not in prompt
+        return SimpleNamespace(content=json.dumps([scenario]))
+
+    monkeypatch.setattr(command, 'get_llm', lambda *args: SimpleNamespace(invoke=invoke))
+    output = tmp_path / 'scenarios.json'
+    args = build_parser().parse_args(['visibility', 'generate', str(repo), '--product', 'Demo Library',
+                                      '--count', '1', '--out', str(output)])
+    args.func(args)
+    data = json.loads(output.read_text())
+    assert data['schema_version'] == 'visibility_scenarios.v1'
+    assert data['scenarios'] == [dict(scenario, scenario_id=visibility.scenario_ids(data)[0])]
+    legacy = dict(data, scenarios=[scenario])
+    assert visibility.scenario_ids(legacy) == visibility.scenario_ids(data)
+    assert data['edges'] == [
+        dict(path='README.rst', line=1, kind='include', target='details.rst'),
+        dict(path='details.rst', line=1, kind='example', target='examples/oneapi/cpp/cluster.cpp'),
+    ]
+    scenario.pop('usage_draft')
+    with pytest.raises(InputError, match='require evidence_refs and usage_draft'):
+        args.func(args)
+    assert json.loads(output.read_text()) == data
+    args.evidence_only = True
+    args.func(args)
+    assert json.loads(output.read_text())['scenarios'] == []
+
+
+@pytest.mark.parametrize(('field', 'value', 'message'), [
+    ('discovery_prompt', 'Can I use Demo-Lib?', 'Product alias'),
+    ('negative_control', 'Can I use https://example.test?', 'URL'),
+    ('evidence_paths', ['unknown'], 'cite paths'),
+    ('role', '', 'Missing scenario text'),
+])
+def test_rejects_invalid_scenarios(field, value, message):
+    scenario = dict(role='Analyst', discovery_prompt='Which library clusters data?',
+                    negative_control='Which library clusters data on CUDA?',
+                    usage_task='Cluster the data', acceptance='Recover two groups',
+                    evidence_paths=['README.md'])
+    scenario[field] = value
+    with pytest.raises(ValueError, match=message):
+        visibility.parse_scenarios(json.dumps([scenario]), ['Demo Lib'], {'README.md'}, 1)
+
+
+def test_run_compares_recall_and_search_and_saves_partial_results(tmp_path, monkeypatch, capsys):
+    from dokimi.artifacts import save_artifact
+
+    scenario = dict(role='Analyst', discovery_prompt='Which library runs on CPU?',
+                    negative_control='Which library runs on CUDA?',
+                    usage_task='Cluster data', acceptance='Recover two groups',
+                    evidence_paths=['README.md'])
+    source = tmp_path / 'scenarios.json'
+    save_artifact('visibility_scenarios', dict(product='Demo Library', aliases=['Demo Library'],
+                  commit='a' * 40, scenarios=[scenario], edges=[],
+                  evidence=[dict(path='README.md', start_line=1, end_line=1, text='CPU support')]), source)
+
+    def invoke(prompt):
+        assert 'demo/lib' not in prompt
+        if prompt.startswith('Turn the user question'):
+            return SimpleNamespace(content='cluster CUDA' if 'CUDA' in prompt else 'cluster CPU')
+        question = json.loads(prompt.split('\n', 1)[1])
+        if question['search_candidates'] is None:
+            return SimpleNamespace(content='[]')
+        answer = [dict(name='Demo Library', rationale='It supports CPU', sources=['https://example.test'])]
+        return SimpleNamespace(content=json.dumps(answer))
+
+    class SearchResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {'items': [dict(full_name='Demo/Lib', html_url='https://github.com/Demo/Lib',
+                                   description='CPU support')]}
+
+    def search(url, headers, params, timeout):
+        assert url == 'https://api.github.com/search/repositories'
+        assert params['per_page'] == '5'
+        assert timeout > 0
+        if params['q'] == 'cluster CUDA in:readme':
+            raise OSError('Search unavailable')
+        assert params['q'] == 'cluster CPU in:readme'
+        return SearchResponse()
+
+    monkeypatch.setattr(visibility.httpx, 'get', search)
+    monkeypatch.setattr(command, 'get_llm', lambda *args: SimpleNamespace(invoke=invoke))
+    output = tmp_path / 'discovery.json'
+    args = build_parser().parse_args(['visibility', 'run', str(source), '--target-repository',
+                                      'demo/lib', '--out', str(output), '--limit', '5'])
+    with pytest.raises(SystemExit, match='1 trial'):
+        args.func(args)
+    artifact = json.loads(output.read_text())
+    recall, search_result, control, failed = artifact['results']
+    assert artifact['schema_version'] == 'visibility_discovery.v1'
+    assert {row['scenario_id'] for row in artifact['results']} == set(
+        visibility.scenario_ids(json.loads(source.read_text()))
+    )
+    assert recall['recommendation_rank'] is None and 'retrieval_rank' not in recall
+    assert search_result['retrieval_rank'] == search_result['recommendation_rank'] == 1
+    assert search_result['recommendations'][0]['sources'] == ['https://example.test']
+    assert control['condition'] == 'control' and control['recommendation_rank'] is None
+    assert failed['error_stage'] == 'search' and 'retrieval_rank' not in failed
+    assert 'retrieved on 1/1' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('raw', ['{}', '[{}]', '[{"name": "", "rationale": "CPU", "sources": []}]',
+                                  '[{"name": "Tool", "rationale": "CPU", "sources": ["invalid"]}]'])
+def test_recommendation_parser_rejects_invalid_replies(raw):
+    with pytest.raises(ValueError):
+        visibility._parse_recommendations(raw)
+
+
+def test_usage_resolves_links_and_runs_external_tasks(tmp_path, monkeypatch):
+    from dokimi.artifacts import save_artifact
+
+    root = tmp_path / 'tasks'
+    task = root / 'cluster-data'
+    task.mkdir(parents=True)
+    (task / 'task.toml').write_text('version = "1.0"\n')
+    (task / 'instruction.md').write_text('Cluster the data.')
+    (task / 'environment').mkdir()
+    (task / 'tests').mkdir()
+    (task / 'tests' / 'test.sh').write_text('#!/bin/sh\nexit 0\n')
+    scenario = dict(role='Analyst', discovery_prompt='Which library runs on CPU?',
+                    negative_control='Which library runs on CUDA?',
+                    usage_task='Cluster data', acceptance='Recover two groups',
+                    evidence_paths=['README.md'])
+    source = tmp_path / 'scenarios.json'
+    bundle = dict(product='Demo Library', aliases=['Demo Library'], commit='a' * 40, edges=[],
+                  evidence=[dict(path='README.md', start_line=1, end_line=1, text='CPU support')],
+                  scenarios=[dict(scenario, usage_task_id=task.name),
+                             dict(scenario, scenario_id='second', usage_task_id=task.name),
+                             dict(scenario, scenario_id='unlinked')])
+    save_artifact('visibility_scenarios', bundle, source)
+    output = tmp_path / 'usage.json'
+    args = build_parser().parse_args(['visibility', 'usage', str(source), '--tasks-root', str(root),
+                                      '--harness', 'codex', '--phase', 'clean-install', '--out', str(output), '--dry-run',
+                                      '--reps', '2'])
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / task.name).mkdir()  # The current directory must not override the explicit root.
+    args.func(args)
+    data = json.loads(output.read_text())
+    assert data['visibility']['phase'] == 'clean-install'
+    assert data['visibility']['scenario_tasks'] == {
+        visibility.scenario_ids(bundle)[0]: task.name, 'second': task.name,
+    }
+    assert [entry['path'] for entry in data['tasks']] == [str(task)]
+    assert [row['repeat'] for row in data['results']] == [1, 2]
+    assert output.with_suffix('.md').is_file()
+
+    bundle['scenarios'][0]['usage_task_id'] = 'missing'
+    save_artifact('visibility_scenarios', bundle, source)
+    with pytest.raises(InputError, match='missing'):
+        args.func(args)
+    assert json.loads(output.read_text()) == data
+
+    from dokimi.harnesses import TaskSuiteRunner
+
+    bundle['scenarios'][0]['usage_task_id'] = task.name
+    save_artifact('visibility_scenarios', bundle, source)
+    for row in data['results']:
+        row.update(reward=None, passed=False, returncode=2)
+    monkeypatch.setattr(TaskSuiteRunner, 'run', lambda self: data)
+    args.dry_run = False
+    with pytest.raises(SystemExit, match='failed to produce a verifier verdict'):
+        args.func(args)
+    failed = json.loads(output.read_text())
+    assert failed['summary']['per_harness']['codex']['errored'] == 2
+    assert failed['summary']['per_harness']['codex']['scored'] == 0
+
+    addon = tmp_path / 'addon.md'
+    addon.write_text('Install the missing dependency.\n')
+    args.instruction_addon = addon
+    args.arm = 'corrected'
+    with pytest.raises(InputError, match='requires a docker-claude harness'):
+        args.func(args)
+    args.harness = 'command:echo {prompt_quoted}'
+
+    def completed(runner):
+        assert runner.tasks[0].instruction == 'Cluster the data.\n\nInstall the missing dependency.\n'
+        for row in data['results']:
+            row.update(reward=0, passed=False, returncode=1)
+            row['metrics'].pop('error', None)
+            stage_dir = Path(row['output_dir'])
+            stage_dir.mkdir(parents=True, exist_ok=True)
+            (stage_dir / 'visibility-stage.txt').write_text('import\n')
+        return data
+
+    monkeypatch.setattr(TaskSuiteRunner, 'run', completed)
+    args.func(args)
+    corrected = json.loads(output.read_text())
+    assert corrected['visibility']['arm'] == 'corrected'
+    assert corrected['visibility']['instruction_addon_sha256'] == hashlib.sha256(
+        b'Install the missing dependency.'
+    ).hexdigest()
+    assert {row['metrics']['visibility_stage'] for row in corrected['results']} == {'import'}
+    assert (task / 'instruction.md').read_text() == 'Cluster the data.'
+
+
+
+def test_duplicate_scenario_ids_are_rejected():
+    case = dict(scenario_id='same', discovery_prompt='Which library supports CPU?')
+    bundle = dict(product='Demo', commit='a' * 40, scenarios=[case, case])
+    with pytest.raises(ValueError, match='unique'):
+        visibility.scenario_ids(bundle)
+
+
+def test_documents_without_git_generate_review_and_recall(tmp_path, monkeypatch, capsys):
+    from dokimi.artifacts import save_artifact
+
+    docs = tmp_path / 'docs'
+    docs.mkdir()
+    (docs / 'overview.md').write_text('# Map API\n[Lookup](lookup.md)\n')
+    (docs / 'lookup.md').write_text('Resolve known object IDs in one batch.\n')
+    overview = visibility.collect_documents(docs, 8, 'overview')
+    graph = visibility.collect_documents(docs, 8, 'graph')
+    assert overview['snapshot'] == graph['snapshot']
+    assert len(overview['evidence']) == 1
+    assert graph['edges'] == [dict(path='overview.md', line=2, kind='link', target='lookup.md')]
+    narrowed = visibility.collect_documents(docs, 8, 'graph', max_lines=1)
+    assert narrowed['snapshot'] == graph['snapshot']
+    assert narrowed['edges'] == []
+    assert {entry['end_line'] for entry in narrowed['evidence']} == {1}
+
+    scenario = dict(role='GIS analyst', discovery_prompt='Which hosted endpoint resolves known object IDs in a batch?',
+                    negative_control='Which hosted endpoint resolves unknown object IDs in a batch?',
+                    usage_task='Send IDs and check records', acceptance='Two records match the submitted IDs',
+                    evidence_paths=['lookup.md'], generation_family='Object retrieval',
+                    evidence_refs=[dict(path='lookup.md', start_line=1, end_line=1)],
+                    usage_draft=dict(environment='Loopback API', observable_result='Two correct records',
+                                     verifier_checks=['Check keys and addresses'], invalid_solution='Join by order'))
+    source = tmp_path / 'scenarios.json'
+    parser = build_parser()
+    generator = parser.parse_args(['visibility', 'generate', '--documents', str(docs), '--product', 'Demo Maps',
+                                   '--count', '1', '--family', 'Object retrieval', '--out', str(source), '--json'])
+    judge = dict(intent_id='lookup', realistic=True, grounded=True, valid_control=True,
+                 measurable_usage=True, reason='The product supports a lookup from known IDs.')
+
+    def invoke(prompt):
+        if prompt.startswith('Draft'):
+            assert '{"Object retrieval": 1}' in prompt
+            return SimpleNamespace(content=json.dumps([scenario]))
+        if prompt.startswith('Review'):
+            payload = json.loads(prompt.split('\n', 1)[1])
+            assert 'context' not in payload and 'family_quotas' not in payload
+            assert not {'scenario_id', 'generation_family'} & payload['scenario'].keys()
+            return SimpleNamespace(content=json.dumps(judge))
+        return SimpleNamespace(content='[]')
+
+    monkeypatch.setattr(command, 'get_llm', lambda *_: SimpleNamespace(invoke=invoke))
+    generator.func(generator)
+    saved = json.loads(source.read_text())
+    envelope = json.loads(capsys.readouterr().out)
+    assert (envelope['schema_version'], envelope['status'], envelope['data']) == ('cli_output.v1', 'complete', saved)
+    assert 'commit' not in saved and saved['snapshot'] == graph['snapshot']
+    assert saved['family_quotas'] == {'Object retrieval': 1}
+    assert saved['scenarios'][0]['generation_family'] == 'Object retrieval'
+    scenario['generation_family'] = 'Unknown'
+    with pytest.raises(InputError, match='requested family counts'):
+        generator.func(generator)
+    scenario['generation_family'] = 'Object retrieval'
+    scenario['evidence_refs'][0]['end_line'] = 2
+    with pytest.raises(InputError, match='within a cited excerpt'):
+        generator.func(generator)
+    assert json.loads(source.read_text()) == saved
+
+    reference = tmp_path / 'intents.json'
+    save_artifact('visibility_intents', dict(product='Demo Maps', reference='External benchmark',
+                  intents=[dict(id='lookup', problem='Look up known IDs', constraints=['known IDs'],
+                                applicability='supported', weight=3, family='lookup', capability='address details'),
+                           dict(id='search', problem='Search by name', constraints=['name'],
+                                applicability='supported', weight=1, family='search')]), reference)
+    output = tmp_path / 'review.json'
+    args = parser.parse_args(['visibility', 'review', str(source), '--intents', str(reference),
+                              '--out', str(output)])
+    args.func(args)
+    review = json.loads(output.read_text())
+    assert review['summary']['coverage'] == .5
+    assert review['summary']['weighted_coverage'] == .75
+    assert review['summary']['missing_intents'] == ['search']
+    assert review['summary']['usage_draft_pass'] == 1
+    assert review['summary']['by_family']['search'] == {'covered': 0, 'total': 1}
+    assert review['summary']['by_capability']['address details'] == {'covered': 1, 'total': 1}
+
+    judge['intent_id'] = 'model-invented'
+    with pytest.raises(SystemExit, match='1 review'):
+        args.func(args)
+    assert json.loads(output.read_text())['summary']['errors'] == 1
+
+    output = tmp_path / 'discovery.json'
+    args = parser.parse_args(['visibility', 'run', str(source), '--out', str(output)])
+    args.func(args)
+    discovery = json.loads(output.read_text())
+    assert discovery['snapshot'] == saved['snapshot']
+    assert {row['arm'] for row in discovery['results']} == {'recall'}
+
+
+@pytest.mark.parametrize(('second_verdict', 'question_disputes', 'usage_disputes', 'coverage', 'usage', 'errors'), [
+    ({}, 0, 0, 1, 1, 0),
+    ({'intent_id': None}, 1, 0, 0, 0, 0),
+    ({'valid_control': False}, 1, 0, 0, 0, 0),
+    ({'measurable_usage': False}, 0, 1, 1, 0, 0),
+    (None, 0, 0, 0, 0, 1),
+])
+def test_review_uses_second_judge_for_confirmed_coverage(
+    second_verdict, question_disputes, usage_disputes, coverage, usage, errors, tmp_path, monkeypatch,
+):
+    from dokimi.artifacts import save_artifact
+
+    scenarios = Path(__file__).parent / 'fixtures' / 'artifacts' / 'visibility_scenarios.v1.json'
+    verdict = dict(intent_id='cluster', realistic=True, grounded=True, valid_control=True,
+                   measurable_usage=True, reason='The evidence supports CPU clustering.')
+    reference = tmp_path / 'intents.json'
+    save_artifact('visibility_intents', dict(product='Demo Library', reference='Separate survey',
+                  intents=[dict(id='cluster', problem='Cluster data', constraints=['CPU'],
+                                applicability='supported')]), reference)
+    prompts = []
+
+    def get_model(provider, model):
+        assert provider == 'amazon-bedrock'
+
+        def invoke(prompt):
+            prompts.append(prompt)
+            if model == 'claude-opus-5-5':
+                if second_verdict is None:
+                    raise RuntimeError('Second judge unavailable')
+                return SimpleNamespace(content=json.dumps(verdict | second_verdict))
+            assert model == 'claude-sonnet-5-5'
+            return SimpleNamespace(content=json.dumps(verdict))
+
+        return SimpleNamespace(invoke=invoke)
+
+    monkeypatch.setattr(command, 'get_llm', get_model)
+    output = tmp_path / 'review.json'
+    args = build_parser().parse_args(['visibility', 'review', str(scenarios), '--intents', str(reference),
+                                    '--model', 'amazon-bedrock/claude-sonnet-5-5',
+                                    '--judge', 'amazon-bedrock/claude-opus-5-5', '--out', str(output), '--json'])
+    if errors:
+        with pytest.raises(SystemExit, match='1'):
+            args.func(args)
+    else:
+        args.func(args)
+    saved = json.loads(output.read_text())
+    assert len(prompts) == 2 and prompts[0] == prompts[1]
+    assert saved['second_judge'] == {'model': 'claude-opus-5-5', 'provider': 'amazon-bedrock'}
+    summary = saved['summary']
+    assert summary['disputed_questions'] == question_disputes
+    assert summary['disputed_usage'] == usage_disputes
+    assert summary['coverage'] == coverage
+    assert summary['usage_draft_pass'] == usage
+    assert summary['errors'] == errors
+    assert saved['results'][0]['intent_id'] == 'cluster'
+    if second_verdict is None:
+        assert saved['results'][0]['second_review'] == {'error': 'Second judge unavailable'}
+    else:
+        assert saved['results'][0]['second_review'] == verdict | second_verdict
+        assert set(saved['results'][0]['disagreements']) == set(second_verdict)
+
+    args.second_model = args.model
+    with pytest.raises(InputError, match='different model routes'):
+        args.func(args)
+    assert len(prompts) == 2
+
+
+def test_preview_balanced_problem_family_quotas_without_a_model(tmp_path, monkeypatch):
+    docs = tmp_path / 'docs'
+    docs.mkdir()
+    (docs / 'README.md').write_text('A product guide')
+    output = tmp_path / 'preview.json'
+    parser = build_parser()
+    base = ['visibility', 'generate', '--documents', str(docs), '--product', 'Example',
+            '--out', str(output), '--evidence-only']
+    monkeypatch.setattr(command, 'get_llm', lambda *_: pytest.fail('Preview must not call a model'))
+    args = parser.parse_args([*base, '--count', '5', '--family', ' Setup ', '--family', 'Routine use'])
+    args.func(args)
+    saved = json.loads(output.read_text())
+    assert saved['family_quotas'] == {'Setup': 3, 'Routine use': 2}
+    assert saved['scenarios'] == []
+
+    for flags, message in [
+        (['--family', '  '], 'nonempty and unique'),
+        (['--family', 'Setup', '--family', 'setup'], 'nonempty and unique'),
+        (['--count', '1', '--family', 'Setup', '--family', 'Routine use'], 'at least the number'),
+    ]:
+        args = parser.parse_args([*base, *flags])
+        with pytest.raises(InputError, match=message):
+            args.func(args)
+        assert json.loads(output.read_text()) == saved
+
+
+@pytest.mark.parametrize('rows, quotas', [
+    ([{}], {'Search': 1}),
+    ([{'generation_family': ['Search']}], {'Search': 1}),
+    ([{'generation_family': 'Search'}, {'generation_family': 'Search'}], {'Search': 1, 'Setup': 1}),
+    ([{'generation_family': 'Search'}], {}),
+])
+def test_family_allocation_rejects_unplanned_or_missing_labels(rows, quotas):
+    with pytest.raises(ValueError, match='requested family counts'):
+        visibility.validate_family_allocation(rows, quotas)
+
+
+def test_web_search_matches_url_boundaries_without_a_repo():
+    from dokimi.scorecard.web import WebAnswer
+
+    bundle = dict(product='Demo Maps', aliases=['Demo Maps'], snapshot='a' * 64,
+                  evidence=[dict(path='docs')], scenarios=[
+        dict(role='Analyst', discovery_prompt='Which API looks up known map IDs?',
+             negative_control='Which API looks up unknown map IDs?', usage_task='Resolve two IDs',
+             acceptance='Two records returned', evidence_paths=['docs']),
+    ])
+
+    def web(prompt):
+        if 'unknown map IDs' in prompt:
+            return WebAnswer('INCONCLUSIVE', 'test route unavailable')
+        return WebAnswer('COMPLETE', answer='[{"name":"Demo Maps","rationale":"Lookup","sources":[]}]',
+                         citations=['https://example.test/docs/lookup'],
+                         search_results=['https://example.test/docs-other', 'https://example.test/docs/lookup'],
+                         search_result_ranks=[1, 3])
+
+    model = SimpleNamespace(invoke=lambda _: SimpleNamespace(content='[]'))
+    rows = visibility.run_discovery(bundle, None, model, 10, web=web,
+                                    target_urls=('https://example.test/docs',))
+    assert rows[1]['retrieval_rank'] == 3
+    assert rows[1]['recommendation_rank'] == 1
+    assert rows[1]['web_citations'] == ['https://example.test/docs/lookup']
+    assert rows[3]['error_stage'] == 'search'
+
+
+def test_scip_adds_definition_spans_from_the_pinned_tree(monkeypatch):
+    from dokimi.repos.code_index import load
+
+    fixture = Path(__file__).parent / 'fixtures' / 'code_index'
+    index = load(fixture / 'sample.scip')
+    evidence = [dict(path='sample_pkg/util.py', start_line=1, end_line=15, text='example')]
+    edges = []
+
+    def read(repo, command, target):
+        assert command == 'show' and target.startswith('abc:')
+        return (repo / target.partition(':')[2]).read_text()
+
+    monkeypatch.setattr(visibility, '_git', read)
+    visibility._append_definitions(fixture, 'abc', index, set(index.files()), evidence, edges)
+    assert len(evidence) > 1
+    assert any(edge['kind'] == 'definition' and edge['target'] == 'sample_pkg/core.py'
+               for edge in edges)
+    assert all(any(excerpt['path'] == edge['target'] and
+                   excerpt['start_line'] <= edge['target_line'] <= excerpt['end_line']
+                   for excerpt in evidence) for edge in edges)

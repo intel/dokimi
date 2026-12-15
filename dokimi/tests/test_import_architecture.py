@@ -57,7 +57,7 @@ LAYERS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "dokimi.datasets_export", "dokimi.eval_coverage", "dokimi.explore", "dokimi.external", "dokimi.harnesses",
         "dokimi.memory",
         "dokimi.novelty", "dokimi.opportunities", "dokimi.orchestrator", "dokimi.report", "dokimi.repos",
-        "dokimi.runner", "dokimi.runs", "dokimi.schema_check", "dokimi.schema_compat", "dokimi.scorecard",
+        "dokimi.runner", "dokimi.runs", "dokimi.schema_check", "dokimi.schema_compat", "dokimi.scorecard", "dokimi.visibility", "dokimi.visibility_queries", "dokimi.visibility_review",
         "dokimi.skill_coverage",
         "dokimi.subjects", "dokimi.task_formats", "dokimi.tool_preference",
     )),

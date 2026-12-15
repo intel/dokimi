@@ -205,3 +205,16 @@ def _labelled_numbers(text: str) -> Iterator[float]:
         token = match.group(1).rstrip(".")
         if _NUMBER_RE.fullmatch(token) and not _NOT_A_REWARD_RE.match(text, match.end()):
             yield float(token)
+
+
+def prepare_solver_output(output_dir: Path | None, *, stages: bool, dry_run: bool) -> None:
+    if output_dir is not None:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        if stages and not dry_run:
+            (output_dir / "visibility-stage.txt").unlink(missing_ok=True)
+
+
+def pull_visibility_stage(docker: Docker, container: str, output: Path, log: Any, *, enabled: bool) -> None:
+    if enabled:
+        docker(["cp", f"{container}:/logs/verifier/visibility-stage.txt",
+                str(output / "visibility-stage.txt")], log, check=False)

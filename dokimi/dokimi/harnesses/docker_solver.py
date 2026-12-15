@@ -88,7 +88,7 @@ from .task_image import (ignore_top_level_skills, ready_image, upload_environmen
                          workdir_args)
 from .task_env import _exec_env, exec_env_file, unresolved_env  # noqa: F401 (_exec_env re-exported)
 from .tbench_v1 import reward as _pytest_reward
-from .verifier_reward import clear_reward_files, exit_code_verdict, pull_reward
+from .verifier_reward import clear_reward_files, exit_code_verdict, prepare_solver_output, pull_reward, pull_visibility_stage
 from .tasks import (  # noqa: F401  (timeouts re-exported)
     _DEFAULT_BUILD_TIMEOUT,
     _DEFAULT_VERIFY_TIMEOUT,
@@ -152,8 +152,7 @@ class DockerSolverHarness:
         _refuse_unrunnable(task, self.mode, self.agent_location)
         output_dir = Path(output_dir) if output_dir else None
         plan = self._plan(task, record=None if dry_run else output_dir)
-        if output_dir:
-            output_dir.mkdir(parents=True, exist_ok=True)
+        prepare_solver_output(output_dir, stages=task.metadata.get("visibility_stages") is True, dry_run=dry_run)
         model = model or self.model_default
 
         operations = [
@@ -682,6 +681,7 @@ class DockerSolverHarness:
                                 log, check=False, timeout=_task_verify_timeout(task), env=values)
         if verifier is not None:
             verifier["pytest"] = pytest_counts((proc.stdout or "") + (proc.stderr or ""))
+        pull_visibility_stage(self._docker, container, output_dir, log, enabled=task.metadata.get("visibility_stages") is True)
         if step.parser != "reward-file":  # terminal-bench: the pytest summary is the verdict
             verdict, tests = _pytest_reward((proc.stdout or "") + (proc.stderr or ""))
             (output_dir / "verifier_tests.json").write_text(json.dumps(

@@ -49,6 +49,10 @@ scan choice
 skill propose
 subjects run
 tasks run
+visibility generate
+visibility review
+visibility run
+visibility usage
 """.split("\n")
 ) - {""}
 

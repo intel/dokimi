@@ -94,7 +94,7 @@ def test_help_lists_each_root_under_its_section():
             loop,
         ),
         **dict.fromkeys(
-            ("delivery", "docs", "catalog", "memory", "release", "repo", "scan", "scorecard", "skill"), subjects
+            ("delivery", "docs", "catalog", "memory", "release", "repo", "scan", "scorecard", "skill", "visibility"), subjects
         ),
         **dict.fromkeys(("eval",), evals),
         **dict.fromkeys(("content", "tools", "trace", "runs", "backends", "data"), data),
@@ -131,6 +131,7 @@ PAID_PATHS = {
     ("repo", "run"),
     ("repo", "hits", "judge"),
     ("scan", "choice"),
+    ("visibility", "generate"), ("visibility", "review"), ("visibility", "run"), ("visibility", "usage"),
     ("eval", "personas", "discover"),
     ("eval", "questions", "generate"),
     ("eval", "questions", "analyze"),
