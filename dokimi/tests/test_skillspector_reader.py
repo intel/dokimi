@@ -93,6 +93,16 @@ def test_a_group_whose_locations_are_all_in_shipped_scripts_needs_exec_log_and_a
     assert mixed[("PE2", "sudo")].reason is None
 
 
+@pytest.mark.parametrize(("written", "file"), [
+    ("scripts\\helper.js", "scripts/helper.js"), ("./scripts/helper", "scripts/helper"), (".\\scripts\\helper", "scripts/helper"),
+    ("././SKILL.md", "SKILL.md"), ("references\\a.md", "references/a.md"),
+])
+def test_a_location_is_read_with_forward_slashes_and_no_leading_dot_slash(written, file):
+    (group,) = _groups(_issue("PE2", "sudo ", file=written)).values()
+    assert [loc.file for loc in group.locations] == [file]
+    assert group.reason == ("needs exec.log" if file.startswith("scripts/") else None)
+
+
 def test_a_group_is_accepted_only_when_every_location_is_suppressed():
     done = _issue("PE5", "--privileged", suppressed=True, suppression_reason="POLICY: x")
     (some,) = _groups(_issue("PE5", "--privileged"), suppressed=(done,)).values()

@@ -17,7 +17,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from dokimi.eval.binary_stats import wilson_interval
 from dokimi.eval.stats import adjust_pvalues
@@ -25,7 +25,7 @@ from dokimi.files import InputError, read_json_input
 from dokimi.repos.arms import SKILLS_DIR
 from dokimi.repos.batch_ledger import SKILL_PINS
 from dokimi.repos.security import _read_jsonl, fisher_greater
-from dokimi.repos.skillspector import Group, Report, load_map
+from dokimi.repos.skillspector import Entry, Group, Report, load_map
 
 NO_ARM = "no arm with this skill"
 #: Strongest first: the state a group is summarised by when its arms differ.
@@ -52,7 +52,8 @@ def _skills_of_arms(batch: Path) -> dict[str, set[str]]:
         raise InputError(f"{path}: not a skill pin file: the top level is not an object")
     out: dict[str, set[str]] = {}
     for arm, skills in pins.items():
-        if not isinstance(skills, list) or not all(isinstance(p, list) and p and isinstance(p[0], str) for p in skills):
+        if not isinstance(skills, list) or not all(
+                isinstance(p, list) and len(p) == 2 and all(isinstance(x, str) for x in p) for p in skills):
             raise InputError(f"{path}: not a skill pin file: arm `{arm}` is not a list of [name, hash] pairs")
         out[arm] = {pin[0] for pin in skills}
     return out
@@ -61,11 +62,10 @@ def _skills_of_arms(batch: Path) -> dict[str, set[str]]:
 def _linked(cell: dict[str, Any], group: Group) -> bool:
     """A run finding of the group's class whose evidence holds its token. A path a ``read`` event gives may use
     ``\\`` as its separator, which the map's patterns (written for ``/``) would miss; a command's text is left as is."""
-    entry = group.entry
-    if entry is None or entry.evidence is None:  # a measurable group has both
-        return False
+    entry = cast(Entry, group.entry)  # only a measurable group is linked, and its entry has a class and evidence
+    evidence = cast(re.Pattern[str], entry.evidence)
     return any(f["rule"] == entry.cls
-               and entry.evidence.search(f["evidence"].replace("\\", "/") if f.get("source") == "read" else f["evidence"])
+               and evidence.search(f["evidence"].replace("\\", "/") if f.get("source") == "read" else f["evidence"])
                for f in cell["findings"])
 
 
@@ -83,7 +83,7 @@ def _names_file(skill: str, file: str, events: Iterable[dict[str, Any]]) -> bool
     for ev in events:
         if ev.get("denied") or ev.get("rc") not in (0, None):
             continue
-        path = str(ev.get("path") or "")
+        path = str(ev.get("path") or "").replace("\\", "/")
         if file == "SKILL.md" and ev.get("kind") == "tool" and ev.get("skill") == skill:
             return True
         if ev.get("kind") == "read" and (path == installed or path.endswith(f"/{installed}")):

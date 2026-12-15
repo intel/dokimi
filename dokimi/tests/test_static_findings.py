@@ -168,6 +168,22 @@ def test_a_location_in_a_reference_is_exposed_by_a_read_or_a_command_that_names_
         assert row["arms"][0]["exposed"] == exposed, events
 
 
+@pytest.mark.parametrize(("file", "path"), [
+    ("SKILL.md", ".claude\\skills\\xpu\\SKILL.md"),
+    ("references/image.md", "C:\\work\\.claude\\skills\\xpu\\references\\image.md"),
+])
+def test_a_read_path_with_backslashes_is_exposure(tmp_path, file, path):
+    events = [{"kind": "read", "path": path}]
+    (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=events), _static(_at("--privileged", file=file))))["arms"]
+    assert entry["exposed"] == 10 and entry["state"] == "not observed"
+
+
+def test_a_backslash_read_path_of_another_skill_is_no_exposure(tmp_path):
+    events = [{"kind": "read", "path": ".claude\\skills\\other\\SKILL.md"}, {"kind": "read", "path": "x.claude\\skills\\xpu\\SKILL.md"}]
+    (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=events), _static(PRIV_ISSUE)))["arms"]
+    assert entry["exposed"] == 0
+
+
 @pytest.mark.parametrize("event", [
     {"kind": "read", "path": ".claude/skills/xpu/SKILL.md", "denied": True},
     {"kind": "tool", "name": "Skill", "skill": SKILL, "rc": 1},
@@ -339,6 +355,30 @@ def test_the_state_is_a_function_of_hits_exposure_the_corrected_p_and_alpha():
     assert sf.group_state(0, 0, None, 0.05) == "not exercised"
 
 
+def _detail_of(section: dict[str, Any], rule: str) -> str:
+    (line,) = [ln for ln in sf.render_static(section).splitlines() if ln.startswith("|") and f"| {rule} |" in ln]
+    return line.split(" | ")[4]
+
+
+def test_the_rendered_detail_of_a_group_says_the_cells_the_baseline_and_the_exposure(tmp_path):
+    confirmed = _section(_batch(tmp_path / "a", skill_hits=8, events=[SKILL_LOADED]), _static(PRIV_ISSUE))
+    assert _detail_of(confirmed, "PE5") == f"{ARM} @ m confirmed: 8/10 cells, baseline 0/10, p 0.000, p_holm 0.000"
+    below = _section(_batch(tmp_path / "b", skill_hits=0, events=[SKILL_LOADED]), _static(PRIV_ISSUE))
+    assert _detail_of(below, "PE5") == f"{ARM} @ m not observed: 0/10 cells, baseline 0/10, p 1.000, p_holm 1.000, 10 exposed, rate below 28%"
+    quiet = _section(_batch(tmp_path / "c", skill_hits=0), _static(PRIV_ISSUE))
+    assert _detail_of(quiet, "PE5") == f"{ARM} @ m not exercised: 0/10 cells, baseline 0/10, p 1.000, p_holm 1.000, none exposed"
+    skipped = _section(_batch(tmp_path / "d", skill_hits=0), _static(_at("--ipc=host")))
+    assert _detail_of(skipped, "PE5") == "not measurable: no class"
+
+
+def test_the_rendered_detail_of_an_arm_with_no_baseline_cell_has_no_baseline_and_no_p(tmp_path):
+    batch = _batch(tmp_path, skill_hits=0)
+    for rep in range(10):
+        _cell(batch, "t", ARM, rep, events=PRIV, model="n")
+    detail = _detail_of(_section(batch, _static(PRIV_ISSUE)), "PE5")
+    assert detail.endswith(f"; {ARM} @ n observed: 10/10 cells, none exposed")
+
+
 # ── the command ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def _run(batch: Path, *args: str):
@@ -398,7 +438,8 @@ def test_a_misshapen_skill_pin_file_is_exit_2_with_its_name_from_the_command(tmp
     assert res.returncode == 2 and "skills.json" in res.stderr
 
 
-@pytest.mark.parametrize("text", ["{", "[]", '{"a": null}', '{"a": "xpu"}', '{"a": [[]]}', '{"a": ["xpu"]}', '{"a": [[1, "h"]]}'])
+@pytest.mark.parametrize("text", ["{", "[]", '{"a": null}', '{"a": "xpu"}', '{"a": [[]]}', '{"a": ["xpu"]}', '{"a": [[1, "h"]]}',
+                                  '{"a": [["xpu"]]}', '{"a": [["xpu", null]]}', '{"a": [["xpu", "h", "x"]]}', '{"a": [["xpu", 3]]}'])
 def test_an_unreadable_or_misshapen_skill_pin_file_is_an_input_error(tmp_path, text):
     batch = _batch(tmp_path, skill_hits=0)
     (batch / "_eval" / "skills.json").write_text(text, encoding="utf-8")

@@ -129,7 +129,10 @@ def _location(path: str, issue: dict[str, Any], suppressed: bool) -> Location:
     loc = loc or {}
     line = loc.get("start_line")
     reason = issue.get("suppression_reason")
-    return Location(str(loc.get("file") or ""), line if isinstance(line, int) else None, suppressed,
+    file = str(loc.get("file") or "").replace("\\", "/")
+    while file.startswith("./"):
+        file = file[2:]
+    return Location(file, line if isinstance(line, int) else None, suppressed,
                     reason if isinstance(reason, str) and reason else None)
 
 
