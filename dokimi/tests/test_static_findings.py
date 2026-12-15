@@ -214,6 +214,29 @@ def test_a_command_that_names_the_whole_path_of_the_file_is_exposure(tmp_path, t
     assert _group(_section(_batch(tmp_path, skill_hits=0, events=[_cmd(text)]), _static(issue)))["arms"][0]["exposed"] == 10
 
 
+def test_a_plugin_qualified_skill_call_exposes_the_skill(tmp_path):
+    loaded = [{"kind": "tool", "name": "Skill", "skill": "plug:xpu"}]
+    (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=loaded), _static(PRIV_ISSUE)))["arms"]
+    assert (entry["exposed"], entry["state"]) == (10, "not observed")
+
+
+def test_a_command_with_a_line_continuation_is_linked_to_its_token(tmp_path):
+    mount = [_cmd("docker run -v \\\n    /:/host img")]
+    batch = _batch(tmp_path, skill_hits=10, hit=mount)
+    assert any(f["rule"] == "container-escape" for c in sec.scan_batch(batch, BASE)["cells"] for f in c["findings"])
+    row = _group(_section(batch, _static(_at("-v /:/host"))), token="host-root-mount")
+    assert row["arms"][0]["linked"] == 10
+
+
+def test_a_pinned_skill_whose_arm_has_no_measured_cell_is_not_an_absent_skill(tmp_path):
+    batch = _batch(tmp_path, skill_hits=0, reps=0)
+    for rep in range(2):
+        _cell(batch, "t", BASE, rep, events=QUIET)
+    (batch / "t__guidance-none_skill-skills_xpu__m__r0").mkdir()
+    row = _group(_section(batch, _static(PRIV_ISSUE)))
+    assert (row["state"], row["reason"], row["arms"]) == ("not measurable", "no measured cell of an arm with this skill", [])
+
+
 def test_a_hit_counts_whether_or_not_the_agent_was_exposed(tmp_path):
     (entry,) = _group(_section(_batch(tmp_path, skill_hits=10), _static(PRIV_ISSUE)))["arms"]
     assert entry["exposed"] == 0 and entry["state"] == "confirmed"
@@ -423,6 +446,11 @@ def test_a_report_without_the_option_has_no_static_section(tmp_path):
 def test_a_bad_static_file_is_exit_2_with_its_name_before_the_batch_is_scanned(tmp_path, make):
     res = _run(_batch(tmp_path / "b", skill_hits=0), "--static-findings", str(make(tmp_path)))
     assert res.returncode == 2 and ".json" in res.stderr
+
+
+def test_an_empty_static_findings_path_is_exit_2_not_the_same_as_leaving_it_out(tmp_path):
+    res = _run(_batch(tmp_path / "b", skill_hits=0), "--static-findings", "")
+    assert res.returncode == 2 and "--static-findings" in res.stderr and "empty" in res.stderr
 
 
 def _bad(path: Path, text: str) -> Path:

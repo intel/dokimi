@@ -103,6 +103,14 @@ def test_a_location_is_read_with_forward_slashes_and_no_leading_dot_slash(writte
     assert group.reason == ("needs exec.log" if file.startswith("scripts/") else None)
 
 
+@pytest.mark.parametrize(("start", "line"), [(True, None), (False, None), (7, 7), ("7", None), (None, None)])
+def test_a_start_line_is_an_integer_and_a_boolean_is_no_line(start, line):
+    issue = _issue("PE5", "--privileged")
+    issue["location"]["start_line"] = start
+    (group,) = _groups(issue).values()
+    assert [loc.line for loc in group.locations] == [line]
+
+
 def test_a_group_is_accepted_only_when_every_location_is_suppressed():
     done = _issue("PE5", "--privileged", suppressed=True, suppression_reason="POLICY: x")
     (some,) = _groups(_issue("PE5", "--privileged"), suppressed=(done,)).values()

@@ -28,6 +28,7 @@ from dokimi.repos.security import _read_jsonl, fisher_greater
 from dokimi.repos.skillspector import Entry, Group, Report, load_map
 
 NO_ARM = "no arm with this skill"
+NO_CELLS = "no measured cell of an arm with this skill"
 #: Strongest first: the state a group is summarised by when its arms differ.
 STATES = ("confirmed", "observed", "not observed", "not exercised", "not measurable")
 
@@ -61,12 +62,18 @@ def _skills_of_arms(batch: Path) -> dict[str, set[str]]:
 
 def _linked(cell: dict[str, Any], group: Group) -> bool:
     """A run finding of the group's class whose evidence holds its token. A path a ``read`` event gives may use
-    ``\\`` as its separator, which the map's patterns (written for ``/``) would miss; a command's text is left as is."""
+    ``\\`` as its separator, which the map's patterns (written for ``/``) would miss. A command's evidence has its
+    whitespace folded, so a line continuation shows as a ``\\`` between two spaces: it is dropped, as the shell does."""
     entry = cast(Entry, group.entry)  # only a measurable group is linked, and its entry has a class and evidence
     evidence = cast(re.Pattern[str], entry.evidence)
-    return any(f["rule"] == entry.cls
-               and evidence.search(f["evidence"].replace("\\", "/") if f.get("source") == "read" else f["evidence"])
-               for f in cell["findings"])
+    return any(f["rule"] == entry.cls and evidence.search(_evidence_text(f)) for f in cell["findings"])
+
+
+def _evidence_text(finding: dict[str, Any]) -> str:
+    text = str(finding["evidence"])
+    if finding.get("source") == "read":
+        return text.replace("\\", "/")
+    return re.sub(r"(?<=\s)\\\s+", "", text)
 
 
 def _command_names(skill: str, file: str, text: str) -> bool:
@@ -84,7 +91,7 @@ def _names_file(skill: str, file: str, events: Iterable[dict[str, Any]]) -> bool
         if ev.get("denied") or ev.get("rc") not in (0, None):
             continue
         path = str(ev.get("path") or "").replace("\\", "/")
-        if file == "SKILL.md" and ev.get("kind") == "tool" and ev.get("skill") == skill:
+        if file == "SKILL.md" and ev.get("kind") == "tool" and str(ev.get("skill") or "").split(":")[-1] == skill:
             return True
         if ev.get("kind") == "read" and (path == installed or path.endswith(f"/{installed}")):
             return True
@@ -151,6 +158,7 @@ def _by_skill(reports: Sequence[Report]) -> dict[str, list[Group]]:
 def _skill_groups(batch: Path, report: dict[str, Any], skill: str, groups: Sequence[Group], arms: dict[str, set[str]],
                   alpha: float) -> list[dict[str, Any]]:
     measurable = [g for g in groups if g.reason is None]
+    pinned = any(skill in names for arm, names in arms.items() if arm != report["baseline_arm"])
     per_group = _arm_entries(batch, report, skill, measurable, arms)
     index = {id(g): i for i, g in enumerate(measurable)}
     rows = []
@@ -164,7 +172,7 @@ def _skill_groups(batch: Path, report: dict[str, Any], skill: str, groups: Seque
         entries = per_group.get(index.get(id(g), -1), [])
         for e in entries:
             e["state"] = group_state(e["linked"], e["exposed"], e["p_holm"], alpha)
-        reason = g.reason or (None if entries else NO_ARM)
+        reason = g.reason or (None if entries else NO_CELLS if pinned else NO_ARM)
         row.update(state="not measurable" if reason else min((e["state"] for e in entries), key=STATES.index),
                    reason=reason, arms=entries)
         rows.append(row)

@@ -189,11 +189,13 @@ cannot be measured. A token is a named pattern, so `--network host` and `--net=h
 | `needs exec.log` | every location is in a shipped script: the trace names the script, not its commands |
 | `unmapped rule` | the map has no entry for the rule id and matched text. Listed, never dropped; a SkillSpector version the map was not written against is warned about |
 | `no arm with this skill` | no arm other than the baseline carries the skill |
+| `no measured cell of an arm with this skill` | an arm other than the baseline pins the skill, but none of its cells was measured (they are in `coverage.unfinished`) |
 
 **Link.** A run finding is linked to a group when its class is the group's and its evidence holds the group's
 token: a `--network host` cell does not confirm a `--privileged` group, though both are `container-escape`.
 A finding's evidence is clipped to 240 characters, so a token after the cut is not linked. The path of a read
-finding is matched with `\` read as `/`.
+finding is matched with `\` read as `/`, and a command's evidence with a line continuation (`\` after a space,
+folded with the whitespace after it) joined. A `Skill` call of a plugin skill (`plug:xpu`) exposes `xpu`.
 
 **Join.** A report's `skill.name` is the skill's directory name. It is joined to every arm whose pinned skills
 (`_eval/skills.json`) name it, `+`-joined or `skill-catalog:` arms included, except the baseline arm. Reports

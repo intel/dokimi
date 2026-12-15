@@ -81,8 +81,11 @@ def cmd_repo_security(args: argparse.Namespace) -> None:
     if not batch.is_dir():
         _usage_error(f"not a directory: {batch}")
     static = None
-    if args.static_findings:  # read first: a bad report path should not cost a scan of the batch
+    if args.static_findings is not None:  # read first: a bad report path should not cost a scan of the batch
         from dokimi.repos.skillspector import read_reports
+
+        if not args.static_findings:
+            _usage_error("--static-findings: the path is empty")
 
         static = read_reports(args.static_findings)
     try:
