@@ -98,9 +98,11 @@ call once it has reached $X; a call that started below $X can take the total
 past it, so $X is not a hard ceiling (use the provider's own spending limit if
 you need one). `--max-calls N` is exact: it stops before the (N+1)th model or
 web call. A stopped scan keeps the
-answers made: `--out` gets a `partial` block and every answer not made is a
-NOT RUN row, so the scores read as incomplete, the exit code is 3 and the JSON
-status is `budget_stopped` with `cost.cap_usd` and a `limits` entry of
+answers made: `--out` gets a `partial` block, an answer the stop reached before
+its judge call stays as an `INCONCLUSIVE` row with its answer and web evidence
+and no grades, and every answer never made is a NOT RUN row. A mode or
+component summary that holds either kind has no Choice value, whatever its
+coverage, the exit code is 3 and the JSON status is `budget_stopped` with `cost.cap_usd` and a `limits` entry of
 `max_usd` or `max_calls`. `scan review` refuses a partial scan. A web-search
 answer reports no price, so a web scan under `--max-usd` is refused before
 its first call (exit 3): cap it with `--max-calls`, or scan `--mode training`.
