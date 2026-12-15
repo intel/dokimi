@@ -9,7 +9,7 @@ A product skill gives a coding agent instructions for a particular job with your
 
 ## 1. Open a workspace
 
-Install Dokimi from a source checkout and activate the virtual environment before running the examples. From the checkout root, use `source .venv/bin/activate` on macOS or Linux, or `.\.venv\Scripts\Activate.ps1` in Windows PowerShell. Confirm the command is available with `dokimi skill init --help`. [Install from source](../installation.md#install-from-source)
+[Install Dokimi from source](../installation.md#install-from-source). From the checkout root, use `source .venv/bin/activate` on macOS or Linux. In Windows PowerShell, follow the [interpreter setup](../installation.md#run-your-first-check) and substitute `& $dokimiPython -m dokimi` for `dokimi` in the commands below. Verify the installation with `dokimi skill init --help`.
 
 Run these commands in your own content checkout, outside Dokimi. A local skill comparison accepts a product label directly. You can leave Dokimi’s product registry unchanged. The parent must exist and `parcelbridge-workspace` must be new. Choose a short skill name for your own product using 1–64 lowercase ASCII letters, digits and single hyphens between groups.
 

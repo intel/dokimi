@@ -235,7 +235,7 @@ Use your project's test runner for a direct correctness check of a patch. Dokimi
 
 - [Overview]({base}/index.md): Choose what to measure and try a local check.
 - [Start here]({base}/start/index.md): Set up Dokimi and choose a workflow by role.
-- [Create a product skill]({base}/start/create-skill.md) — Interview the owner, prepare cases and evaluate the draft.
+- [Create a product skill]({base}/start/create-skill.md): Interview the owner, prepare cases and evaluate the draft.
 - [Q&A pipeline walkthrough]({base}/quickstart.md): Run a model-backed evaluation from questions through judging and reporting.
 - [External content]({base}/external-content.md): Supply skills, question sets, repositories and executable tasks.
 - [CLI commands]({base}/reference/cli/index.md): Read usage and find help for individual subcommands.
