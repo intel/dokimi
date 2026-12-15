@@ -5,6 +5,7 @@
   "type": "object",
   "required": ["schema_version", "product", "profile", "items", "actions"],
   "properties": {
+    "badge_eligible": {"description": "False for a diagnostic profile excluded from the badge."},
     "schema_version": {"const": "release_check.v1"},
     "run_id": {
       "type": "string",
@@ -28,6 +29,7 @@
       "properties": {
         "action": {"type": "integer", "minimum": 1, "maximum": 4},
         "item": {"type": "string"}, "reason": {"type": "string"}, "status": {"$ref": "#/$defs/verdict"},
+        "source_verdict": {"description": "Original verdict from the imported scanner check."},
         "location": {"type": "string"}, "http_status": {"type": "integer", "minimum": 100, "maximum": 599}
       }
     }},

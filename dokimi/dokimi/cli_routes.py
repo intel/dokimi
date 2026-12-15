@@ -161,6 +161,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("scorecard", "build"), FREE),
     Leaf(("scorecard", "export-findings"), FREE),
     Leaf(("scorecard", "findings"), FREE),
+    Leaf(("scorecard", "import-sandbox"), FREE),
     Leaf(("recheck",), PAID),
     Leaf(("repo", "inspect"), FREE),
     Leaf(("repo", "fetch"), FREE),

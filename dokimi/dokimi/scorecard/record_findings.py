@@ -139,18 +139,22 @@ def _finding(context: dict, selector: dict, action: int, finding_type: str, seve
 def _release_finding(context: dict, item: dict, evidence: dict) -> dict:
     action, name = item["action"], item["item"]
     blocked = item["status"] == "FAIL"
+    warning = item.get("source_verdict") == "WARN"
     if blocked:
         finding_type = "code/package" if action <= 2 else "docs/listing"
         fix = "Correct the delivery item against the release specification and verify it on a clean profile."
+    elif warning:
+        finding_type = "code/package" if action <= 2 else "docs/listing"
+        fix = "Review the original Sandbox warning and rerun the scan."
     else:
         finding_type = "environment"
         fix = "Restore the required check environment and collect a new result."
-    selector = {"kind": "release_check", "action": action, "item": name, "inconclusive": not blocked}
+    selector = {"kind": "release_check", "action": action, "item": name, "inconclusive": not blocked and not warning}
     location = item.get("location") or name
     if item.get("http_status"):
         location += f" · HTTP {item['http_status']}"
-    return _finding(context, selector, action, finding_type, "blocker" if blocked else "major",
-                    f"{name} · {item['status']}", item.get("reason") or "The checker recorded no diagnostic.",
+    return _finding(context, selector, action, finding_type, "blocker" if blocked else "minor" if warning else "major",
+                    f"{name} · {item.get('source_verdict', item['status'])}", item.get("reason") or "The checker recorded no diagnostic.",
                     location, fix, evidence, {"sessions": [name], "agents": [], "total": 1})
 
 
