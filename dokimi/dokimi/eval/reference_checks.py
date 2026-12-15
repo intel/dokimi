@@ -67,7 +67,7 @@ ROLES = ("evidence", "veto", "sufficient")
 #: How objective a check is: decided by a program, by a pinned external source, or by a model.
 TIERS = ("verifiable", "grounded", "judge")
 #: The identifiers check's default: long command-line options (``--stdio``).
-LONG_FLAG = r"(?<![\w-])(--[A-Za-z][\w-]*)"
+LONG_FLAG = r"(?<![\w-])(--[A-Za-z0-9][\w-]*)"
 JUDGED = frozenset({"judge"})
 UNSUPPORTED = "unsupported"
 KNOWN = DETERMINISTIC | JUDGED | {UNSUPPORTED}
