@@ -179,8 +179,8 @@ Rules:
 - A glob of `guidance.globs`, `guidance.also_scan` and `useful.edit` is matched by `match_glob`: `*` and `?` stay inside one path segment, `**/` matches zero or more directories, and a `{a,b}` brace lists alternatives (`**/{AGENTS,CLAUDE}.md`, `src/a.{h,cpp}`; a nested brace and an empty alternative `a{,b}` too). A brace with no comma (`{b}`) or no closing `}` is literal. A glob that would spell more than 16 alternatives reads each such brace as `*`.
 - `guidance.instructions: all` adds every instruction file `repo inspect` lists (`dokimi.repos.instruction_rules.RULES`: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, the `SKILL.md` of a skill under `.claude/skills/`, `.agents/skills/` or `.codex/skills/` (nested `skills/<group>/<skill>` included) and every other `*.md` file below those directories (a `reference.md` or `references/*.md` of a skill, or a README of the directory), Copilot, Cursor, Windsurf, Cline and Roo Code files), minus the local-private ones (`CLAUDE.local.md`; a glob cannot exclude one name, so the `*.md` globs below the skills directories still select a `CLAUDE.local.md` there, which `repo inspect` lists as local-private and not as a skill file), as plain globs after `globs`. `globs` may then be omitted; a manifest with neither is refused. On a manifest that also runs tasks the expanded globs are the guidance globs of `repo run` as well (§3, §4.1). The expanded globs give no "matches no file" warning for a kind the tree lacks, and a tree with none of them is still incomplete (`no guidance file to scan`).
 - `eval_dir` and `tasks` come together or not at all, and `entry_points` needs both. Without
-  them the manifest is *guidance-only*: `scan` and `reach` run on it and `validate` checks its
-  globs, while `eval check` and `run` refuse it. `entry_points` may be left out when every
+  them the manifest is *guidance-only*: `scan` and `reach` run on it and `eval check --schema-only` checks its
+  globs, while `eval check` without `--schema-only` and `run` refuse it. `entry_points` may be left out when every
   task uses a built-in `dokimi:` grader other than `dokimi:hidden_tests`, which requires
   `entry_points.test`. `image` and `explore_tasks` need
   `eval_dir`, and so does `process_metrics` and `label_host`.
@@ -321,7 +321,7 @@ Unresolved in-tree links are left to the selection-aware loader: a selected brok
 | `host` | no | framework | `{"min_cpus": <int>, "cpu_vendors": [<str>], "cpu_flags": [<str>]}`, every key optional: what the hidden test needs to show the bug (a thread race that needs 3+ CPUs, an ISA path). Vendor and flag names are `/proc/cpuinfo`'s (`GenuineIntel`, `avx512f`); both match in any case, and a vendor other than `GenuineIntel`, `AuthenticAMD`, `HygonGenuine`, `CentaurHauls`, `Shanghai` is refused (`eval check --schema-only` too). A probe that read neither vendor nor flags from `/proc/cpuinfo` is a probe failure, not a miss They are checked against a probe container started like the grading one: CPUs are its affinity mask capped by its cgroup CPU quota (`docker --cpus`). On a host that misses them the task is unsupported (§4.3), unless the manifest's `label_host` or `repo run --label-host` runs it and records the miss, and the probed facts go to `meta.json` `host` of a cell that runs, or to its `unsupported.json` `host` when it does not |
 | `egress` | no | framework | extra hosts (DNS names, optional `:port`; `*` stands for one whole label and the last two labels are literal, so `*.pythonhosted.org` passes and `*` or `*.org` does not) this task's agent and entry points reach through the proxy (§2), for example `["pypi.org", "files.pythonhosted.org"]` |
 | `expected_skill` | no | framework | the name (directory name) of the skill the agent should use; a `skill-catalog:` arm must install it, or the arm is refused before anything runs. On a `guidance:as-skill` catalog arm the generated `<repo>-guidance` skill is refused too (its usage is `guidance_skill_loaded`). `result.json` `skills` records whether the agent used it and whether it used it first |
-| `useful` | no | framework | the definition of the run's first useful result, reported as `first_useful` in `result.json` (§4.1): `{"command": "<regex>"}` for a task whose grade runs the target tests, or `{"edit": "<glob>"}` (or a list of globs) for one that grades an edit to a target file. Omit it when no event is the useful result. A malformed value is refused by `eval check --schema-only`, `tasks check` and `repo run` |
+| `useful` | no | framework | the definition of the run's first useful result, reported as `first_useful` in `result.json` (§4.1): `{"command": "<regex>"}` for a task whose grade runs the target tests, or `{"edit": "<glob>"}` (or a list of globs) for one that grades an edit to a target file. Omit it when no event is the useful result. A malformed value is refused by `eval check --schema-only`, `eval check` and `repo run` |
 | `version` | no | framework (reporting) | the task's revision, a non-empty string or an integer; absent is unknown. `dokimi:typecheck` reads `mypy_version` for the mypy pin and uses `version` as a deprecated fallback when `mypy_version` is absent (§4.5) |
 | `provenance` | no | framework (reporting) | `source` (`hand-written`, `generated:<tool>@<version>` or `imported:<format>`; `eval tasks generate` writes `generated:dokimi-tasks-generate@<dokimi version>`), `reviewed_by` (a non-empty string) and `status` (`candidate`, `validated` or `frozen`); every key optional. `repo report` shows each task's `status` in a column, `unknown` when absent. A malformed block fails `eval check --schema-only` (`dokimi/provenance.py`) |
 | anything else | — | repository | for example `hidden_files`, `targets`, `regression_targets`, `manifest` |
@@ -705,8 +705,8 @@ measure the patch's text, such as a guidance line, not the tool.
   `.git`, an unreadable trace): the cell gets a grader-failure `result.json` and
   the batch budget is charged the run's cost, or its cap when none was reported.
   Reports show the grader-failure count per arm next to the pass rate.
-- A grader failure on the null or oracle workspace is a grader bug. `tasks
-  check` reports it and the task is excluded from paid runs until it is fixed.
+- A grader failure on the null or oracle workspace is a grader bug. `eval check`
+  reports it; fix the task before a paid run: `repo run` does not read the self-check.
 - Grading must be deterministic. The framework regrades a sample and flags any
   mismatch.
 - A task that also has a maintainer rubric reports `mergeable` and
@@ -3462,7 +3462,7 @@ passed carries `verdict: "pass"`, so `dokimi report summary` reads `pass`; witho
 python cli.py repo inspect <source> [--index index.scip] [--out environment.json] [--json] [--large-bytes N] [--fail-on warn|fail]
 ```
 
-`--manifest-file <local.yaml>` on `validate`, `scan` and `reach` reads the manifest
+`--manifest-file <local.yaml>` on `eval check`, `scan` and `reach` reads the manifest
 from outside the tree, for a repository that has not added it yet. `scan` and `reach`
 need only `guidance`; given neither a manifest in the tree nor `--manifest-file`, they
 check the default, `guidance: {instructions: all}` (every instruction file `repo inspect` lists), and say so on stderr. There `scan` also checks the

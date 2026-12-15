@@ -17,7 +17,7 @@ cd dokimi
 pip install -e .                 # installs the `dokimi` command
 ```
 
-The `novelty` and `arms` steps take `--model PROVIDER/MODEL`; `arms run` also
+The `content novelty` and `arms` steps take `--model PROVIDER/MODEL`; `arms run` also
 needs `--judge-provider` (it does not fall back to the answerer's provider for the judge);
 `tasks run` and `repo` take `--model` only. The provider is one of `openai`,
 `anthropic`, `amazon-bedrock`, `google-vertex`, `openrouter`, `openai-codex` or
@@ -39,16 +39,16 @@ name that starts with a litellm provider prefix (`deepseek/`, `groq/`,
 `ollama/`) keeps that provider's route: write it as `openai/<name>` to send it
 to the server. `OPENAI_API_KEY` must be set even when the server ignores it.
 litellm has no price for such a model, so cost is reported as unknown and
-`novelty --max-usd` stops the run after its first call.
+`content novelty analyze --max-usd` stops the run after its first call.
 
 The judge must be a different model from the one under measurement, because a
-model that grades its own answers inflates the scores. `novelty`, `arms run` and
+model that grades its own answers inflates the scores. `content novelty`, `arms run` and
 `subjects run` refuse a judged run whose default judge is the model under measurement:
 the command exits 2 with `pass --judge-model as well`. Select a different model with
 `--judge-model <other>` and set `--judge-provider` if needed. On `arms run` and
 `subjects run`, also pass `--judge` to enable grading.
 For `arms run` and `subjects run`, an explicit `--judge-model` equal to the answerer only warns on stderr.
-`novelty` does not: it refuses that judge unless you also pass `--allow-self-judge`.
+`content novelty` does not: it refuses that judge unless you also pass `--allow-self-judge`.
 
 ## A skill
 
@@ -79,7 +79,7 @@ For `arms run` and `subjects run`, an explicit `--judge-model` equal to the answ
   Write them without looking at the skill's own headings.
 - **Stop after triage (step 4)** and report. The `standard` and `study`
   tiers cost 5–20 times more, so run them only when whoever asked agrees to
-  the bill. Pass `--max-usd` to `novelty` steps: the run stops once it has
+  the bill. Pass `--max-usd` to `content novelty` steps: the run stops once it has
   spent that much (calls in flight can overshoot), writes no artifact when the
   cap trips (except `skill routing --model`, `catalog routing --model`, `atoms` and `probe`, which save the calls they made as
   a `partial` result), and stops at the first call to a model with no known

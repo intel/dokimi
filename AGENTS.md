@@ -101,7 +101,7 @@ For a live agent retest, pass `--tasks` and `--out-dir` to `dokimi recheck` with
 - A doc source: `dokimi/docs/adding-doc-source.md`.
 - Repository evaluation (`dokimi/dokimi/repos/`, `cli.py repo …`):
   `dokimi/docs/repo-evaluation-contract.md`.
-- Skill novelty (`dokimi/dokimi/novelty/`, `cli.py novelty …`):
+- Skill novelty (`dokimi/dokimi/novelty/`, `cli.py content novelty …`):
   `dokimi/docs/skill-novelty.md`.
 - Executable tasks (Docker + oracle solution + pytest verifier) or harnesses:
   `dokimi/docs/contributing-terminal-bench-task.md`. Tasks live in a

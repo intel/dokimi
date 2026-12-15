@@ -359,11 +359,11 @@ def _codex_parse(done: process.Completed, model: str, provider: str) -> CliResul
         failed = "no reply text"  # an empty, blank or null agent message is a failed call, not an answer
     if failed or done.returncode != 0 or text is None:
         raise _codex_error(done, failed)
-    prompt = int(usage.get("input_tokens") or 0)  # includes the cached part, which cached_input_tokens counts again
-    completion = int(usage.get("output_tokens") or 0)
+    prompt = _count(usage.get("input_tokens"))  # includes the cached part, which cached_input_tokens counts again
+    completion = _count(usage.get("output_tokens"))
     record = UsageRecord(
         prompt_tokens=prompt, completion_tokens=completion, total_tokens=prompt + completion,
-        cache_read_tokens=int(usage.get("cached_input_tokens") or 0), cache_write_tokens=0,
+        cache_read_tokens=_count(usage.get("cached_input_tokens")), cache_write_tokens=0,
         cost_usd=None, latency_sec=done.elapsed_sec, model=model, provider=provider,
         n_calls=1, cost_known_calls=0, resolved_model=model,
     )
