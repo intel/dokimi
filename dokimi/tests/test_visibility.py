@@ -494,3 +494,11 @@ def test_cli_starts_without_optional_httpx():
         'from dokimi.cli import build_parser; build_parser()',
     ], cwd=Path(__file__).resolve().parents[1], timeout=30, env=process.Env.inherit())
     assert completed.returncode == 0, completed.stderr
+
+
+def test_discovery_prints_github_retrieval_separately_from_web(capsys):
+    args = SimpleNamespace(target_repository='demo/lib')
+    rows = [dict(condition='discovery', arm='github', retrieval_rank=None),
+            dict(condition='discovery', arm='web', retrieval_rank=1)]
+    command._print_discovery(args, rows)
+    assert 'github: retrieved on 0/1 discovery queries' in capsys.readouterr().out

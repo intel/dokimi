@@ -186,7 +186,8 @@ def _print_discovery(args: argparse.Namespace, rows: list[dict[str, Any]]) -> No
         print(f'{arm}: recommended on {sum(row["recommendation_rank"] is not None for row in positives)}'
               f'/{len(positives)} discovery and '
               f'{sum(row["recommendation_rank"] is not None for row in controls)}/{len(controls)} controls')
-    searched = [row for row in rows if row['condition'] == 'discovery' and 'retrieval_rank' in row]
+    searched = [row for row in rows if row['arm'] == 'github' and
+                row['condition'] == 'discovery' and 'retrieval_rank' in row]
     if args.target_repository:
         print(f'github: retrieved on {sum(row["retrieval_rank"] is not None for row in searched)}'
               f'/{len(searched)} discovery queries')
