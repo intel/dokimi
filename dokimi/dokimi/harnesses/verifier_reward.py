@@ -207,10 +207,10 @@ def _labelled_numbers(text: str) -> Iterator[float]:
             yield float(token)
 
 
-def prepare_solver_output(output_dir: Path | None, *, stages: bool, dry_run: bool) -> None:
+def prepare_solver_output(output_dir: Path | None, *, dry_run: bool) -> None:
     if output_dir is not None:
         output_dir.mkdir(parents=True, exist_ok=True)
-        if stages and not dry_run:
+        if not dry_run:
             (output_dir / "visibility-stage.txt").unlink(missing_ok=True)
 
 

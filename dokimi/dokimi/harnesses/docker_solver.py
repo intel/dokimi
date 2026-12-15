@@ -152,7 +152,7 @@ class DockerSolverHarness:
         _refuse_unrunnable(task, self.mode, self.agent_location)
         output_dir = Path(output_dir) if output_dir else None
         plan = self._plan(task, record=None if dry_run else output_dir)
-        prepare_solver_output(output_dir, stages=task.metadata.get("visibility_stages") is True, dry_run=dry_run)
+        prepare_solver_output(output_dir, dry_run=dry_run)
         model = model or self.model_default
 
         operations = [

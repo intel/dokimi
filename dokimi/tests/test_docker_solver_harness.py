@@ -976,3 +976,14 @@ def test_ordinary_harbor_no_reward_nonzero_exit_keeps_scalar_fallback(tmp_path):
     result = create_harness("docker-oracle", runner=_pipeline(reward=None, answer=crash)).run(
         task, output_dir=tmp_path / "out")
     assert result.reward == 0
+
+
+def test_solver_output_discards_stale_visibility_stage_when_collection_is_off(tmp_path):
+    from dokimi.harnesses.verifier_reward import prepare_solver_output
+
+    marker = tmp_path / 'visibility-stage.txt'
+    marker.write_text('import', encoding='utf-8')
+    prepare_solver_output(tmp_path, dry_run=True)
+    assert marker.is_file()
+    prepare_solver_output(tmp_path, dry_run=False)
+    assert not marker.exists()
