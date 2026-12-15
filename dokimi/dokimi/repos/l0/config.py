@@ -35,7 +35,7 @@ import tomllib
 from collections import Counter
 from pathlib import PurePosixPath
 from dataclasses import dataclass, field, replace
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from ..source import SourceError
@@ -194,8 +194,18 @@ def load_config(tree: Any) -> ScanConfig:
     return replace(config, warnings=both + stray)
 
 
-def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterable[str] = ()) -> dict[str, Any]:
+def _in_package(claim: dict[str, Any], is_file: Callable[[str], bool]) -> bool:
+    """Whether ``claim`` is a dotted name that starts at a package of the tree: no bare name; one on a root module (``app.log``) is."""
+    name = str(claim.get("claim"))
+    return "." in name and is_file(name.split(".")[0] + "/__init__.py")
+
+
+def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterable[str] = (),
+                 is_file: Callable[[str], bool] | None = None) -> dict[str, Any]:
     """Apply the identifier policy and the ignores to ``claims`` in place; the ``scan_config`` block of the report.
+
+    ``is_file`` tells whether a path is a file of the tree, as the scan does (a link to a directory included); without
+    it, ``files`` are the paths.
 
     A bare identifier the tree's code lacks but that names a tracked file (``bench_fftnd`` for ``bench_fftnd.py``)
     is ``ok_stem``; one that is a name of the running Python's ``builtins`` (``ImportError``) is ``ok_builtin``, with
@@ -211,14 +221,16 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
     demoted = 0
     settled = dict.fromkeys(SETTINGS, 0)
     opened = dict.fromkeys(SETTINGS, 0)  # unresolved claims a setting that is off would settle
-    stems = file_stems(list(files))
+    listed = list(files)  # one pass: a one-shot iterable is read once
+    stems = file_stems(listed)
+    is_file = is_file or set(listed).__contains__
     for claim in claims:
         status = str(claim.get("status", ""))
         framework = claim.get("source", "framework") == "framework"  # a repository's own verdict is not re-read
         if framework and _settle_name(claim, status, stems):
             continue
         if framework and config.identifiers == "unresolved" and claim.get("kind") == "identifier" and status == "fail" \
-                and NOT_FOUND in str(claim.get("why")):
+                and NOT_FOUND in str(claim.get("why")) and not _in_package(claim, is_file):
             claim["status"] = "unresolved_identifier"
             claim["why"] = (f"{claim['why']}; a bare name may be external (an API, a sibling package, a builtin), "
                             f"so it does not fail unless {where} sets identifiers = \"fail\"")
@@ -261,8 +273,9 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
 
 def _settle_name(claim: dict[str, Any], status: str, stems: dict[str, str]) -> bool:
     """Make a bare identifier claim that is not ``ok`` ``ok_stem`` (it names a tracked file) or ``ok_builtin``; whether it did."""
-    if claim.get("kind") != "identifier" or status.startswith("ok"):
-        return False
+    if claim.get("kind") != "identifier" or status.startswith("ok") or "." in str(claim.get("claim")):
+        # a dotted name is no bare name: a file stem or a builtin does not settle `pkg.gone.name`
+        return False  # mutation-ok[return-none]: the one caller only tests the result for truth, so None reads as False
     if stem := stems.get(str(claim.get("claim"))):
         claim["status"], claim["why"] = "ok_stem", f"`{claim['claim']}` names {stem} (no extension)"
         return True
