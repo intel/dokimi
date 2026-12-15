@@ -284,6 +284,16 @@ def test_a_container_session_that_did_not_time_out_and_made_no_call_does_not_sto
     assert _spend_stop(5.0, None)([row]) is None
 
 
+def test_the_cap_is_compared_with_the_unrounded_spend():
+    from dokimi.commands.agent_run import _live_cost, _spend_stop
+
+    rows = [{"cost_usd": 0.1000004, "turns": 1}]
+    assert _live_cost(rows)["spent_usd"] == 0.1  # what the document shows is rounded to 6 places
+    stop = _spend_stop(0.1000002, None)(rows)  # the spend is over this cap, though its rounding is under
+    assert stop is not None and stop[0] == "spend_cap"
+    assert _spend_stop(0.1000005, None)(rows) is None
+
+
 def test_a_stopped_run_is_not_a_finished_one_for_the_loaders(tmp_path, monkeypatch, capsys):
     _, _, out = _agent_run(monkeypatch, capsys, tmp_path, Agents(), "--max-calls", "1")
     with pytest.raises(InputError, match="partial agent_run artifact"):

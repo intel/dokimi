@@ -26,6 +26,12 @@ _PRICED_TRACE = "claude-stream-json"  # the one trace format that carries the se
 
 
 def _live_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    total = _summed_cost(rows)
+    return {**total, "spent_usd": round(total["spent_usd"], 6)}
+
+
+def _summed_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """:func:`_live_cost` with ``spent_usd`` unrounded: what ``--max-usd`` is compared with."""
     calls = priced_calls = 0
     spent = 0.0
     for row in rows:
@@ -45,7 +51,7 @@ def _live_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
         if math.isfinite(total):
             spent = total
             priced_calls += count
-    return {"spent_usd": round(spent, 6), "calls": calls, "priced": priced_calls == calls if calls else None}
+    return {"spent_usd": spent, "calls": calls, "priced": priced_calls == calls if calls else None}
 
 
 def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
@@ -136,7 +142,7 @@ def _price_refusal(adapters: dict[str, Any], max_usd: float) -> str | None:
 
 
 def _spend_stop(max_usd: float | None, max_calls: int | None) -> Any:
-    """The check ``Run`` makes before each session: the finished sessions' cost (as ``_live_cost`` sums it) and count."""
+    """The check ``Run`` makes before each session: the finished sessions' cost (as ``_summed_cost`` sums it, unrounded) and count."""
     if max_usd is None and max_calls is None:
         return None
 
@@ -144,7 +150,7 @@ def _spend_stop(max_usd: float | None, max_calls: int | None) -> Any:
         if not rows:
             return None
         if max_usd is not None:
-            cost = _live_cost(rows)
+            cost = _summed_cost(rows)
             timed_out_unpriced = any(row.get("agent_timeout") is True and row.get("cost_usd") is None for row in rows)
             if cost["priced"] is False or timed_out_unpriced:
                 return ("no_price", f"the run stopped on a finished session with no known cost, so --max-usd "

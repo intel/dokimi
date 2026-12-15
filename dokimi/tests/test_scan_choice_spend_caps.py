@@ -216,7 +216,7 @@ def test_a_stop_after_more_than_seventy_percent_is_still_no_choice_value(fake_ll
         assert (summary["status"], summary["choice"], summary["answers"]) == ("INCONCLUSIVE", None, graded)
 
 
-def test_a_scan_a_cap_does_not_reach_keeps_its_choice_value(fake_llm):
+def test_a_scan_that_does_not_reach_a_cap_keeps_its_choice_value(fake_llm):
     fake_llm.respond = _reply
     key = {"product": "Example Toolkit", "questions": [{"id": "q", "answer": "wheel", "phrasings": ["How?", "Why?"]}]}
     scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["training"], 1, {}, {}, 1, {}, max_calls=4)
