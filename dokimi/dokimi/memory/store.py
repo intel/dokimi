@@ -114,47 +114,46 @@ class MemoryStore:
 
     def index_targets(self) -> list[tuple[int, str, bool]]:
         """Relative index links, including definitions no rendered link uses."""
-        return markdown_targets(self.index.text) if self.index else []
+        return self.markdown_targets(self.index.text) if self.index else []
+
+    @staticmethod
+    def markdown_targets(text: str) -> list[tuple[int, str, bool]]:
+        source = text.split("\n")
+        lines, filled = _blank_blocks(source)  # blanked to the same columns, so a label is read from the raw text
+        defs = _definitions(lines)
+        used = _used_labels(filled, source, defs)
+        found: list[tuple[int, str, bool]] = []
+        text = "\n".join(filled)  # a blanked span is text to a link, not a space that ends its destination
+        raw = "\n".join(source)
+        starts = [m.start() for m in re.finditer("\n", text)]  # a link may run over a line break: find its line by offset
+        begin = [0, *(s + 1 for s in starts)]
+        titles = title_spans(lines, begin, defs)  # a closed title holds no link
+        matches = list(_MD_LINK.finditer(text))
+        opened = _closing_openers(text, {m.start() for m in matches})
+        title_starts, title_ends = _merged(titles)
+
+        def live(at: int) -> bool:
+            i = bisect_right(title_starts, at) - 1
+            return at in opened and not (i >= 0 and at < title_ends[i])
+
+        for link in _links(matches, raw, live):
+            found.append((bisect_right(starts, link.start()) + 1, link.group(1), True))
+        defined: set[str] = set()
+        for k, m in sorted(defs.items()):  # the first definition of a label is the one Markdown uses
+            label = _label(source[k][m.start(1):m.end(1)])
+            if label not in defined:
+                found.append((k + 1, m.group(2), label in used))
+            defined.add(label)
+        out: list[tuple[int, str, bool]] = []
+        for n, raw, checked in sorted(found, key=lambda t: t[0]):
+            target = unquote(decode_link_destination(raw).split("#", 1)[0])
+            if target and not _SCHEME.match(target) and "://" not in target:
+                out.append((n, target, checked))
+        return out
 
     def index_links(self) -> list[tuple[int, str]]:
         """``(line, target)`` of every index link that is rendered, i.e. checked: unused definitions are left out."""
         return [(n, target) for n, target, checked in self.index_targets() if checked]
-
-
-def markdown_targets(text: str) -> list[tuple[int, str, bool]]:
-    """Relative link destinations and whether they are rendered."""
-    source = text.split("\n")
-    lines, filled = _blank_blocks(source)  # blanked to the same columns, so a label is read from the raw text
-    defs = _definitions(lines)
-    used = _used_labels(filled, source, defs)
-    found: list[tuple[int, str, bool]] = []
-    text = "\n".join(filled)  # a blanked span is text to a link, not a space that ends its destination
-    raw = "\n".join(source)
-    starts = [m.start() for m in re.finditer("\n", text)]  # a link may run over a line break: find its line by offset
-    begin = [0, *(s + 1 for s in starts)]
-    titles = title_spans(lines, begin, defs)  # a closed title holds no link
-    matches = list(_MD_LINK.finditer(text))
-    opened = _closing_openers(text, {m.start() for m in matches})
-    title_starts, title_ends = _merged(titles)
-
-    def live(at: int) -> bool:
-        i = bisect_right(title_starts, at) - 1
-        return at in opened and not (i >= 0 and at < title_ends[i])
-
-    for link in _links(matches, raw, live):
-        found.append((bisect_right(starts, link.start()) + 1, link.group(1), True))
-    defined: set[str] = set()
-    for k, m in sorted(defs.items()):  # the first definition of a label is the one Markdown uses
-        label = _label(source[k][m.start(1):m.end(1)])
-        if label not in defined:
-            found.append((k + 1, m.group(2), label in used))
-        defined.add(label)
-    out: list[tuple[int, str, bool]] = []
-    for n, raw, checked in sorted(found, key=lambda t: t[0]):
-        target = unquote(decode_link_destination(raw).split("#", 1)[0])
-        if target and not _SCHEME.match(target) and "://" not in target:
-            out.append((n, target, checked))
-    return out
 
 
 def decode_link_destination(raw: str) -> str:
