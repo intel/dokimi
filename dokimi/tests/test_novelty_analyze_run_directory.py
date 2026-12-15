@@ -38,9 +38,9 @@ def skill(tmp_path, monkeypatch) -> Path:
     return path.parent
 
 
-def _models(monkeypatch, cost_of=lambda prompt: 0.0) -> list[str]:
-    """The scripted extractor, answerer and judge under one 1 USD cap, each reply billed ``cost_of(prompt)``;
-    returns the prompts they are sent."""
+def _models(monkeypatch, cost_of=lambda prompt: 0.0, answerer_provider: str = "openai") -> list[str]:
+    """The scripted extractor, answerer (of ``answerer_provider``) and judge under one 1 USD cap, each reply
+    billed ``cost_of(prompt)``; returns the prompts they are sent."""
     sent: list[str] = []
     base = _scripted("informed")
 
@@ -50,7 +50,8 @@ def _models(monkeypatch, cost_of=lambda prompt: 0.0) -> list[str]:
         return reply, UsageRecord(cost_usd=cost_of(prompt))
 
     cap = SpendCap(limit_usd=1.0)
-    clients = tuple(LLMClient(model=f"{role}-m", role=role, transport=transport, cap=cap)
+    clients = tuple(LLMClient(model=f"{role}-m", role=role, transport=transport, cap=cap,
+                              provider=answerer_provider if role == "answerer" else "openai")
                     for role in ("extractor", "answerer", "judge"))
     monkeypatch.setattr(novelty_cost, "clients", lambda args: clients)
     return sent
@@ -93,7 +94,8 @@ def test_out_dir_holds_run_json_the_plan_the_result_and_the_analysis(skill, tmp_
         ("novelty", "novelty.v1.json"), ("novelty_atoms", "novelty.v1.atom_verdicts.json"),
         ("plan", "plan.v1.json"), ("result", "result.v1.json")]
     assert [(c["arm"], c["model"], c["task"]) for c in plan["cells"]] == [
-        ("no_artifact", "answerer-m", "skill:accel-tuning"), ("full", "answerer-m", "skill:accel-tuning")]
+        ("no_artifact", "openai/answerer-m", "skill:accel-tuning"),
+        ("full", "openai/answerer-m", "skill:accel-tuning")]
     novelty = load_artifact("novelty", out / "novelty.v1.json")
     for cell in result["cells"]:  # the scripted answerer answers every probe of both arms
         assert cell["status"] == "inconclusive" and re.fullmatch(r"([1-9]\d*) of \1 probes answered", cell["detail"])
@@ -334,3 +336,18 @@ def test_the_plan_pins_the_artifact_the_extractor_settings_and_the_judge(skill, 
     assert edited["subjects"][0]["fingerprint"] != first["subjects"][0]["fingerprint"]
     assert edited["suites"][0]["hash"] != first["suites"][0]["hash"]
     assert plan("majority", "--judge-aggregate", "unanimous")["grader"]["digest"] != first["grader"]["digest"]
+
+
+def test_the_answerer_s_provider_is_part_of_the_plan_s_cells_and_digest(skill, tmp_path, monkeypatch):
+    """#1944 review: one model id under another provider is another answerer, so another measurement."""
+    def plan(name: str, provider: str) -> tuple[dict, str]:
+        _models(monkeypatch, answerer_provider=provider)
+        _analyze(monkeypatch, "--out-dir", name)
+        return (load_artifact("plan", tmp_path / name / "plan.v1.json"),
+                load_artifact("result", tmp_path / name / "result.v1.json")["plan_digest"])
+
+    (api, api_digest), (cli_plan, cli_digest) = plan("api", "anthropic"), plan("cli", "claude-cli")
+    assert api["models"] == ["anthropic/answerer-m"] and cli_plan["models"] == ["claude-cli/answerer-m"]
+    assert {c["model"] for c in cli_plan["cells"]} == {"claude-cli/answerer-m"}
+    assert not {c["cell_id"] for c in api["cells"]} & {c["cell_id"] for c in cli_plan["cells"]}
+    assert api_digest != cli_digest

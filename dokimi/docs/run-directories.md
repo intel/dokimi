@@ -363,8 +363,8 @@ no run ([runs.md](runs.md#removing-runs-runs-rm-and-runs-gc)), so they stay, and
 directory takes a new run only once they are removed too. `content novelty retest` reads a
 `novelty.v1.json` in a directory as it reads a `novelty.json`.
 
-A planned cell is one arm (`--arms`) over the artifact: its model the answerer, its
-task the `--artifact` reference. The plan's subject is the artifact, pinned by the
+A planned cell is one arm (`--arms`) over the artifact: its model the answerer
+(`PROVIDER/MODEL`), its task the `--artifact` reference. The plan's subject is the artifact, pinned by the
 digest of the files it measures; its suite, the probes the run makes from it, is pinned
 by that digest, the extractor and the settings that decide them (`run_config`: the
 seed, the atom cap, the probe kinds, the arms, the prompts' digest, ...); its grader by

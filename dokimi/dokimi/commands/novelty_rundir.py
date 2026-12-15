@@ -39,7 +39,8 @@ def refuse_run_files(args: argparse.Namespace) -> None:
 
 
 def analyze_plan(args: argparse.Namespace, config, bundle, roles: dict[str, Any]) -> dict:
-    """The plan.v1 of an analysis: one cell per arm (task the artifact, model the answerer), in --arms order.
+    """The plan.v1 of an analysis: one cell per arm (task the artifact, model the answerer as ``PROVIDER/MODEL``:
+    one model id under another provider is another answerer), in --arms order.
     The subject is the artifact, pinned by the digest of the files it measures; the suite, the probes the run
     makes from it, by that digest, the extractor and the settings that decide them (:func:`run_config`, the
     prompts' digest included); the grader by the judges, their aggregate, the second judge and the prompts."""
@@ -53,13 +54,14 @@ def analyze_plan(args: argparse.Namespace, config, bundle, roles: dict[str, Any]
     grader = {"judges": [_model(judge), *(_model(c) for c in roles["panel"])], "aggregate": args.judge_aggregate,
               "judge2": None if judge2 is None else [*_model(judge2), args.judge2_frac],
               "prompts": settings["prompts_sha256"]}
-    cells = plan_cells(config.arms, [answerer.model], [args.artifact])
+    model = "/".join(_model(answerer))
+    cells = plan_cells(config.arms, [model], [args.artifact])
     return {
         "subjects": [{"id": args.artifact, "kind": bundle.kind, "sha": None, "fingerprint": fingerprint}],
         "suites": [{"id": "probes", "hash": _digest({"artifact": fingerprint, "extractor": _model(extractor),
                                                        "placebo_text": config.placebo_text, "settings": settings}),
                     "reasons": ["--artifact"]}],
-        "models": [answerer.model],
+        "models": [model],
         "harnesses": ["novelty-probe"],
         "grader": {"id": "novelty-judge", "digest": _digest(grader)},
         "varied_variable": "arm",
