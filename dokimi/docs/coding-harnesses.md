@@ -1277,7 +1277,7 @@ The block reports the whole 2×2 table, not just a p-value:
 | `n_gained` | cells the treatment passed and the baseline failed |
 | `n_lost` | cells the baseline passed and the treatment failed |
 | `n_both_passed` / `n_both_failed` | the concordant cells |
-| `paired_pass_rate_delta`, `ci_lo`, `ci_hi` | paired delta and its bootstrap interval |
+| `paired_pass_rate_delta`, `ci_lo`, `ci_hi` | paired delta and its 95% score interval (Tango, continuity-corrected) |
 | `p_exact` | two-sided exact binomial on the discordant count |
 | `p_adjusted` | Holm-corrected across the non-baseline harnesses in the sweep |
 | `correction_family` | always `harnesses` — the judged track's arm and interaction families are corrected separately |

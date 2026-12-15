@@ -539,6 +539,8 @@ def _run_plan(descriptor, args: argparse.Namespace) -> tuple[str, list[str]]:
         _validate_unique_product_output_dirs(descriptor.suite.products)
     except ValueError as exc:
         raise InputError(str(exc)) from exc
+    except FileNotFoundError as exc:  # an arm's skill or profile path that is not there: the arm builder names it
+        raise InputError(f"cannot build the arms of {args.subject}: {exc}") from exc
     return baseline_arm, questions
 
 
