@@ -29,7 +29,6 @@ Use op write with a UTF-8 text field to replace a supplied top-level note or MEM
 top-level Markdown topic. Do not change archived notes. A path may appear at most once.
 Return {"operations":[]} if the evidence does not support a change.
 """
-MAX_REPLY_TOKENS = 4096
 
 
 class Operation(TypedDict):

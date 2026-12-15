@@ -243,7 +243,10 @@ keeps its bytes at the original path or moves unchanged to `archive/`.
 Dokimi checks the proposal on a copy using diff, lint and grounding, and saves a reviewable
 proposal even when a check fails. Create a new proposal after resolving a failed check. `--repo` checks Git references. `--gh`
 enables GitHub lookups. `--max-usd` compares a price estimate with the cap before
-the Dream call. Change the example model to an API model available to you.
+the Dream call. The default reply budget is 4,096 tokens for the complete operations JSON,
+including the full text of every rewritten note. A long index can exceed this even within
+the lint size limit. Set `--max-output-tokens` to a larger value supported by your model
+(for example `8192`) and run `--dry-run` to price that same budget. Change the example model to an API model available to you.
 
 To test recall, make a full-context proposal from the same current snapshot
 using the same baseline, protection, Dream model and flags, setting the event scope to `null` to keep the same evidence, and save it as
@@ -282,7 +285,10 @@ to the directory. Apply checks protection, new lint failures and newly stale
 references using the supplied `--repo` and `--gh` options. If you made the
 proposal with those options, repeat them to refresh grounding before apply.
 With `--probe-recording`, apply rejects a regression for the selected
-candidate when the original session passed that case. Apply and rollback
+candidate when the original session passed that measure. If no trial of the original
+succeeded at both recall and task output, apply exits 3 (inconclusive) and leaves
+the store untouched. A measured regression still fails the gate with exit 1.
+A recall measurement and a skipped Dream both emit a null JSON verdict. Apply and rollback
 verify that the live Markdown matches the saved source for the operation.
 Both commands leave the directory alone when it already matches the target.
 If the process is interrupted between directory renames, the old directory

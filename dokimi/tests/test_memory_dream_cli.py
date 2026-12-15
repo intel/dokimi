@@ -178,6 +178,7 @@ def test_dream_skip_preview_and_bad_inputs(sample, tmp_path, monkeypatch):
     inputs = _reply(monkeypatch, [])
     path = tmp_path / "never.json"
     skipped = _dream(current, path, "--previous", base, "--min-index-growth-bytes", 500)
+    assert skipped["verdict"] is None
     assert skipped["data"]["skipped"]
     _dream(current, path, "--min-index-growth-bytes", 1, code=2)
     _dream(current, path, "--repo", tmp_path / "missing", code=2)
@@ -265,7 +266,9 @@ def test_recall_binds_candidate_and_checks_only_its_regressions(sample, tmp_path
         return Reply('{"fact":null,"output":"unknown"}' if archived else '{"fact":"teal","output":"TEAL"}', USAGE)
 
     monkeypatch.setattr(LLM, "chat", chat)
-    report = _cli("recall", full, scoped, cases, "--model", MODEL, "--out", recording)["data"]["report"]
+    measurement = _cli("recall", full, scoped, cases, "--model", MODEL, "--out", recording)
+    assert measurement["verdict"] is None
+    report = measurement["data"]["report"]
     assert report["trials"][0]["recall_lost"] == ["after_full"]
     assert report["trials"][0]["task_regressions"] == ["after_full"]
     assert _cli("probe", recording)["data"] == report
@@ -579,3 +582,38 @@ def test_unsearchable_openclaw_workspace_is_refused(tmp_path):
         work.chmod(0o755)
     assert not out.exists()
 
+
+
+def test_apply_rejects_a_bound_recording_without_a_successful_baseline(sample, tmp_path, monkeypatch):
+    current, _, event = sample
+    full, scoped, recording = (tmp_path / name for name in ("full.json", "scoped.json", "recall.json"))
+    _reply(monkeypatch, OPERATIONS)
+    unknown = _json(tmp_path / "unknown.json", {**json.loads(event.read_bytes()), "scope": None})
+    _dream(current, full, "--event", unknown)
+    _reply(monkeypatch, [])
+    _dream(current, scoped, "--event", event)
+    monkeypatch.setattr(LLM, "chat", lambda *a, **k: Reply(None, USAGE, finish_reason="length"))
+    cases = _json(tmp_path / "cases.json", CASES)
+    _cli("recall", full, scoped, cases, "--model", MODEL, "--out", recording)
+
+    result = _cli("apply", current, full, "--probe-recording", recording, code=3)
+    assert result["verdict"] == "inconclusive" and "original" in result["reason"]
+    assert (current / "router.md").read_bytes() == TOPIC
+
+
+def test_dream_prices_and_uses_the_requested_reply_budget(sample, tmp_path, monkeypatch):
+    current, _, _ = sample
+    (current / "MEMORY.md").write_text("# Memory\n" + "long note " * 1500, encoding="utf-8")
+    path = tmp_path / "plan.json"
+    opts = ("--max-output-tokens", "8192")
+    preview = _dream(current, path, "--dry-run", *opts)
+    assert preview["data"]["estimate"]["reply_tokens"] == 8192
+    calls = []
+
+    def chat(self, messages, *, max_tokens):
+        calls.append(max_tokens)
+        return Reply('{"operations": []}', USAGE, model_id="pinned-dream")
+
+    monkeypatch.setattr(LLM, "chat", chat)
+    _dream(current, path, *opts)
+    assert calls == [8192]

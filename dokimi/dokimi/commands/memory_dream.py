@@ -32,11 +32,11 @@ def cmd_ingest(args: Namespace) -> None:
 
 def _preview(args: Namespace, prompt: str, summary: dict) -> bool:
     from dokimi import cli_output, spend_preview
-    from dokimi.memory.dream import MAX_REPLY_TOKENS, SYSTEM
+    from dokimi.memory.dream import SYSTEM
 
     if args.max_usd is None and not args.dry_run:
         return False
-    estimate = spend_preview.price_calls([SYSTEM + prompt], args.model, args.provider, MAX_REPLY_TOKENS)
+    estimate = spend_preview.price_calls([SYSTEM + prompt], args.model, args.provider, args.max_output_tokens)
     refusal = spend_preview.cap_refusal(args.max_usd, estimate, provider=args.provider)
     if args.dry_run or refusal:
         if args.json:
@@ -60,12 +60,13 @@ def _make_proposal(args: Namespace, prompt: str, notes, brief, summary: dict):
 
     llm = LLM(args.model, provider=args.provider, max_retries=0)
     reply = llm.chat([{"role": "system", "content": dream.SYSTEM}, {"role": "user", "content": prompt}],
-                     max_tokens=dream.MAX_REPLY_TOKENS)
+                     max_tokens=args.max_output_tokens)
     spend = Spend.of([reply.usage])
     cost = cli_output.cost_from_spend(spend, cap_usd=args.max_usd)
     try:
         if reply.truncated or not reply.text:
-            raise dream.ReviewError("the model returned an empty or truncated proposal")
+            raise dream.ReviewError("the model returned an empty or truncated proposal; for a longer rewrite, "
+                                    "increase --max-output-tokens within the model limit")
         candidate, operations = dream.proposal(reply.text, notes, brief)
     except dream.ReviewError as exc:
         _verdict(args, _KIND, summary, str(exc), cost=cost)
@@ -111,6 +112,7 @@ def _prepare(args: Namespace, current, previous):
 
 
 def cmd_dream(args: Namespace) -> None:
+    from dokimi import cli_output
     from dokimi.memory import dream, ground, inventory
     from dokimi.memory.snapshots import read_snapshot
 
@@ -127,9 +129,10 @@ def cmd_dream(args: Namespace) -> None:
     previous_digest = inventory.snapshot(previous)["sha256"] if args.previous is not None else source["sha256"]
     growth = len(notes.get("MEMORY.md", b"")) - len(previous.get("MEMORY.md", b""))
     if args.min_index_growth_bytes is not None and not dream.meets_index_growth(growth, args.min_index_growth_bytes):
-        if not args.json:
+        if args.json:
+            cli_output.emit_leaf(_KIND, {"skipped": True, "index_growth_bytes": growth})
+        else:
             print(f"Skipped Dream. Index grew by {growth} bytes.")
-        _verdict(args, _KIND, {"skipped": True, "index_growth_bytes": growth})
         return
     brief, protected = _prepare(args, notes, previous)
     ground.repository_head(args.repo)
@@ -160,7 +163,7 @@ def cmd_dream(args: Namespace) -> None:
 
 
 def cmd_publish(args: Namespace) -> None:
-    from dokimi import artifacts
+    from dokimi import artifacts, cli_output
     from dokimi.memory import dream, inventory, publish, recall
 
     plan = artifacts.load_artifact("memory_dream", args.plan)
@@ -176,6 +179,15 @@ def cmd_publish(args: Namespace) -> None:
             _verdict(args, "memory apply", {**report, "plan_needs_review": plan["report"]["needs_review"]},
                      "Dream proposal requires review")
             return
+        if trial and not any(row["arms"]["before"]["recalled"] and row["arms"]["before"]["task_passed"]
+                             for row in trial["trials"]):
+            reason = "the original session never passed both recall and task on a trial"
+            if args.json:
+                cli_output.emit_leaf("memory apply", {"changed": False, "probe": trial},
+                                     verdict="inconclusive", reason=reason)
+            else:
+                print(reason, file=sys.stderr)
+            sys.exit(EXIT_INCONCLUSIVE)
     kind = f"memory {args.action}"
     source, target = (after, before) if rollback else (before, after)
     try:
@@ -221,8 +233,9 @@ def cmd_recall(args: Namespace) -> None:
         print(f"Saved {report['trial_count']} matched recall trials to {args.out}")
         for arm, counts in report["arms"].items():
             print(f"{arm}: {counts['recalled']} recalled, {counts['task_passed']} task passes")
-    _verdict(args, "memory recall", {"path": str(args.out), "report": report},
-             cost=cli_output.cost_from_spend(cap, cap_usd=args.max_usd))
+    else:
+        cli_output.emit_leaf("memory recall", {"path": str(args.out), "report": report},
+                             cost=cli_output.cost_from_spend(cap, cap_usd=args.max_usd))
 
 
 def _ground_flags(parser: ArgumentParser) -> None:
@@ -256,6 +269,8 @@ def register(sub: _SubParsersAction[ArgumentParser]) -> None:
     dream.add_argument("--memory-root", help="Absolute origin of the copied snapshot named in session logs")
     dream.add_argument("--min-index-growth-bytes", type=positive_int, help="Skip until the index grows by this many bytes")
     dream.add_argument("--out", type=Path, help="New private memory_dream.v1 proposal file")
+    dream.add_argument("--max-output-tokens", type=positive_int, default=4096,
+                       help="Maximum reply tokens for Dream operations including rewritten notes (default 4096)")
     dream.add_argument("--dry-run", action="store_true", help="Estimate without calling a model or writing a proposal")
     dream.add_argument("--max-usd", type=positive_usd, help="Refuse if the estimated call costs more than this amount")
     add_model_flag(dream, "--model", dest="model", provider_dest="provider", providers=ANSWER_PROVIDERS,
