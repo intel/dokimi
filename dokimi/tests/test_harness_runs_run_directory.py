@@ -171,6 +171,18 @@ def test_tasks_run_resume_refuses_an_out_dir_in_a_run_directory(tasks_root, cwd,
     assert sorted(p.relative_to(cwd).as_posix() for p in (cwd / "out").rglob("*")) == before
 
 
+@pytest.mark.parametrize("flag", ["--out", "--out-md"])
+def test_tasks_run_resume_refuses_a_copy_in_a_run_directory(tasks_root, cwd, monkeypatch, flag):
+    """--resume's journal is outside every run directory, and so are its --out and --out-md files."""
+    _tasks_run(monkeypatch, "--out-dir", "prev")
+    before = {p: p.read_bytes() for p in (cwd / "prev").rglob("*") if p.is_file()}
+    (cwd / "journal").mkdir()
+    with refusal() as out:
+        _tasks_run(monkeypatch, "--out-dir", "journal", "--resume", flag, "prev/x")
+    assert out.code == 2 and f"{flag} prev/x is in a run directory" in out.err
+    assert {p: p.read_bytes() for p in (cwd / "prev").rglob("*") if p.is_file()} == before
+
+
 def test_tasks_run_a_ctrl_c_leaves_the_run_incomplete_with_the_cell_before_it(tasks_root, cwd, monkeypatch):
     """docs/run-directories.md: Ctrl-C leaves `incomplete`, `interrupted`, the cells left `not_run`."""
     from dokimi.harnesses import runner as runner_mod
