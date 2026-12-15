@@ -204,7 +204,18 @@ def _plugin_run(plugin_set: str) -> str:
 _QUESTIONS = _artifact("questions.v1.json")
 _ANSWERS = _artifact("answers.v1.json")
 _GUIDANCE_MANIFEST = '{"schema":"repo_manifest.v1","id":"x","guidance":{"instructions":"all"}}'
-_LONG_ANSWERS = _ANSWERS.replace("pip install demo", "pip install demo. " * 100).replace("unsure", "unsure. " * 100)
+
+
+def _long_answers(text: str) -> str:
+    """``text``, an ``answers.v1`` file, with every answer repeated to 100 sentences."""
+    doc = json.loads(text)
+    for row in doc["answers"]:
+        for side in ("with_docs", "without_docs"):
+            row[side]["answer"] = (row[side]["answer"] + ". ") * 100
+    return json.dumps(doc)
+
+
+_LONG_ANSWERS = _long_answers(_ANSWERS)
 _NOVELTY = _artifact("novelty.v1.json")
 _ATOMS = _artifact("novelty_atoms.v1.json")
 _CELLS = '{"cells":[{"name":"c","model":"m","provider":"openai","harness":"agent"}]}'

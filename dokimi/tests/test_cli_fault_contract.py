@@ -249,12 +249,24 @@ def test_trace_consistency_is_held_to_the_contract():
 UNREACHED_PARAMS = Path(__file__).parent / "data" / "cli_fault_unreached_params.txt"
 
 
+def _exempt_commands(rows) -> set[str]:
+    """The commands with an active `*` row: it says why none of their parameters is reached."""
+    return {c for c, name, _f, _r, gate in rows if name == "*" and gate == "on"}
+
+
+def test_an_inactive_wildcard_row_exempts_no_command_from_the_content_inventory():
+    """An off `*` row (an extra now installed) is no exemption, as in `_problems`."""
+    rows = [("a b", "*", "unreached", "why", "off"), ("c d", "*", "unreached", "why", "on"),
+            ("e f", "--x", "missing", "why", "on")]
+    assert _exempt_commands(rows) == {"c d"}
+
+
 @pytest.mark.skipif(not faults.MODES_ENFORCED, reason="the unreadable case needs mode bits that are honoured")
 def test_the_parameters_whose_content_cases_never_read_their_file_are_the_ones_listed():
     """#1976: a content-fault case that the command answers as it answers the good value never read its file. The
     parameters that still have such a case must be exactly the rows of `cli_fault_unreached_params.txt`."""
-    listed = set(faults.load_unreached(UNREACHED_PARAMS))
-    exempt = {c for c, name, _f, _r, _g in ROWS if name == "*"}  # an `unreached` row says why none is reached
+    listed = set(faults.load_unreached(UNREACHED_PARAMS).keys())
+    exempt = _exempt_commands(ROWS)
     found = set()
     for command, params in PARAMS.items():
         for param in params if command not in exempt else []:
@@ -277,6 +289,15 @@ def test_the_unreached_list_reads_its_rows_and_names_the_line_of_a_malformed_one
         bad.write_text(text, encoding="utf-8")
         with pytest.raises(ValueError, match=rf"^bad\.txt:{line}: "):
             faults.load_unreached(bad)
+
+
+def test_the_long_answers_repeat_every_answer_of_the_fixture_whatever_its_text():
+    """The `answers.v1` fixture's own answers are extended, not matched by their words."""
+    doc = json.loads(faults._long_answers(json.dumps({"answers": [
+        {"with_docs": {"answer": "a"}, "without_docs": {"answer": "b"}},
+        {"with_docs": {"answer": "c"}, "without_docs": {"answer": "d"}}]})))
+    assert [r[s]["answer"] for r in doc["answers"] for s in ("with_docs", "without_docs")] == [
+        "a. " * 100, "b. " * 100, "c. " * 100, "d. " * 100]
 
 
 def test_a_good_arms_run_names_its_plugin_set_by_a_sha256_digest():

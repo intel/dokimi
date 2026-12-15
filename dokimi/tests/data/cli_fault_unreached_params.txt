@@ -19,7 +19,7 @@ delivery release | --policy | needs a manifest with a profile, a task catalog an
 docs check | --root | needs a benchmark spec under the root
 eval check | --cache | takes NAME=DIR, not a path, and then docker
 eval check | --source-dir | needs docker
-eval leak | --proposer | only json-list: the good list names no item that is checked, as `[]` does not
+eval leak | --proposer | only json-list: the good list names no item that is checked, as `[]` names none
 eval questions generate | --doc-source | a doc source is a `local:`, `url:` or `context7` name, not a file
 eval questions generate | --topics | only json-list: the questions are made from a topics list as from `[]`
 eval score reference | --answers | only json-list: no question of the good answers has a grading block, as with `[]`
