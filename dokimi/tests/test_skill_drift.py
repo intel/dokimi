@@ -15,6 +15,7 @@ import pytest
 from dokimi import cli, process
 from dokimi.artifacts import load_artifact, schema_errors
 from dokimi.novelty import skill_drift_sources
+from dokimi.novelty.skill_drift_checks import check_pypi_wheel
 from dokimi.scorecard.release_sources import EvidenceError
 
 
@@ -369,6 +370,17 @@ def test_pypi_wheel_check_matches_release_and_target_tags(monkeypatch, capsys, c
         assert target["wheel_tags"] == [tag]
     if expected == "supported":
         assert target["verdicts"]["artifact"]["observed"] == files[0][0]
+
+
+@pytest.mark.parametrize("invalid", [{"packagetype": None}, {"packagetype": 42}, {"packagetype": ""}, None, {}])
+@pytest.mark.parametrize("has_wheel", [False, True])
+def test_invalid_pypi_package_type_leaves_wheel_evidence_unverified(invalid, has_wheel):
+    files = [{"filename": "pkg-1.0-py3-none-any.whl", "packagetype": "bdist_wheel", "yanked": False}] if has_wheel else []
+    evidence = {"info": {"name": "pkg", "version": "1.0"}, "urls": [*files, invalid]}
+
+    result = check_pypi_wheel(json.dumps(evidence), "pkg", {"version": "1.0", "wheel_tags": ["py3-none-any"]})
+
+    assert result["status"] == "unverified"
 
 
 def test_capture_help_runs_an_explicit_cli_and_preserves_existing_file(monkeypatch, capsys, tmp_path):

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator
 
 _PROJECT_SEPARATORS = re.compile(r"[-_.]+")
 _WHEEL_TAG = re.compile(r"[a-z0-9_]+(?:\.[a-z0-9_]+)*")
@@ -40,14 +39,20 @@ def _files(text: str, project: str, version: str) -> list | None:
     return None
 
 
-def _available_wheels(files: list) -> Iterator[str]:
+def _available_wheels(files: list) -> list[str]:
+    wheels = []
     for row in files:
-        if row["packagetype"] == "bdist_wheel":
-            filename, yanked = row["filename"], row["yanked"]
-            if not isinstance(filename, str) or not isinstance(yanked, bool):
-                raise ValueError("invalid wheel listing")
-            if not yanked:
-                yield filename
+        kind = row.get("packagetype") if isinstance(row, dict) else None
+        if not isinstance(kind, str) or not kind.strip():
+            raise ValueError("invalid PyPI file type")
+        if kind != "bdist_wheel":
+            continue
+        filename, yanked = row["filename"], row["yanked"]
+        if not isinstance(filename, str) or not isinstance(yanked, bool):
+            raise ValueError("invalid wheel listing")
+        if not yanked:
+            wheels.append(filename)
+    return wheels
 
 
 def _wheel_tags(filename: str) -> tuple[set[str], ...] | None:
