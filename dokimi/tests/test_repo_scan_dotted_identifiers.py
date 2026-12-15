@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from dokimi.repos.l0 import dotted_names
+from dokimi.repos.l0.config import NOT_FOUND, apply_config, parse_config
 from dokimi.repos.l0.core import Scan
 from dokimi.repos.source import WorkTree
 from repo_eval_fixture import cli_parser
@@ -247,3 +248,29 @@ def test_a_separator_that_continues_an_identifier_ends_a_word_of_the_tree(tmp_pa
 def test_a_directory_of_a_dependency_name_that_is_no_package_gives_no_claim(tmp_path, capsys):
     files = {**NUMPY, "numpy/data.txt": "x\n"}
     assert _verdicts(tmp_path, capsys, files, "- `numpy.random.default_rng` draws.\n") == []
+
+
+def _renamed_claim() -> dict:
+    return {"kind": "identifier", "claim": "pkg.old_name", "status": "fail", "why": f"`old_name` {NOT_FOUND}"}
+
+
+def test_apply_config_reads_a_one_shot_files_iterable_as_a_list_does():
+    from_list, from_iterator = [_renamed_claim()], [_renamed_claim()]
+    apply_config(from_list, parse_config(""), ["pkg/__init__.py"])
+    apply_config(from_iterator, parse_config(""), iter(["pkg/__init__.py"]))
+    assert from_iterator == from_list and from_list[0]["status"] == "fail"
+
+
+def test_a_package_that_is_a_link_to_a_directory_keeps_its_dotted_name_a_failure_under_the_default_setting(tmp_path, capsys):
+    (tmp_path / "repo" / "realpkg").mkdir(parents=True)
+    (tmp_path / "repo" / "pkg").symlink_to("realpkg", target_is_directory=True)
+    files = {"realpkg/__init__.py": "def old_name_v2():\n    pass\n", ".dokimi/scan.toml": ""}
+    code, data = _report(tmp_path, capsys, files, "- `pkg.old_name` is called.\n", "--fail-on", "fail")
+    assert [(c["claim"], c["status"]) for c in data["claims"] if c["kind"] == "identifier"] == [("pkg.old_name", "fail")]
+    assert code != 0 and data["scan_config"]["identifiers_demoted"] == 0
+
+
+@pytest.mark.parametrize(("defined", "status"), [("℘_value", "ok"), ("℘_other", "fail")], ids=["defined", "renamed"])
+def test_a_name_that_starts_with_a_non_word_identifier_character_is_one_word_of_the_tree(tmp_path, capsys, defined, status):
+    files = {"pkg/__init__.py": f"def {defined}():\n    pass\n"}
+    assert _verdicts(tmp_path, capsys, files, "- `pkg.℘_value()` reports it.\n") == [(1, "pkg.℘_value", status)]

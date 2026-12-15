@@ -38,10 +38,10 @@ def is_scan_report(text: str) -> bool:
 
 
 def _word_pattern(text: str) -> str:
-    """``\\w+``, widened for a non-ASCII text by the combining marks (categories Mn and Mc) the text holds, which continue an identifier but may be no ``\\w``; a separator such as ``·`` (U+00B7) still ends a word. So ``cafe\\u0301_name`` is one word."""
+    """``\\w+``, widened for a non-ASCII text by the characters it holds that continue an identifier but may be no ``\\w``: the combining marks (categories Mn and Mc) and the starters such as ``℘`` (U+2118); a separator such as ``·`` (U+00B7) still ends a word. So ``cafe\\u0301_name`` is one word."""
     if text.isascii():
         return r"\w+"
-    continuing = {c for c in set(text) if unicodedata.category(c) in ("Mn", "Mc")}
+    continuing = {c for c in set(text) if unicodedata.category(c) in ("Mn", "Mc") or c.isidentifier()}
     return rf"[\w{re.escape(''.join(sorted(continuing)))}]+"
 
 
