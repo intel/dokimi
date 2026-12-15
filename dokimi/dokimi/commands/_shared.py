@@ -110,9 +110,12 @@ def _print_notes(payload: dict) -> None:
             print(f"  {note}")
 
 
+SHOWN_CHANGED = 20  # the changed claims the text report lines and the summary's findings give; the report has them all
+
+
 def _baseline_lines(base: dict | None) -> list[str]:
     """The text of the ``baseline`` block: the fail counts, then the claims added, gone and changed (when the block has them)
-    and one line per changed claim; the added and gone ones are in the report only."""
+    and one line per changed claim, the first ``SHOWN_CHANGED`` and ``... and N more``; the added and gone ones are in the report only."""
     if not base:
         return []
     line = f"  baseline {base['source']}: {base['new']} new fail, {base['known']} known, {base['fixed']} fixed"
@@ -120,7 +123,10 @@ def _baseline_lines(base: dict | None) -> list[str]:
         return [line]
     by = ", ".join(f"{pair}: {n}" for pair, n in (base.get("changed_by") or {}).items())
     line += f"; {base['n_added']} added, {base['n_gone']} gone, {base.get('n_changed', 0)} changed" + (f" ({by})" if by else "")
-    return [line] + [f"    {c['file']}:{c['line']} {c['kind']} {str(c['claim'])[:90]} {c['old']} -> {c['new']}" for c in base.get("changed") or []]
+    changed = base.get("changed") or []
+    lines = [f"    {c['file']}:{c['line']} {c['kind']} {str(c['claim'])[:90]} {c['old']} -> {c['new']}" for c in changed[:SHOWN_CHANGED]]
+    more = [f"    ... and {len(changed) - SHOWN_CHANGED} more (the report has them all)"] if len(changed) > SHOWN_CHANGED else []
+    return [line] + lines + more
 
 
 def _scanned_files_text(payload: dict) -> str:

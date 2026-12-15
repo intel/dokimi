@@ -355,6 +355,23 @@ def _position(entries: list[tuple[int, str]], place: int, default: int) -> int:
     return next((i for i, (p, _) in enumerate(entries) if p == place), default)
 
 
+def _still_ok(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> Counter:
+    """Per key, the claims that resolve now and did not fail at the baseline in their own place: a claim that resolves
+    where the baseline held a failure is that failure fixed, and covers no occurrence the baseline resolved."""
+    before: dict[tuple[str, str, str], list[str]] = {}
+    for c in old:
+        before.setdefault(_key(c), []).append(status_class(str(c.get("status", ""))))
+    out: Counter = Counter()
+    seen: Counter = Counter()
+    for c in claims:
+        key = _key(c)
+        seen[key] += 1
+        classes = before.get(key, [])
+        if status_class(str(c.get("status", ""))) == "ok" and not (seen[key] <= len(classes) and classes[seen[key] - 1] == "fail"):
+            out[key] += 1
+    return out
+
+
 def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -> None:
     """Turn each ``unresolved`` claim whose key the baseline resolved into ``fail_regressed`` (#1857, #1729).
 
@@ -367,9 +384,8 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
     claims = baseline.get("claims") or []
     resolved = [c for c in claims if status_class(str(c.get("status", ""))) == "ok"]
     why = {_key(c): str(c.get("why")) for c in resolved}
-    still_ok = Counter(_key(c) for c in payload["claims"] if status_class(str(c.get("status", ""))) == "ok")
     ok_left = Counter(_key(c) for c in resolved)
-    ok_left.subtract(still_ok)  # an occurrence that still resolves is matched first; only the rest can regress
+    ok_left.subtract(_still_ok(payload["claims"], claims))  # an occurrence that still resolves is matched first; only the rest can regress
     unresolved_left = Counter(_key(c) for c in claims if _turnable(c))  # an exempt duplicate matches only itself
     meant = _meants(claims, lambda c: status_class(str(c.get("status", ""))) == "ok")
     held = _meants(claims, lambda c: c.get("status") == "fail_regressed")
@@ -437,7 +453,7 @@ def _held(match: str, files: set[str], dirs: set[str], is_link: Callable[[str], 
 
 
 def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[str], left: Counter,
-           is_link: Callable[[str], bool]) -> None:
+           is_link: Callable[[str], bool], held_dirs: Iterable[str] = ()) -> None:
     """Turn each claim that resolves now into ``fail_regressed`` when the file it meant at the baseline is gone (#1884, #1914).
 
     The baseline's claim of the same key (the n-th one, as the claims are in order) names the file in its ``match``; when
@@ -446,7 +462,7 @@ def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[st
     known (``left``: the baseline's failures not failed now). A baseline without ``match`` turns nothing. Every occurrence of
     a key counts in both reports, whatever its status, so the n-th claim is paired with the n-th claim of the baseline."""
     tracked = set(files)
-    dirs = {str(p) for f in tracked for p in PurePosixPath(f).parents}
+    dirs = {str(p) for f in tracked for p in PurePosixPath(f).parents} | set(held_dirs)
     olds: dict[tuple[str, str, str], list[tuple[str | None, bool]]] = {}
     for c in baseline.get("claims") or []:
         status = str(c.get("status", ""))
@@ -472,12 +488,14 @@ def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[st
 
 
 def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: str,
-                   files: Iterable[str] | None = None, is_link: Callable[[str], bool] = lambda _path: False) -> dict[str, Any]:
+                   files: Iterable[str] | None = None, is_link: Callable[[str], bool] = lambda _path: False,
+                   held_dirs: Iterable[str] = ()) -> dict[str, Any]:
     """Mark each ``fail`` claim the baseline report also fails ``baselined``; the ``baseline`` block of the report.
 
     A claim the baseline resolved and that is ``unresolved`` now becomes the new failure ``fail_regressed``, and the
     counts of the report follow. With the head's ``files``, so does one whose ``match`` at the baseline left the tree
-    while it resolves to another file now; ``is_link`` says whether a tracked path is a symlink, the only kind of file a path below it can be held by."""
+    while it resolves to another file now; ``is_link`` says whether a tracked path is a symlink, the only kind of file a path below it can be held by,
+    and ``held_dirs`` are the directories the scan counts as present that hold no tracked file (a submodule's)."""
     old = Counter(_key(c) for c in baseline.get("claims") or [] if str(c.get("status", "")).startswith("fail"))
     now_fail = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     left = Counter(old)  # a key the baseline holds n times covers n claims; the rest are new
@@ -487,7 +505,7 @@ def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: st
             left[_key(claim)] -= 1
     _regress(payload, baseline, left)
     if files is not None:
-        _moved(payload, baseline, files, left, is_link)
+        _moved(payload, baseline, files, left, is_link, held_dirs)
     failing = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     block = {"source": source, "known": sum(c["baselined"] for c in failing),
              "new": sum(not c["baselined"] for c in failing), "fixed": sum(left.values()),

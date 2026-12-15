@@ -196,6 +196,13 @@ def tree_link(tree) -> Callable[[str], bool]:
     return is_link
 
 
+def tree_dirs(tree) -> set[str]:
+    """The directories the scan counts as present: those of the tracked files and the submodules a checkout holds."""
+    from dokimi.repos.l0.core import Scan
+
+    return Scan(tree, frozenset()).dir_set
+
+
 def _listed(tree, listed: set[str], path: str) -> str | None:
     """``path`` as the tree lists it: an import through a linked directory (``@lnk/x.md``) is the file it reaches."""
     from dokimi.repos import SourceError
@@ -378,12 +385,22 @@ def _claim_finding(claim: dict, severity: str) -> dict:
     return finding(severity, str(claim.get("status")), message, str(claim.get("file")), line)
 
 
-def _changed_findings(base: object, by_file: dict[str, list[dict]]) -> None:
-    """Add to ``by_file`` an `info` finding `baseline-changed` (`<kind>: `<claim>`: <old> -> <new>`, at its line) for each claim
-    the `baseline` block lists as changed, besides the finding its own status may give it."""
-    from dokimi.cli_output import finding
+def _has_finding(status: str) -> bool:
+    """Whether a claim of this status is a finding of its own in the summary: a failure, or an `unresolved*` but `unresolved_ignored`."""
+    cls = status.split("_", 1)[0]
+    return cls == "fail" or (cls == "unresolved" and status != "unresolved_ignored")
 
-    for c in (base.get("changed") if isinstance(base, dict) else None) or []:
+
+def _changed_findings(base: object, by_file: dict[str, list[dict]]) -> None:
+    """Add to ``by_file`` an `info` finding `baseline-changed` (`<kind>: `<claim>`: <old> -> <new>`, at its line) for the first
+    ``SHOWN_CHANGED`` claims the `baseline` block lists as changed, leaving out one whose status gives it a finding already
+    (a `fail*` or an `unresolved*` other than `unresolved_ignored`)."""
+    from dokimi.cli_output import finding
+    from dokimi.commands._shared import SHOWN_CHANGED
+
+    own = [c for c in (base.get("changed") if isinstance(base, dict) else None) or []
+           if not _has_finding(str(c.get("new")))]
+    for c in own[:SHOWN_CHANGED]:
         line = c.get("line") if type(c.get("line")) is int and c["line"] >= 1 else None
         message = f"{c.get('kind')}: `{str(c.get('claim'))[:80]}`: {c.get('old')} -> {c.get('new')} since the baseline"
         by_file.setdefault(str(c.get("file")), []).append(finding("info", "baseline-changed", message, str(c.get("file")), line))
@@ -457,7 +474,8 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
 
     A claim whose status class is `unresolved` (`unresolved`, `unresolved_identifier`, ...) other than `unresolved_ignored`
     is an `info` finding, so the summary and the annotations name it; no verdict follows from either.
-    With `--baseline`, each claim the `baseline` block lists as changed is also an `info` finding `baseline-changed` at its line.
+    With `--baseline`, a claim the `baseline` block lists as changed that has no finding by its status is an `info` finding
+    `baseline-changed` at its line, the first 20 of them.
     """
     from dokimi.cli_output import finding
     from dokimi.commands._shared import unscanned_note

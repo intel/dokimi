@@ -136,7 +136,7 @@ def _read_static(path: str) -> Any:
 def cmd_repo_scan(args: argparse.Namespace) -> None:
     """L0: check every mechanically checkable claim in the guidance against the same tree."""
     from dokimi.commands.repo_scan import (grading_inputs, read_baseline, refuse_run_files, scan_artifacts,
-                                           scan_failed, scan_into, scan_subjects, scan_written, tree_link)
+                                           scan_failed, scan_into, scan_subjects, scan_written, tree_dirs, tree_link)
     from dokimi.repos.l0.config import apply_baseline
     from dokimi.artifacts import save_artifact, stamp
     from dokimi.repos.l0 import scan_repo
@@ -155,7 +155,7 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
         payload = scan_repo(tree, manifest, static, typecheck=check, also=loaded, not_counted=not_counted,
                             manifest_files=manifest_files)
         if base is not None:  # before --out is written: the report holds the annotations, --out may be the baseline
-            apply_baseline(payload, *base, files=tree.files(), is_link=tree_link(tree))
+            apply_baseline(payload, *base, files=tree.files(), is_link=tree_link(tree), held_dirs=tree_dirs(tree))
         return payload
 
     try:

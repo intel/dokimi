@@ -13,6 +13,7 @@ from pathlib import Path
 
 from dokimi.cli import build_parser
 from dokimi.commands._shared import _baseline_lines
+from dokimi.commands.repo_scan import _changed_findings
 from dokimi.repos.l0.config import claim_drift
 
 MANIFEST = "schema: repo_manifest.v1\nid: baseline-repro\nsource: {url: https://github.com/example/baseline-repro}\nguidance:\n  instructions: all\n"
@@ -130,13 +131,41 @@ def test_a_claim_the_baseline_rules_turned_fail_regressed_is_changed_from_its_st
     assert [c["claim"] for c in block["changed"]] == ["config.yml"]
 
 
-def test_report_summary_findings_name_each_changed_claim_at_its_line(tmp_path, capsys):
-    _, data, out = _head(tmp_path, capsys, _reopen_and_add)
+def test_report_summary_findings_name_a_changed_claim_that_has_none_of_its_own_at_its_line(tmp_path, capsys):
+    root, base = _write(tmp_path / "r", {**BASE, "AGENTS.md": "# Notes\n\n- Build with `ci/build.py`, `ci/test.py`.\n"}), tmp_path / "base.json"
+    (root / "ci/test.py").unlink()
+    _run(capsys, root, "--out", str(base))
+    (root / "ci/test.py").write_text("", encoding="utf-8")
+    _, out = _run(capsys, root, "--baseline", str(base))
     subjects = {s["subject"]: s["findings"] for s in json.loads(out)["subjects"]}
     changed = [f for f in subjects["AGENTS.md"] if f["code"] == "baseline-changed"]
-    assert len(changed) == 1 and changed[0]["level"] == "info" and changed[0]["line"] == 4
-    assert changed[0]["message"] == "path: `.asv/`: unresolved_ignored -> unresolved since the baseline"
+    assert len(changed) == 1 and changed[0]["level"] == "info" and changed[0]["line"] == 3
+    assert changed[0]["message"] == "path: `ci/test.py`: fail -> ok since the baseline"
     assert not any(f["code"] == "baseline-changed" for f in subjects.get("CLAUDE.md", []))
+
+
+def test_a_changed_claim_with_a_finding_of_its_own_gets_no_second_one(tmp_path, capsys):
+    _, _, out = _head(tmp_path, capsys, _reopen_and_add)
+    subjects = {s["subject"]: s["findings"] for s in json.loads(out)["subjects"]}
+    assert [f["code"] for f in subjects["AGENTS.md"]] == ["unresolved"]
+
+
+def _changed(n: int) -> list[dict]:
+    return [{"file": "AGENTS.md", "line": i + 1, "kind": "path", "claim": f"f{i}", "old": "unresolved", "new": "ok"} for i in range(n)]
+
+
+def test_the_findings_of_changed_claims_are_the_first_twenty():
+    by_file: dict[str, list[dict]] = {}
+    _changed_findings({"changed": _changed(25)}, by_file)
+    assert [f["line"] for f in by_file["AGENTS.md"]] == list(range(1, 21))
+
+
+def test_the_text_lines_of_changed_claims_are_the_first_twenty_and_a_count_of_the_rest():
+    base = {"source": "b.json", "known": 0, "new": 0, "fixed": 0, "n_added": 0, "n_gone": 0, "n_changed": 25, "changed": _changed(25)}
+    lines = _baseline_lines(base)
+    assert len(lines) == 1 + 20 + 1 and lines[1].startswith("    AGENTS.md:1 ") and lines[20].startswith("    AGENTS.md:20 ")
+    assert lines[-1] == "    ... and 5 more (the report has them all)"
+    assert len(_baseline_lines({**base, "changed": _changed(20)})) == 1 + 20
 
 
 def test_a_block_written_before_the_lists_prints_the_fail_counts_only():

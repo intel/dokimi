@@ -9,6 +9,8 @@ Contract: repo-evaluation-contract.md, "`--baseline FILE` reads an earlier repor
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -410,3 +412,32 @@ def test_an_unresolved_claim_with_no_baseline_claim_of_its_reading_at_its_place_
     base = {"claims": [_claim("fail", "w"), _claim("ok", "w", match="c/run.py"), _claim("ok", "w", match="d/run.py")]}
     apply_baseline(resolved, base, "base.json", files=["z/run.py"])
     assert (resolved["claims"][0]["status"], resolved["claims"][0]["match"]) == ("fail_regressed", "c/run.py")
+
+
+def test_a_held_failure_resolving_again_does_not_cover_the_resolved_claim_of_another_occurrence_that_stopped():
+    base = {"claims": [_claim("fail_regressed", "w", match="left/run.py"), _claim("ok", "w", match="right/run.py")]}
+    payload = _payload(_claim("ok", "w", match="left/run.py"), _claim("unresolved", "no such file"))
+    block = apply_baseline(payload, base, "base.json", files=["left/run.py"])
+    assert [(c["status"], c.get("match")) for c in payload["claims"]] == [("ok", "left/run.py"), ("fail_regressed", "right/run.py")]
+    assert (block["known"], block["new"], block["fixed"]) == (0, 1, 1)
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_a_directory_holding_only_a_submodule_is_held_at_the_head_as_in_its_own_report(tmp_path, capsys):
+    root = tmp_path / "r"
+    _write(root, {".github/dokimi/repo.yaml": PLAIN, "AGENTS.md": "See `third_party/`.\n", ".gitmodules": '[submodule "m"]\n\tpath = third_party/mod\n\turl = https://example.invalid/m.git\n'})
+    git = ["git", "-C", str(root)]
+    for args in (["init", "-q"], ["add", "-A"], ["update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},third_party/mod"],
+                 ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "g"]):
+        subprocess.run([*git, *args], check=True, capture_output=True)
+    base = tmp_path / "before.json"
+    assert _by_claim(_scan(capsys, Path(f"{root}@HEAD"), "--out", str(base))[1])["third_party/"]["match"] == "third_party"
+    code, data = _scan(capsys, Path(f"{root}@HEAD"), "--fail-on", "fail", "--baseline", str(base))
+    assert code == 0 and _by_claim(data)["third_party/"]["status"] == "ok" and data["baseline"]["new"] == 0
+
+
+def test_a_submodule_directory_listed_as_held_is_not_a_missing_match():
+    payload = _payload(_claim("ok", "w", match="z/a.py"))
+    base = {"claims": [_claim("ok", "w", match="third_party")]}
+    apply_baseline(payload, base, "base.json", files=["z/a.py"], held_dirs={"third_party"})
+    assert payload["claims"][0]["status"] == "ok"
