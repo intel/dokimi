@@ -24,14 +24,32 @@ from dokimi.files import InputError, read_json_input
 from dokimi.repos.l0.settings_note import settings_summary
 
 
+def open_listed(source: RepoSource, cache_dir):
+    """``open_source``, with a working tree listed once: one git cannot list (no git on PATH, #1953) is a usage error (2)
+    for the commands that open the source inside their own run-error handler, not a failed run (1)."""
+    from dokimi.repos import WorkTree, open_source
+    from dokimi.repos.source import SourceArgumentError
+
+    tree = open_source(source, cache_dir)
+    if isinstance(tree, WorkTree):
+        try:
+            tree.files()
+        except SourceArgumentError as exc:
+            raise InputError(str(exc)) from exc
+    return tree
+
+
 def _open_tree(source: RepoSource, args: argparse.Namespace):
     """The source's tree, cloned into ``--cache-dir`` when remote: a bad ``--cache-dir`` or a pinned local path that is not the repository root is a usage error (2); a clone, fetch or pin resolution failure is 1."""
-    from dokimi.repos import SourceError, open_source
+    from dokimi.repos import SourceError, WorkTree, open_source
     from dokimi.repos.source import SourceArgumentError
 
     cache_dir = cache_dir_from_args(args)  # before the handlers below: InputError is a ValueError
     try:
-        return open_source(source, cache_dir)
+        tree = open_source(source, cache_dir)
+        if isinstance(tree, WorkTree):
+            tree.files()  # a working tree git cannot list (no git on PATH, #1953) is refused here, for every command
+        return tree
     except SourceArgumentError as exc:
         raise InputError(str(exc)) from exc
     except (SourceError, OSError, ValueError) as exc:  # a cache dir that cannot be made, or git output that is not UTF-8
@@ -123,8 +141,10 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     from dokimi.artifacts import save_artifact, stamp
     from dokimi.repos.l0 import scan_repo
     from dokimi.repos.l0.typecheck import TypecheckError
+    from dokimi.repos.worktree_head import head_of
 
     _, tree = source_tree(args)
+    head_of(tree)  # read now, before --out-dir writes into the tree: the report names the tree as it was opened (§8)
     manifest = _manifest_or_exit(tree, args, guidance_default=True, also_usage=(OSError,))
     static = _read_static(args.static) if args.static else None
     check = typecheck_or_exit(args)
@@ -166,7 +186,10 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
                              verdict=passed,
                              subjects=scan_subjects(payload, manifest_files, tree.files(), verdict=passed, gate=gate),
                              summary={"claims": dict(payload["counts"]), "files": len(payload["files"]),
+                                      **({"also_scan_files": len(payload["also_scan_files"])}
+                                         if payload.get("also_scan_files") else {}),
                                       "adapters": ", ".join(payload.get("adapters") or []) or "none",
+                                      **_head_summary(payload["repo"]),
                                       **settings_summary(payload.get("scan_config"))},
                              artifacts=scan_artifacts(args, saved))
     else:
@@ -174,6 +197,14 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     scan_gate(payload, gate)  # runs first: an invalid --static still gets the incomplete reason
     if static_errors:
         sys.exit(EXIT_FAILURE)
+
+
+def _head_summary(repo: dict[str, Any]) -> dict[str, str]:
+    """The ``head`` of a scan's summary row: the short commit of a working tree, ``+dirty`` when it had changes; none when unknown (§8)."""
+    head = repo.get("head")
+    if not head:
+        return {}
+    return {"head": head[:12] + ("+dirty" if repo.get("dirty") else "")}
 
 
 def _print_structure(section: dict[str, Any] | None) -> None:

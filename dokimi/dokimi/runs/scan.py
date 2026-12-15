@@ -19,7 +19,7 @@ import os
 import re
 import stat
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Mapping
@@ -119,6 +119,13 @@ class Artifact:
     mtime: float
     #: What was read, by :func:`identity`; ``runs rm``/``gc`` remove the path only while it holds that.
     identity: tuple[int, int, int, int] | None = field(default=None, compare=False)
+    #: For an input kind with no ``run_id``: the run whose own ``run.json`` lists it (:func:`scan`).
+    listed_by: str | None = field(default=None, compare=False)
+
+    @property
+    def run(self) -> str | None:
+        """The run the artifact is in: its ``run_id``, else the run whose ``run.json`` lists it."""
+        return self.run_id or self.listed_by
 
     @property
     def kind(self) -> str:
@@ -345,27 +352,45 @@ def scan(root: Path) -> ScanResult:
                              and not (base == root and (d == BASELINE_POINTERS or IMPORT_STAGING.fullmatch(d))))
         for name in sorted(filenames):
             _scan_file(result, base / name, real_root)
-    result.artifacts = newest_first(result.artifacts)
+    result.artifacts = newest_first(adopt_listed(root, result.artifacts))
     result.skipped = +result.skipped  # drop the zero counts
     return result
 
 
+def adopt_listed(root: Path, artifacts: list[Artifact]) -> list[Artifact]:
+    """``artifacts`` with each one of an input kind (``questions``: :data:`dokimi.artifacts.INPUT_KINDS`) that the
+    ``run.json`` of its directory lists marked ``listed_by`` that run: it carries no ``run_id``, so only that record
+    puts it in the run (docs/run-directories.md, `eval questions`). A run.json that cannot be read or is not a run
+    record marks none."""
+    listed: dict[tuple[Path, str], str] = {}
+    for record in artifacts:
+        if record.kind != "run" or record.path.name != "run.json" or record.run_id is None:
+            continue
+        try:
+            entries = json.loads((root / record.path).read_text(encoding="utf-8"))["artifacts"]
+            listed.update({(record.path.parent / e["path"], e["kind"]): record.run_id
+                           for e in entries if e["kind"] in INPUT_KINDS})
+        except (OSError, ValueError, RecursionError, KeyError, TypeError):  # the scan reports the record's problem
+            continue
+    return [replace(a, listed_by=listed.get((a.path, a.kind))) if a.run_id is None else a for a in artifacts]
+
+
 def by_run(artifacts: list[Artifact]) -> list[list[Artifact]]:
-    """``artifacts`` in groups, one per ``run_id``, in their order (newest first from :func:`scan`).
+    """``artifacts`` in groups, one per run (:attr:`Artifact.run`), in their order (newest first from :func:`scan`).
 
     A group stands where its first artifact stood, so the runs are newest first too, and keeps
-    the order of its artifacts. An artifact with no ``run_id`` is a group of its own.
+    the order of its artifacts. An artifact in no run is a group of its own.
     """
     groups: list[list[Artifact]] = []
     runs: dict[str, list[Artifact]] = {}
     for artifact in artifacts:
-        if artifact.run_id is None:
+        if artifact.run is None:
             groups.append([artifact])
             continue
-        if artifact.run_id not in runs:
-            runs[artifact.run_id] = []
-            groups.append(runs[artifact.run_id])
-        runs[artifact.run_id].append(artifact)
+        if artifact.run not in runs:
+            runs[artifact.run] = []
+            groups.append(runs[artifact.run])
+        runs[artifact.run].append(artifact)
     return groups
 
 

@@ -134,9 +134,12 @@ def test_a_bare_java_name_is_still_looked_up_on_path(tmp_path):
     ("Error: Temporal property InvocationEnds was violated.", 12, "no_fairness", "error rc=12", 1),
     ("Error: Invariant First is violated.\nError: Invariant Second is violated.", 12, "mut_no_cancel_guard",
      "violation Second", 1),  # the last violation named wins; this cfg expects CancelContract, so the run fails
+    ("Error: Temporal properties were violated.", 13, "no_fairness", "violation InvocationEnds", 0),
+    ("Error: Invariant CancelContract is violated.", 13, "no_fairness", "error rc=13", 1),
 ], ids=["pass-then-failure", "invariant-then-failure", "temporal-then-failure", "invariant-12", "temporal-13",
         "pass-line-with-status-12", "completion-line-missing-status-0", "invariant-13-is-error",
-        "temporal-12-is-error", "last-named-violation"])
+        "temporal-12-is-error", "last-named-violation", "unnamed-temporal-13-lone-property",
+        "invariant-13-with-a-property-is-error"])
 def test_a_verdict_in_the_log_counts_only_with_the_status_tlc_gives_it(tmp_path, out, rc, cfg, got, exit_code):
     java = tmp_path / "fake-java"
     java.write_text(FAKE_TLC_STATUS, encoding="utf-8")
@@ -149,6 +152,29 @@ def test_a_verdict_in_the_log_counts_only_with_the_status_tlc_gives_it(tmp_path,
     row = (tmp_path / "out" / "summary.tsv").read_text(encoding="utf-8").splitlines()[1].split("\t")
     assert row[2] == got, res.stdout + res.stderr
     assert res.returncode == exit_code, res.stdout + res.stderr
+
+
+@pytest.mark.parametrize("tail", [
+    "PROPERTY InvocationEnds\nPROPERTY Other\n",
+    "PROPERTY InvocationEnds\nINVARIANT CancelContract\n",
+    "PROPERTIES InvocationEnds Other\n",
+], ids=["two-properties", "property-not-last", "properties-list"])
+def test_an_unnamed_temporal_violation_is_an_error_unless_one_final_property_names_it(tmp_path, tail):
+    # TLC 1.7.4 may print no property name; any cfg where the name is not a lone final PROPERTY is a tool error
+    java = tmp_path / "fake-java"
+    java.write_text(FAKE_TLC_STATUS, encoding="utf-8")
+    java.chmod(0o755)
+    (tmp_path / "tla2tools.jar").write_text("", encoding="utf-8")
+    base = FIXED.with_name("no_fairness.cfg").read_text(encoding="utf-8").replace("PROPERTY InvocationEnds\n", "")
+    assert "PROPERTY" not in base
+    cfg = tmp_path / "no_fairness.cfg"
+    cfg.write_text(base + tail, encoding="utf-8")
+    env = {**os.environ, "TLA2TOOLS_JAR": str(tmp_path / "tla2tools.jar"), "OUT": str(tmp_path / "out"),
+           "JAVA": str(java), "FAKE_TLC_OUT": "Error: Temporal properties were violated.", "FAKE_TLC_RC": "13"}
+    res = subprocess.run(["bash", str(RUN), str(cfg)], env=env, capture_output=True, text=True, check=False)
+    row = (tmp_path / "out" / "summary.tsv").read_text(encoding="utf-8").splitlines()[1].split("\t")
+    assert row[2] == "error rc=13", res.stdout + res.stderr
+    assert res.returncode == 1, res.stdout + res.stderr
 
 
 FAKE_TLC_BY_CFG = f"""#!{sys.executable} -I

@@ -6,13 +6,16 @@
 from __future__ import annotations
 
 import json
+import random
 import re
 from pathlib import Path
+from statistics import fmean
 
 import pytest
 
 from dokimi import llm
 from dokimi.cli import build_parser
+from dokimi.eval.stats import percentile_bounds
 from dokimi.metrics.usage import UsageRecord
 from dokimi.novelty import cost as novelty_cost
 from dokimi.novelty.client import LLMClient
@@ -219,6 +222,43 @@ def test_the_interval_is_reproducible_under_one_seed():
     base = [_row(f"q{i}", correct=i % 3 != 0) for i in range(9)]
     arm = [_row(f"q{i}", correct=i % 2 == 0) for i in range(9)]
     assert paired_delta(base, arm, seed=5) == paired_delta(base, arm, seed=5)
+
+
+def _seeded_rows(seed, queries=8, repeats=3):
+    rng = random.Random(seed)
+    base = [{"query": f"q{i}", "correct": rng.random() < 0.7} for i in range(queries) for _ in range(repeats)]
+    arm = [{"query": f"q{i}", "correct": rng.random() < 0.5} for i in range(queries) for _ in range(repeats)]
+    return base, arm
+
+
+def _rebuilt_draws(base, arm, resamples):
+    rates = {}
+    for name, rows in (("base", base), ("arm", arm)):
+        tally = {}
+        for row in rows:
+            tally.setdefault(row["query"], []).append(row["correct"])
+        rates[name] = {q: sum(v) / len(v) for q, v in tally.items()}
+    per_query = [rates["arm"][q] - rates["base"][q] for q in sorted(rates["base"])]
+    rng = random.Random(0)
+    return sorted(fmean(per_query[rng.randrange(len(per_query))] for _ in per_query)
+                  for _ in range(resamples))
+
+
+def test_the_interval_ends_are_symmetric_order_statistics_of_the_draws():
+    base, arm = _seeded_rows(69)
+    draws = _rebuilt_draws(base, arm, 2000)
+    result = paired_delta(base, arm)
+    assert (result["ci_low"], result["ci_high"]) == tuple(round(v, 4) for v in percentile_bounds(draws, 0.95))
+    assert result["ci_low"] == round(draws[50], 4)
+    assert result["ci_high"] == round(draws[1949], 4)
+    assert result["ci_high"] != round(draws[1950], 4)
+
+
+def test_a_small_resample_count_keeps_both_ends_inside_the_draws():
+    base, arm = _seeded_rows(69)
+    draws = _rebuilt_draws(base, arm, 10)
+    result = paired_delta(base, arm, resamples=10)
+    assert (result["ci_low"], result["ci_high"]) == (round(draws[0], 4), round(draws[9], 4))
 
 
 # --- the run, with a mocked selector -----------------------------------------------------------
