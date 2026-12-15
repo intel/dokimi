@@ -226,9 +226,11 @@ def _count(value: Any) -> int:
     """A token count of the reply's ``usage``: 0 when it is missing or does not parse as a whole number of 0 or more."""
     if isinstance(value, bool):  # a flag, not a count: int(True) would be 1
         return 0
+    if isinstance(value, float) and not value.is_integer():  # int(3.5) would be 3; NaN and infinities too
+        return 0
     try:
-        count = int(value or 0)
-    except (TypeError, ValueError, OverflowError):  # "n/a", NaN, an infinity
+        count = int(value)
+    except (TypeError, ValueError, OverflowError):  # None, "n/a", a list
         return 0
     return max(count, 0)
 

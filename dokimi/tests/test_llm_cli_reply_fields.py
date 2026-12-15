@@ -34,7 +34,7 @@ def answers(monkeypatch, tmp_path):
 @pytest.mark.parametrize("bad", [
     pytest.param("n/a", id="text"), pytest.param(float("nan"), id="nan"),
     pytest.param(float("inf"), id="inf"), pytest.param(-5, id="negative"), pytest.param([3], id="list"),
-    pytest.param(True, id="true"),
+    pytest.param(True, id="true"), pytest.param(3.5, id="fraction"), pytest.param(None, id="null"),
 ])
 def test_a_token_count_that_does_not_parse_counts_as_0_and_the_reply_is_kept(answers, bad):
     answers.append(reply(_ok(usage={"input_tokens": bad, "cache_creation_input_tokens": bad,
@@ -42,6 +42,13 @@ def test_a_token_count_that_does_not_parse_counts_as_0_and_the_reply_is_kept(ans
     out = llm_cli.call("claude-cli", model="sonnet", prompt="p")
     assert out.text == "PONG"
     assert (out.usage.prompt_tokens, out.usage.completion_tokens, out.usage.cache_read_tokens) == (0, 0, 0)
+    assert (out.usage.cache_write_tokens, out.usage.total_tokens) == (0, 0)
+
+
+def test_a_token_count_that_is_a_whole_number_in_float_form_is_kept(answers):
+    answers.append(reply(_ok(usage={"input_tokens": 2.0, "output_tokens": 3.0})))
+    out = llm_cli.call("claude-cli", model="sonnet", prompt="p")
+    assert (out.usage.prompt_tokens, out.usage.completion_tokens, out.usage.total_tokens) == (2, 3, 5)
 
 
 def test_a_usage_that_is_not_an_object_gives_no_tokens(answers):
