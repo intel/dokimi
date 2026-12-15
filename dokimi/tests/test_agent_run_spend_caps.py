@@ -259,6 +259,31 @@ def test_a_cap_that_is_not_positive_is_a_usage_error(tmp_path, monkeypatch, flag
     assert stop.value.code == 2 and not (tmp_path / "runs").exists()
 
 
+@pytest.mark.parametrize(("harness", "code", "metrics"), [
+    ("terminal-bench:claude-code", 124, {"timed_out": True}),
+    ("docker-claude", 1, {"solver_timeout": "killed after 60s, no result event"}),
+    ("docker-claude", 124, {}),
+])
+def test_a_timed_out_container_session_with_no_usage_stops_a_max_usd_run(tmp_path, harness, code, metrics):
+    from dokimi.agent_run.container import container_evidence
+    from dokimi.commands.agent_run import _spend_stop
+    from dokimi.harnesses.models import HarnessResult
+
+    row = container_evidence(HarnessResult(harness, "task", [], code, 12, None, False, metrics=metrics), tmp_path, tmp_path, [])
+    assert row["agent_timeout"] is True and row["cost_usd"] is None and not row["model_activity"]
+    assert _spend_stop(5.0, None)([row])[0] == "no_price"
+
+
+def test_a_container_session_that_did_not_time_out_and_made_no_call_does_not_stop_a_max_usd_run(tmp_path):
+    from dokimi.agent_run.container import container_evidence
+    from dokimi.commands.agent_run import _spend_stop
+    from dokimi.harnesses.models import HarnessResult
+
+    row = container_evidence(HarnessResult("terminal-bench:claude-code", "task", [], 1, 1, None, False), tmp_path, tmp_path, [])
+    assert row["agent_timeout"] is False
+    assert _spend_stop(5.0, None)([row]) is None
+
+
 def test_a_stopped_run_is_not_a_finished_one_for_the_loaders(tmp_path, monkeypatch, capsys):
     _, _, out = _agent_run(monkeypatch, capsys, tmp_path, Agents(), "--max-calls", "1")
     with pytest.raises(InputError, match="partial agent_run artifact"):

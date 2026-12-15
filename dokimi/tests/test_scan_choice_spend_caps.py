@@ -176,6 +176,33 @@ def test_a_timed_out_attempt_is_an_unpriced_call_that_stops_a_max_usd_scan(fake_
     assert (spend.calls, spend.unpriced_calls) == (1, 1)
 
 
+def test_a_billed_reply_without_choices_is_counted_in_the_shared_spend(priced_calls):
+    from types import SimpleNamespace
+
+    from dokimi.llm import Reply
+
+    fake_llm = priced_calls
+    fake_llm.push(Reply(text=None, usage=fake_llm.usage, response=SimpleNamespace(choices=[])))  # billed, then LLM.complete raises
+    key = {"product": "Example Toolkit", "questions": [{"id": "q", "phrasings": ["How?", "Why?"], "answer": "wheel"}]}
+    scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["training"], 1, {}, {}, 1, {}, max_usd=0.5)
+    data, spend = scan.run_with_spend()
+    assert len(fake_llm.requests) == 2  # the empty reply, then the second answer: $0.80 is past the cap, so its judge is refused
+    assert (spend.calls, spend.spent_usd) == (2, 0.8) and data["answers"][0]["status"] == "INCONCLUSIVE"
+    assert data["partial"]["reason"] == "spend_cap"  # unrecorded, the first reply left $0.40 spent and the judge went on
+
+
+def test_answers_done_counts_the_answers_kept_not_the_rows_a_cap_did_not_stop(fake_llm, monkeypatch):
+    monkeypatch.delenv("WEB_KEY", raising=False)
+    fake_llm.respond = _reply
+    key = {"product": "Example Toolkit", "questions": [{"id": "q", "phrasings": ["How?"], "answer": "wheel"}]}
+    scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["web", "training"], 1,
+                {"openai": "https://example.org/responses"}, {"openai": "WEB_KEY"}, 1, {}, max_calls=1)
+    data, _ = scan.run_with_spend()
+    assert [row["status"] for row in data["answers"]] == ["INCONCLUSIVE", "INCONCLUSIVE"]
+    assert [("answer" in row) for row in data["answers"]] == [False, True]  # no web credential: nothing was asked
+    assert (data["partial"]["answers_done"], data["partial"]["answers_planned"]) == (1, 2)
+
+
 @pytest.mark.parametrize(("max_calls", "done", "graded"), [(16, 8, 8), (19, 10, 9)])  # NOT RUN rows; one ungraded row
 def test_a_stop_after_more_than_seventy_percent_is_still_no_choice_value(fake_llm, max_calls, done, graded):
     fake_llm.respond = _reply

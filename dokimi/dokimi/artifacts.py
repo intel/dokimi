@@ -489,7 +489,7 @@ def load_artifact(kind: str, path: Path | str, *, validate: bool = True) -> dict
     Every failure is an :class:`~dokimi.files.InputError` naming ``path``: a file that is
     missing, unreadable, not UTF-8 or JSON, not a JSON object, or that fails the schema, and
     the partial file of an unfinished novelty or arms run, and a ``choice_scan`` or ``agent_run`` with a
-    ``partial`` block (a spend cap stopped it).
+    ``partial`` block (a ``--max-usd`` or ``--max-calls`` limit stopped it).
     """
     data = read_json_input(path)
     if not isinstance(data, dict):
@@ -504,7 +504,7 @@ def load_artifact(kind: str, path: Path | str, *, validate: bool = True) -> dict
                              "Rerun with a higher --max-calls, or without the cap" if reason == "call_cap" else
                              "Rerun with a higher --max-usd, or without the cap"))
     if kind in ("choice_scan", "agent_run") and isinstance(data.get("partial"), dict):
-        raise InputError(f"{path} is a partial {kind} artifact: a spend cap stopped the run before it finished, so "
+        raise InputError(f"{path} is a partial {kind} artifact: a --max-usd or --max-calls limit stopped the run before it finished, so "
                          "it is not a complete measurement. Rerun with a higher --max-usd or --max-calls, or without the cap")
     if kind == "arms":
         from dokimi.records import partial_refusal

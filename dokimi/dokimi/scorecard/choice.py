@@ -24,10 +24,10 @@ from dokimi.spend import Spend, SpendCap, SpendCapReached
 
 from .web import WebAnswer, public_url, responses_search
 
-#: The reason of an answer a spend cap left unmade (a NOT RUN row, so the scan reads as incomplete).
-STOPPED_REASON = "the run stopped at its spend cap before this answer"
-#: The reason of an answer that came back but the cap stopped before it was graded (an INCONCLUSIVE row that keeps it).
-UNGRADED_REASON = "the run stopped at its spend cap before this answer was graded"
+#: The reason of an answer a --max-usd or --max-calls stop left unmade (a NOT RUN row, so the scan reads as incomplete).
+STOPPED_REASON = "the run stopped at its limit before this answer"
+#: The reason of an answer that came back but the stop came before it was graded (an INCONCLUSIVE row that keeps it).
+UNGRADED_REASON = "the run stopped at its limit before this answer was graded"
 _CAP_REASONS = (STOPPED_REASON, UNGRADED_REASON)
 ANSWER_REPLY_TOKENS = 400  # assumed length of an answer in the --max-usd estimate
 WEIGHTS = {"recall": 30, "rank": 20, "current": 30, "no_retired": 20}
@@ -51,12 +51,16 @@ class _MeteredClient(LLMClient):
     """
 
     def _reserving_adapter(self, request):
+        assert self.cap is not None  # a Scan builds every client with its shared cap
         try:
-            return super()._reserving_adapter(request)
+            reply = super()._reserving_adapter(request)
         except Exception:
-            assert self.cap is not None  # a Scan builds every client with its shared cap
             self.cap.record(None, self.model)  # raises SpendCapReached(no_price) under --max-usd
             raise
+        if reply.response is not None and not getattr(reply.response, "choices", None):
+            # A billed response with no choices: LLM.complete raises on it, so ``text`` never records it.
+            self.cap.record(reply.usage, self.model, reserved=False)
+        return reply
 
 
 @dataclass(frozen=True)
@@ -182,7 +186,7 @@ class Scan:
         if sources:
             data["owner_sources"] = sources
         if stop is not None:
-            made = sum(1 for row in rows if row.get("reason") != STOPPED_REASON)
+            made = sum(1 for row in rows if "answer" in row)  # a row that kept an answer; NOT RUN and failed rows have none
             data["partial"] = {"reason": stop.reason, "message": str(stop),
                                "answers_done": made, "answers_planned": len(rows)}
         return data, web_spend + usage
