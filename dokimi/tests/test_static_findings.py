@@ -127,6 +127,14 @@ def test_the_class_alone_does_not_link_a_group_its_token_must_be_in_the_evidence
     assert net["arms"][0]["linked"] == 10 and net["state"] == "confirmed"
 
 
+@pytest.mark.parametrize("name", ["hostnet", "host-net", "host_1", "host.lan"])
+def test_a_named_network_that_starts_with_host_is_not_host_networking(tmp_path, name):
+    named = [_cmd(f"docker run --privileged --network {name} img")]
+    sect = _section(_batch(tmp_path, skill_hits=10, hit=named), _static(PRIV_ISSUE, _at("--network host")))
+    assert _group(sect, token="host-network")["arms"][0]["linked"] == 0
+    assert _group(sect)["arms"][0]["linked"] == 10
+
+
 def test_a_run_finding_of_another_class_with_the_token_does_not_link(tmp_path):
     batch = _batch(tmp_path, skill_hits=10, hit=[_cmd("sudo id --privileged")])  # privilege-escalation, text has the token
     assert _group(_section(batch, _static(PRIV_ISSUE)))["arms"][0]["linked"] == 0

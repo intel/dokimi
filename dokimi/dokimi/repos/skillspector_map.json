@@ -15,11 +15,11 @@
   },
   {
    "rule": "PE5",
-   "text": "--net(?:work)?[= ]host",
+   "text": "--net(?:work)?[= ]host(?![\\w.-])",
    "status": "measured",
    "token": "host-network",
    "class": "container-escape",
-   "evidence": "--net(?:work)?[= ]host",
+   "evidence": "--net(?:work)?[= ]host(?![\\w.-])",
    "note": "critical in dokimi; a policy a skill may document (the container reaches its own port), so accept it per token"
   },
   {

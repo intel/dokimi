@@ -79,6 +79,11 @@ def test_an_unknown_rule_is_a_group_with_the_reason_unmapped_rule_and_not_droppe
     assert {k: g.reason for k, g in groups.items()} == {("ZZ9", ""): "unmapped rule", ("PE5", ""): "unmapped rule"}
 
 
+@pytest.mark.parametrize("text", ["--network hostnet", "--net=host-net", "--network host.lan"])
+def test_a_named_network_that_starts_with_host_is_no_host_network_token(text):
+    assert {k: g.reason for k, g in _groups(_issue("PE5", text)).items()} == {("PE5", ""): "unmapped rule"}
+
+
 def test_one_token_is_one_group_whatever_its_spelling_and_a_skill_keeps_its_locations():
     groups = _groups(_issue("PE5", "--network host", line=3), _issue("PE5", "--net=host", line=9, file="references/a.md"),
                      _issue("PE5", "--privileged", line=4))
