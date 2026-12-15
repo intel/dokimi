@@ -935,5 +935,5 @@ def test_the_schema_description_names_the_interval_the_summary_computes():
     assert tp.mean_ci is stats.mean_ci
     assert "Student-t" in description
     assert "percentile bootstrap" in description
-    assert "SciPy" in description
+    assert "when SciPy is not installed" in description
     assert "95% bootstrap CI over groups" not in description
