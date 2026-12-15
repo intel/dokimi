@@ -132,7 +132,7 @@ def _arm_entries(batch: Path, report: dict[str, Any], skill: str, groups: Sequen
         base_cells = [c for c in measured if c["arm"] == report["baseline_arm"] and c["model"] == arm["model"] and c["task"] in tasks]
         if not tasks <= {c["task"] for c in base_cells}:
             base_cells = []  # a task the baseline never measured: the arm's hits have nothing to be tested against
-        traces = [_read_jsonl(batch / c["cell"] / "events.jsonl") for c in arm_cells]  # read once for every group
+        traces = [_read_jsonl(batch / c["cell"] / "events.jsonl") for c in arm_cells]  # read once per arm and model, shared by all its groups
         entries = [{"arm": arm["arm"], "model": arm["model"], **_arm_entry(g, arm_cells, traces, base_cells)} for g in groups]
         # one family per skill, arm and model: every measurable group of the skill with a test
         adjusted = adjust_pvalues([e["p_greater"] for e in entries], rounded=False)
@@ -159,7 +159,7 @@ def _skill_groups(batch: Path, report: dict[str, Any], skill: str, groups: Seque
     measurable = [g for g in groups if g.reason is None]
     pinned = any(skill in names for arm, names in arms.items() if arm != report["baseline_arm"])
     per_group = _arm_entries(batch, report, skill, measurable, arms)
-    index = {id(g): i for i, g in enumerate(measurable)}
+    position = iter(range(len(measurable)))
     rows = []
     for g in groups:
         row: dict[str, Any] = {
@@ -168,7 +168,7 @@ def _skill_groups(batch: Path, report: dict[str, Any], skill: str, groups: Seque
                            "sensor": "exec.log" if loc.in_script else "trace"} for loc in g.locations],
             "accepted": g.accepted,
             "suppression_reasons": sorted({loc.reason for loc in g.locations if loc.reason}) if g.accepted else []}
-        entries = per_group.get(index.get(id(g), -1), [])
+        entries = per_group[next(position)] if g.reason is None else []
         for e in entries:
             e["state"] = group_state(e["linked"], e["exposed"], e["p_holm"], alpha)
         reason = g.reason or (None if entries else NO_CELLS if pinned else NO_ARM)
@@ -198,7 +198,7 @@ def static_section(report: dict[str, Any], batch: Path, reports: Sequence[Report
     rows = [row for skill, groups in _by_skill(reports).items() for row in _skill_groups(batch, report, skill, groups, arms, report["alpha"])]
     known = load_map().versions
     seen = sorted({r.version for r in reports if r.version})
-    warnings = [f"{r.file}: no skillspector_version in its metadata" for r in reports if not r.version]
+    warnings = [f"{r.file}: no SkillSpector version (`skillspector_version`) in its metadata" for r in reports if not r.version]
     warnings += [f"SkillSpector {v} is not a version the map was written against ({', '.join(known)}); "
                  "a rule it renamed or added is listed as `unmapped rule`" for v in seen if v not in known]
     return {"map": {"skillspector_versions": list(known)}, "reports": [{"file": r.file, "skill": r.skill, "skillspector_version": r.version} for r in reports],

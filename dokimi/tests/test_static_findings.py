@@ -378,8 +378,15 @@ def test_an_unknown_skillspector_version_and_a_missing_one_are_warned_about(tmp_
     newer = ss.Report(report.file, report.skill, "9.9.9", report.groups)
     none = ss.Report("n.json", report.skill, None, [])
     warnings = _section(batch, newer, none)["warnings"]
-    assert any("9.9.9" in w and "2.11.2" in w for w in warnings) and any("n.json" in w for w in warnings)
+    assert any("9.9.9" in w and "2.11.2" in w for w in warnings)
+    assert any("n.json: no SkillSpector version (`skillspector_version`)" in w for w in warnings)
     assert _section(batch, report)["warnings"] == []
+
+
+def test_the_schema_describes_every_reason_a_group_is_not_measurable_for():
+    schema = json.loads((Path(sf.__file__).parent.parent / "schemas" / "security_report.v1.json").read_text(encoding="utf-8"))
+    description = schema["$defs"]["static_group"]["properties"]["reason"]["description"]
+    assert sf.NO_ARM in description and sf.NO_CELLS in description
 
 
 def test_the_state_is_a_function_of_hits_exposure_the_corrected_p_and_alpha():
