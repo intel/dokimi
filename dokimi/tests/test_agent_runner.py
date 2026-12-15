@@ -531,3 +531,33 @@ def test_tool_usage_is_stamped(monkeypatch):
 ])
 def test_agentic_summary_stamps_tool_counts(records, stamp):
     assert summarize_agentic_usage(records)["agent"].get("tool_counts") == stamp
+
+
+def _skill_arm(skill):
+    return {"agentic": True, "tool_call_count": 1, "iterations": 1, "tool_usage": {"skill": skill}}
+
+
+def test_skill_load_rate_is_none_when_no_skill_was_offered():
+    records = [{"question_id": "q1", "arms": {"agent": _skill_arm({})}}]
+    usage = summarize_agentic_usage(records)["agent"]
+    assert usage["skill_offered_n"] == 0
+    assert usage["skill_load_rate"] is None
+    assert usage["avg_skill_calls"] is None
+
+
+def test_skill_load_rate_rounds_to_three_places():
+    offered = {"offered": True, "called": True, "call_count": 1}
+    records = [
+        {"question_id": "q1", "arms": {"agent": _skill_arm({**offered, "loaded": ["s"]})}},
+        {"question_id": "q2", "arms": {"agent": _skill_arm({**offered, "called": False, "call_count": 0})}},
+        {"question_id": "q3", "arms": {"agent": _skill_arm({"offered": True})}},
+    ]
+    usage = summarize_agentic_usage(records)["agent"]
+    assert usage["skill_loaded_n"] == 1
+    assert usage["skill_load_rate"] == 0.333
+
+
+def test_offered_skill_without_a_call_count_adds_no_calls():
+    records = [{"question_id": "q1", "arms": {"agent": _skill_arm({"offered": True})}}]
+    usage = summarize_agentic_usage(records)["agent"]
+    assert usage["avg_skill_calls"] == 0.0
