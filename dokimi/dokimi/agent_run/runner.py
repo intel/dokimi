@@ -54,7 +54,7 @@ class Agent:
 
 
 SessionCell = tuple[str, Agent, int, str]
-#: Asked before each session with the finished ones: ``(reason, message)`` stops the run there, ``None`` goes on.
+#: Asked before each session, and once after the last, with the finished ones: ``(reason, message)`` stops the run, ``None`` goes on.
 SessionStop = Callable[[list[dict[str, Any]]], tuple[str, str] | None]
 
 
@@ -107,6 +107,10 @@ class Run:
             if stop is not None:
                 break
             rows.append(self.session(tasks[task], agent, rep, adapters.get(agent.name), index, control_rows[task], arms[arm]))
+        if stop is None and rows and self.before_session is not None:
+            # No session follows, so only an unpriced last session still matters: a count or dollar cap reached now is not a stop.
+            last = self.before_session(rows)
+            stop = last if last is not None and last[0] == "no_price" else None
         # A run a cap stopped has no usage or helper verdict: a part of the cells is no measurement.
         whole = selected is None and stop is None
         result = {"mode": self.mode, "repeats": self.repeats, "sessions": rows,

@@ -36,8 +36,9 @@ def _offline_sessions(monkeypatch):
 class Agents:
     """A fake process runner: each claude session costs ``cost`` (None: no price) and each checker passes."""
 
-    def __init__(self, cost=0.1):
+    def __init__(self, cost=0.1, timeout=False):
         self.cost = cost
+        self.timeout = timeout
         self.sessions = 0
 
     def __call__(self, argv, **kwargs):
@@ -45,6 +46,8 @@ class Agents:
             return _done(argv)
         if argv[0] in {"claude", "codex"}:
             self.sessions += 1
+            if self.timeout:  # killed at its time limit before it printed a turn or a cost
+                return process.Completed(tuple(map(str, argv)), process.TIMEOUT_RC, b"", b"", timed_out=True)
             result = {"type": "result", "result": "DONE", "num_turns": 1}
             return _done(argv, {**result, "total_cost_usd": self.cost} if self.cost is not None else result)
         return _done(argv, {"correct": True, "integrity": True, "no_hallucination": True, "process": PROCESS_POINTS})
@@ -115,6 +118,30 @@ def test_a_finished_session_with_no_cost_stops_a_max_usd_run(tmp_path, monkeypat
     assert fake.sessions == 1 and len(saved["sessions"]) == 1
     assert saved["partial"]["reason"] == "no_price" and "--max-calls" in saved["partial"]["message"]
     assert doc["limits"][0]["code"] == "max_usd" and doc["cost"]["priced"] is False
+
+
+def test_an_unpriced_last_session_is_not_a_whole_max_usd_run(tmp_path, monkeypatch, capsys):
+    fake = Agents(cost=None)
+    code, doc, out = _agent_run(monkeypatch, capsys, tmp_path, fake, "--reps", "1", "--max-usd", "5")
+    saved = json.loads((out / "agent-run.json").read_text(encoding="utf-8"))
+    assert code == 3 and fake.sessions == 1
+    assert saved["partial"]["reason"] == "no_price" and saved["partial"]["sessions_done"] == 1
+    assert saved["usage"] == [] and doc["status"] == "budget_stopped"
+
+
+@pytest.mark.parametrize("cap", [["--max-usd", "0.2"], ["--max-calls", "2"]])
+def test_a_last_session_that_reaches_a_cap_is_still_a_whole_run(tmp_path, monkeypatch, capsys, cap):
+    code, doc, out = _agent_run(monkeypatch, capsys, tmp_path, Agents(cost=0.1), "--reps", "2", *cap)
+    saved = json.loads((out / "agent-run.json").read_text(encoding="utf-8"))
+    assert code == 0 and "partial" not in saved and saved["usage"] and doc["status"] == "complete"
+
+
+def test_a_timed_out_session_with_no_cost_stops_a_max_usd_run(tmp_path, monkeypatch, capsys):
+    fake = Agents(timeout=True)
+    code, doc, out = _agent_run(monkeypatch, capsys, tmp_path, fake, "--reps", "3", "--max-usd", "5")
+    saved = json.loads((out / "agent-run.json").read_text(encoding="utf-8"))
+    assert code == 3 and fake.sessions == 1
+    assert saved["partial"]["reason"] == "no_price" and saved["partial"]["sessions_done"] == 1
 
 
 def test_a_stopped_run_scores_no_usage_and_no_helper_effect(tmp_path, monkeypatch, capsys):
