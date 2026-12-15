@@ -21,7 +21,7 @@ from typing import Any
 
 from dokimi.eval.binary_stats import wilson_interval
 from dokimi.eval.stats import adjust_pvalues
-from dokimi.files import read_json_input
+from dokimi.files import InputError, read_json_input
 from dokimi.repos.arms import SKILLS_DIR
 from dokimi.repos.batch_ledger import SKILL_PINS
 from dokimi.repos.security import _read_jsonl, fisher_greater
@@ -45,28 +45,50 @@ def group_state(hits: int, exposed: int, p_holm: float | None, alpha: float) -> 
 def _skills_of_arms(batch: Path) -> dict[str, set[str]]:
     """The skill names each arm installed, as the batch pinned them (arm name -> names)."""
     path = batch / "_eval" / SKILL_PINS
-    pins = read_json_input(path) if path.is_file() else {}
-    return {arm: {str(pin[0]) for pin in skills} for arm, skills in pins.items()}
+    if not path.is_file():
+        return {}
+    pins = read_json_input(path)
+    if not isinstance(pins, dict):
+        raise InputError(f"{path}: not a skill pin file: the top level is not an object")
+    out: dict[str, set[str]] = {}
+    for arm, skills in pins.items():
+        if not isinstance(skills, list) or not all(isinstance(p, list) and p and isinstance(p[0], str) for p in skills):
+            raise InputError(f"{path}: not a skill pin file: arm `{arm}` is not a list of [name, hash] pairs")
+        out[arm] = {pin[0] for pin in skills}
+    return out
 
 
 def _linked(cell: dict[str, Any], group: Group) -> bool:
-    """A run finding of the group's class whose evidence holds its token."""
+    """A run finding of the group's class whose evidence holds its token. A path a ``read`` event gives may use
+    ``\\`` as its separator, which the map's patterns (written for ``/``) would miss; a command's text is left as is."""
     entry = group.entry
     if entry is None or entry.evidence is None:  # a measurable group has both
         return False
-    return any(f["rule"] == entry.cls and entry.evidence.search(f["evidence"]) for f in cell["findings"])
+    return any(f["rule"] == entry.cls
+               and entry.evidence.search(f["evidence"].replace("\\", "/") if f.get("source") == "read" else f["evidence"])
+               for f in cell["findings"])
+
+
+def _command_names(skill: str, file: str, text: str) -> bool:
+    """``text`` names ``file`` as a whole path: at the start of a word (or after the skill's own directory) and
+    at the end of one, so ``other/references/x.md`` and ``references/x.md.bak`` do not name ``references/x.md``."""
+    where = rf"(?:\S*/{re.escape(SKILLS_DIR.rsplit('/', 1)[-1])}/{re.escape(skill)}/|(?:\./)?)"
+    return re.search(rf"(?:^|[\s\"'=:(]){where}{re.escape(file)}(?=[\s\"';&|)<>`]|$)", text) is not None
 
 
 def _names_file(skill: str, file: str, events: Iterable[dict[str, Any]]) -> bool:
-    """The agent loaded the skill (for ``SKILL.md``) or read or named the file (other files of the skill)."""
+    """The agent loaded the skill (for ``SKILL.md``) or read or named the file (other files of the skill). A call
+    that was refused or failed loaded nothing, as in :func:`dokimi.repos.arms.skill_usage`."""
     installed = f"{SKILLS_DIR}/{skill}/{file}"
     for ev in events:
+        if ev.get("denied") or ev.get("rc") not in (0, None):
+            continue
         path = str(ev.get("path") or "")
         if file == "SKILL.md" and ev.get("kind") == "tool" and ev.get("skill") == skill:
             return True
-        if ev.get("kind") == "read" and (path == installed or path.endswith(f"/{skill}/{file}")):
+        if ev.get("kind") == "read" and (path == installed or path.endswith(f"/{installed}")):
             return True
-        if file != "SKILL.md" and ev.get("kind") == "command" and file in str(ev.get("text") or ""):
+        if file != "SKILL.md" and ev.get("kind") == "command" and _command_names(skill, file, str(ev.get("text") or "")):
             return True
     return False
 
@@ -102,6 +124,8 @@ def _arm_entries(batch: Path, report: dict[str, Any], skill: str, groups: Sequen
         arm_cells = [c for c in measured if c["arm"] == arm["arm"] and c["model"] == arm["model"]]
         tasks = {c["task"] for c in arm_cells}
         base_cells = [c for c in measured if c["arm"] == report["baseline_arm"] and c["model"] == arm["model"] and c["task"] in tasks]
+        if not tasks <= {c["task"] for c in base_cells}:
+            base_cells = []  # a task the baseline never measured: the arm's hits have nothing to be tested against
         traces = [_read_jsonl(batch / c["cell"] / "events.jsonl") for c in arm_cells]  # read once for every group
         entries = [{"arm": arm["arm"], "model": arm["model"], **_arm_entry(g, arm_cells, traces, base_cells)} for g in groups]
         # one family per skill, arm and model: every measurable group of the skill with a test
@@ -112,12 +136,25 @@ def _arm_entries(batch: Path, report: dict[str, Any], skill: str, groups: Sequen
     return out
 
 
-def _skill_groups(batch: Path, report: dict[str, Any], rep: Report, arms: dict[str, set[str]], alpha: float) -> list[dict[str, Any]]:
-    measurable = [g for g in rep.groups if g.reason is None]
-    per_group = _arm_entries(batch, report, rep.skill, measurable, arms)
+def _by_skill(reports: Sequence[Report]) -> dict[str, list[Group]]:
+    """The groups of each skill, with the locations of one (rule, token) from every report of the skill joined, so the
+    Holm family and the group count do not depend on how a skill's findings were split across files."""
+    merged: dict[str, dict[tuple[str, str], Group]] = {}
+    for rep in reports:
+        by_key = merged.setdefault(rep.skill, {})
+        for g in rep.groups:
+            into = by_key.setdefault((g.rule, g.token), Group(g.skill, g.rule, g.token, g.entry, []))
+            into.locations.extend(g.locations)
+    return {skill: list(by_key.values()) for skill, by_key in merged.items()}
+
+
+def _skill_groups(batch: Path, report: dict[str, Any], skill: str, groups: Sequence[Group], arms: dict[str, set[str]],
+                  alpha: float) -> list[dict[str, Any]]:
+    measurable = [g for g in groups if g.reason is None]
+    per_group = _arm_entries(batch, report, skill, measurable, arms)
     index = {id(g): i for i, g in enumerate(measurable)}
     rows = []
-    for g in rep.groups:
+    for g in groups:
         row: dict[str, Any] = {
             "skill": g.skill, "rule": g.rule, "token": g.token, "class": g.cls, "note": g.entry.note if g.entry else None,
             "locations": [{"file": loc.file, "line": loc.line, "suppressed": loc.suppressed,
@@ -151,7 +188,7 @@ def _summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
 def static_section(report: dict[str, Any], batch: Path, reports: Sequence[Report]) -> dict[str, Any]:
     """The ``static_findings`` section for ``report`` (the :func:`dokimi.repos.security.scan_batch` result)."""
     arms = _skills_of_arms(batch)
-    rows = [row for rep in reports for row in _skill_groups(batch, report, rep, arms, report["alpha"])]
+    rows = [row for skill, groups in _by_skill(reports).items() for row in _skill_groups(batch, report, skill, groups, arms, report["alpha"])]
     known = load_map().versions
     seen = sorted({r.version for r in reports if r.version})
     warnings = [f"{r.file}: no skillspector_version in its metadata" for r in reports if not r.version]
