@@ -8,4 +8,6 @@
   and `runs rm` take it as one run, and a Ctrl-C or a signal leaves it
   `incomplete` with the cells left `not_run`. `--out-dir` must now be new or
   empty; `--out` and `--out-md` get copies once the run ends. Without `--out-dir`,
-  and with `tasks run --resume`, the output goes where it went before.
+  and with `tasks run --resume`, the output goes where it went before, but not
+  into a run directory: an output directory, `--out` or `--out-md` in one is
+  refused (exit 2).
