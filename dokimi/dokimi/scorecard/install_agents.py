@@ -140,7 +140,7 @@ def _launch(manifest: dict[str, Any], session: Session, adapter: Adapter, route:
         scored = score(manifest, session, trace, [workspace, home], runner)
     except OSError:
         return {**metered, "status": "INCONCLUSIVE", "reason": "runner could not check the installed environment"}
-    if scored["command"] is not None:
+    if scored.get("command") is not None:
         scored["command"] = redact_urls(redact(scored["command"], secrets))
     return {**metered, **scored}
 
@@ -159,7 +159,14 @@ def score(manifest: dict[str, Any], session: Session, trace: Transcript, roots: 
           runner: process.Runner) -> dict[str, Any]:
     """The channel the agent used, its judgement, and the golden path in the env it left."""
     scripts = commands(trace)
-    found = install.detect_channel(scripts, list(manifest["agent_choice"]["packages"]), manifest=manifest, confirmed=True)
+    packages = list(manifest["agent_choice"]["packages"])
+    found = install.detect_channel(scripts, packages, manifest=manifest, confirmed=True)
+    if found["command"] is None:
+        # An individual invocation can show a possible install even when the
+        # enclosing shell event does not establish whether it succeeded.
+        parts = [part.text for script in scripts for part in split_script(unwrap_shell(script))]
+        if install.detect_channel(parts, packages, manifest=manifest)["command"] is not None:
+            return {"status": "INCONCLUSIVE", "reason": "the product install's exit status was not confirmed"}
     python = _install_python(found["command"], scripts, roots)
     golden = _golden(manifest, found["channel"], roots[0], python, runner)
     row = {"channel": found["channel"], "command": found["command"], "channels_seen": found["all"],
