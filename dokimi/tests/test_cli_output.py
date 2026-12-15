@@ -682,6 +682,7 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("scan", "choice"), ("scan", "replay"), ("scan", "review"),
     ("scorecard", "build"),
     ("recheck",), ("scorecard", "findings"), ("scorecard", "export-findings"),
+    ("skill", "init"),  # The next step is an owner interview using data.agent_prompt.
     ("skill", "propose"), ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
     ("eval", "personas", "discover"), ("eval", "skill-coverage"), ("tools", "preference"),
     ("repo", "skill-reach"), ("tasks", "run"), ("tasks", "regrade"),

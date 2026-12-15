@@ -105,6 +105,7 @@ dokimi = [
   "config/*.yaml",
   "runner/spec.schema.json",
   "schemas/*.json",
+  "skills/templates/*.md",
   "repos/profiles/*.yaml",
   "repos/conformance_profiles/*.yaml",
   "repos/skill_fixtures.yaml",
