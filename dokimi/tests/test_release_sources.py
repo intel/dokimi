@@ -118,6 +118,39 @@ def test_drift_bounds_the_utf8_snapshot_and_retains_direct_status(tmp_path, monk
     assert drift.value.http_status == 200
 
 
+@pytest.mark.parametrize("redirected", [False, True])
+@pytest.mark.parametrize("failure", ["read-error", "read-timeout", "deadline"])
+def test_drift_retains_direct_status_when_body_read_fails(monkeypatch, redirected, failure):
+    import asyncio
+    from functools import partial
+
+    import httpx
+
+    class FailingBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"partial evidence"
+            if failure == "read-error":
+                raise httpx.ReadError("connection closed")
+            if failure == "read-timeout":
+                raise httpx.ReadTimeout("no data")
+            await asyncio.Event().wait()
+
+    def response(request):
+        if redirected and request.url.path == "/guide":
+            return httpx.Response(302, headers={"Location": "/current"})
+        return httpx.Response(200, stream=FailingBody())
+
+    monkeypatch.setattr(httpx, "AsyncClient", partial(httpx.AsyncClient, transport=httpx.MockTransport(response)))
+    if failure == "deadline":
+        monkeypatch.setattr(release_sources, "_SOURCE_TIMEOUT", 0.1)
+    message = "deadline" if failure == "deadline" else "could not reach"
+    with pytest.raises(release_sources.EvidenceError, match=message) as caught:
+        release_sources.read_http_source("https://example.org/guide")
+
+    assert caught.value.status == "INCONCLUSIVE"
+    assert caught.value.http_status == (None if redirected else 200)
+
+
 def test_markdown_lead_omits_the_license_and_hidden_evidence():
     markdown = "<!--\nSPDX-License-Identifier: Apache-2.0\n-->\n# Start here\n<!-- fake banner -->\nVisible intro.\n"
     assert release_sources.page_lead(markdown) == ("Start here", "Visible intro.")

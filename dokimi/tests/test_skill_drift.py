@@ -267,10 +267,15 @@ def test_online_endpoint_checks_and_offline_replay(monkeypatch, capsys, case):
     }
     targets = spec["targets"]
     targets.update({name: {"version": name, "environment": "example GPU", "sources": {}}
-                    for name in ("restricted", "moved", "offline")})
+                    for name in ("restricted", "moved", "offline", "interrupted")})
     for name, target in targets.items():
         target["sources"]["docs"] = {"location": f"https://example.test/{name}"}
     reads = []
+
+    class InterruptedBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"partial evidence"
+            raise httpx.ReadError("connection closed")
 
     def respond(request):
         name = request.url.path[1:]
@@ -279,6 +284,8 @@ def test_online_endpoint_checks_and_offline_replay(monkeypatch, capsys, case):
             return httpx.Response(302, headers={"Location": "/old"})
         if name == "offline":
             raise httpx.ConnectError("no connection")
+        if name == "interrupted":
+            return httpx.Response(200, stream=InterruptedBody())
         status = {"old": 200, "new": 404, "restricted": 403}[name]
         return httpx.Response(status, stream=httpx.ByteStream(b"captured\r\ntext\n"))
 
@@ -289,10 +296,13 @@ def test_online_endpoint_checks_and_offline_replay(monkeypatch, capsys, case):
     live = json.loads(capsys.readouterr().out)["data"]["targets"]
     assert {name: row["verdicts"]["image"]["status"] for name, row in live.items()} == {
         "old": "supported", "new": "contradicted", "restricted": "unverified",
-        "moved": "unverified", "offline": "unverified",
+        "moved": "unverified", "offline": "unverified", "interrupted": "supported",
     }
     assert live["new"]["sources"]["docs"]["http_status"] == 404
-    assert reads == ["old", "new", "restricted", "moved", "old", "offline"]
+    interrupted = live["interrupted"]["sources"]["docs"]
+    assert interrupted["http_status"] == 200
+    assert interrupted["error"] == "could not reach source"
+    assert reads == ["old", "new", "restricted", "moved", "old", "offline", "interrupted"]
     bodies = list(archive.glob("*.txt"))
     assert len(bodies) == 1  # The direct and redirected responses have the same body.
     assert bodies[0].read_bytes() == b"captured\ntext\n"
@@ -302,7 +312,7 @@ def test_online_endpoint_checks_and_offline_replay(monkeypatch, capsys, case):
         name: row["verdicts"] for name, row in live.items()
     }
     assert replay["old"]["sources"]["docs"]["origin"] == targets["old"]["sources"]["docs"]["location"]
-    assert len(reads) == 6
+    assert len(reads) == 7
     bodies[0].write_text("edited", encoding="utf-8")
     assert _invoke(monkeypatch, [archive / "manifest.json", "--skill", skill, "--json"]) == 1
     edited = json.loads(capsys.readouterr().out)["data"]["targets"]["old"]["verdicts"]["image"]

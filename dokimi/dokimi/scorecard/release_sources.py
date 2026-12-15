@@ -88,7 +88,8 @@ def read_source(target: str, base: Path, *, accept: str = "text/html, text/plain
     remote = source_url(target)
     try:
         if remote:
-            return _read_http(target, accept, for_snapshot=False)[0]
+            text, _ = asyncio.run(_read_remote_source(target, accept, for_snapshot=False))
+            return text
         return _read_local_source(base / target)
     except EvidenceError as exc:
         exc.location = target
@@ -97,42 +98,38 @@ def read_source(target: str, base: Path, *, accept: str = "text/html, text/plain
 
 def read_http_source(target: str, *, accept: str = "text/html, text/plain, application/json") -> tuple[str, int | None]:
     """Read archivable HTTP evidence and report only direct HTTP statuses."""
-    return _read_http(target, accept, for_snapshot=True)
+    return asyncio.run(_read_remote_source(target, accept, for_snapshot=True))
 
 
-def _read_http(target: str, accept: str, *, for_snapshot: bool) -> tuple[str, int | None]:
+async def _read_remote_source(target: str, accept: str, *, for_snapshot: bool) -> tuple[str, int | None]:
     try:
         import httpx
     except ModuleNotFoundError as exc:
         if exc.name != "httpx":
             raise
         raise EvidenceError("INCONCLUSIVE", "online evidence requires httpx from the full Dokimi package") from exc
-    try:
-        return asyncio.run(_read_remote_source(target, accept, for_snapshot=for_snapshot))
-    except TimeoutError as exc:
-        raise EvidenceError("INCONCLUSIVE", "source exceeded the download deadline") from exc
-    except (httpx.HTTPError, httpx.InvalidURL) as exc:
-        raise EvidenceError("INCONCLUSIVE", "could not reach source") from exc
-
-
-async def _read_remote_source(target: str, accept: str, *, for_snapshot: bool) -> tuple[str, int | None]:
-    import httpx
-
+    body_status = None
     # One deadline also covers redirects and responses that keep sending bytes
     # often enough to avoid the HTTP client's inactivity timeout.
-    async with asyncio.timeout(_SOURCE_TIMEOUT), httpx.AsyncClient(timeout=_SOURCE_TIMEOUT) as client:
-        headers = {"Accept": accept, "Accept-Encoding": "identity"}
-        request = client.build_request("GET", target, headers=headers)
-        for redirects in range(client.max_redirects + 1):
-            response = await client.send(request, stream=True)
-            try:
-                if response.next_request is None:
-                    status = None if for_snapshot and redirects else response.status_code
-                    return await _remote_text(response, status, for_snapshot=for_snapshot), status
-                request = response.next_request
-            finally:
-                # Automatic redirect following buffers the preceding response.
-                await response.aclose()
+    try:
+        async with asyncio.timeout(_SOURCE_TIMEOUT), httpx.AsyncClient(timeout=_SOURCE_TIMEOUT) as client:
+            headers = {"Accept": accept, "Accept-Encoding": "identity"}
+            request = client.build_request("GET", target, headers=headers)
+            for redirects in range(client.max_redirects + 1):
+                response = await client.send(request, stream=True)
+                try:
+                    if response.next_request is None:
+                        status = None if for_snapshot and redirects else response.status_code
+                        body_status = status if for_snapshot else None
+                        return await _remote_text(response, status, for_snapshot=for_snapshot), status
+                    request = response.next_request
+                finally:
+                    # Automatic redirect following buffers the preceding response.
+                    await response.aclose()
+    except TimeoutError as exc:
+        raise EvidenceError("INCONCLUSIVE", "source exceeded the download deadline", http_status=body_status) from exc
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        raise EvidenceError("INCONCLUSIVE", "could not reach source", http_status=body_status) from exc
     raise EvidenceError("INCONCLUSIVE", "source exceeded the redirect limit")
 
 
