@@ -127,16 +127,18 @@ def reported_counts(obj: dict) -> frozenset[str]:
 
 
 def _main_model(model_usage: object) -> str:
-    """The ``modelUsage`` entry that cost the most (the first key may be a helper model)."""
+    """The ``modelUsage`` entry that cost the most (the first key may be a helper model).
+
+    A ``costUSD`` that is not a finite number of 0 or more counts as 0.
+    """
     if not isinstance(model_usage, dict) or not model_usage:
         return ""
 
     def cost(item: tuple) -> float:
         entry = item[1] if isinstance(item[1], dict) else {}
-        try:
-            return float(entry.get("costUSD") or 0.0)
-        except (TypeError, ValueError):
-            return 0.0
+        usd = as_float(entry.get("costUSD"))
+        # mutation-ok[shift-boundary]: a cost of 0 counts as 0 on either side of the boundary
+        return usd if usd is not None and usd >= 0 else 0.0
 
     return str(max(model_usage.items(), key=cost)[0])
 
