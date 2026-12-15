@@ -375,7 +375,7 @@ def run_discovery(bundle: dict[str, Any], repository: str | None, model: ChatMod
     scenarios = bundle['scenarios']
     if not scenarios:
         raise ValueError('Scenario bundle is empty')
-    aliases = [*bundle['aliases'], *([repository.split('/')[1]] if repository else [])]
+    aliases = [bundle['product'], *bundle['aliases'], *([repository.split('/')[1]] if repository else [])]
     parse_scenarios(json.dumps(scenarios), aliases, {entry['path'] for entry in bundle['evidence']}, len(scenarios))
     brand = _alias_pattern(aliases)
     rows = []

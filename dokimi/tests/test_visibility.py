@@ -502,3 +502,19 @@ def test_discovery_prints_github_retrieval_separately_from_web(capsys):
             dict(condition='discovery', arm='web', retrieval_rank=1)]
     command._print_discovery(args, rows)
     assert 'github: retrieved on 0/1 discovery queries' in capsys.readouterr().out
+
+
+def test_discovery_matches_and_guards_the_canonical_product_name():
+    scenario = dict(role='Analyst', discovery_prompt='Which library runs on CPU?',
+                    negative_control='Which library runs on CUDA?', usage_task='Cluster data',
+                    acceptance='Recover two groups', evidence_paths=['README.md'])
+    bundle = dict(product='Demo Library', aliases=['demo-lib'], commit='a' * 40,
+                  evidence=[dict(path='README.md')], scenarios=[scenario])
+    model = SimpleNamespace(invoke=lambda _: SimpleNamespace(content=json.dumps([
+        dict(name='Demo Library', rationale='Cluster data', sources=[]),
+    ])))
+    assert visibility.run_discovery(bundle, None, model, 5)[0]['recommendation_rank'] == 1
+
+    scenario['discovery_prompt'] = 'Does Demo Library run on CPU?'
+    with pytest.raises(ValueError, match='Product alias'):
+        visibility.run_discovery(bundle, None, model, 5)
