@@ -84,7 +84,6 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
     (whose tag is the build context's digest). ``source`` is the source as typed (``parse_source``), already refused
     by :func:`refuse_typed` when the user mistyped it.
     """
-    from dokimi.repos import open_source
     from dokimi.repos.container import DockerRunner
     from dokimi.repos.grading import EvalContext
     from dokimi.repos.graders import graders_digest
@@ -95,9 +94,9 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False):
     from dokimi.repos.manifest import require_runnable
 
     from ._shared import cache_dir_from_args
-    from .repo import manifest_for_tree
+    from .repo import manifest_for_tree, open_listed
 
-    tree = open_source(source, cache_dir_from_args(args))
+    tree = open_listed(source, cache_dir_from_args(args))
     manifest = manifest_for_tree(tree, args)
     _check_task_json_links(tree, manifest)  # refuse task paths that leave the source repository
     require_runnable(manifest)
@@ -356,12 +355,11 @@ def cmd_repo_tasks_check(args: argparse.Namespace) -> None:
 
 def cmd_repo_tasks_replay(args: argparse.Namespace) -> None:
     """One dokimi:review_replay task per merged PR of a recorded threads file (contract §4.6; no LLM, no GitHub)."""
-    from dokimi.repos import open_source
     from dokimi.repos.replay import DEFAULT_PROMPT, History, Options, build_all, read_threads
     from dokimi.repos.workspace import source_git_dir
 
     from ._shared import cache_dir_from_args, parse_source
-    from .repo import manifest_for_tree
+    from .repo import manifest_for_tree, open_listed
 
     source = parse_source(args)
     refuse_typed(source, args)  # before the input files: a source refusal is not masked by an unreadable one
@@ -370,10 +368,12 @@ def cmd_repo_tasks_replay(args: argparse.Namespace) -> None:
         prompt = Path(args.prompt_file).read_text(encoding="utf-8").strip() if args.prompt_file else DEFAULT_PROMPT
         if not prompt:
             raise ValueError(f"the prompt file {args.prompt_file} is empty")
-        tree = open_source(source, cache_dir_from_args(args))
+        tree = open_listed(source, cache_dir_from_args(args))
         manifest = manifest_for_tree(tree, args)
         opts = Options(out=Path(args.out), window=args.window, prompt=prompt, force=args.force, fetch=source.remote)
         outcomes = build_all(History(source_git_dir(source, tree, cache_dir_from_args(args))), manifest, prs, opts)
+    except InputError:  # see cmd_repo_tasks_check (#826)
+        raise
     except run_errors() as exc:
         print(f"✗ {exc}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
@@ -392,7 +392,6 @@ def cmd_repo_tasks_replay(args: argparse.Namespace) -> None:
 
 def cmd_repo_tasks_authoring(args: argparse.Namespace) -> None:
     """One dokimi:hidden_tests task per merged PR of a recorded PR file (contract §4.8; no LLM, no GitHub)."""
-    from dokimi.repos import open_source
     from dokimi.repos.replay import History, read_threads
     from dokimi.repos.replay.authoring import Options
     from dokimi.repos.replay.authoring_prompt import DEFAULT_INSTRUCTION
@@ -400,7 +399,7 @@ def cmd_repo_tasks_authoring(args: argparse.Namespace) -> None:
     from dokimi.repos.workspace import source_git_dir
 
     from ._shared import cache_dir_from_args, parse_source
-    from .repo import manifest_for_tree
+    from .repo import manifest_for_tree, open_listed
 
     source = parse_source(args)
     refuse_typed(source, args)  # before the input files: a source refusal is not masked by an unreadable one
@@ -409,11 +408,13 @@ def cmd_repo_tasks_authoring(args: argparse.Namespace) -> None:
         text = Path(args.prompt_file).read_text(encoding="utf-8").strip() if args.prompt_file else DEFAULT_INSTRUCTION
         if not text:
             raise ValueError(f"the prompt file {args.prompt_file} is empty")
-        tree = open_source(source, cache_dir_from_args(args))
+        tree = open_listed(source, cache_dir_from_args(args))
         manifest = manifest_for_tree(tree, args)
         opts = Options(out=Path(args.out), max_lines=args.max_lines, instruction=text, force=args.force,
                        fetch=source.remote)
         outcomes = build_all(History(source_git_dir(source, tree, cache_dir_from_args(args))), manifest, prs, opts)
+    except InputError:  # see cmd_repo_tasks_check (#826)
+        raise
     except run_errors() as exc:
         print(f"✗ {exc}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
@@ -464,7 +465,6 @@ def _run_document(args: argparse.Namespace, arms: list[str], batch_dir: Path) ->
 
 
 def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock: contextlib.ExitStack) -> dict:
-    from dokimi.repos import open_source
     from dokimi.repos.arms import check_arms
     from dokimi.repos.batch_ledger import pin_arms, pin_skills, write_skill_pin
     from dokimi.repos.bases import ConfigRefused, check_mcp_configs
@@ -478,6 +478,7 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
     from dokimi.repos.workspace import load_tasks, parse_arm, source_git_dir
 
     from ._shared import cache_dir_from_args, parse_source
+    from .repo import open_listed
 
     source = parse_source(args)  # as typed, before the build and the pin: a usage error
     refuse_typed(source, args)  # before the arms and the harness
@@ -489,7 +490,7 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
         candidates = load_candidate_file(args.candidates) if args.candidates else None
         profile.tool_args(args.tools, args.delegation)  # a profile that cannot turn subagents off: refuse now
         harness_bin = _harness_bin(args.bin or profile.bin)
-        arms = pin_arms(parsed, source_git_dir(source, open_source(source, cache_dir_from_args(args)), cache_dir_from_args(args)),
+        arms = pin_arms(parsed, source_git_dir(source, open_listed(source, cache_dir_from_args(args)), cache_dir_from_args(args)),
                         args.source)
         lock.enter_context(batch_lock(batch_dir))  # before _context, which rewrites _eval/content
         ctx, _ = _context(args, batch_dir, source, pin=True)
