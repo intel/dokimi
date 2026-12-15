@@ -1200,12 +1200,17 @@ run, so on a two-arm run too `ci95_added` changes (and is null below 5 atoms).
 
 - **Atom-clustered interval.** The paraphrases of one atom succeed or fail together, so
   `ci95_added` (and the placebo-gated `ci95`) is a Korn-Graubard (Clopper-Pearson) interval
-  at the atom-clustered effective sample size, which lies between the atom count and the
-  probe count (`ci_cluster: "atom"`; with different probe counts per atom it can fall
-  below the atom count, to no less than Kish's size of the atoms weighted by their probes), so the paraphrases of an atom are not counted as
-  independent trials: three correlated wordings read as three would give too narrow an
-  interval. With one probe per atom it is the Clopper-Pearson interval over the atoms; without
-  SciPy, Wilson's at the same size. A record or scorecard cell without
+  at the atom-clustered effective sample size (`ci_cluster: "atom"`), so the paraphrases of an
+  atom are not counted as independent trials: three correlated wordings read as three would
+  give too narrow an interval. The size is at most the probe count; before Korn-Graubard's
+  degrees-of-freedom factor it is at least the atom count (Kish's size of the atoms weighted by
+  their probes when the counts differ), and the factor, below 1 whenever atoms have more probes
+  than there are atoms, takes it lower: 5 atoms of 3 probes, every probe a miss, give a size of
+  2.98 and `[0.0, 0.7096]`, wider than the `[0.0, 0.5218]` of 5 atoms of one miss. With one probe
+  per atom it is the Clopper-Pearson interval over the atoms, which covers at least 95% at 5 to
+  30 atoms. With several probes per atom the coverage is simulated, not guaranteed: at least
+  94.2% over 72 scenarios, and about 93% for 30 atoms of 3 probes at rate 0.1 with half the atoms
+  all-or-nothing. Without SciPy it is Wilson's at the same size, with no such factor. A record or scorecard cell without
   `ci_cluster` (or with it null) predates this change and its interval is probe-level.
 
 `--context-framing neutral` changes the preamble from "Reference material:" to "Below is a

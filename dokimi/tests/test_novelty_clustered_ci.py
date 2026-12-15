@@ -39,7 +39,14 @@ def test_one_probe_per_atom_covers_the_true_rate_at_95_percent(atoms, rate):
 def test_every_probe_a_miss_still_bounds_the_rate_above_zero():
     # Five atoms of three misses: the bootstrap printed [0.0, 0.0].
     lo, hi = clustered_ci({f"a{i}": [0.0] * 3 for i in range(5)})
-    assert lo == 0.0 and hi > 0.3
+    assert lo == 0.0 and hi == 0.7096
+
+
+def test_every_probe_a_miss_is_wider_with_three_probes_per_atom_than_with_one():
+    # The degrees-of-freedom factor takes the size to 2.98 of 5 atoms, so 3 probes each give a wider interval than 1.
+    one = clustered_ci({f"a{i}": [0.0] for i in range(5)})
+    three = clustered_ci({f"a{i}": [0.0] * 3 for i in range(5)})
+    assert one == [0.0, 0.5218] and three[1] > one[1]
 
 
 # Three probes per atom with spread: the effective size is below the 18 probes.

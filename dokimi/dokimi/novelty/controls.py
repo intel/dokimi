@@ -28,7 +28,7 @@ def _usable(runs, arm: str) -> dict:
 
 
 def _effective_size(clusters: list[list[float]]) -> float:
-    """The atom-clustered effective sample size of the pooled rate, between the size of perfectly correlated atoms and the probe count."""
+    """The atom-clustered effective sample size of the pooled rate: at most the probe count, and the degrees-of-freedom factor can take it below the atom count."""
     k = len(clusters)
     total = sum(len(c) for c in clusters)
     p = sum(sum(c) for c in clusters) / total
@@ -48,11 +48,17 @@ def clustered_ci(per_atom: dict[str, list[float]]) -> list[float] | None:
     """Korn-Graubard 95% interval of a probe rate at the atom-clustered effective sample size.
 
     The paraphrases of one atom succeed or fail together, so counting three correlated wordings
-    as three trials comes out too narrow. The effective size lies between the atom count, as if an
-    atom's paraphrases were one probe, and the probe count, as if they were independent (with
-    unequal probe counts per atom the lower end is Kish's size of the atoms as weights, below the atom count); with one
-    probe per atom this is exactly the Clopper-Pearson interval over the atoms, which covers at
-    least 95% at 5 to 30 atoms where a percentile bootstrap covered as little as 22.5% (#1589).
+    as three trials comes out too narrow. Before the degrees-of-freedom factor the effective size
+    lies between the atom count, as if an atom's paraphrases were one probe, and the probe count,
+    as if they were independent (with unequal probe counts per atom the lower end is Kish's size
+    of the atoms as weights, below the atom count). The factor is below 1 whenever atoms have
+    more probes than there are atoms, so it takes the size lower still (5 atoms of 3 probes, every
+    probe a miss: 2.98, about 0.6 times the atom count, and the interval ``[0.0, 0.7096]`` is wider
+    than the ``[0.0, 0.5218]`` of 5 atoms of one miss). With one probe per atom this is exactly the
+    Clopper-Pearson interval over the atoms, which covers at least 95% at 5 to 30 atoms where a
+    percentile bootstrap covered as little as 22.5% (#1589). With several probes per atom the
+    coverage is simulated, not guaranteed: 94.2% at the lowest of 72 scenarios, and about 93% for
+    30 atoms of 3 probes at rate 0.1 with half the atoms all-or-nothing.
     Without SciPy it is Wilson's interval at the effective size, with no degrees-of-freedom factor.
     """
     clusters = [values for values in per_atom.values() if values]
