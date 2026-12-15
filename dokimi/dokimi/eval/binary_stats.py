@@ -153,9 +153,6 @@ def _tango_statistic(d: float, gained: int, lost: int, n: int) -> float:
     var = n * (2 * q + d * (1 - d))
     dev = b - c - n * d
     dev_cc = math.copysign(max(abs(dev) - 0.5, 0.0), dev)
-    # mutation-ok[shift-boundary]: var is 0 only at d = 0 with no discordant pair, never evaluated
-    if var <= 0:
-        return math.copysign(math.inf, dev_cc) if dev_cc else 0.0
     return dev_cc / math.sqrt(var)
 
 

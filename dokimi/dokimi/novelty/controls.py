@@ -28,13 +28,15 @@ def _usable(runs, arm: str) -> dict:
 
 
 def _effective_size(clusters: list[list[float]]) -> float:
-    """The atom-clustered effective sample size of the pooled rate, between the atom and probe counts."""
+    """The atom-clustered effective sample size of the pooled rate, between the size of perfectly correlated atoms and the probe count."""
     k = len(clusters)
     total = sum(len(c) for c in clusters)
     p = sum(sum(c) for c in clusters) / total
     mbar = total / k
     var = sum((sum(c) - p * len(c)) ** 2 for c in clusters) / (k * (k - 1) * mbar ** 2)
-    n_eff = min(total, max(k, p * (1 - p) / var)) if var > 0 and 0 < p < 1 else float(k)
+    # Kish's size of the atoms as weights: the atom count for equal probe counts, less for unequal ones.
+    floor = total ** 2 / sum(len(c) ** 2 for c in clusters)
+    n_eff = min(total, max(floor, p * (1 - p) / var)) if var > 0 and 0 < p < 1 else floor
     # Korn-Graubard's degrees-of-freedom adjustment: 1 with one probe per atom, 1 without SciPy.
     t_probes, t_atoms = student_t_ppf(0.975, total - 1), student_t_ppf(0.975, k - 1)
     if t_probes is not None and t_atoms is not None:  # mutation-ok[drop-clause]: one SciPy, both or neither
@@ -47,7 +49,8 @@ def clustered_ci(per_atom: dict[str, list[float]]) -> list[float] | None:
 
     The paraphrases of one atom succeed or fail together, so counting three correlated wordings
     as three trials comes out too narrow. The effective size lies between the atom count, as if an
-    atom's paraphrases were one probe, and the probe count, as if they were independent; with one
+    atom's paraphrases were one probe, and the probe count, as if they were independent (with
+    unequal probe counts per atom the lower end is Kish's size of the atoms as weights, below the atom count); with one
     probe per atom this is exactly the Clopper-Pearson interval over the atoms, which covers at
     least 95% at 5 to 30 atoms where a percentile bootstrap covered as little as 22.5% (#1589).
     Without SciPy it is Wilson's interval at the effective size, with no degrees-of-freedom factor.

@@ -180,15 +180,15 @@ def test_clustered_ci_has_a_minimum_of_five_atoms_and_a_pinned_interval():
     assert clustered_ci(five) == [0.1466, 0.9473]
 
 
-def test_clustered_ci_weights_by_probes_at_an_effective_size_between_atoms_and_probes():
+def test_clustered_ci_weights_by_probes_at_an_effective_size_the_variance_sets():
     # Unequal clusters: the rate is 5 of 9 probes, so atom a weighs three times f; the effective
-    # size is neither the 6 atoms nor the 9 probes.
+    # size is neither the 6 atoms nor the 9 probes (it is under 6: the variance, not the atom count, sets it).
     from dokimi.eval.proportion_ci import clopper_pearson
 
     per_atom = {"a": [1.0, 1.0, 1.0], "b": [0.0, 1.0], "c": [0.0], "d": [0.0], "e": [0.0],
                 "f": [1.0]}
     interval = clustered_ci(per_atom)
-    assert interval == [0.117, 0.9337]
+    assert interval == [0.11, 0.9385]
     assert interval not in ([round(x, 4) for x in clopper_pearson(5 / 9 * 6, 6)],
                             [round(x, 4) for x in clopper_pearson(5, 9)])
 

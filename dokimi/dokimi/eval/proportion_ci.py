@@ -31,8 +31,13 @@ def clopper_pearson(successes: float, trials: float, confidence: float = 0.95) -
 
     The counts may be non-integer (an effective sample size), through the beta quantiles. Without
     SciPy, or when it will not load, it is :func:`dokimi.eval.stats.wilson` at the same counts,
-    which covers less at small n.
+    which covers less at small n. ``ValueError`` for ``successes`` outside ``[0, trials]`` or a
+    ``confidence`` outside (0, 1).
     """
+    if not 0 <= successes <= trials:
+        raise ValueError(f"successes must be in [0, {trials}], got {successes}")
+    if not 0.0 < confidence < 1.0:
+        raise ValueError(f"confidence must be in (0, 1), got {confidence}")
     if trials == 0:
         return (0.0, 1.0)
     alpha = 1.0 - confidence

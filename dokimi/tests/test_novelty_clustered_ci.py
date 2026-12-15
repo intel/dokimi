@@ -55,6 +55,32 @@ def test_the_degrees_of_freedom_factor_widens_the_interval_of_several_probes_per
     assert adjusted[0] < lo and hi < adjusted[1]
 
 
+def _one_and_two_probe_atoms(one_hits: int, two_hits: int) -> dict[str, list[float]]:
+    """60 atoms with one probe and 60 with two identical probes, ``one_hits`` and ``two_hits`` of them hits."""
+    atoms = {f"o{i}": [1.0 if i < one_hits else 0.0] for i in range(60)}
+    atoms.update({f"t{i}": [1.0, 1.0] if i < two_hits else [0.0, 0.0] for i in range(60)})
+    return atoms
+
+
+@pytest.mark.parametrize("one_hits,two_hits,interval", [
+    (30, 30, [0.4022, 0.5978]),  # perfectly correlated pairs: Kish's size 108, the atom count 120 is too many
+    (30, 20, [0.2971, 0.4868]),  # the variance gives 109.4, between Kish's size and the atom count
+])
+def test_unequal_probe_counts_keep_an_effective_size_below_the_atom_count(monkeypatch, one_hits, two_hits, interval):
+    monkeypatch.setattr(controls, "student_t_ppf", lambda q, df: None)
+    atoms = _one_and_two_probe_atoms(one_hits, two_hits)
+    assert clustered_ci(atoms) == interval
+    hits = one_hits + 2 * two_hits
+    at_atom_count = proportion_ci.clopper_pearson(hits / 180 * 120, 120)
+    assert interval[0] < round(at_atom_count[0], 4) and round(at_atom_count[1], 4) < interval[1]
+
+
+def test_unequal_probe_counts_with_every_probe_a_miss_use_the_floor_not_the_atom_count(monkeypatch):
+    monkeypatch.setattr(controls, "student_t_ppf", lambda q, df: None)
+    interval = clustered_ci(_one_and_two_probe_atoms(0, 0))
+    assert interval == [0.0, round(proportion_ci.clopper_pearson(0, 108)[1], 4)]
+
+
 @pytest.mark.parametrize("successes,trials", [(0, 5), (1, 5), (4, 5), (5, 5), (0, 1), (7, 20)])
 def test_clopper_pearson_matches_scipy_exact_binomial(successes, trials):
     ref = scipy_stats.binomtest(successes, trials).proportion_ci(method="exact")
@@ -63,6 +89,12 @@ def test_clopper_pearson_matches_scipy_exact_binomial(successes, trials):
 
 def test_clopper_pearson_of_no_trial_bounds_nothing():
     assert proportion_ci.clopper_pearson(0, 0) == (0.0, 1.0)
+
+
+@pytest.mark.parametrize("args", [(6, 5), (-1, 5), (1, -2), (math.nan, 5), (3, 5, 1.5), (3, 5, 0.0)])
+def test_clopper_pearson_refuses_counts_and_confidence_that_are_impossible(args):
+    with pytest.raises(ValueError, match="successes must be in|confidence must be in"):
+        proportion_ci.clopper_pearson(*args)
 
 
 def test_clopper_pearson_without_scipy_is_wilson_at_the_same_counts(monkeypatch):
