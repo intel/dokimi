@@ -130,6 +130,8 @@ def _check_command(args: str, retired: bool = False) -> list[str]:
             return []  # a retired spelling with no replacement: the fragment records the retirement
     parser, path, problems = _parser(), [], []
     for token in tokens:
+        if token == "--":  # Remaining words are positional, including forwarded CLI arguments.
+            break
         subs = _subcommands(parser)
         if subs and not token.startswith("-"):
             if token in subs:

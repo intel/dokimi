@@ -80,6 +80,44 @@ def test_release_source_does_not_read_redirect_body(tmp_path, monkeypatch):
     assert release_sources.read_source("https://example.org/guide", tmp_path) == "hello"
 
 
+def test_release_sources_and_drift_distinguish_redirected_status(tmp_path, monkeypatch):
+    from functools import partial
+
+    import httpx
+
+    def response(request):
+        if request.url.path == "/old":
+            return httpx.Response(302, headers={"Location": "/removed"})
+        return httpx.Response(404)
+
+    monkeypatch.setattr(httpx, "AsyncClient", partial(httpx.AsyncClient, transport=httpx.MockTransport(response)))
+    target = "https://example.org/old"
+    with pytest.raises(release_sources.EvidenceError) as release:
+        release_sources.read_source(target, tmp_path)
+    assert (release.value.http_status, release.value.location) == (404, target)
+    with pytest.raises(release_sources.EvidenceError) as drift:
+        release_sources.read_http_source(target)
+    assert drift.value.http_status is None
+
+
+def test_drift_bounds_the_utf8_snapshot_and_retains_direct_status(tmp_path, monkeypatch):
+    from functools import partial
+
+    import httpx
+
+    def response(request):
+        return httpx.Response(200, headers={"Content-Type": "text/plain; charset=latin-1"},
+                              stream=httpx.ByteStream("ééé".encode("latin-1")))
+
+    monkeypatch.setattr(httpx, "AsyncClient", partial(httpx.AsyncClient, transport=httpx.MockTransport(response)))
+    monkeypatch.setattr(release_sources, "_SOURCE_LIMIT", 4)
+    target = "https://example.org/guide"
+    assert release_sources.read_source(target, tmp_path) == "ééé"
+    with pytest.raises(release_sources.EvidenceError, match="decoded source exceeds") as drift:
+        release_sources.read_http_source(target)
+    assert drift.value.http_status == 200
+
+
 def test_markdown_lead_omits_the_license_and_hidden_evidence():
     markdown = "<!--\nSPDX-License-Identifier: Apache-2.0\n-->\n# Start here\n<!-- fake banner -->\nVisible intro.\n"
     assert release_sources.page_lead(markdown) == ("Start here", "Visible intro.")

@@ -556,6 +556,21 @@ criteria:
     gaps: ["Other evaluation tracks do not share this completion check."]
 
   # ---------------------------------------------------------------- J5, J6, J8
+  AC-J05-001:
+    delivery: available
+    enforce: true
+    capability: skill-drift
+    evidence:
+      - id: skill-drift-claim-evidence
+        kind: cli_scenario
+        invokes: ["skill drift --skill --out --json"]
+        stubs: []
+      - id: skill-drift-collect-replay
+        kind: cli_scenario
+        invokes: ["skill drift --skill --online --out-dir --json"]
+        stubs: [HTTP transport]
+    scope: Reviewed claims with explicit applicability and replayable local and HTTP evidence.
+    gaps: [Claims needing hardware or task execution require a separate verified task run.]
   AC-J05-003:
     delivery: proposed
     decision_ref: https://github.com/intel/dokimi/pull/163
