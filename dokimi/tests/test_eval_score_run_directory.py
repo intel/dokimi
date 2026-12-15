@@ -195,6 +195,30 @@ def test_a_stopped_run_leaves_run_json_incomplete_and_a_result(leaf, tmp_path, m
     assert _cells(tmp_path / "out") == [(leaf, "not_run", "the run stopped before this cell (interrupted)")]
 
 
+@pytest.mark.parametrize("name", ["pairwise", "checklist"])
+def test_a_stop_in_the_sampling_probe_leaves_an_incomplete_run(name, tmp_path, monkeypatch):
+    """The --judge-temperature probe is a paid call, so it runs in the run: a Ctrl-C there leaves the run
+    incomplete with the cell not_run, as a stop in the judging does."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("DOKIMI_RUNS_DIR", raising=False)
+    (tmp_path / "answers.json").write_text(json.dumps(ARMS), encoding="utf-8")
+    (tmp_path / "q.json").write_text(json.dumps(QUESTIONS), encoding="utf-8")
+    probed = []
+
+    def probe(*args):
+        probed.append(args)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("dokimi.eval.arms_run.probe_sampling", probe)
+    with pytest.raises(KeyboardInterrupt):
+        _run(monkeypatch, "eval", "score", name, *LEAVES[name][0], "--judge-temperature", "0.3", "--out-dir", "out")
+
+    assert probed == [("us.anthropic.x", "amazon-bedrock", 0.3, None)]
+    record = load_artifact("run", tmp_path / "out" / "run.json")
+    assert (record["status"], record["stop"]["reason"]) == ("incomplete", "interrupted")
+    assert _cells(tmp_path / "out") == [(name, "not_run", "the run stopped before this cell (interrupted)")]
+
+
 def test_a_pairwise_run_whose_every_comparison_failed_is_an_infra_error(tmp_path, monkeypatch):
     """docs/run-directories.md: every comparison failed exits 1, the cell is infra_error and the run ends
     incomplete by its cells, with the errors in pairwise.v1.json."""
@@ -220,9 +244,11 @@ def test_the_plan_pins_the_answers_and_the_scorer_settings(tmp_path, monkeypatch
     runs = {"a": (), "a2": (), "warm": ("--judge-temperature", "0.5"),
             "escalated": ("--escalate-model", "m", "--escalate-provider", "openai")}
     for out, extra in runs.items():
-        _run(monkeypatch, "eval", "score", "pairwise", "--answers", "answers.json", "--out-dir", out, *extra)
+        _run(monkeypatch, "eval", "score", "pairwise", "--answers", "answers.json", "--judge", JUDGE, "--out-dir", out,
+             *extra)
     (tmp_path / "answers.json").write_text(json.dumps({**ARMS, "library_name": "Other"}), encoding="utf-8")
-    _run(monkeypatch, "eval", "score", "pairwise", "--answers", "answers.json", "--product", "Lib", "--out-dir", "edited")
+    _run(monkeypatch, "eval", "score", "pairwise", "--answers", "answers.json", "--product", "Lib", "--judge", JUDGE,
+         "--out-dir", "edited")
 
     def digest(out: str) -> str:
         return load_artifact("result", tmp_path / out / "result.v1.json")["plan_digest"]

@@ -162,14 +162,15 @@ def pairwise_judge(args: argparse.Namespace):
 def _price_pairwise(args: argparse.Namespace, records, library: str, baseline: str, arms) -> bool:
     """The `--dry-run` / `--max-usd` step of `eval score pairwise`: True when the leaf stops here. Priced before any
     judge is built. The escalation judge is priced for every pair: an upper bound, since only the undecided pairs
-    are sent to it, so a cap can refuse a run that would have cost less."""
+    are sent to it, so a cap can refuse a run that would have cost less. A --judge-temperature the provider table
+    rejects is refused first, priced or not: no call, no run directory (the sampling probe runs in the run)."""
+    judges = pairwise_judges(args)  # (model, provider): the judge, then the escalation judge when one is named
+    temperature = getattr(args, "judge_temperature", None)
+    _check_judge_temperature(judges, temperature, probe=False)
     if not (args.dry_run or args.max_usd is not None):
         return False
     from dokimi.eval.judge_plan import pairwise_prompts
 
-    judges = pairwise_judges(args)  # (model, provider): the judge, then the escalation judge when one is named
-    temperature = getattr(args, "judge_temperature", None)
-    _check_judge_temperature(judges, temperature, probe=False)  # a rejected setting refuses the plan too, no call
     prompts = pairwise_prompts(records, library=library, baseline_arm=baseline, arms=arms)
     sampling_probe = temperature is not None
     plans = [(model, provider, prompts, sampling_probe) for model, provider in judges]
@@ -195,10 +196,10 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
         raise InputError(f"no question has both a `{baseline}` answer and another arm's")
     if _price_pairwise(args, records, library, baseline, arms):
         return
-    judge, label = pairwise_judge(args)
-    print(f"Pairwise comparison: {label}, {len(records)} questions, baseline `{baseline}`")
 
     def compare(path_of: PathOf, scoring: ScoreRun | None) -> None:
+        judge, label = pairwise_judge(args)  # the sampling probe, a paid call: in the run
+        print(f"Pairwise comparison: {label}, {len(records)} questions, baseline `{baseline}`")
         report = run_arm_pairwise(records, judge, label=label, library=library, baseline_arm=baseline, arms=arms,
                                   concurrency=args.concurrency, progress=_progress())
         if not report.verdicts and not report.errors:
@@ -223,12 +224,13 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
 
 def _price_checklist(args: argparse.Namespace, records, points, arms, asks) -> bool:
     """The `--dry-run` / `--max-usd` step of `eval score checklist`: True when the leaf stops here. Priced before the
-    judge is built and before the sampling probe, which is a paid call too; the prompts are the run's own."""
+    judge is built and before the sampling probe, which is a paid call too; the prompts are the run's own. A
+    --judge-temperature the provider table rejects is refused first, priced or not: no call, no run directory."""
+    _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature, probe=False)
     if not (args.dry_run or args.max_usd is not None):
         return False
     from dokimi.eval.judge_plan import checklist_prompts
 
-    _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature, probe=False)
     prompts = checklist_prompts(records, points, arms=arms, asks=asks)
     label = (f"eval score checklist, {args.judge_provider}/{args.judge_model}: {len(prompts)} judge call(s), "
              "both polarities of every expected point")
@@ -253,12 +255,12 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
         raise InputError("no question in the answers file has expected_topics in --questions")
     if _price_checklist(args, records, points, arms, asks):
         return
-    _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature)
-    llm = Judge(model=args.judge_model, provider=args.judge_provider, temperature=args.judge_temperature).llm
     label = f"{args.judge_provider}/{args.judge_model}"
     print(f"Required-point coverage: {label}, {len(records)} questions, baseline `{baseline}`")
 
     def check(path_of: PathOf, scoring: ScoreRun | None) -> None:
+        _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature)  # paid: in the run
+        llm = Judge(model=args.judge_model, provider=args.judge_provider, temperature=args.judge_temperature).llm
         report = run_checklist(
             records, points,
             lambda prompt, draw=0, cache_if=None: llm.invoke(prompt, draw=draw, cache_if=cache_if).content,
