@@ -55,7 +55,7 @@ on:
           Empty keeps the `repo scan` job as it is. `base` makes it, on a `pull_request` event, scan
           the base commit (the first parent of the test merge commit) first and pass that report as
           `--baseline`, so `scan-fail-on: fail` fails only on a failed claim the pull request brings.
-          On any other event, or when the base commit has no manifest, it changes nothing. Any other
+          On any other event (a `merge_group` one included: a merge queue gets no baseline), or when the base commit has no manifest, it changes nothing. Any other
           value is refused. The baseline counts `fail` claims only.
         required: false
         type: string

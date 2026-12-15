@@ -204,7 +204,7 @@ def _expression_value(expr: str, names: dict[str, str]) -> int | bool:
 
 @pytest.mark.parametrize(("baseline", "event", "depth"), [
     ("base", "pull_request", 2), ("base", "push", 1), ("base", "workflow_dispatch", 1), ("base", "schedule", 1),
-    ("", "pull_request", 1), ("", "push", 1), ("head", "pull_request", 1)])
+    ("base", "merge_group", 1), ("", "pull_request", 1), ("", "push", 1), ("head", "pull_request", 1)])
 def test_the_checkout_is_two_commits_deep_only_for_base_on_a_pull_request(baseline: str, event: str, depth: int) -> None:
     expr = _workflow()["jobs"]["scan"]["steps"][0]["with"]["fetch-depth"]
     assert _expression_value(expr, {"inputs.scan-baseline": baseline, "github.event_name": event}) == depth
@@ -238,7 +238,7 @@ def test_base_with_a_gate_gives_the_head_scan_both_flags_and_the_base_scan_neith
     assert "--fail-on fail" in head_scan and f"--baseline {tmp_path}/repo-baseline.json" in head_scan
 
 
-@pytest.mark.parametrize("event", ["push", "workflow_dispatch", "schedule"])
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch", "schedule", "merge_group"])
 def test_base_changes_nothing_on_another_event(tmp_path: Path, event: str) -> None:
     _merge_repo(tmp_path / "work", base_has_manifest=True)
     result, calls = _run_step(tmp_path, "fail", scan_baseline="base", event=event)
