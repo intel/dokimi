@@ -680,7 +680,14 @@ def test_cli_dry_run_prints_plan(monkeypatch: pytest.MonkeyPatch, capsys: pytest
     assert doc["status"] == "complete" and doc["verdict"] is None
     assert doc["reason"] == "dry run: no installs or agent sessions ran"
     data = doc["data"]
-    assert [r["status"] for r in data["coverage"]] == ["PLANNED"] * 5
+    assert len(data["coverage"]) == 5
+    for row in data["coverage"]:
+        if row["os"] == "windows":
+            assert row["status"] == "INCONCLUSIVE"
+            assert row["reason"] == "profile is for windows, selected OS is linux"
+            assert "command" not in row
+        else:
+            assert row["status"] == "PLANNED" and row["command"]
     assert len(data["choice_runs"]) == 5 and data["coverage"][-1]["badge"] is False
 
 

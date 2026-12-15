@@ -626,7 +626,7 @@ def select_profiles(manifest: dict[str, Any], ids: list[str] | None) -> list[dic
     return profiles
 
 
-def plan_profile(manifest: dict[str, Any], profile: dict[str, Any], env: Path) -> dict[str, Any]:
+def plan_profile(manifest: dict[str, Any], profile: dict[str, Any], env: Path, *, os_name: str) -> dict[str, Any]:
     """The record skeleton and the commands one profile would run, nothing executed."""
     spec, error = resolve(manifest, profile.get("channel"))
     golden = profile.get("golden_path") or {}
@@ -636,6 +636,9 @@ def plan_profile(manifest: dict[str, Any], profile: dict[str, Any], env: Path) -
         return {**row, "status": "FAIL", "reason": error}
     if not golden.get("install") or not golden.get("run") or not golden.get("success"):
         return {**row, "status": "INCONCLUSIVE", "reason": "profile has no golden_path install, run and success"}
+    profile_os = profile.get("os")
+    if profile_os and profile_os != os_name:
+        return {**row, "status": "INCONCLUSIVE", "reason": f"profile is for {profile_os}, selected OS is {os_name}"}
     packages = [str(p) for p in golden["install"]]
     return {**row, "spec": spec, "packages": packages,
             "command": shell_line(install_cmds(spec, env, str(profile.get("python") or "3.12"), packages))}
@@ -645,13 +648,11 @@ def run_profile(manifest: dict[str, Any], profile: dict[str, Any], *, os_name: s
                 runner: process.Runner = process.run, timeout: float = 1200) -> dict[str, Any]:
     """Install one profile through its channel into a clean env and run its golden path."""
     with tempfile.TemporaryDirectory(prefix="dokimi-install-", ignore_cleanup_errors=True) as tmp:
-        row = plan_profile(manifest, profile, Path(tmp) / "env")
+        row = plan_profile(manifest, profile, Path(tmp) / "env", os_name=os_name)
         if "spec" not in row:
             return row
         spec = row.pop("spec")
         packages = row.pop("packages")
-        if profile.get("os") and profile["os"] != os_name:
-            return {**row, "status": "INCONCLUSIVE", "reason": f"profile is for {profile['os']}, host is {os_name}"}
         python, rc, log, timed_out = create(spec, Path(tmp) / "env", str(profile.get("python") or "3.12"),
                                             packages, runner=runner, timeout=timeout)
         if timed_out:

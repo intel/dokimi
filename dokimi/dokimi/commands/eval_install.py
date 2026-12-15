@@ -33,7 +33,7 @@ def _coverage(manifest: dict[str, Any], profiles: list[dict[str, Any]], dry_run:
     from dokimi.scorecard import install
 
     if dry_run:
-        rows = [install.plan_profile(manifest, p, Path("<env>")) for p in profiles]
+        rows = [install.plan_profile(manifest, p, Path("<env>"), os_name=os_name) for p in profiles]
         return [{k: v for k, v in r.items() if k not in ("spec", "packages")} | {"status": r.get("status", "PLANNED")}
                 for r in rows]
     return [install.run_profile(manifest, p, os_name=os_name) for p in profiles]
