@@ -279,19 +279,19 @@ def missing_tool(spec: dict[str, Any]) -> str | None:
 
 
 def create(spec: dict[str, Any], env: Path, python: str, packages: list[str], *,
-           runner: process.Runner = process.run, timeout: float = 1200) -> tuple[Path | None, int | None, str, str]:
-    """Create env and install. Returns (python_path, rc, log, cmd_line); rc None = the host can't do this channel."""
+           runner: process.Runner = process.run, timeout: float = 1200) -> tuple[Path | None, int | None, str, bool]:
+    """Create env and install. Returns (python_path, rc, log, timed_out); rc None = the host can't do this channel."""
     reason = missing_tool(spec)
     if reason:
-        return None, None, reason, ""
+        return None, None, reason, False
     cmds = install_cmds(spec, env, python, packages)
     log = ""
     for cmd in cmds:
         done = runner(cmd, timeout=timeout, env=tool_env())
         log += done.stdout + done.stderr
         if not done.ok:
-            return env_python(env, spec["kind"]), done.returncode, log, shell_line(cmds)
-    return env_python(env, spec["kind"]), 0, log, shell_line(cmds)
+            return env_python(env, spec["kind"]), done.returncode, log, done.timed_out
+    return env_python(env, spec["kind"]), 0, log, False
 
 
 # ----------------------------------------------------------------------------- agent choice: which channel did it use
@@ -652,8 +652,11 @@ def run_profile(manifest: dict[str, Any], profile: dict[str, Any], *, os_name: s
         packages = row.pop("packages")
         if profile.get("os") and profile["os"] != os_name:
             return {**row, "status": "INCONCLUSIVE", "reason": f"profile is for {profile['os']}, host is {os_name}"}
-        python, rc, log, _ = create(spec, Path(tmp) / "env", str(profile.get("python") or "3.12"), packages,
-                                    runner=runner, timeout=timeout)
+        python, rc, log, timed_out = create(spec, Path(tmp) / "env", str(profile.get("python") or "3.12"),
+                                            packages, runner=runner, timeout=timeout)
+        if timed_out:
+            return {**row, "status": "INCONCLUSIVE", "reason": f"install timed out after {timeout:g} s",
+                    "log_tail": _tail(log)}
         if rc is None or python is None:
             return {**row, "status": "INCONCLUSIVE", "reason": log}
         if rc:

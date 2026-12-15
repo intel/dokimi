@@ -10,8 +10,8 @@ import pytest
 
 from dokimi import process
 from dokimi.repos.transcript import Transcript
-from dokimi.scorecard import install_agents
-from tests.install_test_support import M, StubInstallAgent, command_trace
+from dokimi.scorecard import install, install_agents
+from tests.install_test_support import M, StubInstallAgent, command_trace, profile
 
 
 @pytest.mark.parametrize("suffix", [" 2>&1 | tail -5", "; echo done", " || true"])
@@ -58,3 +58,16 @@ def test_unqualified_conda_install_has_no_attributable_channel(tmp_path: Path, c
     assert row["reason"] == "could not identify the product install channel"
     assert row["channel"] is None and row["command"] == command
     assert "judgement" not in row
+
+
+@pytest.mark.parametrize("step", ["venv", "pip"])
+def test_install_timeout_yields_inconclusive_evidence(monkeypatch: pytest.MonkeyPatch, step: str) -> None:
+    monkeypatch.setattr(install, "missing_tool", lambda spec: None)
+    runner = process.FakeRunner(
+        lambda call: process.reply(stderr="solver was busy", timed_out=True) if call.argv[1] == step else None)
+    row = install.run_profile(M, profile(), os_name="linux", runner=runner, timeout=0.5)
+    assert row["status"] == "INCONCLUSIVE"
+    assert row["reason"] == "install timed out after 0.5 s"
+    assert row["log_tail"] == "solver was busy"
+    assert install.channel_findings([row]) == []
+    assert all("-c" not in call.argv for call in runner.calls)
