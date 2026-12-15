@@ -205,15 +205,21 @@ def test_a_git_that_cannot_say_whether_a_filter_runs_leaves_the_head_null(work, 
     assert read_head(work) == (None, None)
 
 
-@pytest.mark.parametrize("transport", ["ext", "ssh", "file", "git", "http", "https", "ftp", "ftps"])
-def test_every_git_call_of_the_probe_denies_each_transport(work, monkeypatch, transport):
-    """§8: a checkout's own `protocol.<name>.allow` outranks `protocol.allow`, so each transport a remote URL can name is
-    denied on the command line of every git call the probe makes."""
-    real = process.git
-    calls: list[tuple[str, ...]] = []
-    monkeypatch.setattr(process, "git", lambda *a, **kw: (calls.append(a), real(*a, **kw))[1])
-    assert read_head(work) == (git(work, "rev-parse", "HEAD"), False)
-    assert calls and all(f"protocol.{transport}.allow=never" in args for args in calls)
+def test_a_promised_object_is_not_fetched_by_a_remote_helper_the_checkout_names(work, tmp_path, monkeypatch):
+    """§8: a remote helper of any name (`custom::`), allowed by the checkout's own `protocol.custom.allow`, does not run
+    when the `HEAD` commit is missing from a promisor checkout; `head` and `dirty` are null."""
+    marker = tmp_path / "ran"
+    bin_dir = tmp_path / "bin"
+    write(bin_dir, "git-remote-custom", f"#!/bin/sh\ntouch {marker}\nexit 1\n")
+    (bin_dir / "git-remote-custom").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    git(work, "config", "remote.origin.url", "custom::example")
+    git(work, "config", "remote.origin.promisor", "true")
+    git(work, "config", "extensions.partialClone", "origin")
+    git(work, "config", "protocol.custom.allow", "always")
+    commit = git(work, "rev-parse", "HEAD")
+    (work / ".git" / "objects" / commit[:2] / commit[2:]).unlink()
+    assert (read_head(work), marker.exists()) == ((None, None), False)
 
 
 def test_a_checkout_with_a_content_filter_has_no_head_and_runs_no_filter(work, tmp_path, monkeypatch):

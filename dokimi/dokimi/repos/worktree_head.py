@@ -15,16 +15,16 @@ from dokimi.repos.source import WorkTree
 
 _COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 _GIT_TIMEOUT_S = 60  # mutation-ok[bump-int]: the exact bound is no behaviour a test can pin
-# A protocol.<name>.allow of the checkout outranks protocol.allow, so each transport a remote URL can name is set itself.
-_TRANSPORTS = ("ext", "ssh", "file", "git", "http", "https", "ftp", "ftps")
-_NO_TRANSPORT = tuple(arg for name in ("allow", *(f"{t}.allow" for t in _TRANSPORTS)) for arg in ("-c", f"protocol.{name}=never"))
+# GIT_ALLOW_PROTOCOL outranks every protocol.<name>.allow of the checkout, also for a name of a remote helper (custom::).
+_NO_TRANSPORT = {"GIT_ALLOW_PROTOCOL": ""}
 
 
 def _git(root: Path, *args: str, stdin: bytes | None = None) -> process.Completed:
     # No fsmonitor, hook or transport of the checkout runs when it is read: status would refresh the index (post-index-change)
     # and a promised object would be fetched over core.sshCommand or ext::. No optional lock: the index stays as it is.
-    return process.git("--no-optional-locks", "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}", *_NO_TRANSPORT,
-                       "-C", str(root), *args, timeout=_GIT_TIMEOUT_S, input=stdin, env=process.git_env_unpinned())
+    return process.git("--no-optional-locks", "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}",
+                       "-C", str(root), *args, timeout=_GIT_TIMEOUT_S, input=stdin,
+                       env=process.git_env_unpinned(extra=_NO_TRANSPORT))
 
 
 def _filters_run(root: Path) -> bool:

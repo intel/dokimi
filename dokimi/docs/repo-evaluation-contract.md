@@ -2139,7 +2139,7 @@ config that no attribute names, as `git lfs install` writes, does not count) or 
 tracks a submodule, since `git status` would run the filter's command or read the
 submodule's own configuration, for a SHA-256 repository (`git init --object-format=sha256`),
 whose commit is not 40 hex, and when git is missing or fails: a git failure is never a refusal or a warning.
-The probe runs git with no optional lock and with every transport of the checkout (`protocol.<name>.allow`) set to `never`,
+The probe runs git with no optional lock and with `GIT_ALLOW_PROTOCOL` empty, which outranks every `protocol.<name>.allow` of the checkout and so denies each transport and remote helper,
 so it does not rewrite `.git/index` and fetches no promised object. A report written
 before them has neither key. The receipt check reads `sha`, not `head`, so a probe of
 a working tree is still refused there.
