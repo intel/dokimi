@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import sys
 from collections import Counter
 from dataclasses import replace
 from functools import partial
@@ -99,6 +100,31 @@ def _generation_families(args: argparse.Namespace) -> tuple[list[str], str | Non
     return [family['name'] for family in ranked[:args.count]], hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _generate_drafts(args: argparse.Namespace, data: dict[str, Any], aliases: list[str],
+                     quotas: dict[str, int]) -> None:
+    evidence = {key: data[key] for key in ('evidence', 'edges')}
+    prompt = visibility.prompt(args.product, aliases, args.count, evidence, quotas=quotas)
+    response = get_llm(args.provider, args.model).invoke(prompt)
+    data.update(prompt_chars=len(prompt), model=args.model, provider=args.provider)
+    paths = {entry['path'] for entry in data['evidence']}
+    try:
+        data['scenarios'] = visibility.parse_scenarios(response.content, aliases, paths, args.count)
+        visibility.validate_family_allocation(data['scenarios'], quotas)
+        for scenario_id, scenario in zip(visibility.scenario_ids(data), data['scenarios'], strict=True):
+            if 'evidence_refs' not in scenario or 'usage_draft' not in scenario:
+                raise ValueError('Generated scenarios require evidence_refs and usage_draft')
+            scenario['scenario_id'] = scenario_id
+        validate_artifact('visibility_scenarios', stamp('visibility_scenarios', data))
+        visibility.validate_evidence_refs(data)
+    except ValueError as exc:
+        reason = f'Invalid model-generated scenarios: {exc}'
+        if args.json:
+            cli_output.emit_leaf(args.cli_kind, None, status='failed', reason=reason)
+        else:
+            print(reason, file=sys.stderr)
+        raise SystemExit(EXIT_FAILURE) from exc
+
+
 def generate(args: argparse.Namespace) -> None:
     try:
         if not args.product.strip():
@@ -116,21 +142,7 @@ def generate(args: argparse.Namespace) -> None:
         if family_digest is not None:
             data['query_families_sha256'] = family_digest
         if not args.evidence_only:
-            evidence = {key: data[key] for key in ('evidence', 'edges')}
-            prompt = visibility.prompt(args.product, aliases, args.count, evidence, quotas=quotas)
-            response = get_llm(args.provider, args.model).invoke(prompt)
-            data['prompt_chars'] = len(prompt)
-            paths = {entry['path'] for entry in data['evidence']}
-            data['scenarios'] = visibility.parse_scenarios(response.content, aliases, paths, args.count)
-            visibility.validate_family_allocation(data['scenarios'], quotas)
-            for scenario_id, scenario in zip(visibility.scenario_ids(data), data['scenarios'], strict=True):
-                if 'evidence_refs' not in scenario or 'usage_draft' not in scenario:
-                    raise ValueError('Generated scenarios require evidence_refs and usage_draft')
-                scenario['scenario_id'] = scenario_id
-            data['model'] = args.model
-            data['provider'] = args.provider
-        validate_artifact('visibility_scenarios', stamp('visibility_scenarios', data))
-        visibility.validate_evidence_refs(data)
+            _generate_drafts(args, data, aliases, quotas)
         saved = save_artifact('visibility_scenarios', data, args.output)
     except (OSError, ValueError) as exc:
         raise InputError(str(exc)) from exc

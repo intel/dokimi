@@ -211,6 +211,7 @@ def family_quotas(families: list[str], count: int) -> dict[str, int]:
 
 def prompt(product: str, aliases: list[str], count: int, evidence: dict[str, Any], *,
            quotas: Mapping[str, int] | None = None) -> str:
+    _alias_pattern(aliases)
     family_instruction = ''
     if quotas:
         family_instruction = (

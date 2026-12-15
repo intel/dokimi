@@ -16,7 +16,7 @@ from dokimi.cli import build_parser
 from dokimi.commands import visibility as command
 
 
-def test_generate_reads_commit_and_validates_drafts(tmp_path, monkeypatch):
+def test_generate_reads_commit_and_validates_drafts(tmp_path, monkeypatch, capsys):
     repo = tmp_path / 'repo'
     repo.mkdir()
     (repo / 'README.rst').write_text('.. include:: details.rst\n', encoding='utf-8')
@@ -37,10 +37,12 @@ def test_generate_reads_commit_and_validates_drafts(tmp_path, monkeypatch):
                     usage_draft=dict(environment='CPU', observable_result='Two partitions',
                                      verifier_checks=['Compare labels'], invalid_solution='Constant labels'))
 
+    drafts = [scenario]
+
     def invoke(prompt):
         assert 'CPU clustering example' in prompt
         assert 'Uncommitted change' not in prompt
-        return SimpleNamespace(content=json.dumps([scenario]))
+        return SimpleNamespace(content=json.dumps(drafts))
 
     monkeypatch.setattr(command, 'get_llm', lambda *args: SimpleNamespace(invoke=invoke))
     output = tmp_path / 'scenarios.json'
@@ -56,10 +58,23 @@ def test_generate_reads_commit_and_validates_drafts(tmp_path, monkeypatch):
         dict(path='README.rst', line=1, kind='include', target='details.rst'),
         dict(path='details.rst', line=1, kind='example', target='examples/oneapi/cpp/cluster.cpp'),
     ]
+    args.json = True
     scenario.pop('usage_draft')
-    with pytest.raises(InputError, match='require evidence_refs and usage_draft'):
+    with pytest.raises(SystemExit) as exc:
         args.func(args)
+    failed = json.loads(capsys.readouterr().out)
+    assert exc.value.code == 1 and failed['status'] == 'failed'
+    assert 'require evidence_refs and usage_draft' in failed['reason']
     assert json.loads(output.read_text()) == data
+
+    drafts.clear()
+    with pytest.raises(SystemExit) as exc:
+        args.func(args)
+    failed = json.loads(capsys.readouterr().out)
+    assert exc.value.code == 1 and failed['status'] == 'failed'
+    assert 'Expected exactly 1 scenarios' in failed['reason']
+    assert json.loads(output.read_text()) == data
+
     args.evidence_only = True
     args.func(args)
     assert json.loads(output.read_text())['scenarios'] == []
@@ -294,12 +309,18 @@ def test_documents_without_git_generate_review_and_recall(tmp_path, monkeypatch,
     assert saved['family_quotas'] == {'Object retrieval': 1}
     assert saved['scenarios'][0]['generation_family'] == 'Object retrieval'
     scenario['generation_family'] = 'Unknown'
-    with pytest.raises(InputError, match='requested family counts'):
+    with pytest.raises(SystemExit) as exc:
         generator.func(generator)
+    failed = json.loads(capsys.readouterr().out)
+    assert exc.value.code == 1 and failed['status'] == 'failed'
+    assert 'requested family counts' in failed['reason']
     scenario['generation_family'] = 'Object retrieval'
     scenario['evidence_refs'][0]['end_line'] = 2
-    with pytest.raises(InputError, match='within a cited excerpt'):
+    with pytest.raises(SystemExit) as exc:
         generator.func(generator)
+    failed = json.loads(capsys.readouterr().out)
+    assert exc.value.code == 1 and failed['status'] == 'failed'
+    assert 'within a cited excerpt' in failed['reason']
     assert json.loads(source.read_text()) == saved
 
     reference = tmp_path / 'intents.json'
