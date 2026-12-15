@@ -155,6 +155,17 @@ def test_a_judge_run_again_after_another_takes_its_labels_back_with_no_call(tmp_
     assert len(fake.requests) == 0
 
 
+def test_a_budget_stop_that_removes_another_judge_s_file_keeps_its_labels_for_that_judge(tmp_path, capsys):
+    out = batch(tmp_path)
+    assert _run(capsys, judge(), str(out), "--judge", "openai/gpt-5.1")[0] == 0
+    code, doc = _run(capsys, judge(), str(out), "--judge", JUDGE, "--max-usd", "1")  # stops in RAW
+    assert (code, doc["data"]["budget_stopped"]) == (3, [cell_dir(out, RAW).name])
+    assert not (cell_dir(out, RAW) / HITS_JUDGED).exists()
+    fake = judge()
+    assert _run(capsys, fake, str(out), "--judge", "openai/gpt-5.1")[0] == 0
+    assert len(fake.requests) == 0
+
+
 def test_earlier_calls_with_no_known_price_stop_a_capped_rerun_before_any_call(tmp_path, capsys):
     out = batch(tmp_path)
     assert _run(capsys, judge(None), str(out), "--judge", JUDGE, "--max-usd", "1")[0] == 3  # one unpriced call
