@@ -141,9 +141,10 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     from dokimi.artifacts import save_artifact, stamp
     from dokimi.repos.l0 import scan_repo
     from dokimi.repos.l0.typecheck import TypecheckError
+    from dokimi.repos.worktree_head import head_of
 
     _, tree = source_tree(args)
-    getattr(tree, "head", None)  # read now, before --out-dir writes into the tree: the report names the tree as it was opened (§8)
+    head_of(tree)  # read now, before --out-dir writes into the tree: the report names the tree as it was opened (§8)
     manifest = _manifest_or_exit(tree, args, guidance_default=True, also_usage=(OSError,))
     static = _read_static(args.static) if args.static else None
     check = typecheck_or_exit(args)

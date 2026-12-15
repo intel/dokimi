@@ -13,6 +13,7 @@ pinned source and for a directory that is no git top level; `sha` stays `null` f
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -23,7 +24,8 @@ from dokimi import cli, process
 from dokimi.artifacts import ArtifactValidationError, load_artifact, validate_artifact
 from dokimi.repos.receipt import check_receipt_provenance
 from dokimi.repos.reach import ReachError
-from dokimi.repos.worktree_head import read_head
+from dokimi.repos.source import WorkTree
+from dokimi.repos.worktree_head import head_of, read_head
 from tests.repo_eval_fixture import git, write
 
 MANIFEST = """schema: repo_manifest.v1
@@ -132,14 +134,27 @@ def test_a_hook_of_the_checkout_does_not_run_when_status_refreshes_the_index(wor
     write(hooks, "post-index-change", f"#!/bin/sh\ntouch {marker}\n")
     (hooks / "post-index-change").chmod(0o755)
     git(work, "config", "core.hooksPath", str(hooks))
-    (work / "AGENTS.md").touch()
+    os.utime(work / "AGENTS.md", (1_000_000_000, 1_000_000_000))  # git compares whole seconds: a touch in the same second changes nothing
+    real = process.git
+    monkeypatch.setattr(process, "git", lambda *a, **kw: real(*(x for x in a if x != "--no-optional-locks"), **kw))  # a second guard: status that does write the index
     repo = _scan(monkeypatch, tmp_path, str(work))
     assert (repo.get("head"), repo.get("dirty"), marker.exists()) == (git(work, "rev-parse", "HEAD"), False, False)
 
 
+def test_reading_the_head_leaves_the_index_of_the_checkout_as_it_is(work):
+    """§8: a read-only probe does not rewrite `.git/index` after a tracked file's timestamp changed, so a `git add` or
+    `git commit` running at the same time does not fail on `index.lock`."""
+    os.utime(work / "AGENTS.md", (1_000_000_000, 1_000_000_000))  # git compares whole seconds: a touch in the same second changes nothing
+    index = work / ".git" / "index"
+    before = index.read_bytes()
+    assert read_head(work) == (git(work, "rev-parse", "HEAD"), False)
+    assert index.read_bytes() == before
+
+
 def test_a_promised_object_is_not_fetched_over_a_transport_of_the_checkout(work, tmp_path, monkeypatch):
     """§8: reading the head runs no program of the checkout: a promisor remote whose `HEAD` commit is missing is not
-    fetched from, so the `core.sshCommand` its ssh URL would run does not run, and `head` and `dirty` are null."""
+    fetched from, so the `core.sshCommand` its ssh URL would run does not run, also when the checkout's own
+    `protocol.ssh.allow` is `always`, which outranks `protocol.allow`; `head` and `dirty` are null."""
     marker = tmp_path / "ran"
     ssh = tmp_path / "ssh.sh"
     write(tmp_path, "ssh.sh", f"#!/bin/sh\ntouch {marker}\nexit 1\n")
@@ -148,6 +163,7 @@ def test_a_promised_object_is_not_fetched_over_a_transport_of_the_checkout(work,
     git(work, "config", "remote.origin.url", "ssh://example.invalid/repo.git")
     git(work, "config", "remote.origin.promisor", "true")
     git(work, "config", "extensions.partialClone", "origin")
+    git(work, "config", "protocol.ssh.allow", "always")
     commit = git(work, "rev-parse", "HEAD")
     (work / ".git" / "objects" / commit[:2] / commit[2:]).unlink()
     repo = _scan(monkeypatch, tmp_path, str(work))
@@ -173,6 +189,33 @@ def test_a_git_that_fails_for_the_head_leaves_it_null_and_the_scan_succeeds(work
     assert (repo.get("head", "absent"), repo.get("dirty", "absent")) == (None, None)
 
 
+@pytest.mark.parametrize("failing", ["config", "ls-files", "check-attr"])
+def test_a_git_that_cannot_say_whether_a_filter_runs_leaves_the_head_null(work, tmp_path, monkeypatch, failing):
+    """§8: when git fails to list the configured filters, the tracked paths or their attributes, the probe cannot know
+    that no filter runs: `head` is null (the filter is configured, so `git status` could run it)."""
+    (tmp_path / "no-config").write_text('[filter "lfs"]\n\tclean = git-lfs clean -- %f\n', encoding="utf-8")
+    real = process.git
+
+    def flaky(*args, **kwargs):
+        if failing in args and "--stage" not in args:
+            return real("-c", "safe.directory=/nonexistent", "rev-parse", "--no-such-option", **kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(process, "git", flaky)
+    assert read_head(work) == (None, None)
+
+
+@pytest.mark.parametrize("transport", ["ext", "ssh", "file", "git", "http", "https", "ftp", "ftps"])
+def test_every_git_call_of_the_probe_denies_each_transport(work, monkeypatch, transport):
+    """§8: a checkout's own `protocol.<name>.allow` outranks `protocol.allow`, so each transport a remote URL can name is
+    denied on the command line of every git call the probe makes."""
+    real = process.git
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(process, "git", lambda *a, **kw: (calls.append(a), real(*a, **kw))[1])
+    assert read_head(work) == (git(work, "rev-parse", "HEAD"), False)
+    assert calls and all(f"protocol.{transport}.allow=never" in args for args in calls)
+
+
 def test_a_checkout_with_a_content_filter_has_no_head_and_runs_no_filter(work, tmp_path, monkeypatch):
     """§8: `head` and `dirty` are null for a checkout that configures a content filter: `git status` would run it."""
     marker = tmp_path / "ran"
@@ -181,6 +224,25 @@ def test_a_checkout_with_a_content_filter_has_no_head_and_runs_no_filter(work, t
     write(work, "AGENTS.md", NOTES.replace("Build", "Guild"))  # same size: git runs the clean filter to tell if it changed
     repo = _scan(monkeypatch, tmp_path, str(work))
     assert (repo.get("head", "absent"), repo.get("dirty", "absent"), marker.exists()) == (None, None, False)
+
+
+def test_a_filter_of_the_users_config_that_no_attribute_names_keeps_the_head(work, tmp_path):
+    """§8: `head` is null only when a tracked path names a configured filter: `git lfs install` writes `filter.lfs.*`
+    to the global config, and a repository with no `filter` attribute keeps its head."""
+    (tmp_path / "no-config").write_text('[filter "lfs"]\n\tclean = git-lfs clean -- %f\n\tprocess = git-lfs filter-process\n', encoding="utf-8")
+    write(work, ".gitattributes", "*.md text\n*.bin filter=other\n")
+    git(work, "add", ".gitattributes")
+    git(work, "commit", "-qm", "attributes")
+    assert read_head(work) == (git(work, "rev-parse", "HEAD"), False)
+
+
+def test_a_filter_of_the_users_config_that_a_tracked_path_names_gives_no_head(work, tmp_path):
+    """§8: the same global `filter.lfs.*` with a `filter=lfs` attribute on a tracked file is a filter `git status` runs."""
+    (tmp_path / "no-config").write_text('[filter "lfs"]\n\tclean = git-lfs clean -- %f\n', encoding="utf-8")
+    write(work, ".gitattributes", "*.md filter=lfs\n")
+    git(work, "add", ".gitattributes")
+    git(work, "commit", "-qm", "attributes")
+    assert read_head(work) == (None, None)
 
 
 @pytest.mark.parametrize("ignore", [None, "all"])
@@ -234,6 +296,15 @@ def test_a_repository_with_another_object_format_has_no_head(tmp_path, monkeypat
     git(root, "commit", "-qm", "init")
     repo = _scan(monkeypatch, tmp_path, str(root))
     assert (repo.get("head", "absent"), repo.get("dirty", "absent")) == (None, None)
+
+
+def test_the_head_of_a_working_tree_is_read_once_and_any_other_tree_has_none(work, monkeypatch):
+    """§8: a tree is read on first use and then kept, so a later change to it cannot alter the report; a commit has no head."""
+    tree = WorkTree(work)
+    first = head_of(tree)
+    monkeypatch.setattr(process, "git", lambda *a, **kw: pytest.fail("git ran a second time"))
+    assert (head_of(tree), head_of(object())) == (first, (None, None))
+    assert first == (git(work, "rev-parse", "HEAD"), False)
 
 
 def test_json_summary_names_the_short_head_with_dirty_and_report_summary_prints_it(work, tmp_path, monkeypatch, capsys):
