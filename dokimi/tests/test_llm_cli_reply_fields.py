@@ -34,6 +34,7 @@ def answers(monkeypatch, tmp_path):
 @pytest.mark.parametrize("bad", [
     pytest.param("n/a", id="text"), pytest.param(float("nan"), id="nan"),
     pytest.param(float("inf"), id="inf"), pytest.param(-5, id="negative"), pytest.param([3], id="list"),
+    pytest.param(True, id="true"),
 ])
 def test_a_token_count_that_does_not_parse_counts_as_0_and_the_reply_is_kept(answers, bad):
     answers.append(reply(_ok(usage={"input_tokens": bad, "cache_creation_input_tokens": bad,

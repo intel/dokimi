@@ -224,6 +224,8 @@ def _main_model(model_usage: Dict[str, Any], requested: str) -> Optional[str]:
 
 def _count(value: Any) -> int:
     """A token count of the reply's ``usage``: 0 when it is missing or does not parse as a whole number of 0 or more."""
+    if isinstance(value, bool):  # a flag, not a count: int(True) would be 1
+        return 0
     try:
         count = int(value or 0)
     except (TypeError, ValueError, OverflowError):  # "n/a", NaN, an infinity
