@@ -247,9 +247,11 @@ with every comparison failed exits 1 with the cell `infra_error`, so the run end
 `incomplete` by its cells, with no `stop`. On Ctrl-C or a signal the run ends `incomplete`
 with the cell `not_run`; `pointwise` keeps the evaluations so far in `eval.v1.json`, which
 `run.json` lists. With `--judge-temperature`, the sampling probe of `pairwise` and `checklist` is
-a paid call, so it is the run's first: a setting the provider table rejects is refused before
-the run (exit 2), a stop during the probe leaves the run `incomplete`, and a probe the judge
-rejects exits 1 with the cell `infra_error`, its detail the judge's error.
+a paid call, so it is the run's first: a setting dokimi's provider table rejects is refused
+before the run (exit 2), a stop during the probe leaves the run `incomplete`, and a probe the
+judge rejects exits 1 with the cell `infra_error`, its detail the judge's error. A setting only
+litellm's table refuses, while it builds the probe request (no call sent), is found in the run:
+exit 2, the run `failed`, so a retry needs another `--out-dir` or `runs rm` first.
 `report eval --eval RUN` reads a run's `eval.v1.json`
 ([runs.md](runs.md#reading-a-run---eval-run)).
 
