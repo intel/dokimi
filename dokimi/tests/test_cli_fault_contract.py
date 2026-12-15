@@ -243,6 +243,27 @@ def test_trace_consistency_is_held_to_the_contract():
     assert {"--outcomes", "--contract"} <= names
 
 
+UNREACHED_PARAMS = Path(__file__).parent / "data" / "cli_fault_unreached_params.txt"
+
+
+@pytest.mark.skipif(not faults.MODES_ENFORCED, reason="the unreadable case needs mode bits that are honoured")
+def test_the_parameters_whose_content_cases_never_read_their_file_are_the_ones_listed():
+    """#1976: a content-fault case answered as the good value is answered never read its file; the parameters that
+    still have one are the rows of `cli_fault_unreached_params.txt`, so a new one, or one reached now, fails here."""
+    listed = {" | ".join(part.strip() for part in raw.split("|")[:2]) for raw in UNREACHED_PARAMS.read_text(
+        encoding="utf-8").splitlines() if raw.strip() and not raw.lstrip().startswith("#")}
+    exempt = {c for c, name, _f, _r, _g in ROWS if name == "*"}  # an `unreached` row says why none is reached
+    found = set()
+    for command, params in PARAMS.items():
+        for param in params if command not in exempt else []:
+            good = faults.run(command, None, param)
+            cases = [c for c in faults.cases(param) if c.fault in faults.CONTENT_FAULTS]
+            if any(not faults.reached(faults.run(command, c), good) for c in cases):
+                found.add(f"{command} | {param.name}")
+    assert not found - listed, f"content cases never read their file; give a good value or filler, or list them: {sorted(found - listed)}"
+    assert not listed - found, f"every case reads its file now; delete the rows: {sorted(listed - found)}"
+
+
 def _digest() -> str:
     keys = sorted(f"{c} | {n} | {f}" for c, n, f, _r, _g in ROWS)
     return hashlib.sha256("\n".join(keys).encode()).hexdigest()[:12]
