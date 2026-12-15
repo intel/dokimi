@@ -327,8 +327,8 @@ def usage(args: argparse.Namespace) -> None:
             dry_run=args.dry_run, repeats=args.repeats,
         ).run()
         if not args.dry_run:
-            _record_verifier_results(output)
             cost = task_run_cost(output, command_template=None)
+            _record_verifier_results(output)
         output['visibility'] = context
         saved = save_artifact('task_runs', output, args.output)
         report.write_text(render_task_runs_report(output), encoding='utf-8', errors='replace')

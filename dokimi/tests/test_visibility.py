@@ -4,6 +4,7 @@
 import hashlib
 import json
 import shutil
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -272,12 +273,18 @@ def test_usage_resolves_links_and_runs_external_tasks(tmp_path, monkeypatch, cap
     assert json.loads(output.read_text()) == data
 
     from dokimi.harnesses import TaskSuiteRunner
+    from dokimi.harnesses.runner import summarize_task_results
 
     bundle['scenarios'][0]['usage_task_id'] = task.name
     save_artifact('visibility_scenarios', bundle, source)
     for row in data['results']:
         row.update(reward=None, passed=False, returncode=2)
-    monkeypatch.setattr(TaskSuiteRunner, 'run', lambda self: data)
+
+    def returned_run(runner):
+        data['summary'] = summarize_task_results(data['results'], baseline_harness=runner.baseline_harness)
+        return data
+
+    monkeypatch.setattr(TaskSuiteRunner, 'run', returned_run)
     args.dry_run = False
     with pytest.raises(SystemExit, match='failed to produce a verifier verdict'):
         args.func(args)
@@ -338,6 +345,45 @@ def test_usage_resolves_links_and_runs_external_tasks(tmp_path, monkeypatch, cap
     assert {row['metrics']['visibility_stage'] for row in corrected['results']} == {'import'}
     assert (task / 'instruction.md').read_text() == 'Cluster the data.'
 
+
+
+def test_usage_json_keeps_cost_when_verifier_stage_is_unreadable(tmp_path, monkeypatch, capsys):
+    from dokimi.cli import main
+    from dokimi.harnesses import TaskSuiteRunner
+    from dokimi.harnesses.runner import summarize_task_results
+
+    scenarios = Path(__file__).parent / 'fixtures' / 'artifacts' / 'visibility_scenarios.v1.json'
+    task = tmp_path / 'demo-lib-cluster'
+    task.mkdir()
+    (task / 'task.toml').write_text('version = "1.0"\n', encoding='utf-8')
+    (task / 'instruction.md').write_text('Cluster the data.\n', encoding='utf-8')
+    stage = tmp_path / 'visibility-stage.txt'
+    stage.write_text('complete\n', encoding='utf-8')
+    row = dict(task=task.name, harness='codex', passed=True, reward=1.0, output_dir=str(stage.parent),
+               metrics=dict(cost_usd=0.025))
+    monkeypatch.setattr(TaskSuiteRunner, 'run', lambda self: {
+        'results': [row], 'summary': summarize_task_results([row]),
+    })
+
+    open_file = Path.open
+
+    def refuse_stage(path, *args, **kwargs):
+        if path == stage:
+            raise PermissionError('Cannot read visibility-stage.txt')
+        return open_file(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', refuse_stage)
+    output = tmp_path / 'usage.json'
+    monkeypatch.setattr(sys, 'argv', ['dokimi', 'visibility', 'usage', str(scenarios), '--tasks-root', str(tmp_path),
+                                    '--harness', 'codex', '--out', str(output), '--json'])
+    with pytest.raises(SystemExit, match='2'):
+        main()
+    document = json.loads(capsys.readouterr().out)
+    assert document['status'] == 'failed' and document['error']['code'] == 'input'
+    assert 'Cannot read visibility-stage.txt' in document['reason']
+    cost = document['cost']
+    assert (cost['calls'], cost['spent_usd'], cost['priced']) == (1, 0.025, True)
+    assert not output.exists()
 
 
 def test_usage_qualification_requires_shared_task_inputs(tmp_path):

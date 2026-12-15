@@ -9,3 +9,4 @@
 - Link scenarios to executable user tasks, qualify verifiers with oracle and negative solutions, and join discovery and usage results in a Markdown report.
 - Compare usage across instruction variants and install phases, with optional verifier stage markers.
 - Report model call counts, known spend, and unpriced calls in visibility JSON output.
+- Keep usage cost in the JSON error response when a verifier stage file cannot be read.
