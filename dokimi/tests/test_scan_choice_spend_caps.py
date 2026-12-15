@@ -176,15 +176,17 @@ def test_a_timed_out_attempt_is_an_unpriced_call_that_stops_a_max_usd_scan(fake_
     assert (spend.calls, spend.unpriced_calls) == (1, 1)
 
 
-def test_a_stop_after_more_than_seventy_percent_is_still_no_choice_value(fake_llm):
+@pytest.mark.parametrize(("max_calls", "done", "graded"), [(16, 8, 8), (19, 10, 9)])  # NOT RUN rows; one ungraded row
+def test_a_stop_after_more_than_seventy_percent_is_still_no_choice_value(fake_llm, max_calls, done, graded):
     fake_llm.respond = _reply
     key = {"product": "Example Toolkit", "questions": [{"id": "q", "component": "c", "answer": "wheel",
                                                          "phrasings": [f"How {n}?" for n in range(10)]}]}
-    scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["training"], 1, {}, {}, 1, {}, max_calls=16)
+    scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["training"], 1, {}, {}, 1, {},
+                max_calls=max_calls)
     data, _ = scan.run_with_spend()
-    assert data["partial"]["answers_done"] == 8  # eight answer and judge pairs: coverage 0.8, past the 0.7 rule
+    assert data["partial"]["answers_done"] == done  # coverage is 0.8 or 0.9, past the 0.7 rule
     for summary in (data["scores"]["training"], data["components"]["c"]["training"]):
-        assert (summary["status"], summary["choice"], summary["answers"]) == ("INCONCLUSIVE", None, 8)
+        assert (summary["status"], summary["choice"], summary["answers"]) == ("INCONCLUSIVE", None, graded)
 
 
 def test_a_scan_a_cap_does_not_reach_keeps_its_choice_value(fake_llm):
