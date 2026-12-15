@@ -292,4 +292,3 @@ def _input_tokens(trace: Transcript, fmt: str) -> int | None:
 
 def _environment_secrets() -> list[str]:
     return [v for k, v in os.environ.items() if _SECRET_NAME.search(k)]
-

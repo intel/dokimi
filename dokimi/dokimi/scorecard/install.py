@@ -316,16 +316,6 @@ _PACKAGE_PREFIX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
 _UNKNOWN_CHANNEL = ""  # a product install with no attributable channel still supersedes earlier installs
 
 
-def classify(cmd: str) -> str | None:
-    """Channel id one shell command installs from, or None. No package filter (see detect_channel)."""
-    prefixes, argv = invocation_words(cmd)
-    words = _install_words(argv)
-    kind = _classify_words(words)
-    if kind in {"conda-default", "pypi"}:
-        return _environment_channel(kind, words, {}, None, _index_assignments(prefixes)) or None
-    return kind
-
-
 def command_words(cmd: str) -> list[str]:
     """Split one shell invocation into literal words, keeping Windows path separators."""
     lexer = shlex.shlex(cmd, posix=True)
@@ -415,9 +405,9 @@ def _manifest_channel(kind: str, values: list[str], manifest: dict[str, Any]) ->
     return next((origins[key] for value in values if (key := _origin(value)) in origins), None)
 
 
-def _target_package(word: str, names: set[str] | None) -> bool:
+def _target_package(word: str, names: set[str]) -> bool:
     package = _PACKAGE_PREFIX.match(word.split("::", 1)[-1])
-    return bool(package and (names is None or _package_name(package[0]) in names))
+    return bool(package and _package_name(package[0]) in names)
 
 
 def _declared_channel(kind: str, value: str, manifest: dict[str, Any]) -> str:
@@ -473,7 +463,7 @@ def _pip_indexes(args: list[tuple[str, str]], variables: dict[str, str | None], 
     return values
 
 
-def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any], names: set[str] | None,
+def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any], names: set[str],
                          variables: dict[str, str | None]) -> str | None:
     conda = channel == "conda-default"
     program = words[0]
@@ -486,10 +476,10 @@ def _environment_channel(channel: str, words: list[str], manifest: dict[str, Any
     if program == "poetry" and any(flag in {"-s", "--source"} for flag, _ in args):
         return _UNKNOWN_CHANNEL if any(_target_package(value, names) for value in operands) else None
     sources = [*operands, *(value for flag, value in args if flag in {"-e", "--editable"})]
-    if not conda and names is not None and any(_linked_source(value, names) for value in sources):
+    if not conda and any(_linked_source(value, names) for value in sources):
         return "source"
     selected = [value for value in operands if _target_package(value, names)]
-    if names is not None and not selected:
+    if not selected:
         return None
     if not conda and ("--no-index" in flags or _pip_no_index(variables, program)):
         return _UNKNOWN_CHANNEL
