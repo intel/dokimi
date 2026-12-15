@@ -137,9 +137,12 @@ the release run's readiness stops on it, as below.
 `check_release.py` (the tag matches `project.version` and the conda recipe, the
 `CHANGELOG.md` section has entries, no fragment is left, the notes fit, and the
 version is not below what the notes call for after the last tag: a `Changed`
-entry in a patch release fails; a bigger bump is a choice), the
-release notes fit GitHub's limit, the tag and the PyPI version are not taken
-(PyPI must answer 404; any other answer fails the check), and no issue labelled
+entry in a patch release fails; a bigger bump is a choice; and no line of the
+READMEs or `docs/` sets main against the last release, such as "on main, not in
+0.2.0" or "needs a source checkout of main", which the release makes untrue: say
+"after 0.2.0" or "0.2.0 and earlier" instead; the release PR lists each line),
+the release notes fit GitHub's limit, the tag and the PyPI version are not
+taken (PyPI must answer 404; any other answer fails the check), and no issue labelled
 `release-blocker` is open, bar the `Release vX.Y.Z is blocked` issue of this or
 of an untagged older version whose notes this release carries.
 

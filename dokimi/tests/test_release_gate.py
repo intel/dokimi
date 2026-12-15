@@ -517,8 +517,33 @@ def test_a_hand_published_release_is_checked_against_the_release_before_it(tmp_p
     _git(tmp_path, "tag", "v0.2.0")
     _git(tmp_path, "commit", "-q", "--allow-empty", "-m", "b")
     _git(tmp_path, "tag", "v0.2.1")
-    problems = check_release._bump_problems("0.2.1", {"Changed": 1}, tmp_path, release_notes)
+    released = check_release._last_release("0.2.1", tmp_path)
+    assert released == "0.2.0"
+    problems = check_release._bump_problems("0.2.1", released, {"Changed": 1}, release_notes)
     assert problems and "after v0.2.0: 0.3.0" in problems[0]
+
+
+@pytest.mark.parametrize("line, stale", [
+    ("On the 0.2.0 release this flag is `--output-dir`; `--out-dir` needs a source checkout of main.", True),
+    ("| Output flags, #591 (merged): merged on main, not in 0.2.0 |", True),
+    ("until a release after 0.2.0 ships that flag, install from a source checkout.", True),
+    ("`--out` needs a source checkout of main.", True),
+    ("0.2.0 and earlier spell this flag `--output-dir`.", False),
+    ("Output flags, #591: merged after 0.2.0, on main.", True),
+    ("Output flags, #591: merged after 0.2.0.", False),
+    ("Available on main: the identifier checks.", False),
+    ("Pinned to SkillOpt 10.2.0 on main.", False),
+])
+def test_a_release_stops_on_docs_that_set_main_against_the_last_release(tmp_path, line, stale):
+    """Wording true only until this release ships: the release PR names each line, to be said by release instead."""
+    check_release = _load("check_release")
+    (tmp_path / "dokimi" / "docs" / "start").mkdir(parents=True)
+    (tmp_path / "dokimi" / "docs" / "start" / "guide.md").write_text(f"# Guide\n\n{line}\n", encoding="utf-8")
+    (tmp_path / "dokimi" / "docs" / "releasing.md").write_text("main has 0.2.0's version until a release\n",
+                                                                encoding="utf-8")
+    found = check_release._stale_docs("0.2.0", tmp_path / "dokimi")
+    assert found == (["dokimi/docs/start/guide.md:3 sets main against v0.2.0, which this release makes untrue: "
+                      "say which release has the change (docs/releasing.md)"] if stale else [])
 
 
 def test_reopening_a_blocked_release_refuses_text_it_cannot_carry(tmp_path):
