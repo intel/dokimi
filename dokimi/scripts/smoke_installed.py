@@ -54,9 +54,29 @@ def _check_legacy_questions() -> None:
                "installed CLI exports questions.v1 with the original ID and text")
 
 
+def _check_gepa() -> None:
+    from dokimi.external.skill_search import _gepa
+
+    gepa = _gepa()
+    result = gepa.optimize_anything(
+        seed_candidate="Draft",
+        batch_evaluator=lambda pairs: [
+            (float(candidate == "Improved"), {"feedback": "Return Improved"}) for candidate, _ in pairs
+        ],
+        dataset=["train"],
+        valset=["validation"],
+        config=gepa.GEPAConfig(
+            engine=gepa.EngineConfig(max_metric_calls=6, max_candidate_proposals=1),
+            reflection=gepa.ReflectionConfig(reflection_lm=lambda _: "```\nImproved\n```"),
+        ),
+    )
+    _check(result.best_candidate == "Improved", "installed GEPA extra runs native search")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--expect-version", help="fail unless the installed version is this")
+    parser.add_argument("--expect-gepa", action="store_true", help="smoke-test the installed GEPA extra")
     args = parser.parse_args(argv)
 
     import dokimi
@@ -104,6 +124,8 @@ def main(argv: list[str] | None = None) -> int:
         load_profile(name)
     _check(bool(builtin_profiles()), f"harness profiles: {', '.join(builtin_profiles())}")
     _check_legacy_questions()
+    if args.expect_gepa:
+        _check_gepa()
     return 0
 
 
