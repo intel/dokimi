@@ -63,7 +63,8 @@ def _skills_of_arms(batch: Path) -> dict[str, set[str]]:
 def _linked(cell: dict[str, Any], group: Group) -> bool:
     """A run finding of the group's class whose evidence holds its token. A path a ``read`` event gives may use
     ``\\`` as its separator, which the map's patterns (written for ``/``) would miss. A command's evidence has its
-    whitespace folded, so a line continuation shows as a ``\\`` between two spaces: it is dropped, as the shell does."""
+    line continuations joined before its whitespace is folded (:func:`dokimi.repos.security.command_findings`), so an
+    escaped space in it stays."""
     entry = cast(Entry, group.entry)  # only a measurable group is linked, and its entry has a class and evidence
     evidence = cast(re.Pattern[str], entry.evidence)
     return any(f["rule"] == entry.cls and evidence.search(_evidence_text(f)) for f in cell["findings"])
@@ -71,15 +72,13 @@ def _linked(cell: dict[str, Any], group: Group) -> bool:
 
 def _evidence_text(finding: dict[str, Any]) -> str:
     text = str(finding["evidence"])
-    if finding.get("source") == "read":
-        return text.replace("\\", "/")
-    return re.sub(r"(?<=\s)\\\s+", "", text)
+    return text.replace("\\", "/") if finding.get("source") == "read" else text
 
 
 def _command_names(skill: str, file: str, text: str) -> bool:
     """``text`` names ``file`` as a whole path: at the start of a word (or after the skill's own directory) and
     at the end of one, so ``other/references/x.md`` and ``references/x.md.bak`` do not name ``references/x.md``."""
-    where = rf"(?:\S*/{re.escape(SKILLS_DIR.rsplit('/', 1)[-1])}/{re.escape(skill)}/|(?:\./)?)"
+    where = rf"(?:\S*/{re.escape(SKILLS_DIR.rsplit('/', 1)[-1])}/{re.escape(skill)}/|(?:\./)?)"  # mutation-ok[bump-int]: the last part after a split is the same whatever the split count
     return re.search(rf"(?:^|[\s\"'=:(]){where}{re.escape(file)}(?=[\s\"';&|)<>`]|$)", text) is not None
 
 

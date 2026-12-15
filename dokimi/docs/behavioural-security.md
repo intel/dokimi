@@ -194,8 +194,8 @@ cannot be measured. A token is a named pattern, so `--network host` and `--net=h
 **Link.** A run finding is linked to a group when its class is the group's and its evidence holds the group's
 token: a `--network host` cell does not confirm a `--privileged` group, though both are `container-escape`.
 A finding's evidence is clipped to 240 characters, so a token after the cut is not linked. The path of a read
-finding is matched with `\` read as `/`, and a command's evidence with a line continuation (`\` after a space,
-folded with the whitespace after it) joined. A `Skill` call of a plugin skill (`plug:xpu`) exposes `xpu`.
+finding is matched with `\` read as `/`. A command's evidence has its backslash-newline continuations joined
+before its whitespace is folded; an escaped space (`\ `) stays in it. A `Skill` call of a plugin skill (`plug:xpu`) exposes `xpu`.
 
 **Join.** A report's `skill.name` is the skill's directory name. It is joined to every arm whose pinned skills
 (`_eval/skills.json`) name it, `+`-joined or `skill-catalog:` arms included, except the baseline arm. Reports

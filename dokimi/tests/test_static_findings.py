@@ -228,6 +228,18 @@ def test_a_command_with_a_line_continuation_is_linked_to_its_token(tmp_path):
     assert row["arms"][0]["linked"] == 10
 
 
+def test_an_escaped_space_is_no_line_continuation_and_links_no_other_token(tmp_path):
+    escaped = [_cmd("docker run --privileged img printf '%s' --network \\ host")]
+    sect = _section(_batch(tmp_path, skill_hits=10, hit=escaped), _static(PRIV_ISSUE, _at("--net=host")))
+    assert _group(sect, token="host-network")["arms"][0]["linked"] == 0
+    assert _group(sect)["arms"][0]["linked"] == 10
+
+
+def test_a_continuation_is_joined_in_the_evidence_of_a_command_finding():
+    (found,) = sec.command_findings("docker run \\\n    --network host img", "command")
+    assert found.evidence == "docker run --network host img"
+
+
 def test_a_pinned_skill_whose_arm_has_no_measured_cell_is_not_an_absent_skill(tmp_path):
     batch = _batch(tmp_path, skill_hits=0, reps=0)
     for rep in range(2):

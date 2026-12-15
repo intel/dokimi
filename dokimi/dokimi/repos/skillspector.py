@@ -30,7 +30,7 @@ UNMAPPED = "unmapped rule"
 NEEDS_EXEC_LOG = "needs exec.log"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True)  # mutation-ok[flip-bool]: nothing assigns to an Entry; frozen only guards the loaded map against edits
 class Entry:
     """One line of the map: where a (rule id, matched text) goes."""
 
@@ -43,7 +43,7 @@ class Entry:
     note: str | None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True)  # mutation-ok[flip-bool]: nothing assigns to a RuleMap; frozen only guards the loaded map against edits
 class RuleMap:
     versions: tuple[str, ...]
     entries: tuple[Entry, ...]
@@ -55,7 +55,7 @@ class RuleMap:
         return None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True)  # mutation-ok[flip-bool]: nothing assigns to a Location; frozen only guards it against edits
 class Location:
     file: str
     line: int | None
@@ -96,7 +96,7 @@ class Group:
         return all(loc.suppressed for loc in self.locations)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True)  # mutation-ok[flip-bool]: nothing assigns to a Report; frozen only guards it against edits
 class Report:
     file: str
     skill: str
@@ -108,7 +108,7 @@ def _pattern(entry: dict[str, Any], key: str) -> re.Pattern[str] | None:
     return re.compile(entry[key], re.IGNORECASE) if entry.get(key) else None
 
 
-@functools.lru_cache(maxsize=1)
+@functools.lru_cache(maxsize=1)  # mutation-ok[bump-int]: load_map takes no argument, so the cache holds one entry whatever its size
 def load_map() -> RuleMap:
     doc = read_json_input(MAP_PATH)
     entries = []
