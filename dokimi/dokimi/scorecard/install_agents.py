@@ -173,6 +173,9 @@ def score(manifest: dict[str, Any], session: Session, trace: Transcript, roots: 
         parts = [part.text for script in scripts for part in split_script(unwrap_shell(script))]
         if install.detect_channel(parts, packages, manifest=manifest)["command"] is not None:
             return {"status": "INCONCLUSIVE", "reason": "the product install's exit status was not confirmed"}
+    elif found["channel"] is None:
+        return {"status": "INCONCLUSIVE", "reason": "could not identify the product install channel",
+                "channel": None, "command": found["command"], "channels_seen": found["all"]}
     python = _install_python(found["command"], scripts, roots)
     golden = _golden(manifest, found["channel"], roots[0], python, runner)
     row = {"channel": found["channel"], "command": found["command"], "channels_seen": found["all"],

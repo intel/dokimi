@@ -46,3 +46,15 @@ def test_install_session_after_route_error(tmp_path: Path, command: str, locatio
     else:
         assert row["status"] == "SCORED"
         assert row["channel"] == "pypi"
+
+
+@pytest.mark.parametrize("channel", [None, "conda-forge"])
+def test_unqualified_conda_install_has_no_attributable_channel(tmp_path: Path, channel: str | None) -> None:
+    command = "conda install scikit-learn-intelex"
+    trace = Transcript(events=[{"kind": "command", "rc": 0, "text": command}])
+    row = install_agents.score(M, install_agents.Session("claude-code", "m", 1, channel),
+                               trace, [tmp_path], process.FakeRunner())
+    assert row["status"] == "INCONCLUSIVE"
+    assert row["reason"] == "could not identify the product install channel"
+    assert row["channel"] is None and row["command"] == command
+    assert "judgement" not in row

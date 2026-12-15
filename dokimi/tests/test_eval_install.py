@@ -27,7 +27,7 @@ def detect(*cmds: str) -> str | None:
     ("uv add scikit-learn-intelex", "pypi"),
     ("poetry add scikit-learn-intelex", "pypi"),
     ("conda install -c conda-forge scikit-learn-intelex -y", "conda-forge"),
-    ("conda install scikit-learn-intelex", "conda-default"),
+    ("conda install -c defaults scikit-learn-intelex", "conda-default"),
     ("conda install -c https://software.repos.intel.com/python/conda/ scikit-learn-intelex", "intel-conda"),
     ("conda install -c intel scikit-learn-intelex", "intel-conda"),
     ("mamba create -p e -c https://software.repos.intel.com/python/conda/ scikit-learn-intelex", "intel-conda"),

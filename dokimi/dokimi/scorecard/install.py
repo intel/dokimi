@@ -444,7 +444,12 @@ def _package_channel(channel: str, selected: list[str], explicit: list[str], man
         values = explicit
         kind = "pip"
     choices = {_declared_channel(kind, value, manifest) for value in values}
-    return next(iter(choices)) if len(choices) == 1 else _UNKNOWN_CHANNEL if choices else channel
+    if len(choices) == 1:
+        return next(iter(choices))
+    if choices or kind == "conda":
+        # Bare conda commands use local configuration, which the trace does not capture.
+        return _UNKNOWN_CHANNEL
+    return channel
 
 
 def _pip_indexes(args: list[tuple[str, str]], variables: dict[str, str | None], program: str) -> list[str]:
