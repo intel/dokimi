@@ -32,7 +32,7 @@ import builtins
 import fnmatch
 import re
 import tomllib
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import PurePosixPath
 from dataclasses import dataclass, field, replace
 from collections.abc import Callable, Iterable
@@ -390,6 +390,13 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
     meant = _meants(claims, lambda c: status_class(str(c.get("status", ""))) == "ok")
     held = _meants(claims, lambda c: c.get("status") == "fail_regressed")
     total = Counter(_key(c) for c in payload["claims"])
+    used: dict[tuple[str, str, str], set[int]] = defaultdict(set)  # the entries of ``meant`` a claim has taken
+    reserved: dict[tuple[str, str, str], set[int]] = defaultdict(set)  # the places of the unresolved claims, whose own entry no other claim takes
+    counted: Counter = Counter()
+    for claim in payload["claims"]:
+        counted[_key(claim)] += 1
+        if _turnable(claim):
+            reserved[_key(claim)].add(counted[_key(claim)] - 1)
     places: Counter = Counter()
     for claim in payload["claims"]:
         key = _key(claim)
@@ -410,7 +417,13 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
             unresolved_left[key] -= 1  # unresolved at the baseline too: unchanged
             continue
         elif ok_left[key] > 0:
-            match = meant[key][_position(meant[key], place, len(meant[key]) - ok_left[key])][1]  # else the later occurrences turn first
+            entries = meant[key]
+            pick = _position(entries, place, -1)  # mutation-ok[bump-int]: any negative default reads as no entry of its place
+            if pick < 0 or pick in used[key]:  # no entry of its own place: one no later unresolved claim's place reserves, else any left
+                free = [i for i in range(len(entries)) if i not in used[key]]
+                pick = next((i for i in free if entries[i][0] not in reserved[key]), free[0])
+            used[key].add(pick)
+            match = entries[pick][1]
             ok_left[key] -= 1
             claim["baselined"] = False
             claim["why"] = f"resolved at the baseline ({why[key]}), resolves nowhere now; {claim.get('why')}"

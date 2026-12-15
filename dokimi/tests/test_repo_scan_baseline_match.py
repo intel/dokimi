@@ -414,6 +414,20 @@ def test_an_unresolved_claim_with_no_baseline_claim_of_its_reading_at_its_place_
     assert (resolved["claims"][0]["status"], resolved["claims"][0]["match"]) == ("fail_regressed", "c/run.py")
 
 
+def test_a_fallback_does_not_take_the_baseline_target_a_later_unresolved_occurrence_reserves():
+    base = {"claims": [_claim("fail", "w"), _claim("ok", "w", match="c/run.py"), _claim("ok", "w", match="d/run.py")]}
+    payload = _payload(_claim("unresolved", "no such file"), _claim("unresolved", "no such file"), _claim("unresolved", "no such file"))
+    apply_baseline(payload, base, "base.json", files=["z/run.py"])
+    assert [(c["status"], c.get("match")) for c in payload["claims"]] == [("fail_regressed", "c/run.py"), ("fail_regressed", "d/run.py"), ("unresolved", None)]
+
+
+def test_a_fallback_leaves_the_target_of_the_place_of_a_later_unresolved_claim_to_it():
+    base = {"claims": [_claim("fail", "w"), _claim("ok", "w", match="c/run.py"), _claim("ok", "w", match="d/run.py")]}
+    payload = _payload(_claim("unresolved", "no such file"), _claim("unresolved", "no such file"), _claim("fail", "gone"))
+    apply_baseline(payload, base, "base.json", files=["z/run.py"])
+    assert [(c["status"], c.get("match")) for c in payload["claims"]][:2] == [("fail_regressed", "d/run.py"), ("fail_regressed", "c/run.py")]
+
+
 def test_a_held_failure_resolving_again_does_not_cover_the_resolved_claim_of_another_occurrence_that_stopped():
     base = {"claims": [_claim("fail_regressed", "w", match="left/run.py"), _claim("ok", "w", match="right/run.py")]}
     payload = _payload(_claim("ok", "w", match="left/run.py"), _claim("unresolved", "no such file"))
