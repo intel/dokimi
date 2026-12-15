@@ -271,7 +271,7 @@ def register(sub: _SubParsersAction[ArgumentParser]) -> None:
     dream.add_argument("--min-index-growth-bytes", type=positive_int, help="Skip until the index grows by this many bytes")
     dream.add_argument("--out", type=Path, help="New private memory_dream.v1 proposal file")
     dream.add_argument("--max-output-tokens", type=positive_int, default=4096,
-                       help="Maximum reply tokens for Dream operations including rewritten notes (default 4096)")
+                       help="API model reply budget for Dream operations including rewritten notes (default 4096)")
     dream.add_argument("--dry-run", action="store_true", help="Estimate without calling a model or writing a proposal")
     dream.add_argument("--max-usd", type=positive_usd, help="Refuse if the estimated call costs more than this amount")
     add_model_flag(dream, "--model", dest="model", provider_dest="provider", providers=ANSWER_PROVIDERS,

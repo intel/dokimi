@@ -246,7 +246,8 @@ enables GitHub lookups. `--max-usd` compares a price estimate with the cap befor
 the Dream call. The default reply budget is 4,096 tokens for the complete operations JSON,
 including the full text of every rewritten note. A long index can exceed this even within
 the lint size limit. Set `--max-output-tokens` to a larger value supported by your model
-(for example `8192`) and run `--dry-run` to price that same budget. Change the example model to an API model available to you.
+(for example `8192`) and run `--dry-run` to price that same budget. This ceiling applies to API providers. CLI-backed models
+use their own output limit. Change the example model to an API model available to you.
 
 To test recall, make a full-context proposal from the same current snapshot
 using the same baseline, protection, Dream model and flags, setting the event scope to `null` to keep the same evidence, and save it as
