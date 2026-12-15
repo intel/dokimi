@@ -342,6 +342,39 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python scripts/fix_notice.py --base "origin/$BASE_REF" --head "$PR_HEAD_SHA"
 
+  formal-models:
+    name: TLA+ model checking
+    if: ${{ !(github.event_name == 'pull_request' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["skip-changelog","schema-break-ok"]'), github.event.label.name)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654  # v5.2.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Run TLC models and counterexamples
+        run: |
+          if [ "${GITHUB_ACTIONS:-}" = true ]; then
+            export TLA2TOOLS_JAR="$RUNNER_TEMP/tla2tools.jar"
+            curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+              https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar \
+              --output "$TLA2TOOLS_JAR"
+            printf '%s  %s\n' 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88 \
+              "$TLA2TOOLS_JAR" | sha256sum --check
+          fi
+          python3 scripts/check_formal_models.py
+          cfgs=()
+          for cfg in formal/repo_batch/cfg/*.cfg; do
+            if [ "$cfg" != formal/repo_batch/cfg/fixed.cfg ]; then
+              cfgs+=("$cfg")
+            fi
+          done
+          JAVA_TOOL_OPTIONS=-Xmx1g OUT="$RUNNER_TEMP/repo-batch-tlc" \
+            bash formal/repo_batch/run.sh "${cfgs[@]}"
+
   typecheck:
     name: mypy
     if: ${{ !(github.event_name == 'pull_request' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["skip-changelog","schema-break-ok"]'), github.event.label.name)) }}
@@ -772,14 +805,16 @@ jobs:
           "$RUNNER_TEMP/build-venv/bin/python" -m pip install --require-hashes -r requirements-ci.lock.txt
           "$RUNNER_TEMP/build-venv/bin/python" -m build --no-isolation --outdir dist
           "$RUNNER_TEMP/build-venv/bin/twine" check --strict dist/*
-      - name: Install the wheel
-        run: pip install dist/*.whl
+      - name: Install the wheel with the GEPA extra
+        run: |
+          wheel=(dist/*.whl)
+          pip install "${wheel[0]}[gepa]"
       # From outside the checkout, so `import dokimi` gets the installed wheel
       # and not the source tree in the working directory.
       - name: Smoke-test the installed wheel
         run: |
           smoke="$PWD/scripts/smoke_installed.py"
-          cd "$RUNNER_TEMP" && python "$smoke"
+          cd "$RUNNER_TEMP" && python "$smoke" --expect-gepa
 
   # Windows sanity check, not a full validation: the wheel builds, installs and
   # passes the installed-package smoke test, and a few fast unit tests run. It

@@ -58,7 +58,7 @@ def test_the_commands_that_take_a_judge_provider_are_all_covered():
     assert set(COMMANDS) == {
         "evaluate", "eval score pointwise", "eval judge validate", "eval score checklist",
         "eval judge wording", "eval score pairwise", "benchmark run", "benchmark preflight",
-        "benchmark batch", "arms run", "arms matrix-run", "subjects run", "eval score reference",
+        "benchmark batch", "arms run", "arms matrix-run", "subjects run", "eval score reference", "skill propose",
     }
 
 

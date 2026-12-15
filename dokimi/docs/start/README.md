@@ -21,7 +21,7 @@ Choose the outcome you need; you do not need to learn every Dokimi command first
 
 See [troubleshooting](../troubleshooting.md) for setup and runtime errors or the [FAQ](../faq.md) for common questions.
 
-The guides spell an output file `--out` and an output directory `--out-dir`, as releases after 0.2.0 do. 0.2.0 and earlier spell them `--out-json` and `--output-dir`, and a directory `--out` on some `repo` and `eval` commands; see [interface changes](../development/interfaces.md).
+The guides spell an output file `--out` and an output directory `--out-dir`, as releases after 0.2.0 do. 0.2.0 and earlier spell them `--output` or `--out-json` and `--output-dir`, and a directory `--out` on some `repo` and `eval` commands; see [interface changes](../development/interfaces.md).
 
 These start pages use the installed `dokimi` command. When a linked guide uses `python cli.py …`, you can type `dokimi …` with the package installed. Input and output paths are relative to your current working directory. Use absolute paths to refer to files elsewhere.
 
