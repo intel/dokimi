@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from collections.abc import Iterator
@@ -67,6 +68,17 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("tasks run", "--command-template"),
     ("tasks run", "--tasks"),
     ("trace consistency", "--arm"),
+    ("answers generate", "--name"),
+    ("arms run", "--name"),
+    ("arms matrix-run", "--name"),
+    ("repo run", "--timeout"),
+    ("repo run", "--max-usd-per-cell"),
+    ("repo run", "--arm"),
+    ("repo compare", "--metric"),
+    ("repo reach", "--scenarios"),
+    ("catalog show", "name"),
+    ("skill check", "skill"),
+    ("eval triggers generate", "--questions"),
 }
 
 # A path parameter whose declaration says nothing of a path (no name, help, metavar, type or default).
@@ -79,11 +91,20 @@ PATHS: set[tuple[str, str]] = {
 ROLES: dict[tuple[str, str], str] = {
     ("eval inspect", "path"): "dir-reader",
     ("scan review", "scan"): "file-reader",
+    ("catalog check", "--upstream"): "dir-reader",
+    ("catalog provenance", "--upstream"): "dir-reader",
+    ("memory ground", "--repo"): "dir-reader",
+    ("tasks regrade", "--task"): "dir-reader",
     ("content novelty analyze", "--artifact"): "file-reader",
     ("content novelty atoms", "--artifact"): "file-reader",
     ("content novelty probe", "--artifact"): "file-reader",
     ("content shorten", "--artifact"): "file-reader",
 }
+
+_RUNNABLE_MANIFEST = (
+    '{"schema":"repo_manifest.v1","id":"x","source":{"url":"https://example.invalid/x"},"eval_dir":".agent-eval",'
+    '"guidance":{"globs":["**/AGENTS.md"]},"image":{"dockerfile":".agent-eval/Dockerfile"},'
+    '"entry_points":{"grade":"python3 {eval_dir}/grade.py grade {run_dir}"},"tasks":".agent-eval/tasks"}')
 
 # What a good file of a reader holds when `{}` is refused first: (command, option) -> text.
 _DREAM_PLAN = (Path(__file__).parent / "fixtures/artifacts/memory_dream.v1.json").read_text(encoding="utf-8")
@@ -97,6 +118,27 @@ GOOD_CONTENT: dict[tuple[str, str], str] = {
     ("scorecard findings", "observations"): '{"product":"fixture","profile":"wheel","component":null,"findings":[]}',
     ("scan choice", "--answer-key"): (Path(__file__).parent / "fixtures/artifacts/answer_key.v1.json").read_text(encoding="utf-8"),
     ("release check", "spec"): '{"schema_version":"release_check_spec.v1","product":"fixture","profile":"wheel"}',
+    ("subjects run", "subject"): '[subject]\nid = "x"\nkind = "repo"\nref = "/src/x"\n',
+    ("eval check", "--manifest"): _RUNNABLE_MANIFEST,
+    ("repo run", "--manifest"): _RUNNABLE_MANIFEST,
+    ("repo scan", "--manifest"): '{"schema":"repo_manifest.v1","id":"x","guidance":{"instructions":"all"}}',
+    ("eval check", "--suite"): '{"schema":"suite_manifest.v1","id":"s","repos":{"sc":"https://example.invalid/scaffold@'
+                               + "a" * 40 + '"},"tasks":[{"id":"t1","repo":"sc"}]}',
+    ("repo run", "--suite"): '{"schema":"suite_manifest.v1","id":"s","repos":{"sc":"https://example.invalid/scaffold@'
+                             + "a" * 40 + '"},"tasks":[{"id":"t1","repo":"sc"}]}',
+    ("eval import", "path"): '{"skill_name":"x","evals":[{"id":1,"prompt":"p","expectations":["e"]}]}',
+    ("benchmark batch", "--registry"): '{"products":{"y":{"name":"y"}}}',
+    ("benchmark preflight", "--registry"): '{"products":{"y":{"name":"y"}}}',
+    ("benchmark run", "--registry"): '{"products":{"y":{"name":"y"}}}',
+    ("catalog list", "--registry"): '{"products":{"y":{"name":"y"}}}',
+    ("catalog show", "--registry"): '{"products":{"y":{"name":"y"}}}',
+    ("catalog intents", "--intents"): '{"domains":{}}',
+    ("catalog check", "--upstream-manifest"): '{"schema":"dokimi.upstream.v1","name":"u","skills":[]}',
+    ("catalog provenance", "--upstream-manifest"): '{"schema":"dokimi.upstream.v1","name":"u","skills":[]}',
+    ("eval questions generate", "--personas"): '{"personas":[]}',
+    ("memory diff", "--protect"): "[]",
+    ("trace inspect", "traces"): '{"type":"system","subtype":"init","model":"m","tools":["Read"]}\n',
+    ("trace prefilter", "sessions"): '{"type":"user","message":{"role":"user","content":"Task"}}\n',
     ("report eval", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
     ("report generate", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
     ("report generate", "--questions"): "[]",
@@ -107,15 +149,60 @@ GOOD_CONTENT: dict[tuple[str, str], str] = {
 GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
     ("memory ground", "snapshot"): {"MEMORY.md": "# Memory\n"},
     ("memory usage", "snapshot"): {"MEMORY.md": "# Memory\n"},
+    ("catalog check", "--upstream"): {"s/SKILL.md": "---\nname: s\n---\nBody\n"},
+    ("catalog provenance", "--upstream"): {"s/SKILL.md": "---\nname: s\n---\nBody\n"},
+    ("memory ground", "--repo"): {"README.md": "x\n"},
+    ("eval inspect", "path"): {"task.toml": 'schema_version = "1.0"\n', "instruction.md": "Do it.\n"},
+    ("tasks regrade", "--task"): {"task.toml": 'schema_version = "1.0"\n', "instruction.md": "Do it.\n"},
     ("scan replay", "archive"): {"pilot-sklearnex-dokimi-2026-11.md":
         "## A1 — scikit-learn-intelex\n| **All** | 1 | 1 (100%) | 1 (100%) | 1 (100%) | 1 (100%) |\n"},
     ("explore run", "--tasks-root"): {
         "t.yaml": "id: t\nquery: q\nreferences:\n  - path: a.py\nrepo_root: .\n"},
 }
 
+# A reader the command refuses unless its name ends so: the good file and every bad one carry the suffix (#1961).
+SUFFIXES: dict[tuple[str, str], str] = {
+    ("subjects run", "subject"): ".toml",
+    ("eval import", "path"): ".json",
+}
+
+# A reader the command takes as a path inside the repository, given relative to the working directory, which is the
+# repository (`WHEN_TESTING` gives `.` for its source): an absolute path is refused first as leaving it (#1961).
+IN_TREE: set[tuple[str, str]] = {
+    ("eval check", "--manifest"),
+    ("eval check", "--suite"),
+    ("repo run", "--manifest"),
+    ("repo run", "--suite"),
+    ("repo scan", "--manifest"),
+}
+
+# Words given only while the parameter is under test, to get past what refuses first: (command, parameter) -> {option
+# or operand: argv words, None for its good value}. Given to every run they would carry the others to docker (#1961).
+_SOURCE_HERE: dict[str, list[str] | None] = {"source": ["."]}
+_RUN_FILLERS: dict[str, list[str] | None] = {"--arm": ["guidance:none"], "--bin": [sys.executable]}
+WHEN_TESTING: dict[tuple[str, str], dict[str, list[str] | None]] = {
+    ("repo scan", "--manifest"): _SOURCE_HERE,
+    ("eval check", "--manifest"): _SOURCE_HERE,
+    ("eval check", "--suite"): {**_SOURCE_HERE, "--manifest": None},
+    ("repo run", "--manifest"): {**_SOURCE_HERE, **_RUN_FILLERS},
+    ("repo run", "--suite"): {**_SOURCE_HERE, **_RUN_FILLERS, "--manifest": None},
+}
+
+# Commands that open their source `.` as a git repository: the working directory is one, holding the eval tree of
+# `_RUNNABLE_MANIFEST` (#1961).
+GIT_ROOT = {"eval check", "repo run"}
+ROOT_FILES = {".agent-eval/Dockerfile": "FROM scratch\n", ".agent-eval/grade.py": "", ".agent-eval/tasks/.keep": ""}
+
+# Directory readers whose good value is a git checkout with one commit of its `GOOD_TREE` files (#1961).
+GIT_DIRS: set[tuple[str, str]] = {
+    ("catalog check", "--upstream"),
+    ("catalog provenance", "--upstream"),
+    ("memory ground", "--repo"),
+}
+
 # The allowlist only shrinks: any row added, deleted or swapped changes this count or digest (#1294), so review sees it.
-ALLOWLIST_ROWS = 32
-ALLOWLIST_DIGEST = "8f701082d8a7"
+ALLOWLIST_ROWS = 50
+ALLOWLIST_DIGEST = "cdd692e90b5b"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {
@@ -172,6 +259,7 @@ class Result:
     err: str
     calls: int
     left: list[str]
+    path: str = ""  # the value the parameter under test was given, as typed
 
 
 def _tokens(text: str) -> set[str]:
@@ -364,37 +452,63 @@ def _good_value(param: Param, root: Path) -> str:
     stem = re.sub(r"\W+", "_", param.name).strip("_")
     kind, role = param.role.split("-")
     if role == "reader":
-        target = root / "good" / stem
+        target = root / "good" / (stem + SUFFIXES.get((param.command, param.name), ""))
         if kind == "dir":
             target.mkdir(parents=True, exist_ok=True)
             for name, text in GOOD_TREE.get((param.command, param.name), {}).items():
+                (target / name).parent.mkdir(parents=True, exist_ok=True)
                 (target / name).write_text(text, encoding="utf-8")
+            if (param.command, param.name) in GIT_DIRS:
+                _commit(target)
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(GOOD_CONTENT.get((param.command, param.name), "{}"), encoding="utf-8")
-        return str(target)
+        return _typed(param, str(target), root)
     (root / "good").mkdir(parents=True, exist_ok=True)
     return str(root / "good" / f"{stem}_out")
+
+
+def _commit(target: Path) -> None:
+    """Make ``target`` a git checkout with one commit of what it holds."""
+    git = shutil.which("git")
+    if not git:
+        return
+    identity = ["-c", "user.name=x", "-c", "user.email=x@example.invalid", "-c", "commit.gpgsign=false"]
+    for words in (["init", "-q"], ["add", "-A"], [*identity, "commit", "-q", "-m", "x"]):
+        subprocess.run([git, "-C", str(target), *words], check=True, capture_output=True, env=_git_env())
+
+
+def _git_env() -> dict[str, str]:
+    """The environment without any ``GIT_*`` variable, so a fixture's git never reaches another checkout's repository or index."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
+def _typed(param: Param, value: str, root: Path) -> str:
+    """``value`` as it is typed: relative to the working directory for an `IN_TREE` parameter."""
+    if (param.command, param.name) in IN_TREE and value.startswith(str(root) + os.sep):
+        return os.path.relpath(value, root)
+    return value
 
 
 def _outside(fault: str, param: Param, root: Path, outside: Path) -> str:
     """A path that leads out of ``root`` to a valid target: a link, a `..` path or an absolute one."""
     kind = param.role.split("-")[0]
-    target = outside / ("t" if kind == "dir" else "t.json")
+    target = outside / ("t" if kind == "dir" else "t" + SUFFIXES.get((param.command, param.name), ".json"))
     if kind == "dir":
         target.mkdir()
     else:
         target.write_text(GOOD_CONTENT.get((param.command, param.name), "{}"), encoding="utf-8")
     if fault == "link-out-of-root":
-        (root / "bad").symlink_to(target)
-        return str(root / "bad")
+        link = root / ("bad" + SUFFIXES.get((param.command, param.name), ""))
+        link.symlink_to(target)
+        return _typed(param, str(link), root)
     return os.path.join("..", outside.name, target.name) if fault == "dotdot" else str(target)
 
 
 def _bad_value(case: Case, root: Path, outside: Path) -> str:
     """Build the bad path under ``root`` (the working directory) or ``outside`` it, and return it as typed."""
     fault, kind = case.fault, case.param.role.split("-")[0]
-    bad = root / "bad"
+    bad = root / ("bad" + SUFFIXES.get((case.param.command, case.param.name), ""))
     if fault in {"link-out-of-root", "dotdot", "absolute"}:
         return _outside(fault, case.param, root, outside)
     if fault == "directory":
@@ -416,7 +530,7 @@ def _bad_value(case: Case, root: Path, outside: Path) -> str:
         bad.parent.chmod(0o500)
     elif fault != "missing":  # a content fault
         bad.write_bytes(_CONTENT[fault][0])
-    return str(bad)
+    return _typed(case.param, str(bad), root)
 
 
 def _filler(command: str, action: argparse.Action, params: dict[str, Param], root: Path) -> list[str]:
@@ -440,15 +554,21 @@ def _argv(command: str, target: Param | None, value: str | None, root: Path) -> 
     params = {p.name: p for p in _path_params().get(command, [])}
     options: list[str] = []
     operands: list[str] = []
+    given = WHEN_TESTING.get((command, target.name), {}) if target else {}
     for action in _leaf(command)._actions:
         if isinstance(action, (argparse._HelpAction, argparse._VersionAction)):
             continue
         name = _name(action)
         is_target = target is not None and name == target.name
         required = action.required if action.option_strings else action.nargs not in ("?", "*")
-        if not (required or is_target or (command, name) in FILLERS or (command, name) in ALWAYS_GIVEN):
+        if not (required or is_target or name in given or (command, name) in FILLERS or (command, name) in ALWAYS_GIVEN):
             continue
-        words = [str(value)] if is_target else _filler(command, action, params, root)
+        if is_target:
+            words = [str(value)]
+        elif name in given:
+            words = [_good_value(params[name], root)] if given[name] is None else list(given[name] or [])
+        else:
+            words = _filler(command, action, params, root)
         if action.option_strings:
             options.extend([action.option_strings[0], *words])
         else:
@@ -476,11 +596,17 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
                 (tools / "git").symlink_to(git)
             except (OSError, NotImplementedError):  # no symlink privilege: a copy of the executable serves
                 shutil.copy2(git, tools / Path(git).name)
+        if git and command in GIT_ROOT and param and (command, param.name) in WHEN_TESTING:
+            subprocess.run([git, "init", "-q", str(root)], check=True, capture_output=True, env=_git_env())
+            for name, text in ROOT_FILES.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text, encoding="utf-8")
         value = _bad_value(case, root, outside) if case else (_good_value(param, root) if param else None)
         argv = _argv(command, param, value, root)
         before = _snapshot(base)
         with pytest.MonkeyPatch.context() as patch:
-            for key in [k for k in os.environ if _ISOLATED_ENV_DROP.search(k)]:
+            # GIT_CONFIG_COUNT without the GIT_CONFIG_KEY_<n> dropped above makes every git call exit 128, and GIT_DIR or GIT_INDEX_FILE points git at another checkout: drop every GIT_*.
+            for key in [k for k in os.environ if _ISOLATED_ENV_DROP.search(k) or k.startswith("GIT_")]:
                 patch.delenv(key)
             patch.delenv("DOKIMI_RESPONSE_CACHE", raising=False)  # a cached reply hides the request and lands outside
             patch.setenv("PATH", str(tools))
@@ -498,7 +624,7 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
                 finally:
                     logging.getLogger().removeHandler(handler)
         left = sorted(os.path.relpath(p, base) for p in _snapshot(base) - before)
-        return Result(outcome.code, outcome.out, outcome.err, len(adapter.requests), left)
+        return Result(outcome.code, outcome.out, outcome.err, len(adapter.requests), left, value or "")
     finally:
         for here, dirs, _files in os.walk(base):
             for name in dirs:
@@ -514,10 +640,23 @@ def _normal(text: str) -> str:
     return re.sub(r"(?:[A-Za-z]:)?[\\/][^\s:'\"]*dokimi-faults-[^/\\\s]*", "<tmp>", text)
 
 
+def _answer(result: Result) -> tuple[int, str, str]:
+    """A result as the command answered it: the value it was given and the temporary directory replaced."""
+    def clean(text: str) -> str:
+        if result.path:  # the whole path, not a piece of a longer name or path
+            text = re.sub(rf"(?<![\w./-]){re.escape(result.path)}(?![\w-])", "<path>", text)
+        return _normal(text)
+
+    return result.code, clean(result.out), clean(result.err)
+
+
 def reached(case_result: Result, good: Result) -> bool:
-    """A case counts only when the command answered it differently from the good value."""
-    return (case_result.code, _normal(case_result.out), _normal(case_result.err)) != (
-        good.code, _normal(good.out), _normal(good.err))
+    """A case counts only when the command answered it differently from the good value, its path aside (#1961).
+
+    A command that refuses the good value by its name, with a message naming the path, answers every bad
+    file differently by that path alone; such a case never read the file.
+    """
+    return _answer(case_result) != _answer(good)
 
 
 def fault_of(case: Case, result: Result) -> str:

@@ -78,7 +78,7 @@ Outputs are written under `results/<library>/` or the requested `--out-dir`:
 The benchmark separates model responsibilities because self-judging can inflate scores.
 
 - **Generator model**: creates personas and questions. Default `openai/gpt-6.1-sol` on every command.
-- **Answer model**: answers every question in both conditions (`--model`). Default `openai/gpt-6.1-sol` on every command that has one; `tasks run`, `explore run`, `repo run`, `skill routing`, `catalog routing` and `tools preference` have no default `--model`.
+- **Answer model**: answers every question in both conditions (`--model`). Default `openai/gpt-6.1-sol` on every command that has one; `tasks run`, `explore run`, `repo run`, `repo reach`, `repo skill-reach`, `skill routing`, `skill sensitivity`, `skill propose`, `catalog routing`, `catalog trigger-probe`, `eval triggers generate`, `delivery scan`, `scan choice` and `tools preference` have no default `--model`.
 - **Judge model**: scores answers. It should differ from the answer model/provider for stronger evaluator independence. Default `anthropic/claude-sonnet-5-5` on every command.
 - **Panel judges**: optional role-diverse judges for stricter review.
 

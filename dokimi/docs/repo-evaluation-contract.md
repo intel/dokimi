@@ -2121,9 +2121,11 @@ harnesses and versions, is the reach conformance matrix; see
 ## 8. L0 scan (`repo_readiness.v1`)
 
 `repo scan <source>` checks every mechanically checkable claim in the guidance
-files (`guidance.globs` plus `also_scan`) against the same snapshot. It makes
+files and the `also_scan` docs against the same snapshot. It makes
 no LLM call and needs no checkout: a blob-less clone fetches the blobs it reads
 in one request.
+
+The report's `files` lists every file the guidance globs and `also_scan` match, including a match the scan could not read (a link to a directory, say), which a `guidance file not scanned` warning names. `also_scan_files` lists those that only `also_scan` names (no guidance glob matches them); the other files of `files` are the guidance files, the number `eval check` prints as `guidance files`. A report written before the field has no `also_scan_files`: read it as empty. The first line of the text output gives the two counts, `count-repro: 1 guidance file and 2 also_scan docs in <tree>; adapters: none (detected)`, and leaves out `also_scan docs` when there are none (`toy: 2 guidance files in <tree>; ...`). The `summary` of the `repo scan` output keeps `files` as the number of entries in the report's `files` and adds `also_scan_files` when it is above 0.
 
 | Check | Claims |
 |---|---|
@@ -2462,7 +2464,7 @@ With `--json`, every warning is also a `warn` finding `scan-warning` of the subj
 (after the guidance files; there is none when the scan has no warning, no `referenced_unscanned` and no unused or redundant
 `[[ignore]]` entry), located at the file it is about: the
 `.dokimi/scan.toml` of a settings error, the manifest of a glob or `also_scan` entry with no match, the guidance or
-build file that was not scanned. A manifest outside the tree, or the built-in default, is no file: those findings have none.
+build file that was not scanned, the `scan.toml`, `scan.yaml` or `scan.yml` that is not read. A manifest outside the tree, or the built-in default, is no file: those findings have none.
 
 A doc the guidance sends the reader to is checked only when the manifest scans it. The report's
 `referenced_unscanned` lists each tracked Markdown (`.md`) file that a resolved path claim or a resolved Markdown link
@@ -2499,7 +2501,7 @@ the repository cannot fix:
   (`hits: 0`); a misspelt one, or a builtin newer than the running Python, keeps its verdict.
   A call span (`` `is_patched()` ``, `` `get_version(x, y)` ``) is the identifier claim of its name (a parenthesis inside a quoted argument, `` `get_version(")", x)` ``, is not counted); a span with text after the closing parenthesis, unbalanced parentheses or a dotted head (`` `pkg.is_patched()` ``) gives no claim.
   Paths, links, scripts and labels still fail when the tree lacks them. The identifier check does not read dokimi's own files as code: everything under `.dokimi/`, `.github/dokimi/scan.toml` (that file alone: the other files of `.github/dokimi/` are read), the manifest (in a working tree or a pinned `<dir>@<rev>`: with `--manifest-file`, the path the tree lists for that file, which a pinned commit finds under `<dir>` and a link there is followed; a `--manifest-file` outside the tree or one the commit does not list leaves nothing out), and any `repo_readiness.v1` report in the tree (the `--out` file, the `--json` document, a baseline), so a name only they hold is not found.
-- `.github/dokimi/scan.toml` or `.dokimi/scan.toml` in the tree is the repository's own setting; the scan reads the first of the two that the tree lists, in that order, and `scan_config.source` names it. When the tree lists both, the scan reads `.github/dokimi/scan.toml`, ignores the other, and says so in `scan_config.warnings` and in `warnings`; this warning does not make the scan `incomplete`. A file with an error is not replaced by the other one. `identifiers = "fail"` restores
+- `.github/dokimi/scan.toml` or `.dokimi/scan.toml` in the tree is the repository's own setting; the scan reads the first of the two that the tree lists, in that order, and `scan_config.source` names it. When the tree lists both, the scan reads `.github/dokimi/scan.toml`, ignores the other, and says so in `scan_config.warnings` and in `warnings`; this warning does not make the scan `incomplete`. A file with an error is not replaced by the other one. A `scan.toml`, `scan.yaml` or `scan.yml` that the tree lists in `dokimi/`, `.dokimi/`, `.github/dokimi/` or `.github/` (not the two read paths) is never read: it is named in `scan_config.warnings` and in `warnings` as not read, the check is on the path alone (so a fixture there warns: move or rename it), and the warning does not make the scan `incomplete`. `identifiers = "fail"` restores
   failing on a missing identifier. Each `[[ignore]]` entry (`pattern`, an fnmatch on the claim text;
   optional `kind`; a required `reason`) turns a matching claim that is not `ok` into
   `unresolved_ignored`. That claim stays in the `unresolved` class; `counts`, `by_file`, `by_kind`,

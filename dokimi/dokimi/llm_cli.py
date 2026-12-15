@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from dokimi import process
+from dokimi.measure import as_float
 from dokimi.metrics.usage import UsageRecord
 from dokimi.process_io import joined_pairs
 
@@ -203,7 +204,8 @@ def _main_model(model_usage: Dict[str, Any], requested: str) -> Optional[str]:
     """The model the CLI answered with: the requested family if listed, else the one with most output.
 
     ``modelUsage`` also lists the helper models a call used (a title or a classifier), so
-    its first key is not always the answering model.
+    its first key is not always the answering model. An ``outputTokens`` that is not a finite
+    number of 0 or more counts as 0.
     """
     names = [n for n in model_usage if isinstance(n, str)]
     if not names:
@@ -212,10 +214,25 @@ def _main_model(model_usage: Dict[str, Any], requested: str) -> Optional[str]:
     for name in names:
         if wanted is not None and family(name) == wanted:
             return name
-    def output(name: str) -> int:
+    def output(name: str) -> float:
         stats = model_usage.get(name)
-        return int(stats.get("outputTokens") or 0) if isinstance(stats, dict) else 0
+        tokens = as_float(stats.get("outputTokens")) if isinstance(stats, dict) else None
+        # mutation-ok[shift-boundary]: a count of 0 is 0 either way
+        return tokens if tokens is not None and tokens >= 0 else 0.0
     return max(names, key=output)
+
+
+def _count(value: Any) -> int:
+    """A token count of the reply's ``usage``: 0 when it is missing or does not parse as a whole number of 0 or more."""
+    if isinstance(value, bool):  # a flag, not a count: int(True) would be 1
+        return 0
+    if isinstance(value, float) and not value.is_integer():  # int(3.5) would be 3; NaN and infinities too
+        return 0
+    try:
+        count = int(value)
+    except (TypeError, ValueError, OverflowError):  # None, "n/a", a list
+        return 0
+    return max(count, 0)
 
 
 def _claude_parse(done: process.Completed, model: str, provider: str) -> CliResult:
@@ -235,14 +252,15 @@ def _claude_parse(done: process.Completed, model: str, provider: str) -> CliResu
                            retryable=not capped and _text_retryable(lowered), run_wide=capped)
     if payload.get("is_error") or done.returncode != 0:
         raise _claude_error(payload, done)
-    u = payload.get("usage") or {}
-    cache_write = int(u.get("cache_creation_input_tokens") or 0)
-    cache_read = int(u.get("cache_read_input_tokens") or 0)
-    prompt = int(u.get("input_tokens") or 0) + cache_write + cache_read
-    completion = int(u.get("output_tokens") or 0)
-    model_usage = payload.get("modelUsage") or {}
-    list_cost = payload.get("total_cost_usd")
-    resolved = _main_model(model_usage, model)
+    u = payload.get("usage")
+    u = u if isinstance(u, dict) else {}
+    cache_write = _count(u.get("cache_creation_input_tokens"))
+    cache_read = _count(u.get("cache_read_input_tokens"))
+    prompt = _count(u.get("input_tokens")) + cache_write + cache_read
+    completion = _count(u.get("output_tokens"))
+    model_usage = payload.get("modelUsage")
+    list_cost = as_float(payload.get("total_cost_usd"))
+    resolved = _main_model(model_usage, model) if isinstance(model_usage, dict) else None
     usage = UsageRecord(
         prompt_tokens=prompt, completion_tokens=completion, total_tokens=prompt + completion,
         cache_read_tokens=cache_read, cache_write_tokens=cache_write,
@@ -253,7 +271,7 @@ def _claude_parse(done: process.Completed, model: str, provider: str) -> CliResu
         text=str(payload.get("result") or ""),
         usage=usage,
         model_id=resolved,
-        list_cost_usd=float(list_cost) if isinstance(list_cost, (int, float)) else None,
+        list_cost_usd=list_cost if list_cost is not None and list_cost >= 0 else None,
         finish_reason="length" if payload.get("stop_reason") == "max_tokens" else "stop",
     )
 
