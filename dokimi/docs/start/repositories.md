@@ -106,7 +106,7 @@ kind = "path"              # optional
 reason = "lives in the sibling repository"   # required
 ```
 
-A claim settled this way is counted as `unresolved` and `ignored`, not as `fail`. A key the file does not know, or an `[[ignore]]` without a `reason`, discards the whole file and makes the scan incomplete, so `scan-fail-on: fail` fails until it is fixed. A `scan.toml`, `scan.yaml` or `scan.yml` in another place of `dokimi/`, `.dokimi/`, `.github/dokimi/` or `.github/` is not read, and the report names it in a warning.
+A claim settled this way is counted as `unresolved` and `ignored`, not as `fail`. A key the file does not know, or an `[[ignore]]` without a `reason`, discards the whole file and makes the scan incomplete, so `scan-fail-on: fail` fails until it is fixed. A `scan.toml`, `scan.yaml` or `scan.yml` directly in `dokimi/`, `.dokimi/`, `.github/dokimi/` or `.github/` (other than the two paths above) is not read, and the report names it in a warning.
 
 To get the counts the CI job reports, run the same scan locally: `dokimi repo scan . --manifest .github/dokimi/repo.yaml --fail-on fail`.
 
