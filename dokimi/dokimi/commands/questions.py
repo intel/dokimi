@@ -576,7 +576,10 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
             require_local_doc_source,
             resolve_library_id_for_product,
         )
-        mcp_client = create_doc_source_client(doc_source)
+        try:
+            mcp_client = create_doc_source_client(doc_source)
+        except ValueError as exc:  # an unknown or empty --doc-source is refused, not a traceback
+            raise InputError(str(exc)) from exc
         # #1086: a missing local path would otherwise fall back to default seed topics and exit 0.
         require_local_doc_source(doc_source)
         context7_id = getattr(args, "context7_id", None)

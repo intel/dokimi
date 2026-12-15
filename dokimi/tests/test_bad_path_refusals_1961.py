@@ -66,3 +66,15 @@ def test_a_missing_git_is_not_blamed_on_the_upstream_directory(tmp_path, monkeyp
     monkeypatch.setenv("PATH", str(tmp_path / "no-bin"))
     with pytest.raises(FileNotFoundError):
         load_checkout(tmp_path, 0)
+
+
+def test_questions_generate_refuses_an_unknown_doc_source(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    personas = tmp_path / "personas.json"
+    personas.write_text(json.dumps({"personas": [{"id": "p1", "name": "dev", "skill_level": "beginner"}]}), encoding="utf-8")
+    args = build_parser().parse_args(["eval", "questions", "generate", "--product", "p", "--personas", str(personas),
+                                      "--doc-source", str(tmp_path)])
+    with refusal() as outcome:
+        args.func(args)
+    assert outcome.code == 2
+    assert "Unknown --doc-source format" in outcome.err and "Traceback" not in outcome.err
