@@ -253,6 +253,7 @@ def test_validate_refuses_bad_channels() -> None:
     ("install: {recommended: [pypi]}", "install.recommended"),
     ("install: {acceptable: pypi}", "install.acceptable"),
     ("profiles: broken", "profiles"),
+    ("profiles: [{id: linux, python: 3.10}]", "python.*quote"),
     ("profiles: [{id: linux, channel: [pypi]}]", "channel"),
     ("profiles: [{id: linux, golden_path: broken}]", "golden_path"),
     ("profiles: [{id: linux, golden_path: {install: package}}]", "golden_path.install"),

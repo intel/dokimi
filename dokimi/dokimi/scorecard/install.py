@@ -153,7 +153,10 @@ def _profile_errors(manifest: dict[str, Any]) -> list[str]:
             errors.append(f"{path}.badge must be true or false")
         if profile.get("os") is not None and not isinstance(profile["os"], str):
             errors.append(f"{path}.os must be a string")
-        if profile.get("python") is not None and type(profile["python"]) not in (str, int, float):
+        version = profile.get("python")
+        if isinstance(version, float):
+            errors.append(f"{path}.python must quote dotted versions, for example '3.10'")
+        elif version is not None and type(version) not in (str, int):
             errors.append(f"{path}.python must be a version")
         errors.extend(_golden_errors(profile.get("golden_path"), f"{path}.golden_path"))
     return errors
