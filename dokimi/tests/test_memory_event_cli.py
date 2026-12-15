@@ -169,6 +169,7 @@ def test_event_conservatively_falls_back(snapshots, tmp_path, fault, reason):
     ("Glob", "live-memory/archive", True),
     ("Grep", "live-memory-other", False),
     ("Bash", None, False),
+    ("Write", None, False),
 ])
 def test_event_uses_structured_tool_paths_to_detect_uncertain_scope(snapshots, tmp_path, tool, target, in_store):
     root = tmp_path / "live-memory"
@@ -176,6 +177,7 @@ def test_event_uses_structured_tool_paths_to_detect_uncertain_scope(snapshots, t
         "Grep": {"pattern": "Delivery"},
         "Glob": {"pattern": "*.md"},
         "Bash": {"command": f"cat {root / 'idle.md'}"},
+        "Write": {"file_path": str(root / "new.md"), "content": "New topic.\n"},
     }
     if target is not None:
         calls[tool]["path"] = str(tmp_path / target)
@@ -191,6 +193,7 @@ def test_event_uses_structured_tool_paths_to_detect_uncertain_scope(snapshots, t
     else:
         assert event["scope"] == sorted(event["paths"])
         assert event["fallback_reasons"] == []
+        assert event["paths"]["new.md"] == ["added"]
         assert brief["mode"] == "scoped" and "idle.md" not in brief["notes"]
     assert "PRIVATE_RESULT" not in json.dumps(event)
 
