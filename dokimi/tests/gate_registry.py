@@ -23,6 +23,7 @@ import pytest
 
 from dokimi.artifacts import ArtifactValidationError, validate_artifact
 from dokimi.cli_types import positive_usd
+from dokimi.commands import agent_run
 from dokimi.commands import baseline_regression as br
 from dokimi.commands import eval_coverage
 from dokimi.eval import arms_reps, grounding
@@ -284,6 +285,13 @@ def _cap_refusal(value: float, threshold: float | None) -> Outcome:
     return of_flag(cap_refusal(threshold, {"usd": value}, provider="") is None)
 
 
+def _agent_run_stop(value: float, threshold: float | None) -> Outcome:
+    """One finished session that cost ``value`` against ``--max-usd``: a stop before the next session is a fail."""
+    stop = agent_run._spend_stop(threshold, None)
+    assert stop is not None
+    return "fail" if stop([{"cost_usd": value, "turns": 1}]) else "pass"
+
+
 def _grounded(value: float, threshold: float | None) -> Outcome:
     assert threshold is not None
     row = {"question_id": "q", "with_docs": {"answer": "parallel tasks", "retrieved_docs": [{"snippet": "parallel tasks"}]}}
@@ -491,6 +499,8 @@ def _entries() -> list[Entry]:
                       "threshold:nan": lambda: refused_by(lambda: positive_usd("nan"), argparse.ArgumentTypeError)}),
         Entry("spend_preview.cap_refusal", "dokimi.spend_preview.cap_refusal (--max-usd before the first call)", "ceiling",
               _cap_refusal, 0.5, 3.0, 1.0),
+        Entry("agent_run.spend_stop", "dokimi.commands.agent_run._spend_stop (--max-usd before each session)", "ceiling",
+              _agent_run_stop, 0.1, 2.0, 1.0),
         Entry("scorecard.coverage_threshold", "dokimi.scorecard.build._evals (minimum weighted coverage)", "floor",
               _scorecard_coverage, 0.7, 0.69, None),
         Entry("scorecard.usage_threshold", "dokimi.scorecard.build._usage_status (minimum usage)", "floor",

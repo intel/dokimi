@@ -10,7 +10,7 @@ import json
 import sys
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from dokimi import cli_flags, cli_output
 from dokimi.artifacts import load_artifact, save_artifact, stamp
@@ -18,6 +18,7 @@ from dokimi.commands._output import check_artifact_output, exit_on_unwritable
 from dokimi.exit_codes import EXIT_INCONCLUSIVE
 from dokimi.files import InputError
 from dokimi.spend import Spend
+from dokimi.spend_preview import cap_refusal
 
 
 def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str, *, spend: Spend | None = None) -> None:
@@ -26,23 +27,34 @@ def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str, *, spend
             payload = save_artifact("choice_scan", data, args.out)
     else:
         payload = stamp("choice_scan", data)
-    unavailable = any(payload["scores"][mode]["status"] != "COMPLETE" for mode in args.mode)
+    stopped = payload.get("partial")
+    unavailable = stopped is not None or any(payload["scores"][mode]["status"] != "COMPLETE" for mode in args.mode)
     if args.json:
-        cost = (cli_output.cost_of(spent_usd=spend.spent_usd, calls=spend.calls, priced=not spend.unpriced_calls)
+        cost = (cli_output.cost_of(spent_usd=spend.spent_usd, calls=spend.calls, priced=not spend.unpriced_calls,
+                                   cap_usd=getattr(args, "max_usd", None))
                 if spend is not None and spend.calls else None)
-        cli_output.emit_leaf(kind, payload, status="partial" if unavailable else "complete", cost=cost)
+        if stopped is not None:  # a spend cap stopped the run: the answers made are in --out, the document says why
+            cli_output.emit(cli_output.stop_document(
+                kind, payload, SystemExit(EXIT_INCONCLUSIVE), limit_code=cli_output.limit_code_of(payload),
+                reason=stopped["message"], cost=cost, artifacts={"out": str(args.out)} if args.out else None))
+        else:
+            cli_output.emit_leaf(kind, payload, status="partial" if unavailable else "complete", cost=cost)
     else:
         for mode, row in payload["scores"].items():
             state = f"{row['choice']:.1f}/10 ({row['answers']} answers)" if row["choice"] is not None else row["status"]
             print(f"{mode} Choice {state}")
         if unmatched := payload.get("unmatched_human_reviews"):
             print(f"Unmatched human review IDs: {', '.join(unmatched)}", file=sys.stderr)
+        if stopped is not None:
+            print(f"Stopped: {stopped['message']}; {stopped['answers_done']} of {stopped['answers_planned']} "
+                  f"answers were made{f' and are in {args.out}' if args.out else ''}", file=sys.stderr)
     if unavailable:
         sys.exit(EXIT_INCONCLUSIVE)
 
 
 def _choice(args: argparse.Namespace) -> None:
     from dokimi.mcp.context7 import index_observation, index_path
+    from dokimi.novelty.cost import usd_cap_refusal
     from dokimi.scorecard.choice import Scan, model_route
 
     key = _input_artifact("answer_key", args.answer_key)
@@ -55,20 +67,64 @@ def _choice(args: argparse.Namespace) -> None:
         raise InputError("use a different provider/model for the Choice judge")
     index = index_path(args.context7_index) if args.context7_index else None
     args.mode = list(dict.fromkeys(args.mode or ["training", "web"]))
+    if refusal := usd_cap_refusal(args.max_usd, [provider for provider, _ in (*models, args.judge)]):
+        raise InputError(refusal)
     scan = Scan(key, models, args.judge, args.mode, args.reps, web,
-                web_keys, args.human_sample, notes)
-    if args.dry_run:
+                web_keys, args.human_sample, notes, args.max_usd, args.max_calls)
+    if args.dry_run or args.max_usd is not None:
         planned = scan.planned_calls()
-        if args.json:
-            cli_output.emit_estimate("scan choice", {"planned_calls": planned}, cap_usd=None)
-        else:
-            print(f"Planned calls before retries: {planned['training_answers']} training answers, "
-                  f"{planned['web_answers']} web answers, up to {planned['judge_calls_at_most']} judge calls.")
-        return
+        preview = _preview(scan, args.max_usd) if args.max_usd is not None else None
+        if args.dry_run:
+            _print_dry_run(args, planned, preview)
+            return
+        if preview is not None and preview["refusal"]:
+            _refuse(args, planned, preview)
     data, spend = scan.run_with_spend()
     if index:
         data["freshness"]["Context7"] = index_observation(index)
     _publish(args, data, "scan choice", spend=spend)
+
+
+def _preview(scan: Any, max_usd: float) -> dict[str, Any]:
+    """The list-price estimate of the planned calls and why ``--max-usd`` refuses the run before its first call, or None."""
+    estimate = scan.priced_estimate()
+    if estimate["web_answers_unpriced"]:
+        refusal: str | None = (f"--max-usd {max_usd:g} cannot be enforced on web-search answers: a web search reports "
+                               "no price. Cap the scan with --max-calls N, or scan --mode training")
+    else:
+        refusal = cap_refusal(max_usd, estimate)
+    return {**estimate, "refusal": refusal}
+
+
+def _plan_document(planned: dict[str, int], preview: dict[str, Any] | None) -> dict[str, Any]:
+    if preview is None:
+        return {"planned_calls": planned}
+    return {"planned_calls": planned, "estimate": {k: v for k, v in preview.items() if k != "refusal"},
+            "refusal": preview["refusal"]}
+
+
+def _print_dry_run(args: argparse.Namespace, planned: dict[str, int], preview: dict[str, Any] | None) -> None:
+    if args.json:
+        cli_output.emit_estimate("scan choice", _plan_document(planned, preview), cap_usd=args.max_usd)
+        return
+    print(f"Planned calls before retries: {planned['training_answers']} training answers, "
+          f"{planned['web_answers']} web answers, up to {planned['judge_calls_at_most']} judge calls.")
+    if preview is not None:
+        usd = preview["usd"]
+        print(f"Estimate: {f'~${usd:.6f} at list prices' if usd is not None else 'no list price for every planned call'}")
+        print(f"Real run: refused before the first call (exit 3): {preview['refusal']}" if preview["refusal"] else
+              f"Real run: within --max-usd {args.max_usd:g}; the cap is still checked before each call "
+              "(a stop exits 3 and keeps the answers made)")
+
+
+def _refuse(args: argparse.Namespace, planned: dict[str, int], preview: dict[str, Any]) -> NoReturn:
+    """Exit 3 before any call: the planned calls cannot be held to ``--max-usd``."""
+    if args.json:
+        cli_output.emit_estimate("scan choice", _plan_document(planned, preview), cap_usd=args.max_usd,
+                                 refusal=preview["refusal"])
+    else:
+        print(f"Error: {preview['refusal']}; no call was made", file=sys.stderr)
+    sys.exit(EXIT_INCONCLUSIVE)
 
 
 def _web_config(routes: list[tuple[str, str]], key_envs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
@@ -173,6 +229,8 @@ def _pair(value: str, separator: str) -> tuple[str, str]:
 
 
 def register(sub, positive_int) -> None:
+    from dokimi.commands.novelty_run import add_spend_cap
+
     scan = sub.add_parser("scan", help="Measure product visibility across AI assistants")
     leaves = scan.add_subparsers(dest="scan_cmd", required=True)
     live = leaves.add_parser("choice", help="Scan training-only and web-search recommendations with a judge",
@@ -194,6 +252,7 @@ def register(sub, positive_int) -> None:
     cli_flags.add(live, "visibility", "--notes", type=Path, help="Human verdicts, page fixes, content plans and index freshness")
     cli_flags.add(live, "visibility", "--context7-index",
                   help="Look up the exact Context7 index path and record its last update date")
+    add_spend_cap(live)
     cli_flags.add(live, "dry_run", "--dry-run", action="store_true", help="Show model and web call counts before retries")
     cli_flags.add(live, "output", "--out", type=Path, help="Write the choice_scan.v1 evidence and response traces")
     cli_flags.add(live, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")

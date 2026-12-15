@@ -91,7 +91,17 @@ in notes when it can be verified from the service.
 
 Use `dokimi scan choice --dry-run` with the scan arguments to preview
 training, web and maximum judging calls before retries. The preview makes
-no network calls and writes no artifact. Live scans have no spend limit.
+no network calls and writes no artifact. With `--max-usd` it also prints a
+list-price estimate; the estimate is not the bill.
+`--max-usd X` stops a live scan before the call that would pass $X and
+`--max-calls N` before the (N+1)th model or web call. A stopped scan keeps the
+answers made: `--out` gets a `partial` block and every answer not made is a
+NOT RUN row, so the scores read as incomplete, the exit code is 3 and the JSON
+status is `budget_stopped` with `cost.cap_usd` and a `limits` entry of
+`max_usd` or `max_calls`. `scan review` refuses a partial scan. A web-search
+answer reports no price, so a web scan under `--max-usd` is refused before
+its first call (exit 3): cap it with `--max-calls`, or scan `--mode training`.
+A CLI-login provider has no price either; `--max-usd` on one is exit 2.
 Live JSON counts model and web calls. `cost.priced: false` means some pricing
 is unavailable and `cost.spent_usd` is the known subtotal. Exit 0 means the
 requested modes have usable results, 2 means invalid input, and 3 means a

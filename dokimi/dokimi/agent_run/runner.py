@@ -13,6 +13,7 @@ import shutil
 import sys
 import tempfile
 import time
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -53,6 +54,8 @@ class Agent:
 
 
 SessionCell = tuple[str, Agent, int, str]
+#: Asked before each session with the finished ones: ``(reason, message)`` stops the run there, ``None`` goes on.
+SessionStop = Callable[[list[dict[str, Any]]], tuple[str, str] | None]
 
 
 @dataclass(frozen=True)
@@ -65,6 +68,15 @@ class Run:
     output: Path
     runner: process.Runner = process.run
     helpers: tuple[Helper, ...] | None = None
+    before_session: SessionStop | None = None
+
+    def planned(self) -> tuple[SessionCell, ...]:
+        """The sessions a run would make, in order: tasks x agents x repeats x arms (``base`` and one per helper)."""
+        arms = ["base", *(helper.name for helper in self.helpers or ())]
+        return self._cells([task.name for task in self.tasks], arms)
+
+    def _cells(self, tasks: Iterable[str], arms: Iterable[str]) -> tuple[SessionCell, ...]:
+        return tuple(itertools.product(tasks, self.agents, range(1, self.repeats + 1), arms))
 
     def execute(self, *, cells: tuple[SessionCell, ...] | None = None) -> dict[str, Any]:
         if not self.helpers:
@@ -81,18 +93,28 @@ class Run:
             for task, agent, rep, arm in selected
         )):
             raise InputError("selected sessions must be distinct cells in the run plan")
-        cells = selected if selected is not None else itertools.product(tasks, self.agents, range(1, self.repeats + 1), arms)
+        cells = selected if selected is not None else self._cells(tasks, arms)
         try:
             self.output.mkdir(parents=True, exist_ok=False)
         except FileExistsError as exc:
             raise InputError(f"output directory already exists: {self.output}") from exc
         controls = check_controls(self.tasks, "host" if self.mode == "host" else "docker", runner=self.runner)
         control_rows = {row["task"]: row for row in controls["tasks"]}
-        rows = [self.session(tasks[task], agent, rep, adapters.get(agent.name), index, control_rows[task], arms[arm])
-                for index, (task, agent, rep, arm) in enumerate(cells, 1)]
+        rows: list[dict[str, Any]] = []
+        stop = None
+        for index, (task, agent, rep, arm) in enumerate(cells, 1):
+            stop = self.before_session(rows) if self.before_session is not None else None
+            if stop is not None:
+                break
+            rows.append(self.session(tasks[task], agent, rep, adapters.get(agent.name), index, control_rows[task], arms[arm]))
+        # A run a cap stopped has no usage or helper verdict: a part of the cells is no measurement.
+        whole = selected is None and stop is None
         result = {"mode": self.mode, "repeats": self.repeats, "sessions": rows,
-                  "usage": usage_summary(rows, self.repeats) if selected is None else [], "controls": controls}
-        if self.helpers is not None and selected is None:
+                  "usage": usage_summary(rows, self.repeats) if whole else [], "controls": controls}
+        if stop is not None:
+            result["partial"] = {"reason": stop[0], "message": stop[1], "sessions_done": len(rows),
+                                 "sessions_planned": len(cells)}
+        if self.helpers is not None and whole:
             result["helpers"] = helper_effects(rows, helpers, self.repeats)
         return result
 
