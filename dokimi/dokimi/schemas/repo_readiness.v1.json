@@ -38,7 +38,8 @@
         "manifest": {"type": "string"}
       }
     },
-    "files": {"type": "array", "items": {"type": "string"}, "description": "Guidance files scanned: guidance.globs plus also_scan."},
+    "files": {"type": "array", "items": {"type": "string"}, "description": "Every file the guidance globs (guidance.globs) and also_scan match: the guidance files and the also_scan docs, including a match the scan could not read (a warning `guidance file not scanned` names it)."},
+    "also_scan_files": {"type": "array", "items": {"type": "string"}, "description": "The files of `files` that come only from also_scan: no guidance glob matches them. The guidance files are the rest of `files`. Absent from files saved before it; read it as an empty list."},
     "adapters": {
       "type": "array",
       "items": {"enum": ["bazel", "make", "cmake", "pytest", "pre-commit"]}
