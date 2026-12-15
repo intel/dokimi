@@ -56,7 +56,7 @@ guidance:
 
 For a repository that wants fewer files, replace `instructions: all` with `globs` (for example `globs: ["**/AGENTS.md"]`). Keeping both only adds files: `globs` beside `instructions: all` is read together with every instruction file.
 
-List under `also_scan` the docs your guidance sends an agent to for setup, build, test or CI steps (`CONTRIBUTING.md`, `ci/README.md`). The scan checks their claims too, without counting them as guidance files, and a missing one makes the scan incomplete.
+List under `also_scan` the docs your guidance sends an agent to for setup, build, test or CI steps (`CONTRIBUTING.md`, `ci/README.md`). The scan checks their claims too, without counting them as guidance files (the first line of the scan says `1 guidance file and 2 also_scan docs`), and a missing one makes the scan incomplete.
 
 The caller:
 
