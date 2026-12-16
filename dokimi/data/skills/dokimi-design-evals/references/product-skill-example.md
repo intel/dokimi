@@ -102,42 +102,51 @@ expected output, so confirm the checks before treating the set as equivalent.
 Source for format behavior: https://intel.github.io/dokimi/answer-formats/
 ```
 
-## Example `evals.json`
+## Example `scenarios.md`
 
-```json
+The simulated owner approved these three cases. The headings use the need and
+source IDs from the brief. Use this example page as the notes input to the
+[export command](product-skill-intake.md#check-and-hand-off). Pass
+`--skill-name dokimi-answer-import` and choose a fresh output path.
+
+### Convert and verify (N1, S1)
+
+```json eval
 {
-  "skill_name": "dokimi-answer-import",
-  "evals": [
-    {
-      "id": 1,
-      "prompt": "I have a skill-creator evals.json with one case (id 7, a prompt, expected_output and two expectations). I want to reuse it for a with-skill versus baseline answer comparison in Dokimi. What should I run to prepare the questions and how can I tell that both checks made it across?",
-      "expected_output": "A runnable import and a way to confirm that the criterion for each expectation survived conversion.",
-      "files": [],
-      "expectations": [
-        "Gives a Dokimi eval import command that reads evals.json and writes a questions JSON file.",
-        "Says to find the imported question for ID 7 and verify that there is a separate judge criterion corresponding to each of its two original expectations."
-      ]
-    },
-    {
-      "id": 2,
-      "prompt": "A chart is listed as files: [\"quarterly.png\"] in my skill-creator eval. The check says that the agent's edited chart must have a readable legend. Can Dokimi's imported answer eval grade that check as written?",
-      "expected_output": "A clear explanation of the import boundary and a way to evaluate the edited chart.",
-      "files": [],
-      "expectations": [
-        "Explains that the answer importer does not attach quarterly.png to the model request.",
-        "Explains that grading the actual edited chart requires a task with a verifier that can inspect the resulting file."
-      ]
-    },
-    {
-      "id": 3,
-      "prompt": "I have Python 3.11 and a one-line JSON file raw.json. What's a quick way to write an indented copy to pretty.json from my terminal?",
-      "expected_output": "A Python standard-library command that creates the formatted copy without modifying the input.",
-      "files": [],
-      "expectations": [
-        "Gives python -m json.tool raw.json pretty.json or an equivalent valid standard-library command.",
-        "Does not direct the user to import the file into Dokimi or reinterpret it as eval data."
-      ]
-    }
+  "id": 1,
+  "prompt": "I have a skill-creator evals.json with one case (id 7, a prompt, expected_output and two expectations). I want to reuse it for a with-skill versus baseline answer comparison in Dokimi. What should I run to prepare the questions and how can I tell that both checks made it across?",
+  "expected_output": "A runnable import and a way to confirm that the criterion for each expectation survived conversion.",
+  "expectations": [
+    "Gives a Dokimi eval import command that reads evals.json and writes a questions JSON file.",
+    "Says to find the imported question for ID 7 and verify that there is a separate judge criterion corresponding to each of its two original expectations."
+  ]
+}
+```
+
+### Recognize the file grading boundary (N2, S1)
+
+```json eval
+{
+  "id": 2,
+  "prompt": "A chart is listed as files: [\"quarterly.png\"] in my skill-creator eval. The check says that the agent's edited chart must have a readable legend. Can Dokimi's imported answer eval grade that check as written?",
+  "expected_output": "A clear explanation of the import boundary and a way to evaluate the edited chart.",
+  "expectations": [
+    "Explains that the answer importer does not attach quarterly.png to the model request.",
+    "Explains that grading the actual edited chart requires a task with a verifier that can inspect the resulting file."
+  ]
+}
+```
+
+### Format JSON locally (N3, S2)
+
+```json eval
+{
+  "id": 3,
+  "prompt": "I have Python 3.11 and a one-line JSON file raw.json. What's a quick way to write an indented copy to pretty.json from my terminal?",
+  "expected_output": "A Python standard-library command that creates the formatted copy without modifying the input.",
+  "expectations": [
+    "Gives python -m json.tool raw.json pretty.json or an equivalent valid standard-library command.",
+    "Does not direct the user to import the file into Dokimi or reinterpret it as eval data."
   ]
 }
 ```

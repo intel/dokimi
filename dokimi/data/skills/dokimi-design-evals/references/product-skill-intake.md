@@ -1,9 +1,9 @@
 # Author a product skill from user work
 
 Write the brief, skill and eval cases in English. Use an owner-authorized
-workspace for `brief.md`, `skills/NAME/SKILL.md`, and `evals.json`. Read any
-existing files first and continue from the recorded state. For new work, create
-the brief below. Keep evidence notes, prompts, keys and run outputs outside
+workspace for `brief.md`, `skills/NAME/SKILL.md`, `scenarios.md` and `evals.json`.
+Read any existing files first and continue from the recorded state. For new work,
+create the brief below. Keep evidence notes, prompts, keys and run outputs outside
 `skills/NAME/`, which is the directory the skill arm receives.
 
 ## Interview and find evidence
@@ -108,22 +108,25 @@ review. Ask the owner or reviewer to confirm that the task is representative,
 answerable and scoped, and that the checks discriminate the intended mistake.
 Link each case to its need and source in `brief.md`.
 
-Save the approved dev cases including controls in `evals.json`. Use a
-`skill_name`, a nonempty `evals` array, and stable unique integer `id` values.
-Each row has a nonblank `prompt` and `expected_output`, a nonempty list of
-nonblank `expectations`, and a `files` list of paths or `[]`. The importer
-evaluates answer text and records `files` as metadata. Put all necessary inputs
-directly in the prompt. If success depends on running commands, making changes
-or producing artifacts, write an executable task with a verifier.
+Put the approved dev cases and controls in `scenarios.md`. Use one JSON object
+per top-level, unindented fence opened with `` ```json eval `` and closed with
+`` ``` ``, as in the [worked scenario notes](product-skill-example.md#example-scenariosmd).
+Give each case a stable, unique integer `id`, a nonblank `prompt` and
+`expected_output`, and a nonempty list of nonblank `expectations`. Add a `files`
+list of nonblank paths if you need to record input provenance. The export
+defaults it to `[]`. Use prose outside the fences for source notes and review
+decisions. The answer importer records `files` as metadata. Put all necessary
+inputs directly in the prompt. If success depends on running commands, making
+changes or producing artifacts, write an executable task with a verifier.
 
 ### Reserve holdout before tuning
 
 Have the owner or an independent reviewer choose separate source requests for
 the same priority needs before dev feedback informs the skill. Give them the
 scope, evidence permissions and expected coverage. They can use this case
-recipe in a separate session to write their own `evals.json` with distinct
-IDs. Reserve whole incidents or scenarios when splitting source work, so a
-paraphrase of a dev case cannot count as a fresh scenario. Keep held-out
+recipe in a separate session to draft and export their own `evals.json` with
+distinct IDs. Reserve whole incidents or scenarios when splitting source work,
+so a paraphrase of a dev case cannot count as a fresh scenario. Keep held-out
 sources, prompts and checks accessible to the reviewer only. In `brief.md`,
 record the reserved need coverage, case IDs if safe, and the reviewer, without
 revealing specifics that could guide the skill. If nobody can hold the set
@@ -131,16 +134,30 @@ independently, record the gap and treat all visible cases as dev.
 
 ## Check and hand off
 
-From the Dokimi project directory in a source checkout, substitute the actual
-`WORKSPACE` path and skill `NAME`. Run the bundled [offline case checker](../scripts/check_answer_cases.py)
-with `python data/skills/dokimi-design-evals/scripts/check_answer_cases.py WORKSPACE/evals.json`.
-It checks the fields above and duplicate IDs and prompts, ignoring case and
-whitespace in prompts. It reads the inputs without changing them, prints the
-case count on success, and reports unreadable or invalid inputs with exit code
-2. The reviewer can check their own file as the first argument and pass
-`--against WORKSPACE/evals.json` to check that both files name the same skill and
-have disjoint IDs and prompts. This check leaves paraphrases, answerability and
-the quality of the expectations to human review.
+From the Dokimi project directory in a source checkout, use the Dokimi Python
+environment and substitute the actual `WORKSPACE` path and skill `NAME`. Use the
+bundled [offline exporter](../scripts/export_answer_cases.py)
+to collect reviewed cases into skill-creator `evals.json`.
+
+`python data/skills/dokimi-design-evals/scripts/export_answer_cases.py WORKSPACE/scenarios.md --skill-name NAME --out WORKSPACE/evals.json`
+
+The exporter reads UTF-8 notes and a nonblank skill name. It requires at least
+one complete case fence and reports invalid JSON, duplicate JSON keys, unknown
+case fields, invalid field values and duplicate IDs or prompts with exit code 2.
+Unreadable input, invalid UTF-8 and output errors also exit 2 and name the path.
+It compares prompts after folding case and collapsing whitespace. On success
+it prints the case count and destination. The exporter refuses an existing
+destination and requires its parent directory to exist. If the workspace already
+contains the empty `evals.json` from `skill init`, export to
+`WORKSPACE/evals.reviewed.json`, inspect it and replace the placeholder with
+the reviewed export. Use the same fresh-path workflow for later revisions.
+
+The reviewer can export from private notes to a private destination and pass
+`--against WORKSPACE/evals.json`. The dev set must contain the same `skill_name`
+and a nonempty `evals` list with unique integer IDs and nonblank, distinct
+prompts. The exporter reports any shared ID or normalized prompt before writing
+the held-out file. Review scenario independence, answerability and the quality
+of the expectations by hand.
 
 ```bash
 python cli.py skill check --root WORKSPACE NAME --strict
@@ -152,16 +169,16 @@ Check the import report for skipped rows. Compare the questions, IDs and judge
 criteria with the reviewed cases. Inspect leak findings and manually check
 short criteria, paraphrased keys and near-duplicate scenarios. Fix the draft or
 record why an overlap is intrinsic to the workflow. Once the candidate and
-comparison setup are frozen, the reviewer checks and imports their reserved
-file to a separate questions path and inspects it for leakage. Keep the set
+comparison setup are frozen, the reviewer imports their reserved file to a
+separate questions path and inspects it for leakage. Keep the set
 private through the evaluation. If holdout feedback is used for an edit,
 reserve fresh scenarios for the next confirmation.
 
-Deliver the draft skill, completed brief, reviewed dev cases, imported questions
-and check findings, with the unresolved needs and holdout status. Use the
-worked [product skill example](product-skill-example.md) to see what those
-files contain. For a subsequent run, compare the same answer model and
-questions in `baseline` and `skill:` arms and score saved answers against the
+Deliver the draft skill, completed brief, reviewed scenario notes, exported dev
+cases, imported questions and check findings, with the unresolved needs and
+holdout status. The [worked product skill example](product-skill-example.md)
+shows what those files contain. For a subsequent run, compare the same answer
+model and questions in `baseline` and `skill:` arms and score saved answers against the
 imported checks. Apply the owner's data and budget permissions before model
 calls. The offline checks establish the input handoff. A paired run supplies
 the evidence about answer improvement.

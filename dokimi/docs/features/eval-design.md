@@ -17,8 +17,8 @@ task and what a good result looks like. The agent interviews you about gaps,
 inspects the product evidence, and records source decisions in `brief.md` so
 the work can resume across sessions.
 
-The handoff includes `skills/NAME/SKILL.md`, grounded dev and control cases in
-skill-creator `evals.json`, and a plan for a reviewer to keep separate holdout
+The handoff includes `skills/NAME/SKILL.md`, reviewed scenario notes exported
+as skill-creator `evals.json`, and a plan for a reviewer to keep separate holdout
 cases. Run the workflow's local checks and [import the cases as answer questions](../answer-formats.md)
 before comparing answers. A [worked example](../../data/skills/dokimi-design-evals/references/product-skill-example.md)
 shows the brief, skill, and cases.

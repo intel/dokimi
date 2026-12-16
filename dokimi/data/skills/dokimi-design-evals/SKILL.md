@@ -5,9 +5,10 @@ description: Design, review or repair evals for a skill or repository before a D
 # Design evals that measure the user's work
 
 To author a product skill, follow the [product skill intake](references/product-skill-intake.md).
-It takes you from an owner interview and inspected evidence to a skill draft,
-reviewed answer cases, and an independently held evaluation set. Use the task
-workflow below when success requires a verifiable change to a workspace.
+Interview the owner, inspect product evidence, and record approved scenarios
+outside the skill directory. Export the reviewed scenarios to `evals.json` and
+have an independent reviewer reserve cases before tuning. Use the task workflow
+below when success requires a verifiable change to a workspace.
 
 An eval set makes four separate claims. Keep them apart in everything you write:
 
