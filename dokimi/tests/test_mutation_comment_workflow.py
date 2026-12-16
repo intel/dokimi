@@ -9,6 +9,8 @@ fed good and hostile mutation results; the job that runs PR code is checked to h
 
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -20,7 +22,7 @@ CI = Path(__file__).resolve().parents[2] / ".github/workflows/ci.yml"
 MARKER = "<!-- mutation-survivors -->"
 COUNTS = {"killed": 4, "timeout": 0, "error": 0, "survived": 1, "waived": 1, "inconclusive": 0, "not run": 0}
 SURVIVOR = {"path": "dokimi/dokimi/x.py", "line": 12, "op": "flip-compare", "original": "a == b",
-            "replacement": "a != b", "tests_run": 3}
+            "replacement": "a != b", "tests_run": 3, "gated": False}
 WAIVED = {"path": "dokimi/dokimi/x.py", "line": 20, "op": "bump-int", "original": "1", "replacement": "2",
           "reason": "only the sign is read"}
 OLD = [{"id": 99, "user": {"login": "github-actions[bot]"}, "body": MARKER + "\nold survivors"}]
@@ -29,14 +31,14 @@ OLD = [{"id": 99, "user": {"login": "github-actions[bot]"}, "body": MARKER + "\n
 UNTESTED = {"failing_tests": 0, "tests_not_run": 0, "uncovered_lines": 0}
 
 
-def _result(survivors=(SURVIVOR,), waived=(WAIVED,), bare=(), untested=UNTESTED, capped=0, counts=COUNTS, **kw):
+def _result(survivors=(SURVIVOR,), waived=(WAIVED,), bare=(), untested=UNTESTED, capped=0, counts=COUNTS, gate=None, **kw):
     result = {"counts": counts, "survivors": list(survivors), "waived": list(waived), "waivers_without_reason": list(bare),
-              "untested": untested, "capped": capped}
+              "untested": untested, "capped": capped, "gate": gate}
     return {"pr_number": 12, "head_sha": SHA, "status": "ok", "result": result, **kw}
 
 
-def _post(tmp_path: Path, result, gate: str = "", **kw):
-    return _run(tmp_path, result, workflow="ci", artifact="mutation-diff-result", env={"MUTATION_GATE": gate}, **kw)
+def _post(tmp_path: Path, result, **kw):
+    return _run(tmp_path, result, workflow="ci", artifact="mutation-diff-result", **kw)
 
 
 def test_survivors_are_posted_as_one_sticky_comment_with_a_row_each(tmp_path):
@@ -54,8 +56,36 @@ def test_survivors_are_posted_as_one_sticky_comment_with_a_row_each(tmp_path):
 
 
 def test_with_the_gate_on_the_comment_says_the_job_fails(tmp_path):
-    body = _bodies(_post(tmp_path, _result(), gate="true"))[0]
+    body = _bodies(_post(tmp_path, _result(survivors=[{**SURVIVOR, "gated": True}], gate={"mode": "all"})))[0]
     assert "The job fails while a missed break is not marked harmless." in body and "Warning only" not in body
+    assert "| Tests reaching the line | Fails the job |\n|---|---|---|---:|---|\n" in body
+    assert "| 3 | yes |" in body
+
+
+SCOPED = {"mode": "scoped", "paths_file": "scripts/mutation_gate_paths.txt"}
+
+
+def test_a_scoped_gate_names_its_file_and_marks_gated_and_ungated_rows(tmp_path):
+    """#1962 item 3 and the report: a scoped result says which rows fail the job and where the paths are listed."""
+    other = {**SURVIVOR, "path": "dokimi/dokimi/eval/y.py", "gated": True}
+    body = _bodies(_post(tmp_path, _result(survivors=[SURVIVOR, other], gate=SCOPED)))[0]
+    assert ("The job fails while a missed break under the gated paths (` scripts/mutation_gate_paths.txt `) is not "
+            "marked harmless; a break elsewhere is a warning.") in body
+    assert "Warning only" not in body and "The job fails while a missed break is not" not in body
+    assert "| ` dokimi/dokimi/x.py `:12 | ` flip-compare ` | ` a == b ` → ` a != b ` | 3 | no |" in body
+    assert "| ` dokimi/dokimi/eval/y.py `:12 | ` flip-compare ` | ` a == b ` → ` a != b ` | 3 | yes |" in body
+
+
+def test_the_gate_with_both_options_names_its_file_and_says_every_path_fails(tmp_path):
+    body = _bodies(_post(tmp_path, _result(gate={**SCOPED, "mode": "all"})))[0]
+    assert "The job fails while a missed break is not marked harmless." in body and "under the gated paths" not in body
+
+
+def test_a_hostile_paths_file_cannot_forge_the_marker_mention_or_break_out_of_its_span(tmp_path):
+    hostile = {"mode": "scoped", "paths_file": f"{MARKER} @octocat | ``x`` [l](http://evil)\nnext"}
+    body = _bodies(_post(tmp_path, _result(gate=hostile)))[0]
+    assert body.count(MARKER) == 1 and "@octocat" not in body
+    assert "(``` <!\u200b-- mutation-survivors --> @\u200boctocat \\| ``x`` [l](http://evil) next ```)" in body
 
 
 def test_a_push_that_kills_every_survivor_marks_the_comment_clean(tmp_path):
@@ -236,6 +266,16 @@ def test_an_error_result_says_the_check_could_not_run_in_the_jobs_own_words(tmp_
         {**_result(), "result": {k: v for k, v in _result()["result"].items() if k != "capped"}},
         _result(pr_number="12"),
         _result(head_sha="b" * 40),
+        _result(survivors=[{**SURVIVOR, "gated": "yes"}]),
+        _result(survivors=[{k: v for k, v in SURVIVOR.items() if k != "gated"}]),
+        _result(gate="all"),
+        _result(gate=[]),
+        _result(gate={"mode": "some"}),
+        _result(gate={}),
+        _result(gate={"mode": "scoped"}),
+        _result(gate={"mode": "scoped", "paths_file": 5}),
+        _result(gate={"mode": "all", "paths_file": 5}),
+        {**_result(), "result": {k: v for k, v in _result()["result"].items() if k != "gate"}},
     ],
 )
 def test_a_malformed_mutation_result_posts_nothing(tmp_path, bad):
@@ -273,12 +313,40 @@ def test_the_job_that_runs_pr_code_has_no_write_token():
     assert wf["permissions"] == {"contents": "read"} and "permissions" not in _job()
 
 
-def test_the_gate_is_off_unless_the_repository_variable_is_true():
+def _step_args(value: str | None, tmp_path: Path) -> tuple[list[str], str]:
+    """Run the step's shell with ``python`` an echo of its arguments: (the arguments, what the step printed)."""
     step = next(s for s in _job()["steps"] if s.get("name") == "Mutate changed lines")
     assert step["env"]["MUTATION_GATE"] == "${{ vars.MUTATION_GATE }}"
-    assert 'if [ "$MUTATION_GATE" = true ]; then gate=(--fail-on-survivor); fi' in step["run"]
-    assert '"${gate[@]}"' in step["run"] and "--comment-json mutation-diff-comment.json" in step["run"]
-    assert "--fail-on-survivor" not in step["run"].replace("gate=(--fail-on-survivor)", "")
+    env = {"PATH": os.environ["PATH"], "BASE_REF": "main", **({} if value is None else {"MUTATION_GATE": value})}
+    script = "python() { printf 'ARG %s\\n' \"$@\"; }\n" + step["run"]
+    done = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8", check=True)
+    return [ln[4:] for ln in done.stdout.splitlines() if ln.startswith("ARG ")], done.stdout
+
+
+@pytest.mark.parametrize(("value", "gate"), [
+    (None, []), ("", []),
+    ("scoped", ["--gate-paths", "scripts/mutation_gate_paths.txt"]),
+    ("true", ["--fail-on-survivor"]),
+])
+def test_the_gate_is_off_unless_the_repository_variable_is_true(tmp_path, value, gate):
+    """#1962 item 3: scoped passes the paths file, true gates every path, unset or empty adds nothing and warns of nothing.
+
+    It keeps the name of the test of the old step text, which this one replaces by running the step's shell.
+    """
+    args, out = _step_args(value, tmp_path)
+    assert args[0] == "scripts/mutate_changed.py"
+    assert args[1:3] == ["--base", "origin/main"]
+    assert args[3:] == ["--max-mutants", "80", "--budget", "900", "--mutant-timeout", "120", "--json", "mutation-diff.json",
+                        "--markdown", "mutation-diff.md", "--comment-json", "mutation-diff-comment.json", *gate]
+    assert "::warning" not in out
+
+
+@pytest.mark.parametrize("value", ["Scoped", "scoped ", "1", "false", 'x"; echo pwned; "'])
+def test_a_misspelt_value_adds_no_gate_and_says_so_with_the_value_it_read(tmp_path, value):
+    args, out = _step_args(value, tmp_path)
+    assert args[-2:] == ["--comment-json", "mutation-diff-comment.json"]
+    assert f'::warning::MUTATION_GATE is "{value}", not scoped or true: the job warns only\n' in out
+    assert "pwned" not in out.replace(value, "")
 
 
 def test_the_result_is_uploaded_even_when_the_gate_fails_the_mutation_step():

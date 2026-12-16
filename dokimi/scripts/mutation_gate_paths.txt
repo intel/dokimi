@@ -1,0 +1,8 @@
+# Paths of dokimi/dokimi/ where an unwaived mutation survivor fails the job when MUTATION_GATE=scoped (#1962); a change to this list is reviewed.
+eval/
+gate/
+metrics/
+report/
+scorecard/
+harnesses/
+exit_codes.py
