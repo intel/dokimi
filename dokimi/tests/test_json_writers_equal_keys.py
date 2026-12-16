@@ -125,11 +125,13 @@ def test_save_result_refuses_equal_keys_as_an_input_error_and_keeps_the_file(tmp
 
 def test_save_result_writes_a_result_with_distinct_keys_as_before(tmp_path):
     out = tmp_path / "routing.json"
-    payload = {"result": {"own_rate": {"a": 1, "b": {"a": 2}}}}
+    payload = {"mode": "all_vs_all", "queries_by_skill": "q.json", "n_candidates": 2,
+               "field": {"competitors": ["a", "b"], "left_out": []}, "result": {"own_rate": {"a": 1, "b": {"a": 2}}}}
 
-    assert save_result(payload, out, {}) == out
+    assert save_result(dict(payload), out, {}) == out
 
-    assert out.read_text() == json.dumps(payload, indent=2)
+    saved = json.loads(out.read_text())
+    assert saved["schema_version"] == "routing.v1" and saved["result"] == payload["result"]
 
 
 def test_save_result_refuses_equal_keys_before_it_picks_a_partial_sidecar(tmp_path):

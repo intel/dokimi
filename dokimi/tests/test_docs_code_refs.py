@@ -41,6 +41,9 @@ DOCS = [
     *sorted((PROJECT / "docs").glob("*.md")),
     *sorted((PROJECT / "docs" / "user-journeys").glob("*.md")),
     *sorted((PROJECT / "docs" / "start").glob("*.md")),
+    *sorted((PROJECT / "docs" / "features").glob("*.md")),
+    *sorted((PROJECT / "docs" / "development").glob("*.md")),
+    PROJECT / "formal" / "repo_batch" / "README.md",
     # Bundled skills tell an agent which commands to run: a renamed one breaks the skill.
     *sorted((PROJECT / "data" / "skills").rglob("*.md")),
     PROJECT / "README.md",
@@ -48,6 +51,9 @@ DOCS = [
     PROJECT.parent / "README.md",
     PROJECT.parent / "AGENTS.md",
     PROJECT.parent / "REVIEW.md",
+    PROJECT.parent / "VISION.md",
+    PROJECT.parent / "CONTRIBUTING.md",
+    PROJECT.parent / "ci" / "README.md",
 ]
 DOCS = [d for d in DOCS if d.exists()]
 
@@ -177,7 +183,8 @@ def _runnable(dotted: str) -> bool:
 def _problems(doc: Path) -> list[str]:
     found = []
     roots = [PROJECT] if PROJECT in doc.parents else [PROJECT.parent, PROJECT]
-    for code in _code(doc.read_text(encoding="utf-8")):
+    text = doc.read_text(encoding="utf-8")
+    for code in _code(text):
         # A shell comment is prose: `make test  # runs the dokimi suite`.
         for match in COMMAND.finditer(re.split(r"(?:^|\s)#", code, maxsplit=1)[0]):
             found += _check_command(match.group(1))
@@ -189,7 +196,33 @@ def _problems(doc: Path) -> list[str]:
         for run in RUN_MODULE.findall(code):
             if not _runnable(run):
                 found.append(f"missing module: {run}")
+    found += _bare_problems(FENCE.sub("", text))
     return sorted(set(found))
+
+
+def _bare_problems(prose: str) -> list[str]:
+    """A span like `arms run --arm x` names a command without `dokimi` in front.
+
+    Only a span of two or more words whose first is a command root is read, and only two
+    problems count: a retired spelling the CLI answers with a live command (exit 2 for the
+    reader who copies it), and an unknown flag. An unknown word after a root is not one: a
+    span may quote a message (`questions source invalid`).
+    """
+    found = []
+    for span in SPAN.findall(prose):
+        words = re.split(r"\s(?:\||&&|;|#|>)", span)[0].split()
+        if (len(words) < 2 or words[0] not in _roots() or COMMAND.match(span) or PLACEHOLDER.search(span)
+                or OPERATORS.intersection(words)):
+            continue
+        try:
+            new = _rewritten(shlex.split(" ".join(words)))
+        except (cli_routes.RetiredFlagError, ValueError):
+            continue
+        if new is None:
+            found += [p for p in _check_command(span) if p.startswith("unknown flag")]
+        elif not any(p.startswith("unknown command") for p in _check_command(shlex.join(new))):
+            found.append(f"retired spelling: {span} (now {shlex.join(new)})")
+    return found
 
 
 @pytest.mark.parametrize("doc", DOCS, ids=lambda d: str(d.relative_to(PROJECT.parent)))
@@ -516,3 +549,15 @@ def test_a_path_argument_does_not_hide_an_invented_flag():
     """#1295: `.` is an argument, not arithmetic: `repo scan . --nonexistent-1295` is checked."""
     assert _text_problems("`repo scan . --nonexistent-1295`") == ["unknown flag: repo scan --nonexistent-1295"]
     assert _text_problems("`repo scan .`") == []
+
+
+def test_a_bare_command_span_in_a_doc_is_checked_for_retired_spellings_and_flags(tmp_path):
+    """A doc names `content novelty items` without `dokimi`; a retired spelling there exits 2 for the reader."""
+    assert _bare_problems("`novelty items`") == ["retired spelling: novelty items (now content novelty items)"]
+    assert _bare_problems("`arms run --arms a,b`") == ["retired spelling: arms run --arms a,b (now arms run --arm a,b)"]
+    assert _bare_problems("`arms run --nonexistent-1295`") == ["unknown flag: arms run --nonexistent-1295"]
+    # a live command, one word, and a quoted message after a root are not reported
+    assert _bare_problems("`content novelty items` `novelty` `questions source invalid`") == []
+    page = tmp_path / "x.md"
+    page.write_text("Run `catalog trigger-set` first.\n")
+    assert _problems(page) == ["retired spelling: catalog trigger-set (now eval triggers generate)"]

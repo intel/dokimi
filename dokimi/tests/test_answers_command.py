@@ -18,7 +18,7 @@ import pytest
 
 import dokimi.mcp.factory
 import dokimi.questions.artifact
-from dokimi.commands import answers
+from dokimi.commands import _shared, answers
 from dokimi.defaults import ANSWERING_METHOD_VERSION, DEFAULT_RETRIEVAL_TOP_K
 # Imported before a test patches dokimi.mcp.factory: the command's import of it imports the pipeline, which binds
 # the factory's functions by name, so a first import under a patch would keep the fakes for later tests.
@@ -32,21 +32,21 @@ _real_create_doc_source_client = dokimi.mcp.factory.create_doc_source_client
 
 def test_missing_config_is_empty(tmp_path, monkeypatch):
     _point_config(monkeypatch, tmp_path / "absent.yaml")
-    assert answers.load_runtime_config() == {}
+    assert _shared.load_runtime_config() == {}
 
 
 def test_empty_config_file_is_empty(tmp_path, monkeypatch):
     path = tmp_path / "products.yaml"
     path.write_text("", encoding="utf-8")
     _point_config(monkeypatch, path)
-    assert answers.load_runtime_config() == {}
+    assert _shared.load_runtime_config() == {}
 
 
 def test_config_file_is_read(tmp_path, monkeypatch):
     path = tmp_path / "products.yaml"
     path.write_text("retrieval:\n  top_k: 7\n", encoding="utf-8")
     _point_config(monkeypatch, path)
-    assert answers.load_runtime_config() == {"retrieval": {"top_k": 7}}
+    assert _shared.load_runtime_config() == {"retrieval": {"top_k": 7}}
 
 
 def test_invalid_yaml_config_exits(tmp_path, monkeypatch, capsys):
@@ -54,7 +54,7 @@ def test_invalid_yaml_config_exits(tmp_path, monkeypatch, capsys):
     path.write_text("products: [unclosed\n", encoding="utf-8")
     _point_config(monkeypatch, path)
     with refusal() as exc:
-        answers.load_runtime_config()
+        _shared.load_runtime_config()
     assert exc.code == 2
     assert "invalid YAML" in exc.err
 
@@ -75,7 +75,7 @@ def test_non_utf8_config_exits_with_message(tmp_path, monkeypatch, capsys):
     path.write_bytes(b"retrieval:\n  top_k: \xff\xfe\n")
     _point_config(monkeypatch, path)
     with refusal() as exc:
-        answers.load_runtime_config()
+        _shared.load_runtime_config()
     assert exc.code == 2
     assert f"cannot read {path}" in exc.err
 
@@ -85,7 +85,7 @@ def test_unreadable_config_exits_with_message(tmp_path, monkeypatch, capsys):
     path.mkdir()  # a directory where the file should be: read_text raises OSError
     _point_config(monkeypatch, path)
     with refusal() as exc:
-        answers.load_runtime_config()
+        _shared.load_runtime_config()
     assert exc.code == 2
     assert f"cannot read {path}" in exc.err
 
@@ -95,7 +95,7 @@ def test_non_mapping_config_exits(tmp_path, monkeypatch, capsys):
     path.write_text("- a\n- b\n", encoding="utf-8")
     _point_config(monkeypatch, path)
     with refusal() as exc:
-        answers.load_runtime_config()
+        _shared.load_runtime_config()
     assert exc.code == 2
     assert "expected a mapping" in exc.err
 
@@ -105,7 +105,7 @@ def test_non_utf8_config_exits(tmp_path, monkeypatch, capsys):
     path.write_bytes(b"\xff\xfe\x00bad: [")
     _point_config(monkeypatch, path)
     with refusal() as exc:
-        answers.load_runtime_config()
+        _shared.load_runtime_config()
     assert exc.code == 2
     assert f"cannot read {path}" in exc.err
 
@@ -113,7 +113,7 @@ def test_non_utf8_config_exits(tmp_path, monkeypatch, capsys):
 def test_unreadable_config_path_exits(tmp_path, monkeypatch, capsys):
     _point_config(monkeypatch, tmp_path)
     with refusal() as exc:
-        answers.load_runtime_config()
+        _shared.load_runtime_config()
     assert exc.code == 2
     assert f"cannot read {tmp_path}" in exc.err
 
@@ -127,7 +127,7 @@ def test_config_section_of_the_wrong_shape_exits(tmp_path, monkeypatch, capsys, 
     path.write_text(text, encoding="utf-8")
     _point_config(monkeypatch, path)
     with refusal() as exc:
-        answers.load_runtime_config()
+        _shared.load_runtime_config()
     assert exc.code == 2
     assert f"'{key}' in {path} must be a mapping" in exc.err
 

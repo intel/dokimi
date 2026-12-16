@@ -36,6 +36,8 @@ CONTENTS = {
     "skill_discovery.v1": {"cases": 4, "scenarios": 1, "records": 4},
     "matrix_rollup.v1": {"cells": 2},
     "novelty_retest.v1": {"items": 1, "warnings": 0},
+    "routing.v1": {},
+    "skill_sensitivity.v1": {},
     "novelty.v1": {"conflicts": 0, "warnings": 2},
     "novelty_atoms.v1": {"atoms": 2, "conflicts": 1},
     "plan.v1": {"cells": 6},

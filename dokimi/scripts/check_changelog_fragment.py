@@ -128,6 +128,23 @@ def has_fragment(changed: list[tuple[str, str]], root: Path = REPO) -> bool:
     )
 
 
+def leadless_entries(changed: list[tuple[str, str]], root: Path = REPO) -> list[str]:
+    """``path: entry`` for each entry of the added fragments that does not open with a bold lead-in.
+
+    The release notes shorten long categories to these lead-ins (scripts/release_notes.py).
+    """
+    from release_notes import has_lead, parse
+
+    found = []
+    for path in fragment_paths(changed):
+        if not (root / path).is_file():
+            continue
+        text = _PLACEHOLDER.sub("", _COMMENT.sub("", (root / path).read_text(encoding="utf-8")))
+        for entries in parse(text).categories.values():
+            found += [f"{path}: {entry.splitlines()[0][:80]}" for entry in entries if not has_lead(entry)]
+    return found
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base", default="origin/main")
@@ -149,6 +166,12 @@ def main(argv: list[str] | None = None) -> int:
               "no changelog fragment required.")
         return 0
     if has_fragment(changed):
+        leadless = leadless_entries(changed, REPO)
+        if leadless:
+            print("::error::Each changelog entry opens with a bold lead-in (`- **What changed.** Details...`), "
+                  f"which the release notes keep when they shorten a category ({FRAGMENTS}README.md): "
+                  + "; ".join(leadless), file=sys.stderr)
+            return 1
         print(f"Changelog fragment found in {FRAGMENTS}.")
         return 0
     print(
