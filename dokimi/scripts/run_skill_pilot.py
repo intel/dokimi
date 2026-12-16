@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from collections import Counter, defaultdict
@@ -207,8 +208,13 @@ def _check_label(check: dict) -> str:
         label = judge_point(check)
     elif kind == "match":
         label = _match_label(check)
+    elif kind == "json":
+        label = "contains a JSON object or array" if check.get("contains") else "whole answer is JSON"
+        if values := check_values(check):
+            label += f" matching {values}"
     else:
-        label = f"{kind} {check_values(check)}"
+        options = {k: v for k, v in check.items() if k not in {"type", "negate", "weight"}}
+        label = f"{kind} {json.dumps(options, ensure_ascii=False, sort_keys=True)}"
     if check.get("negate"):
         label = f"not ({label})"
     if check.get("weight") == 0:

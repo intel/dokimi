@@ -351,3 +351,19 @@ def test_bad_inputs_are_refused_in_the_plan(pilot, fake_llm, capsys, tmp_path, d
     assert error in capsys.readouterr().err
     assert not fake_llm.requests
     assert not dest.exists()
+
+
+def test_report_names_the_scope_of_json_assertions(tmp_path, demo_skill, fake_llm):
+    """The pilot's expectation column identifies the check that changed."""
+    source = tmp_path / "promptfooconfig.json"
+    source.write_text(json.dumps({
+        "prompts": ["Return an object."],
+        "providers": ["openai:gpt-4.1-mini"],
+        "tests": [{"assert": [{"type": "is-json"}, {"type": "contains-json"}]}],
+    }), encoding="utf-8")
+    argv, dest = _import_pilot(tmp_path, demo_skill, source)
+    fake_llm.respond = lambda r: 'Result: {"ok":true}' if MARKER in prompt_text(r) else '{"ok":true}'
+    assert main([*argv, *EXECUTE]) == 0
+    report = (dest / "pilot.md").read_text(encoding="utf-8")
+    assert "| `whole answer is JSON` | Pass | Fail | Lost |" in report
+    assert "| `contains a JSON object or array` | Pass | Pass | Kept |" in report
