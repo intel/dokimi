@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
 # The wrong-shape cases of tests/test_cli_wrong_shape.py that fail today: command | parameter | variant | cause.
 # A row is deleted when the command is fixed; a row whose case passes fails the test.
 #

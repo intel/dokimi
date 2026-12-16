@@ -184,16 +184,24 @@ def judge(result: Result, good: Result, connections: list[str] | None = None) ->
     if connections:
         return f"opens a connection to {connections[0]}"
     if not faults.reached(result, good):
-        return None
+        # Same answer as the good value: no verdict on the file, but a refusal's calls and leftovers beyond the good run's still fail
+        refused = result.code not in (0, 5)
+        return (_side_effect(result, calls=good.calls, left=good.left) or None) if refused else None
     if "Traceback (most recent call last)" in result.err or result.code == 5:
         last = [ln for ln in result.err.strip().splitlines() if ln.strip()]
         return f"exit {result.code} with a traceback ({last[-1][:90] if last else 'no message'})"
     if result.code == 0:
         return ""
-    if result.calls:
+    return _side_effect(result)
+
+
+def _side_effect(result: Result, *, calls: int = 0, left: list[str] | None = None) -> str | None:
+    """A refusal's model call or leftover beyond ``calls`` and ``left`` (what the good run did), else ``""``."""
+    if result.calls > calls:
         return "a model call before the refusal"
-    if result.left:
-        return f"exit {result.code} but leaves {result.left[0]} behind"
+    new = [path for path in result.left if path not in (left or [])]
+    if new:
+        return f"exit {result.code} but leaves {new[0]} behind"
     return ""
 
 
@@ -433,6 +441,10 @@ def test_a_case_answered_as_the_good_value_is_neither_a_pass_nor_a_failure():
     path = os.path.join(tempfile.gettempdir(), "dokimi-faults-q", "root", "bad")
     same = Result(2, "", f"Error: no {path}\n", 0, [], path)
     assert judge(same, _GOOD) is None
+    assert judge(Result(2, "", f"Error: no {path}\n", 0, ["root/out"], path), _GOOD) == "exit 2 but leaves root/out behind"
+    assert judge(Result(2, "", f"Error: no {path}\n", 1, [], path), _GOOD) == "a model call before the refusal"
+    busy = Result(2, "", "Error: no <path>\n", 1, ["root/out"], "good")
+    assert judge(Result(2, "", f"Error: no {path}\n", 1, ["root/out"], path), busy) is None
     assert judge(Result(5, "", "Traceback (most recent call last):\nX: y\n", 0, [], "bad"), _GOOD) is not None
 
 
