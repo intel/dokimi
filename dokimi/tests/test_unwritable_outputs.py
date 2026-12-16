@@ -409,7 +409,10 @@ def test_a_paid_leaf_that_stops_at_its_price_writes_no_output_and_makes_no_direc
 def refused_clean(command: str, param: str, fault: str) -> faults.Result:
     """The contract harness's run of ``command`` with ``param`` given a bad path of ``fault``: refused, nothing left."""
     found = next(p for p in faults.path_params()[command] if p.name == param)
-    result = faults.run(command, next(c for c in faults.cases(found) if c.fault == fault))
+    case = next((c for c in faults.cases(found) if c.fault == fault), None)
+    if case is None:
+        pytest.skip(f"{fault} is not applicable on this platform")
+    result = faults.run(command, case)
     assert result.code == 2, result.err
     assert "Traceback" not in result.err
     assert result.calls == 0
@@ -435,6 +438,13 @@ def test_explore_run_refuses_a_bad_out_md_before_it_writes_the_run(fault):
     if fault == "unwritable-parent" and not faults.MODES_ENFORCED:
         pytest.skip("running as root: a mode bit refuses nothing")
     refused_clean("explore run", "--out-md", fault)
+
+
+def test_refused_clean_skips_a_symlink_case_where_symlinks_do_not_work(monkeypatch):
+    """The harness drops the link cases without symlinks; the helper skips them rather than raise StopIteration."""
+    monkeypatch.setattr(faults, "SYMLINKS_WORK", False)
+    with pytest.raises(pytest.skip.Exception):
+        refused_clean("catalog eval", "catalog_root", "dangling-link")
 
 
 def test_catalog_eval_with_a_bad_root_still_writes_the_error_receipt_into_an_out_dir_that_exists(monkeypatch, tmp_path):
