@@ -17,6 +17,7 @@ import pytest
 
 from dokimi.cli import build_parser
 from dokimi.repos.l0 import generated
+from dokimi.repos.l0.generated import GENERATES_IT
 
 PYPROJECT = """[project]
 name = "pkg"
@@ -236,7 +237,52 @@ def test_a_process_call_that_comes_before_its_generator_is_still_read():
     assert [o.path for o in generated._meson("meson.build", "g.process('a.c.src')\ng = generator(p, output: '@BASENAME@')\n")] == ["a.c"]
 
 
-EXTENSION = "py = import('python').find_installation()\npy.extension_module('_impl', 'src/_impl.pyx', install: true)\n"
+TEMPLATE = {"include/cfg/config.h.in": "#define V @V@\n", "include/cfg/other.h": "", "meson.build": "project('t')\n"}
+TEMPLATE_RULE = "include/cfg/config.h.in (`template`)"
+
+
+def test_a_missing_path_whose_in_template_the_tree_tracks_is_unresolved_with_the_template(tmp_path, capsys):
+    # contract: ".gitignore paragraph": a missing path whose `<path>.in` the tree tracks is `unresolved` with the template as its rule
+    code, claims = _run(tmp_path, capsys, {"AGENTS.md": "- See `include/cfg/config.h`.\n", **TEMPLATE})
+    claim = claims["include/cfg/config.h"]
+    assert (code, claim["status"], claim["generated"]) == (0, "unresolved", TEMPLATE_RULE)
+    assert claim["why"] == f"include/cfg/ exists but include/cfg/config.h does not; {TEMPLATE_RULE} generates it in the build directory"
+
+
+def test_generated_ignore_settles_a_path_whose_in_template_the_tree_tracks(tmp_path, capsys):
+    # contract: `generated = "ignore"` makes each such claim `unresolved_ignored`
+    code, status, why = _status(tmp_path, capsys, TEMPLATE, "include/cfg/config.h", 'generated = "ignore"\n')
+    assert (code, status) == (0, "unresolved_ignored") and why.startswith(f'ignored by .dokimi/scan.toml (`generated = "ignore"`): {TEMPLATE_RULE}')
+
+
+def test_a_path_without_a_tracked_template_or_in_the_tree_keeps_its_verdict(tmp_path, capsys):
+    # contract: "A path in the source tree that the build does not write keeps its own status"
+    assert _status(tmp_path, capsys, TEMPLATE, "include/cfg/missing.h", 'generated = "ignore"\n')[:2] == (1, "fail")
+    assert _status(tmp_path / "b", capsys, TEMPLATE, "include/cfg/other.h")[1] == "ok"
+    assert _status(tmp_path / "c", capsys, {**TEMPLATE, "include/cfg/config.h": ""}, "include/cfg/config.h")[1] == "ok"
+    assert _status(tmp_path / "d", capsys, TEMPLATE, "include/config.h")[1] == "fail"
+    assert _status(tmp_path / "e", capsys, TEMPLATE, "include/cfg/config.hpp")[1] == "fail"
+
+
+def test_a_declared_output_keeps_its_own_rule_and_is_not_doubled_with_the_template(tmp_path, capsys):
+    meson = "configure_file(input: 'include/cfg/config.h.in', output: 'include/cfg/config.h', configuration: conf)\n"
+    code, claims = _run(tmp_path, capsys, {"AGENTS.md": "- See `include/cfg/config.h`.\n", **TEMPLATE, "meson.build": meson})
+    assert claims["include/cfg/config.h"]["generated"] == "meson.build:1 (`configure_file`)"
+    assert claims["include/cfg/config.h"]["why"].count(GENERATES_IT) == 1
+
+
+def test_another_path_under_a_directory_a_build_writes_into_stays_a_failure(tmp_path, capsys):
+    # contract: "`src/other.h` stays `fail`, a rename reads as a rename"
+    files = {"src/meson.build": "custom_target('g', output: 'gen.h', command: [p])\n", "src/a.c": ""}
+    assert _status(tmp_path, capsys, files, "src/other.h", 'generated = "ignore"\n')[:2] == (1, "fail")
+    assert _status(tmp_path / "b", capsys, files, "src/gen.h", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+
+
+def test_a_directory_claim_is_not_settled_by_a_template(tmp_path, capsys):
+    assert _status(tmp_path, capsys, {**TEMPLATE, "include/cfg.in": ""}, "include/cfg/")[1] == "ok"
+
+
+EXTENSION ="py = import('python').find_installation()\npy.extension_module('_impl', 'src/_impl.pyx', install: true)\n"
 
 
 def test_the_c_file_cython_writes_for_a_literal_pyx_source_is_declared(tmp_path, capsys):

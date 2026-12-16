@@ -18,6 +18,10 @@ root, whatever ``build-backend`` names. A table or value of the wrong shape adds
 CMake output is resolved (the last two to the highest directory above the file that holds a ``CMakeLists.txt``); a ``configure_file`` output that ends in ``/`` is a directory, and the file is the input's name
 in it. Any other computed name (a variable, ``@BASENAME@``, ``${...}``, any string with ``@`` or ``$``) is skipped, and so
 is a build file that holds none, and a name with a drive (``C:/x``).
+
+Besides the declared outputs, a missing path whose ``<path>.in`` the tree tracks is settled by that template, as a rule
+of kind ``template`` that names the ``.in`` file (#1733); a declared output wins. Another path under a directory a build writes into is
+still a rename (:func:`settle`).
 """
 
 from __future__ import annotations
@@ -420,21 +424,32 @@ def outputs(scan: Any, build_names: BuildNames) -> tuple[dict[str, Output], dict
     return scan.cached("generated_outputs", read)
 
 
+def _template_rule(scan: Any, paths: list[str]) -> str:
+    """``include/cfg/config.h.in (`template`)`` for the first of ``paths`` whose ``<path>.in`` the tree tracks, else ``""`` (#1733).
+
+    A template is the evidence that a build writes the path from it, also when no build file spells the output.
+    """
+    return next((f"{p}.in (`template`)" for p in paths if f"{p}.in" in scan.file_set), "")
+
+
 def rule_for(scan: Any, build_names: BuildNames, paths: list[str], bare: str) -> str:
-    """The build rule that declares ``bare`` (a name alone) or one of ``paths`` as an output, or ``""``."""
+    """The build rule that declares ``bare`` (a name alone) or one of ``paths`` as an output, or ``""``.
+
+    A declared output wins; failing that, a tracked ``<path>.in`` is the rule (:func:`_template_rule`).
+    """
     by_name, by_path = outputs(scan, build_names)
     if bare and bare in by_name:
         return by_name[bare].rule()
-    return next((by_path[p].rule() for p in paths if p in by_path), "")
+    return next((by_path[p].rule() for p in paths if p in by_path), "") or _template_rule(scan, paths)
 
 
 def settle(scan: Any, build_names: BuildNames, paths: list[str], bare: str, why: str,
            status: str, ignore_text: str, is_dir: bool = False) -> tuple[str, str]:
     """Status and reason of a path the tree lacks: ``unresolved`` with the ``.gitignore`` rule (``ignore_text``) and the build rule.
 
-    A ``fail`` is lifted by a ``.gitignore`` rule, or by a build rule that declares the path itself (equal to the output's
-    path relative to the build directory); any other path under a directory the tree holds is a rename, whatever the
-    build writes there. A directory claim (``is_dir``) is never settled by a build rule: each output it reads is a file.
+    A ``fail`` is lifted by a ``.gitignore`` rule, by a build rule that declares the path itself (equal to the output's
+    path relative to the build directory), or by a tracked ``<path>.in`` template (#1733); any other path under a
+    directory the tree holds is a rename, whatever the build writes there. A directory claim (``is_dir``) is never settled by a build rule: each output it reads is a file.
     """
     built = "" if is_dir else rule_for(scan, build_names, paths, bare)
     if not ignore_text and not built:
