@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
 # The package modules that define a code fence pattern of their own (tests/test_fence_patterns.py, #1672 step 5).
 # This list only shrinks: a module that reads its fences through dokimi.markdown_blocks comes off it, and
 # LISTED_MODULES in the test goes down with it.
