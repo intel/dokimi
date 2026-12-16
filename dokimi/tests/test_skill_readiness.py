@@ -149,7 +149,6 @@ def test_skill_blockers_name_the_file_and_fix(workspace, capsys, text, message):
     ('{"skill_name": "widget-export", "evals": []}', "nonempty evals list"),
     ('{"evals": [1], "evals": []}', "duplicate JSON key 'evals'"),
     ('{"evals": [NaN]}', "NaN is not valid JSON"),
-    ("[" * 10000 + "]" * 10000, "cannot read evals.json"),
 ])
 def test_malformed_and_empty_evals_report_a_blocker(workspace, capsys, text, message):
     root, _ = workspace
@@ -158,6 +157,32 @@ def test_malformed_and_empty_evals_report_a_blocker(workspace, capsys, text, mes
     assert exit_code == 1
     assert "evals.json:" in output.err
     assert message in output.err
+    assert "Traceback" not in output.err
+
+
+def test_deep_evals_report_a_blocker(workspace, capsys):
+    root, _ = workspace
+    _write(root / "evals.json", "[" * 10000 + "]" * 10000)
+    exit_code, output = _run(root, capsys)
+    assert exit_code == 1
+    assert any(
+        line == "evals.json: provide a JSON object with a nonempty evals list"
+        or line.startswith("evals.json: cannot read evals.json: maximum recursion depth exceeded")
+        for line in output.err.splitlines()
+    )
+    assert "Traceback" not in output.err
+
+
+def test_evals_decoder_recursion_error_reports_a_blocker(workspace, capsys, monkeypatch):
+    root, _ = workspace
+
+    def reject_nested_input(*args, **kwargs):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(readiness, "json", SimpleNamespace(loads=reject_nested_input))
+    exit_code, output = _run(root, capsys)
+    assert exit_code == 1
+    assert "evals.json: cannot read evals.json: maximum recursion depth exceeded" in output.err.splitlines()
     assert "Traceback" not in output.err
 
 
