@@ -18,6 +18,7 @@ def fenced_lines(lines: list[str]) -> tuple[list[bool], int]:
     Returns the marks and the number of closed blocks. The blocks are those of
     CommonMark (:func:`dokimi.markdown_blocks.read`), in block quotes and list
     items too. A block that no closing fence ends is marked but not counted.
+    ``lines`` hold no ``\\r`` or ``\\n`` (:func:`dokimi.markdown_blocks.lines`).
     """
     inside = [False] * len(lines)
     fences = markdown_blocks.read("\n".join(lines)).fences

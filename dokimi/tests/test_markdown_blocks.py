@@ -8,7 +8,7 @@ file of the repository; these tests pin the fields its readers use.
 
 from __future__ import annotations
 
-from dokimi.markdown_blocks import Fence, Heading, read
+from dokimi.markdown_blocks import Fence, Heading, lines, read
 
 
 def test_a_closed_fence_gives_its_info_string_lines_and_content() -> None:
@@ -61,3 +61,9 @@ def test_lines_are_counted_at_every_line_end() -> None:
     assert (crlf.lines, crlf.content) == (range(2, 5), "x\n")
     (cr,) = read("a\r\r```\rx\r```\r").fences
     assert cr.lines == range(2, 5)
+
+
+def test_lines_ends_a_line_where_read_counts_one() -> None:
+    """The contract of read: its indices are into lines(text), which ends a line at CRLF, CR and LF only, not at
+    the other ends str.splitlines takes (test_lines_are_counted_at_every_line_end pins read's side)."""
+    assert lines("a\rb\x0cc\u2028d\r\n```\nx\x85y\n```\n") == ["a", "b\x0cc\u2028d", "```", "x\x85y", "```", ""]

@@ -216,6 +216,15 @@ def test_the_prompt_reads_a_quoted_block_as_commonmark_does_in_a_list_item_and_b
     assert prompt.dropped["code_blocks"] == 0 and "    ```\nmore prose" in prompt.text
 
 
+def test_a_lone_carriage_return_before_a_quoting_block_ends_a_line_for_the_cut_too():
+    """#1672: the body is split where markdown_blocks counts its lines, so the cut lines are the block's."""
+    body = "intro\rmore\n\n```python\nreturn a * b\n```\n\nKeep this line."
+    prompt = authoring_prompt.build("T", body, names=[], changed_lines={"return a * b"}, number=9, commits=[])
+    assert prompt.dropped["code_blocks"] == 1
+    assert "```" not in prompt.text and "return a * b" not in prompt.text and "Keep this line." in prompt.text
+    assert prompt.text.split("\n\n")[:3] == ["T", "intro\nmore", "Keep this line."]
+
+
 def test_a_line_naming_a_hidden_test_by_a_shorter_path_is_dropped():
     body = "see `tests/test_a.py`\nrun ./tests/test_a.py\nFAILED tests/test_a.py::test_x\nmytest_a.py stays"
     names = authoring_prompt.test_names(["pkg/tests/test_a.py"], [])

@@ -3,14 +3,17 @@
 """The blocks of a Markdown document as CommonMark reads them, from the block tokens of markdown-it-py.
 
 :func:`read` gives the fenced code blocks (info string, line range, content, whether a closing line ends them),
-the indented code blocks, the headings and the HTML comment blocks. Lines are 0-based indices into the text
-split at its line ends (``\\r\\n``, ``\\r`` and ``\\n``, as markdown-it normalises them). Block quotes and list
+the indented code blocks, the headings and the HTML comment blocks. Lines are 0-based indices into
+:func:`lines` of the text, its split at ``\\r\\n``, ``\\r`` and ``\\n`` as markdown-it normalises them (not at the
+other ends ``str.splitlines`` takes, such as ``\\f`` or ``\\u2028``): a caller indexes the lines it gets from
+:func:`lines`, or text it joined with ``\\n`` from lines that hold no ``\\r`` or ``\\n``. Block quotes and list
 items are read as CommonMark reads them; a leading front matter block is not cut, so a caller that reads one
 cuts it first. tests/test_markdown_reference.py compares it with its own reading of the tokens (#1672, step 5).
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from markdown_it import MarkdownIt
@@ -18,6 +21,13 @@ from markdown_it import MarkdownIt
 # Only the block rules run: the readers need no inline structure, and the inline pass costs more than half the parse.
 # mutation-ok[drop-element]: a core rule left on costs time only, the block tokens are the same
 _PARSER = MarkdownIt("commonmark").disable(["inline", "text_join"])
+_LINE_END = re.compile(r"\r\n|\r|\n")
+
+
+def lines(text: str) -> list[str]:
+    """The lines of ``text`` that :func:`read` counts: split at each ``\\r\\n``, ``\\r`` and ``\\n``. A text that ends
+    with a line end gives an empty last line, as ``str.split`` does."""
+    return _LINE_END.split(text)
 
 
 @dataclass(frozen=True)  # mutation-ok[flip-bool]: frozen only refuses an assignment no caller makes
@@ -72,7 +82,8 @@ def _content_lines(content: str) -> int:
 
 
 def read(text: str) -> Blocks:
-    """The fenced and indented code blocks, the headings and the HTML comment blocks of ``text``."""
+    """The fenced and indented code blocks, the headings and the HTML comment blocks of ``text``, by index into
+    ``lines(text)``."""
     fences: list[Fence] = []
     indented: list[range] = []
     headings: list[Heading] = []

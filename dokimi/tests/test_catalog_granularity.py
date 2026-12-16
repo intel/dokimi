@@ -433,6 +433,14 @@ def test_an_unclosed_fence_with_content_is_a_block_and_one_without_is_none():
     assert g._fenced(["```", "```"]) == ("", [[]])
 
 
+def test_a_form_feed_or_a_line_separator_ends_no_line_of_a_skill_body():
+    """#1672: the body's lines are the ones markdown_blocks counts, so a fence ends where CommonMark ends it."""
+    body = "## Sec\n\n```\nalpha\x0c```\nbeta gamma\n```\n\n```\none\u2028two\nthree\n```\n"
+    doc = g._describe(_skill("separators", "Use when x.", body))
+    assert doc.prose == ()  # `alpha\f```` is content, not a closer: `beta gamma` stays code
+    assert doc.code == ()  # each block holds two content lines, fewer than CODE_MIN_LINES
+
+
 def test_an_inline_code_line_with_backticks_on_both_ends_is_not_a_fence_opener():
     lines = "intro\n```inline``` text\nmore prose\n## Next\nprose".splitlines()
 

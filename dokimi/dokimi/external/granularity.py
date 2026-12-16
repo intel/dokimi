@@ -250,6 +250,13 @@ def trigger_clauses(description: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(clauses))
 
 
+def _lines(text: str) -> list[str]:
+    """The lines of ``text`` as markdown_blocks counts them (a ``\\f`` or ``\\u2028`` ends none), without the empty
+    one after a final line end, as ``str.splitlines`` gives them."""
+    lines = markdown_blocks.lines(text)
+    return lines[:-1] if lines[-1] == "" else lines
+
+
 def _outside_fences(lines: list[str]) -> list[bool]:
     """For each line, whether it is outside fenced code (CommonMark's, :mod:`dokimi.markdown_blocks`): a fence
     line and the lines inside it are not."""
@@ -274,7 +281,7 @@ def _fenced(lines: list[str]) -> tuple[str, list[list[str]]]:
     fenced = {k for fence in fences for k in fence.lines}
     prose = [line for k, line in enumerate(lines) if k not in fenced]
     # an unclosed fence runs to the end of its container; one with no content line is no block
-    blocks = [fence.content.splitlines() for fence in fences if fence.closed or fence.content]
+    blocks = [_lines(fence.content) for fence in fences if fence.closed or fence.content]
     return "\n".join(prose), blocks
 
 
@@ -283,7 +290,7 @@ def _describe(skill: Skill, label: str | None = None) -> _Doc:
     prose_parts: list[str] = []
     sections: list[_Section] = []
     code: list[tuple[str, ...]] = []
-    for heading, lines in _h2_sections(skill.body.splitlines()):
+    for heading, lines in _h2_sections(_lines(skill.body)):
         prose, blocks = _fenced(lines)
         prose_parts.append(prose)
         code.extend(_words("\n".join(b)) for b in blocks if len(b) >= CODE_MIN_LINES)

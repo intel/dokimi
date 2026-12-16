@@ -55,7 +55,8 @@ def build(title: str, body: str, *, names: list[str], changed_lines: set[str], n
     """The prompt for a change titled ``title`` with description ``body``; ``changed_lines`` are the stripped
     lines its diff adds or removes, ``commits`` its SHAs."""
     dropped = {"test_lines": 0, "code_blocks": 0, "links": 0}
-    lines = _without_quoted_blocks(body.replace("\r\n", "\n").split("\n"), changed_lines, dropped)
+    # The lines markdown_blocks counts, so that a lone \r ends a line here as it does for the fences.
+    lines = _without_quoted_blocks(markdown_blocks.lines(body), changed_lines, dropped)
     named = [re.compile(r"(?<![\w.-])" + re.escape(n) + r"(?![\w-])") for n in names]
     kept = []
     for line in lines:
@@ -70,8 +71,8 @@ def build(title: str, body: str, *, names: list[str], changed_lines: set[str], n
 
 
 def _without_quoted_blocks(lines: list[str], changed: set[str], dropped: dict[str, int]) -> list[str]:
-    """``lines`` without the fenced blocks (CommonMark's, :mod:`dokimi.markdown_blocks`) that are a diff or quote
-    the change; an unclosed fence runs to the end of its container."""
+    """``lines`` (:func:`dokimi.markdown_blocks.lines` of the body) without the fenced blocks (CommonMark's) that are
+    a diff or quote the change; an unclosed fence runs to the end of its container."""
     cut: set[int] = set()
     for fence in markdown_blocks.read("\n".join(lines)).fences:
         if _quotes(fence.info.lower(), fence.content.splitlines(), changed):
