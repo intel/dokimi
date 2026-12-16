@@ -203,9 +203,10 @@ def test_report_eval_reads_the_eval_of_a_run(offline, monkeypatch):
     _main(monkeypatch, "report", "eval", "--eval", "eval-1", "--product", "lib", "--out", "from-run.md")
     _main(monkeypatch, "report", "eval", "--eval", "work/eval/lib.json", "--product", "lib", "--out", "from-file.md")
 
-    # past the heading, which names the product by the eval's file name (eval.v1 for a run's)
-    from_run, from_file = ((offline / name).read_text(encoding="utf-8").split("\n")[1:]
-                           for name in ("from-run.md", "from-file.md"))
+    # past the heading, which names the product by the eval's file name (eval.v1 for a run's), and
+    # without the minute `_Generated:` stamp: the two reports may be written on either side of a minute
+    from_run, from_file = ([line for line in (offline / name).read_text(encoding="utf-8").split("\n")[1:]
+                            if not line.startswith("_Generated:")] for name in ("from-run.md", "from-file.md"))
     assert from_run == from_file
     # the answers beside the run's eval reach the Q&A sidecar, as the answers/ file beside eval/ does
     assert "answer 1" in (offline / "from-run.qa.json").read_text(encoding="utf-8")
