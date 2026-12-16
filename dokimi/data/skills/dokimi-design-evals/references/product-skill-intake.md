@@ -1,6 +1,6 @@
 # Author a product skill from user work
 
-Write the brief, skill and eval cases in English. Use an owner-authorized
+Use an owner-authorized
 workspace for `brief.md`, `skills/NAME/SKILL.md`, `scenarios.md` and `evals.json`.
 Read any existing files first and continue from the recorded state. For new work,
 create the brief below. Keep evidence notes, prompts, keys and run outputs outside
@@ -148,7 +148,7 @@ Unreadable input, invalid UTF-8 and output errors also exit 2 and name the path.
 It compares prompts after folding case and collapsing whitespace. On success
 it prints the case count and destination. The exporter refuses an existing
 destination and requires its parent directory to exist. If the workspace already
-contains the empty `evals.json` from `skill init`, export to
+contains an empty starter `evals.json`, export to
 `WORKSPACE/evals.reviewed.json`, inspect it and replace the placeholder with
 the reviewed export. Use the same fresh-path workflow for later revisions.
 
@@ -156,8 +156,10 @@ The reviewer can export from private notes to a private destination and pass
 `--against WORKSPACE/evals.json`. The dev set must contain the same `skill_name`
 and a nonempty `evals` list with unique integer IDs and nonblank, distinct
 prompts. The exporter reports any shared ID or normalized prompt before writing
-the held-out file. Review scenario independence, answerability and the quality
-of the expectations by hand.
+the held-out file. Once the candidate and dev set are frozen, have the
+reviewer repeat the export to a fresh private path against the final dev
+file. Replace overlapping cases before the holdout run. Review scenario
+independence, answerability and the quality of the expectations by hand.
 
 ```bash
 python cli.py skill check --root WORKSPACE NAME --strict

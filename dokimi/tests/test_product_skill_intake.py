@@ -115,6 +115,16 @@ def test_worked_example_and_independent_case_use_real_offline_handoff(tmp_path, 
         _cli("eval", "leak", str(skill), str(questions))
 
 
+def test_utf8_signature_keeps_the_first_case_fence(tmp_path):
+    """Check and hand off requires the complete set of reviewed UTF-8 notes."""
+    notes = _notes(tmp_path / "notes.md", *(_case(i, f"Request {i}") for i in range(3)))
+    text = notes.read_text(encoding="utf-8").removeprefix("# Reviewed cases\n\n")
+    notes.write_text(text, encoding="utf-8-sig")
+    target = tmp_path / "evals.json"
+    _export(notes, target)
+    assert [row["id"] for row in json.loads(target.read_text(encoding="utf-8"))["evals"]] == [0, 1, 2]
+
+
 def test_export_ignores_other_fences_and_keeps_case_text(tmp_path):
     """Draft the skill and cases: only tagged top-level JSON objects are exported."""
     row = _case(-1, "What should I check?\nI use the operator ≥ and format a .json file.")
