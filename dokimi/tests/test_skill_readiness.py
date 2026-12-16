@@ -236,7 +236,7 @@ def test_brief_gives_actionable_missing_evidence_and_coverage_findings(workspace
     assert message in output.err
 
 
-@pytest.mark.parametrize("reference", ["Export CSV, eval 10", "Reserved by reviewer"])
+@pytest.mark.parametrize("reference", ["Export CSV, eval 10", "Compare versions 2, 3, and 4, eval 10", "Reserved by reviewer"])
 def test_reviewer_heldout_coverage_can_appear_without_local_eval(workspace, capsys, reference):
     root, _ = workspace
     held = NEED_ROWS[0].replace("eval 1", reference).replace("| dev |", "| holdout |")

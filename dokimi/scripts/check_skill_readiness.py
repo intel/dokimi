@@ -297,7 +297,8 @@ def _source_ids(tokens: list[Token], issues: list[str]) -> set[str]:
 
 
 def _case_ref(cell: str) -> int | None:
-    if any(_EVAL_ID.search(part.strip()) for part in cell.split(",")[:-1]):
+    if any(part.strip().casefold().startswith("eval ") and _EVAL_ID.fullmatch(part.strip())
+           for part in cell.split(",")[:-1]):
         return None
     match = _EVAL_ID.search(cell)
     try:
