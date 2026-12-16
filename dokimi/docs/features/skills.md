@@ -251,8 +251,8 @@ suggesting a format. Use this workflow for Widget Desk exports.
 ```
 
 Use the skill-creator format in `evals.json`. Each row needs a unique integer
-`id`, a realistic `prompt`, a description of the `expected_output`, nonempty
-`expectations` as an array of observable statements, and a `files` array.
+`id`, a realistic `prompt`, a description of the `expected_output`, and nonempty
+`expectations` as an array of observable statements. The `files` array is optional.
 This example measures advice on exporting widgets.
 
 ```json
@@ -266,8 +266,7 @@ This example measures advice on exporting widgets.
       "expectations": [
         "Directs the user to choose CSV from the Export menu.",
         "Tells the user to check that the resulting file has the widget_id header."
-      ],
-      "files": []
+      ]
     },
     {
       "id": 2,

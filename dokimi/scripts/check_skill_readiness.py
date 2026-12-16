@@ -155,7 +155,7 @@ def _row_issues(row: dict, root: Path) -> Iterator[str]:
                 yield f"expectations item {index}: provide nonempty text and replace any draft placeholder"
     if "assertions" in row:
         yield "move assertions into the expectations list so all criteria are explicit in one field"
-    files = row.get("files")
+    files = row.get("files", [])
     if not isinstance(files, list):
         yield "files: provide a list of workspace-relative paths or []"
     else:
