@@ -491,6 +491,16 @@ def test_explore_run_refuses_a_task_whose_path_starts_with_a_file_of_the_run(exp
     assert not (cwd / "out").exists()
 
 
+@pytest.mark.parametrize("task_id", ["child/../run.json", "..", "child/..", "/abs/child"])
+def test_explore_run_refuses_a_task_whose_directory_is_not_below_the_run(explore_root, cwd, monkeypatch, task_id):
+    """`out/child/../run.json/<arm>` is `out/run.json/<arm>`; `..` or an absolute id writes outside `out`."""
+    (explore_root / "bad.yaml").write_text(EXPLORE_TASK.format(id=task_id), encoding="utf-8")
+    with refusal() as out:
+        _explore_run(monkeypatch, "--arm", "command:true", "--out-dir", "out")
+    assert out.code == 2 and f"task {task_id}:" in out.err
+    assert not (cwd / "out").exists()
+
+
 def test_explore_run_refuses_a_task_named_twice_before_any_arm(explore_root, cwd, monkeypatch):
     """A plan's cell ids are unique: `--tasks find-a,find-a` would plan one cell twice."""
     with refusal() as out:

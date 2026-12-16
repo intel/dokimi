@@ -12,6 +12,7 @@ the directory and the copies before any cell runs.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -44,7 +45,14 @@ def refuse_own_names(home: Path, kind: str, names: Iterable[str], own: tuple[str
     """Refuse a ``kind`` (a task) whose directory in the run directory ``home`` would be one of the run's own files
     (``run.json``, the plan, the result, the leaf's ``own`` files): one would replace the other. A name is its
     directory's path, so its first part is what lands beside them (``run.json/child`` too). Names are compared
-    case-folded, as a Windows or macOS file system finds them: ``Run.json`` is ``run.json`` there."""
+    case-folded, as a Windows or macOS file system finds them: ``Run.json`` is ``run.json`` there. A name that
+    is not a directory below ``home`` once its ``..`` parts are resolved (``child/../run.json``, ``..``, an
+    absolute path) is refused too: its files would land outside the cells' own directories."""
+    names = list(names)
+    outside = sorted({name for name in names if _first_part(name) in ("", ".", "..")})
+    if outside:
+        raise InputError(f"{kind} {', '.join(outside)}: its directory would not be below run directory {home}; "
+                         "rename it (docs/run-directories.md)")
     reserved = {name.casefold() for name in (*_RUN_FILES, *own)}
     taken = sorted({name for name in names if _first_part(name).casefold() in reserved})
     if taken:
@@ -53,8 +61,11 @@ def refuse_own_names(home: Path, kind: str, names: Iterable[str], own: tuple[str
 
 
 def _first_part(name: str) -> str:
-    """The first part of the relative path ``name``, as this system splits it (``.`` parts skipped)."""
-    return next(iter(Path(name).parts), name)
+    """The first part of the path ``name`` with its ``..`` parts resolved, as this system splits it (``.`` parts
+    skipped); ``""`` for an absolute path."""
+    if Path(name).is_absolute() or Path(name).drive:
+        return ""
+    return next(iter(Path(os.path.normpath(name)).parts), ".")
 
 
 def refuse_in_a_run(flag: str, path: str | Path) -> None:
