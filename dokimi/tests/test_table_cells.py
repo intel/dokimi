@@ -111,7 +111,10 @@ def test_the_row_keeps_its_two_cells(case: tuple[str, str, str]):
 @pytest.mark.parametrize("case", [c for c in FUNCTIONS if _label(c) in SPLITS_THE_ROW], ids=_label)
 def test_a_function_on_the_baseline_still_splits_the_row(case: tuple[str, str, str]):
     reason = SPLITS_THE_ROW[_label(case)]
-    assert _splitting(case[0], case[1]), f"{_label(case)} no longer splits the row: remove its row from SPLITS_THE_ROW ({reason})"
+    splitting = _splitting(case[0], case[1])
+    assert splitting, f"{_label(case)} no longer splits the row: remove its row from SPLITS_THE_ROW ({reason})"
+    without_return = [value for value in splitting if "\r" not in value]
+    assert not without_return, f"{_label(case)} splits the row on a value with no carriage return, not only the known defect: {_shown(without_return)}"
 
 
 @pytest.mark.parametrize("case", [c for c in FUNCTIONS if c[2] == "code"], ids=_label)
@@ -202,7 +205,6 @@ def test_the_escapes_outside_the_shared_helper_only_go_down():
     gone = sorted(ESCAPES_OUTSIDE_THE_HELPER - found)
     assert not new, f"a new escape of a table cell outside {SHARED_HELPER}, use its helper: {new}"
     assert not gone, f"an escape is gone: lower ESCAPES_OUTSIDE_THE_HELPER by {gone}"
-    assert len([s for s in found if "(inline)" not in s]) == 10 and len(found) == 12
 
 
 def test_the_rule_finds_a_function_and_an_inline_escape_in_a_source_text():
