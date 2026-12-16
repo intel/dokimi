@@ -1,0 +1,172 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""A decision table of exit codes: every budget-capable model command against every fault of the model (#2036).
+
+The "Exit codes" section of docs/quickstart.md decides one outcome (0, 1, 3, 5) for a run whose model stops on a
+budget, an unpriced call or a provider error. Each command implements that decision on its own, and each fix so
+far changed one command. Here one fault-injecting model (``tests/exit_table_model.py``) drives each command
+through one scenario, and the exit code of ``dokimi.cli.main`` is compared with the code the doc gives for that
+cell. A cell the doc does not decide, and a cell that fails a decided one (#2035), are rows of
+``tests/exit_table_undecided.txt``: the count is pinned, and a row leaves the file when the doc decides the cell.
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from dokimi import caching, cli, cli_routes, llm
+from tests.exit_table_model import SCENARIOS, FaultModel, Scenario
+from tests.exit_table_rows import COMMANDS as BASE_ROWS
+from tests.exit_table_rows import LEAF_OF as BASE_LEAVES
+from tests.exit_table_rows import Command
+from tests.exit_table_rows_more import LEAF_OF_MORE, MORE
+
+COMMANDS = [*BASE_ROWS, *MORE]
+LEAF_OF = {**BASE_LEAVES, **LEAF_OF_MORE}
+BY_NAME = {c.name: c for c in COMMANDS}
+
+BASELINE = Path(__file__).with_name("exit_table_undecided.txt")
+#: The rows of the baseline file: 10 cells the doc does not decide and 6 cells that fail a decided one. It only shrinks.
+BASELINE_ROWS = 16
+UNDECIDED_REASON = "the doc does not decide"
+DEFECT_REASONS = ("#", "defect: ")
+
+_ANSWERS = "needs an arms answers file with judge material and replies in the judge's shape: no row built yet"
+#: A capped paid leaf with no row, and why.
+NO_ROW: dict[str, str] = {
+    "repo run": "needs Docker: its cells run an agent in a container, which the fake model does not stand behind",
+    "eval skill-coverage": "needs an evals file and the replies of its two coverage prompts: no row built yet",
+    "eval questions refine": "calls a model only with --fill-gaps, for a difficulty level the set lacks: no row built yet",
+    "eval score pointwise": _ANSWERS,
+    "eval score pairwise": _ANSWERS,
+    "eval score checklist": _ANSWERS,
+    "eval judge validate": _ANSWERS,
+    "eval judge wording": _ANSWERS,
+    "eval judge agreement": _ANSWERS,
+}
+
+CELLS = [pytest.param(c, s, id=f"{c.name.replace(' ', '-').replace(':', '')}-{s.id}")
+         for c in COMMANDS for s in SCENARIOS if c.only is None or s.id in c.only]
+
+
+def read_baseline(path: Path = BASELINE) -> dict[tuple[str, str], tuple[int, str]]:
+    """``command | scenario | actual code | reason`` per line; blank lines and ``#`` lines are comments."""
+    rows: dict[tuple[str, str], tuple[int, str]] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        name, scenario, code, reason = (part.strip() for part in line.split("|"))
+        assert (name, scenario) not in rows, f"{name} {scenario} twice in the baseline"
+        rows[(name, scenario)] = (int(code), reason)
+    return rows
+
+
+def run_cell(command: Command, scenario: Scenario, tmp: Path, monkeypatch, capsys) -> tuple[int, str]:
+    """Run one command under one scenario through ``cli.main``: its exit code and the last line of its stderr."""
+    monkeypatch.delenv(caching.RESPONSE_CACHE_ENV, raising=False)
+    # only llm.py's retry sleep: a retry costs no time here
+    monkeypatch.setattr(llm, "time", SimpleNamespace(time=time.time, sleep=lambda _seconds: None))
+    if command.pricing_in_response:
+        # litellm prices a reply from its response object, which the adapter does not build: price it off ``_cost``
+        monkeypatch.setattr(llm, "_safe_completion_cost", lambda resp, *a, **k: getattr(resp, "_cost", None))
+    cap = command.caps.get(scenario.id, scenario.cap if scenario.cap is not None else command.s6[1])
+    target = command.s6[0] if scenario.id == "S6" else command.target
+    argv = command.argv(tmp, cap)
+    model = FaultModel(command.base, scenario, target, command.make_reply, command.select, command.s2_from)
+    monkeypatch.setattr("sys.argv", ["dokimi", *argv])
+    code: Any = 0
+    message = ""
+    with llm.use_adapter(model):
+        try:
+            cli.main()
+        except SystemExit as stop:
+            # a message as the code is printed by Python, which exits 1 (what the shell sees)
+            code = 0 if stop.code is None else stop.code if isinstance(stop.code, int) else 1
+            message = "" if isinstance(stop.code, int) or stop.code is None else str(stop.code)
+    lines = (capsys.readouterr().err + message).strip().splitlines()
+    return code, lines[-1] if lines else ""
+
+
+@pytest.mark.parametrize("command, scenario", CELLS)
+def test_the_exit_code_of_a_command_under_a_fault_is_the_one_the_doc_gives(command, scenario, tmp_path, monkeypatch,
+                                                                         capsys):
+    code, last = run_cell(command, scenario, tmp_path, monkeypatch, capsys)
+    expected, quote = command.expected[scenario.id]
+    known = read_baseline().get((command.name, scenario.id))
+    where = f"{command.name} under {scenario.id} ({scenario.summary}); last stderr line: {last!r}"
+    if known is not None:
+        assert code == known[0], (f"{where}: the baseline has exit {known[0]} ({known[1]}) and the run gave {code}: "
+                                  "a change of an undecided cell is a decision; a fixed defect leaves the baseline")
+        return
+    assert expected is not None, f"{where}: the doc decides nothing and the baseline has no row; exit {code}"
+    allowed = expected if isinstance(expected, tuple) else (expected,)
+    assert code in allowed, f"{where}: the doc gives {expected} ({quote!r}); got {code}"
+
+
+def test_the_baseline_holds_the_undecided_cells_and_the_known_defects_and_only_those():
+    baseline = read_baseline()
+    cells = {(c.name, s.id): c.expected[s.id] for c in COMMANDS for s in SCENARIOS if c.only is None or s.id in c.only}
+    assert len(baseline) == BASELINE_ROWS, "the baseline only shrinks: lower BASELINE_ROWS when a row leaves it"
+    assert sorted(set(baseline) - set(cells)) == [], "a baseline row names no cell of the table"
+    for key, (code, reason) in baseline.items():
+        expected, _quote = cells[key]
+        if expected is None:
+            assert reason == UNDECIDED_REASON, f"{key}: an undecided cell says {UNDECIDED_REASON!r}"
+        else:
+            allowed = expected if isinstance(expected, tuple) else (expected,)
+            assert reason.startswith(DEFECT_REASONS), f"{key}: the doc decides this cell, so its row names a defect"
+            assert code not in allowed, f"{key}: the baseline row agrees with the doc: remove it"
+    missing = [key for key, (expected, _quote) in cells.items() if expected is None and key not in baseline]
+    assert missing == [], "an undecided cell needs a baseline row with its actual code"
+
+
+def capped_paid_leaves() -> set[str]:
+    """The paid leaves of the parser tree that take ``--max-usd``, as ``a b c``."""
+    found: set[str] = set()
+
+    def walk(parser, path: tuple[str, ...]) -> None:
+        subs = [a for a in parser._actions if type(a).__name__ == "_SubParsersAction"]
+        if not subs and "--max-usd" in {o for a in parser._actions for o in a.option_strings}:
+            if cli_routes.cost_of(path) == cli_routes.PAID:
+                found.add(" ".join(path))
+        for action in subs:
+            for name, child in action.choices.items():
+                walk(child, (*path, name))
+
+    walk(cli.build_parser(), ())
+    return found
+
+
+def leaves_without_a_row(capped: set[str], rows: set[str], exceptions: dict[str, str]) -> list[str]:
+    """The capped leaves that have neither a row nor an exception with its reason."""
+    return sorted(leaf for leaf in capped if leaf not in rows and not exceptions.get(leaf))
+
+
+def stale_exceptions(capped: set[str], rows: set[str], exceptions: dict[str, str]) -> list[str]:
+    """The exceptions for a leaf that has a row now, or takes no ``--max-usd`` any more."""
+    return sorted(leaf for leaf in exceptions if leaf in rows or leaf not in capped)
+
+
+def test_every_capped_paid_leaf_has_a_row_or_an_exception_with_its_reason():
+    rows = {LEAF_OF[c.name] for c in COMMANDS}
+    capped = capped_paid_leaves()
+    assert leaves_without_a_row(capped, rows, NO_ROW) == [], "a capped command needs a row in exit_table_rows.py"
+    assert stale_exceptions(capped, rows, NO_ROW) == [], "an exception names a leaf with a row, or an uncapped one"
+    assert sorted(rows - capped) == [], "a row drives a leaf that is not a capped paid leaf"
+
+
+def test_a_leaf_with_no_row_and_no_exception_is_found_and_so_is_a_stale_exception():
+    capped = {"a b", "c", "d e f"}
+    assert leaves_without_a_row(capped, {"a b"}, {"c": "needs Docker"}) == ["d e f"]
+    assert leaves_without_a_row(capped, {"a b"}, {"c": "", "d e f": "needs Docker"}) == ["c"], "a reason is required"
+    assert stale_exceptions(capped, {"a b"}, {"a b": "x", "c": "y", "gone": "z"}) == ["a b", "gone"]
+
+
+def test_every_row_names_its_leaf_and_every_name_is_a_row():
+    assert sorted(set(LEAF_OF) ^ set(BY_NAME)) == []

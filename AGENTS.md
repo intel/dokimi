@@ -72,7 +72,7 @@ CI also holds a PR to:
 - Do not keep a package function that only tests call
   (`scripts/check_test_only_code.py`). These four and `check_tree_walks.py` keep
   a baseline in `scripts/` that only shrinks: lower it with `--update`.
-- Tests assert observable behavior. Mock network and LLM calls. Wait on
+- Tests assert observable behavior. Mock network and LLM calls. A test of a command that calls a model fakes the model through `llm.use_adapter`, as `tests/test_exit_table.py` does. Wait on
   conditions with `tests/waiting.py` and measure complexity by counting work
   or using `tests/growth_timing.py`. See `scripts/check_test_timing.py` for
   `# timing-ok: <reason>` and `scripts/check_test_narrowing.py` for
