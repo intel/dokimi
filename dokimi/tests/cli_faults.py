@@ -236,6 +236,7 @@ GOOD_CONTENT.update({
     ("content novelty view", "--novelty"): _NOVELTY,
     ("content novelty view", "--atoms"): _ATOMS,
     ("content novelty ground", "--atoms"): _ATOMS,
+    ("content shorten", "--atoms"): '{"atoms": []}',  # an atoms file without `atoms` is refused (#2038)
     ("benchmark run", "--questions-from"): _QUESTIONS,
     ("evaluate", "--questions"): _QUESTIONS,
     ("eval questions analyze", "--questions"): _QUESTIONS,
