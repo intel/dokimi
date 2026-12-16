@@ -181,7 +181,7 @@ def _novelty_analyze(args: argparse.Namespace, state: dict) -> None:
     out_json = Path(args.out_json) if args.out_json else out_dir / "novelty.json"
     state.update(payload=result.artifact, partial=bool(result.partial), out=out_json)  # kept for --json
     exit_if_analyze_partial(result, out_json)  # a run the cap stopped keeps what it paid for
-    stamp(result.artifact, args, result.measure_result, answerer=answerer, judge=judge, judge2=judge2)
+    judge2_stop = stamp(result.artifact, args, result.measure_result, answerer=answerer, judge=judge, judge2=judge2)
     save_artifact("novelty", result.artifact, out_json)
     state["saved"] = True  # novelty.json is this run's from here on (a failed write names no file)
     verdicts_path = save_panel_verdicts(result, out_json)
@@ -204,7 +204,7 @@ def _novelty_analyze(args: argparse.Namespace, state: dict) -> None:
     print(f"OK Saved atom verdicts:    {atom_verdicts_path}")
     print(f"OK Saved atoms:            {atoms_path}")
     _print_headline(result.artifact)
-    exit_if_calls_failed(analyze_failed_calls(result), out_json)
+    exit_if_calls_failed(analyze_failed_calls(result), out_json, judge2_stop)
 
 
 def run_paid_leaf(args: argparse.Namespace, kind: str, body: Callable[[argparse.Namespace, dict], None]) -> None:
@@ -442,7 +442,7 @@ def _novelty_probe(args: argparse.Namespace, state: dict) -> None:
         sampling=sampling_record(args, atoms, saved), framing=args.context_framing,
     )
     attach_panel(payload, result, args.judge_aggregate, answerer.model)
-    stamp(payload, args, result, answerer=answerer, judge=judge, judge2=judge2)
+    judge2_stop = stamp(payload, args, result, answerer=answerer, judge=judge, judge2=judge2)
     state["payload"] = payload
     # A run the cap stopped keeps the answers it paid for, as a partial result (and exits).
     failed = failed_calls_note(probe_set=probe_set, measure_result=result)
@@ -456,7 +456,7 @@ def _novelty_probe(args: argparse.Namespace, state: dict) -> None:
             f"degraded {row['degraded']}  still-missing {row['still_missing']}  "
             f"(n={row['n_paired']})"
         )
-    exit_if_calls_failed(failed, out)
+    exit_if_calls_failed(failed, out, judge2_stop)
 
 
 def _write_item_analysis(payload: dict, out: Path) -> None:

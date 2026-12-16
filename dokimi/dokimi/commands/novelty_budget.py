@@ -19,7 +19,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NoReturn
 
-from dokimi.commands.novelty_routing_report import partial_destinations, stop_partial
+from dokimi.commands.novelty_routing_report import partial_destinations, partial_exit_code, stop_partial
 
 
 def partial_destination(out: Path) -> Path:
@@ -116,13 +116,18 @@ def analyze_failed_calls(result) -> str:
                              retention_calls=getattr(result, "retention_calls", None))
 
 
-def exit_if_calls_failed(failed: str, path: Path | None) -> None:
+def exit_if_calls_failed(failed: str, path: Path | None, judge2_stop: BaseException | None = None) -> None:
     """Exit 1 once the result is written and printed when a model call failed and the run went on.
 
-    ``path`` is the file the result is in; ``None`` for a result that was only printed."""
-    if failed:
+    ``path`` is the file the result is in; ``None`` for a result that was only printed. ``judge2_stop`` is the
+    stop that ended the second judge (``stamp``'s return, a :class:`~dokimi.spend.SpendCapReached`): the result
+    is kept with its ``judge2.stopped``, and the exit is the code of the stop's ``reason`` (3 for a cap, 1 for
+    a permanent error), or 1 when a call failed too."""
+    if failed or judge2_stop is not None:
         where = f"the result is in {path}" if path is not None else "the result is printed above"
-        stop_partial(f"{failed}; {where}, so this exits 1", "failed_calls")
+        reason = "failed_calls" if failed or judge2_stop is None else getattr(judge2_stop, "reason", "")
+        note = "; ".join(part for part in (failed, f"second judge stopped: {judge2_stop}" if judge2_stop else "") if part)
+        stop_partial(f"{note}; {where}, so this exits {partial_exit_code(reason)}", reason)
 
 
 def response_cache_active() -> bool:

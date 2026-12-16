@@ -85,10 +85,11 @@ def judge2_client(args: argparse.Namespace, answerer, judge, make_client, panel=
 
 
 def stamp(payload: dict, args: argparse.Namespace, measure_result, *, answerer, judge,
-          judge2=None) -> None:
+          judge2=None):
     """Add ``provenance`` (and ``judge2`` when it ran) to a novelty JSON, and say a same-vendor judge on stderr.
 
-    ``novelty analyze`` already has ``provenance``; only the second judge is added there.
+    ``novelty analyze`` already has ``provenance``; only the second judge is added there. Returns the stop
+    that ended the second judge's regrade (its ``reason`` picks the exit code), or ``None``.
     """
     from dokimi.novelty.judge2 import regrade
     from dokimi.novelty.provenance import provenance, same_vendor_warning
@@ -100,6 +101,7 @@ def stamp(payload: dict, args: argparse.Namespace, measure_result, *, answerer, 
         warning = same_vendor_warning(payload["provenance"])
         if warning:
             print(f"WARNING {warning}", file=sys.stderr)
+    stop = None
     if judge2 is not None:
         from dokimi.novelty.client import SpendCapReached
         try:
@@ -109,7 +111,9 @@ def stamp(payload: dict, args: argparse.Namespace, measure_result, *, answerer, 
         except SpendCapReached as exc:  # keep the paid-for result; only the regrade stops
             payload["judge2"] = {"model": judge2.model, "stopped": str(exc)}
             print(f"WARNING second judge stopped: {exc}", file=sys.stderr)
+            stop = exc
         payload["judge2"]["cost"] = judge2.cost_summary()
+    return stop
 
 
 def add_panel_args(parser: argparse.ArgumentParser) -> None:
