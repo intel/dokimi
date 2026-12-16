@@ -49,7 +49,7 @@ _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
 # A parameter whose good value already opens a connection: its variants are not held to the connection rule.
 GOOD_RUN_CONNECTS: dict[tuple[str, str], str] = {
-    ("eval score ragas", "--answers"): "ragas posts its usage analytics when it is installed (the pilot of #1621)",
+    ("eval score ragas", "--answers"): "read in ragas 0.4.4's source, not run: track() posts usage analytics unless RAGAS_DO_NOT_TRACK is set",
 }
 
 PARAMS = faults.path_params()
