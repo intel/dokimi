@@ -97,6 +97,8 @@ def test_documented_pilot_command_loads_from_source_without_pythonpath(monkeypat
     args = shlex.split(command.removesuffix("\\"))[1:]
     assert args == ["-m", "scripts.run_skill_pilot"]
     monkeypatch.delenv("PYTHONPATH", raising=False)
+    # Wheel CI sets this to keep the checkout off the installed package import path.
+    monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
     result = run([sys.executable, *args, "--help"], cwd=project, env=Env.inherit(), timeout=30)
     assert result.ok, result.stderr
     assert "Plan or run the paired skill pilot" in result.stdout
