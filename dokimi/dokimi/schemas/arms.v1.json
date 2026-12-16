@@ -103,6 +103,15 @@
     "baseline_arm": {
       "type": "string"
     },
+    "retrieval": {
+      "type": "object",
+      "description": "What the run asked the doc source for: top_k (docs per question, which moves the scores), rerank_threshold (docs and mcp arms) and retrieval_tokens (the doc budget, where the writer sets one). Written when an arm retrieves docs; absent on files from before it was recorded and on runs with no such arm, which comparisons report as a breadth that is not recorded.",
+      "properties": {
+        "top_k": {"type": "integer", "minimum": 1},
+        "rerank_threshold": {"type": "number"},
+        "retrieval_tokens": {"type": "integer", "minimum": 1}
+      }
+    },
     "total_questions": {
       "type": "integer"
     },

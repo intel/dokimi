@@ -581,6 +581,35 @@ def has_arms(recs: Iterable[Record]) -> bool:
     return any(isinstance(r.raw.get("arms"), Mapping) for r in recs)
 
 
+#: What a file's ``retrieval`` object holds about the run's doc retrieval, in the order a note lists it.
+RETRIEVAL_FIELDS = ("top_k", "rerank_threshold", "retrieval_tokens")
+
+
+def retrieval_of(data: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+    """What an arms, answers or eval file says its run asked the doc source for (``retrieval``), or ``None``
+    when it names nothing: a file written before it was recorded, or a run with no doc arm (#1999)."""
+    value = data.get("retrieval")
+    seen = {k: value[k] for k in RETRIEVAL_FIELDS if value.get(k) is not None} if isinstance(value, Mapping) else {}
+    return seen or None
+
+
+def breadth_notes(runs: Sequence[tuple[str, Mapping[str, Any]]], group: str) -> list[str]:
+    """Notes on the retrieval breadth of the *runs* ``(label, file)`` a command compares: one when two name different
+    ones, one when some name it and a file does not. Warnings only: such runs are not refused. Files that all name
+    none are as they were: there is nothing to compare (#1999)."""
+    seen = {label: retrieval_of(data) for label, data in runs}
+    named = {label: r for label, r in seen.items() if r is not None}
+    notes: list[str] = []
+    if len({tuple(r.get(k) for k in RETRIEVAL_FIELDS) for r in named.values()}) > 1:
+        detail = "; ".join(f"{label}: " + ", ".join(f"{k}={v}" for k, v in r.items()) for label, r in named.items())
+        notes.append(f"[{group}]: runs asked the doc source for different retrieval breadths ({detail}). "
+                     "The breadth moves the scores, so they are not directly comparable.")
+    if named and (unnamed := [label for label, r in seen.items() if r is None]):
+        notes.append(f"[{group}]: the retrieval breadth is not recorded in {', '.join(unnamed)} (a file written before "
+                     "it was recorded, or a run with no doc arm), so it is not checked against the other run(s).")
+    return notes
+
+
 # ---------------------------------------------------------------------------
 # Internals
 # ---------------------------------------------------------------------------
