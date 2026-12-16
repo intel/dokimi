@@ -497,9 +497,6 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
     config = load_runtime_config()
 
     _product_config = (config.get("products") or {}).get(args.product, {})
-    _retrieval_cfg = config.get("retrieval") or {}
-    if args.top_k is None:
-        args.top_k = _retrieval_cfg.get("top_k", 3)
 
     # The prompts name the subject: the description when given, else the product label (#G-014)
     subject = getattr(args, "product_description", None) or args.product
@@ -584,7 +581,6 @@ def register(eval_sub, positive_int) -> None:
                   help="Output file (default: questions/{product}.json; with --out-dir, a copy only when given)")
     add_out_dir(gen_q_p, "questions.v2.json")
     gen_q_p.add_argument("--topics", default=None, help="Optional: path to topics JSON (auto-extracted if not provided)")
-    gen_q_p.add_argument("--top-k", type=int, default=None, dest="top_k", help="Docs to retrieve per topic (default from config)")
     gen_q_p.add_argument("--count", type=int, default=2, help="Questions per topic per persona")
     gen_q_p.add_argument("--validate", action="store_true", help="Enable validation and deduplication")
     gen_q_p.add_argument("--embeddings", default="auto", choices=["auto", "openai", "local"],

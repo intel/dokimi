@@ -29,12 +29,15 @@ __all__ = [
     "CONCEPTS",
     "FLAG_MOVES",
     "OWNED_STEMS",
+    "RETIRED_FLAGS",
     "Concept",
     "Flag",
     "FlagMove",
     "JoinedValues",
+    "RetiredFlag",
     "add",
     "registry_problems",
+    "retired_reason",
 ]
 
 
@@ -542,6 +545,18 @@ class FlagMove:
 
 
 @dataclass(frozen=True)
+class RetiredFlag:
+    """A flag the leaves took and no longer take, with no spelling to move to: argv that uses it exits 2 with ``why``.
+
+    ``leaves`` are the argv paths it is retired on; the same spelling is live on other leaves.
+    """
+
+    old: str
+    why: str
+    leaves: tuple[tuple[str, ...], ...]
+
+
+@dataclass(frozen=True)
 class FlagJoin:
     """Two old flags that became one value: ``provider`` and ``model`` are now ``new PROVIDER/MODEL``.
 
@@ -707,6 +722,28 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
     FlagMove("--baseline-json", "--baseline", leaves=(("arms", "plugin-delta"),)),
     FlagMove("--base", "--baseline", leaves=(("docs", "compare"),)),
 )
+
+RETIRED_FLAGS: tuple[RetiredFlag, ...] = (
+    RetiredFlag(
+        "--top-k",
+        "--top-k was removed from `eval questions generate`: the seed topics are extracted from the doc source "
+        "without a breadth, so the flag changed nothing there. Drop it; `retrieval.top_k` of the config still "
+        "sets the breadth of the commands that retrieve docs",
+        leaves=(("eval", "questions", "generate"),),
+    ),
+)
+
+
+def retired_reason(tokens: Iterable[str], leaf: tuple[str, ...]) -> str | None:
+    """Why a flag in ``tokens`` (the argv after the leaf's name) is retired on ``leaf``, or None when none is."""
+    for token in tokens:
+        if token == "--":  # the end of options: what follows is positional
+            return None
+        name = token.partition("=")[0]
+        for retired in RETIRED_FLAGS:
+            if name == retired.old and leaf in retired.leaves:
+                return retired.why
+    return None
 
 
 

@@ -19,7 +19,7 @@ import shlex
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
-from dokimi.cli_flags import FLAG_JOINS, FLAG_MOVES, FlagJoin, FlagMove
+from dokimi.cli_flags import FLAG_JOINS, FLAG_MOVES, FlagJoin, FlagMove, retired_reason
 from dokimi.llm import is_litellm_route
 from dokimi.llm_providers import ANSWER_PROVIDERS, PROVIDER_ALIASES
 
@@ -669,6 +669,7 @@ def moved_flags_argv(argv: Sequence[str]) -> list[str] | None:
 
     A move can land on a spelling that moves again (``--out-json`` -> ``--out`` -> ``--out-dir`` on a directory leaf),
     so the rewrite repeats. A cycle in FLAG_MOVES would repeat forever: the loop stops after one step per move.
+    A flag of RETIRED_FLAGS on its leaf has no new spelling: it raises :class:`RetiredFlagError` with the reason.
     """
     rewritten = list(argv)
     moved = False
@@ -685,6 +686,8 @@ def _move_once(argv: list[str]) -> list[str] | None:
     canon = _canonical(tuple(argv))
     leaf = max((leaf.path for leaf in LEAVES if canon[: len(leaf.path)] == leaf.path),
                key=len, default=())
+    if (why := retired_reason(argv[len(leaf):], leaf)) is not None:
+        raise RetiredFlagError(why)  # a flag with no new spelling to print (#2000)
     changed = False
     tokens = list(argv)
     for join in FLAG_JOINS:
