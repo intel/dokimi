@@ -53,6 +53,24 @@ def require_local_doc_source(doc_source: str) -> None:
         raise InputError(f"doc source {doc_source}: cannot read {local_path}: permission denied")
 
 
+_PREFIXED_SOURCES = ("local:", "url:", "okf:", "mcp:")
+
+
+def _unknown_format_message(doc_source: str) -> str:
+    return (
+        f"Unknown --doc-source format: '{doc_source}'. "
+        "Valid formats: 'context7', 'local:<path>', 'url:<url>', 'okf:<path>', 'mcp:<ref>'"
+    )
+
+
+def require_known_doc_source_format(doc_source: str) -> None:
+    """#1988: a ``--doc-source`` that is no ``context7`` and has no known prefix is an input error.
+
+    Reads the prefix only and builds no client, so a command can refuse the value before its first paid step."""
+    if doc_source != "context7" and not doc_source.startswith(_PREFIXED_SOURCES):
+        raise InputError(_unknown_format_message(doc_source))
+
+
 def _context7_settings() -> dict:
     """#1291: ``timeout`` of the ``context7:`` block of the runtime config, when it sets it.
 
@@ -180,10 +198,7 @@ def create_doc_source_client(
     if doc_source.startswith("mcp:"):
         return _build_mcp_protocol_client(doc_source[len("mcp:"):])
 
-    raise ValueError(
-        f"Unknown --doc-source format: '{doc_source}'. "
-        "Valid formats: 'context7', 'local:<path>', 'url:<url>', 'okf:<path>', 'mcp:<ref>'"
-    )
+    raise ValueError(_unknown_format_message(doc_source))
 
 
 def resolve_library_id_for_product(
