@@ -354,6 +354,17 @@ def test_catalog_novelty_refuses_an_unwritable_jsonl_before_it_makes_the_out_dir
     assert not (tmp_path / "out").exists()
 
 
+def test_catalog_novelty_makes_the_missing_directory_of_a_jsonl_it_checked(monkeypatch, tmp_path):
+    """#2061: `--jsonl` and `--summary-out` in one missing directory: the checks leave none, so the sweep makes it before it opens the rows."""
+    outcome, calls = run_cli(monkeypatch, tmp_path, *catalog_novelty(
+        tmp_path, "--out-dir", str(tmp_path / "out"), "--jsonl", str(tmp_path / "reports" / "rows.jsonl"),
+        "--summary-out", str(tmp_path / "reports" / "summary.json")))
+    assert "Error: cannot write" not in outcome.err, outcome.err
+    assert calls > 0
+    assert (tmp_path / "reports" / "rows.jsonl").is_file()
+    assert (tmp_path / "reports" / "summary.json").is_file()
+
+
 def judged(tmp_path: Path, command: str, out: str) -> list[str]:
     """``command`` (a paid leaf that saves one file) on good inputs, with ``--out`` ``out``."""
     (tmp_path / "q.json").write_text(faults._QUESTIONS, encoding="utf-8")

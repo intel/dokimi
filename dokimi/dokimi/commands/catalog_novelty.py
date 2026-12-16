@@ -475,6 +475,7 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     check_output_dir(out_dir, label="--out-dir")
     check_artifact_output(str(jsonl), label="--jsonl", keep_parents=False)
     out_dir.mkdir(parents=True, exist_ok=True)
+    jsonl.parent.mkdir(parents=True, exist_ok=True)  # the check above removed the directories it made; _Sink opens the file without making them
     new_rows = _sweep_rows(todo, args=args, run_cap=run_cap, kept=kept, others=others, total=len(items),
                            jsonl=jsonl,
                            out_dir=out_dir, placebo_text=placebo_text, cache_dir=cache_dir,
