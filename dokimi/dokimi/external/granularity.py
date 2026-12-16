@@ -261,6 +261,7 @@ def _h2_sections(lines: list[str]) -> list[tuple[str, list[str]]]:
     """The body split at its ``## `` headings; text before the first heading has an empty heading. A heading is a
     CommonMark heading (:mod:`dokimi.markdown_blocks`): a ``## `` line inside fenced code, an HTML block or a block
     quote is none."""
+    # mutation-ok[drop-filter]: the ``## `` test below passes an ATX H2 only; a heading of another level never starts with it
     starts = {h.start for h in markdown_blocks.read("\n".join(lines)).headings if h.level == 2}
     sections: list[tuple[str, list[str]]] = [("", [])]
     for k, line in enumerate(lines):

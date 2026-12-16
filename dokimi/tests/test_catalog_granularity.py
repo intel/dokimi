@@ -455,6 +455,12 @@ def test_a_heading_line_inside_an_html_block_opens_no_section():
     assert [h for h, _ in g._h2_sections(["text", "", "## A", "alpha"])] == ["", "A"]
 
 
+def test_a_setext_h2_opens_no_section_at_its_text_line():
+    """#2054: a setext H2 is a CommonMark heading, but only an ``## `` line opens a granularity section."""
+    sections = g._h2_sections(["Title", "---", "body", "", "## A", "x"])
+    assert sections == [("", ["Title", "---", "body", ""]), ("A", ["x"])]
+
+
 def test_catalog_check_per_skill_says_the_granularity_hints_were_not_run(overlapping_catalog, capsys):
     args = build_parser().parse_args(
         ["catalog", "check", "--root", str(overlapping_catalog), "--kind", "skills", "--per-skill"]
