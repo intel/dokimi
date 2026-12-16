@@ -293,7 +293,7 @@ def format_ledger(result: dict[str, Any]) -> str:
         lines.append(f"{where}, {e['measure'] or 'not measured'}: {e['verdict']}")
         if e["paired"]:
             d = e["delta"]
-            ci = format_interval(d["lo"], d["hi"])  # an end is open (None) at 5 or fewer paired cases
+            ci = format_interval(d["lo"], d["hi"])  # an end is open (None) as sign_flip_summary leaves it
             label = "mean score" if e["measure"] == "score" else "pass rate"  # a score is not a success rate
             means = f"{format_value(e['baseline_mean'])} -> {format_value(e['treatment_mean'])}"
             lines.append(f"  paired {e['paired']} of {e['linked']} linked: {label} {means}, "
