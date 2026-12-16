@@ -3,7 +3,7 @@
  "dokimi/harnesses/command.py": 1,
  "dokimi/harnesses/docker_solver.py": 2,
  "dokimi/harnesses/egress_proxy.py": 1,
- "dokimi/harnesses/exploration.py": 3,
+ "dokimi/harnesses/exploration.py": 4,
  "dokimi/harnesses/fidelity.py": 1,
  "dokimi/harnesses/harbor_export.py": 1,
  "dokimi/harnesses/models.py": 1,

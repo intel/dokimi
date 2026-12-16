@@ -39,13 +39,14 @@ def _is_safe_argument(arg: ast.expr) -> bool:
 
 
 def sites(path: Path) -> list[int]:
-    """The lines of ``int(x)`` calls in ``path`` that take one argument which could be a parsed number."""
+    """The line of each ``int(x)`` call in ``path`` that takes one argument which could be a parsed number: a line
+    with two calls is listed twice, so a call added to a baselined line is a new site."""
     text = path.read_text(encoding="utf-8")
     waived = waived_lines(text, WAIVER)
-    return sorted({n.lineno for n in ast.walk(ast.parse(text))
-                   if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "int"
-                   and len(n.args) == 1 and not n.keywords and not _is_safe_argument(n.args[0])
-                   and n.lineno not in waived})
+    return sorted(n.lineno for n in ast.walk(ast.parse(text))
+                  if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "int"
+                  and len(n.args) == 1 and not n.keywords and not _is_safe_argument(n.args[0])
+                  and n.lineno not in waived)
 
 
 def scan(root: Path) -> dict[str, list[int]]:

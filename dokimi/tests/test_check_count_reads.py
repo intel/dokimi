@@ -26,7 +26,7 @@ def _tree(tmp_path: Path, rel: str, src: str) -> Path:
 @pytest.mark.parametrize("src, expected", [
     ("n = int(agent.get('n_tokens'))\n", [1]),
     ("n = int(value)\n", [1]),
-    ("n = int(a['x']) + int(b['y'])\n", [1]),
+    ("n = int(a['x']) + int(b['y'])\n", [1, 1]),
     ("n = int(a['x'])\nm = int(b['y'])\n", [1, 2]),
     ("n = int(len(x))\nm = int(0)\nk = int(m.group(1))\n", []),
     ("n = int(value, 16)\n", []),
