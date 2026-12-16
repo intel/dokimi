@@ -123,3 +123,127 @@ def test_a_qualified_or_dotted_name_or_a_file_name_is_no_directory_name():
                    "onemkl_gemv.cpp", "README")
     assert {n: s for n, (s, _) in got.items()} == {"sycl::onemkl_gemv": "fail", "pkg.onemkl_gemv": "fail",
                                                    "onemkl_gemv.cpp": "fail", "README": "fail"}
+
+
+HEADERS = {
+    "Python.h": '#include "dictobject.h"\n',
+    "dictobject.h": "PyAPI_FUNC(int) PyDict_GetItemRef(PyObject *mp, PyObject *key, PyObject **result);\n"
+                    "PyAPI_FUNC(PyObject *) PyDict_GetItem(PyObject *mp, PyObject *key);\n",
+    "modsupport.h": "PyAPI_FUNC(int) PyModule_AddObjectRef(PyObject *mod, const char *name, PyObject *value);\n",
+    "cpython/object.h": "#define PyBUF_WRITABLE 0x0001\n",
+    "zz.h": "/* PyDict_GetItemRef again */\n",
+    "README.txt": "PyNotes_InAReadme is no header\n",
+}
+
+
+def _include(tmp_path: Path, monkeypatch, files: dict[str, str] = HEADERS) -> Path:
+    """A fake include directory in place of the running Python's, so no test reads the real headers."""
+    import sysconfig
+
+    include = _write(tmp_path / "include", files) if files else tmp_path / "include"
+    real = sysconfig.get_path
+    monkeypatch.setattr(sysconfig, "get_path", lambda name, *a, **kw: str(include) if name == "include" else real(name, *a, **kw))
+    return include
+
+
+def _block(files: list[str], *names: str) -> tuple[dict[str, tuple[str, str]], list[str]]:
+    claims = [{"kind": "identifier", "claim": n, "status": "fail", "why": f"`{n}` not found in tracked non-doc files"}
+              for n in names]
+    block = apply_config(claims, parse_config(FAIL), files)
+    return {c["claim"]: (c["status"], c["why"]) for c in claims}, block["warnings"]
+
+
+def test_a_c_api_name_the_cpython_headers_declare_is_ok_builtin(tmp_path, monkeypatch):
+    _include(tmp_path, monkeypatch)
+    got, warnings = _block([], "PyDict_GetItemRef", "PyBUF_WRITABLE", "PyDict_GetItemRaf", "PyArray_Resize")
+    assert got["PyDict_GetItemRef"] == ("ok_builtin", "`PyDict_GetItemRef` is declared by the CPython headers (dictobject.h)")
+    assert got["PyBUF_WRITABLE"] == ("ok_builtin", "`PyBUF_WRITABLE` is declared by the CPython headers (cpython/object.h)")
+    assert got["PyDict_GetItemRaf"][0] == got["PyArray_Resize"][0] == "fail"  # a misspelt name, and NumPy's C API
+    assert warnings == []
+
+
+def test_only_a_dot_h_file_of_the_include_directory_declares_a_name(tmp_path, monkeypatch):
+    _include(tmp_path, monkeypatch)
+    got, _ = _block([], "PyNotes_InAReadme")
+    assert got["PyNotes_InAReadme"][0] == "fail"
+
+
+def test_an_ignore_entry_for_a_c_api_name_the_headers_declare_matches_nothing_with_either_setting(tmp_path, monkeypatch):
+    _include(tmp_path, monkeypatch)
+    for setting in ("", FAIL):
+        claims = [{"kind": "identifier", "claim": "PyBUF_WRITABLE", "status": "fail", "why": "not found in tracked non-doc files"}]
+        block = apply_config(claims, parse_config(setting + '[[ignore]]\npattern = "PyBUF_*"\nreason = "CPython"\n'))
+        assert claims[0]["status"] == "ok_builtin" and block["ignore"][0]["hits"] == 0
+
+
+@pytest.mark.parametrize("files", [{}, {"dictobject.h": HEADERS["dictobject.h"]}], ids=["no-directory", "no-python-h"])
+def test_without_python_h_a_c_api_name_keeps_its_verdict_and_the_scan_says_so_once(tmp_path, monkeypatch, files):
+    include = _include(tmp_path, monkeypatch, files)
+    got, warnings = _block([], "PyDict_GetItemRef", "PyDict_GetItem")
+    assert got["PyDict_GetItemRef"][0] == got["PyDict_GetItem"][0] == "fail"
+    assert warnings == [f"CPython headers not read: {include} has no Python.h, so a C API name keeps its verdict"]
+
+
+def test_a_python_with_no_include_directory_keeps_the_verdict_and_says_so(monkeypatch):
+    import sysconfig
+
+    monkeypatch.setattr(sysconfig, "get_path", lambda name, *a, **kw: None)
+    got, warnings = _block([], "PyDict_GetItemRef")
+    assert got["PyDict_GetItemRef"][0] == "fail"
+    assert warnings == ["CPython headers not read: the running Python names no include directory, "
+                        "so a C API name keeps its verdict"]
+
+
+def test_an_include_directory_the_walk_cannot_list_keeps_the_verdict_and_says_so(tmp_path, monkeypatch):
+    import os
+
+    include = _include(tmp_path, monkeypatch)
+    real = os.walk
+
+    def walk(top, *args, onerror=None, **kwargs):
+        onerror(PermissionError(13, "Permission denied", str(include / "cpython")))
+        yield from real(top, *args, **kwargs)
+
+    monkeypatch.setattr(os, "walk", walk)
+    got, warnings = _block([], "PyDict_GetItemRef")
+    assert got["PyDict_GetItemRef"][0] == "fail"
+    assert warnings == [f"CPython headers not read: {include / 'cpython'} under {include} cannot be read "
+                        "(Permission denied), so a C API name keeps its verdict"]
+
+
+def test_a_header_that_cannot_be_read_keeps_the_verdict_and_says_so(tmp_path, monkeypatch):
+    include = _include(tmp_path, monkeypatch)
+    (include / "gone.h").symlink_to(include / "nowhere.h")
+    got, warnings = _block([], "PyDict_GetItemRef")
+    assert got["PyDict_GetItemRef"][0] == "fail"
+    assert len(warnings) == 1 and warnings[0].startswith(f"CPython headers not read: {include / 'gone.h'} under {include} ")
+
+
+def test_no_header_is_read_for_a_claim_a_stem_a_directory_or_a_builtin_settles_or_of_another_shape(monkeypatch):
+    import sysconfig
+
+    def no_read(name, *a, **kw):
+        raise AssertionError("the headers were read")
+
+    monkeypatch.setattr(sysconfig, "get_path", no_read)
+    got, warnings = _block(["src/PyWidget.c", "PyTools/x.c"], "PyWidget", "PyTools", "ImportError", "load_widget",
+                           "pkg.PyDict_GetItemRef")
+    assert [s for s, _ in got.values()] == ["ok_stem", "ok_stem", "ok_builtin", "fail", "fail"]
+    assert warnings == []
+
+
+def test_the_c_api_names_of_the_issue_settle_and_their_ignore_matches_nothing(tmp_path, monkeypatch, capsys):
+    _include(tmp_path, monkeypatch)
+    code, claims = _scan(capsys, _write(tmp_path / "repo", {
+        ".dokimi/scan.toml": FAIL + '[[ignore]]\npattern = "PyArray_*"\nreason = "NumPy C API"\n',
+        "pyproject.toml": '[project]\nname = "capi-repro"\nversion = "0"\ndependencies = ["numpy"]\n',
+        "src/ext.c": "#include <Python.h>\nstatic PyObject *f(PyObject *self, PyObject *args) { return PyLong_FromLong(0); }\n",
+        "AGENTS.md": "### Notes\n\n- The module init calls `PyModule_AddObjectRef`.\n"
+                     "- Read a key with `PyDict_GetItemRef`, not `PyDict_GetItem`.\n"
+                     "- A buffer is requested with `PyBUF_WRITABLE`.\n- `resize` wraps `PyArray_Resize`.\n",
+    }))
+    assert {n: claims[n]["status"] for n in ("PyModule_AddObjectRef", "PyDict_GetItemRef", "PyDict_GetItem",
+                                             "PyBUF_WRITABLE", "PyArray_Resize")} == {
+        "PyModule_AddObjectRef": "ok_builtin", "PyDict_GetItemRef": "ok_builtin", "PyDict_GetItem": "ok_builtin",
+        "PyBUF_WRITABLE": "ok_builtin", "PyArray_Resize": "unresolved_ignored"}
+    assert code == 0
