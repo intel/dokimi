@@ -22,7 +22,7 @@ from dokimi.eval.judge import JUDGE_PROVIDERS
 from dokimi.eval.judge_validity import DEFAULT_MIN_ACCURACY
 from dokimi.files import InputError, read_json_input
 from dokimi.model_names import warn_recorded_self_judge
-from dokimi.commands._output import save_artifact_or_exit, write_text_or_exit
+from dokimi.commands._output import check_artifact_output, check_optional_output, save_artifact_or_exit, write_text_or_exit
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INVALID, EXIT_USAGE
 from dokimi.commands._shared import pairwise_judges, stop_if_priced, stop_if_priced_plans
 
@@ -245,6 +245,10 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
     warn_recorded_self_judge(data, [(args.judge_model, args.judge_provider)], "eval score checklist")
     if _price_checklist(args, records, points, arms, asks):
         return
+    out = Path(args.output or Path(args.answers).with_name(Path(args.answers).stem + "_checklist.json"))
+    # Exit 2 before the first judge call (docs/quickstart.md, "Exit codes"): the JSON and the Markdown beside it.
+    check_artifact_output(str(out), keep_parents=False)
+    check_artifact_output(str(out.with_suffix(".md")), replace_read_only=False, keep_parents=False)
     _check_judge_temperature([(args.judge_model, args.judge_provider)], args.judge_temperature)
     llm = Judge(model=args.judge_model, provider=args.judge_provider, temperature=args.judge_temperature).llm
     label = f"{args.judge_provider}/{args.judge_model}"
@@ -258,7 +262,6 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
     )
     if not report.verdicts:
         raise InputError("no question in the answers file has expected_topics in --questions")
-    out = Path(args.output or Path(args.answers).with_name(Path(args.answers).stem + "_checklist.json"))
     # The JSON first: the paid calls are in it, and a rendering error must not lose them.
     save_artifact_or_exit("checklist", {**report.to_dict(), "judge_temperature": args.judge_temperature}, out, code=EXIT_USAGE)
     md = report.format_markdown()
@@ -324,6 +327,7 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
           f"(original, {redraws} re-draw(s), {', '.join(wordings)})")
     if _price_wording(args, answers, library, variants, wordings, len(pairs), label):
         return
+    check_optional_output(args.output)  # exit 2 before the first judge call (docs/quickstart.md, "Exit codes")
     _check_judge_temperature(judges, args.judge_temperature)
 
     def scorer_for(template, draw):

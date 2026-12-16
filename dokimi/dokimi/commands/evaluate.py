@@ -26,7 +26,7 @@ from dokimi.defaults import (
 from dokimi.eval.judge import JUDGE_PROVIDERS
 from dokimi.eval.judge_validity import DEFAULT_MIN_ACCURACY, NoUsablePairs
 from dokimi import cli_flags
-from dokimi.commands._output import save_artifact_or_exit
+from dokimi.commands._output import check_optional_output, save_artifact_or_exit
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.files import InputError
 from dokimi.model_names import warn_judge_independence, warn_recorded_self_judge
@@ -451,6 +451,7 @@ def cmd_eval_judge_validity(args: argparse.Namespace) -> None:
     spec = _validate_scorer(args, answers, variants, library)
     if _price_validity(args, answers, variants, library, run.meta):
         return
+    check_optional_output(args.output)  # exit 2 before the first judge call (docs/quickstart.md, "Exit codes")
     scorer, typed, label = _build_scorer(args, spec)
     store = _context_store(args)
     warn_recorded_self_judge(run.meta, _validity_judges(args), "eval judge validate")

@@ -113,6 +113,12 @@ def check_output_dir(path: str | Path, label: str = "") -> None:
         raise InputError(f"cannot write {label + ' ' if label else ''}{path}: {exc}") from exc
 
 
+def check_optional_output(path: str | None) -> None:
+    """:func:`check_artifact_output` of an ``--out`` that may be left out, that makes nothing: the check of a paid leaf before its first call."""
+    if path:
+        check_artifact_output(path, keep_parents=False)
+
+
 def check_artifact_output(path: str, *, replace_read_only: bool = True, label: str = "", keep_parents: bool = True) -> None:
     """Exit 2 before any probe call when a save to ``path`` would fail, probed with a temp file that is removed.
 

@@ -229,3 +229,56 @@ def test_check_output_dir_leaves_nothing_behind(tmp_path):
         check_output_dir(tmp_path / "file" / "b", label="--out-dir")
     assert sorted(p.name for p in tmp_path.iterdir()) == ["file"]
     assert os.path.isfile(tmp_path / "file")
+
+
+def judged(tmp_path: Path, command: str, out: str) -> list[str]:
+    """``command`` (a paid leaf that saves one file) on good inputs, with ``--out`` ``out``."""
+    (tmp_path / "q.json").write_text(faults._QUESTIONS, encoding="utf-8")
+    (tmp_path / "long.json").write_text(faults._LONG_ANSWERS, encoding="utf-8")
+    (tmp_path / "arms.json").write_text(faults._plugin_run("none"), encoding="utf-8")
+    inputs = {
+        "eval questions analyze": ["--questions", "q.json", "--product", "x"],
+        "eval questions review": ["--questions", "q.json", "--product", "x"],
+        "eval judge validate": ["--answers", "long.json"],
+        "eval judge wording": ["--answers", "long.json"],
+        "eval score checklist": ["--answers", "arms.json", "--questions", "q.json"],
+    }
+    return [*command.split(), *inputs[command], "--out", out]
+
+
+PAID_LEAVES = ["eval questions analyze", "eval questions review", "eval judge validate", "eval judge wording",
+               "eval score checklist"]
+
+
+@pytest.mark.parametrize("shape", FILE_SHAPES)
+@pytest.mark.parametrize("command", PAID_LEAVES)
+def test_a_paid_leaf_refuses_an_unwritable_out_before_its_first_model_call(monkeypatch, tmp_path, shaped, command, shape):
+    """#2016: the refusal came after 1, 3, 9, 54 and 12 model calls (`eval questions analyze`, `review`,
+    `eval judge validate`, `wording`, `eval score checklist`); now no call is made and nothing is written."""
+    bad = shaped(shape)
+    outcome, calls = run_cli(monkeypatch, tmp_path, *judged(tmp_path, command, bad))
+    refused(outcome)
+    assert calls == 0
+    if shape == "directory":
+        assert list(Path(bad).iterdir()) == []
+
+
+@needs_modes
+def test_eval_score_checklist_refuses_an_unwritable_markdown_report_before_its_first_model_call(monkeypatch, tmp_path):
+    """#2016: the coverage report is written beside the JSON as `<out>.md`; a directory there is refused first too."""
+    (tmp_path / "out.md").mkdir()
+    outcome, calls = run_cli(monkeypatch, tmp_path, *judged(tmp_path, "eval score checklist", str(tmp_path / "out.json")))
+    refused(outcome)
+    assert calls == 0
+    assert not (tmp_path / "out.json").exists()
+
+
+@pytest.mark.parametrize("command", PAID_LEAVES)
+def test_a_paid_leaf_that_stops_at_its_price_writes_no_output_and_makes_no_directory(monkeypatch, tmp_path, command):
+    """#2016: a `--dry-run` makes no call and saves nothing, so an `--out` in a directory that does not exist is
+    neither refused nor made."""
+    outcome, calls = run_cli(monkeypatch, tmp_path, *judged(tmp_path, command, "new/dir/out.json"), "--dry-run")
+    assert outcome.code == 0, outcome.err
+    assert calls == 0
+    assert not (tmp_path / "new").exists()
+

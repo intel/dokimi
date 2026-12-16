@@ -16,7 +16,7 @@ from dokimi.cli_model_ref import add_model_flag
 from dokimi.cli_types import positive_usd
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
-from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
+from dokimi.commands._output import check_artifact_output, exit_on_rejected, exit_on_unwritable
 from dokimi.commands._shared import stop_if_priced_plans
 from dokimi.commands.datagen_rundir import (add_out_dir, copy_out, invalid_if_rejected, leaf_run, read_run,
                                             refuse_run_files)
@@ -197,6 +197,14 @@ def _kept_reviews(out: Path, reviews_saved: int) -> int:
     return 0
 
 
+def _check_report_writable(args: argparse.Namespace, path: Path) -> None:
+    """Exit 2 before the first model call when the report cannot be saved at ``path`` (``--out``, else the default).
+
+    With --out-dir the run directory holds the report, and refuse_run_files has checked --out (docs/quickstart.md, "Exit codes")."""
+    if getattr(args, "out_dir", None) is None:
+        check_artifact_output(str(path), keep_parents=False)
+
+
 def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
     from dokimi.questions.panel_reviewer import QuestionPanelReviewer, DEFAULT_REVIEWERS
 
@@ -232,6 +240,7 @@ def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
         return
     if verdict == spend_preview.REFUSED:
         sys.exit(EXIT_INCONCLUSIVE)
+    _check_report_writable(args, output_path)
 
     n_eff = min(len(questions), args.limit) if args.limit else len(questions)
     print(f"Panel review: {n_eff} questions × {len(reviewers)} reviewers → {n_eff * len(reviewers)} LLM calls")
@@ -426,6 +435,7 @@ def _questions_analyze(args: argparse.Namespace, state: dict[str, Any]) -> None:
         return
     if verdict == spend_preview.REFUSED:
         sys.exit(EXIT_INCONCLUSIVE)
+    _check_report_writable(args, out_path(args, None, "question_quality", questions_rundir.QUALITY_REPORT.format(product=args.product)))
 
     print(f"Analyzing {len(questions)} questions for '{args.product}'...")
     print(f"Model: {args.provider}/{args.model} | concurrency: {args.concurrency}\n")

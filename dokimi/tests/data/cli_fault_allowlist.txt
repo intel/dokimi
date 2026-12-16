@@ -45,18 +45,8 @@ catalog novelty | root | unreadable | exit 1
 catalog novelty | --jsonl | unwritable-parent | exit 2 but leaves the --out-dir directory behind
 catalog provenance | --root | unreadable | python <3.14: exit 5 with a traceback (PermissionError)
 catalog show | --intents | empty | exit 0
-eval judge validate | --out | directory | a model call before the refusal
-eval judge validate | --out | unwritable-parent | a model call before the refusal
-eval judge wording | --out | directory | a model call before the refusal
-eval judge wording | --out | unwritable-parent | a model call before the refusal
 eval leak | --lock | missing | exit 3: a lock that is not there is made at first use, so the run is not refused
 eval leak | --lock | dangling-link | exit 3: a lock that is not there is made at first use, so the run is not refused
-eval questions analyze | --out | directory | a model call before the refusal
-eval questions analyze | --out | unwritable-parent | a model call before the refusal
-eval questions review | --out | directory | a model call before the refusal
-eval questions review | --out | unwritable-parent | a model call before the refusal
-eval score checklist | --out | directory | a model call before the refusal
-eval score checklist | --out | unwritable-parent | a model call before the refusal
 
 # Commands none of whose path parameters the harness reaches yet.
 catalog repair-receipt | * | unreached | needs a `catalog check --format json` report as its input
