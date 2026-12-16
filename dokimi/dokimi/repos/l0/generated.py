@@ -6,7 +6,9 @@
 Read: Meson ``custom_target(output: ...)`` and ``configure_file(output: ...)`` (a string or a list of strings), CMake
 ``add_custom_command(OUTPUT ...)`` and ``configure_file(<input> <output>)``, the executable of CMake ``add_executable(<name> ...)``
 (not an ``IMPORTED`` or ``ALIAS`` target) and of Meson ``executable('<name>', ...)``, as ``<name>`` and ``<name>.exe`` (a library
-is left out: its file name depends on the platform; #2113), and the ``out`` and ``outs`` names of a Bazel
+is left out: its file name depends on the platform; #2113), the output of a Meson ``generator(prog, output: '@BASENAME@.c')``
+for each literal argument of its ``.process('src/x.c.src')`` (``@BASENAME@`` and ``@PLAINNAME@`` are expanded; a variable or a
+list built elsewhere is skipped; #1734), and the ``out`` and ``outs`` names of a Bazel
 BUILD file (``adapters._build_names``; a target ``name`` is no output, nor is an ``out`` in a ``dict(...)``), and the files the root
 ``pyproject.toml`` declares as generated (#2105): each ``path`` of ``[[tool.scikit-build.generate]]``, ``version_file`` and
 ``write_to`` of ``[tool.setuptools_scm]``, ``version-file`` of ``[tool.hatch.build.hooks.vcs]``, relative to the repository
@@ -31,7 +33,10 @@ from .gitignore import IGNORES_IT
 
 GENERATES_IT = " generates it in the build directory"  # ends the reason of a path a build rule declares as an output
 _MESON_TOKEN = re.compile(r"'''[\s\S]*?'''|'(?:\\.|[^'\\\n])*'|#[^\n]*|[A-Za-z_]\w*|\S")
-_CMAKE_TOKEN = re.compile(r'#\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*|\[(=*)\[[\s\S]*?\]\2\]|"(?:\\[\s\S]|[^"\\])*"|[()]|(?:\\[\s\S]|[^\s()"#\\])+')  # an unquoted argument: `\(`, `\)`, `\"` and `\#` are escaped characters, not syntax
+_MESON_CALLS = frozenset({"custom_target", "configure_file", "executable", "generator"})
+_IDENT = re.compile(r"[A-Za-z_]\w*")
+_GENERATED_NAME = re.compile(r"@(BASENAME|PLAINNAME)@")
+_CMAKE_TOKEN =re.compile(r'#\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*|\[(=*)\[[\s\S]*?\]\2\]|"(?:\\[\s\S]|[^"\\])*"|[()]|(?:\\[\s\S]|[^\s()"#\\])+')  # an unquoted argument: `\(`, `\)`, `\"` and `\#` are escaped characters, not syntax
 _CMAKE_BRACKET = re.compile(r"\[(=*)\[\n?([\s\S]*?)\]\1\]")  # a bracket argument: its first newline is not part of it
 _CMAKE_CONTINUATION = re.compile(r"\\\r?\n")  # a line continuation of a quoted argument
 _CMAKE_DIR = re.compile(r"\$\{CMAKE_(CURRENT_)?(?:SOURCE|BINARY)_DIR\}/")
@@ -133,19 +138,70 @@ def _meson_values(args: list[Token]) -> list[Token]:
     return []
 
 
+def _pieces(args: list[Token]) -> list[list[Token]]:
+    """The arguments of a call, split at the commas that are not inside a ``(``, ``[`` or ``{``."""
+    out: list[list[Token]] = []
+    cur: list[Token] = []
+    depth = 0
+    for tok in args:
+        if depth == 0 and tok[0] == ",":
+            out.append(cur)
+            cur = []
+            continue
+        depth += _delta(tok[0])
+        cur.append(tok)
+    return [*out, cur] if cur else out
+
+
+def _processed(toks: list[Token]) -> dict[str, list[Token]]:
+    """The literal strings each ``VAR.process(...)`` call passes, by the variable: a string or a list of strings stands alone.
+
+    A variable, a call, a keyword argument and a list built elsewhere (``'a' + x``) are skipped.
+    """
+    out: dict[str, list[Token]] = {}
+    for j in range(len(toks) - 3):
+        if toks[j + 1][0] == "." and toks[j + 2][0] == "process" and toks[j + 3][0] == "(" and _IDENT.fullmatch(toks[j][0]) \
+                and not (j and toks[j - 1][0] == "."):
+            out.setdefault(toks[j][0], []).extend(t for p in _pieces(_span(toks, j + 3)) for t in _strings(p))
+    return out
+
+
+def _expand(template: str, source: str) -> str:
+    """``template`` with ``@BASENAME@`` and ``@PLAINNAME@`` replaced by the file name of ``source`` without its last suffix, and by it."""
+    base = posixpath.basename(source)
+    names = {"BASENAME": posixpath.splitext(base)[0], "PLAINNAME": base}
+    return _GENERATED_NAME.sub(lambda m: names[m.group(1)], template)
+
+
+def _meson_generator(file: str, var: str, args: list[Token], processed: dict[str, list[Token]]) -> list[Output | None]:
+    """``var = generator(prog, output: '@BASENAME@.c', ...)`` writes, for each literal ``var.process('src/x.c.src')``, ``x.c`` (#1734).
+
+    ``@BASENAME@`` is the input's file name without its last suffix and ``@PLAINNAME@`` the file name; any other ``@``
+    or ``$`` leaves the name to ``_output``, which skips it.
+    """
+    out: list[Output | None] = []
+    for template in _meson_values(args) if var else []:
+        for source in processed.get(var, []):
+            out.append(_output(file, _expand(str(_str(template)), str(_str(source))), template[1], "generator", var))
+    return out
+
+
 def _meson(file: str, text: str) -> list[Output]:
     toks = _tokens(_MESON_TOKEN, text)
+    processed = _processed(toks)
     found: list[Output | None] = []
     for i, (tok, _) in enumerate(toks):
-        if tok not in ("custom_target", "configure_file", "executable") or i + 1 >= len(toks) or toks[i + 1][0] != "(" \
-                or (i and toks[i - 1][0] == "."):
+        if tok not in _MESON_CALLS or i + 1 >= len(toks) or toks[i + 1][0] != "(" or (i and toks[i - 1][0] == "."):
             continue
         args = _span(toks, i + 1)
         if tok == "executable":
             found += _meson_executable(file, args)
-            continue
-        target = _str(args[0]) if tok == "custom_target" and len(args) > 1 and args[1][0] == "," else None
-        found += [_output(file, str(_str(v)), v[1], tok, target or "") for v in _meson_values(args)]
+        elif tok == "generator":
+            var = toks[i - 2][0] if i >= 2 and toks[i - 1][0] == "=" and _IDENT.fullmatch(toks[i - 2][0]) else ""
+            found += _meson_generator(file, var, args, processed)
+        else:
+            target = _str(args[0]) if tok == "custom_target" and len(args) > 1 and args[1][0] == "," else None
+            found += [_output(file, str(_str(v)), v[1], tok, target or "") for v in _meson_values(args)]
     return [o for o in found if o]
 
 

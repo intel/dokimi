@@ -190,6 +190,52 @@ def test_a_meson_executable_is_declared_and_generated_ignore_settles_it(tmp_path
     assert _status(tmp_path / "c", capsys, files, "./toy_tests", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
 
 
+GENERATOR = "gen = generator(prog, output: '@BASENAME@', arguments: ['@INPUT@', '@OUTPUT@'])\nsrcs = gen.process('src/loops.c.src')\n"
+
+
+def test_a_generator_output_is_expanded_for_each_literal_process_argument(tmp_path, capsys):
+    # contract: ".gitignore paragraph": `generator()` output with `@BASENAME@`, for each literal `.process()` argument
+    files = {"meson.build": GENERATOR, "src/loops.c.src": ""}
+    rule = "meson.build:1 (`generator` `gen`)"
+    assert _status(tmp_path, capsys, files, "loops.c")[1:] == ("unresolved", f"tried loops.c; {rule} generates it in the build directory")
+    assert _status(tmp_path / "b", capsys, files, "loops.c", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+    assert _status(tmp_path / "c", capsys, files, "src/loops.c")[1] == "fail"
+
+
+def test_a_generator_template_and_each_process_argument_give_one_output_each():
+    meson = ("g = generator(p, output: ['@BASENAME@.h', '@PLAINNAME@.out', 'fixed.txt'])\n"
+             "a = g.process('src/a.in.tpl', ['src/b.tpl'], preserve_path_from: meson.current_source_dir())\nb = g.process('c.tpl')\n")
+    assert sorted({o.path for o in generated._meson("sub/meson.build", meson)}) == sorted({
+        "sub/a.in.h", "sub/a.in.tpl.out", "sub/b.h", "sub/b.tpl.out", "sub/c.h", "sub/c.tpl.out", "sub/fixed.txt"})
+
+
+@pytest.mark.parametrize("meson", [
+    "g = generator(p, output: '@BASENAME@')\ng.process(files)\n",
+    "g = generator(p, output: '@BASENAME@')\ng.process(srcs + ['a.c.src'])\n",
+    "g = generator(p, output: '@BASENAME@')\ng.process(get_src('a.c.src'))\n",
+    "g = generator(p, output: '@BASENAME@')\ng.process(['a.c.src'] + more)\n",
+    "g = generator(p, output: '@BASENAME@')\nh.process('a.c.src')\n",
+    "g = generator(p, output: '@BASENAME@')\nx.g.process('a.c.src')\n",
+    "g = generator(p, output: '@BASENAME@')\n",
+    "g = generator(p, output: '@BASENAME@_@INDEX@')\ng.process('a.c.src')\n",
+    "g = generator(p, output: '@BASENAME@$x')\ng.process('a.c.src')\n",
+    "g = generator(p, output: base + '.c')\ng.process('a.c.src')\n",
+    "generator(p, output: '@BASENAME@')\n",
+    "x.generator(p, output: '@BASENAME@')\ng.process('a.c.src')\n",
+    "g = generator(p, output: '@BASENAME@')\ng.process(\n",
+    "g = generator(p, output: '@BASENAME@')\ng.process('@PLAINNAME@')\n",
+    "g = generator(\n",
+    "# g = generator(p, output: '@BASENAME@')\ng.process('a.c.src')\n",
+    "",
+])
+def test_a_generator_with_a_computed_input_or_name_declares_nothing(meson):
+    assert generated._meson("meson.build", meson) == []
+
+
+def test_a_process_call_that_comes_before_its_generator_is_still_read():
+    assert [o.path for o in generated._meson("meson.build", "g.process('a.c.src')\ng = generator(p, output: '@BASENAME@')\n")] == ["a.c"]
+
+
 @pytest.mark.parametrize("meson", [
     "library('z', 'z.c')\n",
     "shared_library('z', 'z.c')\n",
