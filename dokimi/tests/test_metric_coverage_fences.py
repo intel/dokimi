@@ -69,5 +69,12 @@ def test_backtick_in_the_info_string_is_not_a_fence():
     assert coverage._count_headings_and_blocks(doc) == (1, 0)
 
 
+def test_fences_are_read_as_commonmark_does_in_a_quote_and_after_four_spaces():
+    """#1672: a fence in a block quote is a block; a run indented four columns at the top is indented code."""
+    assert coverage.fenced_lines(["> ```", "> # x", "> ```", "after"]) == ([True, True, True, False], 1)
+    assert coverage.fenced_lines(["    ```", "    x", "    ```"]) == ([False, False, False], 0)
+    assert coverage.fenced_lines(["```", "x", "    ```", "y"]) == ([True, True, True, True], 0)
+
+
 def test_a_hash_run_is_a_heading_only_before_whitespace_or_the_end():
     assert coverage._count_headings_and_blocks("#hashtag\n#\n# Title\n") == (2, 0)

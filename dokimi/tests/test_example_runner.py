@@ -44,8 +44,15 @@ def test_extract_examples_tab_indented_fence_is_dedented():
 
 
 def test_extract_examples_body_line_indented_less_than_fence_keeps_its_indent():
-    doc = "    ```python\n  x = 1\n    y = 2\n    ```\n"
+    doc = "   ```python\n x = 1\n   y = 2\n   ```\n"
     assert extract_examples(doc) == [("python", "x = 1\ny = 2")]
+
+
+def test_extract_examples_reads_a_fence_as_commonmark_does_in_a_container_and_after_four_spaces():
+    """#1672: fences in a block quote and a list item are examples; a run indented four spaces is indented code."""
+    assert extract_examples("> ```python\n> x = 1\n> ```\n") == [("python", "x = 1")]
+    assert extract_examples("- ```sh\n  echo 1\n  ```\n") == [("sh", "echo 1")]
+    assert extract_examples("    ```python\n    x = 1\n    ```\n") == []
 
 
 def test_extract_examples_tilde_fence():

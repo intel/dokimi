@@ -1,0 +1,15 @@
+# The package modules that define a code fence pattern of their own (tests/test_fence_patterns.py, #1672 step 5).
+# This list only shrinks: a module that reads its fences through dokimi.markdown_blocks comes off it, and
+# LISTED_MODULES in the test goes down with it.
+dokimi/eval/degrade.py
+dokimi/eval/reference_checks.py
+dokimi/external/command_checks.py
+dokimi/external/skill_markdown.py
+dokimi/llm_json.py
+dokimi/llms_txt.py
+dokimi/memory/blocks.py
+dokimi/novelty/spans.py
+dokimi/repos/budget.py
+dokimi/repos/graders/mutation.py
+dokimi/repos/guidance_format.py
+dokimi/repos/l0/markdown.py

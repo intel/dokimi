@@ -201,6 +201,21 @@ def test_the_prompt_drops_a_diff_and_change_links_and_keeps_other_links_and_hex_
                                             "https://example.invalid/wiki.\nCompare  build deadbeef1, commit .")
 
 
+def test_the_prompt_reads_a_quoted_block_as_commonmark_does_in_a_list_item_and_by_its_closing_line():
+    """#1672: a fence under a list item or in a quote is a block, its content compared without the quote marker; a
+    closer indented four spaces closes nothing."""
+    changed = {"return a * b"}
+    item = "1. Adds mul:\n\n    ```python\n    return a * b\n    ```\n\nDone."
+    prompt = authoring_prompt.build("T", item, names=[], changed_lines=changed, number=9, commits=[])
+    assert prompt.dropped["code_blocks"] == 1 and prompt.text.split("\n\n")[1:3] == ["1. Adds mul:", "Done."]
+    quoted = "> ```python\n> return a * b\n> ```\n\nDone."
+    prompt = authoring_prompt.build("T", quoted, names=[], changed_lines=changed, number=9, commits=[])
+    assert prompt.dropped["code_blocks"] == 1 and prompt.text.split("\n\n")[1] == "Done."
+    unclosed = "```\nreturn a * b\n    ```\nmore prose\nand more"
+    prompt = authoring_prompt.build("T", unclosed, names=[], changed_lines=changed, number=9, commits=[])
+    assert prompt.dropped["code_blocks"] == 0 and "    ```\nmore prose" in prompt.text
+
+
 def test_a_line_naming_a_hidden_test_by_a_shorter_path_is_dropped():
     body = "see `tests/test_a.py`\nrun ./tests/test_a.py\nFAILED tests/test_a.py::test_x\nmytest_a.py stays"
     names = authoring_prompt.test_names(["pkg/tests/test_a.py"], [])

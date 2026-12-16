@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Sequence
 
+from dokimi import markdown_blocks
 from dokimi.external.description_overlap import STOP_WORDS
 from dokimi.skills.loader import Skill
 
@@ -44,9 +45,6 @@ DISPLAY_LIMIT = 20  # rows printed in text mode; JSON keeps every candidate
 PAID_USD_PER_SKILL = 1.75  # #424 PR family: about $7 for 4 skills on haiku with 3 reps
 
 _WORD_RE = re.compile(r"\w+")
-# A fence opener or closer (CommonMark): at most three spaces of indent, then a run of backticks or
-# tildes; a backtick fence's info string has no backtick, so "```foo``` text" is inline code.
-_FENCE_RE = re.compile(r"^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)")
 _TRIGGER_RE = re.compile(
     r"\b(?:use this skill when|use when|use for|triggers? on|whenever|when)\b", re.IGNORECASE
 )
@@ -252,27 +250,11 @@ def trigger_clauses(description: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(clauses))
 
 
-def _fence_closes(match: re.Match[str], fence: tuple[str, int]) -> bool:
-    """Whether a fence line closes the open ``fence``: the same character, a run at least as long, no info string."""
-    run, rest = match.group(1), match.group(2)
-    return run[0] == fence[0] and len(run) >= fence[1] and not rest.strip()
-
-
 def _outside_fences(lines: list[str]) -> list[bool]:
-    """For each line, whether it is outside fenced code: a fence line and the lines inside it are not."""
-    flags: list[bool] = []
-    fence: tuple[str, int] | None = None
-    for line in lines:
-        match = _FENCE_RE.match(line)
-        if fence is None:
-            flags.append(match is None)
-            if match:
-                fence = (match.group(1)[0], len(match.group(1)))
-        else:
-            flags.append(False)
-            if match and _fence_closes(match, fence):
-                fence = None
-    return flags
+    """For each line, whether it is outside fenced code (CommonMark's, :mod:`dokimi.markdown_blocks`): a fence
+    line and the lines inside it are not."""
+    fenced = markdown_blocks.read("\n".join(lines)).fenced()
+    return [k not in fenced for k in range(len(lines))]
 
 
 def _h2_sections(lines: list[str]) -> list[tuple[str, list[str]]]:
@@ -287,25 +269,12 @@ def _h2_sections(lines: list[str]) -> list[tuple[str, list[str]]]:
 
 
 def _fenced(lines: list[str]) -> tuple[str, list[list[str]]]:
-    """The prose of ``lines`` (fenced code removed) and the fenced blocks, each a list of lines."""
-    prose: list[str] = []
-    blocks: list[list[str]] = []
-    block: list[str] = []
-    fence: tuple[str, int] | None = None
-    for line in lines:
-        match = _FENCE_RE.match(line)
-        if fence is None:
-            if match:
-                fence = (match.group(1)[0], len(match.group(1)))
-            else:
-                prose.append(line)
-        elif match and _fence_closes(match, fence):
-            blocks.append(block)
-            block, fence = [], None
-        else:
-            block.append(line)
-    if fence is not None and block:  # an unclosed fence runs to the end of the body
-        blocks.append(block)
+    """The prose of ``lines`` (fenced code removed) and the fenced blocks, each a list of its content lines."""
+    fences = markdown_blocks.read("\n".join(lines)).fences
+    fenced = {k for fence in fences for k in fence.lines}
+    prose = [line for k, line in enumerate(lines) if k not in fenced]
+    # an unclosed fence runs to the end of its container; one with no content line is no block
+    blocks = [fence.content.splitlines() for fence in fences if fence.closed or fence.content]
     return "\n".join(prose), blocks
 
 

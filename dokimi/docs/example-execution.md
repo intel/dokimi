@@ -10,7 +10,9 @@ SPDX-License-Identifier: Apache-2.0
 # Example execution (`example_pass_rate`)
 
 The static benchmark can execute fenced code blocks found in documentation to
-measure whether examples actually run. Executing arbitrary code from docs is
+measure whether examples actually run. The blocks are those CommonMark reads,
+in block quotes and list items too; a block's language is the first word of its
+info string. Executing arbitrary code from docs is
 dangerous, so execution is governed by an explicit **execution policy** in the
 spec.
 

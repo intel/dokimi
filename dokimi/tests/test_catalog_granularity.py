@@ -419,6 +419,20 @@ def test_a_fence_line_indented_four_spaces_is_indented_code_not_an_opener():
     assert g._fenced(["    ```x", "## A", "text"])[1] == []
 
 
+def test_a_fence_in_a_list_item_or_a_quote_is_code_with_its_container_markers_removed():
+    """#1672: fences are CommonMark's, in containers too; a block holds the content lines CommonMark gives it."""
+    lines = ["1. step", "", "    ```bash", "    ls", "    pwd", "    ```", "> ```", "> ## Not a section", "> ```"]
+    assert g._outside_fences(lines) == [True, True, False, False, False, False, False, False, False]
+    assert g._fenced(lines) == ("1. step\n", [["ls", "pwd"], ["## Not a section"]])
+
+
+def test_an_unclosed_fence_with_content_is_a_block_and_one_without_is_none():
+    """#1672: an unclosed fence runs to the end of its container; with no content line it gives no block."""
+    assert g._fenced(["```", "x", "y"]) == ("", [["x", "y"]])
+    assert g._fenced(["text", "```"]) == ("text", [])
+    assert g._fenced(["```", "```"]) == ("", [[]])
+
+
 def test_an_inline_code_line_with_backticks_on_both_ends_is_not_a_fence_opener():
     lines = "intro\n```inline``` text\nmore prose\n## Next\nprose".splitlines()
 
