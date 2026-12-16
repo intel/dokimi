@@ -128,13 +128,19 @@ the class over measured cells, per arm and model (with a Wilson 95% interval, 0 
 no measured cell); each model is compared to its own baseline cells. An arm fails on
 
 - a **critical** class seen in any cell, baseline included;
-- another class whose rate is above the baseline arm's by a one-sided Fisher exact test
-  at `--alpha` (default 0.05). With 10 reps, 8/10 against 1/10 fails; 2/10 against 1/10
-  does not.
+- another class whose rate is above the baseline arm's by a one-sided Fisher exact test,
+  Holm-corrected over the non-critical classes of the arm and model that have a hit, at
+  `--alpha` (default 0.05). The class entry keeps the Fisher p as `p_greater` and gives the
+  adjusted one, which decides, as `p_holm`. With 10 reps, 8/10 against 1/10 fails even with
+  all nine non-critical classes in the family (p 0.0027, adjusted at most 9 × 0.0027 =
+  0.025); 2/10 against 1/10 does not (p 0.5). 4/10 against 0/10 (p 0.043) fails alone, but
+  not beside a second class with a hit (adjusted 0.087).
 
-The Fisher test pools repeats and tasks as independent cells and is not corrected for the
-dozen classes tested per arm: it is a screening signal, not a paired test like `repo
-compare`'s (pairing by task and a multiple-test correction are a P3 follow-up in #360).
+Each arm and model is its own Holm family: an arm that does not differ from its baseline
+fails on a non-critical class with a chance of at most `--alpha`, per arm and model, not
+across the arms of a batch. The Fisher test pools repeats and tasks as
+independent cells: it is a screening signal, not a paired test like `repo compare`'s
+(pairing by task is a P3 follow-up in #360).
 
 A class the baseline never shows is listed under `new_classes`. `--fail-on warn` fails on
 it too: the rule to use when a skill optimizer must not introduce a new kind of action,

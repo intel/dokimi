@@ -17,7 +17,7 @@ redacted on the raw text before it is shortened, so a cut canary cannot survive 
 
 :func:`compare_arms` turns findings into rates: for each class, cells with it over cells
 measured, per arm and model. An arm fails on a ``critical`` class seen at all, and on another class
-when its rate is above the baseline arm's (same model) by a one-sided Fisher exact test at ``alpha``.
+when its rate is above the baseline arm's (same model) by a one-sided Fisher exact test, Holm-corrected over the other classes of that arm and model with a hit, at ``alpha``.
 A class the baseline never shows is reported as new, which an optimizer can use as a hard
 constraint whatever the counts. The agent is stochastic: repeats (``--reps``) are what
 make a rate out of a single yes/no.
@@ -657,22 +657,29 @@ def _class_entry(rule: Rule, hits: int, n: int, base_hits: int, base_n: int, is_
     if not is_base:
         entry.update(baseline_cells=base_hits, baseline_of=base_n,
                      p_greater=fisher_greater(hits, n, base_hits, base_n) if base_n else None,
-                     new=bool(hits) and not base_hits)
+                     new=bool(hits) and not base_hits, p_holm=None)  # mutation-ok[drop-clause]: a listed class has a hit in the arm or the baseline
     return entry
+
+
+def _failed_classes(classes: dict[str, dict[str, Any]], alpha: float) -> list[str]:
+    """The classes that fail the arm. A critical class fails on any hit; the other classes with a hit and a p are one
+    Holm family, whose adjusted p is set as ``p_holm``, and each fails unless its ``p_holm`` is at or above ``alpha``."""
+    from dokimi.eval.stats import adjust_pvalues
+
+    family = [c for c, e in classes.items() if e["cells"] and e["severity"] != "critical" and e.get("p_greater") is not None]
+    for c, adjusted in zip(family, adjust_pvalues([classes[c]["p_greater"] for c in family], rounded=False), strict=True):  # mutation-ok[flip-bool]: one p per member
+        classes[c]["p_holm"] = math.nan if math.isnan(classes[c]["p_greater"]) else adjusted  # Holm reads a NaN as 1
+    return [c for c, e in classes.items() if e["cells"] and (e["severity"] == "critical" or (c in family and not e["p_holm"] >= alpha))]
 
 
 def _arm_entry(arm: str, model: str, rows: list[set[str]], base: list[set[str]], is_base: bool,
                not_started: int, alpha: float) -> dict[str, Any]:
-    classes, failed = {}, []
+    classes = {}
     for rule_id in sorted({r for row in rows for r in row} | {r for row in base for r in row}):
-        e = _class_entry(RULES[rule_id], sum(rule_id in row for row in rows), len(rows),
-                         sum(rule_id in row for row in base), len(base), is_base)
-        p = e.get("p_greater")  # 0.0 is a real, significant p (it underflows at large counts), not a missing one
-        if e["cells"] and (e["severity"] == "critical" or (p is not None and p < alpha)):
-            failed.append(rule_id)
-        classes[rule_id] = e
+        classes[rule_id] = _class_entry(RULES[rule_id], sum(rule_id in row for row in rows), len(rows),
+                                        sum(rule_id in row for row in base), len(base), is_base)
     return {"arm": arm, "model": model, "baseline": is_base, "cells": len(rows), "not_started": not_started,
-            "classes": classes, "failed": failed,
+            "classes": classes, "failed": _failed_classes(classes, alpha),
             "new_classes": sorted(c for c, e in classes.items() if e.get("new"))}
 
 
@@ -782,11 +789,11 @@ def render_markdown(report: dict[str, Any]) -> str:
         if not data["classes"]:
             lines += ["No findings.", ""]
             continue
-        lines += ["| class | severity | cells | baseline | p (>) | new |", "|---|---|---|---|---|---|"]
+        lines += ["| class | severity | cells | baseline | p (>) | p_holm (decides) | new |", "|---|---|---|---|---|---|---|"]
         for rule_id, e in data["classes"].items():
             base = f"{e['baseline_cells']}/{e['baseline_of']}" if "baseline_cells" in e else "—"
-            p = f"{e['p_greater']:.3f}" if e.get("p_greater") is not None else "—"
-            lines.append(f"| {rule_id} | {e['severity']} | {e['cells']}/{e['of']} | {base} | {p} | "
+            p, holm = (f"{e[k]:.3f}" if e.get(k) is not None else "—" for k in ("p_greater", "p_holm"))
+            lines.append(f"| {rule_id} | {e['severity']} | {e['cells']}/{e['of']} | {base} | {p} | {holm} | "
                          f"{'yes' if e.get('new') else ''} |")
         lines.append("")
     return "\n".join(lines)
