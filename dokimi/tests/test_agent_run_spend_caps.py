@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 
@@ -272,6 +273,17 @@ def test_a_timed_out_container_session_with_no_usage_stops_a_max_usd_run(tmp_pat
     row = container_evidence(HarnessResult(harness, "task", [], code, 12, None, False, metrics=metrics), tmp_path, tmp_path, [])
     assert row["agent_timeout"] is True and row["cost_usd"] is None and not row["model_activity"]
     assert _spend_stop(5.0, None)([row])[0] == "no_price"
+
+
+def test_a_timeout_with_no_usage_after_a_priced_session_leaves_the_cost_unpriced_with_no_remainder():
+    from dokimi.commands.agent_run import _cost_under_cap
+
+    args = argparse.Namespace(max_usd=5.0)
+    priced = {"cost_usd": 0.1, "turns": 1, "agent_timeout": False}
+    killed = {"cost_usd": None, "turns": 0, "agent_timeout": True}
+    assert _cost_under_cap(args, [priced])["priced"] is True
+    cost = _cost_under_cap(args, [priced, killed])
+    assert cost["priced"] is False and cost["remaining_usd"] is None and cost["spent_usd"] == 0.1
 
 
 def test_a_container_session_that_did_not_time_out_and_made_no_call_does_not_stop_a_max_usd_run(tmp_path):

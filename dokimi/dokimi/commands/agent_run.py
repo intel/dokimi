@@ -51,6 +51,8 @@ def _summed_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
         if math.isfinite(total):
             spent = total
             priced_calls += count
+    if any(row.get("agent_timeout") is True and row.get("cost_usd") is None for row in rows):
+        return {"spent_usd": spent, "calls": calls, "priced": False}  # a killed session's bill is unknown
     return {"spent_usd": spent, "calls": calls, "priced": priced_calls == calls if calls else None}
 
 
@@ -151,8 +153,7 @@ def _spend_stop(max_usd: float | None, max_calls: int | None) -> Any:
             return None
         if max_usd is not None:
             cost = _summed_cost(rows)
-            timed_out_unpriced = any(row.get("agent_timeout") is True and row.get("cost_usd") is None for row in rows)
-            if cost["priced"] is False or timed_out_unpriced:
+            if cost["priced"] is False:
                 return ("no_price", f"the run stopped on a finished session with no known cost, so --max-usd "
                         f"cannot be enforced (--max-calls can); stopped after {len(rows)} sessions. "
                         "Drop --max-usd to run unmetered")
