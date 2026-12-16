@@ -188,6 +188,18 @@ def test_degraded_is_beyond_noise_only_by_a_sign_test_in_the_artifacts_direction
     assert paired_outcomes(runs)["degraded_within_noise"] is expected
 
 
+@pytest.mark.parametrize(("atoms", "expected"), [
+    (3, True),   # six discordant probes but three atom signs: p = 0.25
+    (6, False),  # six atoms, every one of them degrades: p = 0.03125
+])
+def test_the_wordings_of_one_atom_are_one_sign_of_the_degraded_test(atoms, expected):
+    # A direct probe and a paraphrase of one atom fail together (#2044, review of #2117).
+    runs = [_run(f"a{i}", arm, verdict, question=kind)
+            for i in range(atoms) for kind in ("direct", "paraphrase")
+            for arm, verdict in (("no_artifact", RIGHT), ("full", WRONG), ("no_artifact_repeat", RIGHT))]
+    assert paired_outcomes(runs)["degraded_within_noise"] is expected
+
+
 def test_an_artifact_that_does_nothing_is_rarely_called_degraded_beyond_noise():
     # A/A: each probe passes with a probability uniform on 0.1-0.9, the three arms independent
     # draws of it. The comparison of two counts this replaced was false in 126 of these 300 (#2044).

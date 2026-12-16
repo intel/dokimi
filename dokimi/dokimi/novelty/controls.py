@@ -144,24 +144,26 @@ def _common_flips(runs, *, baseline_arm: str, with_arm: str, scoring: str) -> di
     keys = [k for k in with_runs if k in baseline and k in repeat]
     if not keys:
         return None
-    added = floor_added = only_with = only_repeat = 0
+    added = floor_added = 0
+    net: dict[str, int] = {}
     for key in keys:
         before = baseline[key].correct(scoring)
         after = with_runs[key].correct(scoring)
         again = repeat[key].correct(scoring)
         added += after and not before
         floor_added += again and not before
-        only_with += before and not after and again
-        only_repeat += before and after and not again
+        net[key[0]] = net.get(key[0], 0) + (before and not after and again) - (before and after and not again)
     n = len(keys)
     return {"added": added / n, "floor_added": floor_added / n,
-            "degraded_only_with": only_with, "degraded_only_repeat": only_repeat}
+            "degraded_only_with": sum(v > 0 for v in net.values()),
+            "degraded_only_repeat": sum(v < 0 for v in net.values())}
 
 
 def _degraded_within_noise(only_with: int, only_repeat: int) -> bool:
-    """``False`` only when the probes that degrade with the artifact and not in the repeat draw
-    outnumber those that degrade in the repeat and not with it, by an exact two-sided sign test
-    below :data:`DEGRADED_ALPHA`. With no artifact effect the two counts are exchangeable."""
+    """``False`` only when the atoms whose probes degrade more with the artifact than in the repeat
+    draw outnumber those where the repeat degrades more, by an exact two-sided sign test below
+    :data:`DEGRADED_ALPHA`. An atom's wordings fail together, so the atom, not the probe, is one
+    sign; with no artifact effect the two counts are exchangeable."""
     p = exact_binomial_two_sided(only_with, only_with + only_repeat)
     # mutation-ok[drop-clause,shift-boundary]: None only at a+b == 0; a == b is p 1; no p is 0.05
     return not (only_with > only_repeat and p is not None and p < DEGRADED_ALPHA)
