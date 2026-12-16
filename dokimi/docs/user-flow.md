@@ -34,7 +34,8 @@ It checks:
 - writable output directory: it creates the directory when it is missing, and creates and removes a scratch file in it, so a refused preflight can still leave `results/<target>_final/` behind
 - judge/answer independence warning
 - optional `--questions-from` path and JSON shape
-- optional `--questions-root`: the directory exists and holds a readable, non-empty `<target>_golden.json`
+- optional `--questions-root`: the directory exists and holds a readable, non-empty `<target>_golden.json`,
+  and a `questions/<target>.json` cached in the output directory is that set (preflight takes no `--force`)
 
 It also reports the resolved fixed retrieval policy: semantic-only, `top_k=3`.
 
@@ -58,9 +59,14 @@ compared. When the output directory already holds `questions/<target>.json` (and
 `--force` is not given), the bare run **reuses** that file instead, and logs that
 it does. See [external-content.md](external-content.md).
 
-A `questions/<target>.json` already in the output directory is reused instead of
-the root, even after the golden file changed. Use a fresh `--out-dir`, or
-`--force` to answer the golden set. With a golden set under
+A `questions/<target>.json` already in the output directory is reused with
+`--questions-root` only while it holds the golden set's records, every field
+compared (the `source_type` and `persona_id` a run adds aside). If it differs,
+for instance after a question or its reference changed in the golden file, the
+run stops with exit 2 before any model call, naming both files, their
+`question_set_hash` and the records that differ. Use a fresh `--out-dir`, or
+`--force` (`benchmark run` and `benchmark batch`) to answer the golden set and
+replace the cache. With a golden set under
 `--questions-root`, or with `--questions-from`, persona discovery is skipped,
 even with `--force`.
 

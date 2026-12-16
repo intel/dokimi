@@ -18,7 +18,7 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from dokimi.artifacts import SCHEMA_VERSIONS, safe_file_name
 from dokimi.files import InputError
@@ -65,12 +65,32 @@ def golden_set(questions_root: str | Path | None, key: str) -> Path | None:
 
 def cached_set(out_dir: str | Path, key: str, force: bool) -> Path | None:
     """The questions an earlier run left in ``out_dir``, which a run without ``--questions-from`` answers ahead of
-    ``--questions`` and the golden set (``EvaluationPipeline._questions_step``): ``<out>/questions/<key>.json``
+    ``--questions`` and in place of the golden set, which must equal it (``EvaluationPipeline._questions_step``,
+    #687): ``<out>/questions/<key>.json``
     when it is a file and ``--force`` is not given; else None."""
     if force:
         return None
     found = Path(out_dir) / "questions" / f"{key}.json"
     return found if found.is_file() else None
+
+
+def check_cached_set(out_dir: str | Path, key: str, golden: Path, golden_questions: list[dict[str, Any]],
+                     refuse: Callable[[str], None]) -> None:
+    """``benchmark preflight``: the set cached in ``out_dir`` must be the golden set, as the run requires (#687).
+    Preflight takes no ``--force``, so it checks the run without one."""
+    from dokimi.orchestrator.question_sets import load_questions_payload
+    from dokimi.orchestrator.question_source import cache_unlike_golden
+
+    cache = cached_set(out_dir, key, force=False)
+    if cache is None:
+        return
+    try:
+        cached = load_questions_payload(cache)
+    except Exception as exc:  # noqa: BLE001 - the run refuses an unreadable cache too
+        refuse(f"cached question set invalid: {cache} ({exc})")
+        return
+    if problem := cache_unlike_golden(cache, cached, golden, golden_questions):
+        refuse(problem)
 
 
 def refuse_out_dir_in_a_run(out_dir: Path | str, name: str | None) -> None:
