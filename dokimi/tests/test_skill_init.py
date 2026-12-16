@@ -15,6 +15,8 @@ from cli_inprocess import run_main
 
 from dokimi.frontmatter import parse_frontmatter_strict
 
+LICENSE_COMMENT = "<!--\nCopyright (C) 2026 Intel Corporation\nSPDX-License-Identifier: Apache-2.0\n-->\n\n"
+
 
 def test_skill_init_creates_only_the_scaffold(tmp_path):
     # A numeric name at the 64-character limit must stay a string in YAML.
@@ -31,8 +33,9 @@ def test_skill_init_creates_only_the_scaffold(tmp_path):
     templates = files("dokimi.skills").joinpath("templates")
     for path in (out / "AUTHORING.md", out / "brief.md", skill):
         source = templates.joinpath("draft.md" if path == skill else path.name)
-        expected = source.read_text(encoding="utf-8").replace("{{skill_name}}", name)
+        expected = source.read_text(encoding="utf-8").replace(LICENSE_COMMENT, "").replace("{{skill_name}}", name)
         assert path.read_text(encoding="utf-8") == expected
+        assert "Intel Corporation" not in expected and "SPDX" not in expected
     meta, _ = parse_frontmatter_strict(skill.read_text(encoding="utf-8"))
     assert meta["name"] == name and meta["description"]
     expected_evals = json.dumps({"skill_name": name, "evals": []}, indent=2) + "\n"

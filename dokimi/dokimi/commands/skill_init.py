@@ -7,12 +7,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 from importlib.resources import files
 from pathlib import Path
 
 from dokimi import cli_output
 from dokimi.files import InputError
+
+# The package's own license comment, which the owner's workspace files must not carry.
+_LICENSE_COMMENT = re.compile(r"<!--\nCopyright \(C\) \d{4} Intel Corporation\n"
+                              r"SPDX-License-Identifier: Apache-2\.0\n-->\n\n")
 
 
 def register_init(skill_sub) -> None:
@@ -68,7 +73,8 @@ def cmd_skill_init(args: argparse.Namespace) -> None:
     }
     templates = files("dokimi.skills").joinpath("templates")
     content = {
-        path: templates.joinpath(filename).read_text(encoding="utf-8").replace("{{skill_name}}", name)
+        path: _LICENSE_COMMENT.sub("", templates.joinpath(filename).read_text(encoding="utf-8"), count=1)
+        .replace("{{skill_name}}", name)
         for filename, path in paths.items()
     }
     evals_path = out_dir / "evals.json"
