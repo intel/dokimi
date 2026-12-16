@@ -275,6 +275,28 @@ def test_the_exclude_step_hides_only_the_action_directory_from_git_status(tmp_pa
     assert _git(repo, *status).strip() == "?? left-by-a-caller-step.txt"
 
 
+def test_the_exclude_step_keeps_an_existing_last_rule_that_has_no_newline(tmp_path: Path) -> None:
+    """A reused checkout whose `info/exclude` ends in `build/` with no newline keeps that rule and gains the new one."""
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    exclude = repo / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(exist_ok=True)
+    exclude.write_bytes(b"build/")
+    (repo / "build").mkdir()
+    (repo / "build" / "out.o").write_text("x\n", encoding="utf-8")
+    (repo / CHECKOUT_PATH).mkdir()
+    (repo / CHECKOUT_PATH / "action.yml").write_text("name: setup\n", encoding="utf-8")
+
+    step = _exclude_steps("validate")[0]
+    subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=repo, check=True)
+    rules = [line for line in exclude.read_text(encoding="utf-8").splitlines() if line]
+    assert rules == ["build/", EXCLUDE_LINE]
+    assert _git(repo, "status", "--porcelain", "--untracked-files=normal") == ""
+
+
 def test_the_exclude_step_keeps_the_action_files_from_resolving_scan_claims(tmp_path: Path, capsys) -> None:
     """#2067: `repo scan` reads untracked files too, so the checkout's `action.yml` and words resolved the caller's claims."""
     from tests.scan_toml_helpers import by_claim, scan, write_tree
