@@ -9,7 +9,7 @@ document that resolve by name (``by_name``, #1715) and its claim and baseline co
 shows the verdict its document carries, and ``verdict: null`` is report-only. A document that is
 unreadable or of another schema stays a row (``invalid``); it is never dropped and never shown as a
 pass. A missing path stays a ``not_run`` row here, but ``dokimi report summary`` refuses it (exit 2).
-Stdlib only, and no ``GITHUB_*`` variable is read.
+Stdlib and markdown-it-py (the table cells) only, and no ``GITHUB_*`` variable is read.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from dokimi import markdown_cell
 from dokimi.dokimi_commit import is_commit
 
 SCHEMA_VERSION = "cli_output.v1"
@@ -239,16 +240,12 @@ def _cell(value: Any) -> str:
     """A table cell: ``|`` and line breaks cannot split it, ``<`` and ``>`` cannot open HTML."""
     if value is None:
         return "—"
-    return (str(value).replace("|", "\\|").replace("\n", " ").replace("\r", " ")
-            .replace("<", "&lt;").replace(">", "&gt;"))
+    return markdown_cell.cell(value, entities=True)
 
 
 def _code(value: str) -> str:
     """A table cell as a code span: ``|`` and line breaks cannot split it; no entities, as a code span shows them raw."""
-    text = value.replace("|", "\\|").replace("\n", " ").replace("\r", " ")
-    fence = "`" * (max(map(len, re.findall("`+", text)), default=0) + 1)
-    pad = " " if "`" in text else ""
-    return f"{fence}{pad}{text}{pad}{fence}"
+    return markdown_cell.code_cell(value)
 
 
 def render_markdown(summary: dict[str, Any]) -> str:

@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 from typing import NoReturn
 
+from dokimi import markdown_cell
 from dokimi.cli_types import non_negative_int, unit_interval
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.files import InputError, refuse_device
@@ -84,7 +85,7 @@ def _table(rows: list[dict], window: int | None) -> str:
                 cells.append(f"{row['peak_prompt_tokens'] / window:.0%}")
             else:
                 cells.append(f"{value:,}")
-        trace = row["trace"].replace("|", "\\|")  # a `|` in a file name would split the cell
+        trace = markdown_cell.cell(row["trace"])
         lines.append(f"| {trace} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
