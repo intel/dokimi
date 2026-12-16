@@ -131,6 +131,8 @@ def test_skill_argument_is_a_skill_directory_name(tmp_path, capsys, name):
     (SKILL_TEXT.replace("Use the Export menu and check the widget_id header. Check the version first.", "{{skill_name}}"),
      "replace the draft text"),
     (SKILL_TEXT.partition("\n\n")[0] + "\n\n# Export\n\n<!-- Write instructions. -->", "write the product guidance"),
+    (SKILL_TEXT + "\n- TBD: explain recovery.", "replace the draft text"),
+    (SKILL_TEXT + "\n[fill in]", "replace the draft text"),
     (SKILL_TEXT + "\n" + "x" * (readiness.SKILL_CONTEXT_MAX_CHARS + 1), "so the skill arm can inject it in full"),
 ])
 def test_skill_blockers_name_the_file_and_fix(workspace, capsys, text, message):
@@ -211,6 +213,10 @@ def test_existing_attachment_prints_answer_only_limit(workspace, capsys):
     ("Approved for paraphrase. |\n", "Approved for paraphrase. |\n"
      "| S1 | Docs | exports.md | 2.3 | Describes an older version. | Public. |\n",
      "source ID 'S1' appears more than once"),
+    ("Owner-confirmed scope and date: Reporting lead approved this scope on 2026-12-10.",
+     "**Owner-confirmed scope and date:**", "fill in 'Owner-confirmed scope and date'"),
+    ("eval 2", "eval 99, eval 2", "put an eval id"),
+    ("S1 / Export", "S99 / Export the S1 settings", "link the need to an ID"),
     ("S1 / Export", "S10 / Export", "link the need to an ID in the Source register"),
     ("eval 2", "eval 43", "dev eval id 43 is missing from evals.json"),
     ("eval 2", "2.4", "put an eval id"),

@@ -95,6 +95,12 @@ def _has_guidance(tokens: list[Token]) -> bool:
     return False
 
 
+def _draft_line(line: str) -> bool:
+    plain = re.sub(r"^(?:[-+*]|[0-9]+[.)])\s+", "", line.strip()).strip("*` ")
+    return bool(_DRAFT.search(plain) or plain.casefold() == "[fill in]"
+                or any(plain.startswith(draft) for draft in _DRAFT_SKILL_LINES))
+
+
 def _skill_issues(text: str, name: str) -> Iterator[str]:
     try:
         meta, body = parse_frontmatter_strict(text)
@@ -109,7 +115,7 @@ def _skill_issues(text: str, name: str) -> Iterator[str]:
     if not _has_guidance(_MARKDOWN.parse(body)):
         yield "write the product guidance in the skill body"
     for number, line in enumerate(text.splitlines(), 1):
-        if _DRAFT.search(line) or any(line.strip().startswith(draft) for draft in _DRAFT_SKILL_LINES):
+        if _draft_line(line):
             yield f"line {number}: replace the draft text with product guidance"
     if len(body.strip()) > SKILL_CONTEXT_MAX_CHARS:
         yield f"trim the body to {SKILL_CONTEXT_MAX_CHARS} characters so the skill arm can inject it in full"
@@ -238,7 +244,7 @@ def _scope_issues(tokens: list[Token]) -> Iterator[str]:
     for token in tokens:
         if token.type == "inline":
             label, _, value = token.content.partition(":")
-            fields[label.strip(" *`").casefold()] = value
+            fields[label.strip(" *`").casefold()] = value.strip(" *`")
     for field in _SCOPE_FIELDS:
         if not _filled(fields.get(field.casefold())):
             yield f"Scope and confirmation: fill in '{field}'"
@@ -291,6 +297,8 @@ def _source_ids(tokens: list[Token], issues: list[str]) -> set[str]:
 
 
 def _case_ref(cell: str) -> int | None:
+    if any(_EVAL_ID.search(part.strip()) for part in cell.split(",")[:-1]):
+        return None
     match = _EVAL_ID.search(cell)
     try:
         return int(match[1]) if match else None
@@ -314,7 +322,7 @@ def _need_row(
     missing = [column for column, cell in zip(_NEED_COLUMNS[:-1], row[:-1], strict=True) if not _filled(cell)]
     if missing:
         issues.append(f"line {line}: need record is incomplete. Fill in {', '.join(missing)}")
-    if not any(re.search(rf"(?<![\w-]){re.escape(source)}(?![\w-])", row[2]) for source in sources):
+    if not any(re.search(rf"(?<![\w-]){re.escape(source)}(?![\w-])", row[2].partition("/")[0]) for source in sources):
         issues.append(f"line {line}: link the need to an ID in the Source register")
     kind = _case_kind(row[4])
     eval_id = _case_ref(row[3])
