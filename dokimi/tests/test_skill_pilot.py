@@ -4,13 +4,18 @@
 """The source-checkout pilot in docs/evaluating-treatments.md#run-a-paired-skill-pilot."""
 
 import json
+import shlex
+import sys
+from pathlib import Path
 
 import pytest
 
 from dokimi import records
 from dokimi.cli import parse_args
-from dokimi.llm import prompt_text
+from dokimi.llm import Reply, prompt_text
 from dokimi.llm_cli import CliCallError
+from dokimi.metrics.usage import UsageRecord
+from dokimi.process import Env, run
 from scripts.run_skill_pilot import main
 
 MARKER = "demo_marker()"
@@ -52,6 +57,21 @@ def _reply(request):
     return "generic answer"
 
 
+def test_documented_pilot_command_loads_from_source_without_pythonpath(monkeypatch):
+    """Run the pilot command from the guide's source-checkout example."""
+    project = Path(__file__).resolve().parents[1]
+    guide = (project / "docs" / "evaluating-treatments.md").read_text(encoding="utf-8")
+    command = next(line for line in guide.splitlines()
+                   if line.startswith("../.venv/bin/python ") and "run_skill_pilot" in line)
+    args = shlex.split(command.removesuffix("\\"))[1:]
+    assert args == ["-m", "scripts.run_skill_pilot"]
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    result = run([sys.executable, *args, "--help"], cwd=project, env=Env.inherit(), timeout=30)
+    assert result.ok, result.stderr
+    assert "Plan or run the paired skill pilot" in result.stdout
+    assert "--max-usd" in result.stdout
+
+
 def test_offline_plan_counts_both_answers_and_polarities_without_creating_output(pilot, fake_llm, capsys):
     argv, dest = pilot
     assert main(argv) == 0
@@ -83,6 +103,7 @@ def test_paid_run_refuses_before_the_first_call(pilot, fake_llm, capsys, extra, 
 
 
 def test_run_scores_imported_expectations_and_keeps_both_artifacts(pilot, fake_llm, capsys):
+    """The guide promises case-specific recommendations for the paired results."""
     argv, dest = pilot
     fake_llm.respond = _reply
     assert main([*argv, *EXECUTE, "--max-output-tokens", "300"]) == 0
@@ -103,9 +124,77 @@ def test_run_scores_imported_expectations_and_keeps_both_artifacts(pilot, fake_l
     assert "| Fail | Unmeasured | Unresolved |" in report
     assert "| Disputed | Disputed | Unresolved |" in report
     assert "empty_reply" in report
+    assert "**Recover missing evidence** for `empty`" in report
+    assert "**Review judge disagreements** for `disputed`" in report
+    assert "**Investigate losses** for `loss`" in report
+    assert "**Address unmet needs** for `missing`" in report
+    assert "**Preserve gains** for `gain`" in report
+    assert "**Keep passing controls** for `kept`" in report
+    assert "rerun the same development cases with the same model routes" in report
+    assert "`DOKIMI_RESPONSE_CACHE` unset if the decision depends on variation" in report
+    assert "Review any losses or unresolved checks that could change the decision before using the holdout" in report
+    assert "freeze the candidate and settings" in report
+    assert "run the leak check, and run a holdout pilot" in report
+    assert "Reserve new holdout cases if these results inform another edit" in report
     assert main([*argv, *EXECUTE]) == 2
     assert "Choose a fresh directory" in capsys.readouterr().err
     assert len(fake_llm.requests) == 34
+
+
+def test_truncated_answers_cannot_create_a_gain_or_loss(pilot, fake_llm):
+    """The guide calls checks on truncated answers unmeasured."""
+    argv, dest = pilot
+
+    def respond(request):
+        prompt = prompt_text(request)
+        candidate = MARKER in prompt
+        if request.provider == "openai" and (prompt.endswith("loss") if candidate else prompt.endswith("gain")):
+            return Reply("generic answer", UsageRecord(), finish_reason="length")
+        return _reply(request)
+
+    fake_llm.respond = respond
+    assert main([*argv, *EXECUTE]) == 0
+    scored = {r.key: r for r in records.load(dest / "reference-scored.arms.v1.json")}
+    assert scored["gain"].scores["baseline"].aggregate == 0
+    assert scored["loss"].scores["skill:demo-skill"].aggregate == 0
+    report = (dest / "pilot.md").read_text(encoding="utf-8")
+    assert "0 gained, 0 lost, 1 still missing, 1 kept, 4 unresolved" in report
+    assert "Baseline — `Output limit reached`" in report
+    assert "Candidate — `Output limit reached`" in report
+    assert "| Unmeasured | Pass | Unresolved |" in report
+    assert "| Pass | Unmeasured | Unresolved |" in report
+    assert "**Recover missing evidence** for `gain`, `loss`, `empty`" in report
+    assert "raise `--max-output-tokens` for both arms" in report
+    assert "**Investigate losses**" not in report
+    assert "**Preserve gains**" not in report
+
+
+def test_errored_grade_does_not_yield_comparisons_from_partial_checks(pilot, fake_llm):
+    """The guide calls checks on errored grades unmeasured."""
+    argv, dest = pilot
+    questions = Path(argv[3])
+    data = json.loads(questions.read_text(encoding="utf-8"))
+    loss = next(q for q in data["questions"] if q["id"] == "loss")
+    loss["grading"]["checks"].insert(0, {"type": "match", "value": "observed behavior"})
+    questions.write_text(json.dumps(data), encoding="utf-8")
+
+    def respond(request):
+        prompt = prompt_text(request)
+        if request.provider == "anthropic" and "for loss" in prompt and "generic answer" in prompt:
+            return CliCallError("test judge failed", retryable=False)
+        return _reply(request)
+
+    fake_llm.respond = respond
+    assert main([*argv, *EXECUTE]) == 0
+    loss_record = next(r for r in records.load(dest / "reference-scored.arms.v1.json") if r.key == "loss")
+    grade = loss_record.scores["skill:demo-skill"]
+    assert grade.error and "test judge failed" in grade.error
+    assert grade.raw["checks"][0]["passed"] is False
+    report = (dest / "pilot.md").read_text(encoding="utf-8")
+    assert "1 gained, 0 lost, 1 still missing, 1 kept, 4 unresolved" in report
+    assert "| `match ['observed behavior']` | Pass | Unmeasured | Unresolved |" in report
+    assert "test judge failed" in report
+    assert "**Recover missing evidence** for `loss`, `empty`" in report
 
 
 def test_stopped_answering_saves_report_without_starting_the_judge(pilot, fake_llm):
@@ -120,6 +209,9 @@ def test_stopped_answering_saves_report_without_starting_the_judge(pilot, fake_l
     assert "6 unresolved" in report
     assert "Answer generation stopped before reference scoring." in report
     assert "test run stopped" in report
+    assert "**Recover missing evidence**" in report
+    assert "Fix call failures before retrying" in report
+    assert "**Preserve gains**" not in report
 
 
 @pytest.mark.parametrize("edit,error", [

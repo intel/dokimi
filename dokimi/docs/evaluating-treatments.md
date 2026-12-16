@@ -358,7 +358,7 @@ questions="$content_checkout/questions.json"
 ../.venv/bin/python cli.py eval import "$content_checkout/evals.json" --out "$questions"
 ../.venv/bin/python cli.py eval leak "$skill" "$questions"
 
-../.venv/bin/python scripts/run_skill_pilot.py \
+../.venv/bin/python -m scripts.run_skill_pilot \
   --skill "$skill" --questions "$questions" \
   --model openai/gpt-4.1-mini --judge anthropic/claude-sonnet-4-6 \
   --out-dir results/skill-pilot-v1
@@ -389,9 +389,12 @@ checks, are refused before requests are made.
 Open `pilot.md` in the output directory. It lists the plan and each case's
 baseline and candidate result. **Gained** means a failed expectation passed
 with the skill, **Lost** means a passed expectation failed with it, and
-**Still missing** means both answers failed that expectation. Disputed judge
-polarities and unmeasured checks are listed as **Unresolved**. Read the paired
-answer text and scorer details in `reference-scored.arms.v1.json`. The original
+**Still missing** means both answers failed that expectation. **Kept** means
+both passed. The pilot marks checks on a missing, errored or truncated answer,
+or an errored grade, as **Unmeasured**. Pairs with an unmeasured check or a
+disputed judge verdict are **Unresolved**. The paired answer text and original
+scorer details, including any scores on partial text, are in
+`reference-scored.arms.v1.json`. The original
 `arms/arms.v1.json` and `arms/arms.v1.md` are kept alongside the question
 snapshot. The original arms report contains the recorded answer usage and
 available answer cost. Reconcile judge requests and retries against provider
@@ -399,26 +402,20 @@ usage. If answer generation stops after writing an arms artifact, the pilot
 report shows the saved answers and unresolved checks without starting
 reference scoring.
 
-- If an answer or judgment is missing, check the saved error and fix the setup
-  or route before interpreting that pair. Check for a truncated skill or
-  answer in the plan and saved artifacts.
-- For gains and losses, read the two answers and identify which instruction
-  changed the behavior. Keep guidance that helps across cases, narrow or
-  correct guidance behind regressions, and write a focused revision for a
-  recurring unmet need. Review disputed expectations by hand.
-- When baseline and candidate both pass, that case has little room to show a
-  gain. Keep useful negative controls and add development cases for unmet
-  needs. A pilot gives case-level evidence. Repeat it if the decision depends
-  on variations across model calls.
-- Rerun with the same development cases, model routes and output-token limit
-  and a fresh `--out-dir`, such as `results/skill-pilot-v2`. Check whether the
-  targeted failures changed and whether prior gains survived. For independent
-  repetitions, unset `DOKIMI_RESPONSE_CACHE` before running.
-- When the candidate and settings are frozen, import the reserved cases into
-  a separate questions file, run the leak check and repeat the pilot in a
-  fresh directory. If you use those results to edit the skill, reserve new
-  cases for the next holdout. Share the candidate revision, model routes,
-  paired artifacts, observed costs and gaps with the owner.
+Follow **Recommended next steps** in `pilot.md` to find the cases for manual
+review, retry or a focused revision. The report points to gains to preserve
+and passing controls to retain. If the plan flags truncated skill context,
+shorten the skill to fit the injection limit before rerunning.
+
+Rerun after fixes or edits with the same development cases, model routes and
+a fresh `--out-dir`, such as `results/skill-pilot-v2`. Keep the same output
+limit unless addressing an incomplete answer. For independent repetitions,
+unset `DOKIMI_RESPONSE_CACHE` before running. Once the development results
+support the decision, freeze the candidate and settings, import the reserved
+cases separately, run the leak check and repeat the pilot in a fresh
+directory. If you use those results to edit the skill, reserve new cases for
+the next holdout. Share the candidate revision, model routes, paired
+artifacts, observed costs and gaps with the owner.
 
 This pilot measures text supplied to the answer model. For evidence about
 skill discovery, file access or executed code, use the

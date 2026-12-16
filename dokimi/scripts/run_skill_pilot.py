@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -159,18 +159,23 @@ def _check_status(score: records.Score | None, index: int) -> str:
     return "Fail" if check.get("passed") is False else "Unmeasured"
 
 
-def _cell(scorer: records.Score | None, answer: records.Answer | None) -> str:
+def _arm_result(rec: records.Record, arm: str) -> tuple[str, records.Score | None]:
+    answer = rec.answers.get(arm)
+    scorer = rec.scores.get(arm)
     if answer is None:
-        return "Missing answer"
+        return rec.error or "Missing answer", None
+    if answer.error:
+        return answer.error, None
+    if answer.raw.get("truncated"):
+        return "Output limit reached", None
     if scorer is None:
-        return answer.error or "Missing score"
+        return "Missing score", None
     if scorer.error:
-        return scorer.error
+        return scorer.error, None
     if scorer.aggregate is None:
-        return "Unscored"
+        return "Unscored", None
     verdict = "Pass" if scorer.raw.get("passed") else "Fail"
-    limit = " (output limit reached)" if answer.raw.get("truncated") else ""
-    return f"{verdict} ({scorer.aggregate:g}/100){limit}"
+    return f"{verdict} ({scorer.aggregate:g}/100)", scorer
 
 
 def _check_label(check: dict) -> str:
@@ -179,32 +184,83 @@ def _check_label(check: dict) -> str:
     return f"{check['type']} {check_values(check)}"
 
 
-def _case_lines(q: dict, rec: records.Record, candidate: str, changes: Counter[str]) -> list[str]:
-    baseline, skill = (rec.scores.get(name) for name in (BASELINE, candidate))
+def _case_lines(q: dict, rec: records.Record, candidate: str, observations: dict[str, Counter[str]]) -> list[str]:
+    baseline_summary, baseline = _arm_result(rec, BASELINE)
+    skill_summary, skill = _arm_result(rec, candidate)
     lines = [
         "", f"### Case {fmt.code_cell(q['id'])}", "",
-        f"- Baseline — {fmt.code_cell(_cell(baseline, rec.answers.get(BASELINE)))}",
-        f"- Candidate — {fmt.code_cell(_cell(skill, rec.answers.get(candidate)))}", "",
+        f"- Baseline — {fmt.code_cell(baseline_summary)}",
+        f"- Candidate — {fmt.code_cell(skill_summary)}", "",
         "| Expectation | Baseline | Candidate | Change |",
         "| --- | --- | --- | --- |",
     ]
     for index, check in enumerate(q["grading"]["checks"]):
         left, right = (_check_status(score, index) for score in (baseline, skill))
         change = CHECK_CHANGES.get((left, right), "Unresolved")
-        changes[change] += 1
+        observations[change][rec.key] += 1
+        for status in {left, right} & {"Unmeasured", "Disputed"}:
+            observations[status][rec.key] += 1
         lines.append(f"| {fmt.code_cell(_check_label(check))} | {left} | {right} | {change} |")
+    return lines
+
+
+def _next_steps(observations: dict[str, Counter[str]]) -> list[str]:
+    actions = {
+        "Unmeasured": (
+            "Recover missing evidence",
+            "Inspect the saved errors or check details. Fix call failures before retrying and raise "
+            "`--max-output-tokens` for both arms if either answer hit its limit. Replace unsupported checks "
+            "with verifiable expectations.",
+        ),
+        "Disputed": (
+            "Review judge disagreements",
+            "Read the expectation and both answers by hand. Clarify an ambiguous expectation before rerunning.",
+        ),
+        "Lost": (
+            "Investigate losses",
+            "Compare the paired answers and narrow or correct any instruction that appears to cause the regression.",
+        ),
+        "Still missing": (
+            "Address unmet needs",
+            "Check whether the expectation is in scope for the skill. Add focused guidance for recurring gaps.",
+        ),
+        "Gained": (
+            "Preserve gains",
+            "Identify guidance that supports the improvement and check that the same expectations pass after edits.",
+        ),
+        "Kept": (
+            "Keep passing controls",
+            "Retain useful controls. If most expectations already pass without the skill, add development cases "
+            "for unmet needs the skill is meant to address.",
+        ),
+    }
+    lines = ["", "## Recommended next steps", ""]
+    for status, (label, action) in actions.items():
+        if cases := observations.get(status):
+            listed = ", ".join(fmt.code_cell(case) for case in cases)
+            lines.append(f"- **{label}** for {listed}. {action}")
+    lines += [
+        "- After fixes or edits, rerun the same development cases with the same model routes and a fresh "
+        "`--out-dir`. Use the same output limit unless addressing truncation. Repeat with "
+        "`DOKIMI_RESPONSE_CACHE` unset if the decision depends on variation between calls.",
+        "- Review any losses or unresolved checks that could change the decision before using the holdout. "
+        "Once the development results support the decision, freeze the candidate and settings. "
+        "Import the reserved cases separately, run the leak check, and run a holdout pilot in a fresh "
+        "`--out-dir`. Reserve new holdout cases if these results inform another edit.",
+    ]
     return lines
 
 
 def _report(path: Path, source: Path, questions: list[dict], candidate: str, plan: str, *, scores: bool) -> Path:
     run = records.load(source)
     by_id = {r.key: r for r in run}
-    changes: Counter[str] = Counter()
+    observations: dict[str, Counter[str]] = defaultdict(Counter)
     cases: list[str] = []
     for q in questions:
         rec = by_id.get(str(q["id"]), records.Record(q["id"]))
-        cases.extend(_case_lines(q, rec, candidate, changes))
-    counts = ", ".join(f"{changes[label]} {label.lower()}" for label in (*CHECK_CHANGES.values(), "Unresolved"))
+        cases.extend(_case_lines(q, rec, candidate, observations))
+    counts = ", ".join(f"{sum(observations[label].values())} {label.lower()}"
+                       for label in (*CHECK_CHANGES.values(), "Unresolved"))
     lines = ["# Skill pilot", "", "## Plan", "", *(f"- {fmt.code_cell(line)}" for line in plan.splitlines()),
              "", "## Results", "", counts + ".", ""]
     if scores:
@@ -215,7 +271,8 @@ def _report(path: Path, source: Path, questions: list[dict], candidate: str, pla
     if (path / "arms" / "arms.v1.md").is_file():
         lines += ["", "Answer usage and available cost are in [the original arms report](arms/arms.v1.md). "
                   "Use provider usage records to reconcile the reference judge and retries."]
-    lines.extend(cases)
+    lines.extend(_next_steps(observations))
+    lines += ["", "## Cases", *cases]
     report = path / "pilot.md"
     write_text_atomic(report, "\n".join(lines) + "\n", errors="replace")
     return report
