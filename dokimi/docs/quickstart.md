@@ -64,13 +64,13 @@ dokimi benchmark run --target onetbb --out-dir results/onetbb_seed
 dokimi benchmark run --target onetbb --questions-from results/onetbb_seed --model gpt-6-astra
 ```
 
-On the 0.2.0 release this flag is `--output-dir`; `--out-dir` needs a source checkout of main.
+0.2.0 and earlier spell this flag `--output-dir`.
 
 See [user-flow.md](user-flow.md) for target/generalization rules.
 
 ## Pipeline
 
-On the 0.2.0 release the `--out` flags in these steps are `--output`; `--out` needs a source checkout of main.
+0.2.0 and earlier spell the `--out` flags in these steps `--output`.
 
 Commands use the installed CLI. For source-relative paths, run from the inner `dokimi/` package directory, not the outer checkout root. Use
 `--help` on any subcommand for the full option list.

@@ -382,8 +382,8 @@ detail the arm's average score; both are `infra_error` when it raises an
 error. `evaluate` then exits 1, `benchmark batch` goes on to the next library
 and exits 1 at the end; either way the run ends `incomplete` by its cells,
 with no `stop`. In `evaluate` and `benchmark run`, an input the pipeline
-refuses only once it runs (a cached question set it cannot read, an empty
-reused one) exits 2 and ends the run `failed` with that error. Any other
+refuses only once it runs (a cached question set it cannot read or that
+differs from the golden set, an empty reused one) exits 2 and ends the run `failed` with that error. Any other
 error in a `benchmark run` pass ends it `failed` too, and stops the command. On Ctrl-C or a signal the cells left are `not_run`. Since a
 run directory with one eval is what `--eval RUN` reads (docs/runs.md), a
 finished `evaluate` or one-pass `benchmark run` can be given to `report eval

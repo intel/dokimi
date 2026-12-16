@@ -203,9 +203,10 @@ def test_report_eval_reads_the_eval_of_a_run(offline, monkeypatch):
     _main(monkeypatch, "report", "eval", "--eval", "eval-1", "--product", "lib", "--out", "from-run.md")
     _main(monkeypatch, "report", "eval", "--eval", "work/eval/lib.json", "--product", "lib", "--out", "from-file.md")
 
-    # past the heading, which names the product by the eval's file name (eval.v1 for a run's)
-    from_run, from_file = ((offline / name).read_text(encoding="utf-8").split("\n")[1:]
-                           for name in ("from-run.md", "from-file.md"))
+    # past the heading, which names the product by the eval's file name (eval.v1 for a run's), and
+    # without the minute `_Generated:` stamp: the two reports may be written on either side of a minute
+    from_run, from_file = ([line for line in (offline / name).read_text(encoding="utf-8").split("\n")[1:]
+                            if not line.startswith("_Generated:")] for name in ("from-run.md", "from-file.md"))
     assert from_run == from_file
     # the answers beside the run's eval reach the Q&A sidecar, as the answers/ file beside eval/ does
     assert "answer 1" in (offline / "from-run.qa.json").read_text(encoding="utf-8")
@@ -761,10 +762,11 @@ def test_baseline_reads_no_listed_eval_of_its_id_out_of_its_run_directory(offlin
 
 
 @pytest.mark.parametrize("command", ["evaluate", "run", "reps", "batch", "force"])
-def test_a_cached_question_set_is_the_suite_the_run_answers(offline, monkeypatch, command):
-    """A run whose output directory holds an earlier run's questions/<key>.json answers that file ahead of the
-    golden set (EvaluationPipeline._questions_step, unless --force): the suite's hash takes its content and its
-    reason names it; with --force the run answers the golden set, whose suite it is."""
+def test_a_cached_question_set_is_the_suite_the_run_answers(offline, monkeypatch, capsys, command):
+    """A run whose output directory holds an earlier run's questions/<key>.json answers that file in place of the
+    golden set while it is that set (EvaluationPipeline._questions_step, unless --force): the suite's reason names
+    it. One that differs from the golden set is refused (#687); with --force the run answers the golden set, whose
+    suite it is."""
     key = "lib" if command == "evaluate" else "first"
     out = {"reps": "work_run1", "batch": f"work/{key}_final"}.get(command, "work")
     cached = offline / out / "questions" / f"{key}.json"
@@ -779,17 +781,23 @@ def test_a_cached_question_set_is_the_suite_the_run_answers(offline, monkeypatch
                           encoding="utf-8")
         monkeypatch.setenv("DOKIMI_RUN_ID", run)
         if command == "evaluate":
-            _main(monkeypatch, "evaluate", "--product", "lib", "--description", "d", "--out-dir", "work",
-                  "--questions-root", "g")
+            argv = ("evaluate", "--product", "lib", "--description", "d", "--out-dir", "work", "--questions-root", "g")
         else:
-            _benchmark(monkeypatch, "batch" if command == "batch" else "run",
-                       *(("--libraries", key) if command == "batch" else ("--library", key)), "--out-dir", "work",
-                       "--questions-root", "g", *{"reps": ("--reps", "2"), "force": ("--force",)}.get(command, ()))
+            argv = ("benchmark", "batch" if command == "batch" else "run", "--registry", "products.yaml",
+                    *(("--libraries", key) if command == "batch" else ("--library", key)), "--out-dir", "work",
+                    "--questions-root", "g", *{"reps": ("--reps", "2"), "force": ("--force",)}.get(command, ()))
+        if run == "three" and command != "force":
+            with pytest.raises(SystemExit) as exit_:
+                _main(monkeypatch, *argv)
+            assert exit_.value.code == (1 if command == "batch" else 2)  # a batch goes on to its next library
+            assert "differs from the golden set" in capsys.readouterr().err
+            break
+        _main(monkeypatch, *argv)
         suite = _ended(offline / "runs" / run)[1]["suites"][0]
         hashes.append(suite["hash"])
     if command == "force":
         assert hashes[0] == hashes[1] == hashes[2]
         assert suite["reasons"] == [f"questions from {Path('g') / f'{key}_golden.json'}"]
     else:
-        assert hashes[0] == hashes[1] != hashes[2]
+        assert hashes[0] == hashes[1]
         assert suite["reasons"] == [f"questions from {Path(out) / 'questions' / f'{key}.json'}"]
