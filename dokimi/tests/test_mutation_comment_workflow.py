@@ -88,6 +88,16 @@ def test_a_hostile_paths_file_cannot_forge_the_marker_mention_or_break_out_of_it
     assert "(``` <!\u200b-- mutation-survivors --> @\u200boctocat \\| ``x`` [l](http://evil) next ```)" in body
 
 
+def test_a_result_of_the_producer_before_the_gate_is_posted_with_the_gate_unknown(tmp_path):
+    """An old-producer run finishing after this poster landed has no survivor ``gated`` and no ``gate``: its rows still update the comment."""
+    old = _result(survivors=[{k: v for k, v in SURVIVOR.items() if k != "gated"}])
+    del old["result"]["gate"]
+    body = _bodies(_post(tmp_path, old, comments=OLD))[0]
+    assert "| ` dokimi/dokimi/x.py `:12 | ` flip-compare ` | ` a == b ` → ` a != b ` | 3 |\n" in body
+    assert "Fails the job" not in body and "Warning only" not in body and "The job fails" not in body
+    assert "_Updated on every push; the full report is in the" in body
+
+
 def test_a_push_that_kills_every_survivor_marks_the_comment_clean(tmp_path):
     calls = _post(tmp_path, _result(survivors=(), waived=(), counts={**COUNTS, "killed": 6, "survived": 0, "waived": 0}),
                   comments=OLD)
@@ -267,7 +277,6 @@ def test_an_error_result_says_the_check_could_not_run_in_the_jobs_own_words(tmp_
         _result(pr_number="12"),
         _result(head_sha="b" * 40),
         _result(survivors=[{**SURVIVOR, "gated": "yes"}]),
-        _result(survivors=[{k: v for k, v in SURVIVOR.items() if k != "gated"}]),
         _result(gate="all"),
         _result(gate=[]),
         _result(gate={"mode": "some"}),
@@ -275,7 +284,6 @@ def test_an_error_result_says_the_check_could_not_run_in_the_jobs_own_words(tmp_
         _result(gate={"mode": "scoped"}),
         _result(gate={"mode": "scoped", "paths_file": 5}),
         _result(gate={"mode": "all", "paths_file": 5}),
-        {**_result(), "result": {k: v for k, v in _result()["result"].items() if k != "gate"}},
     ],
 )
 def test_a_malformed_mutation_result_posts_nothing(tmp_path, bad):

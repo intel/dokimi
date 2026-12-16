@@ -169,11 +169,12 @@ jobs:
                 for (const e of r[key]) {
                   if (!isObject(e) || !Number.isSafeInteger(e.line) || e.line <= 0 || !ok(e[extra]) ||
                       !Object.entries(ENTRY).every(([k, t]) => typeof e[k] === t)) return `${key} has a malformed entry`;
-                  if (key === 'survivors' && typeof e.gated !== 'boolean') return 'a survivor\'s gated is not a boolean';
+                  // an artifact of the producer before the gate has neither gated nor gate: accepted, gate unknown
+                  if (key === 'survivors' && e.gated !== undefined && typeof e.gated !== 'boolean') return 'a survivor\'s gated is not a boolean';
                 }
               }
               const g = r.gate;
-              if (g !== null && (!isObject(g) || !['all', 'scoped'].includes(g.mode) ||
+              if (g !== undefined && g !== null && (!isObject(g) || !['all', 'scoped'].includes(g.mode) ||
                   (g.mode === 'scoped' ? typeof g.paths_file !== 'string' : g.paths_file !== undefined && typeof g.paths_file !== 'string'))) {
                 return 'gate is not null or an object with a mode of all or scoped (and a paths_file string for scoped)';
               }
@@ -283,11 +284,12 @@ jobs:
                 parts.push('A `mutation-ok` with no operator, an unknown operator or no reason waives nothing: ' +
                   `${bare.map((b) => cell(b, 120)).join(', ')}\n`);
               }
-              const gate = !r.gate ? 'Warning only: a missed break does not fail the job.'
-                : r.gate.mode === 'all' ? 'The job fails while a missed break is not marked harmless.'
+              const gate = r.gate === undefined ? ''  // an older producer: whether it gated is unknown
+                : !r.gate ? 'Warning only: a missed break does not fail the job. '
+                : r.gate.mode === 'all' ? 'The job fails while a missed break is not marked harmless. '
                 : `The job fails while a missed break under the gated paths (${cell(r.gate.paths_file, 120)}) is not marked ` +
-                  'harmless; a break elsewhere is a warning.';
-              parts.push(`_${gate} Updated on every push; the full report is in the ${runLink} summary._`);
+                  'harmless; a break elsewhere is a warning. ';
+              parts.push(`_${gate}Updated on every push; the full report is in the ${runLink} summary._`);
               await put(parts.join('\n'));
             }
 
