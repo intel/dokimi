@@ -138,6 +138,13 @@ def test_the_real_paths_file_parses_and_each_entry_names_a_file_or_directory_of_
     assert [(REAL_PACKAGE / p).is_file() for p in found[-1:]] == [True]
 
 
+def test_the_real_paths_file_starts_with_the_license_header_and_the_parser_skips_it():
+    """CI's license header step (skywalking-eyes) reads this file; its comment lines must not become entries."""
+    lines = (SCRIPTS / "mutation_gate_paths.txt").read_text(encoding="utf-8").splitlines()
+    assert lines[:2] == ["# Copyright (C) 2026 Intel Corporation", "# SPDX-License-Identifier: Apache-2.0"]
+    assert not any(p.startswith(("#", "Copyright", "SPDX")) for p in mg.load_paths(str(SCRIPTS / "mutation_gate_paths.txt"), REAL_PACKAGE))
+
+
 # ---- the gate ------------------------------------------------------------------------------------------------------
 
 
