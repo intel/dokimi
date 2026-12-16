@@ -7,6 +7,7 @@ as ``glob.glob(pattern, recursive=True)`` does, and a directory it has to list b
 from __future__ import annotations
 
 import glob
+import itertools
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -40,28 +41,58 @@ def _tree(root: Path) -> None:
         path.write_text("x", encoding="utf-8")
 
 
-PATTERNS = ["docs/**/*.md", "docs/**", "docs/**/", "**", "**/*.md", "*/docs/*.md", "docs/*.md", "docs/.*",
-            "docs/.*/*.md", "docs/sub/a.md", "docs/sub/", "docs/s*/", "docs/*/a.md", "a/*/c.txt", "a/*/d.txt", "a/b?/c.txt",
-            "docs/[st]*/*.md", "inc[[]1]/*.h", "inc[1]/h.h", "*", "docs//top.md", "docs/**/deep/*.md",
-            "docs/**/**/*.md", "nope/**/*.md", "docs/nope*", "docs/top.md/*", "./docs/*.md", "**/", "**/top.*", "**/**/*.md",
-            "*/**/*.md", "nope/", "top.txt/", "docs/top.md/", "nope.md"]
+SEGMENTS = ("**", "*", "?", "d", "e", "a.md", "*.md", "d*", "[ad]", "f", ".h", "link", "")
+MAX_SEGMENTS = 4
 
 
-@pytest.mark.parametrize("pattern", PATTERNS)
-def test_a_listable_tree_gives_what_glob_gives_sorted(tmp_path: Path, monkeypatch, pattern: str):
-    _tree(tmp_path)
-    monkeypatch.chdir(tmp_path)
-    assert expand(pattern) == sorted(set(glob.glob(pattern, recursive=True)))
-    absolute = f"{tmp_path}/{pattern}"
-    assert expand(absolute) == sorted(set(glob.glob(absolute, recursive=True)))
+def _grid_patterns() -> list[str]:
+    """Every pattern of one to four segments, none starting with an empty one or holding two empty ones in a row."""
+    return ["/".join(segments) for count in range(1, MAX_SEGMENTS + 1)
+            for segments in itertools.product(SEGMENTS, repeat=count)
+            if segments[0] != "" and not any(a == b == "" for a, b in zip(segments, segments[1:], strict=False))]
+
+
+@pytest.fixture(scope="module")
+def grid_tree(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    root = tmp_path_factory.mktemp("grid")
+    for name in ("a.md", "b.txt", "f", "d/a.md", "d/e/a.md", "d/e/f/x.md", ".h/a.md", "d/.h/a.md"):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x", encoding="utf-8")
+    (root / "empty").mkdir()
+    os.symlink("d", root / "link")
+    os.symlink("nowhere", root / "dangling")
+    return root
+
+
+def _differing(patterns: list[str], prefix: str) -> list[str]:
+    return [p for p in (prefix + pattern for pattern in patterns)
+            if expand(p) != sorted(set(glob.glob(p, recursive=True)))]
+
+
+def _assert_none_differ(differing: list[str], total: int) -> None:
+    shown = ", ".join(repr(p) for p in differing[:12])
+    assert not differing, f"{len(differing)} of {total} patterns differ from glob.glob, the first: {shown}"
+
+
+def test_a_listable_tree_gives_what_glob_gives_sorted_for_every_generated_pattern(grid_tree: Path, monkeypatch):
+    """The 13 segments over one to four places: 28,248 patterns, each against ``glob.glob``, from the working
+    directory (under a second on Linux; the absolute run below takes the same). The tree holds a hidden directory
+    at two depths, an empty directory, a link to a directory and a link to nothing."""
+    monkeypatch.chdir(grid_tree)
+    patterns = _grid_patterns()
+    assert len(patterns) == 28248
+    _assert_none_differ(_differing(patterns, ""), len(patterns))
+
+
+def test_an_absolute_pattern_gives_what_glob_gives_for_every_generated_pattern(grid_tree: Path):
+    patterns = _grid_patterns()
+    _assert_none_differ(_differing(patterns, f"{grid_tree}/"), len(patterns))
 
 
 def test_a_linked_directory_is_followed_as_glob_follows_it(tmp_path: Path):
     _tree(tmp_path)
     os.symlink(tmp_path / "docs" / "sub", tmp_path / "docs" / "link")
-    os.symlink(tmp_path / "nowhere", tmp_path / "docs" / "dangling")
-    for pattern in (f"{tmp_path}/docs/**/*.md", f"{tmp_path}/docs/link/*.md", f"{tmp_path}/docs/dangling*"):
-        assert expand(pattern) == sorted(set(glob.glob(pattern, recursive=True)))
     assert str(tmp_path / "docs/link/a.md") in expand(f"{tmp_path}/docs/**/*.md")
 
 
@@ -74,7 +105,6 @@ def test_a_trailing_double_star_after_a_file_or_a_broken_link_matches_nothing(tm
         assert glob.glob(pattern, recursive=True) == []
         assert expand(pattern) == []
     for pattern in ("link/**", "docs/**"):
-        assert expand(pattern) == sorted(set(glob.glob(pattern, recursive=True)))
         assert pattern.split("/")[0] + "/" in expand(pattern)
 
 
@@ -82,7 +112,6 @@ def test_a_leading_double_star_also_matches_the_working_directory_itself(tmp_pat
     _tree(tmp_path)
     monkeypatch.chdir(tmp_path)
     assert "top.md" in expand("**/*.md") and "docs/top.md" in expand("**/*.md")
-    assert expand("**/*.md") == sorted(set(glob.glob("**/*.md", recursive=True)))
 
 
 @pytest.mark.parametrize("pattern", ["**/**", "**/**/**", "pkg/**/**", "**/**/*.py", "**/**/", "./**/**", "**/**/.*",
@@ -97,7 +126,6 @@ def test_a_run_of_double_stars_matches_no_empty_path(tmp_path: Path, monkeypatch
     monkeypatch.chdir(tmp_path)
     got = expand(pattern)
     assert "" not in got
-    assert got == sorted(set(glob.glob(pattern, recursive=True)))
     if pattern == "**/**":
         assert got == ["empty", "empty/", "link", "link/", "link/a.py", "pkg", "pkg/", "pkg/a.py", "x.py"]
 
