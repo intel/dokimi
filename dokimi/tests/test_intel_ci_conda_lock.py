@@ -437,17 +437,19 @@ def test_a_failed_scheduled_run_opens_an_issue_when_none_is_open(workflow: str, 
 
 
 def test_the_workflow_takes_the_latest_releases_on_a_tag_or_the_schedule_alone(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The build's recipe tests, both test jobs' --event and hooks.py's FLOATING agree; a failed schedule reports."""
+    """The build's recipe tests, both test jobs' --event and hooks.py's FLOATING agree; a failed schedule reports.
+    The release gate (gate.yml, `inputs.release`) floats as a tag run does: it tests what the tag will."""
     hooks = _script("hooks", monkeypatch)
     workflow = yaml.safe_load((_REPO / ".github" / "workflows" / "intel-ci.yml").read_text(encoding="utf-8"))
     jobs = workflow["jobs"]
     events = {step["env"]["EVENT"] for name in ("test", "test-wheel") for step in jobs[name]["steps"]
               if "EVENT" in step.get("env", {})}
-    assert events == {"${{ startsWith(github.ref, 'refs/tags/') && 'tag' || github.event_name == 'schedule' && "
+    assert events == {"${{ (startsWith(github.ref, 'refs/tags/') || inputs.release) && 'tag' || github.event_name == 'schedule' && "
                       "'schedule' || github.event_name == 'pull_request' && 'pr' || 'push' }}"}
     assert hooks.FLOATING == ("tag", "schedule")
     build = next(step for step in jobs["build"]["steps"] if "LATEST" in step.get("env", {}))
-    assert build["env"]["LATEST"] == "${{ startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' }}"
+    assert build["env"]["LATEST"] == ("${{ startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' "
+                                      "|| inputs.release }}")
     assert build["run"].count("--no-test") == 1 and build["run"].index("--no-test") > build["run"].index("else")
     assert workflow[True]["schedule"] and jobs["report"]["if"] == "${{ failure() && github.event_name == 'schedule' }}"
     assert set(jobs["report"]["needs"]) == {"build", "test", "build-wheel", "test-wheel"}

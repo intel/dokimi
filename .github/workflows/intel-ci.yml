@@ -5,6 +5,12 @@
 name: Intel CI
 
 on:
+  # release.yml's gate (gate.yml) runs every leg here on the commit a release is cut from.
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
   push:
     branches: [main]
     tags: ['*']
@@ -19,7 +25,7 @@ permissions:
 
 # As in ci.yml: a push or tag run gets a group of its own, so a queued main push is never dropped.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: intel-ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -72,10 +78,10 @@ jobs:
         run: conda install -y -q -n base --override-channels -c conda-forge "conda-build ==26.9.1"
 
       # A PR or a main push runs the recipe tests in the test job's locked environment instead.
-      - name: Build, with the recipe tests on a tag or the schedule
+      - name: Build, with the recipe tests on a tag, the schedule or the release gate
         env:
           PYTHON_VERSION: ${{ matrix.python }}
-          LATEST: ${{ startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' }}
+          LATEST: ${{ startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' || inputs.release }}
         run: |
           if [ "$LATEST" = true ]; then
             python ci/build.py --python "$PYTHON_VERSION" --output "$RUNNER_TEMP/output"
@@ -94,6 +100,8 @@ jobs:
   test:
     name: Test ${{ matrix.name }} Python ${{ matrix.python }}
     needs: [matrix, build, build-wheel]
+    # In the release gate one failed build stops only the leg that needs its artifact.
+    if: ${{ !cancelled() && needs.matrix.result == 'success' && (inputs.release || (needs.build.result == 'success' && needs.build-wheel.result == 'success')) }}
     runs-on: ${{ vars.GH_CI_RUNNER || (github.repository_owner == 'intel' && github.event_name == 'pull_request' && vars.LINUX_RUNNER_OFF != 'true' && 'dokimi-ec2' || 'ubuntu-latest') }}
     timeout-minutes: 45
     strategy:
@@ -121,7 +129,7 @@ jobs:
       - name: Install the package and run ci/test.py
         env:
           PYTHON_VERSION: ${{ matrix.python }}
-          EVENT: ${{ startsWith(github.ref, 'refs/tags/') && 'tag' || github.event_name == 'schedule' && 'schedule' || github.event_name == 'pull_request' && 'pr' || 'push' }}
+          EVENT: ${{ (startsWith(github.ref, 'refs/tags/') || inputs.release) && 'tag' || github.event_name == 'schedule' && 'schedule' || github.event_name == 'pull_request' && 'pr' || 'push' }}
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: >-
           python ci/hooks.py --python "$PYTHON_VERSION" --artifacts "$RUNNER_TEMP/artifacts"
@@ -163,6 +171,8 @@ jobs:
   test-wheel:
     name: Test ${{ matrix.name }} Wheels Python ${{ matrix.python }}
     needs: [matrix, build, build-wheel]
+    # In the release gate one failed build stops only the leg that needs its artifact.
+    if: ${{ !cancelled() && needs.matrix.result == 'success' && (inputs.release || (needs.build.result == 'success' && needs.build-wheel.result == 'success')) }}
     runs-on: ${{ vars.GH_CI_RUNNER || (github.repository_owner == 'intel' && github.event_name == 'pull_request' && vars.LINUX_RUNNER_OFF != 'true' && 'dokimi-ec2' || 'ubuntu-latest') }}
     timeout-minutes: 45
     strategy:
@@ -190,7 +200,7 @@ jobs:
       - name: Install the wheel and run ci/test.py
         env:
           PYTHON_VERSION: ${{ matrix.python }}
-          EVENT: ${{ startsWith(github.ref, 'refs/tags/') && 'tag' || github.event_name == 'schedule' && 'schedule' || github.event_name == 'pull_request' && 'pr' || 'push' }}
+          EVENT: ${{ (startsWith(github.ref, 'refs/tags/') || inputs.release) && 'tag' || github.event_name == 'schedule' && 'schedule' || github.event_name == 'pull_request' && 'pr' || 'push' }}
           COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: >-
           python ci/hooks.py --kind wheel --python "$PYTHON_VERSION" --artifacts "$RUNNER_TEMP/artifacts"
