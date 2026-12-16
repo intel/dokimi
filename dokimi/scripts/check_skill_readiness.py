@@ -65,7 +65,7 @@ _NEED_COLUMNS = (
     "Dev or holdout, plus control if applicable", "Independent success checks", "Gap or result",
 )
 _DEV_TYPES = {"common", "boundary", "negative control"}
-_EVAL_ID = re.compile(r"(?:^|,\s*)(?:eval\s+(?:id\s+)?#?)?(-?[0-9]+)$", re.IGNORECASE)
+_EVAL_ID = re.compile(r"(?:eval\s+(?:id\s+)?#?)?(-?[0-9]+)", re.IGNORECASE)
 
 
 def _regular(path: Path, root: Path) -> None:
@@ -297,10 +297,13 @@ def _source_ids(tokens: list[Token], issues: list[str]) -> set[str]:
 
 
 def _case_ref(cell: str) -> int | None:
-    if any(part.strip().casefold().startswith("eval ") and _EVAL_ID.fullmatch(part.strip())
-           for part in cell.split(",")[:-1]):
-        return None
-    match = _EVAL_ID.search(cell)
+    scenario, separator, reference = cell.rpartition(",")
+    if separator:
+        if not reference.lstrip().casefold().startswith("eval"):
+            return None
+        if _EVAL_ID.fullmatch(scenario.strip()) or re.search(r"\beval\s+(?:id\s+)?#?-?[0-9]+", scenario, re.I):
+            return None
+    match = _EVAL_ID.fullmatch(reference.strip())
     try:
         return int(match[1]) if match else None
     except ValueError:  # Python limits the number of digits converted to an integer.
