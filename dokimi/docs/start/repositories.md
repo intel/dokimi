@@ -99,7 +99,7 @@ gitignored = "ignore"
 # a path that starts with a declared dependency
 dependencies = "ignore"
 
-# an output that a tracked build file declares
+# an output that a tracked build file declares, or a file the root pyproject.toml declares as generated
 generated = "ignore"
 
 # a claim no .gitignore rule covers: an external identifier, a path in a sibling repository

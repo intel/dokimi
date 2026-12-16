@@ -5,7 +5,10 @@
 
 Read: Meson ``custom_target(output: ...)`` and ``configure_file(output: ...)`` (a string or a list of strings), CMake
 ``add_custom_command(OUTPUT ...)`` and ``configure_file(<input> <output>)``, and the ``out`` and ``outs`` names of a Bazel
-BUILD file (``adapters._build_names``; a target ``name`` is no output, nor is an ``out`` in a ``dict(...)``). A leading
+BUILD file (``adapters._build_names``; a target ``name`` is no output, nor is an ``out`` in a ``dict(...)``), and the files the root
+``pyproject.toml`` declares as generated (#2105): each ``path`` of ``[[tool.scikit-build.generate]]``, ``version_file`` and
+``write_to`` of ``[tool.setuptools_scm]``, ``version-file`` of ``[tool.hatch.build.hooks.vcs]``, relative to the repository
+root, whatever ``build-backend`` names. A table or value of the wrong shape adds nothing. A leading
 ``${CMAKE_CURRENT_SOURCE_DIR}``, ``${CMAKE_CURRENT_BINARY_DIR}``, ``${CMAKE_SOURCE_DIR}`` or ``${CMAKE_BINARY_DIR}`` of a
 CMake output is resolved (the last two to the highest directory above the file that holds a ``CMakeLists.txt``); a ``configure_file`` output that ends in ``/`` is a directory, and the file is the input's name
 in it. Any other computed name (a variable, ``@BASENAME@``, ``${...}``, any string with ``@`` or ``$``) is skipped, and so
@@ -14,8 +17,10 @@ is a build file that holds none, and a name with a drive (``C:/x``).
 
 from __future__ import annotations
 
+import dataclasses
 import posixpath
 import re
+import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -46,9 +51,12 @@ class Output:
     line: int
     kind: str  # the rule: custom_target, configure_file, add_custom_command, or the Bazel outs
     target: str = ""
+    label: str = ""  # the whole rule text, for a rule that is no build-file call (``pyproject.toml:6 (`[[tool.scikit-build.generate]]` path)``)
 
     def rule(self) -> str:
         """``meson.build:146 (`custom_target` `gen_c`)``."""
+        if self.label:
+            return self.label
         return f"{self.file}:{self.line} (`{self.kind}`" + (f" `{self.target}`)" if self.target else ")")
 
 
@@ -233,6 +241,61 @@ def _bazel(scan: Any, file: str, build_names: BuildNames) -> list[Output]:
     return [o for o in found if o]
 
 
+_PYPROJECT_TABLES = (  # (the table's keys, its string keys that name a generated file); scikit-build's `generate` is an array of tables
+    (("tool", "scikit-build", "generate"), ("path",)),
+    (("tool", "setuptools_scm"), ("version_file", "write_to")),
+    (("tool", "hatch", "build", "hooks", "vcs"), ("version-file",)),
+)
+
+
+def _tables(data: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
+    """The table at ``keys``, or each table of the array there; none for a value of any other shape."""
+    for key in keys:
+        data = data.get(key) if isinstance(data, dict) else None
+    return [t for t in (data if isinstance(data, list) else [data]) if isinstance(t, dict)]
+
+
+def _pyproject_line(lines: list[str], header: str, key: str, value: str) -> int:
+    """The line of ``key = "value"`` under the table ``header`` of a ``pyproject.toml``, by a plain text search.
+
+    ``tomllib`` gives no line. When no table of that name holds the key and value (a dotted key, an inline table, an
+    escaped value), it is the first line that spells the value in quotes, else the table's header line, else line 1.
+    """
+    quoted = (f'"{value}"', f"'{value}'")
+    head = re.compile(rf"\s*\[\[?\s*{re.escape(header)}\s*\]\]?\s*(#.*)?$")
+    inside = False
+    for n, line in enumerate(lines, 1):
+        if line.lstrip().startswith("["):
+            inside = bool(head.match(line))
+        elif inside and re.match(rf"\s*{re.escape(key)}\s*=", line) and any(q in line for q in quoted):
+            return n
+    anywhere = next((n for n, line in enumerate(lines, 1) if any(q in line for q in quoted)), 0)
+    return anywhere or next((n for n, line in enumerate(lines, 1) if head.match(line)), 1)
+
+
+def _pyproject(text: str) -> list[Output]:
+    """The files the root ``pyproject.toml`` declares as generated (#2105), whatever ``build-backend`` names.
+
+    A rule is ``pyproject.toml:6 (`[[tool.scikit-build.generate]]` path)``.
+    """
+    try:
+        data = tomllib.loads(text)
+    except (tomllib.TOMLDecodeError, RecursionError):  # the scanned tree is untrusted: a deep nesting must not stop the scan
+        return []
+    lines = text.splitlines()
+    found: list[Output] = []
+    for keys, names in _PYPROJECT_TABLES:
+        header = ".".join(keys)
+        shown = f"[[{header}]]" if keys[-1] == "generate" else f"[{header}]"
+        for table in _tables(data, keys):
+            for key in names:
+                path = table.get(key)
+                out = _output("pyproject.toml", path, _pyproject_line(lines, header, key, path), key) if isinstance(path, str) else None
+                if out:
+                    found.append(dataclasses.replace(out, label=f"pyproject.toml:{out.line} (`{shown}` {key})"))
+    return found
+
+
 def outputs(scan: Any, build_names: BuildNames) -> tuple[dict[str, Output], dict[str, Output]]:
     """The declared outputs of the snapshot ``scan`` holds, by name and by path relative to the build directory.
 
@@ -245,13 +308,14 @@ def outputs(scan: Any, build_names: BuildNames) -> tuple[dict[str, Output], dict
         scan.preload(build)
         by_name: dict[str, Output] = {}
         by_path: dict[str, Output] = {}
+        found: list[Output] = []
         for f in build:
             base = posixpath.basename(f)
-            found = _meson(f, scan.text(f)) if base == "meson.build" else _bazel(scan, f, build_names) if base in ("BUILD", "BUILD.bazel") \
+            found += _meson(f, scan.text(f)) if base == "meson.build" else _bazel(scan, f, build_names) if base in ("BUILD", "BUILD.bazel") \
                 else _cmake(f, scan.text(f), _source_root(scan.file_set, f))
-            for o in found:
-                by_name.setdefault(o.name, o)
-                by_path.setdefault(o.path, o)  # an output with no known path is under "", which no claim has
+        for o in found + _pyproject(scan.text("pyproject.toml")):
+            by_name.setdefault(o.name, o)
+            by_path.setdefault(o.path, o)  # an output with no known path is under "", which no claim has
         return by_name, by_path
     return scan.cached("generated_outputs", read)
 

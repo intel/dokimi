@@ -1,0 +1,135 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""#2105, #2113, #1734, #1735, #1733: the outputs a build declares, read beyond Meson ``custom_target`` and CMake commands.
+
+Each test cites the ``.gitignore`` paragraph of the path claims in ``docs/repo-evaluation-contract.md``, which lists what
+the scan reads, and the ``generated`` entry of ``scan.toml``, which settles a claim a rule declares.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from dokimi.cli import build_parser
+from dokimi.repos.l0 import generated
+
+PYPROJECT = """[project]
+name = "pkg"
+dynamic = ["version"]
+
+[[tool.scikit-build.generate]]
+path = "pkg/_version.py"
+template = '''
+__version__ = "${version}"
+'''
+
+[tool.setuptools_scm]
+version_file = "pkg/_scm_version.py"
+
+[tool.hatch.build.hooks.vcs]
+version-file = "pkg/_vcs_version.py"
+"""
+GUIDE = ("- `pkg/_version.py` is written from the git tag into the install only.\n"
+         "- `pkg/_scm_version.py` is written by setuptools-scm.\n- `pkg/_vcs_version.py` is written by hatch-vcs.\n")
+RULES = {"pkg/_version.py": "pyproject.toml:6 (`[[tool.scikit-build.generate]]` path)",
+         "pkg/_scm_version.py": "pyproject.toml:12 (`[tool.setuptools_scm]` version_file)",
+         "pkg/_vcs_version.py": "pyproject.toml:15 (`[tool.hatch.build.hooks.vcs]` version-file)"}
+
+
+def _run(tmp_path: Path, capsys, files: dict[str, str], toml: str | None = None) -> tuple[int, dict[str, dict[str, Any]]]:
+    """The exit code of ``repo scan --fail-on fail`` over ``files`` and its claims by text."""
+    for rel, text in {**files, **({".dokimi/scan.toml": toml} if toml else {})}.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    args = build_parser().parse_args(["repo", "scan", str(tmp_path), "--fail-on", "fail", "--json"])
+    code = 0
+    try:
+        args.func(args)
+    except SystemExit as exc:
+        code = int(exc.code or 0)
+    return code, {c["claim"]: c for c in json.loads(capsys.readouterr().out)["data"]["claims"]}
+
+
+def _status(tmp_path: Path, capsys, files: dict[str, str], claim: str, toml: str | None = None) -> tuple[int, str, str]:
+    """Exit code, status and reason of the one claim ``claim`` that ``AGENTS.md`` makes."""
+    code, claims = _run(tmp_path, capsys, {"AGENTS.md": f"- See `{claim}`.\n", **files}, toml)
+    return code, claims[claim]["status"], claims[claim]["why"]
+
+
+def test_a_file_pyproject_declares_as_generated_is_unresolved_with_its_rule(tmp_path, capsys):
+    # contract: ".gitignore paragraph": a path a build declares as an output is `unresolved` with the rule in the reason
+    code, claims = _run(tmp_path, capsys, {"pyproject.toml": PYPROJECT, "pkg/__init__.py": "", "AGENTS.md": GUIDE})
+    assert {k: (c["status"], c["generated"]) for k, c in claims.items() if k.startswith("pkg/_")} == {
+        k: ("unresolved", v) for k, v in RULES.items()}
+    assert claims["pkg/_version.py"]["why"] == f"pkg/ exists but pkg/_version.py does not; {RULES['pkg/_version.py']} generates it in the build directory"
+    assert code == 0
+
+
+def test_generated_ignore_settles_the_files_pyproject_declares_and_the_scan_exits_0(tmp_path, capsys):
+    # contract: `generated = "ignore"` makes each such claim `unresolved_ignored`
+    code, claims = _run(tmp_path, capsys, {"pyproject.toml": PYPROJECT, "pkg/__init__.py": "", "AGENTS.md": GUIDE}, 'generated = "ignore"\n')
+    assert {k: c["status"] for k, c in claims.items() if k.startswith("pkg/_")} == dict.fromkeys(RULES, "unresolved_ignored")
+    assert code == 0
+
+
+def test_the_files_pyproject_declares_are_read_whatever_the_build_backend_is(tmp_path, capsys):
+    # contract: the tables are read whatever `build-backend` names
+    text = '[build-system]\nbuild-backend = "setuptools.build_meta"\n' + PYPROJECT
+    assert _status(tmp_path, capsys, {"pyproject.toml": text}, "pkg/_version.py")[1] == "unresolved"
+
+
+def test_setuptools_scm_write_to_is_declared_and_the_line_comes_from_the_text(tmp_path, capsys):
+    text = '[tool.setuptools_scm]\n# the old key\nwrite_to = "pkg/_old.py"\n'
+    assert _status(tmp_path, capsys, {"pyproject.toml": text}, "pkg/_old.py")[2].endswith(
+        "pyproject.toml:3 (`[tool.setuptools_scm]` write_to) generates it in the build directory")
+
+
+def test_a_path_in_the_tree_keeps_its_verdict_whatever_pyproject_declares(tmp_path, capsys):
+    # contract: "A path in the source tree that the build does not write keeps its own status"
+    assert _status(tmp_path, capsys, {"pyproject.toml": PYPROJECT, "pkg/_version.py": ""}, "pkg/_version.py")[1] == "ok"
+
+
+def test_a_path_pyproject_does_not_declare_stays_a_failure_under_an_existing_directory(tmp_path, capsys):
+    code, status, why = _status(tmp_path, capsys, {"pyproject.toml": PYPROJECT, "pkg/__init__.py": ""}, "pkg/other.py", 'generated = "ignore"\n')
+    assert (code, status, why) == (1, "fail", "pkg/ exists but pkg/other.py does not")
+
+
+@pytest.mark.parametrize("pyproject", [
+    "[tool\nbroken",
+    "tool = 3\n",
+    "[tool]\nscikit-build = 3\nsetuptools_scm = [1]\n",
+    "[tool.scikit-build]\ngenerate = 3\n",
+    "[tool.scikit-build]\ngenerate = [3, 'pkg/_version.py', {path = 3}, {template = 'x'}]\n",
+    "[tool.setuptools_scm]\nversion_file = 3\nwrite_to = ['pkg/_version.py']\n",
+    "[tool.hatch.build.hooks]\nvcs = 'pkg/_version.py'\n",
+    "[tool.hatch.build.hooks.vcs]\nversion-file = ''\n",
+    "[tool.setuptools_scm]\nversion_file = '/abs/_version.py'\n",
+    "[tool.setuptools_scm]\nversion_file = '../_version.py'\n",
+    "",
+    "a = " + "[" * 5000 + "]" * 5000 + "\n",
+])
+def test_a_pyproject_of_the_wrong_shape_declares_nothing(tmp_path, capsys, pyproject):
+    # contract: "A file ... nested too deep, or a table of the wrong shape, declares nothing"
+    assert _status(tmp_path, capsys, {"pyproject.toml": pyproject, "pkg/__init__.py": ""}, "pkg/_version.py")[1:] == (
+        "fail", "pkg/ exists but pkg/_version.py does not")
+    assert generated._pyproject(pyproject) == []
+
+
+def test_only_the_root_pyproject_is_read(tmp_path, capsys):
+    files = {"sub/pyproject.toml": PYPROJECT, "sub/pkg/__init__.py": "", "pkg/__init__.py": ""}
+    assert _status(tmp_path, capsys, files, "pkg/_version.py")[1] == "fail"
+
+
+def test_a_declared_value_found_by_no_search_takes_the_line_of_the_header_or_line_1():
+    inline = '[tool.setuptools_scm]\nversion_file = """pkg/_v.py"""\n'
+    assert [(o.path, o.line) for o in generated._pyproject(inline)] == [("pkg/_v.py", 2)]
+    assert [(o.path, o.line) for o in generated._pyproject("tool = {setuptools_scm = {version_file = 'pkg/_v.py'}}\n")] == [("pkg/_v.py", 1)]
+    other_key = '[tool.setuptools_scm]\nfallback = "pkg/_v.py"\nversion_file = "pkg/_v.py"\n'
+    assert [(o.path, o.line) for o in generated._pyproject(other_key)] == [("pkg/_v.py", 3)]
+    escaped = "# c\n[tool.setuptools_scm]\nversion_file = \"pkg/\\u005fv.py\"\n"
+    assert [(o.path, o.line) for o in generated._pyproject(escaped)] == [("pkg/_v.py", 2)]
