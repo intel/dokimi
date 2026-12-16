@@ -104,6 +104,7 @@ nav:
       - system-requirements.md
       - troubleshooting.md
       - FAQ: faq.md
+      - release-notes.md
       - Skill authors and reviewers: start/skills.md
       - Repository maintainers: start/repositories.md
       - Evaluators and researchers: start/experiments.md
