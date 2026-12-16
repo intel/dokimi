@@ -541,7 +541,7 @@ def test_sensitivity_keeps_the_known_subtotal(tmp_path, monkeypatch, capsys, sav
     usage = iter([UsageRecord(cost_usd=0.02), None])
     monkeypatch.setattr(llm, "llm_call_with_usage", lambda *_args, **_kwargs: ('{"pick": 1}', next(usage)))
     if save_error:
-        def disk_full(*_args):
+        def disk_full(*_args, **_kwargs):
             raise save_error("writer stopped")
         monkeypatch.setattr(skill_sensitivity, "save_result", disk_full)
     queries = tmp_path / "queries.json"
