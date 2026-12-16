@@ -61,6 +61,6 @@ def test_a_value_that_is_not_a_count_reads_as_a_missing_count(tmp_path, scope, k
 
 
 @pytest.mark.parametrize("scope, key, metric", _READS)
-@pytest.mark.parametrize("literal, expected", [("0", 0), ("7", 7), ("7.0", 7), ("123456789012345678901234567890", 123456789012345678901234567890)])
+@pytest.mark.parametrize("literal, expected", [("0", 0), ("7", 7), ("7.0", 7), ("3.5", 3), ("123456789012345678901234567890", 123456789012345678901234567890)])
 def test_a_finite_count_of_0_or_more_is_kept(tmp_path, scope, key, metric, literal, expected):
     assert _metrics(tmp_path, scope, key, literal)[metric] == expected
