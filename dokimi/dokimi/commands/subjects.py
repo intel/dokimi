@@ -539,6 +539,7 @@ def _run_plan(descriptor, args: argparse.Namespace) -> tuple[str, list[str]]:
         _validate_unique_awareness_arm_names(awareness_arm_specs(descriptor), args)
         questions = _questions_for_products(descriptor.suite.products, descriptor.suite.questions)
         _validate_unique_product_output_dirs(descriptor.suite.products)
+        _require_readable_questions(questions)
     except ValueError as exc:
         raise InputError(str(exc)) from exc
     except FileNotFoundError as exc:  # an arm's skill or profile path that is not there: the arm builder names it
@@ -554,6 +555,14 @@ def _questions_for_products(products: tuple[str, ...], questions: tuple[str, ...
     raise ValueError(
         "suite.questions must contain either one shared file or one file per suite.product"
     )
+
+
+def _require_readable_questions(questions: list[str]) -> None:
+    """#1989: each questions file of the suite is read as `arms run` reads it, before a run directory opens."""
+    from dokimi.questions.artifact import load_questions
+
+    for path in dict.fromkeys(questions):
+        load_questions(path, flag="--questions")
 
 
 def _run_own_names() -> set[str]:
