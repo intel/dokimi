@@ -357,7 +357,10 @@ Its subjects are the cards the selector sees, by flag (`SKILL` and
 queries (`--queries`, `--queries-by-skill`), pinned by a digest of their content;
 its grader by `--seed`, `--reps` and `--max-output-tokens`. A routing result is a
 report with no verdict, so the cell of a finished one is `inconclusive`, its detail
-the rates (`lexical recall@1 0.5, model selection rate 0.75`). A result that failed
+what it measured: the rates of `skill routing` (`lexical recall@1 0.5, model selection
+rate 0.75`), the baseline rate and the sentence count of `skill sensitivity`, and the
+field and query counts of `catalog routing` (`2 skills in the field, 2 with queries`),
+whose rates are per skill, in the file. A result that failed
 model calls left `partial` (`failed` for sensitivity) is `infra_error` and exits 1:
 the routing run ends `incomplete` by its cell, the sensitivity run `failed`. Failed
 calls win over a cap that stopped the run too: the cell is `infra_error`, its detail

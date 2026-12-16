@@ -380,3 +380,12 @@ def test_catalog_routings_plan_pins_the_acceptable_picks(work, monkeypatch):
         "perf": [QUERIES[0], {"query": QUERIES[1], "acceptable": ["tbb"]}],
         "tbb": QUERIES[2:] + ["split a range"]}), encoding="utf-8")
     assert fingerprint("b") != plain
+
+
+@pytest.mark.parametrize(("leaf", "detail"), [("skill routing", "lexical recall@1 "),
+                                              ("skill sensitivity", "baseline selection rate "),
+                                              ("catalog routing", "2 skills in the field, 2 with queries")])
+def test_a_finished_cells_detail_says_what_it_measured(work, monkeypatch, leaf, detail):
+    """docs/run-directories.md: the detail of a finished cell, by leaf."""
+    assert _leaf(monkeypatch, leaf, "--out-dir", "out") == 0
+    assert _ended(work / "out")[2]["cells"][0]["detail"].startswith(detail)
