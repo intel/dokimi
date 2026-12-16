@@ -1,0 +1,295 @@
+{
+ "_comment": "Job names exactly as GitHub listed them in real runs of each gate workflow (ci weekly + main push, Intel CI weekly, the latest passing run of the rest, and repo-eval-self from a release-mode gate run, which checks every task), grouped by gate.yml call job; scripts/check_release_gate.py is tested against them. The five `Extra installs` legs are new with the gate, named as GitHub names an include-only matrix leg.",
+ "runs": {
+  "ci": [
+   {
+    "name": "Core lock (guidance-only path)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Fidelity golden (claude-code 2.1.318)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Mutation of changed lines",
+    "conclusion": "skipped"
+   },
+   {
+    "name": "Package install smoke test (py3.11)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Package install smoke test (py3.13)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Static checks (ruff, schema, zizmor, licenses, pre-commit, bandit, secrets, changelog, schema com...",
+    "conclusion": "success"
+   },
+   {
+    "name": "Tests (latest deps, py3.13)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Tests (py3.11)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Tests (py3.12)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Tests (py3.13)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Tests (py3.14)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Tests (seed) (1)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Tests (seed) (2)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Tests (seed) (3)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Tests (seed) (4)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Windows smoke test (py3.13)",
+    "conclusion": "success"
+   },
+   {
+    "name": "mypy",
+    "conclusion": "success"
+   },
+   {
+    "name": "Extra installs (ragas, ragas)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Extra installs (ocr, docling)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Extra installs (mcp, mcp)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Extra installs (embeddings, sentence_transformers)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Extra installs (typed-scorer, laya)",
+    "conclusion": "success"
+   }
+  ],
+  "intel-ci": [
+   {
+    "name": "Platforms and Python versions",
+    "conclusion": "success"
+   },
+   {
+    "name": "Linux Python 3.11",
+    "conclusion": "success"
+   },
+   {
+    "name": "Linux Wheels Python 3.13",
+    "conclusion": "success"
+   },
+   {
+    "name": "Linux Python 3.13",
+    "conclusion": "success"
+   },
+   {
+    "name": "Linux Python 3.14",
+    "conclusion": "success"
+   },
+   {
+    "name": "Linux Python 3.12",
+    "conclusion": "success"
+   },
+   {
+    "name": "Linux Wheels Python 3.14",
+    "conclusion": "success"
+   },
+   {
+    "name": "Linux Wheels Python 3.12",
+    "conclusion": "success"
+   },
+   {
+    "name": "Linux Wheels Python 3.11",
+    "conclusion": "success"
+   },
+   {
+    "name": "Test Linux Python 3.13",
+    "conclusion": "success"
+   },
+   {
+    "name": "Test Linux Wheels Python 3.14",
+    "conclusion": "success"
+   },
+   {
+    "name": "Test Linux Python 3.12",
+    "conclusion": "success"
+   },
+   {
+    "name": "Test Linux Python 3.14",
+    "conclusion": "success"
+   },
+   {
+    "name": "Test Linux Python 3.11",
+    "conclusion": "success"
+   },
+   {
+    "name": "Test Linux Wheels Python 3.13",
+    "conclusion": "success"
+   },
+   {
+    "name": "Test Linux Wheels Python 3.11",
+    "conclusion": "success"
+   },
+   {
+    "name": "Test Linux Wheels Python 3.12",
+    "conclusion": "success"
+   },
+   {
+    "name": "Report a failed scheduled run",
+    "conclusion": "skipped"
+   }
+  ],
+  "conda-forge": [
+   {
+    "name": "conda-forge dependency solve (py3.14)",
+    "conclusion": "success"
+   },
+   {
+    "name": "conda-forge dependency solve (py3.11)",
+    "conclusion": "success"
+   }
+  ],
+  "docs": [
+   {
+    "name": "Build docs (strict)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Deploy to GitHub Pages",
+    "conclusion": "skipped"
+   }
+  ],
+  "codeql": [
+   {
+    "name": "CodeQL (python)",
+    "conclusion": "success"
+   },
+   {
+    "name": "CodeQL (actions)",
+    "conclusion": "success"
+   }
+  ],
+  "pip-audit": [
+   {
+    "name": "pip-audit (locks)",
+    "conclusion": "success"
+   },
+   {
+    "name": "Report a scheduled finding",
+    "conclusion": "skipped"
+   }
+  ],
+  "fuzz": [
+   {
+    "name": "atheris (parsers)",
+    "conclusion": "success"
+   }
+  ],
+  "agent-quality": [
+   {
+    "name": "External catalog smoke test (uxlfoundation/skills)",
+    "conclusion": "success"
+   },
+   {
+    "name": "benchmark",
+    "conclusion": "success"
+   }
+  ],
+  "cli-interface": [
+   {
+    "name": "CLI interface diff",
+    "conclusion": "success"
+   }
+  ],
+  "dependency-review": [
+   {
+    "name": "Dependency review",
+    "conclusion": "success"
+   }
+  ],
+  "repo-eval-self": [
+   {
+    "conclusion": "success",
+    "name": "self / repo validate"
+   },
+   {
+    "conclusion": "success",
+    "name": "self / repo scan"
+   },
+   {
+    "conclusion": "success",
+    "name": "self / repo tasks check (docs-new-page)"
+   },
+   {
+    "conclusion": "success",
+    "name": "self / repo tasks check (feat-codex-profile)"
+   },
+   {
+    "conclusion": "success",
+    "name": "self / repo tasks check (feat-static-metric)"
+   },
+   {
+    "conclusion": "success",
+    "name": "self / repo tasks check (fix-degrade-pre)"
+   },
+   {
+    "conclusion": "success",
+    "name": "self / repo tasks check (fix-docker-reward)"
+   },
+   {
+    "conclusion": "success",
+    "name": "self / repo tasks check (legacy-keys)"
+   },
+   {
+    "conclusion": "success",
+    "name": "self / repo tasks check (rename-cli-flag)"
+   },
+   {
+    "conclusion": "success",
+    "name": "self / repo tasks check (review-clean-diff)"
+   },
+   {
+    "conclusion": "success",
+    "name": "self / repo tasks check (review-pr-conventions)"
+   },
+   {
+    "conclusion": "success",
+    "name": "self / repo tasks check (schema-required-field)"
+   },
+   {
+    "conclusion": "success",
+    "name": "self / repo tasks check (use-repo-scan)"
+   },
+   {
+    "conclusion": "skipped",
+    "name": "self / repo tasks gate"
+   }
+  ]
+ }
+}
