@@ -3112,7 +3112,7 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   (`+0.0002`, `1e-12`), so it keeps its side of 0.
   A row of 2 or more tasks whose every value is 0 or 1 (a gate row at one cell per task and arm) with a changed
   task takes Tango's score interval for a paired proportion with a continuity correction instead
-  (`delta.method` `tango_score`, the interval `mcnemar_test` prints), at 4 places: the inversion covers the true
+  (`delta.method` `tango_score`, the interval `mcnemar_test` prints, here printed as below): the inversion covers the true
   delta in 88.5% of such rows at 8 tasks near a pass rate of 0.9, Tango's in at least 97% from 2 to 30 tasks
   ([#2045](https://github.com/intel/dokimi/issues/2045)). It does not invert p, so it can exclude 0 where p is
   0.05 or more (five tasks up and none down: p 0.0625, the interval [+0.018, +0.898] at 8 tasks); p and Holm still

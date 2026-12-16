@@ -66,8 +66,15 @@ def paired_delta_interval(gained: int, lost: int, n: int, confidence: float = 0.
     samples at 8 to 30 pairs, computed exactly over every outcome (#1588), where a percentile
     bootstrap or a t interval on the ``{-1, 0, +1}`` deltas covers 72.5% when one direction
     never occurs. Like :func:`dokimi.eval.binary_stats.mcnemar_test` it assumes independent pairs.
-    Solved by bisection, so no SciPy.
+    Solved by bisection, so no SciPy. A 4-place end can be 0.0 where the unrounded one is not
+    (:func:`paired_delta_ends`).
     """
+    lo, hi = paired_delta_ends(gained, lost, n, confidence)
+    return round(lo, 4), round(hi, 4)
+
+
+def paired_delta_ends(gained: int, lost: int, n: int, confidence: float = 0.95) -> tuple[float, float]:
+    """The ends of :func:`paired_delta_interval` before rounding, for a caller that rounds them off zero itself."""
     if n < 1 or gained < 0 or lost < 0 or gained + lost > n:
         raise ValueError(
             f"need n >= 1 and 0 <= gained, 0 <= lost, gained + lost <= n: got {gained}, {lost} of {n}"
@@ -84,4 +91,4 @@ def paired_delta_interval(gained: int, lost: int, n: int, confidence: float = 0.
     lo_edge, hi_edge = -1.0 + _DELTA_EDGE, 1.0 - _DELTA_EDGE
     lo = -1.0 if stat(lo_edge) <= z else _root(stat, z, lo_edge, est)  # mutation-ok[take-branch]: -1.0 either way
     hi = 1.0 if stat(hi_edge) >= -z else _root(stat, -z, est, hi_edge)  # mutation-ok[take-branch]: 1.0 either way
-    return round(lo, 4), round(hi, 4)
+    return lo, hi

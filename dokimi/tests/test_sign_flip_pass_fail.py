@@ -21,8 +21,9 @@ from artifact_fixtures import artifact_fixture
 from dokimi.eval import stats
 from dokimi.eval.paired_proportion import paired_delta_interval, pass_fail_counts
 from dokimi.eval.sign_flip import EPS, sign_flip_interval
-from dokimi.repos.compare import compare, format_compare, sign_flip_summary
+from dokimi.repos.compare import _reading_notes, compare, format_compare, sign_flip_summary
 from dokimi.subjects.evidence import build_skill_evidence
+from dokimi.subjects.evidence_check import comparability, protocol_digest
 
 SCORECARD = Path(__file__).parent / "fixtures" / "artifacts" / "subject_scorecard.v2.json"
 
@@ -149,6 +150,35 @@ def test_evidence_of_a_pass_fail_arm_keeps_the_sign_flip_test_and_its_rule():
     # the interval stays tango_score in skill["ci"]; the test, its rule and comparability are the sign-flip test's
     assert (skill["protocol"]["resolved"]["test"], skill.get("verdict_rule", {}).get("test"),
             "verdict without verdict_rule" in skill["non_comparable"]) == ("sign_flip_inversion",) * 2 + (False,)
+    # the interval's method is no disagreement with the test: the only reason left is the fixture's missing judge
+    assert comparability(skill) == ["judged result without judge_model"]
+
+
+def test_a_tango_interval_agrees_only_with_the_sign_flip_test():
+    def reasons(test: str) -> list[str]:
+        resolved = {"test": test}
+        return comparability({"metric_spec": {"judged": False}, "ci": {"method": "tango_score"},
+                              "protocol": {"resolved": resolved, "digest": protocol_digest(resolved)}})
+
+    assert reasons("sign_flip_inversion") == []
+    assert reasons("student_t") == ["ci.method differs from protocol.resolved.test"]
+
+
+def test_a_mostly_tied_binary_row_keeps_a_tango_end_between_0_and_5e_5():
+    # six gained of 100 000: p 0.03125; Tango's lower end is 1.2e-05, which 4 places would print as 0.0
+    treatment, control = [1.0] * 6 + [0.0] * 99_994, [0.0] * 100_000
+    res = stats.paired_test(treatment, control)
+    assert (res["p"], res["ci_method"], res["ci_lo"], res["exact"]["ci_lo"] > 0) == (0.0312, "tango_score", 1.2e-05, True)
+    assert paired_delta_interval(6, 0, 100_000) == (0.0, 0.0001)  # the 4-place interval of McNemar's callers
+    row = sign_flip_summary(_pairs(control, treatment))
+    assert (row["delta"]["lo"], row["interval_p_disagree"]) == (1.2e-05, False)
+    assert _reading_notes([{**row, "measure": "gate", "p_holm": None}], 1) == []
+
+
+@pytest.mark.parametrize("args", [(0, 0, 0), (-1, 0, 5), (0, -1, 5), (3, 3, 5)])
+def test_a_count_outside_the_pairs_is_refused(args):
+    with pytest.raises(ValueError, match="need n >= 1"):
+        paired_delta_interval(*args)
 
 
 def _truth(base: float, effect: float, sd: float = 1.5) -> float:
