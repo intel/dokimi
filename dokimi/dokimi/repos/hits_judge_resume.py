@@ -77,8 +77,9 @@ def _entry(entry: Any) -> Kept:
     pending = entry.get("pending", {})
     if not isinstance(pending, dict) or not all(isinstance(v, list) for v in pending.values()):
         raise ValueError("pending is not an object of lists")
+    # a record that cannot be reused (a hand edit: a hash not a string) is dropped, as its pair is asked again
     return Kept(float(spent), _count(entry, "calls"), _count(entry, "unpriced"),
-                {str(cell): [r for r in records if isinstance(r, dict)] for cell, records in pending.items()})
+                {str(cell): [r for r in records if _reusable(r)] for cell, records in pending.items()})
 
 
 def read_kept(batch_dir: Path, judge: tuple[str, str], capped: bool) -> Kept:

@@ -134,6 +134,21 @@ def test_a_kept_label_outside_the_three_is_asked_again_not_counted(tmp_path, cap
     assert [p["label"] for p in raw["pairs"]] == ["same point", "unrelated"]
 
 
+@pytest.mark.parametrize("sha", [[], {}, None])
+def test_a_kept_record_whose_hash_is_not_a_string_is_dropped_and_the_stop_keeps_its_exit(tmp_path, capsys, sha):
+    out = _stopped_after_three(tmp_path, capsys)
+    state = out / "_eval" / STATE_FILE
+    kept = json.loads(state.read_text())
+    kept["judges"][JUDGE]["pending"][cell_dir(out, RAW).name][0]["prompt_sha256"] = sha  # a hand edit
+    state.write_text(json.dumps(kept))
+    fake = judge()
+    code, doc = _run(capsys, fake, str(out), "--judge", JUDGE, "--max-usd", "1")  # the cap was spent: a stop
+    assert (code, len(fake.requests), doc["data"]["reused"], doc["status"]) == (3, 0, 2, "budget_stopped")
+    fake = judge()
+    code, doc = _run(capsys, fake, str(out), "--judge", JUDGE, "--max-usd", "2.1")
+    assert (code, len(fake.requests), doc["data"]["reused"]) == (0, 2, 2)  # RAW's both pairs asked again
+
+
 def test_another_judge_neither_reuses_the_labels_nor_counts_the_spend(tmp_path, capsys):
     out = _stopped_after_three(tmp_path, capsys)
     fake = judge()
