@@ -359,8 +359,8 @@ GIT_DIRS: set[tuple[str, str]] = {
 
 # Any row added, deleted or swapped changes this count or digest (#1294), so review sees it; a row is added only for a
 # case that a better good value made the contract reach (#1976), never to excuse a new failure.
-ALLOWLIST_ROWS = 33
-ALLOWLIST_DIGEST = "75007c93fe5f"
+ALLOWLIST_ROWS = 23
+ALLOWLIST_DIGEST = "1665ba68fa61"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {

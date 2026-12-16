@@ -171,6 +171,19 @@ def _checker() -> dict[str, str]:
             "package_sha256": "sha256:" + digest.hexdigest()}
 
 
+def _invalidate(out: Path, exc: Exception, input_error: bool) -> None:
+    """Replace an earlier PASS with an error receipt; a failure to do so is reported with the original error."""
+    try:
+        if input_error:
+            _write_error(out, "Input error", str(exc))
+        else:
+            _write_error(out, "Internal error", f"{type(exc).__name__}: {exc}")
+    except OSError as write_exc:
+        if input_error:
+            raise InputError(f"catalog eval: {exc}; cannot invalidate earlier receipts: {write_exc}") from write_exc
+        exc.add_note(f"cannot invalidate earlier receipts: {write_exc}")
+
+
 def cmd_catalog_eval(args: argparse.Namespace) -> None:
     from dokimi.external.catalog_eval import evaluate_catalog, hashed_paths
     from dokimi.external.catalog_git import ignored_paths, source_and_changes
@@ -179,9 +192,10 @@ def cmd_catalog_eval(args: argparse.Namespace) -> None:
 
     supplied_root = Path(args.catalog_root).absolute()
     out = Path(args.out_dir).absolute()
-    output_valid = False
+    output_valid = out_existed = False
     try:
         root, out = _resolve(supplied_root), _resolve(out)
+        out_existed = out.exists()
         _output(root, out)
         output_valid = True
         root = checked_root(supplied_root)
@@ -200,16 +214,9 @@ def cmd_catalog_eval(args: argparse.Namespace) -> None:
         _write(out, report, plan, result)
     except Exception as exc:  # every failure must replace an earlier PASS, then propagate
         input_error = isinstance(exc, (OSError, ValueError))
-        if output_valid:
-            try:
-                if input_error:
-                    _write_error(out, "Input error", str(exc))
-                else:
-                    _write_error(out, "Internal error", f"{type(exc).__name__}: {exc}")
-            except OSError as write_exc:
-                if input_error:
-                    raise InputError(f"catalog eval: {exc}; cannot invalidate earlier receipts: {write_exc}") from write_exc
-                exc.add_note(f"cannot invalidate earlier receipts: {write_exc}")
+        # An out-dir that was not there holds no earlier receipt: refuse (exit 2, quickstart "Exit codes") and make nothing.
+        if output_valid and (out_existed or not input_error):
+            _invalidate(out, exc, input_error)
         if input_error:
             raise InputError(f"catalog eval: {exc}") from exc
         raise

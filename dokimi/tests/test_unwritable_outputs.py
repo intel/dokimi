@@ -110,6 +110,17 @@ def test_content_novelty_retest_refuses_an_unwritable_out_dir_before_it_reads_it
     refused(outcome)
 
 
+def test_content_novelty_retest_refuses_a_dangling_link_for_its_json_report_before_it_reads_its_inputs(monkeypatch, tmp_path):
+    """#2017: `retest.json` that is a link into a missing directory is refused first, as `--out-dir` that cannot take it is."""
+    if not faults.SYMLINKS_WORK:
+        pytest.skip("symlinks cannot be made here")
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "retest.json").symlink_to(tmp_path / "nowhere" / "x")
+    outcome, _ = run_cli(monkeypatch, tmp_path, "content", "novelty", "retest", "--baseline", "no-base",
+                         "--retest", "no-retest", "--out-dir", str(tmp_path / "out"))
+    refused(outcome)
+
+
 @needs_modes
 def test_content_novelty_retest_refuses_a_read_only_report_before_it_writes_the_other_one(monkeypatch, tmp_path):
     """#2017: `retest.md` is written in place, so a read-only one is refused before `retest.json` is written."""
@@ -169,6 +180,16 @@ def test_catalog_novelty_refuses_an_out_dir_it_cannot_make_before_any_paid_call(
     outcome, calls = run_cli(monkeypatch, tmp_path, *catalog_novelty(tmp_path, "--out-dir", bad))
     refused(outcome)
     assert calls == 0
+
+
+@pytest.mark.parametrize("shape", ["not-a-directory", "dangling-link", "unwritable-parent"])
+def test_catalog_novelty_refuses_an_out_dir_it_cannot_make_even_with_the_rows_file_elsewhere(monkeypatch, tmp_path, shaped, shape):
+    """#2019: the `--out-dir` check does not rest on the default `--jsonl` inside it."""
+    bad = shaped(shape)
+    outcome, calls = run_cli(monkeypatch, tmp_path, *catalog_novelty(tmp_path, "--out-dir", bad, "--jsonl", str(tmp_path / "rows.jsonl")))
+    refused(outcome)
+    assert calls == 0
+    assert not (tmp_path / "rows.jsonl").exists()
 
 
 @pytest.mark.parametrize("shape", FILE_SHAPES)
@@ -256,6 +277,16 @@ def test_arms_plugin_delta_refuses_an_unwritable_out_before_it_makes_the_default
     outcome, _ = run_cli(monkeypatch, tmp_path, *plugin_delta(tmp_path, "--out", bad))
     refused(outcome)
     assert not (tmp_path / "results").exists()
+
+
+def test_arms_plugin_delta_refuses_an_unwritable_out_before_it_reads_its_inputs(monkeypatch, tmp_path):
+    """#2019: `--out` is refused before the runs are loaded, so an unreadable run does not hide it."""
+    (tmp_path / "bad").mkdir()
+    argv = plugin_delta(tmp_path, "--out", str(tmp_path / "bad"), "--out-md", "report.md")
+    (tmp_path / "base.json").write_text("not json", encoding="utf-8")
+    outcome, _ = run_cli(monkeypatch, tmp_path, *argv)
+    refused(outcome)
+    assert not (tmp_path / "report.md").exists()
 
 
 def test_arms_plugin_delta_writes_both_reports_into_directories_it_makes(monkeypatch, tmp_path):
@@ -373,4 +404,45 @@ def test_a_paid_leaf_that_stops_at_its_price_writes_no_output_and_makes_no_direc
     assert outcome.code == 0, outcome.err
     assert calls == 0
     assert not (tmp_path / "new").exists()
+
+
+def refused_clean(command: str, param: str, fault: str) -> faults.Result:
+    """The contract harness's run of ``command`` with ``param`` given a bad path of ``fault``: refused, nothing left."""
+    found = next(p for p in faults.path_params()[command] if p.name == param)
+    result = faults.run(command, next(c for c in faults.cases(found) if c.fault == fault))
+    assert result.code == 2, result.err
+    assert "Traceback" not in result.err
+    assert result.calls == 0
+    assert result.left == []
+    return result
+
+
+@pytest.mark.parametrize("fault", ["missing", "not-a-directory", "dangling-link"])
+def test_catalog_eval_refuses_a_bad_catalog_root_without_making_the_out_dir(fault):
+    """#2004: the refusal wrote an error `report.md` into an `--out-dir` it made."""
+    refused_clean("catalog eval", "catalog_root", fault)
+
+
+@pytest.mark.parametrize("fault", ["missing", "directory", "dangling-link", "link-out-of-root", "dotdot", "absolute"])
+def test_repo_hits_judge_refuses_a_bad_labels_file_before_it_makes_the_batch_lock(fault):
+    """#2004: the refusal came after `_eval/lock` was made in the batch."""
+    refused_clean("repo hits judge", "--labels", fault)
+
+
+@pytest.mark.parametrize("fault", ["directory", "unwritable-parent"])
+def test_explore_run_refuses_a_bad_out_md_before_it_writes_the_run(fault):
+    """#2004: the refusal came after `results/explore-runs/explore_runs.json` was written."""
+    if fault == "unwritable-parent" and not faults.MODES_ENFORCED:
+        pytest.skip("running as root: a mode bit refuses nothing")
+    refused_clean("explore run", "--out-md", fault)
+
+
+def test_catalog_eval_with_a_bad_root_still_writes_the_error_receipt_into_an_out_dir_that_exists(monkeypatch, tmp_path):
+    """#2004: an `--out-dir` that exists keeps its error receipt (it replaces an earlier PASS); only one that was
+    not there is left unmade."""
+    out = tmp_path / "out"
+    out.mkdir()
+    outcome, _ = run_cli(monkeypatch, tmp_path, "catalog", "eval", str(tmp_path / "nowhere"), "--out-dir", str(out))
+    assert outcome.code == 2, outcome.err
+    assert "Input error" in (out / "report.md").read_text(encoding="utf-8")
 
