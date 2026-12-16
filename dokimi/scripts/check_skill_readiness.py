@@ -1,0 +1,403 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Check a product skill and its local eval inputs before a paid run.
+
+See docs/features/skills.md#check-a-product-skill-before-paid-evaluation.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import stat
+import sys
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
+from pathlib import Path
+
+import yaml
+from markdown_it import MarkdownIt
+from markdown_it.token import Token
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from dokimi.external.validate import DESCRIPTION_MAX, NAME_MAX, NAME_PATTERN  # noqa: E402 - use the source checkout
+from dokimi.frontmatter import describe_yaml_error, parse_frontmatter_strict  # noqa: E402 - use the source checkout
+from dokimi.runs.bundle import safe_path  # noqa: E402 - use the source checkout
+from dokimi.skills.loader import SKILL_CONTEXT_MAX_CHARS  # noqa: E402 - use the source checkout
+from dokimi.task_formats.imports import import_path  # noqa: E402 - use the source checkout
+from dokimi.task_formats.imports.skill_creator import FORMAT  # noqa: E402 - use the source checkout
+
+_MARKDOWN = MarkdownIt().enable("table")
+_DRAFT = re.compile(
+    r"\{\{\s*skill_name\s*\}\}"
+    r"|^\s*(?:DRAFT|TODO|TBD|TBA|FIXME)(?:\s*[:.]|\s*$)",
+    re.IGNORECASE,
+)
+_PLACEHOLDER = re.compile(
+    r"(?:<[^<>\n]+>|\[fill in\]|YOUR[_ -][A-Z_ -]+|pending|unconfirmed|unknown|[-–—]+)",
+    re.IGNORECASE,
+)
+_DRAFT_SKILL_LINES = {
+    "Replace the draft description and every instruction below with owner-confirmed, source-backed guidance",
+    "Describe the applicable tasks, supported versions, prerequisites, and conditions that require clarification.",
+    "Write the verified steps and the decisions an agent needs to make.",
+    "Explain what evidence to inspect, what recovery steps are supported, and when to stop or ask for help.",
+    "Add only approved source links or bundled references that support the instructions.",
+}
+_SCOPE_FIELDS = (
+    "Product and owner",
+    "Intended users and recurring task",
+    "Observable success and current failure",
+    "Supported versions, environments, and prerequisites",
+    "Out-of-scope work and stop conditions",
+    "Tool, workspace, publishing, and model-provider permissions",
+    "Owner-confirmed scope and date",
+)
+_SOURCE_COLUMNS = (
+    "Source ID", "Owner or authority", "Link or path and section", "Version, commit, or date",
+    "Supported claim", "Allowed use or unresolved conflict",
+)
+_NEED_COLUMNS = (
+    "Need ID and priority", "Task and observable outcome", "Source IDs and skill section", "Scenario and eval ID",
+    "Dev or holdout, plus control if applicable", "Independent success checks", "Gap or result",
+)
+_DEV_TYPES = {"common", "boundary", "negative control"}
+_EVAL_ID = re.compile(r"(?:^|,\s*)(?:eval\s+(?:id\s+)?#?)?(-?[0-9]+)$", re.IGNORECASE)
+
+
+def _regular(path: Path, root: Path) -> None:
+    """Readiness requires the inputs in docs/features/skills.md to be local files."""
+    if not path.resolve(strict=True).is_relative_to(root) or not stat.S_ISREG(path.stat().st_mode):
+        raise ValueError("use a regular file inside the workspace")
+
+
+def _read(path: Path, root: Path) -> str:
+    _regular(path, root)
+    return path.read_text(encoding="utf-8")
+
+
+def _filled(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    text = value.strip().strip("`").strip()
+    return bool(text) and _DRAFT.search(text) is None and _PLACEHOLDER.fullmatch(text) is None
+
+
+def _has_guidance(tokens: list[Token]) -> bool:
+    previous = ""
+    for token in tokens:
+        if token.type in {"inline", "fence", "code_block"} and previous != "heading_open" and token.content.strip():
+            return True
+        previous = token.type
+    return False
+
+
+def _skill_issues(text: str, name: str) -> Iterator[str]:
+    try:
+        meta, body = parse_frontmatter_strict(text)
+    except yaml.YAMLError as exc:
+        yield f"fix frontmatter YAML at {describe_yaml_error(exc)}"
+        return
+    if meta.get("name") != name:
+        yield f"set the frontmatter name to {name!r} to match the skill directory"
+    description = meta.get("description")
+    if not isinstance(description, str) or not _filled(description) or len(description.strip()) > DESCRIPTION_MAX:
+        yield f"provide a finished, nonempty description of at most {DESCRIPTION_MAX} characters"
+    if not _has_guidance(_MARKDOWN.parse(body)):
+        yield "write the product guidance in the skill body"
+    for number, line in enumerate(text.splitlines(), 1):
+        if _DRAFT.search(line) or any(line.strip().startswith(draft) for draft in _DRAFT_SKILL_LINES):
+            yield f"line {number}: replace the draft text with product guidance"
+    if len(body.strip()) > SKILL_CONTEXT_MAX_CHARS:
+        yield f"trim the body to {SKILL_CONTEXT_MAX_CHARS} characters so the skill arm can inject it in full"
+
+
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Keep every field visible for the eval preservation check in docs/features/skills.md."""
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key {key!r}; keep each field only once")
+        result[key] = value
+    return result
+
+
+def _non_json_constant(value: str) -> None:
+    """Reject nonstandard JSON numbers in the documented eval format."""
+    raise ValueError(f"{value} is not valid JSON")
+
+
+def _file_issues(root: Path, values: list[object]) -> Iterator[str]:
+    for index, value in enumerate(values, 1):
+        where = f"files item {index}"
+        if not isinstance(value, str) or not _filled(value) or not safe_path(value):
+            yield f"{where}: use a workspace-relative file path with '/' separators"
+            continue
+        try:
+            _regular(root / value, root)
+        except (OSError, RuntimeError, ValueError) as exc:
+            yield f"{where} ({value!r}): {exc}"
+
+
+def _row_issues(row: dict, root: Path) -> Iterator[str]:
+    for key in ("prompt", "expected_output"):
+        if not _filled(row.get(key)):
+            yield f"{key}: provide nonempty text and replace any draft placeholder"
+    expectations = row.get("expectations")
+    if not isinstance(expectations, list) or not expectations:
+        yield "expectations: provide a nonempty list of independently checkable statements"
+    else:
+        for index, value in enumerate(expectations, 1):
+            if not _filled(value):
+                yield f"expectations item {index}: provide nonempty text and replace any draft placeholder"
+    if "assertions" in row:
+        yield "move assertions into the expectations list so all criteria are explicit in one field"
+    files = row.get("files")
+    if not isinstance(files, list):
+        yield "files: provide a list of workspace-relative paths or []"
+    else:
+        yield from _file_issues(root, files)
+
+
+def _eval_rows(data: object, root: Path, name: str, issues: list[str]) -> dict[int, dict]:
+    if not isinstance(data, dict) or not isinstance(data.get("evals"), list) or not data["evals"]:
+        issues.append("provide a JSON object with a nonempty evals list")
+        return {}
+    if data.get("skill_name") != name:
+        issues.append(f"set skill_name to {name!r} to match the skill directory")
+    rows: dict[int, dict] = {}
+    for index, row in enumerate(data["evals"], 1):
+        if not isinstance(row, dict):
+            issues.append(f"evals row {index}: use a JSON object")
+            continue
+        row_id = row.get("id")
+        where = f"evals row {index}"
+        if type(row_id) is not int:
+            issues.append(f"{where}: add an explicit integer id")
+        elif row_id in rows:
+            issues.append(f"{where}: duplicate id {row_id}; use unique ids")
+        else:
+            rows[row_id] = row
+        issues.extend(f"{where}: {issue}" for issue in _row_issues(row, root))
+    return rows
+
+
+def _eval_import_issues(path: Path, rows: dict[int, dict], name: str) -> Iterator[str]:
+    try:
+        imported = import_path(path, fmt=FORMAT)
+    except ValueError as exc:
+        yield f"Dokimi eval import failed: {exc}"
+        return
+    questions = {item["id"]: item for item in imported.questions}
+    counts = Counter(item["id"] for item in imported.questions)
+    for extra in sorted(counts.keys() - {str(key) for key in rows}):
+        yield f"Dokimi eval import added unexpected id {extra!r}"
+    for row_id, row in rows.items():
+        key = str(row_id)
+        if counts[key] != 1:
+            yield f"eval id {row_id}: Dokimi eval import produced {counts[key]} rows; expected one"
+            continue
+        question = questions[key]
+        criteria = [check.get("criterion") for check in question["grading"]["checks"]]
+        if criteria != [item.strip() for item in row["expectations"]]:
+            yield f"eval id {row_id}: Dokimi eval import changed or dropped expectations"
+        if question["question"] != row["prompt"] or question.get("expected_skill") != name:
+            yield f"eval id {row_id}: Dokimi eval import changed the prompt or skill name"
+
+
+def _check_evals(path: Path, root: Path, name: str) -> tuple[dict[int, dict], list[str]]:
+    try:
+        data = json.loads(_read(path, root), object_pairs_hook=_unique_object, parse_constant=_non_json_constant)
+    except (OSError, RuntimeError, ValueError) as exc:  # deep-ok: RuntimeError includes RecursionError.
+        return {}, [f"cannot read evals.json: {exc}"]
+    issues: list[str] = []
+    rows = _eval_rows(data, root, name, issues)
+    if not issues:
+        issues.extend(_eval_import_issues(path, rows, name))
+    return rows, issues
+
+
+def _sections(text: str) -> dict[str, list[Token]]:
+    sections: dict[str, list[Token]] = {}
+    heading: str | None = ""
+    for token in _MARKDOWN.parse(text):
+        if token.type == "heading_open" and token.level == 0:
+            heading = None
+        elif heading is None:
+            heading = token.content.casefold()
+        else:
+            sections.setdefault(heading, []).append(token)
+    return sections
+
+
+def _scope_issues(tokens: list[Token]) -> Iterator[str]:
+    fields = {}
+    for token in tokens:
+        if token.type == "inline":
+            label, _, value = token.content.partition(":")
+            fields[label.strip(" *`").casefold()] = value
+    for field in _SCOPE_FIELDS:
+        if not _filled(fields.get(field.casefold())):
+            yield f"Scope and confirmation: fill in '{field}'"
+
+
+def _table_rows(tokens: list[Token], columns: tuple[str, ...]) -> Iterator[tuple[int, list[str]]]:
+    matches = False
+    row: list[str] = []
+    stream = iter(tokens)
+    for token in stream:
+        if token.type == "table_open":
+            matches = False
+        if token.type == "tr_open":
+            row = []
+        if token.type == "inline":
+            row.append(token.content.strip().strip("`"))
+        if token.type == "thead_close":
+            matches = [cell.casefold() for cell in row] == [column.casefold() for column in columns]
+        if token.type == "tbody_open" and matches:
+            yield from _table_body(stream)
+
+
+def _table_body(tokens: Iterator[Token]) -> Iterator[tuple[int, list[str]]]:
+    line = 0
+    row: list[str] = []
+    for token in tokens:
+        if token.type == "tbody_close":
+            break
+        if token.type == "tr_open" and token.map is not None:
+            line, row = token.map[0] + 1, []
+        if token.type == "inline":
+            row.append(token.content.strip().strip("`"))
+        if token.type == "tr_close" and any(row):
+            yield line, row
+
+
+def _source_ids(tokens: list[Token], issues: list[str]) -> set[str]:
+    sources: set[str] = set()
+    for line, row in _table_rows(tokens, _SOURCE_COLUMNS):
+        missing = [column for column, cell in zip(_SOURCE_COLUMNS, row, strict=True) if not _filled(cell)]
+        if missing:
+            issues.append(f"line {line}: source record is incomplete. Fill in {', '.join(missing)}")
+        elif row[0] in sources:
+            issues.append(f"line {line}: source ID {row[0]!r} appears more than once")
+        else:
+            sources.add(row[0])
+    if not sources:
+        issues.append("Source register: record a complete source row with authority, locator, version, claim and allowed use")
+    return sources
+
+
+def _case_ref(cell: str) -> int | None:
+    match = _EVAL_ID.search(cell)
+    try:
+        return int(match[1]) if match else None
+    except ValueError:  # Python limits the number of digits converted to an integer.
+        return None
+
+
+def _case_kind(cell: str) -> str | None:
+    label, _, kind = cell.casefold().partition("/")
+    if label.strip() == "dev":
+        kind = kind.strip() or "common"
+        return kind if kind in _DEV_TYPES else None
+    if label.strip() == "holdout" and not kind.strip():
+        return "holdout"
+    return None
+
+
+def _need_row(
+    line: int, row: list[str], sources: set[str], issues: list[str],
+) -> tuple[int | None, str | None]:
+    missing = [column for column, cell in zip(_NEED_COLUMNS[:-1], row[:-1], strict=True) if not _filled(cell)]
+    if missing:
+        issues.append(f"line {line}: need record is incomplete. Fill in {', '.join(missing)}")
+    if not any(re.search(rf"(?<![\w-]){re.escape(source)}(?![\w-])", row[2]) for source in sources):
+        issues.append(f"line {line}: link the need to an ID in the Source register")
+    kind = _case_kind(row[4])
+    eval_id = _case_ref(row[3])
+    if eval_id is None and not (kind == "holdout" and row[3].casefold() == "reserved by reviewer"):
+        example = "'eval 1' or 'Reserved by reviewer'" if kind == "holdout" else "'eval 1'"
+        issues.append(f"line {line}: put an eval id like {example} in the Scenario and eval ID column")
+    if kind is None:
+        issues.append(f"line {line}: use dev, dev / boundary, dev / negative control, or holdout")
+    return eval_id, kind
+
+
+def _coverage_issues(cases: dict[int, str], eval_ids: set[int]) -> Iterator[str]:
+    dev_ids = {key for key, kind in cases.items() if kind != "holdout"}
+    for key in sorted(eval_ids - cases.keys()):
+        yield f"eval id {key} is missing from Needs and evaluation"
+    for key in sorted(dev_ids - eval_ids):
+        yield f"dev eval id {key} is missing from evals.json"
+    for key in sorted((cases.keys() & eval_ids) - dev_ids):
+        yield f"holdout eval id {key} is in evals.json. Keep holdout prompts and keys with the reviewer"
+    for kind in sorted(_DEV_TYPES - {cases[key] for key in dev_ids & eval_ids}):
+        yield f"Needs and evaluation: map a dev case for {kind} coverage to an id in evals.json"
+
+
+def _brief_issues(text: str, eval_ids: set[int]) -> list[str]:
+    sections = _sections(text)
+    issues = list(_scope_issues(sections.get("scope and confirmation", [])))
+    sources = _source_ids(sections.get("source register", []), issues)
+    cases: dict[int, str] = {}
+    for line, row in _table_rows(sections.get("needs and evaluation", []), _NEED_COLUMNS):
+        eval_id, kind = _need_row(line, row, sources, issues)
+        if eval_id is None or kind is None:
+            continue
+        if eval_id in cases and cases[eval_id] != kind:
+            issues.append(f"line {line}: eval id {eval_id} has conflicting case labels")
+        else:
+            cases[eval_id] = kind
+    return [*issues, *_coverage_issues(cases, eval_ids)]
+
+
+def _markdown_issues(path: Path, root: Path, check: Callable[[str], Iterable[str]]) -> Iterator[str]:
+    try:
+        text = _read(path, root)
+    except (OSError, RuntimeError, ValueError) as exc:
+        yield f"cannot read {path.name}: {exc}"
+        return
+    yield from check(text)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Check a product skill workspace before paid evaluation.")
+    parser.add_argument("workspace", type=Path, help="workspace containing skills/, evals.json and brief.md")
+    parser.add_argument("skill", help="skill name under skills/")
+    args = parser.parse_args(argv)
+    if len(args.skill) > NAME_MAX or not NAME_PATTERN.fullmatch(args.skill):
+        parser.error(f"skill must be a lowercase kebab-case name of at most {NAME_MAX} characters")
+    try:
+        root = args.workspace.resolve()
+    except (OSError, RuntimeError, ValueError) as exc:
+        parser.error(f"cannot resolve workspace: {exc}")
+
+    skill_path = root / "skills" / args.skill / "SKILL.md"
+    evals_path = root / "evals.json"
+    brief_path = root / "brief.md"
+    rows, eval_issues = _check_evals(evals_path, root, args.skill)
+    checks = {
+        skill_path: _markdown_issues(skill_path, root, lambda body: _skill_issues(body, args.skill)),
+        evals_path: eval_issues,
+        brief_path: _markdown_issues(brief_path, root, lambda body: _brief_issues(body, set(rows))),
+    }
+    blocked = False
+    for path, issues in checks.items():
+        for issue in issues:
+            print(f"{path.relative_to(root)}: {issue}", file=sys.stderr)
+            blocked = True
+    if any(row.get("files") for row in rows.values()):
+        print("Review eval inputs. Dokimi imports files as metadata. Put required approved input in the prompt.")
+    if blocked:
+        print("Fix the listed blockers and rerun the check.", file=sys.stderr)
+        return 1
+    print(f"No local blockers found for {args.skill}.")
+    print("Review source claims, permissions, case coverage, checks, and leakage before spending.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())  # Exit status follows the readiness contract in docs/features/skills.md.

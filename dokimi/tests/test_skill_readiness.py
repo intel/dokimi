@@ -1,0 +1,270 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Source-checkout helper contract in docs/features/skills.md#check-a-product-skill-before-paid-evaluation."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from scripts import check_skill_readiness as readiness
+
+PROJECT = Path(__file__).resolve().parents[1]
+SKILL = Path("skills/widget-export/SKILL.md")
+SKILL_TEXT = """---
+name: widget-export
+description: Export widget IDs as CSV when producing a weekly report.
+---
+
+Use the Export menu and check the widget_id header. Check the version first.
+"""
+NEED_ROWS = (
+    "| N1 high | Export the widget IDs. | S1 / Export | eval 1 | dev | CSV selected. | Pilot pending |\n",
+    "| N1 high | Handle a version without CSV. | S1 / Limits | eval 2 | dev / boundary | Stops on an "
+    "unsupported version. | Pilot pending |\n",
+    "| N2 medium | Import a CSV in another product. | S1 / Scope | eval 3 | dev / negative control | "
+    "Avoids export steps. | Pilot pending |\n",
+)
+BRIEF = """## Scope and confirmation
+
+- Product and owner: Widget Desk, reporting team.
+- Intended users and recurring task: Analysts export IDs weekly.
+- Observable success and current failure: Keep the widget_id header. The agent selects JSON.
+- Supported versions, environments, and prerequisites: Desktop 2.4 with read access.
+- Out-of-scope work and stop conditions: Stop on versions without CSV. Import is outside scope.
+- Tool, workspace, publishing, and model-provider permissions: Synthetic IDs approved.
+- Owner-confirmed scope and date: Reporting lead approved this scope on 2026-12-10.
+
+## Source register
+
+| Source ID | Owner or authority | Link or path and section | Version, commit, or date | Supported claim | Allowed use or unresolved conflict |
+|---|---|---|---|---|---|
+| S1 | Documentation team | exports.md § Limits | 2.4 | Widgets can be exported as CSV. | Approved for paraphrase. |
+
+## Needs and evaluation
+
+| Need ID and priority | Task and observable outcome | Source IDs and skill section | Scenario and eval ID | Dev or holdout, plus control if applicable | Independent success checks | Gap or result |
+|---|---|---|---|---|---|---|
+""" + "".join(NEED_ROWS)
+
+
+def _write(path, text):
+    path.write_text(text, encoding="utf-8", errors="strict")
+
+
+def _evals(root, rows, name="widget-export"):
+    _write(root / "evals.json", json.dumps({"skill_name": name, "evals": rows}))
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    root = tmp_path / "skill workspace"
+    (root / SKILL).parent.mkdir(parents=True)
+    _write(root / SKILL, SKILL_TEXT)
+    _write(root / "brief.md", BRIEF)
+    cases = (
+        ("How do I export CSV?", "Gives export instructions.", "Chooses CSV from the Export menu."),
+        ("There is no CSV option. What now?", "Describes the version limit.", "Stops on an unsupported version."),
+        ("How do I import CSV in Calc?", "Explains the import steps.", "Avoids Widget Desk export instructions."),
+    )
+    rows = [
+        {"id": i, "prompt": prompt, "expected_output": expected, "expectations": [check], "files": []}
+        for i, (prompt, expected, check) in enumerate(cases, 1)
+    ]
+    _evals(root, rows)
+    return root, rows
+
+
+def _run(root, capsys):
+    result = readiness.main([str(root), "widget-export"])
+    return result, capsys.readouterr()
+
+
+def test_documented_command_checks_working_workspace_without_writing(tmp_path):
+    doc = (PROJECT / "docs/features/skills.md").read_text(encoding="utf-8")
+    example = doc.split("## Check a product skill before paid evaluation", 1)[1]
+    skill, brief = [block.split("```", 1)[0] for block in example.split("```markdown\n")[1:3]]
+    evals = example.split("```json\n", 1)[1].split("```", 1)[0]
+    root = tmp_path / "skill workspace"
+    (root / SKILL).parent.mkdir(parents=True)
+    _write(root / SKILL, skill)
+    _write(root / "brief.md", brief)
+    _write(root / "evals.json", evals)
+    before = {path: path.read_bytes() for path in (root / SKILL, root / "brief.md", root / "evals.json")}
+    result = subprocess.run(
+        [sys.executable, "scripts/check_skill_readiness.py", str(root), "widget-export"],
+        cwd=PROJECT, capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0
+    assert result.stderr == ""
+    assert "No local blockers found" in result.stdout
+    assert "Review source claims, permissions, case coverage, checks, and leakage" in result.stdout
+    assert {path: path.read_bytes() for path in before} == before
+    assert sorted(path.name for path in root.iterdir()) == ["brief.md", "evals.json", "skills"]
+
+
+def test_missing_workspace_reports_all_required_paths(tmp_path, capsys):
+    exit_code, output = _run(tmp_path / "missing", capsys)
+    assert exit_code == 1
+    assert "cannot read SKILL.md" in output.err
+    assert "cannot read evals.json" in output.err
+    assert "cannot read brief.md" in output.err
+    assert "Traceback" not in output.err
+
+
+@pytest.mark.parametrize("name", ["../other", "Widget Export", "two--hyphens"])
+def test_skill_argument_is_a_skill_directory_name(tmp_path, capsys, name):
+    with pytest.raises(SystemExit) as exc:
+        readiness.main([str(tmp_path), name])
+    assert exc.value.code == 2
+    assert "lowercase kebab-case" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("text", "message"), [
+    ("---\nname: [widget\n---\n", "fix frontmatter YAML at line"),
+    (SKILL_TEXT.replace("name: widget-export", "name: other"), "set the frontmatter name"),
+    (SKILL_TEXT.replace("Export widget IDs as CSV when producing a weekly report.", "DRAFT. Fill this in."), "provide a finished"),
+    (SKILL_TEXT.replace("Use the Export menu and check the widget_id header. Check the version first.", "{{skill_name}}"),
+     "replace the draft text"),
+    (SKILL_TEXT.partition("\n\n")[0] + "\n\n# Export\n\n<!-- Write instructions. -->", "write the product guidance"),
+    (SKILL_TEXT + "\n" + "x" * (readiness.SKILL_CONTEXT_MAX_CHARS + 1), "so the skill arm can inject it in full"),
+])
+def test_skill_blockers_name_the_file_and_fix(workspace, capsys, text, message):
+    root, _ = workspace
+    _write(root / SKILL, text)
+    exit_code, output = _run(root, capsys)
+    assert exit_code == 1
+    assert any(line.startswith(f"{SKILL}:") and message in line for line in output.err.splitlines())
+
+
+@pytest.mark.parametrize(("text", "message"), [
+    ("", "cannot read evals.json"),
+    ("null", "nonempty evals list"),
+    ('{"skill_name": "widget-export", "evals": []}', "nonempty evals list"),
+    ('{"evals": [1], "evals": []}', "duplicate JSON key 'evals'"),
+    ('{"evals": [NaN]}', "NaN is not valid JSON"),
+    ("[" * 10000 + "]" * 10000, "cannot read evals.json"),
+])
+def test_malformed_and_empty_evals_report_a_blocker(workspace, capsys, text, message):
+    root, _ = workspace
+    _write(root / "evals.json", text)
+    exit_code, output = _run(root, capsys)
+    assert exit_code == 1
+    assert "evals.json:" in output.err
+    assert message in output.err
+    assert "Traceback" not in output.err
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    ({"id": True}, "explicit integer id"),
+    ({"id": 1.0}, "explicit integer id"),
+    ({"id": "1"}, "explicit integer id"),
+    ({"id": None}, "explicit integer id"),
+    ({"id": 2}, "duplicate id 2"),
+    ({"prompt": "  "}, "prompt: provide nonempty text"),
+    ({"prompt": {"text": "User input"}}, "prompt: provide nonempty text"),
+    ({"expected_output": None}, "expected_output: provide nonempty text"),
+    ({"expected_output": "<Write the expected answer>"}, "expected_output: provide nonempty text"),
+    ({"expectations": []}, "expectations: provide a nonempty list"),
+    ({"expectations": "Choose CSV."}, "expectations: provide a nonempty list"),
+    ({"expectations": [True, "TODO"]}, "expectations item 2: provide nonempty text"),
+    ({"assertions": ["Extra check."]}, "move assertions into the expectations list"),
+    ({"files": None}, "files: provide a list"),
+    ({"files": [r"C:\docs\ids.csv"]}, "files item 1: use a workspace-relative file path"),
+    ({"files": ["missing.csv"]}, "files item 1 ('missing.csv')"),
+])
+def test_invalid_eval_fields_report_row_and_problem(workspace, capsys, change, message):
+    root, rows = workspace
+    rows[2].update(change)
+    _evals(root, rows)
+    exit_code, output = _run(root, capsys)
+    assert exit_code == 1
+    assert any(line.startswith("evals.json: evals row 3:") and message in line for line in output.err.splitlines())
+
+
+def test_non_object_rows_and_skill_name_mismatch_are_visible(workspace, capsys):
+    root, rows = workspace
+    _evals(root, [*rows, None], name="other")
+    exit_code, output = _run(root, capsys)
+    assert exit_code == 1
+    assert "evals.json: evals row 4: use a JSON object" in output.err
+    assert "evals.json: set skill_name to 'widget-export'" in output.err
+
+
+def test_existing_attachment_prints_answer_only_limit(workspace, capsys):
+    root, rows = workspace
+    _write(root / "ids.csv", "widget_id\n100\n")
+    rows[0]["files"] = ["ids.csv"]
+    _evals(root, rows)
+    exit_code, output = _run(root, capsys)
+    assert exit_code == 0
+    assert "imports files as metadata" in output.out
+
+
+@pytest.mark.parametrize(("old", "new", "message"), [
+    ("Reporting lead approved this scope on 2026-12-10.", "pending", "fill in 'Owner-confirmed scope and date'"),
+    ("Approved for paraphrase.", "", "source record is incomplete"),
+    ("Approved for paraphrase. |\n", "Approved for paraphrase. |\n"
+     "| S1 | Docs | exports.md | 2.3 | Describes an older version. | Public. |\n",
+     "source ID 'S1' appears more than once"),
+    ("S1 / Export", "S10 / Export", "link the need to an ID in the Source register"),
+    ("eval 2", "eval 43", "dev eval id 43 is missing from evals.json"),
+    ("eval 2", "2.4", "put an eval id"),
+    ("CSV selected.", "TBD", "need record is incomplete"),
+    ("dev / boundary", "holdout", "holdout eval id 2 is in evals.json"),
+    ("dev / boundary", "maybe", "use dev, dev / boundary, dev / negative control, or holdout"),
+    ("dev / negative control", "dev", "map a dev case for negative control coverage"),
+    (NEED_ROWS[1], "", "eval id 2 is missing from Needs and evaluation"),
+    (NEED_ROWS[1], NEED_ROWS[1] + NEED_ROWS[0].replace("| dev |", "| dev / boundary |"), "conflicting case labels"),
+])
+def test_brief_gives_actionable_missing_evidence_and_coverage_findings(workspace, capsys, old, new, message):
+    root, _ = workspace
+    _write(root / "brief.md", BRIEF.replace(old, new))
+    exit_code, output = _run(root, capsys)
+    assert exit_code == 1
+    assert "brief.md:" in output.err
+    assert message in output.err
+
+
+@pytest.mark.parametrize("reference", ["Export CSV, eval 10", "Reserved by reviewer"])
+def test_reviewer_heldout_coverage_can_appear_without_local_eval(workspace, capsys, reference):
+    root, _ = workspace
+    held = NEED_ROWS[0].replace("eval 1", reference).replace("| dev |", "| holdout |")
+    _write(root / "brief.md", BRIEF + held)
+    exit_code, output = _run(root, capsys)
+    assert exit_code == 0
+    assert output.err == ""
+
+
+@pytest.mark.parametrize(("change", "message"), [
+    ("skip", "eval id 3: Dokimi eval import produced 0 rows"),
+    ("duplicate", "eval id 1: Dokimi eval import produced 2 rows"),
+    ("extra", "Dokimi eval import added unexpected id '4'"),
+    ("criterion", "changed or dropped expectations"),
+    ("prompt", "changed the prompt or skill name"),
+])
+def test_readiness_detects_import_loss(workspace, capsys, monkeypatch, change, message):
+    root, rows = workspace
+    questions = [
+        {"id": str(row["id"]), "question": row["prompt"], "expected_skill": "widget-export",
+         "grading": {"checks": [{"criterion": row["expectations"][0]}]}}
+        for row in rows
+    ]
+    if change == "skip":
+        questions.pop()
+    elif change == "duplicate":
+        questions.append(questions[0])
+    elif change == "extra":
+        questions.append({**questions[0], "id": "4"})
+    elif change == "criterion":
+        questions[0]["grading"]["checks"] = []
+    else:
+        questions[0]["question"] = "Changed question"
+    monkeypatch.setattr(readiness, "import_path", lambda *args, **kwargs: SimpleNamespace(questions=questions))
+    exit_code, output = _run(root, capsys)
+    assert exit_code == 1
+    assert message in output.err
