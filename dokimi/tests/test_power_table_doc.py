@@ -67,7 +67,8 @@ def _simulate(n: int, shift: float) -> tuple[float, float]:
         if result is None or result.get("p") is None:
             continue
         kept += 1
-        rejected += result["p"] < 0.05
+        assert (result["significant"] is True) == (result["p"] < 0.05)
+        rejected += result["significant"] is True
         no_verdict += result["significant"] is None
     return round(100 * rejected / kept, 1), round(100 * no_verdict / kept, 1)
 
