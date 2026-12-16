@@ -1,0 +1,231 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""An output path that cannot be written is refused before any work (#2017, #2016, #2019, #2004).
+
+``docs/quickstart.md`` ("Exit codes") says an output file that cannot be written is a bad invocation:
+exit 2 with ``Error: cannot write ...``, no traceback, no model call and nothing left behind. The shapes
+tested at each parameter are a directory where a file is expected, a file where a directory is expected,
+a link into a missing directory, a parent that cannot be written and a read-only file that is written in place.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from dokimi import cli, llm
+from tests import cli_faults as faults
+from tests.cli_refusal import refusal
+
+needs_modes = pytest.mark.skipif(not faults.MODES_ENFORCED, reason="running as root: a mode bit refuses nothing")
+
+
+def run_cli(monkeypatch, cwd: Path, *argv: str):
+    """``cli.main`` on ``argv`` in ``cwd`` with every model call answered ``{}``: the outcome and the calls made."""
+    adapter = llm.FakeAdapter(respond=lambda _request: "{}")
+    monkeypatch.chdir(cwd)
+    monkeypatch.setattr(sys, "argv", ["dokimi", *argv])
+    with llm.use_adapter(adapter), refusal() as outcome:
+        cli.main()
+    return outcome, len(adapter.requests)
+
+
+def bad_path(root: Path, shape: str) -> str:
+    """A path of ``shape`` under ``root``, built as the contract harness builds it."""
+    target = root / "bad"
+    if shape == "directory":
+        target.mkdir()
+    elif shape == "not-a-directory":
+        target.write_text("x", encoding="utf-8")
+    elif shape == "dangling-link":
+        target.symlink_to(root / "nowhere" / "x")
+    elif shape == "read-only-file":
+        target.write_text("old", encoding="utf-8")
+        target.chmod(0o400)
+    elif shape == "unwritable-parent":
+        target = root / "ro" / "child"
+        target.parent.mkdir()
+        target.parent.chmod(0o500)
+    return str(target)
+
+
+@pytest.fixture
+def shaped(tmp_path):
+    """``shaped(shape)``: a bad path under ``tmp_path``; a parent made unwritable is restored for the cleanup."""
+    def make(shape: str) -> str:
+        if shape in {"unwritable-parent", "read-only-file"} and not faults.MODES_ENFORCED:
+            pytest.skip("running as root: a mode bit refuses nothing")
+        if shape == "dangling-link" and not faults.SYMLINKS_WORK:
+            pytest.skip("symlinks cannot be made here")
+        return bad_path(tmp_path, shape)
+
+    yield make
+    with contextlib.suppress(OSError):
+        (tmp_path / "ro").chmod(0o700)
+
+
+def refused(outcome) -> None:
+    """The refusal of docs/quickstart.md: exit 2, ``Error: cannot write``, no traceback."""
+    assert outcome.code == 2, outcome.err
+    assert "Error: cannot write" in outcome.err
+    assert "Traceback" not in outcome.err
+
+
+FILE_SHAPES = ["directory", "dangling-link", "unwritable-parent"]
+
+
+@pytest.mark.parametrize("shape", FILE_SHAPES + ["read-only-file"])
+def test_content_novelty_view_refuses_an_unwritable_out_before_it_reads_its_inputs(monkeypatch, tmp_path, shaped, shape):
+    """#2017: `--out` is checked first, so inputs that do not exist cannot be what the refusal names."""
+    bad = shaped(shape)
+    outcome, calls = run_cli(monkeypatch, tmp_path, "content", "novelty", "view", "--novelty", "no-novelty.json",
+                             "--atoms", "no-atoms.json", "--out", bad)
+    refused(outcome)
+    assert calls == 0
+    if shape == "read-only-file":
+        assert Path(bad).read_text(encoding="utf-8") == "old"
+
+
+def test_content_novelty_view_writes_into_a_directory_it_makes(monkeypatch, tmp_path):
+    """#2017: a good `--out` in a directory that does not exist yet is still written."""
+    (tmp_path / "n.json").write_text(faults._NOVELTY, encoding="utf-8")
+    (tmp_path / "a.json").write_text(faults._ATOMS, encoding="utf-8")
+    outcome, _ = run_cli(monkeypatch, tmp_path, "content", "novelty", "view", "--novelty", "n.json", "--atoms", "a.json",
+                         "--out", "new/dir/view.md")
+    assert outcome.code == 0, outcome.err
+    assert (tmp_path / "new" / "dir" / "view.md").is_file()
+
+
+@pytest.mark.parametrize("shape", ["dangling-link", "unwritable-parent"])
+def test_content_novelty_retest_refuses_an_unwritable_out_dir_before_it_reads_its_inputs(monkeypatch, tmp_path, shaped, shape):
+    """#2017: the run directories are not read when `--out-dir` cannot take the report."""
+    bad = shaped(shape)
+    outcome, _ = run_cli(monkeypatch, tmp_path, "content", "novelty", "retest", "--baseline", "no-base",
+                         "--retest", "no-retest", "--out-dir", bad)
+    refused(outcome)
+
+
+@needs_modes
+def test_content_novelty_retest_refuses_a_read_only_report_before_it_writes_the_other_one(monkeypatch, tmp_path):
+    """#2017: `retest.md` is written in place, so a read-only one is refused before `retest.json` is written."""
+    out = tmp_path / "out"
+    out.mkdir()
+    report = out / "retest.md"
+    report.write_text("old", encoding="utf-8")
+    report.chmod(0o400)
+    outcome, _ = run_cli(monkeypatch, tmp_path, "content", "novelty", "retest", "--baseline", "no-base",
+                         "--retest", "no-retest", "--out-dir", str(out))
+    refused(outcome)
+    assert report.read_text(encoding="utf-8") == "old"
+    assert not (out / "retest.json").exists()
+
+
+def native_import(tmp_path: Path, **outputs: str) -> list[str]:
+    """`eval native-import` of a good log, with ``--answers-out`` and ``--eval-out`` as given."""
+    log = tmp_path / "log.json"
+    log.write_text(faults.GOOD_CONTENT[("eval native-import", "log")], encoding="utf-8")
+    argv = ["eval", "native-import", str(log)]
+    for flag, value in outputs.items():
+        argv += [f"--{flag.replace('_', '-')}", value]
+    return argv
+
+
+@pytest.mark.parametrize("shape", FILE_SHAPES)
+@pytest.mark.parametrize("flag", ["answers_out", "eval_out"])
+def test_eval_native_import_refuses_an_unwritable_output_before_it_writes_the_other(monkeypatch, tmp_path, shaped, flag, shape):
+    """#2017: a bad `--eval-out` used to fail after `--answers-out` was written; now neither is written."""
+    good = str(tmp_path / "answers.json")
+    bad = shaped(shape)
+    outputs = {"answers_out": bad} if flag == "answers_out" else {"answers_out": good, "eval_out": bad}
+    outcome, _ = run_cli(monkeypatch, tmp_path, *native_import(tmp_path, **outputs))
+    refused(outcome)
+    assert not Path(good).exists()
+
+
+def test_eval_native_import_writes_both_outputs_into_directories_it_makes(monkeypatch, tmp_path):
+    """#2017: good outputs in directories that do not exist yet are still written."""
+    outcome, _ = run_cli(monkeypatch, tmp_path, *native_import(tmp_path, answers_out="a/answers.json", eval_out="b/eval.json"))
+    assert outcome.code == 0, outcome.err
+    assert (tmp_path / "a" / "answers.json").is_file() and (tmp_path / "b" / "eval.json").is_file()
+
+
+def catalog_novelty(tmp_path: Path, *words: str) -> list[str]:
+    """`catalog novelty` of a one-skill root under a cap: ``words`` are its output options."""
+    skill = tmp_path / "root" / "s" / "SKILL.md"
+    skill.parent.mkdir(parents=True, exist_ok=True)
+    skill.write_text("---\nname: s\ndescription: d\n---\nBody\n", encoding="utf-8")
+    return ["catalog", "novelty", str(tmp_path / "root"), "--max-usd", "1", *words]
+
+
+@pytest.mark.parametrize("shape", ["not-a-directory", "dangling-link", "unwritable-parent"])
+def test_catalog_novelty_refuses_an_out_dir_it_cannot_make_before_any_paid_call(monkeypatch, tmp_path, shaped, shape):
+    """#2017: a file or a link into a missing directory under `--out-dir` ended in a traceback."""
+    bad = shaped(shape)
+    outcome, calls = run_cli(monkeypatch, tmp_path, *catalog_novelty(tmp_path, "--out-dir", bad))
+    refused(outcome)
+    assert calls == 0
+
+
+@pytest.mark.parametrize("shape", FILE_SHAPES)
+def test_catalog_novelty_refuses_an_unwritable_summary_out_before_any_paid_call(monkeypatch, tmp_path, shaped, shape):
+    """#2017: a `--summary-out` that could not be written was found after the whole sweep."""
+    bad = shaped(shape)
+    outcome, calls = run_cli(monkeypatch, tmp_path, *catalog_novelty(tmp_path, "--out-dir", str(tmp_path / "out"), "--summary-out", bad))
+    refused(outcome)
+    assert calls == 0
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("argv", [
+    ["content", "novelty", "view", "--novelty", "none.json", "--atoms", "none.json", "--out", "new/view.md"],
+    ["content", "novelty", "retest", "--baseline", "none", "--retest", "none", "--out-dir", "new"],
+    ["eval", "native-import", "none.json", "--answers-out", "new/answers.json", "--eval-out", "other/eval.json"],
+    ["catalog", "novelty", "none", "--max-usd", "1", "--out-dir", "out", "--summary-out", "new/summary.json"],
+], ids=["view", "retest", "native-import", "catalog-novelty"])
+def test_a_refused_input_leaves_no_directory_made_for_the_output_check(monkeypatch, tmp_path, argv):
+    """#2017: the check of an output in a directory that does not exist yet makes none of it, whatever refuses next."""
+    outcome, _ = run_cli(monkeypatch, tmp_path, *argv)
+    assert outcome.code == 2, outcome.err
+    assert "Error: cannot write" not in outcome.err
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_check_artifact_output_removes_the_directories_it_made_unless_asked_to_keep_them(tmp_path):
+    """#2017: `keep_parents=False` makes none of the missing directories, whether the file can be written or not; the
+    default keeps them (`answers generate` writes its checkpoint beside the output), and a refusal removes them."""
+    from dokimi.commands._output import check_artifact_output
+    from dokimi.files import InputError
+
+    check_artifact_output(str(tmp_path / "a" / "b" / "out.json"), keep_parents=False)
+    assert list(tmp_path.iterdir()) == []
+    check_artifact_output(str(tmp_path / "kept" / "out.json"))
+    assert (tmp_path / "kept").is_dir()
+    (tmp_path / "file").write_text("x", encoding="utf-8")
+    (tmp_path / "dir").mkdir()
+    for keep in (True, False):
+        with pytest.raises(InputError, match="cannot write"):
+            check_artifact_output(str(tmp_path / "file" / "b" / "out.json"), keep_parents=keep)
+        with pytest.raises(InputError, match="cannot write"):  # the output's own directory is a file
+            check_artifact_output(str(tmp_path / "file" / "out.json"), keep_parents=keep)
+        with pytest.raises(InputError, match="cannot write"):
+            check_artifact_output(str(tmp_path / "dir"), keep_parents=keep)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["dir", "file", "kept"]
+
+
+def test_check_output_dir_leaves_nothing_behind(tmp_path):
+    """#2017: probing a directory that does not exist yet makes none of it, whether it can be made or not."""
+    from dokimi.commands._output import check_output_dir
+    from dokimi.files import InputError
+
+    check_output_dir(tmp_path / "a" / "b")
+    assert list(tmp_path.iterdir()) == []
+    (tmp_path / "file").write_text("x", encoding="utf-8")
+    with pytest.raises(InputError, match=r"^cannot write --out-dir .*file.b"):
+        check_output_dir(tmp_path / "file" / "b", label="--out-dir")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["file"]
+    assert os.path.isfile(tmp_path / "file")

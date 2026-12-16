@@ -601,6 +601,8 @@ def cmd_novelty_view(args: argparse.Namespace) -> None:
     from dokimi.novelty.attribute import attribute_spans
     from dokimi.novelty.report import render_annotated_html, render_annotated_markdown
 
+    out = Path(args.out) if args.out else Path(f"annotated.{args.format}")
+    check_artifact_output(str(out), replace_read_only=False, keep_parents=False)  # exit 2 before any work; the view is written in place (docs/quickstart.md "Exit codes")
     if args.atom_labels is not None and not args.atom_labels.strip():
         raise InputError("--atom-labels needs a file path")
     if args.atom_labels is not None and not args.atom_verdicts:
@@ -630,7 +632,6 @@ def cmd_novelty_view(args: argparse.Namespace) -> None:
     attributions = attribute_spans(spans, atoms, outcomes=outcomes, categories=categories)
     render = render_annotated_html if args.format == "html" else render_annotated_markdown
     title = f"{artifact['artifact']['ref']} × {artifact['model']}"
-    out = Path(args.out) if args.out else Path(f"annotated.{args.format}")
     write_report_text(out, render(attributions, title=title))
     print(f"OK Saved annotated view: {out}")
     print(colour_note(args.atom_verdicts))

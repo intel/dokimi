@@ -78,8 +78,13 @@ def cmd_eval_reference(args: argparse.Namespace) -> None:
 
 def cmd_eval_native_import(args: argparse.Namespace) -> None:
     from dokimi.artifacts import save_artifact
+    from dokimi.commands._output import check_artifact_output
     from dokimi.task_formats.imports.native_logs import read_log
 
+    # An output that cannot be written is exit 2 before any work (docs/quickstart.md, "Exit codes").
+    for out in (args.answers_out, args.eval_out):
+        if out:
+            check_artifact_output(out, keep_parents=False)
     try:
         run = read_log(Path(args.log))
     except ValueError as e:

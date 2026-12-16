@@ -42,26 +42,15 @@ benchmark preflight | --questions-root | not-a-directory | exit 2 but leaves a .
 benchmark preflight | --questions-root | unreadable | exit 5 with a traceback (PermissionError) before python 3.14; from 3.14 exit 2 but leaves a .cache directory behind
 benchmark preflight | --questions-root | dangling-link | exit 2 but leaves a .cache directory behind
 catalog novelty | root | unreadable | exit 1
-catalog novelty | --out-dir | not-a-directory | exit 5 with a traceback (FileExistsError)
-catalog novelty | --out-dir | unwritable-parent | exit 5 with a traceback (PermissionError)
 catalog novelty | --jsonl | unwritable-parent | exit 2 but leaves the --out-dir directory behind
-catalog novelty | --summary-out | directory | exit 5 with a traceback (IsADirectoryError)
-catalog novelty | --summary-out | unwritable-parent | exit 5 with a traceback (PermissionError)
 catalog provenance | --root | unreadable | python <3.14: exit 5 with a traceback (PermissionError)
 catalog show | --intents | empty | exit 0
-content novelty retest | --out-dir | unwritable-parent | exit 5 with a traceback (PermissionError)
-content novelty view | --out | directory | exit 5 with a traceback (IsADirectoryError)
-content novelty view | --out | unwritable-parent | exit 5 with a traceback (PermissionError)
 eval judge validate | --out | directory | a model call before the refusal
 eval judge validate | --out | unwritable-parent | a model call before the refusal
 eval judge wording | --out | directory | a model call before the refusal
 eval judge wording | --out | unwritable-parent | a model call before the refusal
 eval leak | --lock | missing | exit 3: a lock that is not there is made at first use, so the run is not refused
 eval leak | --lock | dangling-link | exit 3: a lock that is not there is made at first use, so the run is not refused
-eval native-import | --answers-out | directory | exit 5 with a traceback (IsADirectoryError)
-eval native-import | --answers-out | unwritable-parent | exit 5 with a traceback (PermissionError)
-eval native-import | --eval-out | directory | exit 5 with a traceback (IsADirectoryError)
-eval native-import | --eval-out | unwritable-parent | exit 5 with a traceback (PermissionError)
 eval questions analyze | --out | directory | a model call before the refusal
 eval questions analyze | --out | unwritable-parent | a model call before the refusal
 eval questions review | --out | directory | a model call before the refusal
