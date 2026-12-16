@@ -64,7 +64,7 @@ The answer-text-only note under `lossy` describes the import mode. Investigate a
 Ask the owner to approve the data sent, model routes, and budget before the paid run. Use the product label for `--product` and a configured `provider/model` route for `--model`. Choose an independent judge and use its provider and model ID in both commands. Start with a small pilot. For each case, budget for two answers, two general scores and four judge calls per expectation across both arms, plus preflight and retries. These commands have no spending cap. Estimate cost from the provider rates and check actual usage before extending the run.
 
 ```bash
-dokimi arms run --product {{skill_name}} --questions questions.json --arm baseline --arm "skill:./skills/{{skill_name}}" --model openai/gpt-4.1-mini --judge --judge-context baseline --judge-provider anthropic --judge-model claude-sonnet-4-6 --out-dir results/pilot
+dokimi arms run --product "<Product name>" --questions questions.json --arm baseline --arm "skill:./skills/{{skill_name}}" --model openai/gpt-4.1-mini --judge --judge-context baseline --judge-provider anthropic --judge-model claude-sonnet-4-6 --out-dir results/pilot
 
 dokimi eval score reference --answers results/pilot/arms.v1.json --questions questions.json --judge anthropic/claude-sonnet-4-6 --out results/pilot-reference.json
 ```
