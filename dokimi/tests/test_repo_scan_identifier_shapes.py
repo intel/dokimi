@@ -1,16 +1,19 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Code spans of the shapes #1747 and #2075 add to the identifier claims, end to end through ``repo scan``.
+"""Code spans of the shapes #1747, #2075 and #2092 add to the identifier claims, end to end through ``repo scan``.
 
 #1747: a SCREAMING_CASE name or a capital-first word after leading underscores (``_FFT_PRIVATE``, ``_Fft``).
 #2075: an acronym with one word after it (``MKLMemory``), the issue's reproduction.
+#2092: a name with ``*`` wildcards (``time_*``), the issue's reproduction (contract §8, identifier claims).
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+
+import pytest
 
 from repo_eval_fixture import cli_parser
 
@@ -80,3 +83,46 @@ def test_an_acronym_builtin_is_ok_builtin_and_a_plural_acronym_is_no_claim(tmp_p
     agents = "# AGENTS.md\n\n- `IOError` is raised on the `CPUs`, `URLs`, `APIs`, `TODOs`, `PRs`, `DLLs` and `JSONs`.\n"
     files = {"AGENTS.md": agents, ".github/dokimi/scan.toml": 'identifiers = "fail"\n', "pkg/a.py": "x = 1\n"}
     assert _statuses(_run(tmp_path, files, capsys=capsys)[1]) == {"IOError": "ok_builtin"}
+
+
+BENCH = "class TimeFFT:\n    def setup(self):\n        pass\n\n    def {name}(self):\n        pass\n"
+FAIL = {".github/dokimi/scan.toml": 'identifiers = "fail"\n'}
+
+
+def test_a_wildcard_name_is_ok_while_a_word_matches_and_fails_the_baseline_once_none_does(tmp_path, capsys):
+    agents = "# AGENTS.md\n\n- Each `time_*` method of `benchmarks/bench.py` warms up in `setup`.\n"
+    files = {**FAIL, "AGENTS.md": agents, "benchmarks/bench.py": BENCH.format(name="time_fft")}
+    base = tmp_path / "before.json"
+    root = tmp_path / "repo"
+    exit_code, claims = _run(root, files, "--out", str(base), capsys=capsys)
+    assert [(c["line"], c["claim"], c["status"], c["why"]) for c in claims] == [
+        (3, "time_*", "ok", "`time_*` matches `time_fft` in tracked non-doc files")]
+    assert exit_code == 0
+    renamed = {**files, "benchmarks/bench.py": BENCH.format(name="track_fft")}
+    exit_code, claims = _run(root, renamed, "--fail-on", "fail", "--baseline", str(base), capsys=capsys)
+    assert [(c["claim"], c["status"], c["why"]) for c in claims] == [
+        ("time_*", "fail", "`time_*` not found in tracked non-doc files (no word matches it)")]
+    assert exit_code == 1
+
+
+def test_a_wildcard_name_names_the_first_match_in_sorted_order_and_needs_a_character_for_the_star(tmp_path, capsys):
+    files = {**FAIL, "AGENTS.md": "# AGENTS.md\n\n- `time_*` and `*_impl`.\n",
+             "pkg/a.py": "time_zeta = time_beta = 1\n_impl = 2\n"}
+    claims = _run(tmp_path, files, capsys=capsys)[1]
+    assert [(c["claim"], c["status"], c["why"]) for c in claims] == [
+        ("time_*", "ok", "`time_*` matches `time_beta` in tracked non-doc files"),
+        ("*_impl", "fail", "`*_impl` not found in tracked non-doc files (no word matches it)")]
+
+
+@pytest.mark.parametrize(("settings", "test_status"), [(FAIL, "fail"), ({}, "unresolved_identifier")],
+                         ids=["identifiers-fail", "default"])
+def test_a_wildcard_name_no_word_matches_is_demoted_as_a_plain_name_is(tmp_path, capsys, settings, test_status):
+    files = {**settings, "AGENTS.md": "# AGENTS.md\n\n- `test_*` functions and the `NPY_*` macros.\n",
+             "pkg/a.py": "x = 1\n"}
+    assert _statuses(_run(tmp_path, files, capsys=capsys)[1]) == {"test_*": test_status, "NPY_*": "unresolved"}
+
+
+def test_a_star_with_no_name_around_it_or_in_a_path_gives_no_identifier_claim(tmp_path, capsys):
+    agents = "# AGENTS.md\n\n- `*`, `**`, `* x`, `a*`, `time_**x`, `std::*` and `tests/test_*.py`.\n"
+    files = {**FAIL, "AGENTS.md": agents, "pkg/a.py": "x = 1\n"}
+    assert _run(tmp_path, files, capsys=capsys)[1] == []

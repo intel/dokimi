@@ -57,10 +57,59 @@ def identifier_verdict(scan: Scan, name: str, tok: str) -> tuple[str, str]:
 def check_identifier(scan: Scan, file: str, line: int, span: str, ctx: str) -> None:
     """The claim of ``span`` if it is an identifier: ``ok`` when a tracked non-doc file has it, else ``unresolved`` (ALL_CAPS) or ``fail``.
 
-    A call ``name(...)`` is the claim of ``name`` (``call_head``)."""
+    A call ``name(...)`` is the claim of ``name`` (``call_head``). A name with ``*`` wildcards (``time_*``) is a claim on the
+    pattern, ``ok`` when a word of those files matches it."""
     span = call_head(span)
     if is_identifier(span) and span not in CONVENTION_WORDS:
         scan.add(file, line, "identifier", span, *identifier_verdict(scan, span, span.split("::")[-1]), ctx)
+    elif _is_wildcard_name(span):
+        scan.add(file, line, "identifier", span, *_wildcard_verdict(scan, span), ctx)
+
+
+def _is_word_char(ch: str) -> bool:
+    return ch == "_" or ch.isalnum()
+
+
+def _is_wildcard_name(span: str) -> bool:
+    """``span`` is a name with ``*`` wildcards (``time_*``, ``NPY_*``, ``*_impl``): a word character beside each ``*``, no
+    ``**``, and an identifier shape once each ``*`` is ``a`` or each is ``A`` (#2092)."""
+    if "*" not in span or "**" in span:
+        return False
+    pieces = span.split("*")
+    for left, right in zip(pieces, pieces[1:], strict=False):
+        if not (left and _is_word_char(left[-1])) and not (right and _is_word_char(right[0])):
+            return False
+    return is_identifier(span.replace("*", "a")) or is_identifier(span.replace("*", "A"))
+
+
+def _wildcard_match(pieces: list[str], word: str) -> bool:
+    """``word`` matches the pattern split at ``*`` into ``pieces``, each ``*`` standing for one or more characters.
+
+    Each middle piece is found once, from the left, with ``str.find``: the leftmost place is never worse for a
+    ``*``-only pattern, so nothing backtracks, as ``fnmatch``'s regex would."""
+    first, last = pieces[0], pieces[-1]
+    tail = len(word) - len(last)  # where the last piece starts
+    if not word.startswith(first) or not word.endswith(last):
+        return False
+    pos = len(first) + 1
+    for piece in pieces[1:-1]:
+        at = word.find(piece, pos)
+        if at == -1:
+            return False
+        pos = at + len(piece) + 1
+    return pos <= tail
+
+
+def _wildcard_verdict(scan: Scan, pattern: str) -> tuple[str, str]:
+    """(status, why) of a wildcard name: ``ok`` naming the first word in sorted order that matches it, else
+    ``unresolved`` (ALL_CAPS once each ``*`` is ``A``) or ``fail``."""
+    pieces = pattern.split("*")
+    found = min((w for w in scan.words() if _wildcard_match(pieces, w)), default=None)
+    if found is not None:
+        return "ok", f"`{pattern}` matches `{found}` in tracked non-doc files"
+    if _ALLCAPS.match(pattern.replace("*", "A")):
+        return "unresolved", f"`{pattern}` matches no word of the tracked non-doc files; it may be read outside this tree"
+    return "fail", f"`{pattern}` not found in tracked non-doc files (no word matches it)"
 
 
 def check_suffix_pair(scan: Scan, is_dir: Callable[[str], bool], bases: list[str], file: str, line: int, span: str,

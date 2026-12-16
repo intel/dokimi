@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import random
 import re
+from collections.abc import Callable
 from functools import partial
 
 import pytest
@@ -19,6 +20,7 @@ from dokimi.eval.reference_checks import _BOLD_LETTERS, _MATH_LETTERS, _fenced_b
 from dokimi.novelty.symbols import _blank_skipped, _string_end, header_names
 from dokimi.repos.answers import _has_header_tail
 from dokimi.repos.l0.core import _TRAILING_COMMENT, logical_lines
+from dokimi.repos.l0.identifier_claims import _is_wildcard_name, _wildcard_match
 from dokimi.repos.l0.identifiers import is_identifier
 from tests.growth_timing import GROWTH_LIMIT, growth
 
@@ -673,4 +675,75 @@ def test_identifier_check_is_linear(shape) -> None:  # type: ignore[no-untyped-d
 def test_identifier_check_is_linear_when_the_span_is_a_name(shape) -> None:  # type: ignore[no-untyped-def]
     ratio, ident = growth(lambda k: partial(is_identifier, shape(k)), 375)
     assert ident is True
+    assert ratio < GROWTH_LIMIT
+
+
+# --- repos/l0/identifier_claims.py: a name with `*` wildcards (#2092) -----------------------------
+
+
+def _ref_wildcard(pattern: str, word: str) -> bool:
+    """The backtracking regex the scan does not use: each `*` is one or more characters."""
+    return re.fullmatch(".+".join(re.escape(p) for p in pattern.split("*")), word, re.S) is not None
+
+
+_WILDCARD_TABLE = [
+    ("time_*", "time_fft", True),
+    ("time_*", "time_", False),
+    ("time_*", "xtime_fft", False),
+    ("*_impl", "fft_impl", True),
+    ("*_impl", "_impl", False),
+    ("a*b*c", "axbyc", True),
+    ("a*b*c", "abyc", False),
+    ("a*b*c", "axbc", False),
+    ("a*b*c", "abbbc", True),
+    ("ab*ba", "aba", False),
+    ("ab*ba", "abxba", True),
+    ("a*a*a", "aaaaa", True),
+    ("a*a*a", "aaaa", False),
+    ("x*y", "xyxyxy", True),
+]
+
+
+@pytest.mark.parametrize(("pattern", "word", "expected"), _WILDCARD_TABLE)
+def test_wildcard_match_table_matches_the_regex(pattern: str, word: str, expected: bool) -> None:
+    assert _ref_wildcard(pattern, word) is expected
+    assert _wildcard_match(pattern.split("*"), word) is expected
+
+
+def test_wildcard_match_random_words_match_the_regex() -> None:
+    patterns = [p for p in _random_texts(["a", "b", "*", "ab"], 2092, longest=6) if p.count("*")]
+    words = _random_texts(["a", "b", "ab"], 2093, longest=8)
+    pairs = list(zip(patterns, words, strict=False))
+    assert sum(_ref_wildcard(p, w) for p, w in pairs) > len(pairs) // 50
+    assert [(p, w) for p, w in pairs if _wildcard_match(p.split("*"), w) != _ref_wildcard(p, w)] == []
+
+
+@pytest.mark.parametrize(("span", "named"), [
+    ("time_*", True), ("test_*", True), ("NPY_*", True), ("*_impl", True), ("*_x", True), ("PyArray_*", True),
+    ("bench_fft*", True), ("*FftPlan", True),
+    ("*", False), ("**", False), ("time_**", False), ("time_**x", False), ("* x", False), ("a*", False),
+    ("time_* x", False), ("std::*", False), ("time_fft", False), ("", False),
+])
+def test_a_wildcard_name_is_an_identifier_shape_with_a_word_character_beside_each_star(span: str, named: bool) -> None:
+    assert _is_wildcard_name(span) is named
+
+
+def test_wildcard_name_check_is_linear() -> None:
+    ratio, named = growth(lambda k: partial(_is_wildcard_name, "a*" * k + "!"), 250)
+    assert named is False
+    assert ratio < GROWTH_LIMIT
+
+
+@pytest.mark.parametrize(("shape", "expected"), [
+    (lambda k: ("a*" * k + "b*c", "a" * (3 * k) + "c"), False),  # a regex backtracks over each `.+` here
+    (lambda k: ("a*" * k + "b", "a" * (2 * k) + "b"), True),
+    (lambda k: ("a*a*a*a*b", "a" * k + "b"), True),
+    (lambda k: ("a*ab*b", "a" * k + "b"), False),
+], ids=["many-stars-no-match", "many-stars", "long-word", "long-word-no-match"])
+def test_wildcard_match_is_linear(shape: Callable[[int], tuple[str, str]], expected: bool) -> None:
+    def call(k: int) -> partial[bool]:
+        pattern, word = shape(k)
+        return partial(_wildcard_match, pattern.split("*"), word)
+    ratio, matched = growth(call, 250)
+    assert matched is expected
     assert ratio < GROWTH_LIMIT
