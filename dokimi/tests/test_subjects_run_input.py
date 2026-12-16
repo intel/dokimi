@@ -217,3 +217,44 @@ def test_work_exits_2_when_the_task_runs_report_path_is_a_directory(tmp_path, mo
 
     expected = work_dir / "task-runs.md"
     assert capsys.readouterr().err.splitlines()[0].startswith(f"Error: cannot write {expected}: ")
+
+
+def _descriptor(tmp_path: Path, subject: str) -> Path:
+    path = tmp_path / "s.toml"
+    path.write_text(f'[subject]\n{subject}\n\n[suite]\nproducts = ["p"]\nquestions = ["q"]\n', encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(("subject", "ref"), [
+    ('id = "x"\nkind = "skill"\nref = "a"', "Skill path does not exist: a"),
+    ('id = "x"\nkind = "skill"\nref = "empty-dir"', "No SKILL.md found in skill directory: empty-dir"),
+    ('id = "x"\nkind = "profile"\nref = "a.md"', "Agent profile not found: a.md"),
+    ('id = "x"\nkind = "bundle"\nmembers = [{kind = "skill", ref = "a"}]', "Skill path does not exist: a"),
+], ids=["skill-missing", "skill-folder-without-skill-md", "profile-missing", "bundle-member-skill-missing"])
+def test_a_subject_whose_skill_or_profile_is_not_there_exits_2_before_the_run_directory(tmp_path, monkeypatch, subject, ref):
+    """#1975: the arm builder's `FileNotFoundError` is a refusal naming the descriptor and the path, not exit 5."""
+    (tmp_path / "empty-dir").mkdir()
+    descriptor = _descriptor(tmp_path, subject)
+    monkeypatch.chdir(tmp_path)
+    args = build_parser().parse_args(["subjects", "run", str(descriptor), "--out-dir", str(tmp_path / "run")])
+    with refusal() as out:
+        args.func(args)
+
+    assert out.code == 2 and "Traceback" not in out.err
+    assert out.err.splitlines()[0] == f"Error: cannot build the arms of {descriptor}: {ref}"
+    assert not (tmp_path / "run").exists()
+
+
+@pytest.mark.parametrize("ref", ["skills/tidy", "skills/tidy/SKILL.md"], ids=["folder", "SKILL.md-file"])
+def test_a_subject_whose_skill_is_a_folder_or_a_skill_md_file_is_planned(tmp_path, monkeypatch, ref):
+    from dokimi.commands.subjects import _run_plan
+    from dokimi.subjects import load_subject
+
+    skill = tmp_path / "skills" / "tidy" / "SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\nname: tidy\ndescription: Tidy a loop.\n---\nBody\n", encoding="utf-8")
+    descriptor = _descriptor(tmp_path, f'id = "x"\nkind = "skill"\nref = "{ref}"')
+    monkeypatch.chdir(tmp_path)
+    args = build_parser().parse_args(["subjects", "run", str(descriptor)])
+
+    assert _run_plan(load_subject(descriptor), args) == ("baseline", ["q"])

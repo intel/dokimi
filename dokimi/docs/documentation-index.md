@@ -77,7 +77,7 @@ The [feature tree](features/README.md) links to the illustrated feature cards, g
 - [run-directories.md](run-directories.md) — a run's own directory: `run.json`,
   its plan, its result and its artifacts together, and what a stopped run
   (signal, Ctrl-C, spend cap) still leaves: `run.json` says `incomplete`, and a
-  run with a plan has its result. No command writes one yet.
+  run with a plan has its result. It names the commands that write one.
 - [opportunities.md](opportunities.md) — `cli.py report opportunities` ranks stored
   novelty, static repository, catalog evaluation, judge-validity and llms.txt findings
   into one queue of fixes with execution prompts. No LLM call.

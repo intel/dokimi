@@ -309,6 +309,15 @@ def _root_with_mixed_dict_string_golden(tmp_path):
     return ["--questions-root", str(tmp_path / "questions")]
 
 
+def _root_with_a_stale_cache(tmp_path, cached='[{"id": "old", "question": "Cached?"}]'):
+    (tmp_path / "questions").mkdir()
+    (tmp_path / "questions" / "onetbb_golden.json").write_text(json.dumps([{"id": "g1", "question": "How?"}]),
+                                                               encoding="utf-8")
+    (tmp_path / "out" / "questions").mkdir(parents=True)
+    (tmp_path / "out" / "questions" / "onetbb.json").write_text(cached, encoding="utf-8")
+    return ["--questions-root", str(tmp_path / "questions")]
+
+
 @pytest.mark.outcome("pinned-questions-preflight")
 @pytest.mark.parametrize(
     "preflight_args, env, message",
@@ -323,11 +332,13 @@ def _root_with_mixed_dict_string_golden(tmp_path):
         (_root_with_bare_strings_golden, ("OPENAI_API_KEY",), "golden set invalid"),
         (_root_with_null_items_golden, ("OPENAI_API_KEY",), "golden set invalid"),
         (_root_with_mixed_dict_string_golden, ("OPENAI_API_KEY",), "golden set invalid"),
+        (_root_with_a_stale_cache, ("OPENAI_API_KEY",), "differs from the golden set"),
+        (lambda p: _root_with_a_stale_cache(p, "{"), ("OPENAI_API_KEY",), "cached question set invalid"),
     ],
     ids=[
         "no-key", "questions-from-missing", "questions-from-invalid",
         "root-missing", "root-without-golden", "root-golden-invalid", "root-golden-empty",
-        "root-golden-strings", "root-golden-nulls", "root-golden-mixed",
+        "root-golden-strings", "root-golden-nulls", "root-golden-mixed", "root-stale-cache", "root-bad-cache",
     ],
 )
 def test_preflight_fails_before_any_call(monkeypatch, tmp_path, capsys, preflight_args, env, message):
@@ -340,6 +351,15 @@ def test_preflight_fails_before_any_call(monkeypatch, tmp_path, capsys, prefligh
     captured = capsys.readouterr()
     assert message in captured.err
     assert "Preflight OK" not in captured.out
+
+
+@pytest.mark.outcome("pinned-questions-preflight")
+def test_preflight_passes_a_cache_that_is_the_golden_set(monkeypatch, tmp_path, capsys):
+    """The run reuses such a cache (#687), so preflight does not refuse it."""
+    _preflight(monkeypatch, tmp_path, *_root_with_a_stale_cache(
+        tmp_path, json.dumps({"questions": [{"id": "g1", "question": "How?", "source_type": "manual"}]})))
+
+    assert "Preflight OK" in capsys.readouterr().out
 
 
 def _preflight_with_doc_source(monkeypatch, tmp_path, *extra, error=None, credential=True):

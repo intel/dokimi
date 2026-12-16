@@ -957,7 +957,12 @@ every skill that has queries the gold in turn, routed against the whole field. T
 JSON object of skill name to the requests that should select it, each written without the
 skill's own text. A skill named twice in the file is refused. `--out` must name a file: a directory, a
 path under a non-directory, a FIFO or device, a symlink loop (ELOOP, or WinError 1921 on Windows), or a path that refuses a trial write (an existing file opened for append, nothing truncated; a directory given a temporary file as long as the output's own name, so a name over the file system's limit is refused) is refused before any model call (the same
-check is made for a single-artifact `routing --out`); a missing parent directory is created. The output has a confusion
+check is made for a single-artifact `routing --out`); a missing parent directory is created. The file
+`skill routing` and `catalog routing` save is a `routing.v1` artifact (`dokimi/schemas/routing.v1.json`):
+it opens with `schema_version` and the run envelope (`run_id`, `dokimi_version`, `dokimi_commit`), so
+`runs list` finds it; `mode` `all_vs_all` marks this all-skills run. Only a record with `status` `ok`, or an
+all-vs-all one with no `status`, is a finished measurement: `dokimi.artifacts.load_artifact` refuses a
+`partial` one (the cap stopped it, or a failed model call was left out of its rates) or a `no_queries` one. The output has a confusion
 matrix (gold to picked to count, with `(none)` for a query no card shares a word with or, in
 the model arm, an abstention, and `(tie)` for a query on which two or more other cards tie for
 the top lexical score, so no field order decides it), an own rate per skill, and an attractor
@@ -1039,8 +1044,9 @@ JSON; `discordant` keeps the pair counts). For example, 10 distinct queries with
 on none give p = 0.0625, not significant at 0.05, and 6 and 0 give p = 0.03125. A pair is right when
 the pick is the gold; when both runs name the same `acceptable` for it, the gold or one of those names. When
 only one run names alternatives, or the two differ, that pair is scored on the gold alone and the report prints a note, so the
-two runs are never scored on different keys. `--out` writes the same figures as JSON (`mode` `routing_compare`; no schema, as
-for `catalog routing --out`).
+two runs are never scored on different keys. `--out` writes the same figures as JSON (`mode` `routing_compare`; no schema). The two
+inputs are read by `mode` alone: a file `catalog routing` saved before it wrote `routing.v1` (no
+`schema_version`, no envelope) compares as before.
 
 **Cost of `--model` in all-vs-all.** The model arm makes one selector call per query and repeat,
 across every skill in the field: the call count is the number of queries in `queries.json` that have a
@@ -1062,10 +1068,10 @@ cap message and the path of the file (1 for a `permanent_error` stop, and for a 
 `"partial": {"reason": "spend_cap", "calls_done": N, "calls_planned": M, "message": ...}` (`"permanent_error"` for the stop above, `"no_price"` for an unpriced call) at the
 top level (and under the model arm), and no `partial` key when the run finished. The record's
 `status` is then `"partial"` instead of `"ok"` (a single run; an all-vs-all file carries `status`
-only when partial), so a script that checks `status == "ok"` does not take a prefix of the run for
+only when partial, which it also is when a model call failed and the run went on), so a script that checks `status == "ok"` does not take a prefix of the run for
 a finished measurement. The model line says `partial: N of M calls` in place of the query count,
 and warns when fewer than five calls were answered. When `--out` already holds a result that is
-not itself partial, the partial one goes to the first of `<out stem>.partial.json`,
+not itself partial, the partial one (a stop's, or one with a failed model call) goes to the first of `<out stem>.partial.json`,
 `<out stem>.partial2.json`, ... beside it that is free or a partial result it can write (a
 sidecar that is not a regular file, such as a FIFO or a symlink, is skipped without being
 opened or followed; a stem that fits its own sidecar name keeps it (bar the digest-shaped case below), and one too long for a name to
@@ -1100,7 +1106,8 @@ Three properties worth knowing before quoting either:
   underlined by `---`. A skill whose headings give none has no self-derived query: its
   description is not used as one. `queries_source` (`headings`, `none`, or `null` for `--queries`) says what was used.
   A run with no usable query exits non-zero,
-  says why, and still writes the result with `"status": "no_queries"`. Every rate line
+  says why, and still writes the result with `"status": "no_queries"`, unless `--out` already holds
+  a routing result (finished, partial or failed): that one is kept. Every rate line
   prints its `n_queries` (and `triage: self-derived` when it is self-derived), and fewer
   than five scored queries draw a warning.
 
@@ -1199,9 +1206,18 @@ run, so on a two-arm run too `ci95_added` changes (and is null below 5 atoms).
     An injected transport is not given the `draw`, so there the repeat is no new sample.
 
 - **Atom-clustered interval.** The paraphrases of one atom succeed or fail together, so
-  `ci95_added` (and the placebo-gated `ci95`) resamples atoms, not probes
-  (`ci_cluster: "atom"`). A probe-level bootstrap reads three correlated wordings as three
-  data points, so its interval comes out too narrow. A record or scorecard cell without
+  `ci95_added` (and the placebo-gated `ci95`) is a Korn-Graubard (Clopper-Pearson) interval
+  at the atom-clustered effective sample size (`ci_cluster: "atom"`), so the paraphrases of an
+  atom are not counted as independent trials: three correlated wordings read as three would
+  give too narrow an interval. The size is at most the probe count; before Korn-Graubard's
+  degrees-of-freedom factor it is at least the atom count (Kish's size of the atoms weighted by
+  their probes when the counts differ), and the factor, below 1 whenever atoms have more probes
+  than there are atoms, takes it lower: 5 atoms of 3 probes, every probe a miss, give a size of
+  2.98 and `[0.0, 0.7096]`, wider than the `[0.0, 0.5218]` of 5 atoms of one miss. With one probe
+  per atom it is the Clopper-Pearson interval over the atoms, which covers at least 95% at 5 to
+  30 atoms. With several probes per atom the coverage is simulated, not guaranteed: at least
+  94.2% over 72 scenarios, and about 93% for 30 atoms of 3 probes at rate 0.1 with half the atoms
+  all-or-nothing. Without SciPy it is Wilson's at the same size, with no such factor. A record or scorecard cell without
   `ci_cluster` (or with it null) predates this change and its interval is probe-level.
 
 `--context-framing neutral` changes the preamble from "Reference material:" to "Below is a
@@ -1269,7 +1285,7 @@ The retention verdicts of `--cache-dir` are memoized on disk and are not counted
 `replayed_calls`, so a retest must not reuse the baseline's `--cache-dir` either.
 
 A baseline or retest given as a directory is searched for files named `novelty.json`: a run saved
-under another name (for example `analyze --out-json foo.json`) is not read there, and the item
+under another name (for example `analyze --out foo.json`) is not read there, and the item
 shows up as unmatched. A file passed directly is read whatever its name. A directory under it that cannot be listed is an input error (exit 2), not a smaller set of runs. A run with no probed atom
 (`atoms.n_probed` 0) is left out as unscored.
 
@@ -1505,7 +1521,7 @@ with no network that is a pause of a few seconds and a warning. Setting
 paid for. `atoms` writes `<stem>.partial.json` beside the `--out` file (`atoms.json` by default;
 the spans read so far, the rest marked unread), and `probe` does the same beside its `--out`
 file (`probes.json` by default; the answers so far). Both exit 3 (1 for a `permanent_error` stop) with a message naming the file. A partial file is never read as a
-finished one: `probe` and the other atom readers refuse `atoms.partial.json`, and `novelty items`
+finished one: `probe` and the other atom readers refuse `atoms.partial.json`, and `content novelty items`
 refuses a partial probe file. A partial probe file keeps its `runs` and `probes` and holds null for
 the summaries computed over the answers the cap left (`paired`, `arms`, `abstentions`, the reversal and
 confidence blocks, and `judge2`: the second judge shares the cap, so it cannot regrade at all once

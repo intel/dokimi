@@ -22,6 +22,7 @@ from dokimi.commands._output import save_artifact_or_exit
 from dokimi.defaults import (
     DEFAULT_JUDGE_MODEL,
     DEFAULT_JUDGE_PROVIDER,
+    DEFAULT_RETRIEVAL_TOP_K,
 )
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.repos.l0.config import new_failures
@@ -328,3 +329,14 @@ def load_runtime_config() -> dict:
         if config.get(key) is not None and not isinstance(config[key], dict):
             raise InputError(f"'{key}' in {config_path} must be a mapping")
     return config
+
+
+def resolve_top_k(flag: int | None) -> int:
+    """The docs a command asks the doc source for: ``--top-k``, else the config's ``retrieval.top_k``, else
+    ``DEFAULT_RETRIEVAL_TOP_K``. Every command that takes ``--top-k`` resolves it here (#1969)."""
+    if flag is not None:
+        return flag
+    value = (load_runtime_config().get("retrieval") or {}).get("top_k", DEFAULT_RETRIEVAL_TOP_K)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise InputError(f"retrieval.top_k in the config must be a positive integer, got {value!r}")
+    return value

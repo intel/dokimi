@@ -305,8 +305,10 @@ x86_64: atheris has no sdist), which nothing else installs, and pip-audit audits
 from `dokimi/`, and add `--upgrade` to pick up new versions (without it, uv
 keeps the current pins). The main and tools lock headers pass
 `--override=requirements-overrides.txt`, which keeps filelock at 4.2.1 or later
-against litellm's declared cap, and so every install of `requirements.lock.txt`
-passes `--no-deps` (`SECURITY.md` says why). The command's `--exclude-newer=P7D` skips releases
+against the `filelock<4.0` cap of litellm before 1.108.4. Every install of
+`requirements.lock.txt` still passes `--no-deps` until
+[#383](https://github.com/intel/dokimi/issues/383) drops both (`SECURITY.md` says
+why). The command's `--exclude-newer=P7D` skips releases
 less than 7 days old; if a security fix is newer than that, its vulnerability PR
 fails to resolve, so regenerate the lock by hand without the flag. The docs lock
 and the tools locks (`requirements-ci.lock.txt`, `requirements-core.lock.txt`,
@@ -376,8 +378,9 @@ a banned synonym is not a `FLAG_MOVES` tombstone for its leaf and has no reason 
 `tests/data/cli_flags_allowlist.txt`, or a local flag ends in a stem the registry owns
 (`out`, `model`, `judge`, `usd`, `budget`, `token`, `reps`, `json`, `format`, `strict`)
 without one, or a local flag is not lower kebab-case (`--sample_out`, `--sampleOut`)
-without one. The canonical spelling is named in the message. Until the flags
-move onto the registry, `cli_flags.py` is data only: no command reads it.
+without one. The canonical spelling is named in the message. A command adds a flag with
+`cli_flags.add(parser, concept, ...)`, which refuses a spelling that is not canonical for the
+concept, and the CLI answers a `FLAG_MOVES` spelling with the new argv (exit 2).
 
 - **New flag.** Use the canonical spelling of its concept. A new concept needs a row in
   `CONCEPTS`, which reviewers look at.

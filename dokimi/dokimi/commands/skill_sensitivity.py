@@ -114,7 +114,7 @@ def _sensitivity(args: argparse.Namespace, state: dict) -> None:
         "sensitivity": result,
         "cost": roll_up_cost([selector]),
     }
-    out = save_result(payload, out, result)
+    out = save_result(payload, out, result, kind="skill_sensitivity")
     state.update(payload=payload, out=out)
     stop_if_partial(payload, out, lambda: _print_summary(result, payload["cost"]))
     if failed:
