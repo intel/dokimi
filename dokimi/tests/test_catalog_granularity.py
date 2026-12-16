@@ -433,6 +433,21 @@ def test_an_unclosed_fence_with_content_is_a_block_and_one_without_is_none():
     assert g._fenced(["```", "```"]) == ("", [[]])
 
 
+def test_an_unclosed_fence_keeps_its_final_blank_line_as_content():
+    """#1672: a blank last line of an unclosed fence counts toward CODE_MIN_LINES."""
+    lines = ["```", "alpha beta gamma delta", "epsilon zeta eta theta", ""]
+    assert g._fenced(lines) == ("", [["alpha beta gamma delta", "epsilon zeta eta theta", ""]])
+    doc = g._describe(_skill("blank-tail", "Use when x.", "## Sec\n\n" + "\n".join(lines) + "\n"))
+    assert len(doc.code) == 1
+
+
+def test_lines_drops_only_the_empty_rest_after_a_final_line_end():
+    """#1672: `_lines` gives what `str.splitlines` gave: the last line stays when no line end follows it."""
+    assert g._lines("x\ny") == ["x", "y"]
+    assert g._lines("x\ny\n") == ["x", "y"]
+    assert g._lines("x\n\n") == ["x", ""]
+
+
 def test_a_form_feed_or_a_line_separator_ends_no_line_of_a_skill_body():
     """#1672: the body's lines are the ones markdown_blocks counts, so a fence ends where CommonMark ends it."""
     body = "## Sec\n\n```\nalpha\x0c```\nbeta gamma\n```\n\n```\none\u2028two\nthree\n```\n"

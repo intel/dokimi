@@ -274,7 +274,8 @@ def _h2_sections(lines: list[str]) -> list[tuple[str, list[str]]]:
 
 def _fenced(lines: list[str]) -> tuple[str, list[list[str]]]:
     """The prose of ``lines`` (fenced code removed) and the fenced blocks, each a list of its content lines."""
-    fences = markdown_blocks.read("\n".join(lines)).fences
+    # each line ends in a line end, so a final blank line is a line of the text and not the empty rest after it
+    fences = markdown_blocks.read("".join(line + "\n" for line in lines)).fences
     fenced = {k for fence in fences for k in fence.lines}
     prose = [line for k, line in enumerate(lines) if k not in fenced]
     # an unclosed fence runs to the end of its container; one with no content line is no block
