@@ -44,7 +44,9 @@ candidate and record the resulting gap.
 
 ## Keep a brief that another session can resume
 
-Use these headings in `brief.md` and fill them as you work.
+Use these headings in `brief.md` and fill them as you work. You can start with
+the [worked brief](product-skill-example.md#example-briefmd-excerpt) and replace
+its example values. Keep the field labels when editing an existing brief.
 
 - **Scope and confirmation** records the product and owner, intended users and
   recurring task, observable success and failure, supported versions and

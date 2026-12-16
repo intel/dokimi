@@ -20,12 +20,23 @@ grade the result. Model execution is outside the example's scope.
 - Observable success and current failure: the imported questions retain the
   prompt and individual checks. Authors can recognize when the format would
   lose the evidence they need to grade.
-- Supported version and permissions: Dokimi source checkout at `0573ad6e2`,
-  local reads and writes, public contract and synthetic examples cleared for
-  inclusion. Model calls and private evaluation records are outside this scope.
-- Owner-confirmed scope: the scenario owner confirms the recurring import and
-  chart failure during this example interview. The next action is an offline
-  check of the candidate and dev rows.
+- Release blockers, target improvement, and acceptable cost: missing checks or
+  advice that the answer judge receives listed files block release. The initial
+  target is a usable import procedure and accurate advice about grading files.
+  The offline handoff uses no model budget.
+- Supported versions, environments, and prerequisites: Dokimi source checkout
+  at `0573ad6e2`, with a skill-creator input and local Python environment.
+- Out-of-scope work and stop conditions: model calls, private evaluation records
+  and judging edited artifacts. For the latter, recommend an executable task.
+- Tool, workspace, publishing, and model-provider permissions: local reads and
+  writes. Public product behavior and synthetic cases can appear in the brief
+  and candidate. No provider calls in this example.
+- Sensitive inputs and approved substitutes: replace private support records
+  with synthetic requests that preserve the reported failure.
+- Owner-confirmed scope and date: the simulated owner confirms the recurring
+  import and chart failure on 2026-12-15.
+- Current state and next question: the example dev cases are drafted. Next run
+  local candidate and case checks and record the results.
 
 ### Source register
 
@@ -45,14 +56,21 @@ grade the result. Model execution is outside the example's scope.
 
 ### Open decisions
 
-The reviewer needs representative reserved requests that differ from the dev
-incidents. The example's synthetic prompts establish a handoff format only.
+| Need or source ID | Missing or conflicting evidence | Impact and interim limit | Owner and next step |
+|---|---|---|---|
+| N1, N2 | Representative reserved requests that differ from the dev incidents | The synthetic prompts illustrate the handoff | Reviewer selects and retains fresh cases |
 
 ### Run record and handoff
 
-Run the local checks in the intake guide. A reviewer keeps their own holdout
-file until the candidate and comparison settings are frozen. Record any import
-or leakage findings and the next decision in the brief.
+- Candidate revision, Dokimi version, and run commands: check the copied skill
+  with the example's checkout and the local commands in the intake guide.
+- Answer and judge routes, data approval, and budget: offline handoff only.
+- Eval inputs, saved answers, and reference scores: `evals.json` for dev. A
+  reviewer keeps a separate file through the candidate freeze and evaluation.
+- Gains, regressions, controls, failures, and actual cost: record the local
+  import and leak findings before scheduling a comparison.
+- Remaining gaps, next retest, and owner decision: collect representative
+  requests and confirm the evaluation settings before running both arms.
 
 ## Example `skills/dokimi-answer-import/SKILL.md`
 
