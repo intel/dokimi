@@ -20,6 +20,7 @@ watch:
 
 theme:
   name: material
+  custom_dir: scripts/docs/overrides
   features:
     - navigation.sections
     - navigation.top

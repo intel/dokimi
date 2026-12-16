@@ -15,6 +15,7 @@ The Dokimi site publishes its own [llms.txt](https://intel.github.io/dokimi/llms
 The site build copies the Markdown sources for guides and the generated CLI reference.
 A guide at `page/` has a `page.md` copy, and a section backed by `README.md` also has an
 `index.md` copy. Links into the source repository point to GitHub in these copies.
+The HTML pages point to `llms.txt` and to their Markdown alternate where available.
 Browse the rendered site for the API reference.
 
 ```bash
