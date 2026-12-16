@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""CLI contracts for memory usage, ground and probe, documented in docs/memory.md."""
+"""CLI contracts for the memory reports documented in docs/memory.md."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from dokimi import process
+from dokimi.artifacts import schema_errors
 from tests.cli_inprocess import run_main
 
 FIXTURE = Path(__file__).parent / "fixtures" / "artifacts" / "memory_probe.v1.json"
@@ -117,6 +118,78 @@ def test_usage_merges_logs_by_metadata_record_id(store, tmp_path):
     output = _cli("usage", store, second, first)["data"]
     assert (output["logs"], output["sessions"]) == (2, 1)
     assert output["notes"]["router.md"] == {"read_requests": 0, "reads": 0, "injections": 2, "sessions": 1}
+
+
+@pytest.mark.parametrize(("index", "startup"), [
+    (b"", 0),
+    (b"one\ntwo", 7),
+    ("память\n".encode("utf-8"), 13),
+    (b"\xef\xbb\xbf" + b"a\r\n" * 200 + b"extra", 603),
+    (b"a\n" * 199 + b"x" * 26_000 + b"\nmore", 25_600),
+    (b"x" * 25_600, 25_600),
+])
+def test_budget_startup_uses_the_earlier_raw_byte_or_line_limit(store, index, startup):
+    path = store / "MEMORY.md"
+    path.write_bytes(index)
+    doc = _cli("budget", store)
+    assert not schema_errors("cli_output.v1", doc)
+    assert doc["status"] == "complete"
+    assert doc["cost"]["spent_usd"] == 0
+    assert doc["data"] == {
+        "index_present": True, "index_bytes": len(index), "startup_bytes_per_session": startup,
+        "index_bytes_beyond_limit": len(index) - startup,
+        "files": {"MEMORY.md": len(index), "router.md": 25, "archive/idle.md": 14},
+        "observed": None,
+    }
+    assert path.read_bytes() == index
+
+
+def test_budget_with_no_index_and_no_logs_leaves_observed_unmeasured(store):
+    (store / "MEMORY.md").unlink()
+    data = _cli("budget", store)["data"]
+    assert not data["index_present"]
+    assert (data["index_bytes"], data["startup_bytes_per_session"], data["index_bytes_beyond_limit"]) == (0, 0, 0)
+    assert data["observed"] is None
+    assert "MEMORY.md: missing" in _cli("budget", store, json_output=False)
+
+
+def test_budget_uses_current_sizes_for_successful_accesses_and_groups_resumed_logs(store, tmp_path):
+    source = tmp_path / "original"
+    router = source / "router.md"
+    archive = source / "archive" / "idle.md"
+    read = _assistant("read-router", "Read", router, "t1")
+    first = _log(tmp_path / "one.jsonl", read, _result("t1"), _injection(archive),
+                 {**_injection(router), "uuid": "router-injection"},
+                 _assistant("failed", "Read", router, "t2"), _result("t2", failed=True),
+                 _assistant("pending", "Read", router, "t3"), "{")
+    resume = _log(tmp_path / "resume.jsonl", read, _result("t1"))
+    second = _log(tmp_path / "two.jsonl", _assistant("read-index", "Read", source / "MEMORY.md", "t4"),
+                  _result("t4"))
+    inputs = [first, resume, second, *(path for path in store.rglob("*.md"))]
+    before = [path.read_bytes() for path in inputs]
+    report = _cli("budget", store, first, resume, second, first, "--memory-root", source)["data"]
+    assert report == _cli("budget", store, second, resume, first, "--memory-root", source)["data"]
+    assert report["observed"] == {
+        "logs": 3, "sessions": 2, "read_errors": 1, "startup_bytes": 18,
+        "on_demand_full_file_bytes": 73,
+        "on_demand_by_path": {"MEMORY.md": 9, "router.md": 50, "archive/idle.md": 14},
+    }
+    assert "PRIVATE" not in json.dumps(report)
+    text = _cli("budget", store, first, resume, second, "--memory-root", source, json_output=False)
+    assert "On demand: 73 bytes using full file sizes" in text
+    assert "Read errors: 1" in text
+    assert before == [path.read_bytes() for path in inputs]
+
+
+def test_budget_rejects_invalid_snapshot_and_log_paths(store, tmp_path):
+    missing = tmp_path / "missing"
+    assert "cannot read snapshot" in _cli("budget", missing, exit_code=2)["error"]["message"]
+    assert str(missing) in _cli("budget", store, missing, exit_code=2)["error"]["message"]
+    no_logs = _cli("budget", store, "--memory-root", store, exit_code=2)
+    assert "--memory-root requires session logs" in no_logs["error"]["message"]
+    first = _log(tmp_path / "session.jsonl", {})
+    invalid = _cli("budget", store, first, "--memory-root", "relative", exit_code=2)
+    assert "--memory-root must be an absolute path" in invalid["error"]["message"]
 
 
 def test_usage_counts_distinct_paths_in_relevant_memories(store, tmp_path):

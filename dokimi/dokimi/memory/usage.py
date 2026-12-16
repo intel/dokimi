@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Collection
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import TypedDict
@@ -71,13 +72,18 @@ def _counts_as_access(event: Event) -> bool:
 
 
 def report(store: MemoryStore, logs: list[str], source: str | None = None) -> UsageReport:
-    root = _path_spec(source if source is not None else os.path.abspath(store.root))
+    paths = [entry.path for entry in store.entries]
+    if store.index is not None:
+        paths.append(INDEX_NAME)
+    return report_paths(store.root, paths, logs, source)
+
+
+def report_paths(snapshot: Path, relative_paths: Collection[str], logs: list[str], source: str | None) -> UsageReport:
+    """Count the same session signals against an explicit inventory of snapshot paths."""
+    root = _path_spec(source if source is not None else os.path.abspath(snapshot))
     if not root.is_absolute() or ".." in root.parts or "\x00" in str(root):
         raise InputError("--memory-root must be an absolute path without parent traversal")
-    roots = (root,) if source is not None else (root, _path_spec(str(store.root.resolve())))
-    relative_paths = [entry.path for entry in store.entries]
-    if store.index is not None:
-        relative_paths.append(INDEX_NAME)
+    roots = (root,) if source is not None else (root, _path_spec(str(snapshot.resolve())))
     names = {base / name: name for base in roots for name in relative_paths}
     paths = sorted({Path(log).absolute() for log in logs})
     logs_read = [read_session_tree(path, memory_signals=True) for path in paths]

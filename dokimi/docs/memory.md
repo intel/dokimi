@@ -34,6 +34,31 @@ formats without explicit paths are outside the counter.
 `data.observed_paths` lists notes with a confirmed read or injection. Review
 that list when choosing which paths to protect in the next consolidation.
 
+## Measure the memory budget
+
+```bash
+dokimi memory budget before-dream session-a.jsonl session-b.jsonl --memory-root /original/memory --json
+dokimi memory budget after-dream --json
+```
+
+The budget is an offline, read-only size report. `data.files` maps snapshot
+paths to their on-disk byte sizes, including archived Markdown. Startup
+uses only `MEMORY.md`. `startup_bytes_per_session` counts its raw prefix up
+to 200 LF-delimited lines or 25 KiB, whichever comes first. An absent index
+has zero startup bytes. The report gives the full index size and the bytes
+beyond the limit so you can see which part of a reduction affects startup.
+
+With logs, `data.observed.startup_bytes` projects one index load per distinct
+session after merging overlapping logs. `on_demand_full_file_bytes` sums one
+current full-file size for each confirmed read and each recorded injection.
+`on_demand_by_path` gives that estimate per file, including any explicit
+access to the index. Failed or unconfirmed reads do not contribute.
+`read_errors` reports skipped evidence. The log projection uses the current
+snapshot, even when a historical access read a different version or only part
+of a file. These sizes exclude prompt framing and are independent of model
+tokenization. Without logs, `observed` is null. `--memory-root` requires logs.
+Invalid snapshot or log paths exit 2.
+
 ## Check references in memory
 
 ```bash
