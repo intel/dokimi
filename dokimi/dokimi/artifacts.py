@@ -91,6 +91,7 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "visibility_intents": "visibility_intents.v1",
     "visibility_query_families": "visibility_query_families.v1",
     "visibility_review": "visibility_review.v1",
+    "visibility_journey": "visibility_journey.v1",
     "agent_run": "agent_run.v1",
     "eval_controls": "eval_controls.v1",
     "answer_key": "answer_key.v1",
@@ -161,7 +162,7 @@ SUPERSEDED_VERSIONS: dict[str, tuple[str, ...]] = {
 #: the CLI's route table, the report summary and the baselines index: :func:`save_artifact` gives them no envelope (#277, #387).
 INPUT_KINDS: frozenset[str] = frozenset({"questions", "release_check_spec", "repo_ledger", "need_graph",
                                          "cli_routes", "report_summary", "baseline_manifest", "memory_probe",
-                                         "memory_snapshot", "memory_dream"})
+                                         "memory_snapshot", "memory_dream", "visibility_journey"})
 
 #: The envelope keys :func:`save_artifact` writes on a run kind, after ``schema_version``.
 ENVELOPE_KEYS: tuple[str, ...] = ("run_id", "dokimi_version", "dokimi_commit")

@@ -12,7 +12,7 @@ from collections import Counter
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from typing import TYPE_CHECKING, Any, Callable, Iterable
 
 from dokimi import cli_flags, cli_output, visibility
@@ -87,7 +87,8 @@ def import_queries(args: argparse.Namespace) -> None:
     from dokimi.visibility_queries import prepare_queries
 
     try:
-        plan, holdout = prepare_queries(args.requests.read_bytes(), args.product, args.source, args.holdout_percent)
+        plan, holdout = prepare_queries(args.requests.read_bytes(), args.product, args.source, args.holdout_percent,
+                                        split_by_family=args.split_by_family)
         output = args.out_dir.resolve()
         if output.exists():
             raise ValueError('--out-dir must be a new directory')
@@ -277,7 +278,23 @@ def _task_specs(args: argparse.Namespace, task_ids: Iterable[str]) -> tuple[list
     return tasks, addon
 
 
-def _record_verifier_results(output: dict[str, Any]) -> None:
+def _record_journey(row: dict[str, Any]) -> None:
+    try:
+        directory = row.get('output_dir')
+        if not directory:
+            raise ValueError('Harness returned no trial output directory')
+        observation = load_artifact('visibility_journey', Path(directory) / 'visibility-journey.json')
+        row['metrics']['visibility_journey'] = {key: observation[key] for key in ('retrieved', 'used')}
+    except ValueError as exc:
+        message = f'Invalid visibility journey record: {exc}'
+        if row['metrics'].get('timed_out'):
+            row['metrics']['visibility_journey_error'] = message
+        else:
+            row['metrics']['error'] = message
+            row['passed'] = False
+
+
+def _record_verifier_results(output: dict[str, Any], *, journey: bool = False) -> None:
     from dokimi.harnesses.runner import is_errored, summarize_task_results
 
     for row in output['results']:
@@ -291,12 +308,16 @@ def _record_verifier_results(output: dict[str, Any]) -> None:
                     stage = handle.read(32).strip()
                 if stage in {'install', 'import', 'verify', 'complete'}:
                     row['metrics']['visibility_stage'] = stage
+        if journey and not is_errored(row):
+            _record_journey(row)
     output['summary'] = summarize_task_results(output['results'])
 
 
 def _usage_context(bundle: dict[str, Any], links: dict[str, str], addon: str | None,
                    args: argparse.Namespace) -> dict[str, Any]:
     context = dict(product=bundle['product'], **visibility.source_identity(bundle), scenario_tasks=links)
+    if args.journey:
+        context['journey'] = True
     if args.phase:
         context['phase'] = args.phase
     if args.arm:
@@ -306,11 +327,24 @@ def _usage_context(bundle: dict[str, Any], links: dict[str, str], addon: str | N
     return context
 
 
+def _usage_work_root(args: argparse.Namespace) -> Path:
+    root = args.output.parent / f'{args.output.name}.work'
+    if not args.journey:
+        return root
+    if not args.harness.startswith('command:'):
+        raise ValueError('--journey requires a command harness')
+    if args.dry_run:
+        return root
+    root.parent.mkdir(parents=True, exist_ok=True)
+    return Path(mkdtemp(prefix=f'{root.name}-', dir=root.parent))
+
+
 def usage(args: argparse.Namespace) -> None:
     from dokimi.harnesses import PreflightError, TaskSuiteRunner
     from dokimi.harnesses.runner import is_errored
     from dokimi.harnesses.task_identity import shared_task_digest
     from dokimi.report.task_runs_report import render_task_runs_report
+    from dokimi.report.visibility_report import render_usage_journey
 
     cost = cli_output.cost_of()
     try:
@@ -333,15 +367,16 @@ def usage(args: argparse.Namespace) -> None:
                                         if (digest := shared_task_digest(task)) is not None}
         output = TaskSuiteRunner(
             tasks=tasks, harnesses=[args.harness], model=args.model,
-            output_root=args.output.parent / f'{args.output.name}.work',
+            output_root=_usage_work_root(args),
             dry_run=args.dry_run, repeats=args.repeats,
         ).run()
         if not args.dry_run:
             cost = task_run_cost(output, command_template=None)
-            _record_verifier_results(output)
+            _record_verifier_results(output, journey=args.journey)
         output['visibility'] = context
         saved = save_artifact('task_runs', output, args.output)
-        report.write_text(render_task_runs_report(output), encoding='utf-8', errors='replace')
+        report.write_text(render_task_runs_report(output) + render_usage_journey(output),
+                          encoding='utf-8', errors='replace')
     except (OSError, ValueError, PreflightError) as exc:
         error = InputError(str(exc))
         _publish_paid_failure(args, error, cost)
@@ -352,7 +387,10 @@ def usage(args: argparse.Namespace) -> None:
     else:
         _print_usage(args, output, len(links))
     if failed:
-        raise SystemExit(EXIT_FAILURE if args.json else 'One or more task trials failed to produce a verifier verdict')
+        message = 'One or more task trials failed to produce a verifier verdict'
+        if args.journey:
+            message += ' or journey record'
+        raise SystemExit(EXIT_FAILURE if args.json else message)
 
 
 def _print_usage(args: argparse.Namespace, output: dict[str, Any], link_count: int) -> None:
@@ -419,8 +457,10 @@ def review(args: argparse.Namespace) -> None:
     else:
         coverage = summary['coverage']
         coverage_text = 'intent coverage not measured' if coverage is None else f'intent coverage {coverage:.0%}'
+        match = summary['intent_match_coverage']
+        match_text = '' if match is None else f', grounded intent matches {match:.0%}'
         print(f"{summary['question_pass']}/{summary['reviewed']} reviewed questions passed, "
-              f"{coverage_text}. Saved {args.output}")
+              f"{coverage_text}{match_text}. Saved {args.output}")
         if 'disputed_questions' in summary:
             print(f"Judge disagreements on {summary['disputed_questions']} questions "
                   f"and {summary['disputed_usage']} usage drafts")
@@ -459,6 +499,8 @@ def register(sub: argparse._SubParsersAction, positive_int: Callable[[str], int]
     import_parser.add_argument('--product', required=True, help='Product name')
     import_parser.add_argument('--source', required=True, help='Non-sensitive source label for the export')
     import_parser.add_argument('--holdout-percent', type=positive_int, default=30, help='Approximate percentage of intents to hold out')
+    import_parser.add_argument('--split-by-family', action='store_true',
+                               help='Keep each supported family with two or more intents in both splits')
     import_parser.add_argument('--out-dir', required=True, type=Path, help='New directory for both artifacts')
     _leaf(import_parser, 'import-queries', import_queries)
 
@@ -511,6 +553,7 @@ def register(sub: argparse._SubParsersAction, positive_int: Callable[[str], int]
                               help='Record the task environment in reports')
     usage_parser.add_argument('--model', help='Model reference passed to the harness')
     cli_flags.add(usage_parser, 'reps', '--reps', dest='repeats', type=positive_int, default=1, help='Trials per task')
+    usage_parser.add_argument('--journey', action='store_true', help='Record same-trial product retrieval and use from a command harness')
     usage_parser.add_argument('--dry-run', action='store_true', help='Plan task trials without invoking agents')
     cli_flags.add(usage_parser, 'output', '--out', dest='output', required=True, type=Path, help='Task run artifact')
     _leaf(usage_parser, 'usage', usage)
