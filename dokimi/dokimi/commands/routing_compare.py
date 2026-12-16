@@ -22,8 +22,10 @@ def add_routing_compare(catalog_sub) -> None:
     parser = catalog_sub.add_parser(
         "routing-compare",
         help="Compare two saved `catalog routing` runs query by query (sign test, no model call)")
-    parser.add_argument("base", metavar="BASE", help="A result `catalog routing --out` saved")
-    parser.add_argument("other", metavar="OTHER", help="The result to compare with BASE")
+    parser.add_argument("base", metavar="BASE",
+                        help="A result `catalog routing --out` saved, or the run of `catalog routing --out-dir` "
+                             "(its directory, run_id or name)")
+    parser.add_argument("other", metavar="OTHER", help="The result or run to compare with BASE")
     parser.add_argument("--arm", choices=ARMS, default="lexical",
                         help="Which arm's per-query rows to compare (default lexical); model "
                              "needs both runs made with --model")
@@ -35,7 +37,9 @@ def cmd_routing_compare(args: argparse.Namespace) -> None:
     """Compare the two runs, print the summary and, with ``--out``, save it as JSON."""
     from dokimi.novelty.routing import RoutingInputError
     from dokimi.novelty.routing_compare import compare_runs, load_run
+    from dokimi.runs.resolve import resolve
 
+    args.base, args.other = resolve(args.base, "routing", flag="BASE"), resolve(args.other, "routing", flag="OTHER")
     try:
         base, other = load_run(args.base, args.arm), load_run(args.other, args.arm)
         result = compare_runs(base, other, args.arm)
