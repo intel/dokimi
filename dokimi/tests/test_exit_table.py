@@ -101,7 +101,7 @@ def test_the_exit_code_of_a_command_under_a_fault_is_the_one_the_doc_gives(comma
     known = read_baseline().get((command.name, scenario.id))
     where = f"{command.name} under {scenario.id} ({scenario.summary}); last stderr line: {last!r}"
     if scenario.id == "S5":
-        # exit 0 alone is also what an unretried failure gives: the fault must have fired and the retry been served
+        # exit 0 alone is also what an unretried failure gives: the fault must have fired and the faulted request itself been answered on its retry
         assert model.faulted == [(command.target, 1)], f"{where}: the transient fault did not fire on the target prompt"
         assert model.recovered == [(command.target, 2)], f"{where}: the faulted request was never retried and answered"
     if scenario.id in command.saved:  # the report file is the checkpoint that decides exit 3 from exit 1
