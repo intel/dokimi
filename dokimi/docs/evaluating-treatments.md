@@ -382,15 +382,24 @@ model as your judge. Add `--execute --max-usd 1.00` to the same pilot command to
 run it, choosing an amount appropriate for your budget. The script refuses a
 run whose estimate is unknown or over that amount, before any provider call.
 The flag gates the estimate before the run and provider billing can exceed it.
+With `--execute`, the pilot copies `SKILL.md` to a temporary directory. The
+preflight and candidate requests use that copy even if you edit the original
+skill during execution. The plan identifies the source directory and the digest
+of the injected context. The native arms artifact records the temporary path
+used for the candidate. The pilot removes the copy when it exits.
 The output directory must be new and outside the skill directory. Missing or
 invalid skill and question inputs, and questions without answer grading
-checks, are refused before requests are made.
+checks, are refused before requests are made. If a check specifies
+`negate`, its value must be the JSON Boolean `true` or `false`.
 
 Open `pilot.md` in the output directory. It lists the plan and each case's
 baseline and candidate result. **Gained** means a failed expectation passed
 with the skill, **Lost** means a passed expectation failed with it, and
 **Still missing** means both answers failed that expectation. **Kept** means
-both passed. The pilot marks checks on a missing, errored or truncated answer,
+both passed. The Expectation column identifies negated conditions and
+describes the match location and mode. A completed zero-weight check shows
+its individual verdicts and weight even when both aggregate scores are
+**Unscored**. The pilot marks checks on a missing, errored or truncated answer,
 or an errored grade, as **Unmeasured**. Pairs with an unmeasured check or a
 disputed judge verdict are **Unresolved**. The paired answer text and original
 scorer details, including any scores on partial text, are in

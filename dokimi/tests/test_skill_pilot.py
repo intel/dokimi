@@ -12,14 +12,28 @@ import pytest
 
 from dokimi import records
 from dokimi.cli import parse_args
+from dokimi.digest import digest_text
+from dokimi.eval.arm_runner import CONTEXT_PROMPT_PREFIX
 from dokimi.llm import Reply, prompt_text
 from dokimi.llm_cli import CliCallError
 from dokimi.metrics.usage import UsageRecord
 from dokimi.process import Env, run
+from dokimi.skills.loader import load_skill
+from scripts import run_skill_pilot
 from scripts.run_skill_pilot import main
 
 MARKER = "demo_marker()"
 EXECUTE = ["--execute", "--max-usd", "1"]
+
+
+def _import_pilot(tmp_path, demo_skill, source):
+    questions = tmp_path / "questions.json"
+    imported = parse_args(["eval", "import", str(source), "--out", str(questions)])
+    imported.func(imported)
+    dest = tmp_path / "run"
+    argv = ["--skill", str(demo_skill), "--questions", str(questions), "--out-dir", str(dest),
+            "--model", "openai/gpt-4.1-mini", "--judge", "anthropic/claude-sonnet-4-6"]
+    return argv, dest
 
 
 @pytest.fixture
@@ -32,13 +46,30 @@ def pilot(tmp_path, demo_skill):
             for case in ("gain", "loss", "missing", "empty", "disputed", "kept")
         ],
     }), encoding="utf-8")
-    questions = tmp_path / "questions.json"
-    imported = parse_args(["eval", "import", str(source), "--out", str(questions)])
-    imported.func(imported)
-    dest = tmp_path / "run"
-    argv = ["--skill", str(demo_skill), "--questions", str(questions), "--out-dir", str(dest),
-            "--model", "openai/gpt-4.1-mini", "--judge", "anthropic/claude-sonnet-4-6"]
-    return argv, dest
+    return _import_pilot(tmp_path, demo_skill, source)
+
+
+@pytest.fixture
+def promptfoo_pilot(tmp_path, demo_skill, fake_llm):
+    source = tmp_path / "promptfooconfig.json"
+    source.write_text(json.dumps({
+        "prompts": ["What is the answer?"],
+        "providers": ["openai:gpt-4.1-mini"],
+        "tests": [
+            {"assert": [{"type": "contains", "value": "forbidden"}]},
+            {"assert": [{"type": "not-contains", "value": "forbidden"}]},
+            {"assert": [{"type": "not-icontains-all", "value": ["FORBIDDEN", "VALUE"], "weight": 0}]},
+        ],
+    }), encoding="utf-8")
+    fake_llm.respond = lambda request: "candidate answer" if MARKER in prompt_text(request) else "forbidden value"
+    return _import_pilot(tmp_path, demo_skill, source)
+
+
+def _set_first_negate(argv, negate):
+    questions = Path(argv[3])
+    data = json.loads(questions.read_text(encoding="utf-8"))
+    data["questions"][0]["grading"]["checks"][0]["negate"] = negate
+    questions.write_text(json.dumps(data), encoding="utf-8")
 
 
 def _reply(request):
@@ -141,6 +172,85 @@ def test_run_scores_imported_expectations_and_keeps_both_artifacts(pilot, fake_l
     assert len(fake_llm.requests) == 34
 
 
+def test_paid_run_uses_the_skill_revision_it_priced(promptfoo_pilot, fake_llm, demo_skill, monkeypatch, capsys):
+    """The paired pilot guide prices and reports the snapshot used in the answers."""
+    argv, dest = promptfoo_pilot
+    source = demo_skill / "SKILL.md"
+    original = source.read_text(encoding="utf-8").replace("name: demo-skill\n", "")
+    source.write_bytes(("\ufeff" + original.replace("\n", "\r\n")).encode("utf-8"))
+    expected_context = load_skill(demo_skill).as_context()
+    assert main(argv) == 0
+    estimate_label = "Estimated total at local list prices: $"
+    estimate = capsys.readouterr().out.split(estimate_label, 1)[1].splitlines()[0]
+    price_limit = str(float(estimate) + 0.0001)
+    save_questions = run_skill_pilot.save_questions_artifact
+
+    def save_after_skill_edit(data, path):
+        updated = original.replace("---\n", "---\nname: revised-skill\n", 1).replace(MARKER, "revised_marker()")
+        source.write_text(updated + " New instructions." * 500, encoding="utf-8")
+        return save_questions(data, path)
+
+    monkeypatch.setattr(run_skill_pilot, "save_questions_artifact", save_after_skill_edit)
+    assert main([*argv, "--execute", "--max-usd", price_limit]) == 0
+    prompts = [prompt_text(request) for request in fake_llm.requests]
+    expected_prompt = CONTEXT_PROMPT_PREFIX.format(context=expected_context) + "What is the answer?"
+    assert prompts.count(expected_prompt) == 3
+    assert prompts.count("What is the answer?") == 3
+    assert "revised_marker()" in source.read_text(encoding="utf-8")
+    digest = digest_text(expected_context)
+    raw = records.load(dest / "arms" / "arms.v1.json")
+    assert raw.conditions == ("baseline", "skill:demo-skill")
+    assert all(r.answers["skill:demo-skill"].raw["metadata"]["skill_context_sha256"] == digest for r in raw)
+    snapshot = Path(raw.records[0].answers["skill:demo-skill"].raw["metadata"]["skill_path"])
+    assert not snapshot.exists()
+    report = (dest / "pilot.md").read_text(encoding="utf-8")
+    assert estimate_label + estimate in report
+    assert f"Injected skill digest: {digest}" in report
+    assert f"Skill directory: {demo_skill.resolve()}" in report
+    assert main([*argv, "--out-dir", str(dest.with_name("repriced")), "--max-usd", price_limit]) == 2
+    assert "exceeds --max-usd" in capsys.readouterr().err
+    assert len(fake_llm.requests) == 6
+
+
+def test_report_distinguishes_opposite_expectations(promptfoo_pilot):
+    """The paired pilot guide reports the condition graded for each paired result."""
+    argv, dest = promptfoo_pilot
+    _set_first_negate(argv, False)
+    assert main([*argv, *EXECUTE]) == 0
+    report = (dest / "pilot.md").read_text(encoding="utf-8")
+    label = "match any of ['forbidden'] (anywhere, case-sensitive, literal punctuation, preserve whitespace)"
+    assert f"| `{label}` | Pass | Fail | Lost |" in report
+    assert f"| `not ({label})` | Fail | Pass | Gained |" in report
+
+
+def test_zero_weight_check_keeps_its_individual_verdicts(promptfoo_pilot):
+    """The guide reports completed zero-weight checks independently of the aggregate."""
+    argv, dest = promptfoo_pilot
+    assert main([*argv, *EXECUTE]) == 0
+    scored = records.load(dest / "reference-scored.arms.v1.json")
+    zero = next(r for r in scored if r.key == "2")
+    assert zero.scores["baseline"].aggregate is None
+    assert zero.scores["skill:demo-skill"].aggregate is None
+    report = (dest / "pilot.md").read_text(encoding="utf-8")
+    assert "2 gained, 1 lost, 0 still missing, 0 kept, 0 unresolved" in report
+    assert "Recover missing evidence" not in report
+    case = report.split("### Case `2`", maxsplit=1)[1]
+    assert "Baseline — `Unscored`" in case and "Candidate — `Unscored`" in case
+    assert ("| `not (match all of ['FORBIDDEN', 'VALUE'] (anywhere, literal punctuation, preserve whitespace)) "
+            "(weight 0)` | Fail | Pass | Gained |") in case
+
+
+@pytest.mark.parametrize("negate", ["false", None, 0, 1.5, [], {}])
+def test_paid_run_rejects_non_boolean_negate_before_calls(promptfoo_pilot, fake_llm, capsys, negate):
+    """The paired pilot guide requires a Boolean negate when the field is present."""
+    argv, dest = promptfoo_pilot
+    _set_first_negate(argv, negate)
+    assert main([*argv, *EXECUTE]) == 2
+    assert "question '0', check 0: negate must be a Boolean" in capsys.readouterr().err
+    assert not fake_llm.requests
+    assert not dest.exists()
+
+
 def test_truncated_answers_cannot_create_a_gain_or_loss(pilot, fake_llm):
     """The guide calls checks on truncated answers unmeasured."""
     argv, dest = pilot
@@ -192,7 +302,7 @@ def test_errored_grade_does_not_yield_comparisons_from_partial_checks(pilot, fak
     assert grade.raw["checks"][0]["passed"] is False
     report = (dest / "pilot.md").read_text(encoding="utf-8")
     assert "1 gained, 0 lost, 1 still missing, 1 kept, 4 unresolved" in report
-    assert "| `match ['observed behavior']` | Pass | Unmeasured | Unresolved |" in report
+    assert "| `match any of ['observed behavior'] (at the end)` | Pass | Unmeasured | Unresolved |" in report
     assert "test judge failed" in report
     assert "**Recover missing evidence** for `loss`, `empty`" in report
 

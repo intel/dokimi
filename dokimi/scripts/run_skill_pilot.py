@@ -11,6 +11,8 @@ import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from pathlib import Path
+from shutil import copyfile
+from tempfile import TemporaryDirectory
 
 from dokimi import __version__, records
 from dokimi.artifacts import run_id
@@ -35,9 +37,9 @@ from dokimi.llm import ANSWER_PROVIDERS, ATTEMPTS
 from dokimi.llm_cli import backend
 from dokimi.llm_pricing import list_cost_usd
 from dokimi.measure import as_float
-from dokimi.questions.artifact import load_questions, save_questions_artifact
+from dokimi.questions.artifact import QuestionSet, load_questions, save_questions_artifact
 from dokimi.report import fmt
-from dokimi.skills.loader import SKILL_CONTEXT_MAX_CHARS, load_skill
+from dokimi.skills.loader import SKILL_CONTEXT_MAX_CHARS, load_skill, resolve_skill_file
 from dokimi.spend_preview import cap_refusal
 from dokimi.task_formats.imports.common import PROMPT_VERBATIM
 from dokimi.treatments.specs import parse_arm_spec, split_arm_list
@@ -71,13 +73,17 @@ def _require_route(value: str, flag: str, providers: Iterable[str]) -> None:
         raise InputError(f"{flag} must be a supported PROVIDER/MODEL route, got {value!r}")
 
 
-def _inputs(skill_path: Path, output: Path, questions: list[dict]) -> str:
-    if not skill_path.is_dir():
-        raise InputError(f"--skill {skill_path} must be a directory containing SKILL.md")
+def _skill_spec(skill_path: Path) -> str:
     spec = f"skill:{skill_path}"
     parts = parse_arm_spec(spec)
     if split_arm_list(spec) != [spec] or len(parts) != 1 or parts[0].arg != str(skill_path):
         raise InputError(f"--skill {skill_path} contains characters reserved by the arms grammar")
+    return spec
+
+
+def _inputs(skill_path: Path, output: Path, questions: list[dict]) -> None:
+    if not skill_path.is_dir():
+        raise InputError(f"--skill {skill_path} must be a directory containing SKILL.md")
     if output.is_relative_to(skill_path):
         raise InputError("--out-dir must be outside the skill directory")
     if output.exists():
@@ -87,9 +93,12 @@ def _inputs(skill_path: Path, output: Path, questions: list[dict]) -> str:
     grading = grading_by_id(list(questions))
     for q in questions:
         require_question_text(q)
-        if str(q["id"]) not in grading or records.outcome_of(q) != records.ANSWER:
+        block = grading.get(str(q["id"]))
+        if block is None or records.outcome_of(q) != records.ANSWER:
             raise InputError(f"question {q['id']!r} must have answer grading checks from eval import")
-    return spec
+        for index, check in enumerate(block["checks"]):
+            if not isinstance(check.get("negate", False), bool):
+                raise InputError(f"question {q['id']!r}, check {index}: negate must be a Boolean")
 
 
 def _prompt_plan(questions: list[dict], context: str) -> tuple[list[str], list[str]]:
@@ -173,15 +182,38 @@ def _arm_result(rec: records.Record, arm: str) -> tuple[str, records.Score | Non
     if scorer.error:
         return scorer.error, None
     if scorer.aggregate is None:
-        return "Unscored", None
+        return "Unscored", scorer
     verdict = "Pass" if scorer.raw.get("passed") else "Fail"
     return f"{verdict} ({scorer.aggregate:g}/100)", scorer
 
 
+def _match_label(check: dict) -> str:
+    locations = {"any": "anywhere", "begin": "at the start", "end": "at the end", "exact": "whole answer"}
+    options = [locations[check.get("location", "end")]]
+    for field, default, label in (
+        ("ignore_case", True, "case-sensitive"),
+        ("ignore_punctuation", True, "literal punctuation"),
+        ("strip", True, "preserve whitespace"),
+        ("numeric", False, "numeric comparison"),
+    ):
+        if bool(check.get(field, default)) != default:
+            options.append(label)
+    return f"match {check.get('mode', 'any')} of {check_values(check)} ({', '.join(options)})"
+
+
 def _check_label(check: dict) -> str:
-    if check["type"] in JUDGED:
-        return judge_point(check)
-    return f"{check['type']} {check_values(check)}"
+    kind = check["type"]
+    if kind in JUDGED:
+        label = judge_point(check)
+    elif kind == "match":
+        label = _match_label(check)
+    else:
+        label = f"{kind} {check_values(check)}"
+    if check.get("negate"):
+        label = f"not ({label})"
+    if check.get("weight") == 0:
+        label += " (weight 0)"
+    return label
 
 
 def _case_lines(q: dict, rec: records.Record, candidate: str, observations: dict[str, Counter[str]]) -> list[str]:
@@ -278,15 +310,9 @@ def _report(path: Path, source: Path, questions: list[dict], candidate: str, pla
     return report
 
 
-def _run(args: argparse.Namespace) -> int:
-    _require_route(args.model, "--model", ANSWER_PROVIDERS)
-    _require_route(args.judge, "--judge", JUDGE_PROVIDERS)
-    args.skill = args.skill.resolve()
-    args.out_dir = args.out_dir.resolve()
-    question_set = load_questions(args.questions, flag="--questions")
+def _run_pilot(args: argparse.Namespace, question_set: QuestionSet, skill_path: Path, spec: str) -> int:
     questions = question_set.questions
-    spec = _inputs(args.skill, args.out_dir, questions)
-    skill = load_skill(args.skill)
+    skill = load_skill(skill_path)
     context = skill.as_context()
     snapshot = args.out_dir / "questions.json"
     answer_dir = args.out_dir / "arms"
@@ -319,6 +345,26 @@ def _run(args: argparse.Namespace) -> int:
     judge.func(judge)
     print(f"Wrote {_report(args.out_dir, scored, questions, candidate, plan, scores=True)}")
     return 0
+
+
+def _run(args: argparse.Namespace) -> int:
+    _require_route(args.model, "--model", ANSWER_PROVIDERS)
+    _require_route(args.judge, "--judge", JUDGE_PROVIDERS)
+    args.skill = args.skill.resolve()
+    args.out_dir = args.out_dir.resolve()
+    question_set = load_questions(args.questions, flag="--questions")
+    _inputs(args.skill, args.out_dir, question_set.questions)
+    spec = _skill_spec(args.skill)
+    if not args.execute:
+        return _run_pilot(args, question_set, args.skill, spec)
+
+    skill_file = resolve_skill_file(args.skill)
+    with TemporaryDirectory(prefix="dokimi-skill-pilot-") as folder:
+        # The loader uses the directory name when frontmatter omits the skill name.
+        frozen_skill = Path(folder) / args.skill.name
+        frozen_skill.mkdir()
+        copyfile(skill_file, frozen_skill / skill_file.name)
+        return _run_pilot(args, question_set, frozen_skill, _skill_spec(frozen_skill))
 
 
 def main(argv: list[str] | None = None) -> int:
