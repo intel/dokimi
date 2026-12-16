@@ -108,6 +108,9 @@ def test_a_path_pyproject_does_not_declare_stays_a_failure_under_an_existing_dir
     "[tool.scikit-build]\ngenerate = [3, 'pkg/_version.py', {path = 3}, {template = 'x'}]\n",
     "[tool.setuptools_scm]\nversion_file = 3\nwrite_to = ['pkg/_version.py']\n",
     "[tool.hatch.build.hooks]\nvcs = 'pkg/_version.py'\n",
+    "[tool.scikit-build.generate]\npath = 'pkg/_version.py'\n",
+    "[[tool.setuptools_scm]]\nversion_file = 'pkg/_version.py'\n",
+    "[[tool.hatch.build.hooks.vcs]]\nversion-file = 'pkg/_version.py'\n",
     "[tool.hatch.build.hooks.vcs]\nversion-file = ''\n",
     "[tool.setuptools_scm]\nversion_file = '/abs/_version.py'\n",
     "[tool.setuptools_scm]\nversion_file = '../_version.py'\n",
@@ -132,6 +135,8 @@ def test_a_declared_value_found_by_no_search_takes_the_line_of_the_header_or_lin
     assert [(o.path, o.line) for o in generated._pyproject("tool = {setuptools_scm = {version_file = 'pkg/_v.py'}}\n")] == [("pkg/_v.py", 1)]
     other_key = '[tool.setuptools_scm]\nfallback = "pkg/_v.py"\nversion_file = "pkg/_v.py"\n'
     assert [(o.path, o.line) for o in generated._pyproject(other_key)] == [("pkg/_v.py", 3)]
+    before_header = 'version_file = "pkg/_v.py"\n[tool.setuptools_scm]\nversion_file = "pkg/_v.py"\n'
+    assert [(o.path, o.line) for o in generated._pyproject(before_header)] == [("pkg/_v.py", 3)]
     escaped = "# c\n[tool.setuptools_scm]\nversion_file = \"pkg/\\u005fv.py\"\n"
     assert [(o.path, o.line) for o in generated._pyproject(escaped)] == [("pkg/_v.py", 2)]
 
@@ -207,7 +212,27 @@ def test_a_generator_template_and_each_process_argument_give_one_output_each():
     meson = ("g = generator(p, output: ['@BASENAME@.h', '@PLAINNAME@.out', 'fixed.txt'])\n"
              "a = g.process('src/a.in.tpl', ['src/b.tpl'], preserve_path_from: meson.current_source_dir())\nb = g.process('c.tpl')\n")
     assert sorted({o.path for o in generated._meson("sub/meson.build", meson)}) == sorted({
-        "sub/a.in.h", "sub/a.in.tpl.out", "sub/b.h", "sub/b.tpl.out", "sub/c.h", "sub/c.tpl.out", "sub/fixed.txt"})
+        "sub/src/a.in.h", "sub/src/a.in.tpl.out", "sub/src/b.h", "sub/src/b.tpl.out", "sub/src/fixed.txt",
+        "sub/c.h", "sub/c.tpl.out", "sub/fixed.txt"})
+
+
+def test_a_generator_without_preserve_path_from_flattens_the_source_directory():
+    meson = "g = generator(p, output: '@BASENAME@.h')\ng.process('src/a.in.tpl')\n"
+    assert [o.path for o in generated._meson("sub/meson.build", meson)] == ["sub/a.in.h"]
+
+
+@pytest.mark.parametrize("root", ["meson.project_source_root()", "meson.current_build_dir()", "'src'", "root", "meson", ""])
+def test_a_process_call_with_another_preserve_path_from_root_declares_nothing(root):
+    meson = f"g = generator(p, output: '@BASENAME@.h')\ng.process('src/a.tpl', preserve_path_from: {root})\ng.process('b.tpl')\n"
+    assert [o.path for o in generated._meson("meson.build", meson)] == ["b.h"]
+
+
+def test_a_process_call_belongs_to_the_generator_assigned_before_it():
+    meson = ("g = generator(p, output: '@BASENAME@.h')\na = g.process('a.in')\n"
+             "g = generator(p, output: '@BASENAME@.c')\nb = g.process('b.in')\n")
+    assert [(o.path, o.target) for o in generated._meson("meson.build", meson)] == [("a.h", "g"), ("b.c", "g")]
+    assert [o.path for o in generated._meson("meson.build", "g = generator(p, output: '@BASENAME@.h')\ng = 1\ng.process('a.in')\n")] == []
+    assert [o.path for o in generated._meson("meson.build", "g = generator(p, output: '@BASENAME@.h')\nif g == 1\ng.process('a.in')\nendif\n")] == ["a.h"]
 
 
 @pytest.mark.parametrize("meson", [
@@ -217,6 +242,9 @@ def test_a_generator_template_and_each_process_argument_give_one_output_each():
     "g = generator(p, output: '@BASENAME@')\ng.process(['a.c.src'] + more)\n",
     "g = generator(p, output: '@BASENAME@')\nh.process('a.c.src')\n",
     "g = generator(p, output: '@BASENAME@')\nx.g.process('a.c.src')\n",
+    "g = generator(p, output: '@BASENAME@')\nf(g, process('a.c.src'))\n",
+    "g = generator(p, output: '@BASENAME@')\ng.other('a.c.src')\n",
+    "g = generator(p, output: '@BASENAME@')\ng.process['a.c.src']\n",
     "g = generator(p, output: '@BASENAME@')\n",
     "g = generator(p, output: '@BASENAME@_@INDEX@')\ng.process('a.c.src')\n",
     "g = generator(p, output: '@BASENAME@$x')\ng.process('a.c.src')\n",
@@ -233,8 +261,8 @@ def test_a_generator_with_a_computed_input_or_name_declares_nothing(meson):
     assert generated._meson("meson.build", meson) == []
 
 
-def test_a_process_call_that_comes_before_its_generator_is_still_read():
-    assert [o.path for o in generated._meson("meson.build", "g.process('a.c.src')\ng = generator(p, output: '@BASENAME@')\n")] == ["a.c"]
+def test_a_process_call_that_comes_before_its_generator_is_not_read():
+    assert generated._meson("meson.build", "g.process('a.c.src')\ng = generator(p, output: '@BASENAME@')\n") == []
 
 
 TEMPLATE = {"include/cfg/config.h.in": "#define V @V@\n", "include/cfg/other.h": "", "meson.build": "project('t')\n"}
@@ -304,6 +332,7 @@ def test_a_cython_extension_declares_a_cpp_file_only_with_a_literal_cpp_language
     assert names("extension_module('m', 'm.pyx', override_options: ['cython_language=c'])\n") == ["m.c"]
     assert names("extension_module('m', 'm.pyx', override_options: opts)\n") == ["m.c"]
     assert names("extension_module('m', 'm.pyx', cython_args: ['cython_language=cpp'])\n") == ["m.c"]
+    assert names("extension_module('m', 'm.pyx', override_options + ['cython_language=cpp'])\n") == ["m.c"]
 
 
 @pytest.mark.parametrize("meson", [

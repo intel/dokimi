@@ -8,7 +8,8 @@ Read: Meson ``custom_target(output: ...)`` and ``configure_file(output: ...)`` (
 (not an ``IMPORTED`` or ``ALIAS`` target) and of Meson ``executable('<name>', ...)``, as ``<name>`` and ``<name>.exe`` (a library
 is left out: its file name depends on the platform; #2113), the output of a Meson ``generator(prog, output: '@BASENAME@.c')``
 for each literal argument of its ``.process('src/x.c.src')`` (``@BASENAME@`` and ``@PLAINNAME@`` are expanded; a variable or a
-list built elsewhere is skipped; #1734), the C file (and ``.cpp`` with a literal ``override_options: ['cython_language=cpp']``)
+list built elsewhere is skipped; a call belongs to the generator assigned last before it; ``preserve_path_from:
+meson.current_source_dir()`` keeps the source's directory and any other root skips the call; #1734), the C file (and ``.cpp`` with a literal ``override_options: ['cython_language=cpp']``)
 Cython writes for each literal ``.pyx`` source of a Meson ``extension_module`` (also ``py.extension_module``; #1735), and the ``out`` and ``outs`` names of a Bazel
 BUILD file (``adapters._build_names``; a target ``name`` is no output, nor is an ``out`` in a ``dict(...)``), and the files the root
 ``pyproject.toml`` declares as generated (#2105): each ``path`` of ``[[tool.scikit-build.generate]]``, ``version_file`` and
@@ -155,19 +156,33 @@ def _pieces(args: list[Token]) -> list[list[Token]]:
             continue
         depth += _delta(tok[0])
         cur.append(tok)
-    return [*out, cur] if cur else out
+    return [*out, cur] if cur else out  # mutation-ok[take-branch]: an empty last piece (a trailing comma) holds no string and no keyword, so every caller reads it as nothing
 
 
-def _processed(toks: list[Token]) -> dict[str, list[Token]]:
-    """The literal strings each ``VAR.process(...)`` call passes, by the variable: a string or a list of strings stands alone.
+_CURRENT_DIR = ["meson", ".", "current_source_dir", "(", ")"]
 
-    A variable, a call, a keyword argument and a list built elsewhere (``'a' + x``) are skipped.
+
+def _processed(toks: list[Token]) -> dict[int, list[tuple[Token, bool]]]:
+    """The literal strings each ``VAR.process(...)`` call passes, by the token of the ``VAR =`` it follows, with whether the source's directory is kept.
+
+    A string or a list of strings stands alone; a variable, a call, a keyword argument and a list built elsewhere
+    (``'a' + x``) are skipped. A call after ``VAR`` is assigned again belongs to the new value. ``preserve_path_from:
+    meson.current_source_dir()`` keeps the directory of each source in the output's path; a call with any other
+    ``preserve_path_from`` is skipped, since its root is not known here.
     """
-    out: dict[str, list[Token]] = {}
+    live: dict[str, int] = {}
+    out: dict[int, list[tuple[Token, bool]]] = {}
+    # mutation-ok[bump-int]: a name at the fourth token from the end can only be a `.process(` with no arguments, or an assignment with nothing after it to read
     for j in range(len(toks) - 3):
-        if toks[j + 1][0] == "." and toks[j + 2][0] == "process" and toks[j + 3][0] == "(" and _IDENT.fullmatch(toks[j][0]) \
+        name = toks[j][0]
+        if toks[j + 1][0] == "=" and toks[j + 2][0] != "=" and _IDENT.fullmatch(name):
+            live[name] = j
+        elif name in live and toks[j + 1][0] == "." and toks[j + 2][0] == "process" and toks[j + 3][0] == "(" \
                 and not (j and toks[j - 1][0] == "."):
-            out.setdefault(toks[j][0], []).extend(t for p in _pieces(_span(toks, j + 3)) for t in _strings(p))
+            pieces = _pieces(_span(toks, j + 3))
+            keep = [texts[1:] for texts in ([t[0] for t in p] for p in pieces) if texts[:1] == ["preserve_path_from"]]
+            if all(root == [":", *_CURRENT_DIR] for root in keep):
+                out.setdefault(live[name], []).extend((t, bool(keep)) for p in pieces for t in _strings(p))
     return out
 
 
@@ -178,16 +193,19 @@ def _expand(template: str, source: str) -> str:
     return _GENERATED_NAME.sub(lambda m: names[m.group(1)], template)
 
 
-def _meson_generator(file: str, var: str, args: list[Token], processed: dict[str, list[Token]]) -> list[Output | None]:
+def _meson_generator(file: str, var: str, args: list[Token], sources: list[tuple[Token, bool]]) -> list[Output | None]:
     """``var = generator(prog, output: '@BASENAME@.c', ...)`` writes, for each literal ``var.process('src/x.c.src')``, ``x.c`` (#1734).
 
     ``@BASENAME@`` is the input's file name without its last suffix and ``@PLAINNAME@`` the file name; any other ``@``
-    or ``$`` leaves the name to ``_output``, which skips it.
+    or ``$`` leaves the name to ``_output``, which skips it. ``sources`` are the ``.process()`` arguments of this assignment,
+    each with whether the call keeps the source's directory (``src/x.c.src`` writes ``src/x.c``).
     """
     out: list[Output | None] = []
-    for template in _meson_values(args) if var else []:
-        for source in processed.get(var, []):
-            out.append(_output(file, _expand(str(_str(template)), str(_str(source))), template[1], "generator", var))
+    for template in _meson_values(args):
+        for source, keep in sources:
+            path = str(_str(source))
+            name = _expand(str(_str(template)), path)
+            out.append(_output(file, posixpath.join(posixpath.dirname(path), name) if keep else name, template[1], "generator", var))
     return out
 
 
@@ -222,7 +240,7 @@ def _meson(file: str, text: str) -> list[Output]:
             found += _meson_extension(file, args)
         elif tok == "generator":
             var = toks[i - 2][0] if i >= 2 and toks[i - 1][0] == "=" and _IDENT.fullmatch(toks[i - 2][0]) else ""
-            found += _meson_generator(file, var, args, processed)
+            found += _meson_generator(file, var, args, processed.get(i - 2, []))
         else:
             target = _str(args[0]) if tok == "custom_target" and len(args) > 1 and args[1][0] == "," else None
             found += [_output(file, str(_str(v)), v[1], tok, target or "") for v in _meson_values(args)]
@@ -353,10 +371,12 @@ _PYPROJECT_TABLES = (  # (the table's keys, its string keys that name a generate
 
 
 def _tables(data: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
-    """The table at ``keys``, or each table of the array there; none for a value of any other shape."""
+    """The tables at ``keys``: each table of an array when the last key is ``generate``, the one table otherwise; none for a value of any other shape."""
     for key in keys:
         data = data.get(key) if isinstance(data, dict) else None
-    return [t for t in (data if isinstance(data, list) else [data]) if isinstance(t, dict)]
+    if keys[-1] == "generate":
+        return [t for t in data if isinstance(t, dict)] if isinstance(data, list) else []
+    return [data] if isinstance(data, dict) else []
 
 
 def _pyproject_line(lines: list[str], header: str, key: str, value: str) -> int:
