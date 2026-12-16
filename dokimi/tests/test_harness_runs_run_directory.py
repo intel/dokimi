@@ -259,7 +259,8 @@ def test_tasks_plan_pins_the_skill_a_harness_names(cwd):
 
     (cwd / "skill" / "scripts").mkdir()
     (cwd / "skill" / "scripts" / "h.py").write_text("print(1)\n", encoding="utf-8")
-    forms = ("docker-claude-skill:./skill", "docker-claude-skill:./skill/SKILL.md")
+    forms = ("docker-claude-skill:./skill", "docker-claude-skill:./skill/SKILL.md",
+             "benchflow-skill:claude-agent-acp:./skill/SKILL.md")
     before = [fingerprint(h) for h in forms]
     assert [fingerprint(h) for h in forms] == before
     (cwd / "skill" / "SKILL.md").write_text("Another way.", encoding="utf-8")
@@ -275,6 +276,7 @@ def test_tasks_plan_pins_the_skill_a_harness_names(cwd):
 
 @pytest.mark.parametrize(("harness", "refs"), [
     ("docker-probe:skill", ["skill"]), ("docker-claude-skill:skill/SKILL.md", ["skill"]), ("benchflow-skill:claude-agent-acp:skills", ["skills"]),
+    ("benchflow-skill:claude-agent-acp:skill/SKILL.md", ["skill"]),
     ("benchflow-selfgen:claude-agent-acp:creator", ["creator"]), ("benchflow-skill:claude-agent-acp", []),
     ("docker-claude-skill:missing", []), ("docker-claude-skill:skill/other.md", []), ("codex", []),
 ])
