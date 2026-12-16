@@ -1,0 +1,127 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""`eval questions review|analyze|refine` exit 2 on a question whose text is not a string (#2038).
+
+docs/quickstart.md ("Exit codes"): a malformed input file exits 2. The file parses and holds a value of the
+wrong type inside; the refusal names the file, the record and the type, before any model call.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from dokimi import cli
+from dokimi.commands.questions import _panel_questions
+from dokimi.files import InputError
+
+RECORD = {"category": "installation", "difficulty": "easy", "expected_topics": ["install"], "id": "q1",
+          "level": "triage", "text": "How do I install it?"}
+WRONG = [(42, "a number"), (1.5, "a number"), (True, "a boolean"), (False, "a boolean"), ([], "an array"),
+         (["a"], "an array"), ({}, "an object"), ({"a": 1}, "an object")]
+
+
+def _file(tmp_path, record, name="questions.json"):
+    path = tmp_path / name
+    path.write_text(json.dumps({"library": "demo", "questions": [record], "schema_version": "questions.v1"}),
+                    encoding="utf-8")
+    return path
+
+
+def _cli(monkeypatch, *argv):
+    monkeypatch.setattr("sys.argv", ["dokimi", *argv])
+    try:
+        cli.main()
+    except SystemExit as exc:
+        return int(exc.code or 0)
+    return 0
+
+
+@pytest.mark.parametrize("key", ["text", "question"])
+@pytest.mark.parametrize(("value", "kind"), WRONG)
+def test_panel_questions_refuses_a_text_of_another_type(key, value, kind):
+    with pytest.raises(InputError) as exc:
+        _panel_questions({"questions": [{"id": "q1", key: value}]}, "qs.json")
+
+    assert str(exc.value) == f"--questions qs.json: question 0 (id 'q1'): `{key}` is {kind}, not a string"
+
+
+def test_panel_questions_names_the_record_without_an_id_by_its_index():
+    with pytest.raises(InputError, match=r"question 1: `text` is a number, not a string"):
+        _panel_questions({"questions": [{"text": "ok"}, {"text": 7}]}, "qs.json")
+
+
+@pytest.mark.parametrize("record", [{"id": "q1"}, {"id": "q1", "text": None}, {"id": "q1", "text": ""},
+                                    {"id": "q1", "question": None, "text": None}])
+def test_panel_questions_drops_an_absent_null_or_empty_text_as_before(record):
+    questions, _recorded = _panel_questions({"questions": [record, {"text": " kept "}]}, "qs.json")
+
+    assert questions == ["kept"]
+
+
+def test_panel_questions_reads_a_string_text_and_a_question_that_wins():
+    questions, _ = _panel_questions({"questions": [{"question": " a ", "text": "b"}, "plain", {"text": "c"}]},
+                                    "qs.json")
+
+    assert questions == ["a", "plain", "c"]
+
+
+@pytest.mark.parametrize(("leaf", "value", "kind"), [
+    *(("review", v, k) for v, k in WRONG), *(("analyze", v, k) for v, k in WRONG),
+    *(("refine", v, k) for v, k in WRONG if v),  # refine upgrades the set first: a falsy text reads as an empty one
+])
+def test_leaf_exits_2_before_any_model_call(leaf, value, kind, tmp_path, monkeypatch, capsys, fake_llm):
+    path = _file(tmp_path, {**RECORD, "text": value})
+    monkeypatch.chdir(tmp_path)
+    key = "question" if leaf == "refine" else "text"  # refine reads the set upgraded to questions.v2
+
+    code = _cli(monkeypatch, "eval", "questions", leaf, "--questions", str(path), "--product", "x")
+
+    err = capsys.readouterr().err
+    assert code == 2
+    assert f"Error: --questions {path}: question 0 (id 'q1'): `{key}` is {kind}, not a string" in err
+    assert "Traceback" not in err
+    assert fake_llm.requests == []
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["questions.json"]  # no report, no .rejected payload
+
+
+@pytest.mark.parametrize("leaf", ["analyze", "refine"])
+@pytest.mark.parametrize("extra", ["plain string", 7, None, ["a"]])
+def test_leaf_exits_2_on_a_record_that_is_not_an_object_among_objects(leaf, extra, tmp_path, monkeypatch, capsys,
+                                                                       fake_llm):
+    path = tmp_path / "questions.json"
+    path.write_text(json.dumps({"questions": [RECORD, extra]}), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    code = _cli(monkeypatch, "eval", "questions", leaf, "--questions", str(path), "--product", "x")
+
+    err = capsys.readouterr().err
+    assert code == 2
+    assert f"Error: --questions {path}: question 1 is " in err and ", not an object" in err
+    assert "Traceback" not in err
+    assert fake_llm.requests == []
+
+
+def test_leaf_review_with_json_prints_the_input_document(tmp_path, monkeypatch, capsys, fake_llm):
+    path = _file(tmp_path, {**RECORD, "text": 42})
+    monkeypatch.chdir(tmp_path)
+
+    code = _cli(monkeypatch, "eval", "questions", "review", "--questions", str(path), "--product", "x", "--json")
+
+    assert code == 2
+    assert json.loads(capsys.readouterr().out)["status"] == "failed"
+    assert fake_llm.requests == []
+
+
+def test_a_string_text_still_reaches_the_model(tmp_path, monkeypatch, capsys, fake_llm):
+    fake_llm.respond = lambda _request: '{"difficulty": "beginner", "trivial": false, "reason": "r", "flags": []}'
+    path = _file(tmp_path, RECORD)
+    monkeypatch.chdir(tmp_path)
+
+    code = _cli(monkeypatch, "eval", "questions", "analyze", "--questions", str(path), "--product", "x")
+
+    capsys.readouterr()
+    assert code == 0
+    assert len(fake_llm.requests) == 1
