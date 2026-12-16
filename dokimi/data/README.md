@@ -25,6 +25,8 @@ write to the git-ignored `results/`, `reports/`, and the default scratch dirs
 | `agent_profiles/concise_expert.md` | An answer-style persona (terse, code-first) | `profile:` treatment arm |
 | `agent_profiles/generic-expert.md` | Negative control: an expert framing that names no product, to pair with a product persona | `profile:` treatment arm |
 | `explore_tasks/<name>.yaml` | Localization tasks over this repository's own code, with known-good references | `cli.py explore run` |
+| `reach-conformance/` | Fixture repositories and what each harness's vendor documentation says it loads from them (`expectations.yaml`) | `scripts/reach_conformance.py`, [reach matrix](../docs/reach-matrix.md) |
+| `suites/example-suite.yaml` | An example `suite_manifest.v1` | `tests/test_repo_suite.py` |
 
 ## What does not live here
 

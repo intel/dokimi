@@ -10,15 +10,21 @@ in-process as ``cli.main`` runs it, offline: provider keys unset, every model ca
 fake, ``PATH`` holding only ``git``. A command must exit with the code the quickstart gives, print
 no traceback, leave nothing behind, and make no model call before it refuses a path it cannot read.
 
-The failures known today are rows of ``tests/data/cli_fault_allowlist.txt``; the list only shrinks.
-A case the command answers in the same words as a good value is skipped as not reached, never passed.
+The failures known today are rows of ``tests/data/cli_fault_allowlist.txt``; a row is added only for a case that
+a better good value made the contract reach (#1976), and is deleted when the command is fixed.
+A case the command answers in the same words as a good value, the path it was given aside, is skipped as not
+reached, never passed (#1961): a command that refuses the good value by its name never read the bad file.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import re
 import shutil
+import subprocess
+import tempfile
 from functools import cache
 from pathlib import Path
 
@@ -240,6 +246,67 @@ def test_trace_consistency_is_held_to_the_contract():
     assert {"--outcomes", "--contract"} <= names
 
 
+UNREACHED_PARAMS = Path(__file__).parent / "data" / "cli_fault_unreached_params.txt"
+
+
+def _exempt_commands(rows) -> set[str]:
+    """The commands with an active `*` row: it says why none of their parameters is reached."""
+    return {c for c, name, _f, _r, gate in rows if name == "*" and gate == "on"}
+
+
+def test_an_inactive_wildcard_row_exempts_no_command_from_the_content_inventory():
+    """An off `*` row (an extra now installed) is no exemption, as in `_problems`."""
+    rows = [("a b", "*", "unreached", "why", "off"), ("c d", "*", "unreached", "why", "on"),
+            ("e f", "--x", "missing", "why", "on")]
+    assert _exempt_commands(rows) == {"c d"}
+
+
+@pytest.mark.skipif(not faults.MODES_ENFORCED, reason="the unreadable case needs mode bits that are honoured")
+def test_the_parameters_whose_content_cases_never_read_their_file_are_the_ones_listed():
+    """#1976: a content-fault case that the command answers as it answers the good value never read its file. The
+    parameters that still have such a case must be exactly the rows of `cli_fault_unreached_params.txt`."""
+    listed = set(faults.load_unreached(UNREACHED_PARAMS).keys())
+    exempt = _exempt_commands(ROWS)
+    found = set()
+    for command, params in PARAMS.items():
+        for param in params if command not in exempt else []:
+            good = faults.run(command, None, param)
+            cases = [c for c in faults.cases(param) if c.fault in faults.CONTENT_FAULTS]
+            if any(not faults.reached(faults.run(command, c), good) for c in cases):
+                found.add(f"{command} | {param.name}")
+    assert not found - listed, f"content cases never read their file; give a good value or filler, or list them: {sorted(found - listed)}"
+    assert not listed - found, f"every case reads its file now; delete the rows: {sorted(listed - found)}"
+
+
+def test_the_unreached_list_reads_its_rows_and_names_the_line_of_a_malformed_one(tmp_path):
+    """#1976: a row without a parameter or a reason, or a parameter listed twice, fails with its line number."""
+    good = tmp_path / "good.txt"
+    good.write_text("# c\n\na b | --x | refuses first | and more\n", encoding="utf-8")
+    assert faults.load_unreached(good) == {"a b | --x": "refuses first | and more"}
+    for text, line in (("a b --x reason\n", 1), ("# c\na b | --x\n", 2), ("a b | | why\n", 1), ("a | --x | \n", 1),
+                       ("a | --x | one\n\na | --x | two\n", 3)):
+        bad = tmp_path / "bad.txt"
+        bad.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError, match=rf"^bad\.txt:{line}: "):
+            faults.load_unreached(bad)
+
+
+def test_the_long_answers_repeat_every_answer_of_the_fixture_whatever_its_text():
+    """The `answers.v1` fixture's own answers are extended, not matched by their words."""
+    doc = json.loads(faults._long_answers(json.dumps({"answers": [
+        {"with_docs": {"answer": "a"}, "without_docs": {"answer": "b"}},
+        {"with_docs": {"answer": "c"}, "without_docs": {"answer": "d"}}]})))
+    assert [r[s]["answer"] for r in doc["answers"] for s in ("with_docs", "without_docs")] == [
+        "a. " * 100, "b. " * 100, "c. " * 100, "d. " * 100]
+
+
+def test_a_good_arms_run_names_its_plugin_set_by_a_sha256_digest():
+    """#1976: `plugin_set_id` of the good `arms.v1` runs is `sha256:` and 64 hex digits, one per plugin set."""
+    ids = {name: json.loads(faults._plugin_run(name))["plugin_set_id"] for name in ("none", "caveman")}
+    assert all(re.fullmatch(r"sha256:[0-9a-f]{64}", v) for v in ids.values())
+    assert ids["none"] != ids["caveman"]
+
+
 def _digest() -> str:
     keys = sorted(f"{c} | {n} | {f}" for c, n, f, _r, _g in ROWS)
     return hashlib.sha256("\n".join(keys).encode()).hexdigest()[:12]
@@ -301,6 +368,58 @@ def test_the_normaliser_reads_a_windows_temporary_path():
     assert not faults.reached(one, two)
 
 
+def _run_dir(tag: str) -> Path:
+    """The root of a run of the harness, as `faults.run` names it."""
+    return Path(tempfile.gettempdir()) / f"dokimi-faults-{tag}" / "root"
+
+
+def _answer(*, err: str, given: str) -> Result:
+    """One run of a command that refuses with ``err``: ``given`` is the value its parameter was typed as."""
+    return Result(2, "", err, 0, [], given)
+
+
+def test_a_case_that_differs_from_the_good_value_by_its_path_alone_is_not_reached():
+    """#1961: a command that refuses the good value by its name answers every bad file by its name: none was read."""
+    refusal_text = "Error: cannot load subject: subject descriptor must be .json or .toml, got {}\n"
+    good_path, bad_path = str(_run_dir("a1") / "good" / "subject"), str(_run_dir("b2") / "bad")
+    good = _answer(err=refusal_text.format(good_path), given=good_path)
+    bad = _answer(err=refusal_text.format(bad_path), given=bad_path)
+    assert not faults.reached(bad, good)
+    # A value typed relative to the working directory is replaced too.
+    in_tree_good = _answer(err="Error: path escapes the repository: good/manifest\n", given="good/manifest")
+    in_tree_bad = _answer(err="Error: path escapes the repository: bad\n", given="bad")
+    assert not faults.reached(in_tree_bad, in_tree_good)
+
+
+def test_a_value_inside_a_longer_name_in_the_answer_is_not_replaced():
+    """A short value (`bad`) is replaced as a whole path, never as the start of another word (`bados`, `manifestos`) that would make two different names one."""
+    good = _answer(err="Error: cannot read good/manifestos\n", given="good/manifest")
+    case = _answer(err="Error: cannot read bados\n", given="bad")
+    assert faults.reached(case, good)
+
+
+def test_a_case_the_command_answers_by_what_the_file_holds_is_reached():
+    """#1961: a refusal that names the content (not UTF-8, truncated) is the file read, so the case counts."""
+    good = _answer(err="Error: cannot load subject: <path> is not valid TOML\n", given=str(_run_dir("a1") / "good" / "s"))
+    bad_path = str(_run_dir("b2") / "bad")
+    case = _answer(err=f"Error: cannot load subject: {bad_path} is not UTF-8 text\n", given=bad_path)
+    assert faults.reached(case, good)
+    assert faults.reached(Result(0, "", "", 0, [], "x"), Result(2, "", "", 0, [], "x"))
+
+
+def test_a_reader_named_by_suffix_or_inside_its_tree_gets_a_value_the_command_opens(tmp_path):
+    """#1961: `subjects run` refuses a name without `.toml` or `.json`; `repo scan --manifest` takes a path in the tree."""
+    root, outside = tmp_path / "root", tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    subject = next(p for p in PARAMS["subjects run"] if p.name == "subject")
+    manifest = next(p for p in PARAMS["repo scan"] if p.name == "--manifest")
+    assert faults._good_value(subject, root) == str(root / "good" / "subject.toml")
+    assert faults._bad_value(Case(subject, "empty", True), root, outside) == str(root / "bad.toml")
+    assert faults._good_value(manifest, root) == os.path.join("good", "manifest")
+    assert faults._bad_value(Case(manifest, "empty", True), root, outside) == "bad"
+
+
 def test_a_run_without_symlinks_still_finds_git_and_cleans_up(monkeypatch, tmp_path):
     """#1294: where a symlink cannot be made the run copies `git` and still removes its temporary directory."""
     def refuse(self, *_a, **_k):
@@ -322,3 +441,35 @@ def test_a_run_ignores_an_inherited_response_cache(monkeypatch, tmp_path):
     monkeypatch.setattr(faults.cli, "main", lambda: seen.append(os.environ.get("DOKIMI_RESPONSE_CACHE")))
     faults.run("repo scan", None)
     assert seen == [None]
+
+
+def test_a_run_drops_an_inherited_git_config_set(monkeypatch):
+    """#1961: `GIT_CONFIG_COUNT` left without its `GIT_CONFIG_KEY_0` makes every git call of a good value fail."""
+    for key, value in {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.x", "GIT_CONFIG_VALUE_0": "1"}.items():
+        monkeypatch.setenv(key, value)
+    seen = []
+    monkeypatch.setattr(faults.cli, "main", lambda: seen.append(sorted(k for k in os.environ if k.startswith("GIT_CONFIG_"))))
+    faults.run("repo scan", None)
+    assert seen == [[]]
+
+
+def test_a_git_fixture_ignores_an_inherited_repository_override(monkeypatch, tmp_path):
+    """A `GIT_DIR` or `GIT_INDEX_FILE` of another checkout reaches neither the fixture's git nor the command."""
+    git = shutil.which("git")
+    if not git:
+        pytest.skip("git is not installed")
+    other = tmp_path / "other"
+    other.mkdir()
+    subprocess.run([git, "init", "-q", str(other)], check=True, capture_output=True)
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(other / ".git" / "index"))
+    fixture = tmp_path / "fixture"
+    fixture.mkdir()
+    (fixture / "a.txt").write_text("a", encoding="utf-8")
+    faults._commit(fixture)
+    assert (fixture / ".git" / "HEAD").is_file()
+    assert not (other / ".git" / "index").exists()
+    seen = []
+    monkeypatch.setattr(faults.cli, "main", lambda: seen.append(sorted(k for k in os.environ if k.startswith("GIT_"))))
+    faults.run("repo scan", None)
+    assert seen == [[]]

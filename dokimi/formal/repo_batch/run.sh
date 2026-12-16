@@ -7,7 +7,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # absolute without touching the file system, so a path that does not exist yet still resolves
 abspath() { case $1 in /*) printf '%s\n' "$1" ;; *) printf '%s/%s\n' "$PWD" "$1" ;; esac; }
-jar=${TLA2TOOLS_JAR:?set TLA2TOOLS_JAR to tla2tools.jar (v1.8.0)}
+jar=${TLA2TOOLS_JAR:?set TLA2TOOLS_JAR to tla2tools.jar (v1.7.4)}
 jar=$(abspath "$jar")
 java=${JAVA:-java}
 # a bare command name stays a PATH lookup; a path with a slash is the caller's file
@@ -34,7 +34,7 @@ for cfg in "${cfgs[@]}"; do
     log="$out/$name.log"
     start=$SECONDS
     set +e
-    (cd "$here" && "$java" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$workers" -deadlock -noGenerateSpecTE \
+    (cd "$here" && "$java" -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers "$workers" -deadlock \
         -metadir "$out/states/$name" -config "$cfg" RepoBatch.tla) > "$log" 2>&1
     rc=$?
     set -e
@@ -46,10 +46,22 @@ for cfg in "${cfgs[@]}"; do
     elif [ "$rc" -eq 12 ] \
             && name_v=$(sed -n 's/^Error: Invariant \([^ ]*\) is violated.*/\1/p' "$log" | tail -n 1) && [ -n "$name_v" ]; then
         got="violation $name_v"
-    elif [ "$rc" -eq 13 ] \
-            && name_v=$(sed -n 's/^Error: Temporal property \([^ ]*\) was violated.*/\1/p' "$log" | tail -n 1) \
-            && [ -n "$name_v" ]; then
-        got="violation $name_v"
+    elif [ "$rc" -eq 13 ]; then
+        name_v=$(sed -n 's/^Error: Temporal property \([^ ]*\) was violated.*/\1/p' "$log" | tail -n 1)
+        # TLC 1.7.4 omits the name for a property expanded into multiple branches.
+        # Only attribute its generic error when a lone final PROPERTY names the check.
+        if [ -z "$name_v" ] && grep -qx 'Error: Temporal properties were violated\.' "$log"; then
+            name_v=$(awk '
+                { sub(/\\\*.*/, "") }
+                NF { last = NR }
+                $1 == "PROPERTY" || $1 == "PROPERTIES" {
+                    count++
+                    if ($1 == "PROPERTY" && NF == 2) { name = $2; line = NR }
+                }
+                END { if (count == 1 && line == last) print name }
+            ' "$cfg")
+        fi
+        if [ -n "$name_v" ]; then got="violation $name_v"; else got="error rc=$rc"; fi
     else
         got="error rc=$rc"
     fi

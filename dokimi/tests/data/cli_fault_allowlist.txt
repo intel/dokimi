@@ -3,9 +3,9 @@
 
 # Known failures of the bad-path contract (tests/test_cli_fault_contract.py, issue #1294).
 #
-# One row per case: `command | parameter | fault | what fails`. The list only shrinks: a row
-# whose case now passes, is not reached, or names no case fails the test, which names the row to
-# delete. A reason starting `python <3.14:` or `python >=3.14:` applies on those interpreters only
+# One row per case: `command | parameter | fault | what fails`. A row is added only for a case
+# that a better good value made the contract reach (#1976). A row whose case now passes, is not
+# reached, or names no case fails the test, which names the row to delete. A reason starting `python <3.14:` or `python >=3.14:` applies on those interpreters only
 # (`Path.exists()` and its kin raise PermissionError under an unreadable directory before 3.14 and
 # return False from 3.14); one starting `without <module>:` applies while that module cannot be imported
 # (an optional extra). `command | * | unreached | why` says what refuses first, for a command
@@ -26,18 +26,51 @@ repo hits judge | --labels | missing | exit 2 but leaves the batch's _eval direc
 repo hits judge | --labels | directory | exit 2 but leaves the batch's _eval directory behind
 repo hits judge | --labels | unreadable | exit 2 but leaves the batch's _eval directory behind
 repo hits judge | --labels | dangling-link | exit 2 but leaves the batch's _eval directory behind
-repo hits judge | --labels | link-out-of-root | exit 2 but leaves the batch's _eval directory behind
-repo hits judge | --labels | dotdot | exit 2 but leaves the batch's _eval directory behind
-repo hits judge | --labels | absolute | exit 2 but leaves the batch's _eval directory behind
 report opportunities | inputs | empty | exit 0, nothing on stderr
 report summary | inputs | unreadable | exit 0, nothing on stderr
 report summary | inputs | empty | exit 0, nothing on stderr
 report summary | inputs | invalid-utf8 | exit 0, nothing on stderr
 report summary | inputs | truncated-json | exit 0, nothing on stderr
 
+# Cases the contract could not tell from the good value's until a good value got past the first refusal (#1976).
+arms plugin-delta | --out-md | directory | exit 2 but leaves the default results directory behind
+arms plugin-delta | --out-md | unwritable-parent | exit 2 but leaves the default results directory behind
+benchmark preflight | --out-dir | not-a-directory | exit 2 but leaves a .cache directory behind
+benchmark preflight | --out-dir | unwritable-parent | exit 2 but leaves a .cache directory behind
+benchmark preflight | --questions-root | missing | exit 2 but leaves a .cache directory behind
+benchmark preflight | --questions-root | not-a-directory | exit 2 but leaves a .cache directory behind
+benchmark preflight | --questions-root | unreadable | exit 5 with a traceback (PermissionError) before python 3.14; from 3.14 exit 2 but leaves a .cache directory behind
+benchmark preflight | --questions-root | dangling-link | exit 2 but leaves a .cache directory behind
+catalog novelty | root | unreadable | exit 1
+catalog novelty | --out-dir | not-a-directory | exit 5 with a traceback (FileExistsError)
+catalog novelty | --out-dir | unwritable-parent | exit 5 with a traceback (PermissionError)
+catalog novelty | --jsonl | unwritable-parent | exit 2 but leaves the --out-dir directory behind
+catalog novelty | --summary-out | directory | exit 5 with a traceback (IsADirectoryError)
+catalog novelty | --summary-out | unwritable-parent | exit 5 with a traceback (PermissionError)
+catalog provenance | --root | unreadable | python <3.14: exit 5 with a traceback (PermissionError)
+catalog show | --intents | empty | exit 0
+content novelty retest | --out-dir | unwritable-parent | exit 5 with a traceback (PermissionError)
+content novelty view | --out | directory | exit 5 with a traceback (IsADirectoryError)
+content novelty view | --out | unwritable-parent | exit 5 with a traceback (PermissionError)
+eval judge validate | --out | directory | a model call before the refusal
+eval judge validate | --out | unwritable-parent | a model call before the refusal
+eval judge wording | --out | directory | a model call before the refusal
+eval judge wording | --out | unwritable-parent | a model call before the refusal
+eval leak | --lock | missing | exit 3: a lock that is not there is made at first use, so the run is not refused
+eval leak | --lock | dangling-link | exit 3: a lock that is not there is made at first use, so the run is not refused
+eval native-import | --answers-out | directory | exit 5 with a traceback (IsADirectoryError)
+eval native-import | --answers-out | unwritable-parent | exit 5 with a traceback (PermissionError)
+eval native-import | --eval-out | directory | exit 5 with a traceback (IsADirectoryError)
+eval native-import | --eval-out | unwritable-parent | exit 5 with a traceback (PermissionError)
+eval questions analyze | --out | directory | a model call before the refusal
+eval questions analyze | --out | unwritable-parent | a model call before the refusal
+eval questions review | --out | directory | a model call before the refusal
+eval questions review | --out | unwritable-parent | a model call before the refusal
+eval score checklist | --out | directory | a model call before the refusal
+eval score checklist | --out | unwritable-parent | a model call before the refusal
+
 # Commands none of whose path parameters the harness reaches yet.
 catalog repair-receipt | * | unreached | needs a `catalog check --format json` report as its input
-catalog routing | * | unreached | needs --queries-by-skill and --out together, and a queries file of the right shape
 catalog routing-compare | * | unreached | both operands must be saved routing results
 delivery scan | * | unreached | needs --manifest and --tasks together, and files of the right shape
 eval personas discover | * | unreached | needs --repo or --description
@@ -45,4 +78,3 @@ eval score ragas | * | unreached | without ragas: needs the ragas extra
 evaluate | * | unreached | needs --repo or --description
 runs rm | * | unreached | needs a runs root holding the run named
 runs show | * | unreached | needs a runs root holding the run named
-content novelty ground | * | unreached | --header and --shared-lib need --prefix, and a real tool, header or library

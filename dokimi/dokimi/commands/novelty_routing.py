@@ -96,6 +96,8 @@ def _cmd_routing_all_vs_all(args: argparse.Namespace) -> tuple[dict, Path, None]
     payload = {"mode": "all_vs_all", "queries_by_skill": args.queries_by_skill,
                "n_candidates": len(field), "result": result}
     payload["field"] = field_record(args, field, left_out, dropped_queries)
+    if failed:  # the rates leave the failed calls out: not a finished measurement, as _mark_failed_calls says
+        payload["status"] = "partial"
     if selector is not None:
         payload["cost"] = roll_up_cost([selector])
     out = save_result(payload, out, model_arm)
@@ -293,13 +295,32 @@ def _emit_saved(kind: str, args: argparse.Namespace, done: tuple, stopped: Syste
 def _refuse_no_queries(args: argparse.Namespace, queries: list[str], self_derived: bool,
                        out: Path, n_candidates: int,
                        queries_source: str | None = None) -> NoReturn:
-    """Write the ``no_queries`` record, then exit saying why no query was scored."""
+    """Save the ``no_queries`` record (``routing.v1``), then exit saying why no query was scored. A routing
+    result already at ``out`` (a finished, partial or failed measurement) is kept and the record is not
+    written (#687)."""
+    from dokimi.artifacts import save_artifact
+
     # Written too, so a batch run leaves a record of why it has no rate.
     reason = no_queries_reason(args, queries, self_derived)
-    out.write_text(json.dumps({"artifact": args.artifact, "status": "no_queries",
-                               "reason": reason, "queries_self_derived": self_derived,
-                               "queries_source": queries_source or ("none" if self_derived else None),
-                               "n_candidates": n_candidates}, indent=2),
-                   encoding="utf-8", errors="replace")
-    raise InputError(f"no usable queries: {reason}. Pass --queries <file> with requests written independently "
-               f"of the artifact, one per line or a JSON list. Wrote {out} with status no_queries")
+    hint = (f"no usable queries: {reason}. Pass --queries <file> with requests written independently "
+            f"of the artifact, one per line or a JSON list.")
+    if _holds_result(out):
+        raise InputError(f"{hint} Kept the earlier routing result in {out}; no no_queries record was written")
+    save_artifact("routing", {"artifact": args.artifact, "status": "no_queries", "reason": reason,
+                              "queries_self_derived": self_derived,
+                              "queries_source": queries_source or ("none" if self_derived else None),
+                              "n_candidates": n_candidates}, out)
+    raise InputError(f"{hint} Wrote {out} with status no_queries")
+
+
+def _holds_result(out: Path) -> bool:
+    """Whether ``out`` holds a routing result a ``no_queries`` record must not replace: a JSON object with a
+    status other than ``no_queries``, or an all-vs-all one (a finished one has no status). A file that is
+    missing, unreadable or not one is replaced, as before."""
+    try:
+        earlier = json.loads(out.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):  # RecursionError: nesting too deep for json
+        return False
+    if not isinstance(earlier, dict):
+        return False
+    return earlier.get("mode") == "all_vs_all" or earlier.get("status", "no_queries") != "no_queries"

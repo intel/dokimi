@@ -35,10 +35,13 @@
         "id": {"type": "string"},
         "tree": {"type": "string"},
         "sha": {"type": ["string", "null"], "description": "Full commit SHA of a git source; null for a working tree."},
+        "head": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}(?![\\s\\S])", "description": "The commit HEAD pointed at when the scan opened a working tree that is the top level of a git repository; null for a pinned source (sha names its commit), for a directory that is no git top level, for a checkout where a tracked path names a configured content filter (such as git lfs) or that tracks a submodule, for a SHA-256 repository, and when git fails. Absent from files saved before it."},
+        "dirty": {"type": ["boolean", "null"], "description": "Whether a tracked file differed from head or an untracked, not ignored file existed when the scan opened the working tree; null whenever head is null. Absent from files saved before it."},
         "manifest": {"type": "string"}
       }
     },
-    "files": {"type": "array", "items": {"type": "string"}, "description": "Guidance files scanned: guidance.globs plus also_scan."},
+    "files": {"type": "array", "items": {"type": "string"}, "description": "Every file the guidance globs (guidance.globs) and also_scan match: the guidance files and the also_scan docs, including a match the scan could not read (a warning `guidance file not scanned` names it)."},
+    "also_scan_files": {"type": "array", "items": {"type": "string"}, "description": "The files of `files` that come only from also_scan: no guidance glob matches them. The guidance files are the rest of `files`. Absent from files saved before it; read it as an empty list."},
     "adapters": {
       "type": "array",
       "items": {"enum": ["bazel", "make", "cmake", "pytest", "pre-commit"]}

@@ -79,7 +79,7 @@ NEEDS_NETWORK = {"package-smoke", "windows-smoke", "conda-forge-deps", "core-loc
                  "pip-audit"}
 NEEDS_DOCKER = {"external-catalog-smoke"}
 # Jobs that run a tool `make dev` does not install (a `uses:` step installs it in CI).
-NEEDS_TOOL = {"conda-forge-deps": "micromamba"}
+NEEDS_TOOL = {"conda-forge-deps": "micromamba", "formal-models": "java"}
 # Jobs that `pip install .`: run on a copy of the tree in a throwaway venv.
 ISOLATED = {"package-smoke", "windows-smoke", "conda-forge-deps"}
 PIP_INSTALL = re.compile(r"^\s*(python -m )?pip install\b")
@@ -211,6 +211,9 @@ class Context:
             "github.workspace": str(REPO),
             "steps.changes.outputs.code": "true",
             "vars.MUTATION_GATE": "",  # unset, as it ships: the mutation step warns locally and in CI alike
+            "inputs.release": False,  # a local run is a PR's checks, not the release gate (gate.yml)
+            "inputs.base-ref": "",  # so cli-interface.yml diffs against the merge base, as on a PR
+            "needs.static.result": "success",  # the jobs run in order and stop at a failure
             "contains(github.event.pull_request.labels.*.name, 'schema-break-ok')": "false",
             "contains(github.event.pull_request.labels.*.name, 'skip-changelog')": "false",
         }
@@ -299,7 +302,9 @@ def native_gitleaks(job: dict) -> str | None:
 
 
 def unavailable_job(job_id: str, online: bool, job: dict) -> str | None:
-    """Native scans need an exact installed version; Linux x64 keeps the download."""
+    """Report missing local prerequisites and select the native gitleaks steps."""
+    if job_id == "formal-models" and not os.environ.get("TLA2TOOLS_JAR"):
+        return "set TLA2TOOLS_JAR to run TLC locally"
     install = any(s.get("name") == "Install gitleaks" for s in job.get("steps", []))
     if install and (platform.system(), platform.machine()) != ("Linux", "x86_64"):
         if reason := native_gitleaks(job):
