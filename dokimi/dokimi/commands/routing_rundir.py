@@ -74,18 +74,19 @@ class RoutingRun:
         """The run's file of ``kind``, listed in run.json once it is there."""
         return self.leaf.path(kind)
 
-    def saved(self, payload: dict, detail: str) -> None:
+    def saved(self, payload: dict, detail: str, failed: str) -> None:
         """Record the cell once ``payload`` is saved: ``inconclusive`` for a finished result (``detail`` its
-        numbers), ``infra_error`` for one failed calls left partial or failed; a budget stop leaves it ``not_run``
-        and is raised when the leaf exits (:func:`routing_run`)."""
+        numbers); ``infra_error`` when the leaf exits 1 for failed calls (``failed`` says so, ``""`` when it does
+        not), also with a cap stop, or for a permanent provider error; a budget stop alone leaves it ``not_run`` and
+        is raised when the leaf exits (:func:`routing_run`)."""
         partial = payload.get("partial")
-        if partial is not None and partial["reason"] in _BUDGET_REASONS:
+        if failed:
+            self.leaf.record("infra_error", failed + (f"; {partial['message']}" if partial is not None else ""))
+        elif partial is not None and partial["reason"] in _BUDGET_REASONS:
             self.budget_stop = (partial["reason"], partial["message"])
         elif partial is not None:
             self.leaf.record("infra_error", f"{partial['message']}: {partial['calls_done']} of "
                                             f"{partial['calls_planned']} model calls made")
-        elif payload.get("status") in ("partial", "failed"):
-            self.leaf.record("infra_error", f"status {payload['status']}: model calls failed")
         else:
             self.leaf.record("inconclusive", f"{detail}; {NO_VERDICT}")
 

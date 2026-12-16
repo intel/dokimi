@@ -122,7 +122,8 @@ def _measure_all_vs_all(args: argparse.Namespace, run: RoutingRun | None, field:
         payload["cost"] = roll_up_cost([selector])
     out = save_result(payload, out, model_arm)
     if run is not None:
-        run.saved(payload, f"{len(field)} skills in the field, {len(queries_by_skill)} with queries")
+        run.saved(payload, f"{len(field)} skills in the field, {len(queries_by_skill)} with queries",
+                  f"{failed} of {sent} model call(s) failed" if failed else "")
     summary = (result, len(field), len(queries_by_skill), model_arm, payload.get("cost"))
     try:
         # A failed model call is a runtime failure (exit 1) even when the cap stopped the run too.
@@ -248,7 +249,7 @@ def _measure_routing(args: argparse.Namespace, run: RoutingRun | None, gold: Any
     if run is not None:
         from dokimi.commands.routing_rundir import routing_detail
 
-        run.saved(payload, routing_detail(payload))
+        run.saved(payload, routing_detail(payload), failed)
     try:
         # A failed model call is a runtime failure (exit 1) even when the cap stopped the run too.
         stop_if_partial(payload, out,

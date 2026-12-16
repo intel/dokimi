@@ -359,8 +359,10 @@ its grader by `--seed`, `--reps` and `--max-output-tokens`. A routing result is 
 report with no verdict, so the cell of a finished one is `inconclusive`, its detail
 the rates (`lexical recall@1 0.5, model selection rate 0.75`). A result that failed
 model calls left `partial` (`failed` for sensitivity) is `infra_error` and exits 1:
-the routing run ends `incomplete` by its cell, the sensitivity run `failed`. A
-`--max-usd` stop ends the run `incomplete` with `stop.reason` `spend_cap` (or
+the routing run ends `incomplete` by its cell, the sensitivity run `failed`. Failed
+calls win over a cap that stopped the run too: the cell is `infra_error`, its detail
+the failed calls and the stop, and the routing leaves exit 1. A permanent provider
+error (#677) is `infra_error` too. A `--max-usd` stop alone ends the run `incomplete` with `stop.reason` `spend_cap` (or
 `no_price`, `call_cap`), the cell `not_run`, the partial result in `DIR` and no
 `--out` copy, and exits 3 as before. A `no_queries` record (#687) is kept in `DIR`
 and the run ends `failed` (exit 2). On Ctrl-C or a signal the cell is `not_run` and

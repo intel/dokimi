@@ -335,3 +335,24 @@ def test_a_max_usd_a_cli_login_cannot_enforce_is_refused_before_the_run_director
     assert _leaf(monkeypatch, leaf, "--model", "claude-cli/sonnet", "--max-usd", "1", "--out-dir", "out") == 2
     assert "Cap the run with --max-calls N" in capsys.readouterr().err
     assert not (work / "out").exists()
+
+
+@pytest.mark.parametrize("leaf", ["skill routing", "catalog routing"])
+def test_failed_calls_and_a_cap_stop_are_an_infra_error_as_the_exit_1_says(work, monkeypatch, leaf):
+    """docs/run-directories.md: failed calls make the cell infra_error and exit 1 even when the cap stopped the
+    run too; run.json is incomplete by its cell, not a spend_cap stop."""
+    replies = iter([RuntimeError("upstream said no")])
+
+    def reply(*_a, **_k):
+        if isinstance(error := next(replies, None), Exception):
+            raise error
+        return '{"pick": 1}', UsageRecord(cost_usd=0.6)
+
+    monkeypatch.setattr(llm, "llm_call_with_usage", reply)
+    reps = ["--reps", "2"] if leaf == "skill routing" else []  # more calls than the cap lets run
+    assert _leaf(monkeypatch, leaf, "--out-dir", "out", "--max-usd", "1", *reps) == 1
+    run, _, result = _ended(work / "out")
+    assert (run["status"], run["stop"]) == ("incomplete", None)
+    (cell,) = result["cells"]
+    assert cell["status"] == "infra_error" and "1 of 3 model call(s) failed" in cell["detail"]
+    assert _saved(work, leaf)["partial"]["reason"] == "spend_cap"

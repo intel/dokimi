@@ -140,7 +140,9 @@ def _measure(args: argparse.Namespace, state: dict, run: RoutingRun | None, gold
     state.update(payload=payload, out=out)
     if run is not None:
         rate = baseline["selection_rate"]
-        run.saved(payload, f"baseline selection rate {rate}, {result['n_sentences']} sentence(s)")
+        exits_failed = failed and "partial" not in payload  # a cap stop exits 3 first (stop_if_partial)
+        run.saved(payload, f"baseline selection rate {rate}, {result['n_sentences']} sentence(s)",
+                  "model call failures left no shared queries for a measurement" if exits_failed else "")
     stop_if_partial(payload, out, lambda: _print_summary(result, payload["cost"]))
     if failed:
         _print_summary(result, payload["cost"])
