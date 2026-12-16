@@ -1001,7 +1001,7 @@ An artifact of a registered run kind carries the run's envelope right after its
 ```
 
 - `dokimi_commit` is the 40-digit commit of the dokimi that wrote the file, so two reports of one
-  version (a `main` install is `0.2.0` before and after a release) say which dokimi wrote each
+  version (a `main` install reports the last release's version) say which dokimi wrote each
   ([#1531](https://github.com/intel/dokimi/issues/1531)). It is the commit in the PEP 610
   `direct_url.json` of an install from a VCS URL (`pip install "dokimi @ git+...@<sha>"`) when that
   install is the package that runs (a checkout run in an environment with another dokimi installed
