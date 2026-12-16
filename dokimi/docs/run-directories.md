@@ -285,10 +285,11 @@ run, exit 2) ends it `failed`, the cell `not_run`.
 
 ## `eval personas discover` and `eval questions`
 
-`eval personas discover --out-dir DIR` and `eval questions generate|analyze|refine|review
---out-dir DIR` write their run files in `DIR`. Without `--out-dir`, each writes to
-`--out FILE` or its default path. With `--out-dir`, `--out FILE` gets
-a copy of the artifact, written after the run has ended. An `--out-dir` that exists and
+`eval personas discover --out-dir DIR` and
+`eval questions generate|analyze|refine|review --out-dir DIR` run in the run directory `DIR`;
+without `--out-dir` each writes where it wrote before (`--out FILE`, else its default
+path). With `--out-dir`, `--out FILE` gets a copy of the artifact, written after the
+run has ended. An `--out-dir` that exists and
 is not an empty directory, and a `--out` file in this run's directory or in another's,
 that would hold `DIR` or that cannot be written, are refused (exit 2) before anything
 is read. `--dry-run`, and a `--max-usd` that refuses the run before its first call,
@@ -297,15 +298,15 @@ make no directory.
 ```text
 out/
   run.json, plan.v1.json, result.v1.json
-  personas.v1.json                 eval personas discover (persona_analysis.v1.json with --save-analysis)
-  questions.v2.json                eval questions generate and eval questions refine
-  question_quality.v1.json         eval questions analyze
-  question_panel.v1.json           eval questions review, rewritten after each question
+  personas.v1.json                 personas discover (persona_analysis.v1.json with --save-analysis)
+  questions.v2.json                questions generate and questions refine
+  question_quality.v1.json         questions analyze
+  question_panel.v1.json           questions review, rewritten after each question
 ```
 
-The plan has one cell. Its arm stores the command name without the `eval` prefix,
-its task stores the product (`--product`), and its model is `PROVIDER/MODEL`.
-For `eval questions refine` without `--fill-gaps`, the model is `null`. Its subjects are what the
+The plan has one cell: the leaf (arm `"personas discover"`, `"questions generate"`, ...)
+over the product (`--product`, the task) with its model (`PROVIDER/MODEL`; `null` for
+`eval questions refine` without `--fill-gaps`, which calls none). Its subjects are what the
 leaf read, by flag, pinned by a digest of their content (`--questions`, `--personas`
 and the topics, the repository analysis or `--description` of `eval personas discover`);
 its grader by the settings that change the artifact (`--count`, `--reviewers`,
@@ -381,8 +382,8 @@ detail the arm's average score; both are `infra_error` when it raises an
 error. `evaluate` then exits 1, `benchmark batch` goes on to the next library
 and exits 1 at the end; either way the run ends `incomplete` by its cells,
 with no `stop`. In `evaluate` and `benchmark run`, an input the pipeline
-refuses only once it runs (a cached question set it cannot read, an empty
-reused one) exits 2 and ends the run `failed` with that error. Any other
+refuses only once it runs (a cached question set it cannot read or that
+differs from the golden set, an empty reused one) exits 2 and ends the run `failed` with that error. Any other
 error in a `benchmark run` pass ends it `failed` too, and stops the command. On Ctrl-C or a signal the cells left are `not_run`. Since a
 run directory with one eval is what `--eval RUN` reads (docs/runs.md), a
 finished `evaluate` or one-pass `benchmark run` can be given to `report eval

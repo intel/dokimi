@@ -7,7 +7,8 @@ The benchmark produces long-lived JSON artifact kinds: ``questions``,
 ``answers``, ``eval`` (LLM-judge scores), ``arms`` (treatment-arm comparisons),
 ``task_runs`` (executable task results), ``explore_runs`` (ExploreBench
 localization results), ``novelty`` (what an artifact's content adds to one
-model), ``novelty_atoms`` (the per-atom verdicts of one ``novelty`` run), ``guidance_reach`` (L1 reach probes), ``skill_discovery`` (which
+model), ``novelty_atoms`` (the per-atom verdicts of one ``novelty`` run), ``routing`` and ``skill_sensitivity``
+(whether a skill is selected against its competitors, and which sentence of its description moves that), ``guidance_reach`` (L1 reach probes), ``skill_discovery`` (which
 skills a harness lists, from where), ``repo_readiness`` (L0 claim
 checks), ``tool_preference`` (which of two equal tools a model picks, and
 what moves it), ``repo_environment`` (static inspection of what a
@@ -81,6 +82,8 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "novelty": "novelty.v1",
     "novelty_atoms": "novelty_atoms.v1",
     "novelty_retest": "novelty_retest.v1",
+    "routing": "routing.v1",
+    "skill_sensitivity": "skill_sensitivity.v1",
     "task_runs": "task_runs.v1",
     "task_journal": "task_journal.v1",
     "agent_run": "agent_run.v1",
@@ -484,12 +487,30 @@ def _is_partial_novelty(kind: str, data: dict) -> bool:
     return kind == "novelty" and ("partial" in data or data.get("status") == "partial")
 
 
+def _unfinished_routing(kind: str, data: dict) -> str | None:
+    """Why a ``routing`` or ``skill_sensitivity`` record is not a finished measurement, or None when it is one:
+    the schema lets it say ``partial`` (a stop, or failed calls left out), ``no_queries`` or ``failed``."""
+    if kind not in ("routing", "skill_sensitivity"):
+        return None
+    status = data.get("status", "ok")  # a finished all-vs-all record has none
+    if status == "ok" and "partial" in data:  # the block alone marks a stop, as in _is_partial_novelty
+        status = "partial"
+    if status == "ok":
+        return None
+    why = {"partial": "the run stopped early or left failed model calls out of its rates",
+           "no_queries": "no query had a content word, so nothing was measured",
+           "failed": "model call failures left no shared queries"}.get(status) if isinstance(status, str) else None
+    why = why or f"its status is {status!r}"  # not one the schema allows: refused here, before validation
+    return f"is not a finished {kind} measurement (status {status}): {why}. Rerun the command for one"
+
+
 def load_artifact(kind: str, path: Path | str, *, validate: bool = True) -> dict:
     """Read and (optionally) validate an artifact of ``kind`` from ``path``.
 
     Every failure is an :class:`~dokimi.files.InputError` naming ``path``: a file that is
     missing, unreadable, not UTF-8 or JSON, not a JSON object, or that fails the schema, and
-    the partial file of an unfinished novelty or arms run.
+    the partial file of an unfinished novelty or arms run, and a routing or sensitivity record that is
+    not a finished measurement (:func:`_unfinished_routing`).
     """
     data = read_json_input(path)
     if not isinstance(data, dict):
@@ -503,6 +524,8 @@ def load_artifact(kind: str, path: Path | str, *, validate: bool = True) -> dict
                              "Fix the provider error and rerun" if reason == "permanent_error" else
                              "Rerun with a higher --max-calls, or without the cap" if reason == "call_cap" else
                              "Rerun with a higher --max-usd, or without the cap"))
+    if refusal := _unfinished_routing(kind, data):
+        raise InputError(f"{path} {refusal}")
     if kind == "arms":
         from dokimi.records import partial_refusal
 

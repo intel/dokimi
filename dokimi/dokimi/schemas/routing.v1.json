@@ -1,0 +1,265 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/routing.v1.json",
+  "title": "Routing result v1",
+  "description": "What `skill routing` and `catalog routing` save at --out (docs/skill-novelty.md): can a skill be selected against its competitors. A record with `mode` all_vs_all is a `catalog routing ROOT --queries-by-skill` run (every skill the gold in turn; `catalog routing-compare` reads it); one without is the measurement of one skill (`artifact`). `status` says what the record is: ok (a measurement), partial (the model arm stopped early, or a model call failed and was left out of the rates) or no_queries (no query had a content word, so nothing was measured). Only an ok record, or an all-vs-all one without `partial`, is a finished measurement; dokimi.artifacts.load_artifact refuses the others. Files saved before this schema have no schema_version and no envelope; their readers still take them.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "n_candidates"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "routing.v1"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])",
+      "description": "The envelope: the id of the run that saved this file (dokimi.artifacts.run_id). Absent from files saved before the envelope."
+    },
+    "dokimi_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The envelope: the dokimi version that saved this file. Absent from files saved before the envelope."
+    },
+    "dokimi_commit": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{40}(?![\\s\\S])",
+      "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."
+    },
+    "mode": {
+      "const": "all_vs_all"
+    },
+    "artifact": {
+      "type": "string",
+      "description": "The skill under test, as given on the command line."
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "partial",
+        "no_queries"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "description": "no_queries: why no query was scored."
+    },
+    "n_candidates": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "queries_self_derived": {
+      "type": "boolean"
+    },
+    "queries_source": {
+      "enum": [
+        "headings",
+        "none",
+        null
+      ],
+      "description": "Where the queries came from: headings (self-derived triage), none (no self-derived query found), null (--queries)."
+    },
+    "queries_by_skill": {
+      "type": "string",
+      "description": "all_vs_all: the --queries-by-skill file."
+    },
+    "field": {
+      "type": "object",
+      "description": "The field rule the result was measured under (novelty_routing_report.field_record).",
+      "required": [
+        "competitors",
+        "left_out"
+      ],
+      "properties": {
+        "competitors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "left_out": {
+          "type": "array"
+        }
+      }
+    },
+    "lexical": {
+      "type": "object",
+      "description": "The BM25 floor (novelty.routing.lexical_routing)."
+    },
+    "model": {
+      "type": "object",
+      "description": "The model arm (novelty.routing.model_routing), with --model."
+    },
+    "result": {
+      "type": "object",
+      "description": "all_vs_all: the lexical arm, the model arm with --model, the tied groups (novelty.all_vs_all)."
+    },
+    "cost": {
+      "type": "object",
+      "properties": {
+        "llm_calls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "output_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_read_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_write_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "replayed_calls": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Calls served from the response cache; left out of the token and usd totals."
+        },
+        "usd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "null when any call this run paid for had unknown pricing, a call returned no usage, or no call was made \u2014 distinct from a genuinely free run. Replayed calls are left out of the sum."
+        },
+        "by_role": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "partial": {
+      "type": "object",
+      "required": [
+        "reason",
+        "message",
+        "calls_done",
+        "calls_planned"
+      ],
+      "description": "Why the model arm stopped before every planned call was made: reason spend_cap (--max-usd), no_price (a call with no known price under --max-usd) or permanent_error (a provider error every later call would meet); calls_done of calls_planned model calls were made.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "calls_done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "calls_planned": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "mode"
+        ]
+      },
+      "then": {
+        "required": [
+          "queries_by_skill",
+          "result",
+          "field"
+        ],
+        "properties": {
+          "status": {
+            "const": "partial"
+          }
+        }
+      },
+      "else": {
+        "required": [
+          "artifact",
+          "status",
+          "queries_self_derived",
+          "queries_source"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "ok"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "partial"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "no_queries"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reason"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "lexical"
+              ]
+            },
+            {
+              "required": [
+                "partial"
+              ]
+            }
+          ]
+        }
+      },
+      "else": {
+        "if": {
+          "not": {
+            "required": [
+              "mode"
+            ]
+          }
+        },
+        "then": {
+          "required": [
+            "field",
+            "lexical"
+          ]
+        }
+      }
+    }
+  ]
+}

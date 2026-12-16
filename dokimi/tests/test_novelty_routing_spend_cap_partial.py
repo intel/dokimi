@@ -379,6 +379,18 @@ def test_a_partial_run_skips_a_sidecar_it_cannot_read(tmp_path, monkeypatch):
 PARTIAL = {"reason": "spend_cap", "calls_done": 1, "calls_planned": 4, "message": "spend cap reached"}
 
 
+def _record() -> dict:
+    """A routing.v1 all-vs-all record, for the sidecar tests: what save_result saves must pass the schema."""
+    return {"mode": "all_vs_all", "queries_by_skill": "queries.json", "n_candidates": 2, "result": {},
+            "field": {"competitors": ["a", "b"], "left_out": []}}
+
+
+def _body(path) -> dict:
+    """The record saved at ``path`` without its schema_version and envelope."""
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    return {k: v for k, v in saved.items() if k not in ("schema_version", "run_id", "dokimi_version", "dokimi_commit")}
+
+
 def _finished(tmp_path):
     out = tmp_path / "routing.json"
     out.write_text('{"status": "ok"}', encoding="utf-8")
@@ -393,7 +405,7 @@ def test_a_partial_run_skips_a_sidecar_that_is_a_fifo_without_opening_it(tmp_pat
     fifo = tmp_path / "routing.partial.json"
     os.mkfifo(fifo)
     saved: list = []
-    writer = threading.Thread(target=lambda: saved.append(save_result({}, out, {"partial": PARTIAL})),
+    writer = threading.Thread(target=lambda: saved.append(save_result(_record(), out, {"partial": PARTIAL})),
                               daemon=True)  # a read of a FIFO waits for a writer: the thread is kept apart
     writer.start()
     writer.join(10)
@@ -420,28 +432,42 @@ def test_a_partial_run_skips_a_partial_sidecar_it_cannot_write(tmp_path):
     side.write_text(earlier, encoding="utf-8")
     side.chmod(0o444)
     try:
-        saved = save_result({"model": {}}, out, {"partial": PARTIAL})
+        saved = save_result(_record(), out, {"partial": PARTIAL})
     finally:
         side.chmod(0o644)
     assert saved == tmp_path / "routing.partial2.json"
     assert side.read_text(encoding="utf-8") == earlier
-    assert json.loads(saved.read_text(encoding="utf-8")) == {"model": {}, "status": "partial",
-                                                             "partial": PARTIAL}
+    assert _body(saved) == {**_record(), "status": "partial", "partial": PARTIAL}
 
 
 def _refusing(monkeypatch, refuses) -> list[str]:
-    """``Path.write_text`` raising ``PermissionError`` where ``refuses(path)``, as an NTFS ACL refuses
-    a file whose mode allows the write; returns the names it refused."""
-    real_write, refused = Path.write_text, []
+    """Opening a file for update and publishing a save (a new file too: the directory refuses it) raising ``PermissionError`` where
+    ``refuses(path)``, as an NTFS ACL refuses a file whose mode allows the write; returns the names it refused."""
+    from dokimi import artifacts
+    from dokimi.commands import novelty_routing_report
 
-    def write_text(self, *args, **kwargs):
-        if refuses(self):
-            refused.append(self.name)
+    refused: list[str] = []
+
+    def refuse(path) -> None:
+        path = Path(path)
+        if refuses(path):
+            refused.append(path.name)
             assert len(refused) < 50, "the sidecar search kept trying names refused alike"
-            raise PermissionError(errno.EACCES, "access is denied", os.fspath(self))
-        return real_write(self, *args, **kwargs)
+            raise PermissionError(errno.EACCES, "access is denied", os.fspath(path))
 
-    monkeypatch.setattr(Path, "write_text", write_text)
+    def opened(path, *args, **kwargs):  # a missing file raises FileNotFoundError, as it would
+        if Path(path).exists():
+            refuse(path)
+        return open(path, *args, **kwargs)
+
+    real_publish = artifacts._publish_artifact
+
+    def publish(path, *args, **kwargs):
+        refuse(path)
+        return real_publish(path, *args, **kwargs)
+
+    monkeypatch.setattr(novelty_routing_report, "open", opened, raising=False)
+    monkeypatch.setattr(artifacts, "_publish_artifact", publish)
     return refused
 
 
@@ -453,12 +479,11 @@ def test_a_partial_run_skips_a_partial_sidecar_whose_write_is_refused(tmp_path, 
     earlier = json.dumps({"status": "partial", "partial": PARTIAL})
     side.write_text(earlier, encoding="utf-8")  # its mode allows the write: os.access says yes
     refused = _refusing(monkeypatch, lambda path: path == side)
-    saved = save_result({"model": {}}, out, {"partial": PARTIAL})
+    saved = save_result(_record(), out, {"partial": PARTIAL})
     assert refused == [side.name]
     assert saved == tmp_path / "routing.partial2.json"
     assert side.read_text(encoding="utf-8") == earlier
-    assert json.loads(saved.read_text(encoding="utf-8")) == {"model": {}, "status": "partial",
-                                                             "partial": PARTIAL}
+    assert _body(saved) == {**_record(), "status": "partial", "partial": PARTIAL}
 
 
 def test_a_partial_run_stops_when_its_directory_refuses_a_new_sidecar(tmp_path, monkeypatch):
@@ -467,7 +492,7 @@ def test_a_partial_run_stops_when_its_directory_refuses_a_new_sidecar(tmp_path, 
     out = _finished(tmp_path)
     refused = _refusing(monkeypatch, lambda path: path.name.startswith("routing.partial"))
     with pytest.raises(PermissionError):
-        save_result({}, out, {"partial": PARTIAL})
+        save_result(_record(), out, {"partial": PARTIAL})
     assert refused == ["routing.partial.json"]
     assert [p.name for p in tmp_path.iterdir()] == [out.name]
 
@@ -478,7 +503,7 @@ def test_a_partial_run_skips_a_sidecar_that_is_a_symlink_loop(tmp_path):
 
     out = _finished(tmp_path)
     (tmp_path / "routing.partial.json").symlink_to("routing.partial.json")
-    saved = save_result({}, out, {"partial": PARTIAL})
+    saved = save_result(_record(), out, {"partial": PARTIAL})
     assert saved == tmp_path / "routing.partial2.json"
     assert json.loads(saved.read_text(encoding="utf-8"))["partial"] == PARTIAL
 
@@ -495,7 +520,7 @@ def test_a_partial_run_does_not_write_through_a_sidecar_that_is_a_symlink(tmp_pa
     if earlier is not None:
         target.write_text(json.dumps(earlier), encoding="utf-8")
     (tmp_path / "out" / "routing.partial.json").symlink_to(Path("..") / target.name)
-    saved = save_result({}, out, {"partial": PARTIAL})
+    saved = save_result(_record(), out, {"partial": PARTIAL})
     assert saved == tmp_path / "out" / "routing.partial2.json"
     assert json.loads(saved.read_text(encoding="utf-8"))["partial"] == PARTIAL
     assert (json.loads(target.read_text(encoding="utf-8")) if target.exists() else None) == earlier
@@ -528,7 +553,7 @@ def test_a_partial_run_stops_on_another_windows_error_of_its_sidecar(tmp_path, m
 
     with monkeypatch.context() as patch, pytest.raises(OSError) as error:
         patch.setattr(os, "lstat", lstat)
-        save_result({}, out, {"partial": PARTIAL})
+        save_result(_record(), out, {"partial": PARTIAL})
     assert getattr(error.value, "winerror", None) == 123
     assert [p.name for p in tmp_path.iterdir()] == [out.name]
 
@@ -540,8 +565,8 @@ def test_a_partial_run_whose_out_name_is_near_name_max_is_saved_under_a_shortene
     name_max = os.pathconf(tmp_path, "PC_NAME_MAX")
     out = tmp_path / ("é" * ((name_max - len(".json")) // 2) + ".json")
     out.write_text('{"status": "ok"}', encoding="utf-8")
-    first = save_result({}, out, {"partial": PARTIAL})
-    second = save_result({}, out, {"partial": PARTIAL})
+    first = save_result(_record(), out, {"partial": PARTIAL})
+    second = save_result(_record(), out, {"partial": PARTIAL})
     assert first.parent == tmp_path and first.name.endswith(".partial.json")
     assert second.name.endswith(".partial.json")  # an earlier partial result is replaced in place
     assert len(first.name.encode("utf-8")) <= name_max
@@ -557,7 +582,7 @@ def test_a_partial_run_whose_out_name_holds_an_undecodable_byte_is_saved(tmp_pat
 
     out = tmp_path / os.fsdecode(b"routing-\xff.json")
     out.write_text('{"status": "ok"}', encoding="utf-8")
-    saved = save_result({}, out, {"partial": PARTIAL})
+    saved = save_result(_record(), out, {"partial": PARTIAL})
     assert os.fsencode(saved.name) == b"routing-\xff.partial.json"
     assert json.loads(saved.read_text(encoding="utf-8"))["partial"] == PARTIAL
 
@@ -582,8 +607,8 @@ def test_two_long_outs_that_differ_only_at_the_end_keep_their_own_partial_result
     outs = [tmp_path / f"{long}{letter}.json" for letter in "AB"]
     for out in outs:
         out.write_text('{"status": "ok"}', encoding="utf-8")
-    first = save_result({}, outs[0], {"partial": {**PARTIAL, "calls_done": 1}})
-    second = save_result({}, outs[1], {"partial": {**PARTIAL, "calls_done": 2}})
+    first = save_result(_record(), outs[0], {"partial": {**PARTIAL, "calls_done": 1}})
+    second = save_result(_record(), outs[1], {"partial": {**PARTIAL, "calls_done": 2}})
     assert first != second
     assert json.loads(first.read_text(encoding="utf-8"))["partial"]["calls_done"] == 1
     assert json.loads(second.read_text(encoding="utf-8"))["partial"]["calls_done"] == 2
@@ -595,12 +620,12 @@ def test_a_short_out_named_like_a_cut_long_out_keeps_its_own_partial_result(tmp_
     monkeypatch.setattr(os, "pathconf", lambda *args: 255, raising=False)
     long = tmp_path / f"{'x' * 250}.json"
     long.write_text('{"status": "ok"}', encoding="utf-8")
-    cut = save_result({}, long, {"partial": {**PARTIAL, "calls_done": 1}})
+    cut = save_result(_record(), long, {"partial": {**PARTIAL, "calls_done": 1}})
     tag = cut.name.removesuffix(".partial.json")[-13:]
     short = tmp_path / f"{'x' * 223}{tag}.json"
     assert len(short.stem) == len(cut.name.removesuffix(".partial.json"))
     short.write_text('{"status": "ok"}', encoding="utf-8")
-    other = save_result({}, short, {"partial": {**PARTIAL, "calls_done": 2}})
+    other = save_result(_record(), short, {"partial": {**PARTIAL, "calls_done": 2}})
     assert other != cut
     assert json.loads(cut.read_text(encoding="utf-8"))["partial"]["calls_done"] == 1
     assert json.loads(other.read_text(encoding="utf-8"))["partial"]["calls_done"] == 2
@@ -612,11 +637,11 @@ def test_a_short_out_with_an_uppercase_digest_tag_does_not_share_a_cut_outs_side
     monkeypatch.setattr(os, "pathconf", lambda *args: 255, raising=False)
     long = tmp_path / f"{'x' * 250}.json"
     long.write_text('{"status": "ok"}', encoding="utf-8")
-    cut = save_result({}, long, {"partial": {**PARTIAL, "calls_done": 1}})
+    cut = save_result(_record(), long, {"partial": {**PARTIAL, "calls_done": 1}})
     tag = cut.name.removesuffix(".partial.json")[-13:]
     short = tmp_path / f"{'x' * 223}{tag.upper()}.json"
     short.write_text('{"status": "ok"}', encoding="utf-8")
-    other = save_result({}, short, {"partial": {**PARTIAL, "calls_done": 2}})
+    other = save_result(_record(), short, {"partial": {**PARTIAL, "calls_done": 2}})
     assert other.name.lower() != cut.name.lower()
     assert json.loads(cut.read_text(encoding="utf-8"))["partial"]["calls_done"] == 1
 
@@ -666,7 +691,7 @@ def test_a_name_limit_too_small_for_a_sidecar_name_is_an_error_not_a_hang(tmp_pa
     out = _finished(tmp_path)
     monkeypatch.setattr(os, "pathconf", lambda *args: 14, raising=False)
     with pytest.raises(OSError) as error:
-        save_result({}, out, {"partial": PARTIAL})
+        save_result(_record(), out, {"partial": PARTIAL})
     assert error.value.errno == errno.ENAMETOOLONG
     assert [p.name for p in tmp_path.iterdir()] == [out.name]
 
@@ -693,7 +718,7 @@ def test_a_short_out_at_a_small_name_limit_still_saves_its_partial_result(tmp_pa
     monkeypatch.setattr(os, "pathconf", lambda *args: 20, raising=False)
     out = tmp_path / "abc.json"
     out.write_text('{"status": "ok"}', encoding="utf-8")
-    saved = save_result({}, out, {"partial": PARTIAL})
+    saved = save_result(_record(), out, {"partial": PARTIAL})
     assert saved.name == "abc.partial.json"
     assert json.loads(saved.read_text(encoding="utf-8"))["partial"] == PARTIAL
 
@@ -730,7 +755,7 @@ def test_a_long_stem_at_a_small_name_limit_is_cut_for_the_unnumbered_name_alone(
     out = tmp_path / f"{'x' * 20}.json"
     out.write_text('{"status": "ok"}', encoding="utf-8")
     monkeypatch.setattr(os, "pathconf", lambda *args: 28, raising=False)  # 15 bytes left for the stem
-    saved = save_result({}, out, {"partial": PARTIAL})
+    saved = save_result(_record(), out, {"partial": PARTIAL})
     assert saved.name.startswith("xx-") and saved.name.endswith(".partial.json") and len(saved.name) == 28
 
 
@@ -741,7 +766,7 @@ def test_a_name_limit_with_no_room_for_the_digest_tag_is_an_error_for_a_long_ste
     out.write_text('{"status": "ok"}', encoding="utf-8")
     monkeypatch.setattr(os, "pathconf", lambda *args: 25, raising=False)  # 12 < the 13-byte tag
     with pytest.raises(OSError) as error:
-        save_result({}, out, {"partial": PARTIAL})
+        save_result(_record(), out, {"partial": PARTIAL})
     assert error.value.errno == errno.ENAMETOOLONG
     assert [p.name for p in tmp_path.iterdir()] == [out.name]
 
@@ -897,7 +922,7 @@ def test_a_file_marked_partial_by_status_alone_is_a_partial_result_to_write_over
     marked = tmp_path / "routing.json"
     marked.write_text('{"status": "partial"}', encoding="utf-8")
     assert _is_partial_file(marked)
-    assert save_result({}, marked, {"partial": PARTIAL}) == marked
+    assert save_result(_record(), marked, {"partial": PARTIAL}) == marked
     assert json.loads(marked.read_text(encoding="utf-8"))["partial"] == PARTIAL
 
 
@@ -907,7 +932,7 @@ def test_a_file_nested_too_deep_to_parse_is_not_a_partial_result_and_save_result
     deep = tmp_path / "routing.json"
     deep.write_text("[" * 20000, encoding="utf-8")
     assert not _is_partial_file(deep)
-    saved = save_result({}, deep, {"partial": PARTIAL})
+    saved = save_result(_record(), deep, {"partial": PARTIAL})
     assert saved != deep
     assert deep.read_text(encoding="utf-8") == "[" * 20000
     assert json.loads(saved.read_text(encoding="utf-8"))["partial"] == PARTIAL

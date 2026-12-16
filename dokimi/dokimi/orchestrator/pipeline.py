@@ -19,7 +19,7 @@ from dokimi.files import InputError, read_json_input, refuse_device
 from dokimi.digest import key_bytes
 
 from dokimi.orchestrator.pipeline_settings import EvaluationSettings
-from dokimi.orchestrator.question_source import warn_unpinned_questions
+from dokimi.orchestrator.question_source import cache_unlike_golden, warn_unpinned_questions
 from dokimi.orchestrator.question_sets import (
     compute_question_set_hash, load_questions_payload, resolve_questions_from_path)
 
@@ -323,25 +323,6 @@ class EvaluationPipeline:
         logger.info("Step 2-3/6: Loading cached questions (skipping generation)...")
         merged_questions = reused or []
         print(f"✓ Loaded {len(merged_questions)} questions (cached — skipping generation)")
-        # Warn if cached questions differ from the golden set
-        if self.golden_pinned and self.custom_questions_path is not None:
-            try:
-                golden_questions = load_questions_payload(self.custom_questions_path)
-                cached_hash = compute_question_set_hash(merged_questions)
-                golden_hash = compute_question_set_hash(golden_questions)
-                if cached_hash != golden_hash:
-                    cached_count = len(merged_questions)
-                    golden_count = len(golden_questions)
-                    logger.warning(
-                        f"cached question set (n={cached_count}, hash={cached_hash}) differs from "
-                        f"golden set (n={golden_count}, hash={golden_hash}); "
-                        f"use a fresh output directory (or --force with benchmark run) to use the golden set"
-                    )
-            except (json.JSONDecodeError, ValueError, TypeError, AttributeError, OSError) as e:
-                logger.warning(
-                    f"Could not load golden set for comparison: {e}; "
-                    f"using cached questions"
-                )
         results["steps"]["questions_generated"] = {"count": len(merged_questions), "cached": True}
         results["steps"]["questions_merged"] = {"total": len(merged_questions), "cached": True,
                                                  "path": str(self.questions_path)}
@@ -530,7 +511,8 @@ class EvaluationPipeline:
         """Read the question sets this run reuses; return the set that replaces generation.
 
         ``--questions-from`` wins, then the cached ``questions/<product>.json`` (unless
-        ``force_regen``); either is returned. Otherwise the ``--questions`` set, if
+        ``force_regen``); either is returned, a cached set only if it is the golden set that pins the run, when one
+        does. Otherwise the ``--questions`` set, if
         any, is read for :meth:`_merge_questions` and ``None`` is returned. Every read goes
         through :func:`load_questions_payload`, so a legacy file is upgraded in memory and an
         unusable one fails here, before any model call. No input file is written.
@@ -548,7 +530,24 @@ class EvaluationPipeline:
             return None
         if not reused:  # an empty reused set is a bad input (exit 2), refused before persona discovery
             raise InputError(f"No questions to answer: {path} has no questions")
+        # mutation-ok[drop-clause]: golden_pinned is never set with --questions-from, so path is the cache then
+        if self.golden_pinned and path == self.questions_path:
+            self._refuse_cache_unlike_golden(reused)
         return reused
+
+    def _refuse_cache_unlike_golden(self, cached: List[Dict[str, Any]]) -> None:
+        """A cached set the golden set pins must be that set (#687): else it is an ``InputError`` (exit 2).
+
+        Answering it would score a set the golden one replaced under the golden run's name. An unreadable golden
+        set is refused too, since the cache cannot be checked against it.
+        """
+        golden_path = self.custom_questions_path
+        assert golden_path is not None  # golden_pinned is set with it
+        golden = _read_input_set(golden_path, "the golden set")
+        if not golden:  # as without a cache (_golden_questions): --force would only end in this error
+            raise InputError(f"Golden set is empty: {golden_path}")
+        if problem := cache_unlike_golden(self.questions_path, cached, golden_path, golden):
+            raise InputError(problem)
 
     def _load_custom_questions(self) -> List[Dict[str, Any]]:
         """The --questions (or auto-included golden) set, tagged ``source_type: manual``.
