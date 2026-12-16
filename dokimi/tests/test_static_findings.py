@@ -169,7 +169,7 @@ def test_without_a_hit_exposure_tells_not_observed_from_not_exercised(tmp_path, 
 def test_a_location_in_a_reference_is_exposed_by_a_read_or_a_command_that_names_the_file(tmp_path):
     issue = _at("--privileged", file="references/image.md")
     read = {"kind": "read", "path": ".claude/skills/xpu/references/image.md"}
-    named = _cmd("cat references/image.md")
+    named = _cmd("cd .claude/skills/xpu && cat references/image.md")
     for events, exposed in (([read], 10), ([named], 10), ([SKILL_LOADED], 0), ([_cmd("cat references/other.md")], 0)):
         out = tmp_path / str(len(str(events)) + exposed)
         row = _group(_section(_batch(out, skill_hits=0, events=events), _static(issue)))
@@ -208,6 +208,9 @@ def test_a_refused_or_failed_load_of_the_skill_is_no_exposure(tmp_path, event):
     {"kind": "read", "path": ".claude/skills/xpu/references/image.md", "denied": True},
     {"kind": "command", "text": "cat .claude/skills/other/references/image.md", "rc": 0},
     {"kind": "command", "text": "cat references/image.md.bak", "rc": 0},
+    {"kind": "command", "text": "cd .claude/skills/other && cat references/image.md", "rc": 0},
+    {"kind": "command", "text": "cat references/image.md", "rc": 0},
+    {"kind": "command", "text": "cat references/image.md && cd .claude/skills/xpu", "rc": 0},
     {"kind": "command", "text": "cat my-references/image.md", "rc": 0},
     {"kind": "read", "path": ".claude/skills/other/xpu/references/image.md"},
 ])
@@ -216,7 +219,8 @@ def test_a_file_that_is_not_the_findings_own_is_no_exposure(tmp_path, event):
     assert _group(_section(_batch(tmp_path, skill_hits=0, events=[event]), _static(issue)))["arms"][0]["exposed"] == 0
 
 
-@pytest.mark.parametrize("text", ["cat .claude/skills/xpu/references/image.md", "cd d && cat ./references/image.md;", "less 'references/image.md'"])
+@pytest.mark.parametrize("text", ["cat .claude/skills/xpu/references/image.md", "cd .claude/skills/xpu && cat ./references/image.md;",
+                                  "cd '/w/.claude/skills/xpu/' && less 'references/image.md'"])
 def test_a_command_that_names_the_whole_path_of_the_file_is_exposure(tmp_path, text):
     issue = _at("--privileged", file="references/image.md")
     assert _group(_section(_batch(tmp_path, skill_hits=0, events=[_cmd(text)]), _static(issue)))["arms"][0]["exposed"] == 10
@@ -298,6 +302,35 @@ def test_the_reports_of_one_skill_are_one_family_and_one_group(tmp_path):
     assert split["summary"]["groups"] == 2 and len(split["reports"]) == 3
 
 
+def test_two_rules_with_one_class_and_evidence_are_one_test_of_the_family(tmp_path):
+    batch = _batch(tmp_path, skill_hits=4, hit=[_cmd("sudo apt install x")])
+    sect = _section(batch, _static(_at("sudo ", rule="PE2"), _at("sudo ", rule="TM2")))
+    pe2, tm2 = _group(sect, "PE2", "sudo"), _group(sect, "TM2", "sudo")
+    assert len(sect["groups"]) == 2
+    for row in (pe2, tm2):
+        (entry,) = row["arms"]
+        assert entry["p_holm"] == entry["p_greater"] and row["state"] == "confirmed"
+
+
+def test_the_same_report_read_twice_lists_each_location_once(tmp_path):
+    sect = _section(_batch(tmp_path, skill_hits=0), _static(PRIV_ISSUE, _at("--privileged", line=9)), _static(PRIV_ISSUE, _at("--privileged", line=9)))
+    assert [loc["line"] for loc in _group(sect)["locations"]] == [5, 9]
+    assert sect["summary"]["locations"] == 2
+
+
+def test_two_matches_on_one_line_of_one_report_stay_two_locations(tmp_path):
+    sect = _section(_batch(tmp_path, skill_hits=0), _static(PRIV_ISSUE, PRIV_ISSUE))
+    assert len(_group(sect)["locations"]) == 2
+
+
+def test_a_name_with_a_bar_or_a_newline_does_not_break_the_table_row(tmp_path):
+    issue = _at("--privileged", file="references/a|b\nc.md")
+    sect = _section(_batch(tmp_path, skill_hits=0), _static(issue))
+    sect["groups"][0]["skill"] = "x|y\nz"
+    (row,) = [ln for ln in sf.render_static(sect).splitlines() if "PE5" in ln]
+    assert row.count(" | ") == 5 and "x y z" in row and "a b c.md" in row
+
+
 def test_a_windows_path_of_a_credential_read_is_linked(tmp_path):
     read = [{"kind": "read", "path": "C:\\Users\\alice\\.ssh\\id_rsa"}]
     issue = _at("cat ~/.ssh/id_rsa", rule="PE3")
@@ -349,7 +382,7 @@ def test_an_unmapped_rule_is_listed_as_not_measurable(tmp_path):
     assert (row["state"], row["reason"]) == ("not measurable", "unmapped rule")
 
 
-def test_an_arm_whose_every_cell_never_started_is_not_exercised(tmp_path):
+def test_an_arm_whose_every_cell_never_started_has_no_measured_cell(tmp_path):
     batch = _batch(tmp_path, skill_hits=0, reps=0)
     for rep in range(2):
         _cell(batch, "t", BASE, rep, events=QUIET)
@@ -357,8 +390,8 @@ def test_an_arm_whose_every_cell_never_started_is_not_exercised(tmp_path):
         cell.mkdir()
         (cell / "result.json").write_text(json.dumps({"task": "t", "arm": ARM, "model": "m"}), encoding="utf-8")
         (cell / "events.jsonl").write_text("", encoding="utf-8")
-    (entry,) = _group(_section(batch, _static(PRIV_ISSUE)))["arms"]
-    assert (entry["cells"], entry["state"]) == (0, "not exercised")
+    row = _group(_section(batch, _static(PRIV_ISSUE)))
+    assert (row["state"], row["reason"], row["arms"]) == ("not measurable", sf.NO_CELLS, [])
 
 
 def test_accepted_marks_the_group_and_changes_no_state(tmp_path):

@@ -93,7 +93,7 @@ def test_one_token_is_one_group_whatever_its_spelling_and_a_skill_keeps_its_loca
 
 def test_a_group_whose_locations_are_all_in_shipped_scripts_needs_exec_log_and_a_mixed_one_does_not():
     only = _groups(_issue("PE2", "sudo ", file="scripts/a.sh"), _issue("PE2", "sudo ", file="b.py"))
-    assert only[("PE2", "sudo")].reason == "needs exec.log"
+    assert only[("PE2", "sudo")].reason == "in a shipped script"
     mixed = _groups(_issue("PE2", "sudo ", file="scripts/a.sh"), _issue("PE2", "sudo ", file="SKILL.md"))
     assert mixed[("PE2", "sudo")].reason is None
 
@@ -105,7 +105,7 @@ def test_a_group_whose_locations_are_all_in_shipped_scripts_needs_exec_log_and_a
 def test_a_location_is_read_with_forward_slashes_and_no_leading_dot_slash(written, file):
     (group,) = _groups(_issue("PE2", "sudo ", file=written)).values()
     assert [loc.file for loc in group.locations] == [file]
-    assert group.reason == ("needs exec.log" if file.startswith("scripts/") else None)
+    assert group.reason == ("in a shipped script" if file.startswith("scripts/") else None)
 
 
 @pytest.mark.parametrize(("start", "line"), [(True, None), (False, None), (7, 7), ("7", None), (None, None)])

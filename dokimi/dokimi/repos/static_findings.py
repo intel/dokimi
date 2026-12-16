@@ -76,10 +76,16 @@ def _evidence_text(finding: dict[str, Any]) -> str:
 
 
 def _command_names(skill: str, file: str, text: str) -> bool:
-    """``text`` names ``file`` as a whole path: at the start of a word (or after the skill's own directory) and
-    at the end of one, so ``other/references/x.md`` and ``references/x.md.bak`` do not name ``references/x.md``."""
-    where = rf"(?:\S*/{re.escape(SKILLS_DIR.rsplit('/', 1)[-1])}/{re.escape(skill)}/|(?:\./)?)"  # mutation-ok[bump-int]: the last part after a split is the same whatever the split count
-    return re.search(rf"(?:^|[\s\"'=:(]){where}{re.escape(file)}(?=[\s\"';&|)<>`]|$)", text) is not None
+    """``text`` names ``file`` as a whole path: at the start of a word after the skill's own directory, or bare
+    (``references/x.md``, ``./references/x.md``) once the command has entered that directory with ``cd``, and at the end
+    of a word, so ``other/references/x.md``, ``references/x.md.bak`` and a bare path of a command run elsewhere do not
+    name ``references/x.md``."""
+    folder = rf"\S*/{re.escape(SKILLS_DIR.rsplit('/', 1)[-1])}/{re.escape(skill)}"  # mutation-ok[bump-int]: the last part after a split is the same whatever the split count
+    start, end = r"(?:^|[\s\"'=:(])", r"(?=[\s\"';&|)<>`]|$)"
+    if re.search(rf"{start}{folder}/{re.escape(file)}{end}", text):
+        return True
+    entered = re.search(rf"\bcd\s+[\"']?{folder}/?[\"']?(?=[\s;&|)]|$)", text)
+    return entered is not None and re.search(rf"{start}(?:\./)?{re.escape(file)}{end}", text[entered.end():]) is not None
 
 
 def _names_file(skill: str, file: str, events: Iterable[dict[str, Any]]) -> bool:
@@ -128,16 +134,21 @@ def _arm_entries(batch: Path, report: dict[str, Any], skill: str, groups: Sequen
         if arm["baseline"] or skill not in arms.get(arm["arm"], ()):
             continue
         arm_cells = [c for c in measured if c["arm"] == arm["arm"] and c["model"] == arm["model"]]
+        if not arm_cells:
+            continue  # every cell of this arm and model never started: nothing was measured, which is no "not exercised"
         tasks = {c["task"] for c in arm_cells}
         base_cells = [c for c in measured if c["arm"] == report["baseline_arm"] and c["model"] == arm["model"] and c["task"] in tasks]
         if not tasks <= {c["task"] for c in base_cells}:
             base_cells = []  # a task the baseline never measured: the arm's hits have nothing to be tested against
         traces = [_read_jsonl(batch / c["cell"] / "events.jsonl") for c in arm_cells]  # read once per arm and model, shared by all its groups
         entries = [{"arm": arm["arm"], "model": arm["model"], **_arm_entry(g, arm_cells, traces, base_cells)} for g in groups]
-        # one family per skill, arm and model: every measurable group of the skill with a test
-        adjusted = adjust_pvalues([e["p_greater"] for e in entries], rounded=False)
-        for i, (entry, p_holm) in enumerate(zip(entries, adjusted, strict=True)):
-            entry["p_holm"] = p_holm
+        # one family per skill, arm and model: one test per (class, evidence), since groups of two rules that share both
+        # (`sudo` under PE2 and TM2) link the same cells and are one test
+        tests = [(cast(Entry, g.entry).cls, cast(re.Pattern[str], cast(Entry, g.entry).evidence).pattern) for g in groups]
+        distinct = list(dict.fromkeys(tests))
+        adjusted = dict(zip(distinct, adjust_pvalues([entries[tests.index(t)]["p_greater"] for t in distinct], rounded=False), strict=True))
+        for i, (entry, test) in enumerate(zip(entries, tests, strict=True)):
+            entry["p_holm"] = adjusted[test]
             out[i].append(entry)
     return out
 
@@ -150,7 +161,8 @@ def _by_skill(reports: Sequence[Report]) -> dict[str, list[Group]]:
         by_key = merged.setdefault(rep.skill, {})
         for g in rep.groups:
             into = by_key.setdefault((g.rule, g.token), Group(g.skill, g.rule, g.token, g.entry, []))
-            into.locations.extend(g.locations)
+            earlier = set(into.locations)  # a location an earlier report has (the same report read twice) adds nothing
+            into.locations.extend(loc for loc in g.locations if loc not in earlier)
     return {skill: list(by_key.values()) for skill, by_key in merged.items()}
 
 
@@ -242,6 +254,6 @@ def render_static(section: dict[str, Any]) -> str:
     lines += ["| skill | rule | token | locations | state | accepted |", "|---|---|---|---|---|---|"]
     for row in section["groups"]:
         accepted = "; ".join(row["suppression_reasons"]) or "yes (no reason given)" if row["accepted"] else ""
-        accepted = re.sub(r"[|\n]", " ", accepted)
-        lines.append(f"| {row['skill']} | {row['rule']} | {_shown(row['token'])} | {_where(row)} | {_detail(row)} | {accepted} |")
+        cells = (row["skill"], row["rule"], _shown(row["token"]), _where(row), _detail(row), accepted)
+        lines.append("| " + " | ".join(re.sub(r"[|\r\n]", " ", cell) for cell in cells) + " |")
     return "\n".join(lines + [""])

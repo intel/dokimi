@@ -27,7 +27,7 @@ MAP_PATH = Path(__file__).with_name("skillspector_map.json")
 #: Why a group cannot be measured, by the status of its map entry.
 REASONS = {"no_class": "no class", "sensor_off": "sensor off", "not_a_behaviour": "not a behaviour"}
 UNMAPPED = "unmapped rule"
-NEEDS_EXEC_LOG = "needs exec.log"
+IN_A_SCRIPT = "in a shipped script"
 
 
 @dataclass(frozen=True)  # mutation-ok[flip-bool]: nothing assigns to an Entry; frozen only guards the loaded map against edits
@@ -89,7 +89,7 @@ class Group:
             return UNMAPPED
         if self.entry.status != "measured":
             return REASONS[self.entry.status]
-        return NEEDS_EXEC_LOG if all(loc.in_script for loc in self.locations) else None
+        return IN_A_SCRIPT if all(loc.in_script for loc in self.locations) else None
 
     @property
     def accepted(self) -> bool:
