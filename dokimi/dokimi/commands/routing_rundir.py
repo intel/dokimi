@@ -97,9 +97,13 @@ def routing_run(args: argparse.Namespace, *, leaf: str, task: str, inputs: dict[
 
     ``inputs`` are the field and the queries by flag, pinned by their content; ``extra`` the leaf's own
     settings beside :func:`settings`. The exit of a budget stop :meth:`RoutingRun.saved` recorded goes on once
-    run.json says ``incomplete`` with its reason (docs/run-directories.md)."""
+    run.json says ``incomplete`` with its reason (docs/run-directories.md). A cap the provider cannot enforce is
+    refused before the directory is made, as the selector client would refuse it on a plain run."""
+    from dokimi.novelty import cost
     from dokimi.novelty.client import SpendCapReached
 
+    if args.out_dir is not None and args.model:
+        cost.spend_cap(args, args.provider)  # the --max-usd refusal of a CLI login: exit 2, no directory left
     stopped: SystemExit | None = None
     try:
         with leaf_run(args, leaf=leaf, model=model_ref(args), task=task, inputs=inputs,

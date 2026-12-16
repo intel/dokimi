@@ -327,3 +327,11 @@ def test_a_permanent_provider_error_is_an_infra_error_with_the_calls_made(work, 
     assert (run["status"], run["stop"]) == ("incomplete", None)
     (cell,) = result["cells"]
     assert cell["status"] == "infra_error" and cell["detail"].endswith("0 of 3 model calls made")
+
+
+@pytest.mark.parametrize("leaf", sorted(LEAVES))
+def test_a_max_usd_a_cli_login_cannot_enforce_is_refused_before_the_run_directory(work, monkeypatch, capsys, leaf):
+    """datagen_rundir: "a dry run or a refusal makes no directory", so a retry with --max-calls can take DIR."""
+    assert _leaf(monkeypatch, leaf, "--model", "claude-cli/sonnet", "--max-usd", "1", "--out-dir", "out") == 2
+    assert "Cap the run with --max-calls N" in capsys.readouterr().err
+    assert not (work / "out").exists()
