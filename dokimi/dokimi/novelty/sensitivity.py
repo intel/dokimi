@@ -6,7 +6,7 @@
 For each sentence of the description, the sentence is removed from the card the selector sees
 and the routing questions are asked again: the model picks from the same field, with the gold
 card either whole (the baseline) or one sentence short. The change in the selection rate, with
-a paired bootstrap interval over the queries, is that sentence's sensitivity.
+a Student-t interval of the per-query deltas, is that sentence's sensitivity.
 
 This is the cheap proxy. It reuses the model-choice arm of :mod:`dokimi.novelty.routing`, so it
 inherits that arm's caveat: it measures a model's choice from cards, not a harness. The
@@ -17,20 +17,19 @@ run has checked it.
 
 from __future__ import annotations
 
-import random
 import re
 from dataclasses import dataclass
 from statistics import fmean
 
-from dokimi.eval.stats import percentile_bounds
+from dokimi.eval.stats import mean_ci
 from dokimi.novelty.noise import partial_record
 from dokimi.novelty.routing import Candidate, model_routing
 
-#: Bootstrap resamples and the interval's level. Fixed, so a result can be re-read.
+#: The interval's level, and the bootstrap resamples of its fallback without SciPy. Fixed, so a result can be re-read.
 RESAMPLES = 2000
 CONFIDENCE = 0.95
-#: Fewer shared queries than this and the interval is not read as significant: with one or two
-#: queries every resample repeats the same pairs, so the interval collapses onto the point delta.
+#: Fewer shared queries than this and the interval is not read as significant: a few queries
+#: that move alike give a narrow interval that the queries cannot back.
 MIN_QUERIES_SIGNIFICANT = 5
 SEED = 0
 
@@ -109,12 +108,15 @@ def _query_rates(rows: list[dict]) -> dict[str, float]:
     return {query: hits / attempts for query, (hits, attempts) in tally.items()}
 
 
-def paired_delta(baseline_rows: list[dict], ablated_rows: list[dict], *, seed: int = SEED,
-                 resamples: int = RESAMPLES) -> dict:
+def paired_delta(baseline_rows: list[dict], ablated_rows: list[dict], *, seed: int = SEED) -> dict:
     """The change in selection rate from baseline to ablated, over the queries both arms attempted.
 
     Each shared query has equal weight in both arms regardless of how many repeats returned.
-    The interval resamples paired query deltas and takes percentiles at :data:`CONFIDENCE`.
+    The interval is the Student-t interval at :data:`CONFIDENCE` of the per-query deltas
+    (:func:`dokimi.eval.stats.mean_ci`), clipped to [-1, 1]; without SciPy it is a percentile
+    bootstrap of :data:`RESAMPLES` resamples from ``seed``. Queries that all move by the same
+    amount give a zero-width interval at that amount. ``significant`` is that the interval
+    excludes 0, on :data:`MIN_QUERIES_SIGNIFICANT` or more queries.
     ``queries_worse`` and ``queries_better`` count the queries whose own hit rate fell or rose.
     """
     base, arm = _query_rates(baseline_rows), _query_rates(ablated_rows)
@@ -126,18 +128,16 @@ def paired_delta(baseline_rows: list[dict], ablated_rows: list[dict], *, seed: i
                 "ablated_rate": None, "delta": None, "ci_low": None, "ci_high": None,
                 "significant": False, "queries_worse": 0, "queries_better": 0}
     per_query = [arm[q] - base[q] for q in shared]
-    rng = random.Random(seed)
-    draws = sorted(fmean(per_query[rng.randrange(len(per_query))] for _ in per_query)
-                   for _ in range(resamples))
-    low, high = percentile_bounds(draws, CONFIDENCE)
+    ci = mean_ci(per_query, confidence=CONFIDENCE, seed=seed, bounds=(-1.0, 1.0), n_resamples=RESAMPLES)
+    low, high = ci["lo"], ci["hi"]
     return {
         "n_queries": len(shared),
         "n_queries_dropped": dropped,
         "baseline_rate": round(fmean(base[q] for q in shared), 4),
         "ablated_rate": round(fmean(arm[q] for q in shared), 4),
         "delta": round(fmean(per_query), 4),
-        "ci_low": round(low, 4),
-        "ci_high": round(high, 4),
+        "ci_low": low,
+        "ci_high": high,
         "significant": len(shared) >= MIN_QUERIES_SIGNIFICANT and (low > 0 or high < 0),
         "queries_worse": sum(d < 0 for d in per_query),
         "queries_better": sum(d > 0 for d in per_query),
@@ -170,7 +170,8 @@ def run_sensitivity(gold: Candidate, competitors: list[Candidate], queries: list
         "baseline": {k: base[k] for k in ("selection_rate", "selection_rate_among_answered",
                                           "n_calls", "n_abstained", "n_failed")},
         "baseline_card": plan[0][1][0].card,
-        "ci": {"level": CONFIDENCE, "method": f"paired percentile bootstrap over queries, {RESAMPLES} resamples"},
+        "ci": {"level": CONFIDENCE, "method": ("Student-t interval of the per-query deltas, clipped to [-1, 1]; "
+                                               f"without SciPy a percentile bootstrap over queries, {RESAMPLES} resamples")},
         "sentences": [],
         "largest": [],
         "note": (
