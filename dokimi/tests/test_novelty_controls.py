@@ -5,6 +5,8 @@
 
 import importlib
 import json
+import math
+import random
 
 from dokimi.novelty import cost as novelty_cost
 import pytest
@@ -160,17 +162,46 @@ def test_an_errored_placebo_or_repeat_answer_is_not_a_wrong_answer():
     assert (paired["noise_floor"]["n_paired"], paired["noise_floor"]["added"]) == (1, 1.0)
 
 
-def test_degraded_strictly_inside_the_floor_is_within_noise_and_beyond_it_is_not():
-    # The floor's degraded rate is 3 of 4 (right then wrong without the artifact): 0.75.
-    base = [RIGHT] * 4
-    repeat = [RIGHT, WRONG, WRONG, WRONG]
-    inside = [RIGHT, WRONG, RIGHT, RIGHT]  # degraded 0.25, strictly inside the floor
-    beyond = [WRONG] * 4                   # degraded 1.0, beyond it
-    for full, expected in ((inside, True), (beyond, False)):
-        runs = [_run(f"a{i}", arm, verdicts[i]) for arm, verdicts in
-                (("no_artifact", base), ("no_artifact_repeat", repeat), ("full", full))
-                for i in range(4)]
-        assert paired_outcomes(runs)["degraded_within_noise"] is expected
+def _degrading(only_with: int, only_repeat: int, both: int = 0, stable: int = 0,
+               wrong_first: int = 0) -> list[ProbeRun]:
+    """Probes right at baseline that degrade only with the artifact, only in the repeat, in both
+    or in neither, and probes wrong at baseline, right with the artifact and wrong in the repeat."""
+    rows = ([(RIGHT, WRONG, RIGHT)] * only_with + [(RIGHT, RIGHT, WRONG)] * only_repeat
+            + [(RIGHT, WRONG, WRONG)] * both + [(RIGHT, RIGHT, RIGHT)] * stable
+            + [(WRONG, RIGHT, WRONG)] * wrong_first)
+    return [_run(f"a{i}", arm, verdict) for i, row in enumerate(rows)
+            for arm, verdict in zip(("no_artifact", "full", "no_artifact_repeat"), row, strict=True)]
+
+
+@pytest.mark.parametrize(("counts", "expected"), [
+    ((1, 0, 3), True),         # degraded 4 of 4 against a floor of 3 of 4: one discordant probe, p = 1
+    ((5, 0), True),            # p = 0.0625, just above 0.05
+    ((6, 0), False),           # p = 0.03125
+    ((0, 6), True),            # the repeat degrades more: not the artifact's doing
+    ((20, 0), False),          # a clear degradation
+    ((6, 3), True),            # 6 against 3: p = 0.51
+    ((6, 0, 3, 3, 3), False),  # degraded in both, in neither, or wrong at baseline: not counted
+])
+def test_degraded_is_beyond_noise_only_by_a_sign_test_in_the_artifacts_direction(counts, expected):
+    # docs/skill-novelty.md: false only when an exact two-sided sign test is below 0.05 (#2044).
+    runs = _degrading(*counts)
+    assert paired_outcomes(runs)["degraded_within_noise"] is expected
+
+
+def test_an_artifact_that_does_nothing_is_rarely_called_degraded_beyond_noise():
+    # A/A: each probe passes with a probability uniform on 0.1-0.9, the three arms independent
+    # draws of it. The comparison of two counts this replaced was false in 126 of these 300 (#2044).
+    seeds, probes = 300, 30
+    beyond = 0
+    for seed in range(1000, 1000 + seeds):
+        rng = random.Random(seed)
+        runs = []
+        for i in range(probes):
+            q = rng.uniform(0.1, 0.9)
+            runs += [_run(f"a{i}", arm, RIGHT if rng.random() < q else WRONG)
+                     for arm in ("no_artifact", "full", "no_artifact_repeat")]
+        beyond += paired_outcomes(runs)["degraded_within_noise"] is False
+    assert beyond / seeds <= 0.05 + 2 * math.sqrt(0.05 * 0.95 / seeds)
 
 
 def test_clustered_ci_has_a_minimum_of_five_atoms_and_a_pinned_interval():

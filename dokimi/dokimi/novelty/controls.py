@@ -10,12 +10,15 @@ interval when the paraphrases of one atom are not independent (an atom-clustered
 
 from __future__ import annotations
 
+from dokimi.eval.binary_stats import exact_binomial_two_sided
 from dokimi.eval.proportion_ci import clopper_pearson, student_t_ppf
 
 # A second no-artifact answer of the same probe, sampled as a new draw. Its flips against
 # the baseline are what ``added`` and ``degraded`` would be if the artifact did nothing.
 REPEAT_ARM = "no_artifact_repeat"
 PLACEBO_ARM = "placebo"
+# Level of the sign test behind ``degraded_within_noise`` (#2044).
+DEGRADED_ALPHA = 0.05
 
 
 def _key(run) -> tuple[str, str, str]:
@@ -141,18 +144,27 @@ def _common_flips(runs, *, baseline_arm: str, with_arm: str, scoring: str) -> di
     keys = [k for k in with_runs if k in baseline and k in repeat]
     if not keys:
         return None
-    added = degraded = floor_added = floor_degraded = 0
+    added = floor_added = only_with = only_repeat = 0
     for key in keys:
         before = baseline[key].correct(scoring)
         after = with_runs[key].correct(scoring)
         again = repeat[key].correct(scoring)
         added += after and not before
-        degraded += before and not after
         floor_added += again and not before
-        floor_degraded += before and not again
+        only_with += before and not after and again
+        only_repeat += before and after and not again
     n = len(keys)
-    return {"added": added / n, "degraded": degraded / n,
-            "floor_added": floor_added / n, "floor_degraded": floor_degraded / n}
+    return {"added": added / n, "floor_added": floor_added / n,
+            "degraded_only_with": only_with, "degraded_only_repeat": only_repeat}
+
+
+def _degraded_within_noise(only_with: int, only_repeat: int) -> bool:
+    """``False`` only when the probes that degrade with the artifact and not in the repeat draw
+    outnumber those that degrade in the repeat and not with it, by an exact two-sided sign test
+    below :data:`DEGRADED_ALPHA`. With no artifact effect the two counts are exchangeable."""
+    p = exact_binomial_two_sided(only_with, only_with + only_repeat)
+    # mutation-ok[drop-clause,shift-boundary]: None only at a+b == 0; a == b is p 1; no p is 0.05
+    return not (only_with > only_repeat and p is not None and p < DEGRADED_ALPHA)
 
 
 def control_fields(runs, *, baseline_arm: str, with_arm: str, scoring: str) -> dict:
@@ -173,7 +185,8 @@ def control_fields(runs, *, baseline_arm: str, with_arm: str, scoring: str) -> d
                                scoring=scoring)
         if common is not None:
             fields["added_net_of_noise"] = round(common["added"] - common["floor_added"], 4)
-            fields["degraded_within_noise"] = common["degraded"] <= common["floor_degraded"]
+            fields["degraded_within_noise"] = _degraded_within_noise(
+                common["degraded_only_with"], common["degraded_only_repeat"])
     return fields
 
 
