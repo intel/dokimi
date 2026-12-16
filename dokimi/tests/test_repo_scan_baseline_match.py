@@ -463,3 +463,61 @@ def test_a_submodule_directory_listed_as_held_is_not_a_missing_match():
     base = {"claims": [_claim("ok", "w", match="third_party")]}
     apply_baseline(payload, base, "base.json", files=["z/a.py"], held_dirs={"third_party"})
     assert payload["claims"][0]["status"] == "ok"
+
+
+def test_a_restored_script_is_matched_to_the_occurrence_that_resolved_at_the_baseline_not_to_the_later_unresolved_one():
+    base = {"claims": [_claim("ok", "w", match="a/run.py"), _claim("unresolved", "no such file")]}
+    payload = _payload(_claim("unresolved", "no such file"), _claim("unresolved", "no such file"))
+    block = apply_baseline(payload, base, "base.json", files=["z/run.py"])
+    assert [(c["status"], c.get("match")) for c in payload["claims"]] == [("fail_regressed", "a/run.py"), ("unresolved", None)]
+    assert block["new"] == 1
+    again = _payload(_claim("ok", "w", match="a/run.py"), _claim("unresolved", "no such file"))
+    block = apply_baseline(again, {"claims": payload["claims"]}, "base.json", files=["a/run.py"])
+    assert [c["status"] for c in again["claims"]] == ["ok", "unresolved"]
+    assert (block["known"], block["new"], block["fixed"]) == (0, 0, 1)
+
+
+def test_a_plain_fail_takes_the_target_of_the_regression_in_its_own_place_only():
+    base = {"claims": [_claim("fail", "gone"), _claim("fail_regressed", "w", match="b/run.py")]}
+    payload = _payload(_claim("fail", "gone"), _claim("fail", "gone"))
+    block = apply_baseline(payload, base, "base.json", files=["z/run.py"])
+    assert [(c["status"], c.get("match")) for c in payload["claims"]] == [("fail", None), ("fail_regressed", "b/run.py")]
+    assert (block["known"], block["new"], block["fixed"]) == (2, 0, 0)
+
+
+SUB_RUN = {".github/dokimi/repo.yaml": PLAIN, "sub/AGENTS.md": "- See `x/run.py`.\n", "sub/x/run.py": "", "x/run.py": "", "x/keep.py": ""}
+
+
+def test_a_regression_that_turns_a_plain_fail_keeps_the_file_it_meant_until_that_file_is_back(tmp_path, capsys):
+    root = _write(tmp_path / "r", SUB_RUN)
+    reports = [tmp_path / f"{n}.json" for n in "123"]
+    assert _by_claim(_first(capsys, root, reports[0]))["x/run.py"]["match"] == "sub/x/run.py"
+    (root / "sub/x/run.py").unlink()
+    _scan(capsys, root, "--baseline", str(reports[0]), "--out", str(reports[1]))
+    (root / "x/run.py").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(reports[1]), "--out", str(reports[2]))
+    claim = _by_claim(data)["x/run.py"]
+    assert code == 0 and (claim["status"], claim["baselined"], claim["match"]) == ("fail_regressed", True, "sub/x/run.py")
+    assert claim["why"].startswith("fails, as at the baseline, where it had stopped resolving sub/x/run.py; ")
+    (root / "x/run.py").write_text("", encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(reports[2]))
+    claim = _by_claim(data)["x/run.py"]
+    assert code == 0 and (claim["status"], claim["baselined"], claim["match"]) == ("fail_regressed", True, "sub/x/run.py")
+    assert (data["baseline"]["known"], data["baseline"]["new"], data["baseline"]["fixed"]) == (1, 0, 0)
+
+
+def test_an_ignore_of_the_scan_settings_covers_a_claim_the_baseline_turns_into_a_regression(tmp_path, capsys):
+    toml = ('[[ignore]]\npattern = "mkl_*"\nreason = "sibling packages"\n\n'
+            '[[ignore]]\npattern = "README.md"\nkind = "path"\nreason = "the root readme is not the sub one"\n')
+    root, base = _write(tmp_path / "r", {**SUB, ".dokimi/scan.toml": toml}), tmp_path / "before.json"
+    _first(capsys, root, base)
+    (root / "sub/README.md").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(base))
+    claim = _by_claim(data)["README.md"]
+    assert code == 0 and claim["status"] == "unresolved_ignored" and claim["match"] == "README.md"
+    assert claim["why"].startswith("ignored by .dokimi/scan.toml (`README.md`: the root readme is not the sub one); was: resolved at the baseline to sub/README.md")
+    other, entry = data["scan_config"]["ignore"]
+    assert (other["hits"], entry["hits"], entry["redundant"]) == (0, 1, False)
+    assert (data["counts"]["ok"], data["counts"]["unresolved"], data["counts"]["fail"], data["counts"]["ignored"]) == (0, 1, 0, 1)
+    assert data["by_file"]["sub/AGENTS.md"]["ignored"] == 1
+    assert (data["baseline"]["new"], data["baseline"]["known"], data["baseline"]["fixed"]) == (0, 0, 0)
