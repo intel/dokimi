@@ -203,6 +203,18 @@ def test_a_stopped_run_says_so_for_a_person(tmp_path, monkeypatch, capsys):
     assert f"Evidence written to {tmp_path / 'runs' / 'agent-run.json'}" in text.out
 
 
+def test_a_replay_with_no_out_prints_its_usage_and_names_no_evidence_file(tmp_path, monkeypatch, capsys):
+    r2 = tmp_path / "axpilot" / "r2"
+    r2.mkdir(parents=True)
+    (r2 / "tasks.json").write_text(json.dumps({"skx-fit": {"group": "Core"}}))
+    (r2 / "scored2.json").write_text(json.dumps([{"task": "skx-fit", "agent": "claude", "arm": "base", "pts": 85, "wall": 1,
+                                                  "cost": 0.02, "tok": 17, "ok_c": True, "ok_i": True, "run": "run2"}]))
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "replay", str(tmp_path), "--profile", "sklearnex"])
+    cli.main()
+    text = capsys.readouterr().out
+    assert "Usage " in text and "Evidence written" not in text
+
+
 def test_a_run_with_no_cap_asks_nothing_before_a_session(tmp_path, monkeypatch, capsys):
     fake = Agents(cost=None)
     code, doc, out = _agent_run(monkeypatch, capsys, tmp_path, fake, "--reps", "2")

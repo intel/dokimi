@@ -187,6 +187,17 @@ def test_a_4xx_reply_was_not_billed_so_it_is_no_unpriced_call_under_max_usd(pric
     data, spend = scan.run_with_spend()
     assert "partial" not in data and [row["status"] for row in data["answers"]] == statuses
     assert len(priced_calls.requests) == requests and spend.unpriced_calls == 0
+    assert spend.calls == requests and spend.priced_calls == spend.calls  # the refused attempt is a counted call at $0
+    assert spend.spent_usd == pytest.approx(0.4 * (requests - 1))
+
+
+def test_a_rate_limited_first_request_is_counted_when_max_calls_refuses_its_retry(priced_calls):
+    priced_calls.push(type("RateLimitError", (Exception,), {"status_code": 429})("RateLimitError: 429"))
+    key = {"product": "Example Toolkit", "questions": [{"id": "q", "phrasings": ["How?"], "answer": "wheel"}]}
+    scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["training"], 1, {}, {}, 1, {}, max_calls=1)
+    data, spend = scan.run_with_spend()
+    assert data["partial"]["reason"] == "call_cap" and len(priced_calls.requests) == 1
+    assert (spend.calls, spend.unpriced_calls, spend.spent_usd) == (1, 0, 0.0)
 
 
 def test_a_5xx_reply_may_have_been_billed_so_it_is_an_unpriced_call_under_max_usd(priced_calls):
