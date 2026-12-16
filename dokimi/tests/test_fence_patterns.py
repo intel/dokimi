@@ -45,7 +45,7 @@ def defines_fence_pattern(source: str) -> bool:
 
 
 def _found() -> list[str]:
-    return sorted(str(p.relative_to(PACKAGE.parent)) for p in PACKAGE.rglob("*.py")
+    return sorted(p.relative_to(PACKAGE.parent).as_posix() for p in PACKAGE.rglob("*.py")
                   if defines_fence_pattern(p.read_text(encoding="utf-8")))
 
 

@@ -257,18 +257,14 @@ def _lines(text: str) -> list[str]:
     return lines[:-1] if lines[-1] == "" else lines
 
 
-def _outside_fences(lines: list[str]) -> list[bool]:
-    """For each line, whether it is outside fenced code (CommonMark's, :mod:`dokimi.markdown_blocks`): a fence
-    line and the lines inside it are not."""
-    fenced = markdown_blocks.read("\n".join(lines)).fenced()
-    return [k not in fenced for k in range(len(lines))]
-
-
 def _h2_sections(lines: list[str]) -> list[tuple[str, list[str]]]:
-    """The body split at its ``## `` headings; text before the first heading has an empty heading."""
+    """The body split at its ``## `` headings; text before the first heading has an empty heading. A heading is a
+    CommonMark heading (:mod:`dokimi.markdown_blocks`): a ``## `` line inside fenced code, an HTML block or a block
+    quote is none."""
+    starts = {h.start for h in markdown_blocks.read("\n".join(lines)).headings if h.level == 2}
     sections: list[tuple[str, list[str]]] = [("", [])]
-    for line, outside in zip(lines, _outside_fences(lines), strict=True):
-        if outside and line.startswith("## "):
+    for k, line in enumerate(lines):
+        if k in starts and line.startswith("## "):
             sections.append((line[3:].strip(), []))
             continue
         sections[-1][1].append(line)

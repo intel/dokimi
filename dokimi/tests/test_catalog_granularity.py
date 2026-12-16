@@ -422,7 +422,7 @@ def test_a_fence_line_indented_four_spaces_is_indented_code_not_an_opener():
 def test_a_fence_in_a_list_item_or_a_quote_is_code_with_its_container_markers_removed():
     """#1672: fences are CommonMark's, in containers too; a block holds the content lines CommonMark gives it."""
     lines = ["1. step", "", "    ```bash", "    ls", "    pwd", "    ```", "> ```", "> ## Not a section", "> ```"]
-    assert g._outside_fences(lines) == [True, True, False, False, False, False, False, False, False]
+    assert [h for h, _ in g._h2_sections(lines)] == [""]
     assert g._fenced(lines) == ("1. step\n", [["ls", "pwd"], ["## Not a section"]])
 
 
@@ -444,8 +444,15 @@ def test_a_form_feed_or_a_line_separator_ends_no_line_of_a_skill_body():
 def test_an_inline_code_line_with_backticks_on_both_ends_is_not_a_fence_opener():
     lines = "intro\n```inline``` text\nmore prose\n## Next\nprose".splitlines()
 
-    assert all(g._outside_fences(lines))
+    assert [h for h, _ in g._h2_sections(lines)] == ["", "Next"]
     assert g._fenced(lines) == ("intro\n```inline``` text\nmore prose\n## Next\nprose", [])
+
+
+def test_a_heading_line_inside_an_html_block_opens_no_section():
+    """#2054: a fence inside an HTML block is no fence, and the `## ` lines after it are HTML text, not headings."""
+    body = ["<div>", "```", "## A", "alpha", "## B", "beta", "```"]
+    assert [h for h, _ in g._h2_sections(body)] == [""]
+    assert [h for h, _ in g._h2_sections(["text", "", "## A", "alpha"])] == ["", "A"]
 
 
 def test_catalog_check_per_skill_says_the_granularity_hints_were_not_run(overlapping_catalog, capsys):
