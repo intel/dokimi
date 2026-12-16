@@ -67,8 +67,8 @@ def read_baseline(path: Path = BASELINE) -> dict[tuple[str, str], tuple[int, str
     return rows
 
 
-def run_cell(command: Command, scenario: Scenario, tmp: Path, monkeypatch, capsys) -> tuple[int, str]:
-    """Run one command under one scenario through ``cli.main``: its exit code and the last line of its stderr."""
+def run_cell(command: Command, scenario: Scenario, tmp: Path, monkeypatch, capsys) -> tuple[int, str, FaultModel]:
+    """Run one command under one scenario through ``cli.main``: its exit code, the last line of its stderr, the model."""
     monkeypatch.delenv(caching.RESPONSE_CACHE_ENV, raising=False)
     # only llm.py's retry sleep: a retry costs no time here
     monkeypatch.setattr(llm, "time", SimpleNamespace(time=time.time, sleep=lambda _seconds: None))
@@ -90,16 +90,20 @@ def run_cell(command: Command, scenario: Scenario, tmp: Path, monkeypatch, capsy
             code = 0 if stop.code is None else stop.code if isinstance(stop.code, int) else 1
             message = "" if isinstance(stop.code, int) or stop.code is None else str(stop.code)
     lines = (capsys.readouterr().err + message).strip().splitlines()
-    return code, lines[-1] if lines else ""
+    return code, lines[-1] if lines else "", model
 
 
 @pytest.mark.parametrize("command, scenario", CELLS)
 def test_the_exit_code_of_a_command_under_a_fault_is_the_one_the_doc_gives(command, scenario, tmp_path, monkeypatch,
                                                                          capsys):
-    code, last = run_cell(command, scenario, tmp_path, monkeypatch, capsys)
+    code, last, model = run_cell(command, scenario, tmp_path, monkeypatch, capsys)
     expected, quote = command.expected[scenario.id]
     known = read_baseline().get((command.name, scenario.id))
     where = f"{command.name} under {scenario.id} ({scenario.summary}); last stderr line: {last!r}"
+    if scenario.id == "S5":
+        # exit 0 alone is also what an unretried failure gives: the fault must have fired and the retry been served
+        assert model.faulted == [(command.target, 1)], f"{where}: the transient fault did not fire on the target prompt"
+        assert (command.target, 2) in model.served, f"{where}: the retry of the faulted prompt was never answered"
     if known is not None:
         assert code == known[0], (f"{where}: the baseline has exit {known[0]} ({known[1]}) and the run gave {code}: "
                                   "a change of an undecided cell is a decision; a fixed defect leaves the baseline")

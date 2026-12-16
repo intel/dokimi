@@ -110,6 +110,8 @@ class FaultModel:
         self.first_unpriced = first_unpriced
         self.requests: list[llm.Request] = []
         self.successes = 0
+        self.faulted: list[tuple[int, int]] = []  # (prompt number, attempt) of each call that raised an injected fault
+        self.served: list[tuple[int, int]] = []  # the same, of each aimed call that returned a reply
         self._numbers: dict[str, int] = {}
         self._attempts: dict[str, int] = {}
         self._lock = threading.Lock()
@@ -125,9 +127,13 @@ class FaultModel:
                 attempt = self._attempts[prompt] = self._attempts.get(prompt, 0) + 1
         fault = self.scenario.fault(number, attempt, self.target) if aimed else None
         if fault is not None:
+            with self._lock:
+                self.faulted.append((number, attempt))
             raise fault
         text = self.base(request)
         with self._lock:
+            if aimed:
+                self.served.append((number, attempt))
             self.successes += 1
             cost = self.scenario.cost(self.successes, self.first_unpriced)
         usage = UsageRecord(prompt_tokens=10, completion_tokens=5, total_tokens=15, cost_usd=cost,
