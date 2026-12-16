@@ -35,6 +35,7 @@ from .rule_links import loaded_text, rule_link_targets
 
 # Identifiers found only in prose are not in the code.
 DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")
+BUILD_TXT_NAMES = frozenset({"CMakeLists.txt", "meson_options.txt"})  # build files with a doc suffix: code (#2104)
 ROOT_FILES = frozenset({
     *MAKEFILE_NAMES, "CMakeLists.txt", "MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel",
     "BUILD", "BUILD.bazel", "meson.build", "meson.options", ".bazelrc", ".bazelversion", *PYTHON_MANIFESTS,
@@ -97,7 +98,9 @@ def _fill(pat: str, fill: str) -> str:
 
 def is_doc(path: str) -> bool:
     name = posixpath.basename(path)
-    if name == "CMakeLists.txt" or name.startswith("requirements"):
+    pip_txt = name.lower().endswith(".txt") and ("requirements" in name or name.startswith("constraints")
+                                                or posixpath.basename(posixpath.dirname(path)) == "requirements")
+    if name in BUILD_TXT_NAMES or name.startswith("requirements") or pip_txt:  # a file a build tool or pip reads (#2104)
         return False
     return path.lower().endswith(DOC_SUFFIXES)
 
