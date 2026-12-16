@@ -181,13 +181,13 @@ def judge(result: Result, good: Result, connections: list[str] | None = None) ->
     A traceback or exit 5 is a crash. Exit 0 is an accepted file. A refusal (any other code) makes no model
     call and leaves nothing behind. A connection to a remote host fails any variant.
     """
+    if connections:
+        return f"opens a connection to {connections[0]}"
     if not faults.reached(result, good):
         return None
     if "Traceback (most recent call last)" in result.err or result.code == 5:
         last = [ln for ln in result.err.strip().splitlines() if ln.strip()]
         return f"exit {result.code} with a traceback ({last[-1][:90] if last else 'no message'})"
-    if connections:
-        return f"opens a connection to {connections[0]}"
     if result.code == 0:
         return ""
     if result.calls:
@@ -434,6 +434,11 @@ def test_a_case_answered_as_the_good_value_is_neither_a_pass_nor_a_failure():
     same = Result(2, "", f"Error: no {path}\n", 0, [], path)
     assert judge(same, _GOOD) is None
     assert judge(Result(5, "", "Traceback (most recent call last):\nX: y\n", 0, [], "bad"), _GOOD) is not None
+
+
+def test_a_variant_that_connects_and_is_answered_as_the_good_value_still_fails():
+    """#1621: the guard's OSError can be caught, so a remote connection fails a variant whose answer equals the good run's."""
+    assert judge(_GOOD, _GOOD, ["example.invalid"]) == "opens a connection to example.invalid"
 
 
 def test_a_connection_to_a_remote_host_is_recorded_and_refused_and_this_machine_is_not():
