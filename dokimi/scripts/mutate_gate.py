@@ -6,12 +6,12 @@
 The paths file holds one path a line, relative to the package directory ``dokimi/dokimi/``; a line starting
 with ``#`` and a blank line are skipped. A directory (``eval/``, with or without its closing slash) matches the
 files under it by path component, a file (``exit_codes.py``) matches that file only. Every entry must name a
-file or a directory of the package, and a file with no entry is refused, so a typo cannot turn the gate off.
+file or a directory of the package, written with ``/`` (a backslash or a drive letter is refused), and a file with no entry is refused, so a typo cannot turn the gate off.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 PKG = "dokimi/dokimi/"
 
@@ -24,8 +24,10 @@ def _normalized(entry: str, package: Path) -> str:
     """The entry as the matcher keeps it (a directory ends with ``/``); ``GateError`` with the reason it is refused."""
     name = entry[:-1] if entry.endswith("/") else entry
     parts = name.split("/")
-    if entry.startswith("/"):
+    if entry.startswith("/") or PureWindowsPath(entry).drive:
         raise GateError("is an absolute path")
+    if "\\" in entry:
+        raise GateError("has a backslash; write the path with '/'")
     if ".." in parts:
         raise GateError("has a '..' component")
     if "" in parts or "." in parts:

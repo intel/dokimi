@@ -96,6 +96,23 @@ def test_an_entry_that_names_nothing_of_the_package_is_refused_with_its_line_and
     assert f"{target}: line 4: {entry!r} {why}" in _refused(tmp_path, capsys, target)
 
 
+@pytest.mark.parametrize(("entry", "why"), [
+    ("eval\\sub", "has a backslash; write the path with '/'"),
+    ("eval\\sub\\", "has a backslash; write the path with '/'"),
+    ("eval\\..\\gate", "has a backslash; write the path with '/'"),
+    ("C:/x.py", "is an absolute path"),
+    ("C:\\x.py", "is an absolute path"),
+    ("C:x.py", "is an absolute path"),
+])
+def test_a_windows_separator_or_drive_is_refused_even_when_such_a_name_exists(tmp_path, package, capsys, entry, why):
+    """A native ``\\`` or ``C:`` would reach ``package / name`` on Windows, but the matcher compares Git's ``/`` paths."""
+    for rel in ("eval\\sub/y.py", "C:/x.py", "C:x.py"):
+        (package / rel).parent.mkdir(parents=True, exist_ok=True)
+        (package / rel).write_text("", encoding="utf-8")
+    target = _paths(tmp_path, [f"{entry}\n"])
+    assert f"{target}: line 1: {entry!r} {why}" in _refused(tmp_path, capsys, target)
+
+
 def test_an_entry_with_or_without_its_slash_a_blank_line_and_a_trailing_space_are_one_list(tmp_path, package):
     lines = ["# the paths\n", "eval/  \n", "\n", "  gate\n", "exit_codes.py \n", "eval/sub\n"]
     assert mg.load_paths(_paths(tmp_path, lines), package) == ["eval/", "gate/", "exit_codes.py", "eval/sub/"]
