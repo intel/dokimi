@@ -20,6 +20,8 @@ from dokimi.questions.artifact import load_questions
 from tests import cli_faults as faults
 
 DEEP = "[" * 100000 + "]" * 100000
+# what the interpreter says of a parse that went too deep: Python 3.14's json reports a stack overflow instead
+DEPTH_REASONS = ("maximum recursion depth exceeded", "Stack overflow")
 RECORD = '{"id": "q1", "question": "How do I install it?", "expected_topics": %s}'
 
 
@@ -36,7 +38,7 @@ def test_load_questions_without_a_flag_refuses_a_file_nested_too_deep(where, tmp
     with pytest.raises(InputError) as exc:
         load_questions(path)
 
-    assert str(exc.value).startswith(f"{path} is not valid JSON: maximum recursion depth exceeded")
+    assert str(exc.value).startswith(tuple(f"{path} is not valid JSON: {reason}" for reason in DEPTH_REASONS))
 
 
 @pytest.mark.parametrize("where", ["inside", "top"])
@@ -46,7 +48,7 @@ def test_load_questions_with_a_flag_still_names_the_option(where, tmp_path):
     with pytest.raises(InputError) as exc:
         load_questions(path, flag="--questions")
 
-    assert str(exc.value).startswith(f"--questions {path}: maximum recursion depth exceeded")
+    assert str(exc.value).startswith(tuple(f"--questions {path}: {reason}" for reason in DEPTH_REASONS))
 
 
 @pytest.mark.parametrize(("text", "exception"), [
@@ -92,5 +94,5 @@ def test_the_command_exits_2_naming_the_file_before_any_model_call(command, name
     assert result.code == 2
     assert "Traceback" not in result.err and "RecursionError" not in result.err
     assert result.path in result.err
-    assert "maximum recursion depth exceeded" in result.err
+    assert any(reason in result.err for reason in DEPTH_REASONS)
     assert result.calls == 0

@@ -72,9 +72,13 @@ def canonical_question(q: Dict[str, Any]) -> Dict[str, Any]:
     if "text" not in q:
         return dict(q)
     out: Dict[str, Any] = {}
+    # a falsy value that is not a string (false, 0, [], {}) stays as written, so a reader can refuse it
+    # by type instead of finding the empty string this would make of it
+    typed = next((v for v in (q.get("question"), q.get("text")) if v is not None and not isinstance(v, str)), None)
     for k, v in q.items():
         if k == "question" or (k == "text" and "question" not in q):
-            out["question"] = question_text(q)  # keeps the key where the text was
+            text = question_text(q)
+            out["question"] = typed if typed is not None and not text else text  # keeps the key where the text was
         elif k != "text":
             out[k] = v
     return out

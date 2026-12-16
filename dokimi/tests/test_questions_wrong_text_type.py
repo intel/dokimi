@@ -70,7 +70,7 @@ def test_panel_questions_reads_a_string_text_and_a_question_that_wins():
 
 @pytest.mark.parametrize(("leaf", "value", "kind"), [
     *(("review", v, k) for v, k in WRONG), *(("analyze", v, k) for v, k in WRONG),
-    *(("refine", v, k) for v, k in WRONG if v),  # refine upgrades the set first: a falsy text reads as an empty one
+    *(("refine", v, k) for v, k in WRONG),  # refine upgrades the set first; a falsy text keeps its type
 ])
 def test_leaf_exits_2_before_any_model_call(leaf, value, kind, tmp_path, monkeypatch, capsys, fake_llm):
     path = _file(tmp_path, {**RECORD, "text": value})
@@ -85,6 +85,18 @@ def test_leaf_exits_2_before_any_model_call(leaf, value, kind, tmp_path, monkeyp
     assert "Traceback" not in err
     assert fake_llm.requests == []
     assert sorted(p.name for p in tmp_path.iterdir()) == ["questions.json"]  # no report, no .rejected payload
+
+
+def test_refine_exits_2_on_a_falsy_text_beside_an_empty_question(tmp_path, monkeypatch, capsys, fake_llm):
+    path = _file(tmp_path, {**RECORD, "question": "", "text": False})
+    monkeypatch.chdir(tmp_path)
+
+    code = _cli(monkeypatch, "eval", "questions", "refine", "--questions", str(path), "--product", "x")
+
+    err = capsys.readouterr().err
+    assert code == 2
+    assert f"Error: --questions {path}: question 0 (id 'q1'): `question` is a boolean, not a string" in err
+    assert fake_llm.requests == []
 
 
 @pytest.mark.parametrize("leaf", ["analyze", "refine"])
