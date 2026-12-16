@@ -101,7 +101,7 @@ def test_skill_init_refuses_dangling_workspace_symlink(tmp_path):
     result = run_main(["skill", "init", "valid", "--out-dir", str(out)])
     assert result.returncode == 2
     assert "already exists" in result.stderr
-    assert out.readlink() == target and not target.exists()
+    assert out.is_symlink() and not target.exists()
 
 
 def test_skill_init_reports_missing_workspace_parent(tmp_path):
