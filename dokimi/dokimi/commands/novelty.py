@@ -98,8 +98,8 @@ def _emit_analyze(args: argparse.Namespace, state: dict, stop: SystemExit | None
     if stop is None:
         cli_output.emit_leaf(kind, payload, **fields)
     else:
-        cli_output.emit(cli_output.stop_document(kind, payload, stop, limit_code=cli_output.limit_code_of(payload),
-                                                 **fields))
+        cli_output.emit(cli_output.stop_document(kind, payload, stop,
+                                                 limit_code=cli_output.limit_code_of(payload, stop), **fields))
 
 
 def _novelty_analyze(args: argparse.Namespace, state: dict) -> None:
@@ -276,8 +276,8 @@ def _emit_paid(args: argparse.Namespace, kind: str, state: dict, stop: SystemExi
     if stop is None:
         cli_output.emit_leaf(kind, payload, **fields)
     else:
-        cli_output.emit(cli_output.stop_document(kind, payload, stop, limit_code=cli_output.limit_code_of(payload),
-                                                 **fields))
+        cli_output.emit(cli_output.stop_document(kind, payload, stop,
+                                                 limit_code=cli_output.limit_code_of(payload, stop), **fields))
 
 
 def cmd_novelty_atoms(args: argparse.Namespace) -> None:

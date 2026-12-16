@@ -101,6 +101,20 @@ def test_a_second_judge_stopped_by_the_call_cap_exits_3(tmp_path, monkeypatch, s
 
 
 @pytest.mark.parametrize("sub", ["analyze", "probe"])
+@pytest.mark.parametrize("cap, code", [("--max-calls", "max_calls"), ("--max-usd", "max_usd")])
+def test_json_names_the_cap_that_stopped_the_second_judge(tmp_path, monkeypatch, capsys, sub, cap, code):
+    argv = _argv(tmp_path, monkeypatch, sub)
+    calls: list[str] = []
+    assert _run(monkeypatch, argv, _responding(raises=AuthenticationError("x"), calls=calls, price=1.0)) == 1
+    before_judge2 = len([m for m in calls if m != "j2"])
+    capsys.readouterr()
+    assert _run(monkeypatch, [*argv, cap, str(before_judge2), "--json"], _responding(price=1.0)) == 3
+    document = json.loads(capsys.readouterr().out)
+    assert document["status"] == "budget_stopped"
+    assert [limit["code"] for limit in document["limits"]] == [code]
+
+
+@pytest.mark.parametrize("sub", ["analyze", "probe"])
 def test_a_second_judge_that_finishes_exits_0_without_a_stopped_block(tmp_path, monkeypatch, capsys, sub):
     argv = _argv(tmp_path, monkeypatch, sub)
     assert _run(monkeypatch, argv, _responding()) == 0
