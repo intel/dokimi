@@ -356,3 +356,27 @@ def test_failed_calls_and_a_cap_stop_are_an_infra_error_as_the_exit_1_says(work,
     (cell,) = result["cells"]
     assert cell["status"] == "infra_error" and "1 of 3 model call(s) failed" in cell["detail"]
     assert _saved(work, leaf)["partial"]["reason"] == "spend_cap"
+
+
+@pytest.mark.parametrize("flag", [("--seed", "7"), ("--reps", "2"), ("--max-output-tokens", "64")])
+def test_the_plans_grader_pins_the_seed_the_reps_and_the_output_ceiling(work, monkeypatch, flag):
+    """docs/run-directories.md: the grader is pinned by --seed, --reps and --max-output-tokens."""
+    def grader(out: str, *extra: str) -> str:
+        assert _leaf(monkeypatch, "skill routing", "--out-dir", out, *extra) == 0
+        return load_artifact("plan", work / out / "plan.v1.json")["grader"]["digest"]
+
+    assert grader("a") == grader("b") != grader("c", *flag)
+
+
+def test_catalog_routings_plan_pins_the_acceptable_picks(work, monkeypatch):
+    """--queries-by-skill is pinned with the acceptable picks it lists, not only its requests."""
+    def fingerprint(out: str) -> str:
+        assert _leaf(monkeypatch, "catalog routing", "--out-dir", out) == 0
+        subjects = load_artifact("plan", work / out / "plan.v1.json")["subjects"]
+        return next(s["fingerprint"] for s in subjects if s["id"] == "--queries-by-skill")
+
+    plain = fingerprint("a")
+    (work / "by_skill.json").write_text(json.dumps({
+        "perf": [QUERIES[0], {"query": QUERIES[1], "acceptable": ["tbb"]}],
+        "tbb": QUERIES[2:] + ["split a range"]}), encoding="utf-8")
+    assert fingerprint("b") != plain
