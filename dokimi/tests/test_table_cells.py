@@ -46,6 +46,7 @@ MAX_LENGTH = 4  # 2,800 values; five characters are 19,607 values and take about
 VALUES = ["".join(chars) for length in range(1, MAX_LENGTH + 1) for chars in itertools.product(ALPHABET, repeat=length)]
 _PARSER = MarkdownIt("commonmark").enable("table")
 _SPACES = re.compile(r"\s+")
+_SEPARATOR = re.compile(r"(?<!\\)\|")
 
 
 def _normal(text: str) -> str:
@@ -65,7 +66,10 @@ def _visible(inline: Token) -> str:
 
 
 def read_row(written: str) -> tuple[bool, str]:
-    """Whether the table has one body row of two cells, the second ``end``, nothing after it; and the first cell's text."""
+    """Whether the table has one body row of two cells, the second ``end``, nothing after it; and the first cell's text.
+    The parser cuts a row to the header's width, so a written cell with an unescaped ``|`` is refused before it is parsed."""
+    if _SEPARATOR.search(written):
+        return False, ""
     tokens = _PARSER.parse(f"| h1 | h2 |\n|---|---|\n| {written} | end |\n")
     kinds = [token.type for token in tokens]
     body: list[Token] = []
@@ -128,6 +132,11 @@ def test_a_code_cell_gives_its_value_back(case: tuple[str, str, str]):
     assert not changed, _shown(changed)
 
 
+def test_a_formatter_that_adds_a_cell_is_caught_by_both_properties():
+    function = _function("report.fmt", "code_cell")
+    assert not [v for v in VALUES[:50] if read_row(function(v) + " | end")[0]]
+
+
 def test_the_baseline_and_the_list_name_functions_of_the_list():
     labels = [_label(c) for c in FUNCTIONS]
     assert len(set(labels)) == len(labels) and set(SPLITS_THE_ROW) <= set(labels)
@@ -137,6 +146,8 @@ def test_the_reader_tells_a_split_row_and_a_changed_text_from_a_whole_one():
     assert read_row("a") == (True, "a")
     assert read_row("`a|b`") == (False, "")
     assert read_row("a | b")[0] is False
+    assert read_row("a | end | extra") == (False, "")  # the parser would cut the row to two cells and read ``a``
+    assert read_row("a\\| end") == (True, "a| end")
     assert read_row("a\rb | b")[0] is False
     assert read_row("a | end |\n\n| x")[0] is False  # one row of two cells, then a paragraph
     assert read_row("x<br>y") == (True, "x y")
