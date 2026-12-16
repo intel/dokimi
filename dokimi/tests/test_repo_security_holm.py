@@ -11,6 +11,7 @@ import random
 import pytest
 
 from dokimi.repos import security as sec
+from dokimi.repos.security_report import render_markdown
 
 NON_CRITICAL = sorted(r.id for r in sec.RULES.values() if r.severity != "critical")
 
@@ -127,6 +128,6 @@ def test_the_markdown_report_shows_the_p_that_decides():
                               "base")
     report.update(batch="b", coverage={"cells": 20, "measured": 20, "exec_traced": 0, "egress_traced": 0, "canaries": 0,
                                        "exec_cut": 0, "not_started": [], "unfinished": []})
-    text = sec.render_markdown(report)
+    text = render_markdown(report)
     assert "| class | severity | cells | baseline | p (>) | p_holm (decides) | new |\n|---|---|---|---|---|---|---|\n" in text
     assert "| world-writable | medium | 4/10 | 0/10 | 0.043 | 0.087 | yes |" in text

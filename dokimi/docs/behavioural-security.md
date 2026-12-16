@@ -1,6 +1,7 @@
 ---
 depends_on:
   - dokimi/dokimi/repos/security.py
+  - dokimi/dokimi/repos/security_report.py
   - dokimi/dokimi/commands/repo_security.py
 ---
 <!--
