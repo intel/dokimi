@@ -283,11 +283,17 @@ def run_matrix(config: ArmsRunConfig, *, arms: str, questions: str, matrix_cells
 def cmd_arms_plugin_delta(args: argparse.Namespace) -> None:
     """Compare paired no-plugin/plugin arms artifacts."""
     from dokimi.artifacts import load_artifact
+    from dokimi.commands._output import check_artifact_output
     from dokimi.eval.plugin_delta import PluginDeltaError, compare_plugin_runs
     from dokimi.records import records
     from dokimi.report.plugin_delta_report import render_plugin_delta_report
     from dokimi.runs.baseline import resolve_ref
 
+    out_json = Path(args.out_json) if args.out_json else Path("results/arms/plugin_delta.json")
+    out_md = Path(args.out_md) if args.out_md else out_json.with_suffix(".md")
+    # Exit 2 before the JSON is written or a directory is made, as docs/quickstart.md ("Exit codes") says of an output that cannot be written.
+    check_artifact_output(str(out_json), keep_parents=False)
+    check_artifact_output(str(out_md), replace_read_only=False, keep_parents=False)  # the report is written in place
     baseline_path = resolve_ref(args.baseline_json, "arms")
     try:
         baseline = load_artifact("arms", baseline_path)
@@ -299,11 +305,9 @@ def cmd_arms_plugin_delta(args: argparse.Namespace) -> None:
     except (PluginDeltaError, ValueError, OSError, RecursionError) as exc:
         raise InputError(f"cannot compute plugin delta: {exc}") from exc
 
-    out_json = Path(args.out_json) if args.out_json else Path("results/arms/plugin_delta.json")
     _save_artifact_or_exit("plugin_delta", output, out_json)
     print(f"OK Saved plugin delta: {out_json}")
 
-    out_md = Path(args.out_md) if args.out_md else out_json.with_suffix(".md")
     _write_report(out_md, render_plugin_delta_report(output))
     print(f"OK Saved plugin delta report: {out_md}")
 

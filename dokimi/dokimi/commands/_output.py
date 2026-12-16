@@ -100,15 +100,21 @@ def _directories_made(directory: Path, *, keep: bool = False):
                 step.rmdir()
 
 
+def probe_output_dir(path: str | Path) -> None:
+    """Raise ``OSError`` when ``path`` cannot be made or written as a directory.
+
+    The probe makes the missing directories and a temp file, then removes them: a refusal, and a pass, leave nothing behind."""
+    directory = Path(path)
+    with _directories_made(directory), tempfile.TemporaryFile(dir=directory):
+        pass
+
+
 def check_output_dir(path: str | Path, label: str = "") -> None:
     """Raise ``InputError("cannot write ...")`` (exit 2, docs/quickstart.md "Exit codes") when ``path`` cannot be made or written as a directory.
 
-    The probe makes the missing directories and a temp file, then removes them: a refusal, and a pass, leave nothing behind.
-    ``label`` (``--out-dir``) is named before the path in the message."""
-    directory = Path(path)
+    :func:`probe_output_dir` makes nothing that stays. ``label`` (``--out-dir``) is named before the path in the message."""
     try:
-        with _directories_made(directory), tempfile.TemporaryFile(dir=directory):
-            pass
+        probe_output_dir(path)
     except OSError as exc:
         raise InputError(f"cannot write {label + ' ' if label else ''}{path}: {exc}") from exc
 

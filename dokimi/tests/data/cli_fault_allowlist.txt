@@ -33,16 +33,8 @@ report summary | inputs | invalid-utf8 | exit 0, nothing on stderr
 report summary | inputs | truncated-json | exit 0, nothing on stderr
 
 # Cases the contract could not tell from the good value's until a good value got past the first refusal (#1976).
-arms plugin-delta | --out-md | directory | exit 2 but leaves the default results directory behind
-arms plugin-delta | --out-md | unwritable-parent | exit 2 but leaves the default results directory behind
-benchmark preflight | --out-dir | not-a-directory | exit 2 but leaves a .cache directory behind
-benchmark preflight | --out-dir | unwritable-parent | exit 2 but leaves a .cache directory behind
-benchmark preflight | --questions-root | missing | exit 2 but leaves a .cache directory behind
-benchmark preflight | --questions-root | not-a-directory | exit 2 but leaves a .cache directory behind
-benchmark preflight | --questions-root | unreadable | exit 5 with a traceback (PermissionError) before python 3.14; from 3.14 exit 2 but leaves a .cache directory behind
-benchmark preflight | --questions-root | dangling-link | exit 2 but leaves a .cache directory behind
+benchmark preflight | --questions-root | unreadable | python <3.14: exit 5 with a traceback (PermissionError)
 catalog novelty | root | unreadable | exit 1
-catalog novelty | --jsonl | unwritable-parent | exit 2 but leaves the --out-dir directory behind
 catalog provenance | --root | unreadable | python <3.14: exit 5 with a traceback (PermissionError)
 catalog show | --intents | empty | exit 0
 eval leak | --lock | missing | exit 3: a lock that is not there is made at first use, so the run is not refused

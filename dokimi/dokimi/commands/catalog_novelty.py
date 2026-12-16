@@ -471,7 +471,9 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     whole = " and ".join(([f"${args.max_usd:g}"] if args.max_usd is not None else [])
                          + ([f"{args.max_calls} calls"] if getattr(args, "max_calls", None) else []))
     print(f"# budget {whole} for the whole run{per}", file=sys.stderr)
-    check_output_dir(out_dir, label="--out-dir")  # exit 2 before the first paid call (docs/quickstart.md "Exit codes")
+    # Exit 2 before the first paid call and before any directory is made (docs/quickstart.md, "Exit codes"); --resume replaces the rows file.
+    check_output_dir(out_dir, label="--out-dir")
+    check_artifact_output(str(jsonl), label="--jsonl", keep_parents=False)
     out_dir.mkdir(parents=True, exist_ok=True)
     new_rows = _sweep_rows(todo, args=args, run_cap=run_cap, kept=kept, others=others, total=len(items),
                            jsonl=jsonl,

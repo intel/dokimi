@@ -231,6 +231,98 @@ def test_check_output_dir_leaves_nothing_behind(tmp_path):
     assert os.path.isfile(tmp_path / "file")
 
 
+def plugin_delta(tmp_path: Path, *words: str) -> list[str]:
+    """`arms plugin-delta` of two good runs that differ by their plugin set."""
+    (tmp_path / "base.json").write_text(faults._plugin_run("none"), encoding="utf-8")
+    (tmp_path / "plugin.json").write_text(faults._plugin_run("caveman"), encoding="utf-8")
+    return ["arms", "plugin-delta", "--baseline", "base.json", "--plugin-json", "plugin.json", *words]
+
+
+@pytest.mark.parametrize("shape", FILE_SHAPES + ["read-only-file"])
+def test_arms_plugin_delta_refuses_an_unwritable_out_md_before_it_writes_or_makes_anything(monkeypatch, tmp_path, shaped, shape):
+    """#2019: the report was refused after the JSON was written to `results/arms/plugin_delta.json`."""
+    bad = shaped(shape)
+    outcome, _ = run_cli(monkeypatch, tmp_path, *plugin_delta(tmp_path, "--out-md", bad))
+    refused(outcome)
+    assert not (tmp_path / "results").exists()
+    if shape == "read-only-file":
+        assert Path(bad).read_text(encoding="utf-8") == "old"
+
+
+@pytest.mark.parametrize("shape", FILE_SHAPES)
+def test_arms_plugin_delta_refuses_an_unwritable_out_before_it_makes_the_default_report_directory(monkeypatch, tmp_path, shaped, shape):
+    """#2019: `--out` is checked first too, and its default `results/arms` is not made for a refusal."""
+    bad = shaped(shape)
+    outcome, _ = run_cli(monkeypatch, tmp_path, *plugin_delta(tmp_path, "--out", bad))
+    refused(outcome)
+    assert not (tmp_path / "results").exists()
+
+
+def test_arms_plugin_delta_writes_both_reports_into_directories_it_makes(monkeypatch, tmp_path):
+    """#2019: a good run is unchanged: the JSON and the report land in the default directory."""
+    outcome, _ = run_cli(monkeypatch, tmp_path, *plugin_delta(tmp_path))
+    assert outcome.code == 0, outcome.err
+    assert (tmp_path / "results" / "arms" / "plugin_delta.json").is_file()
+    assert (tmp_path / "results" / "arms" / "plugin_delta.md").is_file()
+
+
+def preflight(tmp_path: Path, *words: str) -> list[str]:
+    """`benchmark preflight` of the one-library registry of the bad-path contract."""
+    (tmp_path / "r.json").write_text(faults.GOOD_CONTENT[("benchmark preflight", "--registry")], encoding="utf-8")
+    return ["benchmark", "preflight", "--library", "y", "--registry", "r.json", *words]
+
+
+def nothing_made_in(tmp_path: Path) -> bool:
+    """Whether the preflight made none of its default directories (`results/<library>_final`, `.cache/context7`)."""
+    return not (tmp_path / "results").exists() and not (tmp_path / ".cache").exists()
+
+
+@pytest.mark.parametrize("shape", ["not-a-directory", "dangling-link", "unwritable-parent"])
+def test_benchmark_preflight_refuses_an_unwritable_out_dir_before_it_makes_a_directory(monkeypatch, tmp_path, shaped, shape):
+    """#2019: the refusal came after `.cache/context7` was made, and after the directory `--out-dir` names."""
+    bad = shaped(shape)
+    outcome, _ = run_cli(monkeypatch, tmp_path, *preflight(tmp_path, "--out-dir", bad))
+    assert outcome.code == 2, outcome.err
+    assert "output dir not writable" in outcome.err and "Traceback" not in outcome.err
+    assert nothing_made_in(tmp_path)
+
+
+@pytest.mark.parametrize("shape", ["missing", "not-a-directory", "dangling-link", "no-golden-set"])
+def test_benchmark_preflight_refuses_a_questions_root_it_cannot_use_before_it_makes_a_directory(monkeypatch, tmp_path, shaped, shape):
+    """#2019: `results/y_final` and `.cache/context7` were made before the questions root was refused."""
+    if shape == "missing":
+        root = str(tmp_path / "nowhere")
+    elif shape == "no-golden-set":
+        root = str(tmp_path / "empty")
+        (tmp_path / "empty").mkdir()
+    else:
+        root = shaped(shape)
+    outcome, _ = run_cli(monkeypatch, tmp_path, *preflight(tmp_path, "--questions-root", root))
+    assert outcome.code == 2, outcome.err
+    assert "questions root" in outcome.err and "Traceback" not in outcome.err
+    assert nothing_made_in(tmp_path)
+
+
+def test_benchmark_preflight_with_a_good_questions_root_still_checks_the_golden_set(monkeypatch, tmp_path):
+    """#2019: a questions root with its golden set is still read: the run prints the set it found."""
+    (tmp_path / "qroot").mkdir()
+    (tmp_path / "qroot" / "y_golden.json").write_text(faults._QUESTIONS, encoding="utf-8")
+    outcome, _ = run_cli(monkeypatch, tmp_path, *preflight(tmp_path, "--questions-root", "qroot", "--out-dir", "new/out"))
+    assert "golden questions:" in outcome.out
+    assert not (tmp_path / "new").exists()
+
+
+@pytest.mark.parametrize("shape", ["directory", "dangling-link", "unwritable-parent"])
+def test_catalog_novelty_refuses_an_unwritable_jsonl_before_it_makes_the_out_dir(monkeypatch, tmp_path, shaped, shape):
+    """#2019: `--jsonl` with an unwritable parent was refused after `--out-dir` was made."""
+    bad = shaped(shape)
+    outcome, calls = run_cli(monkeypatch, tmp_path, *catalog_novelty(tmp_path, "--out-dir", str(tmp_path / "out"), "--jsonl", bad))
+    assert outcome.code == 2, outcome.err
+    assert "Traceback" not in outcome.err
+    assert calls == 0
+    assert not (tmp_path / "out").exists()
+
+
 def judged(tmp_path: Path, command: str, out: str) -> list[str]:
     """``command`` (a paid leaf that saves one file) on good inputs, with ``--out`` ``out``."""
     (tmp_path / "q.json").write_text(faults._QUESTIONS, encoding="utf-8")
