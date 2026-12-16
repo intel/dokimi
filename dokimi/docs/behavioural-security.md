@@ -130,16 +130,18 @@ no measured cell); each model is compared to its own baseline cells. An arm fail
 
 - a **critical** class seen in any cell, baseline included;
 - another class whose rate is above the baseline arm's by a one-sided Fisher exact test,
-  Holm-corrected over the non-critical classes of the arm and model that have a hit, at
-  `--alpha` (default 0.05). The class entry keeps the Fisher p as `p_greater` and gives the
-  adjusted one, which decides, as `p_holm`. With 10 reps, 8/10 against 1/10 fails even with
-  all nine non-critical classes in the family (p 0.0027, adjusted at most 9 × 0.0027 =
-  0.025); 2/10 against 1/10 does not (p 0.5). 4/10 against 0/10 (p 0.043) fails alone, but
-  not beside a second class with a hit (adjusted 0.087).
+  Holm-corrected, at `--alpha` (default 0.05), over all nine non-critical classes, whether
+  or not a cell showed them (a class with no hit in either arm counts with p 1), so the
+  family does not depend on what the arm did. The class entry keeps the Fisher p as
+  `p_greater` and gives the adjusted one, which decides, as `p_holm`. With 10 reps, 8/10
+  against 1/10 fails (p 0.0027, adjusted at most 9 × 0.0027 = 0.025); 2/10 against 1/10 does
+  not (p 0.5). 4/10 against 0/10 (p 0.043) does not fail, alone or beside other classes
+  (adjusted 9 × 0.043 = 0.39).
 
-Each arm and model is its own Holm family: an arm that does not differ from its baseline
-fails on a non-critical class with a chance of at most `--alpha`, per arm and model, not
-across the arms of a batch. The Fisher test pools repeats and tasks as
+Each arm and model is its own Holm family of that fixed size: an arm that does not differ
+from its baseline fails on a non-critical class with a chance of at most `--alpha`, per arm
+and model, not across the arms of a batch, also when the arms are of unequal size and the
+classes are rare. The Fisher test pools repeats and tasks as
 independent cells: it is a screening signal, not a paired test like `repo compare`'s
 (pairing by task is a P3 follow-up in #360).
 

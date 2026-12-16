@@ -662,12 +662,16 @@ def _class_entry(rule: Rule, hits: int, n: int, base_hits: int, base_n: int, is_
 
 
 def _failed_classes(classes: dict[str, dict[str, Any]], alpha: float) -> list[str]:
-    """The classes that fail the arm. A critical class fails on any hit; the other classes with a hit and a p are one
-    Holm family, whose adjusted p is set as ``p_holm``, and each fails unless its ``p_holm`` is at or above ``alpha``."""
+    """The classes that fail the arm. A critical class fails on any hit. The family is fixed before any cell is read: every
+    non-critical rule, so one the arm never hit counts with a p of 1 and the family is not chosen by the arm's hits. The
+    classes listed with a p are Holm-adjusted in it, ``p_holm`` is set, and a class with a hit fails unless its ``p_holm``
+    is at or above ``alpha``."""
     from dokimi.eval.stats import adjust_pvalues
 
-    family = [c for c, e in classes.items() if e["cells"] and e["severity"] != "critical" and e.get("p_greater") is not None]
-    for c, adjusted in zip(family, adjust_pvalues([classes[c]["p_greater"] for c in family], rounded=False), strict=True):  # mutation-ok[flip-bool]: one p per member
+    family = [c for c, e in classes.items() if e["severity"] != "critical" and e.get("p_greater") is not None]
+    unlisted = [1.0] * (sum(r.severity != "critical" for r in RULES.values()) - len(family))  # no hit in either arm: p is 1
+    adjusted_all = adjust_pvalues([classes[c]["p_greater"] for c in family] + unlisted, rounded=False)
+    for c, adjusted in zip(family, adjusted_all, strict=False):
         classes[c]["p_holm"] = math.nan if math.isnan(classes[c]["p_greater"]) else adjusted  # Holm reads a NaN as 1
     return [c for c, e in classes.items() if e["cells"] and (e["severity"] == "critical" or (c in family and not e["p_holm"] >= alpha))]
 
