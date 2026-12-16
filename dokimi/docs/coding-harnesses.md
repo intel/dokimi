@@ -1495,15 +1495,21 @@ existing `--out-dir`), runs no control, starts no session and makes no directory
 $X, and `--max-calls N` stops before the (N+1)th session: the unit of
 `--max-calls` is a session, not a model call. `--max-usd` is checked between
 sessions, so a session that started below $X can take the total past it. A finished session that used a model and reported no cost also
-stops a `--max-usd` run, since the cap cannot be enforced on spend it cannot
-see, and `--max-usd` is refused with exit 2 before any session on an agent whose
-transcript reports no price (`codex`). A stop keeps every finished session
-(`session.json` per session) and writes `agent-run.json` with a `partial`
-block, `usage: []` and no `helpers`, because a part of the cells is no
-measurement. It exits 3, or 1 when a finished session failed its checker, and
-with `--json` its status is `budget_stopped`, with `cost.cap_usd` and a
-`limits` entry of `max_usd` or `max_calls`. Loaders (`scorecard build`,
-`scorecard findings`) refuse a partial run.
+stops a `--max-usd` run before the next session, since the cap cannot be
+enforced on spend it cannot see. With `--mode host`, `--max-usd` is also refused with
+exit 2 before any session on an agent whose transcript reports no price
+(`codex`); with `--mode harbor` there is no such check, so a harbor agent that
+reports no price runs its first session and the run stops after it. A stop
+keeps every finished session (`session.json` per session) and writes
+`agent-run.json` with a `partial` block, `usage: []` and no `helpers`, because
+a part of the cells is no measurement. It exits 3, or 1 when a finished session
+failed its checker, and with `--json` its status is `budget_stopped` (`partial`
+with exit 1), with `cost.cap_usd` and a `limits` entry of `max_usd` or
+`max_calls`. When every session finished and only the last one reported no cost,
+nothing was skipped: `usage` and `helpers` are scored and there is no `partial`
+block, but the spend under the cap is unknown, so the run exits 3 (1 on a
+checker failure) with `cost.priced: false` and a `max_usd` entry in `limits`.
+Loaders (`scorecard build`, `scorecard findings`) refuse a partial run.
 
 Set `LITELLM_KEY` in the caller's environment or choose its variable name with
 `--key-env`. Claude Code also accepts `--route bedrock` with AWS credentials

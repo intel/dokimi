@@ -46,16 +46,19 @@ _JUDGE_SYSTEM = (
 class _MeteredClient(LLMClient):
     """An ``LLMClient`` whose failed provider attempt counts in the shared cap as a call with no price.
 
-    A request that timed out may have been paid for, so under ``--max-usd`` the next attempt (a retry or the
-    next cell) is not sent: the cap cannot be enforced on spend it cannot see.
+    A request that timed out or failed on the server may have been paid for, so under ``--max-usd`` the next
+    attempt (a retry or the next cell) is not sent: the cap cannot be enforced on spend it cannot see. A 4xx
+    reply (a rate limit, a rejected key or request) was refused before it was billed: it only takes its slot.
     """
 
     def _reserving_adapter(self, request):
         assert self.cap is not None  # a Scan builds every client with its shared cap
         try:
             reply = super()._reserving_adapter(request)
-        except Exception:
-            self.cap.record(None, self.model)  # raises SpendCapReached(no_price) under --max-usd
+        except Exception as exc:
+            status = getattr(exc, "status_code", None)
+            if not (isinstance(status, int) and 400 <= status < 500):
+                self.cap.record(None, self.model)  # raises SpendCapReached(no_price) under --max-usd
             raise
         if reply.response is not None and not getattr(reply.response, "choices", None):
             # A billed response with no choices: LLM.complete raises on it, so ``text`` never records it.
@@ -138,7 +141,7 @@ class Scan:
                     for r in range(1, self.repeats + 1):
                         row, stop = self._cell(stop, client, judge, mode, question, p, r, secrets, usage)
                         rows.append(row)
-        return self._result(rows, secrets, usage, Spend(), sources, stop)
+        return self._result(rows, secrets, usage, sources, stop)
 
     def run_cells(self, question_id: str, mode: str, cells: list[tuple[str, int, int]],
                   component: str | None) -> tuple[dict[str, Any], Spend]:
@@ -155,7 +158,7 @@ class Scan:
             client = _MeteredClient(provider=provider, model=model, role="choice-answer", cap=usage)
             row, stop = self._cell(stop, client, judge, mode, question, phrasing, repeat, secrets, usage)
             rows.append(row)
-        return self._result(rows, secrets, usage, Spend(), sources, stop)
+        return self._result(rows, secrets, usage, sources, stop)
 
     def _start(self) -> tuple[list[str], list[str], SpendCap, LLMClient]:
         """The secrets to redact, the owner sources, the run's one cap and the judge client that shares it.
@@ -180,7 +183,7 @@ class Scan:
                 stop = exc  # the stop came before any answer: nothing was obtained
         return self._measure(client, judge, mode, question, phrasing, repeat, secrets, usage, stopped=True)[0], stop
 
-    def _result(self, rows: list[dict[str, Any]], secrets: list[str], usage: SpendCap, web_spend: Spend,
+    def _result(self, rows: list[dict[str, Any]], secrets: list[str], usage: SpendCap,
                 sources: list[str], stop: SpendCapReached | None = None) -> tuple[dict[str, Any], Spend]:
         data = report(self.key["product"], rows, self.human_sample, self.notes, secrets=secrets)
         if sources:
@@ -189,7 +192,7 @@ class Scan:
             made = sum(1 for row in rows if "answer" in row)  # a row that kept an answer; NOT RUN and failed rows have none
             data["partial"] = {"reason": stop.reason, "message": str(stop),
                                "answers_done": made, "answers_planned": len(rows)}
-        return data, web_spend + usage
+        return data, usage
 
     def _measure(self, client: LLMClient, judge: LLMClient, mode: str, question: dict[str, Any],
                  phrasing: int, repeat: int, secrets: list[str], usage: SpendCap, *,

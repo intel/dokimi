@@ -56,6 +56,15 @@ def _summed_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return {"spent_usd": spent, "calls": calls, "priced": priced_calls == calls if calls else None}
 
 
+def _unmetered(args: argparse.Namespace, rows: list[dict[str, Any]], cost: dict[str, Any] | None) -> str | None:
+    """Why the spend under ``--max-usd`` is unknown though every session finished (the last one reported no cost), or None."""
+    cap = getattr(args, "max_usd", None)
+    if cap is None or cost is None or cost["priced"] is not False:
+        return None
+    return (f"all {len(rows)} sessions finished, but one used a model and reported no cost, so the spend "
+            f"under --max-usd {cap:g} is unknown. Usage and helper effect are scored; drop --max-usd to run unmetered")
+
+
 def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
     live = kind == "agent run"
     path = args.out_dir / "agent-run.json" if live else args.out
@@ -67,32 +76,41 @@ def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
         r["status"] == "FAIL" for r in data.get("controls", {}).get("tasks", [])
     )
     stopped = payload.get("partial")
+    cost = _cost_under_cap(args, rows) if live else None
+    unmetered = _unmetered(args, rows, cost) if stopped is None else None
+    message = stopped["message"] if stopped is not None else unmetered
     incomplete = (helper_status == "INCONCLUSIVE" or any(r["verdict"] == "INCONCLUSIVE" for r in rows)
-                  or stopped is not None)
+                  or message is not None)
     if args.json:
         verdict = "fail" if failed else None if incomplete else "pass"
-        cost = _cost_under_cap(args, rows) if live else None
-        if stopped is not None:
-            cli_output.emit(_stop_document(kind, payload, failed, verdict, cost, path))
+        if message is not None:
+            cli_output.emit(_stop_document(kind, payload, failed, verdict, cost, path, message))
         else:
             cli_output.emit_leaf(kind, payload, status="partial" if live and incomplete else "complete",
                                  verdict=verdict if live else None, cost=cost)
     else:
-        for row in payload.get("pilot_usage", payload["usage"]):
-            score = "INCONCLUSIVE" if row["usage"] is None else f"{row['usage']:.1f}"
-            print(f"{row['agent']}={row['model']} ({row['arm']}) Usage {score}, scored {row['coverage']:.0%}")
-        if helper_status:
-            print(f"Helper effect {helper_status}")
-        if stopped is not None:
-            print(f"Stopped: {stopped['message']} ({stopped['sessions_done']} of {stopped['sessions_planned']} "
-                  "sessions finished; usage and helper effect are not scored)", file=sys.stderr)
-        if path:
-            print(f"Evidence written to {path}")
+        _print_summary(payload, helper_status, stopped, unmetered, path)
     if live:
         if failed:
             sys.exit(EXIT_FAILURE)
         if incomplete:
             sys.exit(EXIT_INCONCLUSIVE)
+
+
+def _print_summary(payload: dict[str, Any], helper_status: str | None, stopped: dict[str, Any] | None,
+                   unmetered: str | None, path: Path | None) -> None:
+    for row in payload.get("pilot_usage", payload["usage"]):
+        score = "INCONCLUSIVE" if row["usage"] is None else f"{row['usage']:.1f}"
+        print(f"{row['agent']}={row['model']} ({row['arm']}) Usage {score}, scored {row['coverage']:.0%}")
+    if helper_status:
+        print(f"Helper effect {helper_status}")
+    if stopped is not None:
+        print(f"Stopped: {stopped['message']} ({stopped['sessions_done']} of {stopped['sessions_planned']} "
+              "sessions finished; usage and helper effect are not scored)", file=sys.stderr)
+    elif unmetered is not None:
+        print(f"Spend unknown: {unmetered}", file=sys.stderr)
+    if path:
+        print(f"Evidence written to {path}")
 
 
 def _load_tasks(path: Path) -> list[TaskSpec]:
@@ -185,7 +203,7 @@ def _dry_run(args: argparse.Namespace, run: Any) -> None:
     if run.output.exists():
         raise InputError(f"output directory already exists: {run.output}")
     cells = run.planned()
-    arms = ["base", *(helper.name for helper in run.helpers or ())]
+    arms = run.arm_names()
     names = [task.name for task in run.tasks]
     agents = [f"{agent.name}={agent.model}" for agent in run.agents]
     controls = {"mode": "host" if run.mode == "host" else "docker", "tasks": names}
@@ -209,12 +227,15 @@ def _cost_under_cap(args: argparse.Namespace, rows: list[dict[str, Any]]) -> dic
 
 
 def _stop_document(kind: str, payload: dict[str, Any], failed: bool, verdict: str | None,
-                   cost: dict[str, Any] | None, path: Path | None) -> dict[str, Any]:
-    """The document of a run a cap stopped: exit 3 is ``budget_stopped``; a checker failure keeps exit 1."""
+                   cost: dict[str, Any] | None, path: Path | None, message: str) -> dict[str, Any]:
+    """The document of a run a cap stopped: exit 3 is ``budget_stopped``; a checker failure keeps exit 1 and status ``partial``."""
     code = EXIT_FAILURE if failed else EXIT_INCONCLUSIVE
-    return cli_output.stop_document(kind, payload, SystemExit(code), limit_code=cli_output.limit_code_of(payload),
-                                    reason=payload["partial"]["message"], verdict=verdict, cost=cost,
-                                    artifacts={"out": str(path)} if path else None)
+    limit = cli_output.limit_code_of(payload)
+    doc = cli_output.stop_document(kind, payload, SystemExit(code), limit_code=limit, reason=message,
+                                   verdict=verdict, cost=cost, artifacts={"out": str(path)} if path else None)
+    if failed:
+        doc["limits"] = [{"code": limit, "text": message}]
+    return doc
 
 
 def _replay(args: argparse.Namespace) -> None:
@@ -262,8 +283,8 @@ def register(sub, positive_int) -> None:
     cli_flags.add(run, "spend", "--max-usd", type=positive_usd, default=None, dest="max_usd", metavar="X",
                   help="Stop before the next session once the finished sessions have cost this much (USD; a "
                        "running session can overshoot it). A finished session that used a model and reported no "
-                       "cost also stops it. Refused before any session on an agent whose transcript reports no "
-                       "price (codex): use --max-calls. Default: no cap")
+                       "cost also stops it. With --mode host, refused before any session on an agent whose "
+                       "transcript reports no price (codex): use --max-calls. Default: no cap")
     cli_flags.add(run, "spend", "--max-calls", type=positive_int, default=None, dest="max_calls", metavar="N",
                   help="Stop before the (N+1)th session: the unit is a session (one task, agent, repeat and arm), "
                        "not a model call. Needs no price. Default: no cap")

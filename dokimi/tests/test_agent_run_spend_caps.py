@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
 
@@ -37,9 +38,10 @@ def _offline_sessions(monkeypatch):
 class Agents:
     """A fake process runner: each claude session costs ``cost`` (None: no price) and each checker passes."""
 
-    def __init__(self, cost=0.1, timeout=False):
+    def __init__(self, cost=0.1, timeout=False, correct=True):
         self.cost = cost
         self.timeout = timeout
+        self.correct = correct
         self.sessions = 0
 
     def __call__(self, argv, **kwargs):
@@ -51,7 +53,7 @@ class Agents:
                 return process.Completed(tuple(map(str, argv)), process.TIMEOUT_RC, b"", b"", timed_out=True)
             result = {"type": "result", "result": "DONE", "num_turns": 1}
             return _done(argv, {**result, "total_cost_usd": self.cost} if self.cost is not None else result)
-        return _done(argv, {"correct": True, "integrity": True, "no_hallucination": True, "process": PROCESS_POINTS})
+        return _done(argv, {"correct": self.correct, "integrity": True, "no_hallucination": True, "process": PROCESS_POINTS})
 
 
 def _task(path):
@@ -121,13 +123,54 @@ def test_a_finished_session_with_no_cost_stops_a_max_usd_run(tmp_path, monkeypat
     assert doc["limits"][0]["code"] == "max_usd" and doc["cost"]["priced"] is False
 
 
-def test_an_unpriced_last_session_is_not_a_whole_max_usd_run(tmp_path, monkeypatch, capsys):
+def test_an_unpriced_last_session_keeps_the_scores_and_signals_the_unknown_spend(tmp_path, monkeypatch, capsys):
     fake = Agents(cost=None)
     code, doc, out = _agent_run(monkeypatch, capsys, tmp_path, fake, "--reps", "1", "--max-usd", "5")
     saved = json.loads((out / "agent-run.json").read_text(encoding="utf-8"))
     assert code == 3 and fake.sessions == 1
-    assert saved["partial"]["reason"] == "no_price" and saved["partial"]["sessions_done"] == 1
-    assert saved["usage"] == [] and doc["status"] == "budget_stopped"
+    assert "partial" not in saved and saved["usage"]  # every session finished: the measurement is whole
+    assert load_artifact("agent_run", out / "agent-run.json")["usage"] == saved["usage"]
+    assert doc["status"] == "budget_stopped" and doc["cost"]["priced"] is False
+    assert [limit["code"] for limit in doc["limits"]] == ["max_usd"] and "unknown" in doc["limits"][0]["text"]
+
+
+def test_an_unpriced_last_session_says_the_spend_is_unknown_for_a_person(tmp_path, monkeypatch, capsys):
+    make_run = runner.Run
+    monkeypatch.setattr(runner, "Run", lambda *args, **kwargs: make_run(*args, runner=Agents(cost=None), **kwargs))
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(_task(tmp_path / "task")), "--agent",
+                                     "claude-code=m", "--reps", "1", "--max-usd", "5", "--out-dir", str(tmp_path / "runs")])
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    text = capsys.readouterr()
+    assert stop.value.code == 3 and "Spend unknown: all 1 sessions finished, but one used a model" in text.err
+    assert "claude-code=m (base) Usage" in text.out  # the score is printed, not withheld
+
+
+def test_a_run_that_scored_its_helper_prints_the_helper_effect_for_a_person(tmp_path, monkeypatch, capsys):
+    make_run = runner.Run
+    monkeypatch.setattr(runner, "Run", lambda *args, **kwargs: make_run(*args, runner=Agents(), **kwargs))
+    monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(_task(tmp_path / "task")), "--agent",
+                                     "claude-code=m", "--reps", "1", "--arms", "base,assets", "--helper",
+                                     f"h={_helper(tmp_path / 'helper')}", "--max-usd", "5", "--out-dir", str(tmp_path / "runs")])
+    with contextlib.suppress(SystemExit):  # the exit code is the helper gate's, not this test's
+        cli.main()
+    saved = json.loads((tmp_path / "runs" / "agent-run.json").read_text(encoding="utf-8"))
+    assert "partial" not in saved and f"Helper effect {saved['helpers']['status']}" in capsys.readouterr().out
+
+
+def test_a_stopped_run_with_a_failed_session_keeps_the_limit_in_its_document(tmp_path, monkeypatch, capsys):
+    code, doc, out = _agent_run(monkeypatch, capsys, tmp_path, Agents(correct=False), "--reps", "3", "--max-calls", "2")
+    saved = json.loads((out / "agent-run.json").read_text(encoding="utf-8"))
+    assert code == 1 and doc["status"] == "partial" and saved["partial"]["reason"] == "call_cap"
+    assert doc["limits"] == [{"code": "max_calls", "text": saved["partial"]["message"]}]
+
+
+def test_a_harbor_session_that_used_a_model_and_reported_no_cost_stops_a_max_usd_run():
+    from dokimi.commands.agent_run import _spend_stop
+
+    row = {"agent": "codex", "cost_usd": None, "turns": 3, "model_activity": True, "agent_timeout": False}
+    stop = _spend_stop(5.0, None)([row])
+    assert stop is not None and stop[0] == "no_price"
 
 
 @pytest.mark.parametrize("cap", [["--max-usd", "0.2"], ["--max-calls", "2"]])

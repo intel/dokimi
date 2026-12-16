@@ -176,6 +176,28 @@ def test_a_timed_out_attempt_is_an_unpriced_call_that_stops_a_max_usd_scan(fake_
     assert (spend.calls, spend.unpriced_calls) == (1, 1)
 
 
+@pytest.mark.parametrize(("name", "status", "requests", "statuses"), [
+    ("RateLimitError", 429, 5, ["COMPLETE", "COMPLETE"]),  # retried: the failed attempt, then two answers and two judge calls
+    ("AuthenticationError", 401, 3, ["INCONCLUSIVE", "COMPLETE"]),  # not retried: the first answer fails, the second goes on
+])
+def test_a_4xx_reply_was_not_billed_so_it_is_no_unpriced_call_under_max_usd(priced_calls, name, status, requests, statuses):
+    priced_calls.push(type(name, (Exception,), {"status_code": status})(f"{name}: {status}"))
+    key = {"product": "Example Toolkit", "questions": [{"id": "q", "phrasings": ["How?", "Why?"], "answer": "wheel"}]}
+    scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["training"], 1, {}, {}, 1, {}, max_usd=5.0)
+    data, spend = scan.run_with_spend()
+    assert "partial" not in data and [row["status"] for row in data["answers"]] == statuses
+    assert len(priced_calls.requests) == requests and spend.unpriced_calls == 0
+
+
+def test_a_5xx_reply_may_have_been_billed_so_it_is_an_unpriced_call_under_max_usd(priced_calls):
+    priced_calls.push(type("InternalServerError", (Exception,), {"status_code": 500})("InternalServerError: 500"))
+    key = {"product": "Example Toolkit", "questions": [{"id": "q", "phrasings": ["How?", "Why?"], "answer": "wheel"}]}
+    scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["training"], 1, {}, {}, 1, {}, max_usd=5.0)
+    data, spend = scan.run_with_spend()
+    assert len(priced_calls.requests) == 1 and data["partial"]["reason"] == "no_price"
+    assert spend.unpriced_calls == 1
+
+
 def test_a_billed_reply_without_choices_is_counted_in_the_shared_spend(priced_calls):
     from types import SimpleNamespace
 
@@ -318,3 +340,19 @@ def test_a_stopped_scan_is_not_a_finished_one_for_scan_review(tmp_path, monkeypa
     with pytest.raises(SystemExit) as stop:
         cli.main()
     assert stop.value.code == 2 and "partial choice_scan artifact" in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+@pytest.mark.parametrize(("reason", "advice"), [
+    ("spend_cap", "Rerun with a higher --max-usd, or without the cap"),
+    ("call_cap", "Rerun with a higher --max-calls, or without the cap"),
+    ("no_price", "Drop --max-usd to run unmetered"),
+])
+def test_the_refusal_of_a_partial_scan_gives_the_advice_for_its_reason(tmp_path, reason, advice):
+    from dokimi.artifacts import load_artifact
+    from dokimi.files import InputError
+
+    path = tmp_path / "scan.json"
+    path.write_text(json.dumps({"partial": {"reason": reason, "message": "m"}}), encoding="utf-8")
+    with pytest.raises(InputError) as refused:
+        load_artifact("choice_scan", path, validate=False)
+    assert str(refused.value).endswith(advice)

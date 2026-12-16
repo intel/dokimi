@@ -515,18 +515,18 @@ def load_artifact(kind: str, path: Path | str, *, validate: bool = True) -> dict
     data = read_json_input(path)
     if not isinstance(data, dict):
         raise InputError(f"{path} is not a {kind} artifact: expected a JSON object, got {type(data).__name__}")
+    block = data.get("partial")
+    reason = block.get("reason") if isinstance(block, dict) else None
+    advice = ("Drop --max-usd to run unmetered" if reason == "no_price" else
+              "Fix the provider error and rerun" if reason == "permanent_error" else
+              "Rerun with a higher --max-calls, or without the cap" if reason == "call_cap" else
+              "Rerun with a higher --max-usd, or without the cap")
     if _is_partial_novelty(kind, data):
-        block = data.get("partial")
-        reason = block.get("reason") if isinstance(block, dict) else None
         raise InputError(f"{path} is a partial novelty artifact: the run was stopped before it "
-                         "finished, so it is not a finished analysis. " + (
-                             "Drop --max-usd to run unmetered" if reason == "no_price" else
-                             "Fix the provider error and rerun" if reason == "permanent_error" else
-                             "Rerun with a higher --max-calls, or without the cap" if reason == "call_cap" else
-                             "Rerun with a higher --max-usd, or without the cap"))
-    if kind in ("choice_scan", "agent_run") and isinstance(data.get("partial"), dict):
+                         f"finished, so it is not a finished analysis. {advice}")
+    if kind in ("choice_scan", "agent_run") and isinstance(block, dict):
         raise InputError(f"{path} is a partial {kind} artifact: a --max-usd or --max-calls limit stopped the run before it finished, so "
-                         "it is not a complete measurement. Rerun with a higher --max-usd or --max-calls, or without the cap")
+                         f"it is not a complete measurement. {advice}")
     if refusal := _unfinished_routing(kind, data):
         raise InputError(f"{path} {refusal}")
     if kind == "arms":
