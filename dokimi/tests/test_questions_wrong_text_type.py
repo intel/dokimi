@@ -99,6 +99,27 @@ def test_refine_exits_2_on_a_falsy_text_beside_an_empty_question(tmp_path, monke
     assert fake_llm.requests == []
 
 
+@pytest.mark.parametrize(("record", "key"), [
+    ({"question": False, "text": "How do I install it?"}, "question"),
+    ({"question": "How do I install it?", "text": False}, "question"),
+    ({"question": 7, "text": "How do I install it?"}, "question"),
+    ({"question": "How do I install it?", "text": ["a"]}, "question"),
+])
+def test_refine_exits_2_on_a_wrong_typed_alias_beside_a_nonempty_string(record, key, tmp_path, monkeypatch, capsys,
+                                                                        fake_llm):
+    path = _file(tmp_path, {**RECORD, **record})
+    monkeypatch.chdir(tmp_path)
+
+    code = _cli(monkeypatch, "eval", "questions", "refine", "--questions", str(path), "--product", "x",
+                "--fill-gaps")
+
+    err = capsys.readouterr().err
+    assert code == 2
+    assert f"Error: --questions {path}: question 0 (id 'q1'): `{key}` is " in err and ", not a string" in err
+    assert fake_llm.requests == []
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["questions.json"]
+
+
 @pytest.mark.parametrize("leaf", ["analyze", "refine"])
 @pytest.mark.parametrize("extra", ["plain string", 7, None, ["a"]])
 def test_leaf_exits_2_on_a_record_that_is_not_an_object_among_objects(leaf, extra, tmp_path, monkeypatch, capsys,
