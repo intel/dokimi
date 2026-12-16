@@ -4,7 +4,9 @@
 """The outputs a build file declares with a literal name, to settle a missing path from the build rule (#1708).
 
 Read: Meson ``custom_target(output: ...)`` and ``configure_file(output: ...)`` (a string or a list of strings), CMake
-``add_custom_command(OUTPUT ...)`` and ``configure_file(<input> <output>)``, and the ``out`` and ``outs`` names of a Bazel
+``add_custom_command(OUTPUT ...)`` and ``configure_file(<input> <output>)``, the executable of CMake ``add_executable(<name> ...)``
+(not an ``IMPORTED`` or ``ALIAS`` target) and of Meson ``executable('<name>', ...)``, as ``<name>`` and ``<name>.exe`` (a library
+is left out: its file name depends on the platform; #2113), and the ``out`` and ``outs`` names of a Bazel
 BUILD file (``adapters._build_names``; a target ``name`` is no output, nor is an ``out`` in a ``dict(...)``), and the files the root
 ``pyproject.toml`` declares as generated (#2105): each ``path`` of ``[[tool.scikit-build.generate]]``, ``version_file`` and
 ``write_to`` of ``[tool.setuptools_scm]``, ``version-file`` of ``[tool.hatch.build.hooks.vcs]``, relative to the repository
@@ -135,13 +137,22 @@ def _meson(file: str, text: str) -> list[Output]:
     toks = _tokens(_MESON_TOKEN, text)
     found: list[Output | None] = []
     for i, (tok, _) in enumerate(toks):
-        if tok not in ("custom_target", "configure_file") or i + 1 >= len(toks) or toks[i + 1][0] != "(" \
+        if tok not in ("custom_target", "configure_file", "executable") or i + 1 >= len(toks) or toks[i + 1][0] != "(" \
                 or (i and toks[i - 1][0] == "."):
             continue
         args = _span(toks, i + 1)
+        if tok == "executable":
+            found += _meson_executable(file, args)
+            continue
         target = _str(args[0]) if tok == "custom_target" and len(args) > 1 and args[1][0] == "," else None
         found += [_output(file, str(_str(v)), v[1], tok, target or "") for v in _meson_values(args)]
     return [o for o in found if o]
+
+
+def _meson_executable(file: str, args: list[Token]) -> list[Output | None]:
+    """``executable('name', ...)`` writes ``name`` (and ``name.exe``) into the build directory (#2113); a name that is not one literal string is skipped."""
+    name = _str(args[0]) if args and (len(args) == 1 or args[1][0] == ",") else None
+    return [_output(file, n, args[0][1], "executable", name) for n in (name, f"{name}.exe")] if name else []
 
 
 def _cmake_commands(text: str) -> list[tuple[str, list[Token]]]:
@@ -206,7 +217,7 @@ def _cmake_path(file: str, arg: str, root: str | None) -> str:
     return posixpath.relpath(posixpath.normpath(posixpath.join(root, rest)), posixpath.dirname(file) or ".")
 
 
-def _cmake_output(file: str, arg: str, line: int, kind: str, root: str | None) -> Output | None:
+def _cmake_output(file: str, arg: str, line: int, kind: str, root: str | None, target: str = "") -> Output | None:
     """The output ``arg`` of a CMake command in ``file``.
 
     The directory of a name in a ``.cmake`` module is the one of the file that includes it, which the module does not
@@ -214,8 +225,19 @@ def _cmake_output(file: str, arg: str, line: int, kind: str, root: str | None) -
     keeps its last segment only.
     """
     top = _CMAKE_DIR.match(arg)
-    return _output(file, _cmake_path(file, arg, root), line, kind,
+    return _output(file, _cmake_path(file, arg, root), line, kind, target,
                    exact=not file.endswith(".cmake") or bool(top and not top.group(1) and root is not None))
+
+
+def _cmake_executable(file: str, args: list[Token], root: str | None) -> list[Output | None]:
+    """``add_executable(<name> ...)`` writes ``<name>`` (and ``<name>.exe``) into the build directory (#2113).
+
+    An ``IMPORTED`` or ``ALIAS`` target builds nothing, and a name with ``${...}`` or ``$<...>`` is skipped by ``_output``.
+    """
+    if not args or (len(args) > 1 and args[1][0] in ("IMPORTED", "ALIAS")):
+        return []
+    name, line = args[0]
+    return [_cmake_output(file, n, line, "add_executable", root, name) for n in (name, f"{name}.exe")]
 
 
 def _cmake(file: str, text: str, root: str | None) -> list[Output]:
@@ -228,6 +250,8 @@ def _cmake(file: str, text: str, root: str | None) -> list[Output]:
         elif name == "configure_file" and len(args) >= 2:
             dest = args[1][0] + (posixpath.basename(args[0][0]) if args[1][0].endswith("/") else "")  # a directory: the input's name
             found.append(_cmake_output(file, dest, args[1][1], name, root))
+        elif name == "add_executable":
+            found += _cmake_executable(file, args, root)
     return [o for o in found if o]
 
 

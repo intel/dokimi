@@ -133,3 +133,76 @@ def test_a_declared_value_found_by_no_search_takes_the_line_of_the_header_or_lin
     assert [(o.path, o.line) for o in generated._pyproject(other_key)] == [("pkg/_v.py", 3)]
     escaped = "# c\n[tool.setuptools_scm]\nversion_file = \"pkg/\\u005fv.py\"\n"
     assert [(o.path, o.line) for o in generated._pyproject(escaped)] == [("pkg/_v.py", 2)]
+
+
+CMAKE_EXE = "cmake_minimum_required(VERSION 3.20)\nproject(toy CXX)\nadd_executable(toy_tests tests/main.cpp)\n"
+EXE_RULE = "CMakeLists.txt:3 (`add_executable` `toy_tests`)"
+
+
+def test_a_cmake_executable_is_declared_and_generated_ignore_settles_it(tmp_path, capsys):
+    # contract: ".gitignore paragraph": the executable of `add_executable(<name> ...)` is an output, as `<name>` and `<name>.exe`
+    files = {"CMakeLists.txt": CMAKE_EXE, "tests/main.cpp": ""}
+    assert _status(tmp_path, capsys, files, "./toy_tests") == (
+        0, "unresolved", f"tried toy_tests; {EXE_RULE} generates it in the build directory")
+    assert _status(tmp_path / "b", capsys, files, "./toy_tests.exe")[1] == "unresolved"
+    code, status, why = _status(tmp_path / "c", capsys, files, "./toy_tests", 'generated = "ignore"\n')
+    assert (code, status) == (0, "unresolved_ignored") and EXE_RULE in why
+
+
+def test_an_executable_is_matched_by_its_path_relative_to_the_build_directory(tmp_path, capsys):
+    files = {"tests/CMakeLists.txt": "add_executable(toy_tests main.cpp)\n", "tests/main.cpp": ""}
+    assert _status(tmp_path, capsys, files, "tests/toy_tests")[1] == "unresolved"
+    assert _status(tmp_path / "b", capsys, files, "tests/other_tests")[1] == "fail"
+
+
+@pytest.mark.parametrize("cmake", [
+    "add_executable(x IMPORTED)\n",
+    "add_executable(x IMPORTED GLOBAL)\n",
+    "add_executable(a ALIAS b)\n",
+    "add_library(y STATIC y.c)\n",
+    "add_executable(${NAME} main.c)\n",
+    "add_executable($<TARGET_FILE:x>)\n",
+    "add_executable()\n",
+    "# add_executable(x main.c)\n",
+    "message(STATUS add_executable(x main.c))\n",
+    "",
+])
+def test_a_cmake_target_that_builds_no_executable_declares_nothing(tmp_path, capsys, cmake):
+    assert generated._cmake("CMakeLists.txt", cmake, None) == []
+    assert _status(tmp_path, capsys, {"CMakeLists.txt": cmake}, "./x", 'generated = "ignore"\n')[1] == "unresolved"
+
+
+def test_an_add_executable_that_never_closes_is_read_to_the_end_of_the_file(tmp_path, capsys):
+    assert [o.name for o in generated._cmake("CMakeLists.txt", "add_executable(x main.c\n", None)] == ["x", "x.exe"]
+    assert [o.name for o in generated._cmake("CMakeLists.txt", "add_executable(", None)] == []
+    assert _status(tmp_path, capsys, {"CMakeLists.txt": "add_executable(x main.c\n"}, "./x", 'generated = "ignore"\n')[1] == "unresolved_ignored"
+
+
+MESON_EXE = "project('toy', 'cpp')\nexecutable('toy_tests', 'tests/main.cpp')\n"
+
+
+def test_a_meson_executable_is_declared_and_generated_ignore_settles_it(tmp_path, capsys):
+    # contract: ".gitignore paragraph": the executable of `executable('<name>', ...)` is an output, as `<name>` and `<name>.exe`
+    files = {"meson.build": MESON_EXE, "tests/main.cpp": ""}
+    rule = "meson.build:2 (`executable` `toy_tests`)"
+    assert _status(tmp_path, capsys, files, "./toy_tests")[1:] == ("unresolved", f"tried toy_tests; {rule} generates it in the build directory")
+    assert [(o.name, o.target) for o in generated._meson("meson.build", MESON_EXE)] == [("toy_tests", "toy_tests"), ("toy_tests.exe", "toy_tests")]
+    assert _status(tmp_path / "c", capsys, files, "./toy_tests", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+
+
+@pytest.mark.parametrize("meson", [
+    "library('z', 'z.c')\n",
+    "shared_library('z', 'z.c')\n",
+    "static_library('z', 'z.c')\n",
+    "executable(name, 'main.c')\n",
+    "executable('a' + 'b', 'main.c')\n",
+    "executable(['z'], 'main.c')\n",
+    "x.executable('z', 'main.c')\n",
+    "# executable('z', 'main.c')\n",
+    "executable(\n",
+    "executable()\n",
+    "",
+])
+def test_a_meson_call_that_is_no_literal_executable_declares_nothing(tmp_path, capsys, meson):
+    assert [o for o in generated._meson("meson.build", meson) if o.name.startswith(("z", "a", "main"))] == []
+    assert _status(tmp_path, capsys, {"meson.build": meson}, "./z", 'generated = "ignore"\n')[1] == "unresolved"
