@@ -589,7 +589,9 @@ def retrieval_of(data: Mapping[str, Any]) -> Optional[dict[str, Any]]:
     """What an arms, answers or eval file says its run asked the doc source for (``retrieval``), or ``None``
     when it names nothing: a file written before it was recorded, or a run with no doc arm (#1999)."""
     value = data.get("retrieval")
-    seen = {k: value[k] for k in RETRIEVAL_FIELDS if value.get(k) is not None} if isinstance(value, Mapping) else {}
+    if not isinstance(value, Mapping):
+        return None
+    seen = {k: value[k] for k in RETRIEVAL_FIELDS if isinstance(value.get(k), (str, int, float))}
     return seen or None
 
 

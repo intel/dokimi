@@ -177,6 +177,15 @@ def test_a_retrieval_value_of_the_wrong_shape_reads_as_not_recorded(value):
     assert "not recorded in a " in note
 
 
+@pytest.mark.parametrize("bad", [[], {"k": 1}, [3]])
+def test_a_retrieval_field_of_the_wrong_type_reads_as_not_recorded_not_a_crash(bad):
+    notes = breadth_notes([("a", {"retrieval": {"top_k": bad}}), ("b", {"retrieval": {"top_k": 3}})], "g")
+    assert len(notes) == 1 and "not recorded in a " in notes[0]
+    mixed = {"retrieval": {"top_k": bad, "rerank_threshold": 0.3}}
+    (note,) = breadth_notes([("a", mixed), ("b", {"retrieval": {"top_k": 3}})], "g")
+    assert "a: rerank_threshold=0.3" in note
+
+
 def test_plugin_delta_warns_and_does_not_refuse():
     control = _old(plugin_set="none", retrieval={"top_k": 5})
     plugin = _old(plugin_set="p", retrieval={"top_k": 3})
