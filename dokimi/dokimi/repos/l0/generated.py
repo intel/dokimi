@@ -8,7 +8,8 @@ Read: Meson ``custom_target(output: ...)`` and ``configure_file(output: ...)`` (
 (not an ``IMPORTED`` or ``ALIAS`` target) and of Meson ``executable('<name>', ...)``, as ``<name>`` and ``<name>.exe`` (a library
 is left out: its file name depends on the platform; #2113), the output of a Meson ``generator(prog, output: '@BASENAME@.c')``
 for each literal argument of its ``.process('src/x.c.src')`` (``@BASENAME@`` and ``@PLAINNAME@`` are expanded; a variable or a
-list built elsewhere is skipped; #1734), and the ``out`` and ``outs`` names of a Bazel
+list built elsewhere is skipped; #1734), the C file (and ``.cpp`` with a literal ``override_options: ['cython_language=cpp']``)
+Cython writes for each literal ``.pyx`` source of a Meson ``extension_module`` (also ``py.extension_module``; #1735), and the ``out`` and ``outs`` names of a Bazel
 BUILD file (``adapters._build_names``; a target ``name`` is no output, nor is an ``out`` in a ``dict(...)``), and the files the root
 ``pyproject.toml`` declares as generated (#2105): each ``path`` of ``[[tool.scikit-build.generate]]``, ``version_file`` and
 ``write_to`` of ``[tool.setuptools_scm]``, ``version-file`` of ``[tool.hatch.build.hooks.vcs]``, relative to the repository
@@ -33,7 +34,7 @@ from .gitignore import IGNORES_IT
 
 GENERATES_IT = " generates it in the build directory"  # ends the reason of a path a build rule declares as an output
 _MESON_TOKEN = re.compile(r"'''[\s\S]*?'''|'(?:\\.|[^'\\\n])*'|#[^\n]*|[A-Za-z_]\w*|\S")
-_MESON_CALLS = frozenset({"custom_target", "configure_file", "executable", "generator"})
+_MESON_CALLS = frozenset({"custom_target", "configure_file", "executable", "extension_module", "generator"})
 _IDENT = re.compile(r"[A-Za-z_]\w*")
 _GENERATED_NAME = re.compile(r"@(BASENAME|PLAINNAME)@")
 _CMAKE_TOKEN =re.compile(r'#\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*|\[(=*)\[[\s\S]*?\]\2\]|"(?:\\[\s\S]|[^"\\])*"|[()]|(?:\\[\s\S]|[^\s()"#\\])+')  # an unquoted argument: `\(`, `\)`, `\"` and `\#` are escaped characters, not syntax
@@ -186,16 +187,35 @@ def _meson_generator(file: str, var: str, args: list[Token], processed: dict[str
     return out
 
 
+def _meson_extension(file: str, args: list[Token]) -> list[Output | None]:
+    """``extension_module('name', 'src/x.pyx', ...)``: Cython writes ``x.c`` (and ``x.cpp`` when ``override_options`` holds ``'cython_language=cpp'``) (#1735).
+
+    Only a literal ``.pyx`` string among the sources counts; a computed source is skipped.
+    """
+    pieces = _pieces(args)
+    name = str(_str(pieces[0][0])) if pieces and len(pieces[0]) == 1 and _str(pieces[0][0]) else ""
+    cpp = any(len(p) > 2 and p[0][0] == "override_options" and p[1][0] == ":" and any(_str(t) == "cython_language=cpp" for t in _strings(p[2:]))
+              for p in pieces)
+    out: list[Output | None] = []
+    for piece in pieces[1:]:
+        for tok in (t for t in _strings(piece) if str(_str(t)).endswith(".pyx")):
+            stem = posixpath.splitext(posixpath.basename(str(_str(tok))))[0]
+            out += [_output(file, stem + ext, tok[1], "extension_module", name) for ext in (".c", ".cpp") if cpp or ext == ".c"]
+    return out
+
+
 def _meson(file: str, text: str) -> list[Output]:
     toks = _tokens(_MESON_TOKEN, text)
     processed = _processed(toks)
     found: list[Output | None] = []
     for i, (tok, _) in enumerate(toks):
-        if tok not in _MESON_CALLS or i + 1 >= len(toks) or toks[i + 1][0] != "(" or (i and toks[i - 1][0] == "."):
+        if tok not in _MESON_CALLS or i + 1 >= len(toks) or toks[i + 1][0] != "(" or (i and toks[i - 1][0] == "." and tok != "extension_module"):
             continue
         args = _span(toks, i + 1)
         if tok == "executable":
             found += _meson_executable(file, args)
+        elif tok == "extension_module":
+            found += _meson_extension(file, args)
         elif tok == "generator":
             var = toks[i - 2][0] if i >= 2 and toks[i - 1][0] == "=" and _IDENT.fullmatch(toks[i - 2][0]) else ""
             found += _meson_generator(file, var, args, processed)

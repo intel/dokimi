@@ -236,6 +236,58 @@ def test_a_process_call_that_comes_before_its_generator_is_still_read():
     assert [o.path for o in generated._meson("meson.build", "g.process('a.c.src')\ng = generator(p, output: '@BASENAME@')\n")] == ["a.c"]
 
 
+EXTENSION = "py = import('python').find_installation()\npy.extension_module('_impl', 'src/_impl.pyx', install: true)\n"
+
+
+def test_the_c_file_cython_writes_for_a_literal_pyx_source_is_declared(tmp_path, capsys):
+    # contract: ".gitignore paragraph": the `.c` file Cython writes for a literal `.pyx` source of `extension_module`
+    files = {"meson.build": EXTENSION, "src/_impl.pyx": ""}
+    rule = "meson.build:2 (`extension_module` `_impl`)"
+    assert _status(tmp_path, capsys, files, "_impl.c")[1:] == ("unresolved", f"tried _impl.c; {rule} generates it in the build directory")
+    assert _status(tmp_path / "b", capsys, files, "_impl.c", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+    assert _status(tmp_path / "c", capsys, files, "src/_impl.c")[1] == "fail"
+
+
+def test_a_cython_extension_declares_a_cpp_file_only_with_a_literal_cpp_language():
+    def names(meson: str) -> list[str]:
+        return [o.name for o in generated._meson("meson.build", meson)]
+
+    assert names("extension_module('m', 'a/m.pyx')\n") == ["m.c"]
+    assert names("py.extension_module('m', ['a/m.pyx', 'b.pyx'], override_options: ['cython_language=cpp', 'x=y'])\n") == [
+        "m.c", "m.cpp", "b.c", "b.cpp"]
+    assert names("extension_module('m', 'm.pyx', override_options: ['cython_language=c'])\n") == ["m.c"]
+    assert names("extension_module('m', 'm.pyx', override_options: opts)\n") == ["m.c"]
+    assert names("extension_module('m', 'm.pyx', cython_args: ['cython_language=cpp'])\n") == ["m.c"]
+
+
+@pytest.mark.parametrize("meson", [
+    "py.extension_module('m', srcs)\n",
+    "py.extension_module('m', files('m.pyx'))\n",
+    "py.extension_module('m', 'm' + '.pyx')\n",
+    "py.extension_module('m', 'm.c', 'm.cpp')\n",
+    "py.extension_module('m', sources: ['m.pyx'])\n",
+    "py.extension_module('m', cython_args: ['m.pyx'])\n",
+    "# py.extension_module('m', 'm.pyx')\n",
+    "py.extension_module(\n",
+    "py.extension_module()\n",
+    "extension_module\n",
+    "",
+])
+def test_a_cython_extension_without_a_literal_pyx_source_declares_nothing(meson):
+    assert generated._meson("meson.build", meson) == []
+
+
+def test_an_extension_module_call_that_never_closes_is_read_to_the_end_of_the_file():
+    assert [o.name for o in generated._meson("meson.build", "py.extension_module('m', 'm.pyx'\n")] == ["m.c"]
+
+
+def test_only_extension_module_is_read_after_a_dot():
+    # contract: a call on an object (`x.configure_file(...)`, `x.custom_target(...)`, `x.executable(...)`) is not the function
+    meson = ("x.configure_file(output: 'a.h')\nx.custom_target('t', output: 'b.h')\nx.executable('e', 'e.c')\n"
+             "x.generator(p, output: 'c.h')\nx.extension_module('m', 'm.pyx')\n")
+    assert [o.name for o in generated._meson("meson.build", meson)] == ["m.c"]
+
+
 @pytest.mark.parametrize("meson", [
     "library('z', 'z.c')\n",
     "shared_library('z', 'z.c')\n",
