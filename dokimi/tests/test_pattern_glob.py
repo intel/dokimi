@@ -90,6 +90,17 @@ def test_an_absolute_pattern_gives_what_glob_gives_for_every_generated_pattern(g
     _assert_none_differ(_differing(patterns, f"{grid_tree}/"), len(patterns))
 
 
+@pytest.mark.parametrize("pattern", ["./docs/*.md", "./**/*.md", "./*", "./docs/**", "./**", "./top.md", "././docs/*.md",
+                                     "./docs/../top.md", "./docs/./top.md", "./nope/*"])
+def test_a_leading_dot_slash_is_kept_in_what_glob_gives(tmp_path: Path, monkeypatch, pattern: str):
+    _tree(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    got = expand(pattern)
+    assert got == sorted(set(glob.glob(pattern, recursive=True)))
+    assert all(path.startswith("./") for path in got)
+    assert (got != []) == (pattern != "./nope/*")
+
+
 def test_a_linked_directory_is_followed_as_glob_follows_it(tmp_path: Path):
     _tree(tmp_path)
     os.symlink(tmp_path / "docs" / "sub", tmp_path / "docs" / "link")
