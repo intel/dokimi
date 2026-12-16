@@ -499,6 +499,9 @@ def test_chosen_letters_unwrapping_is_linear_when_the_wrapper_closes() -> None:
 _OLD_IDENT = re.compile(
     r"^[A-Za-z_]\w*(::\w+)+$|^[A-Z][A-Z0-9_]{3,}$|^[a-z][a-z0-9]*_[a-z0-9_]+$|^_+[a-z][a-z0-9_]*$|^[A-Z]\w*[a-z]\w*[A-Z]\w*$"
 )  # the shapes of identifiers.py as one regex; the snake branches take digits and leading underscores (#1738)
+_REF_IDENT = re.compile(
+    _OLD_IDENT.pattern + r"|^_*[A-Z][A-Z0-9_]{3,}$|^_+[A-Z]\w*[a-z]\w*$"
+)  # and SCREAMING_CASE or a capital-first word with a lowercase letter after leading underscores (#1747)
 
 _IDENT_TABLE = [
     ("", False),
@@ -570,20 +573,38 @@ _IDENT_TABLE = [
     ("AbC٣", True),
     ("Ab C", False),
     ("Ab.C", False),
+    # #1747: SCREAMING_CASE, or a capital-first word with a lowercase letter, after leading underscores
+    ("_FFT_PRIVATE", True),
+    ("__MKL_X__", True),
+    ("_NPY_INT32", True),
+    ("_Fft", True),
+    ("__Fft2D", True),
+    ("_Ab", True),
+    ("_Ab\n", True),
+    ("_ABCD", True),
+    ("_A", False),
+    ("_ABC", False),
+    ("_AB1", False),
+    ("_Ab!", False),
+    ("_Ab C", False),
+    ("_ÀbC", False),
+    ("_Aé", False),
 ]
 
 
 @pytest.mark.parametrize(("span", "ident"), _IDENT_TABLE)
 def test_identifier_table_matches_old_regex(span: str, ident: bool) -> None:
-    assert bool(_OLD_IDENT.match(span)) is ident
+    assert bool(_REF_IDENT.match(span)) is ident
     assert is_identifier(span) is ident
 
 
 def test_identifier_random_spans_match_old_regex() -> None:
     pieces = ["A", "a", "B", "b", "Z", "z", "_", "1", "é", "É", "٣", "::", ":", "!", "\n", " ", "AB", "ab"]
     spans = _random_texts(pieces, 999, longest=10) + _random_texts(["A", "a", "b", "C", "é", "É", "_", "1"], 9990, longest=8)
-    matched = [bool(_OLD_IDENT.match(s)) for s in spans]
+    spans += ["_" + s for s in _random_texts(["_", "A", "B", "a", "1", "é", "!"], 1747, longest=7)]
+    matched = [bool(_REF_IDENT.match(s)) for s in spans]
     assert sum(matched) > CASES // 10
+    assert sum(1 for s in spans if _REF_IDENT.match(s) and not _OLD_IDENT.match(s)) > CASES // 50
     assert sum(1 for s in spans if _OLD_IDENT.match(s) and not re.match(r"^[A-Z]\w*[a-z]\w*[A-Z]\w*$", s)) > CASES // 50
     assert sum(1 for s in spans if re.match(r"^[A-Z]\w*[a-z]\w*[A-Z]\w*$", s)) > CASES // 50
     assert [s for s, m in zip(spans, matched, strict=True) if is_identifier(s) != m] == []
@@ -600,8 +621,11 @@ def test_identifier_random_spans_match_old_regex() -> None:
     lambda k: "a1_" * k + "!",
     lambda k: "_" * k + "!",
     lambda k: "a" + "1" * k + "_" + "9" * k + "!",
+    lambda k: "_" * k + "A!",
+    lambda k: "_" * k + "A" + "a" * k + "!",
 ], ids=["camel", "lower-run", "alternating", "capitals", "scope", "snake-repeat", "snake",
-        "snake-digits-repeat", "leading-underscores", "snake-digits"])
+        "snake-digits-repeat", "leading-underscores", "snake-digits", "underscores-capital",
+        "underscores-word"])
 def test_identifier_check_is_linear(shape) -> None:  # type: ignore[no-untyped-def]
     ratio, ident = growth(lambda k: partial(is_identifier, shape(k)), 375)
     assert ident is False
@@ -612,7 +636,8 @@ def test_identifier_check_is_linear(shape) -> None:  # type: ignore[no-untyped-d
     lambda k: "A" + "a" * k + "A" * k,  # the same without the `!`: a name, and it stays one
     lambda k: "A" + "a" * k + "A" * k + "\n",
     lambda k: "A" * k + "a" * k + "A",
-], ids=["camel", "camel-line-end", "capitals-first"])
+    lambda k: "_" * k + "A" + "a" * k,
+], ids=["camel", "camel-line-end", "capitals-first", "underscores-word"])
 def test_identifier_check_is_linear_when_the_span_is_a_name(shape) -> None:  # type: ignore[no-untyped-def]
     ratio, ident = growth(lambda k: partial(is_identifier, shape(k)), 375)
     assert ident is True

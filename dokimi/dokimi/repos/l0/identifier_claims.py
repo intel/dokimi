@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 # Names of naming conventions: guidance mentions them, code never needs to.
 CONVENTION_WORDS = frozenset({"CamelCase", "camelCase", "PascalCase", "snake_case", "kebab_case",
                               "SCREAMING_SNAKE_CASE", "UPPER_CASE", "UPPER_SNAKE_CASE", "lower_case"})
-_ALLCAPS = re.compile(r"^[A-Z][A-Z0-9_]{3,}$")
+_ALLCAPS = re.compile(r"^_*[A-Z][A-Z0-9_]{3,}$")
 
 
 def call_head(span: str) -> str:
