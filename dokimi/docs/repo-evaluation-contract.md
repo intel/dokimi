@@ -2519,7 +2519,7 @@ the repository cannot fix:
 
 - A bare identifier (`` `mkl_random` ``, `` `PyArray_Resize` ``) the tracked non-doc files lack is
   `unresolved_identifier`, not `fail`: it may be an external API, a sibling package or a builtin. A
-  name that is the stem of a tracked file (`` `bench_fftnd` `` for `bench_fftnd.py`) is `ok_stem`. A
+  name that is the stem of a tracked file (`` `bench_fftnd` `` for `bench_fftnd.py`) is `ok_stem`. So is a name that is the last segment of a directory of the tree, one that holds a tracked file (a doc file too) or an ancestor of one (`` `onemkl_gemv` `` for `examples/pybind11/onemkl_gemv/`, `` `pybind11` `` too), with the reason `` `onemkl_gemv` names the directory examples/pybind11/onemkl_gemv `` naming the first such directory in sorted order (#2107); a file stem is read first, a `::` or dotted name is not settled this way, and, as for a bare file name, a rename of the directory is not seen without a baseline. A
   name that is a builtin of the running Python (`dir(builtins)`: `` `ImportError` ``, `` `TypeError` ``) is
   `ok_builtin`, with either `identifiers` setting, so an `[[ignore]]` entry for it matches nothing
   (`hits: 0`); a misspelt one, or a builtin newer than the running Python, keeps its verdict.

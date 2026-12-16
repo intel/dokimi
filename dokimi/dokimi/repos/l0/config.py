@@ -222,12 +222,12 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
     settled = dict.fromkeys(SETTINGS, 0)
     opened = dict.fromkeys(SETTINGS, 0)  # unresolved claims a setting that is off would settle
     listed = list(files)  # one pass: a one-shot iterable is read once
-    stems = file_stems(listed)
+    stems, dirs = file_stems(listed), dir_names(listed)
     is_file = is_file or set(listed).__contains__
     for claim in claims:
         status = str(claim.get("status", ""))
         framework = claim.get("source", "framework") == "framework"  # a repository's own verdict is not re-read
-        if framework and _settle_name(claim, status, stems):
+        if framework and _settle_name(claim, status, stems, dirs):
             continue
         if framework and config.identifiers == "unresolved" and claim.get("kind") == "identifier" and status == "fail" \
                 and NOT_FOUND in str(claim.get("why")) and not _in_package(claim, is_file):
@@ -271,13 +271,17 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
             "errors": list(config.errors), "warnings": list(config.warnings)}
 
 
-def _settle_name(claim: dict[str, Any], status: str, stems: dict[str, str]) -> bool:
-    """Make a bare identifier claim that is not ``ok`` ``ok_stem`` (it names a tracked file) or ``ok_builtin``; whether it did."""
+def _settle_name(claim: dict[str, Any], status: str, stems: dict[str, str], dirs: dict[str, str]) -> bool:
+    """Make a bare identifier claim that is not ``ok`` ``ok_stem`` (it names a tracked file or a directory of the tree)
+    or ``ok_builtin``; whether it did."""
     if claim.get("kind") != "identifier" or status.startswith("ok") or "." in str(claim.get("claim")):
         # a dotted name is no bare name: a file stem or a builtin does not settle `pkg.gone.name`
         return False  # mutation-ok[return-none]: the one caller only tests the result for truth, so None reads as False
     if stem := stems.get(str(claim.get("claim"))):
         claim["status"], claim["why"] = "ok_stem", f"`{claim['claim']}` names {stem} (no extension)"
+        return True
+    if folder := dirs.get(str(claim.get("claim"))):
+        claim["status"], claim["why"] = "ok_stem", f"`{claim['claim']}` names the directory {folder}"
         return True
     if _is_builtin(claim.get("claim")):
         claim["status"], claim["why"] = "ok_builtin", f"`{claim['claim']}` is a Python builtin"
@@ -322,6 +326,15 @@ def file_stems(files: list[str]) -> dict[str, str]:
         stem = PurePosixPath(f).stem
         if stem and not is_doc(f):
             out.setdefault(stem, f)
+    return out
+
+
+def dir_names(files: list[str]) -> dict[str, str]:
+    """The last segment of each directory of the tree, one that holds a tracked file (a doc file too) or an ancestor of
+    one, to the first such directory in sorted order: `onemkl_gemv` for `examples/pybind11/onemkl_gemv/` (#2107)."""
+    out: dict[str, str] = {}
+    for d in sorted({str(p) for f in files for p in PurePosixPath(f).parents} - {"."}):
+        out.setdefault(PurePosixPath(d).name, d)
     return out
 
 
