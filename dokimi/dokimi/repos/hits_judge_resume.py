@@ -182,13 +182,19 @@ class Resume:
         held = self.kept.pending.setdefault(cell, [])
         held[:] = _held(held, [record for (c, _), record in self.earlier.items() if c == cell])
 
-    def hand_back(self, cell: str) -> None:
+    def hand_back(self, cell: str, own: bool = False) -> None:
         """Before the cell's file is replaced or removed: the labels another judge left in it go to that judge's
         pending records, so a later run of that judge takes them with no call (a switch A, B, A pays for none
-        again). An entry of that judge that cannot be read is left as it is: its spend counts more than labels."""
+        again). An entry of that judge that cannot be read is left as it is: its spend counts more than labels.
+        ``own``: this judge's labels too, for a cell the run does not judge (a stale one); only before any call,
+        since the save writes the earlier runs' totals."""
         writer, pairs = _cell_file(self.batch_dir / cell / HITS_JUDGED)
         records = [r for r in pairs if _reusable(r)]
-        if writer is None or writer == self.judge or not records:
+        if writer is None or (writer == self.judge and not own) or not records:
+            return
+        if writer == self.judge:
+            self.kept.pending[cell] = _held(self.kept.pending.get(cell, []), records)
+            save_kept(self.batch_dir, self.judge, self.kept)
             return
         try:
             other = read_kept(self.batch_dir, writer, capped=True)

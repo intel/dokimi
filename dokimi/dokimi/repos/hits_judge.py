@@ -489,12 +489,13 @@ class _Failing(Exception):
     pass
 
 
-def _remove_stale(batch_dir: Path, found: dict[str, Any], done: Judged) -> None:
+def _remove_stale(batch_dir: Path, found: dict[str, Any], resume: Resume, done: Judged) -> None:
     read = {cell["cell"] for cell in found["cells"]}
     for rec in load_cells(batch_dir)[0]:
         path = batch_dir / rec["cell"] / HITS_JUDGED
         if rec["cell"] in read or not os.path.lexists(path):
             continue
+        _hand_back(batch_dir, resume, rec["cell"], done, own=True)  # a cell graded back later takes its labels
         try:  # before the first call: a file that cannot go stops the run before it spends anything
             path.unlink()
         except OSError as exc:
@@ -513,10 +514,10 @@ def _saver(batch_dir: Path, resume: Resume, done: Judged) -> Callable[[Optional[
     return save
 
 
-def _hand_back(batch_dir: Path, resume: Resume, cell: str, done: Judged) -> None:
+def _hand_back(batch_dir: Path, resume: Resume, cell: str, done: Judged, own: bool = False) -> None:
     """Keep another judge's labels of the cell (:meth:`Resume.hand_back`) before its file is replaced or goes."""
     try:
-        resume.hand_back(cell)
+        resume.hand_back(cell, own)
     except OSError as exc:  # the file stays as it is: its labels are not lost
         raise HitsWriteError("write", batch_dir / "_eval" / STATE_FILE, exc, done) from exc
 
@@ -564,8 +565,8 @@ def judge_cells(batch_dir: Path, found: dict[str, Any], pairs: list[Pair], judge
 
     First, before any call, it removes the ``hits_judged.json`` an earlier run left in every other finished cell
     of the batch (:func:`.report.load_cells`): one regraded since into a state ``found["cells"]`` leaves out (a
-    grader failure, a grade with no ``matches`` that is not a parse error, another grader). ``Judged.stale``
-    names those cells.
+    grader failure, a grade with no ``matches`` that is not a parse error, another grader), keeping its labels for
+    the judge that wrote it. ``Judged.stale`` names those cells.
 
     Raises :class:`HitsWriteError` at the first file it cannot write or remove, before any further call, and
     :class:`JudgeFailing` once :data:`FAILING` calls in a row failed with one error (the cell in progress gets
@@ -577,7 +578,7 @@ def judge_cells(batch_dir: Path, found: dict[str, Any], pairs: list[Pair], judge
     done = Judged(meter=Meter(max_usd)) if done is None else done
     resume = Resume.load(batch_dir, judge, [cell["cell"] for cell in found["cells"]], max_usd is not None)
     done.meter.earlier_usd, done.meter.earlier_unpriced = resume.kept.spent_usd, resume.kept.unpriced
-    _remove_stale(batch_dir, found, done)
+    _remove_stale(batch_dir, found, resume, done)
     ask = done.meter.asking(LLM(judge[1], judge[0]))
     save = _saver(batch_dir, resume, done)
     done.meter.on_paid = lambda: save(None)

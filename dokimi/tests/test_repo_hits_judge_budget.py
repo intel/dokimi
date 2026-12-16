@@ -181,6 +181,23 @@ def test_a_budget_stop_that_removes_another_judge_s_file_keeps_its_labels_for_th
     assert len(fake.requests) == 0
 
 
+@pytest.mark.parametrize("writer", [JUDGE, "openai/gpt-5.1"])
+def test_a_cell_regraded_out_and_back_takes_the_labels_of_its_removed_file_with_no_call(tmp_path, capsys, writer):
+    out = batch(tmp_path)
+    assert _run(capsys, judge(), str(out), "--judge", writer)[0] == 0  # $1.60
+    result = cell_dir(out, NONE) / "result.json"
+    graded = result.read_text()
+    failed = json.loads(graded)
+    failed["grade"]["status"] = "grader_failure"
+    result.write_text(json.dumps(failed))
+    code, doc = _run(capsys, judge(), str(out), "--judge", JUDGE)  # removes NONE's file
+    assert (code, doc["data"]["stale_removed"]) == (0, [cell_dir(out, NONE).name])
+    result.write_text(graded)  # the grade comes back with the same texts
+    fake = judge()
+    code, doc = _run(capsys, fake, str(out), "--judge", writer, "--max-usd", "1.6")  # the cap it has spent
+    assert (code, len(fake.requests), doc["data"]["reused"], doc["data"]["written"]) == (0, 0, 4, 2)
+
+
 def test_earlier_calls_with_no_known_price_stop_a_capped_rerun_before_any_call(tmp_path, capsys):
     out = batch(tmp_path)
     assert _run(capsys, judge(None), str(out), "--judge", JUDGE, "--max-usd", "1")[0] == 3  # one unpriced call
