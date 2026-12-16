@@ -258,7 +258,7 @@ def render_markdown(summary: dict[str, Any]) -> str:
     for c in summary["checks"]:
         money = "—" if c["spent_usd"] is None else (
             f"unpriced / {_cell(c['cap_usd'])}" if c["priced"] is False else f"{c['spent_usd']} / {_cell(c['cap_usd'])}")
-        facts = ", ".join(f"{k} {_cell(v)}" for k, v in c["summary"].items()) or None
+        facts = ", ".join(f"{k} {'—' if v is None else v}" for k, v in c["summary"].items()) or None
         lines.append(f"| {_cell(c['kind'])} | `{_cell(c['source'])}` | {c['state']} | {_cell(c['verdict'])} "
                      f"| {c['subjects']} | {money} | {_cell(facts)} | {_cell(c['reason'])} |")
     if summary["subjects"]:

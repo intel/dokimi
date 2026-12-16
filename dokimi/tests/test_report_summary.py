@@ -76,6 +76,15 @@ def test_markdown_escapes_pipes_and_marks_absent_subjects(tmp_path):
     assert "| s | pass |" in md
 
 
+def test_markdown_summary_column_escapes_a_pipe_once(tmp_path):
+    _doc(tmp_path, "a.json", "k1", verdict="pass", summary={"value": "a|b", "none": None, "html": "<b>"})
+    md = render(summarize([str(tmp_path)]), "markdown")
+    assert "| value a\\|b, none —, html &lt;b&gt; |" in md
+    _doc(tmp_path, "b.json", "k2", verdict="pass")
+    row = next(line for line in render(summarize([str(tmp_path)]), "markdown").splitlines() if line.startswith("| k2 |"))
+    assert row.endswith("| — | — |")  # no summary facts: a dash, not an empty cell
+
+
 def _summary_cli(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, str(CLI), "report", "summary", *args], capture_output=True, text=True)
 
