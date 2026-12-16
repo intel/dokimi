@@ -275,6 +275,35 @@ def test_the_exclude_step_hides_only_the_action_directory_from_git_status(tmp_pa
     assert _git(repo, *status).strip() == "?? left-by-a-caller-step.txt"
 
 
+def test_the_exclude_step_keeps_the_action_files_from_resolving_scan_claims(tmp_path: Path, capsys) -> None:
+    """#2067: `repo scan` reads untracked files too, so the checkout's `action.yml` and words resolved the caller's claims."""
+    from tests.scan_toml_helpers import by_claim, scan, write_tree
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    write_tree(repo, {"AGENTS.md": "# AGENTS.md\n\n- The setup step is `actions/setup/action.yml`; edit `action.yml` there, and keep its `run_id` output.\n",
+                      "app.py": "print(1)\n"})
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init")
+    write_tree(repo / CHECKOUT_PATH, {"actions/setup/action.yml": "name: setup\noutputs:\n  run_id:\n    value: x\n"})
+    claims = ("actions/setup/action.yml", "action.yml", "run_id")
+    flags = ("--fail-on", "fail")
+    scan_toml = 'identifiers = "fail"\n'
+
+    code, doc = scan(capsys, repo, scan_toml, *flags)
+    assert [by_claim(doc["data"])[c]["status"] for c in claims] == ["ok_suffix", "ok_basename", "ok"]
+    assert code == 0
+
+    step = _exclude_steps("validate")[0]
+    import subprocess
+
+    subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=repo, check=True)
+    code, doc = scan(capsys, repo, None, *flags)
+    assert [by_claim(doc["data"])[c]["status"] for c in claims] == ["unresolved", "unresolved", "fail"]
+    assert code == 1
+
+
 def test_every_checkout_in_repo_eval_keeps_no_credentials() -> None:
     # The checkouts sit in jobs that run the checked-out task code: the token must not stay in .git/config.
     checkouts = [(job_id, step) for job_id, job in _load(REPO_EVAL)["jobs"].items()

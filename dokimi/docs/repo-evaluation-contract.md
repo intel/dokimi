@@ -3363,7 +3363,8 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   package without setting either; an explicit value wins. Where the context has no workflow
   repository (GitHub Enterprise Server), both default to `intel/dokimi`, as before.
   Each job adds the checkout, `.dokimi-action/`, to the caller's `.git/info/exclude`, so `repo.dirty`
-  describes the caller's tree and not the action's checkout.
+  describes the caller's tree and not the action's checkout, and the scan does not resolve a path
+  or an identifier claim through the action's files.
 
 ```yaml
 # .github/workflows/agent-evals.yml in the repository
