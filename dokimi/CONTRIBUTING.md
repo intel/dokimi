@@ -114,6 +114,16 @@ CI additionally holds a PR to:
   `unclear:` or `bug:` and says what the code does. The baseline only shrinks: a row whose
   site is gone fails the check, which names the row to delete, and `BASELINE_ROWS` in the
   script is lowered with it (#1620).
+- **A count read from a parsed harness or CLI result is a finite number of 0 or more.** The
+  `Count reads` step (`python scripts/check_count_reads.py`, also in `make ci-local`) fails
+  an `int(x)` of a value that is not a literal, a `len(...)` or a regular-expression group,
+  in `dokimi/harnesses/` and `dokimi/llm_cli.py`, past the per-file counts of
+  `scripts/count_reads_baseline.json`, and names the file and line. `json.loads` accepts
+  `NaN` and `Infinity`, so `int()` raises `ValueError` or `OverflowError` out of the reader,
+  and it takes `True`, a fraction and a negative as a count (#1978, #1980, #2006). Read the
+  count with `harnesses/claude_json._count`, which returns `None` for anything else. The
+  baseline only shrinks (`--update` lowers it); a value that is not read from a document
+  ends its line with `# count-ok: <reason>`.
 - **Three Markdown readers agree with markdown-it-py on code, headings and comments.**
   `tests/test_markdown_reference.py` compares `novelty.spans.segment`,
   `repos.l0.markdown.split` and `novelty.routing.headings_as_queries` with the block tokens
