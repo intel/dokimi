@@ -99,7 +99,8 @@ class FaultModel:
     """The fake: ``base`` makes the text, the scenario prices it or raises.
 
     A prompt is numbered at its first sight, so a retry of it is the same prompt and a fault keyed on a prompt
-    survives the retry loop. Replies are priced in the order they are made.
+    survives the retry loop. A retry is told from a later independent call with the same prompt by the Request
+    object, which the retry loop reuses. Replies are priced in the order they are made.
     """
 
     def __init__(self, base: Callable[[llm.Request], Any], scenario: Scenario, target: int = 2,
@@ -111,7 +112,8 @@ class FaultModel:
         self.requests: list[llm.Request] = []
         self.successes = 0
         self.faulted: list[tuple[int, int]] = []  # (prompt number, attempt) of each call that raised an injected fault
-        self.served: list[tuple[int, int]] = []  # the same, of each aimed call that returned a reply
+        self.recovered: list[tuple[int, int]] = []  # (prompt number, attempt) of each reply to a request that had raised
+        self._faulted_requests: set[int] = set()  # ids of requests that raised; ``requests`` keeps them alive
         self._numbers: dict[str, int] = {}
         self._attempts: dict[str, int] = {}
         self._lock = threading.Lock()
@@ -129,11 +131,12 @@ class FaultModel:
         if fault is not None:
             with self._lock:
                 self.faulted.append((number, attempt))
+                self._faulted_requests.add(id(request))
             raise fault
         text = self.base(request)
         with self._lock:
-            if aimed:
-                self.served.append((number, attempt))
+            if id(request) in self._faulted_requests:  # ``LLM._send`` retries the same Request object
+                self.recovered.append((number, attempt))
             self.successes += 1
             cost = self.scenario.cost(self.successes, self.first_unpriced)
         usage = UsageRecord(prompt_tokens=10, completion_tokens=5, total_tokens=15, cost_usd=cost,

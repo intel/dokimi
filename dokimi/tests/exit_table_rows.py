@@ -75,6 +75,7 @@ class Command:
     only: Optional[tuple[str, ...]] = None  # scenarios this row runs (None: all nine)
     group: str = "base"
     caps: dict[str, float] = field(default_factory=dict)  # a scenario's own --max-usd, over the scenario's
+    saved: dict[str, bool] = field(default_factory=dict)  # scenario -> whether ``report.json``, the --out, exists after
 
 
 def _cap(cap: float) -> list[str]:
@@ -370,9 +371,13 @@ COMMANDS += [
                     S5=(0, Q0), S6=(1, Q_QUESTIONS), S7=((1, 5), Q_QUESTIONS + "; a crash that escapes is 5"),
                     S8=UNDECIDED), group="1908"),
     Command("eval questions review (#1908)", _questions_argv("review"), _review_base,
-            _expect(S0=(0, Q0), S1=((1, 3), Q_REVIEW_CAP), S2=UNDECIDED, S3=(1, Q_QUESTIONS), S4=(1, Q_QUESTIONS),
-                    S5=(0, Q0), S6=((1, 3), Q_QUESTIONS + "; " + Q_REVIEW_CAP),
-                    S7=((1, 5), Q_QUESTIONS + "; a crash that escapes is 5"), S8=UNDECIDED), group="1908"),
+            _expect(S0=(0, Q0), S1=(1, Q_REVIEW_CAP), S2=UNDECIDED, S3=(1, Q_QUESTIONS), S4=(1, Q_QUESTIONS),
+                    S5=(0, Q0), S6=(1, Q_QUESTIONS + "; " + Q_REVIEW_CAP),
+                    S7=((1, 5), Q_QUESTIONS + "; a crash that escapes is 5"), S8=UNDECIDED),
+            group="1908", saved={"S1": False, "S6": False}),
+    Command("eval questions review: a question reviewed before the stop (#1908)", _questions_argv("review"),
+            _review_base, _expect(S1=(3, Q_REVIEW_CAP)), only=("S1",), group="1908", caps={"S1": 4.0},
+            saved={"S1": True}),
 ]
 BY_NAME = {c.name: c for c in COMMANDS}
 
@@ -394,4 +399,5 @@ LEAF_OF = {
     "probe: second-judge call (#1853)": "content novelty probe",
     "eval questions analyze (#1908)": "eval questions analyze",
     "eval questions review (#1908)": "eval questions review",
+    "eval questions review: a question reviewed before the stop (#1908)": "eval questions review",
 }
