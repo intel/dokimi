@@ -125,12 +125,14 @@ def check_optional_output(path: str | None) -> None:
         check_artifact_output(path, keep_parents=False)
 
 
-def check_artifact_output(path: str, *, replace_read_only: bool = True, label: str = "", keep_parents: bool = True) -> None:
+def check_artifact_output(path: str, *, replace_read_only: bool = True, label: str = "", keep_parents: bool = True,
+                          atomic_only: bool = False) -> None:
     """Exit 2 before any probe call when a save to ``path`` would fail, probed with a temp file that is removed.
 
     The missing directories of ``path`` are made and, by default, left: a caller that writes a checkpoint beside the output relies on them.
     ``keep_parents=False`` removes them again, so a command that refuses something else afterwards leaves nothing behind.
     ``replace_read_only=False`` is for a save that writes the file in place: a read-only file is then refused.
+    ``atomic_only=True`` is for a save by :func:`dokimi.atomic_write.write_text_atomic`, which always makes a temp sibling and never writes in place: the directory must take that file even when ``path`` is a writable file in it.
     ``label`` (``--summary-out``) is named before the path in the message."""
     from dokimi.artifacts import _write_target
     from dokimi.atomic_write import publishes_by_rename, tmp_sibling
@@ -141,7 +143,7 @@ def check_artifact_output(path: str, *, replace_read_only: bool = True, label: s
             resolved = _write_target(target)
             if resolved.is_dir():
                 raise IsADirectoryError(errno.EISDIR, "Is a directory", path)
-            if not publishes_by_rename(resolved, replace_read_only=replace_read_only):
+            if not atomic_only and not publishes_by_rename(resolved, replace_read_only=replace_read_only):
                 # The save writes this file in place, as it writes a file in a read-only directory: the file must take a write.
                 if not os.access(resolved, os.W_OK):
                     raise PermissionError(errno.EACCES, "Permission denied", path)

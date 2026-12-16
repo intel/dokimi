@@ -202,6 +202,24 @@ def test_catalog_novelty_refuses_an_unwritable_summary_out_before_any_paid_call(
     assert not (tmp_path / "out").exists()
 
 
+@needs_modes
+def test_catalog_novelty_refuses_a_writable_summary_out_in_an_unwritable_directory_before_any_paid_call(monkeypatch, tmp_path):
+    """The summary is published through a temp sibling, so a writable file in a read-only directory is refused up front, not after the paid sweep."""
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    (reports / "summary.json").write_text("{}", encoding="utf-8")
+    reports.chmod(0o500)
+    try:
+        outcome, calls = run_cli(monkeypatch, tmp_path, *catalog_novelty(
+            tmp_path, "--out-dir", str(tmp_path / "out"), "--summary-out", str(reports / "summary.json")))
+    finally:
+        reports.chmod(0o700)
+    refused(outcome)
+    assert calls == 0
+    assert not (tmp_path / "out").exists()
+    assert (reports / "summary.json").read_text(encoding="utf-8") == "{}"
+
+
 @pytest.mark.parametrize("argv", [
     ["content", "novelty", "view", "--novelty", "none.json", "--atoms", "none.json", "--out", "new/view.md"],
     ["content", "novelty", "retest", "--baseline", "none", "--retest", "none", "--out-dir", "new"],

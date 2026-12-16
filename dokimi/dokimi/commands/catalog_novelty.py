@@ -529,7 +529,7 @@ def _refuse_unsafe_summary_out(args: argparse.Namespace, jsonl: Path, out_dir: P
         raise InputError(f"--summary-out {summary_out} is the --jsonl file: the summary would replace the rows")
     if _is_a_novelty_file(summary_out, out_dir):
         raise InputError(f"--summary-out {summary_out} is a skill's novelty file under --out-dir: the summary would replace it")
-    check_artifact_output(str(summary_out), label="--summary-out", keep_parents=False)  # exit 2 (docs/quickstart.md "Exit codes"), nothing made
+    check_artifact_output(str(summary_out), label="--summary-out", keep_parents=False, atomic_only=True)  # exit 2 (docs/quickstart.md "Exit codes"), nothing made
 
 
 def _summary_only(jsonl: Path, strata, args: argparse.Namespace) -> None:
