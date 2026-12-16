@@ -94,7 +94,8 @@ def scan(repo, target):
         text=True,
         check=True,
     )
-    report = json.loads(result.stdout)
+    output = json.loads(result.stdout)
+    report = output.get("data", output)
     claim, = report["claims"]
     if (claim["file"], claim["kind"], claim["claim"]) != ("AGENTS.md", "path", target):
         raise RuntimeError(f"Unexpected claim: {claim}")
