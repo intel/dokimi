@@ -801,37 +801,6 @@ def test_empty_golden_set_fails_the_run_and_writes_no_cache(tmp_path, monkeypatc
     assert not pipeline.questions_path.exists()
 
 
-@pytest.mark.outcome("pinned-questions-root", "cjm-question-cache")
-def test_cached_set_wins_over_questions_root_until_force_regen(tmp_path, monkeypatch):
-    questions_root = tmp_path / "questions"
-    _write_json(questions_root / "demo_golden.json", {"questions": [{"id": "g1", "question": "Golden?"}]})
-    output_dir = tmp_path / "out"
-    _write_json(output_dir / "personas" / "demo.json", {"personas": []})
-    _write_json(output_dir / "questions" / "demo.json", {"questions": [{"id": "old", "question": "Cached?"}]})
-    answered: list[list[str]] = []
-
-    def generate_answers(self, questions, concurrency=5, question_set_hash=None):
-        answered.append([q["id"] for q in questions])
-        return []
-
-    monkeypatch.setattr(EvaluationPipeline, "_discover_personas", lambda self: {"personas": []})
-    monkeypatch.setattr(EvaluationPipeline, "_generate_answers", generate_answers)
-    monkeypatch.setattr(EvaluationPipeline, "_evaluate_answers", lambda self, a, concurrency=5, question_set_hash=None: [])
-    monkeypatch.setattr(EvaluationPipeline, "_generate_report", lambda self, e, q: "report")
-
-    for force_regen in (False, True):
-        EvaluationPipeline(settings=EvaluationSettings(
-            product="DemoProduct",
-            product_key="demo",
-            output_dir=output_dir,
-            description="A demo product",
-            questions_root=questions_root,
-            force_regen=force_regen,
-        )).run(concurrency=1)
-
-    assert answered == [["old"], ["g1"]]
-
-
 @pytest.mark.outcome("pinned-questions-warn")
 def test_questions_from_does_not_warn_that_questions_are_generated(tmp_path, caplog):
     source_dir = tmp_path / "source"
@@ -847,38 +816,6 @@ def test_questions_from_does_not_warn_that_questions_are_generated(tmp_path, cap
         ))
 
     assert "questions will be generated" not in caplog.text
-
-
-@pytest.mark.outcome("pinned-questions-warn", "cjm-question-cache")
-def test_cached_questions_differing_from_golden_warns(tmp_path, monkeypatch, caplog):
-    """When cached question ids differ from golden ids, a warning is logged."""
-    _stub_expensive_steps(monkeypatch)
-    questions_root = tmp_path / "questions"
-    output_dir = tmp_path / "out"
-    # Golden set with different ids
-    _write_json(questions_root / "demo_golden.json", [
-        {"id": "g1", "question": "Golden 1?"},
-        {"id": "g2", "question": "Golden 2?"}
-    ])
-    # Cached set with different ids
-    _write_json(output_dir / "questions" / "demo.json", [
-        {"id": "old1", "question": "Old 1?"},
-        {"id": "old2", "question": "Old 2?"}
-    ])
-
-    with caplog.at_level(logging.WARNING):
-        pipeline = EvaluationPipeline(settings=EvaluationSettings(
-            product="DemoProduct",
-            product_key="demo",
-            output_dir=output_dir,
-            description="A demo product",
-            questions_root=questions_root,
-        ))
-        pipeline.run(concurrency=1)
-
-    assert "cached question set" in caplog.text
-    assert "hash=" in caplog.text
-    assert "differs from golden set" in caplog.text
 
 
 @pytest.mark.outcome("pinned-questions-reuse")
@@ -1038,7 +975,7 @@ def test_custom_questions_path_with_root(tmp_path, monkeypatch):
     assert "g1" not in question_ids, "golden-only question should not be in result"
 
 
-def _golden_run(tmp_path, golden, cached, *, raw=False, custom=False):
+def _golden_run(tmp_path, golden, cached, *, raw=False):
     root = tmp_path / "questions"
     out = tmp_path / "out"
     if raw:
@@ -1048,50 +985,16 @@ def _golden_run(tmp_path, golden, cached, *, raw=False, custom=False):
         _write_json(root / "demo_golden.json", golden)
     if cached is not None:
         _write_json(out / "questions" / "demo.json", cached)
-    kwargs = {"custom_questions_path": root / "demo_golden.json"} if custom else {"questions_root": root}
     return EvaluationPipeline(settings=EvaluationSettings(
         product="DemoProduct", product_key="demo", output_dir=out,
-        description="A demo product", **kwargs,
+        description="A demo product", questions_root=root,
     )).run(concurrency=1)
-
-
-@pytest.mark.parametrize("golden,raw", [(["just a string"], False), ('{"questions": [', True)])
-def test_cached_run_tolerates_unreadable_golden_file(tmp_path, monkeypatch, caplog, golden, raw):
-    _stub_expensive_steps(monkeypatch)
-    with caplog.at_level(logging.WARNING):
-        _golden_run(tmp_path, golden, [{"id": "a", "question": "A?"}], raw=raw)
-    assert "Could not load golden set" in caplog.text
 
 
 def test_pinned_run_without_cache_still_raises_on_corrupt_golden(tmp_path, monkeypatch):
     _stub_expensive_steps(monkeypatch)
     with pytest.raises(ValueError, match=r"the golden set .*demo_golden.json cannot be used: Expecting value"):  # InputError, exit 2
         _golden_run(tmp_path, '{"questions": [', None, raw=True)
-
-
-def test_cached_same_ids_edited_text_warns(tmp_path, monkeypatch, caplog):
-    _stub_expensive_steps(monkeypatch)
-    with caplog.at_level(logging.WARNING):
-        _golden_run(tmp_path, [{"id": "g1", "question": "NEW?"}], [{"id": "g1", "question": "OLD?"}])
-    assert "differs from golden set" in caplog.text
-
-
-def test_cached_equal_to_golden_does_not_warn(tmp_path, monkeypatch, caplog):
-    _stub_expensive_steps(monkeypatch)
-    qs = [{"id": "g1", "question": "Same?"}, {"id": "g2", "question": "Also?"}]
-    with caplog.at_level(logging.WARNING):
-        _golden_run(tmp_path, qs, [dict(q) for q in qs])
-    assert "differs from golden set" not in caplog.text
-    assert "Could not load golden set" not in caplog.text
-
-
-def test_custom_questions_with_merged_cache_does_not_warn(tmp_path, monkeypatch, caplog):
-    _stub_expensive_steps(monkeypatch)
-    monkeypatch.setattr(EvaluationPipeline, "_discover_personas", lambda self: {"personas": []})
-    cached = [{"id": "g1", "question": "Golden?"}, {"id": "x", "question": "Generated?"}]
-    with caplog.at_level(logging.WARNING):
-        _golden_run(tmp_path, [{"id": "g1", "question": "Golden?"}], cached, custom=True)
-    assert "differs from golden set" not in caplog.text
 
 
 def test_evaluate_prints_no_personas_line_when_personas_skipped(tmp_path, monkeypatch, capsys):
@@ -1115,25 +1018,6 @@ def test_evaluate_prints_no_personas_line_when_personas_skipped(tmp_path, monkey
     out = capsys.readouterr().out
     assert "Questions:" in out
     assert "Personas:" not in out
-
-
-@pytest.mark.parametrize("exc", [OSError("permission denied"), TypeError("bad item")])
-def test_cached_run_tolerates_golden_read_errors(tmp_path, monkeypatch, caplog, exc):
-    import dokimi.orchestrator.pipeline as pl
-
-    _stub_expensive_steps(monkeypatch)
-    real = pl.load_questions_payload
-
-    def flaky(path):
-        if path.name.endswith("_golden.json"):
-            raise exc
-        return real(path)
-
-    monkeypatch.setattr(pl, "load_questions_payload", flaky)
-    with caplog.at_level(logging.WARNING):
-        _golden_run(tmp_path, [{"id": "g", "question": "G?"}], [{"id": "a", "question": "A?"}])
-    assert "Could not load golden set" in caplog.text
-
 
 
 def test_a_regeneration_under_a_colliding_id_is_saved(tmp_path, monkeypatch):

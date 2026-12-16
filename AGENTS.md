@@ -101,7 +101,7 @@ For a live agent retest, pass `--tasks` and `--out-dir` to `dokimi recheck` with
 - A doc source: `dokimi/docs/adding-doc-source.md`.
 - Repository evaluation (`dokimi/dokimi/repos/`, `cli.py repo …`):
   `dokimi/docs/repo-evaluation-contract.md`.
-- Skill novelty (`dokimi/dokimi/novelty/`, `cli.py novelty …`):
+- Skill novelty (`dokimi/dokimi/novelty/`, `cli.py content novelty …`):
   `dokimi/docs/skill-novelty.md`.
 - Executable tasks (Docker + oracle solution + pytest verifier) or harnesses:
   `dokimi/docs/contributing-terminal-bench-task.md`. Tasks live in a
@@ -156,7 +156,7 @@ Measure each shipping helper on the same tasks and agents with `dokimi agent run
   `baselines/`. Logs, coverage files and tarballs stay local too.
 - `dokimi/data/` holds only the fixtures this repo's own tests and
   examples read: `data/skills/fastcontext/`, `data/agent_profiles/`,
-  `data/explore_tasks/`. The other skills there, `data/skills/dokimi-design-evals/`
+  `data/explore_tasks/`, `data/reach-conformance/`, `data/suites/`. The other skills there, `data/skills/dokimi-design-evals/`
   and `data/skills/dokimi-fix-opportunities/`, are guidance for using dokimi itself.
   `tests/test_bundled_skills.py` checks their links and commands. Question sets,
   product skills and tasks belong in their content repository.
@@ -185,7 +185,8 @@ Measure each shipping helper on the same tasks and agents with `dokimi agent run
   `gh repo fork --remote --remote-name fork`, then `git push -u fork <branch>`
   and `gh pr create -R intel/dokimi --base main --head <you>:<branch>`. Push
   branches only to the fork, even with write access to `intel/dokimi` (bot
-  branches, `dependabot/*` and `renovate/*`, are the exception).
+  branches, `dependabot/*`, `renovate/*` and the release App's `release/next`,
+  are the exception; `dokimi/docs/releasing.md`).
 - When a change depends on an open PR, wait for it to merge or put both in one
   PR; PRs are not stacked on each other's branches.
 

@@ -206,6 +206,7 @@ def test_test_only_code_update_never_adds_an_entry(tmp_path):
     assert only.main(argv) == 1
 
 
+@pytest.mark.timeout(300)  # five scripts parse the whole tree, ~30 s here: past the default 60 s on a slow runner
 def test_repo_baselines_pass_on_this_tree():
     for name in ("check_tree_walks", "check_deep_parse", "check_suppression_reasons", "check_test_cross_imports",
                  "check_test_only_code"):
