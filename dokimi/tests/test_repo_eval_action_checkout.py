@@ -218,6 +218,63 @@ def test_a_matrix_job_name_holds_no_matrix_expression(workflow: Path, skippable_
         assert "matrix." not in str(job.get("name", "")), job_id
 
 
+EXCLUDE_LINE = "/.dokimi-action/"
+
+
+def _exclude_steps(job_id: str) -> list[dict]:
+    """The steps of the job between its action checkout and `Set up dokimi` that write the exclude path."""
+    steps = _load(REPO_EVAL)["jobs"][job_id]["steps"]
+    start = next(i for i, s in enumerate(steps) if s.get("with", {}).get("path") == CHECKOUT_PATH)
+    end = next(i for i, s in enumerate(steps) if s.get("uses") == f"./{CHECKOUT_PATH}/actions/setup")
+    return [s for s in steps[start + 1:end] if EXCLUDE_LINE in s.get("run", "")]
+
+
+@pytest.mark.parametrize("job_id", ["validate", "scan", "tasks-check"])
+def test_every_action_checkout_is_excluded_locally_before_the_setup_action(job_id: str) -> None:
+    """#2067: the untracked `.dokimi-action/` made `repo.dirty` true on every CI scan."""
+    assert [job for job, _ in _action_checkouts(_load(REPO_EVAL)) if job == job_id] == [job_id]
+    steps = _exclude_steps(job_id)
+    assert len(steps) == 1, job_id
+    assert steps[0]["shell"] == "bash"
+    assert 'git rev-parse --git-path info/exclude' in steps[0]["run"]
+    assert steps[0]["run"].rstrip().endswith('>> "$(git rev-parse --git-path info/exclude)"')
+
+
+def _git(cwd: Path, *args: str) -> str:
+    import subprocess
+
+    return subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                          check=True, capture_output=True, text=True).stdout
+
+
+@pytest.mark.parametrize("linked_worktree", [False, True], ids=["checkout", "worktree"])
+def test_the_exclude_step_hides_only_the_action_directory_from_git_status(tmp_path: Path, linked_worktree: bool) -> None:
+    """#2067: run the workflow's own step in a clean repository that holds the untracked checkout."""
+    import subprocess
+
+    main = tmp_path / "main"
+    main.mkdir()
+    _git(main, "init", "-q", "-b", "main")
+    (main / "app.py").write_text("print(1)\n", encoding="utf-8")
+    _git(main, "add", "-A")
+    _git(main, "commit", "-qm", "init")
+    repo = main
+    if linked_worktree:
+        repo = tmp_path / "wt"
+        _git(main, "worktree", "add", "-q", "-b", "side", str(repo))
+    (repo / CHECKOUT_PATH / "actions/setup").mkdir(parents=True)
+    (repo / CHECKOUT_PATH / "actions/setup/action.yml").write_text("name: setup\n", encoding="utf-8")
+    status = ("status", "--porcelain", "--untracked-files=normal")
+    assert _git(repo, *status).strip() == f"?? {CHECKOUT_PATH}/"
+
+    step = _exclude_steps("validate")[0]
+    subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=repo, check=True)
+    assert _git(repo, *status) == ""
+
+    (repo / "left-by-a-caller-step.txt").write_text("x\n", encoding="utf-8")
+    assert _git(repo, *status).strip() == "?? left-by-a-caller-step.txt"
+
+
 def test_every_checkout_in_repo_eval_keeps_no_credentials() -> None:
     # The checkouts sit in jobs that run the checked-out task code: the token must not stay in .git/config.
     checkouts = [(job_id, step) for job_id, job in _load(REPO_EVAL)["jobs"].items()
