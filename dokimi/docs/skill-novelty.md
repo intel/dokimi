@@ -957,7 +957,12 @@ every skill that has queries the gold in turn, routed against the whole field. T
 JSON object of skill name to the requests that should select it, each written without the
 skill's own text. A skill named twice in the file is refused. `--out` must name a file: a directory, a
 path under a non-directory, a FIFO or device, a symlink loop (ELOOP, or WinError 1921 on Windows), or a path that refuses a trial write (an existing file opened for append, nothing truncated; a directory given a temporary file as long as the output's own name, so a name over the file system's limit is refused) is refused before any model call (the same
-check is made for a single-artifact `routing --out`); a missing parent directory is created. The output has a confusion
+check is made for a single-artifact `routing --out`); a missing parent directory is created. The file
+`skill routing` and `catalog routing` save is a `routing.v1` artifact (`dokimi/schemas/routing.v1.json`):
+it opens with `schema_version` and the run envelope (`run_id`, `dokimi_version`, `dokimi_commit`), so
+`runs list` finds it; `mode` `all_vs_all` marks this all-skills run. Only a record with `status` `ok`, or an
+all-vs-all one with no `status`, is a finished measurement: `dokimi.artifacts.load_artifact` refuses a
+`partial` one (the cap stopped it, or a failed model call was left out of its rates) or a `no_queries` one. The output has a confusion
 matrix (gold to picked to count, with `(none)` for a query no card shares a word with or, in
 the model arm, an abstention, and `(tie)` for a query on which two or more other cards tie for
 the top lexical score, so no field order decides it), an own rate per skill, and an attractor
@@ -1039,8 +1044,9 @@ JSON; `discordant` keeps the pair counts). For example, 10 distinct queries with
 on none give p = 0.0625, not significant at 0.05, and 6 and 0 give p = 0.03125. A pair is right when
 the pick is the gold; when both runs name the same `acceptable` for it, the gold or one of those names. When
 only one run names alternatives, or the two differ, that pair is scored on the gold alone and the report prints a note, so the
-two runs are never scored on different keys. `--out` writes the same figures as JSON (`mode` `routing_compare`; no schema, as
-for `catalog routing --out`).
+two runs are never scored on different keys. `--out` writes the same figures as JSON (`mode` `routing_compare`; no schema). The two
+inputs are read by `mode` alone: a file `catalog routing` saved before it wrote `routing.v1` (no
+`schema_version`, no envelope) compares as before.
 
 **Cost of `--model` in all-vs-all.** The model arm makes one selector call per query and repeat,
 across every skill in the field: the call count is the number of queries in `queries.json` that have a
@@ -1062,10 +1068,10 @@ cap message and the path of the file (1 for a `permanent_error` stop, and for a 
 `"partial": {"reason": "spend_cap", "calls_done": N, "calls_planned": M, "message": ...}` (`"permanent_error"` for the stop above, `"no_price"` for an unpriced call) at the
 top level (and under the model arm), and no `partial` key when the run finished. The record's
 `status` is then `"partial"` instead of `"ok"` (a single run; an all-vs-all file carries `status`
-only when partial), so a script that checks `status == "ok"` does not take a prefix of the run for
+only when partial, which it also is when a model call failed and the run went on), so a script that checks `status == "ok"` does not take a prefix of the run for
 a finished measurement. The model line says `partial: N of M calls` in place of the query count,
 and warns when fewer than five calls were answered. When `--out` already holds a result that is
-not itself partial, the partial one goes to the first of `<out stem>.partial.json`,
+not itself partial, the partial one (a stop's, or one with a failed model call) goes to the first of `<out stem>.partial.json`,
 `<out stem>.partial2.json`, ... beside it that is free or a partial result it can write (a
 sidecar that is not a regular file, such as a FIFO or a symlink, is skipped without being
 opened or followed; a stem that fits its own sidecar name keeps it (bar the digest-shaped case below), and one too long for a name to
@@ -1100,7 +1106,8 @@ Three properties worth knowing before quoting either:
   underlined by `---`. A skill whose headings give none has no self-derived query: its
   description is not used as one. `queries_source` (`headings`, `none`, or `null` for `--queries`) says what was used.
   A run with no usable query exits non-zero,
-  says why, and still writes the result with `"status": "no_queries"`. Every rate line
+  says why, and still writes the result with `"status": "no_queries"`, unless `--out` already holds
+  a routing result (finished, partial or failed): that one is kept. Every rate line
   prints its `n_queries` (and `triage: self-derived` when it is self-derived), and fewer
   than five scored queries draw a warning.
 
