@@ -41,7 +41,7 @@ _MESON_TOKEN = re.compile(r"'''[\s\S]*?'''|'(?:\\.|[^'\\\n])*'|#[^\n]*|[A-Za-z_]
 _MESON_CALLS = frozenset({"custom_target", "configure_file", "executable", "extension_module", "generator"})
 _IDENT = re.compile(r"[A-Za-z_]\w*")
 _GENERATED_NAME = re.compile(r"@(BASENAME|PLAINNAME)@")
-_CMAKE_TOKEN =re.compile(r'#\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*|\[(=*)\[[\s\S]*?\]\2\]|"(?:\\[\s\S]|[^"\\])*"|[()]|(?:\\[\s\S]|[^\s()"#\\])+')  # an unquoted argument: `\(`, `\)`, `\"` and `\#` are escaped characters, not syntax
+_CMAKE_TOKEN = re.compile(r'#\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*|\[(=*)\[[\s\S]*?\]\2\]|"(?:\\[\s\S]|[^"\\])*"|[()]|(?:\\[\s\S]|[^\s()"#\\])+')  # an unquoted argument: `\(`, `\)`, `\"` and `\#` are escaped characters, not syntax
 _CMAKE_BRACKET = re.compile(r"\[(=*)\[\n?([\s\S]*?)\]\1\]")  # a bracket argument: its first newline is not part of it
 _CMAKE_CONTINUATION = re.compile(r"\\\r?\n")  # a line continuation of a quoted argument
 _CMAKE_DIR = re.compile(r"\$\{CMAKE_(CURRENT_)?(?:SOURCE|BINARY)_DIR\}/")
