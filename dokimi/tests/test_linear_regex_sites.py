@@ -720,7 +720,8 @@ def test_wildcard_match_random_words_match_the_regex() -> None:
 
 @pytest.mark.parametrize(("span", "named"), [
     ("time_*", True), ("test_*", True), ("NPY_*", True), ("*_impl", True), ("*_x", True), ("PyArray_*", True),
-    ("bench_fft*", True), ("*FftPlan", True),
+    ("bench_fft*", True), ("*_like", True), ("*fft_*", True),
+    ("*app_name", False), ("*log_dir", False), ("*ptr", False), ("*FftPlan", False),  # a C pointer, not a pattern
     ("*", False), ("**", False), ("time_**", False), ("time_**x", False), ("* x", False), ("a*", False),
     ("time_* x", False), ("std::*", False), ("time_fft", False), ("", False),
 ])

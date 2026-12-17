@@ -122,6 +122,13 @@ def test_a_wildcard_name_no_word_matches_is_demoted_as_a_plain_name_is(tmp_path,
     assert _statuses(_run(tmp_path, files, capsys=capsys)[1]) == {"test_*": test_status, "NPY_*": "unresolved"}
 
 
+def test_a_c_pointer_parameter_after_its_prototype_gives_no_identifier_claim(tmp_path, capsys):
+    agents = ("# AGENTS.md\n\n```c\nDPCTLService_InitLogger(const char *app_name, const char *log_dir);\n```\n\n"
+              "- `*app_name` - the name of the executable file\n- `*log_dir` - a directory path for writing log files\n")
+    files = {**FAIL, "AGENTS.md": agents, "src/log.c": "void f(const char *FLAGS_log_dir);\n"}
+    assert _run(tmp_path, files, "--fail-on", "fail", capsys=capsys) == (0, [])
+
+
 def test_a_star_with_no_name_around_it_or_in_a_path_gives_no_identifier_claim(tmp_path, capsys):
     agents = "# AGENTS.md\n\n- `*`, `**`, `* x`, `a*`, `time_**x`, `std::*` and `tests/test_*.py`.\n"
     files = {**FAIL, "AGENTS.md": agents, "pkg/a.py": "x = 1\n"}

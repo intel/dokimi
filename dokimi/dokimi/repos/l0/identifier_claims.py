@@ -72,8 +72,11 @@ def _is_word_char(ch: str) -> bool:
 
 def _is_wildcard_name(span: str) -> bool:
     """``span`` is a name with ``*`` wildcards (``time_*``, ``NPY_*``, ``*_impl``): a word character beside each ``*``, no
-    ``**``, and an identifier shape once each ``*`` is ``a`` or each is ``A`` (#2092)."""
+    ``**``, and an identifier shape once each ``*`` is ``a`` or each is ``A`` (#2092). A lone leading ``*`` before a
+    letter (``*app_name``) is a C pointer or a dereference, not a pattern."""
     if "*" not in span or "**" in span:
+        return False
+    if span.count("*") == 1 and span[0] == "*" and span[1:2].isalpha():
         return False
     pieces = span.split("*")
     for left, right in zip(pieces, pieces[1:], strict=False):
