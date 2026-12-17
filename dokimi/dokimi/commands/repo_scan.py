@@ -483,14 +483,15 @@ def _manifest_path(payload: dict, source: tuple[str, ...] | None) -> str | None:
 def _warning_file(payload: dict, warning: str, manifest: str | None, named: list[str]) -> str | None:
     """The file a scan warning is about, from the text the scan writes: None when it names none the scan can place.
 
-    A settings error is at `scan_config["source"]`, a guidance glob or `guidance/also_scan` with no match at the manifest
+    A settings error is at `scan_config["source"]`, a guidance glob (or an alternative of one) or `guidance/also_scan` with no match at the manifest
     (when it is in the tree), and `guidance file not scanned: <file>: <why>` or `build file not scanned: <file>: <why>`
     at that file, the longest of `named` that the text starts with. `<file> is not read: ...` (a stray `scan.toml`) is at
     that file."""
     config = payload.get("scan_config") or {}
     if config.get("source") and warning in (config.get("errors") or []):
         return str(config["source"])
-    if warning.startswith(("guidance glob matches no file: ", "guidance/also_scan matches no file: ")):
+    if warning.startswith(("guidance glob matches no file: ", "guidance glob alternative matches no file: ",
+                           "guidance/also_scan matches no file: ")):
         return manifest
     for prefix in ("guidance file not scanned: ", "build file not scanned: "):
         if warning.startswith(prefix):

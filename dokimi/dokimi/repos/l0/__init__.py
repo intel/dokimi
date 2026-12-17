@@ -15,6 +15,8 @@ import posixpath
 from typing import Any
 
 from ..instruction_rules import detect_instructions
+from dokimi.brace_alternatives import expand as expand_braces
+
 from ..guidance_globs import matches_guidance
 from ..manifest import RepoManifest, match_glob
 from ..source import RepoTree, SourceError
@@ -48,13 +50,28 @@ def _coverage_warnings(tree: RepoTree, manifest: RepoManifest, files: list[str])
     missing ``also_scan`` file, or no guidance at all, means the scan checked less than it says.
     """
     tree_files = tree.files()
-    warnings = [f"guidance glob matches no file: {p}" for p in manifest.written_globs
-                if not any(match_glob(p, f) for f in tree_files)]
+    warnings: list[str] = []
+    for p in manifest.written_globs:
+        if any(match_glob(p, f) for f in tree_files):
+            warnings += _empty_alternatives(p, tree_files)
+        else:
+            warnings.append(f"guidance glob matches no file: {p}")
     reasons = [f"guidance/also_scan matches no file: {p}" for p in manifest.also_scan
                if not any(match_glob(p, f) for f in tree_files)]
     if not files:
         reasons.append("no guidance file to scan")
     return warnings + reasons, reasons
+
+
+def _empty_alternatives(glob: str, tree_files: list[str]) -> list[str]:
+    """One warning per alternative a brace of ``glob`` spells that matches no file, ``glob`` itself matching one (#1745).
+
+    The glob still selects what any alternative selects (a union): ``{**/AGENTS.md,**/CLAUDE.md}`` in a tree with no
+    ``CLAUDE.md`` reads ``AGENTS.md``, and the warning says the other half selects nothing. ``expand`` is the spelling
+    ``match_glob`` reads: none for a glob with no comma brace or past the cap of 16 alternatives, which warns for none.
+    """
+    return [f"guidance glob alternative matches no file: {alt} (of {glob}, which matches another file)"
+            for alt in expand_braces(glob) or () if not any(match_glob(alt, f) for f in tree_files)]
 
 
 def _unscanned_instructions(tree: RepoTree, files: list[str]) -> list[str]:
