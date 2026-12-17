@@ -76,24 +76,35 @@ def _evidence_text(finding: dict[str, Any]) -> str:
     return text.replace("\\", "/") if finding.get("source") == "read" else text
 
 
+_CHANGE = re.compile(r"(?:^|[\s;&|(])(?:cd|pushd|popd)(?=[\s;&|)]|$)")
+
+
 def _command_names(skill: str, file: str, text: str) -> bool:
-    """``text`` names ``file`` as a whole path: at the start of a word after the skill's own directory, or bare
-    (``references/x.md``, ``./references/x.md``) once the command has entered that directory with ``cd`` and before it changes directory again (``cd``, ``pushd``,
-    ``popd``), and at the end
-    of a word, so ``other/references/x.md``, ``references/x.md.bak`` and a bare path of a command run elsewhere do not
-    name ``references/x.md``."""
-    folder = rf"\S*/{re.escape(SKILLS_DIR.rsplit('/', 1)[-1])}/{re.escape(skill)}"  # mutation-ok[bump-int]: the last part after a split is the same whatever the split count
+    """``text`` names ``file`` as a whole path: at the start of a word after the skill's whole installed root
+    (:data:`~dokimi.repos.arms.SKILLS_DIR`), absolute or under ``~/``, or from the workspace root before the first
+    directory change (``cd``, ``pushd``, ``popd``); or bare (``references/x.md``, ``./references/x.md``) once the
+    command has entered that directory with ``cd`` and before it changes directory again; and at the end of a word.
+    ``other/skills/x/references/x.md``, ``references/x.md.bak``, a relative root after a directory change and a bare
+    path of a command run elsewhere do not name ``references/x.md``."""
+    root = f"{re.escape(SKILLS_DIR)}/{re.escape(skill)}"
+    absolute = rf"(?:/(?:\S*/)?|~/){root}"  # the whole installed root, under a directory that is no relative path
+    relative = rf"(?:\./)?{root}"  # from the workspace root: only before the first directory change
     start, end = r"(?:^|[\s\"'=:(])", r"(?=[\s\"';&|)<>`]|$)"
-    if re.search(rf"{start}{folder}/{re.escape(file)}{end}", text):
+    first = _CHANGE.search(text)
+    head = text if first is None else text[:first.start()]
+    if re.search(rf"{start}{absolute}/{re.escape(file)}{end}", text) or re.search(rf"{start}{relative}/{re.escape(file)}{end}", head):
         return True
-    entered = re.search(rf"\bcd\s+[\"']?{folder}/?[\"']?(?=[\s;&|)]|$)", text)
-    if entered is None:
-        return False
-    rest = text[entered.end():]
-    left = re.search(r"(?:^|[\s;&|(])(?:cd|pushd|popd)(?=[\s;&|)]|$)", rest)  # a later directory change: a bare path is no longer the skill's
-    if left:
-        rest = rest[:left.start()]
-    return re.search(rf"{start}(?:\./)?{re.escape(file)}{end}", rest) is not None
+    for folder, from_root in ((absolute, False), (relative, True)):
+        entered = re.search(rf"\bcd\s+[\"']?{folder}/?[\"']?(?=[\s;&|)]|$)", text)
+        if entered is None or (from_root and first is not None and entered.start() > first.end()):
+            continue  # a relative `cd` after another directory change is not from the workspace root
+        rest = text[entered.end():]
+        left = _CHANGE.search(rest)  # a later directory change: a bare path is no longer the skill's
+        if left:
+            rest = rest[:left.start()]
+        if re.search(rf"{start}(?:\./)?{re.escape(file)}{end}", rest):
+            return True
+    return False
 
 
 def _glob_matches(pattern: str, path: str) -> bool:

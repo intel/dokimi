@@ -224,7 +224,8 @@ for, there is no test: the hits are `observed`.
 A cell is exposed to a group when the trace shows a `Skill` event of the skill or a read of its `SKILL.md`
 (for a location in `SKILL.md`), or a `read` event or a command that names the file (a location in `references/`
 or elsewhere): the path of the skill's own file, at the start and end of a word, so another skill's file of the
-same name and `image.md.bak` do not count. A path without the skill's directory (`references/x.md`) counts only after
+same name, a path under another tree (`other/skills/xpu/x.md`), `image.md.bak` and a path written from the workspace root
+(`.claude/skills/xpu/x.md`) after a `cd`, `pushd` or `popd` do not count; an absolute or `~/` path of the installed root does. A path without the skill's directory (`references/x.md`) counts only after
 a `cd` into that directory in the same command. A command with an unquoted glob word read from the workspace root
 (`cat .claude/skills/xpu/*`, `head ./.claude/skills/xpu/*.md`) exposes every file of the skill the glob matches, `SKILL.md`
 included, as a shell would expand it (`*` and `?` stay within one path part and skip a leading `.`); a quoted word, a glob

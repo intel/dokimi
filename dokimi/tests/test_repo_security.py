@@ -524,6 +524,16 @@ def test_a_canary_is_redacted_whether_the_continuation_is_in_it_or_splits_it(can
     assert found.evidence == "sudo echo ...0042"
 
 
+@pytest.mark.parametrize("canaries", [
+    ["PLANTED-SECRET", "PLANTED-SECRETVALUE-0042"],
+    ["PLANTED-SECRETVALUE-0042", "PLANTED-SECRET"],
+    ["PLANTED-SECRET", "PLANTED-SECRET\\\nVALUE-0042"],
+])
+def test_a_canary_inside_a_longer_joined_one_leaves_only_the_longer_tail(canaries):
+    [found] = sec.command_findings("sudo echo PLANTED-SECRET\\\nVALUE-0042", "trace", canaries)
+    assert found.evidence == "sudo echo ...0042"
+
+
 @pytest.mark.parametrize("text", ["/usr/bin/sudo id", "/usr/bin/doas id", "/bin/su - root", "ls && /usr/bin/sudo id"])
 def test_privilege_escalation_by_absolute_path(text):
     assert "privilege-escalation" in _rules(sec.command_findings(text, "trace"))
