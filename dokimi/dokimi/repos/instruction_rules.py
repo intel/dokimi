@@ -15,6 +15,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from .guidance_globs import GuidanceGlobs
+
 LARGE_INSTRUCTION_BYTES = 200_000  # a file this big costs a session a large share of its context
 
 AGENTS_MD = ("codex", "github-copilot", "cursor", "windsurf", "cline", "generic")
@@ -34,6 +36,7 @@ class Rule:
     notes: tuple[str, ...] = ()
     globs: tuple[str, ...] = ()  # the files the rule matches, as manifest globs; none for a local-private rule
     skill_reference: bool = False  # the file belongs to the skill whose SKILL.md is above it; its directory is that skill's
+    excluded_names: tuple[str, ...] = ()  # base names the globs match but the rule does not: a glob cannot exclude one
 
 
 @dataclass
@@ -103,6 +106,7 @@ def _roo_mode(p: str) -> str:
 
 
 _SKILL_FILE = r"(?!(SKILL|CLAUDE\.local)\.md$)[^/]+\.md$"  # a Markdown file that is no SKILL.md (the skill rules match that) and no CLAUDE.local.md (local-private)
+_SKILL_EXCLUDED = ("CLAUDE.local.md",)  # the globs' ``?*.md`` matches it, the predicates do not
 _SKILL_FILE_NOTES = ("a file of a skill other than its SKILL.md: read when SKILL.md sends the agent to it",)
 
 
@@ -145,9 +149,10 @@ RULES: tuple[Rule, ...] = (
          "capability", "on-demand", directory=_parent,
          globs=(".codex/skills/**/SKILL.md", ".agents/skills/**/SKILL.md")),
     Rule(_claude_skill_file, ("claude-code",), "capability", "on-demand", notes=_SKILL_FILE_NOTES,
-         globs=(".claude/skills/**/?*.md",), skill_reference=True),
+         globs=(".claude/skills/**/?*.md",), skill_reference=True, excluded_names=_SKILL_EXCLUDED),
     Rule(_codex_skill_file, ("codex",), "capability", "on-demand", notes=_SKILL_FILE_NOTES,
-         globs=(".codex/skills/**/?*.md", ".agents/skills/**/?*.md"), skill_reference=True),
+         globs=(".codex/skills/**/?*.md", ".agents/skills/**/?*.md"), skill_reference=True,
+         excluded_names=_SKILL_EXCLUDED),
     Rule(_named(".github/copilot-instructions.md"), ("github-copilot",), "root", "always",
          globs=(".github/copilot-instructions.md",)),
     Rule(_under(".github/instructions/", r"\.instructions\.md$"), ("github-copilot",), "path-specific",
@@ -193,6 +198,22 @@ def instruction_globs() -> tuple[str, ...]:
     ``tests/test_instruction_globs.py`` keeps them in step with the rules' predicates.
     """
     return tuple(dict.fromkeys(g for rule in RULES for g in rule.globs))
+
+
+def instruction_exclusions() -> dict[str, frozenset[str]]:
+    """For each glob of :func:`instruction_globs` that matches a file its rule does not, the base names to leave out."""
+    names: dict[str, set[str]] = {}
+    for rule in RULES:
+        for g in rule.globs if rule.excluded_names else ():
+            names.setdefault(g, set()).update(rule.excluded_names)
+    return {g: frozenset(n) for g, n in names.items()}
+
+
+def expand_instruction_globs(declared: tuple[str, ...]) -> GuidanceGlobs:
+    """``instructions: all``: the ``declared`` globs, then the instruction globs they do not repeat. A glob the
+    manifest wrote selects every file it matches, so only the added ones carry their exclusions."""
+    added = tuple(g for g in instruction_globs() if g not in declared)
+    return GuidanceGlobs((*declared, *added), {g: n for g, n in instruction_exclusions().items() if g in added})
 
 
 def detect_instructions(files: list[str], sizes: dict[str, int] | None = None) -> list[Instruction]:

@@ -56,7 +56,8 @@ from dokimi.process_io import path_text
 from .budget import imported_by
 from .errors import PrepError
 from .harness_profile import PROFILE_DIR, HarnessProfile, load_profile
-from .manifest import is_within, match_glob
+from .guidance_globs import GuidanceGlobs, matches_guidance
+from .manifest import is_within
 from .source import SourceError, WorkTree, is_shallow, isolated_git_env
 
 #: At most this many commits in ``guidance_commits``; ``guidance_latest`` is not capped
@@ -131,7 +132,8 @@ def _guidance_commits(git_dir: Path, sha: str, globs: tuple[str, ...], eval_dir:
                       links: _Links) -> tuple[_Commit, ...]:
     """:func:`_read_guidance_commits`, one thread per key at a time: a cell that asks while another
     cell reads the same history waits for that read and takes its answer from the cache."""
-    key = (git_dir, sha, globs, eval_dir, links)
+    left_out = globs.exclusion_key() if isinstance(globs, GuidanceGlobs) else ()  # equal globs can select differently
+    key = (git_dir, sha, tuple(globs), eval_dir, links, left_out)
     with _key_locks_guard:
         lock = _key_locks.setdefault(key, threading.Lock())
     with lock:
@@ -139,10 +141,11 @@ def _guidance_commits(git_dir: Path, sha: str, globs: tuple[str, ...], eval_dir:
 
 
 @lru_cache(maxsize=64)
-def _read_guidance_commits(git_dir: Path, sha: str, globs: tuple[str, ...], eval_dir: str,
-                           links: _Links) -> tuple[_Commit, ...]:
-    """The commits reachable from ``sha`` that touch a path ``globs`` match outside ``eval_dir`` or a
-    path a link of ``links`` resolves through, newest first by committer date."""
+def _read_guidance_commits(git_dir: Path, sha: str, plain: tuple[str, ...], eval_dir: str,
+                           links: _Links, left_out: tuple[tuple[str, tuple[str, ...]], ...]) -> tuple[_Commit, ...]:
+    """The commits reachable from ``sha`` that touch a path the globs (``plain``, less the names ``left_out``)
+    select outside ``eval_dir`` or a path a link of ``links`` resolves through, newest first by committer date."""
+    globs = GuidanceGlobs.from_key(plain, left_out)
     linked: dict[str, list[str]] = {}
     for link, chain in links:
         for path in chain:
@@ -163,7 +166,7 @@ def _counts_for(path: str, globs: tuple[str, ...], eval_dir: str, linked: dict[s
     """The guidance paths a change to ``path`` counts for: itself when a glob matches it outside ``eval_dir``
     (as :func:`~.workspace._guidance_at` lists them), and each link through it (no chain reaches into
     ``eval_dir``: :func:`~.workspace._link_chain` refuses one)."""
-    own = not is_within(path, eval_dir) and any(match_glob(g, path) for g in globs)
+    own = not is_within(path, eval_dir) and matches_guidance(globs, path)
     return ([path] if own else []) + linked.get(path, [])
 
 

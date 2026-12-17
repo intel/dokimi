@@ -15,6 +15,7 @@ import posixpath
 from typing import Any
 
 from ..instruction_rules import detect_instructions
+from ..guidance_globs import matches_guidance
 from ..manifest import RepoManifest, match_glob
 from ..source import RepoTree, SourceError
 from ..static import STATUS_CLASSES, check_static, status_class
@@ -29,15 +30,15 @@ __all__ = ["ADAPTERS", "Check", "Claim", "Scan", "guidance_files", "scan_repo"]
 
 def guidance_files(tree: RepoTree, manifest: RepoManifest, also: tuple[str, ...] = ()) -> list[str]:
     """Files the manifest's guidance globs and ``also_scan`` match, and the paths ``also`` names, in tree order."""
-    patterns = (*manifest.guidance_globs, *manifest.also_scan)
     named = set(also)
-    return [f for f in tree.files() if f in named or any(match_glob(p, f) for p in patterns)]
+    return [f for f in tree.files() if f in named or matches_guidance(manifest.guidance_globs, f)
+            or any(match_glob(p, f) for p in manifest.also_scan)]
 
 
 def also_scan_docs(files: list[str], manifest: RepoManifest, also: tuple[str, ...] = ()) -> list[str]:
     """The ``files`` that are only ``also_scan`` docs: no guidance glob matches them and ``also`` does not name them."""
     named = set(also)
-    return [f for f in files if f not in named and not any(match_glob(g, f) for g in manifest.guidance_globs)]
+    return [f for f in files if f not in named and not matches_guidance(manifest.guidance_globs, f)]
 
 
 def _coverage_warnings(tree: RepoTree, manifest: RepoManifest, files: list[str]) -> tuple[list[str], list[str]]:
@@ -228,7 +229,7 @@ def _aliases(tree: RepoTree, files: list[str], guidance_globs: tuple[str, ...] =
         except SourceError:
             continue
         if target != f and target in files:
-            if RULE_GLOB.match(f) and any(match_glob(g, target) for g in guidance_globs):
+            if RULE_GLOB.match(f) and matches_guidance(guidance_globs, target):
                 continue
             out.add(f)
     return out

@@ -56,11 +56,11 @@ def loaded_with_default(tree, manifest) -> tuple[tuple[str, ...], tuple[str, ...
     listed = set(tree.files())
     # budget lists a rule or import that is also a guidance name (CLAUDE.local.md, or a rule linked to it) as guidance,
     # not as a rule or import: such a guidance entry that loads and that the default globs do not match is checked too
-    from dokimi.repos.manifest import match_glob
+    from dokimi.repos.guidance_globs import matches_guidance
 
     def _unmatched_guidance(e) -> bool:
         return (e["kind"] == "guidance" and e["when"] != "off"
-                and not any(match_glob(g, e["path"]) for g in manifest.guidance_globs))
+                and not matches_guidance(manifest.guidance_globs, e["path"]))
 
     reached = ((e["kind"], _listed(tree, listed, e["path"])) for e in entries
                if e["kind"] in ("rule", "import") or _unmatched_guidance(e))
@@ -71,7 +71,7 @@ def loaded_with_default(tree, manifest) -> tuple[tuple[str, ...], tuple[str, ...
                                   and (kind != "import" or _target(tree, p).endswith(".md"))]
                                  + [t for t in linked if t is not None]))
     # a file the default globs match is checked anyway, so the note counts only the files they do not match
-    new = [p for p in loaded if not any(match_glob(g, p) for g in manifest.guidance_globs)]
+    new = [p for p in loaded if not matches_guidance(manifest.guidance_globs, p)]
     if new:
         print(f"note: also checking {len(new)} files Claude Code loads beyond the default globs: rules, @ imports, "
               "and guidance names such as CLAUDE.local.md", file=sys.stderr)
@@ -162,10 +162,11 @@ def _skipped_guidance(tree, manifest, names: tuple[str, ...] = (), rules: bool =
     profile (``CLAUDE.local.md``), a Markdown file the default guidance imports (``imported``), and a directory
     that could not be listed. A Bazel build input is counted by ``scan_repo``, only when the Bazel adapter is on."""
     from dokimi.repos.budget import RULE_GLOB
+    from dokimi.repos.guidance_globs import matches_guidance
     from dokimi.repos.manifest import match_glob
 
     def checked(path: str) -> bool:
-        return (any(match_glob(g, path) for g in (*manifest.guidance_globs, *manifest.also_scan))
+        return (matches_guidance(manifest.guidance_globs, path) or any(match_glob(g, path) for g in manifest.also_scan)
                 or bool(rules and RULE_GLOB.match(path)) or posixpath.basename(path) in names
                 or path in getattr(tree, "skipped_dirs", ()) or path in imported)  # a directory hides any of them
 
