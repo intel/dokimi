@@ -105,8 +105,9 @@ def _roo_mode(p: str) -> str:
     return re.sub(r"\.(md|txt)$", "", p.removeprefix(".roorules-"))
 
 
-_SKILL_FILE = r"(?!(SKILL|CLAUDE\.local)\.md$)[^/]+\.md$"  # a Markdown file that is no SKILL.md (the skill rules match that) and no CLAUDE.local.md (local-private)
 _SKILL_EXCLUDED = ("CLAUDE.local.md",)  # the globs' ``?*.md`` matches it, the predicates do not
+# a Markdown file that is no SKILL.md (the skill rules match that) and none of _SKILL_EXCLUDED (local-private)
+_SKILL_FILE = r"(?!(" + "|".join(map(re.escape, ("SKILL.md", *_SKILL_EXCLUDED))) + r")$)[^/]+\.md$"
 _SKILL_FILE_NOTES = ("a file of a skill other than its SKILL.md: read when SKILL.md sends the agent to it",)
 
 
