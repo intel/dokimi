@@ -245,14 +245,15 @@ def test_schemas_reject_ambiguous_checks():
     assert schema_errors("skill_drift_spec.v1", spec)
 
 
-def test_digit_leading_option_in_captured_help(monkeypatch, capsys, case):
+@pytest.mark.parametrize("flag", ["--8bit", "--[no-]8bit"])
+def test_digit_leading_option_in_captured_help(monkeypatch, capsys, case, flag):
     skill, spec = case
     spec["targets"].pop("new")
     spec["claims"] = {
         "flag": _claim("Pass --8bit.", "unguarded", check={"source": "help", "option": "--8bit"}),
     }
     (skill / "SKILL.md").write_text("Pass --8bit.\n", encoding="utf-8")
-    (skill.parent / "help.txt").write_text("  --8bit VALUE  select mode\n", encoding="utf-8")
+    (skill.parent / "help.txt").write_text(f"  {flag} VALUE  select mode\n", encoding="utf-8")
 
     assert _invoke(monkeypatch, [_write_spec(skill, spec), "--skill", skill, "--json"]) == 0
     result = json.loads(capsys.readouterr().out)["data"]["targets"]["old"]["verdicts"]["flag"]

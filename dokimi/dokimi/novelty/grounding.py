@@ -19,7 +19,7 @@ import hashlib
 import re
 import shlex
 
-from dokimi.eval.reference_checks import (LONG_FLAG, REGEX_TIMEOUT, grade_check, identifier_names,
+from dokimi.eval.reference_checks import (FLAG_NAME, LONG_FLAG, REGEX_TIMEOUT, grade_check, identifier_names,
                                           scope_options, scope_pairs, validate_grading)
 from dokimi.process import Env, run
 from dokimi.files import InputError
@@ -28,7 +28,7 @@ from dokimi.files import InputError
 #: (some tools exit nonzero after printing real help). A line opening with an option is a listing.
 _LISTING = re.compile(r"(?m)^\s*-")
 #: The bracketed negation notation of a help (``--[no-]children``): both spellings are options.
-_NEGATABLE = re.compile(r"--\[no-\]([A-Za-z][\w-]*)")
+_NEGATABLE = re.compile(rf"--\[no-\]({FLAG_NAME})")
 #: The rest of a command line after a tool's name: up to a shell comment, a sentence end, or the
 #: head of another command (two words, then an option). Only options before those are the tool's.
 _SCOPE = (r"(?=\s+-)(?:(?!\.(?:\s|$))(?!\s+\w[\w-]*\s+\w[\w-]*\s+-)[^\n`|;&#])*")

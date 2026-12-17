@@ -67,7 +67,9 @@ ROLES = ("evidence", "veto", "sufficient")
 #: How objective a check is: decided by a program, by a pinned external source, or by a model.
 TIERS = ("verifiable", "grounded", "judge")
 #: The identifiers check's default: long command-line options (``--stdio``).
-LONG_FLAG = r"(?<![\w-])(--[A-Za-z0-9][\w-]*)"
+FLAG_NAME = r"[A-Za-z0-9][\w-]*"
+LONG_FLAG = rf"(?<![\w-])(--{FLAG_NAME})"
+_LEGACY_LONG_FLAG = r"(?<![\w-])(--[A-Za-z][\w-]*)"
 JUDGED = frozenset({"judge"})
 UNSUPPORTED = "unsupported"
 KNOWN = DETERMINISTIC | JUDGED | {UNSUPPORTED}
@@ -477,14 +479,14 @@ _DENIED_AFTER = re.compile(
     r"""[ \t`'"*)]*(?:does(?:[ \t]+not|n['’]t)[ \t]+exist|(?:is[ \t]+not|isn['’]t)[ \t]+an[ \t]+option)(?![\w-])""",
     re.IGNORECASE)
 #: An option with an assigned value (``--input=--stdin``): the value is a file name, not an option.
-_ASSIGNED = re.compile(r"""(?<![\w-])(--[A-Za-z][\w-]*)=(?:"[^"\n]*"|'[^'\n]*'|[^\s,;|&]+)""")
+_ASSIGNED = re.compile(rf"""(?<![\w-])(--{FLAG_NAME})=(?:"[^"\n]*"|'[^'\n]*'|[^\s,;|&]+)""")
 #: A standalone ``--`` ends the options of a command: the words after it, up to the end of the
 #: clause, are operands (``perf report --stdio -- --foo`` names no option of ``perf report``).
 _OPERANDS = re.compile(r"(?<!\S)--(?!\S)(?:(?![.,](?:\s|$))[^\n;!?`#])*")
 #: A word a flag takes after a space (``--sort no``) is its value: it negates no clause and, with the
 #: default pattern, names no option (``--input "no --stdin"``; a quoted ``--x`` still does).
 _VALUE_WORD = re.compile(
-    r"((?<![\w-])--[A-Za-z][\w-]*\s+)"
+    rf"((?<![\w-])--{FLAG_NAME}\s+)"
     r"(?!(?:not|never|without|rather|instead|avoid\w*|and|but|then|while)\b|[\w.-]*n['’]t\b)"
     r"(?:\"(?!-)[^\"\n]*\"(?!\w)|'(?!-)[^'\n]*'(?!\w)|[\w./][\w./-]*)",
     re.IGNORECASE)
@@ -503,7 +505,7 @@ def _negated_before(answer: str, start: int) -> bool:
     clause = re.split(r"[.;!?,\n]|\b(?:and|but|then|while)\b", window, flags=re.I)[-1]
     # "not only" and "no problem" affirm: they are no negation of what follows.
     clause = re.sub(r"(?i)\bnot\s+only\b|\bno\s+problem\b", " ", clause)
-    clause = re.sub(r"(?<![\w-])--?[A-Za-z][\w-]*", " ", clause)  # flags are no words
+    clause = re.sub(rf"(?<![\w-])--?{FLAG_NAME}", " ", clause)  # flags are no words
     return _NEGATED.search(clause) is not None
 
 
@@ -522,13 +524,14 @@ def scope_options(pattern: str, scope: str, *, timeout: float, negated: bool, re
         return m.group(1) + " " * (m.end() - m.start() - len(m.group(1)))
 
     text = scope
-    if pattern == LONG_FLAG:  # operands after "--" name no option; the same length, so offsets hold
+    uses_default_pattern = pattern in (LONG_FLAG, _LEGACY_LONG_FLAG)
+    if uses_default_pattern:  # operands after "--" name no option; the same length, so offsets hold
         text = _OPERANDS.sub(lambda m: " " * len(m.group()), scope)
-    if pattern == LONG_FLAG:  # the value of --input=--stdin is a file name, not an option
+    if uses_default_pattern:  # the value of --input=--stdin is a file name, not an option
         text = _ASSIGNED.sub(blank, text)
     # The clause of a mention is read past the value a flag takes (``--sort no --stdin``).
     clause = _VALUE_WORD.sub(blank, text)
-    if pattern == LONG_FLAG:  # a flag's value (a file name, quoted or not) names no option either
+    if uses_default_pattern:  # a flag's value (a file name, quoted or not) names no option either
         text = clause
     names = []
     for m in regex.finditer(pattern, text, timeout=timeout):
