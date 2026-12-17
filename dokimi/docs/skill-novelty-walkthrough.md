@@ -153,7 +153,7 @@ python cli.py content novelty probe --artifact skill:skills/my-skill --atoms ato
 
 The extractor must not be the model under measurement, or the model writes its own answer
 key — `probe` warns when it detects that. Without `--extract-model`/`--model`, `atoms` (and
-the `shorten` adjudicator) use the default judge, `anthropic/claude-sonnet-5-5`, the same
+the `shorten` adjudicator) use the default judge, `openai/gpt-6.2-sol`, the same
 model `analyze` extracts with; an extractor from another provider needs `--extract-model PROVIDER/MODEL`. `probe`
 and `analyze` measure `openai/gpt-6.1-sol` unless given `--model`. On `atoms` and `shorten`, `--model`
 is the extractor or the adjudicator, not the answerer; see [Choosing the extractor and the judge](skill-novelty.md#choosing-the-extractor-and-the-judge).

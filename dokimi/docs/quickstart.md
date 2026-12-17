@@ -55,7 +55,7 @@ dokimi benchmark preflight --target onetbb
 dokimi benchmark run --target onetbb
 ```
 
-Defaults: `results/<target>_final/`, `openai/gpt-6.1-sol` answer model, `anthropic/claude-sonnet-5-5` judge, semantic-only retrieval with `top_k=3`, and `without_docs` vs `with_docs` arms.
+Defaults: `results/<target>_final/`, `anthropic/claude-haiku-5-5` answer model, `openai/gpt-6.2-sol` judge, semantic-only retrieval with `top_k=3`, and `without_docs` vs `with_docs` arms.
 
 For fair model/context comparisons, seed once and reuse questions:
 
@@ -234,8 +234,8 @@ artifacts under `results/` ([runs.md](runs.md)).
 
 ## Cost estimate
 
-For 35 questions on the defaults, `gpt-6.1-sol` ($2/$10 per MTok input/output)
-answering and generating and `claude-sonnet-5-5` ($2/$10) judging:
+For 35 questions on the defaults, `claude-haiku-5-5` ($0.10/$0.50 per MTok input/output)
+answering, `gpt-6.1-sol` ($2/$10) generating and `gpt-6.2-sol` ($2/$10) judging:
 
 | Step | Calls | Approx. cost |
 | --- | --- | --- |

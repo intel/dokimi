@@ -73,8 +73,8 @@ even with `--force`.
 Defaults:
 
 - output: `results/<target>_final/`
-- answer model: `openai/gpt-6.1-sol`
-- judge model: `anthropic/claude-sonnet-5-5`
+- answer model: `anthropic/claude-haiku-5-5`
+- judge model: `openai/gpt-6.2-sol`
   (changed 2026-10-13: not comparable with older baselines; re-baseline, see
   [Default models](benchmarking-and-comparison.md#default-models))
 - retrieval: semantic-only, `top_k=3`

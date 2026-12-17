@@ -32,10 +32,10 @@ from dokimi.eval.arms_refusals import refuse_cli_arms, refuse_cli_cell, refuse_c
 from dokimi.eval.cells import HARNESS_ARMS_RUNNER, MatrixCellDescriptor
 from dokimi.eval.judge_context import JUDGE_CONTEXT_ARM
 from dokimi.eval.question_text import EmptyQuestionError
-from dokimi.judge_rule import JudgeIsAnswerer, default_judge
+from dokimi.judge_rule import JudgeIsAnswerer, answerers_family, default_judge
 from dokimi.llm_cli import backend as cli_backend, check_signed_in as check_clis_signed_in
 from dokimi.files import InputError
-from dokimi.model_names import check_bedrock_model, same_model, warn_judge_independence
+from dokimi.model_names import check_bedrock_model, vendor_of, warn_judge_independence
 from dokimi.records import question_id
 
 if TYPE_CHECKING:
@@ -133,6 +133,9 @@ class ArmsRunConfig:
             # An explicit judge model with the provider left out judges on a CLI answerer's CLI, as the left-out one does.
             # Not for a matrix cell: its replace() would follow the cell's CLI, not the matrix's.
             object.__setattr__(self, "judge_provider", _FollowedJudgeProvider(self.provider))
+        elif self.judge_provider is JUDGE_PROVIDER_DEFAULT and vendor_of(self.judge_model) == "anthropic":
+            # An explicit Claude judge model with the provider left out is an Anthropic judge (as before the default moved).
+            object.__setattr__(self, "judge_provider", "anthropic")
 
 
 def refuse_deferred_self_judge(config: ArmsRunConfig) -> None:
@@ -142,7 +145,7 @@ def refuse_deferred_self_judge(config: ArmsRunConfig) -> None:
     """
     # A matrix cell is warned, not refused: one judge serves every cell, as on the CLI (the changelog says so).
     if (config.judge and config.matrix_cell is None and isinstance(config.judge_model, DeferredJudge)
-            and same_model(config.judge_model, config.model)):
+            and answerers_family(config.model, config.judge_model)):
         raise JudgeIsAnswerer(f"--judge-provider {config.judge_provider}: the default judge there is the model under "
                               f"measurement ({config.model}); pass --judge-model as well")
 

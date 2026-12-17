@@ -50,7 +50,13 @@ from dokimi.cli_types import positive_int
 from dokimi.console import tolerate_console_encoding
 from dokimi.defaults import JUDGE_MODEL_FOR_PROVIDER
 from dokimi.exit_codes import EXIT_INFRA, EXIT_USAGE
-from dokimi.judge_rule import JudgeIsAnswerer, apply_default_judge, follow_answerer_cli, refuse_judge_model
+from dokimi.judge_rule import (
+    JudgeIsAnswerer,
+    apply_default_judge,
+    claude_judge_provider,
+    follow_answerer_cli,
+    refuse_judge_model,
+)
 
 
 def _subparsers(parser: argparse.ArgumentParser) -> argparse._SubParsersAction | None:
@@ -388,6 +394,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     args.model_named = any(_names_model(t) for t in raw)
     separate_judge_flags = args.cmd in {"arms", "subjects", "skill", "catalog", "content"}
     # A command that reads its answerer from a descriptor (subjects run) resolves the judge itself, once it is loaded.
+    claude_judge_provider(args)
     _fill_default_judge(parser, args, separate_flags=separate_judge_flags)
     # An explicit --judge-model on a CLI answerer judges on its CLI too, unless --judge-provider names one.
     # A command that defers its judge (subjects run) follows its answerer once the descriptor is loaded.

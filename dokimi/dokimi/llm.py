@@ -149,10 +149,10 @@ def resolve_model(model: str, provider: str) -> str:
         return model  # on Bedrock, another "/" name (ARN, gemini/x) gets bedrock/: the key stays
     if name == "amazon-bedrock":
         # Bedrock's openai.* namespace answers only via the Converse API; the plain
-        # bedrock/<model> route 404s on it (Anthropic models work either way).
-        if "openai." in model:
-            return f"bedrock/converse/{model}"
-        return f"bedrock/{bedrock_profile(model) or model}"
+        # bedrock/<model> route 404s on it; checked on the profile so bare gpt-6.2-sol also converses.
+        profile = bedrock_profile(model) or model
+        route = "converse/" if "openai." in profile else ""
+        return f"bedrock/{route}{profile}"
     # anthropic, and a provider off the table, are their own litellm route.
     return f"{provider}/{model}"
 
