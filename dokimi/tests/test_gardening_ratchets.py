@@ -312,7 +312,7 @@ def _result(new: dict[str, int]) -> dict[str, dict]:
 
 def test_the_report_says_the_result_in_one_plain_sentence():
     clean = report.markdown(_result({}), [])
-    assert clean.startswith("**No new problems; the 5 gardening checks passed.**")
+    assert clean.startswith("**No new problems; the 6 gardening checks passed.**")
     two = report.markdown(_result({"tree_walks": 1, "test_cross_imports": 1}), [])
     assert two.startswith("**2 new problems: a function copies dokimi's unreadable-folder helper, and a test imports "
                           "from another test.**")
@@ -320,7 +320,7 @@ def test_the_report_says_the_result_in_one_plain_sentence():
     for jargon in ("ratchet", "baseline", "RecursionError", "noqa"):
         assert jargon not in top
     assert "<details><summary>Second copy of the unreadable-folder helper (1)</summary>" in two
-    assert "<details><summary>Passed (3)</summary>" in two
+    assert "<details><summary>Passed (4)</summary>" in two
     assert "Function that only tests use (0)" not in two  # a check with nothing to report is only in Passed
 
 
@@ -328,7 +328,7 @@ def test_a_check_that_wrote_no_result_is_said_not_passed():
     data = _result({})
     del data["deep_parse"]
     assert report.markdown(data, [report.CHECKS["deep_parse"][0]]).startswith(
-        "**No new problems found, but 1 of the 5 gardening checks did not report.**")
+        "**No new problems found, but 1 of the 6 gardening checks did not report.**")
 
 
 def test_the_comment_workflow_carries_the_same_check_texts_as_the_report():

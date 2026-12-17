@@ -131,17 +131,19 @@ jobs:
         env:
           RATCHET_RESULTS: ${{ runner.temp }}/ratchet-results
         run: python scripts/check_test_only_code.py
-      # The five checks above in one short report, for the step summary and the sticky PR comment
+      # No new int(x) of a value that may be read from a parsed harness or CLI result, past scripts/count_reads_baseline.json (#2006).
+      - name: Count reads
+        if: ${{ !cancelled() }}
+        env:
+          RATCHET_RESULTS: ${{ runner.temp }}/ratchet-results
+        run: python scripts/check_count_reads.py
+      # The six checks above in one short report, for the step summary and the sticky PR comment
       # (cli-interface-comment.yml); never fails, each check's own step is the gate.
       - name: Gardening checks report
         if: ${{ !cancelled() }}
         env:
           RATCHET_RESULTS: ${{ runner.temp }}/ratchet-results
         run: python scripts/ratchet_report.py --results "$RATCHET_RESULTS" --comment-json "$RUNNER_TEMP/ratchet-comment.json" >> "$GITHUB_STEP_SUMMARY"
-      # No new int(x) of a value that may be read from a parsed harness or CLI result, past scripts/count_reads_baseline.json (#2006).
-      - name: Count reads
-        if: ${{ !cancelled() }}
-        run: python scripts/check_count_reads.py
       # For cli-interface-comment.yml (workflow_run, write token), as for the mutation job below: plain data only,
       # re-validated there.
       - name: Package the gardening result for the PR comment

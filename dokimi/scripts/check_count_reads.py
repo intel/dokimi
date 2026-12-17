@@ -3,9 +3,10 @@
 """A count read from a parsed harness or CLI result is not converted with a bare ``int(...)``.
 
 ``json.loads`` accepts ``NaN``, ``Infinity`` and ``-Infinity``, so ``int(value)`` of a number read from a result raises
-``ValueError`` or ``OverflowError`` out of the reader, takes ``True`` for 1, truncates ``3.5`` and returns a negative as a
-count (#1978, #1980, #2006). The readers that fixed it share one rule: a finite number of 0 or more, else the count is not
-reported (``harnesses/claude_json._count``, which ``harnesses/benchflow`` also uses, and ``llm_cli._count``).
+``ValueError`` or ``OverflowError`` out of the reader, takes ``True`` for 1 and returns a negative as a count
+(#1978, #1980, #2006). The harness readers share one rule: a finite number of 0 or more (a fraction is truncated), else the
+count is not reported (``harnesses/claude_json._count``, which ``harnesses/benchflow`` also uses). ``llm_cli._count`` is
+its own rule: it returns 0, not "not reported", for a fraction, NaN or a negative.
 
 Flags, in ``dokimi/harnesses/`` and ``dokimi/llm_cli.py``, each call of ``int(x)`` with one argument that is not a literal,
 a ``len(...)`` or a regular-expression group. Ratchet: a file's count may only shrink. A value that is not read from a
@@ -62,7 +63,7 @@ def scan(root: Path) -> dict[str, list[int]]:
 
 def describe(file: str, hit: object) -> tuple[int, str, str]:
     return (hit if isinstance(hit, int) else 0, "This converts a value read from a parsed result with int(), which raises on NaN and an infinity and "
-            "takes True, a fraction and a negative as a count",
+            "takes True and a negative as a count",
             "read the count with the rule of harnesses/claude_json._count (a finite number of 0 or more, else None), "
             "or end the line with `# count-ok: <reason>` when the value is not read from a document")
 

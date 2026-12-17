@@ -120,8 +120,9 @@ CI additionally holds a PR to:
   in `dokimi/harnesses/` and `dokimi/llm_cli.py`, past the per-file counts of
   `scripts/count_reads_baseline.json`, and names the file and line. `json.loads` accepts
   `NaN` and `Infinity`, so `int()` raises `ValueError` or `OverflowError` out of the reader,
-  and it takes `True`, a fraction and a negative as a count (#1978, #1980, #2006). Read the
-  count with `harnesses/claude_json._count`, which returns `None` for anything else. The
+  and it takes `True` and a negative as a count (#1978, #1980, #2006). Read the
+  count with `harnesses/claude_json._count`, which keeps a finite number of 0 or more (a
+  fraction is truncated) and returns `None` for anything else. The
   baseline only shrinks (`--update` lowers it); a value that is not read from a document
   ends its line with `# count-ok: <reason>`.
 - **Three Markdown readers agree with markdown-it-py on code, headings and comments.**
