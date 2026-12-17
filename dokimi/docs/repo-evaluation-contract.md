@@ -2000,6 +2000,8 @@ beside the saved file; a name that resolves to the saved probe is a usage error
 `--from`. The schema is `schemas/effective_instructions.v1.json`; the code is
 `repos/receipt.py`.
 
+The `repo` object of the `guidance_reach.v1` probe names the source as `repo scan`'s does (§8): `tree`, `sha` and, for a working tree, `head` and `dirty` (#1952), read when the probe opens the tree, with the rules of §8 (null for a pinned source and for a directory that is no git top level; a report written before them has neither key). They say which commit a probe of a working tree was run at; they pin nothing. `sha` stays null for a working tree, and the receipt and `--from` checks read `sha`, not `head`, so a probe of a working tree is still refused there.
+
 One artifact is written to `effective_instructions.json`, with one entry in its
 `receipts` array per reach scenario and `run_id` `<salt>:<scenario id>`.
 The shadow scenarios (§7) get no entry: they run with a file the tree does not
@@ -2594,6 +2596,8 @@ which instruction files exist and where they apply, how a change can be built
 and checked, and what a session or a command it runs could do beyond editing
 files. Its findings are hypotheses for `repo reach` and `repo run` to test,
 not measured effects.
+
+The report's `repo` object names the source as `repo scan`'s does (§8): `tree`, `sha` and, for a working tree, `head` and `dirty` (#1952), read when the inspection starts, with the rules of §8 (`sha` null for a working tree; `head` and `dirty` null for a pinned source and for a directory that is no git top level; a report written before them has neither key).
 
 The report keeps observations apart from findings:
 
