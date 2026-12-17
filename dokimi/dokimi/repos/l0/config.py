@@ -275,8 +275,9 @@ def _settle_name(claim: dict[str, Any], status: str, stems: dict[str, str], dirs
                  headers: CHeaders) -> bool:
     """Make a bare identifier claim that is not ``ok`` ``ok_stem`` (it names a tracked file or a directory of the tree)
     or ``ok_builtin`` (a Python builtin, or a C API name the CPython headers declare); whether it did."""
-    if claim.get("kind") != "identifier" or status.startswith("ok") or "." in str(claim.get("claim")):
-        # a dotted name is no bare name: a file stem or a builtin does not settle `pkg.gone.name`
+    if claim.get("kind") != "identifier" or status.startswith("ok") or any(s in str(claim.get("claim")) for s in (".", "::")):
+        # a dotted or `::`-qualified name is no bare name: a file stem or a builtin does not settle `pkg.gone.name`,
+        # nor a directory `sycl::onemkl_gemv` the name `sycl::onemkl_gemv`
         return False  # mutation-ok[return-none]: the one caller only tests the result for truth, so None reads as False
     if stem := stems.get(str(claim.get("claim"))):
         claim["status"], claim["why"] = "ok_stem", f"`{claim['claim']}` names {stem} (no extension)"

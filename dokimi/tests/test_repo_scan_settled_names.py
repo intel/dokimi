@@ -126,6 +126,11 @@ def test_a_qualified_or_dotted_name_or_a_file_name_is_no_directory_name():
                                                    "onemkl_gemv.cpp": "fail", "README": "fail"}
 
 
+def test_a_qualified_name_is_not_settled_by_a_directory_or_file_of_that_exact_name():
+    got = _settled(["examples/sycl::onemkl_gemv/README.md", "src/sycl::other.cpp"], "sycl::onemkl_gemv", "sycl::other")
+    assert {n: s for n, (s, _) in got.items()} == {"sycl::onemkl_gemv": "fail", "sycl::other": "fail"}
+
+
 HEADERS = {
     "Python.h": '#include "dictobject.h"\n',
     "dictobject.h": "PyAPI_FUNC(int) PyDict_GetItemRef(PyObject *mp, PyObject *key, PyObject **result);\n"
