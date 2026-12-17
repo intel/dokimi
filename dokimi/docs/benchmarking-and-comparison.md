@@ -473,7 +473,7 @@ The numbers come from `stats.paired_test` on simulated sets, beside the floor ru
 | 16 | 0.0% | 3.0% | 18.7% | 66.0% |
 | 30 | 0.0% | 2.7% | 42.3% | 92.0% |
 
-"No verdict" is the share of datasets whose `significant` is none (the floor rule leaves no verdict); "significant" and "found" are the shares with p < 0.05, which is where `significant` is true, with no difference and with the stated difference. At 8 questions a third of the runs get no verdict even with a real difference: 35.3% at 0.5 points and 27.7% at 1.0. `tests/test_power_table_doc.py` recomputes the table and fails when these numbers differ from what the code gives.
+"No verdict" is the share of datasets whose `significant` is none (the floor rule leaves no verdict); "significant" and "found" are the shares with p < 0.05, which is where `significant` is true, with no difference and with the stated difference. At 8 questions between a quarter and a third of the runs get no verdict even with a real difference: 35.3% at 0.5 points and 27.7% at 1.0. `tests/test_power_table_doc.py` recomputes the table and fails when these numbers differ from what the code gives.
 
 ### Pinning sampling
 
