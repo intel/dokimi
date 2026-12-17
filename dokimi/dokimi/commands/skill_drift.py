@@ -61,7 +61,7 @@ def _collect(args: argparse.Namespace, spec: dict) -> dict:
     try:
         root = args.skill.resolve()
         base = args.spec.resolve().parent
-        paths, evidence = input_paths(spec, root, base)
+        paths, evidence = input_paths(spec, root, base, require_local=bool(args.out_dir and not args.online))
         _prepare_output(args, [args.spec, *paths.values(), *evidence])
     except InputError:
         raise

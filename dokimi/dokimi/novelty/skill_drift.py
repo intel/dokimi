@@ -23,14 +23,16 @@ _DEPENDENCIES = ("general", "scoped", "adaptive", "unguarded")
 _MISSING = object()
 
 
-def input_paths(spec: dict, root: Path, base: Path) -> tuple[dict[str, Path], list[Path]]:
+def input_paths(spec: dict, root: Path, base: Path, *,
+                require_local: bool = False) -> tuple[dict[str, Path], list[Path]]:
     """Validate scope and locators, and determine which files the CLI must protect."""
     if not root.is_dir():
         raise InputError(f"--skill must be a skill directory: {root}")
     targets = spec["targets"]
     if spec["baseline"] not in targets:
         raise InputError(f"unknown baseline target {spec['baseline']!r}")
-    return _claim_paths(spec["claims"], targets, root), _local_sources(targets, base)
+    claims = spec["claims"]
+    return _claim_paths(claims, targets, root), _local_sources(targets, base, claims, require_local)
 
 
 def _claim_paths(claims: dict, targets: dict, root: Path) -> dict[str, Path]:
@@ -49,13 +51,22 @@ def _claim_paths(claims: dict, targets: dict, root: Path) -> dict[str, Path]:
     return paths
 
 
-def _local_sources(targets: dict, base: Path) -> list[Path]:
+def _applies(claim: dict, target_id: str) -> bool:
+    return "applies_to" not in claim or target_id in claim["applies_to"]
+
+
+def _local_sources(targets: dict, base: Path, claims: dict, require_local: bool) -> list[Path]:
     local: list[Path] = []
     for target_id, target in targets.items():
         for source_id, source in target["sources"].items():
             try:
                 if path := source_path(source, base):
                     local.append(path)
+                elif require_local and any(
+                    _applies(claim, target_id) and claim.get("check", {}).get("source") == source_id
+                    for claim in claims.values()
+                ):
+                    raise InputError("--out-dir requires --online for referenced remote sources")
             except (EvidenceError, InputError) as exc:
                 raise InputError(f"{target_id}/{source_id}: {exc}") from exc
     return local
@@ -146,7 +157,7 @@ def _target(target_id: str, target: dict, claims: dict, reader: EvidenceReader) 
     sources: dict[str, dict] = {}
     verdicts = {}
     for claim_id, claim in claims.items():
-        if "applies_to" in claim and target_id not in claim["applies_to"]:
+        if not _applies(claim, target_id):
             verdicts[claim_id] = _verdict("out_of_scope", "target outside declared applicability")
             continue
         check = claim.get("check")

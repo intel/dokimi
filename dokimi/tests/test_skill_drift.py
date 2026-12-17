@@ -169,6 +169,29 @@ def test_remote_is_opt_in_and_shared_sources_are_fetched_once(monkeypatch, capsy
     assert "1/1 eligible baseline claims confirmed" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("used", [True, False])
+def test_offline_archive_requires_online_for_used_remote_sources(monkeypatch, capsys, case, used):
+    skill, spec = case
+    target = spec["targets"]["old"]
+    if used:
+        target["sources"]["docs"] = {"location": "https://example.test/docs"}
+    else:
+        target["sources"]["unused"] = {"location": "https://example.test/docs"}
+    archive = skill.parent / "archive"
+    output = skill.parent / "audit.json"
+    argv = [_write_spec(skill, spec), "--skill", skill, "--out-dir", archive, "--out", output]
+    status = _invoke(monkeypatch, argv)
+    if used:
+        assert status == 2
+        assert "--online" in capsys.readouterr().err
+        assert not archive.exists()
+        assert not output.exists()
+    else:
+        assert status == 1
+        assert (archive / "manifest.json").is_file()
+        assert output.is_file()
+
+
 def test_partial_evidence_stays_unverified_and_has_no_retention_baseline(monkeypatch, capsys, case):
     skill, spec = case
     spec["claims"].pop("legacy")

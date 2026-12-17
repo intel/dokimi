@@ -75,7 +75,8 @@ checked text when exact replay matters. The runner records the checked text's
 SHA-256 and reads a source once per run when multiple claims use it.
 
 Use `--out-dir` with a new directory to archive the sources used by an audit
-and write a replay manifest. The directory preserves direct HTTP status codes
+and write a replay manifest. If an applicable check uses an HTTP(S) source,
+archiving requires `--online`. The directory preserves direct HTTP status codes
 and fetch failures, along with the source text and its digest when available.
 Specify a separate path for the optional audit JSON.
 
