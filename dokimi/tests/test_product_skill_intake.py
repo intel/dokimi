@@ -132,6 +132,7 @@ def test_export_ignores_other_fences_and_keeps_case_text(tmp_path):
     text = notes.read_text(encoding="utf-8")
     notes.write_text(
         "````markdown\n```JSON eval\n{\n```\n````\n\n"
+        "```json evaluation\n{\n```\n\n"
         "<!--\n```json eval\n{\n```\n-->\n\n"
         "    ```json eval\n    {\n    ```\n\n" + text,
         encoding="utf-8",
@@ -147,6 +148,7 @@ def test_export_ignores_other_fences_and_keeps_case_text(tmp_path):
     ("  ```json eval\n{case}\n```\n", 1, "top-level, unindented"),
     ("```JSON eval\n{case}\n```\n", 1, "open case fences with ```json eval"),
     ("```json  eval\n{case}\n```\n", 1, "open case fences with ```json eval"),
+    ("```json eval extra\n{case}\n```\n", 1, "open case fences with ```json eval"),
     ("````json eval\n{case}\n````\n", 1, "open case fences with ```json eval"),
     ("~~~json eval\n{case}\n~~~\n", 1, "open case fences with ```json eval"),
 ])

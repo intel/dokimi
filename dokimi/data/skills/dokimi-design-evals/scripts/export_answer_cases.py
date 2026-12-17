@@ -47,7 +47,7 @@ def _decode(text: str, location: str) -> Any:
 def _blocks(text: str, path: Path) -> Iterator[tuple[str, str]]:
     lines = text.split("\n")
     for token in MarkdownIt().parse(text):
-        if token.type != "fence" or token.info.casefold().split() != ["json", "eval"]:
+        if token.type != "fence" or token.info.casefold().split(maxsplit=2)[:2] != ["json", "eval"]:
             continue
         assert token.map is not None
         start, end = token.map
