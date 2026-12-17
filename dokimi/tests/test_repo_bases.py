@@ -171,6 +171,33 @@ def test_bases_note_leaves_out_a_base_whose_overlay_the_globs_miss(tmp_path, cap
     assert files("fix_patched", "guidance:overlay") == ["AGENTS.claude.md", "AGENTS.md"]
 
 
+def test_guidance_none_keeps_a_claude_local_md_below_a_skills_directory_under_instructions_all(tmp_path):
+    """``instructions: all`` does not select a skill's ``CLAUDE.local.md`` (local-private), so the arms that remove
+    guidance leave it in the workspace, as they leave any file the globs miss (#1931)."""
+    from dokimi.repos.workspace import export_eval_dir, load_tasks, prepare_workspace, source_git_dir
+
+    root = tmp_path / "toy"
+    _write(root, "AGENTS.md", "# guidance\n")
+    _write(root, ".claude/skills/s/SKILL.md", "---\nname: s\ndescription: a skill\n---\n")
+    _write(root, ".claude/skills/s/CLAUDE.local.md", "# local-private\n")
+    _write(root, "src.py", "x = 1\n")
+    base = _commit_all(root, "guidance, a skill and code")
+    manifest_body = json.loads(json.dumps(MANIFEST))
+    manifest_body["guidance"] = {"instructions": "all"}
+    _write(root, "dev/evals/Dockerfile", "FROM scratch\n")
+    _write(root, "dev/evals/repo-eval.yaml", yaml.safe_dump(manifest_body))
+    _task(root, "fix_it", base)
+    _commit_all(root, "evals")
+
+    source = RepoSource.parse(f"{root}@HEAD")
+    tree = open_source(source)
+    manifest = load_manifest(tree, "dev/evals/repo-eval.yaml")
+    task = load_tasks(export_eval_dir(tree, manifest, tmp_path / "content"), manifest)[0]
+    git_dir, profile = source_git_dir(source, tree), _claude_code_profile()
+    prepare_workspace(git_dir, manifest, task, "guidance:none", tmp_path / "none", profile)
+    assert _workspace_files(tmp_path / "none" / "workspace") == [".claude/skills/s/CLAUDE.local.md", "src.py"]
+
+
 def test_bases_note_keeps_a_task_whose_setup_patch_writes_no_guidance(tmp_path, capsys, monkeypatch):
     """A setup patch that writes only code leaves guidance:none and raw the same workspace, so its task stays in the
     note, whatever its bytes (not UTF-8, a lone CR in an added line); one that writes a file the globs match or an
