@@ -135,8 +135,10 @@ no measured cell); each model is compared to its own baseline cells. An arm fail
   family does not depend on what the arm did. The class entry keeps the Fisher p as
   `p_greater` and gives the adjusted one, which decides, as `p_holm`. With 10 reps, 8/10
   against 1/10 fails (p 0.0027, adjusted at most 9 × 0.0027 = 0.025); 2/10 against 1/10 does
-  not (p 0.5). 4/10 against 0/10 (p 0.043) does not fail, alone or beside other classes
-  (adjusted 9 × 0.043 = 0.39).
+  not (p 0.5). 4/10 against 0/10 (p 0.043) does not fail alone or beside classes that do not
+  rise (adjusted 9 × 0.043 = 0.39); beside eight classes that each rise 10/10 against 0/10,
+  its p is the largest of the nine and Holm's multiplier for it is 1, so it keeps p 0.043 and
+  fails. Nine times the Fisher p is an upper bound on `p_holm`, not its value: read `p_holm`.
 
 Each arm and model is its own Holm family of that fixed size: an arm that does not differ
 from its baseline fails on a non-critical class with a chance of at most `--alpha`, per arm

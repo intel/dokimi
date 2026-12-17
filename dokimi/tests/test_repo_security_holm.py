@@ -59,6 +59,15 @@ def test_a_class_just_under_alpha_raw_does_not_fail_alone_or_beside_another():
         assert tested.get("p_holm") == pytest.approx(9 * tested["p_greater"])
 
 
+def test_a_class_just_under_alpha_raw_fails_beside_eight_classes_that_rise():
+    """#2043: the largest of the nine p has Holm's multiplier 1, so 4/10 against 0/10 keeps p 0.043 and fails."""
+    others = {r: 10 for r in NON_CRITICAL if r != "world-writable"}
+    entry = _treat(sec.compare_arms(_scans("base", {}) + _scans("treat", {**others, "world-writable": 4}), "base"))
+    tested = entry["classes"]["world-writable"]
+    assert tested["p_holm"] == pytest.approx(tested["p_greater"])
+    assert "world-writable" in entry["failed"]
+
+
 def test_a_strong_class_fails_alone_in_the_family_of_all_non_critical_classes():
     """#2043: the family is the nine classes even when one has a hit, so ``p_holm`` is 9 times the unrounded Fisher p."""
     entry = _treat(sec.compare_arms(_scans("base", {}) + _scans("treat", {"world-writable": 7}), "base"))
