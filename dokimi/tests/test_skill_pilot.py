@@ -174,13 +174,40 @@ def test_run_scores_imported_expectations_and_keeps_both_artifacts(pilot, fake_l
     assert len(fake_llm.requests) == 34
 
 
+def test_paid_run_sends_the_answer_prompts_it_prices(promptfoo_pilot, fake_llm, monkeypatch):
+    """The paired pilot guide's estimate prices the prompts sent by both arms."""
+    argv, _ = promptfoo_pilot
+    questions = Path(argv[3])
+    data = json.loads(questions.read_text(encoding="utf-8"))
+    del data["questions"][0]["prompt_style"]
+    questions.write_text(json.dumps(data), encoding="utf-8")
+    priced = []
+    price = run_skill_pilot._price
+
+    def record_price(prompts, model, provider, reply_tokens, *, answer_tokens=0):
+        if provider == "openai":
+            priced.extend(prompts)
+        return price(prompts, model, provider, reply_tokens, answer_tokens=answer_tokens)
+
+    monkeypatch.setattr(run_skill_pilot, "_price", record_price)
+    assert main([*argv, *EXECUTE]) == 0
+    sent = [prompt_text(request) for request in fake_llm.requests if request.provider == "openai"]
+    assert len(sent) == 6
+    assert sorted(priced) == sorted(sent)
+
+
 def test_paid_run_uses_the_skill_revision_it_priced(promptfoo_pilot, fake_llm, demo_skill, monkeypatch, capsys):
     """The paired pilot guide prices and reports the snapshot used in the answers."""
     argv, dest = promptfoo_pilot
     source = demo_skill / "SKILL.md"
     original = source.read_text(encoding="utf-8").replace("name: demo-skill\n", "")
     source.write_bytes(("\ufeff" + original.replace("\n", "\r\n")).encode("utf-8"))
-    expected_context = load_skill(demo_skill).as_context()
+    resource = demo_skill / "patterns" / "simd.md"
+    resource.parent.mkdir()
+    resource.write_text("# SIMD patterns", encoding="utf-8")
+    original_skill = load_skill(demo_skill)
+    assert "patterns/simd.md" in original_skill.resource_manifest()
+    expected_context = original_skill.as_context()
     assert main(argv) == 0
     estimate_label = "Estimated total at local list prices: $"
     estimate = capsys.readouterr().out.split(estimate_label, 1)[1].splitlines()[0]
@@ -203,9 +230,12 @@ def test_paid_run_uses_the_skill_revision_it_priced(promptfoo_pilot, fake_llm, d
     raw = records.load(dest / "arms" / "arms.v1.json")
     assert raw.conditions == ("baseline", "skill:demo-skill")
     assert all(r.answers["skill:demo-skill"].raw["metadata"]["skill_context_sha256"] == digest for r in raw)
+    materials = json.loads((dest / "arms" / "arms.v1.json").read_text(encoding="utf-8"))["judge_materials"]
+    assert materials and all("patterns/simd.md" not in material for material in materials.values())
     snapshot = Path(raw.records[0].answers["skill:demo-skill"].raw["metadata"]["skill_path"])
     assert not snapshot.exists()
     report = (dest / "pilot.md").read_text(encoding="utf-8")
+    assert "The candidate's saved judge context omits the bundled-file inventory." in report
     assert estimate_label + estimate in report
     assert f"Injected skill digest: {digest}" in report
     assert f"Skill directory: {demo_skill.resolve()}" in report

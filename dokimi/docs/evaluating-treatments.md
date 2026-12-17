@@ -387,6 +387,11 @@ preflight and candidate requests use that copy even if you edit the original
 skill during execution. The plan identifies the source directory and the digest
 of the injected context. The native arms artifact records the temporary path
 used for the candidate. The pilot removes the copy when it exits.
+Bundled files stay in the original skill directory. The candidate's saved
+judge context omits their inventory. The pilot's imported checks grade the
+answers against the questions and expectations. If you rescore these answers
+with a judge that verifies file citations, supply the original bundled-file
+inventory as reference material.
 The output directory must be new and outside the skill directory. Missing or
 invalid skill and question inputs, and questions without answer grading
 checks, are refused before requests are made. If a check specifies

@@ -300,6 +300,8 @@ def _report(path: Path, source: Path, questions: list[dict], candidate: str, pla
     counts = ", ".join(f"{sum(observations[label].values())} {label.lower()}"
                        for label in (*CHECK_CHANGES.values(), "Unresolved"))
     lines = ["# Skill pilot", "", "## Plan", "", *(f"- {fmt.code_cell(line)}" for line in plan.splitlines()),
+             "", "The pilot snapshots only `SKILL.md`. The candidate's saved judge context omits the bundled-file "
+             "inventory. Supply the original inventory if you rescore the answers to verify file citations.",
              "", "## Results", "", counts + ".", ""]
     if scores:
         lines.append("Both answers and their check decisions are in [the scored arms artifact](reference-scored.arms.v1.json).")
