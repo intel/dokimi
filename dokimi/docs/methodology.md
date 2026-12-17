@@ -49,7 +49,7 @@ Use `benchmark run` for registered libraries:
 ```bash
 python cli.py benchmark run \
   --library onetbb \
-  --model gpt-6.1-sol \
+  --model openai/gpt-6.1-sol \
   --judge anthropic/claude-sonnet-5-5 \
   --reps 3
 ```

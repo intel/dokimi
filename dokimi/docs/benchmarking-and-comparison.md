@@ -175,7 +175,7 @@ For stability-sensitive claims, run the same configuration several times:
 ```bash
 python cli.py benchmark run \
   --library onetbb \
-  --model gpt-6.1-sol \
+  --model openai/gpt-6.1-sol \
   --judge anthropic/claude-sonnet-5-5 \
   --reps 3 \
   --out-dir results/onetbb_sol
@@ -192,7 +192,7 @@ create or choose a seed run:
 ```bash
 python cli.py benchmark run \
   --library onedal \
-  --model gpt-6.1-sol \
+  --model openai/gpt-6.1-sol \
   --judge anthropic/claude-sonnet-5-5 \
   --out-dir results/onedal_seed
 ```

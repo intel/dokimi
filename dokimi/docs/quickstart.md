@@ -61,7 +61,7 @@ For fair model/context comparisons, seed once and reuse questions:
 
 ```bash
 dokimi benchmark run --target onetbb --out-dir results/onetbb_seed
-dokimi benchmark run --target onetbb --questions-from results/onetbb_seed --model gpt-6-astra
+dokimi benchmark run --target onetbb --questions-from results/onetbb_seed --model openai/gpt-6-astra --judge anthropic/claude-sonnet-5-5
 ```
 
 0.2.0 and earlier spell this flag `--output-dir`.
@@ -107,7 +107,7 @@ dokimi eval questions generate \
   --personas personas/oneTBB.json \
   --count 2 \
   --validate \
-  --model gpt-6.1-sol
+  --model openai/gpt-6.1-sol
 ```
 
 Extracts seed topics from the docs, generates questions per persona × topic,
@@ -196,7 +196,7 @@ REPO=uxlfoundation/oneTBB
 dokimi eval personas discover --product $PRODUCT --repo $REPO --count 5 && \
 dokimi eval personas validate --file personas/$PRODUCT.json && \
 dokimi eval questions generate --product $PRODUCT --personas personas/$PRODUCT.json --validate && \
-dokimi answers generate --product $PRODUCT --questions questions/$PRODUCT.json --model gpt-6.1-sol \
+dokimi answers generate --product $PRODUCT --questions questions/$PRODUCT.json --model openai/gpt-6.1-sol \
   --out answers/$PRODUCT.json && \
 dokimi eval score pointwise --product $PRODUCT --answers answers/$PRODUCT.json --judge anthropic/claude-sonnet-5-5 && \
 dokimi report generate --product $PRODUCT --eval eval/$PRODUCT.json --questions questions/$PRODUCT.json --out reports/$PRODUCT.md
