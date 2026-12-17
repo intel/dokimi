@@ -250,7 +250,7 @@ def _record_url(record: str, directory: Path | None = None) -> str:
 
 
 def markdown(card: dict[str, Any], *, directory: Path | None = None) -> str:
-    from dokimi import markdown_cell  # local: the module's import block is under change in another open PR
+    from dokimi import markdown_cell  # local: the import block is under change in open PR #2014; whoever merges second moves this to it
 
     component = f" · {card['component']}" if card.get("component") else ""
     lines = [f"# {card['product']}{component}", "", f"**{card['badge']}**", "", card["profile"], "",

@@ -85,6 +85,12 @@ def test_markdown_summary_column_escapes_a_pipe_once(tmp_path):
     assert row.endswith("| — | — |")  # no summary facts: a dash, not an empty cell
 
 
+def test_markdown_source_column_keeps_a_backslash_before_a_pipe_single(tmp_path):
+    _doc(tmp_path, "a\\|b.json", "k1", verdict="pass")
+    md = render(summarize([str(tmp_path)]), "markdown")
+    assert "a\\\\|b.json` |" in md and "a\\\\\\|b" not in md  # the table step leaves `a\|b.json` in the code span
+
+
 def _summary_cli(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, str(CLI), "report", "summary", *args], capture_output=True, text=True)
 
