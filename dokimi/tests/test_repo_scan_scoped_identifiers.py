@@ -99,8 +99,14 @@ def test_an_ignore_entry_settles_a_name_of_another_library(tmp_path, capsys):
     ("src/a.cpp", "char q = '\"'; const char *e = \"namespace sycl {\";\n", "unresolved"),
     ("src/a.cpp", 'const char *e = "a\\"b"; namespace sycl {\n}\n', "fail"),
     ("src/a.cpp", 'const char *e = R"(a)"; namespace sycl {\n}\n', "fail"),
+    ("src/a.cpp", 'const char *s = "/*";\nnamespace sycl {}\n', "fail"),
+    ("src/a.cpp", 'const char *e = "text\\\nnamespace sycl {";\n', "unresolved"),
+    ("src/a.cpp", "int value; // namespace sycl {\n", "unresolved"),
+    ("src/a.cpp", 'const char *u = "//"; namespace sycl {\n}\n', "fail"),
 ], ids=["inline", "nested", "alias", "inl-split-lines", "using", "in-a-comment", "not-cxx", "string", "raw-string",
-        "raw-string-delimited", "char-quote-then-string", "declaration-after-escaped-quote", "declaration-after-raw-string"])
+        "raw-string-delimited", "char-quote-then-string", "declaration-after-escaped-quote", "declaration-after-raw-string",
+        "declaration-after-block-marker-in-string", "string-continued-over-a-newline", "trailing-slash-comment",
+        "declaration-after-slashes-in-string"])
 def test_what_declares_a_namespace_of_the_tree(tmp_path, capsys, path, decl, status):
     _, data = _scan(capsys, tmp_path, {".github/dokimi/scan.toml": FAIL, path: decl,
                                        "AGENTS.md": "- Not a `sycl::host_task`.\n"})

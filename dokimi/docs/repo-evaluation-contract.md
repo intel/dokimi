@@ -2592,7 +2592,7 @@ the repository cannot fix:
   declares, the claim is `unresolved`, its `why` ending ``; `sycl` is no namespace the tracked C/C++ files declare, so it
   is likely a name of another library``, under either `identifiers` setting. A declaration is `namespace a {`,
   `inline namespace a {`, `namespace a::b {` (its first segment `a`) or an alias `namespace a = ...;`; `using namespace a;`
-  declares nothing, and neither does a string, raw string or character literal that spells one. A name whose last segment is found stays `ok`, and one whose first segment is a namespace of the tree
+  declares nothing, and neither does a string, raw string or character literal, or a `//` comment (also one after code), that spells one. A name whose last segment is found stays `ok`, and one whose first segment is a namespace of the tree
   keeps the check of a bare name (`toy::keep_alvie` fails with `identifiers = "fail"` when the tree declares
   `namespace toy`). So a typo in the first segment (`dptcl::utils::keep`) is `unresolved`, not `fail`, and in a tree with
   no C or C++ file every such name not found is `unresolved`. No setting settles it; an `[[ignore]]` entry does.

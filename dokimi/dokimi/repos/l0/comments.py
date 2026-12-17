@@ -10,8 +10,9 @@ import re
 # A `#define` or `#include` line is code in these, and `//` and `/* */` are their comments.
 C_FAMILY = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".cu", ".cuh", ".ipp", ".tpp", ".inl", ".cl",
             ".java", ".js", ".ts", ".go", ".rs", ".kt", ".swift", ".css")
-# An unclosed block runs to the end. The last alternative takes a trailing `//` to its line's end as code, so a `/*` in it opens no block.
-_C_COMMENT = re.compile(r"^[ \t]*//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|(?P<trailing>//[^\n]*)", re.M)
+# An unclosed block runs to the end. The last two alternatives are code: a string (a backslash-newline continues it, an unclosed one ends at its line's end) and a trailing `//` to its line's end, so a `/*` in either opens no block.
+_C_COMMENT = re.compile(
+    r'^[ \t]*//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|(?P<code>"(?:[^"\\\n]|\\[\s\S]?)*(?:"|(?=\n)|\Z)|//[^\n]*)', re.M)
 _HASH_COMMENT = re.compile(r"^[ \t]*#[^\n]*", re.M)
 
 
@@ -26,7 +27,7 @@ def split(path: str, text: str) -> tuple[str, list[tuple[int, str]]]:
     kept: list[str] = []
     line, at, end = 1, 0, 0
     for m in pattern.finditer(text):
-        if m.lastgroup == "trailing":
+        if m.lastgroup == "code":
             continue
         line += text.count("\n", at, m.start())
         at = m.start()

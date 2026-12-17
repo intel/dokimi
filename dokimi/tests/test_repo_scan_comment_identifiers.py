@@ -133,6 +133,13 @@ def test_a_trailing_slash_comment_keeps_its_block_marker_out_of_the_blanking():
     assert split("a.cpp", "int x; // /*\nint y; /* c */\n") == ("int x; // /*\nint y;  \n", [(2, "/* c */")])
 
 
+@pytest.mark.parametrize("text", ['const char *s = "/*";\nint x; /* sibling_pkg */\n',
+                                  'const char *s = "a\\\n/*";\nint x; /* sibling_pkg */\n'],
+                         ids=["block-marker-in-string", "string-continued-over-a-newline"])
+def test_a_block_marker_in_a_string_opens_no_block(text):
+    assert split("a.cpp", text) == (text.replace("/* sibling_pkg */", " "), [(text.count("\n"), "/* sibling_pkg */")])
+
+
 def test_a_scan_report_in_the_tree_gives_no_word_and_no_namespace():
     report = json.dumps({"schema_version": SCHEMA_VERSIONS["repo_readiness"], "claim": "report_only_word"})
     words = corpus_words([("report.json", report), ("a.cpp", "int a;\n")])
