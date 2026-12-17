@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, cast
@@ -109,13 +109,39 @@ def _command_globs(skill: str, file: str, text: str) -> bool:
     """A word of the command with a glob, unquoted and read from the workspace root (``.claude/skills/x/*``,
     ``./.claude/skills/x/*.md``), matches the skill's ``file``: the command printed or opened it though no ``read``
     event says so. A quoted word keeps its quote in the pattern, so it matches nothing, as the shell takes
-    a quoted ``*`` literally; a path from another directory is not read here."""
+    a quoted ``*`` literally, also inside a longer quoted argument; a path from another directory is not read here,
+    so the words from the first ``cd``, ``pushd`` or ``popd`` on are left out."""
     installed = f"{SKILLS_DIR}/{skill}/{file}"
-    for word in re.split(r"[\s;&|()<>]+", text):
+    for word in _words(text):
+        if word in ("cd", "pushd", "popd"):
+            return False
         pattern = word.removeprefix("./")
         if re.search(r"[*?\[]", pattern) and _glob_matches(pattern, installed):
             return True
     return False
+
+
+def _words(text: str) -> Iterator[str]:
+    """The words of a command, split at whitespace and ``;&|()<>`` outside quotes. A quote or backslash stays in its
+    word, so the word of a quoted argument is one word and no pattern of a path."""
+    word, quote, escaped = "", "", False
+    for ch in text:
+        if escaped:
+            word, escaped = word + ch, False
+        elif quote:
+            word += ch
+            quote = "" if ch == quote else quote
+        elif ch in "\"'\\":
+            word += ch
+            quote, escaped = ("", True) if ch == "\\" else (ch, False)
+        elif ch.isspace() or ch in ";&|()<>":
+            if word:
+                yield word
+            word = ""
+        else:
+            word += ch
+    if word:
+        yield word
 
 
 def _names_file(skill: str, file: str, events: Iterable[dict[str, Any]]) -> bool:

@@ -256,6 +256,11 @@ def test_a_command_with_a_glob_that_matches_the_file_is_exposure(tmp_path, file,
     ("SKILL.md", "cat .claude/skills/xpu/.*", 0),
     ("SKILL.md", "cat */skills/xpu/*", 0),
     ("SKILL.md", "cat .claude/skills/xpu/*", 1),
+    ("SKILL.md", "echo 'example .claude/skills/xpu/* suffix'", 0),
+    ("SKILL.md", 'echo "see .claude/skills/xpu/* here"', 0),
+    ("SKILL.md", "cat .claude/skills/xpu/\\*", 0),
+    ("SKILL.md", "cd other && cat .claude/skills/xpu/*", 0),
+    ("SKILL.md", "pushd other; cat .claude/skills/xpu/*", 0),
 ])
 def test_a_glob_that_does_not_match_or_did_not_run_is_no_exposure(tmp_path, file, text, rc):
     event = {"kind": "command", "text": text, "rc": rc}
