@@ -2,6 +2,7 @@
 depends_on:
   - dokimi/dokimi/context/**
   - dokimi/dokimi/commands/context.py
+  - dokimi/dokimi/schemas/context_trace_summary.v1.json
 ---
 <!--
 Copyright (C) 2026 Intel Corporation
@@ -15,6 +16,69 @@ agent *held* while producing it: how big the prompt was at every model call,
 what start-up loaded before the agent did anything, how fast the history grew,
 whether the harness compacted it, and which tool results took the room. It
 reads a trace file and calls no model.
+
+## Compare prompt tokens across traces
+
+```bash
+dokimi context trace "before cache.jsonl" "after cache.jsonl" --summary --json
+```
+
+Stdout holds one `context_trace_summary.v1` JSON object followed by a newline.
+It contains one row for each argument, in order, including repeats and paths
+that could not be read. For example, a batch with one missing file returns:
+
+```json
+{
+  "schema_version": "context_trace_summary.v1",
+  "traces": [
+    {
+      "path": "before cache.jsonl",
+      "status": "ok",
+      "main_calls": 2,
+      "peak_prompt_tokens": 5627,
+      "total_prompt_tokens": 11137,
+      "subagent_calls": 0,
+      "compactions": 0
+    },
+    {
+      "path": "missing.jsonl",
+      "status": "invalid",
+      "main_calls": null,
+      "peak_prompt_tokens": null,
+      "total_prompt_tokens": null,
+      "subagent_calls": null,
+      "compactions": null
+    }
+  ]
+}
+```
+
+`main_calls` counts one call per assistant message ID on the main thread.
+Peak and total use the reported `prompt_tokens` across compactions, including
+fresh input, cache writes and cache reads. Subagents contribute only to
+`subagent_calls`. A reported zero prompt counts as `0`. Both aggregates are
+`null` when no main-thread call reported a prompt size. Calls with an unknown
+prompt still count toward `main_calls` when the parser recognizes them.
+
+| Status | Meaning |
+|---|---|
+| `ok` | The parser counted at least one main-thread call and found no errors. |
+| `no_usage` | The parser found no errors and counted zero main-thread calls. Subagent and compaction counts are still available. |
+| `partial` | The parser accepted the file with warnings. The row includes the available counts and aggregates. |
+| `invalid` | The parser could not open or recognize the file. All five numeric fields are `null`. |
+
+The command exits 0 if every row is `ok` and 1 otherwise, with the complete
+JSON in both cases. Read errors and parser warnings go to stderr. `--summary`
+requires `--json` and conflicts with `--calls` and `--window`. Argument
+errors exit 2 with a diagnostic on stderr and empty stdout.
+
+### Capability entry for agent integrations
+
+> Claude Code JSONL traces: compare peak and total main-thread prompt tokens,
+> including cache. Use `dokimi context trace FILE [FILE ...] --summary --json`.
+> For per-call evidence, use `--calls --json`. Add `--window N` for peak_fill.
+
+## Inspect individual calls and window fill
 
 To count explicit note reads and memory attachments by file, use
 [`memory usage`](memory.md#observe-memory-usage) with the original Claude
@@ -70,6 +134,11 @@ object per trace, also for a single trace. A trace that cannot be read is report
 out; the others still print, the document has `status` `partial`, and the command exits 1. When no trace
 reads, the command refuses the input: exit 2, and with `--json` an `input` error document.
 A trace that reads with skipped lines (each named on stderr) is also `partial`, and the exit code stays 0.
+
+`dokimi context trace FILE --calls --json` prints the detailed list directly
+as a JSON array. Add `--window N` to include `peak_fill`. Both detailed forms
+of `context trace` with `--json` omit unreadable files, report them on stderr
+and exit 1.
 
 ## Comparing context layers
 

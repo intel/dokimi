@@ -9,6 +9,7 @@ import json
 
 import pytest
 
+from dokimi.artifacts import validate_artifact
 from dokimi.cli import build_parser
 from dokimi.context import TraceError, read_trace
 from dokimi.files import InputError
@@ -64,6 +65,150 @@ RUN = _jsonl(
     _assistant("m5", _usage(5, 100, 12000), {"type": "text", "text": "ok"}),
     {"type": "result", "subtype": "success", "num_turns": 5, "is_error": False},
 )
+
+
+def _main_cli(monkeypatch, capsys, *argv, exit_code=None):
+    from dokimi import cli
+
+    monkeypatch.setattr("sys.argv", ["dokimi", *argv])
+    if exit_code is not None:
+        with pytest.raises(SystemExit) as exc:
+            cli.main()
+        assert exc.value.code == exit_code
+    else:
+        cli.main()
+    return capsys.readouterr()
+
+
+def _summary_cli(monkeypatch, capsys, *paths, exit_code=None):
+    got = _main_cli(monkeypatch, capsys, "context", "trace", *paths, "--summary", "--json", exit_code=exit_code)
+    assert len(got.out.splitlines()) == 1 and got.out.endswith("\n")
+    doc = json.loads(got.out)
+    assert doc["schema_version"] == "context_trace_summary.v1"
+    validate_artifact("context_trace_summary", doc)
+    assert [row["path"] for row in doc["traces"]] == list(paths)
+    return doc["traces"], got.err
+
+
+def test_compact_comparison_through_cli(monkeypatch, capsys, tmp_path):
+    # docs/context-window.md: cache, deduplicated calls, compaction and subagent counts.
+    monkeypatch.chdir(tmp_path)
+    run = RUN.replace('"cache_creation_input_tokens": 5000,', '"cache_creation_input_tokens": 50000,')
+    (tmp_path / "before cache.jsonl").write_text(run, encoding="utf-8")
+    (tmp_path / "after cache.jsonl").write_text(_jsonl(INIT, _assistant("zero", _usage(0, 0, 0))), encoding="utf-8")
+    rows, err = _summary_cli(monkeypatch, capsys, "./before cache.jsonl", "after cache.jsonl", "./before cache.jsonl")
+    assert err == ""
+    assert rows == [
+        {"path": "./before cache.jsonl", "status": "ok", "main_calls": 5, "peak_prompt_tokens": 20815,
+         "total_prompt_tokens": 85350, "subagent_calls": 1, "compactions": 1},
+        {"path": "after cache.jsonl", "status": "ok", "main_calls": 1, "peak_prompt_tokens": 0,
+         "total_prompt_tokens": 0, "subagent_calls": 0, "compactions": 0},
+        rows[0],
+    ]
+
+
+def test_compact_mixed_batch_keeps_all_paths_and_statuses(monkeypatch, capsys, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    no_main = _jsonl(INIT, _assistant("s1", _usage(1, 2, 3), agent="parent"),
+                    {"type": "system", "subtype": "compact_boundary"})
+    for name, data in {
+        "only subagent.jsonl": no_main,
+        "clean.jsonl": RUN,
+        "partial.jsonl": "bread\n" + RUN,
+        "partial empty.jsonl": no_main + "{\n",
+        "unrecognized.jsonl": '{"type":"elsewhere"}\n',
+    }.items():
+        (tmp_path / name).write_text(data, encoding="utf-8")
+    rows, err = _summary_cli(monkeypatch, capsys, "missing.jsonl", "only subagent.jsonl", "clean.jsonl",
+                             "partial.jsonl", "partial empty.jsonl", "unrecognized.jsonl", "missing.jsonl",
+                             exit_code=1)
+    assert [row["status"] for row in rows] == ["invalid", "no_usage", "ok", "partial", "partial", "invalid", "invalid"]
+    for i in (0, 5, 6):
+        assert all(v is None for k, v in rows[i].items() if k not in ("path", "status"))
+    for i in (1, 4):
+        assert rows[i]["main_calls"] == 0
+        assert rows[i]["subagent_calls"] == rows[i]["compactions"] == 1
+        assert rows[i]["peak_prompt_tokens"] is rows[i]["total_prompt_tokens"] is None
+    assert rows[3] == {**rows[2], "path": "partial.jsonl", "status": "partial"}
+    assert err.count("cannot read missing.jsonl") == 2
+    assert "partial.jsonl: line 1: not JSON" in err
+    assert "partial empty.jsonl: line 4: not JSON" in err
+    assert "unrecognized.jsonl: no assistant message and no init event" in err
+
+
+def test_compact_all_invalid_is_still_a_result(monkeypatch, capsys, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    rows, err = _summary_cli(monkeypatch, capsys, "absent.jsonl", exit_code=1)
+    assert rows == [{"path": "absent.jsonl", "status": "invalid", "main_calls": None,
+                     "peak_prompt_tokens": None, "total_prompt_tokens": None, "subagent_calls": None,
+                     "compactions": None}]
+    assert "cannot read absent.jsonl" in err
+
+
+@pytest.mark.parametrize(("raw", "status"), [(_jsonl(INIT), "no_usage"), (RUN + "{\n", "partial")])
+def test_compact_single_incomplete_trace_exits_one(monkeypatch, capsys, tmp_path, raw, status):
+    path = tmp_path / "trace.jsonl"
+    path.write_text(raw, encoding="utf-8")
+    rows, _ = _summary_cli(monkeypatch, capsys, str(path), exit_code=1)
+    assert rows[0]["status"] == status
+
+
+def test_compact_unknown_prompt_still_counts_the_call(monkeypatch, capsys, tmp_path):
+    unknown = tmp_path / "output only.jsonl"
+    unknown.write_text(_jsonl(_assistant("m1", {"output_tokens": 2})), encoding="utf-8")
+    rows, err = _summary_cli(monkeypatch, capsys, str(unknown))
+    assert rows == [{"path": str(unknown), "status": "ok", "main_calls": 1, "peak_prompt_tokens": None,
+                     "total_prompt_tokens": None, "subagent_calls": 0, "compactions": 0}]
+    assert err == ""
+
+
+@pytest.mark.parametrize(("flags", "message"), [
+    ([], "--summary requires --json"),
+    (["--json", "--calls"], "--summary cannot be combined with --calls"),
+    (["--json", "--window", "100"], "--summary cannot be combined with --calls or --window"),
+])
+def test_compact_rejects_incompatible_flags(monkeypatch, capsys, flags, message):
+    got = _main_cli(monkeypatch, capsys, "context", "trace", "absent.jsonl", "--summary", *flags, exit_code=2)
+    assert got.out == "" and message in got.err
+    assert "absent.jsonl" not in got.err
+
+
+def test_context_trace_help_leads_with_mode_examples(monkeypatch, capsys):
+    got = _main_cli(monkeypatch, capsys, "context", "trace", "--help", exit_code=0)
+    assert got.err == ""
+    modes = [
+        "Compare files:   dokimi context trace A.jsonl B.jsonl --summary --json",
+        "Per-call detail: dokimi context trace A.jsonl --calls --json",
+        "Window fill:     add --window N to the detailed command",
+    ]
+    assert "\n".join(modes) in got.out.split("positional arguments:")[0]
+    assert "cache writes and cache reads" in got.out
+    assert "Subagent calls are counted separately" in got.out
+    assert "null" in got.out and "0" in got.out
+    got = _main_cli(monkeypatch, capsys, "--help", exit_code=0)
+    assert "Compare Claude Code trace tokens. See context trace --help." in " ".join(got.out.split())
+
+
+def test_context_trace_keeps_the_existing_detail_modes(monkeypatch, capsys, tmp_path):
+    path = tmp_path / "trace cache.jsonl"
+    path.write_text(RUN, encoding="utf-8")
+    args = ("context", "trace", str(path))
+    got = _main_cli(monkeypatch, capsys, *args)
+    assert "| trace | calls | first | peak |" in got.out and "20,815" in got.out and got.err == ""
+    got = _main_cli(monkeypatch, capsys, *args, "--json")
+    (row,) = json.loads(got.out)
+    assert row["trace"] == str(path) and row["peak_prompt_tokens"] == 20815 and got.err == ""
+    assert "per_call" not in row and "compaction_events" not in row and row["peak_fill"] is None
+    got = _main_cli(monkeypatch, capsys, *args, "--calls", "--json", "--window", "40000")
+    (row,) = json.loads(got.out)
+    assert [c["prompt_tokens"] for c in row["per_call"] if c["agent"] is None] == [20010, 20415, 20815, 12005, 12105]
+    assert row["compaction_events"][0]["after_call"] == 2 and row["peak_fill"] == 0.5204 and got.err == ""
+    missing = str(tmp_path / "missing.jsonl")
+    got = _main_cli(monkeypatch, capsys, *args, missing, "--json", exit_code=1)
+    assert [row["trace"] for row in json.loads(got.out)] == [str(path)]
+    assert "cannot read" in got.err and "missing.jsonl" in got.err
+    got = _main_cli(monkeypatch, capsys, "context", "trace", missing, exit_code=1)
+    assert got.out == "" and "missing.jsonl" in got.err
 
 
 @pytest.mark.outcome("cjm-context-trace")

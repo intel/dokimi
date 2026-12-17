@@ -97,7 +97,7 @@ def test_help_lists_each_root_under_its_section():
             ("delivery", "docs", "catalog", "memory", "release", "repo", "scan", "scorecard", "skill", "visibility"), subjects
         ),
         **dict.fromkeys(("eval",), evals),
-        **dict.fromkeys(("content", "tools", "trace", "runs", "backends", "data"), data),
+        **dict.fromkeys(("content", "tools", "context", "trace", "runs", "backends", "data"), data),
     }
 
 
