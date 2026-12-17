@@ -478,6 +478,15 @@ def test_a_braced_name_whose_failing_alternative_is_on_a_top_level_module_is_dem
     assert code == 0 and data["scan_config"]["identifiers_demoted"] == 1
 
 
+@pytest.mark.parametrize("span", ["{numpy,pkg}.MISSING_SETTING", "{pkg,numpy}.MISSING_SETTING"], ids=["dependency-first", "package-first"])
+def test_ignoring_dependencies_does_not_settle_a_braced_name_whose_local_alternative_is_unexplained(tmp_path, capsys, span):
+    files = {**NUMPY, "pkg/__init__.py": "", ".dokimi/scan.toml": 'identifiers = "fail"\ndependencies = "ignore"\n'}
+    _, data = _report(tmp_path, capsys, files, f"- `{span}` is set.\n")
+    claims = [c for c in data["claims"] if c["kind"] == "identifier"]
+    assert [(c["claim"], c["status"], c.get("dependency")) for c in claims] == [(span, "unresolved", None)]
+    assert data["scan_config"]["dependencies_open"] == 0
+
+
 def test_a_namespace_package_left_with_no_code_does_not_hold_a_name_a_vendored_file_has(tmp_path, capsys):
     """An empty tracked package scope is a scoped failure; only a package reached through a link has no scope."""
     files = {**VENDORED, "pkg/__init__.py": "", "pkg/plugins/README.md": "Plugins go here.\n"}

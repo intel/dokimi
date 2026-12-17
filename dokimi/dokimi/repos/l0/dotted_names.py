@@ -76,7 +76,7 @@ def check(scan: Scan, file: str, line: int, span: str, ctx: str) -> bool:
     """
     claim = call_head(span)
     alts = alternatives(claim)
-    got = braces.judge(alts, lambda a: verdict(scan, file, a)) if alts else verdict(scan, file, claim)
+    got = braces.judge(alts, lambda a: verdict(scan, file, a), scan.explanation) if alts else verdict(scan, file, claim)
     if got is None:
         return False
     scan.add(file, line, "identifier", claim, *got, ctx)
