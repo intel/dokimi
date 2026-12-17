@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import copy
+import io
 import json
 from pathlib import Path
 
@@ -142,6 +143,35 @@ def test_budget_startup_uses_the_earlier_raw_byte_or_line_limit(store, index, st
         "observed": None,
     }
     assert path.read_bytes() == index
+
+
+def test_budget_reads_only_the_bounded_index_prefix(store, monkeypatch):
+    index = store / "MEMORY.md"
+    content = b"x" * (25 * 1024 + 1)
+    index.write_bytes(content)
+    opened = []
+    read_sizes = []
+    original_open = Path.open
+
+    class Prefix(io.BytesIO):
+        def read(self, size=-1):
+            read_sizes.append(size)
+            return super().read(size)
+
+    def record_open(path, *args, **kwargs):
+        if store not in path.parents:
+            return original_open(path, *args, **kwargs)
+        opened.append(path)
+        assert path == index, f"budget opened a note: {path}"
+        return Prefix(content)
+
+    monkeypatch.setattr(Path, "open", record_open)
+    report = _cli("budget", store)["data"]
+    assert opened == [index]
+    assert read_sizes == [25 * 1024]
+    assert report["index_bytes"] == len(content)
+    assert report["index_bytes_beyond_limit"] == 1
+    assert report["files"]["archive/idle.md"] == 14
 
 
 def test_budget_with_no_index_and_no_logs_leaves_observed_unmeasured(store):

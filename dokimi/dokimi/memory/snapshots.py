@@ -56,8 +56,8 @@ def _reject_link(path: Path) -> bool:
     return False
 
 
-def read_snapshot(directory: str) -> dict[str, bytes]:
-    """Read regular Markdown files recursively, preserving their original bytes."""
+def snapshot_entries(directory: str) -> dict[Path, os.stat_result]:
+    """Inventory the regular Markdown files in a snapshot without opening them."""
     if not directory:
         raise InputError('snapshot "": no directory given')
     root = Path(directory)
@@ -65,21 +65,30 @@ def read_snapshot(directory: str) -> dict[str, bytes]:
         if not stat.S_ISDIR(entry_stat(root).st_mode):
             raise InputError(f"{root}: not a directory")
         return {
-            path.relative_to(root).as_posix(): data
+            path: info
             for path in sorted(listed_entries(root, drop=_reject_link))
-            if path.name.lower().endswith(".md") and (data := _read_note(path)) is not None
+            if path.name.lower().endswith(".md") and (info := _note_stat(path)) is not None
         }
     except OSError as exc:
         raise InputError(f"cannot read snapshot {root}: {exc}") from exc
 
 
-def _read_note(path: Path) -> bytes | None:
-    mode = entry_stat(path).st_mode
-    if stat.S_ISDIR(mode):
+def _note_stat(path: Path) -> os.stat_result | None:
+    info = entry_stat(path)
+    if stat.S_ISDIR(info.st_mode):
         return None
-    if not stat.S_ISREG(mode):
+    if not stat.S_ISREG(info.st_mode):
         raise InputError(f"{path}: expected a regular Markdown file")
-    return path.read_bytes()
+    return info
+
+
+def read_snapshot(directory: str) -> dict[str, bytes]:
+    """Read regular Markdown files recursively, preserving their original bytes."""
+    root = Path(directory)
+    try:
+        return {path.relative_to(root).as_posix(): path.read_bytes() for path in snapshot_entries(directory)}
+    except OSError as exc:
+        raise InputError(f"cannot read snapshot {root}: {exc}") from exc
 
 
 def _paths(value: object, source: str, snapshot: dict[str, bytes]) -> list[str]:
