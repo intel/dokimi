@@ -590,8 +590,9 @@ what exactly differs (the declared change); what else might differ (confounds).
   with a warning, on the common questions only. The warning is not a refusal:
   the user decides whether the intersection answers their question.
 - *Cached questions differ from the golden set.* A pipeline run reuses the
-  questions cached in its output directory until `--force`, and warns
-  when they differ from the golden set.
+  questions cached in its output directory only while they are the golden set;
+  one that differs is refused (exit 2) until `--force` or a fresh output
+  directory.
 - *One arm name, two prompts.* An arm whose prompt digest differs across runs is
   refused: those runs measured different things under one name.
 - *No question source.* Questions are generated, and the run warns and names
@@ -631,7 +632,7 @@ cost of both runs.
 #### UC-J10-002 Know when runs are not comparable
 
 - **AC-J10-005** Comparing runs whose question-set hashes differ warns and names the hashes; the comparison continues on common questions.
-- **AC-J10-006** Questions cached in a run's output directory are reused over the question root until regeneration is forced, and a cached set that differs from the golden set warns.
+- **AC-J10-006** Questions cached in a run's output directory are reused with the question root while they are its golden set; a cached set that differs from the golden set is refused (exit 2) until regeneration is forced.
 - **AC-J10-007** Comparing runs where one arm name carries different prompt digests is refused.
 
 #### UC-J10-003 Declare an arbitrary change as the variant

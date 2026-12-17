@@ -17,6 +17,16 @@ name: cli-interface
 # them the filter keeps matching (it compares the whole PR with its base), so a
 # later push that reverts the change still runs and clears the label.
 on:
+  # The release gate (gate.yml): the diff against the last release tag, in the job summary only.
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+      base-ref:
+        description: "The ref to compare with (the last release tag)"
+        type: string
+        default: ""
   pull_request:
     paths:
       - 'dokimi/dokimi/**'
@@ -29,7 +39,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: cli-interface-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 defaults:
@@ -64,13 +74,14 @@ jobs:
         id: diff
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
+          RELEASE_BASE: ${{ inputs.base-ref }}
         run: |
           out="$RUNNER_TEMP/cli-surface"
           rm -rf "$out" && mkdir -p "$out/base"
-          base=$(git -C .. merge-base HEAD "origin/$BASE_REF")
+          if [ -n "$RELEASE_BASE" ]; then base="$RELEASE_BASE"; else base=$(git -C .. merge-base HEAD "origin/$BASE_REF"); fi
           git -C .. archive "$base" dokimi | tar -x -C "$out/base"
-          # A dump or diff that raises (e.g. a PR that moves build_parser) must not fail the
-          # job: report "error" and leave the label as it is.
+          # On a PR, a dump or diff that raises (e.g. a PR that moves build_parser) reports "error"
+          # and leaves the label as it is; in the release gate it fails: the comparison must run.
           report_error() {
             printf '%s\n' "## CLI interface check could not run" "" \
               "The CLI surface could not be dumped or diffed from the base or the head; see the job log." \
@@ -79,6 +90,7 @@ jobs:
             echo "changed=error" >> "$GITHUB_OUTPUT"
             echo "file=$out/diff.md" >> "$GITHUB_OUTPUT"
             cat "$out/diff.md" >> "$GITHUB_STEP_SUMMARY"
+            if [ -n "$RELEASE_BASE" ]; then echo "::error::the CLI comparison with $RELEASE_BASE did not run"; exit 1; fi
             exit 0
           }
           if ! PYTHONPATH="$out/base/dokimi" python scripts/cli_surface.py dump "$out/base.json" \
@@ -97,6 +109,7 @@ jobs:
       # token), which labels and comments for fork PRs this job's read-only token cannot.
       # Plain data only: the poster treats it as untrusted and re-validates every field.
       - name: Package the result
+        if: github.event_name == 'pull_request'
         env:
           CHANGED: ${{ steps.diff.outputs.changed }}
           DIFF_FILE: ${{ steps.diff.outputs.file }}
@@ -106,6 +119,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/cli-interface-result"
           python -c 'import json, os; json.dump({"pr_number": int(os.environ["PR_NUMBER"]), "head_sha": os.environ["HEAD_SHA"], "changed": os.environ["CHANGED"], "diff": open(os.environ["DIFF_FILE"], encoding="utf-8").read()}, open(os.environ["RUNNER_TEMP"] + "/cli-interface-result/result.json", "w", encoding="utf-8"))'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: github.event_name == 'pull_request'
         with:
           name: cli-interface-result
           path: ${{ runner.temp }}/cli-interface-result/result.json
@@ -113,6 +127,7 @@ jobs:
           if-no-files-found: error
       # A fork PR's token is read-only: the diff is then in the job summary only.
       - name: Label and comment on the PR
+        if: github.event_name == 'pull_request'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
         env:
           CHANGED: ${{ steps.diff.outputs.changed }}

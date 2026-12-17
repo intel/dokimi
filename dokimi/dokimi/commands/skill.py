@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Commands for checking a skill and measuring its routing."""
+"""Commands for authoring, checking and evaluating skills."""
 
 from __future__ import annotations
 
@@ -12,17 +12,19 @@ def register(sub, positive_int) -> None:
     """Add the `skill` subcommand group."""
     skill_p = sub.add_parser(
         "skill",
-        help="Check a skill, measure when it is selected, or propose improvements to it",
+        help="Start or check a skill, measure when it is selected, or propose improvements",
     )
     skill_sub = skill_p.add_subparsers(dest="skill_cmd", required=True)
     register_check(skill_sub)
     from dokimi.commands.routing_parser import add_skill_routing, add_skill_sensitivity
     from dokimi.commands.skill_capture_help import register_capture_help
     from dokimi.commands.skill_drift import register_drift
+    from dokimi.commands.skill_init import register_init
     from dokimi.commands.skill_propose import register_propose
 
     register_capture_help(skill_sub)
     register_drift(skill_sub)
+    register_init(skill_sub)
     add_skill_routing(skill_sub, positive_int)
     add_skill_sensitivity(skill_sub, positive_int)
     register_propose(skill_sub, positive_int)

@@ -794,3 +794,25 @@ def test_code_arm_skill_load_rate_counts_loaded_reads_not_calls(monkeypatch, dem
     assert usage["skill_called_n"] == 1
     assert usage["skill_loaded_n"] == 0
     assert usage["skill_load_rate"] == 0.0
+
+
+@needs_code_mode
+def test_code_arm_skill_calls_leave_out_other_tools(monkeypatch, demo_skill):
+    view = ViewSkillTool(load_skill(demo_skill))
+    steps = [
+        _FakeMessage(tool_calls=[_FakeToolCall("c1", "run_code",
+                                              json.dumps({"code": f"{view.name}()\nquoted_rows()"}))]),
+        _FakeMessage(content="done"),
+    ]
+    fake, _ = _scripted_completion(steps)
+    monkeypatch.setattr(ar_mod, "chat_completion", fake)
+    result = run_agent_loop("q", [RunCodeTool([view, _MixedQuotes()], LIMITS)], model="m", provider="openai")
+    arm = {"agentic": True, "tool_call_count": result["tool_call_count"],
+           "iterations": result["iterations"], "tool_usage": result["tool_usage"]}
+
+    record = {"question_id": "q1", "arms": {"code_mode:demo": arm}}
+    usage = summarize_agentic_usage([record])["code_mode:demo"]
+
+    assert result["tool_call_count"] == 2
+    assert usage["skill_called_n"] == 1
+    assert usage["avg_skill_calls"] == 1.0

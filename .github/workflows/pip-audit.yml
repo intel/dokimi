@@ -11,6 +11,12 @@ name: pip-audit
 # lock PR. Until 2026-10 this was a step of ci.yml's `static` job, which failed
 # every open PR the day certifi and pillow advisories came out.
 on:
+  # release.yml's gate (gate.yml) runs every leg here on the commit a release is cut from.
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
   push:
     branches: [ main ]
     paths: &lock-paths
@@ -27,7 +33,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  group: pip-audit-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

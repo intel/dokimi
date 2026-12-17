@@ -21,6 +21,10 @@ A cell is a run directory under the batch directory:
   (:mod:`.host`) is not run: its directory holds only ``unsupported.json``
   with the reason, and it is neither failed nor missing. A later run on a host
   that meets them runs it.
+- a cell such a task has when the host probe itself failed is not run either:
+  ``probe_failed.json`` with the reason joins what an earlier run left in its
+  directory, except an old ``unsupported.json``, which goes. It is no verdict on the host, so not unsupported, and not missing;
+  a later run whose probe works removes it.
 
 The agent must reach its model. The contract gives it one route, a proxy that
 allows only the harness profile's ``egress`` hosts; until that proxy exists a
@@ -474,7 +478,8 @@ def _clear_unsupported_markers(batch_dir: Path, cells: list, unsupported: dict) 
     """This host meets the requirements of the other tasks: an old marker would hide a cell this run never reaches."""
     for t, a, o, r in cells:
         if t.id not in unsupported:
-            (batch_dir / cell_name(t.id, a, o.model, r) / UNSUPPORTED_FILE).unlink(missing_ok=True)
+            for marker in (UNSUPPORTED_FILE, PROBE_FAILED_FILE):
+                (batch_dir / cell_name(t.id, a, o.model, r) / marker).unlink(missing_ok=True)
 
 
 def _verdicts(ctx: EvalContext, tasks: list[Task], host: dict[str, Any], label_host: bool) -> tuple[dict, dict]:
@@ -686,6 +691,7 @@ def _refuse_shared_cells(cells: list[tuple[Task, str, AgentOptions, int]]) -> No
 
 
 UNSUPPORTED_FILE = "unsupported.json"
+PROBE_FAILED_FILE = "probe_failed.json"  # not run because the host probe failed: no verdict, the cell is kept
 KEPT_HINT = ("this host cannot run the task, so --force keeps the file; remove it, and the cell runs on a host "
              "that meets the task's requirements")
 
@@ -697,9 +703,20 @@ def _unsupported_cell(rd: Path, cell: tuple[Task, str, AgentOptions, int], why: 
     if batch_ledger.is_done(rd):
         finished_result(rd / "result.json", KEPT_HINT)
         return "skipped"
-    if by != "host-probe":  # a failed probe is no verdict on the cell
+    if by == "host-probe":  # no verdict: an earlier run's files stay, but for unsupported.json
+        _note_probe_failed(rd, cell, why)
+    else:
         _mark_unsupported(rd, cell, why, host)
     return "unsupported"
+
+
+def _note_probe_failed(rd: Path, cell: tuple[Task, str, AgentOptions, int], reason: str) -> None:
+    """Add ``probe_failed.json`` to the cell's directory, so ``repo report`` does not count it missing. An
+    ``unsupported.json`` an earlier probe left goes: this run could not tell, and a cell has one state."""
+    task, arm, opts, rep = cell
+    (rd / UNSUPPORTED_FILE).unlink(missing_ok=True)
+    _write_json(rd / PROBE_FAILED_FILE, {"task": task.id, "family": task.family, "arm": arm, "model": opts.model,
+                                         "rep": rep, "harness": opts.profile.name, "reason": reason})
 
 
 def _mark_unsupported(rd: Path, cell: tuple[Task, str, AgentOptions, int], reason: str,

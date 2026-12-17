@@ -676,14 +676,16 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("release", "check"),
     ("memory", "ground"), ("memory", "probe"), ("memory", "usage"),
     ("eval", "inspect"), ("memory", "lint"), ("memory", "brief"), ("memory", "diff"),
+    ("memory", "ingest"), ("memory", "dream"), ("memory", "recall"), ("memory", "apply"), ("memory", "rollback"),
     ("repo", "budget"), ("repo", "compare"), ("repo", "fetch"),
     ("repo", "hits", "judge"), ("repo", "report"), ("runs", "gc"), ("runs", "import"), ("runs", "rm"), ("runs", "show"),
     ("runs", "baseline", "list"), ("runs", "baseline", "rm"), ("runs", "baseline", "save"),
     ("scan", "choice"), ("scan", "replay"), ("scan", "review"),
     ("scorecard", "build"),
     ("recheck",), ("scorecard", "findings"), ("scorecard", "export-findings"),
-    ("skill", "capture-help"), ("skill", "drift"), ("skill", "propose"), ("skill", "routing"),
-    ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
+    ("skill", "capture-help"), ("skill", "drift"),
+    ("skill", "init"),  # The next step is an owner interview using data.agent_prompt.
+    ("skill", "propose"), ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
     ("eval", "personas", "discover"), ("eval", "skill-coverage"), ("tools", "preference"),
     ("repo", "skill-reach"), ("tasks", "run"), ("tasks", "regrade"),
     # F2 slice 2 (#94): paid leaves; a success prints no `next`, an input error prints the help step

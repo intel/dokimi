@@ -52,7 +52,7 @@ def _parse_claude_json(stdout: str, task: str, model: str, latency: float) -> Op
         ttft_sec=(ttft_ms / 1000.0) if ttft_ms is not None else None,
         model=model,
         provider="claude-code",
-        n_calls=int(obj.get("num_turns", 1) or 1),
+        n_calls=_count(obj.get("num_turns")) or 1,
         cost_known_calls=1 if cost is not None else 0,
     )
 
@@ -94,23 +94,22 @@ def token_counts(obj: dict) -> Optional[tuple[str, tuple[int, int, int, int]]]:
         return None
     scope, keys, blocks = found
 
-    def n(block: dict, key: str) -> int:
-        try:
-            return int(block.get(key, 0) or 0)
-        except (TypeError, ValueError):
-            return 0
-
-    i, o, r, w = (sum(n(b, keys[f]) for b in blocks) for f in _FIELDS)
+    i, o, r, w = (sum(_count(b.get(keys[f])) or 0 for b in blocks) for f in _FIELDS)
     return scope, (i, o, r, w)
 
 
-def _parses(value: object) -> bool:
-    """Whether :func:`token_counts` reads a count from the value, rather than counting it as 0."""
-    try:
-        int(value)  # type: ignore[call-overload]
-    except (TypeError, ValueError):
-        return False
-    return True
+def _count(value: object) -> int | None:
+    """*value* as a count when it is a finite number of 0 or more, else ``None`` (not reported).
+
+    A bool, a string, NaN, an infinity, a negative and a non-scalar are not counts.
+    A whole number is kept exactly, also past the range of a float.
+    """
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value if value >= 0 else None
+    num = as_float(value)
+    if num is None or num < 0:
+        return None
+    return int(num)
 
 
 def reported_counts(obj: dict) -> frozenset[str]:
@@ -123,7 +122,7 @@ def reported_counts(obj: dict) -> frozenset[str]:
     if found is None:
         return frozenset()
     _, keys, blocks = found
-    return frozenset(f for f in _FIELDS if all(_parses(b.get(keys[f])) for b in blocks))
+    return frozenset(f for f in _FIELDS if all(_count(b.get(keys[f])) is not None for b in blocks))
 
 
 def _main_model(model_usage: object) -> str:
@@ -211,8 +210,9 @@ def solver_error(stdout: str, edited: bool = False) -> Optional[str]:
     if not (obj.get("is_error") or obj.get("terminal_reason") == "api_error"):
         return None
     usage = obj.get("usage")
-    output_tokens = int(usage.get("output_tokens", 0) or 0) if isinstance(usage, dict) else 0
-    if output_tokens > 0 and int(obj.get("num_turns", 0) or 0) > 1:
+    output_tokens = (_count(usage.get("output_tokens")) or 0) if isinstance(usage, dict) else 0
+    # mutation-ok[bump-int]: a missing count is 0 or 1 turns here, and neither is above 1
+    if output_tokens > 0 and (_count(obj.get("num_turns")) or 0) > 1:
         return None  # it tried; the error ends an attempt, it does not replace one
     errors = obj.get("errors")
     errors = errors if isinstance(errors, list) else []
