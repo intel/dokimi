@@ -140,7 +140,7 @@ def add_model_args(parser: argparse.ArgumentParser, positive_int) -> None:
                         help="Grading model; must differ from --model (default: "
                              f"{DEFAULT_JUDGE_PROVIDER}/{DEFAULT_JUDGE_MODEL}, or "
                              f"{DEFAULT_GENERATOR_PROVIDER}/{DEFAULT_GENERATOR_MODEL} when "
-                             "--model is that judge). A bare Claude or GPT ID can select its own "
+                             "--model is that judge). A bare Claude or GPT ID can use its own "
                              "direct API. Other models use the provider from --model unless "
                              "--judge-provider is set")
     parser.add_argument("--judge-provider", default=None, dest="judge_provider", choices=PROVIDERS,
