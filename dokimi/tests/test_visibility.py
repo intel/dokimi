@@ -83,13 +83,13 @@ def test_generate_reads_commit_and_validates_drafts(tmp_path, monkeypatch, capsy
     assert 'Expected exactly 1 scenarios' in failed['reason']
     assert json.loads(output.read_text()) == data
 
-    drafts.append(dict(valid_draft, scenario_id=[]))
-    with pytest.raises(SystemExit) as exc:
+    for supplied_id in ([], 'model-picked-id'):
+        drafts[:] = [dict(valid_draft, scenario_id=supplied_id, usage_task_id='unexpected-task',
+                          generation_family='Unrequested')]
         args.func(args)
-    failed = json.loads(capsys.readouterr().out)
-    assert exc.value.code == 1 and failed['status'] == 'failed'
-    assert 'scenario_id' in failed['reason']
-    assert json.loads(output.read_text()) == data
+        complete = json.loads(capsys.readouterr().out)
+        assert complete['status'] == 'complete'
+        assert json.loads(output.read_text()) == data
 
     args.alias = ['']
     with pytest.raises(InputError, match='aliases must be nonempty'):

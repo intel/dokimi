@@ -130,10 +130,16 @@ def _generate_drafts(args: argparse.Namespace, data: dict[str, Any], aliases: li
     data.update(prompt_chars=len(prompt), model=args.model, provider=args.provider)
     paths = {entry['path'] for entry in data['evidence']}
     try:
-        data['scenarios'] = visibility.parse_scenarios(response.content, aliases, paths, args.count)
+        scenarios = visibility.parse_scenarios(response.content, aliases, paths, args.count)
+        for scenario in scenarios:
+            scenario.pop('scenario_id', None)
+            scenario.pop('usage_task_id', None)
+            if not quotas:
+                scenario.pop('generation_family', None)
+        data['scenarios'] = scenarios
         validate_artifact('visibility_scenarios', stamp('visibility_scenarios', data))
-        visibility.validate_family_allocation(data['scenarios'], quotas)
-        for scenario_id, scenario in zip(visibility.scenario_ids(data), data['scenarios'], strict=True):
+        visibility.validate_family_allocation(scenarios, quotas)
+        for scenario_id, scenario in zip(visibility.scenario_ids(data), scenarios, strict=True):
             if 'evidence_refs' not in scenario or 'usage_draft' not in scenario:
                 raise ValueError('Generated scenarios require evidence_refs and usage_draft')
             scenario['scenario_id'] = scenario_id
