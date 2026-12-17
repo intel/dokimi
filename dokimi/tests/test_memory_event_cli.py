@@ -246,3 +246,13 @@ def test_event_uses_original_windows_paths(snapshots, tmp_path):
     event = _cli("event", after, after, log, "--memory-root", r"C:\project\memory")
     assert event["scope"] == ["channel_rule.md", "defaults.md"]
     assert event["paths"]["defaults.md"] == ["note_link", "read"]
+
+
+def test_read_through_parent_path_enters_memory_root(snapshots, tmp_path):
+    _, after = snapshots
+    root = tmp_path / "live"
+    path = tmp_path / "other" / ".." / "live" / "idle.md"
+    log = _log(tmp_path / "session.jsonl", _read(root / "defaults.md"), _result(),
+               _read(path, "second"), _result("second"))
+    data = _cli("event", after, after, log, "--memory-root", root)
+    assert data["scope"] == ["channel_rule.md", "defaults.md", "idle.md"]

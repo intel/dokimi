@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import ntpath
 import posixpath
 import re
 from collections import defaultdict, deque
@@ -43,7 +44,14 @@ def _record(paths: dict[str, set[str]], name: str, reason: str, snapshot: dict[s
 def _relative(raw: str, roots: tuple[PurePath, ...]) -> str | None:
     for root in roots:
         path = type(root)(raw)
+        if not path.is_absolute():
+            continue
+        normalize = ntpath.normpath if isinstance(root, PureWindowsPath) else posixpath.normpath
+        normalized = type(root)(normalize(raw))
+        if normalized.is_relative_to(root):
+            return normalized.relative_to(root).as_posix()
         if path.is_relative_to(root):
+            # Preserve a gap for a path that names the root but traverses out of it.
             return path.relative_to(root).as_posix()
     return None
 
