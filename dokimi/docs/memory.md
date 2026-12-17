@@ -150,7 +150,9 @@ dokimi memory diff pre-dream post-dream --protect protect.json --json > retentio
 
 With frozen baseline and target snapshots, pass the JSONL logs from the
 sessions that belong to that interval. If the target is a copy, pass the
-original absolute memory directory to match the logged tool paths.
+original absolute memory directory to match the logged tool paths. Without
+that directory, an unmapped confirmed read ending in a target note's relative
+path makes the scope unknown.
 
 ```bash
 set -o pipefail

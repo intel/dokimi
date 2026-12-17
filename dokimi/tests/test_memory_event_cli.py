@@ -256,3 +256,11 @@ def test_read_through_parent_path_enters_memory_root(snapshots, tmp_path):
                _read(path, "second"), _result("second"))
     data = _cli("event", after, after, log, "--memory-root", root)
     assert data["scope"] == ["channel_rule.md", "defaults.md", "idle.md"]
+
+
+def test_unmapped_read_of_snapshot_note_falls_back(snapshots, tmp_path):
+    _, after = snapshots
+    log = _log(tmp_path / "session.jsonl", _read(tmp_path / "original" / "idle.md"), _result())
+    event = _cli("event", *snapshots, log)
+    assert event["scope"] is None
+    assert event["fallback_reasons"] == ["unresolved_access"]

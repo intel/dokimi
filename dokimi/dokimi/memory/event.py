@@ -56,8 +56,12 @@ def _relative(raw: str, roots: tuple[PurePath, ...]) -> str | None:
     return None
 
 
+def _note_suffix(path: PurePath, known: set[PurePath]) -> bool:
+    return any(type(path)(*path.parts[start:]) in known for start in range(1, len(path.parts)))
+
+
 def _read_sources(event: Event, succeeded: set[str], roots: tuple[PurePath, ...],
-                  gaps: set[str]) -> list[tuple[str, str]]:
+                  known: set[PurePath], gaps: set[str]) -> list[tuple[str, str]]:
     if event.kind == "memory_injection":
         reason = "injection"
     elif event.kind == "tool" and event.tool_name == "Read":
@@ -74,7 +78,9 @@ def _read_sources(event: Event, succeeded: set[str], roots: tuple[PurePath, ...]
     for raw in event.paths:
         name = _relative(raw, roots)
         if name is None:
-            if not type(roots[0])(raw).is_absolute():
+            path = type(roots[0])(raw)
+            confirmed = reason == "injection" or event.tool_id in succeeded
+            if not path.is_absolute() or (confirmed and known and _note_suffix(path, known)):
                 gaps.add("unresolved_access")
         elif reason == "read" and event.tool_id not in succeeded:
             gaps.add("unconfirmed_read")
@@ -83,7 +89,8 @@ def _read_sources(event: Event, succeeded: set[str], roots: tuple[PurePath, ...]
     return found
 
 
-def _session_paths(session: Session, roots: tuple[PurePath, ...], gaps: set[str]) -> Iterator[tuple[str, str]]:
+def _session_paths(session: Session, roots: tuple[PurePath, ...], known: set[PurePath],
+                   gaps: set[str]) -> Iterator[tuple[str, str]]:
     succeeded = {event.tool_id for event in session.events if event.kind == "tool_success" and event.tool_id}
     for event in session.events:
         if event.kind == "memory_gap":
@@ -91,7 +98,7 @@ def _session_paths(session: Session, roots: tuple[PurePath, ...], gaps: set[str]
         elif event.kind == "prompt":
             yield from ((ref, "prompt_reference") for ref in _PROMPT_REF.findall(event.text))
         else:
-            yield from _read_sources(event, succeeded, roots, gaps)
+            yield from _read_sources(event, succeeded, roots, known, gaps)
 
 
 def _changed_paths(changes: PathChanges) -> dict[str, set[str]]:
@@ -160,12 +167,13 @@ def report(before_dir: str, after_dir: str, logs: list[str], source: str | None)
     changes = compare(before, after)
     paths = _changed_paths(changes)
     roots = memory_roots(Path(after_dir), source)
+    known = {type(roots[0])(path) for path in after} if source is None else set()
     sessions, log_count, omitted = read_memory_logs(logs)
     gaps = {"log_read_errors"} if omitted else set()
     if set(changes["removed"]) - changes["moved"].keys():
         gaps.add("unpaired_removal")
     for session in sessions:
-        for path, reason in _session_paths(session, roots, gaps):
+        for path, reason in _session_paths(session, roots, known, gaps):
             _record(paths, path, reason, after, gaps)
     if not paths:
         gaps.add("no_path_evidence")
