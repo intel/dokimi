@@ -201,6 +201,15 @@ def test_the_wordings_of_one_atom_are_one_sign_of_the_degraded_test(atoms, expec
     assert paired_outcomes(runs)["degraded_within_noise"] is expected
 
 
+def test_an_atoms_probes_add_up_to_its_sign_whatever_their_order():
+    # Each of six atoms has a probe that degrades only with the artifact and one that does not degrade.
+    runs = [_run(f"a{i}", arm, verdict, question=q)
+            for i in range(6)
+            for q, row in (("first", (RIGHT, WRONG, RIGHT)), ("second", (RIGHT, RIGHT, RIGHT)))
+            for arm, verdict in zip(("no_artifact", "full", "no_artifact_repeat"), row, strict=True)]
+    assert paired_outcomes(runs)["degraded_within_noise"] is False
+
+
 def test_an_artifact_that_does_nothing_is_rarely_called_degraded_beyond_noise():
     # A/A: each probe passes with a probability uniform on 0.1-0.9, the three arms independent
     # draws of it. The comparison of two counts this replaced was false in 126 of these 300 (#2044).
