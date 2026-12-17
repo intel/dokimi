@@ -336,7 +336,32 @@ def test_the_nearest_base_that_holds_the_first_segment_wins(tmp_path, capsys):
     _, claims = _scan(tmp_path, capsys, files, "The package is `pkg/`.\n")
     assert [(c["claim"], c["status"], c["why"]) for c in claims] == [
         ("util.near", "ok", "`near` in pkg/sub/util.py"),
-        ("util.far", "fail", "`far` not found in tracked non-doc files of pkg/sub/util.py; it is in pkg/util.py")]
+        ("util.far", "unresolved", "`far` not found in tracked non-doc files of pkg/sub/util.py; it is in pkg/util.py; `util` may be pkg/util.py, which has it")]
+
+
+CUPY = {"pkg/__init__.py": "", "pkg/tests/__init__.py": "", "pkg/tests/testing/__init__.py": "", ".dokimi/scan.toml": "",
+        "pkg/tests/AGENTS.md": "- Gate it with `testing.with_requires` in CuPy tests.\n"}
+
+
+def test_a_relative_name_another_package_of_its_first_segment_holds_is_unresolved(tmp_path, capsys):
+    files = {**CUPY, "pkg/tests/third_party/cupy/testing/__init__.py": "def with_requires():\n    pass\n"}
+    code, claims = _scan(tmp_path, capsys, files, "The package is `pkg/`.\n", "--fail-on", "fail")
+    assert (code, _by_file(claims)) == (0, [("pkg/tests/AGENTS.md", "testing.with_requires", "unresolved",
+        f"`with_requires` {NOT_FOUND} of the package pkg/tests/testing/; it is in pkg/tests/third_party/cupy/testing/__init__.py; "
+        "`testing` may be pkg/tests/third_party/cupy/testing/, which has it")])
+
+
+def test_a_relative_name_no_other_package_of_its_first_segment_holds_still_fails(tmp_path, capsys):
+    files = {**CUPY, "pkg/tests/third_party/cupy/testing/__init__.py": "", "pkg/tests/third_party/testing.sh": "",
+             "pkg/tests/other.py": "def with_requires():\n    pass\n"}
+    code, claims = _scan(tmp_path, capsys, files, "The package is `pkg/`.\n", "--fail-on", "fail")
+    assert (code, _by_file(claims)) == (1, [("pkg/tests/AGENTS.md", "testing.with_requires", "fail",
+        f"`with_requires` {NOT_FOUND} of the package pkg/tests/testing/; it is in pkg/tests/other.py")])
+
+
+def test_a_name_read_from_the_root_fails_though_another_package_of_its_first_segment_holds_it(tmp_path, capsys):
+    files = {"pkg/__init__.py": "", "vendor/pkg/__init__.py": WIDGET}
+    assert _verdicts(tmp_path, capsys, files, "- `pkg.Widget` is the class.\n", "--fail-on", "fail") == [(1, "pkg.Widget", "fail")]
 
 
 WIDGET = "class Widget:\n    pass\n"

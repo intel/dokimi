@@ -101,6 +101,30 @@ def verdict(scan: Scan, file: str, claim: str) -> tuple[str, str] | None:
         why = f"`{first}` is not a package or module of this tree"
         scan.cached("dependencied", dict)[why] = dep
         return "unresolved", why
+    got = _resolved(scan, base, segs)
+    if base and got[0] != "ok":  # a relative name may mean another package of that name, such as an alias; the base itself is not ok
+        other = next((head for d, head in _heads(scan, first) if _resolved(scan, d, segs)[0] == "ok"), None)
+        if other:
+            return "unresolved", f"{got[1]}; `{first}` may be {other}, which has it"
+    return got
+
+
+def _heads(scan: Scan, first: str) -> list[tuple[str, str]]:
+    """Each directory of the tree that holds ``first`` as a package (``<d>/<first>/__init__.py``) or a module, with that package's directory or the module's file; one pass over the files per scan."""
+    def index() -> dict[str, dict[str, str]]:
+        found: dict[str, dict[str, str]] = {}
+        for f in scan.files:
+            pkg = posixpath.dirname(f) if f.endswith("/__init__.py") else ""
+            stem = next((f[:-len(e)] for e in MODULE_SUFFIXES if f.endswith(e)), "")
+            if pkg or stem:
+                where = pkg or stem
+                found.setdefault(posixpath.basename(where), {}).setdefault(posixpath.dirname(where), f"{pkg}/" if pkg else f)
+        return found
+    return sorted(scan.cached("heads", index).get(first, {}).items())
+
+
+def _resolved(scan: Scan, base: str, segs: list[str]) -> tuple[str, str]:
+    """``(status, why)`` of ``segs`` read at ``base``: the module part walked from it, and the module's own attribute looked up in its files."""
     n, where, pkg = _walk(scan, base, segs)
     if n == len(segs):
         return "ok", f"`{where}` is in the tree"
