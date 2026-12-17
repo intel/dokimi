@@ -341,7 +341,10 @@ def _case_kind(cell: str) -> str | None:
 
 
 def _source_reference_issues(line: int, cell: str, sources: set[str]) -> Iterator[str]:
-    references = cell.partition("/")[0].strip().strip("`")
+    references, separator, section = cell.partition("/")
+    if not separator or not _filled(section):
+        yield f"line {line}: add a skill section after the slash in the Source IDs and skill section column"
+    references = references.strip().strip("`")
     if references in sources:
         return
     cited = {value.strip().strip("`") for value in references.split(",")} - {""}

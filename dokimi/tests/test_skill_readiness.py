@@ -342,9 +342,19 @@ def test_readiness_accepts_multiple_sources_and_literal_examples(workspace, caps
     assert output.err == ""
 
 
+@pytest.mark.parametrize("mapping", ["S1", "S1 /", "S1 / **TBD**", "S1 / `TODO`"])
+def test_readiness_requires_a_skill_section_in_need_source_mappings(workspace, capsys, mapping):
+    # docs/features/skills.md requires each need row to name a skill section after the slash.
+    root, _ = workspace
+    _write(root / "brief.md", BRIEF.replace("S1 / Export", mapping))
+    exit_code, output = _run(root, capsys)
+    assert exit_code == 1
+    assert "add a skill section after the slash" in output.err
+
+
 def test_readiness_matches_visible_source_ids_in_markdown(workspace, capsys):
     root, _ = workspace
     text = BRIEF.replace("| S1 | Documentation", "| _S1_ | Documentation")
-    _write(root / "brief.md", text.replace("S1 / Export", "**S1** / Export"))
+    _write(root / "brief.md", text.replace("S1 / Export", "**S1** / *Export*"))
     exit_code, output = _run(root, capsys)
     assert exit_code == 0, output.err
