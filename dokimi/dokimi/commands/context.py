@@ -21,6 +21,11 @@ if TYPE_CHECKING:
     from dokimi.context import ContextTrace
 
 
+TRACE_COMPARE_EXAMPLE = 'dokimi context trace "before.jsonl" "after.jsonl" --summary --json'
+_TRACE_CALLS_EXAMPLE = "dokimi context trace A.jsonl --calls --json"
+_TRACE_WINDOW_EXAMPLE = "dokimi context trace A.jsonl --window 128000 --json"
+
+
 def cmd_context_trace(args: argparse.Namespace) -> None:
     """Per-call prompt size, peak, compactions and tool-output weight of one or more traces."""
     if args.summary:
@@ -47,9 +52,10 @@ def _print_trace_summary(args: argparse.Namespace) -> None:
     from dokimi.artifacts import stamp
 
     if not args.json:
-        raise InputError("--summary requires --json")
+        raise InputError(f"--summary requires --json. Compare with: {TRACE_COMPARE_EXAMPLE}")
     if args.calls or args.window is not None:
-        raise InputError("--summary cannot be combined with --calls or --window")
+        example = _TRACE_WINDOW_EXAMPLE if args.window is not None else _TRACE_CALLS_EXAMPLE
+        raise InputError(f"--summary cannot be combined with --calls or --window. Use: {example}")
 
     rows = [_trace_summary_row(name) for name in args.traces]
     print(json.dumps(stamp("context_trace_summary", {"traces": rows}), separators=(",", ":")))
@@ -419,15 +425,19 @@ def _register_trace(sub, positive_int, *, legacy: bool = False) -> None:
         options = {
             "formatter_class": argparse.RawDescriptionHelpFormatter,
             "description": (
-                "Compare files:   dokimi context trace A.jsonl B.jsonl --summary --json\n"
-                "Per-call detail: dokimi context trace A.jsonl --calls --json\n"
-                "Window fill:     add --window N to the detailed command\n\n"
-                "Read Claude Code stream-json traces locally. Peak and total prompt tokens\n"
-                "include fresh input, cache writes and cache reads on the main thread,\n"
-                "across compactions. Subagent calls are counted separately.\n\n"
-                "--summary requires --json and cannot be combined with --calls or --window.\n"
-                "A reported zero prompt is 0. If no main-thread prompt size was reported,\n"
-                "peak and total are null. An invalid file has null for all counts."
+                f"Compare peak and total: {TRACE_COMPARE_EXAMPLE}\n"
+                "  Read traces[].peak_prompt_tokens, total_prompt_tokens, main_calls and status.\n"
+                f"Window fill:           {_TRACE_WINDOW_EXAMPLE}\n"
+                "  Read peak_prompt_tokens and peak_fill (a fraction); use your window size.\n"
+                f"Calls and compaction:  {_TRACE_CALLS_EXAMPLE}\n"
+                "  Read per_call and compaction_events. Main-thread calls have agent: null.\n\n"
+                "Reads Claude Code stream-json locally. Prompt tokens include fresh input,\n"
+                "cache writes and cache reads across compactions. Subagents count separately.\n"
+                "new_tokens measures fresh input and cache writes.\n\n"
+                "Summary writes a row per argument, in order, including repeats and missing paths.\n"
+                "Exit 0: all rows ok. Exit 1: full JSON on stdout; inspect status and stderr.\n"
+                "A measured zero is 0. An unavailable prompt size is null.\n"
+                "--summary requires --json and conflicts with --calls and --window."
             ),
         }
     inspect_p = sub.add_parser(
@@ -455,7 +465,12 @@ def _register_trace(sub, positive_int, *, legacy: bool = False) -> None:
 
 def register(sub, positive_int) -> None:
     """Add local analysis of Claude Code traces and sessions."""
-    context_p = sub.add_parser("context", help="Compare Claude Code trace tokens. See context trace --help.")
+    context_p = sub.add_parser(
+        "context",
+        help="Compare Claude Code trace tokens. See context trace --help.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=f"Compare Claude Code traces (local, no model call):\n  {TRACE_COMPARE_EXAMPLE}",
+    )
     _register_trace(context_p.add_subparsers(dest="context_cmd", required=True), positive_int, legacy=True)
 
     trace_p = sub.add_parser(

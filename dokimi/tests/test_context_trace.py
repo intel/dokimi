@@ -162,31 +162,39 @@ def test_compact_unknown_prompt_still_counts_the_call(monkeypatch, capsys, tmp_p
     assert err == ""
 
 
-@pytest.mark.parametrize(("flags", "message"), [
-    ([], "--summary requires --json"),
-    (["--json", "--calls"], "--summary cannot be combined with --calls"),
-    (["--json", "--window", "100"], "--summary cannot be combined with --calls or --window"),
+@pytest.mark.parametrize(("flags", "message", "repair"), [
+    ([], "--summary requires --json", 'dokimi context trace "before.jsonl" "after.jsonl" --summary --json'),
+    (["--json", "--calls"], "--summary cannot be combined with --calls", "dokimi context trace A.jsonl --calls --json"),
+    (["--json", "--window", "100"], "--summary cannot be combined with --calls or --window",
+     "dokimi context trace A.jsonl --window 128000 --json"),
 ])
-def test_compact_rejects_incompatible_flags(monkeypatch, capsys, flags, message):
+def test_compact_rejects_incompatible_flags(monkeypatch, capsys, flags, message, repair):
     got = _main_cli(monkeypatch, capsys, "context", "trace", "absent.jsonl", "--summary", *flags, exit_code=2)
     assert got.out == "" and message in got.err
-    assert "absent.jsonl" not in got.err
+    assert repair in got.err and "absent.jsonl" not in got.err
 
 
 def test_context_trace_help_leads_with_mode_examples(monkeypatch, capsys):
     got = _main_cli(monkeypatch, capsys, "context", "trace", "--help", exit_code=0)
     assert got.err == ""
-    modes = [
-        "Compare files:   dokimi context trace A.jsonl B.jsonl --summary --json",
-        "Per-call detail: dokimi context trace A.jsonl --calls --json",
-        "Window fill:     add --window N to the detailed command",
+    guide = got.out.split("positional arguments:")[0]
+    examples = [
+        'Compare peak and total: dokimi context trace "before.jsonl" "after.jsonl" --summary --json',
+        "Window fill:           dokimi context trace A.jsonl --window 128000 --json",
+        "Calls and compaction:  dokimi context trace A.jsonl --calls --json",
     ]
-    assert "\n".join(modes) in got.out.split("positional arguments:")[0]
-    assert "cache writes and cache reads" in got.out
-    assert "Subagent calls are counted separately" in got.out
-    assert "null" in got.out and "0" in got.out
-    got = _main_cli(monkeypatch, capsys, "--help", exit_code=0)
-    assert "Compare Claude Code trace tokens. See context trace --help." in " ".join(got.out.split())
+    assert all(example in guide for example in examples)
+    assert [guide.index(example) for example in examples] == sorted(guide.index(example) for example in examples)
+    assert "cache writes and cache reads" in guide
+    assert "Subagents count separately" in guide
+    assert "Exit 1: full JSON on stdout" in guide
+    assert "null" in guide and "0" in guide
+    assert "peak_fill (a fraction)" in guide and "per_call and compaction_events" in guide
+    compare = 'dokimi context trace "before.jsonl" "after.jsonl" --summary --json'
+    for parent, catalog in (((), "The loop:"), (("context",), "positional arguments:")):
+        got = _main_cli(monkeypatch, capsys, *parent, "--help", exit_code=0)
+        assert compare in got.out.split(catalog)[0]
+        assert "local, no model call" in got.out and got.err == ""
 
 
 def test_context_trace_keeps_the_existing_detail_modes(monkeypatch, capsys, tmp_path):

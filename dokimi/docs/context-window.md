@@ -17,6 +17,21 @@ what start-up loaded before the agent did anything, how fast the history grew,
 whether the harness compacted it, and which tool results took the room. It
 reads a trace file and calls no model.
 
+## Find the right command
+
+`dokimi --help` and `dokimi context --help` show a runnable comparison near
+the top. `dokimi context trace --help` maps each task to a complete command
+and the fields to read.
+
+| Task | Command | Result fields |
+|---|---|---|
+| Compare peak and total | `dokimi context trace A.jsonl B.jsonl --summary --json` | `traces[].peak_prompt_tokens`, `total_prompt_tokens`, `status` |
+| Measure window fill | `dokimi context trace A.jsonl --window 128000 --json` | `peak_prompt_tokens`, `peak_fill` |
+| Inspect calls around compaction | `dokimi context trace A.jsonl --calls --json` | `per_call`, `compaction_events` |
+
+Use the trace's window size in tokens. The resulting `peak_fill` is a fraction.
+For a mixed batch, read stdout even when the summary exits 1.
+
 ## Compare prompt tokens across traces
 
 ```bash
