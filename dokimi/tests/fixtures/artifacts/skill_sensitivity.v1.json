@@ -1,0 +1,88 @@
+{
+  "schema_version": "skill_sensitivity.v1",
+  "run_id": "demo",
+  "dokimi_version": "0.1.0",
+  "artifact": "skill:/s/perf",
+  "status": "ok",
+  "n_candidates": 2,
+  "queries_source": null,
+  "field": {
+    "include_disabled": false,
+    "include_invalid": false,
+    "keep_copies_under": null,
+    "competitors": [
+      "tbb"
+    ],
+    "left_out": [],
+    "spec_warnings": []
+  },
+  "sensitivity": {
+    "method": "sentence_ablation_over_model_choice",
+    "model": "selector-m",
+    "gold": "perf",
+    "n_candidates": 2,
+    "n_queries": 1,
+    "n_sentences": 1,
+    "repeats": 1,
+    "seed": 0,
+    "baseline": {
+      "selection_rate": 1.0,
+      "selection_rate_among_answered": 1.0,
+      "n_calls": 1,
+      "n_abstained": 0,
+      "n_failed": 0,
+      "errors": []
+    },
+    "baseline_card": "perf Profile a binary with perf record.",
+    "ci": {
+      "level": 0.95,
+      "method": "paired percentile bootstrap over queries, 2000 resamples"
+    },
+    "sentences": [
+      {
+        "index": 0,
+        "sentence": "Profile a binary with perf record.",
+        "ablated_card": "perf",
+        "selection_rate": 1.0,
+        "n_calls": 1,
+        "n_failed": 0,
+        "errors": [],
+        "n_queries": 1,
+        "n_queries_dropped": 0,
+        "baseline_rate": 1.0,
+        "ablated_rate": 1.0,
+        "delta": 0.0,
+        "ci_low": 0.0,
+        "ci_high": 0.0,
+        "significant": false,
+        "queries_worse": 0,
+        "queries_better": 0
+      }
+    ],
+    "largest": [],
+    "note": "A proxy: a model picks from the same cards with one sentence of the gold card removed. It measures a model's choice from cards, not a harness. Test the largest sentences with catalog trigger-probe on a catalog copy with the sentence removed."
+  },
+  "cost": {
+    "llm_calls": 2,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_read_tokens": 0,
+    "cache_write_tokens": 0,
+    "replayed_calls": 0,
+    "usd": 0.002,
+    "by_role": [
+      {
+        "model": "selector-m",
+        "provider": "openai",
+        "role": "selector",
+        "llm_calls": 2,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "replayed_calls": 0,
+        "usd": 0.002
+      }
+    ]
+  }
+}

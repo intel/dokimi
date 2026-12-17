@@ -25,6 +25,7 @@ from dokimi.defaults import (
     DEFAULT_ANSWER_MODEL,
     DEFAULT_ANSWER_PROVIDER,
     DEFAULT_JUDGE_PROVIDER,
+    DEFAULT_RETRIEVAL_TOP_K,
     JUDGE_MODEL_FOR_PROVIDER,
 )
 from dokimi.eval.arms_refusals import refuse_cli_arms, refuse_cli_cell, refuse_cli_cell_model, refuse_task_harness
@@ -92,7 +93,7 @@ class ArmsRunConfig:
     judge_provider: str = JUDGE_PROVIDER_DEFAULT
     judge_temperature: float | None = None
     judge_panel: str = ""
-    top_k: int = 5
+    top_k: int = DEFAULT_RETRIEVAL_TOP_K
     rerank_threshold: float = 0.3
     max_iterations: int = 6
     max_tokens: int | None = None

@@ -221,7 +221,74 @@ def problems(tag: str, project: Path = PROJECT) -> tuple[list[str], str | None]:
     pending = sorted(p.name for p in (project / "changelog.d").glob("*.md") if p.name != "README.md")
     if pending:
         found.append(f"changelog.d/ has uncollected fragments: {', '.join(pending)}")
+    recipe = project.parent / "conda-recipe" / "meta.yaml"
+    if recipe.is_file():
+        recipe_version = re.search(r"^    version: (\S+)$", recipe.read_text(encoding="utf-8"), re.MULTILINE)
+        if not recipe_version or recipe_version.group(1) != version:
+            found.append(f"conda-recipe/meta.yaml package.version is "
+                         f"{recipe_version.group(1) if recipe_version else 'missing'}, not {version}")
+    released = _last_release(version, project)
+    if notes:
+        found += _notes_problems(notes, version, released)
+    if released:
+        found += _stale_docs(released, project)
     return found, notes
+
+
+def _notes_problems(notes: str, version: str, released: str | None) -> list[str]:
+    """The notes fit a Release in some form, and the version is not below what they call for after ``released``."""
+    if str(Path(__file__).resolve().parent) not in sys.path:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import release_notes as forms   # here: release_notes imports this module
+
+    found = []
+    section = forms.parse(notes)
+    body, form = forms.fitted(section, forms.categories(), forms.changelog_link("intel/dokimi", version))
+    if form is None:
+        found.append(f"the release notes do not fit {forms.BUDGET:,} characters in any form ({len(body):,}): "
+                     "run scripts/release_notes.py body for the characters per category")
+    if released:
+        found += _bump_problems(version, released, {name: len(e) for name, e in section.categories.items()}, forms)
+    return found
+
+
+def _last_release(version: str, project: Path) -> str | None:
+    """The newest release tag before ``version``, without its ``v``; None outside git or before the first."""
+    import subprocess
+
+    # --exclude: a Release published by hand has tagged HEAD with this version; compare with the one before.
+    done = subprocess.run(["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "--exclude", f"v{version}",
+                           "HEAD"], cwd=project, capture_output=True, text=True, check=False)
+    released = done.stdout.strip().removeprefix("v")
+    return None if done.returncode or not released or released == version else released
+
+
+# Wording true only until the next release: main set against the last one, or a feature that waits for one.
+_UNTIL_RELEASED = re.compile(r"\bmain\b|until a release|not yet released|next release", re.IGNORECASE)
+
+
+def _stale_docs(released: str, project: Path) -> list[str]:
+    """Lines of the user docs that tie a change to main against ``released``: this release makes them untrue."""
+    named = re.compile(rf"(?<![\w.]){re.escape(released)}(?!\w|\.\d)")
+    docs = [project.parent / "README.md", project / "README.md", *sorted((project / "docs").rglob("*.md"))]
+    found = []
+    for path in docs:
+        if not path.is_file() or path.name == "releasing.md":
+            continue
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if (named.search(line) and _UNTIL_RELEASED.search(line)) or "source checkout of main" in line:
+                found.append(f"{path.relative_to(project.parent)}:{number} sets main against v{released}, "
+                             "which this release makes untrue: say which release has the change (docs/releasing.md)")
+    return found
+
+
+def _bump_problems(version: str, released: str, counts: dict[str, int], forms) -> list[str]:
+    """A version below what the notes call for (a Changed entry in a patch release) is a problem; above it is a choice."""
+    expected = forms.next_version(released, counts)
+    if expected and tuple(map(int, version.split("."))) < tuple(map(int, expected.split("."))):
+        return [f"v{version} is below what the notes call for after v{released}: {expected} "
+                f"(docs/releasing.md, Version numbers)"]
+    return []
 
 
 def main(argv: list[str] | None = None) -> int:

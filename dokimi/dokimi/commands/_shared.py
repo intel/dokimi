@@ -22,6 +22,7 @@ from dokimi.commands._output import save_artifact_or_exit
 from dokimi.defaults import (
     DEFAULT_JUDGE_MODEL,
     DEFAULT_JUDGE_PROVIDER,
+    DEFAULT_RETRIEVAL_TOP_K,
 )
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.repos.l0.config import new_failures
@@ -110,6 +111,25 @@ def _print_notes(payload: dict) -> None:
             print(f"  {note}")
 
 
+SHOWN_CHANGED = 20  # the changed claims the text report lines and the summary's findings give; the report has them all
+
+
+def _baseline_lines(base: dict | None) -> list[str]:
+    """The text of the ``baseline`` block: the fail counts, then the claims added, gone and changed (when the block has them)
+    and one line per changed claim, the first ``SHOWN_CHANGED`` and ``... and N more``; the added and gone ones are in the report only."""
+    if not base:
+        return []
+    line = f"  baseline {base['source']}: {base['new']} new fail, {base['known']} known, {base['fixed']} fixed"
+    if "n_added" not in base:
+        return [line]
+    by = ", ".join(f"{pair}: {n}" for pair, n in (base.get("changed_by") or {}).items())
+    line += f"; {base['n_added']} added, {base['n_gone']} gone, {base.get('n_changed', 0)} changed" + (f" ({by})" if by else "")
+    changed = base.get("changed") or []
+    lines = [f"    {c['file']}:{c['line']} {c['kind']} {str(c['claim'])[:90]} {c['old']} -> {c['new']}" for c in changed[:SHOWN_CHANGED]]
+    more = [f"    ... and {len(changed) - SHOWN_CHANGED} more (the report has them all)"] if len(changed) > SHOWN_CHANGED else []
+    return [line] + lines + more
+
+
 def _scanned_files_text(payload: dict) -> str:
     """``1 guidance file and 2 also_scan docs``: the files a scan read, split as ``eval check`` counts guidance.
     A report written before ``also_scan_files`` counts every file as guidance."""
@@ -145,9 +165,8 @@ def print_scan_text(manifest, payload: dict, written: list[str]) -> None:
         r = payload["by_source"]["repository"]
         print(f"  repository static: {r['total']} claims, {r['fail']} fail; "
               f"{static_info['superseded']} framework claims replaced")
-    base = payload.get("baseline")
-    if base:
-        print(f"  baseline {base['source']}: {base['new']} new fail, {base['known']} known, {base['fixed']} fixed")
+    for line in _baseline_lines(payload.get("baseline")):
+        print(line)
     for claim in payload["claims"]:
         if claim["status"].split("_", 1)[0] == "fail":
             mark = "known" if claim.get("baselined") else "FAIL"
@@ -310,3 +329,14 @@ def load_runtime_config() -> dict:
         if config.get(key) is not None and not isinstance(config[key], dict):
             raise InputError(f"'{key}' in {config_path} must be a mapping")
     return config
+
+
+def resolve_top_k(flag: int | None) -> int:
+    """The docs a command asks the doc source for: ``--top-k``, else the config's ``retrieval.top_k``, else
+    ``DEFAULT_RETRIEVAL_TOP_K``. Every command that takes ``--top-k`` resolves it here (#1969)."""
+    if flag is not None:
+        return flag
+    value = (load_runtime_config().get("retrieval") or {}).get("top_k", DEFAULT_RETRIEVAL_TOP_K)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise InputError(f"retrieval.top_k in the config must be a positive integer, got {value!r}")
+    return value
