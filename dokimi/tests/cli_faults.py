@@ -133,6 +133,7 @@ ROLES: dict[tuple[str, str], str] = {
     ("catalog check", "--upstream"): "dir-reader",
     ("catalog provenance", "--upstream"): "dir-reader",
     ("memory ground", "--repo"): "dir-reader",
+    ("skill drift", "--skill"): "dir-reader",
     ("tasks regrade", "--task"): "dir-reader",
     ("content novelty analyze", "--artifact"): "file-reader",
     ("content novelty atoms", "--artifact"): "file-reader",
@@ -227,6 +228,7 @@ _CELLS = '{"cells":[{"name":"c","model":"m","provider":"openai","harness":"agent
 # Appended after the table above, so that no line of it moves (#1976). A key given again here replaces the one above:
 # the `{}`-free file of `memory diff --protect` and `report generate --questions` differs from an empty list.
 GOOD_CONTENT.update({
+    ("skill drift", "spec"): _artifact("skill_drift_spec.v1.json").replace('"install-1.txt"', '"skill/install-1.txt"'),
     ("arms matrix-run", "--questions"): _QUESTIONS,
     ("arms matrix-run", "--matrix-cells"): _CELLS,
     ("arms run", "--questions"): _QUESTIONS,
@@ -301,6 +303,10 @@ GOOD_TREE.update({
     ("catalog check", "--root"): _SKILL,
     ("catalog novelty", "root"): _SKILL,
     ("skill propose", "skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
+    ("skill drift", "--skill"): {
+        "SKILL.md": "Use the example/server image.\n",
+        "install-1.txt": "Pull example/server.\n",
+    },
     ("skill routing", "artifact"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("skill sensitivity", "artifact"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("repo security", "batch"): {"c/result.json": '{"task":"t","arm":"guidance:none","model":"m"}'},
