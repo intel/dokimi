@@ -46,7 +46,8 @@ def test_generate_reads_commit_and_validates_drafts(tmp_path, monkeypatch, capsy
     def invoke(prompt, **_):
         assert 'CPU clustering example' in prompt
         assert 'Uncommitted change' not in prompt
-        return SimpleNamespace(content=json.dumps(drafts), usage=UsageRecord(cost_usd=0.013))
+        response = f'Here are the drafts.\n```json\n{json.dumps(drafts)}\n```'
+        return SimpleNamespace(content=response, usage=UsageRecord(cost_usd=0.013))
 
     monkeypatch.setattr(command, 'get_llm', lambda *args: SimpleNamespace(invoke=invoke))
     output = tmp_path / 'scenarios.json'
@@ -210,6 +211,14 @@ def test_run_compares_recall_and_search_and_saves_partial_results(tmp_path, monk
 def test_recommendation_parser_rejects_invalid_replies(raw):
     with pytest.raises(ValueError):
         visibility._parse_recommendations(raw)
+
+
+@pytest.mark.parametrize(('raw', 'expected'), [
+    ('Here you go:\n```json\n[]\n```', []),
+    ('[{"name": "Tool", "rationale": "CPU"}]', [{'name': 'Tool', 'rationale': 'CPU', 'sources': []}]),
+])
+def test_recommendations_allow_leading_text_and_unspecified_sources(raw, expected):
+    assert visibility._parse_recommendations(raw) == expected
 
 
 def test_discovery_does_not_count_a_local_credential_failure(tmp_path, monkeypatch, capsys):

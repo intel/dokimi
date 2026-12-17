@@ -20,6 +20,7 @@ from urllib.parse import unquote, urlsplit
 from dokimi import process
 from dokimi.digest_entries import listed_entries
 from dokimi.llm import ChatModel
+from dokimi.llm_json import extract_json_array
 from dokimi.repos.code_index.symbols import is_local
 
 if TYPE_CHECKING:
@@ -254,9 +255,8 @@ def _alias_pattern(aliases: list[str]) -> re.Pattern[str]:
 
 
 def parse_scenarios(raw: str, aliases: list[str], paths: set[str], count: int) -> list[Any]:
-    raw = re.sub(r'^```(?:json)?\s*\n(.*?)\n```$', r'\1', raw.strip(), flags=re.DOTALL)
-    scenarios = json.loads(raw)
-    if not isinstance(scenarios, list) or len(scenarios) != count:
+    scenarios = extract_json_array(raw)
+    if len(scenarios) != count:
         raise ValueError(f'Expected exactly {count} scenarios')
     seen = set()
     brand = _alias_pattern(aliases)
@@ -350,17 +350,17 @@ def _answer_prompt(question: str, candidates: list[dict[str, str]] | None) -> st
 
 
 def _parse_recommendations(raw: str) -> list[dict[str, Any]]:
-    cleaned = re.sub(r'^```(?:json)?\s*\n(.*?)\n```$', r'\1', raw.strip(), flags=re.DOTALL)
-    items = json.loads(cleaned)
-    if not isinstance(items, list) or len(items) > 3:
+    items = extract_json_array(raw)
+    if len(items) > 3:
         raise ValueError('Expected a list of up to three recommendations')
     for item in items:
-        if not isinstance(item, dict) or item.keys() != {'name', 'rationale', 'sources'}:
-            raise ValueError('Recommendation must contain name, rationale and sources')
+        if not isinstance(item, dict) or item.keys() - {'sources'} != {'name', 'rationale'}:
+            raise ValueError('Recommendation must contain name and rationale, with optional sources')
         if not all(isinstance(item[key], str) and item[key].strip() for key in ('name', 'rationale')):
             raise ValueError('Recommendation name and rationale must be nonempty strings')
-        if not isinstance(item['sources'], list) or not all(
-            isinstance(url, str) and re.match(r'^https?://[^\s]+$', url) for url in item['sources']
+        sources = item.setdefault('sources', [])
+        if not isinstance(sources, list) or not all(
+            isinstance(url, str) and re.match(r'^https?://[^\s]+$', url) for url in sources
         ):
             raise ValueError('Recommendation sources must be HTTP URLs')
     return items
