@@ -265,7 +265,8 @@ def _scope_issues(tokens: list[Token]) -> Iterator[str]:
             label, _, value = _plain(token.content).partition(":")
             fields[label.strip().casefold()] = value
     for field in _SCOPE_FIELDS:
-        if not _filled(fields.get(field.casefold())):
+        value = fields.get(field.casefold(), "").strip()
+        if not _filled(value) or (field == "Owner-confirmed scope and date" and re.search(r"\b(?:TBD|TBA)[.!?]?$", value, re.I)):
             yield f"Scope and confirmation: fill in '{field}'"
 
 
@@ -295,7 +296,7 @@ def _table_body(tokens: Iterator[Token]) -> Iterator[tuple[int, list[str]]]:
         if token.type == "tr_open" and token.map is not None:
             line, row = token.map[0] + 1, []
         if token.type == "inline":
-            row.append(token.content.strip().strip("`"))
+            row.append(_plain(token.content))
         if token.type == "tr_close" and any(row):
             yield line, row
 
