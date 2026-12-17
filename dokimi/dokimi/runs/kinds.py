@@ -126,6 +126,8 @@ FIELDS: dict[str, KindFields] = {
     "baseline_manifest": KindFields(subject=("baselines[].product",), counts=("baselines",)),
     "memory_event": KindFields(counts=("scope", "fallback_reasons")),
     "memory_probe": KindFields(model=("model",), counts=("trials",)),
+    "memory_snapshot": KindFields(),
+    "memory_dream": KindFields(model=("model",), counts=("operations",)),
     "opportunities": KindFields(subject=("items[].target",), counts=("inputs", "items")),
     "ai_ready_scorecard": KindFields(subject=("component", "product"), time=("observed_at",), counts=("actions", "fixes")),
     "findings": KindFields(subject=("component", "product"), counts=("findings",)),

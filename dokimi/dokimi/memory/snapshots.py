@@ -48,7 +48,7 @@ class Brief(TypedDict):
     payload_bytes: int
 
 
-def _entry_stat(path: Path) -> os.stat_result:
+def entry_stat(path: Path) -> os.stat_result:
     info = path.lstat()
     if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         raise InputError(f"{path}: symbolic links and reparse points are not allowed in a snapshot")
@@ -56,7 +56,7 @@ def _entry_stat(path: Path) -> os.stat_result:
 
 
 def _reject_link(path: Path) -> bool:
-    _entry_stat(path)
+    entry_stat(path)
     return False
 
 
@@ -66,19 +66,19 @@ def read_snapshot(directory: str) -> dict[str, bytes]:
         raise InputError('snapshot "": no directory given')
     root = Path(directory)
     try:
-        if not stat.S_ISDIR(_entry_stat(root).st_mode):
+        if not stat.S_ISDIR(entry_stat(root).st_mode):
             raise InputError(f"{root}: not a directory")
         return {
             path.relative_to(root).as_posix(): data
             for path in sorted(listed_entries(root, drop=_reject_link))
-            if path.suffix.lower() == ".md" and (data := _read_note(path)) is not None
+            if path.name.lower().endswith(".md") and (data := _read_note(path)) is not None
         }
     except OSError as exc:
         raise InputError(f"cannot read snapshot {root}: {exc}") from exc
 
 
 def _read_note(path: Path) -> bytes | None:
-    mode = _entry_stat(path).st_mode
+    mode = entry_stat(path).st_mode
     if stat.S_ISDIR(mode):
         return None
     if not stat.S_ISREG(mode):
