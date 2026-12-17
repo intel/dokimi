@@ -473,7 +473,7 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     print(f"# budget {whole} for the whole run{per}", file=sys.stderr)
     # Exit 2 before the first paid call and before any directory is made (docs/quickstart.md, "Exit codes"); --resume replaces the rows file.
     check_output_dir(out_dir, label="--out-dir")
-    check_artifact_output(str(jsonl), label="--jsonl", keep_parents=False)
+    check_artifact_output(str(jsonl), label="--jsonl", keep_parents=False, atomic_only=args.resume)
     out_dir.mkdir(parents=True, exist_ok=True)
     jsonl.parent.mkdir(parents=True, exist_ok=True)  # the check above removed the directories it made; _Sink opens the file without making them
     new_rows = _sweep_rows(todo, args=args, run_cap=run_cap, kept=kept, others=others, total=len(items),

@@ -393,6 +393,24 @@ def test_catalog_novelty_refuses_an_unwritable_jsonl_before_it_makes_the_out_dir
     assert not (tmp_path / "out").exists()
 
 
+@needs_modes
+def test_catalog_novelty_refuses_a_resumed_jsonl_in_an_unwritable_directory_before_it_makes_the_out_dir(monkeypatch, tmp_path):
+    """#2061: a resumed run rewrites the rows through `rows.jsonl.part` beside them, so a writable rows file in a read-only directory is refused."""
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    (reports / "rows.jsonl").write_text("", encoding="utf-8")
+    reports.chmod(0o500)
+    try:
+        outcome, calls = run_cli(monkeypatch, tmp_path, *catalog_novelty(
+            tmp_path, "--out-dir", str(tmp_path / "out"), "--jsonl", str(reports / "rows.jsonl"), "--resume"))
+    finally:
+        reports.chmod(0o700)
+    refused(outcome)
+    assert calls == 0
+    assert not (tmp_path / "out").exists()
+    assert sorted(p.name for p in reports.iterdir()) == ["rows.jsonl"]
+
+
 def test_catalog_novelty_makes_the_missing_directory_of_a_jsonl_it_checked(monkeypatch, tmp_path):
     """#2061: `--jsonl` and `--summary-out` in one missing directory: the checks leave none, so the sweep makes it before it opens the rows."""
     outcome, calls = run_cli(monkeypatch, tmp_path, *catalog_novelty(
