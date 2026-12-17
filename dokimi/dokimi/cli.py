@@ -53,6 +53,7 @@ from dokimi.exit_codes import EXIT_INFRA, EXIT_USAGE
 from dokimi.judge_rule import (
     JudgeIsAnswerer,
     apply_default_judge,
+    default_judge_conflict,
     follow_answerer_cli,
     infer_judge_provider,
     refuse_judge_model,
@@ -354,7 +355,7 @@ def _fill_default_judge(parser: argparse.ArgumentParser, args: argparse.Namespac
         apply_default_judge(args, matrix=bool(matrix), named=args.judge_provider_named)
     except ValueError as e:
         if isinstance(e, JudgeIsAnswerer) and not separate_flags:
-            parser.error(f"the default judge is the model under measurement ({args.model}); "
+            parser.error(f"{default_judge_conflict(args.model)}; "
                          "pass --judge PROVIDER/MODEL to choose another model")
         parser.error(str(e))
 

@@ -48,6 +48,13 @@ def _claude_cli_judge(answerer: str | None, provider: str) -> tuple[str, str]:
                      "pass --judge-model as well")
 
 
+def default_judge_conflict(answerer: str | None, judge: str = DEFAULT_JUDGE_MODEL) -> str:
+    """Describe the model or vendor conflict that prevents an implicit judge."""
+    if answerer is not None and same_model(answerer, judge):
+        return f"the default judge is the model under measurement ({answerer})"
+    return f"the default judge is of the answerer's family ({vendor_of(answerer)})"
+
+
 def _default_pair(answerer: str | None, provider: str | None) -> tuple[str, str]:
     pairs = ((DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER), (DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER))
     candidates = [(m, p) for m, p in pairs if not answerers_family(answerer, m)]
@@ -64,8 +71,8 @@ def _default_pair(answerer: str | None, provider: str | None) -> tuple[str, str]
         if runs_there(m, p):
             return m, provider
     if any(runs_there(m, p) for m, p in pairs):
-        raise JudgeIsAnswerer(f"--judge-provider {provider}: the default judge there is the model under "
-                              f"measurement ({answerer}) or of its family; pass --judge-model as well")
+        raise JudgeIsAnswerer(f"--judge-provider {provider}: {default_judge_conflict(answerer)}; "
+                              "pass --judge-model as well")
     raise ValueError(f"--judge-provider {provider} has no default judge model; pass --judge-model")
 
 

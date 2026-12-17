@@ -32,7 +32,7 @@ from dokimi.eval.arms_refusals import refuse_cli_arms, refuse_cli_cell, refuse_c
 from dokimi.eval.cells import HARNESS_ARMS_RUNNER, MatrixCellDescriptor
 from dokimi.eval.judge_context import JUDGE_CONTEXT_ARM
 from dokimi.eval.question_text import EmptyQuestionError
-from dokimi.judge_rule import JudgeIsAnswerer, answerers_family, default_judge
+from dokimi.judge_rule import JudgeIsAnswerer, answerers_family, default_judge, default_judge_conflict
 from dokimi.llm_cli import backend as cli_backend, check_signed_in as check_clis_signed_in
 from dokimi.files import InputError
 from dokimi.model_names import check_bedrock_model, direct_model_provider, warn_judge_independence
@@ -147,8 +147,8 @@ def refuse_deferred_self_judge(config: ArmsRunConfig) -> None:
     # A matrix cell is warned, not refused: one judge serves every cell, as on the CLI (the changelog says so).
     if (config.judge and config.matrix_cell is None and isinstance(config.judge_model, DeferredJudge)
             and answerers_family(config.model, config.judge_model)):
-        raise JudgeIsAnswerer(f"--judge-provider {config.judge_provider}: the default judge there is the model under "
-                              f"measurement ({config.model}); pass --judge-model as well")
+        conflict = default_judge_conflict(config.model, config.judge_model)
+        raise JudgeIsAnswerer(f"--judge-provider {config.judge_provider}: {conflict}; pass --judge-model as well")
 
 
 class LibraryIdError(ValueError):

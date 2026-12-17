@@ -91,17 +91,17 @@ def test_a_provider_alone_whose_default_judge_is_the_answerer_exits(capsys):
     with pytest.raises(SystemExit) as exc:
         parse_args([*COMMANDS["arms run"], "--model", "openai/gpt-6.2-sol", "--judge", "--judge-provider", "openai"])
     assert exc.value.code == 2
-    assert "the default judge there is the model under measurement" in capsys.readouterr().err
+    assert "the default judge is the model under measurement (gpt-6.2-sol)" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("command", ["evaluate", "benchmark run"])
 def test_default_self_judge_refusal_names_the_qualified_option(command, capsys):
-    argv = [*COMMANDS[command], "--model", f"anthropic/{DEFAULT_JUDGE_MODEL}"]
+    argv = [*COMMANDS[command], "--model", "openai/gpt-6.1-sol"]
     with pytest.raises(SystemExit) as exc:
         parse_args(argv)
     assert exc.value.code == 2
     message = capsys.readouterr().err
-    assert "the default judge is the model under measurement" in message
+    assert "the default judge is of the answerer's family (openai)" in message
     assert "pass --judge PROVIDER/MODEL" in message
     assert "--judge-model" not in message
     args = parse_args([*argv, "--judge", "anthropic/claude-sonnet-5-5"])
@@ -124,7 +124,7 @@ def test_a_library_judge_left_out_is_the_provider_default_and_is_refused_only_at
     assert cell.judge_model == "gpt-6.2-sol"
     # An openai answerer of the default judge's family: refused at run start, not at construction.
     family = ArmsRunConfig(product="demo", model="gpt-6.1-sol", provider="openai", judge=True, judge_provider="openai")
-    with pytest.raises(ValueError, match="pass --judge-model as well"):
+    with pytest.raises(JudgeIsAnswerer, match=r"answerer's family \(openai\); pass --judge-model as well"):
         refuse_deferred_self_judge(family)
 
 
