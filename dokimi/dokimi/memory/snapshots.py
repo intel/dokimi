@@ -116,12 +116,12 @@ def read_event(path: str, after: dict[str, bytes]) -> Event:
         except UnicodeEncodeError as exc:
             raise InputError(f"--event {path} note: expected UTF-8 text") from exc
         event["note"] = note
-    if "scope" in value:
-        scope = value["scope"]
-        event["scope"] = None if scope is None else _paths(scope, f"--event {path} scope", after)
     version = value.get("schema_version")
     if isinstance(version, str) and version.startswith("memory_event."):
         _verify_generated_event(path, value, after, event)
+    if "scope" in value and "scope" not in event:
+        scope = value["scope"]
+        event["scope"] = None if scope is None else _paths(scope, f"--event {path} scope", after)
     return event
 
 
@@ -135,7 +135,8 @@ def _verify_generated_event(path: str, value: dict, after: dict[str, bytes], eve
     if value["target_digest"] != snapshot_digest(after):
         event["scope"] = None
         event["scope_reason"] = "generated event targets a different snapshot"
-    elif event.get("scope") is None:
+    elif value["scope"] is None:
+        event["scope"] = None
         event["scope_reason"] = "generated event scope is unknown: " + ", ".join(value["fallback_reasons"])
 
 

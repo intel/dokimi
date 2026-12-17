@@ -4,6 +4,7 @@
 """The session-to-event-to-brief workflow from docs/memory.md."""
 
 import json
+import os
 
 import pytest
 
@@ -298,3 +299,17 @@ def test_wikilinks_resolve_unique_frontmatter_names(snapshots, tmp_path):
     data = _cli("event", *snapshots, log)
     assert data["scope"] is not None
     assert data["paths"]["extra.md"] == ["note_link"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="literal POSIX filename")
+def test_drift_of_literal_backslash_note_falls_back(snapshots, tmp_path):
+    _, after = snapshots
+    note = after / r"literal\backslash.md"
+    note.write_text("A note", encoding="utf-8")
+    log = _log(tmp_path / "session.jsonl", _read(note), _result())
+    event = _cli("event", *snapshots, log)
+    assert note.name in event["scope"]
+    note.rename(after / "renamed.md")
+    brief = _brief(tmp_path, snapshots, event)
+    assert brief["mode"] == "full"
+    assert brief["reason"] == "generated event targets a different snapshot"
