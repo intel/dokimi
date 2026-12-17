@@ -103,3 +103,16 @@ def test_a_bare_novelty_judge_infers_its_vendor_only_on_direct_routes(flags, pro
     args = parse_args(["content", "novelty", "analyze", "--artifact", "x.md", "--judge-model", "gpt-4o", *flags])
     models = role_models(args)
     assert models["judge"] == models["extractor"] == ("gpt-4o", provider)
+
+
+@pytest.mark.parametrize(("flags", "provider"), [
+    ([], "anthropic"),
+    (["--escalate-provider", "openai"], "openai"),
+    (["--judge", "openrouter/openai/gpt-4o"], "openrouter"),
+])
+def test_a_bare_escalation_judge_infers_its_vendor_only_on_direct_routes(flags, provider):
+    from dokimi.commands._shared import pairwise_judges
+
+    args = parse_args(["eval", "score", "pairwise", "--answers", "a.json",
+                       "--escalate-model", "claude-opus-5-5", *flags])
+    assert pairwise_judges(args)[1] == ("claude-opus-5-5", provider)

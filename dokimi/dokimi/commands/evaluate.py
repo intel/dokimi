@@ -611,7 +611,8 @@ def register(sub, positive_int):
     validity_p.add_argument("--escalate-model", default=None, dest="escalate_model",
                             help="With --mode pairwise: re-ask pairs the judge answered inconsistently across the two orders with this model")
     validity_p.add_argument("--escalate-provider", default=None, dest="escalate_provider", choices=JUDGE_PROVIDERS,
-                            help="Provider for --escalate-model (defaults to the provider from --judge)")
+                            help="Provider for --escalate-model. A bare Claude or GPT ID can select its direct API; "
+                                 "other models use the provider from --judge")
     validity_p.add_argument("--escalate-ties", action="store_true", dest="escalate_ties",
                             help="Also escalate pairs called TIE in both orders (default: only order-inconsistent)")
     validity_p.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY,
