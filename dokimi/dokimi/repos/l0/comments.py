@@ -10,7 +10,8 @@ import re
 # A `#define` or `#include` line is code in these, and `//` and `/* */` are their comments.
 C_FAMILY = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".cu", ".cuh", ".ipp", ".tpp", ".inl", ".cl",
             ".java", ".js", ".ts", ".go", ".rs", ".kt", ".swift", ".css")
-_C_COMMENT = re.compile(r"^[ \t]*//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)", re.M)  # an unclosed block runs to the end
+# An unclosed block runs to the end. The last alternative takes a trailing `//` to its line's end as code, so a `/*` in it opens no block.
+_C_COMMENT = re.compile(r"^[ \t]*//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|(?P<trailing>//[^\n]*)", re.M)
 _HASH_COMMENT = re.compile(r"^[ \t]*#[^\n]*", re.M)
 
 
@@ -22,9 +23,15 @@ def split(path: str, text: str) -> tuple[str, list[tuple[int, str]]]:
     comment after code on its line (``x = 1  # name``) is code."""
     pattern = _C_COMMENT if path.lower().endswith(C_FAMILY) else _HASH_COMMENT
     found: list[tuple[int, str]] = []
-    line, at = 1, 0
+    kept: list[str] = []
+    line, at, end = 1, 0, 0
     for m in pattern.finditer(text):
+        if m.lastgroup == "trailing":
+            continue
         line += text.count("\n", at, m.start())
         at = m.start()
         found.extend((line + k, part) for k, part in enumerate(m.group().split("\n")))
-    return (pattern.sub(" ", text) if found else text), found
+        kept.append(text[end:m.start()])
+        end = m.end()
+    kept.append(text[end:])
+    return " ".join(kept), found

@@ -2579,7 +2579,7 @@ the repository cannot fix:
   (`.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hpp`, `.hh`, `.hxx`, `.cu`, `.cuh`, `.ipp`, `.tpp`, `.inl`, `.cl`, `.java`, `.js`, `.ts`, `.go`, `.rs`,
   `.kt`, `.swift`, `.css`) a line whose first non-blank characters are `//` and the text of a `/* */` block (an unclosed
   one runs to the end of the file), and `#` starts no comment (`#define`, `#include` are code); in any other file a line
-  whose first non-blank character is `#`. A comment after code on its line (`x = 1  # name`) counts as code. The
+  whose first non-blank character is `#`. A comment after code on its line (`x = 1  # name`) counts as code, and so does a `//` after code in a C-family file, with a `/*` in it opening no block. The
   claim stays in the `ok` class: `counts`, `by_file`, `by_kind`, `by_source` and `summary.claims` add `comment`, how
   many of the `ok` claims are `ok_comment` (absent when none is), and the console line reads
   `ok 5 (1 only in a comment)`. An `[[ignore]]` entry that matches an `ok_comment` claim counts a hit, is needed (never
@@ -2592,7 +2592,7 @@ the repository cannot fix:
   declares, the claim is `unresolved`, its `why` ending ``; `sycl` is no namespace the tracked C/C++ files declare, so it
   is likely a name of another library``, under either `identifiers` setting. A declaration is `namespace a {`,
   `inline namespace a {`, `namespace a::b {` (its first segment `a`) or an alias `namespace a = ...;`; `using namespace a;`
-  declares nothing. A name whose last segment is found stays `ok`, and one whose first segment is a namespace of the tree
+  declares nothing, and neither does a string, raw string or character literal that spells one. A name whose last segment is found stays `ok`, and one whose first segment is a namespace of the tree
   keeps the check of a bare name (`toy::keep_alvie` fails with `identifiers = "fail"` when the tree declares
   `namespace toy`). So a typo in the first segment (`dptcl::utils::keep`) is `unresolved`, not `fail`, and in a tree with
   no C or C++ file every such name not found is `unresolved`. No setting settles it; an `[[ignore]]` entry does.

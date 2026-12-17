@@ -15,7 +15,9 @@ from typing import Any
 
 import pytest
 
+from dokimi.artifacts import SCHEMA_VERSIONS
 from dokimi.repos.l0.comments import split
+from dokimi.repos.l0.own_files import corpus_words
 from repo_eval_fixture import cli_parser
 
 MANIFEST = ".github/dokimi/repo.yaml"
@@ -89,13 +91,16 @@ def test_an_entry_does_not_touch_a_name_the_code_has(tmp_path, capsys):
     ("src/a.cpp", "int x; /* unclosed\n sibling_pkg\n", "ok_comment"),
     ("src/a.cpp", "/* a */ int sibling_pkg; /* b */\n", "ok"),
     ("src/a.cpp", "int x; // sibling_pkg\n", "ok"),
+    ("src/a.cpp", "int x; // /*\nint sibling_pkg;\n", "ok"),
+    ("src/a.cpp", "int x; /* a */ // /*\nint sibling_pkg;\n", "ok"),
     ("src/a.java", "// sibling_pkg\n", "ok_comment"),
     ("conf.yml", "  # sibling_pkg\nkey: 1\n", "ok_comment"),
     ("CMakeLists.txt", "# sibling_pkg\n", "ok_comment"),
     ("run.sh", "cp build/* out\nsibling_pkg --run\n", "ok"),
     ("run.sh", "x=1  # sibling_pkg\n", "ok"),
     ("run.sh", "// sibling_pkg\n", "ok"),
-], ids=["define", "include", "include-inl", "line", "block", "unclosed-block", "between-blocks", "trailing-slashes", "java",
+], ids=["define", "include", "include-inl", "line", "block", "unclosed-block", "between-blocks", "trailing-slashes", "trailing-block-marker",
+        "block-then-trailing-block-marker", "java",
         "yaml", "cmake", "shell-glob", "trailing-hash", "slashes-in-shell"])
 def test_a_comment_is_read_by_the_file_suffix(tmp_path, capsys, path, text, status):
     _, doc = _scan(capsys, tmp_path, {path: text, ".dokimi/scan.toml": FAIL}, "--json")
@@ -122,6 +127,16 @@ def test_a_c_family_file_has_slash_comments_and_no_hash_comments(suffix):
     text = "int a;\n#define B 1\n  // c\nint d; /* e\nf */ int g;\n"
     assert split("src/x" + suffix, text) == ("int a;\n#define B 1\n \nint d;   int g;\n", [(3, "  // c"), (4, "/* e"),
                                                                                        (5, "f */")])
+
+
+def test_a_trailing_slash_comment_keeps_its_block_marker_out_of_the_blanking():
+    assert split("a.cpp", "int x; // /*\nint y; /* c */\n") == ("int x; // /*\nint y;  \n", [(2, "/* c */")])
+
+
+def test_a_scan_report_in_the_tree_gives_no_word_and_no_namespace():
+    report = json.dumps({"schema_version": SCHEMA_VERSIONS["repo_readiness"], "claim": "report_only_word"})
+    words = corpus_words([("report.json", report), ("a.cpp", "int a;\n")])
+    assert "report_only_word" not in words.every and "a" in words.every
 
 
 @pytest.mark.parametrize("path", ["ci.yml", "x.py", "run.sh", "CMakeLists.txt", "meson.build", "Makefile", "a.toml"])

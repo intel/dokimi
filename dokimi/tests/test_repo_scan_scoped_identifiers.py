@@ -71,6 +71,12 @@ def test_a_name_of_another_library_whose_last_segment_the_tree_has_stays_ok(tmp_
     assert [s for _, _, s, _ in _claims(data)] == ["ok"]
 
 
+def test_a_plain_name_the_tree_lacks_fails(tmp_path, capsys):
+    code, data = _scan(capsys, tmp_path, {".github/dokimi/scan.toml": FAIL, "AGENTS.md": "- Call `keep_alvie_now`.\n"})
+    assert [(s, w) for _, _, s, w in _claims(data)] == [("fail", "`keep_alvie_now` not found in tracked non-doc files")]
+    assert code == 1
+
+
 def test_an_ignore_entry_settles_a_name_of_another_library(tmp_path, capsys):
     toml = FAIL + '[[ignore]]\nkind = "identifier"\npattern = "sycl::*"\nreason = "SYCL"\n'
     code, data = _scan(capsys, tmp_path, {".github/dokimi/scan.toml": toml, "AGENTS.md": "- Not a `sycl::host_task`.\n"})
@@ -87,7 +93,14 @@ def test_an_ignore_entry_settles_a_name_of_another_library(tmp_path, capsys):
     ("src/a.cpp", "using namespace sycl;\n", "unresolved"),
     ("src/a.cpp", "// namespace sycl {\n", "unresolved"),
     ("src/a.py", "namespace sycl {\n", "unresolved"),
-], ids=["inline", "nested", "alias", "inl-split-lines", "using", "in-a-comment", "not-cxx"])
+    ("src/a.cpp", 'const char *e = "namespace sycl {";\n', "unresolved"),
+    ("src/a.cpp", 'const char *e = R"(namespace sycl {)";\n', "unresolved"),
+    ("src/a.cpp", 'const char *e = R"x(\nnamespace sycl {\n)x";\n', "unresolved"),
+    ("src/a.cpp", "char q = '\"'; const char *e = \"namespace sycl {\";\n", "unresolved"),
+    ("src/a.cpp", 'const char *e = "a\\"b"; namespace sycl {\n}\n', "fail"),
+    ("src/a.cpp", 'const char *e = R"(a)"; namespace sycl {\n}\n', "fail"),
+], ids=["inline", "nested", "alias", "inl-split-lines", "using", "in-a-comment", "not-cxx", "string", "raw-string",
+        "raw-string-delimited", "char-quote-then-string", "declaration-after-escaped-quote", "declaration-after-raw-string"])
 def test_what_declares_a_namespace_of_the_tree(tmp_path, capsys, path, decl, status):
     _, data = _scan(capsys, tmp_path, {".github/dokimi/scan.toml": FAIL, path: decl,
                                        "AGENTS.md": "- Not a `sycl::host_task`.\n"})
@@ -97,7 +110,9 @@ def test_what_declares_a_namespace_of_the_tree(tmp_path, capsys, path, decl, sta
 @pytest.mark.parametrize("shape", [
     lambda k: "namespace " + "a::" * k + "a",  # a long nested name with no `{`
     lambda k: "namespace a " * k,
-], ids=["nested-no-brace", "repeated"])
+    lambda k: 'R"(' * k,  # raw strings that never close
+    lambda k: '"a\\' * k,  # quotes that never close
+], ids=["nested-no-brace", "repeated", "unclosed-raw", "unclosed-quote"])
 def test_the_namespace_read_is_linear(shape: Callable[[int], str]) -> None:
     ratio, found = growth(lambda k: partial(declared, "a.hpp", shape(k)), 375)
     assert found == []
