@@ -11,11 +11,6 @@ arms plugin-delta | --baseline | str->int plugin_set_id | the plugin_delta.v1 re
 arms plugin-delta | --plugin-json | str->int plugin_set | the plugin_delta.v1 result is built with a number where the schema wants a string or null, rejected on write: exit 5
 arms plugin-delta | --plugin-json | str->int plugin_set_id | the plugin_delta.v1 result is built with a number where the schema wants a string or null, rejected on write: exit 5
 #
-# The harness has no docker, so a manifest that parses reaches the image check (the good value does too):
-eval check | --manifest | drop source | exit 1 at the docker image check, which leaves repo-check/_eval behind
-eval check | --manifest | drop entry_points | exit 1 at the docker image check, which leaves repo-check/_eval behind
-repo run | --manifest | drop source | exit 5 at the docker image check, which leaves its _eval directory behind
-repo run | --manifest | drop entry_points | exit 5 at the docker image check, which leaves its _eval directory behind
-#
-# A manifest without an image is refused after the work directory is made:
-repo run | --manifest | drop image | exit 1 "declares no image", which leaves _eval/lock behind
+# Harness rows: the harness has no docker, so the good value of repo run also exits 5 at the docker image check, and its message differs from the variant's by the image tag, so the case counts as reached:
+repo run | --manifest | drop source | harness row: exit 5 at the docker image check, as the good value does
+repo run | --manifest | drop entry_points | harness row: exit 5 at the docker image check, as the good value does

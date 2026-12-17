@@ -39,7 +39,7 @@ from tests import cli_faults as faults
 from tests.cli_faults import Case, Param, Result
 
 BASELINE = Path(__file__).parent / "data" / "cli_wrong_shape_baseline.txt"
-BASELINE_ROWS = 10
+BASELINE_ROWS = 7
 MIN_KEYED_PARAMS = 69  # parameters whose good value is a JSON object with keys to vary
 MIN_REACHED_PARAMS = 67  # of those, parameters where a variant was read (68 with the ragas extra installed)
 SWEEP_ENV = "DOKIMI_WRONG_SHAPE_SWEEP"
@@ -47,7 +47,7 @@ DEEP = 100_000
 _MARK = "\0deep\0"
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
-# A parameter whose good value already opens a connection: its variants are not held to the connection rule.
+# A parameter whose good value already opens a connection: its variants may connect to the hosts the good run does.
 GOOD_RUN_CONNECTS: dict[tuple[str, str], str] = {
     ("eval score ragas", "--answers"): "read in ragas 0.4.4's source, not run: track() posts usage analytics unless RAGAS_DO_NOT_TRACK is set",
 }
@@ -186,20 +186,31 @@ def judge(result: Result, good: Result, connections: list[str] | None = None) ->
     if not faults.reached(result, good):
         # Same answer as the good value: no verdict on the file, but a refusal's calls and leftovers beyond the good run's still fail
         refused = result.code not in (0, 5)
-        return (_side_effect(result, calls=good.calls, left=good.left) or None) if refused else None
+        return (_side_effect(result, good, calls=good.calls) or None) if refused else None
     if "Traceback (most recent call last)" in result.err or result.code == 5:
         last = [ln for ln in result.err.strip().splitlines() if ln.strip()]
         return f"exit {result.code} with a traceback ({last[-1][:90] if last else 'no message'})"
     if result.code == 0:
         return ""
-    return _side_effect(result)
+    return _side_effect(result, good)
 
 
-def _side_effect(result: Result, *, calls: int = 0, left: list[str] | None = None) -> str | None:
-    """A refusal's model call or leftover beyond ``calls`` and ``left`` (what the good run did), else ``""``."""
+def _name(result: Result) -> str:
+    """The first part of the input's path (``good`` of ``good/manifest``, ``bad``): what names it in a leftover."""
+    return next((part for part in result.path.replace("\\", "/").split("/") if part), "")
+
+
+def _side_effect(result: Result, good: Result, *, calls: int = 0) -> str:
+    """A refusal's model call beyond ``calls`` or leftover the good run did not leave too, else ``""``.
+
+    A leftover the good run left under its own input's name counts as the good run's when this run's
+    input name stands in for it (``build-context/good`` and ``build-context/bad``).
+    """
     if result.calls > calls:
         return "a model call before the refusal"
-    new = [path for path in result.left if path not in (left or [])]
+    already, mine, theirs = set(good.left), _name(result), _name(good)
+    new = [path for path in result.left
+           if path not in already and "/".join(theirs if part == mine else part for part in path.split("/")) not in already]
     if new:
         return f"exit {result.code} but leaves {new[0]} behind"
     return ""
@@ -248,23 +259,22 @@ class Survey:
     good_connections: dict[str, str] = field(default_factory=dict)
 
 
-def _run_variant(param: Param, good: Result, variant: Variant, listed: bool) -> str | None:
-    """One variant, run as the contract runs a content fault; ``listed`` lifts the connection rule."""
+def _run_variant(param: Param, good: Result, variant: Variant, good_hosts: list[str]) -> str | None:
+    """One variant, run as the contract runs a content fault; the good run's hosts are excused, any other fails."""
     with pytest.MonkeyPatch.context() as patch, _watch_connections() as seen:
         patch.setitem(faults._CONTENT, "shape", (variant.data, False))
         result = faults.run(param.command, Case(param, "shape", True))
-    return judge(result, good, None if listed else seen)
+    return judge(result, good, [host for host in seen if host not in good_hosts])
 
 
 def _survey_param(param: Param, sweep: bool, survey: Survey) -> None:
     with _watch_connections() as seen:
         good = faults.run(param.command, None, param)
     key = f"{param.command} | {param.name}"
-    listed = (param.command, param.name) in GOOD_RUN_CONNECTS
     if seen:
         survey.good_connections[key] = seen[0]
     for variant in variants(good_doc(param), sweep=sweep):
-        verdict = _run_variant(param, good, variant, listed or bool(seen))
+        verdict = _run_variant(param, good, variant, list(seen))
         survey.cases += 1
         if verdict is None:
             survey.skipped += 1
@@ -443,9 +453,18 @@ def test_a_case_answered_as_the_good_value_is_neither_a_pass_nor_a_failure():
     assert judge(same, _GOOD) is None
     assert judge(Result(2, "", f"Error: no {path}\n", 0, ["root/out"], path), _GOOD) == "exit 2 but leaves root/out behind"
     assert judge(Result(2, "", f"Error: no {path}\n", 1, [], path), _GOOD) == "a model call before the refusal"
-    busy = Result(2, "", "Error: no <path>\n", 1, ["root/out"], "good")
+    busy = Result(2, "", "Error: no <path>\n", 1, ["root/out"], path.replace("bad", "good"))
     assert judge(Result(2, "", f"Error: no {path}\n", 1, ["root/out"], path), busy) is None
     assert judge(Result(5, "", "Traceback (most recent call last):\nX: y\n", 0, [], "bad"), _GOOD) is not None
+
+
+def test_a_refusal_that_leaves_what_the_good_run_left_under_the_inputs_name_is_not_a_failure():
+    """#1621: a tree the good run leaves too (named by `good` there, `bad` here) is no leftover of the variant; another one is."""
+    good = Result(1, "", "Error: no docker\n", 0, ["root/_eval", "root/_eval/ctx/good", "root/_eval/ctx/good/manifest"], "good/manifest")
+    same = Result(1, "", "Error: no docker, still\n", 0, ["root/_eval", "root/_eval/ctx/bad"], "bad")
+    assert judge(same, good) == ""
+    more = Result(1, "", "Error: no docker, still\n", 0, ["root/_eval", "root/_eval/ctx/bad", "root/lock"], "bad")
+    assert judge(more, good) == "exit 1 but leaves root/lock behind"
 
 
 def test_a_variant_that_connects_and_is_answered_as_the_good_value_still_fails():
@@ -473,7 +492,7 @@ def test_a_variant_is_run_through_the_harness_as_a_content_fault(monkeypatch):
         return _GOOD
 
     monkeypatch.setattr(faults, "run", run)
-    _run_variant(_P, _GOOD, Variant("drop", "drop x", b'{"x": 1}'), False)
+    _run_variant(_P, _GOOD, Variant("drop", "drop x", b'{"x": 1}'), [])
     assert seen == [("shape", (b'{"x": 1}', False))] and "shape" not in faults._CONTENT
 
 
@@ -505,12 +524,27 @@ def test_a_variant_that_fails_is_a_failure_one_the_command_answers_as_the_good_v
     assert (found.cases, found.skipped, found.reached) == (3, 1, {"repo scan | --x"})
 
 
-def test_a_good_value_that_connects_is_listed_and_lifts_the_rule_from_its_variants(monkeypatch):
-    """#1621: a connection of the good value is recorded apart; a variant is not failed for the same connection."""
+def test_a_good_value_that_connects_is_listed_and_excuses_its_host_from_its_variants(monkeypatch):
+    """#1621: a connection of the good value is recorded apart; a variant is not failed for the same host."""
     _fake_runs(monkeypatch, good=_GOOD, answer=lambda _d: Result(0, "", "", 0, [], "bad"), connects="example.invalid")
     found = Survey()
     _survey_param(Param("repo scan", "--x", False, "file-reader", True, False), False, found)
     assert found.good_connections == {"repo scan | --x": "example.invalid"} and not found.failures
+
+
+def test_a_variant_that_connects_to_another_host_than_the_good_run_fails(monkeypatch):
+    """#1621: only the good run's hosts are excused: a variant that reaches a host the good run did not is failed."""
+    monkeypatch.setitem(faults.GOOD_CONTENT, ("repo scan", "--x"), '{"a": 1}')
+
+    def run(command, case, param=None):
+        with contextlib.suppress(OSError):
+            socket.getaddrinfo("good.invalid" if case is None or "a" in json.loads(faults._CONTENT[case.fault][0]) else "other.invalid", 80)
+        return _GOOD if case is None else Result(0, "", "", 0, [], "bad")
+
+    monkeypatch.setattr(faults, "run", run)
+    found = Survey()
+    _survey_param(Param("repo scan", "--x", False, "file-reader", True, False), False, found)
+    assert found.failures == {"repo scan | --x | drop a": "opens a connection to other.invalid"}
 
 
 def test_the_failures_are_held_against_the_rows_of_the_baseline():
