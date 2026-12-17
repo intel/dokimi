@@ -196,10 +196,20 @@ def load_config(tree: Any) -> ScanConfig:
 
 
 def _in_package(claim: dict[str, Any], is_file: Callable[[str], bool]) -> bool:
-    """Whether ``claim`` is a dotted name that starts at a package of the tree, at the root or inside one at the base its guidance file reads it at (#2088): no bare name; one on a root module (``app.log``) is."""
+    """Whether ``claim`` is a dotted name that starts at a package of the tree, at the root or inside one at the base its guidance file reads it at (#2088): no bare name; one on a root module (``app.log``) is.
+
+    A ``{a,b}`` brace is judged by the alternative the verdict names, else by any alternative.
+    """
     name = str(claim.get("claim"))
+    alts = dotted_names.alternatives(name) or [name]
+    why = str(claim.get("why"))
+    failing = [a for a in alts if why.startswith(f"{a}: ")] or alts
+    return any(_starts_in_package(a, str(claim.get("file", "")), is_file) for a in failing)
+
+
+def _starts_in_package(name: str, file: str, is_file: Callable[[str], bool]) -> bool:
     first = name.split(".")[0]
-    base = dotted_names.head_base(is_file, str(claim.get("file", "")), first)
+    base = dotted_names.head_base(is_file, file, first)
     return "." in name and base is not None and (base != "" or is_file(first + "/__init__.py"))
 
 

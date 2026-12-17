@@ -460,3 +460,36 @@ def test_a_first_segment_that_is_no_typo_gives_no_claim(tmp_path, capsys, span):
 @pytest.mark.parametrize("span", ["pkg.interfaces.{numpy_fft,scipy-fft}", "{pkg,nopkg}.interfaces.numpy_fft", "gone.{a,b}"])
 def test_a_brace_with_an_alternative_that_is_no_claim_gives_no_claim(tmp_path, capsys, span):
     assert _verdicts(tmp_path, capsys, ADAPTERS, f"- `{span}` is named.\n") == []
+
+
+@pytest.mark.parametrize("span", ["{pkg,other}.Widget", "{pkg, other}.Widget"], ids=["no-blank", "blank"])
+def test_a_braced_name_whose_failing_alternative_is_in_a_package_fails_under_the_default_setting(tmp_path, capsys, span):
+    """A failing alternative is classified by its own head, not by the brace text."""
+    files = {"pkg/__init__.py": WIDGET, "other/__init__.py": "", ".dokimi/scan.toml": ""}
+    code, data = _report(tmp_path, capsys, files, f"- `{span}` is the class.\n", "--fail-on", "fail")
+    assert [(c["claim"], c["status"]) for c in data["claims"] if c["kind"] == "identifier"] == [(span, "fail")]
+    assert code == 1 and data["scan_config"]["identifiers_demoted"] == 0
+
+
+def test_a_braced_name_whose_failing_alternative_is_on_a_top_level_module_is_demoted_though_another_is_in_a_package(tmp_path, capsys):
+    files = {"pkg/__init__.py": WIDGET, "ext.py": "", ".dokimi/scan.toml": ""}
+    code, data = _report(tmp_path, capsys, files, "- `{pkg,ext}.Widget` is the class.\n", "--fail-on", "fail")
+    assert [(c["claim"], c["status"]) for c in data["claims"] if c["kind"] == "identifier"] == [("{pkg,ext}.Widget", "unresolved_identifier")]
+    assert code == 0 and data["scan_config"]["identifiers_demoted"] == 1
+
+
+def test_a_namespace_package_left_with_no_code_does_not_hold_a_name_a_vendored_file_has(tmp_path, capsys):
+    """An empty tracked package scope is a scoped failure; only a package reached through a link has no scope."""
+    files = {**VENDORED, "pkg/__init__.py": "", "pkg/plugins/README.md": "Plugins go here.\n"}
+    code, claims = _scan(tmp_path, capsys, files, "- `pkg.plugins.Widget` is the class.\n", "--fail-on", "fail")
+    assert (code, _why(claims)) == (1, [
+        ("pkg.plugins.Widget", "fail", f"`Widget` {NOT_FOUND} of the package pkg/plugins/; it is in vendor/old_widget.py")])
+
+
+def test_a_manifest_inside_the_package_does_not_hold_its_name(tmp_path, capsys):
+    """The manifest is no evidence that a name exists in the code, in the scope of a package either."""
+    manifest = "pkg/repo.yaml"
+    files = {**VENDORED, "pkg/__init__.py": "", manifest: BASE[MANIFEST].replace("example/dotted-repro", "example/Widget")}
+    code, claims = _scan(tmp_path, capsys, files, "- `pkg.Widget` is the class.\n", "--manifest", str(tmp_path / "repo" / manifest), "--fail-on", "fail")
+    assert (code, _why(claims)) == (1, [
+        ("pkg.Widget", "fail", f"`Widget` {NOT_FOUND} of the package pkg/; it is in vendor/old_widget.py")])

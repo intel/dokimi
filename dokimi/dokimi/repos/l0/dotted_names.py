@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from . import braces
 from .dependencies import PYPROJECT, declared, normalize
 from .identifier_claims import call_head, identifier_verdict
-from .own_files import corpus_words
+from .own_files import corpus_words, is_own_file, lexical
 
 if TYPE_CHECKING:
     from .core import Scan
@@ -63,6 +63,11 @@ def _walk(scan: Scan, base: str, segs: list[str]) -> tuple[int, str, str | None]
     return n, where, pkg
 
 
+def alternatives(claim: str) -> list[str]:
+    """The names a ``{a, b}`` brace in ``claim`` spells (blanks after a comma allowed); empty when it has no brace."""
+    return braces.expand(_BLANK_AFTER_COMMA.sub(",", claim)) or []  # mutation-ok[drop-clause]: both callers read `None` and `[]` alike
+
+
 def check(scan: Scan, file: str, line: int, span: str, ctx: str) -> bool:
     """Claim ``span`` when it is a dotted name of Python names that starts with a package or module of the tree, or with a declared dependency; ``False`` when it is not.
 
@@ -70,7 +75,7 @@ def check(scan: Scan, file: str, line: int, span: str, ctx: str) -> bool:
     judged by :func:`verdict`; the span is one claim, ``ok`` when every alternative is, and no claim when one is no claim.
     """
     claim = call_head(span)
-    alts = braces.expand(_BLANK_AFTER_COMMA.sub(",", claim))
+    alts = alternatives(claim)
     got = braces.judge(alts, lambda a: verdict(scan, file, a)) if alts else verdict(scan, file, claim)
     if got is None:
         return False
@@ -131,8 +136,9 @@ def _resolved(scan: Scan, base: str, segs: list[str]) -> tuple[str, str]:
     if pkg is not None and n < len(segs) - 1 and segs[n] not in scan.words():
         return "fail", f"{pkg}/{segs[n]}.py or {pkg}/{segs[n]}/__init__.py not in the tree"
     status, why = identifier_verdict(scan, segs[-1], segs[-1])
-    scope = _scope(scan, where, pkg) if status == "ok" and (pkg is None or n == len(segs) - 1) else []
-    if not scope:
+    scoped = status == "ok" and (pkg is None or n == len(segs) - 1)
+    scope = _scope(scan, where, pkg) if scoped else []
+    if not scope and not (scoped and pkg is not None and any(f.startswith(f"{pkg}/") for f in scan.files)):  # a package with files that hold no code lacks the name; one reached through a link lists none
         return status, f"{why}; the module part is {where}" if base else why
     return _scoped(scan, segs[n], scope, f"the package {pkg}/" if pkg else where, "" if segs[n] == segs[-1] else f"; {why}")
 
@@ -175,9 +181,10 @@ def _scope(scan: Scan, where: str, pkg: str | None) -> list[str]:
 
 
 def _code(scan: Scan, path: str) -> bool:
-    """Whether ``path`` is a file whose words the identifier check reads: no doc, no guidance file."""
+    """Whether ``path`` is a file whose words the identifier check reads: no doc, no guidance file, no file of dokimi's own (the manifest, ``.dokimi/``)."""
     name = posixpath.basename(path)
-    return path not in scan.guidance and (name == "CMakeLists.txt" or name.startswith("requirements") or not name.lower().endswith(DOC_SUFFIXES))
+    own = scan.cached("own_files", lambda: frozenset(lexical(p) for p in scan.manifest_paths))
+    return path not in scan.guidance and not is_own_file(path, own) and (name == "CMakeLists.txt" or name.startswith("requirements") or not name.lower().endswith(DOC_SUFFIXES))
 
 
 def _file_words(scan: Scan, path: str) -> set[str]:
