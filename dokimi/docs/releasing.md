@@ -133,6 +133,17 @@ checked again; a hand-opened one gets the comment and is checked again only
 when rebased. A release PR merged before that can still miss a fragment: then
 the release run's readiness stops on it, as below.
 
+**Merging on current main.** A PR's checks ran on main as it was when they ran;
+main does not re-run them when it moves, so two PRs that each passed can fail
+together once both are merged (a fragment merged after the collect, or a test
+tightened after the PR's last run). `ci.yml` and `intel-ci.yml` also run on
+`merge_group`: with GitHub's merge queue on for `main`, each PR's legs run again
+on the tip main will have, the release readiness step among them, and a PR that
+fails there is not merged. The queue is a ruleset setting of the repository
+(**Require merge queue** on `main`, squash), and it holds only the checks the
+ruleset requires: `Static checks …`, `Linux Python 3.14` and `Tests (py3.14)`
+should be among them.
+
 **Readiness** (`release.yml`, every check runs and all failures are listed):
 `check_release.py` (the tag matches `project.version` and the conda recipe, the
 `CHANGELOG.md` section has entries, no fragment is left, the notes fit, and the

@@ -16,6 +16,9 @@ on:
   # event that started the run, so a label change re-runs the matrix to pick it up.
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
+  # The merge queue runs a PR's legs again on the tip main will have, so a PR is never merged untested against main.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
   schedule:
     # Weekly: the unpinned-dependency canary (test-latest) runs only here.
@@ -266,13 +269,14 @@ jobs:
           skip=()
           if [ "$SKIP" = true ]; then skip=(--skip-label); fi
           python scripts/check_changelog_fragment.py --base "origin/$BASE_REF" --head HEAD "${skip[@]}"
-      # A PR that changes project.version is a release PR, opened by release-pr.yml or by hand: the merge ref
-      # must pass what the release will (scripts/check_release.py), so a note merged after it was collected fails here.
+      # A release PR (project.version changed) must pass what the release will (scripts/check_release.py) on its merge
+      # ref and, in the merge queue, on the tip main will have: a note merged after the collect fails here.
       - name: Release readiness (release PRs)
-        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
         env:
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
         run: |
+          BASE_REF=${BASE_REF#refs/heads/}
           version() { python -c 'import sys, tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])'; }
           head=$(version < pyproject.toml)
           base=$(git show "origin/$BASE_REF:dokimi/pyproject.toml" | version)
@@ -476,12 +480,12 @@ jobs:
         include:
           - python-version: '3.14'
             coverage: true
-        # A PR runs the coverage leg (3.14) only; main, weekly and dispatch run all four. Excluded by
-        # expression, as ci_local.py reads python-version as a list; elsewhere 'none' matches no leg.
+        # A PR and its merge-queue run take the coverage leg (3.14) only; main, weekly and dispatch run all four. Excluded
+        # by expression, as ci_local.py reads python-version as a list; elsewhere 'none' matches no leg.
         exclude:
-          - python-version: ${{ github.event_name == 'pull_request' && '3.11' || 'none' }}
-          - python-version: ${{ github.event_name == 'pull_request' && '3.12' || 'none' }}
-          - python-version: ${{ github.event_name == 'pull_request' && '3.13' || 'none' }}
+          - python-version: ${{ contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && '3.11' || 'none' }}
+          - python-version: ${{ contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && '3.12' || 'none' }}
+          - python-version: ${{ contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && '3.13' || 'none' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:

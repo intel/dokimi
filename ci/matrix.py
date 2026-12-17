@@ -154,7 +154,7 @@ EXACT_OS_CLASSIFIERS = (
     "Operating System :: Unix",
 )
 
-PULL_REQUEST_EVENTS = ("pull_request",)
+PULL_REQUEST_EVENTS = ("pull_request", "merge_group")  # a merge-queue run takes the legs of the PR it tests
 OLDEST_MINOR = 10
 FREE_THREADED_MINOR = 13
 # A Free Threading classifier adds 3.Nt from 3.14, the first supported one,

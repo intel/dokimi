@@ -445,7 +445,7 @@ def test_the_workflow_takes_the_latest_releases_on_a_tag_or_the_schedule_alone(m
     events = {step["env"]["EVENT"] for name in ("test", "test-wheel") for step in jobs[name]["steps"]
               if "EVENT" in step.get("env", {})}
     assert events == {"${{ (startsWith(github.ref, 'refs/tags/') || inputs.release) && 'tag' || github.event_name == 'schedule' && "
-                      "'schedule' || github.event_name == 'pull_request' && 'pr' || 'push' }}"}
+                      "'schedule' || contains(fromJSON('[\"pull_request\", \"merge_group\"]'), github.event_name) && 'pr' || 'push' }}"}
     assert hooks.FLOATING == ("tag", "schedule")
     build = next(step for step in jobs["build"]["steps"] if "LATEST" in step.get("env", {}))
     assert build["env"]["LATEST"] == ("${{ startsWith(github.ref, 'refs/tags/') || github.event_name == 'schedule' "
