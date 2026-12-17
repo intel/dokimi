@@ -72,6 +72,12 @@ def test_a_manifest_without_instructions_all_excludes_nothing():
     assert matches_guidance(tuple(_all().guidance_globs), f".claude/skills/s/{LOCAL}")  # a plain tuple excludes nothing
 
 
+def test_globs_built_without_exclusions_exclude_nothing():
+    globs = GuidanceGlobs(["a/*.md"])
+    assert globs.excluded == {} and globs.exclusion_key() == ()
+    assert glob_selects(globs, "a/*.md", f"a/{LOCAL}") and matches_guidance(globs, "a/x.md")
+
+
 def test_one_glob_of_the_expansion_selects_by_its_own_exclusion():
     manifest = _all()
     assert not glob_selects(manifest.guidance_globs, ".claude/skills/**/?*.md", f".claude/skills/s/{LOCAL}")

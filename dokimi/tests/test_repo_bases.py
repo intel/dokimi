@@ -95,6 +95,24 @@ def test_globs_and_bases_are_checked_at_every_task_base(tmp_path, capsys):
     assert any("fix_gone" in e and "does not resolve" in e for e in out["errors"]), out["errors"]
 
 
+def test_a_guidance_named_file_under_eval_dir_at_a_base_is_not_counted(tmp_path, capsys):
+    root = tmp_path / "toy"
+    _write(root, "AGENTS.md", "# guidance\n")
+    _write(root, "dev/evals/tasks/fixture/AGENTS.md", "# a task's fixture\n")
+    only_fixture = _commit_all(root, "guidance and a fixture")
+    (root / "AGENTS.md").unlink()
+    fixture_only = _commit_all(root, "fixture only")
+    _write(root, "dev/evals/Dockerfile", "FROM scratch\n")
+    _write(root, "dev/evals/repo-eval.yaml", yaml.safe_dump(MANIFEST))
+    _task(root, "fix_both", only_fixture)
+    _task(root, "fix_fixture", fixture_only)
+    _commit_all(root, "evals")
+
+    _run_cli(["eval", "check", "--schema-only", f"{root}@HEAD", "--manifest", "dev/evals/repo-eval.yaml", "--json"])
+    out = json.loads(capsys.readouterr().out)["data"]
+    assert out["guidance_by_base"] == {only_fixture: 1, fixture_only: 0}
+
+
 def _workspace_files(ws: Path) -> list[str]:
     return sorted(p.relative_to(ws).as_posix() for p in ws.rglob("*") if p.is_file() and ".git" not in p.parts)
 
