@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -46,15 +47,16 @@ def _decode(text: str, location: str) -> Any:
 def _blocks(text: str, path: Path) -> Iterator[tuple[str, str]]:
     lines = text.split("\n")
     for token in MarkdownIt().parse(text):
-        if token.type != "fence" or token.level or token.markup != "```" or token.info.strip() != "json eval":
+        if token.type != "fence" or token.info.casefold().split() != ["json", "eval"]:
             continue
         assert token.map is not None
         start, end = token.map
-        if not lines[start].startswith("```"):
-            continue
         location = f"{path}:{start + 1}"
-        closing = lines[end - 1].rstrip()
-        if not closing.startswith("```") or closing.strip("`"):
+        if token.level or lines[start].startswith((" ", "\t")):
+            raise ValueError(f"{location}: move this json eval fence to the top-level, unindented position")
+        if token.markup != "```" or token.info.strip() != "json eval":
+            raise ValueError(f"{location}: open case fences with ```json eval")
+        if not re.fullmatch(r" {0,3}`{3,}[ \t]*", lines[end - 1]):
             raise ValueError(f"{location}: unclosed case fence")
         yield location, "\n".join(lines[start + 1 : end - 1])
 

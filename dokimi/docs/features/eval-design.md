@@ -20,7 +20,10 @@ the work can resume across sessions.
 The handoff includes `skills/NAME/SKILL.md`, reviewed scenario notes exported
 as skill-creator `evals.json`, and a plan for a reviewer to keep separate holdout
 cases. Run the workflow's local checks and [import the cases as answer questions](../answer-formats.md)
-before comparing answers. A [worked example](../../data/skills/dokimi-design-evals/references/product-skill-example.md)
+before comparing answers with `baseline` and `skill:` arms. The importer
+assigns the skill name to every case, so use a separately labeled set for
+[skill selection](../evaluating-treatments.md#skill-selection-does-the-agent-load-the-right-skill).
+A [worked example](../../data/skills/dokimi-design-evals/references/product-skill-example.md)
 shows the brief, skill, and cases.
 
 <a id="25-build-tasks-from-real-work"></a>

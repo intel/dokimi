@@ -131,12 +131,47 @@ def test_export_ignores_other_fences_and_keeps_case_text(tmp_path):
     notes = _notes(tmp_path / "scenarios.md", row)
     text = notes.read_text(encoding="utf-8")
     notes.write_text(
-        "````markdown\n```json eval\n{\n```\n````\n\n<!--\n```json eval\n{\n```\n-->\n\n" + text,
+        "````markdown\n```JSON eval\n{\n```\n````\n\n"
+        "<!--\n```json eval\n{\n```\n-->\n\n"
+        "    ```json eval\n    {\n    ```\n\n" + text,
         encoding="utf-8",
     )
     path = tmp_path / "evals.json"
     _export(notes, path)
     assert json.loads(path.read_text(encoding="utf-8")) == _set(row | {"files": []})
+
+
+@pytest.mark.parametrize(("fence", "opening_line", "diagnostic"), [
+    ("- Reviewed:\n\n  ```json eval\n  {case}\n  ```\n", 3, "top-level, unindented"),
+    ("> ```json eval\n> {case}\n> ```\n", 1, "top-level, unindented"),
+    ("  ```json eval\n{case}\n```\n", 1, "top-level, unindented"),
+    ("```JSON eval\n{case}\n```\n", 1, "open case fences with ```json eval"),
+    ("```json  eval\n{case}\n```\n", 1, "open case fences with ```json eval"),
+    ("````json eval\n{case}\n````\n", 1, "open case fences with ```json eval"),
+    ("~~~json eval\n{case}\n~~~\n", 1, "open case fences with ```json eval"),
+])
+def test_malformed_case_fence_fails_even_with_a_valid_case(tmp_path, capsys, fence, opening_line, diagnostic):
+    notes = _notes(tmp_path / "reviewer.md", _case())
+    valid = notes.read_text(encoding="utf-8") + "\n"
+    notes.write_text(valid + fence.format(case=json.dumps(_case(11, "Another request"))), encoding="utf-8")
+    dev = _write(tmp_path / "dev.json", _set(_case(12, "A dev request")))
+    target = tmp_path / "evals.json"
+    with pytest.raises(SystemExit) as exc:
+        _export(notes, target, "--against", str(dev))
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    line = len(valid.splitlines()) + opening_line
+    assert f"{notes}:{line}:" in error and diagnostic in error
+    assert not target.exists()
+
+
+def test_export_accepts_an_indented_commonmark_closing_fence(tmp_path):
+    notes = _notes(tmp_path / "notes.md", _case())
+    text = notes.read_text(encoding="utf-8")
+    notes.write_text(text.removesuffix("```\n") + "   ````  \n", encoding="utf-8")
+    target = tmp_path / "evals.json"
+    _export(notes, target)
+    assert json.loads(target.read_text(encoding="utf-8")) == _set(_case() | {"files": []})
 
 
 @pytest.mark.parametrize(
@@ -175,6 +210,8 @@ def test_invalid_case_notes_fail_before_output(tmp_path, capsys, rows, diagnosti
     (None, "cannot read UTF-8 input"),
     (b"\xff", "cannot read UTF-8 input"),
     (b"```json eval\n", "unclosed case fence"),
+    (b"```json eval\n{}\n    ```", "unclosed case fence"),
+    (b"```json eval\n{}\n\t```", "unclosed case fence"),
     (b"```json eval\n{\n```\n", "cannot read JSON"),
     (b'```json eval\n{"id": 10, "id": 11}\n```\n', "duplicate JSON key 'id'"),
 ])

@@ -139,6 +139,10 @@ source IDs from the brief. Use this example page as the notes input to the
 
 ### Format JSON locally (N3, S2)
 
+Use eval 3 to check answer quality when the skill is injected. The importer
+assigns it `expected_skill: dokimi-answer-import`. Omit it from `skill-catalog:`
+runs. A separate routing case for this request should expect no skill.
+
 ```json eval
 {
   "id": 3,

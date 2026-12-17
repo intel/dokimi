@@ -1,6 +1,6 @@
 ---
 name: dokimi-design-evals
-description: Design, review or repair evals for a skill or repository before a Dokimi run. Use when asked to turn an expert's product workflow into a skill and answer cases, write tasks and negative controls, audit a grader, or identify missing coverage.
+description: Design, review or repair evals for a skill or repository before a Dokimi run. Use when asked to turn an expert's product workflow into a skill and answer cases, write tasks and negative controls, audit a grader, or identify missing coverage. Not for running a benchmark or comparing arms.
 ---
 # Design evals that measure the user's work
 

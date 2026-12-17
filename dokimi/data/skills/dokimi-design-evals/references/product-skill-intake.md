@@ -97,7 +97,11 @@ model. Start with the common workflow, an applicable version boundary or
 failure branch, and a nearby request where injecting the skill should add no
 benefit. In the negative control, check that the model answers the real request
 without steering it into the product workflow. This tests answer quality under
-injection. Measure routing separately with explicitly labeled cases.
+injection. Use the exported set with `baseline` and `skill:` arms. The
+skill-creator importer assigns the skill name to every question's
+`expected_skill`, including these controls. Omit these controls from
+`skill-catalog:` runs and use a separately labeled routing set that marks
+requests where no skill should load.
 
 Write the expected output as a short description of a usable answer. Write
 each expectation as a single observable property grounded in a source or
@@ -109,8 +113,9 @@ answerable and scoped, and that the checks discriminate the intended mistake.
 Link each case to its need and source in `brief.md`.
 
 Put the approved dev cases and controls in `scenarios.md`. Use one JSON object
-per top-level, unindented fence opened with `` ```json eval `` and closed with
-`` ``` ``, as in the [worked scenario notes](product-skill-example.md#example-scenariosmd).
+per fence. Open it at the top level with unindented, lowercase
+`` ```json eval ``. Close it with at least three backticks and up to three
+leading spaces, as in the [worked scenario notes](product-skill-example.md#example-scenariosmd).
 Give each case a stable, unique integer `id`, a nonblank `prompt` and
 `expected_output`, and a nonempty list of nonblank `expectations`. Add a `files`
 list of nonblank paths if you need to record input provenance. The export
@@ -142,8 +147,9 @@ to collect reviewed cases into skill-creator `evals.json`.
 `python data/skills/dokimi-design-evals/scripts/export_answer_cases.py WORKSPACE/scenarios.md --skill-name NAME --out WORKSPACE/evals.json`
 
 The exporter reads UTF-8 notes and a nonblank skill name. It requires at least
-one complete case fence and reports invalid JSON, duplicate JSON keys, unknown
-case fields, invalid field values and duplicate IDs or prompts with exit code 2.
+one complete case fence. It reports misplaced or malformed case fences,
+invalid JSON, duplicate JSON keys, unknown case fields, invalid field values,
+and duplicate IDs or prompts with exit code 2.
 Unreadable input, invalid UTF-8 and output errors also exit 2 and name the path.
 It compares prompts after folding case and collapsing whitespace. On success
 it prints the case count and destination. The exporter refuses an existing
