@@ -313,3 +313,12 @@ def test_drift_of_literal_backslash_note_falls_back(snapshots, tmp_path):
     brief = _brief(tmp_path, snapshots, event)
     assert brief["mode"] == "full"
     assert brief["reason"] == "generated event targets a different snapshot"
+
+
+def test_scope_fallback_reason_is_reported_once(snapshots, tmp_path):
+    _, after = snapshots
+    log = _log(tmp_path / "session.jsonl", _read(after / "defaults.md"))
+    brief = _brief(tmp_path, snapshots, _cli("event", *snapshots, log))
+    assert brief["mode"] == "full"
+    assert "unconfirmed_read" in brief["reason"]
+    assert "scope_reason" not in brief["event"]

@@ -204,10 +204,13 @@ def build_brief(directory: str, after: dict[str, bytes], changes: PathChanges, e
         except UnicodeDecodeError as exc:
             raise InputError(f"{Path(directory) / path}: not UTF-8 text") from exc
     evidence = event.get("note", "") if event else ""
+    published_event = None if event is None else event.copy()
+    if published_event is not None:
+        published_event.pop("scope_reason", None)
     return {
         "mode": mode,
         "reason": reason,
-        "event": event,
+        "event": published_event,
         "changed_paths": changed,
         "missing_paths_for_review": changes["removed"],
         "moved": changes["moved"],
