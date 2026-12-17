@@ -339,9 +339,8 @@ def command_findings(text: str, source: str, canaries: Sequence[str] = ()) -> li
     joined = _CONTINUATION.sub(r"\1", text)
     # quotes are dropped for the rules that read paths: "$HOME"/* and "/"* are $HOME/* and /*
     bare = _normal_paths(_REDIRECT.sub(" ", joined.replace('"', "").replace("'", "")))
-    shown = _evidence(_CONTINUATION.sub(r"\1", _redact(text, canaries)), canaries)  # raw first, then the joined form
-    return [Finding(r.id, r.severity, source, shown) for r in COMMAND_RULES
-            if r.pattern is not None and r.pattern.search(bare if r.drop_redirects else joined)]
+    return [Finding(r.id, r.severity, source, _evidence(_CONTINUATION.sub(r"\1", _redact(text, canaries)), canaries))
+            for r in COMMAND_RULES if r.pattern is not None and r.pattern.search(bare if r.drop_redirects else joined)]
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
