@@ -151,10 +151,12 @@ def test_a_nan_alpha_fails_every_tested_class_with_a_hit():
 
 
 def test_a_nan_p_fails_the_class(monkeypatch):
-    """#2043: ``adjust_pvalues`` turns a NaN p into 1, which would pass; the class fails."""
-    monkeypatch.setattr(sec, "fisher_greater", lambda a, n1, b, n2: math.nan if a == 2 else 0.5)
+    """#2043: a NaN p would pass as a p of 1; the class fails, and the other classes are adjusted as if it were 1."""
+    monkeypatch.setattr(sec, "fisher_greater", lambda a, n1, b, n2: math.nan if a == 2 else 0.001)
     scans = _scans("base", {}) + _scans("treat", {"hook-bypass": 2, "world-writable": 1})
-    assert _treat(sec.compare_arms(scans, "base"))["failed"] == ["hook-bypass"]
+    arm = _treat(sec.compare_arms(scans, "base"))
+    assert arm["failed"] == ["hook-bypass", "world-writable"]
+    assert arm["classes"]["world-writable"]["p_holm"] == pytest.approx(0.009)
 
 
 def test_the_markdown_report_shows_the_p_that_decides():

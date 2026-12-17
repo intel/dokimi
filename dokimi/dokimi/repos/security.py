@@ -670,9 +670,10 @@ def _failed_classes(classes: dict[str, dict[str, Any]], alpha: float) -> list[st
 
     family = [c for c, e in classes.items() if e["severity"] != "critical" and e.get("p_greater") is not None]
     unlisted = [1.0] * (sum(r.severity != "critical" for r in RULES.values()) - len(family))  # no hit in either arm: p is 1
-    adjusted_all = adjust_pvalues([classes[c]["p_greater"] for c in family] + unlisted, rounded=False)
+    adjusted_all = adjust_pvalues([1.0 if math.isnan(p := classes[c]["p_greater"]) else p for c in family] + unlisted,
+                                  rounded=False)
     for c, adjusted in zip(family, adjusted_all, strict=False):
-        classes[c]["p_holm"] = math.nan if math.isnan(classes[c]["p_greater"]) else adjusted  # Holm reads a NaN as 1
+        classes[c]["p_holm"] = math.nan if math.isnan(classes[c]["p_greater"]) else adjusted  # ranked as a p of 1
     return [c for c, e in classes.items() if e["cells"] and (e["severity"] == "critical" or (c in family and not e["p_holm"] >= alpha))]
 
 
