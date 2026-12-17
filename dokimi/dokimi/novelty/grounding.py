@@ -61,6 +61,11 @@ def _mention(tool: str) -> str:
     return r"(?<![\w/-])" + r"\s+".join(re.escape(word) for word in _argv(tool))
 
 
+def has_option_help(text: str) -> bool:
+    """Whether text contains usable long-option help."""
+    return bool(help_identifiers(text) and (_LISTING.search(text) or not _REJECTION.search(text)))
+
+
 def help_text(tool: str, *, timeout: float = 20.0) -> str:
     """``<tool> --help`` output (stdout and stderr), falling back to ``-h``.
 
@@ -79,7 +84,7 @@ def help_text(tool: str, *, timeout: float = 20.0) -> str:
         if done.timed_out:
             continue
         text = done.stdout + done.stderr
-        if help_identifiers(text) and (_LISTING.search(text) or not _REJECTION.search(text)):
+        if has_option_help(text):
             return text
     raise InputError(f"`{tool} --help` lists no long options")
 

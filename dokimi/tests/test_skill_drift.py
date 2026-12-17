@@ -462,13 +462,25 @@ def test_capture_help_reports_its_file_in_json(monkeypatch, capsys, tmp_path):
     report = json.loads(capsys.readouterr().out)
     assert schema_errors("cli_output.v1", report) == []
     assert report["kind"] == "skill capture-help"
-    assert report["data"] == {"path": str(out)}
+    assert report["data"] == {"path": str(out), "exit_code": 0}
     assert "--version" in out.read_text(encoding="utf-8")
+
+
+def test_capture_help_saves_listing_from_nonzero_exit(monkeypatch, capsys, tmp_path):
+    out = tmp_path / "help.txt"
+    result = process.Completed(("tool",), 2, stdout_bytes=b"usage: tool\n", stderr_bytes=b"  --example VALUE\n")
+    monkeypatch.setattr(process, "run", lambda argv, **kw: result)
+
+    args = ["--out", out, "--json", "--", "tool", "--help"]
+    assert _invoke(monkeypatch, args, command="capture-help") == 0
+    assert out.read_text(encoding="utf-8") == "usage: tool\n  --example VALUE\n"
+    assert json.loads(capsys.readouterr().out)["data"]["exit_code"] == 2
 
 
 @pytest.mark.parametrize(("result", "error"), [
     (process.Completed(("tool",), 0, stderr_bytes=b"  --example VALUE"), None),
     (process.Completed(("tool",), 3), "failed"),
+    (process.Completed(("tool",), 2, stderr_bytes=b"unknown option --help"), "failed"),
     (process.Completed(("tool",), 0, truncated=True), "capture limit"),
     (process.Completed(("tool",), 0, timed_out=True), "deadline"),
     (process.Completed(("tool",), 0), "no text"),

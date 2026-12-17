@@ -92,8 +92,10 @@ evidence with `--online` uses `httpx` from the full installation.
 To capture help from the CLI installed in the target environment, pass the
 exact executable and arguments after `--`. This command runs the selected
 program locally with a 30-second deadline. It writes a new file on success and
-uses stderr when stdout is empty. Add the resulting file as a local evidence
-source in the manifest.
+uses stderr when stdout is empty. When a command exits with an error after
+printing recognizable long-option help, the capture can use both streams.
+JSON output includes the command's exit code. Add the saved file as a local
+evidence source in the manifest.
 
 ```bash
 python cli.py skill capture-help --out results/serve-help.txt -- vllm serve --help

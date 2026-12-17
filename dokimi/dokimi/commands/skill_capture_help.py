@@ -22,7 +22,7 @@ def _run(args: argparse.Namespace) -> None:
     out = args.out
     if out.exists() or out.is_symlink():
         raise InputError(f"--out must name a new help file: {out}")
-    text = _capture(argv)
+    text, exit_code = _capture(argv)
     with exit_on_unwritable(out):
         out.parent.mkdir(parents=True, exist_ok=True)
         handle = out.open("x", encoding="utf-8", errors="strict", newline="\n")
@@ -33,24 +33,32 @@ def _run(args: argparse.Namespace) -> None:
             out.unlink(missing_ok=True)
             raise
     if args.json:
-        cli_output.emit_leaf(_LEAF, {"path": str(out)})
+        cli_output.emit_leaf(_LEAF, {"path": str(out), "exit_code": exit_code})
     else:
-        print(f"Captured CLI help in {out}")
+        suffix = f" (help command exited {exit_code})" if exit_code else ""
+        print(f"Captured CLI help in {out}{suffix}")
 
 
-def _capture(argv: list[str]) -> str:
+def _capture(argv: list[str]) -> tuple[str, int]:
     try:
         result = process.run(argv, timeout=30, env=process.Env.inherit())
     except (OSError, ValueError) as exc:
         raise InputError(f"cannot run help command: {exc}") from exc
     if result.timed_out:
         raise InputError("help command exceeded its 30-second deadline")
-    if not result.ok or result.truncated:
+    if result.truncated or result.returncode < 0:
         raise InputError(f"help command failed or exceeded the capture limit (exit {result.returncode})")
     text = result.stdout if result.stdout.strip() else result.stderr
+    if not result.ok:
+        from dokimi.novelty.grounding import has_option_help
+
+        separator = "\n" if result.stdout and result.stderr and not result.stdout.endswith("\n") else ""
+        text = result.stdout + separator + result.stderr
+        if not has_option_help(text):
+            raise InputError(f"help command failed (exit {result.returncode})")
     if not text.strip():
         raise InputError("help command produced no text")
-    return text
+    return text, result.returncode
 
 
 def register_capture_help(skill_sub) -> None:
