@@ -25,6 +25,7 @@ from . import bare_names, branches, braces, dotted_names, generated, own_repo, w
 from .config_paths import config_fail
 from .claim import Claim
 from .dependencies import PYPROJECT, declared, found_in, note_of, recorded
+from .doc_files import is_doc
 from .generated import GENERATES_IT
 from .gitignore import IGNORES_IT, GitIgnore, Rule, literal_dir, rule_of
 from .held import held_dirs
@@ -33,9 +34,6 @@ from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
 from .own_files import corpus_words, is_own_file, lexical
 from .rule_links import loaded_text, rule_link_targets
 
-# Identifiers found only in prose are not in the code.
-DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")
-BUILD_TXT_NAMES = frozenset({"CMakeLists.txt", "meson_options.txt"})  # build files with a doc suffix: code (#2104)
 ROOT_FILES = frozenset({
     *MAKEFILE_NAMES, "CMakeLists.txt", "MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel",
     "BUILD", "BUILD.bazel", "meson.build", "meson.options", ".bazelrc", ".bazelversion", *PYTHON_MANIFESTS,
@@ -94,15 +92,6 @@ _FILLS = ("x", "dokimi-probe")  # what a `*` becomes in a probe of the files a g
 def _fill(pat: str, fill: str) -> str:
     """``pat`` with its wildcards filled in: ``**/`` as nothing, ``*`` as ``fill``, ``?`` as its first letter."""
     return re.sub(r"\?", fill[0], re.sub(r"\*+", fill, pat.replace("**/", "")))
-
-
-def is_doc(path: str) -> bool:
-    name = posixpath.basename(path)
-    pip_txt = name.lower().endswith(".txt") and ("requirements" in name or name.startswith("constraints")
-                                                or posixpath.basename(posixpath.dirname(path)) == "requirements")
-    if name in BUILD_TXT_NAMES or name.startswith("requirements") or pip_txt:  # a file a build tool or pip reads (#2104)
-        return False
-    return path.lower().endswith(DOC_SUFFIXES)
 
 
 @dataclass
