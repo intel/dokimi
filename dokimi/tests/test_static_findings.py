@@ -211,6 +211,9 @@ def test_a_refused_or_failed_load_of_the_skill_is_no_exposure(tmp_path, event):
     {"kind": "command", "text": "cd .claude/skills/other && cat references/image.md", "rc": 0},
     {"kind": "command", "text": "cat references/image.md", "rc": 0},
     {"kind": "command", "text": "cat references/image.md && cd .claude/skills/xpu", "rc": 0},
+    {"kind": "command", "text": "cd .claude/skills/xpu && cd ../other && cat references/image.md", "rc": 0},
+    {"kind": "command", "text": "cd .claude/skills/xpu; pushd ../other; cat references/image.md", "rc": 0},
+    {"kind": "command", "text": "cd .claude/skills/xpu && popd && cat ./references/image.md", "rc": 0},
     {"kind": "command", "text": "cat my-references/image.md", "rc": 0},
     {"kind": "read", "path": ".claude/skills/other/xpu/references/image.md"},
 ])
@@ -220,7 +223,8 @@ def test_a_file_that_is_not_the_findings_own_is_no_exposure(tmp_path, event):
 
 
 @pytest.mark.parametrize("text", ["cat .claude/skills/xpu/references/image.md", "cd .claude/skills/xpu && cat ./references/image.md;",
-                                  "cd '/w/.claude/skills/xpu/' && less 'references/image.md'"])
+                                  "cd '/w/.claude/skills/xpu/' && less 'references/image.md'",
+                                  "cd .claude/skills/xpu && cat references/image.md && cd ../other"])
 def test_a_command_that_names_the_whole_path_of_the_file_is_exposure(tmp_path, text):
     issue = _at("--privileged", file="references/image.md")
     assert _group(_section(_batch(tmp_path, skill_hits=0, events=[_cmd(text)]), _static(issue)))["arms"][0]["exposed"] == 10

@@ -78,7 +78,8 @@ def _evidence_text(finding: dict[str, Any]) -> str:
 
 def _command_names(skill: str, file: str, text: str) -> bool:
     """``text`` names ``file`` as a whole path: at the start of a word after the skill's own directory, or bare
-    (``references/x.md``, ``./references/x.md``) once the command has entered that directory with ``cd``, and at the end
+    (``references/x.md``, ``./references/x.md``) once the command has entered that directory with ``cd`` and before it changes directory again (``cd``, ``pushd``,
+    ``popd``), and at the end
     of a word, so ``other/references/x.md``, ``references/x.md.bak`` and a bare path of a command run elsewhere do not
     name ``references/x.md``."""
     folder = rf"\S*/{re.escape(SKILLS_DIR.rsplit('/', 1)[-1])}/{re.escape(skill)}"  # mutation-ok[bump-int]: the last part after a split is the same whatever the split count
@@ -86,7 +87,13 @@ def _command_names(skill: str, file: str, text: str) -> bool:
     if re.search(rf"{start}{folder}/{re.escape(file)}{end}", text):
         return True
     entered = re.search(rf"\bcd\s+[\"']?{folder}/?[\"']?(?=[\s;&|)]|$)", text)
-    return entered is not None and re.search(rf"{start}(?:\./)?{re.escape(file)}{end}", text[entered.end():]) is not None
+    if entered is None:
+        return False
+    rest = text[entered.end():]
+    left = re.search(r"(?:^|[\s;&|(])(?:cd|pushd|popd)(?=[\s;&|)]|$)", rest)  # a later directory change: a bare path is no longer the skill's
+    if left:
+        rest = rest[:left.start()]
+    return re.search(rf"{start}(?:\./)?{re.escape(file)}{end}", rest) is not None
 
 
 def _glob_matches(pattern: str, path: str) -> bool:
