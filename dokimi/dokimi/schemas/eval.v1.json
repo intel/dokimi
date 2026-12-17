@@ -111,7 +111,7 @@
     },
     "retrieval": {
       "type": "object",
-      "description": "What the answered run asked the doc source for, as on arms.v1: top_k, rerank_threshold, retrieval_tokens. Written by evaluate and benchmark, which answer through the arms runner; absent on eval files from before it was recorded and from eval score, which re-judges an answers file.",
+      "description": "What the answered run asked the doc source for, as on arms.v1: top_k, rerank_threshold, retrieval_tokens. Written by evaluate and benchmark, which answer through the arms runner, and copied by eval score pointwise from the answers file it judges; absent on eval files from before it was recorded and when the answers file names none.",
       "properties": {
         "top_k": {"type": "integer", "minimum": 1},
         "rerank_threshold": {"type": "number"},

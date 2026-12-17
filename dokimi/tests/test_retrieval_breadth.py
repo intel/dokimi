@@ -182,8 +182,33 @@ def test_a_retrieval_field_of_the_wrong_type_reads_as_not_recorded_not_a_crash(b
     notes = breadth_notes([("a", {"retrieval": {"top_k": bad}}), ("b", {"retrieval": {"top_k": 3}})], "g")
     assert len(notes) == 1 and "not recorded in a " in notes[0]
     mixed = {"retrieval": {"top_k": bad, "rerank_threshold": 0.3}}
-    (note,) = breadth_notes([("a", mixed), ("b", {"retrieval": {"top_k": 3}})], "g")
+    assert breadth_notes([("a", mixed), ("b", {"retrieval": {"top_k": 3}})], "g") == []  # no field both name
+    (note,) = breadth_notes([("a", mixed), ("b", {"retrieval": {"top_k": 3, "rerank_threshold": 0.5}})], "g")
     assert "a: rerank_threshold=0.3" in note
+
+
+def test_a_field_only_one_stamp_names_is_not_a_different_breadth():
+    """``agent`` alone records ``top_k``; a run with a ``docs`` arm adds ``rerank_threshold``: same ``top_k``, same breadth."""
+    docs_run = {"retrieval": {"top_k": 3, "rerank_threshold": 0.3}}
+    agent_run = {"retrieval": {"top_k": 3}}
+    assert breadth_notes([("a", docs_run), ("b", agent_run)], "g") == []
+    (note,) = breadth_notes([("a", docs_run), ("b", {"retrieval": {"top_k": 5}})], "g")
+    assert "different retrieval breadths (a: top_k=3, rerank_threshold=0.3; b: top_k=5)" in note
+
+
+def test_eval_score_pointwise_carries_the_retrieval_of_the_answers_it_judges(tmp_path, monkeypatch):
+    """A re-judged file keeps the breadth its answers were made with, so it compares with an ``evaluate`` eval file."""
+    from dokimi.eval.judge import Judge
+
+    retrieval = {"top_k": 5, "rerank_threshold": 0.3, "retrieval_tokens": 900}
+    answers = {**json.loads(OLD_ARMS.with_name("answers.v1.json").read_text(encoding="utf-8")), "retrieval": retrieval}
+    monkeypatch.setattr(Judge, "evaluate_answers", lambda self, product, answers, output_path=None, concurrency=5: [])
+    for source, expected in ((answers, retrieval), ({k: v for k, v in answers.items() if k != "retrieval"}, None)):
+        (tmp_path / "a.json").write_text(json.dumps(source), encoding="utf-8")
+        _run(monkeypatch, "eval", "score", "pointwise", "--product", "P", "--answers", str(tmp_path / "a.json"),
+             "--out", str(tmp_path / "e.json"), "--judge", "amazon-bedrock/us.anthropic.x")
+        written = json.loads((tmp_path / "e.json").read_text(encoding="utf-8"))
+        assert written.get("retrieval") == expected
 
 
 def test_plugin_delta_warns_and_does_not_refuse():

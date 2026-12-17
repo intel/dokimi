@@ -47,9 +47,10 @@ Left out, `arms run`, `arms matrix-run` and `subjects run` use what `evaluate` a
 `retrieval.top_k` of the runtime config (3, fixed there), else 3. A run that left `--top-k` out before this
 default was unified asked for 5; pass `--top-k 5` to repeat it. An arms file of a run with such an arm records
 the breadth as `retrieval` (`top_k`, and `rerank_threshold` for a `docs` or `mcp:` arm). `report model-compare` and
-`arms plugin-delta` warn when two files name different ones, and when one names it and another does not (a file made
-before it was recorded), and still compare them. The `answers` file of `answers generate` and the `answers` and
-`eval` files of `evaluate` and `benchmark` carry the same object, with `retrieval_tokens`.
+`arms plugin-delta` warn when two files name different values of a field both name, and when one names it and another
+does not (a file made before it was recorded), and still compare them. The `answers` file of `answers generate` and
+the `answers` and `eval` files of `evaluate` and `benchmark` carry the same object, with `retrieval_tokens`, and
+`eval score pointwise` copies the object of the answers file it judges into its eval file.
 
 Each arm is a [`Treatment`](../dokimi/treatments/base.py) that produces
 an `AgentConfig` (system prompt + injected context) per question. The answers

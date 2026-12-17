@@ -597,12 +597,14 @@ def retrieval_of(data: Mapping[str, Any]) -> Optional[dict[str, Any]]:
 
 def breadth_notes(runs: Sequence[tuple[str, Mapping[str, Any]]], group: str) -> list[str]:
     """Notes on the retrieval breadth of the *runs* ``(label, file)`` a command compares: one when two name different
-    ones, one when some name it and a file does not. Warnings only: such runs are not refused. Files that all name
-    none are as they were: there is nothing to compare (#1999)."""
+    ones, one when some name it and a file does not. Only a field that two or more files name is compared: which
+    fields a stamp has depends on the arms of its run (``agent`` alone has no ``rerank_threshold``). Warnings only:
+    such runs are not refused. Files that all name none are as they were: there is nothing to compare (#1999)."""
     seen = {label: retrieval_of(data) for label, data in runs}
     named = {label: r for label, r in seen.items() if r is not None}
     notes: list[str] = []
-    if len({tuple(r.get(k) for k in RETRIEVAL_FIELDS) for r in named.values()}) > 1:
+    differing = any(len({r[k] for r in named.values() if k in r}) > 1 for k in RETRIEVAL_FIELDS)
+    if differing:
         detail = "; ".join(f"{label}: " + ", ".join(f"{k}={v}" for k, v in r.items()) for label, r in named.items())
         notes.append(f"[{group}]: runs asked the doc source for different retrieval breadths ({detail}). "
                      "The breadth moves the scores, so they are not directly comparable.")
