@@ -15,8 +15,9 @@ from pathlib import Path, PurePath, PureWindowsPath
 from typing import TypedDict
 
 from dokimi.context.session_log import Event, Session
+from dokimi.memory.blocks import wikilink_targets
 from dokimi.memory.snapshots import PathChanges, compare, read_snapshot, snapshot_digest
-from dokimi.memory.store import INDEX_NAME, MemoryStore, parse_entry, prose_lines, slug, wikilink_targets
+from dokimi.memory.store import INDEX_NAME, MemoryStore, parse_entry, prose_lines, slug
 from dokimi.memory.usage import memory_roots, read_memory_logs
 
 _PROMPT_REF = re.compile(r"(?<!`)`memory:([^`\r\n]*)`(?!`)")
@@ -73,6 +74,16 @@ def _mentions_root(text: str, roots: tuple[PurePath, ...]) -> bool:
     return False
 
 
+def _has_unresolved_access(event: Event, roots: tuple[PurePath, ...]) -> bool:
+    if event.kind != "tool":
+        return False
+    if event.tool_name in {"Grep", "Glob"} and any(_relative(path, roots) is not None for path in event.paths):
+        return True
+    if event.tool_name == "Glob":
+        return _mentions_root(event.text, roots)
+    return event.tool_name == "Bash" and _mentions_root(event.command, roots)
+
+
 def _read_sources(event: Event, succeeded: set[str], roots: tuple[PurePath, ...],
                   known: set[PurePath], gaps: set[str]) -> list[tuple[str, str]]:
     if event.kind == "memory_injection":
@@ -80,13 +91,8 @@ def _read_sources(event: Event, succeeded: set[str], roots: tuple[PurePath, ...]
     elif event.kind == "tool" and event.tool_name == "Read":
         reason = "read"
     else:
-        if event.kind == "tool":
-            if event.tool_name in {"Grep", "Glob"} and any(_relative(path, roots) is not None for path in event.paths):
-                gaps.add("unresolved_access")
-            if event.tool_name in {"Glob", "Bash"}:
-                text = event.command if event.tool_name == "Bash" else event.text
-                if _mentions_root(text, roots):
-                    gaps.add("unresolved_access")
+        if _has_unresolved_access(event, roots):
+            gaps.add("unresolved_access")
         return []
     if not event.paths:
         gaps.add("unresolved_access")

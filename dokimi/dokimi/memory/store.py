@@ -15,7 +15,6 @@ from bisect import bisect_right
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import cached_property
-from html import unescape
 from pathlib import Path
 from typing import Protocol
 from urllib.parse import unquote
@@ -28,11 +27,13 @@ from dokimi.memory.blocks import (
     FENCE as _FENCE,
     close_ahead,
     closes_fence,
+    decode_link_destination as decode_link_destination,
     fence_opener,
     indented_code,
     resume_comment,
     span_closes_ahead,
     span_end,
+    wikilink_targets,
 )
 from dokimi.memory.titles import title_spans
 
@@ -47,9 +48,6 @@ _MD_REF_DEF = re.compile(  # a definition: label, destination, then nothing or a
 _MD_LABEL = re.compile(r"\[([^\[\]\n]+)\]")
 _LABEL_ACROSS_LINES = re.compile(r"\[([^\[\]]+)\]")  # used on two joined lines: a label may wrap a line break
 _EMPTY_LINK = re.compile(r"\]\(\s*(?:<>\s*)?\)")  # [t]() is an inline link with an empty destination
-_ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")  # a reference ends in a semicolon
-_MD_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
-_WIKILINK = re.compile(r"\[\[([^\]\n]+)\]\]")
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+:")  # two letters or more, so a drive path like C:\\x is not a scheme
 _BACKTICK_RUN = re.compile(r"(?<!`)`+(?!`)")
 _BLANKS = re.compile(_WS)
@@ -92,12 +90,6 @@ class MemoryEntry:
         return wikilink_targets(self.text.split("\n"))
 
 
-def wikilink_targets(lines: Iterable[str]) -> list[tuple[int, str]]:
-    return [(n, re.split(r"[|#]", m.group(1), maxsplit=1)[0].strip())
-            for n, line in enumerate(lines, 1)
-            for m in _WIKILINK.finditer(line)]
-
-
 @dataclass
 class MemoryStore:
     """A memory directory: the index (``None`` when absent) and every entry under it."""
@@ -121,8 +113,7 @@ class MemoryStore:
 
     @staticmethod
     def markdown_targets(text: str) -> list[tuple[int, str, bool]]:
-        """Return ``(1-based line, decoded target without fragment, checked)`` for non-URL destinations.
-        A checked target is an inline link or a reference definition used by a rendered link."""
+        """Return ``(line, decoded target without fragment, rendered)`` for relative Markdown links."""
         source = text.split("\n")
         lines, filled = _blank_blocks(source)  # blanked to the same columns, so a label is read from the raw text
         defs = _definitions(lines)
@@ -159,11 +150,6 @@ class MemoryStore:
     def index_links(self) -> list[tuple[int, str]]:
         """``(line, target)`` of every index link that is rendered, i.e. checked: unused definitions are left out."""
         return [(n, target) for n, target, checked in self.index_targets() if checked]
-
-
-def decode_link_destination(raw: str) -> str:
-    """Decode Markdown escapes and entities in a link destination."""
-    return _ENTITY.sub(lambda m: unescape(m.group()), _MD_ESCAPE.sub(r"\1", raw.strip("<>")))
 
 
 def inline_link_destination(line: str, start: int) -> tuple[str, int] | None:
