@@ -168,7 +168,7 @@ def test_event_conservatively_falls_back(snapshots, tmp_path, fault, reason):
     ("Grep", "live-memory", True),
     ("Glob", "live-memory/archive", True),
     ("Grep", "live-memory-other", False),
-    ("Bash", None, False),
+    ("Bash", None, True),
     ("Write", None, False),
 ])
 def test_event_uses_structured_tool_paths_to_detect_uncertain_scope(snapshots, tmp_path, tool, target, in_store):
@@ -264,3 +264,17 @@ def test_unmapped_read_of_snapshot_note_falls_back(snapshots, tmp_path):
     event = _cli("event", *snapshots, log)
     assert event["scope"] is None
     assert event["fallback_reasons"] == ["unresolved_access"]
+
+
+@pytest.mark.parametrize(("tool", "input_key", "value"), [
+    ("Glob", "pattern", "{root}/**/*.md"),
+    ("Bash", "command", 'cat "{root}/idle.md"'),
+])
+def test_unstructured_tool_input_naming_memory_root_falls_back(snapshots, tmp_path, tool, input_key, value):
+    root = tmp_path / "live"
+    call = {"type": "tool_use", "name": tool, "id": "tool1",
+            "input": {input_key: value.format(root=root.as_posix())}}
+    log = _log(tmp_path / "session.jsonl", _record("assistant", "search", [call]), _result())
+    data = _cli("event", *snapshots, log, "--memory-root", root)
+    assert data["scope"] is None
+    assert data["fallback_reasons"] == ["unresolved_access"]

@@ -60,6 +60,17 @@ def _note_suffix(path: PurePath, known: set[PurePath]) -> bool:
     return any(type(path)(*path.parts[start:]) in known for start in range(1, len(path.parts)))
 
 
+def _mentions_root(text: str, roots: tuple[PurePath, ...]) -> bool:
+    for root in roots:
+        windows = isinstance(root, PureWindowsPath)
+        value = text.replace("\\", "/") if windows else text
+        name = re.escape(root.as_posix().rstrip("/"))
+        boundary = r"(?=/|$|[\s\"';|&)])"
+        if re.search(rf"(?<![\w./-]){name}{boundary}", value, re.IGNORECASE if windows else 0):
+            return True
+    return False
+
+
 def _read_sources(event: Event, succeeded: set[str], roots: tuple[PurePath, ...],
                   known: set[PurePath], gaps: set[str]) -> list[tuple[str, str]]:
     if event.kind == "memory_injection":
@@ -67,10 +78,11 @@ def _read_sources(event: Event, succeeded: set[str], roots: tuple[PurePath, ...]
     elif event.kind == "tool" and event.tool_name == "Read":
         reason = "read"
     else:
-        if event.kind == "tool" and event.tool_name in {"Grep", "Glob"} and any(
-            _relative(path, roots) is not None for path in event.paths
-        ):
-            gaps.add("unresolved_access")
+        if event.kind == "tool":
+            if event.tool_name in {"Grep", "Glob"} and any(_relative(path, roots) is not None for path in event.paths):
+                gaps.add("unresolved_access")
+            if event.tool_name in {"Glob", "Bash"} and _mentions_root(event.text, roots):
+                gaps.add("unresolved_access")
         return []
     if not event.paths:
         gaps.add("unresolved_access")
