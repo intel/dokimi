@@ -11,6 +11,7 @@ depends_on:
   - dokimi/dokimi/eval/agent_runner.py
   - dokimi/dokimi/mcp/factory.py
   - dokimi/scripts/sync_skilltext_profile.py
+  - dokimi/scripts/run_skill_pilot.py
 ---
 <!--
 Copyright (C) 2026 Intel Corporation
@@ -174,6 +175,8 @@ digests. Missing question text in both runs for a pair also gives a warning.
 
 ## Quick start
 
+For a candidate skill and imported expectations, [run the paired skill pilot](#run-a-paired-skill-pilot).
+
 To decide whether to ship a documentation change, start with two conditions. Choose a registered product, configure its [documentation source](adding-doc-source.md) and model access, and bring a fixed question set from your content checkout. From the project directory, this example runs oneTBB questions with and without the configured docs. Answering and judging both make model calls.
 
 Set `content_checkout` to the path of your content repository.
@@ -333,6 +336,105 @@ here), one `arms.v1` artifact per cell under `cells/`, a `matrix_rollup.v1` JSON
 report (`matrix-rollup.json`, `--out` and `--out-md` get copies), and paired
 `plugin_delta.v1` artifacts for no-plugin/plugin cells that only differ by
 `plugin_set`.
+
+## Run a paired skill pilot
+
+Use a small set of real requests and write an observable expectation for each
+point a good answer should cover. Include cases the skill should help and a few
+ordinary requests whose answers it should leave intact. Reserve separate cases
+before editing the skill. The pilot sends the same requests to the same model
+with and without the candidate's skill text. It checks both answers against
+the imported expectations.
+
+From the `dokimi/` project directory of a source checkout set up with
+`make dev`, point to your content checkout. The examples use a skill directory
+at `skills/NAME/` and a development set at `evals.json`.
+
+```bash
+content_checkout=/path/to/your/content-repository
+skill="$content_checkout/skills/NAME"
+questions="$content_checkout/questions.json"
+
+../.venv/bin/python cli.py eval import "$content_checkout/evals.json" --out "$questions"
+../.venv/bin/python cli.py eval leak "$skill" "$questions"
+
+../.venv/bin/python -m scripts.run_skill_pilot \
+  --skill "$skill" --questions "$questions" \
+  --model openai/gpt-4.1-mini --judge anthropic/claude-sonnet-4-6 \
+  --out-dir results/skill-pilot-v1
+```
+
+Read the import report for skipped cases and fixtures the answer-only import
+left out. In the leak report, inspect matches and checks too short to assess.
+Then review the candidate for paraphrased expectations and near-duplicate
+cases. [Leak and split-lock details](#leak-gate-and-split-lock-is-the-candidate-skill-carrying-the-answers)
+
+By default the script plans offline using the locally installed list-price
+map. It makes no provider requests and writes no files. For each case the
+plan counts two answer requests and four reference judge requests per judged
+expectation. Each arm's expectation is asked in two polarities. Deterministic
+checks make no judge calls. The estimate prices answers at the configured
+`--max-output-tokens` limit and assumes 256 tokens per judge reply. Tokenization
+is approximate, and formatting redraws and transport retries can add requests.
+
+Review the data sent, model routes and estimate before paying. Use a different
+model as your judge. Add `--execute --max-usd 1.00` to the same pilot command to
+run it, choosing an amount appropriate for your budget. The script refuses a
+run whose estimate is unknown or over that amount, before any provider call.
+The flag gates the estimate before the run and provider billing can exceed it.
+With `--execute`, the pilot copies `SKILL.md` to a temporary directory. The
+preflight and candidate requests use that copy even if you edit the original
+skill during execution. The plan identifies the source directory and the digest
+of the injected context. The native arms artifact records the temporary path
+used for the candidate. The pilot removes the copy when it exits.
+Bundled files stay in the original skill directory. The candidate's saved
+judge context omits their inventory. The pilot's imported checks grade the
+answers against the questions and expectations. If you rescore these answers
+with a judge that verifies file citations, supply the original bundled-file
+inventory as reference material.
+The output directory must be new and outside the skill directory. Missing or
+invalid skill and question inputs, and questions without answer grading
+checks, are refused before requests are made. If a check specifies
+`negate`, its value must be the JSON Boolean `true` or `false`.
+
+Open `pilot.md` in the output directory. It lists the plan and each case's
+baseline and candidate result. **Gained** means a failed expectation passed
+with the skill, **Lost** means a passed expectation failed with it, and
+**Still missing** means both answers failed that expectation. **Kept** means
+both passed. The Expectation column identifies negated conditions and
+describes the match location and mode. A completed zero-weight check shows
+its individual verdicts and weight even when both aggregate scores are
+**Unscored**. The pilot marks checks on a missing, errored or truncated answer,
+or an errored grade, as **Unmeasured**. Pairs with an unmeasured check or a
+disputed judge verdict are **Unresolved**. The paired answer text and original
+scorer details, including any scores on partial text, are in
+`reference-scored.arms.v1.json`. The original
+`arms/arms.v1.json` and `arms/arms.v1.md` are kept alongside the question
+snapshot. The original arms report contains the recorded answer usage and
+available answer cost. Reconcile judge requests and retries against provider
+usage. If answer generation stops after writing an arms artifact, the pilot
+report shows the saved answers and unresolved checks without starting
+reference scoring.
+
+Follow **Recommended next steps** in `pilot.md` to find the cases for manual
+review, retry or a focused revision. The report points to gains to preserve
+and passing controls to retain. If the plan flags truncated skill context,
+shorten the skill to fit the injection limit before rerunning.
+
+Rerun after fixes or edits with the same development cases, model routes and
+a fresh `--out-dir`, such as `results/skill-pilot-v2`. Keep the same output
+limit unless addressing an incomplete answer. For independent repetitions,
+unset `DOKIMI_RESPONSE_CACHE` before running. Once the development results
+support the decision, freeze the candidate and settings, import the reserved
+cases separately, run the leak check and repeat the pilot in a fresh
+directory. If you use those results to edit the skill, reserve new cases for
+the next holdout. Share the candidate revision, model routes, paired
+artifacts, observed costs and gaps with the owner.
+
+This pilot measures text supplied to the answer model. For evidence about
+skill discovery, file access or executed code, use the
+[skill-selection comparison](#skill-selection-does-the-agent-load-the-right-skill)
+or a [coding task with a verifier](coding-harnesses.md).
 
 ## Arm specs in detail
 
