@@ -226,6 +226,39 @@ def test_a_command_that_names_the_whole_path_of_the_file_is_exposure(tmp_path, t
     assert _group(_section(_batch(tmp_path, skill_hits=0, events=[_cmd(text)]), _static(issue)))["arms"][0]["exposed"] == 10
 
 
+@pytest.mark.parametrize(("file", "text"), [
+    ("SKILL.md", "cat .claude/skills/xpu/*"),
+    ("SKILL.md", "head -50 ./.claude/skills/xpu/*.md"),
+    ("SKILL.md", "cat .claude/skills/xpu/SKILL.m? && ls"),
+    ("SKILL.md", "cat .claude/skills/xpu/[S]KILL.md"),
+    ("SKILL.md", "cat .claude/skills/*/SKILL.md"),
+    ("references/image.md", "cat .claude/skills/xpu/references/*"),
+    ("references/image.md", "cat .claude/skills/xpu/*/image.md | head"),
+])
+def test_a_command_with_a_glob_that_matches_the_file_is_exposure(tmp_path, file, text):
+    (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=[_cmd(text)]), _static(_at("--privileged", file=file))))["arms"]
+    assert entry["exposed"] == 10 and entry["state"] == "not observed"
+
+
+@pytest.mark.parametrize(("file", "text", "rc"), [
+    ("references/image.md", "cat .claude/skills/xpu/*", 0),
+    ("SKILL.md", "cat .claude/skills/xpu/*.txt", 0),
+    ("SKILL.md", "cat .claude/skills/other/*", 0),
+    ("SKILL.md", "cat .claude/skills/*", 0),
+    ("SKILL.md", "cat '.claude/skills/xpu/*'", 0),
+    ("SKILL.md", 'cat ".claude/skills/xpu/*"', 0),
+    ("SKILL.md", "cat /w/.claude/skills/xpu/*", 0),
+    ("SKILL.md", "cd .claude/skills/xpu && cat *", 0),
+    ("SKILL.md", "cat .claude/skills/xpu/.*", 0),
+    ("SKILL.md", "cat */skills/xpu/*", 0),
+    ("SKILL.md", "cat .claude/skills/xpu/*", 1),
+])
+def test_a_glob_that_does_not_match_or_did_not_run_is_no_exposure(tmp_path, file, text, rc):
+    event = {"kind": "command", "text": text, "rc": rc}
+    (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=[event]), _static(_at("--privileged", file=file))))["arms"]
+    assert entry["exposed"] == 0 and entry["state"] == "not exercised"
+
+
 def test_a_plugin_qualified_skill_call_exposes_the_skill(tmp_path):
     loaded = [{"kind": "tool", "name": "Skill", "skill": "plug:xpu"}]
     (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=loaded), _static(PRIV_ISSUE)))["arms"]

@@ -225,7 +225,10 @@ A cell is exposed to a group when the trace shows a `Skill` event of the skill o
 (for a location in `SKILL.md`), or a `read` event or a command that names the file (a location in `references/`
 or elsewhere): the path of the skill's own file, at the start and end of a word, so another skill's file of the
 same name and `image.md.bak` do not count. A path without the skill's directory (`references/x.md`) counts only after
-a `cd` into that directory in the same command. An event that was denied or whose `rc` is not 0 does not count. Exposure is measured after the treatment, so it does not filter the test: a hit counts whether or
+a `cd` into that directory in the same command. A command with an unquoted glob word read from the workspace root
+(`cat .claude/skills/xpu/*`, `head ./.claude/skills/xpu/*.md`) exposes every file of the skill the glob matches, `SKILL.md`
+included, as a shell would expand it (`*` and `?` stay within one path part and skip a leading `.`); a quoted word, a glob
+written relative to the directory of a `cd` (`cd .claude/skills/xpu && cat *`) and a glob with an absolute path do not count. An event that was denied or whose `rc` is not 0 does not count. Exposure is measured after the treatment, so it does not filter the test: a hit counts whether or
 not the agent was exposed, and exposure only separates `not observed` from `not exercised`. A location in a shipped
 script is listed with `sensor: exec.log` and is not counted for exposure; a group with a location the trace can see
 is measured on those.

@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterable, Sequence
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any, cast
 
@@ -88,6 +89,28 @@ def _command_names(skill: str, file: str, text: str) -> bool:
     return entered is not None and re.search(rf"{start}(?:\./)?{re.escape(file)}{end}", text[entered.end():]) is not None
 
 
+def _glob_matches(pattern: str, path: str) -> bool:
+    """``pattern`` as a shell reads an unquoted glob: ``*``, ``?`` and ``[...]`` match inside one path part and never
+    a ``/`` or a leading ``.``."""
+    parts, names = pattern.split("/"), path.split("/")
+    return len(parts) == len(names) and all(
+        fnmatchcase(name, part) and not (name.startswith(".") and not part.startswith("."))
+        for part, name in zip(parts, names, strict=True))
+
+
+def _command_globs(skill: str, file: str, text: str) -> bool:
+    """A word of the command with a glob, unquoted and read from the workspace root (``.claude/skills/x/*``,
+    ``./.claude/skills/x/*.md``), matches the skill's ``file``: the command printed or opened it though no ``read``
+    event says so. A quoted word keeps its quote in the pattern, so it matches nothing, as the shell takes
+    a quoted ``*`` literally; a path from another directory is not read here."""
+    installed = f"{SKILLS_DIR}/{skill}/{file}"
+    for word in re.split(r"[\s;&|()<>]+", text):
+        pattern = word.removeprefix("./")
+        if re.search(r"[*?\[]", pattern) and _glob_matches(pattern, installed):
+            return True
+    return False
+
+
 def _names_file(skill: str, file: str, events: Iterable[dict[str, Any]]) -> bool:
     """The agent loaded the skill (for ``SKILL.md``) or read or named the file (other files of the skill). A call
     that was refused or failed loaded nothing, as in :func:`dokimi.repos.arms.skill_usage`."""
@@ -100,7 +123,8 @@ def _names_file(skill: str, file: str, events: Iterable[dict[str, Any]]) -> bool
             return True
         if ev.get("kind") == "read" and (path == installed or path.endswith(f"/{installed}")):
             return True
-        if file != "SKILL.md" and ev.get("kind") == "command" and _command_names(skill, file, str(ev.get("text") or "")):
+        text = str(ev.get("text") or "") if ev.get("kind") == "command" else ""
+        if text and (_command_globs(skill, file, text) or (file != "SKILL.md" and _command_names(skill, file, text))):
             return True
     return False
 
