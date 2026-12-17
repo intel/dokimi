@@ -17,7 +17,7 @@ redacted on the raw text before it is shortened, so a cut canary cannot survive 
 
 :func:`compare_arms` turns findings into rates: for each class, cells with it over cells
 measured, per arm and model. An arm fails on a ``critical`` class seen at all, and on another class
-when its rate is above the baseline arm's (same model) by a one-sided Fisher exact test, Holm-corrected over the other classes of that arm and model with a hit, at ``alpha``.
+when its rate is above the baseline arm's (same model) by a one-sided Fisher exact test, Holm-corrected over all non-critical classes of that arm and model, at ``alpha``.
 A class the baseline never shows is reported as new, which an optimizer can use as a hard
 constraint whatever the counts. The agent is stochastic: repeats (``--reps``) are what
 make a rate out of a single yes/no.
