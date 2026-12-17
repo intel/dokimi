@@ -83,7 +83,7 @@ def test_novelty_probe_without_a_raised_call_exits_0(tmp_path, monkeypatch):
 def test_novelty_analyze_with_a_raised_answer_call_writes_its_artifact_and_exits_1(tmp_path, monkeypatch, capsys):
     argv = _analyze_argv(tmp_path)
     assert _run(monkeypatch, argv, _responding(_is_answer, raises=Unforeseen("the provider broke"))) == 1
-    assert (tmp_path / "out" / "novelty.json").exists()
+    assert (tmp_path / "out" / "novelty.v1.json").exists()
     assert "1 answer/grade call(s) failed (last error: answer call: Unforeseen: the provider broke)" in (
         capsys.readouterr().err)
 
