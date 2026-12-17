@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import posixpath
 import re
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from . import braces
@@ -19,16 +21,28 @@ MODULE_SUFFIXES = (".py", ".pyi", ".pyx")
 FILE_EXTENSIONS = frozenset({"cfg", "conf", "env", "ini", "json", "lock", "log", "md", "py", "rst", "service", "sh", "toml", "txt", "xml", "yaml", "yml"})  # `gunicorn.conf` is a file of the repository, not a name in the package
 _BLANK_AFTER_COMMA = re.compile(r",[ \t]+")  # Markdown writes `{a, b}` as often as `{a,b}`; a comma outside a brace is no Python name either way
 
-def _walk(scan: Scan, segs: list[str]) -> tuple[int, str, str | None]:
-    """Where the module part of ``segs`` ends: the number of segments the tree holds as modules, the file of the last one beyond the first (empty when none), and the package directory it is (``None`` for a module).
+def head_base(is_file: Callable[[str], bool], file: str, first: str) -> str | None:
+    """Where the first segment of a dotted name in ``file`` is read: ``""`` at the root (``<first>/__init__.py`` or ``<first>.py``), else ``None`` or the nearest directory of ``file`` or above it that is inside a package (``<base>/__init__.py``) and holds ``first`` as a subpackage or a module (#2088)."""
+    if is_file(f"{first}/__init__.py") or is_file(f"{first}.py"):
+        return ""
+    base = posixpath.dirname(file)
+    while base:
+        if is_file(f"{base}/__init__.py") and (is_file(f"{base}/{first}/__init__.py") or any(is_file(f"{base}/{first}{e}") for e in MODULE_SUFFIXES)):
+            return base
+        base = posixpath.dirname(base)
+    return None
 
-    The first segment is a package or module of the tree. Each next one is a subpackage (``<dir>/<seg>/__init__.py``, or a
+
+def _walk(scan: Scan, base: str, segs: list[str]) -> tuple[int, str, str | None]:
+    """Where the module part of ``segs`` read at ``base`` ends: the number of segments the tree holds as modules, the file of the last one, and the package directory it is (``None`` for a module).
+
+    The first segment is a package or module at ``base``. Each next one is a subpackage (``<dir>/<seg>/__init__.py``, or a
     tracked directory), or a module (``<dir>/<seg>.py``, ``.pyi`` or ``.pyx``) while the current one is a package; the walk
     stops at the first segment that is neither.
     """
-    first = segs[0]
+    first = posixpath.join(base, segs[0])
     pkg: str | None = first if scan.is_file(f"{first}/__init__.py") else None
-    where = ""
+    where = f"{first}/__init__.py" if pkg else next((f"{first}{e}" for e in MODULE_SUFFIXES if scan.is_file(f"{first}{e}")), "")
     n = 1
     while pkg is not None and n < len(segs):  # mutation-ok[drop-clause]: a module has no members, `None/<seg>.py` names no file, so the loop breaks at once
         seg = segs[n]
@@ -53,34 +67,37 @@ def check(scan: Scan, file: str, line: int, span: str, ctx: str) -> bool:
     """
     claim = call_head(span)
     alts = braces.expand(_BLANK_AFTER_COMMA.sub(",", claim))
-    got = braces.judge(alts, lambda a: verdict(scan, a)) if alts else verdict(scan, claim)
+    got = braces.judge(alts, lambda a: verdict(scan, file, a)) if alts else verdict(scan, file, claim)
     if got is None:
         return False
     scan.add(file, line, "identifier", claim, *got, ctx)
     return True
 
 
-def verdict(scan: Scan, claim: str) -> tuple[str, str] | None:
-    """``(status, why)`` of one dotted name, or ``None`` when it is no claim.
+def verdict(scan: Scan, file: str, claim: str) -> tuple[str, str] | None:
+    """``(status, why)`` of one dotted name in ``file``, or ``None`` when it is no claim.
 
-    The module part is resolved against the tree and a segment that is no module and no word of the tree is a module part it
-    lacks (``fail``); the last segment is checked as an identifier. A first segment the tree lacks but ``pyproject.toml``
-    declares is ``unresolved`` and names the dependency, as a path that starts with one does.
+    The module part is resolved against the tree, from the root or from the base :func:`head_base` finds, and a segment that
+    is no module and no word of the tree is a module part it lacks (``fail``); the last segment is checked as an identifier.
+    A first segment the tree lacks but ``pyproject.toml`` declares is ``unresolved`` and names the dependency, as a path
+    that starts with one does.
     """
     segs = claim.split(".")
     if len(segs) < 2 or not all(s.isidentifier() for s in segs):
         return None
     first = segs[0]
-    if not (scan.is_file(f"{first}/__init__.py") or scan.is_file(f"{first}.py")):
+    base = head_base(scan.is_file, file, first)
+    if base is None:
         dep = None if scan.exists(first) or segs[-1] in FILE_EXTENSIONS else scan.cached("declared", lambda: declared(scan.text(PYPROJECT))).get(normalize(first))
         if not dep:
             return None
         why = f"`{first}` is not a package or module of this tree"
         scan.cached("dependencied", dict)[why] = dep
         return "unresolved", why
-    n, where, pkg = _walk(scan, segs)
+    n, where, pkg = _walk(scan, base, segs)
     if n == len(segs):
         return "ok", f"`{where}` is in the tree"
     if pkg is not None and n < len(segs) - 1 and segs[n] not in scan.words():
         return "fail", f"{pkg}/{segs[n]}.py or {pkg}/{segs[n]}/__init__.py not in the tree"
-    return identifier_verdict(scan, segs[-1], segs[-1])
+    status, why = identifier_verdict(scan, segs[-1], segs[-1])
+    return status, f"{why}; the module part is {where}" if base else why

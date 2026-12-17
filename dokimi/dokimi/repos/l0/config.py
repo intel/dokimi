@@ -40,6 +40,7 @@ from typing import Any
 
 from ..source import SourceError
 from ..static import status_class
+from . import dotted_names
 from .core import is_doc
 
 CONFIG_PATHS = (".github/dokimi/scan.toml", ".dokimi/scan.toml")  # the lookup order of the repository config (#318)
@@ -195,9 +196,11 @@ def load_config(tree: Any) -> ScanConfig:
 
 
 def _in_package(claim: dict[str, Any], is_file: Callable[[str], bool]) -> bool:
-    """Whether ``claim`` is a dotted name that starts at a package of the tree: no bare name; one on a root module (``app.log``) is."""
+    """Whether ``claim`` is a dotted name that starts at a package of the tree, at the root or inside one at the base its guidance file reads it at (#2088): no bare name; one on a root module (``app.log``) is."""
     name = str(claim.get("claim"))
-    return "." in name and is_file(name.split(".")[0] + "/__init__.py")
+    first = name.split(".")[0]
+    base = dotted_names.head_base(is_file, str(claim.get("file", "")), first)
+    return "." in name and base is not None and (base != "" or is_file(first + "/__init__.py"))
 
 
 def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterable[str] = (),

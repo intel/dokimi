@@ -291,6 +291,52 @@ def test_a_brace_in_a_dotted_name_is_one_claim_of_its_alternatives(tmp_path, cap
         (span, "fail", "pkg.interfaces.scipy_fft: `scipy_fft` not found in tracked non-doc files")])
 
 
+NESTED = {"pkg/__init__.py": "", "pkg/sub/__init__.py": "", ".dokimi/scan.toml": "",
+          "pkg/AGENTS.md": "- `sub.mod.Thing` is the class the CLI builds.\n",
+          "pkg/sub/AGENTS.md": "- `mod.Thing` is defined in this directory.\n"}
+THING = "class Thing:\n    pass\n"
+
+
+def _by_file(claims: list[dict]) -> list[tuple[str, str, str, str]]:
+    return [(c["file"], c["claim"], c["status"], c["why"]) for c in claims]
+
+
+def test_a_dotted_name_relative_to_a_nested_guidance_files_package_is_read_at_it(tmp_path, capsys):
+    """#2088, contract §8: a nested guidance file names the modules of its own package relative to it."""
+    found = "`Thing` found in tracked non-doc files; the module part is pkg/sub/mod.py"
+    _, before = _scan(tmp_path / "a", capsys, {**NESTED, "pkg/sub/mod.py": THING}, "The package is `pkg/`.\n")
+    assert _by_file(before) == [("pkg/AGENTS.md", "sub.mod.Thing", "ok", found), ("pkg/sub/AGENTS.md", "mod.Thing", "ok", found)]
+    code, after = _scan(tmp_path / "b", capsys, {**NESTED, "pkg/sub/model.py": THING}, "The package is `pkg/`.\n", "--fail-on", "fail")
+    assert (code, _by_file(after)) == (1, [("pkg/AGENTS.md", "sub.mod.Thing", "fail", "pkg/sub/mod.py or pkg/sub/mod/__init__.py not in the tree")])
+
+
+def test_a_relative_dotted_name_whose_attribute_is_gone_fails_under_the_default_setting(tmp_path, capsys):
+    code, data = _report(tmp_path, capsys, {**NESTED, "pkg/sub/mod.py": "class Other:\n    pass\n"}, "The package is `pkg/`.\n", "--fail-on", "fail")
+    assert [(c["claim"], c["status"]) for c in data["claims"] if c["kind"] == "identifier"] == [
+        ("sub.mod.Thing", "fail"), ("mod.Thing", "fail")]
+    assert code == 1 and data["scan_config"]["identifiers_demoted"] == 0
+
+
+def test_a_name_in_a_directory_of_loose_scripts_gives_no_claim(tmp_path, capsys):
+    files = {"scripts/helper.py": "def run():\n    pass\n", "scripts/AGENTS.md": "- `helper.run` builds it.\n"}
+    assert _verdicts(tmp_path, capsys, files, "Scripts are in `scripts/`.\n") == []
+
+
+def test_a_relative_name_past_a_package_keeps_the_check_of_the_last_segment_and_names_the_package(tmp_path, capsys):
+    files = {"pkg/__init__.py": "", "pkg/sub/__init__.py": "class Klass:\n    def method(self):\n        pass\n",
+             "pkg/AGENTS.md": "- `sub.Klass.method` is called.\n"}
+    _, claims = _scan(tmp_path, capsys, files, "The package is `pkg/`.\n")
+    assert [(c["claim"], c["status"], c["why"]) for c in claims] == [
+        ("sub.Klass.method", "ok", "`method` found in tracked non-doc files; the module part is pkg/sub/__init__.py")]
+
+
+def test_the_nearest_base_that_holds_the_first_segment_wins(tmp_path, capsys):
+    files = {"pkg/__init__.py": "", "pkg/sub/__init__.py": "", "pkg/util.py": "def far():\n    pass\n",
+             "pkg/sub/util.py": "def near():\n    pass\n", "pkg/sub/AGENTS.md": "- `util.near` and `util.far` are helpers.\n"}
+    _, claims = _scan(tmp_path, capsys, files, "The package is `pkg/`.\n")
+    assert [c["why"].rpartition("; ")[2] for c in claims] == ["the module part is pkg/sub/util.py"] * 2
+
+
 @pytest.mark.parametrize("span", ["pkg.interfaces.{numpy_fft,scipy-fft}", "{pkg,nopkg}.interfaces.numpy_fft", "gone.{a,b}"])
 def test_a_brace_with_an_alternative_that_is_no_claim_gives_no_claim(tmp_path, capsys, span):
     assert _verdicts(tmp_path, capsys, ADAPTERS, f"- `{span}` is named.\n") == []
