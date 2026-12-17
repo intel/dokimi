@@ -27,10 +27,12 @@ class AuthenticationError(Exception):
     """Named as litellm's: a permanent error every later call would meet."""
 
 
-def _responding(raises: Exception | None = None, calls: list[str] | None = None, price: float | None = None):
+def _responding(raises: Exception | None = None, calls: list[str] | None = None, price: float | None = None,
+               j2_priced: bool = True):
     """The ``j2`` model raises ``raises`` or grades right; every other model gets its usual reply.
 
-    ``calls`` collects the models asked; ``price`` is what each call costs (None: no cost is reported)."""
+    ``calls`` collects the models asked; ``price`` is what each call costs (None: no cost is reported);
+    ``j2_priced=False`` leaves the cost out of ``j2``'s replies only."""
     usual = _respond(nth=10_000)
 
     def respond(request):
@@ -42,7 +44,7 @@ def _responding(raises: Exception | None = None, calls: list[str] | None = None,
             item = RIGHT
         else:
             item = usual(request)
-        if price is None:
+        if price is None or (request.model == "j2" and not j2_priced):
             return item
         usage = UsageRecord(prompt_tokens=10, completion_tokens=5, total_tokens=15, cost_usd=price,
                             model=request.model, provider=request.provider)
@@ -112,6 +114,16 @@ def test_json_names_the_cap_that_stopped_the_second_judge(tmp_path, monkeypatch,
     document = json.loads(capsys.readouterr().out)
     assert document["status"] == "budget_stopped"
     assert [limit["code"] for limit in document["limits"]] == [code]
+
+
+@pytest.mark.parametrize("sub", ["analyze", "probe"])
+def test_a_second_judge_stopped_by_a_call_with_no_price_exits_3(tmp_path, monkeypatch, capsys, sub):
+    argv = [*_argv(tmp_path, monkeypatch, sub), "--max-usd", "100"]
+    assert _run(monkeypatch, argv, _responding(price=1.0, j2_priced=False)) == 3
+    assert _saved(tmp_path, sub)["judge2"]["stopped"].startswith("no price is known")
+    assert capsys.readouterr().err.rstrip().endswith("so this exits 3")
+    assert _run(monkeypatch, [*argv, "--json"], _responding(price=1.0, j2_priced=False)) == 3
+    assert json.loads(capsys.readouterr().out)["status"] == "budget_stopped"
 
 
 @pytest.mark.parametrize("sub", ["analyze", "probe"])
