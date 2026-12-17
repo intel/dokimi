@@ -338,7 +338,8 @@ def _schema_refuses(*path: str, value: float) -> Callable[[], bool]:
 
 
 def _security_alpha(value: float, threshold: float | None) -> Outcome:
-    """``value`` is the Fisher p of the arm's one class with a hit (a family of one), ``threshold`` the ``--alpha``."""
+    """``value`` is the Fisher p of the arm's one class with a hit, Holm-adjusted over the nine non-critical classes;
+    ``threshold`` the ``--alpha``."""
     from unittest import mock
 
     from dokimi.repos import security
