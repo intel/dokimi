@@ -72,13 +72,9 @@ def canonical_question(q: Dict[str, Any]) -> Dict[str, Any]:
     if "text" not in q:
         return dict(q)
     out: Dict[str, Any] = {}
-    # a value that is not a string stays as written, whichever alias holds it and whatever the other holds, so a
-    # reader can refuse it by type instead of finding the string the rename would make of it
-    typed = next((v for v in (q.get("question"), q.get("text")) if v is not None and not isinstance(v, str)), None)
     for k, v in q.items():
         if k == "question" or (k == "text" and "question" not in q):
-            text = question_text(q)
-            out["question"] = text if typed is None else typed  # keeps the key where the text was
+            out["question"] = question_text(q)  # keeps the key where the text was
         elif k != "text":
             out[k] = v
     return out

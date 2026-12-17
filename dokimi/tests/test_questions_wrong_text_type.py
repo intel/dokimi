@@ -70,18 +70,17 @@ def test_panel_questions_reads_a_string_text_and_a_question_that_wins():
 
 @pytest.mark.parametrize(("leaf", "value", "kind"), [
     *(("review", v, k) for v, k in WRONG), *(("analyze", v, k) for v, k in WRONG),
-    *(("refine", v, k) for v, k in WRONG),  # refine upgrades the set first; a falsy text keeps its type
+    *(("refine", v, k) for v, k in WRONG),  # refine upgrades the set, but names the key as written
 ])
 def test_leaf_exits_2_before_any_model_call(leaf, value, kind, tmp_path, monkeypatch, capsys, fake_llm):
     path = _file(tmp_path, {**RECORD, "text": value})
     monkeypatch.chdir(tmp_path)
-    key = "question" if leaf == "refine" else "text"  # refine reads the set upgraded to questions.v2
 
     code = _cli(monkeypatch, "eval", "questions", leaf, "--questions", str(path), "--product", "x")
 
     err = capsys.readouterr().err
     assert code == 2
-    assert f"Error: --questions {path}: question 0 (id 'q1'): `{key}` is {kind}, not a string" in err
+    assert f"Error: --questions {path}: question 0 (id 'q1'): `text` is {kind}, not a string" in err
     assert "Traceback" not in err
     assert fake_llm.requests == []
     assert sorted(p.name for p in tmp_path.iterdir()) == ["questions.json"]  # no report, no .rejected payload
@@ -95,15 +94,15 @@ def test_refine_exits_2_on_a_falsy_text_beside_an_empty_question(tmp_path, monke
 
     err = capsys.readouterr().err
     assert code == 2
-    assert f"Error: --questions {path}: question 0 (id 'q1'): `question` is a boolean, not a string" in err
+    assert f"Error: --questions {path}: question 0 (id 'q1'): `text` is a boolean, not a string" in err
     assert fake_llm.requests == []
 
 
 @pytest.mark.parametrize(("record", "key"), [
     ({"question": False, "text": "How do I install it?"}, "question"),
-    ({"question": "How do I install it?", "text": False}, "question"),
+    ({"question": "How do I install it?", "text": False}, "text"),
     ({"question": 7, "text": "How do I install it?"}, "question"),
-    ({"question": "How do I install it?", "text": ["a"]}, "question"),
+    ({"question": "How do I install it?", "text": ["a"]}, "text"),
 ])
 def test_refine_exits_2_on_a_wrong_typed_alias_beside_a_nonempty_string(record, key, tmp_path, monkeypatch, capsys,
                                                                         fake_llm):
@@ -120,10 +119,19 @@ def test_refine_exits_2_on_a_wrong_typed_alias_beside_a_nonempty_string(record, 
     assert sorted(p.name for p in tmp_path.iterdir()) == ["questions.json"]
 
 
+def test_a_valid_question_beside_a_text_of_another_type_still_loads_for_the_other_readers(tmp_path):
+    from dokimi.questions.artifact import load_questions
+
+    path = _file(tmp_path, {"id": "a", "question": "What is x?", "text": 5})
+
+    assert load_questions(path).questions[0]["question"] == "What is x?"
+
+
 @pytest.mark.parametrize("leaf", ["analyze", "refine"])
-@pytest.mark.parametrize("extra", ["plain string", 7, None, ["a"]])
-def test_leaf_exits_2_on_a_record_that_is_not_an_object_among_objects(leaf, extra, tmp_path, monkeypatch, capsys,
-                                                                       fake_llm):
+@pytest.mark.parametrize(("extra", "kind"), [("plain string", "a string"), (7, "a number"), (None, "null"),
+                                              (["a"], "an array"), (True, "a boolean")])
+def test_leaf_exits_2_on_a_record_that_is_not_an_object_among_objects(leaf, extra, kind, tmp_path, monkeypatch,
+                                                                       capsys, fake_llm):
     path = tmp_path / "questions.json"
     path.write_text(json.dumps({"questions": [RECORD, extra]}), encoding="utf-8")
     monkeypatch.chdir(tmp_path)
@@ -132,7 +140,7 @@ def test_leaf_exits_2_on_a_record_that_is_not_an_object_among_objects(leaf, extr
 
     err = capsys.readouterr().err
     assert code == 2
-    assert f"Error: --questions {path}: question 1 is " in err and ", not an object" in err
+    assert f"Error: --questions {path}: question 1 is {kind}, not an object" in err
     assert "Traceback" not in err
     assert fake_llm.requests == []
 

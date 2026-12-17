@@ -64,7 +64,8 @@ def _load_personas(path: str) -> list:
     return personas
 
 
-_JSON_TYPES = {list: "an array", dict: "an object", bool: "a boolean", int: "a number", float: "a number"}
+_JSON_TYPES = {list: "an array", dict: "an object", bool: "a boolean", int: "a number", float: "a number",
+               type(None): "null", str: "a string"}
 
 
 def _refuse_untyped_text(raw: list, source: str, *, objects: bool = False) -> None:
@@ -82,7 +83,7 @@ def _refuse_untyped_text(raw: list, source: str, *, objects: bool = False) -> No
         if not isinstance(q, dict):
             if mixed:
                 raise InputError(f"--questions {source}: question {index} is "
-                                 f"{_JSON_TYPES.get(type(q), 'a ' + type(q).__name__)}, not an object")
+                                 f"{_JSON_TYPES[type(q)]}, not an object")
             continue
         qid = question_id(q)
         which = f"question {index}" + (f" (id {qid!r})" if qid is not None else "")
@@ -90,7 +91,7 @@ def _refuse_untyped_text(raw: list, source: str, *, objects: bool = False) -> No
             value = q.get(key)
             if value is not None and not isinstance(value, str):
                 raise InputError(f"--questions {source}: {which}: `{key}` is "
-                                 f"{_JSON_TYPES.get(type(value), 'a ' + type(value).__name__)}, not a string")
+                                 f"{_JSON_TYPES[type(value)]}, not a string")
 
 
 def _panel_questions(questions_data, source: str):
@@ -326,7 +327,9 @@ def cmd_questions_refine(args: argparse.Namespace) -> None:
         raise InputError(f"cannot read {args.questions}: {exc}") from exc
     except ValueError as exc:  # ArtifactValidationError: malformed JSON structure
         raise InputError(str(exc)) from exc
-    _refuse_untyped_text(raw, args.questions, objects=True)
+    # the set above is upgraded to questions.v2 (the rename drops or merges a v1 `text`); the keys as written are checked
+    written = _extract_questions(read_json_input(args.questions, flag="--questions"), args.questions)
+    _refuse_untyped_text(written, args.questions, objects=True)
 
     target = {
         "beginner":     args.target_beginner,

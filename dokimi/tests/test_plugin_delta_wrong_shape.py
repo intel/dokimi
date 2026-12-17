@@ -14,7 +14,7 @@ import json
 import pytest
 
 from dokimi import cli
-from dokimi.commands.arms import _check_plugin_set_fields
+from dokimi.commands.arms import _check_delta_fields
 from tests.cli_faults import _plugin_run
 
 WRONG = [42, 1.5, True, ["a"], {"a": 1}]
@@ -48,22 +48,23 @@ def _delta(monkeypatch, tmp_path, **changes):
     return 0, files[flag]
 
 
-@pytest.mark.parametrize("key", ["plugin_set", "plugin_set_id"])
+@pytest.mark.parametrize("key", ["plugin_set", "plugin_set_id", "harness"])
 @pytest.mark.parametrize("value", WRONG)
 def test_the_reader_check_refuses_a_value_that_is_not_a_string_or_null(key, value):
     with pytest.raises(ValueError) as exc:
-        _check_plugin_set_fields("--baseline", "b.json", {key: value})
+        _check_delta_fields("--baseline", "b.json", {key: value})
 
     assert str(exc.value) == f"--baseline b.json: `{key}` is not a string or null (got {type(value).__name__})"
 
 
-@pytest.mark.parametrize("artifact", [{}, {"plugin_set": None}, {"plugin_set_id": None}, {"plugin_set": "p", "plugin_set_id": "sha256:x"}])
+@pytest.mark.parametrize("artifact", [{}, {"plugin_set": None}, {"plugin_set_id": None}, {"plugin_set": "p", "plugin_set_id": "sha256:x"},
+                                      {"harness": None}, {"harness": "agent"}])
 def test_the_reader_check_takes_an_absent_null_or_string_value(artifact):
-    _check_plugin_set_fields("--baseline", "b.json", artifact)
+    _check_delta_fields("--baseline", "b.json", artifact)
 
 
 @pytest.mark.parametrize("flag", [flag for flag, _ in FLAGS])
-@pytest.mark.parametrize("key", ["plugin_set", "plugin_set_id"])
+@pytest.mark.parametrize("key", ["plugin_set", "plugin_set_id", "harness"])
 @pytest.mark.parametrize("value", [42, ["a"], {"a": 1}])
 def test_the_command_exits_2_naming_the_file_before_it_writes(flag, key, value, tmp_path, monkeypatch, capsys):
     code, path = _delta(monkeypatch, tmp_path, flag=flag, **{key: value})
