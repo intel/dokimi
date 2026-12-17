@@ -26,21 +26,36 @@ from dokimi.task_formats.source import FileSource
 FORMAT = "skill-creator-evals"
 
 
-def _statement(item: Any) -> str:
-    """An expectation as text; a dict assertion's ``text``/``name``/``description``."""
+def _statement(item: Any, location: str) -> str:
+    """Preserve one judge check per assertion (docs/answer-formats.md)."""
     if isinstance(item, Mapping):
-        return str(item.get("text") or item.get("description") or item.get("name") or "").strip()
-    return str(item).strip()
+        item = item.get("text") or item.get("description") or item.get("name")
+    if not isinstance(item, str) or not item.strip():
+        raise ValueError(f"{location} must be nonblank text or an object with text, description or name")
+    return item.strip()
 
 
-def _list(row: Mapping[str, Any], key: str, path: Path) -> list[Any]:
+def _list(row: Mapping[str, Any], key: str, location: str) -> list[Any]:
     """``row[key]`` as a list (absent or null: empty); a string or object is refused, not split."""
     value = row.get(key)
     if value is None:
         return []
     if not isinstance(value, list):
-        raise ValueError(f"{path}: eval {row.get('id')!r}: `{key}` is not a list")
+        raise ValueError(f"{location}: `{key}` is not a list")
     return value
+
+
+def _criteria(row: Mapping[str, Any], location: str) -> tuple[list[str], str]:
+    """Only use expected_output as a judge criterion when both lists are empty."""
+    statements = [
+        _statement(item, f"{location}: `{key}[{index}]`")
+        for key in ("expectations", "assertions")
+        for index, item in enumerate(_list(row, key, location))
+    ]
+    expected = row.get("expected_output")
+    if not statements and expected is not None and not isinstance(expected, str):
+        raise ValueError(f"{location}: `expected_output` must be text when used as a criterion")
+    return statements, str(expected or "").strip()
 
 
 def _skill_from_path(path: Path) -> str:
@@ -62,8 +77,8 @@ def import_file(path: Path) -> Imported:
         if not isinstance(row, Mapping) or not str(row.get("prompt") or "").strip():
             imp.note("eval without prompt skipped")
             continue
-        statements = [s for s in map(_statement, [*_list(row, "expectations", path), *_list(row, "assertions", path)]) if s]
-        expected = str(row.get("expected_output") or "").strip()
+        location = f"{path}: eval {row.get('id', i)!r}"
+        statements, expected = _criteria(row, location)
         if statements:
             checks = [judge(criterion=s, native="expectation") for s in statements]
         elif expected:
@@ -72,7 +87,7 @@ def import_file(path: Path) -> Imported:
         else:
             imp.note("eval with neither expectations nor expected_output skipped")
             continue
-        files = [str(f) for f in _list(row, "files", path)]
+        files = [str(f) for f in _list(row, "files", location)]
         if files:
             imp.note("input files not attached (answer-only)")
         meta: dict[str, Any] = {"skill_name": skill, "expected_output": expected or None, "files": files}

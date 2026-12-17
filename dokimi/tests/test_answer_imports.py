@@ -327,6 +327,75 @@ def test_skill_creator_expectations_become_judge_checks(tmp_path):
     assert {"input files not attached (answer-only)", "eval without prompt skipped"} <= set(imp.lossy)
 
 
+@pytest.mark.parametrize("key", ["expectations", "assertions"])
+@pytest.mark.parametrize("bad", [
+    None, False, 4, ["nested"], "", "  ", {}, {"criterion": "lost"},
+    {"text": ["nested"]}, {"description": True}, {"name": 7},
+])
+def test_skill_creator_refuses_a_malformed_check_in_a_mixed_list(tmp_path, key, bad):
+    # docs/answer-formats.md § The canonical record promises one check per assertion.
+    row = {"id": 7, "prompt": "Retry?", key: ["Check status", bad], "expected_output": "Fallback"}
+    path = _write(tmp_path / "evals.json", json.dumps({"evals": [row]}))
+    with pytest.raises(ValueError) as exc:
+        import_path(path, fmt="skill-creator-evals")
+    assert f"{path}: eval 7: `{key}[1]`" in str(exc.value)
+
+
+@pytest.mark.parametrize("bad", [{"text": 4, "description": "Other check"}, {"criterion": "lost"}])
+def test_skill_creator_never_replaces_a_malformed_check_with_the_fallback(tmp_path, bad):
+    # docs/answer-formats.md § Checks uses the first populated alias and requires text.
+    row = {"id": "retry", "prompt": "Retry?", "expectations": [bad], "expected_output": "Fallback"}
+    path = _write(tmp_path / "evals.json", json.dumps({"evals": [row]}))
+    with pytest.raises(ValueError) as exc:
+        import_path(path, fmt="skill-creator-evals")
+    assert f"{path}: eval 'retry': `expectations[0]`" in str(exc.value)
+
+
+@pytest.mark.parametrize("bad", [False, 0, 1.5, [], ["retry"], {}, {"text": "retry"}])
+def test_skill_creator_refuses_a_non_text_fallback(tmp_path, bad):
+    # docs/answer-formats.md § Checks uses expected_output when neither list provides checks.
+    rows = [{"prompt": "Status?", "expectations": ["Shows status"]},
+            {"prompt": "Retry?", "expected_output": bad}]
+    path = _write(tmp_path / "evals.json", json.dumps({"evals": rows}))
+    with pytest.raises(ValueError) as exc:
+        import_path(path, fmt="skill-creator-evals")
+    assert f"{path}: eval 1: `expected_output`" in str(exc.value)
+
+
+def test_skill_creator_import_leaves_existing_output_untouched_on_a_bad_check(tmp_path):
+    # docs/answer-formats.md § Checks stops the import before writing any output.
+    from cli_inprocess import run_main
+
+    rows = [{"id": 5, "prompt": "Cancel?", "assertions": ["Ask first"]},
+            {"id": 8, "prompt": "Retry?", "assertions": ["Check status", None]}]
+    source = _write(tmp_path / "evals.json", json.dumps({"skill_name": "orders", "evals": rows}))
+    out = _write(tmp_path / "questions.json", "previous run")
+    result = run_main(["eval", "import", str(source), "--out", str(out)], cwd=tmp_path)
+    assert result.returncode == 2
+    assert "eval 8: `assertions[1]`" in result.stderr
+    assert out.read_text(encoding="utf-8") == "previous run"
+
+
+def test_skill_creator_preserves_check_order_aliases_and_fallback(tmp_path):
+    # docs/answer-formats.md § The canonical record keeps judge checks and expected topics aligned.
+    rows = [
+        {"prompt": "Retry?", "expected_output": ["metadata"],
+         "expectations": [" Check status ", {"text": "Wait", "description": "unused"}],
+         "assertions": [{"text": "", "description": "Reuse ID", "name": "unused"}, {"name": " Verify receipt "}]},
+        {"prompt": "Cancel?", "expectations": [], "assertions": None, "expected_output": " Ask first "},
+        {"prompt": "Skip?", "expected_output": None},
+        {"prompt": "Skip too?", "expected_output": " "},
+    ]
+    path = _write(tmp_path / "evals.json", json.dumps({"evals": rows}))
+    imp = import_path(path, fmt="skill-creator-evals")
+    expected = ["Check status", "Wait", "Reuse ID", "Verify receipt"]
+    assert [check["criterion"] for check in _checks(imp)] == expected
+    assert imp.questions[0]["expected_topics"] == expected
+    assert imp.questions[0]["metadata"]["expected_output"] == "['metadata']"
+    assert _checks(imp, 1) == [{"type": "judge", "criterion": "Ask first", "native": "expected_output"}]
+    assert imp.lossy["eval with neither expectations nor expected_output skipped"] == 2
+
+
 def test_skill_creator_expected_skill_falls_back_to_the_skill_directory(tmp_path):
     rows = {"evals": [{"id": 1, "prompt": "Launch it", "expectations": ["Uses the CLI"]}]}
     nested = _write(tmp_path / "ec2" / "evals" / "evals.json", json.dumps(rows))
