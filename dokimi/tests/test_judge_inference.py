@@ -71,3 +71,35 @@ def test_an_explicit_extractor_provider_wins():
 ])
 def test_the_answerers_family_is_refused_as_judge(answerer, judge, same):
     assert answerers_family(answerer, judge) is same
+
+
+@pytest.mark.parametrize(("model", "provider"), [
+    ("claude-sonnet-5-5", "anthropic"),
+    ("gpt-6.1-sol", "openai"),
+])
+def test_bare_answer_and_ragas_models_take_their_own_provider(model, provider):
+    answers = parse_args(["answers", "generate", "--product", "p", "--questions", "q.json",
+                          "--model", model, "--ragas-model", model])
+    assert (answers.model, answers.provider) == (model, provider)
+    assert (answers.ragas_model, answers.ragas_provider) == (model, provider)
+    ragas = parse_args(["eval", "score", "ragas", "--answers", "a.json", "--ragas-model", model])
+    assert (ragas.ragas_model, ragas.ragas_provider) == (model, provider)
+
+
+def test_explicit_ragas_provider_keeps_its_own_adapter():
+    ragas = parse_args(["eval", "score", "ragas", "--answers", "a.json", "--ragas-provider", "openai",
+                        "--ragas-model", "claude-sonnet-5-5"])
+    assert ragas.ragas_provider == "openai"
+
+
+@pytest.mark.parametrize(("flags", "provider"), [
+    ([], "openai"),
+    (["--judge-provider", "openrouter"], "openrouter"),
+    (["--model", "amazon-bedrock/claude-haiku-5-5"], "amazon-bedrock"),
+])
+def test_a_bare_novelty_judge_infers_its_vendor_only_on_direct_routes(flags, provider):
+    from dokimi.novelty.cost import role_models
+
+    args = parse_args(["content", "novelty", "analyze", "--artifact", "x.md", "--judge-model", "gpt-4o", *flags])
+    models = role_models(args)
+    assert models["judge"] == models["extractor"] == ("gpt-4o", provider)

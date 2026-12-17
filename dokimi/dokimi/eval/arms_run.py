@@ -35,7 +35,7 @@ from dokimi.eval.question_text import EmptyQuestionError
 from dokimi.judge_rule import JudgeIsAnswerer, answerers_family, default_judge
 from dokimi.llm_cli import backend as cli_backend, check_signed_in as check_clis_signed_in
 from dokimi.files import InputError
-from dokimi.model_names import check_bedrock_model, vendor_of, warn_judge_independence
+from dokimi.model_names import check_bedrock_model, direct_model_provider, warn_judge_independence
 from dokimi.records import question_id
 
 if TYPE_CHECKING:
@@ -134,9 +134,9 @@ class ArmsRunConfig:
             # An explicit judge model with the provider left out judges on a CLI answerer's CLI, as the left-out one does.
             # Not for a matrix cell: its replace() would follow the cell's CLI, not the matrix's.
             object.__setattr__(self, "judge_provider", _FollowedJudgeProvider(self.provider))
-        elif self.judge_provider is JUDGE_PROVIDER_DEFAULT and vendor_of(self.judge_model) == "anthropic":
-            # An explicit Claude judge model with the provider left out is an Anthropic judge (as before the default moved).
-            object.__setattr__(self, "judge_provider", "anthropic")
+        elif self.judge_provider is JUDGE_PROVIDER_DEFAULT:
+            provider = direct_model_provider(self.judge_model, self.judge_provider, claude_alias=True)
+            object.__setattr__(self, "judge_provider", provider)
 
 
 def refuse_deferred_self_judge(config: ArmsRunConfig) -> None:

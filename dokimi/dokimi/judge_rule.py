@@ -16,7 +16,7 @@ from dokimi.defaults import (
     DEFAULT_JUDGE_MODEL,
     DEFAULT_JUDGE_PROVIDER,
 )
-from dokimi.model_names import UNKNOWN_VENDOR, same_model, vendor_of
+from dokimi.model_names import UNKNOWN_VENDOR, direct_model_provider, same_model, vendor_of
 
 #: The Claude CLI aliases, in the order a judge is picked from them.
 _CLI_ALIASES = ("opus", "sonnet", "haiku")
@@ -141,20 +141,15 @@ def refuse_judge_model(provider: str, model: str, *, named: bool, answerer_provi
             f"not {model!r}: pass --judge {provider}/<Claude model>")
 
 
-def claude_judge_provider(args) -> None:
-    """An explicit Claude ``--judge-model`` with ``--judge-provider`` left out judges on anthropic.
-
-    The default judge provider is openai, so without this ``--judge-model claude-sonnet-5-5`` would be sent to OpenAI.
-    Only a model name the caller gave (not the placeholder) is read; a CLI answerer then moves it to its CLI
-    (:func:`follow_answerer_cli`).
-    """
-    judge_model = getattr(args, "judge_model", None)
-    if (getattr(args, "judge_provider_named", False) or judge_model is None
-            or judge_model is JUDGE_MODEL_FOR_PROVIDER
-            or getattr(args, "judge_provider", None) != DEFAULT_JUDGE_PROVIDER):
+def infer_judge_provider(args) -> None:
+    """Infer the provider for an explicit judge model on a direct-API route."""
+    model = getattr(args, "judge_model", None)
+    if getattr(args, "judge_provider_named", False) or model is None or model is JUDGE_MODEL_FOR_PROVIDER:
         return
-    if vendor_of(judge_model) == "anthropic":
-        args.judge_provider = "anthropic"
+    fallback = getattr(args, "judge_provider", None) or getattr(args, "provider", None)
+    provider = direct_model_provider(model, fallback, claude_alias=True)
+    if provider != fallback:
+        args.judge_provider = provider
 
 
 def follow_answerer_cli(args, *, matrix: bool, named: bool) -> None:
