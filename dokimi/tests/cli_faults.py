@@ -282,6 +282,7 @@ GOOD_CONTENT.update({
 
 # Files a good directory of a reader must hold to be accepted: (command, option) -> {file name: text}.
 GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
+    ("memory budget", "snapshot"): {"MEMORY.md": "# Memory\n"},
     ("memory ground", "snapshot"): {"MEMORY.md": "# Memory\n"},
     ("memory usage", "snapshot"): {"MEMORY.md": "# Memory\n"},
     ("catalog check", "--upstream"): {"s/SKILL.md": "---\nname: s\n---\nBody\n"},
