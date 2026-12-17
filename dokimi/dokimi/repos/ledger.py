@@ -27,12 +27,13 @@ from typing import Any
 
 from dokimi.artifacts import schema_errors
 from dokimi.eval.comparison_verdict import ComparisonVerdict, decide
+from dokimi.eval.paired_proportion import METHOD as TANGO_METHOD
 from dokimi.eval.sign_flip import ALPHA, EPS, min_sign_flip_p
 from dokimi.eval.stats import adjust_pvalues
 from dokimi.files import InputError, read_json_input
 
 from .compare import PRIMARY, compare, load_batches, parse_selector, selector_matches
-from .compare_interval import format_interval, format_value
+from .compare_interval import format_interval, format_value, includes_zero
 from .compare_tasks import CompareError
 
 KEEP, REVIEW, INSUFFICIENT = "keep", "review", "insufficient-evidence"
@@ -300,12 +301,24 @@ def format_ledger(result: dict[str, Any]) -> str:
                          f"delta {format_value(d['mean'], signed=True)} {ci}, p {_p(e['p'])}, "
                          f"p_holm {_p(e['p_holm'])}, up/down/tied {e['up']}/{e['down']}/{e['tied']}")
         lines.append(f"  {e['reason']}")
+        if e["paired"] and (note := _interval_note(e, result["alpha"])):
+            lines.append(note)
         if e["missing"]:
             lines.append(f"  no finished cell for: {', '.join(e['missing'])}")
         lines.append(f"  hypothesis: {e['hypothesis']}")
         lines += [f"  warning: {w}" for w in e["warnings"]]
     lines += [f"warning: {w}" for w in result["warnings"]]
     return "\n".join(lines)
+
+
+def _interval_note(e: dict[str, Any], alpha: float) -> str | None:
+    """Why Tango's interval may exclude 0 on a result its p leaves undecided, as ``repo compare`` notes it."""
+    d = e["delta"]
+    name, p = ("p", e["p"]) if e["p_holm"] is None else ("p_holm", e["p_holm"])
+    if d["method"] != TANGO_METHOD or p is None or p < alpha or includes_zero(d["lo"], d["hi"]):
+        return None
+    return (f"  the interval {format_interval(d['lo'], d['hi'])} excludes 0 but {name} {p:.4g} is ≥ {alpha}: the "
+            f"interval is Tango's score interval, not the sign-flip test's; {name} decides this result")
 
 
 def _p(value: float | None) -> str:

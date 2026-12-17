@@ -277,6 +277,23 @@ def test_format_prints_the_interval_of_few_cases(tmp_path):
     assert "delta +1.000 [-0.260, +1.000], p 0.2500" in format_ledger(result)
 
 
+def test_format_says_why_tangos_interval_excludes_0_where_p_does_not_decide(tmp_path):
+    tasks = _ids("t", 5)  # five pass/fail cases all up: p 0.0625, Tango's interval above 0
+    batch = _gate_batch(tmp_path, {t: (False, True) for t in tasks})
+    result = evaluate(load_ledger(_ledger(tmp_path / "ledger.json", [_rule("R1", tasks)])), [batch], BASE, today=TODAY)
+    assert result["rules"][0]["verdict"] == INSUFFICIENT and result["rules"][0]["delta"]["lo"] > 0
+    assert ("the interval [+0." in (text := format_ledger(result))
+            and "excludes 0 but p 0.0625 is ≥ 0.05: the interval is Tango's score interval, not the sign-flip "
+                "test's; p decides this result" in text)
+
+
+def test_format_adds_no_interval_note_where_the_interval_includes_0(tmp_path):
+    tasks = _ids("t", 3)
+    batch = _gate_batch(tmp_path, {t: (False, True) for t in tasks})
+    result = evaluate(load_ledger(_ledger(tmp_path / "ledger.json", [_rule("R1", tasks)])), [batch], BASE, today=TODAY)
+    assert "excludes 0" not in format_ledger(result)
+
+
 def test_compare_with_ledger_adds_the_rule_results_to_the_json(tmp_path, capsys):
     tasks = _ids("t", 8)
     batch = _gate_batch(tmp_path, {t: (False, True) for t in tasks})
