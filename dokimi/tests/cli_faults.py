@@ -64,6 +64,10 @@ FILLERS: dict[tuple[str, str], list[str]] = {
     ("catalog show", "name"): ["y"],
     ("repo security", "--baseline"): ["guidance:none"],
     ("content novelty ground", "--tool"): ["git"],
+    ("visibility generate", "--evidence-only"): [],
+    ("visibility generate", "--product"): ["Demo"],
+    ("visibility usage", "--dry-run"): [],
+    ("visibility usage", "--harness"): ["command:echo {prompt_quoted}"],
 }
 
 # An optional path given a good value in every run: without it the command reads data that ships only with a source
@@ -140,6 +144,7 @@ ROLES: dict[tuple[str, str], str] = {
     ("catalog check", "--jsonl"): "file-writer",
     ("eval coverage", "--graph"): "file-reader",
     ("content novelty ground", "--header"): "file-reader",
+    ("visibility generate", "repo"): "dir-reader",
 }
 
 _RUNNABLE_MANIFEST = (
@@ -150,7 +155,7 @@ _RUNNABLE_MANIFEST = (
 # What a good file of a reader holds when `{}` is refused first: (command, option) -> text.
 _DREAM_PLAN = (Path(__file__).parent / "fixtures/artifacts/memory_dream.v1.json").read_text(encoding="utf-8")
 
-GOOD_CONTENT: dict[tuple[str, str], str] = {
+GOOD_CONTENT: dict[tuple[str, str], str | bytes] = {
     ("memory apply", "plan"): _DREAM_PLAN,
     ("memory rollback", "plan"): _DREAM_PLAN,
     ("memory usage", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
@@ -223,6 +228,23 @@ _LONG_ANSWERS = _long_answers(_ANSWERS)
 _NOVELTY = _artifact("novelty.v1.json")
 _ATOMS = _artifact("novelty_atoms.v1.json")
 _CELLS = '{"cells":[{"name":"c","model":"m","provider":"openai","harness":"agent"}]}'
+_VISIBILITY_SCENARIOS = _artifact("visibility_scenarios.v1.json")
+_VISIBILITY_DISCOVERY = _artifact("visibility_discovery.v1.json")
+_TASK_RUNS = json.loads(_artifact("task_runs.v1.json"))
+_VISIBILITY_LINK = dict(product="Demo Library", commit="a" * 40, scenario_tasks={"cpu-clustering": "t0"},
+                        task_input_sha256={"t0": "0" * 64})
+
+
+def _visibility_run(harness: str) -> str:
+    return json.dumps({**_TASK_RUNS, "harnesses": [harness], "visibility": _VISIBILITY_LINK,
+                       "results": [row for row in _TASK_RUNS["results"] if row["harness"] == harness]})
+
+
+_VISIBILITY_REQUESTS = "\n".join(
+    json.dumps(dict(id=name, query=query, intent_id=name, family="data", capability=name,
+                    applicability="supported", constraints=[]))
+    for name, query in (("cluster", "How do I cluster data?"), ("sort", "How do I sort data?"))
+)
 # Appended after the table above, so that no line of it moves (#1976). A key given again here replaces the one above:
 # the `{}`-free file of `memory diff --protect` and `report generate --questions` differs from an empty list.
 GOOD_CONTENT.update({
@@ -276,6 +298,18 @@ GOOD_CONTENT.update({
     ("eval leak", "--lock"): '{"schema_version":"split_lock.v1","assignment":{},"contents":{}}',
     ("eval score reference", "--answers"):
         '{"answers":[{"question_id":"q_001","question_text":"t","without_docs":{"answer":"a","tokens":1}}]}',
+    ("visibility generate", "--index"): b"\x0a\x00",  # A SCIP Index with an empty metadata message.
+    ("visibility generate", "--query-families"): _artifact("visibility_query_families.v1.json"),
+    ("visibility import-queries", "requests"): _VISIBILITY_REQUESTS,
+    ("visibility qualify", "--oracle"): _visibility_run("skill"),
+    ("visibility qualify", "--negative"): _visibility_run("noskill"),
+    ("visibility report", "discovery"): _VISIBILITY_DISCOVERY,
+    ("visibility report", "--usage"): _visibility_run("skill"),
+    ("visibility review", "scenarios"): _VISIBILITY_SCENARIOS,
+    ("visibility review", "--intents"): _artifact("visibility_intents.v1.json").replace('"Demo"', '"Demo Library"'),
+    ("visibility run", "scenarios"): _VISIBILITY_SCENARIOS,
+    ("visibility usage", "scenarios"): _VISIBILITY_SCENARIOS,
+    ("visibility usage", "--instruction-addon"): "Save the clustering output.\n",
 })
 
 # Files a good directory of a reader must hold to be accepted: (command, option) -> {file name: text}.
@@ -305,6 +339,12 @@ GOOD_TREE.update({
     ("repo security", "batch"): {"c/result.json": '{"task":"t","arm":"guidance:none","model":"m"}'},
     ("benchmark preflight", "--questions-root"): {"y_golden.json": _QUESTIONS},
     ("eval graph", "skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
+    ("visibility generate", "--documents"): {"README.md": "# Clustering\n\nCluster data on a CPU.\n"},
+    ("visibility generate", "repo"): {"README.md": "# Clustering\n\nCluster data on a CPU.\n"},
+    ("visibility usage", "--tasks-root"): {
+        "demo-lib-cluster/task.toml": 'version = "1.0"\n',
+        "demo-lib-cluster/instruction.md": "Cluster the data.\n",
+    },
 })
 
 # A reader the command refuses unless its name ends so: the good file and every bad one carry the suffix (#1961).
@@ -347,6 +387,9 @@ WHEN_TESTING: dict[tuple[str, str], dict[str, list[str] | None]] = {
        for name in ("--manifest", "--manifest-file", "--harness", "--work-dir", "--cache-dir", "source")},
     ("content novelty ground", "--header"): {"--prefix": ["cblas_"]},
     ("content novelty ground", "--shared-lib"): {"--prefix": ["cblas_"]},
+    ("visibility generate", "--index"): {"repo": None, "--revision": ["HEAD"]},
+    ("visibility generate", "--query-families"): {"--documents": None},
+    ("visibility generate", "--out"): {"--documents": None},
 }
 
 # Commands that open their source `.` as a git repository: the working directory is one, holding the eval tree of
@@ -359,6 +402,7 @@ GIT_DIRS: set[tuple[str, str]] = {
     ("catalog check", "--upstream"),
     ("catalog provenance", "--upstream"),
     ("memory ground", "--repo"),
+    ("visibility generate", "repo"),
 }
 
 # Any row added, deleted or swapped changes this count or digest (#1294), so review sees it; a row is added only for a
@@ -628,10 +672,18 @@ def _good_value(param: Param, root: Path) -> str:
                 _commit(target)
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(GOOD_CONTENT.get((param.command, param.name), "{}"), encoding="utf-8")
+            _write_good_content(target, param)
         return _typed(param, str(target), root)
     (root / "good").mkdir(parents=True, exist_ok=True)
     return str(root / "good" / f"{stem}_out")
+
+
+def _write_good_content(path: Path, param: Param) -> None:
+    content = GOOD_CONTENT.get((param.command, param.name), "{}")
+    if isinstance(content, bytes):
+        path.write_bytes(content)
+    else:
+        path.write_text(content, encoding="utf-8")
 
 
 def _commit(target: Path) -> None:
@@ -663,7 +715,7 @@ def _outside(fault: str, param: Param, root: Path, outside: Path) -> str:
     if kind == "dir":
         target.mkdir()
     else:
-        target.write_text(GOOD_CONTENT.get((param.command, param.name), "{}"), encoding="utf-8")
+        _write_good_content(target, param)
     if fault == "link-out-of-root":
         link = root / ("bad" + SUFFIXES.get((param.command, param.name), ""))
         link.symlink_to(target)
@@ -755,7 +807,12 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
     for d in (root, outside, home, tools):
         d.mkdir()
     git = shutil.which("git")
-    adapter = llm.FakeAdapter(respond=lambda _request: "{}")
+    response = {
+        "visibility run": "[]",
+        "visibility review": '{"intent_id":"cluster","realistic":true,"grounded":true,'
+                             '"valid_control":true,"measurable_usage":true,"reason":"Same task"}',
+    }.get(command, "{}")
+    adapter = llm.FakeAdapter(respond=lambda _request: response)
     try:
         if git:
             try:

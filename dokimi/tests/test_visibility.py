@@ -100,11 +100,20 @@ def test_generate_reads_commit_and_validates_drafts(tmp_path, monkeypatch, capsy
 
     drafts[:] = [valid_draft]
     args.output = tmp_path
-    with pytest.raises(InputError):
+    with pytest.raises(InputError, match='cannot write'):
         args.func(args)
+    assert not capsys.readouterr().out
+    args.output = output
+
+    def fail_save(*_args, **_kwargs):
+        raise OSError('Output became unavailable after the model call')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(command, 'save_artifact', fail_save)
+        with pytest.raises(InputError, match='Output became unavailable'):
+            args.func(args)
     failure = json.loads(capsys.readouterr().out)
     assert failure['error']['code'] == 'input' and failure['cost'] == cost
-    args.output = output
 
     args.evidence_only = True
     args.func(args)

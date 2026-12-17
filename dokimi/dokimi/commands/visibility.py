@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterable
 from dokimi import cli_flags, cli_output, visibility
 from dokimi.artifacts import load_artifact, save_artifact, stamp, validate_artifact
 from dokimi.cli_model_ref import add_model_flag
-from dokimi.commands._output import task_run_cost
+from dokimi.commands._output import check_artifact_output, task_run_cost
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
@@ -168,6 +168,7 @@ def generate(args: argparse.Namespace) -> None:
         data['context'] = args.context
         if not data['evidence']:
             raise ValueError('No product evidence found')
+        check_artifact_output(str(args.output))
         data.update(product=args.product, aliases=aliases, scenarios=[])
         if quotas:
             data['family_quotas'] = quotas
@@ -203,6 +204,7 @@ def run(args: argparse.Namespace) -> None:
         target_urls = tuple(url.rstrip('/') for url in args.target_url)
         if target_urls and (not web or any(public_url(url) != url for url in target_urls)):
             raise ValueError('--target-url requires --web-route and public HTTP(S) URL prefixes')
+        check_artifact_output(str(args.output))
         model = _MeteredModel(get_llm(args.provider, args.model), spend)
         rows = visibility.run_discovery(bundle, args.target_repository, model,
                                         args.limit, web=web, target_urls=target_urls)
@@ -324,6 +326,8 @@ def usage(args: argparse.Namespace) -> None:
         if not links:
             raise ValueError('No usage tasks linked. Add usage_task_id to the scenarios to run.')
         tasks, addon = _task_specs(args, links.values())
+        check_artifact_output(str(args.output))
+        check_artifact_output(str(report), replace_read_only=False)
         context = _usage_context(bundle, links, addon, args)
         context['task_input_sha256'] = {task.name: digest for task in tasks
                                         if (digest := shared_task_digest(task)) is not None}
@@ -396,6 +400,7 @@ def review(args: argparse.Namespace) -> None:
             raise ValueError('Review output must differ from its inputs')
         bundle = load_artifact('visibility_scenarios', args.scenarios)
         reference = load_artifact('visibility_intents', args.intents)
+        check_artifact_output(str(args.output))
         second = _second_judge(args, spend)
         model = _MeteredModel(get_llm(args.provider, args.model), spend)
         output = review_scenarios(bundle, reference, model, second=second)
