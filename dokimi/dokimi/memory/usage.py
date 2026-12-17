@@ -24,6 +24,12 @@ class UsageReport(TypedDict):
     observed_paths: list[str]
 
 
+@dataclass(frozen=True)
+class PathObservations:
+    usage: UsageReport
+    startup_sessions: int
+
+
 @dataclass
 class Usage:
     read_requests: int = 0
@@ -80,6 +86,12 @@ def report(store: MemoryStore, logs: list[str], source: str | None = None) -> Us
 
 def report_paths(snapshot: Path, relative_paths: Collection[str], logs: list[str], source: str | None) -> UsageReport:
     """Count the same session signals against an explicit inventory of snapshot paths."""
+    return observe_paths(snapshot, relative_paths, logs, source).usage
+
+
+def observe_paths(snapshot: Path, relative_paths: Collection[str], logs: list[str],
+                  source: str | None) -> PathObservations:
+    """Read memory activity once and count session groups that can load the startup index."""
     root = _path_spec(source if source is not None else os.path.abspath(snapshot))
     if not root.is_absolute() or ".." in root.parts or "\x00" in str(root):
         raise InputError("--memory-root must be an absolute path without parent traversal")
@@ -97,10 +109,11 @@ def report_paths(snapshot: Path, relative_paths: Collection[str], logs: list[str
             total.reads += counts.reads
             total.injections += counts.injections
             total.sessions += int(counts.observed)
-    return {
+    usage: UsageReport = {
         "logs": len(paths),
         "sessions": len(sessions),
         "read_errors": omitted,
         "notes": {name: asdict(counts) for name, counts in totals.items()},
         "observed_paths": [name for name, counts in totals.items() if counts.observed],
     }
+    return PathObservations(usage, sum(not session.sidechain_only for session in sessions))

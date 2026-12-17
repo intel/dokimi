@@ -48,8 +48,10 @@ to 200 LF-delimited lines or 25 KiB, whichever comes first. An absent index
 has zero startup bytes. The report gives the full index size and the bytes
 beyond the limit so you can see which part of a reduction affects startup.
 
-With logs, `data.observed.startup_bytes` projects one index load per distinct
-session after merging overlapping logs. `on_demand_full_file_bytes` sums one
+With logs, `data.observed.sessions` counts top-level session groups after
+merging overlapping logs. `startup_bytes` projects one index load per such
+group. Standalone subagent transcripts contribute confirmed on-demand
+accesses even when their top-level session log is absent. `on_demand_full_file_bytes` sums one
 current full-file size for each confirmed read and each recorded injection.
 `on_demand_by_path` gives that estimate per file, including any explicit
 access to the index. Failed or unconfirmed reads do not contribute.

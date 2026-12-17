@@ -11,7 +11,7 @@ from dokimi.files import InputError
 from dokimi.memory.lint import INDEX_MAX_BYTES, INDEX_MAX_LINES
 from dokimi.memory.snapshots import entry_stat, snapshot_entries
 from dokimi.memory.store import INDEX_NAME, MemoryStoreError, reject_repository_without_index
-from dokimi.memory.usage import report_paths
+from dokimi.memory.usage import observe_paths
 
 
 class Observation(TypedDict):
@@ -39,15 +39,16 @@ def _startup_bytes(prefix: bytes) -> int:
     return len(prefix)
 
 
-def _observed(directory: str, files: dict[str, int], startup: int, logs: list[str], source: str | None) -> Observation:
-    usage = report_paths(Path(directory), files.keys(), logs, source)
+def _observed(root: Path, files: dict[str, int], startup: int, logs: list[str], source: str | None) -> Observation:
+    activity = observe_paths(root, files.keys(), logs, source)
+    usage = activity.usage
     demand = {path: (usage["notes"][path]["reads"] + usage["notes"][path]["injections"]) * files[path]
               for path in usage["observed_paths"]}
     return {
         "logs": usage["logs"],
-        "sessions": usage["sessions"],
+        "sessions": activity.startup_sessions,
         "read_errors": usage["read_errors"],
-        "startup_bytes": startup * usage["sessions"],
+        "startup_bytes": startup * activity.startup_sessions,
         "on_demand_full_file_bytes": sum(demand.values()),
         "on_demand_by_path": demand,
     }
@@ -92,5 +93,5 @@ def report(directory: str, logs: list[str], source: str | None) -> Budget:
         "startup_bytes_per_session": startup,
         "index_bytes_beyond_limit": index_bytes - startup,
         "files": files,
-        "observed": _observed(directory, files, startup, logs, source) if logs else None,
+        "observed": _observed(root, files, startup, logs, source) if logs else None,
     }

@@ -233,6 +233,25 @@ def test_budget_uses_current_sizes_for_successful_accesses_and_groups_resumed_lo
     assert before == [path.read_bytes() for path in inputs]
 
 
+def test_budget_counts_startup_only_for_top_level_sessions(store, tmp_path):
+    read = _assistant("agent-read", "Read", store / "router.md", "tool")
+    result = _result("tool")
+    first = _log(tmp_path / "agent.jsonl", {**read, "isSidechain": True}, {**result, "isSidechain": True})
+    resume = _log(tmp_path / "agent-resume.jsonl", {**read, "isSidechain": True}, {**result, "isSidechain": True})
+    only_agent = _cli("budget", store, first, resume)["data"]["observed"]
+    assert only_agent["sessions"] == 0
+    assert only_agent["startup_bytes"] == 0
+    assert only_agent["on_demand_by_path"] == {"router.md": 25}
+    assert _cli("usage", store, first, resume)["data"]["sessions"] == 1
+
+    parent = _log(tmp_path / "parent.jsonl", {**read, "isSidechain": True},
+                  {"type": "user", "message": {"content": "A top-level request."}})
+    with_parent = _cli("budget", store, first, resume, parent)["data"]["observed"]
+    assert with_parent["sessions"] == 1
+    assert with_parent["startup_bytes"] == 9
+    assert with_parent["on_demand_by_path"] == {"router.md": 25}
+
+
 @pytest.mark.parametrize(("repository", "message"), [
     (False, "no MEMORY.md and no *.md files"),
     (True, "looks like a repository"),
