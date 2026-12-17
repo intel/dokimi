@@ -123,6 +123,15 @@ def test_a_qualified_wildcard_name_is_judged_by_its_last_segment_and_keeps_its_t
         ("ns::Baz*", "fail", "`ns::Baz*` not found in tracked non-doc files (no word matches it)")]
 
 
+def test_a_wildcard_in_the_namespace_looks_the_plain_last_segment_up_whole(tmp_path, capsys):
+    files = {**FAIL, "AGENTS.md": "# AGENTS.md\n\n- `ns*::Foo` and `ns*::Gone`.\n",
+             "src/a.cpp": "Foo x;\nFooBar y;\n"}
+    claims = _run(tmp_path, files, capsys=capsys)[1]
+    assert [(c["claim"], c["status"], c["why"]) for c in claims] == [
+        ("ns*::Foo", "ok", "`ns*::Foo` matches `Foo` in tracked non-doc files"),
+        ("ns*::Gone", "fail", "`ns*::Gone` not found in tracked non-doc files (no word matches it)")]
+
+
 @pytest.mark.parametrize(("settings", "test_status"), [(FAIL, "fail"), ({}, "unresolved_identifier")],
                          ids=["identifiers-fail", "default"])
 def test_a_wildcard_name_no_word_matches_is_demoted_as_a_plain_name_is(tmp_path, capsys, settings, test_status):
