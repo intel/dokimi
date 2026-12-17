@@ -47,14 +47,19 @@ def call_head(span: str) -> str:
 
 def identifier_verdict(scan: Scan, name: str, tok: str) -> tuple[str, str]:
     """(status, why) of the token ``tok`` of ``name``: ``ok`` when a tracked non-doc file has it (``ok_comment`` when only in
-    a comment, #1863), else ``unresolved`` (``name`` ALL_CAPS) or ``fail``."""
+    a comment, #1863), else ``unresolved`` (``name`` ALL_CAPS) or ``fail``. A ``fail`` of an ``a::b`` name whose first
+    segment no tracked C or C++ file declares a namespace is ``unresolved``: likely a name of another library (#2106)."""
     if tok in scan.words():
         if place := scan.corpus().in_comment.get(tok):
             return "ok_comment", f"`{tok}` found only in a comment, {place[0]}:{place[1]}"
         return "ok", f"`{tok}` found in tracked non-doc files"
     if _ALLCAPS.match(name):  # often an environment variable read by a tool, not by this code
         return "unresolved", f"`{tok}` not in tracked non-doc files; it may be read outside this tree"
-    return "fail", f"`{tok}` not found in tracked non-doc files"
+    why = f"`{tok}` not found in tracked non-doc files"
+    head = name.split("::")[0]
+    if "::" in name and head not in scan.corpus().namespaces:
+        return "unresolved", f"{why}; `{head}` is no namespace the tracked C/C++ files declare, so it is likely a name of another library"
+    return "fail", why
 
 
 def check_identifier(scan: Scan, file: str, line: int, span: str, ctx: str) -> None:
@@ -63,7 +68,7 @@ def check_identifier(scan: Scan, file: str, line: int, span: str, ctx: str) -> N
     A call ``name(...)`` is the claim of ``name`` (``call_head``)."""
     span = call_head(span)
     if is_identifier(span) and span not in CONVENTION_WORDS:
-        scan.add(file, line, "identifier", span, *_scoped_verdict(scan, span), ctx)
+        scan.add(file, line, "identifier", span, *identifier_verdict(scan, span, span.split("::")[-1]), ctx)
 
 
 def check_suffix_pair(scan: Scan, is_dir: Callable[[str], bool], bases: list[str], file: str, line: int, span: str,
@@ -76,14 +81,3 @@ def check_suffix_pair(scan: Scan, is_dir: Callable[[str], bool], bases: list[str
     for name in names:
         check_identifier(scan, file, line, name, ctx)
     return True
-
-
-def _scoped_verdict(scan: Scan, span: str) -> tuple[str, str]:
-    """:func:`identifier_verdict` of the last segment of ``span``, but ``unresolved`` for a ``fail`` of an ``a::b`` name
-    whose first segment no tracked C or C++ file declares a namespace: likely a name of another library (#2106)."""
-    status, why = identifier_verdict(scan, span, span.split("::")[-1])
-    head = span.split("::")[0]
-    if status == "fail" and "::" in span and head not in scan.corpus().namespaces:
-        return "unresolved", (f"{why}; `{head}` is no namespace the tracked C/C++ files declare, so it is likely a name of "
-                              "another library")
-    return status, why
