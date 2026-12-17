@@ -239,7 +239,8 @@ reference measures coverage of annotated problems and constraints. Its one
 request per intent does not test performance across all paraphrases.
 If a judge call fails, the review saves completed verdicts and errors. Overall
 coverage, weighted coverage and the list of missing intents are `null` until
-all verdicts are available.
+all verdicts are available. The list of covered intents reflects completed
+verdicts, and the family and capability breakdowns are omitted.
 
 ### Run discovery and usage trials
 

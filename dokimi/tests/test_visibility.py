@@ -543,6 +543,8 @@ def test_documents_without_git_generate_review_and_recall(tmp_path, monkeypatch,
     assert partial['coverage'] is None
     assert partial['weighted_coverage'] is None
     assert partial['missing_intents'] is None
+    assert 'by_family' not in partial
+    assert 'by_capability' not in partial
     assert 'coverage not measured' in capsys.readouterr().out
 
     output = tmp_path / 'discovery.json'
