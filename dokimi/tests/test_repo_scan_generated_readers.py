@@ -67,7 +67,7 @@ def test_a_file_pyproject_declares_as_generated_is_unresolved_with_its_rule(tmp_
     code, claims = _run(tmp_path, capsys, {"pyproject.toml": PYPROJECT, "pkg/__init__.py": "", "AGENTS.md": GUIDE})
     assert {k: (c["status"], c["generated"]) for k, c in claims.items() if k.startswith("pkg/_")} == {
         k: ("unresolved", v) for k, v in RULES.items()}
-    assert claims["pkg/_version.py"]["why"] == f"pkg/ exists but pkg/_version.py does not; {RULES['pkg/_version.py']} generates it in the build directory"
+    assert claims["pkg/_version.py"]["why"] == f"pkg/ exists but pkg/_version.py does not; {RULES['pkg/_version.py']} generates it when the project is built"
     assert code == 0
 
 
@@ -87,7 +87,7 @@ def test_the_files_pyproject_declares_are_read_whatever_the_build_backend_is(tmp
 def test_setuptools_scm_write_to_is_declared_and_the_line_comes_from_the_text(tmp_path, capsys):
     text = '[tool.setuptools_scm]\n# the old key\nwrite_to = "pkg/_old.py"\n'
     assert _status(tmp_path, capsys, {"pyproject.toml": text}, "pkg/_old.py")[2].endswith(
-        "pyproject.toml:3 (`[tool.setuptools_scm]` write_to) generates it in the build directory")
+        "pyproject.toml:3 (`[tool.setuptools_scm]` write_to) generates it when the project is built")
 
 
 def test_a_path_in_the_tree_keeps_its_verdict_whatever_pyproject_declares(tmp_path, capsys):
@@ -149,7 +149,7 @@ def test_a_cmake_executable_is_declared_and_generated_ignore_settles_it(tmp_path
     # contract: ".gitignore paragraph": the executable of `add_executable(<name> ...)` is an output, as `<name>` and `<name>.exe`
     files = {"CMakeLists.txt": CMAKE_EXE, "tests/main.cpp": ""}
     assert _status(tmp_path, capsys, files, "./toy_tests") == (
-        0, "unresolved", f"tried toy_tests; {EXE_RULE} generates it in the build directory")
+        0, "unresolved", f"tried toy_tests; {EXE_RULE} generates it when the project is built")
     assert _status(tmp_path / "b", capsys, files, "./toy_tests.exe")[1] == "unresolved"
     code, status, why = _status(tmp_path / "c", capsys, files, "./toy_tests", 'generated = "ignore"\n')
     assert (code, status) == (0, "unresolved_ignored") and EXE_RULE in why
@@ -191,7 +191,7 @@ def test_a_meson_executable_is_declared_and_generated_ignore_settles_it(tmp_path
     # contract: ".gitignore paragraph": the executable of `executable('<name>', ...)` is an output, as `<name>` and `<name>.exe`
     files = {"meson.build": MESON_EXE, "tests/main.cpp": ""}
     rule = "meson.build:2 (`executable` `toy_tests`)"
-    assert _status(tmp_path, capsys, files, "./toy_tests")[1:] == ("unresolved", f"tried toy_tests; {rule} generates it in the build directory")
+    assert _status(tmp_path, capsys, files, "./toy_tests")[1:] == ("unresolved", f"tried toy_tests; {rule} generates it when the project is built")
     assert [(o.name, o.target) for o in generated._meson("meson.build", MESON_EXE)] == [("toy_tests", "toy_tests"), ("toy_tests.exe", "toy_tests")]
     assert _status(tmp_path / "c", capsys, files, "./toy_tests", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
 
@@ -203,7 +203,7 @@ def test_a_generator_output_is_expanded_for_each_literal_process_argument(tmp_pa
     # contract: ".gitignore paragraph": `generator()` output with `@BASENAME@`, for each literal `.process()` argument
     files = {"meson.build": GENERATOR, "src/loops.c.src": ""}
     rule = "meson.build:1 (`generator` `gen`)"
-    assert _status(tmp_path, capsys, files, "loops.c")[1:] == ("unresolved", f"tried loops.c; {rule} generates it in the build directory")
+    assert _status(tmp_path, capsys, files, "loops.c")[1:] == ("unresolved", f"tried loops.c; {rule} generates it when the project is built")
     assert _status(tmp_path / "b", capsys, files, "loops.c", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
     assert _status(tmp_path / "c", capsys, files, "src/loops.c")[1] == "fail"
 
@@ -274,7 +274,7 @@ def test_a_missing_path_whose_in_template_the_tree_tracks_is_unresolved_with_the
     code, claims = _run(tmp_path, capsys, {"AGENTS.md": "- See `include/cfg/config.h`.\n", **TEMPLATE})
     claim = claims["include/cfg/config.h"]
     assert (code, claim["status"], claim["generated"]) == (0, "unresolved", TEMPLATE_RULE)
-    assert claim["why"] == f"include/cfg/ exists but include/cfg/config.h does not; {TEMPLATE_RULE} generates it in the build directory"
+    assert claim["why"] == f"include/cfg/ exists but include/cfg/config.h does not; {TEMPLATE_RULE} generates it when the project is built"
 
 
 def test_generated_ignore_settles_a_path_whose_in_template_the_tree_tracks(tmp_path, capsys):
@@ -317,22 +317,29 @@ def test_the_c_file_cython_writes_for_a_literal_pyx_source_is_declared(tmp_path,
     # contract: ".gitignore paragraph": the `.c` file Cython writes for a literal `.pyx` source of `extension_module`
     files = {"meson.build": EXTENSION, "src/_impl.pyx": ""}
     rule = "meson.build:2 (`extension_module` `_impl`)"
-    assert _status(tmp_path, capsys, files, "_impl.c")[1:] == ("unresolved", f"tried _impl.c; {rule} generates it in the build directory")
-    assert _status(tmp_path / "b", capsys, files, "_impl.c", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+    path = "_impl.p/_impl.pyx.c"
+    assert _status(tmp_path, capsys, files, path)[1:] == ("unresolved", f"tried {path}; {rule} generates it when the project is built")
+    assert _status(tmp_path / "b", capsys, files, path, 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
     assert _status(tmp_path / "c", capsys, files, "src/_impl.c")[1] == "fail"
+    assert _status(tmp_path / "d", capsys, files, "_impl.c")[1:] == ("unresolved", "tried _impl.c")  # Meson writes no `_impl.c`: no rule
 
 
-def test_a_cython_extension_declares_a_cpp_file_only_with_a_literal_cpp_language():
-    def names(meson: str) -> list[str]:
-        return [o.name for o in generated._meson("meson.build", meson)]
+def test_a_cython_extension_declares_the_file_meson_writes_in_its_private_directory():
+    def paths(meson: str) -> list[str]:
+        return [o.path for o in generated._meson("sub/meson.build", meson)]
 
-    assert names("extension_module('m', 'a/m.pyx')\n") == ["m.c"]
-    assert names("py.extension_module('m', ['a/m.pyx', 'b.pyx'], override_options: ['cython_language=cpp', 'x=y'])\n") == [
-        "m.c", "m.cpp", "b.c", "b.cpp"]
-    assert names("extension_module('m', 'm.pyx', override_options: ['cython_language=c'])\n") == ["m.c"]
-    assert names("extension_module('m', 'm.pyx', override_options: opts)\n") == ["m.c"]
-    assert names("extension_module('m', 'm.pyx', cython_args: ['cython_language=cpp'])\n") == ["m.c"]
-    assert names("extension_module('m', 'm.pyx', override_options + ['cython_language=cpp'])\n") == ["m.c"]
+    assert paths("extension_module('m', 'a/m.pyx')\n") == ["sub/m.p/m.pyx.c"]
+    assert paths("py.extension_module('m', ['a/m.pyx', 'b.pyx'], override_options: ['cython_language=cpp', 'x=y'])\n") == [
+        "sub/m.p/a/m.pyx.cpp", "sub/m.p/b.pyx.cpp"]
+    assert paths("extension_module('m', 'm.pyx', override_options: ['cython_language=c'])\n") == ["sub/m.p/m.pyx.c"]
+    assert paths("extension_module('m', 'm.pyx', override_options: opts)\n") == ["sub/m.p/m.pyx.c"]
+    assert paths("extension_module('m', 'm.pyx', cython_args: ['cython_language=cpp'])\n") == ["sub/m.p/m.pyx.c"]
+    assert paths("extension_module('m', 'm.pyx', override_options + ['cython_language=cpp'])\n") == ["sub/m.p/m.pyx.c"]
+    assert [o.name for o in generated._meson("meson.build", "extension_module('m', 'a/m.pyx')\n")] == ["m.pyx.c"]
+
+
+def test_a_cython_extension_with_a_computed_name_declares_nothing():
+    assert generated._meson("meson.build", "extension_module(name, 'm.pyx')\n") == []
 
 
 @pytest.mark.parametrize("meson", [
@@ -353,14 +360,14 @@ def test_a_cython_extension_without_a_literal_pyx_source_declares_nothing(meson)
 
 
 def test_an_extension_module_call_that_never_closes_is_read_to_the_end_of_the_file():
-    assert [o.name for o in generated._meson("meson.build", "py.extension_module('m', 'm.pyx'\n")] == ["m.c"]
+    assert [o.name for o in generated._meson("meson.build", "py.extension_module('m', 'm.pyx'\n")] == ["m.pyx.c"]
 
 
 def test_only_extension_module_is_read_after_a_dot():
     # contract: a call on an object (`x.configure_file(...)`, `x.custom_target(...)`, `x.executable(...)`) is not the function
     meson = ("x.configure_file(output: 'a.h')\nx.custom_target('t', output: 'b.h')\nx.executable('e', 'e.c')\n"
              "x.generator(p, output: 'c.h')\nx.extension_module('m', 'm.pyx')\n")
-    assert [o.name for o in generated._meson("meson.build", meson)] == ["m.c"]
+    assert [o.name for o in generated._meson("meson.build", meson)] == ["m.pyx.c"]
 
 
 @pytest.mark.parametrize("meson", [

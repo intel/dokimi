@@ -6,11 +6,12 @@
 Read: Meson ``custom_target(output: ...)`` and ``configure_file(output: ...)`` (a string or a list of strings), CMake
 ``add_custom_command(OUTPUT ...)`` and ``configure_file(<input> <output>)``, the executable of CMake ``add_executable(<name> ...)``
 (not an ``IMPORTED`` or ``ALIAS`` target) and of Meson ``executable('<name>', ...)``, as ``<name>`` and ``<name>.exe`` (a library
-is left out: its file name depends on the platform; #2113), the output of a Meson ``generator(prog, output: '@BASENAME@.c')``
+is left out: its file name depends on the platform; #2113), the output of a Meson ``generator(prog, output: '@BASENAME@')``
 for each literal argument of its ``.process('src/x.c.src')`` (``@BASENAME@`` and ``@PLAINNAME@`` are expanded; a variable or a
 list built elsewhere is skipped; a call belongs to the generator assigned last before it; ``preserve_path_from:
-meson.current_source_dir()`` keeps the source's directory and any other root skips the call; #1734), the C file (and ``.cpp`` with a literal ``override_options: ['cython_language=cpp']``)
-Cython writes for each literal ``.pyx`` source of a Meson ``extension_module`` (also ``py.extension_module``; #1735), and the ``out`` and ``outs`` names of a Bazel
+meson.current_source_dir()`` keeps the source's directory and any other root skips the call; #1734), the file Meson's Cython step writes
+for each literal ``.pyx`` source of a Meson ``extension_module`` (also ``py.extension_module``): ``<name>.p/x.pyx.c``, or ``.pyx.cpp``
+instead with a literal ``override_options: ['cython_language=cpp']`` (#1735), and the ``out`` and ``outs`` names of a Bazel
 BUILD file (``adapters._build_names``; a target ``name`` is no output, nor is an ``out`` in a ``dict(...)``), and the files the root
 ``pyproject.toml`` declares as generated (#2105): each ``path`` of ``[[tool.scikit-build.generate]]``, ``version_file`` and
 ``write_to`` of ``[tool.setuptools_scm]``, ``version-file`` of ``[tool.hatch.build.hooks.vcs]``, relative to the repository
@@ -37,7 +38,7 @@ from typing import Any
 
 from .gitignore import IGNORES_IT
 
-GENERATES_IT = " generates it in the build directory"  # ends the reason of a path a build rule declares as an output
+GENERATES_IT = " generates it when the project is built"  # ends the reason of a path a build rule declares as an output (the build directory, or the source tree for a version file)
 _MESON_TOKEN = re.compile(r"'''[\s\S]*?'''|'(?:\\.|[^'\\\n])*'|#[^\n]*|[A-Za-z_]\w*|\S")
 _MESON_CALLS = frozenset({"custom_target", "configure_file", "executable", "extension_module", "generator"})
 _IDENT = re.compile(r"[A-Za-z_]\w*")
@@ -194,11 +195,11 @@ def _expand(template: str, source: str) -> str:
 
 
 def _meson_generator(file: str, var: str, args: list[Token], sources: list[tuple[Token, bool]]) -> list[Output | None]:
-    """``var = generator(prog, output: '@BASENAME@.c', ...)`` writes, for each literal ``var.process('src/x.c.src')``, ``x.c`` (#1734).
+    """``var = generator(prog, output: '@BASENAME@', ...)`` writes, for each literal ``var.process('src/x.c.src')``, ``x.c`` (#1734).
 
     ``@BASENAME@`` is the input's file name without its last suffix and ``@PLAINNAME@`` the file name; any other ``@``
     or ``$`` leaves the name to ``_output``, which skips it. ``sources`` are the ``.process()`` arguments of this assignment,
-    each with whether the call keeps the source's directory (``src/x.c.src`` writes ``src/x.c``).
+    each with whether the call keeps the source's directory (``src/x.c.src`` writes ``src/x.c``, with ``output: '@BASENAME@'``).
     """
     out: list[Output | None] = []
     for template in _meson_values(args):
@@ -210,20 +211,18 @@ def _meson_generator(file: str, var: str, args: list[Token], sources: list[tuple
 
 
 def _meson_extension(file: str, args: list[Token]) -> list[Output | None]:
-    """``extension_module('name', 'src/x.pyx', ...)``: Cython writes ``x.c`` (and ``x.cpp`` when ``override_options`` holds ``'cython_language=cpp'``) (#1735).
+    """``extension_module('name', 'src/x.pyx', ...)``: Meson's ninja backend writes ``name.p/x.pyx.c`` (``name.p/x.pyx.cpp`` instead when ``override_options`` holds ``'cython_language=cpp'``) (#1735).
 
+    With several literal ``.pyx`` sources the file name carries each source's path as written (``name.p/src/x.pyx.c``).
     Only a literal ``.pyx`` string among the sources counts; a computed source is skipped.
     """
     pieces = _pieces(args)
     name = str(_str(pieces[0][0])) if pieces and len(pieces[0]) == 1 and _str(pieces[0][0]) else ""
     cpp = any(len(p) > 2 and p[0][0] == "override_options" and p[1][0] == ":" and any(_str(t) == "cython_language=cpp" for t in _strings(p[2:]))
               for p in pieces)
-    out: list[Output | None] = []
-    for piece in pieces[1:]:
-        for tok in (t for t in _strings(piece) if str(_str(t)).endswith(".pyx")):
-            stem = posixpath.splitext(posixpath.basename(str(_str(tok))))[0]
-            out += [_output(file, stem + ext, tok[1], "extension_module", name) for ext in (".c", ".cpp") if cpp or ext == ".c"]
-    return out
+    sources = [t for piece in pieces[1:] for t in _strings(piece) if str(_str(t)).endswith(".pyx")] if name else []  # the private directory is named after the target
+    return [_output(file, f"{name}.p/{str(_str(tok)) if len(sources) > 1 else posixpath.basename(str(_str(tok)))}.{'cpp' if cpp else 'c'}",
+                    tok[1], "extension_module", name) for tok in sources]
 
 
 def _meson(file: str, text: str) -> list[Output]:
