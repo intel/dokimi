@@ -10,6 +10,7 @@ Each test checks the ``ok_comment`` bullet of §8 in ``docs/repo-evaluation-cont
 from __future__ import annotations
 
 import json
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from dokimi.artifacts import SCHEMA_VERSIONS
 from dokimi.repos.l0.comments import split
 from dokimi.repos.l0.own_files import corpus_words
 from repo_eval_fixture import cli_parser
+from tests.growth_timing import GROWTH_LIMIT, growth
 
 MANIFEST = ".github/dokimi/repo.yaml"
 BASE = {
@@ -134,10 +136,25 @@ def test_a_trailing_slash_comment_keeps_its_block_marker_out_of_the_blanking():
 
 
 @pytest.mark.parametrize("text", ['const char *s = "/*";\nint x; /* sibling_pkg */\n',
-                                  'const char *s = "a\\\n/*";\nint x; /* sibling_pkg */\n'],
-                         ids=["block-marker-in-string", "string-continued-over-a-newline"])
+                                  'const char *s = "a\\\n/*";\nint x; /* sibling_pkg */\n',
+                                  "char q = '\"'; /* sibling_pkg */\n",
+                                  "int n = 1'000 + '\"'; /* sibling_pkg */\n",
+                                  "int n = 0xFF'FF; char q = '\"'; /* sibling_pkg */\n"],
+                         ids=["block-marker-in-string", "string-continued-over-a-newline", "quote-in-char-literal",
+                              "digit-separator-then-quote-in-char-literal", "hex-digit-separator"])
 def test_a_block_marker_in_a_string_opens_no_block(text):
     assert split("a.cpp", text) == (text.replace("/* sibling_pkg */", " "), [(text.count("\n"), "/* sibling_pkg */")])
+
+
+def test_the_comment_split_is_linear_on_a_string_of_backslashes_never_closed():
+    ratio, found = growth(lambda k: partial(split, "a.cpp", '"\\' + "!\\" * k), 375)
+    assert found[1] == []
+    assert ratio < GROWTH_LIMIT
+
+
+def test_a_namespace_is_read_from_the_code_of_a_file_and_not_from_a_comment():
+    words = corpus_words([("a.hpp", "namespace toy {}\n// namespace gone {\n"), ("a.py", "namespace other {\n")])
+    assert words.namespaces == {"toy"}
 
 
 def test_a_scan_report_in_the_tree_gives_no_word_and_no_namespace():

@@ -103,10 +103,14 @@ def test_an_ignore_entry_settles_a_name_of_another_library(tmp_path, capsys):
     ("src/a.cpp", 'const char *e = "text\\\nnamespace sycl {";\n', "unresolved"),
     ("src/a.cpp", "int value; // namespace sycl {\n", "unresolved"),
     ("src/a.cpp", 'const char *u = "//"; namespace sycl {\n}\n', "fail"),
+    ("src/a.cpp", "auto n = 1'000 + '\"'; namespace sycl {}\n", "fail"),
+    ("src/a.cpp", "auto n = 0xFF'FF; char q = '\"'; namespace sycl {}\n", "fail"),
+    ("src/a.cpp", "char q = '\"'; /* namespace sycl { */\n", "unresolved"),
 ], ids=["inline", "nested", "alias", "inl-split-lines", "using", "in-a-comment", "not-cxx", "string", "raw-string",
         "raw-string-delimited", "char-quote-then-string", "declaration-after-escaped-quote", "declaration-after-raw-string",
         "declaration-after-block-marker-in-string", "string-continued-over-a-newline", "trailing-slash-comment",
-        "declaration-after-slashes-in-string"])
+        "declaration-after-slashes-in-string", "declaration-after-digit-separator", "declaration-after-hex-separator",
+        "block-comment-after-quote-in-char-literal"])
 def test_what_declares_a_namespace_of_the_tree(tmp_path, capsys, path, decl, status):
     _, data = _scan(capsys, tmp_path, {".github/dokimi/scan.toml": FAIL, path: decl,
                                        "AGENTS.md": "- Not a `sycl::host_task`.\n"})
@@ -118,7 +122,8 @@ def test_what_declares_a_namespace_of_the_tree(tmp_path, capsys, path, decl, sta
     lambda k: "namespace a " * k,
     lambda k: 'R"(' * k,  # raw strings that never close
     lambda k: '"a\\' * k,  # quotes that never close
-], ids=["nested-no-brace", "repeated", "unclosed-raw", "unclosed-quote"])
+    lambda k: '"\\' + "!\\" * k,  # a backslash before every other unit of an unclosed string
+], ids=["nested-no-brace", "repeated", "unclosed-raw", "unclosed-quote", "unclosed-backslashes"])
 def test_the_namespace_read_is_linear(shape: Callable[[int], str]) -> None:
     ratio, found = growth(lambda k: partial(declared, "a.hpp", shape(k)), 375)
     assert found == []

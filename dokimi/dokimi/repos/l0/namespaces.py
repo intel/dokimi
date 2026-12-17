@@ -8,14 +8,16 @@ from __future__ import annotations
 
 import re
 
+from dokimi.repos.l0.comments import CHAR, NUMBER, STRING
+
 CXX_SUFFIXES = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".cu", ".cuh", ".ipp", ".tpp", ".inl")
 # `namespace a {`, `inline namespace a {`, `namespace a::b {` (its first name) and an alias `namespace a = b;`
 _DECLARED = re.compile(r"\bnamespace\s+([A-Za-z_]\w*)(?:\s*::\s*(?:inline\s+)?[A-Za-z_]\w*)*\s*[{=]")
 
-# A raw string (an unclosed one runs to the end), an ordinary string (a backslash-newline continues it, an unclosed one
-# ends at its line's end), a character literal of up to 8 units or a `//` comment to its line's end, none of which declares anything
+# A raw string (an unclosed one runs to the end), a number (so its `'` digit separator opens no character literal), an
+# ordinary string, a character literal or a `//` comment to its line's end, none of which declares anything
 _LITERAL = re.compile(
-    r"""R"(?P<delim>[^()\\\s"]{0,16})\((?s:.*?)(?:\)(?P=delim)"|\Z)|"(?:[^"\\\n]|\\[\s\S]?)*(?:"|(?=\n)|\Z)|'(?:[^'\\\n]|\\.){1,8}'|//[^\n]*""")
+    rf"""R"(?P<delim>[^()\\\s"]{{0,16}})\((?s:.*?)(?:\)(?P=delim)"|\Z)|{NUMBER}|{STRING}|{CHAR}|//[^\n]*""")
 
 
 def declared(path: str, text: str) -> list[str]:
