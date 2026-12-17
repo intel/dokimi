@@ -251,7 +251,8 @@ def tasks_run(monkeypatch):
 
 
 def _task_argv(tmp_path: Path, *extra: str) -> list[str]:
-    return [*TASKS_RUN, "--out-dir", str(tmp_path / "runs"), "--out", str(tmp_path / "task_runs.json"),
+    # no --out-dir: the fake runner writes no cells, and --out is the artifact itself, not a run directory's copy
+    return [*TASKS_RUN, "--out", str(tmp_path / "task_runs.json"),
             "--out-md", str(tmp_path / "report.md"), "--json", *extra]
 
 

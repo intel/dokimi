@@ -293,9 +293,10 @@ def _build(row: dict[str, Any], root: Path, *, patch: str | None,
     ), files
 
 
-def load_swebench(path: Path, root: Path, ids: Iterable[str] | None = None, *,
-                  namespace: str = "swebench") -> list[TaskSpec]:
-    """Stage the rows of *path* named in *ids* (every row when ``None``) under *root*."""
+def build_swebench(path: Path, root: Path, ids: Iterable[str] | None = None, *,
+                   namespace: str = "swebench") -> list[tuple[TaskSpec, dict[str, str]]]:
+    """The tasks of the rows of *path* named in *ids* (every row but the known-bad ones when ``None``), each with
+    its files under *root*, checked and not written yet: :func:`write_staged` stages them."""
     rows = read_instances(path)
     counts = Counter(str(r["instance_id"]) for r in rows if "instance_id" in r)
     dups = sorted(i for i, n in counts.items() if n > 1)
@@ -311,7 +312,10 @@ def load_swebench(path: Path, root: Path, ids: Iterable[str] | None = None, *,
             raise SweBenchError(f"{path}: no instance {', '.join(unknown)}")
         selected = [by_id[i] for i in wanted]
     # Every row is checked before any is written: a bad row late in the file stages nothing.
-    built = [_build(r, root, patch=None, namespace=namespace) for r in selected]
+    return [_build(r, root, patch=None, namespace=namespace) for r in selected]
+
+
+def write_staged(built: list[tuple[TaskSpec, dict[str, str]]]) -> None:
+    """Write the task directories :func:`build_swebench` built."""
     for task, files in built:
         _write(task.path, files)
-    return [task for task, _ in built]

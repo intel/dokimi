@@ -125,6 +125,23 @@ def _create(harness: str, command_template: str | None):
     )
 
 
+def content_refs(harness: str, command_template: str | None = None) -> list[str]:
+    """The local skill or skills directories ``harness`` runs with (``docker-claude-skill:<skill>``,
+    ``benchflow-skill:<agent>:<dir>``, ...): a skill named by its SKILL.md is the directory holding it, as the
+    harness installs it; none for an id that names none or does not parse."""
+    try:
+        adapter = _create(harness, command_template)
+        if isinstance(adapter, DockerSolverHarness):
+            skill = adapter._resolve_skill_dir()
+            return [] if skill is None else [str(skill)]
+    except ValueError:  # an id that does not parse, a skill file other than SKILL.md
+        return []
+    refs = [getattr(adapter, name, None) for name in ("skills_dir", "skill_creator_dir")]
+    if refs[0] and Path(refs[0]).expanduser().is_file():  # BenchFlow deploys the directory holding a SKILL.md given
+        refs[0] = str(Path(refs[0]).expanduser().parent)
+    return [ref for ref in refs if ref]
+
+
 def with_skill_counterpart(harness: str) -> str | None:
     """The with-skill arm a ``docker-claude[-host]-skill-discover:<skill>`` arm pairs with.
 

@@ -368,9 +368,9 @@ of the file ([#94](https://github.com/intel/dokimi/issues/94) §2.3): `report ev
 `eval questions analyze|refine|review --questions RUN` its questions and `eval questions generate
 --personas RUN` its personas.
 Other readers with `--eval` or `--answers` take a file only, for now. Only `subjects run`, `arms run`,
-`arms matrix-run`, `answers generate`, `tools preference --out-dir`, `repo scan --out-dir`, `evaluate`,
-`benchmark run|batch`, `eval personas discover --out-dir` and `eval questions generate|analyze|refine|review
---out-dir` write a [run directory](run-directories.md) so far; of them `answers generate`,
+`arms matrix-run`, `answers generate`, `tools preference --out-dir`, `repo scan --out-dir`, `tasks run --out-dir`,
+`agent run`, `explore run --out-dir`, `evaluate`, `benchmark run|batch`, `eval personas discover --out-dir` and
+`eval questions generate|analyze|refine|review --out-dir` write a [run directory](run-directories.md) so far; of them `answers generate`,
 `evaluate` and `benchmark run|batch` list `answers`, and `evaluate` and `benchmark run|batch` an `eval`:
 until the other command families move to it, an artifact another command wrote is read by its path. `RUN` is one of:
 
