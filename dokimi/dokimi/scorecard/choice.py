@@ -50,6 +50,7 @@ class _MeteredClient(LLMClient):
     A request that timed out or failed on the server may have been paid for, so under ``--max-usd`` the next
     attempt (a retry or the next cell) is not sent: the cap cannot be enforced on spend it cannot see. A 4xx
     reply (a rate limit, a rejected key or request) was refused before it was billed: it counts as a call at $0.
+    A 408 is a timeout (``litellm.Timeout``), not a refusal.
     """
 
     def _reserving_adapter(self, request):
@@ -58,7 +59,7 @@ class _MeteredClient(LLMClient):
             reply = super()._reserving_adapter(request)
         except Exception as exc:
             status = getattr(exc, "status_code", None)
-            if isinstance(status, int) and 400 <= status < 500:
+            if isinstance(status, int) and 400 <= status < 500 and status != 408:
                 refused = UsageRecord(cost_usd=0.0, cost_known_calls=1, model=self.model, provider=self.provider, role=self.role)
                 self.cap.record(refused, self.model, reserved=False)  # a counted call at a known $0
             else:

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import litellm
 import pytest
 
 from dokimi import cli
@@ -163,10 +164,8 @@ def test_a_missing_web_credential_takes_no_call_slot(monkeypatch, fake_llm):
 
 
 def test_a_timed_out_attempt_is_an_unpriced_call_that_stops_a_max_usd_scan(fake_llm):
-    class Timeout(Exception):  # a transient error: the client would retry it
-        pass
-
-    fake_llm.push(Timeout("read timed out"))
+    # litellm's Timeout carries status_code 408: a 4xx, but the provider may have billed the request
+    fake_llm.push(litellm.Timeout("read timed out", model="gpt-4o", llm_provider="openai"))
     fake_llm.respond = _reply
     key = {"product": "Example Toolkit", "questions": [{"id": "q", "phrasings": ["How?", "Why?"], "answer": "wheel"}]}
     scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["training"], 1, {}, {}, 1, {}, max_usd=5.0)
