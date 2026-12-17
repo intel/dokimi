@@ -57,6 +57,7 @@ def _scan(capsys, root: Path) -> tuple[int, dict[str, dict]]:
     ("docs/system-requirements.md", True),
     ("docs/constraints.md", True),
     ("requirements/README.md", True),
+    ("docs/guide.adoc", True),
 ])
 def test_the_identifier_check_reads_build_and_dependency_files_as_code(path, doc):
     assert is_doc(path) is doc
