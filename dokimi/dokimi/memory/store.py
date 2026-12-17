@@ -35,9 +35,10 @@ from dokimi.memory.blocks import (
     span_closes_ahead,
     span_end,
 )
+from dokimi.memory.snapshots import INDEX_NAME as INDEX_NAME
+from dokimi.memory.snapshots import repository_without_index
 from dokimi.memory.titles import title_spans
 
-INDEX_NAME = "MEMORY.md"
 ARCHIVE_DIR = "archive"
 _FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n(?:(.*?)\r?\n)??---[ \t]*(?:\r?\n|\Z)", re.S)
 _WS = r"[ \t\r]*(?:\n[ \t\r]*)?"  # spaces, and at most one line break: a destination may start on the next line
@@ -744,12 +745,6 @@ def _entry(root: Path, path: Path, archived: bool, *, strict: bool = False) -> M
     return MemoryEntry(rel, text, body, data, archived=archived)
 
 
-#: Files a repository root has and a memory directory does not: read as a store, its README and
-#: AGENTS.md would be linted as memory entries.
-_REPO_MARKERS = (".git", "pyproject.toml", "setup.py", "CMakeLists.txt", "package.json", "Cargo.toml", "go.mod",
-                 "MODULE.bazel", "WORKSPACE", "Makefile")
-
-
 def _check_snapshot_path(path: Path) -> bool:
     try:
         info = path.lstat()
@@ -769,14 +764,6 @@ def _has_kind(path: Path, predicate: Callable[[], bool], *, strict: bool) -> boo
     return predicate()
 
 
-def reject_repository_without_index(root: Path) -> None:
-    """Refuse a repository root when its memory index is absent."""
-    marker = next((name for name in _REPO_MARKERS if (root / name).exists()), None)
-    if marker is not None:
-        raise MemoryStoreError(f"{root}: has {marker} and no {INDEX_NAME}, so it looks like a repository, "
-                               "not a memory directory; pass the directory that holds the memory files")
-
-
 def read_claude_memory(root: str | Path, *, strict: bool = False) -> MemoryStore:
     """Read a Claude Code memory directory. Strict readers refuse links and unreadable topics."""
     root = Path(root)
@@ -784,8 +771,8 @@ def read_claude_memory(root: str | Path, *, strict: bool = False) -> MemoryStore
         raise MemoryStoreError(f"{root}: not a directory")
     index_path = root / INDEX_NAME
     has_index = _has_kind(index_path, index_path.is_file, strict=strict)
-    if not has_index:
-        reject_repository_without_index(root)
+    if not has_index and (problem := repository_without_index(root)):
+        raise MemoryStoreError(problem)
     index = _entry(root, index_path, False, strict=strict) if has_index else None
     try:
         topics = [p for p in children_matching(root, "*") if p.name.lower().endswith(".md")]

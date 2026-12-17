@@ -9,8 +9,7 @@ from typing import TypedDict
 
 from dokimi.files import InputError
 from dokimi.memory.lint import INDEX_MAX_BYTES, INDEX_MAX_LINES
-from dokimi.memory.snapshots import entry_stat, snapshot_entries
-from dokimi.memory.store import INDEX_NAME, MemoryStoreError, reject_repository_without_index
+from dokimi.memory.snapshots import INDEX_NAME, entry_stat, repository_without_index, snapshot_entries
 from dokimi.memory.usage import observe_paths
 
 
@@ -76,9 +75,11 @@ def report(directory: str, logs: list[str], source: str | None) -> Budget:
     startup = index_bytes = 0
     if index_name is None:
         try:
-            reject_repository_without_index(root)
-        except (MemoryStoreError, OSError) as exc:
+            problem = repository_without_index(root)
+        except OSError as exc:
             raise InputError(str(exc)) from exc
+        if problem:
+            raise InputError(problem)
         if not entries:
             raise InputError(f"{root}: no {INDEX_NAME} and no *.md files")
     else:

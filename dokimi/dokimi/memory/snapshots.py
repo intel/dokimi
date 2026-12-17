@@ -14,6 +14,10 @@ from typing import Literal, TypedDict
 from dokimi.digest_entries import listed_entries
 from dokimi.files import InputError, read_json_input
 
+INDEX_NAME = "MEMORY.md"
+_REPO_MARKERS = (".git", "pyproject.toml", "setup.py", "CMakeLists.txt", "package.json", "Cargo.toml", "go.mod",
+                 "MODULE.bazel", "WORKSPACE", "Makefile")
+
 
 class Event(TypedDict, total=False):
     note: str
@@ -42,6 +46,15 @@ class Brief(TypedDict):
     notes: dict[str, str]
     file_count: int
     payload_bytes: int
+
+
+def repository_without_index(root: Path) -> str | None:
+    """Explain why a directory with a repository marker is invalid when its index is absent."""
+    marker = next((name for name in _REPO_MARKERS if (root / name).exists()), None)
+    if marker is None:
+        return None
+    return (f"{root}: has {marker} and no {INDEX_NAME}, so it looks like a repository, "
+            "not a memory directory; pass the directory that holds the memory files")
 
 
 def entry_stat(path: Path) -> os.stat_result:
