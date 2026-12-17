@@ -148,7 +148,11 @@ _RUNNABLE_MANIFEST = (
     '"entry_points":{"grade":"python3 {eval_dir}/grade.py grade {run_dir}"},"tasks":".agent-eval/tasks"}')
 
 # What a good file of a reader holds when `{}` is refused first: (command, option) -> text.
+_DREAM_PLAN = (Path(__file__).parent / "fixtures/artifacts/memory_dream.v1.json").read_text(encoding="utf-8")
+
 GOOD_CONTENT: dict[tuple[str, str], str] = {
+    ("memory apply", "plan"): _DREAM_PLAN,
+    ("memory rollback", "plan"): _DREAM_PLAN,
     ("memory usage", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
     ("scan review", "scan"): (Path(__file__).parent / "fixtures/artifacts/choice_scan.v1.json").read_text(encoding="utf-8"),
     ("recheck", "--findings"): (Path(__file__).parent / "fixtures/artifacts/findings.v1.json").read_text(encoding="utf-8"),
