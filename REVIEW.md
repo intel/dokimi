@@ -21,6 +21,7 @@ before reproducing individual findings.
 - A command gives a wrong number, verdict or exit code, or crashes where it
   should print a message.
 - A test passes when the behaviour it names is broken.
+- A test fails on a busy runner, or comes close to its 60 s limit.
 - A doc, docstring, comment, PR title or changelog fragment says something the
   code does not do.
 - A stored record is written or read with keys or a shape other than the
@@ -57,9 +58,12 @@ review.
 - A `None` check, `or` default or defensive copy on a value that cannot be
   `None` or is never mutated.
 - A test that sleeps a fixed time or starts a `threading.Timer` to wait for
-  another thread or process, or asserts on elapsed time or on a ratio of two
-  timings: it passes on a fast machine and fails on a busy runner. Wait on the
-  condition with `tests/waiting.py`.
+  another thread or process, asserts on elapsed time or on a ratio of two
+  timings, or needs a real child to print, write or trap before a short
+  timeout fires: it passes on a fast machine and fails on a busy runner. Wait
+  on the state with `tests/waiting.py`, firing a timeout once the child is there.
+- A test that pays per test what "Tests on a busy runner" in `AGENTS.md` pays
+  once: `python -m dokimi`, a venv with pip, a parser tree or package parse.
 - Structure without a second user: a base class, protocol, registry, factory
   or wrapper class with one implementation or entry, or a class that only
   forwards calls.

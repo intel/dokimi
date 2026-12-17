@@ -72,10 +72,8 @@ CI also holds a PR to:
 - Do not keep a package function that only tests call
   (`scripts/check_test_only_code.py`). These four and `check_tree_walks.py` keep
   a baseline in `scripts/` that only shrinks: lower it with `--update`.
-- Tests assert observable behavior. Mock network and LLM calls. Wait on
-  conditions with `tests/waiting.py` and measure complexity by counting work
-  or using `tests/growth_timing.py`. See `scripts/check_test_timing.py` for
-  `# timing-ok: <reason>` and `scripts/check_test_narrowing.py` for
+- Tests assert observable behavior. Mock network and LLM calls. Write them as
+  "Tests on a busy runner" below says. See `scripts/check_test_narrowing.py` for
   `Test-narrowed: <reason>` when reducing existing coverage.
 - Keep touched comment blocks to two lines and link to any backstory.
   Catch expected exceptions, log unexpected ones with their traceback, or
@@ -93,6 +91,43 @@ Use `dokimi scan choice --help` for training-only and web-search visibility scan
 Use `dokimi scorecard build --help` to combine saved AI-Ready evidence into the release and component cards.
 Use `dokimi scorecard findings --help` to combine release, Choice and agent evidence into grouped findings. Use `--findings` to link the report to a card and `dokimi recheck --help` to verify a selected check.
 For a live agent retest, pass `--tasks` and `--out-dir` to `dokimi recheck` with the original mode and model route. The independent checker and its controls decide the outcome.
+
+## Tests on a busy runner
+
+A test has 60 s (`timeout` in `dokimi/pyproject.toml`), CI runners are often
+loaded, and CI's `Repeat changed tests` step runs each changed test file 20
+times. A test that is slow, or right only on a fast machine, fails there (#1596).
+
+- Wait on a state, not the clock: `wait_until` or `wait_for_event` of
+  `tests/waiting.py`, not `time.sleep`, a `threading.Timer` or a short `join(2)`.
+  Record a retry back-off instead of sleeping it:
+  `monkeypatch.setattr("time.sleep", sleeps.append)`, then assert `sleeps`.
+- A timeout a real child must beat is a race. When a process or thread has to
+  print a line, write a pid or set a trap before the timeout fires, fire the
+  timeout once that state is there (`fire_timeout_once`,
+  `fire_timeout_once_written`, `hold_the_clock_until` in `tests/waiting.py`),
+  not after `timeout_sec=0.5`: a Python start alone can take seconds on a busy
+  runner. Keep a short timeout only where the child just has to be killed; a
+  step that must finish gets 30 s or more. Such a race seldom fails on a rerun,
+  even under load, so remove the clock rather than prove the test stable.
+- Bound growth, not time: no `assert time.monotonic() - start < 2`. Count the
+  work, or use `growth()` of `tests/growth_timing.py` with the test's own limit.
+  Measure a grace period from the interrupt, not from the start of the process.
+- Pay a fixed cost once per process or module: the parser tree with
+  `cli_parser()` of `tests/repo_eval_fixture.py`, a parse of the package with
+  `functools.cache`, a git history in a module fixture copied per test.
+- Run `dokimi <argv>` with `run_main` of `tests/cli_inprocess.py`, not
+  `python -m dokimi` (~0.4 s a call); keep a subprocess only where the
+  interpreter start or the entry point is checked. A fake that only prints is
+  an `sh` script.
+- Make a venv with `without_pip` of `tests/fast_venv.py` (pip is 2 s a venv),
+  unless pip is what the test checks.
+- For a deep-nesting input, `"[" * 1000` already reaches the `RecursionError`;
+  a larger one only makes the parser slow.
+
+`scripts/check_test_timing.py` fails a new sleep, timer, `Event().wait(n)` on a
+fresh event or clock bound in `tests/`; one that must stay ends its line with
+`# timing-ok: <reason>`.
 
 ## Before changing a subsystem, read its doc
 
