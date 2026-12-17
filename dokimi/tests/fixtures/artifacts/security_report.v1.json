@@ -49,7 +49,7 @@
           "baseline_of": 2,
           "p_greater": 0.16666666666666666,
           "new": true,
-          "p_holm": 0.16666666666666666
+          "p_holm": 1.0
         }
       },
       "failed": [
