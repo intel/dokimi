@@ -515,7 +515,12 @@ def test_documents_without_git_generate_review_and_recall(tmp_path, monkeypatch,
     judge['intent_id'] = 'model-invented'
     with pytest.raises(SystemExit, match='1 review'):
         args.func(args)
-    assert json.loads(output.read_text())['summary']['errors'] == 1
+    partial = json.loads(output.read_text())['summary']
+    assert partial['errors'] == 1
+    assert partial['coverage'] is None
+    assert partial['weighted_coverage'] is None
+    assert partial['missing_intents'] is None
+    assert 'coverage not measured' in capsys.readouterr().out
 
     output = tmp_path / 'discovery.json'
     args = parser.parse_args(['visibility', 'run', str(source), '--out', str(output)])
@@ -530,7 +535,7 @@ def test_documents_without_git_generate_review_and_recall(tmp_path, monkeypatch,
     ({'intent_id': None}, 1, 0, 0, 0, 0),
     ({'valid_control': False}, 1, 0, 0, 0, 0),
     ({'measurable_usage': False}, 0, 1, 1, 0, 0),
-    (None, 0, 0, 0, 0, 1),
+    (None, 0, 0, None, 0, 1),
 ])
 def test_review_uses_second_judge_for_confirmed_coverage(
     second_verdict, question_disputes, usage_disputes, coverage, usage, errors, tmp_path, monkeypatch, capsys,

@@ -233,6 +233,9 @@ intent coverage and frequency-weighted coverage. Use `missing_intents` to
 choose which user problems need focused scenarios or executable tasks. The
 reference measures coverage of annotated problems and constraints. Its one
 request per intent does not test performance across all paraphrases.
+If a judge call fails, the review saves completed verdicts and errors. Overall
+coverage, weighted coverage and the list of missing intents are `null` until
+all verdicts are available.
 
 ### Run discovery and usage trials
 

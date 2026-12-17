@@ -173,19 +173,19 @@
           }
         },
         "missing_intents": {
-          "type": "array",
+          "type": ["array", "null"],
           "items": {
             "type": "string",
             "minLength": 1
           }
         },
         "coverage": {
-          "type": "number",
+          "type": ["number", "null"],
           "minimum": 0,
           "maximum": 1
         },
         "weighted_coverage": {
-          "type": "number",
+          "type": ["number", "null"],
           "minimum": 0,
           "maximum": 1
         },

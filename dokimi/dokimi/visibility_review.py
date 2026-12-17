@@ -55,11 +55,12 @@ def _summarize(rows: list[dict[str, Any]], intents: dict[str, Any], supported: s
         if row['realistic'] and row['grounded'] and row['valid_control'] and row['intent_id'] not in unsupported
     ]
     covered = supported.intersection(row['intent_id'] for row in passing)
+    errors = len(rows) - len(reviewed)
     weights = {key: intents[key].get('weight', 1) for key in supported}
     breakdown = {
         f'by_{field}': groups
         for field in ('family', 'capability')
-        if (groups := _coverage_groups(field, intents, supported, covered))
+        if not errors and (groups := _coverage_groups(field, intents, supported, covered))
     }
     disputes = {}
     if paired:
@@ -68,17 +69,17 @@ def _summarize(rows: list[dict[str, Any]], intents: dict[str, Any], supported: s
             'disputed_usage': sum('measurable_usage' in row['disagreements'] for row in reviewed),
         }
     return {
-        'reviewed': len(reviewed), 'errors': len(rows) - len(reviewed),
+        'reviewed': len(reviewed), 'errors': errors,
         'question_pass': len(passing),
         'usage_draft_pass': sum(row['measurable_usage'] and 'measurable_usage' not in row.get('disagreements', [])
                                 for row in passing),
         'unsupported_matches': sum(row['intent_id'] in unsupported for row in agreed),
         'unmapped': sum(row['intent_id'] is None for row in agreed),
-        'covered_intents': sorted(covered), 'missing_intents': sorted(supported - covered),
-        'coverage': len(covered) / len(supported),
+        'covered_intents': sorted(covered), 'missing_intents': None if errors else sorted(supported - covered),
+        'coverage': None if errors else len(covered) / len(supported),
         **breakdown,
         **disputes,
-        'weighted_coverage': sum(weights[key] for key in covered) / sum(weights.values()),
+        'weighted_coverage': None if errors else sum(weights[key] for key in covered) / sum(weights.values()),
     }
 
 

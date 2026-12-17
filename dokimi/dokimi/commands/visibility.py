@@ -406,8 +406,10 @@ def review(args: argparse.Namespace) -> None:
     if args.json:
         _publish(args, saved, failed=bool(summary['errors']), cost=cli_output.cost_from_spend(spend))
     else:
+        coverage = summary['coverage']
+        coverage_text = 'intent coverage not measured' if coverage is None else f'intent coverage {coverage:.0%}'
         print(f"{summary['question_pass']}/{summary['reviewed']} reviewed questions passed, "
-              f"intent coverage {summary['coverage']:.0%}. Saved {args.output}")
+              f"{coverage_text}. Saved {args.output}")
         if 'disputed_questions' in summary:
             print(f"Judge disagreements on {summary['disputed_questions']} questions "
                   f"and {summary['disputed_usage']} usage drafts")
