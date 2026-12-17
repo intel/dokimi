@@ -16,7 +16,7 @@ from typing import TypedDict
 
 from dokimi.context.session_log import Event, Session
 from dokimi.memory.snapshots import PathChanges, compare, read_snapshot, snapshot_digest
-from dokimi.memory.store import INDEX_NAME, MemoryEntry, MemoryStore, parse_entry, prose_lines, slug, wikilink_targets
+from dokimi.memory.store import INDEX_NAME, MemoryStore, parse_entry, prose_lines, slug, wikilink_targets
 from dokimi.memory.usage import memory_roots, read_memory_logs
 
 _PROMPT_REF = re.compile(r"(?<!`)`memory:([^`\r\n]*)`(?!`)")
@@ -64,9 +64,11 @@ def _mentions_root(text: str, roots: tuple[PurePath, ...]) -> bool:
     for root in roots:
         windows = isinstance(root, PureWindowsPath)
         value = text.replace("\\", "/") if windows else text
-        name = re.escape(root.as_posix().rstrip("/"))
-        boundary = r"(?=/|$|[\s\"';|&)])"
-        if re.search(rf"(?<![\w./-]){name}{boundary}", value, re.IGNORECASE if windows else 0):
+        name = root.as_posix()
+        pattern = rf"(?<![\w./-]){re.escape(name)}"
+        if not name.endswith("/"):
+            pattern += r"(?=/|$|[\s\"';|&)])"
+        if re.search(pattern, value, re.IGNORECASE if windows else 0):
             return True
     return False
 
@@ -81,8 +83,10 @@ def _read_sources(event: Event, succeeded: set[str], roots: tuple[PurePath, ...]
         if event.kind == "tool":
             if event.tool_name in {"Grep", "Glob"} and any(_relative(path, roots) is not None for path in event.paths):
                 gaps.add("unresolved_access")
-            if event.tool_name in {"Glob", "Bash"} and _mentions_root(event.text, roots):
-                gaps.add("unresolved_access")
+            if event.tool_name in {"Glob", "Bash"}:
+                text = event.command if event.tool_name == "Bash" else event.text
+                if _mentions_root(text, roots):
+                    gaps.add("unresolved_access")
         return []
     if not event.paths:
         gaps.add("unresolved_access")
@@ -137,36 +141,36 @@ def _wiki_path(target: str, snapshot: dict[str, bytes], slugs: dict[str, set[str
     return next(iter(candidates)) if len(candidates) == 1 else ""
 
 
-def _dependencies(path: str, entries: dict[str, MemoryEntry], snapshot: dict[str, bytes],
-                  slugs: dict[str, set[str]], gaps: set[str]) -> set[str]:
-    entry = entries.get(path)
-    if entry is None:
+def _dependencies(path: str, snapshot: dict[str, bytes], slugs: dict[str, set[str]], gaps: set[str]) -> set[str]:
+    try:
+        text = snapshot[path].decode("utf-8-sig")
+    except UnicodeDecodeError:
         gaps.add("unreadable_note")
         return set()
     if path == INDEX_NAME:  # The index catalogs the store rather than depending on every topic.
         return set()
-    links = {_markdown_path(path, target) for _, target, checked in MemoryStore.markdown_targets(entry.body)
+    body = parse_entry(path, text).body
+    links = {_markdown_path(path, target) for _, target, checked in MemoryStore.markdown_targets(body)
              if checked and target.lower().endswith(".md")}
-    links.update(_wiki_path(target, snapshot, slugs) for _, target in wikilink_targets(prose_lines(entry.body)))
+    links.update(_wiki_path(target, snapshot, slugs) for _, target in wikilink_targets(prose_lines(body)))
     return links
 
 
 def _expand(paths: dict[str, set[str]], snapshot: dict[str, bytes], gaps: set[str]) -> None:
-    entries: dict[str, MemoryEntry] = {}
     slugs: dict[str, set[str]] = defaultdict(set)
     for path, content in snapshot.items():
         slugs[slug(posixpath.basename(path))].add(path)
-        try:
-            entry = parse_entry(path, content.decode("utf-8-sig"))
-        except UnicodeDecodeError:
-            continue  # _dependencies reports the gap if this note enters the scope.
-        entries[path] = entry
-        if entry.name:
-            slugs[slug(entry.name)].add(path)
+        if content.startswith((b"---", b"\xef\xbb\xbf---")):
+            try:
+                name = parse_entry(path, content.decode("utf-8-sig")).name
+            except UnicodeDecodeError:
+                continue  # Report the gap if this note enters the scope.
+            if name:
+                slugs[slug(name)].add(path)
     pending = deque(sorted(paths))
     while pending:
         path = pending.popleft()
-        for dependency in sorted(_dependencies(path, entries, snapshot, slugs, gaps)):
+        for dependency in sorted(_dependencies(path, snapshot, slugs, gaps)):
             if dependency not in snapshot:
                 gaps.add("unresolved_note_link")
                 continue
@@ -194,9 +198,10 @@ def report(before_dir: str, after_dir: str, logs: list[str], source: str | None)
     for session in sessions:
         for path, reason in _session_paths(session, roots, known, gaps):
             _record(paths, path, reason, after, gaps)
-    if not paths:
+    if paths:
+        _expand(paths, after, gaps)
+    else:
         gaps.add("no_path_evidence")
-    _expand(paths, after, gaps)
     provenance = {path: sorted(reasons) for path, reasons in sorted(paths.items())}
     return {
         "note": _evidence_text(provenance),

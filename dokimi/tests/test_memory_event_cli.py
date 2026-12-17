@@ -322,3 +322,10 @@ def test_scope_fallback_reason_is_reported_once(snapshots, tmp_path):
     assert brief["mode"] == "full"
     assert "unconfirmed_read" in brief["reason"]
     assert "scope_reason" not in brief["event"]
+
+
+def test_filesystem_root_requires_an_absolute_path_in_shell_input(snapshots, tmp_path):
+    call = {"type": "tool_use", "name": "Bash", "id": "tool1", "input": {"command": "echo 'unrelated'"}}
+    log = _log(tmp_path / "session.jsonl", _record("assistant", "shell", [call]), _result())
+    data = _cli("event", *snapshots, log, "--memory-root", tmp_path.anchor)
+    assert data["fallback_reasons"] == []
