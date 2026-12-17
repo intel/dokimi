@@ -240,6 +240,11 @@ def test_every_action_checkout_is_excluded_locally_before_the_setup_action(job_i
     assert steps[0]["run"].rstrip().endswith('>> "$(git rev-parse --git-path info/exclude)"')
 
 
+def test_the_exclude_step_is_the_same_in_every_job() -> None:
+    # The behaviour tests run validate's copy: scan, whose repo.dirty and claims #2067 fixes, must run the same text.
+    assert len({_exclude_steps(job_id)[0]["run"] for job_id in ("validate", "scan", "tasks-check")}) == 1
+
+
 def _git(cwd: Path, *args: str) -> str:
     import subprocess
 
