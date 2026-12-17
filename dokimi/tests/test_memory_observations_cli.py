@@ -233,6 +233,18 @@ def test_budget_uses_current_sizes_for_successful_accesses_and_groups_resumed_lo
     assert before == [path.read_bytes() for path in inputs]
 
 
+@pytest.mark.parametrize(("repository", "message"), [
+    (False, "no MEMORY.md and no *.md files"),
+    (True, "looks like a repository"),
+])
+def test_budget_rejects_a_directory_without_memory(tmp_path, repository, message):
+    if repository:
+        (tmp_path / ".git").mkdir()
+        (tmp_path / "README.md").write_bytes(b"# Unrelated repository\n")
+    error = _cli("budget", tmp_path, exit_code=2)["error"]
+    assert message in error["message"]
+
+
 def test_budget_rejects_invalid_snapshot_and_log_paths(store, tmp_path):
     missing = tmp_path / "missing"
     assert "cannot read snapshot" in _cli("budget", missing, exit_code=2)["error"]["message"]

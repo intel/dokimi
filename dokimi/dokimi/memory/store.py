@@ -769,6 +769,14 @@ def _has_kind(path: Path, predicate: Callable[[], bool], *, strict: bool) -> boo
     return predicate()
 
 
+def reject_repository_without_index(root: Path) -> None:
+    """Refuse a repository root when its memory index is absent."""
+    marker = next((name for name in _REPO_MARKERS if (root / name).exists()), None)
+    if marker is not None:
+        raise MemoryStoreError(f"{root}: has {marker} and no {INDEX_NAME}, so it looks like a repository, "
+                               "not a memory directory; pass the directory that holds the memory files")
+
+
 def read_claude_memory(root: str | Path, *, strict: bool = False) -> MemoryStore:
     """Read a Claude Code memory directory. Strict readers refuse links and unreadable topics."""
     root = Path(root)
@@ -777,10 +785,7 @@ def read_claude_memory(root: str | Path, *, strict: bool = False) -> MemoryStore
     index_path = root / INDEX_NAME
     has_index = _has_kind(index_path, index_path.is_file, strict=strict)
     if not has_index:
-        marker = next((m for m in _REPO_MARKERS if (root / m).exists()), None)
-        if marker is not None:
-            raise MemoryStoreError(f"{root}: has {marker} and no {INDEX_NAME}, so it looks like a repository, "
-                                   "not a memory directory; pass the directory that holds the memory files")
+        reject_repository_without_index(root)
     index = _entry(root, index_path, False, strict=strict) if has_index else None
     try:
         topics = [p for p in children_matching(root, "*") if p.name.lower().endswith(".md")]

@@ -57,7 +57,8 @@ access to the index. Failed or unconfirmed reads do not contribute.
 snapshot, even when a historical access read a different version or only part
 of a file. These sizes exclude prompt framing and are independent of model
 tokenization. Without logs, `observed` is null. `--memory-root` requires logs.
-Invalid snapshot or log paths exit 2.
+Invalid snapshot or log paths exit 2. This includes empty directories and
+repository roots without a memory index.
 
 ## Check references in memory
 
