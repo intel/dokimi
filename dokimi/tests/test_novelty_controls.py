@@ -181,6 +181,7 @@ def _degrading(only_with: int, only_repeat: int, both: int = 0, stable: int = 0,
     ((20, 0), False),          # a clear degradation
     ((6, 3), True),            # 6 against 3: p = 0.51
     ((6, 0, 3, 3, 3), False),  # degraded in both, in neither, or wrong at baseline: not counted
+    ((5, 0, 0, 20), True),     # atoms that never degrade carry no sign, however many there are
 ])
 def test_degraded_is_beyond_noise_only_by_a_sign_test_in_the_artifacts_direction(counts, expected):
     # docs/skill-novelty.md: false only when an exact two-sided sign test is below 0.05 (#2044).

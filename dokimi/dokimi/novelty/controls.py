@@ -144,6 +144,7 @@ def _common_flips(runs, *, baseline_arm: str, with_arm: str, scoring: str) -> di
     keys = [k for k in with_runs if k in baseline and k in repeat]
     if not keys:
         return None
+    # mutation-ok[bump-int]: only added - floor_added is read, so a common start cancels
     added = floor_added = 0
     net: dict[str, int] = {}
     for key in keys:
