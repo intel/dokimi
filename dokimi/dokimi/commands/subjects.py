@@ -559,9 +559,11 @@ def _questions_for_products(products: tuple[str, ...], questions: tuple[str, ...
 
 def _require_readable_questions(questions: list[str]) -> None:
     """#1989: each questions file of the suite is read as `arms run` reads it, before a run directory opens."""
+    from dokimi.commands.arms import _refuse_external_trigger_set
     from dokimi.questions.artifact import load_questions
 
     for path in dict.fromkeys(questions):
+        _refuse_external_trigger_set(path)  # the conversion hint `arms run` gives for a trigger set
         load_questions(path, flag="--questions")
 
 

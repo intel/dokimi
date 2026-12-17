@@ -63,12 +63,29 @@ def _unknown_format_message(doc_source: str) -> str:
     )
 
 
-def require_known_doc_source_format(doc_source: str) -> None:
-    """#1988: a ``--doc-source`` that is no ``context7`` and has no known prefix is an input error.
+_EMPTY_TARGET = {
+    "local:": "'local:' source requires a path, e.g. 'local:/path/to/docs'",
+    "url:": "'url:' source requires a URL, e.g. 'url:https://example.com/docs'",
+    "okf:": "'okf:' source requires a path, e.g. 'okf:/path/to/okf-bundle'",
+}
 
-    Reads the prefix only and builds no client, so a command can refuse the value before its first paid step."""
+
+def require_known_doc_source_format(doc_source: str) -> None:
+    """#1988: a ``--doc-source`` that is no ``context7``, has no known prefix, or has nothing after its prefix that
+    ``create_doc_source_client`` could use (an empty path or URL, an ``mcp:`` ref that does not parse) is an input error.
+
+    Builds no client, so a command can refuse the value before its first paid step. Whether a path exists, a URL
+    answers or an MCP server starts is not checked here."""
     if doc_source != "context7" and not doc_source.startswith(_PREFIXED_SOURCES):
         raise InputError(_unknown_format_message(doc_source))
+    for prefix, message in _EMPTY_TARGET.items():
+        if doc_source == prefix:
+            raise InputError(message)
+    if doc_source.startswith("mcp:"):
+        try:
+            _parse_mcp_ref(doc_source[len("mcp:"):])
+        except ValueError as exc:
+            raise InputError(str(exc)) from exc
 
 
 def _context7_settings() -> dict:
@@ -177,14 +194,14 @@ def create_doc_source_client(
         from .local_markdown import LocalMarkdownClient
         path_str = doc_source[len("local:"):]
         if not path_str:
-            raise ValueError("'local:' source requires a path, e.g. 'local:/path/to/docs'")
+            raise ValueError(_EMPTY_TARGET["local:"])
         return LocalMarkdownClient(Path(path_str))
 
     if doc_source.startswith("url:"):
         from .url_client import URLClient
         url = doc_source[len("url:"):]
         if not url:
-            raise ValueError("'url:' source requires a URL, e.g. 'url:https://example.com/docs'")
+            raise ValueError(_EMPTY_TARGET["url:"])
         _cache = cache_dir or Path(".cache/url")
         return URLClient(url=url, cache_dir=_cache)
 
@@ -192,7 +209,7 @@ def create_doc_source_client(
         from .okf_client import OKFClient
         path_str = doc_source[len("okf:"):]
         if not path_str:
-            raise ValueError("'okf:' source requires a path, e.g. 'okf:/path/to/okf-bundle'")
+            raise ValueError(_EMPTY_TARGET["okf:"])
         return OKFClient(Path(path_str))
 
     if doc_source.startswith("mcp:"):
@@ -270,6 +287,25 @@ def _build_mcp_protocol_client(ref: str):
     """
     from .mcp_protocol import MCPProtocolClient
 
+    transport_key, target, options = _parse_mcp_ref(ref)
+    docs_tool, resolve_tool, library_id = options.get("tool"), options.get("resolve"), options.get("id")
+
+    if transport_key == "cmd":
+        argv = target.split()
+        return MCPProtocolClient(
+            transport="stdio", command=argv[0], args=argv[1:],
+            docs_tool=docs_tool, resolve_tool=resolve_tool, default_library_id=library_id,
+        )
+    return MCPProtocolClient(
+        transport=transport_key, url=target,
+        docs_tool=docs_tool, resolve_tool=resolve_tool, default_library_id=library_id,
+    )
+
+
+def _parse_mcp_ref(ref: str) -> tuple[str, str, dict[str, str]]:
+    """The transport key, target and options of an ``mcp:`` reference; a ref the client cannot be built from is a ValueError.
+
+    Builds no client, so ``require_known_doc_source_format`` can refuse such a ref before a command's first paid step."""
     parts = ref.split(";")
     head = parts[0].strip()
     options = {}
@@ -287,23 +323,15 @@ def _build_mcp_protocol_client(ref: str):
     transport_key = transport_key.strip()
     target = target.strip()
 
-    docs_tool, resolve_tool, library_id = options.get("tool"), options.get("resolve"), options.get("id")
-
     if transport_key == "cmd":
-        argv = target.split()
-        if not argv:
+        if not target.split():
             raise ValueError("mcp 'cmd=' requires a command, e.g. 'cmd=npx -y @upstash/context7-mcp'")
-        return MCPProtocolClient(
-            transport="stdio", command=argv[0], args=argv[1:],
-            docs_tool=docs_tool, resolve_tool=resolve_tool, default_library_id=library_id,
+    elif transport_key in ("http", "sse"):
+        if not target:
+            raise ValueError(f"{transport_key} transport requires a 'url'")
+    else:
+        raise ValueError(
+            f"Unknown mcp transport '{transport_key}' in '{ref}'. "
+            "Use 'cmd=', 'http=', or 'sse='."
         )
-    if transport_key in ("http", "sse"):
-        return MCPProtocolClient(
-            transport=transport_key, url=target,
-            docs_tool=docs_tool, resolve_tool=resolve_tool, default_library_id=library_id,
-        )
-
-    raise ValueError(
-        f"Unknown mcp transport '{transport_key}' in '{ref}'. "
-        "Use 'cmd=', 'http=', or 'sse='."
-    )
+    return transport_key, target, options

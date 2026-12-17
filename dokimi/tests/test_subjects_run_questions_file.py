@@ -90,6 +90,18 @@ def test_a_missing_questions_file_is_named_with_its_flag(tmp_path, monkeypatch):
     assert out.err == "Error: --questions q.json: No such file or directory\n"
 
 
+def test_a_trigger_set_in_suite_questions_gets_the_conversion_hint_of_arms_run(tmp_path, monkeypatch):
+    descriptor = _descriptor(tmp_path, ["q.json"])
+    (tmp_path / "q.json").write_text('[{"query": "how do I x", "should_trigger": true}]', encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    args = build_parser().parse_args(["subjects", "run", str(descriptor), "--out-dir", str(tmp_path / "run")])
+    with refusal() as out:
+        args.func(args)
+
+    assert out.code == 2 and "dokimi eval triggers generate --catalog" in out.err and "--format questions" in out.err
+    assert not (tmp_path / "run").exists()
+
+
 def test_a_questions_file_shared_by_the_products_is_read_once(tmp_path, monkeypatch):
     import dokimi.questions.artifact as artifact
     from dokimi.commands.subjects import _run_plan
