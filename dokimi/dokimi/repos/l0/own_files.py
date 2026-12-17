@@ -9,8 +9,10 @@ import json
 import re
 import unicodedata
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 from ...artifacts import SCHEMA_VERSIONS
+from . import comments
 
 
 def lexical(path: str) -> str:
@@ -45,10 +47,27 @@ def _word_pattern(text: str) -> str:
     return rf"[\w{re.escape(''.join(sorted(continuing)))}]+"
 
 
-def corpus_words(texts: Iterable[str]) -> set[str]:
-    """The words of the files' texts for the identifier check, added to one set a file at a time; a scan report has none."""
-    words: set[str] = set()
-    for text in texts:
-        if not is_scan_report(text):
-            words.update(re.findall(_word_pattern(text), text))
-    return words
+@dataclass
+class CorpusWords:
+    """The words of the corpus: ``every`` one, and for each word only comments hold the ``(file, line)`` of the first
+    such comment (#1863)."""
+
+    every: set[str]
+    in_comment: dict[str, tuple[str, int]]
+
+
+def corpus_words(files: Iterable[tuple[str, str]]) -> CorpusWords:
+    """The words of the ``(path, text)`` files for the identifier check, read a file at a time; a scan report has none.
+    A comment is read by the file's suffix (:func:`comments.split`)."""
+    code: set[str] = set()
+    placed: dict[str, tuple[str, int]] = {}
+    for path, text in files:
+        if is_scan_report(text):
+            continue
+        pattern = _word_pattern(text)
+        rest, notes = comments.split(path, text)
+        code.update(re.findall(pattern, rest))
+        for line, note in notes:
+            for word in re.findall(pattern, note):
+                placed.setdefault(word, (path, line))
+    return CorpusWords(code | placed.keys(), {w: at for w, at in placed.items() if w not in code})

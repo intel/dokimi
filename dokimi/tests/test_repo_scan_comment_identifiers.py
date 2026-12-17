@@ -1,0 +1,129 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""#1863: an identifier the tracked non-doc files spell only in a comment is ``ok_comment``, and an ``[[ignore]]`` entry
+that declares it counts a hit.
+
+Each test checks the ``ok_comment`` bullet of §8 in ``docs/repo-evaluation-contract.md``.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from dokimi.repos.l0.comments import split
+from repo_eval_fixture import cli_parser
+
+MANIFEST = ".github/dokimi/repo.yaml"
+BASE = {
+    MANIFEST: "schema: repo_manifest.v1\nid: comment-repro\nsource: {url: https://github.com/example/comment-repro}\n"
+              'guidance:\n  globs: ["**/AGENTS.md"]\n',
+    "src/real_module.py": "x = 1\n",
+    "AGENTS.md": "- The sibling package `sibling_pkg` shares this layout\n",
+}
+CI = "name: ci\non: push\n# sibling_pkg follows the same convention\njobs: {}\n"
+FAIL = 'identifiers = "fail"\n'
+ENTRY = '\n[[ignore]]\nkind = "identifier"\npattern = "sibling_pkg"\nreason = "sibling package"\n'
+
+
+def _scan(capsys, root: Path, files: dict[str, str], *flags: str) -> tuple[int, Any]:
+    for rel, text in {**BASE, **files}.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    args = cli_parser().parse_args(["repo", "scan", str(root), "--manifest", MANIFEST, "--fail-on", "fail", *flags])
+    code = 0
+    try:
+        args.func(args)
+    except SystemExit as exc:
+        code = int(exc.code or 0)
+    out = capsys.readouterr().out
+    return code, json.loads(out) if "--json" in flags else out
+
+
+def _claims(doc: dict[str, Any]) -> list[tuple[str, str, str]]:
+    return [(c["claim"], c["status"], c["why"]) for c in doc["data"]["claims"] if c["kind"] == "identifier"]
+
+
+def _notices(doc: dict[str, Any], code: str) -> list[str]:
+    return [f["message"] for s in doc["subjects"] for f in s["findings"] if f["code"] == code]
+
+
+def test_a_name_only_a_workflow_comment_spells_is_ok_comment_with_its_place(tmp_path, capsys):
+    code, doc = _scan(capsys, tmp_path, {".github/workflows/ci.yml": CI, ".dokimi/scan.toml": FAIL}, "--json")
+    assert _claims(doc) == [("sibling_pkg", "ok_comment",
+                             "`sibling_pkg` found only in a comment, .github/workflows/ci.yml:3")]
+    assert (doc["data"]["counts"]["ok"], doc["data"]["counts"].get("comment"), code) == (1, 1, 0)
+
+
+def test_an_ignore_entry_for_a_name_only_a_comment_spells_is_in_use_with_the_comment_and_without(tmp_path, capsys):
+    code, doc = _scan(capsys, tmp_path, {".github/workflows/ci.yml": CI, ".dokimi/scan.toml": FAIL + ENTRY}, "--json")
+    assert _claims(doc) == [("sibling_pkg", "unresolved_ignored",
+                             "ignored by .dokimi/scan.toml (`sibling_pkg`: sibling package); was: `sibling_pkg` found "
+                             "only in a comment, .github/workflows/ci.yml:3")]
+    ignore = doc["data"]["scan_config"]["ignore"][0]
+    assert (ignore["hits"], ignore["redundant"], _notices(doc, "unused_ignore"), code) == (1, False, [], 0)
+    # the comment goes: the same entry still settles the claim
+    ci = CI.replace("# sibling_pkg follows the same convention\n", "")
+    code, doc = _scan(capsys, tmp_path, {".github/workflows/ci.yml": ci, ".dokimi/scan.toml": FAIL + ENTRY}, "--json")
+    assert [s for _, s, _ in _claims(doc)] == ["unresolved_ignored"]
+    assert (doc["data"]["scan_config"]["ignore"][0]["hits"], code) == (1, 0)
+
+
+def test_an_entry_does_not_touch_a_name_the_code_has(tmp_path, capsys):
+    code, doc = _scan(capsys, tmp_path, {"src/real_module.py": "import sibling_pkg\n",
+                                         ".dokimi/scan.toml": FAIL + ENTRY}, "--json")
+    assert [s for _, s, _ in _claims(doc)] == ["ok"]
+    assert _notices(doc, "unused_ignore") != [] and code == 0
+
+
+@pytest.mark.parametrize(("path", "text", "status"), [
+    ("src/a.c", "#define sibling_pkg 1\n", "ok"),
+    ("src/a.c", "#include <sibling_pkg.h>\n", "ok"),
+    ("src/a.inl", "#include <sibling_pkg.h>\n", "ok"),
+    ("src/a.cpp", "int x;\n  // sibling_pkg\n", "ok_comment"),
+    ("src/a.cpp", "int x; /* see\n   sibling_pkg */ int y;\n", "ok_comment"),
+    ("src/a.cpp", "int x; /* unclosed\n sibling_pkg\n", "ok_comment"),
+    ("src/a.cpp", "/* a */ int sibling_pkg; /* b */\n", "ok"),
+    ("src/a.cpp", "int x; // sibling_pkg\n", "ok"),
+    ("src/a.java", "// sibling_pkg\n", "ok_comment"),
+    ("conf.yml", "  # sibling_pkg\nkey: 1\n", "ok_comment"),
+    ("CMakeLists.txt", "# sibling_pkg\n", "ok_comment"),
+    ("run.sh", "cp build/* out\nsibling_pkg --run\n", "ok"),
+    ("run.sh", "x=1  # sibling_pkg\n", "ok"),
+    ("run.sh", "// sibling_pkg\n", "ok"),
+], ids=["define", "include", "include-inl", "line", "block", "unclosed-block", "between-blocks", "trailing-slashes", "java",
+        "yaml", "cmake", "shell-glob", "trailing-hash", "slashes-in-shell"])
+def test_a_comment_is_read_by_the_file_suffix(tmp_path, capsys, path, text, status):
+    _, doc = _scan(capsys, tmp_path, {path: text, ".dokimi/scan.toml": FAIL}, "--json")
+    assert [s for _, s, _ in _claims(doc)] == [status]
+
+
+def test_the_place_is_the_line_of_the_comment_that_holds_the_name(tmp_path, capsys):
+    _, doc = _scan(capsys, tmp_path, {"src/a.hpp": "int x;\n/*\n * notes\n * sibling_pkg\n */\n",
+                                      "src/b.hpp": "// sibling_pkg\n"}, "--json")
+    assert [w for _, _, w in _claims(doc)] == ["`sibling_pkg` found only in a comment, src/a.hpp:4"]
+
+
+def test_the_console_line_counts_the_names_only_a_comment_spells(tmp_path, capsys):
+    agents = BASE["AGENTS.md"] + "- `real_name` is the code's own\n"
+    _, out = _scan(capsys, tmp_path, {".github/workflows/ci.yml": CI, "AGENTS.md": agents,
+                                      "src/real_module.py": "real_name = 1\n"})
+    assert "  claims: 2 (ok 2 (1 only in a comment), unresolved 0, fail 0)" in out.splitlines()
+
+
+@pytest.mark.parametrize("suffix", [".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".cu", ".cuh", ".ipp",
+                                    ".tpp", ".inl", ".cl", ".java", ".js", ".ts", ".go", ".rs", ".kt", ".swift", ".css",
+                                    ".CPP"])
+def test_a_c_family_file_has_slash_comments_and_no_hash_comments(suffix):
+    text = "int a;\n#define B 1\n  // c\nint d; /* e\nf */ int g;\n"
+    assert split("src/x" + suffix, text) == ("int a;\n#define B 1\n \nint d;   int g;\n", [(3, "  // c"), (4, "/* e"),
+                                                                                       (5, "f */")])
+
+
+@pytest.mark.parametrize("path", ["ci.yml", "x.py", "run.sh", "CMakeLists.txt", "meson.build", "Makefile", "a.toml"])
+def test_any_other_file_has_hash_comments(path):
+    assert split(path, "a = 1\n\n  # b /* c\nd // e\n") == ("a = 1\n\n \nd // e\n", [(3, "  # b /* c")])

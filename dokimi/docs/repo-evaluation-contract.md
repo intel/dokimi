@@ -2528,7 +2528,7 @@ the repository cannot fix:
   Paths, links, scripts and labels still fail when the tree lacks them. The identifier check does not read dokimi's own files as code: everything under `.dokimi/`, `.github/dokimi/scan.toml` (that file alone: the other files of `.github/dokimi/` are read), the manifest (in a working tree or a pinned `<dir>@<rev>`: with `--manifest-file`, the path the tree lists for that file, which a pinned commit finds under `<dir>` and a link there is followed; a `--manifest-file` outside the tree or one the commit does not list leaves nothing out), and any `repo_readiness.v1` report in the tree (the `--out` file, the `--json` document, a baseline), so a name only they hold is not found.
 - `.github/dokimi/scan.toml` or `.dokimi/scan.toml` in the tree is the repository's own setting; the scan reads the first of the two that the tree lists, in that order, and `scan_config.source` names it. When the tree lists both, the scan reads `.github/dokimi/scan.toml`, ignores the other, and says so in `scan_config.warnings` and in `warnings`; this warning does not make the scan `incomplete`. A file with an error is not replaced by the other one. A `scan.toml`, `scan.yaml` or `scan.yml` that the tree lists in `dokimi/`, `.dokimi/`, `.github/dokimi/` or `.github/` (not the two read paths) is never read: it is named in `scan_config.warnings` and in `warnings` as not read, the check is on the path alone (so a fixture there warns: move or rename it), and the warning does not make the scan `incomplete`. `identifiers = "fail"` restores
   failing on a missing identifier. Each `[[ignore]]` entry (`pattern`, an fnmatch on the claim text;
-  optional `kind`; a required `reason`) turns a matching claim that is not `ok` into
+  optional `kind`; a required `reason`) turns a matching claim that is not `ok`, or is `ok_comment`, into
   `unresolved_ignored`. That claim stays in the `unresolved` class; `counts`, `by_file`, `by_kind`,
   `by_source` and `summary.claims` of the `--json` document add `ignored`, how many of the `unresolved`
   claims are `unresolved_ignored` (absent when none is), the console line reads
@@ -2573,6 +2573,19 @@ the repository cannot fix:
   and the file it matched) in a collapsed `<details>` block, and shows none when there are none; the same
   rows are the `by_name` list of the check in `report summary --format json`. A guidance file the gate must
   protect names its paths from the repository root. Verdicts, the other counts and exit codes do not change.
+- An identifier the tracked non-doc files spell only in comments (#1863) is `ok_comment`, with the file and line of the
+  first such comment in its `why` (`` `sibling_pkg` found only in a comment, .github/workflows/ci.yml:3 ``), so its
+  verdict is seen to hang on a comment. A comment is read by the file's suffix, without a lexer: in a C-family file
+  (`.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hpp`, `.hh`, `.hxx`, `.cu`, `.cuh`, `.ipp`, `.tpp`, `.inl`, `.cl`, `.java`, `.js`, `.ts`, `.go`, `.rs`,
+  `.kt`, `.swift`, `.css`) a line whose first non-blank characters are `//` and the text of a `/* */` block (an unclosed
+  one runs to the end of the file), and `#` starts no comment (`#define`, `#include` are code); in any other file a line
+  whose first non-blank character is `#`. A comment after code on its line (`x = 1  # name`) counts as code. The
+  claim stays in the `ok` class: `counts`, `by_file`, `by_kind`, `by_source` and `summary.claims` add `comment`, how
+  many of the `ok` claims are `ok_comment` (absent when none is), and the console line reads
+  `ok 5 (1 only in a comment)`. An `[[ignore]]` entry that matches an `ok_comment` claim counts a hit, is needed (never
+  `redundant`, never `unused_ignore`) and makes the claim `unresolved_ignored` with its reason, so an entry that
+  declares a name external stays in use and the claim stays settled when the comment goes. Any other `ok_*` claim
+  still skips the entries. No `fail` count or exit code changes.
 - `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
   `repo_readiness.v1` report of the run a [runs baseline](runs.md#reading-a-baseline-baselinename) points to. A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate

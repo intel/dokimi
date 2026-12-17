@@ -128,7 +128,8 @@ def print_scan_text(manifest, payload: dict, written: list[str]) -> None:
     print(f"{manifest.id}: {_scanned_files_text(payload)} in {payload['repo']['tree']}; "
           f"adapters: {', '.join(payload['adapters']) or 'none'}{detected}")
     ignored = f" ({c['ignored']} ignored)" if c.get("ignored") else ""
-    by_name = [f"{c[key]} by {what}" for key, what in (("basename", "bare name"), ("suffix", "suffix")) if c.get(key)]
+    by_name = [f"{c[key]} {what}" for key, what in (("basename", "by bare name"), ("suffix", "by suffix"),
+                                                     ("comment", "only in a comment")) if c.get(key)]
     unguarded = f" ({', '.join(by_name)})" if by_name else ""
     print(f"  claims: {c['total']} (ok {c['ok']}{unguarded}, unresolved {c['unresolved']}{ignored}, fail {c['fail']})")
     _print_notes(payload)
