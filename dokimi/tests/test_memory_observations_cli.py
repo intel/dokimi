@@ -223,6 +223,7 @@ def test_budget_uses_current_sizes_for_successful_accesses_and_groups_resumed_lo
     assert report == _cli("budget", store, second, resume, first, "--memory-root", source)["data"]
     assert report["observed"] == {
         "logs": 3, "sessions": 2, "read_errors": 1, "startup_bytes": 18,
+        "accesses_without_snapshot_size": 0,
         "on_demand_full_file_bytes": 73,
         "on_demand_by_path": {"MEMORY.md": 9, "router.md": 50, "archive/idle.md": 14},
     }
@@ -231,6 +232,33 @@ def test_budget_uses_current_sizes_for_successful_accesses_and_groups_resumed_lo
     assert "On demand: 73 bytes using full file sizes" in text
     assert "Read errors: 1" in text
     assert before == [path.read_bytes() for path in inputs]
+
+
+def test_budget_counts_confirmed_access_without_a_snapshot_size(store, tmp_path):
+    source = tmp_path / "original"
+    deleted = source / "old.md"
+    injection = _injection(deleted)
+    first = _log(tmp_path / "one.jsonl", _assistant("deleted", "Read", deleted, "old"), _result("old"),
+                 injection, injection,
+                 _assistant("failed", "Read", source / "failed.md", "bad"), _result("bad", failed=True),
+                 _assistant("pending", "Read", source / "pending.md", "pending"),
+                 _assistant("read", "Read", source / "router.md", "kept"), _result("kept"),
+                 _assistant("outside", "Read", tmp_path / "outside.md", "other"), _result("other"),
+                 _assistant("parent", "Read", source / ".." / "escape.md", "escape"), _result("escape"))
+    opts = ("--memory-root", source)
+    data = _cli("budget", store, first, *opts)["data"]
+    observed = data["observed"]
+    assert observed["accesses_without_snapshot_size"] == 2
+    assert observed["on_demand_full_file_bytes"] == 25
+    assert observed["on_demand_by_path"] == {"router.md": 25}
+    assert observed["read_errors"] == 0
+    assert "old.md" not in json.dumps(data)
+    text = _cli("budget", store, first, *opts, json_output=False)
+    assert "Accesses without snapshot size: 2" in text
+
+    usage = _cli("usage", store, first, *opts)["data"]
+    assert "accesses_without_snapshot_size" not in usage
+    assert usage["observed_paths"] == ["router.md"]
 
 
 def test_budget_counts_startup_only_for_top_level_sessions(store, tmp_path):

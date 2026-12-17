@@ -55,6 +55,9 @@ accesses even when their top-level session log is absent. `on_demand_full_file_b
 current full-file size for each confirmed read and each recorded injection.
 `on_demand_by_path` gives that estimate per file, including any explicit
 access to the index. Failed or unconfirmed reads do not contribute.
+`accesses_without_snapshot_size` counts confirmed reads and injections
+under the memory root with no file size in the snapshot. Those accesses
+contribute only to this count.
 `read_errors` reports skipped evidence. The log projection uses the current
 snapshot, even when a historical access read a different version or only part
 of a file. These sizes exclude prompt framing and are independent of model

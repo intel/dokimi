@@ -64,7 +64,8 @@ def cmd_budget(args: Namespace) -> None:
     if (observed := data["observed"]) is not None:
         print(f"Sessions: {observed['sessions']}  Startup: {observed['startup_bytes']} bytes  "
               f"On demand: {observed['on_demand_full_file_bytes']} bytes using full file sizes  "
-              f"Read errors: {observed['read_errors']}")
+              f"Read errors: {observed['read_errors']}  "
+              f"Accesses without snapshot size: {observed['accesses_without_snapshot_size']}")
     for path, size in data["files"].items():
         print(f"{path!r}  {size} bytes")
 

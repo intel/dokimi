@@ -19,6 +19,7 @@ class Observation(TypedDict):
     sessions: int
     read_errors: int
     startup_bytes: int
+    accesses_without_snapshot_size: int
     on_demand_full_file_bytes: int
     on_demand_by_path: dict[str, int]
 
@@ -40,7 +41,7 @@ def _startup_bytes(prefix: bytes) -> int:
 
 
 def _observed(root: Path, files: dict[str, int], startup: int, logs: list[str], source: str | None) -> Observation:
-    activity = observe_paths(root, files.keys(), logs, source)
+    activity = observe_paths(root, files.keys(), logs, source, count_unmeasured=True)
     usage = activity.usage
     demand = {path: (usage["notes"][path]["reads"] + usage["notes"][path]["injections"]) * files[path]
               for path in usage["observed_paths"]}
@@ -48,6 +49,7 @@ def _observed(root: Path, files: dict[str, int], startup: int, logs: list[str], 
         "logs": usage["logs"],
         "sessions": activity.startup_sessions,
         "read_errors": usage["read_errors"],
+        "accesses_without_snapshot_size": activity.accesses_without_snapshot_size,
         "startup_bytes": startup * activity.startup_sessions,
         "on_demand_full_file_bytes": sum(demand.values()),
         "on_demand_by_path": demand,
