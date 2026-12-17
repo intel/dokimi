@@ -46,7 +46,10 @@ class ProbeReport(TypedDict):
 
 
 def report(path: str) -> ProbeReport:
-    doc = load_artifact("memory_probe", path)
+    return score(load_artifact("memory_probe", path), path)
+
+
+def score(doc: dict, path: str) -> ProbeReport:
     results: list[Trial] = []
     totals: dict[str, Counter[str]] = {arm: Counter() for arm in ARMS}
     expected: dict[str, str] = {}

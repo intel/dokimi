@@ -39,6 +39,7 @@ from dokimi.gate.trust_gate import evaluate_trust
 from dokimi.gate.verdict import Verdict
 from dokimi.harnesses.benchflow import parse_result
 from dokimi.harnesses.verifier_reward import reward_in_file
+from dokimi.memory.dream import meets_index_growth
 from dokimi.metrics.usage import UsageRecord
 from dokimi.records import records
 from dokimi.report.visibility_report import qualify_usage
@@ -281,6 +282,11 @@ def _unpriced(cost: float) -> Callable[[], bool]:
     return guard
 
 
+def _index_growth(value: float, threshold: float | None) -> Outcome:
+    assert threshold is not None
+    return of_flag(meets_index_growth(value, threshold))
+
+
 def _cap_refusal(value: float, threshold: float | None) -> Outcome:
     return of_flag(cap_refusal(threshold, {"usd": value}, provider="") is None)
 
@@ -500,6 +506,8 @@ def _entries() -> list[Entry]:
         Entry("spend.cap", "dokimi.spend.SpendCap.before_call (--max-usd)", "ceiling", _spend_cap, 0.1, 2.0, 1.0,
               guards={"value:nan": _unpriced(NAN), "value:-inf": _unpriced(-INF),
                       "threshold:nan": lambda: refused_by(lambda: positive_usd("nan"), argparse.ArgumentTypeError)}),
+        Entry("memory.dream_index_growth", "dokimi.memory.dream.meets_index_growth (--min-index-growth-bytes)",
+              "floor", _index_growth, 6.0, 4.0, 5.0, refuses=(InputError,)),
         Entry("spend_preview.cap_refusal", "dokimi.spend_preview.cap_refusal (--max-usd before the first call)", "ceiling",
               _cap_refusal, 0.5, 3.0, 1.0),
         Entry("scorecard.coverage_threshold", "dokimi.scorecard.build._evals (minimum weighted coverage)", "floor",
