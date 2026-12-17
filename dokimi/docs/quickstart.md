@@ -57,10 +57,10 @@ dokimi benchmark run --target onetbb
 
 Defaults: `results/<target>_final/`, `anthropic/claude-haiku-5-5` answer model, `openai/gpt-6.2-sol` judge, semantic-only retrieval with `top_k=3`, and `without_docs` vs `with_docs` arms.
 
-For fair model/context comparisons, seed once and reuse questions:
+For fair model/context comparisons, reuse the seed questions and keep the judge fixed:
 
 ```bash
-dokimi benchmark run --target onetbb --out-dir results/onetbb_seed
+dokimi benchmark run --target onetbb --judge anthropic/claude-sonnet-5-5 --out-dir results/onetbb_seed
 dokimi benchmark run --target onetbb --questions-from results/onetbb_seed --model openai/gpt-6-astra --judge anthropic/claude-sonnet-5-5
 ```
 

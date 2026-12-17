@@ -93,8 +93,10 @@ results/<target>_final/
 
 ## 4. Reuse same question set for fair comparison
 
+Use the same judge in the seed and comparison runs.
+
 ```bash
-python cli.py benchmark run --target onetbb --questions-root "<content-checkout>/questions" --out-dir results/onetbb_seed
+python cli.py benchmark run --target onetbb --questions-root "<content-checkout>/questions" --judge anthropic/claude-sonnet-5-5 --out-dir results/onetbb_seed
 python cli.py benchmark run --target onetbb --questions-from results/onetbb_seed --model openai/gpt-6-astra --judge anthropic/claude-sonnet-5-5 --out-dir results/onetbb_gpt-6-astra
 python cli.py benchmark run --target onetbb --questions-from results/onetbb_seed --model anthropic/claude-opus-5-5 --judge anthropic/claude-sonnet-5-5 --out-dir results/onetbb_claude-opus-5-5
 ```
