@@ -54,7 +54,8 @@ group. Standalone subagent transcripts contribute confirmed on-demand
 accesses even when their top-level session log is absent. `on_demand_full_file_bytes` sums one
 current full-file size for each confirmed read and each recorded injection.
 `on_demand_by_path` gives that estimate per file, including any explicit
-access to the index. Failed or unconfirmed reads do not contribute.
+access to the index. With logs, the text report shows that estimate next to
+each file size. Failed or unconfirmed reads do not contribute.
 `accesses_without_snapshot_size` counts confirmed reads and injections
 under the memory root with no file size in the snapshot. Those accesses
 contribute only to this count.

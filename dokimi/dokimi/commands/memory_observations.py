@@ -67,7 +67,10 @@ def cmd_budget(args: Namespace) -> None:
               f"Read errors: {observed['read_errors']}  "
               f"Accesses without snapshot size: {observed['accesses_without_snapshot_size']}")
     for path, size in data["files"].items():
-        print(f"{path!r}  {size} bytes")
+        line = f"{path!r}  {size} bytes"
+        if observed is not None:
+            line += f"  On demand: {observed['on_demand_by_path'].get(path, 0)} bytes"
+        print(line)
 
 
 def cmd_ground(args: Namespace) -> None:

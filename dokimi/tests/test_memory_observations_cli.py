@@ -261,6 +261,16 @@ def test_budget_counts_confirmed_access_without_a_snapshot_size(store, tmp_path)
     assert usage["observed_paths"] == ["router.md"]
 
 
+def test_budget_text_breaks_out_on_demand_bytes_for_each_file(store, tmp_path):
+    router = store / "router.md"
+    transcript = _log(tmp_path / "twice.jsonl", _assistant("one", "Read", router, "first"), _result("first"),
+                      _assistant("two", "Read", router, "second"), _result("second"))
+    text = _cli("budget", store, transcript, json_output=False)
+    assert "'router.md'  25 bytes  On demand: 50 bytes" in text
+    assert "'archive/idle.md'  14 bytes  On demand: 0 bytes" in text
+    assert "On demand:" not in _cli("budget", store, json_output=False)
+
+
 def test_budget_counts_startup_only_for_top_level_sessions(store, tmp_path):
     read = _assistant("agent-read", "Read", store / "router.md", "tool")
     result = _result("tool")
