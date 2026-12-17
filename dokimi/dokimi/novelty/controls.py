@@ -10,7 +10,8 @@ interval when the paraphrases of one atom are not independent (an atom-clustered
 
 from __future__ import annotations
 
-from dokimi.eval.binary_stats import exact_binomial_two_sided
+import math
+
 from dokimi.eval.proportion_ci import clopper_pearson, student_t_ppf
 
 # A second no-artifact answer of the same probe, sampled as a new draw. Its flips against
@@ -160,14 +161,21 @@ def _common_flips(runs, *, baseline_arm: str, with_arm: str, scoring: str) -> di
             "degraded_only_repeat": sum(v < 0 for v in net.values())}
 
 
-def _degraded_within_noise(only_with: int, only_repeat: int) -> bool:
+def _degraded_within_noise(only_with: int, only_repeat: int) -> bool | None:
     """``False`` only when the atoms whose probes degrade more with the artifact than in the repeat
-    draw outnumber those where the repeat degrades more, by an exact two-sided sign test below
-    :data:`DEGRADED_ALPHA`. An atom's wordings fail together, so the atom, not the probe, is one
-    sign; with no artifact effect the two counts are exchangeable."""
-    p = exact_binomial_two_sided(only_with, only_with + only_repeat)
-    # mutation-ok[drop-clause,shift-boundary]: None only at a+b == 0; a == b is p 1; no p is 0.05
-    return not (only_with > only_repeat and p is not None and p < DEGRADED_ALPHA)
+    draw outnumber those where the repeat degrades more, by an exact one-sided sign test below
+    :data:`DEGRADED_ALPHA`; ``None`` when so few atoms have a sign that even all of them on the
+    artifact's side could not reach that level (fewer than 5). An atom's wordings fail together,
+    so the atom, not the probe, is one sign; with no artifact effect the two counts are
+    exchangeable, so the one-sided tail is the share of ``Binomial(n, 1/2)`` at or below
+    ``only_repeat``."""
+    n = only_with + only_repeat
+    # mutation-ok[shift-boundary]: 0.5 ** n is 1/2**n, never exactly 0.05
+    if 0.5 ** n >= DEGRADED_ALPHA:
+        return None
+    tail = sum(math.comb(n, i) for i in range(only_repeat + 1)) / 2 ** n
+    # mutation-ok[shift-boundary]: tail is k / 2**n, never exactly 0.05
+    return not tail < DEGRADED_ALPHA
 
 
 def control_fields(runs, *, baseline_arm: str, with_arm: str, scoring: str) -> dict:
@@ -176,6 +184,7 @@ def control_fields(runs, *, baseline_arm: str, with_arm: str, scoring: str) -> d
 
     ``added_net_of_noise`` and ``degraded_within_noise`` are omitted when no probe was
     answered in all three arms: a pass for a degradation nobody measured is worse than none.
+    ``degraded_within_noise`` is ``None`` when fewer than 5 atoms have a sign.
     """
     fields: dict = {}
     gated = placebo_gated(runs, baseline_arm=baseline_arm, with_arm=with_arm, scoring=scoring)

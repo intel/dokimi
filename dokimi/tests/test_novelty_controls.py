@@ -62,7 +62,7 @@ def test_noise_floor_nets_added_and_flags_degraded_inside_it():
     assert paired["added"] == 0.5
     assert paired["added_net_of_noise"] == 0.3
     assert paired["degraded"] == 0.1
-    assert paired["degraded_within_noise"] is True
+    assert paired["degraded_within_noise"] is None  # no probe degrades in one arm only
 
 
 def test_clustered_ci_is_wider_than_treating_paraphrases_as_independent():
@@ -128,7 +128,7 @@ def test_derived_controls_read_only_the_probes_all_three_arms_answered():
     assert paired["noise_floor"]["added"] == pytest.approx(2 / 3, abs=1e-4)
     assert paired["added"] == 0.5
     assert paired["added_net_of_noise"] == 0.0
-    assert paired["degraded_within_noise"] is True
+    assert paired["degraded_within_noise"] is None
 
 
 def test_derived_controls_are_omitted_when_no_probe_is_in_all_three_arms():
@@ -174,24 +174,28 @@ def _degrading(only_with: int, only_repeat: int, both: int = 0, stable: int = 0,
 
 
 @pytest.mark.parametrize(("counts", "expected"), [
-    ((1, 0, 3), True),         # degraded 4 of 4 against a floor of 3 of 4: one discordant probe, p = 1
-    ((5, 0), True),            # p = 0.0625, just above 0.05
-    ((6, 0), False),           # p = 0.03125
+    ((1, 0, 3), None),         # one signed atom: the test cannot reach 0.05
+    ((0, 0, 0, 10), None),     # no atom has a sign: nothing was measured, not a pass
+    ((4, 0), None),            # 4 against 0: one-sided p = 0.0625, out of reach of 0.05 at 4 atoms
+    ((5, 0), False),           # one-sided p = 0.03125
+    ((6, 0), False),           # p = 0.0156
     ((0, 6), True),            # the repeat degrades more: not the artifact's doing
     ((20, 0), False),          # a clear degradation
-    ((6, 3), True),            # 6 against 3: p = 0.51
+    ((6, 3), True),            # 6 against 3: one-sided p = 0.25
+    ((4, 1), True),            # 4 against 1: one-sided p = 0.19
     ((6, 0, 3, 3, 3), False),  # degraded in both, in neither, or wrong at baseline: not counted
-    ((5, 0, 0, 20), True),     # atoms that never degrade carry no sign, however many there are
+    ((4, 0, 0, 20), None),     # atoms that never degrade carry no sign, however many there are
 ])
 def test_degraded_is_beyond_noise_only_by_a_sign_test_in_the_artifacts_direction(counts, expected):
-    # docs/skill-novelty.md: false only when an exact two-sided sign test is below 0.05 (#2044).
+    # docs/skill-novelty.md: false only when an exact one-sided sign test is below 0.05, null
+    # when fewer than 5 atoms have a sign (#2044, review of #2117).
     runs = _degrading(*counts)
     assert paired_outcomes(runs)["degraded_within_noise"] is expected
 
 
 @pytest.mark.parametrize(("atoms", "expected"), [
-    (3, True),   # six discordant probes but three atom signs: p = 0.25
-    (6, False),  # six atoms, every one of them degrades: p = 0.03125
+    (4, None),   # eight discordant probes but four atom signs: below the 5 the test needs
+    (5, False),  # five atoms, every one of them degrades: one-sided p = 0.03125
 ])
 def test_the_wordings_of_one_atom_are_one_sign_of_the_degraded_test(atoms, expected):
     # A direct probe and a paraphrase of one atom fail together (#2044, review of #2117).

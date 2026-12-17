@@ -1199,15 +1199,18 @@ run, so on a two-arm run too `ci95_added` changes (and is null below 5 atoms).
       probes that all three arms answered. It is omitted when there are none.
     - `degraded_within_noise` is `false` when, over the same probes, the atoms with more
       probes right at baseline that degrade with the artifact and not in the repeat draw
-      than the reverse outnumber the atoms with the reverse, by an exact two-sided sign test
+      than the reverse outnumber the atoms with the reverse, by an exact one-sided sign test
       below 0.05. An atom is one sign, since its wordings fail together, and an atom with
-      as many on each side is not counted. A `true` is no evidence of a degradation beyond
-      noise, not proof that there is none. In simulated runs where each probe is its own atom
-      and passes with a probability uniform on 0.1 to 0.9, the three arms being independent
-      draws of it, an artifact that does nothing is `false` in at most 2% of runs at 5 to
-      100 probes, but when 20% of the probes break with the artifact (always wrong with it)
-      the flag is still `true` in every run at 8 probes, 99% at 20 and 82% at 100. Read
-      `degraded` itself then, not the flag alone.
+      as many on each side is not counted. It is `null` when fewer than 5 atoms have a sign,
+      since the test cannot reach 0.05 then: nothing was measured, which is not a `true`.
+      A `true` is no evidence of a degradation beyond noise, not proof that there is none.
+      In simulated runs where each probe is its own atom and passes with a probability
+      uniform on 0.1 to 0.9, the three arms being independent draws of it, an artifact that
+      does nothing is `false` in at most 4% of runs at 5 to 100 probes. It is `null` in
+      every run at 5 probes, 99% at 8, 64% at 20 and 28% at 30, and never at 100. When 20% of
+      the probes break with the artifact (always wrong with it) the flag is `false` in 28%
+      of runs at 100 probes, 7% at 30, 3% at 20 and under 1% at 12 or fewer, and `null` in
+      91% at 12 probes and 56% at 20. Read `degraded` itself then, not the flag alone.
     - In the review rerun the floor was 5–10% in each direction, and every model's
       `degraded` fell inside it.
     - `added_net_of_noise` is a point estimate; the floor carries its own `ci95_added` to
