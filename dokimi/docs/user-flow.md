@@ -134,8 +134,12 @@ Choose `--context overview` for the overview, `--context docs` for documentation
 and examples, or `--context graph` to add resolved links. For a repository,
 pass the checkout as the positional argument and pin it with `--revision`.
 Add `--index` in graph mode to include definition excerpts from a SCIP index
-built for that revision. Use `--evidence-only` to inspect the context before
-paying for generation. Use `--max-files` and `--max-lines` to adjust the
+built for that revision. Repository graph mode follows relative inline Markdown
+links and reStructuredText includes. It also recognizes oneDAL's Sphinx C++ and DPC++
+example references into its oneAPI examples directory. The evidence order gives
+installation and usage pages priority alongside the oneDAL and scikit-learn-intelex
+page names `algorithms`, `patching` and `verbose`. Use `--evidence-only` to inspect
+the context before paying for generation. Use `--max-files` and `--max-lines` to adjust the
 evidence budget when a reference section sits past the default excerpt.
 The scenario bundle records model, source identity,
 evidence paths and ranges, and a usage draft with observable checks.
