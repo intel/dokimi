@@ -10,3 +10,7 @@
 - **Compare installation and instruction variants.** Compare usage across instruction variants and install phases, with optional verifier stage markers.
 - **Report experiment cost.** Report model call counts, known spend, and unpriced calls in visibility JSON output.
 - **Preserve cost on verifier errors.** Keep usage cost in the JSON error response when a verifier stage file cannot be read.
+
+### Changed
+
+- **Keep known spend from partial task receipts.** `tasks run --json` includes the known subtotal in `cost.spent_usd` and keeps `cost.priced` false when a full receipt is unavailable.
