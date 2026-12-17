@@ -5,8 +5,10 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
+from . import braces
 from .dependencies import PYPROJECT, declared, normalize
 from .identifier_claims import call_head, identifier_verdict
 
@@ -15,6 +17,7 @@ if TYPE_CHECKING:
 
 MODULE_SUFFIXES = (".py", ".pyi", ".pyx")
 FILE_EXTENSIONS = frozenset({"cfg", "conf", "env", "ini", "json", "lock", "log", "md", "py", "rst", "service", "sh", "toml", "txt", "xml", "yaml", "yml"})  # `gunicorn.conf` is a file of the repository, not a name in the package
+_BLANK_AFTER_COMMA = re.compile(r",[ \t]+")  # Markdown writes `{a, b}` as often as `{a,b}`; a comma outside a brace is no Python name either way
 
 def _walk(scan: Scan, segs: list[str]) -> tuple[int, str, str | None]:
     """Where the module part of ``segs`` ends: the number of segments the tree holds as modules, the file of the last one beyond the first (empty when none), and the package directory it is (``None`` for a module).
@@ -45,30 +48,39 @@ def _walk(scan: Scan, segs: list[str]) -> tuple[int, str, str | None]:
 def check(scan: Scan, file: str, line: int, span: str, ctx: str) -> bool:
     """Claim ``span`` when it is a dotted name of Python names that starts with a package or module of the tree, or with a declared dependency; ``False`` when it is not.
 
-    A trailing argument list is dropped first. The module part is resolved against the tree and a segment that is no module and
-    no word of the tree is a module part it lacks (``fail``); the last segment is checked as an identifier. A first segment the
-    tree lacks but ``pyproject.toml`` declares is ``unresolved`` and names the dependency, as a path that starts with one does.
+    A trailing argument list is dropped first. A ``{a, b}`` brace (blanks after a comma allowed) spells alternatives, each
+    judged by :func:`verdict`; the span is one claim, ``ok`` when every alternative is, and no claim when one is no claim.
     """
     claim = call_head(span)
+    alts = braces.expand(_BLANK_AFTER_COMMA.sub(",", claim))
+    got = braces.judge(alts, lambda a: verdict(scan, a)) if alts else verdict(scan, claim)
+    if got is None:
+        return False
+    scan.add(file, line, "identifier", claim, *got, ctx)
+    return True
+
+
+def verdict(scan: Scan, claim: str) -> tuple[str, str] | None:
+    """``(status, why)`` of one dotted name, or ``None`` when it is no claim.
+
+    The module part is resolved against the tree and a segment that is no module and no word of the tree is a module part it
+    lacks (``fail``); the last segment is checked as an identifier. A first segment the tree lacks but ``pyproject.toml``
+    declares is ``unresolved`` and names the dependency, as a path that starts with one does.
+    """
     segs = claim.split(".")
     if len(segs) < 2 or not all(s.isidentifier() for s in segs):
-        return False
+        return None
     first = segs[0]
     if not (scan.is_file(f"{first}/__init__.py") or scan.is_file(f"{first}.py")):
         dep = None if scan.exists(first) or segs[-1] in FILE_EXTENSIONS else scan.cached("declared", lambda: declared(scan.text(PYPROJECT))).get(normalize(first))
         if not dep:
-            return False
+            return None
         why = f"`{first}` is not a package or module of this tree"
         scan.cached("dependencied", dict)[why] = dep
-        scan.add(file, line, "identifier", claim, "unresolved", why, ctx)
-        return True
+        return "unresolved", why
     n, where, pkg = _walk(scan, segs)
     if n == len(segs):
-        scan.add(file, line, "identifier", claim, "ok", f"`{where}` is in the tree", ctx)
-        return True
+        return "ok", f"`{where}` is in the tree"
     if pkg is not None and n < len(segs) - 1 and segs[n] not in scan.words():
-        scan.add(file, line, "identifier", claim, "fail", f"{pkg}/{segs[n]}.py or {pkg}/{segs[n]}/__init__.py not in the tree", ctx)
-        return True
-    status, why = identifier_verdict(scan, segs[-1], segs[-1])
-    scan.add(file, line, "identifier", claim, status, why, ctx)
-    return True
+        return "fail", f"{pkg}/{segs[n]}.py or {pkg}/{segs[n]}/__init__.py not in the tree"
+    return identifier_verdict(scan, segs[-1], segs[-1])

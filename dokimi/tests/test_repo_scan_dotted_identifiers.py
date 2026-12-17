@@ -274,3 +274,23 @@ def test_a_package_that_is_a_link_to_a_directory_keeps_its_dotted_name_a_failure
 def test_a_name_that_starts_with_a_non_word_identifier_character_is_one_word_of_the_tree(tmp_path, capsys, defined, status):
     files = {"pkg/__init__.py": f"def {defined}():\n    pass\n"}
     assert _verdicts(tmp_path, capsys, files, "- `pkg.℘_value()` reports it.\n") == [(1, "pkg.℘_value", status)]
+
+
+FFT = "def fft():\n    pass\n"
+ADAPTERS = {"pkg/__init__.py": "", "pkg/interfaces/__init__.py": "", "pkg/interfaces/numpy_fft.py": FFT}
+
+
+@pytest.mark.parametrize("span", ["pkg.interfaces.{numpy_fft, scipy_fft}", "pkg.interfaces.{numpy_fft,scipy_fft}"], ids=["blank", "no-blank"])
+def test_a_brace_in_a_dotted_name_is_one_claim_of_its_alternatives(tmp_path, capsys, span):
+    """#2093, contract §8: a brace in a dotted name is read as alternatives, one claim, as a path brace is."""
+    agents = f"- The adapters are `{span}`.\n"
+    _, before = _scan(tmp_path / "a", capsys, {**ADAPTERS, "pkg/interfaces/scipy_fft.py": FFT}, agents)
+    assert [(c["claim"], c["status"]) for c in before] == [(span, "ok")]
+    code, after = _scan(tmp_path / "b", capsys, {**ADAPTERS, "pkg/interfaces/scipy_backend.py": FFT}, agents, "--fail-on", "fail")
+    assert (code, [(c["claim"], c["status"], c["why"]) for c in after]) == (1, [
+        (span, "fail", "pkg.interfaces.scipy_fft: `scipy_fft` not found in tracked non-doc files")])
+
+
+@pytest.mark.parametrize("span", ["pkg.interfaces.{numpy_fft,scipy-fft}", "{pkg,nopkg}.interfaces.numpy_fft", "gone.{a,b}"])
+def test_a_brace_with_an_alternative_that_is_no_claim_gives_no_claim(tmp_path, capsys, span):
+    assert _verdicts(tmp_path, capsys, ADAPTERS, f"- `{span}` is named.\n") == []
