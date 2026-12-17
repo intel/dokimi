@@ -404,6 +404,17 @@ def test_a_doc_or_guidance_file_of_the_package_does_not_hold_the_name(tmp_path, 
     assert _verdicts(tmp_path, capsys, files, "- `pkg.Widget` is the class.\n") == [(1, "pkg.Widget", "fail")]
 
 
+@pytest.mark.parametrize(("glob", "files", "span"), [
+    ("pkg/core.pyi", {"pkg/__init__.py": "", "pkg/core.py": "", "pkg/core.pyi": "# Widget documentation\n"}, "pkg.core.Widget"),
+    ("pkg/__init__.py", {"pkg/__init__.py": "# Widget documentation\n", "pkg/core.py": ""}, "pkg.Widget"),
+    ("pkg/core.py", {"pkg/__init__.py": "", "pkg/core.py": "# Widget documentation\n"}, "pkg.core.Widget"),
+], ids=["module-stub", "package-init", "module-itself"])
+def test_a_guidance_file_beside_the_module_or_as_its_init_does_not_hold_the_name(tmp_path, capsys, glob, files, span):
+    manifest = BASE[MANIFEST].replace('["**/AGENTS.md"]', f'["**/AGENTS.md", "{glob}"]')
+    code, claims = _scan(tmp_path, capsys, {**VENDORED, MANIFEST: manifest, **files}, f"- `{span}` is the class.\n", "--fail-on", "fail")
+    assert (code, [(c["claim"], c["status"]) for c in claims]) == (1, [(span, "fail")])
+
+
 @pytest.mark.parametrize(("setting", "status"), [("", "unresolved_identifier"), ('identifiers = "fail"\n', "fail")], ids=["default", "fail"])
 def test_a_top_level_module_lacking_the_name_is_judged_as_a_bare_name(tmp_path, capsys, setting, status):
     files = {"app.py": CODE, "other.py": WIDGET, ".dokimi/scan.toml": setting}

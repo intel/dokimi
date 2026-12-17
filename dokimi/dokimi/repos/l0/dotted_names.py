@@ -137,8 +137,8 @@ def _resolved(scan: Scan, base: str, segs: list[str]) -> tuple[str, str]:
         return "fail", f"{pkg}/{segs[n]}.py or {pkg}/{segs[n]}/__init__.py not in the tree"
     status, why = identifier_verdict(scan, segs[-1], segs[-1])
     scoped = status == "ok" and (pkg is None or n == len(segs) - 1)
-    scope = _scope(scan, where, pkg) if scoped else []
-    if not scope and not (scoped and pkg is not None and any(f.startswith(f"{pkg}/") for f in scan.files)):  # a package with files that hold no code lacks the name; one reached through a link lists none
+    tracked, scope = _scope(scan, where, pkg) if scoped else (False, [])
+    if not tracked:  # a module or package whose tracked files hold no code lacks the name; one reached through a link lists none
         return status, f"{why}; the module part is {where}" if base else why
     return _scoped(scan, segs[n], scope, f"the package {pkg}/" if pkg else where, "" if segs[n] == segs[-1] else f"; {why}")
 
@@ -168,16 +168,18 @@ def _typo(scan: Scan, first: str, known: dict[str, dict[str, str]]) -> tuple[str
     return "fail", f"`{first}` is no package or module of this tree and not found in tracked non-doc files; did you mean {near}?"
 
 
-def _scope(scan: Scan, where: str, pkg: str | None) -> list[str]:
-    """The files that define the attributes of the module ``where`` (its ``.py``, ``.pyi``, ``.pyx`` and ``.pxd``), or of the package ``pkg``: its ``__init__.py`` first, then each non-doc file under it (#2084).
+def _scope(scan: Scan, where: str, pkg: str | None) -> tuple[bool, list[str]]:
+    """``(tracked, files)``: the files that define the attributes of the module ``where`` (its ``.py``, ``.pyi``, ``.pyx`` and ``.pxd``), or of the package ``pkg`` (its ``__init__.py`` first, then each file under it), that :func:`_code` reads (#2084); ``tracked`` is whether the tree lists any file there, read or not.
 
-    Only files the tree lists under these paths count, so a package reached through a link to a directory has none.
+    Only files the tree lists under these paths count, so a package reached through a link to a directory is not tracked.
     """
     if pkg is None:
         stem = where.rpartition(".")[0]
-        return [f for f in (stem + e for e in (*MODULE_SUFFIXES, ".pxd")) if f in scan.file_set]
-    init = [f"{pkg}/__init__.py"] if f"{pkg}/__init__.py" in scan.file_set else []
-    return init + [f for f in scan.files if f.startswith(f"{pkg}/") and f not in init and _code(scan, f)]
+        listed = [f for f in (stem + e for e in (*MODULE_SUFFIXES, ".pxd")) if f in scan.file_set]
+    else:
+        init = [f"{pkg}/__init__.py"] if f"{pkg}/__init__.py" in scan.file_set else []
+        listed = init + [f for f in scan.files if f.startswith(f"{pkg}/") and f not in init]
+    return bool(listed), [f for f in listed if _code(scan, f)]
 
 
 def _code(scan: Scan, path: str) -> bool:
