@@ -433,19 +433,20 @@ def judged(tmp_path: Path, command: str, out: str) -> list[str]:
         "eval judge validate": ["--answers", "long.json"],
         "eval judge wording": ["--answers", "long.json"],
         "eval score checklist": ["--answers", "arms.json", "--questions", "q.json"],
+        "eval score pairwise": ["--answers", "arms.json"],
     }
     return [*command.split(), *inputs[command], "--out", out]
 
 
 PAID_LEAVES = ["eval questions analyze", "eval questions review", "eval judge validate", "eval judge wording",
-               "eval score checklist"]
+               "eval score checklist", "eval score pairwise"]
 
 
 @pytest.mark.parametrize("shape", FILE_SHAPES)
 @pytest.mark.parametrize("command", PAID_LEAVES)
 def test_a_paid_leaf_refuses_an_unwritable_out_before_its_first_model_call(monkeypatch, tmp_path, shaped, command, shape):
-    """#2016: the refusal came after 1, 3, 9, 54 and 12 model calls (`eval questions analyze`, `review`,
-    `eval judge validate`, `wording`, `eval score checklist`); now no call is made and nothing is written."""
+    """#2016: the refusal came after 1, 3, 9, 54, 12 and 3 model calls (`eval questions analyze`, `review`,
+    `eval judge validate`, `wording`, `eval score checklist`, `pairwise`); now no call is made and nothing is written."""
     bad = shaped(shape)
     outcome, calls = run_cli(monkeypatch, tmp_path, *judged(tmp_path, command, bad))
     refused(outcome)
@@ -455,10 +456,11 @@ def test_a_paid_leaf_refuses_an_unwritable_out_before_its_first_model_call(monke
 
 
 @needs_modes
-def test_eval_score_checklist_refuses_an_unwritable_markdown_report_before_its_first_model_call(monkeypatch, tmp_path):
-    """#2016: the coverage report is written beside the JSON as `<out>.md`; a directory there is refused first too."""
+@pytest.mark.parametrize("command", ["eval score checklist", "eval score pairwise"])
+def test_eval_score_refuses_an_unwritable_markdown_report_before_its_first_model_call(monkeypatch, tmp_path, command):
+    """#2016: the report is written beside the JSON as `<out>.md`; a directory there is refused first too."""
     (tmp_path / "out.md").mkdir()
-    outcome, calls = run_cli(monkeypatch, tmp_path, *judged(tmp_path, "eval score checklist", str(tmp_path / "out.json")))
+    outcome, calls = run_cli(monkeypatch, tmp_path, *judged(tmp_path, command, str(tmp_path / "out.json")))
     refused(outcome)
     assert calls == 0
     assert not (tmp_path / "out.json").exists()

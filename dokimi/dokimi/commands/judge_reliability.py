@@ -192,6 +192,10 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
     warn_recorded_self_judge(data, pairwise_judges(args), "eval score pairwise")
     if _price_pairwise(args, records, library, baseline, arms):
         return
+    out = Path(args.output or Path(args.answers).with_name(Path(args.answers).stem + "_pairwise.json"))
+    # Exit 2 before the first judge call (docs/quickstart.md, "Exit codes"): the JSON and the Markdown beside it.
+    check_artifact_output(str(out), keep_parents=False)
+    check_artifact_output(str(out.with_suffix(".md")), replace_read_only=False, keep_parents=False)
     judge, label = pairwise_judge(args)
     print(f"Pairwise comparison: {label}, {len(records)} questions, baseline `{baseline}`")
     report = run_arm_pairwise(
@@ -201,7 +205,6 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
     if not report.verdicts and not report.errors:
         raise InputError(f"no question has both a `{baseline}` answer and another arm's")
     md = report.format_markdown()
-    out = Path(args.output or Path(args.answers).with_name(Path(args.answers).stem + "_pairwise.json"))
     save_artifact_or_exit("pairwise", {**report.to_dict(), "judge_temperature": getattr(args, "judge_temperature", None)},
                           out, code=EXIT_USAGE)
     write_text_or_exit(out.with_suffix(".md"), md, code=EXIT_USAGE)
