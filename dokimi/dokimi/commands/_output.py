@@ -148,7 +148,7 @@ def check_artifact_output(path: str, *, replace_read_only: bool = True, label: s
                 if not os.access(resolved, os.W_OK):
                     raise PermissionError(errno.EACCES, "Permission denied", path)
                 return
-            tmp = tmp_sibling(resolved)  # the save's tmp name
+            tmp = tmp_sibling(target if atomic_only else resolved)  # the save's tmp name: write_text_atomic writes it beside a link, not its target
             with tmp.open("xb"):
                 pass
             tmp.unlink()
