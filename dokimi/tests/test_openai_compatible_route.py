@@ -52,14 +52,9 @@ def test_a_name_litellm_takes_for_openais_goes_out_bare_and_still_routes(litellm
     assert litellm_routes == [model]
 
 
-# A bare nested route (no openai/ prefix) took the OpenAI default; the answer default is Anthropic
-# now, so it is routed there. Decision pending (see the PR body).
-_BARE_NESTED_XFAIL = pytest.mark.xfail(strict=True, reason="bare nested litellm route follows the Anthropic answer default")
-
-
 @pytest.mark.parametrize(("ref", "route"), [
     ("openai/deepseek/deepseek-chat", "openai/deepseek/deepseek-chat"),
-    pytest.param("deepseek/deepseek-chat", "deepseek/deepseek-chat", marks=_BARE_NESTED_XFAIL),
+    ("deepseek/deepseek-chat", "deepseek/deepseek-chat"),
     ("openai/anthropic/claude-sonnet-4-5", "anthropic/claude-sonnet-4-5"),
     ("openai/meta-llama/Llama-3.1-8B", "openai/meta-llama/Llama-3.1-8B"),
     ("openai/gpt-4o", "gpt-4o"),

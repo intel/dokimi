@@ -607,6 +607,8 @@ def _joined_model(provider: str, model: str, *, replacement: bool) -> str:
     if not provider or (replacement and slash and prefix in _MODEL_PROVIDERS):
         return model
     if provider == "openai" and slash and prefix not in _MODEL_PROVIDERS and is_litellm_route(prefix):
+        # The bare LiteLLM route keeps the OpenAI adapter. Adding openai/
+        # would force an OpenAI-compatible endpoint instead of the named route.
         return model
     return f"{provider}/{model}"
 

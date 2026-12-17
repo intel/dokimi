@@ -583,13 +583,7 @@ def test_the_format_of_the_view_parses_as_the_registry_spelling():
     assert args.view_format == "md"
 
 
-# A bare model with a nested litellm route (no openai/ prefix) took the OpenAI default; the
-# answer default is Anthropic now, so it is routed there. Decision pending (see the PR body).
-_BARE_NESTED_XFAIL = pytest.mark.xfail(strict=True, reason="bare nested litellm route follows the Anthropic answer default")
-
-
-@pytest.mark.parametrize("route", [pytest.param("deepseek/deepseek-chat", marks=_BARE_NESTED_XFAIL),
-                                   pytest.param("groq/llama-3.3-70b-versatile", marks=_BARE_NESTED_XFAIL)])
+@pytest.mark.parametrize("route", ["deepseek/deepseek-chat", "groq/llama-3.3-70b-versatile"])
 def test_openai_migration_hint_preserves_nested_litellm_routes(route, capsys):
     from dokimi.llm import resolve_model
 

@@ -24,6 +24,7 @@ class ProviderModelAction(argparse.Action):
 
     A prefix that names a provider dokimi knows, but not one this command takes, is refused: the value
     was meant as a provider, and running it as a model name on the default provider would hide the mistake.
+    A recognized bare LiteLLM route keeps the OpenAI adapter on direct-API leaves.
     Any other prefix (``meta-llama/x`` on openrouter) is a model name.
     """
 
@@ -53,7 +54,12 @@ class ProviderModelAction(argparse.Action):
         else:
             if not str(values).strip():
                 parser.error(f"{option_string} has no model: pass {option_string} <MODEL>")
-            setattr(namespace, self.provider_dest, parser.get_default(self.provider_dest))
+            fallback = parser.get_default(self.provider_dest)
+            # A recognized LiteLLM route keeps the legacy OpenAI adapter on
+            # direct-API leaves. A namespace such as meta-llama is still just a model name.
+            if sep and fallback in ("openai", "anthropic") and "openai" in self.providers and is_litellm_route(provider):
+                fallback = "openai"
+            setattr(namespace, self.provider_dest, fallback)
             if self.named_dest:
                 setattr(namespace, self.named_dest, False)
             setattr(namespace, self.dest, values)
