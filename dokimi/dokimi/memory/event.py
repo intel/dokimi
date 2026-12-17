@@ -16,7 +16,7 @@ from typing import TypedDict
 
 from dokimi.context.session_log import Event, Session
 from dokimi.memory.snapshots import PathChanges, compare, read_snapshot, snapshot_digest
-from dokimi.memory.store import INDEX_NAME, MemoryEntry, MemoryStore, slug
+from dokimi.memory.store import INDEX_NAME, MemoryStore, prose_lines, slug, wikilink_targets
 from dokimi.memory.usage import memory_roots, read_memory_logs
 
 _PROMPT_REF = re.compile(r"(?<!`)`memory:([^`\r\n]*)`(?!`)")
@@ -145,10 +145,9 @@ def _dependencies(path: str, snapshot: dict[str, bytes], slugs: dict[str, list[s
         return set()
     if path == INDEX_NAME:  # The index catalogs the store rather than depending on every topic.
         return set()
-    entry = MemoryEntry(path, text, text, None)
     links = {_markdown_path(path, target) for _, target, checked in MemoryStore.markdown_targets(text)
              if checked and target.lower().endswith(".md")}
-    links.update(_wiki_path(target, snapshot, slugs) for _, target in entry.wikilinks)
+    links.update(_wiki_path(target, snapshot, slugs) for _, target in wikilink_targets(prose_lines(text)))
     return links
 
 

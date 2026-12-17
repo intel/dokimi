@@ -278,3 +278,12 @@ def test_unstructured_tool_input_naming_memory_root_falls_back(snapshots, tmp_pa
     data = _cli("event", *snapshots, log, "--memory-root", root)
     assert data["scope"] is None
     assert data["fallback_reasons"] == ["unresolved_access"]
+
+
+def test_wikilinks_inside_code_are_ignored(snapshots, tmp_path):
+    _, after = snapshots
+    _write(after, {"router.md": "See `[[ -n $X ]]`.\n\n```bash\nif [[ -f x ]]; then echo; fi\n```\n"})
+    log = _log(tmp_path / "session.jsonl", _read(after / "router.md"), _result())
+    data = _cli("event", *snapshots, log)
+    assert data["scope"] is not None
+    assert data["fallback_reasons"] == []

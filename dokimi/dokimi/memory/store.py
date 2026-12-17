@@ -89,9 +89,13 @@ class MemoryEntry:
     @property
     def wikilinks(self) -> list[tuple[int, str]]:
         """``(line, target)`` of every ``[[target]]``, 1-based lines of the whole file."""
-        return [(n, re.split(r"[|#]", m.group(1), maxsplit=1)[0].strip())
-                for n, line in enumerate(self.text.split("\n"), 1)
-                for m in _WIKILINK.finditer(line)]
+        return wikilink_targets(self.text.split("\n"))
+
+
+def wikilink_targets(lines: Iterable[str]) -> list[tuple[int, str]]:
+    return [(n, re.split(r"[|#]", m.group(1), maxsplit=1)[0].strip())
+            for n, line in enumerate(lines, 1)
+            for m in _WIKILINK.finditer(line)]
 
 
 @dataclass
