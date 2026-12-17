@@ -41,9 +41,9 @@ def _cli(*args, exit_code=0, json_output=True):
 def store(tmp_path):
     folder = tmp_path / "snap"
     (folder / "archive").mkdir(parents=True)
-    (folder / "MEMORY.md").write_text("# memory\n", encoding="utf-8")
-    (folder / "router.md").write_text("Use the external router.\n", encoding="utf-8")
-    (folder / "archive" / "idle.md").write_text("Idle channel.\n", encoding="utf-8")
+    (folder / "MEMORY.md").write_bytes(b"# memory\n")
+    (folder / "router.md").write_bytes(b"Use the external router.\n")
+    (folder / "archive" / "idle.md").write_bytes(b"Idle channel.\n")
     return folder
 
 
