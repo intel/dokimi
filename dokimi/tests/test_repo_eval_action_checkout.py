@@ -237,7 +237,7 @@ def test_every_action_checkout_is_excluded_locally_before_the_setup_action(job_i
     assert len(steps) == 1, job_id
     assert steps[0]["shell"] == "bash"
     assert 'git rev-parse --git-path info/exclude' in steps[0]["run"]
-    assert steps[0]["run"].rstrip().endswith('>> "$(git rev-parse --git-path info/exclude)"')
+    assert steps[0]["run"].rstrip().endswith('>> "$f"')
 
 
 def test_the_exclude_step_is_the_same_in_every_job() -> None:
@@ -299,6 +299,25 @@ def test_the_exclude_step_keeps_an_existing_last_rule_that_has_no_newline(tmp_pa
     subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=repo, check=True)
     rules = [line for line in exclude.read_text(encoding="utf-8").splitlines() if line]
     assert rules == ["build/", EXCLUDE_LINE]
+    assert _git(repo, "status", "--porcelain", "--untracked-files=normal") == ""
+
+
+def test_the_exclude_step_makes_a_missing_info_directory_and_adds_the_rule_once(tmp_path: Path) -> None:
+    """`git init --template=` leaves no `.git/info/`; a reused checkout runs the step again on every job."""
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "--template=", "-b", "main")
+    assert not (repo / ".git" / "info").exists()
+    (repo / CHECKOUT_PATH).mkdir()
+    (repo / CHECKOUT_PATH / "action.yml").write_text("name: setup\n", encoding="utf-8")
+
+    step = _exclude_steps("validate")[0]
+    for _ in range(2):
+        subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=repo, check=True)
+    exclude = repo / ".git" / "info" / "exclude"
+    assert [line for line in exclude.read_text(encoding="utf-8").splitlines() if line] == [EXCLUDE_LINE]
     assert _git(repo, "status", "--porcelain", "--untracked-files=normal") == ""
 
 

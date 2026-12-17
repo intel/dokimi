@@ -195,7 +195,10 @@ jobs:
       # The checkout above is untracked in the caller's tree: left listed, `repo.dirty` would be true on every run.
       - name: Keep the setup action out of the scan's git status
         shell: bash
-        run: printf '\n%s\n' '/.dokimi-action/' >> "$(git rev-parse --git-path info/exclude)"
+        run: |
+          f="$(git rev-parse --git-path info/exclude)"
+          mkdir -p "$(dirname "$f")"
+          grep -qxF '/.dokimi-action/' "$f" 2>/dev/null || printf '\n%s\n' '/.dokimi-action/' >> "$f"
       # Installs dokimi. With one repository for both, the commit resolved above is passed on: a second
       # ls-remote of a tag that has moved would install another commit than the action it runs.
       - name: Set up dokimi
@@ -401,7 +404,10 @@ jobs:
           persist-credentials: false
       - name: Keep the setup action out of the scan's git status
         shell: bash
-        run: printf '\n%s\n' '/.dokimi-action/' >> "$(git rev-parse --git-path info/exclude)"
+        run: |
+          f="$(git rev-parse --git-path info/exclude)"
+          mkdir -p "$(dirname "$f")"
+          grep -qxF '/.dokimi-action/' "$f" 2>/dev/null || printf '\n%s\n' '/.dokimi-action/' >> "$f"
       - name: Set up dokimi
         uses: ./.dokimi-action/actions/setup
         with:
@@ -495,7 +501,10 @@ jobs:
           persist-credentials: false
       - name: Keep the setup action out of the scan's git status
         shell: bash
-        run: printf '\n%s\n' '/.dokimi-action/' >> "$(git rev-parse --git-path info/exclude)"
+        run: |
+          f="$(git rev-parse --git-path info/exclude)"
+          mkdir -p "$(dirname "$f")"
+          grep -qxF '/.dokimi-action/' "$f" 2>/dev/null || printf '\n%s\n' '/.dokimi-action/' >> "$f"
       - name: Set up dokimi
         uses: ./.dokimi-action/actions/setup
         with:
