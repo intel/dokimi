@@ -101,6 +101,18 @@ def test_a_leading_dot_slash_is_kept_in_what_glob_gives(tmp_path: Path, monkeypa
     assert (got != []) == (pattern != "./nope/*")
 
 
+@pytest.mark.parametrize("pattern", ["docs/.*", "docs/.*/*.md", "**/**/.*", "inc[[]1]/*.h", "docs//top.md"])
+def test_a_dot_led_wildcard_an_escaped_bracket_and_a_double_slash_give_what_glob_gives(tmp_path: Path, monkeypatch,
+                                                                                          pattern: str):
+    """The grid has no segment of these: a wildcard after a leading dot, ``[[]`` and an empty middle segment."""
+    _tree(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    for p in (pattern, f"{tmp_path}/{pattern}"):
+        got = expand(p)
+        assert got == sorted(set(glob.glob(p, recursive=True)))
+        assert got != []
+
+
 def test_a_linked_directory_is_followed_as_glob_follows_it(tmp_path: Path):
     _tree(tmp_path)
     os.symlink(tmp_path / "docs" / "sub", tmp_path / "docs" / "link")
