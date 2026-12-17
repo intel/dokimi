@@ -8,8 +8,7 @@
 - **Measure product discovery.** Measure discovery from model recall and optional GitHub or web search, with retrieval and recommendation ranks.
 - **Qualify and report executable evaluations.** Link scenarios to executable user tasks, qualify verifiers with oracle and negative solutions, and join discovery and usage results in a Markdown report.
 - **Compare installation and instruction variants.** Compare usage across instruction variants and install phases, with optional verifier stage markers.
-- **Report experiment cost.** Report model call counts, known spend, and unpriced calls in visibility JSON output.
-- **Preserve cost on verifier errors.** Keep usage cost in the JSON error response when a verifier stage file cannot be read.
+- **Report experiment cost.** Report model call counts, known spend, and unpriced calls in visibility JSON output, including when a verifier stage file cannot be read.
 
 ### Changed
 
