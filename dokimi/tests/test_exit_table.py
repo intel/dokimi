@@ -7,8 +7,10 @@ The "Exit codes" section of docs/quickstart.md decides one outcome (0, 1, 3, 5) 
 budget, an unpriced call or a provider error. Each command implements that decision on its own, and each fix so
 far changed one command. Here one fault-injecting model (``tests/exit_table_model.py``) drives each command
 through one scenario, and the exit code of ``dokimi.cli.main`` is compared with the code the doc gives for that
-cell. A cell the doc does not decide, and a cell that fails a decided one (#2035), are rows of
-``tests/exit_table_undecided.txt``: the count is pinned, and a row leaves the file when the doc decides the cell.
+cell. A cell the doc does not decide, and a cell that fails a decided one (#2035, #1852, ``eval triggers generate``
+and ``skill sensitivity``), are rows of ``tests/exit_table_undecided.txt``: the count is pinned, and a row leaves the
+file when the doc decides the cell. Every sentence a cell cites keeps verbatim fragments of the doc, and a test reads
+them in the doc's "Exit codes" section, so a doc edit fails the table until its rows are updated.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from dokimi import caching, cli, cli_routes, llm
 from tests.exit_table_model import SCENARIOS, FaultModel, Scenario
 from tests.exit_table_rows import COMMANDS as BASE_ROWS
 from tests.exit_table_rows import LEAF_OF as BASE_LEAVES
-from tests.exit_table_rows import Command
+from tests.exit_table_rows import Command, Quote
 from tests.exit_table_rows_more import LEAF_OF_MORE, MORE
 
 COMMANDS = [*BASE_ROWS, *MORE]
@@ -130,6 +132,42 @@ def test_the_baseline_holds_the_undecided_cells_and_the_known_defects_and_only_t
             assert code not in allowed, f"{key}: the baseline row agrees with the doc: remove it"
     missing = [key for key, (expected, _quote) in cells.items() if expected is None and key not in baseline]
     assert missing == [], "an undecided cell needs a baseline row with its actual code"
+
+
+def exit_codes_section(doc: str) -> str:
+    """The "Exit codes" section of a doc, its whitespace (and so its line wraps) squeezed to single spaces."""
+    start = doc.index("\n## Exit codes\n")
+    end = doc.find("\n## ", start + 1)
+    return " ".join(doc[start:end if end != -1 else None].split())
+
+
+def fragments_not_in(section: str, commands: list[Any]) -> list[tuple[str, str, str]]:
+    """The (command, scenario, fragment) of a decided cell whose cited doc fragment is not in the section."""
+    gone = []
+    for command in commands:
+        for scenario, (code, quote) in command.expected.items():
+            if code is None:
+                continue
+            for fragment in getattr(quote, "fragments", ()) or ("",):
+                if not fragment or " ".join(fragment.split()) not in section:
+                    gone.append((command.name, scenario, fragment))
+    return gone
+
+
+def test_every_sentence_a_decided_cell_cites_is_still_in_the_exit_codes_section_of_the_doc():
+    doc = (Path(__file__).resolve().parents[1] / "docs" / "quickstart.md").read_text(encoding="utf-8")
+    assert fragments_not_in(exit_codes_section(doc), COMMANDS) == [], "the doc's Exit codes section changed: update the rows"
+
+
+def test_a_fragment_the_doc_lost_and_a_cell_with_no_fragment_are_found():
+    doc = "# Q\n\n## Exit codes\n\n| 0 | The command ran and,\nif it checks something, the check passed. |\n\n## Next\n\nmore\n"
+    section = exit_codes_section(doc)
+    ok = SimpleNamespace(name="a", expected={"S0": (0, Quote("q", "The command ran and, if it checks something"))})
+    edited = SimpleNamespace(name="b", expected={"S0": (0, Quote("q", "The command ran and, if it checks nothing"))})
+    bare = SimpleNamespace(name="c", expected={"S0": (0, "a quote with no fragment"), "S8": (None, "")})
+    assert fragments_not_in(section, [ok, edited, bare]) == [
+        ("b", "S0", "The command ran and, if it checks nothing"), ("c", "S0", "")]
+    assert "more" not in section, "the section ends at the next heading"
 
 
 def capped_paid_leaves() -> set[str]:

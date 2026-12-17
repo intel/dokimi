@@ -72,11 +72,13 @@ CI also holds a PR to:
 - Do not keep a package function that only tests call
   (`scripts/check_test_only_code.py`). These four and `check_tree_walks.py` keep
   a baseline in `scripts/` that only shrinks: lower it with `--update`.
-- Tests assert observable behavior. Mock network and LLM calls. A test of a command that calls a model fakes the model through `llm.use_adapter`, as `tests/test_exit_table.py` does. Wait on
-  conditions with `tests/waiting.py` and measure complexity by counting work
-  or using `tests/growth_timing.py`. See `scripts/check_test_timing.py` for
-  `# timing-ok: <reason>` and `scripts/check_test_narrowing.py` for
-  `Test-narrowed: <reason>` when reducing existing coverage.
+- Tests assert observable behavior. Mock network and LLM calls. A new test of
+  a command that calls a model fakes the model through `llm.use_adapter`, as
+  `tests/test_exit_table.py` does. Wait on conditions with `tests/waiting.py`
+  and measure complexity by counting work or using `tests/growth_timing.py`.
+  See `scripts/check_test_timing.py` for `# timing-ok: <reason>` and
+  `scripts/check_test_narrowing.py` for `Test-narrowed: <reason>` when reducing
+  existing coverage.
 - Keep touched comment blocks to two lines and link to any backstory.
   Catch expected exceptions, log unexpected ones with their traceback, or
   re-raise. Explain a necessary broad catch in `# noqa: BLE001 - <reason>`.

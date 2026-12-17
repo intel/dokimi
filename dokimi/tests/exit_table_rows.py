@@ -29,35 +29,83 @@ from tests.novelty_scripted import ROWS, SKILL, _one_atom_per_span, _scripted
 Codes = Union[None, int, tuple[int, ...]]
 Argv = Callable[[Path, float], list[str]]  # (a scratch directory, the --max-usd of the cell) -> CLI arguments
 
-Q0 = "0 | The command ran and, if it checks something, the check passed."
-Q_BUDGET = ("3 | Inconclusive: the run stopped short because a budget ran out (`--max-usd`, or a call with no price) "
-            "and kept the partial output")
-Q_NOVELTY = ("`skill novelty atoms`, `probe` and `analyze` and `skill routing` and `catalog routing` exit 3 when the "
-             "budget or an unpriced call stops them and they keep a partial file, and 1 when they keep nothing ... or a "
-             "permanent provider error stopped them")
-Q_TOOLS = ("`tools preference` exits 1 when every call failed and 3 when `--max-usd` or an unpriced model stopped it "
-           "short")
-Q_HITS = ("`repo hits judge --max-usd` exits 3 when the budget or an unpriced call stops it, and 1 when 3 judge calls "
-          "in a row failed with one error")
-Q_PERSONAS = "`eval personas discover` exits 3 when its `--max-usd` refuses the one call"
-Q_ROW1 = ("1 | ... a runtime failure the command reports (a model call, a model call that failed and the run went on, "
-          "a run, a clone or fetch)")
-Q_NOV_FAIL = ("a `skill routing`, `content novelty atoms`, `probe` or `analyze` or `catalog routing` run with a failed "
-              "model call ... exits 1 (and: 1 when ... a model call failed and the run went on)")
-Q_NOV_S7 = ("Row 1: `skill routing`, `atoms`, `probe`, `analyze` and `catalog routing` ... a model call that failed "
-            "and the run went on is 1; a crash that escapes is 5 (never 0)")
-Q_ITEM = "Row 1: `tools preference` and `repo hits judge` record the failed item in their output and exit 0"
-Q_ITEM_S7 = Q_ITEM + "; a crash that escapes is 5 (0 or 5)"
-Q_1775 = ("1 ... a model call that failed and the run went on; `atoms`, `probe`, `analyze`: a probe answer or judge "
-          "grade call, a faithfulness check call, the need-graph call, exits 1")
-Q_1853 = ("1 ... a model call that failed and the run went on (value, conflict, retention, second-judge calls: "
-          "'a model call that failed and the run went on')")
-Q_QUESTIONS = "After saving a report with failed model calls, either command exits 1."
-Q_ANALYZE_CAP = "`eval questions analyze` exits 1 on a mid-run budget stop and discards completed classifications."
-Q_REVIEW_CAP = ("`eval questions review` exits 3 if a mid-run stop leaves a checkpoint from this run, or 1 if it "
-                "saved no complete review.")
+class Quote(str):
+    """What a cell cites from the "Exit codes" section of docs/quickstart.md, with the fragments of it that are verbatim.
 
-UNDECIDED = (None, "the doc does not say")
+    The text is the table's reading of the doc, and may elide with ``...``; each fragment is a run of the doc's own
+    words, and ``test_exit_table.py`` asserts every one is still in that section, so a doc edit fails the table.
+    """
+
+    fragments: tuple[str, ...]
+
+    def __new__(cls, text: str, *fragments: str) -> "Quote":
+        quote = super().__new__(cls, text)
+        quote.fragments = fragments
+        return quote
+
+
+def _both(*quotes: Quote) -> Quote:
+    return Quote("; ".join(quotes), *(f for q in quotes for f in q.fragments))
+
+
+Q0 = Quote("0 | The command ran and, if it checks something, the check passed.",
+           "The command ran and, if it checks something, the check passed.")
+Q_BUDGET = Quote("3 | Inconclusive: the run stopped short because a budget ran out (`--max-usd`, or a call with no "
+                 "price) and kept the partial output",
+                 "Inconclusive: the run stopped short because a budget ran out (`--max-usd`, or a call with no price) "
+                 "and kept the partial output")
+Q_NOVELTY = Quote("`content novelty atoms`, `probe` and `analyze` and `skill routing` and `catalog routing` exit 3 when "
+                  "the budget or an unpriced call stops them and they keep a partial file, and 1 when they keep "
+                  "nothing ... or a permanent provider error stopped them",
+                  "`content novelty atoms`, `probe` and `analyze` and `skill routing` and `catalog routing` exit 3 when "
+                  "the budget or an unpriced call stops them and they keep a partial file, and 1 when they keep nothing",
+                  "or a permanent provider error stopped them")
+Q_TOOLS = Quote("`tools preference` exits 1 when every call failed and 3 when `--max-usd` or an unpriced model stopped "
+                "it short",
+                "`tools preference` exits 1 when every call failed and 3 when `--max-usd` or an unpriced model stopped "
+                "it short")
+Q_HITS = Quote("`repo hits judge --max-usd` exits 3 when the budget or an unpriced call stops it, and 1 when 3 judge "
+               "calls in a row failed with one error",
+               "`repo hits judge --max-usd` exits 3 when the budget or an unpriced call stops it, and 1 when 3 judge "
+               "calls in a row failed with one error")
+Q_PERSONAS = Quote("`eval personas discover` exits 3 when its `--max-usd` refuses the one call",
+                   "`eval personas discover` exits 3 when its `--max-usd` refuses the one call")
+Q_ROW1 = Quote("1 | ... a runtime failure the command reports (a model call, a model call that failed and the run went "
+               "on, a run, a clone or fetch)",
+               "a runtime failure the command reports (a model call, a model call that failed and the run went on, a "
+               "run, a clone or fetch)")
+Q_CRASH = Quote("a crash that escapes is 5", "a crash that escapes is 5")
+Q_ROW1_CRASH = _both(Q_ROW1, Q_CRASH)
+Q_NOV_FAIL = Quote("a `skill routing`, `content novelty atoms`, `probe` or `analyze` or `catalog routing` run with a "
+                   "failed model call ... exits 1 (and: 1 when ... a model call failed and the run went on)",
+                   "`skill routing`, `content novelty atoms`, `probe` or `analyze` or `catalog routing` run with a "
+                   "failed model call", "a model call that failed and the run went on")
+Q_NOV_S7 = _both(Quote("Row 1: `skill routing`, `atoms`, `probe`, `analyze` and `catalog routing` ... a model call "
+                       "that failed and the run went on is 1", "a model call that failed and the run went on"),
+                 Q_CRASH)
+Q_ITEM = Quote("Row 1: `tools preference` and `repo hits judge` record the failed item in their output and exit 0",
+               "`tools preference` and `repo hits judge` record the failed item in their output and exit 0")
+Q_ITEM_S7 = _both(Q_ITEM, Q_CRASH)
+Q_1775 = Quote("1 ... a model call that failed and the run went on; `atoms`, `probe`, `analyze`: a probe answer or "
+               "judge grade call, a faithfulness check call, the need-graph call, exits 1",
+               "a model call that failed and the run went on",
+               "(for `probe` and `analyze`, a probe answer or judge grade call too; for `atoms` and `analyze`, a "
+               "faithfulness check call, and for `analyze` the need-graph call), exits 1")
+Q_1853 = Quote("1 ... a model call that failed and the run went on (value, conflict, retention, second-judge calls: "
+               "'a model call that failed and the run went on')", "a model call that failed and the run went on")
+Q_QUESTIONS = Quote("After saving a report with failed model calls, either command exits 1.",
+                    "After saving a report with failed model calls, either command exits 1.")
+Q_QUESTIONS_CRASH = _both(Q_QUESTIONS, Q_CRASH)
+Q_ANALYZE_CAP = Quote("`eval questions analyze` exits 1 on a mid-run budget stop and discards completed "
+                      "classifications.",
+                      "`eval questions analyze` exits 1 on a mid-run budget stop and discards completed "
+                      "classifications.")
+Q_REVIEW_CAP = Quote("`eval questions review` exits 3 if a mid-run stop leaves a checkpoint from this run, or 1 if it "
+                     "saved no complete review.",
+                     "`eval questions review` exits 3 if a mid-run stop leaves a checkpoint from this run, or 1 if it "
+                     "saved no complete review.")
+
+UNDECIDED = (None, Quote("the doc does not say"))
 
 
 @dataclass
@@ -65,7 +113,7 @@ class Command:
     name: str
     argv: Argv
     base: Callable[[llm.Request], Any]
-    expected: dict[str, tuple[Codes, str]]  # scenario -> (code, a set of allowed codes, or None; the doc sentence)
+    expected: dict[str, tuple[Codes, Quote]]  # scenario -> (code, a set of allowed codes, or None; the doc sentence)
     make_reply: Optional[MakeReply] = None
     pricing_in_response: bool = False  # the usage is read off the reply's response object, not taken from the reply
     target: int = 2  # the prompt S3, S5 and S7 fault; a one-call command has only the first
@@ -82,7 +130,7 @@ def _cap(cap: float) -> list[str]:
     return ["--max-usd", f"{cap:g}"]
 
 
-def _expect(**cells: tuple[Codes, str]) -> dict[str, tuple[Codes, str]]:
+def _expect(**cells: tuple[Codes, Quote]) -> dict[str, tuple[Codes, Quote]]:
     return cells
 
 
@@ -280,7 +328,7 @@ def _personas_base(_request: llm.Request) -> str:
     return json.dumps({"personas": [persona]})
 
 
-def _novelty_cells(partial: str) -> dict[str, tuple[Codes, str]]:
+def _novelty_cells(partial: Quote) -> dict[str, tuple[Codes, Quote]]:
     """A command that stops on the cap, an unpriced call or a permanent error and keeps a partial file."""
     return _expect(S0=(0, Q0), S1=(3, partial), S2=(3, partial), S3=(1, Q_NOVELTY), S4=(1, Q_NOVELTY), S5=(0, Q0),
                    S6=(1, Q_NOV_FAIL), S7=((1, 5), Q_NOV_S7), S8=UNDECIDED)
@@ -301,7 +349,7 @@ COMMANDS = [
                     S6=(3, Q_HITS), S7=((0, 5), Q_ITEM_S7), S8=(3, Q_HITS))),
     Command("eval personas discover", _personas_argv, _personas_base,
             _expect(S0=(0, Q0), S1=(3, Q_PERSONAS), S2=(3, Q_BUDGET), S3=(1, Q_ROW1), S4=(1, Q_ROW1), S5=(0, Q0),
-                    S6=(1, Q_ROW1), S7=((1, 5), Q_ROW1 + "; a crash that escapes is 5"), S8=UNDECIDED), target=1,
+                    S6=(1, Q_ROW1), S7=((1, 5), Q_ROW1_CRASH), S8=UNDECIDED), target=1,
             caps=PERSONAS_CAPS),
 ]
 
@@ -346,12 +394,12 @@ def _review_base(request: llm.Request) -> str:
 KIND_SCENARIOS = ("S0", "S3", "S4", "S5", "S7")
 
 
-def _kind_cells(quote: str) -> dict[str, tuple[Codes, str]]:
+def _kind_cells(quote: Quote) -> dict[str, tuple[Codes, Quote]]:
     """One kind of call: the cap scenarios would stop the run before it, so only S0, S3 to S5 and S7 run."""
     return {"S0": (0, Q0), "S3": (1, quote), "S4": (1, quote), "S5": (0, Q0), "S7": ((1, 5), Q_NOV_S7)}
 
 
-def _kind_row(name: str, argv: Argv, select: Callable[[llm.Request], bool], quote: str, group: str) -> Command:
+def _kind_row(name: str, argv: Argv, select: Callable[[llm.Request], bool], quote: Quote, group: str) -> Command:
     return Command(name, argv, _novelty_base, _kind_cells(quote), select=select, only=KIND_SCENARIOS, target=1,
                    group=group)
 
@@ -368,12 +416,12 @@ COMMANDS += [
     _kind_row("probe: second-judge call (#1853)", _judge2_argv, _kind(model="judge2-m"), Q_1853, "1853"),
     Command("eval questions analyze (#1908)", _questions_argv("analyze"), _classify_base,
             _expect(S0=(0, Q0), S1=(1, Q_ANALYZE_CAP), S2=UNDECIDED, S3=(1, Q_QUESTIONS), S4=(1, Q_QUESTIONS),
-                    S5=(0, Q0), S6=(1, Q_QUESTIONS), S7=((1, 5), Q_QUESTIONS + "; a crash that escapes is 5"),
+                    S5=(0, Q0), S6=(1, Q_QUESTIONS), S7=((1, 5), Q_QUESTIONS_CRASH),
                     S8=UNDECIDED), group="1908"),
     Command("eval questions review (#1908)", _questions_argv("review"), _review_base,
             _expect(S0=(0, Q0), S1=(1, Q_REVIEW_CAP), S2=UNDECIDED, S3=(1, Q_QUESTIONS), S4=(1, Q_QUESTIONS),
-                    S5=(0, Q0), S6=(1, Q_QUESTIONS + "; " + Q_REVIEW_CAP),
-                    S7=((1, 5), Q_QUESTIONS + "; a crash that escapes is 5"), S8=UNDECIDED),
+                    S5=(0, Q0), S6=(1, _both(Q_QUESTIONS, Q_REVIEW_CAP)),
+                    S7=((1, 5), Q_QUESTIONS_CRASH), S8=UNDECIDED),
             group="1908", saved={"S1": False, "S6": False}),
     Command("eval questions review: a question reviewed before the stop (#1908)", _questions_argv("review"),
             _review_base, _expect(S1=(3, Q_REVIEW_CAP)), only=("S1",), group="1908", caps={"S1": 4.0},

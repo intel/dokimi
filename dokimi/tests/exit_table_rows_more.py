@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""More rows of the exit-code table, for the capped leaves that have none of the first sixteen rows' prompts.
+"""More rows of the exit-code table, for the capped leaves that have none of the rows of exit_table_rows.py.
 
 These rows run the scenarios that need no cap (S0, S3 to S5, S7): the doc gives the generic codes of its row 0 and
 row 1 for them, and a cap scenario of a command whose cap is checked on an estimate decides nothing yet.
@@ -15,13 +15,11 @@ from typing import Any, Callable
 
 from dokimi import llm
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL
-from tests.exit_table_rows import (KIND_SCENARIOS, Q0, Q_ROW1, Argv, Codes, Command, _cap, _novelty_base, _pick_base,
-                                   _skill_dir, _skill_file)
-
-Q_ROW1_CRASH = Q_ROW1 + "; a crash that escapes is 5"
+from tests.exit_table_rows import (KIND_SCENARIOS, Q0, Q_ROW1, Q_ROW1_CRASH, Argv, Codes, Command, Quote, _cap,
+                                   _novelty_base, _pick_base, _skill_dir, _skill_file)
 
 
-def _generic_cells() -> dict[str, tuple[Codes, str]]:
+def _generic_cells() -> dict[str, tuple[Codes, Quote]]:
     return {"S0": (0, Q0), "S3": (1, Q_ROW1), "S4": (1, Q_ROW1), "S5": (0, Q0), "S7": ((1, 5), Q_ROW1_CRASH)}
 
 
