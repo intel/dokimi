@@ -40,6 +40,7 @@ from tests.cli_refusal import refusal
 FILLERS: dict[tuple[str, str], list[str]] = {
     ("agent run", "--agent"): ["claude-code=openai/gpt-4o-mini"],
     ("explore run", "--all"): [],
+    ("eval install", "--dry-run"): [],
     ("repo hits judge", "--judge"): ["openai/gpt-4o-mini"],
     ("scan choice", "--model"): ["openai/fixture"],
     ("scan choice", "--judge"): ["anthropic/fixture"],
@@ -161,6 +162,7 @@ GOOD_CONTENT: dict[tuple[str, str], str] = {
     ("release check", "spec"): '{"schema_version":"release_check_spec.v1","product":"fixture","profile":"wheel"}',
     ("subjects run", "subject"): '[subject]\nid = "x"\nkind = "repo"\nref = "/src/x"\n',
     ("eval check", "--manifest"): _RUNNABLE_MANIFEST,
+    ("eval install", "manifest"): '{"product":"Fixture"}',
     ("repo run", "--manifest"): _RUNNABLE_MANIFEST,
     ("repo scan", "--manifest"): '{"schema":"repo_manifest.v1","id":"x","guidance":{"instructions":"all"}}',
     ("eval check", "--suite"): '{"schema":"suite_manifest.v1","id":"s","repos":{"sc":"https://example.invalid/scaffold@'
