@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import itertools
 import posixpath
 import re
 from collections.abc import Callable
@@ -13,11 +14,13 @@ from typing import TYPE_CHECKING
 from . import braces
 from .dependencies import PYPROJECT, declared, normalize
 from .identifier_claims import call_head, identifier_verdict
+from .own_files import corpus_words
 
 if TYPE_CHECKING:
     from .core import Scan
 
 MODULE_SUFFIXES = (".py", ".pyi", ".pyx")
+DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")  # core.DOC_SUFFIXES, which core.py cannot lend: it imports this module
 FILE_EXTENSIONS = frozenset({"cfg", "conf", "env", "ini", "json", "lock", "log", "md", "py", "rst", "service", "sh", "toml", "txt", "xml", "yaml", "yml"})  # `gunicorn.conf` is a file of the repository, not a name in the package
 _BLANK_AFTER_COMMA = re.compile(r",[ \t]+")  # Markdown writes `{a, b}` as often as `{a,b}`; a comma outside a brace is no Python name either way
 
@@ -100,4 +103,42 @@ def verdict(scan: Scan, file: str, claim: str) -> tuple[str, str] | None:
     if pkg is not None and n < len(segs) - 1 and segs[n] not in scan.words():
         return "fail", f"{pkg}/{segs[n]}.py or {pkg}/{segs[n]}/__init__.py not in the tree"
     status, why = identifier_verdict(scan, segs[-1], segs[-1])
-    return status, f"{why}; the module part is {where}" if base else why
+    scope = _scope(scan, where, pkg) if status == "ok" and (pkg is None or n == len(segs) - 1) else []
+    if not scope:
+        return status, f"{why}; the module part is {where}" if base else why
+    return _scoped(scan, segs[n], scope, f"the package {pkg}/" if pkg else where, "" if segs[n] == segs[-1] else f"; {why}")
+
+
+def _scope(scan: Scan, where: str, pkg: str | None) -> list[str]:
+    """The files that define the attributes of the module ``where`` (its ``.py``, ``.pyi``, ``.pyx`` and ``.pxd``), or of the package ``pkg``: its ``__init__.py`` first, then each non-doc file under it (#2084).
+
+    Only files the tree lists under these paths count, so a package reached through a link to a directory has none.
+    """
+    if pkg is None:
+        stem = where.rpartition(".")[0]
+        return [f for f in (stem + e for e in (*MODULE_SUFFIXES, ".pxd")) if f in scan.file_set]
+    init = [f"{pkg}/__init__.py"] if f"{pkg}/__init__.py" in scan.file_set else []
+    return init + [f for f in scan.files if f.startswith(f"{pkg}/") and f not in init and _code(scan, f)]
+
+
+def _code(scan: Scan, path: str) -> bool:
+    """Whether ``path`` is a file whose words the identifier check reads: no doc, no guidance file."""
+    name = posixpath.basename(path)
+    return path not in scan.guidance and (name == "CMakeLists.txt" or name.startswith("requirements") or not name.lower().endswith(DOC_SUFFIXES))
+
+
+def _file_words(scan: Scan, path: str) -> set[str]:
+    """The words of one file, split as :meth:`Scan.words` splits them; read once per scan."""
+    cache: dict[str, set[str]] = scan.cached("file_words", dict)
+    if path not in cache:
+        cache[path] = corpus_words([scan.text(path)])
+    return cache[path]
+
+
+def _scoped(scan: Scan, attr: str, scope: list[str], label: str, rest: str) -> tuple[str, str]:
+    """``ok`` naming the files of ``scope`` that have the word ``attr``; else ``fail`` naming up to three other files that have it."""
+    held = [f for f in scope if attr in _file_words(scan, f)]
+    if held:
+        return "ok", f"`{attr}` in {', '.join(held[:3])}{rest}"
+    outside = list(itertools.islice((f for f in scan.files if _code(scan, f) and attr in _file_words(scan, f)), 3))
+    return "fail", f"`{attr}` not found in tracked non-doc files of {label}; it is in {', '.join(outside) or 'files outside it'}"
