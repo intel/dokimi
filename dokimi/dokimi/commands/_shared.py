@@ -305,7 +305,9 @@ def pairwise_judges(args: argparse.Namespace) -> list[tuple[str, str]]:
     """``(model, provider)`` of the pairwise judge, then of the escalation judge when one is named."""
     judges = [(args.judge_model, args.judge_provider)]
     if getattr(args, "escalate_model", None):
-        provider = args.escalate_provider or direct_model_provider(args.escalate_model, args.judge_provider)
+        provider = args.escalate_provider or args.judge_provider
+        if not args.escalate_provider and not getattr(args, "judge_provider_named", False):
+            provider = direct_model_provider(args.escalate_model, provider)
         judges.append((args.escalate_model, provider))
     return judges
 

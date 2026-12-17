@@ -108,6 +108,7 @@ def test_a_bare_novelty_judge_infers_its_vendor_only_on_direct_routes(flags, pro
 @pytest.mark.parametrize(("flags", "provider"), [
     ([], "anthropic"),
     (["--escalate-provider", "openai"], "openai"),
+    (["--judge", "openai/gpt-4o"], "openai"),
     (["--judge", "openrouter/openai/gpt-4o"], "openrouter"),
 ])
 def test_a_bare_escalation_judge_infers_its_vendor_only_on_direct_routes(flags, provider):
