@@ -11,3 +11,4 @@ jsonschema>=4.20,<5
 regex>=2024.11.6
 markdown-it-py>=4.2,<5
 packaging>=23.2
+idna>=3

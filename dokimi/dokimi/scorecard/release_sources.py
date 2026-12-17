@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+import idna
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
@@ -74,11 +75,14 @@ def source_url(target: str) -> bool:
             raise EvidenceError("FAIL", "source must be a local path or an HTTP(S) URL")
         if parts.username is not None or "?" in target or "#" in target:
             raise EvidenceError("FAIL", "source URL must omit credentials, query and fragment")
-        if not parts.hostname:
+        host = parts.hostname
+        if not host:
             raise EvidenceError("FAIL", "source URL must name a host")
         if re.search(r"[\x00-\x20\x7f]", parts.netloc) or re.search(r"[\x00-\x1f\x7f]", target):
             raise EvidenceError("FAIL", "invalid source URL")
         _ = parts.port
+        if not host.isascii():
+            idna.encode(host)
     except ValueError as exc:
         raise EvidenceError("FAIL", "invalid source URL") from exc
     return True
