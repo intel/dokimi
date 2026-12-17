@@ -405,6 +405,33 @@ def test_the_doc_suffixes_are_the_scans():
     assert dotted_names.DOC_SUFFIXES == core.DOC_SUFFIXES
 
 
+TYPO_TREE = {**NUMPY, "pkg/__init__.py": "", "pkg/core.py": "def run():\n    pass\n", "tool.py": "", "jsons.py": "", "tools/run.py": "", "build.sh": ""}
+
+
+@pytest.mark.parametrize(("setting", "status", "code"), [("", "unresolved_identifier", 0), ('identifiers = "fail"\n', "fail", 1)], ids=["default", "fail"])
+def test_a_typo_in_the_first_segment_is_a_claim_naming_the_near_name(tmp_path, capsys, setting, status, code):
+    """#2094, contract §8: a first segment one edit from a package of the tree or a declared dependency."""
+    files = {**TYPO_TREE, ".dokimi/scan.toml": setting}
+    exit_code, claims = _scan(tmp_path, capsys, files, "- `pgk.core.run` starts the job, on `numpyy.fft`.\n", "--fail-on", "fail")
+    assert (exit_code, [(c["claim"], c["status"], c["why"].partition("; a bare name")[0]) for c in claims]) == (code, [
+        ("pgk.core.run", status, f"`pgk` is no package or module of this tree and {NOT_FOUND}; did you mean `pkg`?"),
+        ("numpyy.fft", status, f"`numpyy` is no package or module of this tree and {NOT_FOUND}; did you mean the declared dependency numpy?")])
+
+
+@pytest.mark.parametrize(("span", "near"), [("nmpy.fft", "the declared dependency numpy"), ("numpx.fft", "the declared dependency numpy"),
+                                            ("toool.run", "`tool`")], ids=["deletion", "substitution", "root-module"])
+def test_each_kind_of_one_edit_is_a_typo(tmp_path, capsys, span, near):
+    _, claims = _scan(tmp_path, capsys, TYPO_TREE, f"- `{span}` is called.\n")
+    assert [(c["claim"], c["status"], c["why"].rpartition("did you mean ")[2]) for c in claims] == [(span, "fail", f"{near}?")]
+
+
+@pytest.mark.parametrize("span", ["json.loads", "pk.core.run", "pkgxx.core.run", "pgk.core.run", "tols.run", "buidl.run", "pkgsub.run"],
+                         ids=["stdlib", "two-characters", "two-edits", "word-of-the-tree", "directory-with-no-init", "file-that-is-no-module", "nested-package"])
+def test_a_first_segment_that_is_no_typo_gives_no_claim(tmp_path, capsys, span):
+    files = {**TYPO_TREE, "alias.py": "import pkg as pgk\n", "pkg/sub/__init__.py": ""}
+    assert _verdicts(tmp_path, capsys, files, f"- `{span}` is called.\n") == []
+
+
 @pytest.mark.parametrize("span", ["pkg.interfaces.{numpy_fft,scipy-fft}", "{pkg,nopkg}.interfaces.numpy_fft", "gone.{a,b}"])
 def test_a_brace_with_an_alternative_that_is_no_claim_gives_no_claim(tmp_path, capsys, span):
     assert _verdicts(tmp_path, capsys, ADAPTERS, f"- `{span}` is named.\n") == []

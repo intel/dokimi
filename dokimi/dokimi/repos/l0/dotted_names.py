@@ -8,6 +8,7 @@ from __future__ import annotations
 import itertools
 import posixpath
 import re
+import sys
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -91,9 +92,12 @@ def verdict(scan: Scan, file: str, claim: str) -> tuple[str, str] | None:
     first = segs[0]
     base = head_base(scan.is_file, file, first)
     if base is None:
-        dep = None if scan.exists(first) or segs[-1] in FILE_EXTENSIONS else scan.cached("declared", lambda: declared(scan.text(PYPROJECT))).get(normalize(first))
-        if not dep:
+        if scan.exists(first) or segs[-1] in FILE_EXTENSIONS:
             return None
+        known = scan.cached("declared", lambda: declared(scan.text(PYPROJECT)))
+        dep = known.get(normalize(first))
+        if not dep:
+            return _typo(scan, first, known)
         why = f"`{first}` is not a package or module of this tree"
         scan.cached("dependencied", dict)[why] = dep
         return "unresolved", why
@@ -107,6 +111,31 @@ def verdict(scan: Scan, file: str, claim: str) -> tuple[str, str] | None:
     if not scope:
         return status, f"{why}; the module part is {where}" if base else why
     return _scoped(scan, segs[n], scope, f"the package {pkg}/" if pkg else where, "" if segs[n] == segs[-1] else f"; {why}")
+
+
+def _one_edit(a: str, b: str) -> bool:
+    """Whether ``b`` is ``a`` with one character inserted, deleted or replaced, or two neighbours swapped."""
+    if len(a) == len(b):
+        diff = [i for i, (x, y) in enumerate(zip(a, b, strict=True)) if x != y]  # mutation-ok[flip-bool]: the lengths are equal here, so `strict` never raises
+        return len(diff) == 1 or (len(diff) == 2 and diff[1] == diff[0] + 1 and a[diff[0]] == b[diff[1]] and a[diff[1]] == b[diff[0]])
+    short, long = sorted((a, b), key=len)
+    if len(long) - len(short) != 1:
+        return False  # mutation-ok[return-none]: the one caller reads it as false either way
+    i = next((k for k, (x, y) in enumerate(zip(short, long, strict=False)) if x != y), len(short))
+    return short[i:] == long[i + 1:]
+
+
+def _typo(scan: Scan, first: str, known: dict[str, dict[str, str]]) -> tuple[str, str] | None:
+    """``fail`` for a first segment one edit from a package or module at the root or from a declared dependency (#2094); ``None`` for one of 2 characters or fewer (``np``), of the standard library or that is a word of the tree, and for any other."""
+    if len(first) <= 2 or first in sys.stdlib_module_names:
+        return None
+    heads = scan.cached("root_heads", lambda: sorted({posixpath.dirname(f) for f in scan.files if f.count("/") == 1 and f.endswith("/__init__.py")}
+                                                     | {f[:-3] for f in scan.files if "/" not in f and f.endswith(".py")}))
+    near = next((f"`{h}`" for h in heads if _one_edit(first, h)), None) or next(
+        (f"the declared dependency {d['name']}" for k, d in known.items() if _one_edit(normalize(first), k)), None)
+    if near is None or first in scan.words():
+        return None
+    return "fail", f"`{first}` is no package or module of this tree and not found in tracked non-doc files; did you mean {near}?"
 
 
 def _scope(scan: Scan, where: str, pkg: str | None) -> list[str]:
