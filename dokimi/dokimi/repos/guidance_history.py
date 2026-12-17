@@ -12,7 +12,7 @@ under the manifest's ``eval_dir`` is not guidance, as the arm installs none of t
 :func:`record_imports` records which files' ``@`` import chains reach a guidance file the arm wrote,
 read in the workspace the agent gets (the review patch applied, ignored files listed), so ``repo compare`` applies a nested file where its importers apply (§9).
 
-The history is one ``git log -z --raw`` over the revision, filtered with :func:`~.manifest.match_glob`.
+The history is one ``git log -z --raw`` over the revision, filtered with :func:`~.guidance_globs.matches_guidance`.
 ``-z`` ends every field with a NUL, and each file the commit touched is a ``:``-led status record
 followed by its one path, so a subject or a path, whatever it holds, cannot pass for the other.
 Git cuts a subject at a NUL (``git commit`` refuses one), so a subject is one field. The output is
