@@ -783,18 +783,18 @@ def read_claude_memory(root: str | Path, *, strict: bool = False) -> MemoryStore
                                    "not a memory directory; pass the directory that holds the memory files")
     index = _entry(root, index_path, False, strict=strict) if has_index else None
     try:
-        topics = children_matching(root, "*.md")
+        topics = [p for p in children_matching(root, "*") if p.name.lower().endswith(".md")]
     except OSError as exc:  # the store would lint as one with no topic files
         raise MemoryStoreError(f"{root}: cannot list the memory directory: {exc}") from exc
     entries = [_entry(root, p, False, strict=strict) for p in topics
-               if p.name != INDEX_NAME and _has_kind(p, p.is_file, strict=strict)]
+               if p != index_path and _has_kind(p, p.is_file, strict=strict)]
     archive = root / ARCHIVE_DIR
     if _has_kind(archive, archive.is_dir, strict=strict):
         try:
             archived = listed_entries(archive, drop=_check_snapshot_path if strict else None)
         except OSError as exc:  # the store would lint smaller than it is
             raise MemoryStoreError(f"{archive}: cannot list the archive: {exc}") from exc
-        entries += [_entry(root, p, True, strict=strict) for p in sorted(archived) if p.match("*.md") and p.is_file()]
+        entries += [_entry(root, p, True, strict=strict) for p in sorted(archived) if p.name.lower().endswith(".md") and p.is_file()]
     if index is None and not entries:
         raise MemoryStoreError(f"{root}: no {INDEX_NAME} and no *.md files")
     return MemoryStore(root, index, entries)
