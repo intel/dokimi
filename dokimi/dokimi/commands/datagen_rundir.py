@@ -7,7 +7,8 @@
 With ``--out-dir DIR`` the leaf runs in that run directory: its plan has one cell, the leaf over the product
 with its model, opened once the inputs are read and the spend gate let the run go (a dry run or a refusal
 makes no directory); the leaf's artifact is ``<schema_version>.json`` in it, and ``--out FILE`` gets a copy
-once the run has ended. Without ``--out-dir`` the leaf writes where it wrote before.
+once the run has ended. Without ``--out-dir`` the leaf writes where it wrote before. The routing leaves open
+theirs through :func:`leaf_run` too (``commands/routing_rundir.py``).
 """
 
 from __future__ import annotations
@@ -38,17 +39,21 @@ def add_out_dir(parser: argparse.ArgumentParser, what: str) -> None:
 
 
 def refuse_run_files(args: argparse.Namespace) -> None:
-    """With --out-dir, before anything is read or written: the directory is new or empty, and --out is a file
-    outside every run directory that does not hold DIR and that a save can write (docs/run-directories.md)."""
+    """With --out-dir, before anything is read or written: :func:`refuse_out_dir` with --out as the copy."""
+    if getattr(args, "out_dir", None) is not None:
+        refuse_out_dir(Path(args.out_dir), args.output)
+
+
+def refuse_out_dir(out_dir: Path, copy: str | None) -> None:
+    """The run directory ``out_dir`` is new or empty, and its ``copy`` (``--out``, None when not given) is a file
+    outside every run directory that does not hold it and that a save can write (docs/run-directories.md)."""
     from dokimi.commands._output import check_artifact_output
     from dokimi.runs.rundir import refuse_copies, refuse_taken
 
-    if getattr(args, "out_dir", None) is None:
-        return
-    refuse_taken(Path(args.out_dir))
-    refuse_copies(Path(args.out_dir), [("--out", args.output)])
-    if args.output:
-        check_artifact_output(args.output)
+    refuse_taken(out_dir)
+    refuse_copies(out_dir, [("--out", copy)])
+    if copy:
+        check_artifact_output(copy)
 
 
 def read_run(args: argparse.Namespace, dest: str, kind: str, flag: str) -> None:
@@ -94,11 +99,11 @@ class LeafRun:
 
 @contextlib.contextmanager
 def leaf_run(args: argparse.Namespace, *, leaf: str, model: str | None, task: str, inputs: dict[str, Any],
-             settings: dict[str, Any]) -> Iterator[LeafRun | None]:
+             settings: dict[str, Any], harness: str | None = None) -> Iterator[LeafRun | None]:
     """The run directory of --out-dir around the leaf's calls and its save, or None without --out-dir.
 
     The plan's one cell is ``leaf`` over ``task`` (the product) with ``model`` (``PROVIDER/MODEL``, None for a
-    run that calls no model). ``inputs`` are what the leaf read, by its flag (``--personas``: the list), each a
+    run that calls no model); its harness is the command, ``harness`` (``eval <leaf>`` when None). ``inputs`` are what the leaf read, by its flag (``--personas``: the list), each a
     subject pinned by the digest of its content; ``settings`` the other arguments that change the artifact,
     pinned in the grader. A stop inside the block ends the run as runs/rundir.py says."""
     if getattr(args, "out_dir", None) is None:
@@ -110,12 +115,12 @@ def leaf_run(args: argparse.Namespace, *, leaf: str, model: str | None, task: st
 
     cell = arms_cell(leaf, model, task)
     with open_run(runs_root().path, out_dir=args.out_dir) as run:
-        run.write_plan(_plan(leaf, model, task, inputs, settings, cell))
+        run.write_plan(_plan(leaf, model, task, inputs, settings, cell, harness or f"eval {leaf}"))
         yield LeafRun(run, cell)
 
 
 def _plan(leaf: str, model: str | None, task: str, inputs: dict[str, Any], settings: dict[str, Any],
-          cell: dict[str, Any]) -> dict[str, Any]:
+          cell: dict[str, Any], harness: str) -> dict[str, Any]:
     """The ``plan.v1`` of a data-generation run: its inputs as subjects and, together, as its suite."""
     subjects = [{"id": flag, "kind": "input", "sha": None, "fingerprint": digest(value)}
                 for flag, value in inputs.items()]
@@ -123,7 +128,7 @@ def _plan(leaf: str, model: str | None, task: str, inputs: dict[str, Any], setti
         "subjects": subjects,
         "suites": [{"id": task, "hash": digest([s["fingerprint"] for s in subjects]), "reasons": list(inputs)}],
         "models": [model],
-        "harnesses": [f"eval {leaf}"],
+        "harnesses": [harness],
         "grader": {"id": leaf, "digest": digest({"leaf": leaf, "model": model, **settings})},
         "varied_variable": "none",  # one cell: nothing is varied
         "cells": [cell],
@@ -146,14 +151,18 @@ def invalid_if_rejected(run: LeafRun | None, kind: str) -> Iterator[None]:
 
 
 def copy_out(args: argparse.Namespace, kind: str, saved: Path | None) -> None:
-    """The --out copy of the run's ``kind`` artifact at ``saved``, written once the run has ended, as tools
-    preference and repo scan write theirs; nothing without --out-dir (--out is then the artifact itself) or
-    without --out. Exit 2 when it cannot be written."""
-    from dokimi.artifacts import load_artifact, save_artifact
-
+    """The --out copy of the run's ``kind`` artifact at ``saved`` (:func:`copy_artifact`); nothing without
+    --out-dir (--out is then the artifact itself) or without --out."""
     if getattr(args, "out_dir", None) is None or not args.output or saved is None:
         return
-    dest = Path(args.output)
+    copy_artifact(kind, saved, Path(args.output))
+
+
+def copy_artifact(kind: str, saved: Path, dest: Path) -> None:
+    """Copy the run's ``kind`` artifact at ``saved`` to ``dest``, once the run has ended, as tools preference and
+    repo scan write theirs. Exit 2 when it cannot be written."""
+    from dokimi.artifacts import load_artifact, save_artifact
+
     try:
         save_artifact(kind, load_artifact(kind, saved), dest)
     except OSError as exc:

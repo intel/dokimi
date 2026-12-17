@@ -13,7 +13,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from dokimi.commands.novelty import default_dir
 from dokimi.commands.novelty_routing_inputs import checked_out_path, load_all_vs_all_field, load_routing_field
@@ -39,13 +39,14 @@ from dokimi.commands.novelty_routing_report import (
 from dokimi.exit_codes import EXIT_INCONCLUSIVE
 from dokimi.files import InputError
 
+if TYPE_CHECKING:
+    from dokimi.commands.routing_rundir import RoutingRun
+    from dokimi.novelty.all_vs_all import Acceptable
+
 
 def _cmd_routing_all_vs_all(args: argparse.Namespace) -> tuple[dict, Path, None] | None:
     """Every skill in the field is the gold in turn: confusion matrix and attractors."""
-    from dokimi.novelty import cost
-    from dokimi.novelty.all_vs_all import all_vs_all, check_acceptable, load_queries_with_acceptable
-    from dokimi.novelty.client import roll_up_cost
-    from dokimi.novelty.routing import tokenize
+    from dokimi.novelty.all_vs_all import check_acceptable, load_queries_with_acceptable
 
     check_all_vs_all_args(args)
     left_out: list[str] = []
@@ -64,6 +65,25 @@ def _cmd_routing_all_vs_all(args: argparse.Namespace) -> tuple[dict, Path, None]
     if args.estimate_only:
         args.estimate_doc = print_all_vs_all_estimate(args, field, queries_by_skill)  # --json reads it
         return None
+    from dokimi.commands.routing_rundir import cards, copy_out, routing_run
+
+    inputs = {"ROOT": cards(field), "--queries-by-skill": {"queries": queries_by_skill, "acceptable": acceptable}}
+    with routing_run(args, leaf="catalog routing", task=args.catalog, inputs=inputs) as run:
+        done = _measure_all_vs_all(args, run, field, queries_by_skill, acceptable, left_out, dropped_queries)
+    copy_out(args, "routing", done[1])
+    return done
+
+
+def _measure_all_vs_all(args: argparse.Namespace, run: RoutingRun | None, field: list,
+                        queries_by_skill: dict[str, list[str]], acceptable: Acceptable, left_out: list[str],
+                        dropped_queries: list[dict]) -> tuple[dict, Path, None]:
+    """Every skill of ``field`` as the gold in turn, saved in the run directory or ``--out``; exits as
+    :func:`_cmd_routing_all_vs_all` says."""
+    from dokimi.novelty import cost
+    from dokimi.novelty.all_vs_all import all_vs_all
+    from dokimi.novelty.client import roll_up_cost
+    from dokimi.novelty.routing import tokenize
+
     selector = cost.client(args.model, args.provider, "selector", args) if args.model else None
     args.cost_clients = [selector] if selector is not None else None  # --json: the cost of a stop after the calls
     if selector is not None:
@@ -91,7 +111,7 @@ def _cmd_routing_all_vs_all(args: argparse.Namespace) -> tuple[dict, Path, None]
               f"{model_arm['first_error']}); failed calls are left out of model-arm scoring, "
               "and a query with a failed repeat out of the repeat-noise rates", file=sys.stderr)
 
-    out = Path(args.out)
+    out = run.path("routing") if run is not None else Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     payload = {"mode": "all_vs_all", "queries_by_skill": args.queries_by_skill,
                "n_candidates": len(field), "result": result}
@@ -101,6 +121,9 @@ def _cmd_routing_all_vs_all(args: argparse.Namespace) -> tuple[dict, Path, None]
     if selector is not None:
         payload["cost"] = roll_up_cost([selector])
     out = save_result(payload, out, model_arm)
+    if run is not None:
+        run.saved(payload, f"{len(field)} skills in the field, {len(queries_by_skill)} with queries",
+                  f"{failed} of {sent} model call(s) failed" if failed else "")
     summary = (result, len(field), len(queries_by_skill), model_arm, payload.get("cost"))
     try:
         # A failed model call is a runtime failure (exit 1) even when the cap stopped the run too.
@@ -150,14 +173,12 @@ def cmd_catalog_routing(args: argparse.Namespace) -> None:
 
 def cmd_routing(args: argparse.Namespace) -> tuple[dict, Path, str | None] | None:
     """Can a skill (or each skill under a root) be selected against its competitors? Lexical floor, model on top."""
-    from dokimi.novelty import cost
+    from dokimi.commands.routing_rundir import refuse_run_files
+
+    refuse_run_files(args)
     if args.repeats > 1 and not args.model:
         raise InputError("--reps needs --model: the lexical floor is deterministic, so repeating it measures nothing")
-    from dokimi.novelty.routing import (
-        check_field,
-        lexical_routing,
-        model_routing,
-    )
+    from dokimi.novelty.routing import check_field
 
     if args.all_vs_all:
         return _cmd_routing_all_vs_all(args)
@@ -173,10 +194,32 @@ def cmd_routing(args: argparse.Namespace) -> tuple[dict, Path, str | None] | Non
         refuse_estimate_without_queries(args, queries, self_derived)
         args.estimate_doc = print_routing_estimate(args, candidates, queries)  # --json reads it
         return None
+    from dokimi.commands.routing_rundir import cards, copy_out, routing_run
+
+    inputs = {"SKILL": cards([gold]), "--competitors": cards(competitors), "--queries": queries}
+    with routing_run(args, leaf="skill routing", task=gold.name, inputs=inputs,
+                     extra={"queries_self_derived": self_derived}) as run:
+        done = _measure_routing(args, run, gold, candidates, left_out, queries, self_derived, queries_source)
+    copy_out(args, "routing", done[1])
+    return done
+
+
+def _measure_routing(args: argparse.Namespace, run: RoutingRun | None, gold: Any, candidates: list,
+                     left_out: list[str], queries: list[str], self_derived: bool,
+                     queries_source: str | None) -> tuple[dict, Path, str]:
+    """The lexical floor and the model arm of one skill, saved in the run directory, ``--out`` or the default
+    path; exits as :func:`cmd_routing` says."""
+    from dokimi.novelty import cost
+    from dokimi.novelty.routing import lexical_routing, model_routing
+
+    competitors = candidates[1:]
     lexical = dict(lexical_routing(candidates, queries, gold=0),
                    queries_self_derived=self_derived)
-    out = checked_out_path(args.out, "routing", default=str(default_dir(args.artifact) / "routing.json"))
-    out.parent.mkdir(parents=True, exist_ok=True)
+    if run is not None:
+        out = run.path("routing")
+    else:
+        out = checked_out_path(args.out, "routing", default=str(default_dir(args.artifact) / "routing.json"))
+        out.parent.mkdir(parents=True, exist_ok=True)
     if not lexical["n_queries_scored"]:
         _refuse_no_queries(args, queries, self_derived, out, len(candidates), queries_source)
 
@@ -203,6 +246,10 @@ def cmd_routing(args: argparse.Namespace) -> tuple[dict, Path, str | None] | Non
 
     failed = _mark_failed_calls(payload)
     out = save_result(payload, out, payload.get("model", {}))
+    if run is not None:
+        from dokimi.commands.routing_rundir import routing_detail
+
+        run.saved(payload, routing_detail(payload), failed)
     try:
         # A failed model call is a runtime failure (exit 1) even when the cap stopped the run too.
         stop_if_partial(payload, out,
