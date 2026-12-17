@@ -106,8 +106,12 @@ def _wildcard_match(pieces: list[str], word: str) -> bool:
 def _wildcard_verdict(scan: Scan, pattern: str) -> tuple[str, str]:
     """(status, why) of a wildcard name: ``ok`` naming the first word in sorted order that matches it, else
     ``unresolved`` (ALL_CAPS once each ``*`` is ``A``) or ``fail``."""
-    pieces = pattern.split("*")
-    found = min((w for w in scan.words() if _wildcard_match(pieces, w)), default=None)
+    last = pattern.split("::")[-1]  # corpus words split at `::`, so a qualified pattern is judged by its last segment
+    pieces = last.split("*")
+    if len(pieces) == 1:
+        found = last if last in scan.words() else None
+    else:
+        found = min((w for w in scan.words() if _wildcard_match(pieces, w)), default=None)
     if found is not None:
         return "ok", f"`{pattern}` matches `{found}` in tracked non-doc files"
     if _ALLCAPS.match(pattern.replace("*", "A")):

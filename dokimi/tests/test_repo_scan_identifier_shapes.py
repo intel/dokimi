@@ -114,6 +114,15 @@ def test_a_wildcard_name_names_the_first_match_in_sorted_order_and_needs_a_chara
         ("*_impl", "fail", "`*_impl` not found in tracked non-doc files (no word matches it)")]
 
 
+def test_a_qualified_wildcard_name_is_judged_by_its_last_segment_and_keeps_its_text(tmp_path, capsys):
+    files = {**FAIL, "AGENTS.md": "# AGENTS.md\n\n- `ns::Foo*` and `ns::Baz*`.\n",
+             "src/a.cpp": "ns::FooBar x;\n"}
+    claims = _run(tmp_path, files, capsys=capsys)[1]
+    assert [(c["claim"], c["status"], c["why"]) for c in claims] == [
+        ("ns::Foo*", "ok", "`ns::Foo*` matches `FooBar` in tracked non-doc files"),
+        ("ns::Baz*", "fail", "`ns::Baz*` not found in tracked non-doc files (no word matches it)")]
+
+
 @pytest.mark.parametrize(("settings", "test_status"), [(FAIL, "fail"), ({}, "unresolved_identifier")],
                          ids=["identifiers-fail", "default"])
 def test_a_wildcard_name_no_word_matches_is_demoted_as_a_plain_name_is(tmp_path, capsys, settings, test_status):
