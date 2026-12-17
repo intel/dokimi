@@ -89,7 +89,9 @@ def collect_documents(root: Path, max_files: int, context: str, *, max_lines: in
     snapshot = hashlib.sha256(json.dumps(documents, sort_keys=True).encode('utf-8', errors='surrogatepass')).hexdigest()
     order = sorted(documents, key=lambda path: (_priority(path), path))
     if context == 'overview':
-        order = [path for path in order if PurePosixPath(path).stem.lower() in _OVERVIEWS][:1]
+        order = [path for path in order if PurePosixPath(path).stem.lower() in _OVERVIEWS]
+        order.sort(key=lambda path: '/' in path)
+        max_files = 1
     evidence = []
     edges = []
     for name in order:

@@ -438,6 +438,20 @@ def test_duplicate_scenario_ids_are_rejected():
         visibility.scenario_ids(bundle)
 
 
+@pytest.mark.parametrize(('root_text', 'subdir', 'expected_path'), [
+    ('Product orientation', 'API', 'README.md'),
+    ('  \n', 'api', 'api/README.md'),
+])
+def test_document_overview_prefers_nonempty_root_readme(tmp_path, root_text, subdir, expected_path):
+    (tmp_path / subdir).mkdir()
+    (tmp_path / subdir / 'README.md').write_text('API reference', encoding='utf-8')
+    (tmp_path / 'README.md').write_text(root_text, encoding='utf-8')
+    (tmp_path / subdir / 'quickstart.md').write_text('API quickstart', encoding='utf-8')
+
+    overview = visibility.collect_documents(tmp_path, 8, 'overview')
+    assert [item['path'] for item in overview['evidence']] == [expected_path]
+
+
 def test_documents_without_git_generate_review_and_recall(tmp_path, monkeypatch, capsys):
     from dokimi.artifacts import save_artifact
 
