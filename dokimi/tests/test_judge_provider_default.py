@@ -128,6 +128,17 @@ def test_a_library_judge_left_out_is_the_provider_default_and_is_refused_only_at
         refuse_deferred_self_judge(family)
 
 
+@pytest.mark.parametrize("provider", ["codex-cli", "copilot-cli"])
+def test_a_cli_answerers_deferred_api_judge_is_refused_at_run_start(provider):
+    config = ArmsRunConfig(product="demo", model="gpt-6.1-sol", provider=provider, judge=True)
+    assert (config.judge_model, config.judge_provider) == ("gpt-6.2-sol", "openai")
+    with pytest.raises(JudgeIsAnswerer, match="pass --judge-model as well"):
+        refuse_deferred_self_judge(config)
+    cell = SimpleNamespace(name="cli", model=config.model, provider=provider,
+                           harness="arms-runner", plugin_specs=())
+    refuse_deferred_self_judge(cell_config(config, cell))
+
+
 def test_a_library_claude_cli_answerer_judges_on_its_cli_like_the_cli_does():
     config = ArmsRunConfig(product="demo", model="sonnet", provider="claude-cli", judge=True)
     assert (config.judge_provider, config.judge_model) == ("claude-cli", "opus")

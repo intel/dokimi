@@ -125,7 +125,8 @@ class ArmsRunConfig:
                 # still the answerer (refuse_deferred_self_judge). A run that does not judge keeps it, as before.
                 model, picked = DeferredJudge(default_judge(None, self.judge_provider)[0]), self.judge_provider
             if provider is None:
-                model = _FollowedDefaultJudge(model)
+                if not isinstance(model, DeferredJudge):
+                    model = _FollowedDefaultJudge(model)
                 object.__setattr__(self, "judge_provider", picked)
             object.__setattr__(self, "judge_model", model)
         elif (self.judge and self.matrix_cell is None and self.judge_provider is JUDGE_PROVIDER_DEFAULT
