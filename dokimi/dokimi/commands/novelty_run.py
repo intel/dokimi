@@ -11,8 +11,12 @@ import argparse
 import functools
 from pathlib import Path
 import sys
+from typing import TYPE_CHECKING
 from dokimi.cli_types import positive_int, positive_usd
 from dokimi.commands.cache_dir import usable_cache_dir  # noqa: F401 - re-exported for the novelty commands
+
+if TYPE_CHECKING:
+    from dokimi.spend import SpendCapReached
 
 
 def stops_at_cap(command):
@@ -85,7 +89,7 @@ def judge2_client(args: argparse.Namespace, answerer, judge, make_client, panel=
 
 
 def stamp(payload: dict, args: argparse.Namespace, measure_result, *, answerer, judge,
-          judge2=None):
+          judge2=None) -> SpendCapReached | None:
     """Add ``provenance`` (and ``judge2`` when it ran) to a novelty JSON, and say a same-vendor judge on stderr.
 
     ``novelty analyze`` already has ``provenance``; only the second judge is added there. Returns the stop

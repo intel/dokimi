@@ -17,9 +17,12 @@ import sys
 import unicodedata
 from collections.abc import Callable
 from pathlib import Path
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 from dokimi.commands.novelty_routing_report import partial_destinations, partial_exit_code, stop_partial
+
+if TYPE_CHECKING:
+    from dokimi.spend import SpendCapReached
 
 
 def partial_destination(out: Path) -> Path:
@@ -116,7 +119,7 @@ def analyze_failed_calls(result) -> str:
                              retention_calls=getattr(result, "retention_calls", None))
 
 
-def exit_if_calls_failed(failed: str, path: Path | None, judge2_stop: BaseException | None = None) -> None:
+def exit_if_calls_failed(failed: str, path: Path | None, judge2_stop: SpendCapReached | None = None) -> None:
     """Exit 1 once the result is written and printed when a model call failed and the run went on.
 
     ``path`` is the file the result is in; ``None`` for a result that was only printed. ``judge2_stop`` is the
