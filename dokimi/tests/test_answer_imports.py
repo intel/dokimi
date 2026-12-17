@@ -341,7 +341,8 @@ def test_skill_creator_refuses_a_malformed_check_in_a_mixed_list(tmp_path, key, 
     assert f"{path}: eval 7: `{key}[1]`" in str(exc.value)
 
 
-@pytest.mark.parametrize("bad", [{"text": 4, "description": "Other check"}, {"criterion": "lost"}])
+@pytest.mark.parametrize("bad", [{"text": 4, "description": "Other check"}, {"text": False, "description": "Other check"},
+                                 {"text": 0, "description": "x"}, {"criterion": "lost"}])
 def test_skill_creator_never_replaces_a_malformed_check_with_the_fallback(tmp_path, bad):
     # docs/answer-formats.md § Checks uses the first populated alias and requires text.
     row = {"id": "retry", "prompt": "Retry?", "expectations": [bad], "expected_output": "Fallback"}

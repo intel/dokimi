@@ -29,7 +29,8 @@ FORMAT = "skill-creator-evals"
 def _statement(item: Any, location: str) -> str:
     """Preserve one judge check per assertion (docs/answer-formats.md)."""
     if isinstance(item, Mapping):
-        item = item.get("text") or item.get("description") or item.get("name")
+        populated = (item.get(key) for key in ("text", "description", "name"))
+        item = next((v for v in populated if v is not None and not (isinstance(v, str) and not v.strip())), None)
     if not isinstance(item, str) or not item.strip():
         raise ValueError(f"{location} must be nonblank text or an object with text, description or name")
     return item.strip()
