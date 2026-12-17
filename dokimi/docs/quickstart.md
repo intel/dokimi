@@ -241,14 +241,13 @@ answering, `gpt-6.1-sol` ($2/$10) generating and `gpt-6.2-sol` ($2/$10) judging:
 | --- | --- | --- |
 | Persona discovery | a few | $0.20 |
 | Question generation | ~35 | $0.20 |
-| Answer generation | ~70 (context arm + baseline) | $2 |
+| Answer generation | ~70 (context arm + baseline) | $0.10 |
 | Judge scoring | ~70 | $5 |
-| **Total** | | **~$7** |
+| **Total** | | **~$5.50** |
 
-These are the earlier measured figures (on `gpt-5.5` + `claude-sonnet-4-5`, ~$13)
-scaled by list price, not a new measurement. The defaults changed on 2026-10-13,
-so results from before are not comparable with older baselines; re-baseline — see
-[Default models](benchmarking-and-comparison.md#default-models).
+The estimate scales earlier measurements by the current models' list prices.
+Use the new defaults for both sides of a comparison.
+[Default models](benchmarking-and-comparison.md#default-models)
 
 Costs scale roughly linearly with question count. Token counts are recorded
 per answer in `answers/<product>.json`.

@@ -19,9 +19,8 @@ default flags before that are not comparable with ones taken after; re-baseline
 (docs/benchmarking-and-comparison.md, "Default models").
 
 Changed 2026-12-16: the answer model is claude-haiku-5-5 (was gpt-6.1-sol) and the
-judge is gpt-6.2-sol (was claude-sonnet-5-5), because Sonnet is too expensive as a
-default judge. The judge stays a different family from the answerer on default
-flags. The generator stays gpt-6.1-sol. Results taken with default flags before
+judge is gpt-6.2-sol (was claude-sonnet-5-5). The lower-priced answerer
+reduces the default pipeline's list cost. The default API pair uses two vendors. The generator stays gpt-6.1-sol. Results taken with default flags before
 this date are not comparable with ones taken after; re-baseline
 (docs/benchmarking-and-comparison.md, "Default models").
 """

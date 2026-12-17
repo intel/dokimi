@@ -96,8 +96,8 @@ because the default judge is from the same vendor. On `claude-cli`, the default
 judge is a different Claude model on the same signed-in CLI. To use a judge from
 another vendor, choose one explicitly.
 Escalation
-judges (`--escalate-model`) have no default; `claude-opus-5-5` ($4 / $20) is the
-natural tie-break above the Sonnet judge. On `--model amazon-bedrock/...` or `--judge amazon-bedrock/...` the bare
+judges (`--escalate-model`) have no default; `claude-opus-5-5` ($4 / $20) is a
+higher-priced option for tie-breaking. On `--model amazon-bedrock/...` or `--judge amazon-bedrock/...` the bare
 names `claude-sonnet-5-5`, `claude-opus-5-5` and `claude-haiku-5-5` resolve to the
 `us.anthropic.*` inference profiles of the same name, and `gpt-6.2-sol` to
 `us.openai.gpt-6.2-sol` (Converse route); outside the US, set
@@ -122,10 +122,8 @@ judge for all its cells; a cell whose model is that judge is warned about, not r
 **Defaults changed on 2026-12-16: results are not comparable with older baselines;
 re-baseline.** The answer model moved from `openai/gpt-6.1-sol` to
 `anthropic/claude-haiku-5-5` and the judge from `anthropic/claude-sonnet-5-5` to
-`openai/gpt-6.2-sol`; the generator stays `openai/gpt-6.1-sol`. Sonnet was too expensive as
-a default judge. Note that by the list prices in the pinned litellm map `gpt-6.2-sol` costs
-the same as Sonnet ($2 / $10 per MTok), so the saving comes from the answer model, not the
-judge. Scores, deltas and costs taken with default flags before that date are not
+`openai/gpt-6.2-sol`. The generator stays `openai/gpt-6.1-sol`. Haiku
+reduces answer costs at list prices. Both judges list at $2 / $10 per MTok. Scores, deltas and costs taken with default flags before that date are not
 comparable with ones taken after.
 
 **Defaults changed on 2026-10-13: results are not comparable with older baselines;
