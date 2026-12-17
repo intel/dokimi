@@ -33,11 +33,12 @@ from dokimi.task_formats.imports.skill_creator import FORMAT  # noqa: E402 - use
 _MARKDOWN = MarkdownIt().enable("table")
 _DRAFT = re.compile(
     r"\{\{\s*skill_name\s*\}\}"
-    r"|^\s*(?:DRAFT|TODO|TBD|TBA|FIXME)(?:\s*[:.]|\s*$)",
+    r"|^(?:DRAFT|TODO|TBD|TBA|FIXME)(?:\s*[:.]|$)"
+    r"|^(?:TBD|TBA)\b|^[\w-]+\s+(?:TBD|TBA)[.!?]?$",
     re.IGNORECASE,
 )
 _PLACEHOLDER = re.compile(
-    r"(?:<[^<>\n]+>|\[fill in\]|YOUR[_ -][A-Z_ -]+|pending|unconfirmed|unknown|[-–—]+)",
+    r"(?:<[^<>\n]+>|\[fill in\]|YOUR[_ -][A-Z_ -]+|pending|unconfirmed|unknown|n/a|[-–—]+)",
     re.IGNORECASE,
 )
 _DRAFT_SKILL_LINES = {
@@ -79,10 +80,16 @@ def _read(path: Path, root: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _plain(text: str) -> str:
+    inline = _MARKDOWN.parseInline(text)[0]
+    return "".join(" " if token.type in {"softbreak", "hardbreak"} else token.content
+                   for token in inline.children or []).strip()
+
+
 def _filled(value: object) -> bool:
     if not isinstance(value, str):
         return False
-    text = value.strip().strip("`").strip()
+    text = _plain(value)
     return bool(text) and _DRAFT.search(text) is None and _PLACEHOLDER.fullmatch(text) is None
 
 
@@ -96,9 +103,20 @@ def _has_guidance(tokens: list[Token]) -> bool:
 
 
 def _draft_line(line: str) -> bool:
-    plain = re.sub(r"^(?:[-+*]|[0-9]+[.)])\s+", "", line.strip()).strip("*` ")
-    return bool(_DRAFT.search(plain) or plain.casefold() == "[fill in]"
+    plain = _plain(re.sub(r"^(?:[-+*]|[0-9]+[.)])\s+", "", line.strip()))
+    return bool(_DRAFT.search(plain) or _PLACEHOLDER.fullmatch(plain)
                 or any(plain.startswith(draft) for draft in _DRAFT_SKILL_LINES))
+
+
+def _draft_body_lines(body: str, tokens: list[Token]) -> Iterator[int]:
+    literal_lines = {
+        index
+        for token in tokens if token.type in {"fence", "code_block", "hr"} and token.map is not None
+        for index in range(*token.map)
+    }
+    for index, line in enumerate(body.splitlines()):
+        if index not in literal_lines and _draft_line(line):
+            yield index
 
 
 def _skill_issues(text: str, name: str) -> Iterator[str]:
@@ -112,11 +130,12 @@ def _skill_issues(text: str, name: str) -> Iterator[str]:
     description = meta.get("description")
     if not isinstance(description, str) or not _filled(description) or len(description.strip()) > DESCRIPTION_MAX:
         yield f"provide a finished, nonempty description of at most {DESCRIPTION_MAX} characters"
-    if not _has_guidance(_MARKDOWN.parse(body)):
+    tokens = _MARKDOWN.parse(body)
+    if not _has_guidance(tokens):
         yield "write the product guidance in the skill body"
-    for number, line in enumerate(text.splitlines(), 1):
-        if _draft_line(line):
-            yield f"line {number}: replace the draft text with product guidance"
+    offset = len(text.splitlines()) - len(body.splitlines())
+    for index in _draft_body_lines(body, tokens):
+        yield f"line {offset + index + 1}: replace the draft text with product guidance"
     if len(body.strip()) > SKILL_CONTEXT_MAX_CHARS:
         yield f"trim the body to {SKILL_CONTEXT_MAX_CHARS} characters so the skill arm can inject it in full"
 
@@ -139,7 +158,7 @@ def _non_json_constant(value: str) -> None:
 def _file_issues(root: Path, values: list[object]) -> Iterator[str]:
     for index, value in enumerate(values, 1):
         where = f"files item {index}"
-        if not isinstance(value, str) or not _filled(value) or not safe_path(value):
+        if not isinstance(value, str) or not safe_path(value):
             yield f"{where}: use a workspace-relative file path with '/' separators"
             continue
         try:
@@ -243,8 +262,8 @@ def _scope_issues(tokens: list[Token]) -> Iterator[str]:
     fields = {}
     for token in tokens:
         if token.type == "inline":
-            label, _, value = token.content.partition(":")
-            fields[label.strip(" *`").casefold()] = value.strip(" *`")
+            label, _, value = _plain(token.content).partition(":")
+            fields[label.strip().casefold()] = value
     for field in _SCOPE_FIELDS:
         if not _filled(fields.get(field.casefold())):
             yield f"Scope and confirmation: fill in '{field}'"
@@ -320,14 +339,24 @@ def _case_kind(cell: str) -> str | None:
     return None
 
 
+def _source_reference_issues(line: int, cell: str, sources: set[str]) -> Iterator[str]:
+    references = cell.partition("/")[0].strip().strip("`")
+    if references in sources:
+        return
+    cited = {value.strip().strip("`") for value in references.split(",")} - {""}
+    if not cited:
+        yield f"line {line}: link the need to an ID in the Source register"
+    for source in sorted(cited - sources):
+        yield f"line {line}: unregistered source ID {source!r}; link the need to an ID in the Source register"
+
+
 def _need_row(
     line: int, row: list[str], sources: set[str], issues: list[str],
 ) -> tuple[int | None, str | None]:
     missing = [column for column, cell in zip(_NEED_COLUMNS[:-1], row[:-1], strict=True) if not _filled(cell)]
     if missing:
         issues.append(f"line {line}: need record is incomplete. Fill in {', '.join(missing)}")
-    if not any(re.search(rf"(?<![\w-]){re.escape(source)}(?![\w-])", row[2].partition("/")[0]) for source in sources):
-        issues.append(f"line {line}: link the need to an ID in the Source register")
+    issues.extend(_source_reference_issues(line, row[2], sources))
     kind = _case_kind(row[4])
     eval_id = _case_ref(row[3])
     if eval_id is None and not (kind == "holdout" and row[3].casefold() == "reserved by reviewer"):
@@ -350,7 +379,7 @@ def _coverage_issues(cases: dict[int, str], eval_ids: set[int]) -> Iterator[str]
         yield f"Needs and evaluation: map a dev case for {kind} coverage to an id in evals.json"
 
 
-def _brief_issues(text: str, eval_ids: set[int]) -> list[str]:
+def _brief_issues(text: str, eval_ids: set[int] | None) -> list[str]:
     sections = _sections(text)
     issues = list(_scope_issues(sections.get("scope and confirmation", [])))
     sources = _source_ids(sections.get("source register", []), issues)
@@ -363,7 +392,9 @@ def _brief_issues(text: str, eval_ids: set[int]) -> list[str]:
             issues.append(f"line {line}: eval id {eval_id} has conflicting case labels")
         else:
             cases[eval_id] = kind
-    return [*issues, *_coverage_issues(cases, eval_ids)]
+    if eval_ids is not None:
+        issues.extend(_coverage_issues(cases, eval_ids))
+    return issues
 
 
 def _markdown_issues(path: Path, root: Path, check: Callable[[str], Iterable[str]]) -> Iterator[str]:
@@ -391,10 +422,11 @@ def main(argv: list[str] | None = None) -> int:
     evals_path = root / "evals.json"
     brief_path = root / "brief.md"
     rows, eval_issues = _check_evals(evals_path, root, args.skill)
+    eval_ids = None if eval_issues else set(rows)
     checks = {
         skill_path: _markdown_issues(skill_path, root, lambda body: _skill_issues(body, args.skill)),
         evals_path: eval_issues,
-        brief_path: _markdown_issues(brief_path, root, lambda body: _brief_issues(body, set(rows))),
+        brief_path: _markdown_issues(brief_path, root, lambda body: _brief_issues(body, eval_ids)),
     }
     blocked = False
     for path, issues in checks.items():
@@ -403,6 +435,8 @@ def main(argv: list[str] | None = None) -> int:
             blocked = True
     if any(row.get("files") for row in rows.values()):
         print("Review eval inputs. Dokimi imports files as metadata. Put required approved input in the prompt.")
+    if eval_issues:
+        print("Readiness check skipped brief.md coverage checks until evals.json blockers are fixed.", file=sys.stderr)
     if blocked:
         print("Fix the listed blockers and rerun the check.", file=sys.stderr)
         return 1

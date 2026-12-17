@@ -132,6 +132,8 @@ def test_skill_argument_is_a_skill_directory_name(tmp_path, capsys, name):
      "replace the draft text"),
     (SKILL_TEXT.partition("\n\n")[0] + "\n\n# Export\n\n<!-- Write instructions. -->", "write the product guidance"),
     (SKILL_TEXT + "\n- TBD: explain recovery.", "replace the draft text"),
+    (SKILL_TEXT + "\n<Write the verified steps here>", "replace the draft text"),
+    (SKILL_TEXT + "\n- _Pending_", "replace the draft text"),
     (SKILL_TEXT + "\n[fill in]", "replace the draft text"),
     (SKILL_TEXT + "\n" + "x" * (readiness.SKILL_CONTEXT_MAX_CHARS + 1), "so the skill arm can inject it in full"),
 ])
@@ -196,6 +198,8 @@ def test_evals_decoder_recursion_error_reports_a_blocker(workspace, capsys, monk
     ({"prompt": {"text": "User input"}}, "prompt: provide nonempty text"),
     ({"expected_output": None}, "expected_output: provide nonempty text"),
     ({"expected_output": "<Write the expected answer>"}, "expected_output: provide nonempty text"),
+    ({"expectations": ["**TBD**"]}, "expectations item 1: provide nonempty text"),
+    ({"expectations": ["_TBD_"]}, "expectations item 1: provide nonempty text"),
     ({"expectations": []}, "expectations: provide a nonempty list"),
     ({"expectations": "Choose CSV."}, "expectations: provide a nonempty list"),
     ({"expectations": [True, "TODO"]}, "expectations item 2: provide nonempty text"),
@@ -224,8 +228,8 @@ def test_non_object_rows_and_skill_name_mismatch_are_visible(workspace, capsys):
 
 def test_existing_attachment_prints_answer_only_limit(workspace, capsys):
     root, rows = workspace
-    _write(root / "ids.csv", "widget_id\n100\n")
-    rows[0]["files"] = ["ids.csv"]
+    _write(root / "_TBD_", "widget_id\n100\n")
+    rows[0]["files"] = ["_TBD_"]
     _evals(root, rows)
     exit_code, output = _run(root, capsys)
     assert exit_code == 0
@@ -234,6 +238,10 @@ def test_existing_attachment_prints_answer_only_limit(workspace, capsys):
 
 @pytest.mark.parametrize(("old", "new", "message"), [
     ("Reporting lead approved this scope on 2026-12-10.", "pending", "fill in 'Owner-confirmed scope and date'"),
+    ("Reporting lead approved this scope on 2026-12-10.", "TBD by Friday", "fill in 'Owner-confirmed scope and date'"),
+    ("Reporting lead approved this scope on 2026-12-10.", "Owner **TBD**", "fill in 'Owner-confirmed scope and date'"),
+    ("Reporting lead approved this scope on 2026-12-10.", "N/A", "fill in 'Owner-confirmed scope and date'"),
+    ("Approved for paraphrase.", "_TBD_", "source record is incomplete"),
     ("Approved for paraphrase.", "", "source record is incomplete"),
     ("Approved for paraphrase. |\n", "Approved for paraphrase. |\n"
      "| S1 | Docs | exports.md | 2.3 | Describes an older version. | Public. |\n",
@@ -248,6 +256,8 @@ def test_existing_attachment_prints_answer_only_limit(workspace, capsys):
     ("S1 / Export", "S10 / Export", "link the need to an ID in the Source register"),
     ("eval 2", "eval 43", "dev eval id 43 is missing from evals.json"),
     ("eval 2", "2.4", "put an eval id"),
+    ("S1 / Export", "S1, MISSING / Export", "unregistered source ID 'MISSING'"),
+    ("CSV selected.", "**TBD**", "need record is incomplete"),
     ("CSV selected.", "TBD", "need record is incomplete"),
     ("dev / boundary", "holdout", "holdout eval id 2 is in evals.json"),
     ("dev / boundary", "maybe", "use dev, dev / boundary, dev / negative control, or holdout"),
@@ -302,3 +312,30 @@ def test_readiness_detects_import_loss(workspace, capsys, monkeypatch, change, m
     exit_code, output = _run(root, capsys)
     assert exit_code == 1
     assert message in output.err
+
+
+@pytest.mark.parametrize("text", ["null", '{"evals": [],}', '{"evals": [null]}'])
+def test_bad_evals_skip_only_cross_file_checks(workspace, capsys, text):
+    root, _ = workspace
+    _write(root / "evals.json", text)
+    _write(root / "brief.md", BRIEF.replace("S1 / Export", "S99 / Export"))
+    exit_code, output = _run(root, capsys)
+    assert exit_code == 1
+    assert "evals.json:" in output.err
+    assert "link the need to an ID" in output.err
+    assert "is missing from evals.json" not in output.err
+    assert "map a dev case" not in output.err
+    assert output.err.count("skipped brief.md coverage checks") == 1
+
+
+def test_readiness_accepts_multiple_sources_and_literal_examples(workspace, capsys):
+    root, rows = workspace
+    second_source = "| S2 | Docs | limits.md | 2.4 | Export uses a menu. | Public. |\n"
+    brief = BRIEF.replace("\n## Needs and evaluation", second_source + "\n## Needs and evaluation")
+    _write(root / "brief.md", brief.replace("S1 / Export", "`S1`, `S2` / Export"))
+    _write(root / SKILL, SKILL_TEXT + "\n---\n\n```xml\n<sample>\nPending\n```\n")
+    rows[0]["expectations"] = ["Keeps the `TODO` column and displays the status as `TBD`."]
+    _evals(root, rows)
+    exit_code, output = _run(root, capsys)
+    assert exit_code == 0, output.err
+    assert output.err == ""
