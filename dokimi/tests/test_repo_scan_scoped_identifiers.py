@@ -1,0 +1,104 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""#2106: an ``a::b`` name whose last segment the tree lacks is ``unresolved`` when no tracked C or C++ file declares
+``a`` a namespace, and keeps today's check when one does.
+
+Each test checks the ``a::b`` sentence of §8 in ``docs/repo-evaluation-contract.md``.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from dokimi.repos.l0.namespaces import declared
+from repo_eval_fixture import cli_parser
+from tests.growth_timing import GROWTH_LIMIT, growth
+
+MANIFEST = ".github/dokimi/repo.yaml"
+BASE = {
+    MANIFEST: "schema: repo_manifest.v1\nid: toy\nsource: {url: https://example.invalid/toy}\nguidance:\n"
+              "  instructions: all\n",
+    "src/toy.hpp": "namespace toy {\nvoid keep_alive();\n}\n",
+}
+FAIL = 'identifiers = "fail"\n'
+AGENTS = ("# AGENTS.md\n\n- Keep the arguments alive with `toy::keep_alive`, not with a `sycl::handler::host_task`.\n"
+          "- `std::launder` is not needed in this code.\n- A typo in a name of this tree, `toy::keep_alvie`, should fail.\n")
+NOTE = "; `{}` is no namespace the tracked C/C++ files declare, so it is likely a name of another library"
+
+
+def _scan(capsys, root: Path, files: dict[str, str]) -> tuple[int, dict[str, Any]]:
+    for rel, text in {**BASE, **files}.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text, encoding="utf-8")
+    args = cli_parser().parse_args(["repo", "scan", str(root), "--manifest", MANIFEST, "--fail-on", "fail", "--json"])
+    code = 0
+    try:
+        args.func(args)
+    except SystemExit as exc:
+        code = int(exc.code or 0)
+    return code, json.loads(capsys.readouterr().out)["data"]
+
+
+def _claims(data: dict[str, Any]) -> list[tuple[int, str, str, str]]:
+    return [(c["line"], c["claim"], c["status"], c["why"]) for c in data["claims"] if c["kind"] == "identifier"]
+
+
+def test_a_name_of_another_library_is_unresolved_and_a_typo_in_the_tree_fails(tmp_path, capsys):
+    code, data = _scan(capsys, tmp_path, {".github/dokimi/scan.toml": FAIL, "AGENTS.md": AGENTS})
+    assert _claims(data) == [
+        (3, "toy::keep_alive", "ok", "`keep_alive` found in tracked non-doc files"),
+        (3, "sycl::handler::host_task", "unresolved", "`host_task` not found in tracked non-doc files" + NOTE.format("sycl")),
+        (4, "std::launder", "unresolved", "`launder` not found in tracked non-doc files" + NOTE.format("std")),
+        (5, "toy::keep_alvie", "fail", "`keep_alvie` not found in tracked non-doc files")]
+    assert code == 1  # the typo alone
+
+
+def test_the_default_identifiers_setting_gives_the_same_unresolved(tmp_path, capsys):
+    code, data = _scan(capsys, tmp_path, {"AGENTS.md": AGENTS})
+    assert [s for _, _, s, _ in _claims(data)] == ["ok", "unresolved", "unresolved", "unresolved_identifier"]
+    assert data["scan_config"]["identifiers_demoted"] == 1 and code == 0
+
+
+def test_a_name_of_another_library_whose_last_segment_the_tree_has_stays_ok(tmp_path, capsys):
+    _, data = _scan(capsys, tmp_path, {".github/dokimi/scan.toml": FAIL, "AGENTS.md": "- Use `std::keep_alive`.\n"})
+    assert [s for _, _, s, _ in _claims(data)] == ["ok"]
+
+
+def test_an_ignore_entry_settles_a_name_of_another_library(tmp_path, capsys):
+    toml = FAIL + '[[ignore]]\nkind = "identifier"\npattern = "sycl::*"\nreason = "SYCL"\n'
+    code, data = _scan(capsys, tmp_path, {".github/dokimi/scan.toml": toml, "AGENTS.md": "- Not a `sycl::host_task`.\n"})
+    assert [(s, w.startswith("ignored by .github/dokimi/scan.toml (`sycl::*`: SYCL)")) for _, _, s, w in _claims(data)] \
+        == [("unresolved_ignored", True)]
+    assert data["scan_config"]["ignore"][0]["hits"] == 1 and code == 0
+
+
+@pytest.mark.parametrize(("path", "decl", "status"), [
+    ("src/a.cpp", "inline namespace sycl {\n}\n", "fail"),
+    ("src/a.hpp", "namespace sycl::handler {\n}\n", "fail"),
+    ("src/a.h", "namespace sycl = cl::sycl;\n", "fail"),
+    ("src/a.inl", "namespace\nsycl\n{\n}\n", "fail"),
+    ("src/a.cpp", "using namespace sycl;\n", "unresolved"),
+    ("src/a.cpp", "// namespace sycl {\n", "unresolved"),
+    ("src/a.py", "namespace sycl {\n", "unresolved"),
+], ids=["inline", "nested", "alias", "inl-split-lines", "using", "in-a-comment", "not-cxx"])
+def test_what_declares_a_namespace_of_the_tree(tmp_path, capsys, path, decl, status):
+    _, data = _scan(capsys, tmp_path, {".github/dokimi/scan.toml": FAIL, path: decl,
+                                       "AGENTS.md": "- Not a `sycl::host_task`.\n"})
+    assert [s for _, _, s, _ in _claims(data)] == [status]
+
+
+@pytest.mark.parametrize("shape", [
+    lambda k: "namespace " + "a::" * k + "a",  # a long nested name with no `{`
+    lambda k: "namespace a " * k,
+], ids=["nested-no-brace", "repeated"])
+def test_the_namespace_read_is_linear(shape: Callable[[int], str]) -> None:
+    ratio, found = growth(lambda k: partial(declared, "a.hpp", shape(k)), 375)
+    assert found == []
+    assert ratio < GROWTH_LIMIT

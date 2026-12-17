@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from ...artifacts import SCHEMA_VERSIONS
-from . import comments
+from . import comments, namespaces
 
 
 def lexical(path: str) -> str:
@@ -50,24 +50,27 @@ def _word_pattern(text: str) -> str:
 @dataclass
 class CorpusWords:
     """The words of the corpus: ``every`` one, and for each word only comments hold the ``(file, line)`` of the first
-    such comment (#1863)."""
+    such comment (#1863); and the ``namespaces`` its C and C++ code declares (#2106)."""
 
     every: set[str]
     in_comment: dict[str, tuple[str, int]]
+    namespaces: frozenset[str]
 
 
 def corpus_words(files: Iterable[tuple[str, str]]) -> CorpusWords:
     """The words of the ``(path, text)`` files for the identifier check, read a file at a time; a scan report has none.
-    A comment is read by the file's suffix (:func:`comments.split`)."""
+    A comment is read by the file's suffix (:func:`comments.split`), and declares no namespace."""
     code: set[str] = set()
     placed: dict[str, tuple[str, int]] = {}
+    spaces: set[str] = set()
     for path, text in files:
         if is_scan_report(text):
             continue
         pattern = _word_pattern(text)
         rest, notes = comments.split(path, text)
         code.update(re.findall(pattern, rest))
+        spaces.update(namespaces.declared(path, rest))
         for line, note in notes:
             for word in re.findall(pattern, note):
                 placed.setdefault(word, (path, line))
-    return CorpusWords(code | placed.keys(), {w: at for w, at in placed.items() if w not in code})
+    return CorpusWords(code | placed.keys(), {w: at for w, at in placed.items() if w not in code}, frozenset(spaces))

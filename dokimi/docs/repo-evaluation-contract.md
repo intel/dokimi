@@ -2586,6 +2586,16 @@ the repository cannot fix:
   `redundant`, never `unused_ignore`) and makes the claim `unresolved_ignored` with its reason, so an entry that
   declares a name external stays in use and the claim stays settled when the comment goes. Any other `ok_*` claim
   still skips the entries. No `fail` count or exit code changes.
+- A C++ qualified name `a::b` (`` `sycl::handler::host_task` ``) is checked by its last segment, as a bare name is
+  (#2106). When that check fails and its first segment is no namespace that the code of the tracked C and C++ files
+  (`.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hpp`, `.hh`, `.hxx`, `.cu`, `.cuh`, `.ipp`, `.tpp`, `.inl`, comments left out)
+  declares, the claim is `unresolved`, its `why` ending ``; `sycl` is no namespace the tracked C/C++ files declare, so it
+  is likely a name of another library``, under either `identifiers` setting. A declaration is `namespace a {`,
+  `inline namespace a {`, `namespace a::b {` (its first segment `a`) or an alias `namespace a = ...;`; `using namespace a;`
+  declares nothing. A name whose last segment is found stays `ok`, and one whose first segment is a namespace of the tree
+  keeps the check of a bare name (`toy::keep_alvie` fails with `identifiers = "fail"` when the tree declares
+  `namespace toy`). So a typo in the first segment (`dptcl::utils::keep`) is `unresolved`, not `fail`, and in a tree with
+  no C or C++ file every such name not found is `unresolved`. No setting settles it; an `[[ignore]]` entry does.
 - `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
   `repo_readiness.v1` report of the run a [runs baseline](runs.md#reading-a-baseline-baselinename) points to. A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate
