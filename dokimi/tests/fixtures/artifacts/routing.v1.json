@@ -1,0 +1,113 @@
+{
+  "schema_version": "routing.v1",
+  "run_id": "demo",
+  "dokimi_version": "0.1.0",
+  "artifact": "skill:/s/perf",
+  "status": "ok",
+  "n_candidates": 2,
+  "queries_self_derived": false,
+  "queries_source": null,
+  "field": {
+    "include_disabled": false,
+    "include_invalid": false,
+    "keep_copies_under": null,
+    "competitors": [
+      "tbb"
+    ],
+    "left_out": [],
+    "spec_warnings": []
+  },
+  "lexical": {
+    "method": "bm25_name_description",
+    "n_candidates": 2,
+    "n_queries_given": 1,
+    "n_queries_scored": 1,
+    "n_queries": 1,
+    "recall_at_1": 1.0,
+    "recall_at_3": null,
+    "mrr": 1.0,
+    "per_query": [
+      {
+        "query": "profile a binary with perf",
+        "rank": 1,
+        "picked": "perf"
+      }
+    ],
+    "note": "A floor, and free. Over the 33-skill study corpus BM25 put the right skill first for 0.225 of queries drawn from the skills' own headings. Template siblings share heading queries: check sibling confusion with independently written ones.",
+    "queries_self_derived": false
+  },
+  "model": {
+    "method": "model_choice_over_cards",
+    "model": "selector-m",
+    "n_candidates": 2,
+    "n_queries": 1,
+    "repeats": 1,
+    "n_calls": 1,
+    "n_abstained": 0,
+    "n_failed": 0,
+    "seed": 0,
+    "card_order": "seeded random permutation per query",
+    "selection_rate": 1.0,
+    "selection_rate_among_answered": 1.0,
+    "noise": {
+      "n_repeats": 1,
+      "mean_agreement": null,
+      "unstable_queries": null,
+      "selection_rate_by_repeat": [
+        1.0
+      ],
+      "n_queries_compared": 1,
+      "half_range": null,
+      "per_query": [
+        {
+          "query": "profile a binary with perf",
+          "modal_pick": "perf",
+          "agreement": null,
+          "picks": [
+            "perf"
+          ],
+          "n_correct": 1
+        }
+      ]
+    },
+    "per_query": [
+      {
+        "query": "profile a binary with perf",
+        "repeat": 0,
+        "picked": "perf",
+        "correct": true,
+        "picked_at": 1,
+        "gold_shown_at": 1,
+        "order": [
+          "perf",
+          "tbb"
+        ]
+      }
+    ],
+    "note": "An upper bound on harness behaviour, not a harness measurement: a harness whose own skill listing truncates or omits descriptions selects on less text than this. Only a run inside the harness settles that.",
+    "queries_self_derived": false
+  },
+  "cost": {
+    "llm_calls": 1,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_read_tokens": 0,
+    "cache_write_tokens": 0,
+    "replayed_calls": 0,
+    "usd": 0.001,
+    "by_role": [
+      {
+        "model": "selector-m",
+        "provider": "openai",
+        "role": "selector",
+        "llm_calls": 1,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "replayed_calls": 0,
+        "usd": 0.001
+      }
+    ]
+  }
+}

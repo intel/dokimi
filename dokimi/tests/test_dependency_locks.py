@@ -496,26 +496,25 @@ def _runs(job: dict) -> str:
 
 
 def test_the_release_files_never_share_a_job_with_unhashed_upgrades() -> None:
-    """Only test-newest resolves past the lock, on the release's own tree, and attach and pypi wait for it."""
+    """No release.yml job resolves past the lock: the newest releases are tested by the gate's ci.yml run, on runners
+    of their own, and the jobs that sign and upload wait for the build, which waits for the gate."""
     jobs = _release_jobs()
-    upgrading = sorted(name for name, job in jobs.items() if "--upgrade" in _runs(job))
-    assert upgrading == ["test-newest"], upgrading
-    assert "pytest" in _runs(jobs["test-newest"])
-    for publisher in ("attach", "pypi"):
-        needs = jobs[publisher]["needs"]
-        assert {"build", "test-newest"} <= set([needs] if isinstance(needs, str) else needs), (publisher, needs)
-    checkouts = [[s.get("with") for s in jobs[j]["steps"] if s.get("uses", "").startswith("actions/checkout@")]
-                 for j in ("build", "test-newest")]
-    assert checkouts[0] == checkouts[1] and len(checkouts[0]) == 1, checkouts
+    assert not [name for name, job in jobs.items() if "--upgrade" in _runs(job)]
+    assert jobs["gate"]["uses"] == "./.github/workflows/gate.yml"
+    assert "gate" in jobs["build"]["needs"] and "needs.gate.result == 'success'" in jobs["build"]["if"]
+    for publisher in ("attach", "pypi", "create-release"):
+        assert "build" in jobs[publisher]["needs"], publisher
 
 
 def test_the_release_gate_tests_what_the_weekly_latest_run_tests() -> None:
-    """The `[ragas]` extra is published, so its tests run before a release, not skip: as ci.yml's test-latest."""
-    latest = yaml.safe_load((ROOT.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]["test-latest"]
-    steps = [{k: s.get(k) for k in ("run", "env")} for s in latest["steps"] if "run" in s]
-    gate = [{k: s.get(k) for k in ("run", "env")} for s in _release_jobs()["test-newest"]["steps"] if "run" in s]
-    assert gate == steps and "[ragas]" in _runs(latest), (gate, steps)
-    assert any((s["env"] or {}).get("DOKIMI_REQUIRE_RAGAS") == "1" for s in gate), gate
+    """The `[ragas]` extra is published, so its tests run before a release, not skip: ci.yml's test-latest runs in
+    the gate, which calls ci.yml in release mode."""
+    ci = yaml.safe_load((ROOT.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    latest = ci["jobs"]["test-latest"]
+    assert "inputs.release" in latest["if"] and "[ragas]" in _runs(latest)
+    assert any((s.get("env") or {}).get("DOKIMI_REQUIRE_RAGAS") == "1" for s in latest["steps"])
+    gate = yaml.safe_load((ROOT.parent / ".github/workflows/gate.yml").read_text(encoding="utf-8"))
+    assert gate["jobs"]["ci"]["uses"] == "./.github/workflows/ci.yml" and gate["jobs"]["ci"]["with"]["release"] is True
 
 
 def test_a_replacement_update_is_exempt_from_the_release_age_wait() -> None:
