@@ -39,7 +39,7 @@ A file saved before the schema has neither key.
 | `baseline.selection_rate` | The model picks the gold card in this share of calls, with the full description |
 | `sentences[i].baseline_rate`, `ablated_rate` | Mean per-query selection rates over queries with a reply in both arms |
 | `sentences[i].delta` | Mean paired change in selection rate. A negative value means removing sentence `i` lowers selection |
-| `sentences[i].ci_low`, `ci_high` | 95% Student-t interval of the per-query deltas, clipped to [-1, 1]. Without SciPy, a paired percentile bootstrap over the queries (2,000 resamples, `--seed` default 0) |
+| `sentences[i].ci_low`, `ci_high` | 95% Student-t interval of the per-query deltas, clipped to [-1, 1]. Without SciPy, a paired percentile bootstrap over the queries (2,000 resamples, `--seed` default 0). The result's `ci.method` names the one the run used |
 | `sentences[i].significant` | The interval excludes 0 |
 | `queries_worse`, `queries_better` | Queries whose own hit rate fell or rose: one query moving, or many |
 | `largest` | Up to three sentences with the largest non-zero `|delta|` |
@@ -50,7 +50,8 @@ paired. When every query moves by the same amount, the interval has zero width a
 (eight queries that all go from always to never picking the skill give `[-1.0, -1.0]`), which
 is no 95% range of the delta. With 20 shared queries, changing one query from
 always picking the skill to never picking it moves `delta` by −0.05. A `delta` on fewer than
-five shared queries is never marked significant. The competitors, the card order (seeded, one
+five shared queries is never marked significant, and neither is a zero-width interval on fewer
+than six (five queries that all move alike give an exact sign-test p of 2/2^5 = 0.0625). The competitors, the card order (seeded, one
 permutation per query) and the queries are identical across arms, so only the gold card's text
 differs.
 

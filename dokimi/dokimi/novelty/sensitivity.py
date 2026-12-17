@@ -21,6 +21,7 @@ import re
 from dataclasses import dataclass
 from statistics import fmean
 
+from dokimi.eval import stats
 from dokimi.eval.stats import mean_ci
 from dokimi.novelty.noise import partial_record
 from dokimi.novelty.routing import Candidate, model_routing
@@ -31,6 +32,8 @@ CONFIDENCE = 0.95
 #: Fewer shared queries than this and the interval is not read as significant: a few queries
 #: that move alike give a narrow interval that the queries cannot back.
 MIN_QUERIES_SIGNIFICANT = 5
+#: A zero-width interval means every query moved alike, which is a sign test: it rejects at 5% from 6 queries (p = 2/2**6), not at 5 (p = 2/2**5 = 0.0625).
+MIN_QUERIES_ZERO_WIDTH = 6
 SEED = 0
 
 _SENTENCE_END = re.compile(r"""(?P<punctuation>[.!?])["'’”]*(?P<space> )(?=\S)""")
@@ -116,7 +119,8 @@ def paired_delta(baseline_rows: list[dict], ablated_rows: list[dict], *, seed: i
     (:func:`dokimi.eval.stats.mean_ci`), clipped to [-1, 1]; without SciPy it is a percentile
     bootstrap of :data:`RESAMPLES` resamples from ``seed``. Queries that all move by the same
     amount give a zero-width interval at that amount. ``significant`` is that the interval
-    excludes 0, on :data:`MIN_QUERIES_SIGNIFICANT` or more queries.
+    excludes 0, on :data:`MIN_QUERIES_SIGNIFICANT` or more queries, or on
+    :data:`MIN_QUERIES_ZERO_WIDTH` or more when the interval has zero width.
     ``queries_worse`` and ``queries_better`` count the queries whose own hit rate fell or rose.
     """
     base, arm = _query_rates(baseline_rows), _query_rates(ablated_rows)
@@ -130,6 +134,7 @@ def paired_delta(baseline_rows: list[dict], ablated_rows: list[dict], *, seed: i
     per_query = [arm[q] - base[q] for q in shared]
     ci = mean_ci(per_query, confidence=CONFIDENCE, seed=seed, bounds=(-1.0, 1.0), n_resamples=RESAMPLES)
     low, high = ci["lo"], ci["hi"]
+    floor = MIN_QUERIES_ZERO_WIDTH if low == high else MIN_QUERIES_SIGNIFICANT
     return {
         "n_queries": len(shared),
         "n_queries_dropped": dropped,
@@ -138,10 +143,17 @@ def paired_delta(baseline_rows: list[dict], ablated_rows: list[dict], *, seed: i
         "delta": round(fmean(per_query), 4),
         "ci_low": low,
         "ci_high": high,
-        "significant": len(shared) >= MIN_QUERIES_SIGNIFICANT and (low > 0 or high < 0),
+        "significant": len(shared) >= floor and (low > 0 or high < 0),
         "queries_worse": sum(d < 0 for d in per_query),
         "queries_better": sum(d > 0 for d in per_query),
     }
+
+
+def _interval_method() -> str:
+    """The interval this run computes: the t interval with SciPy, the seeded bootstrap without."""
+    if stats.HAS_SCIPY:
+        return "Student-t interval of the per-query deltas, clipped to [-1, 1]"
+    return f"percentile bootstrap over queries, {RESAMPLES} resamples, clipped to [-1, 1]"
 
 
 def run_sensitivity(gold: Candidate, competitors: list[Candidate], queries: list[str], *,
@@ -170,8 +182,7 @@ def run_sensitivity(gold: Candidate, competitors: list[Candidate], queries: list
         "baseline": {k: base[k] for k in ("selection_rate", "selection_rate_among_answered",
                                           "n_calls", "n_abstained", "n_failed")},
         "baseline_card": plan[0][1][0].card,
-        "ci": {"level": CONFIDENCE, "method": ("Student-t interval of the per-query deltas, clipped to [-1, 1]; "
-                                               f"without SciPy a percentile bootstrap over queries, {RESAMPLES} resamples")},
+        "ci": {"level": CONFIDENCE, "method": _interval_method()},
         "sentences": [],
         "largest": [],
         "note": (

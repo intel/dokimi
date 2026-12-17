@@ -289,6 +289,28 @@ def test_eight_queries_that_all_move_alike_give_a_zero_width_interval(arm_correc
     assert (result["ci_low"], result["ci_high"], result["significant"]) == expected
 
 
+@pytest.mark.parametrize("queries,significant", [(5, False), (6, True)])
+def test_a_zero_width_interval_is_significant_only_where_a_sign_test_rejects(queries, significant):
+    # docs/skill-sensitivity.md: five queries that all move alike give an exact sign-test p of 0.0625 (#2115 review)
+    base = [_row(f"q{i}", correct=True) for i in range(queries)]
+    arm = [_row(f"q{i}", correct=False) for i in range(queries)]
+    result = paired_delta(base, arm)
+    assert (result["ci_low"], result["ci_high"], result["significant"]) == (-1.0, -1.0, significant)
+
+
+@pytest.mark.parametrize("has_scipy,method", [
+    (True, "Student-t interval of the per-query deltas, clipped to [-1, 1]"),
+    (False, "percentile bootstrap over queries, 2000 resamples, clipped to [-1, 1]"),
+])
+def test_the_result_names_the_interval_the_run_used(monkeypatch, has_scipy, method):
+    # docs/skill-sensitivity.md: `ci.method` names the interval the run used (#2115 review)
+    from dokimi.eval import stats
+
+    monkeypatch.setattr(stats, "HAS_SCIPY", has_scipy)
+    result = run_sensitivity(GOLD, RIVALS, QUERIES, client=_client(), seed=0, repeats=1)
+    assert result["ci"]["method"] == method
+
+
 def _no_effect_rows(seed, queries, repeats):
     """Each query's rate uniform on 0.3-0.7, the ablated arm's that plus uniform(-0.1, 0.1): no effect on average."""
     rng = random.Random(seed)
@@ -315,8 +337,8 @@ def test_a_sentence_with_no_effect_is_held_at_95_percent_and_significant_at_5():
 # --- the run, with a mocked selector -----------------------------------------------------------
 
 def test_the_key_sentence_is_the_largest_effect_and_the_others_are_not():
-    five = QUERIES + ["profiling a slow binary", "tune a slow query"]  # significance needs five queries
-    result = run_sensitivity(GOLD, RIVALS, five, client=_client(), seed=0, repeats=1)
+    six = QUERIES + ["profiling a slow binary", "tune a slow query", "why is my pipeline stuck"]  # all six move alike: significance needs six
+    result = run_sensitivity(GOLD, RIVALS, six, client=_client(), seed=0, repeats=1)
     assert result["baseline"]["selection_rate"] == 1.0
     by_index = {s["index"]: s for s in result["sentences"]}
     assert by_index[KEY_SENTENCE]["delta"] == -1.0
