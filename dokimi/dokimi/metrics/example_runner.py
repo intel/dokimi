@@ -109,15 +109,15 @@ def extract_examples(markdown: str) -> list[tuple[str, str]]:
 
     Supports optional metadata after the language tag (e.g.
     ```python title="x.py"```). Normalizes language tags to lowercase.
-    The blocks are those of CommonMark (:func:`dokimi.markdown_blocks.read`), in
-    block quotes and list items too, and the code is the content CommonMark gives
+    The blocks are those of CommonMark (:func:`dokimi.markdown_blocks.read_fences`), in
+    block quotes, list items and mkdocs admonitions and tabs too, and the code is the content CommonMark gives
     each one (container markers and up to the opening fence's indentation
     removed). A fence that is never closed runs to the end of its container. A
     fence without a language tag yields no example.
     Returns a list of (language, code) tuples.
     """
     examples: list[tuple[str, str]] = []
-    for fence in markdown_blocks.read(markdown).fences:
+    for fence in markdown_blocks.read_fences(markdown):
         lang = re.match(r"\w+", fence.info)
         if lang:
             examples.append((lang.group().lower(), fence.content.strip()))

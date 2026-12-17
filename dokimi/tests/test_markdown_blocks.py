@@ -8,7 +8,7 @@ file of the repository; these tests pin the fields its readers use.
 
 from __future__ import annotations
 
-from dokimi.markdown_blocks import Fence, Heading, lines, read
+from dokimi.markdown_blocks import Fence, Heading, fenced_lines, lines, read, read_fences
 
 
 def test_a_closed_fence_gives_its_info_string_lines_and_content() -> None:
@@ -17,7 +17,8 @@ def test_a_closed_fence_gives_its_info_string_lines_and_content() -> None:
     assert blocks.fences == (Fence(2, 7, "python title=x.py", "x = 1\n\ny = 2\n", True),)
     assert blocks.fences[0].lines == range(2, 7)
     assert blocks.fences[0].body == range(3, 6)
-    assert blocks.fenced() == {2, 3, 4, 5, 6}
+    assert fenced_lines(blocks.fences) == {2, 3, 4, 5, 6}
+    assert blocks.fences[0].content_lines == ["x = 1", "", "y = 2"]
 
 
 def test_a_fence_no_closing_line_ends_is_open_and_its_body_runs_to_its_last_line() -> None:
@@ -67,3 +68,46 @@ def test_lines_ends_a_line_where_read_counts_one() -> None:
     """The contract of read: its indices are into lines(text), which ends a line at CRLF, CR and LF only, not at
     the other ends str.splitlines takes (test_lines_are_counted_at_every_line_end pins read's side)."""
     assert lines("a\rb\x0cc\u2028d\r\n```\nx\x85y\n```\n") == ["a", "b\x0cc\u2028d", "```", "x\x85y", "```", ""]
+
+
+def test_content_lines_split_where_lines_does_and_drop_the_empty_rest() -> None:
+    (fence,) = read("```\nx = 1\u2028y = 2\x0cz\n\n```\n").fences
+    assert fence.content_lines == ["x = 1\u2028y = 2\x0cz", ""]
+    (empty,) = read("```\n```\n").fences
+    assert empty.content_lines == []
+
+
+def test_a_fence_in_an_admonition_or_tab_body_is_read_with_its_indentation_removed() -> None:
+    """mkdocs-material bodies are indented four columns: with a blank line after the header or none, and nested."""
+    blank = read_fences('text\n\n!!! example\n\n    ```python\n    print(1)\n    ```\n\nafter\n')
+    assert [(f.start, f.end, f.info, f.content, f.closed) for f in blank] == [(4, 7, "python", "print(1)\n", True)]
+    (tight,) = read_fences('=== "Python"\n    ```python\n    x = 1\n    ```\n')
+    assert (tight.start, tight.end, tight.content) == (1, 4, "x = 1\n")
+    (nested,) = read_fences("??? note\n\n    !!! tip\n        ~~~sh\n        ls\n        ~~~\n")
+    assert (nested.start, nested.end, nested.info, nested.content) == (3, 6, "sh", "ls\n")
+    (tabbed,) = read_fences("!!! note\n\t```sh\n\tls\n\t```\n")
+    assert (tabbed.start, tabbed.content) == (1, "ls\n")
+    (open_,) = read_fences("!!! note\n    ```sh\n    ls\n\n\nafter\n")
+    assert (open_.start, open_.end, open_.closed) == (1, 3, False)
+    assert [(f.start, f.end) for f in read_fences("!!! note\n```sh\nls\n```\n")] == [(1, 4)]
+
+
+def test_an_indented_fence_that_no_admonition_opens_stays_indented_code() -> None:
+    """The header must start a block outside code, and the body ends at the first line indented less."""
+    assert read_fences("    ```python\n    x = 1\n    ```\n") == ()
+    assert read_fences("text\n!!! note\n    ```sh\n    ls\n    ```\n") == ()
+    in_code = read_fences("```\n\n!!! note\n    ```sh\n    ls\n    ```\n```\n")
+    assert [(f.start, f.end) for f in in_code] == [(0, 7)]
+    after = read_fences("!!! note\n    text\n\n```sh\nls\n```\n")
+    assert [(f.start, f.content) for f in after] == [(3, "ls\n")]
+
+
+def test_a_fence_in_an_html_block_is_read_only_when_asked() -> None:
+    """CommonMark takes a fence after <details> with no blank line as HTML; html=True reads it as a fence."""
+    text = "Fix.\n<details><summary>patch</summary>\n```diff\n+new line here\n```\n</details>\n"
+    assert read_fences(text) == ()
+    (fence,) = read_fences(text, html=True)
+    assert (fence.start, fence.end, fence.info, fence.content, fence.closed) == (2, 5, "diff", "+new line here\n", True)
+    two = read_fences("<div>\n```a\nx\n```\n~~~b\ny\n</div>\n", html=True)
+    assert [(f.start, f.end, f.info, f.closed) for f in two] == [(1, 4, "a", True), (4, 7, "b", False)]
+    assert read_fences("<div>\n    ```a\nx\n```\n</div>\n", html=True)[0].start == 3

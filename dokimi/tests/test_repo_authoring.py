@@ -216,6 +216,25 @@ def test_the_prompt_reads_a_quoted_block_as_commonmark_does_in_a_list_item_and_b
     assert prompt.dropped["code_blocks"] == 0 and "    ```\nmore prose" in prompt.text
 
 
+def test_a_diff_fence_in_an_html_block_or_an_admonition_is_cut_too():
+    """A fence after <details> with no blank line is one HTML block to CommonMark; the cut must still find it."""
+    html = "Fix.\n<details><summary>patch</summary>\n```diff\ndiff --git a/x b/x\n+new line here\n```\n</details>\n"
+    prompt = authoring_prompt.build("T", html, names=[], changed_lines=set(), number=9, commits=[])
+    assert prompt.dropped["code_blocks"] == 1 and "new line here" not in prompt.text
+    assert prompt.text.split("\n\n")[1].startswith("Fix.\n<details>")
+    admonition = "Fix.\n\n!!! example\n\n    ```python\n    return a * b\n    ```\n\nDone."
+    prompt = authoring_prompt.build("T", admonition, names=[], changed_lines={"return a * b"}, number=9, commits=[])
+    assert prompt.dropped["code_blocks"] == 1 and "return a * b" not in prompt.text and "Done." in prompt.text
+
+
+def test_a_quoted_line_ending_in_a_form_feed_or_line_separator_still_matches_the_change():
+    """The lines of a block are those of markdown_blocks: a \\f or \\u2028 inside one ends none."""
+    body = "```\nx = 1\u2028y = 2 long enough\nz = 3\x0cw = 4 long enough\n```\n\nKeep."
+    changed = {"x = 1\u2028y = 2 long enough", "z = 3\x0cw = 4 long enough"}
+    prompt = authoring_prompt.build("T", body, names=[], changed_lines=changed, number=9, commits=[])
+    assert prompt.dropped["code_blocks"] == 1 and "long enough" not in prompt.text
+
+
 def test_a_lone_carriage_return_before_a_quoting_block_ends_a_line_for_the_cut_too():
     """#1672: the body is split where markdown_blocks counts its lines, so the cut lines are the block's."""
     body = "intro\rmore\n\n```python\nreturn a * b\n```\n\nKeep this line."

@@ -193,7 +193,7 @@ def check_blocks(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
     blocks = markdown_blocks.read(text)
     lines = text.split("\n")
     body = {k for f in blocks.fences for k in f.body}
-    code = blocks.fenced() | {k for r in blocks.indented for k in r}
+    code = markdown_blocks.fenced_lines(blocks.fences) | {k for r in blocks.indented for k in r}
     heads = {k for h in blocks.headings for k in range(h.start, h.end)}
     comment = set().union(*(_code_lines(lines, r) for r in blocks.comments))
     titled = {h.start: (h.level, h.text) for h in blocks.headings}

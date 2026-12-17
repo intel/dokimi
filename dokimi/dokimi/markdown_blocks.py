@@ -14,7 +14,8 @@ cuts it first. tests/test_markdown_reference.py compares it with its own reading
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 
 from markdown_it import MarkdownIt
 
@@ -22,6 +23,7 @@ from markdown_it import MarkdownIt
 # mutation-ok[drop-element]: a core rule left on costs time only, the block tokens are the same
 _PARSER = MarkdownIt("commonmark").disable(["inline", "text_join"])
 _LINE_END = re.compile(r"\r\n|\r|\n")
+_ADMONITION = re.compile(r" {0,3}(?:!!!|\?\?\?\+?|===)[ \t]")
 
 
 def lines(text: str) -> list[str]:
@@ -52,6 +54,12 @@ class Fence:
         """The lines between the opening line and the closing line (or the end of the block)."""
         return range(self.start + 1, self.end - self.closed)
 
+    @property
+    def content_lines(self) -> list[str]:
+        """The lines of ``content`` as :func:`lines` counts them, without the empty one after a final line end."""
+        found = lines(self.content)
+        return found[:-1] if found[-1] == "" else found
+
 
 @dataclass(frozen=True)  # mutation-ok[flip-bool]: frozen only refuses an assignment no caller makes
 class Heading:
@@ -71,10 +79,7 @@ class Blocks:
     indented: tuple[range, ...]
     headings: tuple[Heading, ...]
     comments: tuple[range, ...]
-
-    def fenced(self) -> set[int]:
-        """The lines of every fenced block, opening and closing lines included."""
-        return {k for fence in self.fences for k in fence.lines}
+    html: tuple[range, ...]
 
 
 def _content_lines(content: str) -> int:
@@ -88,6 +93,7 @@ def read(text: str) -> Blocks:
     indented: list[range] = []
     headings: list[Heading] = []
     comments: list[range] = []
+    html: list[range] = []
     tokens = _PARSER.parse(text)
     for i, tok in enumerate(tokens):
         if tok.map is None:
@@ -101,6 +107,63 @@ def read(text: str) -> Blocks:
             indented.append(range(lo, hi))
         elif tok.type == "heading_open":
             headings.append(Heading(lo, hi, int(tok.tag[1:]), tokens[i + 1].content.strip()))
-        elif tok.type == "html_block" and tok.content.lstrip().startswith("<!--"):
-            comments.append(range(lo, hi))
-    return Blocks(tuple(fences), tuple(indented), tuple(headings), tuple(comments))
+        elif tok.type == "html_block":
+            html.append(range(lo, hi))
+            if tok.content.lstrip().startswith("<!--"):
+                comments.append(range(lo, hi))
+    return Blocks(tuple(fences), tuple(indented), tuple(headings), tuple(comments), tuple(html))
+
+
+def fenced_lines(fences: Iterable[Fence]) -> set[int]:
+    """The lines of every block of ``fences``, opening and closing lines included."""
+    return {k for fence in fences for k in fence.lines}
+
+
+def _shifted(fence: Fence, by: int) -> Fence:
+    return replace(fence, start=fence.start + by, end=fence.end + by)
+
+
+def _admonition_body(src: list[str], at: int) -> range:
+    """The lines after the admonition or tab header at ``at``: blank or indented at least four columns."""
+    end = at + 1
+    while end < len(src) and (not src[end].strip() or src[end].startswith(("    ", "\t"))):
+        end += 1
+    while not src[end - 1].strip():  # the header line at ``at`` is not blank, so this stops there
+        end -= 1
+    return range(at + 1, end)
+
+
+def _dedented(line: str) -> str:
+    return line[1:] if line.startswith("\t") else line[4:] if line.startswith("    ") else line.lstrip()
+
+
+def _html_fences(src: list[str], span: range) -> list[Fence]:
+    found: list[Fence] = []
+    k = span.start
+    while k < span.stop:
+        opened = read("\n".join(src[k:span.stop])).fences[:1] if src[k].lstrip(" ").startswith(("```", "~~~")) else ()
+        found += (_shifted(f, k) for f in opened)
+        k += opened[0].end if opened else 1
+    return found
+
+
+def _read_fences(src: list[str], html: bool) -> list[Fence]:
+    blocks = read("\n".join(src))
+    found = list(blocks.fences)
+    taken = fenced_lines(found).union(*blocks.indented, *blocks.html)
+    for k, line in enumerate(src):
+        if _ADMONITION.match(line) and k not in taken and (k == 0 or not src[k - 1].strip()):
+            body = _admonition_body(src, k)
+            found += (_shifted(f, body.start) for f in _read_fences([_dedented(src[j]) for j in body], html))
+    if html:
+        for span in blocks.html:
+            found += _html_fences(src, span)
+    return sorted(found, key=lambda f: f.start)
+
+
+def read_fences(text: str, *, html: bool = False) -> tuple[Fence, ...]:
+    """The fenced blocks of :func:`read`, and those in the body of a mkdocs-material admonition (``!!!``, ``???``)
+    or content tab (``===``): its lines indented four columns, read with the indentation removed, as the
+    docs build reads them. With ``html``, also the fences inside an HTML block (``<details>`` followed by a
+    fence with no blank line), which CommonMark takes as HTML. Line numbers are those of ``lines(text)``."""
+    return tuple(_read_fences(lines(text), html))

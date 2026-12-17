@@ -76,5 +76,12 @@ def test_fences_are_read_as_commonmark_does_in_a_quote_and_after_four_spaces():
     assert coverage.fenced_lines(["```", "x", "    ```", "y"]) == ([True, True, True, True], 0)
 
 
+def test_a_fence_in_an_admonition_or_tab_is_a_block_and_its_hashes_are_code():
+    """mkdocs-material bodies are indented four columns; their fences count, the rest of the indented text is not code."""
+    assert coverage._count_headings_and_blocks("!!! example\n\n    ```python\n    # note\n    ```\n") == (0, 1)
+    assert coverage.fenced_lines(['=== "Python"', "    ```py", "    x", "    ```", "after"]) == (
+        [False, True, True, True, False], 1)
+
+
 def test_a_hash_run_is_a_heading_only_before_whitespace_or_the_end():
     assert coverage._count_headings_and_blocks("#hashtag\n#\n# Title\n") == (2, 0)

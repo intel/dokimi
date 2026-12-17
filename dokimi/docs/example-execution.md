@@ -11,7 +11,11 @@ SPDX-License-Identifier: Apache-2.0
 
 The static benchmark can execute fenced code blocks found in documentation to
 measure whether examples actually run. The blocks are those CommonMark reads,
-in block quotes and list items too; a block's language is the first word of its
+in block quotes and list items too, and in the body of a mkdocs-material
+admonition (`!!!`, `???`) or content tab (`===`), whose lines are indented four
+columns; a run indented four columns anywhere else is indented code and no
+example. A fence inside an HTML block (`<details>` followed by a fence with no
+blank line) is no example. A block's language is the first word of its
 info string. Executing arbitrary code from docs is
 dangerous, so execution is governed by an explicit **execution policy** in the
 spec.

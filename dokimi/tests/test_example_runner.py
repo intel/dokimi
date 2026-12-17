@@ -55,6 +55,13 @@ def test_extract_examples_reads_a_fence_as_commonmark_does_in_a_container_and_af
     assert extract_examples("    ```python\n    x = 1\n    ```\n") == []
 
 
+def test_extract_examples_finds_a_fence_in_an_admonition_or_a_content_tab():
+    """mkdocs-material bodies are indented four columns, with a blank line after the header or none."""
+    assert extract_examples("!!! example\n\n    ```python\n    print(1)\n    ```\n") == [("python", "print(1)")]
+    doc = '=== "Python"\n    ```python\n    x = 1\n    ```\n\n=== "Shell"\n    ```sh\n    ls\n    ```\n'
+    assert extract_examples(doc) == [("python", "x = 1"), ("sh", "ls")]
+
+
 def test_extract_examples_tilde_fence():
     md = "~~~python\nprint(1)\n~~~\n"
     assert extract_examples(md) == [("python", "print(1)")]

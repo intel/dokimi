@@ -1348,7 +1348,8 @@ change; its tests are hidden and run after the agent finishes); `--prompt-file` 
 instruction, not the PR's text. From the description the command removes, counting each kind
 in `prompt_dropped`:
 
-- `code_blocks`: a fenced block, as CommonMark reads it (in a block quote or a list item too),
+- `code_blocks`: a fenced block, as CommonMark reads it (in a block quote, a list item, an HTML block such as `<details>`, or an
+  admonition or content tab body too),
   whose info string is `diff` or `patch`, that holds a diff line
   (`diff --git`, `@@ -`, `+++ `, `--- a/`), or half or more of whose lines of 4 or more
   characters are lines the PR's diff adds or removes;

@@ -71,11 +71,12 @@ def build(title: str, body: str, *, names: list[str], changed_lines: set[str], n
 
 
 def _without_quoted_blocks(lines: list[str], changed: set[str], dropped: dict[str, int]) -> list[str]:
-    """``lines`` (:func:`dokimi.markdown_blocks.lines` of the body) without the fenced blocks (CommonMark's) that are
-    a diff or quote the change; an unclosed fence runs to the end of its container."""
+    """``lines`` (:func:`dokimi.markdown_blocks.lines` of the body) without the fenced blocks (CommonMark's, and
+    those in an HTML block or an admonition body) that are a diff or quote the change; an unclosed fence runs to the
+    end of its container."""
     cut: set[int] = set()
-    for fence in markdown_blocks.read("\n".join(lines)).fences:
-        if _quotes(fence.info.lower(), fence.content.splitlines(), changed):
+    for fence in markdown_blocks.read_fences("\n".join(lines), html=True):
+        if _quotes(fence.info.lower(), fence.content_lines, changed):
             dropped["code_blocks"] += 1
             cut.update(fence.lines)
     return [line for k, line in enumerate(lines) if k not in cut]
