@@ -48,8 +48,18 @@ def _unittest_script(text: str) -> bool:
     return False
 
 
+_PYTHON = re.compile(r"python(?:3(?:\.\d+)?)?")
+
+
+def _pytest_command(words: list[str]) -> bool:
+    """``pytest`` or ``python -m pytest`` as the command's own words (``pytest-cov`` and ``pip install pytest`` are not)."""
+    if words and _PYTHON.fullmatch(words[0]):
+        words = words[2:] if words[1:2] == ["-m"] else []
+    return words[:1] == ["pytest"]
+
+
 def _python_test(scan: Scan, words: list[str], uv_run: bool, directory: str) -> bool:
-    if words and re.fullmatch(r"python(?:3(?:\.\d+)?)?", words[0]):
+    if words and _PYTHON.fullmatch(words[0]):
         if words[1:3] == ["-m", "unittest"]:
             return True
         words = words[1:]
@@ -109,6 +119,8 @@ def _runner(scan: Scan, command: str, directory: str) -> tuple[str, str] | None:
         words = command_words
     if words[:2] == ["node", "--test"]:
         return "node", "node --test"
+    if _pytest_command(words):
+        return "python", "pytest"
     return ("python", "unittest") if _python_test(scan, words, uv_run, directory) else None
 
 

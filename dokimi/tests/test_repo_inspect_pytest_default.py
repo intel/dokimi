@@ -111,3 +111,51 @@ def test_inspect_and_scan_share_the_default_collection_rule(tmp_path, files):
     _repo(tmp_path, {"pyproject.toml": _PROJECT, **files})
     pytest_check = [c for c in _tests(inspect_repo(WorkTree(tmp_path))) if c[1] == "pytest"]
     assert bool(pytest_check) is has_test_file(Scan(WorkTree(tmp_path), frozenset()))
+
+
+_WORKFLOW = ".github/workflows/ci.yml"
+
+
+def _workflow(*runs, directory=None):
+    extra = f"        working-directory: {directory}\n" if directory else ""
+    return "jobs:\n  t:\n    steps:\n" + "".join(f"      - run: {run}\n{extra}" for run in runs)
+
+
+@pytest.mark.parametrize("files", [{"pkg/tests/test_one.py": _TEST}, {"pkg/tests/helpers.py": "x = 1\n"}],
+                         ids=["default-collected-file", "no-default-collected-file"])
+def test_a_pytest_run_step_declares_pytest_for_its_root_with_the_workflow_as_evidence(tmp_path, files):
+    _repo(tmp_path, {"pyproject.toml": _PROJECT, _WORKFLOW: _workflow("python -m pytest -v pkg/tests"), **files})
+    payload = inspect_repo(WorkTree(tmp_path))
+    assert _tests(payload) == [("python", "pytest", ".", _WORKFLOW, "declared")]
+    assert "checks.test.runner-unknown" not in _rules(payload)
+
+
+def test_a_pytest_step_below_a_project_root_is_that_roots_check(tmp_path):
+    _repo(tmp_path, {"pkg/pyproject.toml": _PROJECT, "pkg/tests/helpers.py": "x = 1\n",
+                     _WORKFLOW: _workflow("pytest -q", directory="pkg/tests")})
+    assert _tests(inspect_repo(WorkTree(tmp_path))) == [("python", "pytest", "pkg", _WORKFLOW, "declared")]
+
+
+@pytest.mark.parametrize("command", [
+    "pytest", "pytest -q tests", "python -m pytest", "python3 -m pytest -v", "python3.12 -m pytest", "uv run pytest",
+    "uv run python -m pytest", "uv run --frozen --with x pytest -q", "uv run -m pytest", 'pytest "tests/a.py"',
+])
+def test_a_one_line_pytest_command_is_the_pytest_runner(tmp_path, command):
+    from dokimi.repos.environment import workflow_tests
+
+    scan = Scan(WorkTree(tmp_path), frozenset())
+    assert workflow_tests._runner(scan, command, ".") == ("python", "pytest")
+
+
+@pytest.mark.parametrize("command", [
+    "pytest --version", "pytest --help", "python -m pytest -h", "pip install pytest", "pytest-cov tests",
+    "python -m pytest-cov", "python -m pytestx", "mypy pytest", "python pytest", "echo pytest", "python -m pip install pytest",
+    "uv run --directory x pytest", "uv run --project=x pytest", "uv run --script pytest", "uv run pip install pytest",
+    "uv run", "pytest\nrm -rf x", "cd x && pytest", "pytest && echo done", "python2 -m pytest", "xpython -m pytest",
+    "pytest $ARGS", "python -c pytest", "python tests.py pytest",
+])
+def test_a_command_that_is_not_the_pytest_runner_declares_nothing(tmp_path, command):
+    from dokimi.repos.environment import workflow_tests
+
+    scan = Scan(WorkTree(tmp_path), frozenset())
+    assert workflow_tests._runner(scan, command, ".") is None

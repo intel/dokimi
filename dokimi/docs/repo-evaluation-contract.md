@@ -2619,9 +2619,11 @@ The report keeps observations apart from findings:
   verify the configuration, compiler installation or outcome.
   For each project root with no test check of its own, inspection also checks
   literal GitHub Actions `run` steps for `node --test`, `python -m unittest`,
-  or a Python script that calls `unittest.main()` in its main guard. A
+  `pytest` or `python -m pytest` (the word is exactly `pytest`: `pytest-cov`
+  and `pip install pytest` declare nothing), or a Python script that calls
+  `unittest.main()` in its main guard. A
   workflow can declare these directly or through `uv run`, with or without
-  `uv run` options before the command (`uv run --frozen --with x python -m unittest`;
+  `uv run` options before the command (`uv run --frozen --with x python -m unittest`, `uv run pytest`;
   `--directory`, `--project` and `--script` leave it unread; `uv run -m x` is
   `python -m x`). Shell quotes are read; a step whose `working-directory` has a
   `..` segment is not. A step's check belongs to the project root that holds its
