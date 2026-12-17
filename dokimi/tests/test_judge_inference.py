@@ -47,6 +47,18 @@ def test_a_bedrock_run_keeps_a_bare_extractor_on_bedrock(extract_model):
     assert extractor_provider(args, "amazon-bedrock") == "amazon-bedrock"
 
 
+@pytest.mark.parametrize(("model", "provider"), [
+    ("opus", "claude-cli"),
+    ("gpt-4o", "codex-cli"),
+    ("gpt-4o", "copilot-cli"),
+    ("gpt-4o", "openrouter"),
+    ("claude-haiku-5-5", "google-vertex"),
+])
+def test_a_bare_extractor_keeps_the_cli_or_gateway(model, provider):
+    args = argparse.Namespace(extract_model=model, extract_provider=None)
+    assert extractor_provider(args, provider) == provider
+
+
 def test_an_explicit_extractor_provider_wins():
     args = argparse.Namespace(extract_model="claude-haiku-5-5", extract_provider="openrouter")
     assert extractor_provider(args, "openai") == "openrouter"

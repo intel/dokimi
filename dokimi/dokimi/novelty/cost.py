@@ -56,12 +56,11 @@ def add_panel_usd(args: argparse.Namespace, usd, by_role, n_tokens, tier, contex
 
 def extractor_provider(args: argparse.Namespace, fallback: str) -> str:
     """The provider of the extractor: ``--extract-provider``; else a bare ``--extract-model`` name's own vendor
-    (``claude-*`` is anthropic, ``gpt-*`` openai, on any direct provider); else *fallback*."""
+    (when *fallback* is Anthropic or OpenAI); else *fallback*."""
     if args.extract_provider:
         return args.extract_provider
     vendor = vendor_of(args.extract_model) if args.extract_model else UNKNOWN_VENDOR
-    # Bedrock serves both families under one provider (BEDROCK_MODEL_IDS), so a Bedrock run stays on Bedrock.
-    if vendor in ("anthropic", "openai") and fallback != "amazon-bedrock":
+    if vendor in ("anthropic", "openai") and fallback in ("anthropic", "openai"):
         return vendor
     return fallback
 
