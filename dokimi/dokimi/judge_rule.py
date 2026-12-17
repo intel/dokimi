@@ -39,7 +39,7 @@ def answerers_family(answerer: str | None, model: str) -> bool:
 
 
 def _claude_cli_judge(answerer: str | None, provider: str) -> tuple[str, str]:
-    # The first alias not of the answerer's family. The model is compared, not a bare name:
+    # The first alias for a different Claude model. The model is compared, not a bare name:
     # ``myorg/sonnet`` is not the CLI's sonnet.
     for alias in _CLI_ALIASES:
         if answerer is None or not same_model(answerer, alias):
@@ -89,7 +89,7 @@ def default_judge(answerer: str | None, provider: str | None = None,
     there is taken: its own provider, or Bedrock for a name in ``BEDROCK_MODEL_IDS``. Pairing
     the provider with a model of another provider would send e.g. ``bedrock/gpt-6.1-sol``, so
     with no such default this raises instead. On ``claude-cli`` the judge is the first Claude
-    alias (``opus``, ``sonnet``, ``haiku``) of another family than the answerer. A ``claude-cli``
+    alias (``opus``, ``sonnet``, ``haiku``) for a different Claude model. A ``claude-cli``
     ``answerer_provider`` with no ``provider`` judges on the same CLI; the other CLIs keep the API default.
     ``answerer`` ``None``
     (a command with no answerer) excludes nothing.

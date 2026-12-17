@@ -5,10 +5,8 @@
   retention adjudicator, RAGAS and `eval score panel`) from `anthropic/claude-sonnet-5-5` to `openai/gpt-6.2-sol`.
   Sonnet was too expensive as a default judge. The generator stays `openai/gpt-6.1-sol`. Scores, deltas and
   costs taken with default flags before 2026-12-16 are not comparable with ones after; re-baseline.
-  - **The default judge is never of the answerer's family.** `default_judge` skips a candidate of the
-    answerer's vendor as well as the same model. A run whose answerer is an OpenAI model (for example
-    `--model openai/gpt-6.1-sol`) has no default judge left and exits asking for `--judge-model`, as a run
-    measuring the default judge already did.
+  - **API defaults skip the answerer's vendor.** An OpenAI answerer needs an explicit judge.
+    With `claude-cli`, judging defaults to a different Claude model on the same signed-in CLI.
   - **`--judge-provider anthropic` has no default judge.** It asks for `--judge-model`.
   - **`--judge-provider amazon-bedrock` takes `us.openai.gpt-6.2-sol`** for the bare name `gpt-6.2-sol`
     (Converse route), as it does `us.anthropic.*` for the Claude defaults.

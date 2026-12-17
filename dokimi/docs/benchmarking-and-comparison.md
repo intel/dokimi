@@ -90,11 +90,12 @@ Every command takes its models from `dokimi/defaults.py`, and every surface
 | Judge (also RAGAS, `eval score panel`, novelty extractor and retention adjudicator) | `openai/gpt-6.2-sol` | $2 / $10 |
 | Generator (personas, questions, validation, panel review, gap fill) | `openai/gpt-6.1-sol` | $2 / $10 |
 
-The judge is a different family from the answerer (Anthropic answers, OpenAI judges),
-so the judge-independence warning stays quiet on default flags. The default judge is
-never of the answerer's family: a judging run whose answerer is an OpenAI model (for
-example `--model openai/gpt-6.1-sol`) has no default judge left and exits asking for
-`--judge-model`. Escalation
+The default API pair uses Anthropic answers and an OpenAI judge. An OpenAI
+answerer (for example `--model openai/gpt-6.1-sol`) needs an explicit judge
+because the default judge is from the same vendor. On `claude-cli`, the default
+judge is a different Claude model on the same signed-in CLI. To use a judge from
+another vendor, choose one explicitly.
+Escalation
 judges (`--escalate-model`) have no default; `claude-opus-5-5` ($4 / $20) is the
 natural tie-break above the Sonnet judge. On `--model amazon-bedrock/...` or `--judge amazon-bedrock/...` the bare
 names `claude-sonnet-5-5`, `claude-opus-5-5` and `claude-haiku-5-5` resolve to the
