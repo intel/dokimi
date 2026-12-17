@@ -735,6 +735,11 @@ def _entry(root: Path, path: Path, archived: bool, *, strict: bool = False) -> M
         if strict or path == root / INDEX_NAME:
             raise MemoryStoreError(f"{path}: unreadable: {exc.strerror or exc}") from None
         return MemoryEntry(rel, "", "", None, f"unreadable: {exc.strerror or exc}", archived)
+    return parse_entry(rel, text, archived=archived)
+
+
+def parse_entry(rel: str, text: str, *, archived: bool = False) -> MemoryEntry:
+    """Parse a note's frontmatter from already read text."""
     m = _FRONTMATTER.match(text)
     if not m:
         return MemoryEntry(rel, text, text, None, archived=archived)

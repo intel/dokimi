@@ -165,7 +165,7 @@ The free, offline command emits `memory_event.v1` under `data`. It records
 confirmed `Read` calls, explicit memory injections, user references written
 as `` `memory:defaults.md` ``, and new, changed or exactly moved notes. It
 follows rendered relative Markdown links to other notes and wikilinks that
-match a path or unique filename. It treats `MEMORY.md` as a catalog.
+match a path, unique filename, or unique frontmatter name. It treats `MEMORY.md` as a catalog.
 The event's `paths` lists the signals for each selected path. The generated
 `note` contains the selected filenames and signal labels. Grep and Glob calls with
 explicit in-store paths, and Glob patterns or shell commands naming the

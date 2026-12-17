@@ -287,3 +287,14 @@ def test_wikilinks_inside_code_are_ignored(snapshots, tmp_path):
     data = _cli("event", *snapshots, log)
     assert data["scope"] is not None
     assert data["fallback_reasons"] == []
+
+
+def test_wikilinks_resolve_unique_frontmatter_names(snapshots, tmp_path):
+    old, after = snapshots
+    for snapshot in (old, after):
+        _write(snapshot, {"extra.md": "---\nname: deploy-policy\n---\nDeployment policy.\n"})
+    _write(after, {"router.md": "See [[deploy-policy]].\n"})
+    log = _log(tmp_path / "session.jsonl", _read(after / "router.md"), _result())
+    data = _cli("event", *snapshots, log)
+    assert data["scope"] is not None
+    assert data["paths"]["extra.md"] == ["note_link"]

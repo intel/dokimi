@@ -16,7 +16,7 @@ from typing import TypedDict
 
 from dokimi.context.session_log import Event, Session
 from dokimi.memory.snapshots import PathChanges, compare, read_snapshot, snapshot_digest
-from dokimi.memory.store import INDEX_NAME, MemoryStore, prose_lines, slug, wikilink_targets
+from dokimi.memory.store import INDEX_NAME, MemoryEntry, MemoryStore, parse_entry, prose_lines, slug, wikilink_targets
 from dokimi.memory.usage import memory_roots, read_memory_logs
 
 _PROMPT_REF = re.compile(r"(?<!`)`memory:([^`\r\n]*)`(?!`)")
@@ -130,35 +130,43 @@ def _markdown_path(note: str, target: str) -> str:
     return posixpath.normpath(posixpath.join(posixpath.dirname(note), target))
 
 
-def _wiki_path(target: str, snapshot: dict[str, bytes], slugs: dict[str, list[str]]) -> str:
+def _wiki_path(target: str, snapshot: dict[str, bytes], slugs: dict[str, set[str]]) -> str:
     if target in snapshot:
         return target
-    candidates = slugs.get(slug(target), [])
-    return candidates[0] if len(candidates) == 1 else ""
+    candidates = slugs.get(slug(target), set())
+    return next(iter(candidates)) if len(candidates) == 1 else ""
 
 
-def _dependencies(path: str, snapshot: dict[str, bytes], slugs: dict[str, list[str]], gaps: set[str]) -> set[str]:
-    try:
-        text = snapshot[path].decode("utf-8-sig")
-    except UnicodeDecodeError:
+def _dependencies(path: str, entries: dict[str, MemoryEntry], snapshot: dict[str, bytes],
+                  slugs: dict[str, set[str]], gaps: set[str]) -> set[str]:
+    entry = entries.get(path)
+    if entry is None:
         gaps.add("unreadable_note")
         return set()
     if path == INDEX_NAME:  # The index catalogs the store rather than depending on every topic.
         return set()
-    links = {_markdown_path(path, target) for _, target, checked in MemoryStore.markdown_targets(text)
+    links = {_markdown_path(path, target) for _, target, checked in MemoryStore.markdown_targets(entry.body)
              if checked and target.lower().endswith(".md")}
-    links.update(_wiki_path(target, snapshot, slugs) for _, target in wikilink_targets(prose_lines(text)))
+    links.update(_wiki_path(target, snapshot, slugs) for _, target in wikilink_targets(prose_lines(entry.body)))
     return links
 
 
 def _expand(paths: dict[str, set[str]], snapshot: dict[str, bytes], gaps: set[str]) -> None:
-    slugs: dict[str, list[str]] = defaultdict(list)
-    for path in snapshot:
-        slugs[slug(posixpath.basename(path))].append(path)
+    entries: dict[str, MemoryEntry] = {}
+    slugs: dict[str, set[str]] = defaultdict(set)
+    for path, content in snapshot.items():
+        slugs[slug(posixpath.basename(path))].add(path)
+        try:
+            entry = parse_entry(path, content.decode("utf-8-sig"))
+        except UnicodeDecodeError:
+            continue  # _dependencies reports the gap if this note enters the scope.
+        entries[path] = entry
+        if entry.name:
+            slugs[slug(entry.name)].add(path)
     pending = deque(sorted(paths))
     while pending:
         path = pending.popleft()
-        for dependency in sorted(_dependencies(path, snapshot, slugs, gaps)):
+        for dependency in sorted(_dependencies(path, entries, snapshot, slugs, gaps)):
             if dependency not in snapshot:
                 gaps.add("unresolved_note_link")
                 continue
