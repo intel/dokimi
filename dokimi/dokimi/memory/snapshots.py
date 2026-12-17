@@ -56,7 +56,7 @@ def _reject_link(path: Path) -> bool:
     return False
 
 
-def snapshot_entries(directory: str) -> dict[Path, os.stat_result]:
+def snapshot_entries(directory: str) -> dict[str, os.stat_result]:
     """Inventory the regular Markdown files in a snapshot without opening them."""
     if not directory:
         raise InputError('snapshot "": no directory given')
@@ -65,7 +65,7 @@ def snapshot_entries(directory: str) -> dict[Path, os.stat_result]:
         if not stat.S_ISDIR(entry_stat(root).st_mode):
             raise InputError(f"{root}: not a directory")
         return {
-            path: info
+            path.relative_to(root).as_posix(): info
             for path in sorted(listed_entries(root, drop=_reject_link))
             if path.name.lower().endswith(".md") and (info := _note_stat(path)) is not None
         }
@@ -86,7 +86,7 @@ def read_snapshot(directory: str) -> dict[str, bytes]:
     """Read regular Markdown files recursively, preserving their original bytes."""
     root = Path(directory)
     try:
-        return {path.relative_to(root).as_posix(): path.read_bytes() for path in snapshot_entries(directory)}
+        return {name: (root / name).read_bytes() for name in snapshot_entries(directory)}
     except OSError as exc:
         raise InputError(f"cannot read snapshot {root}: {exc}") from exc
 

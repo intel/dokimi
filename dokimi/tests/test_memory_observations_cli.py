@@ -174,6 +174,28 @@ def test_budget_reads_only_the_bounded_index_prefix(store, monkeypatch):
     assert report["files"]["archive/idle.md"] == 14
 
 
+@pytest.mark.parametrize("case_insensitive", [False, True])
+def test_budget_uses_the_filesystem_lookup_for_the_index(store, monkeypatch, case_insensitive):
+    canonical = store / "MEMORY.md"
+    lowercase = store / "memory.md"
+    canonical.rename(lowercase)
+    original_lstat = Path.lstat
+
+    def lookup(path):
+        if path.parent == store and path.name == "MEMORY.md":
+            if not case_insensitive:
+                raise FileNotFoundError(path)
+            return original_lstat(lowercase)
+        return original_lstat(path)
+
+    monkeypatch.setattr(Path, "lstat", lookup)
+    data = _cli("budget", store)["data"]
+    assert data["index_present"] is case_insensitive
+    assert data["startup_bytes_per_session"] == (9 if case_insensitive else 0)
+    assert data["files"]["memory.md"] == 9
+    assert "MEMORY.md" not in data["files"]
+
+
 def test_budget_with_no_index_and_no_logs_leaves_observed_unmeasured(store):
     (store / "MEMORY.md").unlink()
     data = _cli("budget", store)["data"]

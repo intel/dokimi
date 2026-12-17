@@ -3,12 +3,13 @@
 
 """Model-independent byte accounting for Claude Code memory."""
 
+import os
 from pathlib import Path
 from typing import TypedDict
 
 from dokimi.files import InputError
 from dokimi.memory.lint import INDEX_MAX_BYTES, INDEX_MAX_LINES
-from dokimi.memory.snapshots import snapshot_entries
+from dokimi.memory.snapshots import entry_stat, snapshot_entries
 from dokimi.memory.store import INDEX_NAME
 from dokimi.memory.usage import report_paths
 
@@ -52,22 +53,34 @@ def _observed(directory: str, files: dict[str, int], startup: int, logs: list[st
     }
 
 
+def _index_name(root: Path, entries: dict[str, os.stat_result]) -> str | None:
+    if INDEX_NAME in entries:
+        return INDEX_NAME
+    try:
+        actual = entry_stat(root / INDEX_NAME)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise InputError(f"cannot read snapshot {root}: {exc}") from exc
+    return next((name for name, info in entries.items()
+                 if name.casefold() == INDEX_NAME.casefold() and os.path.samestat(info, actual)), None)
+
+
 def report(directory: str, logs: list[str], source: str | None) -> Budget:
     root = Path(directory)
     entries = snapshot_entries(directory)
-    index = root / INDEX_NAME
-    index_info = entries.get(index)
+    index_name = _index_name(root, entries)
     startup = index_bytes = 0
-    if index_info is not None:
-        index_bytes = index_info.st_size
+    if index_name is not None:
+        index_bytes = entries[index_name].st_size
         try:
-            with index.open("rb") as stream:
+            with (root / index_name).open("rb") as stream:
                 startup = _startup_bytes(stream.read(INDEX_MAX_BYTES))
         except OSError as exc:
             raise InputError(f"cannot read snapshot {root}: {exc}") from exc
-    files = {path.relative_to(root).as_posix(): info.st_size for path, info in entries.items()}
+    files = {name: info.st_size for name, info in entries.items()}
     return {
-        "index_present": index_info is not None,
+        "index_present": index_name is not None,
         "index_bytes": index_bytes,
         "startup_bytes_per_session": startup,
         "index_bytes_beyond_limit": index_bytes - startup,
