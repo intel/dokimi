@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from dokimi import markdown_cell
 from dokimi.runner.plan import completeness, plan_cells, plan_digest
 
 from .catalog_eval import shared_problems
@@ -99,4 +100,4 @@ def render(report: dict[str, Any]) -> str:
 
 
 def _text(value: object) -> str:
-    return str(value).replace("|", "\\|").replace("\n", " ").replace("\r", " ").replace("<", "&lt;").replace(">", "&gt;")
+    return markdown_cell.cell(value, entities=True)

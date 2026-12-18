@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass, field
 
 from dokimi.llms_txt import Finding
 from dokimi.files import InputError
+from dokimi.markdown_cell import cell
 
 EFFORTS = ("low", "medium", "high")
 QUADRANTS = ("act_now", "plan", "if_capacity", "deprioritize")
@@ -206,7 +207,7 @@ def rank(items: list[Opportunity]) -> list[dict]:
 
 
 def _cell(text: str) -> str:
-    return text.replace("|", r"\|").replace("\n", " ")
+    return cell(text)
 
 
 def render_markdown(ranked: list[dict], *, top: int = 10) -> str:
