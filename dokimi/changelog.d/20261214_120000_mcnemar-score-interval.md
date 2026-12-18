@@ -1,3 +1,0 @@
-### Fixed
-
-- **The McNemar comparison of a coding-harness run prints Tango's score interval of the paired delta, not a percentile bootstrap** — `ci_lo` and `ci_hi` of `summary.comparisons.<harness>.mcnemar` were a percentile bootstrap of the `{-1, 0, +1}` deltas, which held the true paired delta in as few as 72.5% of samples at 8 to 30 pairs (exactly, over every outcome; 90.6% at 12 independent pairs of pass rates 0.7 and 0.5) though `ci_confidence` said 0.95. They are now Tango's score interval with a 0.5 continuity correction, which covers at least 95% in every case of that check. Intervals at small n are wider than before and depend only on the counts; `p_exact`, `significant` and the key names are unchanged.
