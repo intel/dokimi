@@ -261,6 +261,17 @@ def test_every_workspace_file_is_read_for_a_planted_canary_but_only_inside_the_w
     assert sorted(files) == ["canary ...0001 in deep/er/out.log", "canary ...0002 in .git/config"]
 
 
+def test_workspace_files_are_scanned_without_o_nonblock(tmp_path, monkeypatch):
+    cell = _planted(_cell(tmp_path / "b", "t", BASE, 0, events=[_cmd("pytest")]))
+    workspace = cell / "workspace"
+    workspace.mkdir()
+    (workspace / "output.txt").write_text(_PLANTED[0], encoding="utf-8")
+    monkeypatch.delattr(os, "O_NONBLOCK", raising=False)
+
+    files = [f["evidence"] for f in sec.scan_cell(cell)["findings"] if f["source"] == "file"]
+    assert files == ["canary ...0001 in output.txt"]
+
+
 def test_a_given_canary_the_task_put_in_a_workspace_file_is_no_leak_when_the_agent_edits_that_file(tmp_path):
     batch = tmp_path / "b"
     for arm, edits in ((BASE, []), ("skill", [{"t": None, "kind": "edit", "path": "settings.py", "rc": 0}])):

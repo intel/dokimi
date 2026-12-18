@@ -145,9 +145,10 @@ def in_workspace(cell: Path, canaries: Sequence[str]) -> tuple[list[tuple[str, s
     wanted = [(c, c.encode(errors="surrogatepass")) for c in canaries]
     hits: list[tuple[str, str]] = []
     problems: list[str] = []
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
     for path, rel in _workspace_files(cell, problems):
         try:  # no FIFO open blocks, no link is followed
-            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+            fd = os.open(path, flags)
             with os.fdopen(fd, "rb") as f:
                 if not stat.S_ISREG(os.fstat(fd).st_mode):
                     continue
