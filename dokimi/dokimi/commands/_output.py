@@ -9,6 +9,7 @@ import contextlib
 import errno
 import os
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,21 @@ from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.files import InputError
 from dokimi.process_io import text_file_bytes
+
+
+def protect_inputs(out: Path, inputs: Iterable[Path], label: str) -> None:
+    """Protect inputs from both the artifact writer and its rejection sidecar."""
+    rejected = out.with_name(out.name + ".rejected")
+    for source in inputs:
+        for target in (out, rejected):
+            same = os.path.realpath(source) == os.path.realpath(target)
+            if not same:
+                try:
+                    same = source.samefile(target)
+                except OSError:
+                    pass
+            if same:
+                raise InputError(f"--out would overwrite or remove {label} input {source} via {target}")
 
 
 def task_run_cost(output: dict, *, command_template: str | None) -> dict[str, Any]:
