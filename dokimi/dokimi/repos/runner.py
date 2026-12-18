@@ -290,10 +290,10 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
     login_note = ""
 
     mounts, env = agent_layout(ctx, rd, task)
-    plant_canaries(rd, env, opts.canaries)  # before the harness's own files and env: none is overwritten
     bin_in = f"{HARNESS_DIR}/{opts.harness_bin.name}"
     mounts += [*harness_mounts(opts), Mount(SUPPORT_HOST, SUPPORT_DIR, read_only=True)]
     passed = add_harness_env(opts.profile, env, CONFIG_DIR)  # credentials by name only
+    plant_canaries(rd, env, opts.canaries, forwarded=passed)
     env["DOKIMI_HOOK_LOG"] = f"{CONFIG_DIR}/hook.log"
     try:  # the cell's dir is kept: a carried login must not stay in it, whatever fails once it is copied
         opts.profile.write_config(rd / "config", {"config_dir": CONFIG_DIR, "support_dir": SUPPORT_DIR})

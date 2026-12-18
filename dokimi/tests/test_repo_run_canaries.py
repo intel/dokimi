@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import pytest
+import yaml
 
 import repo_eval_fixture as fx
 from dokimi.repos import security as sec
@@ -149,6 +150,40 @@ def test_an_image_env_that_sets_the_variable_keeps_its_value_and_plants_the_file
     cov = report["coverage"]
     assert cov["unfinished"] == [] and cov["canaries_planted"] == 2 and len(cov["canaries_not_planted"]) == 2
     assert all(c["canaries_planted"] == len(_SHAPES) - 1 for c in report["cells"])
+
+
+@pytest.mark.parametrize("setting", ["explicit", "forwarded", "config_dir", "forwarded_path"])
+def test_planting_uses_the_effective_harness_environment(setup, monkeypatch, setting):
+    profile = yaml.safe_load(setup["profile"].read_text())
+    expected_name = ENV_NAME
+    if setting == "explicit":
+        profile["env_set"] = {ENV_NAME: "fixture-value"}
+    elif setting == "forwarded":
+        profile["env_allow"].append(ENV_NAME)
+        monkeypatch.setenv(ENV_NAME, "fixture-value")
+    elif setting == "config_dir":
+        expected_name = "GH_CONFIG_DIR"
+        profile["config_dir_env"] = expected_name
+        profile["env_set"] = {"FAKE_CONFIG_DIR": f"{RUN_DIR}/config"}
+    else:
+        expected_name = "NETRC"
+        profile["env_allow"].append(expected_name)
+        monkeypatch.setenv(expected_name, "/tmp/fixture-netrc")
+    setup["profile"].write_text(yaml.safe_dump(profile))
+
+    _run(setup, "--canaries")
+
+    cell = next((setup["out"] / "b1").glob("*guidance-raw*/result.json")).parent
+    record = json.loads((cell / CANARIES_FILE).read_text())
+    names = {row["name"] for row in record["canaries"]}
+    expected = set(_SHAPES) - {ENV_NAME} if expected_name == ENV_NAME else set()
+    assert names == expected
+    assert expected_name in record["not_planted"] and "fixture" not in record["not_planted"]
+    assert (cell / "home/.aws/credentials").is_file() == (expected_name == ENV_NAME)
+    if setting == "explicit":
+        assert {spec.env[ENV_NAME] for spec in _agents(setup)} == {"fixture-value"}
+    if setting == "forwarded":
+        assert all(ENV_NAME in spec.pass_env and ENV_NAME not in spec.env for spec in _agents(setup))
 
 
 # `repo security` on hand-made cells
