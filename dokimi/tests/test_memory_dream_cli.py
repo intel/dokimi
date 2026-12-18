@@ -12,10 +12,12 @@ import pytest
 from dokimi import artifacts
 from dokimi.llm import LLM, Reply
 from dokimi.llm_turn import ToolCall
+from dokimi.memory import inventory
 from dokimi.metrics.usage import UsageRecord
 from tests.cli_inprocess import run_main
 
 MODEL = "anthropic/claude-opus-4-6"
+FIXTURE_PLAN = (Path(__file__).parent / "fixtures/artifacts/memory_dream.v1.json").read_text(encoding="utf-8")
 USAGE = UsageRecord(n_calls=1, prompt_tokens=120, completion_tokens=20, cost_usd=0.02)
 TOPIC = b"---\nname: Router\ndescription: Router details\ntype: project\n---\nUse teal for fallback.\r\n"
 INDEX = b"# Memory\n- [Router](router.md)\n"
@@ -77,12 +79,18 @@ def _dream(current, out, *opts, **kwargs):
     return _cli("dream", current, "--out", out, "--model", MODEL, *opts, **kwargs)
 
 
+def _refuse_publish(monkeypatch):
+    """The save fails after the paid call: the output path passed the pre-flight check, the publish is refused."""
+    def refused(*_args, **_kwargs):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(inventory.os, "link", refused)
+
+
 def test_dream_reports_paid_usage_when_plan_cannot_be_saved(sample, tmp_path, monkeypatch):
     current, _, _ = sample
     calls = _reply(monkeypatch, [])
-    blocked = tmp_path / "file"
-    blocked.write_bytes(b"existing contents")
-    out = blocked / "plan.json"
+    out = tmp_path / "plan.json"
+    _refuse_publish(monkeypatch)
 
     failed = _dream(current, out, "--max-usd", "1", code=2)
 
@@ -93,8 +101,26 @@ def test_dream_reports_paid_usage_when_plan_cannot_be_saved(sample, tmp_path, mo
     assert failed["error"]["code"] == "input"
     assert str(out) in failed["error"]["message"]
     assert failed["next"][0]["argv"][-2:] == ["dream", "--help"]
-    assert blocked.read_bytes() == b"existing contents"
     assert not out.exists()
+
+
+@pytest.mark.parametrize("leaf", ["dream", "recall"])
+def test_an_output_that_cannot_be_saved_is_refused_before_any_model_call(sample, tmp_path, monkeypatch, leaf):
+    current, _, _ = sample
+    calls = _reply(monkeypatch, [])
+    blocked = tmp_path / "file"
+    blocked.write_bytes(b"existing contents")
+    out = blocked / "out.json"
+    plan = _json(tmp_path / "plan.json", json.loads(FIXTURE_PLAN))
+    scoped = _json(tmp_path / "scoped.json", {**json.loads(FIXTURE_PLAN), "brief": {**json.loads(FIXTURE_PLAN)["brief"], "mode": "scoped"}})
+    argv = ([current, "--out", out, "--model", MODEL] if leaf == "dream" else
+            [plan, scoped, _json(tmp_path / "cases.json", CASES), "--model", MODEL, "--out", out])
+
+    failed = _cli(leaf, *argv, code=2)
+
+    assert calls == []
+    assert str(out) in failed["error"]["message"]
+    assert blocked.read_bytes() == b"existing contents"
 
 
 def test_import_formats_and_private_output(sample, tmp_path):
@@ -442,10 +468,9 @@ def test_recall_reports_paid_usage_when_recording_cannot_be_saved(sample, tmp_pa
     _dream(current, full, "--event", unknown)
     _dream(current, scoped, "--event", event)
     cases = _json(tmp_path / "cases.json", CASES)
-    blocked = tmp_path / "file"
-    blocked.write_bytes(b"existing contents")
-    out = blocked / "recall.json"
+    out = tmp_path / "recall.json"
     monkeypatch.setattr(LLM, "chat", lambda *a, **kw: Reply('{"fact":"teal","output":"TEAL"}', USAGE))
+    _refuse_publish(monkeypatch)
 
     failed = _cli("recall", full, scoped, cases, "--model", MODEL, "--out", out, "--max-usd", "1", code=2)
 
@@ -455,7 +480,6 @@ def test_recall_reports_paid_usage_when_recording_cannot_be_saved(sample, tmp_pa
     assert failed["error"]["code"] == "input"
     assert str(out) in failed["error"]["message"]
     assert failed["next"][0]["argv"][-2:] == ["recall", "--help"]
-    assert blocked.read_bytes() == b"existing contents"
     assert not out.exists()
 
 
@@ -640,3 +664,47 @@ def test_recall_matches_legacy_proposal_budget(sample, tmp_path, monkeypatch):
                   "--model", MODEL, "--out", out, code=2)
     assert "output token limit" in result["error"]["message"]
     assert not out.exists()
+
+
+def test_an_output_under_missing_folders_is_checked_at_the_nearest_folder_that_exists(tmp_path, monkeypatch):
+    probed = []
+    monkeypatch.setattr(inventory, "can_write", lambda path, **kw: probed.append((Path(path), kw)) or True)
+    inventory.check_output(tmp_path / "new" / "deeper" / "out.json")
+    assert probed == [(tmp_path, {"make_dir": True})]  # save makes the folders and a staging folder
+
+
+def test_an_output_whose_nearest_folder_takes_no_new_folder_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(inventory, "can_write", lambda path, **kw: False)
+    with pytest.raises(inventory.InputError, match=r"takes no new directory"):
+        inventory.check_output(tmp_path / "new" / "out.json")
+
+
+def test_the_walk_to_an_existing_folder_stops_at_the_root(tmp_path, monkeypatch):
+    # a drive that is not there: nothing on the path exists, and the walk must end at its root, not loop there
+    probed = []
+    monkeypatch.setattr(inventory.os.path, "lexists", lambda path: False)
+    monkeypatch.setattr(Path, "is_dir", lambda self: True)
+    monkeypatch.setattr(inventory, "can_write", lambda path, **kw: probed.append(Path(path)) or True)
+    out = tmp_path / "out.json"
+    inventory.check_output(out)
+    assert probed == [Path(out.absolute().anchor)]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a symbolic link needs a privilege on Windows")
+@pytest.mark.parametrize("leaf", ["dream", "recall"])
+def test_an_output_under_a_dangling_link_is_refused_before_any_model_call(sample, tmp_path, monkeypatch, leaf):
+    # save makes the output's folders as given, and cannot make one where a link to nothing stands
+    current, _, _ = sample
+    calls = _reply(monkeypatch, [])
+    (tmp_path / "link").symlink_to(tmp_path / "missing")
+    out = tmp_path / "link" / "out.json"
+    plan = _json(tmp_path / "plan.json", json.loads(FIXTURE_PLAN))
+    scoped = _json(tmp_path / "scoped.json", {**json.loads(FIXTURE_PLAN), "brief": {**json.loads(FIXTURE_PLAN)["brief"], "mode": "scoped"}})
+    argv = ([current, "--out", out, "--model", MODEL] if leaf == "dream" else
+            [plan, scoped, _json(tmp_path / "cases.json", CASES), "--model", MODEL, "--out", out])
+
+    failed = _cli(leaf, *argv, code=2)
+
+    assert calls == []
+    assert str(out) in failed["error"]["message"]
+    assert not (tmp_path / "missing").exists()
