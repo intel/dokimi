@@ -5,7 +5,7 @@
   "type": "object",
   "required": ["schema_version", "product", "profile", "items", "actions"],
   "properties": {
-    "badge_eligible": {"description": "False for a diagnostic profile excluded from the badge."},
+    "badge_eligible": {"type": "boolean", "description": "False for a diagnostic profile excluded from the badge."},
     "schema_version": {"const": "release_check.v1"},
     "run_id": {
       "type": "string",

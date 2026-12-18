@@ -205,7 +205,8 @@ JSON pointers recorded on each item. The importer omits diagnostic text and
 raw evidence because those fields can contain environment details or secrets.
 
 Profiles marked `badge: false` produce diagnostic cards with
-`badge_eligible: false`. Usage and Choice still require their own evidence.
+`badge_eligible: false`. When present in a release record or card,
+`badge_eligible` is a boolean. Usage and Choice still require their own evidence.
 The command exits 0 when it writes the record and 2 on invalid input or write
 failure.
 

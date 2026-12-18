@@ -3,14 +3,16 @@
 
 import json
 import sys
+from pathlib import Path
 
 import pytest
 
-from dokimi.artifacts import load_artifact
+from dokimi.artifacts import ArtifactValidationError, load_artifact, validate_artifact
 from dokimi.cli import main, parse_args
 from dokimi.files import InputError
 
 PRODUCT = "Extension for Scikit-learn (sklearnex)"
+ARTIFACT_FIXTURES = Path(__file__).with_name("fixtures") / "artifacts"
 
 
 @pytest.fixture
@@ -111,3 +113,12 @@ def test_non_string_product_is_a_cli_input_error(tmp_path, sandbox, product, mon
     error = capsys.readouterr().err
     assert "product" in error and "Traceback" not in error
     assert not out.exists()
+
+
+@pytest.mark.parametrize("kind", ["release_check", "ai_ready_scorecard"])
+@pytest.mark.parametrize("badge", ["false", 0, None])
+def test_artifact_badge_eligibility_must_be_boolean(kind, badge):
+    """Diagnostic profiles use a boolean badge_eligible (docs/ai-ready-scorecards.md)."""
+    artifact = load_artifact(kind, ARTIFACT_FIXTURES / f"{kind}.v1.json")
+    with pytest.raises(ArtifactValidationError, match="badge_eligible"):
+        validate_artifact(kind, {**artifact, "badge_eligible": badge})
