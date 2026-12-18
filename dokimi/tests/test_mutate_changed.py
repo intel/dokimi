@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.mutation_run_helpers import mutation_run
 from tests.waiting import poll_until
 
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "mutate_changed.py"
@@ -203,44 +204,8 @@ def _mutation_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, src: str, tests: str, cover: dict[int, list[str]], *flags: str,
     skipped: tuple[str, ...] = (), broken: tuple[str, ...] = (),
 ) -> tuple[int, dict]:
-    """Run the script on a repo whose head adds ``dokimi/zz.py`` and its tests; returns (exit code, JSON report).
-
-    ``cover`` (zz.py line -> covering test ids) stands in for the coverage pass: the suite's
-    test environments have no coverage package, and covering_tests has its own test below.
-    ``skipped`` (left for lack of time) and ``broken`` (failing to collect) name candidate test
-    files that import zz and did not run; they are written into the repo as well.
-    """
-    if not (tmp_path / ".git").exists():
-        pkg = tmp_path / "dokimi" / "dokimi"
-        pkg.mkdir(parents=True)
-        (tmp_path / "dokimi" / "tests").mkdir()
-        (pkg / "__init__.py").write_text("", encoding="utf-8")
-        _git(tmp_path, "init", "-q")
-        _git(tmp_path, "config", "user.email", "t@example.com")
-        _git(tmp_path, "config", "user.name", "t")
-        _git(tmp_path, "add", ".")
-        _git(tmp_path, "commit", "-qm", "base")
-        (pkg / "zz.py").write_text(src, encoding="utf-8")
-        (tmp_path / "dokimi" / "tests" / "test_zz.py").write_text(tests, encoding="utf-8")
-        for name in (*skipped, *broken):
-            (tmp_path / "dokimi" / name).write_text("from dokimi.zz import b\n", encoding="utf-8")
-        _git(tmp_path, "add", ".")
-        _git(tmp_path, "commit", "-qm", "head")
-    monkeypatch.setattr(mc, "REPO", tmp_path)
-    monkeypatch.setattr(mc, "PROJECT", tmp_path / "dokimi")
-    monkeypatch.delenv("PYTHONDONTWRITEBYTECODE", raising=False)
-    # ci/test.py sets PYTHONSAFEPATH=1: pytest in the copy would then import the installed dokimi, not its zz.py.
-    monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
-    monkeypatch.setattr(mc, "PLUGINS", ["--disable-plugin-autoload"])  # a toy suite needs none: ~0.08 s a start
-
-    def covering(work: Path, files: list[str], paths: list[str], budget: float) -> tuple[dict, list[str], list[str]]:
-        mc._pytest(work / "dokimi", files, budget)  # imports the unmutated zz.py first, as the coverage pass does
-        return {"dokimi/dokimi/zz.py": cover}, list(broken), list(skipped)
-
-    monkeypatch.setattr(mc, "covering_tests", covering)
-    out = tmp_path / "report.json"
-    rc = mc.main(["--base", "HEAD~1", "--budget", "100", "--mutant-timeout", "30", "--json", str(out), *flags])
-    return rc, json.loads(out.read_text(encoding="utf-8"))
+    """``mutation_run`` (tests/mutation_run_helpers.py) on this file's copy of the script."""
+    return mutation_run(mc, tmp_path, monkeypatch, src, tests, cover, *flags, skipped=skipped, broken=broken)
 
 
 def _statuses(report: dict) -> dict[tuple[int, str], str]:
@@ -868,7 +833,7 @@ def test_a_waived_survivor_is_reported_with_its_reason_and_does_not_fail_the_gat
     assert result["counts"] == {"killed": 3, "timeout": 0, "error": 0, "survived": 3, "waived": 3,
                                 "inconclusive": 0, "not run": 0}
     assert result["survivors"][0] == {"path": "dokimi/dokimi/zz.py", "line": 11, "op": "flip-compare",
-                                      "original": "x == 3", "replacement": "x != 3", "tests_run": 1}
+                                      "original": "x == 3", "replacement": "x != 3", "tests_run": 1, "gated": True}
     assert result["waived"][0]["reason"] == "b's result is never read" and "tests" not in result["waived"][0]
     assert result["waivers_without_reason"] == ["dokimi/dokimi/zz.py:11"]
 
@@ -906,7 +871,8 @@ def test_the_comment_result_cuts_long_source_text_and_counts_the_tests() -> None
     m = mc.Mutant("p.py", 2, "return-none", (2, 4), (2, 504), "None", long, status="survived", tests=["a", "b"])
     result = mc.comment_result({"mutants": [vars(m)]})
     assert result["survivors"] == [{"path": "p.py", "line": 2, "op": "return-none", "original": "x" * mc.CELL,
-                                    "replacement": "None", "tests_run": 2}]
+                                    "replacement": "None", "tests_run": 2, "gated": False}]
+    assert result["gate"] is None
     assert result["counts"]["survived"] == 1 and result["waived"] == [] and result["waivers_without_reason"] == []
     assert result["untested"] == {"failing_tests": 0, "tests_not_run": 0, "uncovered_lines": 0}
 
