@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.scorecard import release_sources
+from dokimi.scorecard import release_blocks, release_sources
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named POSIX pipes are unavailable")
@@ -151,3 +151,84 @@ def test_markdown_opening_ignores_markdown_inside_a_hidden_html_container():
         "# Old pkg\n\n<div hidden>\n\nUse the obsolete version.\n\n</div>\n\nDeprecated: use new."
     )
     assert release_sources.page_lead(markdown, lines=1) == ("Old pkg", "Deprecated: use new.")
+
+
+def _page(body):
+    return f"<html><head><title>Quick start</title></head><body>{body}</body></html>"
+
+
+@pytest.mark.parametrize("body, expected", [
+    ("<pre>true</pre><pre>python -c &quot;print('ok')&quot;</pre>", ["true", "python -c \"print('ok')\""]),
+    ('<div class="highlight-bash"><div class="highlight"><pre><span></span>true\n</pre></div></div>'
+     '<pre><span class="linenos">1</span>import sys\n<span class="lineno">2</span>print(1)\n</pre>',
+     ["true\n", "import sys\nprint(1)\n"]),
+    ('<table><td class="linenos"><div class="linenodiv"><pre>1\n2</pre></div></td>'
+     '<td class="code"><div class="highlight"><pre>a\nb</pre></div></td></table><pre>c</pre>', ["a\nb", "c"]),
+    ("<div hidden><pre>no</pre></div><template><pre>no</pre></template><noscript><pre>no</pre></noscript>"
+     "<pre hidden>no</pre><script>var s = '<pre>no</pre>';</script><pre>yes</pre>", ["yes"]),
+    ("<pre>\nfirst line &lt;x&gt;</pre>", ["first line <x>"]),
+])
+def test_html_quickstart_blocks_are_the_visible_pre_elements(body, expected):
+    page = _page(body)
+    assert [release_blocks.quickstart_block("page.html", page, n) for n in range(1, len(expected) + 1)] == expected
+    with pytest.raises(release_sources.EvidenceError, match=rf"HTML document has no <pre> block {len(expected) + 1}") as caught:
+        release_blocks.quickstart_block("page.html", page, len(expected) + 1)
+    assert caught.value.status == "FAIL"
+
+
+@pytest.mark.parametrize("index, reason", [
+    (2, "HTML <pre> block 2 is not closed"),
+    (3, "HTML <pre> block 2 is not closed, so block 3 cannot be read"),
+])
+def test_html_quickstart_with_an_unclosed_pre_is_inconclusive(index, reason):
+    page = "<html><body><pre>true</pre><pre>echo one\n</div></body></html>"
+    with pytest.raises(release_sources.EvidenceError) as caught:
+        release_blocks.quickstart_block("page.html", page, index)
+    assert (caught.value.status, str(caught.value)) == ("INCONCLUSIVE", reason)
+    assert release_blocks.quickstart_block("page.html", page, 1) == "true"
+
+
+@pytest.mark.parametrize("source, content, label", [
+    ("page.rst", "Plain text.\n", "reStructuredText"),
+    ("https://example.org/_sources/start.RST.TXT", "Plain text.\n", "reStructuredText"),
+    ("C:\\docs\\Guide.RST", "```sh\ntrue\n```\n", "reStructuredText"),
+    ("guide.adoc", "[source,sh]\n----\ntrue\n----\n", "AsciiDoc"),
+    ("guide.asciidoc", "```sh\ntrue\n```\n", "AsciiDoc"),
+    ("guide.ipynb", '{"cells": [], "nbformat": 4}', "a Jupyter notebook"),
+    ("notes", "Quick start\n~~~~~~~\n\necho PROSE\n\n.. code-block:: bash\n\n    true\n", "reStructuredText"),
+    ("notes", "Intro\n\n.. note::\n\n```sh\ntrue\n```\n", "reStructuredText"),
+])
+def test_other_markup_is_refused_by_name_before_any_block_is_read(source, content, label):
+    with pytest.raises(release_sources.EvidenceError, match=f"source is {label}") as caught:
+        release_blocks.quickstart_block(source, content, 1)
+    assert caught.value.status == "INCONCLUSIVE"
+    assert "rendered HTML page or a Markdown file" in str(caught.value)
+
+
+def test_markdown_that_shows_a_directive_in_a_backtick_fence_stays_markdown():
+    content = "# Sphinx\n\n```rst\n.. code-block:: bash\n\n    true\n```\n\n```sh\ntrue\n```\n"
+    assert release_blocks.quickstart_block("guide.md", content, 2) == "true\n"
+    assert release_blocks.quickstart_block("guide.md", content, 1) == ".. code-block:: bash\n\n    true\n"
+
+
+@pytest.mark.parametrize("content", [
+    "Org file\n\n* heading\n#+BEGIN_SRC sh\ntrue\n#+END_SRC\n",
+    "true\npython -c 'print(1)'\n",
+    "",
+])
+def test_unmarked_text_is_still_read_as_markdown_with_no_fence(content):
+    with pytest.raises(release_sources.EvidenceError, match="document has no fenced block 1") as caught:
+        release_blocks.quickstart_block("guide.txt", content, 1)
+    assert caught.value.status == "FAIL"
+
+
+def test_html_wins_over_a_rst_name():
+    assert release_blocks.quickstart_block("page.rst", _page("<pre>true</pre>"), 1) == "true"
+
+
+def test_a_markdown_fence_with_no_closing_fence_is_inconclusive_and_never_read():
+    content = "```sh\ntrue\n```\n\nProse.\n\n```sh\necho last\n\nProse after a fence that never closes.\n"
+    assert release_sources.fenced_block(content, 1) == "true\n"
+    with pytest.raises(release_sources.EvidenceError, match="fenced block 2 has no closing fence") as caught:
+        release_sources.fenced_block(content, 2)
+    assert caught.value.status == "INCONCLUSIVE"

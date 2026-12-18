@@ -23,7 +23,8 @@ from dokimi import process
 from dokimi.agent_run.checker import SYSTEM_ENV, venv_bin
 from dokimi.files import InputError
 
-from .release_sources import EvidenceError, fenced_block, is_html_document, page_lead, read_source, source_url
+from .release_blocks import quickstart_block
+from .release_sources import EvidenceError, is_html_document, page_lead, read_source, source_url
 
 _ENV_ERROR = re.compile(
     r"proxy\s*error|connecttimeout|connection (?:refused|timed out|broken)|certificate verify failed|"
@@ -147,9 +148,10 @@ def _status(items: list[dict[str, Any]]) -> str:
 def _install(spec: dict[str, Any], base: Path, runner: process.Runner) -> None:
     if spec.get("workaround"):
         raise EvidenceError("FAIL", "install or quickstart required a workaround")
-    commands = [_fenced_source(spec[phase], base) for phase in ("install", "run")]
+    texts = {phase: _fenced_source(spec[phase], base) for phase in ("install", "run")}
     with tempfile.TemporaryDirectory(prefix="dokimi-release-") as tmp:
         workspace = Path(tmp)
+        commands = [_command(text, spec[phase].get("language"), workspace, phase) for phase, text in texts.items()]
         env, _ = _venv(workspace, runner)
         preflight = spec.get("preflight")
         if preflight and not runner(preflight, cwd=workspace, env=env, timeout=30).ok:
@@ -161,10 +163,21 @@ def _fenced_source(item: dict[str, Any], base: Path) -> str:
     source = item["source"]
     content = read_source(source, base)
     try:
-        return fenced_block(content, item["block"])
+        return quickstart_block(source, content, item["block"])
     except EvidenceError as exc:
         exc.location = source
         raise
+
+
+def _command(text: str, language: str | None, workspace: Path, phase: str) -> str:
+    """The shell text of a published block: a Python block is written to a file and run by the environment's `python`."""
+    if language is None:
+        return text
+    if language != "python":
+        raise InputError(f"quickstart/{phase}/language: {language!r} is not supported; use python or omit it (#1996)")
+    name = f"quickstart-{phase}.py"
+    (workspace / name).write_text(text, encoding="utf-8", errors="replace")
+    return f"python {name}"
 
 
 def _venv(workspace: Path, runner: process.Runner) -> tuple[process.Env, Path]:

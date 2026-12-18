@@ -20,6 +20,7 @@ import httpx
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
+from dokimi import markdown_blocks
 from dokimi.frontmatter import parse_frontmatter
 
 _SOURCE_LIMIT = 4 * 1024 * 1024
@@ -368,8 +369,9 @@ def _feed_inline_tokens(parser: _Lead, tokens: list[Token]) -> None:
 
 
 def fenced_block(content: str, index: int) -> str:
-    blocks = (token for token in _MARKDOWN.parse(content) if token.type == "fence")
-    for position, block in enumerate(blocks, start=1):
-        if index == position:
-            return block.content
+    fences = markdown_blocks.read(content).fences
+    if index <= len(fences):
+        if not fences[index - 1].closed:
+            raise EvidenceError("INCONCLUSIVE", f"fenced block {index} has no closing fence")
+        return fences[index - 1].content
     raise EvidenceError("FAIL", f"document has no fenced block {index}")

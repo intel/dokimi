@@ -13,6 +13,7 @@ import pytest
 
 from dokimi import cli, process
 from dokimi.artifacts import save_artifact
+from dokimi.files import InputError
 from dokimi.scorecard.release import checks
 from dokimi.scorecard.release_sources import page_lead
 from tests.fast_venv import without_pip
@@ -815,3 +816,72 @@ def test_quickstart_cannot_hide_product_errors_or_skip_the_run(tmp_path, spec, i
     assert report["actions"]["1"] == "FAIL"
     expected = "documented quickstart exited 1" if install == "true" else "ended before the documented quickstart ran"
     assert expected in report["items"][0]["reason"]
+
+
+_SPHINX = (
+    '<html><body><div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>true\n</pre></div></div>'
+    '<div class="highlight-python"><div class="highlight"><pre><span class="linenos">1</span>import sys\n'
+    '<span class="linenos">2</span>print(sys.version_info[0])\n</pre></div></div></body></html>'
+)
+
+
+def _quickstart_row(tmp_path, spec, files, install, run, runner):
+    spec["retirements"] = []
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    spec["quickstart"].update(install=install, run=run)
+    [row] = [item for item in checks(spec, tmp_path, runner=runner)["items"] if item["action"] == 1]
+    return row
+
+
+def _never(*args, **kwargs):
+    pytest.fail("a quickstart in a format the check does not read reached a process")
+
+
+@pytest.mark.parametrize("name, content", [
+    ("page.rst", "Quick start\n===========\n\nInstall\n~~~~~~~\n\necho PROSE-RAN-AS-SHELL\n\n.. code-block:: bash\n\n    true\n"),
+    ("guide.adoc", "= Quick start\n\n[source,sh]\n----\ntrue\n----\n"),
+    ("guide.ipynb", '{"cells": [{"cell_type": "code", "source": ["true"]}], "nbformat": 4}'),
+    ("open.md", "```sh\ntrue\n```\n\nProse.\n\n```sh\necho last\n\nProse after a fence that never closes.\n"),
+    ("open.html", "<html><body><pre>true</pre><pre>echo last\n</body></html>"),
+])
+def test_quickstart_in_a_format_the_check_cannot_read_is_inconclusive_and_runs_nothing(tmp_path, spec, name, content):
+    block = {"source": name, "block": 2 if name.startswith("open") else 1}
+    row = _quickstart_row(tmp_path, spec, {name: content}, {"source": name, "block": 1}, block, _never)
+    assert (row["status"], row["location"]) == ("INCONCLUSIVE", name)
+    assert any(word in row["reason"] for word in ("reStructuredText", "AsciiDoc", "notebook", "no closing fence", "not closed"))
+
+
+@pytest.mark.skipif(not shutil.which("sh"), reason="this quickstart documents a POSIX shell")
+def test_sphinx_html_quickstart_runs_its_pre_blocks_without_line_numbers_and_python_runs_as_a_file(tmp_path, spec):
+    ran = []
+
+    def run(argv, **kwargs):
+        ran.append(argv[-1])
+        return without_pip(argv, **kwargs)
+
+    row = _quickstart_row(tmp_path, spec, {"sphinx.html": _SPHINX}, {"source": "sphinx.html", "block": 1},
+                          {"source": "sphinx.html", "block": 2, "language": "python"}, run)
+    assert row["status"] == "PASS"
+    assert ran[-1] == 'true\n\n: > "$DOKIMI_RELEASE_PHASE"\npython quickstart-run.py'
+
+
+@pytest.mark.skipif(not shutil.which("sh"), reason="this quickstart documents a POSIX shell")
+@pytest.mark.parametrize("code, status", [("import sys\nsys.exit(0)\n", "PASS"), ("import sys\nsys.exit(3)\n", "FAIL")])
+def test_python_block_is_run_by_the_environments_python(tmp_path, spec, code, status):
+    row = _quickstart_row(tmp_path, spec, {"python.md": f"```sh\ntrue\n```\n\n```python\n{code}```\n"},
+                          {"source": "python.md", "block": 1}, {"source": "python.md", "block": 2, "language": "python"},
+                          without_pip)
+    assert row["status"] == status
+    assert row.get("reason", "documented quickstart exited 3") == "documented quickstart exited 3"
+
+
+def test_a_python_block_language_is_the_only_one_the_spec_takes(tmp_path, spec):
+    spec["quickstart"]["run"]["language"] = "python"
+    path = tmp_path / "spec.json"
+    save_artifact("release_check_spec", spec, path)
+    spec["quickstart"]["run"]["language"] = "ruby"
+    with pytest.raises(Exception, match="language"):
+        save_artifact("release_check_spec", spec, tmp_path / "bad.json")
+    with pytest.raises(InputError, match=r"quickstart/run/language: 'ruby' is not supported.*#1996"):
+        checks(spec, tmp_path, runner=_never)
