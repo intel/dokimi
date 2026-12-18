@@ -463,7 +463,7 @@ and uses McNemar's exact test instead — see
 
 ### How many questions a verdict needs
 
-A `no` or a `—` at 8 questions says the set was too small to tell, not that there is no effect. A difference of 0.7 sd needs about 16 questions to be found two times in three and about 30 to be found nine times in ten.
+A `—` means the floor rule withheld a verdict: the set was too small to give one. A `no` is a verdict, and says only that the evidence did not clear 0.05, not that there is no effect; at 8 questions it is weak evidence, since a real difference of 0.7 sd is found in under a quarter of the runs. A difference of 0.7 sd needs about 16 questions to be found two times in three and about 30 to be found nine times in ten.
 
 The numbers come from `stats.paired_test` on simulated sets, beside the floor rule above: integer scores from 0 to 10, a question's difficulty shared by both arms (sd 1.5), noise of sd 1 in each arm, 300 seeded datasets a cell. The pair delta then has an sd of 1.41, so a difference of 0.5 points is 0.35 sd and 1.0 point is 0.7 sd.
 
