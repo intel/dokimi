@@ -163,38 +163,33 @@ def in_workspace(cell: Path, canaries: Sequence[str]) -> tuple[list[tuple[str, s
 
 
 def _workspace_files(cell: Path, problems: list[str]) -> Iterator[tuple[Path, str]]:
-    for root, prefix in ((cell / "workspace", Path()), (cell / AGENT_GIT, Path(".git"))):
+    for root, prefix in ((cell / "workspace", ""), (cell / AGENT_GIT, ".git")):
         if not root.is_symlink() and root.is_dir():
             yield from _files(root, prefix, problems)
 
 
-def _workspace_path(relative: Path, prefix: Path) -> str:
-    if prefix == Path(".git") and relative == Path("dot-git"):
-        return ".git"
-    return (prefix / relative).as_posix()
-
-
-def _files(root: Path, prefix: Path, problems: list[str]) -> Iterator[tuple[Path, str]]:
+def _files(root: Path, prefix: str, problems: list[str]) -> Iterator[tuple[Path, str]]:
     """Walk regular files in name order and report directory and entry errors under their workspace paths."""
-    stack = [root]
+    stack = [(root, prefix)]
     while stack:
-        top = stack.pop()
+        top, parent = stack.pop()
         try:
             with os.scandir(top) as it:
                 entries = sorted(it, key=lambda e: e.name)
         except OSError as exc:
-            rel = _workspace_path(top.relative_to(root), prefix)
-            problems.append(f"cannot list workspace/{rel}: {exc.strerror or exc}")
+            problems.append(f"cannot list workspace/{parent or '.'}: {exc.strerror or exc}")
             continue
         dirs = []
         for e in entries:
             path = Path(e.path)
-            rel = _workspace_path(path.relative_to(root), prefix)
+            rel = f"{parent}/{e.name}" if parent else e.name
             try:  # a linked directory is listed, never entered
                 if e.is_dir(follow_symlinks=False):
                     if rel != ".git/objects":
-                        dirs.append(path)
+                        dirs.append((path, rel))
                 elif e.is_file(follow_symlinks=False):
+                    if prefix and e.name == "dot-git" and top == root:
+                        rel = prefix
                     yield path, rel
             except OSError as exc:
                 problems.append(f"cannot tell the type of workspace/{rel}: {exc.strerror or exc}")
