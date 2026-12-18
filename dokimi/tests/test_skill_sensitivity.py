@@ -298,6 +298,27 @@ def test_a_zero_width_interval_is_significant_only_where_a_sign_test_rejects(que
     assert (result["ci_low"], result["ci_high"], result["significant"]) == (-1.0, -1.0, significant)
 
 
+def _rate_rows(hits, attempts):
+    """One query per entry: ``hits[i]`` correct replies out of ``attempts[i]``."""
+    return [_row(f"q{i}", correct=j < h) for i, (h, n) in enumerate(zip(hits, attempts, strict=True)) for j in range(n)]
+
+
+def test_deltas_that_differ_by_less_than_the_rounding_are_not_constant_deltas():
+    # deltas 100/201 four times and 99/199 once: both rounded ends are 0.4975, the t interval is [0.49749, 0.49752] above 0
+    pytest.importorskip("scipy.stats")
+    base = _rate_rows([0] * 5, [1] * 5)
+    arm = _rate_rows([100] * 4 + [99], [201] * 4 + [199])
+    result = paired_delta(base, arm)
+    assert result["ci_low"] == result["ci_high"] == 0.4975
+    assert (result["n_queries"], result["significant"]) == (5, True)
+
+
+def test_five_equal_deltas_stay_below_the_zero_width_floor():
+    base = _rate_rows([0] * 5, [1] * 5)
+    arm = _rate_rows([100] * 5, [201] * 5)
+    assert paired_delta(base, arm)["significant"] is False
+
+
 def _rows_of(hits):
     """One query per entry of ``hits``, one row per bool of it."""
     return [_row(f"q{i}", correct=c) for i, query_hits in enumerate(hits) for c in query_hits]

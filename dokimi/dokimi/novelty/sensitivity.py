@@ -120,7 +120,7 @@ def paired_delta(baseline_rows: list[dict], ablated_rows: list[dict], *, seed: i
     bootstrap of :data:`RESAMPLES` resamples from ``seed``. Queries that all move by the same
     amount give a zero-width interval at that amount. ``significant`` is that the interval
     excludes 0, on :data:`MIN_QUERIES_SIGNIFICANT` or more queries, or on
-    :data:`MIN_QUERIES_ZERO_WIDTH` or more when the interval has zero width.
+    :data:`MIN_QUERIES_ZERO_WIDTH` or more when the per-query deltas are all the same.
     ``queries_worse`` and ``queries_better`` count the queries whose own hit rate fell or rose.
     """
     return _paired(baseline_rows, ablated_rows, seed)[0]
@@ -139,7 +139,8 @@ def _paired(baseline_rows: list[dict], ablated_rows: list[dict], seed: int) -> t
     per_query = [arm[q] - base[q] for q in shared]
     ci = mean_ci(per_query, confidence=CONFIDENCE, seed=seed, bounds=(-1.0, 1.0), n_resamples=RESAMPLES)
     low, high = ci["lo"], ci["hi"]
-    floor = MIN_QUERIES_ZERO_WIDTH if low == high else MIN_QUERIES_SIGNIFICANT
+    constant = max(per_query) - min(per_query) <= 1e-9  # the deltas themselves, not the rounded ends
+    floor = MIN_QUERIES_ZERO_WIDTH if constant or ci.get("method") == "degenerate" else MIN_QUERIES_SIGNIFICANT
     paired = {
         "n_queries": len(shared),
         "n_queries_dropped": dropped,

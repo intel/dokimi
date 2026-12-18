@@ -50,8 +50,8 @@ paired. When every query moves by the same amount, the interval has zero width a
 (eight queries that all go from always to never picking the skill give `[-1.0, -1.0]`), which
 is no 95% range of the delta. With 20 shared queries, changing one query from
 always picking the skill to never picking it moves `delta` by −0.05. A `delta` on fewer than
-five shared queries is never marked significant, and neither is a zero-width interval on fewer
-than six (five queries that all move alike give an exact sign-test p of 2/2^5 = 0.0625). The competitors, the card order (seeded, one
+five shared queries is never marked significant, and neither is a zero-width interval from deltas that are all equal on fewer
+than six (a spread that rounding to four places hides still counts as spread; five queries that all move alike give an exact sign-test p of 2/2^5 = 0.0625). The competitors, the card order (seeded, one
 permutation per query) and the queries are identical across arms, so only the gold card's text
 differs.
 
