@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import shlex
 from dataclasses import dataclass, field
@@ -184,8 +185,11 @@ def cmd_skill_status(args: argparse.Namespace) -> None:
     """Report the earliest authoring step with a local blocker."""
     name, root = args.name, args.root
     validate_name(name)
-    if not root.is_dir():
-        raise InputError(f"Expected a skill authoring workspace directory at {root}. Check --root.")
+    try:
+        with os.scandir(root):
+            pass
+    except OSError as exc:
+        raise InputError(f"Cannot open workspace at {root}. Check --root. {exc}") from exc
     paths = {
         "authoring": root / "AUTHORING.md",
         "brief": root / "brief.md",

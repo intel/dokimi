@@ -187,7 +187,7 @@ Plan a [paired pilot](../evaluating-treatments.md#run-a-paired-skill-pilot) from
 dokimi skill pilot --skill skills/parcelbridge --questions questions.json --model openai/gpt-4.1-mini --judge anthropic/claude-sonnet-4-6 --out-dir results/pilot
 ```
 
-Expect six answers and 24 judge calls before preflight and retries. The same answer model sees each question once alone and once with the skill text injected. The judge sees the question, answer and each check, asking about presence and absence separately. Check for missing prices and confirm the data, model routes and budget with the owner. For automation use `--json` to collect the plan.
+Expect six answers and 24 judge calls before preflight and retries. The same answer model sees each question once alone and once with the skill text injected. The judge sees the question, answer and each check, asking about presence and absence separately. Check for missing prices and confirm the data, model routes and budget with the owner. For automation use `--json` and capture stdout separately from the readable plan on stderr. Planning leaves the workspace at `local_checks` until you save results.
 
 For the paid run, [configure the providers](../reviewing.md) and repeat the command with `--execute --max-usd 1.00`, replacing the amount with the approved limit. This gates the preflight estimate. Actual charges can exceed it. Use a fresh directory for each run. With the example routes you need `OPENAI_API_KEY` and `ANTHROPIC_API_KEY`.
 
