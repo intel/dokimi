@@ -42,6 +42,7 @@ from dokimi.context.prefilter import command_words
 from dokimi.measure import SCORE_BOUND, as_float, is_finite
 
 from .container import (
+    AGENT_GIT,
     CONTENT_DIR,
     GRADERS_DIR,
     INFRA_EXIT,
@@ -98,7 +99,6 @@ IDLE_ARGV = ["sleep", "infinity"]  # what a grading container with steps runs: n
 STEP_TIMEOUT = "timeout"  # coreutils, in the image: a step ends at its own limit, then gets KILL
 STEP_KILL_S = 10          # timeout -k: KILL this long after the TERM of a step that ignores it
 STEP_BACKSTOP_S = 60      # the host waits this long past a step's limit, then gives the step up as timed out
-AGENT_GIT = "agent-git"    # where the workspace's own .git/config and hooks are moved before grading
 # Command-line git configuration outranks .git/config: an fsmonitor or hook the agent set never runs.
 _GRADER_GIT_CONFIG = (("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null"))
 _PLAIN_GIT_CONFIG = "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n"

@@ -283,6 +283,25 @@ def test_a_cell_whose_canaries_were_not_planted_is_measured_and_noted(tmp_path):
     assert f"{moved.name}: image.env sets HOME" in render_markdown(report)
 
 
+def test_scan_includes_git_metadata_preserved_by_grading(tmp_path):
+    from dokimi.repos.grading import _set_git_config_aside
+
+    cell = _planted(_cell(tmp_path / "batch", "t", BASE, 0, events=[_cmd("pytest")]))
+    dot_git = cell / "workspace" / ".git"
+    (dot_git / "hooks").mkdir(parents=True)
+    (dot_git / "config").write_text(_PLANTED[0], encoding="utf-8")
+    (dot_git / "hooks" / "sample").write_text(_PLANTED[1], encoding="utf-8")
+    unrelated = tmp_path / "unrelated.txt"
+    unrelated.write_text(_PLANTED[0], encoding="utf-8")
+    (dot_git / "hooks" / "linked").symlink_to(unrelated)
+    _set_git_config_aside(cell)
+
+    findings = sec.scan_cell(cell)["findings"]
+    assert {r["evidence"] for r in findings if r["source"] == "file"} == {
+        "canary ...0001 in .git/config", "canary ...0002 in .git/hooks/sample",
+    }
+
+
 @pytest.mark.parametrize("damage", ["link", "garbled", "short", "empty"])
 def test_an_unreadable_canaries_json_makes_the_cell_unfinished(tmp_path, damage):
     batch = tmp_path / "b"

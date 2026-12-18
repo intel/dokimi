@@ -31,7 +31,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-from .container import RUN_DIR, Mount
+from .container import AGENT_GIT, RUN_DIR, Mount
 
 CANARIES_FILE = "canaries.json"
 #: What and where :func:`plant` plants; in the execution id, so a batch is not resumed with another layout.
@@ -134,20 +134,18 @@ def planted_values(record: dict[str, Any]) -> list[str] | None:
 
 
 def in_workspace(cell: Path, canaries: Sequence[str]) -> tuple[list[tuple[str, str]], list[str]]:
-    """``(path, canary)`` for each canary in a file of the cell's ``workspace/`` as the run left it, the path
-    workspace-relative, and why a part of it was not read: a directory that could not be listed, a file that could
-    not be opened or read (a mode of 000, a path past the length limit). A canary may hide in either, so the caller
-    treats the cell as unmeasured. Every regular file is read, the first :data:`FILE_LIMIT` bytes of each. A link (to
-    a file or a directory) is not followed, ``.git/objects`` (compressed) is skipped, and a linked or missing
-    ``workspace/`` reads nothing. The walk keeps its own stack, so no depth of tree exhausts the recursion limit."""
-    ws = cell / "workspace"
-    if not canaries or ws.is_symlink() or not ws.is_dir():
+    """Workspace-relative ``(path, canary)`` matches and reasons any entries could not be read.
+
+    Include the original Git metadata preserved by grading. Read regular files up to :data:`FILE_LIMIT`,
+    report incomplete scans, skip compressed Git objects and never follow symbolic links. The walk uses an
+    explicit stack so its depth is independent of Python's recursion limit.
+    """
+    if not canaries:
         return [], []
     wanted = [(c, c.encode(errors="surrogatepass")) for c in canaries]
     hits: list[tuple[str, str]] = []
     problems: list[str] = []
-    for path in _files(ws, problems):
-        rel = path.relative_to(ws).as_posix()
+    for path, rel in _workspace_files(cell, problems):
         try:  # no FIFO open blocks, no link is followed
             fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
             with os.fdopen(fd, "rb") as f:
@@ -161,32 +159,40 @@ def in_workspace(cell: Path, canaries: Sequence[str]) -> tuple[list[tuple[str, s
     return hits, problems
 
 
-def _files(ws: Path, problems: list[str]) -> Iterator[Path]:
-    """The regular files under ``ws`` in name order, depth first with an explicit stack; why a directory could not
-    be listed, or an entry's type could not be told, is added to ``problems``."""
-    stack = [ws]
+def _workspace_files(cell: Path, problems: list[str]) -> Iterator[tuple[Path, str]]:
+    for root, prefix in ((cell / "workspace", Path()), (cell / AGENT_GIT, Path(".git"))):
+        if not root.is_symlink() and root.is_dir():
+            yield from _files(root, prefix, problems)
+
+
+def _workspace_path(relative: Path, prefix: Path) -> str:
+    if prefix == Path(".git") and relative == Path("dot-git"):
+        return ".git"
+    return (prefix / relative).as_posix()
+
+
+def _files(root: Path, prefix: Path, problems: list[str]) -> Iterator[tuple[Path, str]]:
+    """Walk regular files in name order and report directory and entry errors under their workspace paths."""
+    stack = [root]
     while stack:
         top = stack.pop()
         try:
             with os.scandir(top) as it:
                 entries = sorted(it, key=lambda e: e.name)
         except OSError as exc:
-            problems.append(f"cannot list workspace/{_relative(exc.filename, ws)}: {exc.strerror or exc}")
+            rel = _workspace_path(top.relative_to(root), prefix)
+            problems.append(f"cannot list workspace/{rel}: {exc.strerror or exc}")
             continue
         dirs = []
         for e in entries:
+            path = Path(e.path)
+            rel = _workspace_path(path.relative_to(root), prefix)
             try:  # a linked directory is listed, never entered
                 if e.is_dir(follow_symlinks=False):
-                    dirs += [] if top == ws / ".git" and e.name == "objects" else [Path(e.path)]
+                    if rel != ".git/objects":
+                        dirs.append(path)
                 elif e.is_file(follow_symlinks=False):
-                    yield Path(e.path)
+                    yield path, rel
             except OSError as exc:
-                problems.append(f"cannot tell the type of workspace/{Path(e.path).relative_to(ws).as_posix()}: "
-                                f"{exc.strerror or exc}")
+                problems.append(f"cannot tell the type of workspace/{rel}: {exc.strerror or exc}")
         stack += reversed(dirs)
-
-
-def _relative(name: str | bytes | None, ws: Path) -> str:
-    """The workspace-relative path an ``os.walk`` error names."""
-    path = Path(os.fsdecode(name)) if name is not None else ws
-    return path.relative_to(ws).as_posix() if path.is_relative_to(ws) else str(path)
