@@ -73,8 +73,8 @@ even with `--force`.
 Defaults:
 
 - output: `results/<target>_final/`
-- answer model: `openai/gpt-6.1-sol`
-- judge model: `anthropic/claude-sonnet-5-5`
+- answer model: `anthropic/claude-haiku-5-5`
+- judge model: `openai/gpt-6.2-sol`
   (changed 2026-10-13: not comparable with older baselines; re-baseline, see
   [Default models](benchmarking-and-comparison.md#default-models))
 - retrieval: semantic-only, `top_k=3`
@@ -93,10 +93,12 @@ results/<target>_final/
 
 ## 4. Reuse same question set for fair comparison
 
+Use the same judge in the seed and comparison runs.
+
 ```bash
-python cli.py benchmark run --target onetbb --questions-root "<content-checkout>/questions" --out-dir results/onetbb_seed
-python cli.py benchmark run --target onetbb --questions-from results/onetbb_seed --model gpt-6-astra --out-dir results/onetbb_gpt-6-astra
-python cli.py benchmark run --target onetbb --questions-from results/onetbb_seed --model anthropic/claude-opus-5-5 --out-dir results/onetbb_claude-opus-5-5
+python cli.py benchmark run --target onetbb --questions-root "<content-checkout>/questions" --judge anthropic/claude-sonnet-5-5 --out-dir results/onetbb_seed
+python cli.py benchmark run --target onetbb --questions-from results/onetbb_seed --model openai/gpt-6-astra --judge anthropic/claude-sonnet-5-5 --out-dir results/onetbb_gpt-6-astra
+python cli.py benchmark run --target onetbb --questions-from results/onetbb_seed --model anthropic/claude-opus-5-5 --judge anthropic/claude-sonnet-5-5 --out-dir results/onetbb_claude-opus-5-5
 ```
 
 Each comparison run has its own `--out-dir`, so its answers, scores and report do not overwrite another model's.

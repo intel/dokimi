@@ -10,12 +10,13 @@ an import cycle.
 
 from dokimi.defaults import (
     BEDROCK_MODEL_IDS,
+    JUDGE_MODEL_FOR_PROVIDER,
     DEFAULT_GENERATOR_MODEL,
     DEFAULT_GENERATOR_PROVIDER,
     DEFAULT_JUDGE_MODEL,
     DEFAULT_JUDGE_PROVIDER,
 )
-from dokimi.model_names import same_model
+from dokimi.model_names import UNKNOWN_VENDOR, direct_model_provider, same_model, vendor_of
 
 #: The Claude CLI aliases, in the order a judge is picked from them.
 _CLI_ALIASES = ("opus", "sonnet", "haiku")
@@ -24,11 +25,21 @@ _FOLLOWS_ANSWERER_CLI = frozenset({"claude-cli"})
 
 
 class JudgeIsAnswerer(ValueError):
-    """The only default judge on the named ``--judge-provider`` is the model under measurement."""
+    """The only default judge on the named ``--judge-provider`` is the model under measurement, or of its family."""
+
+
+def answerers_family(answerer: str | None, model: str) -> bool:
+    """Whether *model* is the answerer or of its family (the same vendor), so it cannot judge it."""
+    if answerer is None:
+        return False
+    if same_model(answerer, model):
+        return True
+    family = vendor_of(answerer)
+    return family != UNKNOWN_VENDOR and family == vendor_of(model)
 
 
 def _claude_cli_judge(answerer: str | None, provider: str) -> tuple[str, str]:
-    # The first alias not of the answerer's family. The model is compared, not a bare name:
+    # The first alias for a different Claude model. The model is compared, not a bare name:
     # ``myorg/sonnet`` is not the CLI's sonnet.
     for alias in _CLI_ALIASES:
         if answerer is None or not same_model(answerer, alias):
@@ -37,21 +48,31 @@ def _claude_cli_judge(answerer: str | None, provider: str) -> tuple[str, str]:
                      "pass --judge-model as well")
 
 
+def default_judge_conflict(answerer: str | None, judge: str = DEFAULT_JUDGE_MODEL) -> str:
+    """Describe the model or vendor conflict that prevents an implicit judge."""
+    if answerer is not None and same_model(answerer, judge):
+        return f"the default judge is the model under measurement ({answerer})"
+    return f"the default judge is of the answerer's family ({vendor_of(answerer)})"
+
+
 def _default_pair(answerer: str | None, provider: str | None) -> tuple[str, str]:
     pairs = ((DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER), (DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER))
-    candidates = [(m, p) for m, p in pairs if answerer is None or not same_model(answerer, m)]
+    candidates = [(m, p) for m, p in pairs if not answerers_family(answerer, m)]
 
     def runs_there(model: str, model_provider: str) -> bool:
         return model_provider == provider or (provider == "amazon-bedrock" and model in BEDROCK_MODEL_IDS)
 
     if provider is None:
+        if not candidates:
+            raise JudgeIsAnswerer(f"every default judge is of the answerer's family ({answerer}); "
+                                  "pass --judge-model as well")
         return candidates[0]
     for m, p in candidates:
         if runs_there(m, p):
             return m, provider
     if any(runs_there(m, p) for m, p in pairs):
-        raise JudgeIsAnswerer(f"--judge-provider {provider}: the default judge there is the model under "
-                              f"measurement ({answerer}); pass --judge-model as well")
+        raise JudgeIsAnswerer(f"--judge-provider {provider}: {default_judge_conflict(answerer)}; "
+                              "pass --judge-model as well")
     raise ValueError(f"--judge-provider {provider} has no default judge model; pass --judge-model")
 
 
@@ -62,12 +83,13 @@ def default_judge(answerer: str | None, provider: str | None = None,
     Every surface (``novelty``, ``benchmark``, ``eval``, ``evaluate``, ``arms``, ``subjects``,
     ``answer_formats`` and the library classes) takes its judge from here. The default judge,
     unless it is the model under measurement (by ``same_model``, so a Bedrock
-    ``us.anthropic.claude-...`` id counts too); then the default generator, which is of the
-    other family. With ``provider`` (an explicit ``--judge-provider``) only a default that runs
+    ``us.anthropic.claude-...`` id counts too) or of the answerer's family (by ``vendor_of``);
+    then the default generator, under the same test. With no default left that is of another
+    family, this raises ``JudgeIsAnswerer``. With ``provider`` (an explicit ``--judge-provider``) only a default that runs
     there is taken: its own provider, or Bedrock for a name in ``BEDROCK_MODEL_IDS``. Pairing
     the provider with a model of another provider would send e.g. ``bedrock/gpt-6.1-sol``, so
     with no such default this raises instead. On ``claude-cli`` the judge is the first Claude
-    alias (``opus``, ``sonnet``, ``haiku``) of another family than the answerer. A ``claude-cli``
+    alias (``opus``, ``sonnet``, ``haiku``) for a different Claude model. A ``claude-cli``
     ``answerer_provider`` with no ``provider`` judges on the same CLI; the other CLIs keep the API default.
     ``answerer`` ``None``
     (a command with no answerer) excludes nothing.
@@ -124,6 +146,17 @@ def refuse_judge_model(provider: str, model: str, *, named: bool, answerer_provi
                 f"not {model!r}: pass --judge-model <Claude model>")
     return (f"--judge {provider}/ takes a Claude model (sonnet, haiku, opus or a claude-* id), "
             f"not {model!r}: pass --judge {provider}/<Claude model>")
+
+
+def infer_judge_provider(args) -> None:
+    """Infer the provider for an explicit judge model on a direct-API route."""
+    model = getattr(args, "judge_model", None)
+    if getattr(args, "judge_provider_named", False) or model is None or model is JUDGE_MODEL_FOR_PROVIDER:
+        return
+    fallback = getattr(args, "judge_provider", None) or getattr(args, "provider", None)
+    provider = direct_model_provider(model, fallback, claude_alias=True)
+    if provider != fallback:
+        args.judge_provider = provider
 
 
 def follow_answerer_cli(args, *, matrix: bool, named: bool) -> None:

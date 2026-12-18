@@ -8,10 +8,10 @@ from __future__ import annotations
 import pytest
 
 from dokimi.cli import build_parser
+from dokimi.judge_rule import JudgeIsAnswerer
 from dokimi.novelty.client import default_judge
 from dokimi.defaults import (
-    DEFAULT_ANSWER_PROVIDER, DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER,
-    DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER,
+    DEFAULT_ANSWER_PROVIDER, DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER,
 )
 
 
@@ -29,9 +29,12 @@ def test_tools_preference_provider_default_is_the_answer_provider():
     "anthropic/claude-sonnet-5-5", "openrouter/anthropic/claude-sonnet-5-5", "us.anthropic.claude-sonnet-5-5",
 ])
 def test_measuring_the_default_judge_under_any_prefix_moves_the_judge(measured):
-    assert default_judge(measured) == (DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER)
+    # an Anthropic answerer is judged by the default judge (OpenAI), whatever the prefix
+    assert default_judge(measured) == (DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER)
 
 
-def test_other_models_keep_the_default_judge():
-    assert default_judge("gpt-6.1-sol") == (DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER)
+def test_an_openai_answerer_has_no_default_judge_of_its_own_family():
+    # the default judge is OpenAI, so an OpenAI answerer must pass --judge-model
+    with pytest.raises(JudgeIsAnswerer, match="--judge-model"):
+        default_judge("gpt-6.1-sol")
 

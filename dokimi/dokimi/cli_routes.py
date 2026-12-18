@@ -62,8 +62,7 @@ class Tombstone:
     old: tuple[str, ...]
     new: tuple[str, ...]
     flags: tuple[str, ...] = ()
-    # For a move whose argv changes shape (a flag becomes a positional): the argv after ``old``
-    # becomes the whole printed argv. It replaces ``new``, ``flags`` and the rest of the argv.
+    # A rewrite replaces the printed argv, such as when a flag becomes positional.
     rewrite: Callable[[list[str]], list[str]] | None = field(default=None, compare=False)
 
 
@@ -610,6 +609,8 @@ def _joined_model(provider: str, model: str, *, replacement: bool) -> str:
     if not provider or (replacement and slash and prefix in _MODEL_PROVIDERS):
         return model
     if provider == "openai" and slash and prefix not in _MODEL_PROVIDERS and is_litellm_route(prefix):
+        # The bare LiteLLM route keeps the OpenAI adapter. Adding openai/
+        # would force an OpenAI-compatible endpoint instead of the named route.
         return model
     return f"{provider}/{model}"
 
@@ -765,8 +766,7 @@ def tombstone_problems(tombstones: tuple[Tombstone, ...] | None = None) -> list[
     for tomb in TOMBSTONES if tombstones is None else tombstones:
         if not tomb.old or tomb.old[0].startswith("-"):  # an empty path matches every argv
             problems.append(f"{' '.join(tomb.old) or '(empty)'} is not a command path")
-        # A group the move leaves in place (`eval score`) is a route, but not an old one.
-        # Only a group of two or more words can stay in place; a whole root or alias cannot.
+        # Only a group below a root (e.g. `eval score`) can stay under its old path.
         stays = len(tomb.old) > 1 and tomb.new[: len(tomb.old)] == _canonical(tomb.old)
         if _is_route(tomb.old) and not stays:
             problems.append(f"{' '.join(tomb.old)} is still a live route")

@@ -15,6 +15,7 @@ from collections.abc import Iterable
 import sys
 
 from dokimi.files import InputError
+from dokimi.model_names import UNKNOWN_VENDOR, vendor_of
 
 
 def judge_refs(args: argparse.Namespace) -> list[tuple[str, str]]:
@@ -53,6 +54,17 @@ def add_panel_usd(args: argparse.Namespace, usd, by_role, n_tokens, tier, contex
     return usd
 
 
+def extractor_provider(args: argparse.Namespace, fallback: str) -> str:
+    """The provider of the extractor: ``--extract-provider``; else a bare ``--extract-model`` name's own vendor
+    (when *fallback* is Anthropic or OpenAI); else *fallback*."""
+    if args.extract_provider:
+        return args.extract_provider
+    vendor = vendor_of(args.extract_model) if args.extract_model else UNKNOWN_VENDOR
+    if vendor in ("anthropic", "openai") and fallback in ("anthropic", "openai"):
+        return vendor
+    return fallback
+
+
 def role_models(args: argparse.Namespace) -> dict[str, tuple[str, str]]:
     """The (model, provider) of each role, defaulting so roles never silently collapse."""
     from dokimi.novelty.client import default_judge
@@ -66,7 +78,7 @@ def role_models(args: argparse.Namespace) -> dict[str, tuple[str, str]]:
         # a CLI answerer with no judge provider judges on the same CLI, another family
         judge_model, judge_provider = default_judge(args.model, args.judge_provider, args.provider)
     extract_model = args.extract_model or judge_model
-    extract_provider = args.extract_provider or judge_provider
+    extract_provider = extractor_provider(args, judge_provider)
     return {
         "extractor": (extract_model, extract_provider),
         "answerer": (args.model, args.provider),
