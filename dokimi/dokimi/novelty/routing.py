@@ -159,7 +159,7 @@ def lexical_routing(
     for query in queries:
         tokens = tokenize(query)
         if not tokens:
-            per_query.append({"query": query, "rank": None, "reason": "no content words"})
+            per_query.append({"query": query, "rank": None, "picked_path": None, "reason": "no content words"})
             continue
         order = bm25.rank(tokens, last=gold)
         rank = order.index(gold) + 1
@@ -296,7 +296,7 @@ def _ask_query(client, query: str, index_of_query: int, candidates: list[Candida
     prompt = _SELECT_PROMPT.format(query=query, cards=cards)
     group: list[dict] = []
     for repeat in range(repeats):
-        row, stopped = _ask_once(client, prompt, {"query": query, "repeat": repeat},
+        row, stopped = _ask_once(client, prompt, {"query": query, "repeat": repeat, "picked_path": None},
                                  order, candidates, gold)
         if row is not None:
             group.append(row)

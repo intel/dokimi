@@ -11,7 +11,10 @@ import os
 import pytest
 
 from dokimi.cli import build_parser
-from dokimi.novelty.routing import Candidate, RoutingInputError, check_field, load_candidate
+from dokimi.novelty.client import LLMClient
+from dokimi.novelty.routing import (
+    Candidate, RoutingInputError, check_field, lexical_routing, load_candidate, model_routing,
+)
 
 TBB = Candidate(name="onetbb-quickstart",
                 description="Parallelize C++ loops with oneTBB task groups")
@@ -104,3 +107,13 @@ def test_file_identity_ignores_the_display_name(tmp_path):
         check_field(gold, [alias])
     with pytest.raises(RoutingInputError, match="more than once"):
         check_field(TBB, [gold, alias])
+
+
+def test_no_pick_rows_record_null_paths():
+    lexical = lexical_routing([TBB], ["the and of"])["per_query"][0]
+    assert lexical["rank"] is None
+    assert lexical["picked_path"] is None
+    client = LLMClient(model="m", role="selector", transport=lambda _p, _s: ('{"pick": 0}', None))
+    model = model_routing([TBB], ["q"], client=client)["per_query"][0]
+    assert model["picked"] is None and model["abstained"]
+    assert model["picked_path"] is None
