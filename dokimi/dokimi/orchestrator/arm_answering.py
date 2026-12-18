@@ -63,7 +63,9 @@ class PipelineArms:
                                      retrieval_tokens=retrieval_tokens))
         self.product = product
         self.library_id = library_id  # the pipeline's (its registry and --context7-id), as before
-        self.runner = ArmRunner(arms, model=model, provider=provider)
+        retrieval = None if mcp_client is None else {  # what the docs arm asked the doc source for (#1999)
+            "top_k": top_k, "rerank_threshold": rerank_threshold, "retrieval_tokens": retrieval_tokens}
+        self.runner = ArmRunner(arms, model=model, provider=provider, retrieval=retrieval)
         self.records: List[Dict[str, Any]] = []
 
     def __len__(self) -> int:

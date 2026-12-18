@@ -33,7 +33,7 @@ def test_pairwise_with_every_comparison_failed_exits_1_after_writing_the_report(
     monkeypatch.setattr(jr, "_load_answers", lambda path: ({"library_name": "L"}, [{"question_id": "Q0"}]))
     monkeypatch.setattr(jr, "_require_arms", lambda *a, **k: None)
     monkeypatch.setattr(jr, "pairwise_judge", lambda args: (object(), "judge-label"))
-    monkeypatch.setattr(pw, "pairwise_jobs", lambda *a, **k: None)
+    monkeypatch.setattr(pw, "pairwise_jobs", lambda *a, **k: [()])  # one comparison to make
     monkeypatch.setattr(pw, "run_arm_pairwise", lambda *a, **k: _AllFailed())
     out = tmp_path / "pairwise.json"
     args = cli.build_parser().parse_args(

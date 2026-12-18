@@ -4,7 +4,8 @@
 """The text of a ``repo compare`` row (:mod:`.compare`): its table cells and its 95% interval.
 
 The interval is every shift the row's sign-flip test does not reject: :func:`dokimi.eval.sign_flip.sign_flip_interval`
-computes it, and its module docstring gives the method. This module holds what a row prints and checks of it.
+computes it, and its module docstring gives the method; a row of 0/1 values takes Tango's score interval instead
+(:func:`dokimi.eval.sign_flip.sign_flip_row`, #2045). This module holds what a row prints and checks of it.
 """
 
 from __future__ import annotations

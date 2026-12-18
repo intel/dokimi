@@ -1,8 +1,9 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""Three Markdown readers against markdown-it-py (#1672): which lines are code, headings and HTML comment blocks.
+"""Four Markdown readers against markdown-it-py (#1672): which lines are code, headings and HTML comment blocks.
 
-The readers are `novelty.spans.segment`, `repos.l0.markdown.split` and `novelty.routing.headings_as_queries`.
+The readers are `novelty.spans.segment`, `repos.l0.markdown.split`, `novelty.routing.headings_as_queries` and the
+shared block reader `markdown_blocks.read`, which the readers moved onto it go through.
 The inputs are the documents of tests/markdown_constructs.py and every Markdown file of the repository, with a
 leading front matter block cut for both sides. The known differences are the rows of
 tests/data/markdown_reference_baseline.txt, which only shrinks. Inline structure and the line numbers a reader
@@ -13,6 +14,8 @@ from __future__ import annotations
 
 import re
 import subprocess
+from collections.abc import Callable
+from dataclasses import replace
 from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -241,6 +244,37 @@ def test_a_text_offered_twice_that_is_no_heading_is_one_discrepancy(monkeypatch:
     monkeypatch.setattr(routing, "headings_as_queries", _every_hash_line)
     found = ref.discrepancies("novelty.routing.headings_as_queries", "```\n## Alpha beta\n## Alpha beta\n```\n")
     assert found == [("not-a-heading-offered", "Alpha beta")]
+
+
+def _respelled(change: Callable[[Any], Any]) -> Callable[[str], Any]:
+    from dokimi import markdown_blocks
+
+    real = markdown_blocks.read
+    return lambda text: change(real(text))
+
+
+@pytest.mark.parametrize(("change", "text", "want"), [
+    (lambda b: replace(b, fences=tuple(replace(f, closed=False) for f in b.fences)), "```\nx\n```\n",
+     [("not-fenced-read-as-fenced", 3)]),
+    (lambda b: replace(b, fences=()), "```\nx\n```\n",
+     [("fence-line-missed", 2)] + [("code-line-missed", n) for n in (1, 2, 3)]),
+    (lambda b: replace(b, indented=()), "    x\n", [("code-line-missed", 1)]),
+    (lambda b: replace(b, headings=tuple(replace(h, end=h.start + 1) for h in b.headings)), "Alpha beta\n---\n",
+     [("heading-line-missed", 2)]),
+    (lambda b: replace(b, headings=tuple(replace(h, level=3) for h in b.headings)), "## Alpha beta\n",
+     [("heading-level-or-text-differs", 1)]),
+    (lambda b: replace(b, comments=()), "<!--\nx\n-->\n", [("comment-line-missed", n) for n in (1, 2, 3)]),
+    (lambda b: replace(b, comments=(range(2),)), "para\n\n<!-- x -->\n",
+     [("comment-line-missed", 3), ("prose-read-as-comment", 1)]),
+], ids=["fence-never-closed", "no-fence", "no-indented-code", "setext-one-line", "heading-level", "no-comment",
+        "comment-misplaced"])
+def test_the_check_reports_a_shared_reader_that_reads_a_block_otherwise(
+        monkeypatch: pytest.MonkeyPatch, change: Callable[[Any], Any], text: str, want: list[ref.Discrepancy]) -> None:
+    """#1672, step 5: the entry of the shared reader compares its blocks with reference(), which reads the tokens itself."""
+    from dokimi import markdown_blocks
+
+    monkeypatch.setattr(markdown_blocks, "read", _respelled(change))
+    assert ref.discrepancies("markdown_blocks.read", text) == want
 
 
 def _first_line_of_a_heading_only(text: str) -> list[_Span]:
