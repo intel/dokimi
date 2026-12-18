@@ -13,7 +13,8 @@ from pathlib import Path
 
 from .container import WORKSPACE
 from .links import link_text
-from .manifest import RepoManifest, match_glob
+from .guidance_globs import matches_guidance
+from .manifest import RepoManifest
 from .overlay_paths import supplies_a_file
 from .workspace import SNAPSHOT_AUTHOR, _git_env, _workspace_files
 
@@ -104,5 +105,5 @@ def held_guidance(run_dir: Path, manifest: RepoManifest) -> HeldGuidance:
     directory link (:func:`~dokimi.repos.overlay_paths.supplies_a_file`) supplies no file and is not one."""
     ws = run_dir / "workspace"
     held = [p for p in _workspace_files(ws, _git_env(SNAPSHOT_AUTHOR))
-            if any(match_glob(g, p) for g in manifest.guidance_globs) and supplies_a_file(ws, p)]
+            if matches_guidance(manifest.guidance_globs, p) and supplies_a_file(ws, p)]
     return HeldGuidance(ws, held)

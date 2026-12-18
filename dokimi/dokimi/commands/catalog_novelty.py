@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import hashlib
 import json
 import math
 import re
@@ -114,11 +113,11 @@ class _Item:
 def _skill_digest(skill_md: Path) -> str:
     """The digest a resumed run compares: the directory tree, and the entry point's loaded content
     (a symlinked SKILL.md changes its target's text without changing the link the tree digest reads)."""
-    from dokimi.digest import tree_digest
+    from dokimi.digest import bytes_hex, text_hex, tree_digest
 
-    entry = hashlib.sha256(skill_md.read_bytes()).hexdigest()
+    entry = bytes_hex(skill_md.read_bytes())
     tree = tree_digest(skill_md.parent.resolve(), tracked={})  # resolved: tree_digest hashes a symlinked ROOT by its link text
-    return hashlib.sha256(f"{tree}:{entry}".encode("utf-8", errors="surrogatepass")).hexdigest()
+    return text_hex(f"{tree}:{entry}")
 
 
 def _candidate(skill_md: Path, root: Path, unlisted: dict[Path, OSError]) -> Optional[_Item]:
@@ -184,13 +183,16 @@ DIRNAME_CHARS = 80
 
 def _dirname(key: str) -> str:
     """A directory name for one skill's outputs: readable, and unique even when two keys read alike."""
+    from dokimi.digest import text_hex
+
     readable = re.sub(r"[^A-Za-z0-9._-]+", "_", key).strip("_")[-DIRNAME_CHARS:].strip("_") or "root"
-    return f"{readable}-{hashlib.sha256(key.encode('utf-8', errors='surrogatepass')).hexdigest()[:8]}"
+    return f"{readable}-{text_hex(key)[:8]}"
 
 
 def _fingerprint(args: argparse.Namespace, placebo_text: Optional[str]) -> dict[str, Any]:
     """The settings a measured row was made under; a resumed run keeps a row only when these are unchanged."""
     from dokimi.commands.novelty_flags import settings_from_args
+    from dokimi.digest import text_hex
     from dokimi.novelty import cost
 
     fingerprint = {
@@ -209,7 +211,7 @@ def _fingerprint(args: argparse.Namespace, placebo_text: Optional[str]) -> dict[
         "allow_self_judge": args.allow_self_judge,
         "max_file_words": args.max_file_words,
         "max_resource_words": args.max_resource_words,
-        "placebo_text": hashlib.sha256(placebo_text.encode("utf-8", errors="surrogatepass")).hexdigest() if placebo_text else None,
+        "placebo_text": text_hex(placebo_text) if placebo_text else None,
     }
     return json.loads(json.dumps(fingerprint, default=str))
 

@@ -14,9 +14,14 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
+
 from dokimi import cli_flags
 from dokimi.cli_model_ref import add_model_flag
 from dokimi.files import InputError, read_json_input
+
+if TYPE_CHECKING:
+    from dokimi.commands.score_rundir import PathOf, ScoreRun
 
 
 def cmd_questions_import(args: argparse.Namespace) -> None:
@@ -45,10 +50,12 @@ def _ask(args: argparse.Namespace):
 
 
 def cmd_eval_reference(args: argparse.Namespace) -> None:
-    from dokimi.artifacts import save_artifact
-    from dokimi.eval.reference_run import artifact, questions_digest, score
+    """Score answers against the questions' grading checks: in a run directory, or into the one file ``--out``
+    names (docs/run-directories.md)."""
+    from dokimi.commands.score_rundir import refuse_run_flags, score_into, task_of
     from dokimi.questions.artifact import load_questions
 
+    refuse_run_flags(args, "eval")
     data = read_json_input(args.answers, flag="--answers")
     try:
         questions = load_questions(args.questions, flag="--questions").artifact.get("questions") or []
@@ -58,6 +65,37 @@ def cmd_eval_reference(args: argparse.Namespace) -> None:
         from dokimi.model_names import warn_recorded_self_judge
 
         warn_recorded_self_judge(data, [(args.judge_model, args.judge_provider)], "eval score reference")
+    _refuse_ungraded(args, data, questions)
+
+    def scored(path_of: PathOf, scoring: ScoreRun | None) -> None:
+        result = _score_into(args, data, questions, path_of)
+        if scoring is not None:
+            count = sum(t.n for t in result.tally.values())  # an errored or unscored grade is not in n
+            scoring.scored(count, f"{count} grades scored over {len(result.evaluations)} answers, "
+                                  f"{len(result.missing)} with no grading block")
+
+    judge = None if args.no_judge else f"{args.judge_provider}/{args.judge_model}"
+    score_into(args, scored, leaf="reference", judge=judge, task=task_of(data, None, args.answers),
+               inputs=[("--answers", args.answers), ("--questions", args.questions)])
+
+
+def _refuse_ungraded(args: argparse.Namespace, data, questions: list) -> None:
+    """Exit 2 before any judge call and the run directory when no answered question has a grading block."""
+    from dokimi.eval.reference_run import any_graded
+
+    try:
+        graded = any_graded(data, questions, source=args.answers)
+    except ValueError as e:  # a malformed answers file: the refusal score gives it
+        raise InputError(str(e)) from e
+    if not graded:
+        raise InputError("no answered question has a grading block in --questions")
+
+
+def _score_into(args: argparse.Namespace, data, questions: list, path_of: PathOf):
+    """Score ``data`` and save the artifact of its kind (``eval`` or ``arms``) at ``path_of(kind)``."""
+    from dokimi.artifacts import save_artifact
+    from dokimi.eval.reference_run import artifact, questions_digest, score
+
     try:
         result = score(data, questions, ask=_ask(args), source=args.answers, concurrency=args.concurrency)
     except ValueError as e:
@@ -68,12 +106,14 @@ def cmd_eval_reference(args: argparse.Namespace) -> None:
     judge_provider = None if args.no_judge else args.judge_provider
     kind, payload = artifact(result, data, judge_model=judge_model, judge_provider=judge_provider,
                              questions_path=str(args.questions), questions_sha256=questions_digest(questions))
-    save_artifact(kind, payload, args.output)
+    output = path_of(kind)
+    save_artifact(kind, payload, output)
     for name, tally in result.tally.items():
         print(f"{name}: {json.dumps(tally.as_dict())}")
     if result.missing:
         print(f"{len(result.missing)} answered questions had no grading block")
-    print(f"Wrote {kind} artifact to {args.output}")
+    print(f"Wrote {kind} artifact to {output}")
+    return result
 
 
 def cmd_eval_native_import(args: argparse.Namespace) -> None:
@@ -117,6 +157,7 @@ def register_import(eval_sub) -> None:
 
 
 def register_eval(score_sub, eval_sub, positive_int) -> None:
+    from dokimi.commands.score_rundir import add_run_flags
     from dokimi.defaults import DEFAULT_JUDGE_PROVIDER, JUDGE_MODEL_FOR_PROVIDER, JUDGE_MODEL_HELP
     from dokimi.eval.judge import JUDGE_PROVIDERS
 
@@ -124,7 +165,9 @@ def register_eval(score_sub, eval_sub, positive_int) -> None:
                                               "(match/exact/choice/... deterministic, judge checks via the judge)")
     r.add_argument("--answers", required=True, help="answers.v1 or arms output JSON")
     r.add_argument("--questions", required=True, help="Questions JSON from `eval import`")
-    cli_flags.add(r, "output", "-o", "--out", dest="output", required=True, help="eval.v1 (answers) or arms (arms run) JSON to write")
+    cli_flags.add(r, "output", "-o", "--out", dest="output", default=None,
+                  help="Write the eval.v1 (answers) or arms (arms run) file here and no run directory")
+    add_run_flags(r, "eval.v1.json (or arms.v1.json for an arms run)")
     add_model_flag(
         r, "--judge", dest="judge_model", provider_dest="judge_provider",
         providers=JUDGE_PROVIDERS, default_model=JUDGE_MODEL_FOR_PROVIDER, default_provider=DEFAULT_JUDGE_PROVIDER,

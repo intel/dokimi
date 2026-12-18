@@ -18,6 +18,8 @@ import posixpath
 import re
 from dataclasses import dataclass
 
+from dokimi import markdown_blocks
+
 DEFAULT_INSTRUCTION = (
     "Implement the change described above in this repository, as its maintainers would merge it: code, "
     "documentation and anything else it needs. Tests for it exist but are hidden from you; they are added "
@@ -25,7 +27,6 @@ DEFAULT_INSTRUCTION = (
 )
 MAX_LEAKED = 5
 MIN_QUOTED = 4  # shorter lines (`}`, `else:`) prove no quote: only longer ones are compared with the change
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _URL = re.compile(r"https?://[^\s<>()\[\]]+")
 _MD_LINK = re.compile(r"!?\[([^\]]*)\]\((https?://[^)\s]+)\)")
 _HEX = re.compile(r"\b[0-9a-fA-F]{7,40}\b")
@@ -54,7 +55,8 @@ def build(title: str, body: str, *, names: list[str], changed_lines: set[str], n
     """The prompt for a change titled ``title`` with description ``body``; ``changed_lines`` are the stripped
     lines its diff adds or removes, ``commits`` its SHAs."""
     dropped = {"test_lines": 0, "code_blocks": 0, "links": 0}
-    lines = _without_quoted_blocks(body.replace("\r\n", "\n").split("\n"), changed_lines, dropped)
+    # The lines markdown_blocks counts, so that a lone \r ends a line here as it does for the fences.
+    lines = _without_quoted_blocks(markdown_blocks.lines(body), changed_lines, dropped)
     named = [re.compile(r"(?<![\w.-])" + re.escape(n) + r"(?![\w-])") for n in names]
     kept = []
     for line in lines:
@@ -69,26 +71,15 @@ def build(title: str, body: str, *, names: list[str], changed_lines: set[str], n
 
 
 def _without_quoted_blocks(lines: list[str], changed: set[str], dropped: dict[str, int]) -> list[str]:
-    """``lines`` without the fenced blocks that are a diff or quote the change; an unclosed fence runs to the end."""
-    out: list[str] = []
-    i = 0
-    while i < len(lines):
-        m = _FENCE.match(lines[i])
-        if m is None:
-            out.append(lines[i])
-            i += 1
-            continue
-        mark, info = m.group(1), m.group(2).strip().lower()
-        end = next((j for j in range(i + 1, len(lines))
-                    if lines[j].strip().startswith(mark[0] * len(mark)) and not lines[j].strip().strip(mark[0])),
-                   len(lines))
-        block = lines[i:end + 1]
-        if _quotes(info, lines[i + 1:end], changed):
+    """``lines`` (:func:`dokimi.markdown_blocks.lines` of the body) without the fenced blocks (CommonMark's, and
+    those in an HTML block or an admonition body) that are a diff or quote the change; an unclosed fence runs to the
+    end of its container."""
+    cut: set[int] = set()
+    for fence in markdown_blocks.read_fences("\n".join(lines), html=True):
+        if _quotes(fence.info.lower(), fence.content_lines, changed):
             dropped["code_blocks"] += 1
-        else:
-            out += block
-        i = end + 1
-    return out
+            cut.update(fence.lines)
+    return [line for k, line in enumerate(lines) if k not in cut]
 
 
 def _quotes(info: str, inner: list[str], changed: set[str]) -> bool:

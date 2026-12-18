@@ -150,6 +150,8 @@ PAID_PATHS = {
     ("eval", "redteam"),
     ("eval", "skill-coverage"),
     ("tools", "preference"),
+    ("memory", "dream"),
+    ("memory", "recall"),
 }
 
 

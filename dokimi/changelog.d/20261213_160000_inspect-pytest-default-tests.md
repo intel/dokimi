@@ -1,3 +1,0 @@
-### Fixed
-
-- **`dokimi repo inspect` gives a project root that runs pytest with its defaults a `pytest` test check.** A root with no test check whose tracked files include one pytest collects by default (`test_*.py`, `*_test.py`, outside generated paths) now has a declared Python `pytest` check with that file as evidence, the rule `dokimi repo scan` uses to turn its pytest adapter on; it was `test: none found` with a `checks.test.runner-unknown` warning and `verify` needing attention. A `unittest.main()` file, a manifest or a workflow step still decides first, and `runner-unknown` stays for test files no rule assigns.

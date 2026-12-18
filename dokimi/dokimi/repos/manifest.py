@@ -36,8 +36,9 @@ from dokimi.provenance import ProvenanceError, parse_provenance, parse_version
 from .graders import DATA_FILES, NAMES as BUILTIN_NAMES, PREFIX as BUILTIN_PREFIX, TASK_PROBLEMS
 from .graders.hidden_tests import HIDDEN_DIR, hidden_files, hidden_source
 from .graders.mutation import file_problems as mutation_file_problems
+from .guidance_globs import glob_selects
 from .host_spec import HostSpecError, parse_host
-from .instruction_rules import instruction_globs
+from .instruction_rules import expand_instruction_globs
 from .process_metrics import Counter, parse_counters
 from .probes import parse_probes
 from .source import GitTree, LinkLoopError, RepoTree, SourceArgumentError, SourceError, _NoSuchPath
@@ -375,8 +376,7 @@ def _guidance_fields(guidance: dict[str, Any]) -> dict[str, Any]:
     declared = tuple(guidance.get("globs") or ())
     if guidance.get("instructions") != "all":
         return {"guidance_globs": declared}
-    return {"guidance_globs": (*declared, *(g for g in instruction_globs() if g not in declared)),
-            "instructions_all": True, "declared_globs": declared}
+    return {"guidance_globs": expand_instruction_globs(declared), "instructions_all": True, "declared_globs": declared}
 
 
 def _test_entry_problems(key: str, found: set[str]) -> list[str]:
@@ -485,7 +485,7 @@ def _check_guidance(tree: RepoTree, manifest: RepoManifest, report: RepoCheckRep
     unmatched = []
     written = manifest.written_globs
     for pattern in manifest.guidance_globs:
-        matched = [f for f in files if match_glob(pattern, f)]
+        matched = [f for f in files if glob_selects(manifest.guidance_globs, pattern, f)]
         if not matched and pattern in written:
             unmatched.append(pattern)
         for m in matched:
