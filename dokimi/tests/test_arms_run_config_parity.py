@@ -31,6 +31,7 @@ from dokimi.defaults import (
     DEFAULT_GENERATOR_MODEL,
     DEFAULT_JUDGE_MODEL,
     DEFAULT_JUDGE_PROVIDER,
+    DEFAULT_RETRIEVAL_TOP_K,
 )
 from dokimi.eval import JudgePanel
 from dokimi.eval.arm_runner import ArmRunner
@@ -202,7 +203,7 @@ def _defaults(io) -> dict:
         "max_iterations": 6, "max_tokens": None, "grounded_from_topics": False,
         "stats_correction": "holm", "temperature": None, "seed": None,
         "session_turns": None, "turn_reminder": None, "judge_context_mode": "arm",
-        "doc_top_k": [5], "doc_rerank_threshold": [0.3],
+        "doc_top_k": [DEFAULT_RETRIEVAL_TOP_K], "doc_rerank_threshold": [0.3],
         "library_name": "demo", "library_id": f"local:{io['docs']}", "concurrency": 5,
         "judge": (DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER, None, None), "panel": None,
         "judge_library_name": "demo", "judge_baseline_arm": "baseline", "judge_concurrency": 5,

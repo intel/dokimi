@@ -41,6 +41,7 @@ from typing import Iterable, Optional
 
 from dokimi import process
 from dokimi.files import retry_writable
+from dokimi.repos.agent_env import sandbox_allows
 
 _LOG = logging.getLogger(__name__)
 
@@ -68,36 +69,6 @@ _SEAL_SETTINGS = {"enabledPlugins": {
     "cc-plugin-plugin-authoring@builtin": False,
 }}
 
-# Environment variables passed through to the agent. Everything else is dropped:
-# the operator's tokens for unrelated services, nested-session markers
-# (CLAUDECODE, CLAUDE_CODE_SESSION_ID, ...) and hook toggles.
-_ENV_EXACT = frozenset({
-    "PATH", "LANG", "LANGUAGE", "TERM", "TZ", "SHELL", "USER", "LOGNAME",
-    "http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
-    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS", "NODE_OPTIONS",
-    "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH",  # a relocatable (setup-python) Python needs it; SIP's /bin/sh drops DYLD_*
-    # LLM provider selection and credentials.
-    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
-    "ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL",
-    "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
-    "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_BEDROCK_BASE_URL",
-    "ANTHROPIC_VERTEX_PROJECT_ID", "ANTHROPIC_VERTEX_BASE_URL",
-    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
-    "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE",
-    "CLAUDE_CODE_USE_GATEWAY", "ANTHROPIC_AWS_WORKSPACE_ID", "ANTHROPIC_GOOGLE_CLOUD_PROJECT",
-    "ANTHROPIC_GOOGLE_CLOUD_LOCATION", "ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID",
-    "CLAUDE_CODE_CLIENT_CERT", "CLAUDE_CODE_CLIENT_KEY", "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE",
-    "CLAUDE_CODE_SKIP_BEDROCK_AUTH", "CLAUDE_CODE_SKIP_VERTEX_AUTH", "CLAUDE_CODE_OAUTH_TOKEN",
-    "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_RESOURCE", "ANTHROPIC_FOUNDRY_BASE_URL",
-    "ANTHROPIC_CUSTOM_HEADERS", "AWS_CA_BUNDLE",
-    "CLAUDE_CODE_MAX_RETRIES", "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
-    "CLOUD_ML_REGION", "GOOGLE_APPLICATION_CREDENTIALS",
-    "AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE", "AWS_BEARER_TOKEN_BEDROCK",
-    "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
-    "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
-    "AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE",
-})
-_ENV_PREFIXES = ("LC_", "AWS_CONTAINER_CREDENTIALS_", "VERTEX_REGION_")
 # The allowlisted names whose values are secrets, redacted from the saved stream.
 _CREDENTIAL_VARS = frozenset({
     "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_FOUNDRY_API_KEY",
@@ -135,8 +106,12 @@ def operator_source_env(environ: Optional[dict[str, str]] = None) -> dict[str, s
 
 
 def agent_env(source: dict[str, str], extra: Optional[dict[str, str]] = None) -> dict[str, str]:
-    """Allowlisted copy of *source*; *extra* (the harness's own env) is added verbatim."""
-    env = {k: v for k, v in source.items() if k in _ENV_EXACT or k.startswith(_ENV_PREFIXES)}
+    """Allowlisted copy of *source*; *extra* (the harness's own env) is added verbatim.
+
+    The allowlist is :func:`dokimi.repos.agent_env.sandbox_allows`. Everything else is dropped: the operator's
+    tokens for unrelated services, nested-session markers (CLAUDECODE, CLAUDE_CODE_SESSION_ID, ...) and hook toggles.
+    """
+    env = {k: v for k, v in source.items() if sandbox_allows(k)}
     env.update(_SEAL_ENV)
     env.update(extra or {})
     return env
@@ -547,7 +522,7 @@ def denied_env_names(source: dict[str, str]) -> list[str]:
     The names the harness sets itself (:data:`_SEAL_ENV`) are not a leak when
     the operator happens to set them too.
     """
-    return sorted(k for k in source if k not in _ENV_EXACT and not k.startswith(_ENV_PREFIXES)
+    return sorted(k for k in source if not sandbox_allows(k)
                   and k not in _SEAL_ENV
                   and k not in ("HOME", "PWD", "OLDPWD", "SHLVL", "_", "TMPDIR",
                                 "CLAUDE_CONFIG_DIR", "HOSTNAME", "container"))

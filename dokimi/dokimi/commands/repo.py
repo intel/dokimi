@@ -136,13 +136,15 @@ def _read_static(path: str) -> Any:
 def cmd_repo_scan(args: argparse.Namespace) -> None:
     """L0: check every mechanically checkable claim in the guidance against the same tree."""
     from dokimi.commands.repo_scan import (grading_inputs, read_baseline, refuse_run_files, scan_artifacts,
-                                           scan_failed, scan_into, scan_subjects, scan_written)
+                                           scan_failed, scan_into, scan_subjects, scan_written, tree_dirs, tree_link)
     from dokimi.repos.l0.config import apply_baseline
     from dokimi.artifacts import save_artifact, stamp
     from dokimi.repos.l0 import scan_repo
     from dokimi.repos.l0.typecheck import TypecheckError
+    from dokimi.repos.worktree_head import head_of
 
     _, tree = source_tree(args)
+    head_of(tree)  # read now, before --out-dir writes into the tree: the report names the tree as it was opened (§8)
     manifest = _manifest_or_exit(tree, args, guidance_default=True, also_usage=(OSError,))
     static = _read_static(args.static) if args.static else None
     check = typecheck_or_exit(args)
@@ -155,7 +157,7 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
         payload = scan_repo(tree, manifest, static, typecheck=check, also=loaded, not_counted=not_counted,
                             manifest_files=manifest_files)
         if base is not None:  # before --out is written: the report holds the annotations, --out may be the baseline
-            apply_baseline(payload, *base)
+            apply_baseline(payload, *base, files=tree.files(), is_link=tree_link(tree), held_dirs=tree_dirs(tree))
         return payload
 
     try:
@@ -187,6 +189,7 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
                                       **({"also_scan_files": len(payload["also_scan_files"])}
                                          if payload.get("also_scan_files") else {}),
                                       "adapters": ", ".join(payload.get("adapters") or []) or "none",
+                                      **_head_summary(payload["repo"]),
                                       **settings_summary(payload.get("scan_config"))},
                              artifacts=scan_artifacts(args, saved))
     else:
@@ -194,6 +197,14 @@ def cmd_repo_scan(args: argparse.Namespace) -> None:
     scan_gate(payload, gate)  # runs first: an invalid --static still gets the incomplete reason
     if static_errors:
         sys.exit(EXIT_FAILURE)
+
+
+def _head_summary(repo: dict[str, Any]) -> dict[str, str]:
+    """The ``head`` of a scan's summary row: the short commit of a working tree, ``+dirty`` when it had changes; none when unknown (§8)."""
+    head = repo.get("head")
+    if not head:
+        return {}
+    return {"head": head[:12] + ("+dirty" if repo.get("dirty") else "")}
 
 
 def _print_structure(section: dict[str, Any] | None) -> None:

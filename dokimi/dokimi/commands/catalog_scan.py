@@ -15,7 +15,6 @@ another dokimi version wrote (``dokimi_version``).
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from collections import Counter
@@ -23,6 +22,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Iterator, Optional
 
 from dokimi import __version__
+from dokimi.digest import bytes_hex
 from dokimi.external.catalog_rates import RateTally, text_lines
 from dokimi.external.findings import locate
 from dokimi.external.listing import listed_chars
@@ -51,7 +51,7 @@ def _listing_source(entry):
     except (OSError, ValueError, RuntimeError):  # UnicodeDecodeError is a ValueError
         return None
     # The default name is the directory the skill is listed in, not the one a symlinked SKILL.md points into.
-    return file, meta if isinstance(meta, dict) else {}, body, Path(os.path.normpath(listed.parent)).name, listed.parent.resolve() == root, hashlib.sha256(raw).hexdigest()
+    return file, meta if isinstance(meta, dict) else {}, body, Path(os.path.normpath(listed.parent)).name, listed.parent.resolve() == root, bytes_hex(raw)
 
 
 def _name_fits_spec(read) -> bool:

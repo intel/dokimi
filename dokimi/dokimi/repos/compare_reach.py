@@ -21,7 +21,7 @@ def min_detectable(sd: float, n: int) -> float:
     """An approximate, uncorrected t-based estimate of the mean delta a two-sided one-sample t test at :data:`ALPHA`
     detects with :data:`POWER` over ``n`` tasks of spread ``sd``, a planning figure: not the power of the sign-flip
     test nor of the Holm-corrected decision. The quantiles are t at ``n - 1`` degrees of freedom, those of the
-    planning figure: a row's interval inverts the sign-flip test and has no quantiles (:mod:`dokimi.eval.sign_flip`).
+    planning figure: a row's interval inverts the sign-flip test, or is Tango's on 0/1 values, and has no t quantiles (:mod:`dokimi.eval.sign_flip`).
     The arithmetic is on Python floats: a spread whose product leaves the float range gives ``inf``, no warning; no task (``n == 0``) gives ``nan``."""
     if n == 0:
         return math.nan

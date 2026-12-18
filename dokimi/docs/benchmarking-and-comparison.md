@@ -82,7 +82,7 @@ context artifact improve answers?"
 
 Every command takes its models from `dokimi/defaults.py`, and every surface
 (`benchmark`, `answers`, `eval`, `arms`, `subjects`, `evaluate`, `eval questions`,
-`eval personas`, `novelty`) uses the same three:
+`eval personas`, `content novelty`) uses the same three:
 
 | Role | Default | List price, input/output per MTok |
 | --- | --- | --- |
@@ -100,7 +100,7 @@ names `claude-sonnet-5-5`, `claude-opus-5-5` and `claude-haiku-5-5` resolve to t
 `us.anthropic.*` inference profiles of the same name; outside the US, set
 `ANTHROPIC_DEFAULT_SONNET_MODEL` (or `_OPUS_`/`_HAIKU_`) to the regional profile of
 the same model (`eu.anthropic.claude-sonnet-5-5`), or pass the full profile id or ARN.
-A variable naming another model is ignored for these names. The `novelty` judge no
+A variable naming another model is ignored for these names. The `content novelty` judge no
 longer follows `--model`: with no judge flags it runs on `anthropic`, so a
 Bedrock-only run passes `--judge-provider amazon-bedrock` (and `atoms`/`shorten`
 `--model amazon-bedrock/<model>`). On `arms run`, `arms matrix-run` and `subjects run`,
@@ -119,7 +119,7 @@ judge for all its cells; a cell whose model is that judge is warned about, not r
 **Defaults changed on 2026-10-13: results are not comparable with older baselines;
 re-baseline.** Before, `benchmark`/`answers`/`eval` answered with `gpt-5.5` and
 judged with `claude-sonnet-4-5-20250929`, while `arms`, `subjects`, `evaluate`,
-`eval questions`, `eval personas` and `novelty` answered, judged and generated with an
+`eval questions`, `eval personas` and `content novelty` answered, judged and generated with an
 obsolete small OpenAI model. A score, delta or cost produced with default flags before that date
 is not comparable with one produced after: re-run the baseline (the same question
 set via `--questions-from`, the same arms) under the new defaults, or pin the old
@@ -409,11 +409,25 @@ test on the deltas minus theta does not reject at 5%, so it excludes zero exactl
 when the raw p < 0.05. It is uncorrected: an arm whose interval excludes zero can
 still read `no` once Holm lifts its p past 0.05. Under a shift the tied pairs
 count again, so both ends are open (`null`, printed `-inf` / `+inf`) at 5 or
-fewer pairs and bounded from 6 on. Six or more pairs that all tie get the
-interval [0, 0] with no p and a `—`: nothing speaks against 0, and every other
-shift moves all the pairs to one side, which the test rejects, as it does every
-shift but +20 for eight +20 pairs. An end of deltas near
-1.8e308 that the search puts past the float maximum is the maximum, never `inf`. `ci_method` is `sign_flip_inversion`; an
+fewer pairs and bounded from 6 on. Pairs that all tie get open ends (`null`)
+at every n, with no p and a `—`: inverting the test there would give [0, 0]
+from 6 pairs on (every shift off 0 moves all the pairs to one side, which the
+test rejects), a zero-width interval where no pair changed that reads as a
+measured zero and covers no true delta but 0
+([#2045](https://github.com/intel/dokimi/issues/2045)). Eight pairs that all
+gain +20 are a constant shift, not a tie, and keep [+20, +20]. An end of deltas near
+1.8e308 that the search puts past the float maximum is the maximum, never `inf`.
+An arm whose every value is 0 or 1 (pass/fail), over 2 or more pairs with one
+changed, takes Tango's score interval for a paired proportion instead
+(`ci_method` `tango_score`, as `mcnemar_test` prints it): the inversion covers
+the true delta in 88.5% of such arms at 8 pairs near a pass rate of 0.9,
+Tango's in at least 97% from 2 to 30 pairs
+([#2045](https://github.com/intel/dokimi/issues/2045)). It does not invert p,
+so it can exclude 0 where p is 0.05 or more; p and the Holm correction still
+give the verdict. Values in thirds or halves are not pass/fail and keep the
+inversion: over the mean pass rate of 3 runs a pair, that interval is not a 95%
+interval when few pairs change (90% to 97% coverage with an effect at 8 to 30
+pairs in a simulation). `ci_method` is `sign_flip_inversion` otherwise; an
 `arms.json` written before this method holds `student_t`, `percentile_bootstrap`
 or `degenerate` there, and `p_ttest` (with `p_wilcoxon`, `n_wilcoxon`) instead of
 `p`, and the report still renders it.
@@ -1001,7 +1015,7 @@ An artifact of a registered run kind carries the run's envelope right after its
 ```
 
 - `dokimi_commit` is the 40-digit commit of the dokimi that wrote the file, so two reports of one
-  version (a `main` install is `0.2.0` before and after a release) say which dokimi wrote each
+  version (a `main` install reports the last release's version) say which dokimi wrote each
   ([#1531](https://github.com/intel/dokimi/issues/1531)). It is the commit in the PEP 610
   `direct_url.json` of an install from a VCS URL (`pip install "dokimi @ git+...@<sha>"`) when that
   install is the package that runs (a checkout run in an environment with another dokimi installed
@@ -1031,9 +1045,9 @@ An artifact of a registered run kind carries the run's envelope right after its
   fixture) makes its own id unless `DOKIMI_RUN_ID` is set; that script passes it through.
 - A file saved again records the process that saved it, and so does an artifact built from a
   loaded one (`repo reach --from`).
-- The `--name` flag of `eval score pointwise` and `report eval` names the
-  output directory only; the envelope's `run_id` is the process's. That of `answers generate` names its
-  [run directory](run-directories.md), and `run.json` records it as the run's `name`. The `run_id` of each
+- The `--name` flag of `report eval` names the
+  output directory only; the envelope's `run_id` is the process's. That of `answers generate` and the
+  `eval score` leaves names its [run directory](run-directories.md), and `run.json` records it as the run's `name`. The `run_id` of each
   `effective_instructions` receipt is that receipt's own, not the envelope.
 - The input kinds carry no envelope: `questions`, `repo_ledger` and
   `need_graph` are what a run is given, and `cli_routes` describes the CLI. A question set is

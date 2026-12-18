@@ -50,6 +50,16 @@ on:
         required: false
         type: string
         default: ''
+      scan-baseline:
+        description: >-
+          Empty keeps the `repo scan` job as it is. `base` makes it, on a `pull_request` event, scan
+          the base commit (the first parent of the test merge commit) first and pass that report as
+          `--baseline`, so `scan-fail-on: fail` fails only on a failed claim the pull request brings.
+          On any other event (a `merge_group` one included: a merge queue gets no baseline), or when the base commit has no manifest, it changes nothing. Any other
+          value is refused. The baseline counts `fail` claims only.
+        required: false
+        type: string
+        default: ''
       tasks:
         description: "`changed`, `all`, or task ids separated by spaces or commas (empty: `changed`)"
         required: false
@@ -182,6 +192,13 @@ jobs:
         id: action
         shell: bash
         run: echo "sha=$(git -C .dokimi-action rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      # The checkout above is untracked in the caller's tree: left listed, `repo.dirty` would be true on every run.
+      - name: Keep the setup action out of the scan's git status
+        shell: bash
+        run: |
+          f="$(git rev-parse --git-path info/exclude)"
+          mkdir -p "$(dirname "$f")"
+          grep -qxF '/.dokimi-action/' "$f" 2>/dev/null || printf '\n%s\n' '/.dokimi-action/' >> "$f"
       # Installs dokimi. With one repository for both, the commit resolved above is passed on: a second
       # ls-remote of a tag that has moved would install another commit than the action it runs.
       - name: Set up dokimi
@@ -238,8 +255,10 @@ jobs:
           dokimi eval check . --schema-only --manifest "$MANIFEST" || status=$?
           dokimi eval check . --schema-only --manifest "$MANIFEST" --json > "$RUNNER_TEMP/validate.json" || true
           # One renderer over the cli_output.v1 document (#749): the job summary and an annotation per finding.
-          dokimi report summary "$RUNNER_TEMP/validate.json" >> "$GITHUB_STEP_SUMMARY"
-          dokimi report summary "$RUNNER_TEMP/validate.json" --format annotations
+          # From $RUNNER_TEMP, so the Source column reads `validate.json`, not the runner's path (#1861).
+          cd "$RUNNER_TEMP"
+          dokimi report summary validate.json >> "$GITHUB_STEP_SUMMARY"
+          dokimi report summary validate.json --format annotations
           exit "$status"
       - name: Select tasks
         id: select
@@ -369,9 +388,11 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Depth 2 only for `scan-baseline: base` on a pull request: the test merge commit and its first parent, the base.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ inputs.scan-baseline == 'base' && github.event_name == 'pull_request' && 2 || 1 }}
       - name: Check out the setup action
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -381,6 +402,12 @@ jobs:
           sparse-checkout: /actions/
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      - name: Keep the setup action out of the scan's git status
+        shell: bash
+        run: |
+          f="$(git rev-parse --git-path info/exclude)"
+          mkdir -p "$(dirname "$f")"
+          grep -qxF '/.dokimi-action/' "$f" 2>/dev/null || printf '\n%s\n' '/.dokimi-action/' >> "$f"
       - name: Set up dokimi
         uses: ./.dokimi-action/actions/setup
         with:
@@ -394,19 +421,44 @@ jobs:
         env:
           MANIFEST: ${{ inputs.manifest }}
           SCAN_FAIL_ON: ${{ inputs.scan-fail-on }}
+          SCAN_BASELINE: ${{ inputs.scan-baseline }}
+          EVENT: ${{ github.event_name }}
         run: |
           if [ -n "$SCAN_FAIL_ON" ] && [ "$SCAN_FAIL_ON" != fail ]; then
             echo "::error title=scan-fail-on::scan-fail-on is neither empty nor fail"
             exit 1
           fi
+          if [ -n "$SCAN_BASELINE" ] && [ "$SCAN_BASELINE" != base ]; then
+            echo "::error title=scan-baseline::scan-baseline is neither empty nor base"
+            exit 1
+          fi
           flags=()
           if [ "$SCAN_FAIL_ON" = fail ]; then flags+=(--fail-on fail); fi
+          if [ "$SCAN_BASELINE" = base ] && [ "$EVENT" = pull_request ]; then
+            # HEAD is the test merge commit: its first parent is the base, scanned without the gate for the baseline.
+            base=$(git rev-parse --verify --quiet HEAD^1) || base=
+            if [ -z "$base" ]; then
+              echo "::warning title=scan-baseline::HEAD has no parent commit: scanning without a baseline"
+            elif ! git cat-file -e "$base:$MANIFEST" 2> /dev/null; then
+              echo "::notice title=scan-baseline::the base commit has no $MANIFEST: scanning without a baseline"
+            else
+              base_status=0
+              dokimi repo scan ".@$base" --manifest "$MANIFEST" --out "$RUNNER_TEMP/repo-baseline.json" > /dev/null || base_status=$?
+              if [ "$base_status" -eq 0 ]; then
+                flags+=(--baseline "$RUNNER_TEMP/repo-baseline.json")
+              else
+                echo "::warning title=scan-baseline::the scan of the base commit exited $base_status: scanning without a baseline"
+              fi
+            fi
+          fi
           status=0
           dokimi repo scan . --manifest "$MANIFEST" --out "$RUNNER_TEMP/repo-readiness.json" \
             --json "${flags[@]}" > "$RUNNER_TEMP/repo-scan.json" || status=$?
-          # The claim counts, and each failing claim at its file and line, from the one renderer (#749).
-          dokimi report summary "$RUNNER_TEMP/repo-scan.json" >> "$GITHUB_STEP_SUMMARY"
-          dokimi report summary "$RUNNER_TEMP/repo-scan.json" --format annotations
+          # The claim counts (a notice, so the log has them) and each failing claim, from the one renderer (#749).
+          # From $RUNNER_TEMP, so the Source column reads `repo-scan.json`, not the runner's path (#1861).
+          cd "$RUNNER_TEMP"
+          dokimi report summary repo-scan.json >> "$GITHUB_STEP_SUMMARY"
+          dokimi report summary repo-scan.json --format annotations
           exit "$status"
       - name: Upload the scan report
         if: ${{ !cancelled() }}
@@ -416,6 +468,7 @@ jobs:
           path: |
             ${{ runner.temp }}/repo-readiness.json
             ${{ runner.temp }}/repo-scan.json
+            ${{ runner.temp }}/repo-baseline.json
           if-no-files-found: ignore
 
   tasks-check:
@@ -446,6 +499,12 @@ jobs:
           sparse-checkout: /actions/
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      - name: Keep the setup action out of the scan's git status
+        shell: bash
+        run: |
+          f="$(git rev-parse --git-path info/exclude)"
+          mkdir -p "$(dirname "$f")"
+          grep -qxF '/.dokimi-action/' "$f" 2>/dev/null || printf '\n%s\n' '/.dokimi-action/' >> "$f"
       - name: Set up dokimi
         uses: ./.dokimi-action/actions/setup
         with:

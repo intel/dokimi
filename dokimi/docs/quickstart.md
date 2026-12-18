@@ -64,13 +64,13 @@ dokimi benchmark run --target onetbb --out-dir results/onetbb_seed
 dokimi benchmark run --target onetbb --questions-from results/onetbb_seed --model gpt-6-astra
 ```
 
-On the 0.2.0 release this flag is `--output-dir`; `--out-dir` needs a source checkout of main.
+0.2.0 and earlier spell this flag `--output-dir`.
 
 See [user-flow.md](user-flow.md) for target/generalization rules.
 
 ## Pipeline
 
-On the 0.2.0 release the `--out` flags in these steps are `--output`; `--out` needs a source checkout of main.
+0.2.0 and earlier spell the `--out` flags in these steps `--output`.
 
 Commands use the installed CLI. For source-relative paths, run from the inner `dokimi/` package directory, not the outer checkout root. Use
 `--help` on any subcommand for the full option list.
@@ -198,7 +198,8 @@ dokimi eval personas validate --file personas/$PRODUCT.json && \
 dokimi eval questions generate --product $PRODUCT --personas personas/$PRODUCT.json --validate && \
 dokimi answers generate --product $PRODUCT --questions questions/$PRODUCT.json --model gpt-6.1-sol \
   --out answers/$PRODUCT.json && \
-dokimi eval score pointwise --product $PRODUCT --answers answers/$PRODUCT.json --judge anthropic/claude-sonnet-5-5 && \
+dokimi eval score pointwise --product $PRODUCT --answers answers/$PRODUCT.json --judge anthropic/claude-sonnet-5-5 \
+  --out eval/$PRODUCT.json && \
 dokimi report generate --product $PRODUCT --eval eval/$PRODUCT.json --questions questions/$PRODUCT.json --out reports/$PRODUCT.md
 ```
 
@@ -287,6 +288,8 @@ the budget or an unpriced call stops them and they keep a partial file, and 1 wh
 nothing (`content shorten`, and a stop that leaves no partial file: "nothing was written") or a permanent provider error
 stopped them or a model call failed and the run went on (`catalog novelty` exits 1 too, once it has written
 its rows, when any skill it took on is `partial`, `error` or not run).
+A `--judge2` second judge that the budget or an unpriced call stops in its own stage makes `probe` and `analyze` exit 3, and one that a permanent provider error stops makes them exit 1,
+after the result is written with its `judge2.stopped` (the result is kept, not a partial file).
 `eval questions analyze` and `eval questions review` exit 3 before the first call if `--max-usd` is used with a CLI login.
 `eval questions analyze` exits 1 on a mid-run budget stop and discards completed classifications.
 `eval questions review` exits 3 if a mid-run stop leaves a checkpoint from this run, or 1 if it saved no complete review.

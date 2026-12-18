@@ -114,6 +114,17 @@ CI additionally holds a PR to:
   `unclear:` or `bug:` and says what the code does. The baseline only shrinks: a row whose
   site is gone fails the check, which names the row to delete, and `BASELINE_ROWS` in the
   script is lowered with it (#1620).
+- **A count read from a parsed harness or CLI result is a finite number of 0 or more.** The
+  `Count reads` step (`python scripts/check_count_reads.py`, also in `make ci-local`) fails
+  an `int(x)` of a value that is not a literal, a `len(...)` or a regular-expression group,
+  in `dokimi/harnesses/` and `dokimi/llm_cli.py`, past the per-file counts of
+  `scripts/count_reads_baseline.json`, and names the file and line. `json.loads` accepts
+  `NaN` and `Infinity`, so `int()` raises `ValueError` or `OverflowError` out of the reader,
+  and it takes `True` and a negative as a count (#1978, #1980, #2006). Read the
+  count with `harnesses/claude_json._count`, which keeps a finite number of 0 or more (a
+  fraction is truncated) and returns `None` for anything else. The
+  baseline only shrinks (`--update` lowers it); a value that is not read from a document
+  ends its line with `# count-ok: <reason>`.
 - **Three Markdown readers agree with markdown-it-py on code, headings and comments.**
   `tests/test_markdown_reference.py` compares `novelty.spans.segment`,
   `repos.l0.markdown.split` and `novelty.routing.headings_as_queries` with the block tokens
@@ -305,8 +316,10 @@ x86_64: atheris has no sdist), which nothing else installs, and pip-audit audits
 from `dokimi/`, and add `--upgrade` to pick up new versions (without it, uv
 keeps the current pins). The main and tools lock headers pass
 `--override=requirements-overrides.txt`, which keeps filelock at 4.2.1 or later
-against litellm's declared cap, and so every install of `requirements.lock.txt`
-passes `--no-deps` (`SECURITY.md` says why). The command's `--exclude-newer=P7D` skips releases
+against the `filelock<4.0` cap of litellm before 1.108.4. Every install of
+`requirements.lock.txt` still passes `--no-deps` until
+[#383](https://github.com/intel/dokimi/issues/383) drops both (`SECURITY.md` says
+why). The command's `--exclude-newer=P7D` skips releases
 less than 7 days old; if a security fix is newer than that, its vulnerability PR
 fails to resolve, so regenerate the lock by hand without the flag. The docs lock
 and the tools locks (`requirements-ci.lock.txt`, `requirements-core.lock.txt`,

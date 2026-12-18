@@ -73,7 +73,7 @@ points up:
 | tracks | `runner`, `runs`, `report`, `subjects`, `novelty`, `harnesses`, `agent_run`, `context`, `repos`, `explore`, `tool_preference`, `external`, `dashboard`, `orchestrator`, `datasets_export`, `coverage`, `task_formats`, and the checkers `config_check`, `schema_check`, `schema_compat` |
 | evaluation | `eval`, `personas`, `questions`, `treatments`, `plugins` |
 | components | `ingest`, `metrics`, `gate`, `mcp`, `skills`, `agent_profiles` |
-| foundation | `__init__` (the `dokimi` package itself), `_version`, `artifacts`, `records`, `llm`, `llm_providers`, `process`, `container_policy`, `docker_cmd`, `caching`, `config`, `registry`, `intents`, `defaults`, `console`, `digest`, `files`, `frontmatter`, `model_names`, `utils` (compatibility imports), `metrics/usage.py` |
+| foundation | `__init__` (the `dokimi` package itself), `_version`, `artifacts`, `records`, `llm`, `llm_providers`, `process`, `container_policy`, `docker_cmd`, `caching`, `config`, `registry`, `intents`, `defaults`, `console`, `digest`, `files`, `frontmatter`, `markdown_blocks` (the code, heading and comment blocks of a Markdown document, from markdown-it-py), `model_names`, `utils` (compatibility imports), `metrics/usage.py` |
 
 So `report` (a track) can call `gate` (a component), and `gate` cannot import
 `report`. The sections below follow the tracks, not the layers.
@@ -140,8 +140,8 @@ Lives under `dokimi/{personas,questions,mcp,eval,report,gate,dashboard,orchestra
    (`orchestrator/arm_answering.py`) and writes `answers.v1`/`eval.v1`
    through `eval/arms_adapter.py`.
 
-Entry points: `python cli.py {personas,questions,answers,eval,report,
-dashboard,evaluate}`.
+Entry points: `python cli.py {answers,eval,report,dashboard,evaluate}`
+(personas and questions: `eval personas`, `eval questions`).
 
 The full step-by-step recipe is in [quickstart.md](quickstart.md).
 
@@ -376,8 +376,9 @@ next release.
   share, score, cost, turns, chosen `grade.json` metrics, `result.json`
   `process` counts), with a sign-flip permutation p, an interval over tasks
   that inverts it (`dokimi/eval/sign_flip.py`, shared with the arms track's
-  `dokimi/eval/stats.py`; `dokimi/repos/compare_interval.py` prints it) and
-  Holm's correction.
+  `dokimi/eval/stats.py`; `dokimi/repos/compare_interval.py` prints it), or
+  Tango's score interval on a row of 0/1 values (`dokimi/eval/paired_proportion.py`),
+  and Holm's correction.
   `dokimi/repos/compare_tasks.py` holds
   what its `--task` selection keeps; `dokimi/repos/compare_reach.py` how small
   an effect a row can find (`mde`, an uncorrected t-based estimate, and the
@@ -409,7 +410,7 @@ next release.
   `dokimi/repos/code_index/`. `eval tasks generate --from graph|replay|prs|history` is the
   command that writes into a repository's tasks directory.
 
-Entry points: `python cli.py repo {validate,scan,fetch,reach,budget,run,report}` (replay and authoring tasks: `eval tasks generate --from replay|prs|history`)
+Entry points: `python cli.py repo {scan,fetch,reach,budget,run,report}` (manifest check: `eval check --schema-only`; replay and authoring tasks: `eval tasks generate --from replay|prs|history`)
 (`python cli.py repo --help` is the current list). The interface a repository
 codes against is [repo-evaluation-contract.md](repo-evaluation-contract.md).
 Its core is implemented, but the per-host egress proxy (§2) is not, so
@@ -425,7 +426,7 @@ reference locations. `explore/runner.py` runs each task through explorer arms
 references with `dokimi/metrics/exploration.py`, into an `explore_runs.v1`
 artifact with per-arm rollups and baseline deltas;
 `report/exploration_report.py` renders it. Entry points:
-`python cli.py explore {list,run}`.
+`python cli.py explore run` (task list: `eval tasks list --format localization`).
 
 ## Tool choice
 

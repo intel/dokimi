@@ -13,7 +13,8 @@ from typing import TYPE_CHECKING
 from dokimi.cli_model_ref import add_model_flag
 from dokimi import cli_flags
 from dokimi.llm import CALLER_CHOICES
-from dokimi.commands._shared import load_runtime_config, ragas_path, require_ragas, run_ragas_eval
+from dokimi.commands._shared import ragas_path, resolve_top_k, require_ragas, run_ragas_eval
+from dokimi.commands.score_rundir import refuse_run_flags
 from dokimi.eval.arms_refusals import refuse_knowledge_provider
 from dokimi.records import BASELINE, CONTEXT, question_id, records
 from dokimi.exit_codes import EXIT_FAILURE
@@ -24,7 +25,7 @@ from dokimi.defaults import (
     DEFAULT_JUDGE_MODEL,
     DEFAULT_JUDGE_PROVIDER,
     DEFAULT_MAX_TOKENS_PER_QUESTION,
-    DEFAULT_RETRIEVAL_TOP_K,
+    TOP_K_HELP,
 )
 from dokimi.files import InputError
 from dokimi.write_probe import can_write
@@ -61,26 +62,6 @@ def _refuse_two_texts(q: dict, path: str, index: int) -> None:
                          f"{text!r}; keep the one to answer")
 
 
-def _refuse_run_flags(args: argparse.Namespace) -> None:
-    """``--out`` writes one answers file and opens no run directory, so ``--name`` and ``--out-dir``, which name
-    that directory, have nothing to name; without ``--out`` the run directory is checked, as ``arms run`` checks it,
-    before the doc source is built (docs/run-directories.md, ``answers generate``)."""
-    from dokimi.commands.arms_rundir import checked_home
-
-    if args.output and (args.run_id or args.out_dir):
-        flag = "--name" if args.run_id else "--out-dir"
-        raise InputError(f"--out {args.output} writes one answers file and no run directory, which {flag} names: "
-                         "give one of them (docs/run-directories.md)")
-    if args.output:  # as arms run refuses its --out: a file in a run directory could replace that run's answers
-        from dokimi.artifacts import run_id
-        from dokimi.runs.rundir import refuse_copies
-        from dokimi.runs.scan import runs_root
-
-        refuse_copies(runs_root().path / run_id(), [("--out", args.output)])
-    else:
-        checked_home(args.run_id, args.out_dir)
-
-
 def cmd_answers_generate(args: argparse.Namespace) -> None:
     """Generate context-arm and baseline answers for questions, through ``ArmRunner`` (#228 step 6): in a run
     directory, or into the one file ``--out`` names (docs/run-directories.md)."""
@@ -88,15 +69,9 @@ def cmd_answers_generate(args: argparse.Namespace) -> None:
         require_ragas()
     from dokimi.orchestrator.arm_answering import PipelineArms
 
-    config = load_runtime_config()
-    _retrieval_cfg = config.get("retrieval") or {}
-    if args.top_k is None:
-        args.top_k = _retrieval_cfg.get("top_k", DEFAULT_RETRIEVAL_TOP_K)
-        if isinstance(args.top_k, bool) or not isinstance(args.top_k, int) or args.top_k < 1:
-            raise InputError(f"retrieval.top_k in the config must be a positive integer, "
-                             f"got {args.top_k!r}")
+    args.top_k = resolve_top_k(args.top_k)
 
-    _refuse_run_flags(args)
+    refuse_run_flags(args, "answers", out_in_a_run=True)  # before the doc source is built
     questions = _load_questions(args.questions)
     if not questions:  # as evaluate refuses one: the arms adapter cannot write an answers file of no records
         raise InputError(f"No questions to answer: {args.questions} has no questions")
@@ -226,7 +201,10 @@ def _doc_source(args: argparse.Namespace) -> tuple:
         refuse_knowledge_provider(args.provider)
         return None, args.product
     require_local_doc_source(doc_source)
-    mcp_client = create_doc_source_client(doc_source)
+    try:
+        mcp_client = create_doc_source_client(doc_source)
+    except ValueError as exc:  # an unknown format (an InputError is a ValueError and passes as it is)
+        raise InputError(str(exc)) from exc
     if context7_id:
         print(f"Using explicit Context7 library ID: {context7_id}")
     try:
@@ -271,7 +249,7 @@ def register(sub, positive_int) -> None:
     )
     cli_flags.add(gen_a_p, "tokens", "--retrieval-tokens", metavar="N", type=positive_int, default=DEFAULT_MAX_TOKENS_PER_QUESTION,
                   dest="max_tokens", help="Max tokens to retrieve per question")
-    gen_a_p.add_argument("--top-k", type=positive_int, default=None, help=f"Number of docs to retrieve before reranking (default from config/products.yaml retrieval.top_k or {DEFAULT_RETRIEVAL_TOP_K})")
+    gen_a_p.add_argument("--top-k", type=positive_int, default=None, help=TOP_K_HELP)
     gen_a_p.add_argument("--rerank-threshold", type=float, default=0.3, help="Min relevance score (0-1) to keep docs")
     gen_a_p.add_argument("--debug-retrieval", action="store_true", help="Include retrieval metadata in output")
     gen_a_p.add_argument("--concurrency", type=positive_int, default=DEFAULT_CONCURRENCY, help="Parallel API calls (default: 5)")

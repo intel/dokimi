@@ -494,9 +494,9 @@ def test_a_judge_cost_says_when_its_calls_are_unpriced():
 
     from dokimi.commands.repo_hits import _cost
 
-    assert _cost(SimpleNamespace(spent_usd=0.0, calls=3, unpriced=3), None) == {
+    assert _cost(SimpleNamespace(spent_usd=0.0, calls=3, unpriced=3, earlier_usd=0.0, earlier_unpriced=0), None) == {
         "spent_usd": 0.0, "calls": 3, "cap_usd": None, "remaining_usd": None, "priced": False}
-    assert _cost(SimpleNamespace(spent_usd=0.0, calls=0, unpriced=0), None)["priced"] is None
+    assert _cost(SimpleNamespace(spent_usd=0.0, calls=0, unpriced=0, earlier_usd=0.0, earlier_unpriced=0), None)["priced"] is None
 
 
 @pytest.mark.parametrize("spent, cap, remaining", [(0.2, 0.5, 0.3), (0.7, 0.5, 0.0), (0.1234567, 1.0, 0.876543)])
@@ -505,7 +505,7 @@ def test_a_priced_judge_cost_has_the_remaining_budget_floored_at_zero(spent, cap
 
     from dokimi.commands.repo_hits import _cost
 
-    cost = _cost(SimpleNamespace(spent_usd=spent, calls=2, unpriced=0), cap)
+    cost = _cost(SimpleNamespace(spent_usd=spent, calls=2, unpriced=0, earlier_usd=0.0, earlier_unpriced=0), cap)
     assert cost["remaining_usd"] == remaining and cost["cap_usd"] == cap and cost["priced"] is True
 
 
@@ -676,12 +676,14 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("release", "check"),
     ("memory", "ground"), ("memory", "probe"), ("memory", "usage"),
     ("eval", "inspect"), ("memory", "lint"), ("memory", "brief"), ("memory", "diff"),
+    ("memory", "ingest"), ("memory", "dream"), ("memory", "recall"), ("memory", "apply"), ("memory", "rollback"),
     ("repo", "budget"), ("repo", "compare"), ("repo", "fetch"),
     ("repo", "hits", "judge"), ("repo", "report"), ("runs", "gc"), ("runs", "import"), ("runs", "rm"), ("runs", "show"),
     ("runs", "baseline", "list"), ("runs", "baseline", "rm"), ("runs", "baseline", "save"),
     ("scan", "choice"), ("scan", "replay"), ("scan", "review"),
     ("scorecard", "build"), ("scorecard", "import-sandbox"),
     ("recheck",), ("scorecard", "findings"), ("scorecard", "export-findings"),
+    ("skill", "init"),  # The next step is an owner interview using data.agent_prompt.
     ("skill", "propose"), ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
     ("eval", "personas", "discover"), ("eval", "skill-coverage"), ("tools", "preference"),
     ("repo", "skill-reach"), ("tasks", "run"), ("tasks", "regrade"),
