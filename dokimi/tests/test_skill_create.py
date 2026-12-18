@@ -247,3 +247,14 @@ def test_powershell_literals_double_apostrophes(monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
     assert render_command(["dokimi", "--root", "owner's $test"]) == "dokimi --root 'owner''s $test'"
     assert render_command(["dokimi", "--root", "owner’s folder"]) == "dokimi --root 'owner’’s folder'"
+
+
+def test_powershell_literals_quote_shell_metacharacters(monkeypatch):
+    from dokimi.commands.skill_create import render_command
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert (
+        render_command(["dokimi", "skill", "check", "parcelbridge", "--root", "@notes", "--strict"])
+        == "dokimi skill check parcelbridge --root '@notes' --strict"
+    )
+    assert render_command(["dokimi", "--root", "notes,archive"]) == "dokimi --root 'notes,archive'"

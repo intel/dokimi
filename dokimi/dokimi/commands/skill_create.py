@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -166,7 +167,10 @@ def render_command(argv: list[str]) -> str:
     if sys.platform == "win32":
         # PowerShell also treats smart single quotes as string delimiters.
         escapes = str.maketrans({quote: quote * 2 for quote in "'‘’‚‛"})
-        return " ".join("'" + word.translate(escapes) + "'" if shlex.quote(word) != word else word for word in argv)
+        return " ".join(
+            word if re.fullmatch(r"[A-Za-z0-9_./:\\-]+", word) else "'" + word.translate(escapes) + "'"
+            for word in argv
+        )
     return shlex.join(argv)
 
 
