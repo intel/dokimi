@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Iterable
-from contextlib import nullcontext
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
@@ -33,7 +34,7 @@ from dokimi.eval.judge import JUDGE_PROVIDERS
 from dokimi.eval.question_text import require_question_text
 from dokimi.eval.reference_checks import JUDGED, check_values, judge_point
 from dokimi.eval.reference_run import grading_by_id
-from dokimi.exit_codes import EXIT_INCONCLUSIVE
+from dokimi.exit_codes import EXIT_INCONCLUSIVE, EXIT_INFRA, EXIT_USAGE
 from dokimi.files import InputError
 from dokimi.llm import ANSWER_PROVIDERS, ATTEMPTS
 from dokimi.llm_cli import backend
@@ -46,6 +47,8 @@ from dokimi.spend import Spend
 from dokimi.spend_preview import cap_refusal
 from dokimi.task_formats.imports.common import PROMPT_VERBATIM
 from dokimi.treatments.specs import parse_arm_spec, split_arm_list
+
+logger = logging.getLogger(__name__)
 
 BASELINE = "baseline"
 JUDGE_REPLY_TOKENS = 256  # Planning assumption. Reference scoring uses the provider default.
@@ -345,6 +348,64 @@ def _preview_only(args: argparse.Namespace, data: dict[str, Any]) -> bool:
     return False
 
 
+def _failure_document(args: argparse.Namespace, error: Exception | SystemExit, data: dict[str, Any],
+                      artifacts: dict[str, str], spend: Spend) -> dict[str, Any]:
+    cost = cli_output.cost_from_spend(spend)
+    code = "infra"
+    message = str(error) or type(error).__name__
+    reason = f"the run failed: {message}"
+    if isinstance(error, SystemExit):
+        if error.code not in (EXIT_USAGE, EXIT_INFRA):
+            return cli_output.stop_document(
+                args.cli_kind, data if "answers" in artifacts else None, error, artifacts=artifacts, cost=cost)
+        code = "input" if error.code == EXIT_USAGE else "infra"
+        message = "see stderr"
+        reason = f"exit {error.code}: {message}"
+    elif isinstance(error, InputError):
+        code = error.error_code
+    elif isinstance(error, (OSError, ValueError, RecursionError)):
+        code = "input"  # run_pilot converts these to InputError
+    next_steps = cli_output.input_help_steps(cli_output.input_help_argv(args)) if code == "input" else []
+    return cli_output.envelope(
+        args.cli_kind, run_id=cli_output.current_run_id(), status="failed", reason=reason,
+        error=cli_output.error_object(code, message), artifacts=artifacts, cost=cost, next_steps=next_steps)
+
+
+def _published(paths: dict[str, Path]) -> dict[str, str]:
+    artifacts = {}
+    for key, path in paths.items():
+        try:
+            if path.is_file():
+                artifacts[key] = str(path)
+        except OSError:
+            continue  # An inaccessible path cannot be confirmed as published.
+    return artifacts
+
+
+@contextmanager
+def _preserve_paid_evidence(args: argparse.Namespace, data: dict[str, Any], paths: dict[str, Path],
+                            spend: Spend) -> Iterator[None]:
+    try:
+        yield
+    except (Exception, SystemExit) as exc:
+        cli_output.emit(_failure_document(args, exc, data, _published(paths), spend))
+        raise
+
+
+def _run_answer(args: argparse.Namespace, answer: argparse.Namespace, answers: Path, questions: list[dict],
+                candidate: str, plan: str) -> None:
+    try:
+        answer.func(answer)
+    except SystemExit:
+        try:
+            if answers.is_file():
+                report = _report(args.out_dir, answers, questions, candidate, plan, scores=False)
+                print(f"Wrote {report}")
+        except Exception:
+            logger.exception("Could not write the stopped pilot report")
+        raise
+
+
 def _run_pilot(args: argparse.Namespace, question_set: QuestionSet, skill_path: Path, spec: str) -> None:
     questions = question_set.questions
     skill = load_skill(skill_path)
@@ -372,7 +433,7 @@ def _run_pilot(args: argparse.Namespace, question_set: QuestionSet, skill_path: 
     args.out_dir.mkdir(parents=True)
     save_questions_artifact(question_set.artifact, snapshot)
     candidate = f"skill:{skill.name}"
-    artifacts = {"questions": str(snapshot)}
+    paths = {"questions": snapshot, "answers": answers, "scored": scored, "report": args.out_dir / "pilot.md"}
     spend = Spend()
     lock = Lock()
     adapter = llm._default_adapter
@@ -387,27 +448,15 @@ def _run_pilot(args: argparse.Namespace, question_set: QuestionSet, skill_path: 
             with lock:
                 spend.add_call(usage)
 
-    # LLM response-cache hits bypass the adapter. Each provider retry reaches it again.
-    with llm.use_adapter(metered):
-        try:
-            with cli_output.quiet_stdout() if args.json else nullcontext():
-                answer.func(answer)
-        except SystemExit as stop:
-            if answers.is_file():
-                report = _report(args.out_dir, answers, questions, candidate, plan, scores=False)
-                artifacts.update(answers=str(answers), report=str(report))
-                print(f"Wrote {report}", file=output)
-                if args.json:
-                    cli_output.emit(cli_output.stop_document(args.cli_kind, data, stop, artifacts=artifacts,
-                                                             cost=cli_output.cost_from_spend(spend)))
-            raise
-        with cli_output.quiet_stdout() if args.json else nullcontext():
+    with _preserve_paid_evidence(args, data, paths, spend) if args.json else nullcontext():
+        # LLM response-cache hits bypass the adapter. Each provider retry reaches it again.
+        with llm.use_adapter(metered), cli_output.quiet_stdout() if args.json else nullcontext():
+            _run_answer(args, answer, answers, questions, candidate, plan)
             judge.func(judge)
-    report = _report(args.out_dir, scored, questions, candidate, plan, scores=True)
-    print(f"Wrote {report}", file=output)
+        report = _report(args.out_dir, scored, questions, candidate, plan, scores=True)
+        print(f"Wrote {report}", file=output)
     if args.json:
-        artifacts.update(answers=str(answers), scored=str(scored), report=str(report))
-        cli_output.emit_leaf(args.cli_kind, data, artifacts=artifacts, cost=cli_output.cost_from_spend(spend))
+        cli_output.emit_leaf(args.cli_kind, data, artifacts=_published(paths), cost=cli_output.cost_from_spend(spend))
 
 
 def _run(args: argparse.Namespace) -> None:
