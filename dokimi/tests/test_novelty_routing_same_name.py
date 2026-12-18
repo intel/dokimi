@@ -117,3 +117,17 @@ def test_no_pick_rows_record_null_paths():
     model = model_routing([TBB], ["q"], client=client)["per_query"][0]
     assert model["picked"] is None and model["abstained"]
     assert model["picked_path"] is None
+
+
+def test_repeat_agreement_distinguishes_two_picks_with_the_same_name():
+    candidates = [Candidate("a", "profile a binary", path="/first/a/SKILL.md"),
+                  Candidate("a", "profile a binary", path="/second/a/SKILL.md")]
+    replies = iter(['{"pick": 1}', '{"pick": 2}'])
+    client = LLMClient(model="m", role="selector", transport=lambda _p, _s: (next(replies), None))
+    result = model_routing(candidates, ["q"], client=client, repeats=2)
+    assert {row["picked_path"] for row in result["per_query"]} == {c.path for c in candidates}
+    noise = result["noise"]
+    assert noise["per_query"][0]["picks"] == ["a", "a"]
+    assert noise["per_query"][0]["modal_pick"] == "a"
+    assert noise["mean_agreement"] == 0.5
+    assert noise["unstable_queries"] == 1
