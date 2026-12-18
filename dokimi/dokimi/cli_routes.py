@@ -393,8 +393,7 @@ def _take_value_flag(rest: list[str], i: int, name: str, eq: str, value: str,
             raise RetiredFlagError(f"argument {name}: expected one argument")
         values[name].append(rest[i + 1])
         return i + 2
-    # No value follows: the flag stays in the printed argv, and the new leaf refuses it, since it has
-    # no such flag (its error text is not the retired parser's).
+    # With no value, retain the flag so the new leaf rejects it with its own error text.
     kept.append(rest[i])
     return i + 1
 
@@ -419,8 +418,7 @@ def _take_competitors(rest: list[str], i: int, eq: str, value: str, kept: list[s
     return i
 
 
-# The retired flags that the new leaf keeps and that take one value: the value is kept, and a second
-# plain token after it is refused by the caller.
+# These retired flags keep one value. The caller rejects a second plain token.
 _RETIRED_VALUE_FLAGS = ("--keep-copies-under", "--max-tokens", "--max-usd", "--model", "--out", "--provider",
                         "--queries", "--queries-by-skill", "--repeats", "--seed")
 
