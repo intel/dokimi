@@ -130,6 +130,16 @@ def test_the_mutation_step_runs_locally_with_its_gate_unset() -> None:
     assert cl.Context("main", PYV, Path(".")).expand(step["env"]["MUTATION_GATE"]) == ""
 
 
+def test_the_cli_surface_step_runs_locally_against_the_merge_base() -> None:
+    """cli-interface.yml's diff step reads `inputs.base-ref`, the release gate's last tag; locally it is empty, so the
+    step runs and diffs against the merge base, as on a PR, instead of being skipped as an unknown expression."""
+    step = next(s for s in dict(cl.load_workflows())["cli-interface.yml"]["jobs"]["cli-surface"]["steps"]
+                if s.get("name") == "Dump and diff the CLI surface")
+    ctx = cl.Context("main", PYV, Path("."))
+    assert {name: ctx.expand(value) for name, value in step["env"].items()} == {"BASE_REF": "main", "RELEASE_BASE": ""}
+    ctx.expand(step["run"])
+
+
 def test_the_fix_notice_step_runs_locally_with_an_empty_title() -> None:
     """#1707: ci.yml's `Fix notice` step reads the PR title; locally it is empty, so the script falls back to the first commit's subject."""
     step = next(s for s in dict(cl.load_workflows())["ci.yml"]["jobs"]["static"]["steps"]

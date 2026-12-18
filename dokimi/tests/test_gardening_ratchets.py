@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import textwrap
@@ -206,6 +207,7 @@ def test_test_only_code_update_never_adds_an_entry(tmp_path):
     assert only.main(argv) == 1
 
 
+@pytest.mark.timeout(300)  # five scripts parse the whole tree, ~30 s here: past the default 60 s on a slow runner
 def test_repo_baselines_pass_on_this_tree():
     for name in ("check_tree_walks", "check_deep_parse", "check_suppression_reasons", "check_test_cross_imports",
                  "check_test_only_code"):
@@ -391,6 +393,23 @@ def test_test_only_code_ignores_untracked_files(tmp_path):
     _git(tmp_path, "add", ".")
     _write(tmp_path / "dokimi" / "results" / "run.json", '{"called": "helper"}\n')
     assert only.find(tmp_path) == ["dokimi/dokimi/m.py:1:helper"]
+
+
+@pytest.mark.parametrize("changelog", ["dokimi/CHANGELOG.md", "dokimi/changelog.d/20261217_fix.md"])
+def test_test_only_code_reads_a_fragment_as_the_changelog_it_becomes(tmp_path, changelog):
+    # a release moves the fragments into CHANGELOG.md; the verdict must not change when it does
+    _only_tree(tmp_path)
+    _write(tmp_path / changelog, "- **Fixed** `helper` returns 1.\n")
+    assert only.find(tmp_path) == []
+
+
+def test_the_large_file_hook_lets_the_changelog_grow():
+    # every release adds a section and CHANGELOG.md keeps every entry, so a size cap would stop a release
+    config = (PROJECT.parent / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    hook = config.split("- id: check-added-large-files", 1)[1].split("- id:", 1)[0]
+    exclude = next(line.split(":", 1)[1].strip() for line in hook.splitlines() if line.strip().startswith("exclude:"))
+    assert re.search(exclude, "dokimi/CHANGELOG.md")
+    assert not re.search(exclude, "dokimi/docs/README.md")
 
 
 @pytest.mark.parametrize("src, expected", [

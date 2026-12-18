@@ -7,6 +7,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from dokimi.agent_profiles import AgentProfile
+from dokimi.defaults import DEFAULT_RETRIEVAL_TOP_K
 from dokimi.skills import Skill
 from dokimi.skills.loader import SKILL_CONTEXT_MAX_CHARS
 from dokimi.digest import digest_text
@@ -47,7 +48,7 @@ class DocTreatment(Treatment):
         self,
         mcp_client,
         name: str = "docs",
-        top_k: int = 5,
+        top_k: int = DEFAULT_RETRIEVAL_TOP_K,
         rerank_threshold: float = 0.3,
         keep: int = 3,
         reranker=None,
@@ -133,7 +134,7 @@ class MCPAgentTreatment(Treatment):
         self,
         mcp_client,
         name: str = "mcp_agent",
-        max_results: int = 5,
+        max_results: int = DEFAULT_RETRIEVAL_TOP_K,
         keep: int = 3,
         arm_kind: str = "mcp_agent",
     ):

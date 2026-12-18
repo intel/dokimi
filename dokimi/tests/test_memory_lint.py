@@ -41,11 +41,12 @@ def test_dead_link_fails_and_unlinked_file_is_orphan(mem):
     assert ("index-orphan", "warn", "b.md") in _rules(mem)
 
 
-def test_archive_is_read_but_never_orphan(mem):
+@pytest.mark.parametrize("note", ["old.md", "old.MD"])
+def test_archive_is_read_but_never_orphan(mem, note):
     (mem / "archive").mkdir()
-    (mem / "archive" / "old.md").write_text(_entry("old"))
+    (mem / "archive" / note).write_text(_entry("old"))
     store = read_claude_memory(mem)
-    assert [e.path for e in store.entries if e.archived] == ["archive/old.md"]
+    assert [e.path for e in store.entries if e.archived] == [f"archive/{note}"]
     assert _rules(mem) == []
 
 

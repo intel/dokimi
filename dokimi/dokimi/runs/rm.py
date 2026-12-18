@@ -173,7 +173,7 @@ def plan_gc(root: Path, cutoff: float, held: Mapping[str, str]) -> Removal:
                          "to a run gc would remove, so it removes nothing")
     removal = Removal(root=root)
     for run in by_run(result.artifacts):
-        run_id = run[0].run_id
+        run_id = run[0].run
         if run_id is None or max(timestamp(a) for a in run) >= cutoff:
             continue
         if run_id in held:

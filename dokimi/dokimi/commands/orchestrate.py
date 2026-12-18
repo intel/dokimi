@@ -24,6 +24,7 @@ from dokimi.defaults import (
     DEFAULT_JUDGE_PROVIDER,
     JUDGE_MODEL_FOR_PROVIDER,
     JUDGE_MODEL_HELP,
+    TOP_K_HELP,
 )
 from dokimi.files import InputError
 
@@ -31,6 +32,7 @@ from dokimi.files import InputError
 def cmd_evaluate(args: argparse.Namespace) -> None:
     """Run full evaluation pipeline (orchestrator)."""
     from dokimi.commands import pipeline_run
+    from dokimi.commands._shared import resolve_top_k
     from dokimi.mcp.factory import require_local_doc_source
     from dokimi.orchestrator import EvaluationPipeline, EvaluationSettings
     from dokimi.runs.rundir import open_run
@@ -66,6 +68,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
         context="evaluate",
     )
 
+    top_k = resolve_top_k(args.top_k)  # the flag, else the config, else the default (#1969)
     # #1368: before the pipeline creates the output directories, one of which may be the source path
     require_local_doc_source(getattr(args, "doc_source", "context7"))
     pipeline_run.refuse_out_dir_in_a_run(args.output_dir, getattr(args, "run_name", None))
@@ -87,8 +90,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
             judge_placeholder=getattr(args, "judge_placeholder", False),
             personas_count=args.personas_count,
             questions_per_topic=args.questions_per_topic,
-            # Only pass top_k when explicitly set; otherwise let pipeline use config default
-            **({"top_k": args.top_k} if args.top_k is not None else {}),
+            top_k=top_k,
             rerank_threshold=args.rerank_threshold,
             debug_retrieval=args.debug_retrieval,
             doc_source=getattr(args, "doc_source", "context7"),
@@ -186,7 +188,7 @@ def register(sub, positive_int) -> None:
                              "prompt and judged (eval score keeps the flag for older answers files)")
     eval_p.add_argument("--personas-count", type=positive_int, default=5, help="Target number of personas")
     eval_p.add_argument("--questions-per-topic", type=positive_int, default=2, help="Questions per topic per persona")
-    eval_p.add_argument("--top-k", type=positive_int, default=None, help="Docs to retrieve before reranking (default from config/products.yaml retrieval.top_k)")
+    eval_p.add_argument("--top-k", type=positive_int, default=None, help=TOP_K_HELP)
     eval_p.add_argument("--rerank-threshold", type=float, default=0.3, help="Min relevance score")
     eval_p.add_argument("--debug-retrieval", action="store_true", help="Include retrieval metadata")
     eval_p.add_argument("--doc-source", default="context7",
