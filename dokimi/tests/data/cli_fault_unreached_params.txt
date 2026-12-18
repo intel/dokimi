@@ -22,14 +22,11 @@ eval check | --source-dir | needs docker
 eval leak | --proposer | only json-list: the good list names no item that is checked, as `[]` names none
 eval questions generate | --doc-source | a doc source is a `local:`, `url:` or `context7` name, not a file
 eval questions generate | --topics | only json-list: the questions are made from a topics list as from `[]`
-eval score checklist | --name | takes a run name, not a path: the good value is refused as a run name
-eval score checklist | --questions | the run id of the harness's process names the directory an earlier eval score run wrote: refused as already existing
-eval score pairwise | --answers | the run id of the harness's process names the directory an earlier eval score run wrote: refused as already existing
-eval score pairwise | --name | takes a run name, not a path: the good value is refused as a run name
-eval score pointwise | --answers | the run id of the harness's process names the directory an earlier eval score run wrote: refused as already existing
-eval score reference | --answers | only json-list: no question of the good answers has a grading block, as with `[]`
-eval score reference | --name | takes a run name, not a path: the good value is refused as a run name
-eval score reference | --questions | the run id of the harness's process names the directory an earlier eval score run wrote: refused as already existing
+eval score checklist | --questions | the run id of the harness's process names the directory an earlier eval score run wrote: refused as already existing (#2160)
+eval score pairwise | --answers | the run id of the harness's process names the directory an earlier eval score run wrote: refused as already existing (#2160)
+eval score pointwise | --answers | the run id of the harness's process names the directory an earlier eval score run wrote: refused as already existing (#2160)
+eval score reference | --answers | the run id of the harness's process names the directory an earlier eval score run wrote: refused as already existing (#2160)
+eval score reference | --questions | the run id of the harness's process names the directory an earlier eval score run wrote: refused as already existing (#2160)
 eval skill-coverage | evals | needs an evals.json of a skill and a model reply
 eval tasks generate | --cache-dir | --from graph needs a SCIP index
 eval tasks generate | --manifest | only for --from replay, prs or history, which exit 1 on a bad input (not 2)
