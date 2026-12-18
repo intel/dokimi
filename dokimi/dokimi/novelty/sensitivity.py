@@ -123,19 +123,24 @@ def paired_delta(baseline_rows: list[dict], ablated_rows: list[dict], *, seed: i
     :data:`MIN_QUERIES_ZERO_WIDTH` or more when the interval has zero width.
     ``queries_worse`` and ``queries_better`` count the queries whose own hit rate fell or rose.
     """
+    return _paired(baseline_rows, ablated_rows, seed)[0]
+
+
+def _paired(baseline_rows: list[dict], ablated_rows: list[dict], seed: int) -> tuple[dict, str | None]:
+    """:func:`paired_delta` and the ``method`` :func:`mean_ci` reports for its interval (None with no shared query)."""
     base, arm = _query_rates(baseline_rows), _query_rates(ablated_rows)
     shared = sorted(base.keys() & arm.keys())
     attempted = {row["query"] for rows in (baseline_rows, ablated_rows) for row in rows}
     dropped = len(attempted) - len(shared)
     if not shared:
-        return {"n_queries": 0, "n_queries_dropped": dropped, "baseline_rate": None,
-                "ablated_rate": None, "delta": None, "ci_low": None, "ci_high": None,
-                "significant": False, "queries_worse": 0, "queries_better": 0}
+        return ({"n_queries": 0, "n_queries_dropped": dropped, "baseline_rate": None,
+                 "ablated_rate": None, "delta": None, "ci_low": None, "ci_high": None,
+                 "significant": False, "queries_worse": 0, "queries_better": 0}, None)
     per_query = [arm[q] - base[q] for q in shared]
     ci = mean_ci(per_query, confidence=CONFIDENCE, seed=seed, bounds=(-1.0, 1.0), n_resamples=RESAMPLES)
     low, high = ci["lo"], ci["hi"]
     floor = MIN_QUERIES_ZERO_WIDTH if low == high else MIN_QUERIES_SIGNIFICANT
-    return {
+    paired = {
         "n_queries": len(shared),
         "n_queries_dropped": dropped,
         "baseline_rate": round(fmean(base[q] for q in shared), 4),
@@ -147,13 +152,18 @@ def paired_delta(baseline_rows: list[dict], ablated_rows: list[dict], *, seed: i
         "queries_worse": sum(d < 0 for d in per_query),
         "queries_better": sum(d > 0 for d in per_query),
     }
+    return paired, ci.get("method")
 
 
-def _interval_method() -> str:
-    """The interval this run computes: the t interval with SciPy, the seeded bootstrap without."""
-    if stats.HAS_SCIPY:
-        return "Student-t interval of the per-query deltas, clipped to [-1, 1]"
-    return f"percentile bootstrap over queries, {RESAMPLES} resamples, clipped to [-1, 1]"
+def _interval_method(used: set[str | None]) -> str:
+    """The interval the sentences got, from the ``method`` of their :func:`mean_ci` calls.
+
+    A bootstrap among them names the bootstrap; with none computed yet, SciPy's presence decides.
+    """
+    undecided = not used - {None, "degenerate"}
+    if "percentile_bootstrap" in used or (undecided and not stats.HAS_SCIPY):
+        return f"percentile bootstrap over queries, {RESAMPLES} resamples, clipped to [-1, 1]"
+    return "Student-t interval of the per-query deltas, clipped to [-1, 1]"
 
 
 def run_sensitivity(gold: Candidate, competitors: list[Candidate], queries: list[str], *,
@@ -182,7 +192,7 @@ def run_sensitivity(gold: Candidate, competitors: list[Candidate], queries: list
         "baseline": {k: base[k] for k in ("selection_rate", "selection_rate_among_answered",
                                           "n_calls", "n_abstained", "n_failed")},
         "baseline_card": plan[0][1][0].card,
-        "ci": {"level": CONFIDENCE, "method": _interval_method()},
+        "ci": {"level": CONFIDENCE, "method": _interval_method(set())},
         "sentences": [],
         "largest": [],
         "note": (
@@ -196,11 +206,14 @@ def run_sensitivity(gold: Candidate, competitors: list[Candidate], queries: list
         return _stopped(result, base, done_calls, planned)
     if base["selection_rate"] is None:
         return result
+    methods: set[str | None] = set()
     for (_label, field), ablation in zip(plan[1:], ablations(gold.description), strict=True):
         arm = model_routing(field, queries, client=client, gold=0, seed=seed, repeats=repeats)
         done_calls += arm["n_calls"]
         if arm["n_calls"] == calls_per_arm:
-            paired = paired_delta(base["per_query"], arm["per_query"], seed=seed)
+            paired, method = _paired(base["per_query"], arm["per_query"], seed)
+            methods.add(method)
+            result["ci"]["method"] = _interval_method(methods)
             result["sentences"].append({
                 "index": ablation.index,
                 "sentence": ablation.sentence,

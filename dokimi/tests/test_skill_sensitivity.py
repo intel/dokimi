@@ -298,6 +298,41 @@ def test_a_zero_width_interval_is_significant_only_where_a_sign_test_rejects(que
     assert (result["ci_low"], result["ci_high"], result["significant"]) == (-1.0, -1.0, significant)
 
 
+def _rows_of(hits):
+    """One query per entry of ``hits``, one row per bool of it."""
+    return [_row(f"q{i}", correct=c) for i, query_hits in enumerate(hits) for c in query_hits]
+
+
+@pytest.mark.parametrize("base_hits,arm_hits,significant", [
+    # deltas +1, +1, +1, +1, +0.5: five queries, an interval above 0 of non-zero width, so the floor is 5
+    ([[False]] * 5, [[True]] * 4 + [[True, False]], True),
+    # deltas -1, -1, -1, -1, -0.5: the same below 0
+    ([[True]] * 5, [[False]] * 4 + [[True, False]], True),
+    # deltas +0.5, -0.5, 0, +0.25, -0.25: the interval spans 0 inside (-1, 1)
+    ([[True, False]] * 5, [[True], [False], [True, False], [True, True, True, False], [True, False, False, False]], False),
+])
+def test_a_t_interval_is_significant_when_it_excludes_zero_on_either_side(base_hits, arm_hits, significant):
+    pytest.importorskip("scipy.stats")
+    result = paired_delta(_rows_of(base_hits), _rows_of(arm_hits))
+    assert result["ci_low"] != result["ci_high"] and result["significant"] is significant
+
+
+def test_a_scipy_that_does_not_load_labels_the_bootstrap_interval_it_gave(monkeypatch):
+    from dokimi.eval import stats
+
+    def broken():
+        raise ImportError("native dependency")
+
+    monkeypatch.setattr(stats, "HAS_SCIPY", True)
+    monkeypatch.setattr(stats, "_sp_stats", broken)
+
+    def transport(prompt, system):  # the rebase query always goes to the rival, so the deltas differ
+        return _signal_transport(prompt.replace("merge request", "mr") if "rebase" in prompt else prompt, system)
+
+    result = run_sensitivity(GOLD, RIVALS, QUERIES, client=_client(transport), seed=0, repeats=1)
+    assert result["ci"]["method"] == "percentile bootstrap over queries, 2000 resamples, clipped to [-1, 1]"
+
+
 @pytest.mark.parametrize("has_scipy,method", [
     (True, "Student-t interval of the per-query deltas, clipped to [-1, 1]"),
     (False, "percentile bootstrap over queries, 2000 resamples, clipped to [-1, 1]"),
