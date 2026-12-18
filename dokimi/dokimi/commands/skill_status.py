@@ -19,8 +19,9 @@ from dokimi import cli_output
 from dokimi.artifacts import stamp, validate_artifact
 from dokimi.commands.skill_create import QUESTIONS, _missing_fields, interview_lines
 from dokimi.commands.skill_init import validate_name
-from dokimi.files import InputError, read_json_input
+from dokimi.files import InputError
 from dokimi.frontmatter import parse_frontmatter_strict
+from dokimi.questions.artifact import load_questions
 from dokimi.skills.formats import lint_agent_skill
 from dokimi.task_formats.imports.skill_creator import import_file
 
@@ -130,11 +131,8 @@ def _questions(path: Path, root: Path, expected: list[dict]) -> str | None:
     if not _regular(path, root):
         return "questions_missing"
     try:
-        actual = read_json_input(path)
-        if not isinstance(actual, dict):
-            return "questions_invalid"
-        validate_artifact("questions", actual)
-        if _question_content(actual["questions"]) != _question_content(expected):
+        actual = load_questions(path)
+        if _question_content(actual.questions) != _question_content(expected):
             return "questions_stale"
     except (OSError, ValueError, RecursionError):
         return "questions_invalid"

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import shlex
 import sys
 
 from cli_inprocess import run_main
@@ -225,3 +226,12 @@ def test_human_answer_with_unicode_separator_resumes_at_same_field(tmp_path, mon
     assert first.returncode == 0
     result = run_main(["skill", "status", "parcelbridge", "--root", "parcelbridge-workspace", "--json"], cwd=tmp_path)
     assert json.loads(result.stdout)["data"]["field"] == "Observable success and current failure"
+
+
+def test_resume_suggestion_keeps_special_characters_in_one_path(tmp_path, monkeypatch):
+    directory = "owner's $test" if sys.platform == "win32" else 'owner "sample" $test'
+    paused = _interview(tmp_path, monkeypatch, "", "--out-dir", directory)
+    argv = shlex.split(paused.stdout.split("Paused. Resume with ")[1])
+    assert argv[:4] == ["dokimi", "skill", "create", "parcelbridge"]
+    resumed = run_main([*argv[1:], "--json"], cwd=tmp_path)
+    assert json.loads(resumed.stdout)["data"]["remaining"] == 10

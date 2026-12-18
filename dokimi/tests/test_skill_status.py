@@ -201,3 +201,24 @@ def test_status_resume_command_handles_a_leading_dash(workspace):
     resumed = run_main(resume[1:], cwd=folder.parent)
     assert resumed.returncode == 0
     assert json.loads(resumed.stdout)["data"]["remaining"] == 10
+
+
+def test_status_compares_upgraded_questions_and_reports_missing_legacy_metadata(workspace):
+    _finish_interview(workspace)
+    _draft(workspace)
+    _write_evals(workspace)
+    _import(workspace)
+    path = workspace / "questions.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["schema_version"] = "questions.v1"
+    question = data["questions"][0]
+    question["text"] = question.pop("question")
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert _status(workspace)["data"]["stage"] == "local_checks"
+    question["metadata"] = None
+    path.write_text(json.dumps(data), encoding="utf-8")
+    # The canonical reader drops optional v1 nulls. The imported provenance is now missing.
+    assert _status(workspace)["data"]["blockers"][0]["code"] == "questions_stale"
+    question["metadata"] = "bad"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert _status(workspace)["data"]["blockers"][0]["code"] == "questions_invalid"

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import shlex
 import sys
 from pathlib import Path
 
@@ -170,7 +171,8 @@ def _interview(name: str, path: Path, previous: str, lines: list[str], missing: 
         except (OSError, UnicodeError) as exc:
             raise InputError(f"Cannot read an interview answer. Resume from {path} or use --json. {exc}") from exc
         if not answer:
-            print(f'Paused. Resume with dokimi skill create {name} --resume-from "{path}"')
+            command = shlex.join(["dokimi", "skill", "create", name, "--resume-from", str(path)])
+            print(f"Paused. Resume with {command}")
             return
         previous = _save(path, previous, lines, index, answer)
     print(f"Open {path.parent} in your coding agent and give it this request.")
