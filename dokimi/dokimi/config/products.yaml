@@ -31,13 +31,13 @@ context7:
 llm:
   # Model for answering questions
   answerer:
-    default: "gpt-6.1-sol"
-    alternatives: ["gpt-6-astra", "claude-sonnet-5-5", "claude-opus-5-5"]
+    default: "claude-haiku-5-5"
+    alternatives: ["gpt-6.1-sol", "gpt-6-astra", "claude-sonnet-5-5", "claude-opus-5-5"]
 
   # Model for judging answers (a different family from the answerer, to avoid bias)
   judge:
-    default: "claude-sonnet-5-5"
-    alternatives: ["claude-opus-5-5", "gpt-6-astra"]
+    default: "gpt-6.2-sol"
+    alternatives: ["claude-opus-5-5", "gpt-6-astra", "claude-sonnet-5-5"]
 
   # Model for persona/question generation
   generator:

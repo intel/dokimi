@@ -86,35 +86,45 @@ Every command takes its models from `dokimi/defaults.py`, and every surface
 
 | Role | Default | List price, input/output per MTok |
 | --- | --- | --- |
-| Answer model (the model under test) | `openai/gpt-6.1-sol` | $2 / $10 |
-| Judge (also RAGAS, `eval score panel`, novelty extractor and retention adjudicator) | `anthropic/claude-sonnet-5-5` | $2 / $10 |
+| Answer model (the model under test) | `anthropic/claude-haiku-5-5` | $0.10 / $0.50 |
+| Judge (also RAGAS, `eval score panel`, novelty extractor and retention adjudicator) | `openai/gpt-6.2-sol` | $2 / $10 |
 | Generator (personas, questions, validation, panel review, gap fill) | `openai/gpt-6.1-sol` | $2 / $10 |
 
-The judge is a different family from the answerer, so the judge-independence
-warning stays quiet on default flags; answering with `claude-sonnet-5-5` moves the
-novelty judge to `openai/gpt-6.1-sol`, and a judging run that answers with it on the
-default judge's provider is refused (see below). Escalation
-judges (`--escalate-model`) have no default; `claude-opus-5-5` ($4 / $20) is the
-natural tie-break above the Sonnet judge. On `--model amazon-bedrock/...` or `--judge amazon-bedrock/...` the bare
+The default API pair uses Anthropic answers and an OpenAI judge. An OpenAI
+answerer (for example `--model openai/gpt-6.1-sol`) needs an explicit judge
+because the default judge is from the same vendor. On `claude-cli`, the default
+judge is a different Claude model on the same signed-in CLI. To use a judge from
+another vendor, choose one explicitly.
+Escalation
+judges (`--escalate-model`) have no default; `claude-opus-5-5` ($4 / $20) is a
+higher-priced option for tie-breaking. On `--model amazon-bedrock/...` or `--judge amazon-bedrock/...` the bare
 names `claude-sonnet-5-5`, `claude-opus-5-5` and `claude-haiku-5-5` resolve to the
-`us.anthropic.*` inference profiles of the same name; outside the US, set
+`us.anthropic.*` inference profiles of the same name, and `gpt-6.2-sol` to
+`us.openai.gpt-6.2-sol` (Converse route); outside the US, set
 `ANTHROPIC_DEFAULT_SONNET_MODEL` (or `_OPUS_`/`_HAIKU_`) to the regional profile of
 the same model (`eu.anthropic.claude-sonnet-5-5`), or pass the full profile id or ARN.
 A variable naming another model is ignored for these names. The `content novelty` judge no
-longer follows `--model`: with no judge flags it runs on `anthropic`, so a
+longer follows `--model`: with no judge flags it runs on `openai`, so a
 Bedrock-only run passes `--judge-provider amazon-bedrock` (and `atoms`/`shorten`
 `--model amazon-bedrock/<model>`). On `arms run`, `arms matrix-run` and `subjects run`,
 `--judge-provider` alone takes the default judge that runs on that provider, the same
-on every surface: `claude-sonnet-5-5` on `anthropic` and `amazon-bedrock`, `opus` on
-`claude-cli` (`sonnet` when the answerer is `opus`), `gpt-6.1-sol` on `openai`. The
+on every surface: `gpt-6.2-sol` on `openai` and `amazon-bedrock`, `opus` on
+`claude-cli` (`sonnet` when the answerer is `opus`). There is no default judge on
+`anthropic`, so it needs `--judge-model`. The
 other commands name the judge as `--judge PROVIDER/MODEL`, model included. When that
-judge is the model under measurement (`gpt-6.1-sol` on `openai`, the default answer
-model) a judging run exits before its first answer and asks for a judge model; so does
-`--model anthropic/claude-sonnet-5-5` with `--judge-provider anthropic`. `eval score`
-and `eval judge` have no answerer and judge with `gpt-6.1-sol` on `openai`. On any
-other provider (`google`, `google-vertex`, `openrouter`) the run exits before the first
-call and asks for a judge model. A matrix (`arms matrix-run --matrix-cells`) has one
+judge is the model under measurement or of the answerer's family (`gpt-6.2-sol` on
+`openai`, or `--model openai/gpt-6.1-sol`) a judging run exits before its first answer and
+asks for a judge model. `eval score` and `eval judge` have no answerer and judge with
+`gpt-6.2-sol` on `openai`. On any other provider (`anthropic`, `google`, `google-vertex`,
+`openrouter`) the run exits before the first call and asks for a judge model. A matrix (`arms matrix-run --matrix-cells`) has one
 judge for all its cells; a cell whose model is that judge is warned about, not refused.
+
+**Defaults changed on 2026-12-16: results are not comparable with older baselines;
+re-baseline.** The answer model moved from `openai/gpt-6.1-sol` to
+`anthropic/claude-haiku-5-5` and the judge from `anthropic/claude-sonnet-5-5` to
+`openai/gpt-6.2-sol`. The generator stays `openai/gpt-6.1-sol`. Haiku
+reduces answer costs at list prices. Both judges list at $2 / $10 per MTok. Scores, deltas and costs taken with default flags before that date are not
+comparable with ones taken after.
 
 **Defaults changed on 2026-10-13: results are not comparable with older baselines;
 re-baseline.** Before, `benchmark`/`answers`/`eval` answered with `gpt-5.5` and
@@ -164,7 +174,7 @@ For stability-sensitive claims, run the same configuration several times:
 ```bash
 python cli.py benchmark run \
   --library onetbb \
-  --model gpt-6.1-sol \
+  --model openai/gpt-6.1-sol \
   --judge anthropic/claude-sonnet-5-5 \
   --reps 3 \
   --out-dir results/onetbb_sol
@@ -181,7 +191,7 @@ create or choose a seed run:
 ```bash
 python cli.py benchmark run \
   --library onedal \
-  --model gpt-6.1-sol \
+  --model openai/gpt-6.1-sol \
   --judge anthropic/claude-sonnet-5-5 \
   --out-dir results/onedal_seed
 ```
