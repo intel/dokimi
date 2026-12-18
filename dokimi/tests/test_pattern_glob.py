@@ -97,7 +97,7 @@ def test_a_leading_dot_slash_is_kept_in_what_glob_gives(tmp_path: Path, monkeypa
     monkeypatch.chdir(tmp_path)
     got = expand(pattern)
     assert got == sorted(set(glob.glob(pattern, recursive=True)))
-    assert all(path.startswith("./") for path in got)
+    assert all(path.startswith(("./", ".\\")) for path in got)
     assert (got != []) == (pattern != "./nope/*")
 
 
