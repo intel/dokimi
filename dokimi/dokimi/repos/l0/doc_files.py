@@ -13,7 +13,7 @@ BUILD_TXT_NAMES = frozenset({"CMakeLists.txt", "meson_options.txt"})  # build fi
 
 def is_doc(path: str) -> bool:
     name = posixpath.basename(path)
-    pip_txt = name.lower().endswith(".txt") and ("requirements" in name or name.startswith("constraints")
+    pip_txt = name.lower().endswith(".txt") and (name.lower().endswith("requirements.txt") or name.startswith("constraints")
                                                 or posixpath.basename(posixpath.dirname(path)) == "requirements")
     if name in BUILD_TXT_NAMES or name.startswith("requirements") or pip_txt:  # a file a build tool or pip reads (#2104)
         return False

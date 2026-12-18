@@ -12,7 +12,7 @@ import pytest
 
 from dokimi.cli import build_parser
 from dokimi.repos.l0.config import apply_config, parse_config
-from dokimi.repos.l0.core import is_doc
+from dokimi.repos.l0.doc_files import is_doc
 
 FAIL = 'identifiers = "fail"\n'
 
@@ -50,7 +50,11 @@ def _scan(capsys, root: Path) -> tuple[int, dict[str, dict]]:
     ("ci/constraints-py313.txt", False),
     ("requirements/base.txt", False),
     ("docs/requirements.rst", False),  # a name that starts with `requirements`, whatever its suffix, as before
+    ("ci/Dev-Requirements.TXT", False),  # a name that ends with `requirements.txt`, in any case
+    ("docs/system-requirements.txt", False),  # the name cannot tell prose from a pip file: read as code
     # prose: a doc
+    ("docs/notes-requirements-summary.txt", True),  # `requirements` in the middle of a name is no pip file
+    ("docs/Requirements-notes.txt", True),
     ("LICENSE.txt", True),
     ("NOTES.txt", True),
     ("README.txt", True),
@@ -136,7 +140,9 @@ HEADERS = {
     "dictobject.h": "PyAPI_FUNC(int) PyDict_GetItemRef(PyObject *mp, PyObject *key, PyObject **result);\n"
                     "PyAPI_FUNC(PyObject *) PyDict_GetItem(PyObject *mp, PyObject *key);\n",
     "modsupport.h": "PyAPI_FUNC(int) PyModule_AddObjectRef(PyObject *mod, const char *name, PyObject *value);\n",
-    "cpython/object.h": "#define PyBUF_WRITABLE 0x0001\n",
+    "cpython/object.h": "#define PyBUF_WRITABLE 0x0001\nstatic inline void Py_INCREF(PyObject *op) {}\n#define Py_DECREF(op) Py_DecRef(op)\n"
+                        "#define PY_SSIZE_T_CLEAN\ntypedef Py_ssize_t Py_hash_t;\n/* a Python and a PYTHON word */\n",
+    "modsupport2.h": "PyAPI_FUNC(PyObject *) Py_BuildValue(const char *, ...);\n",
     "zz.h": "/* PyDict_GetItemRef again */\n",
     "README.txt": "PyNotes_InAReadme is no header\n",
 }
@@ -166,6 +172,16 @@ def test_a_c_api_name_the_cpython_headers_declare_is_ok_builtin(tmp_path, monkey
     assert got["PyBUF_WRITABLE"] == ("ok_builtin", "`PyBUF_WRITABLE` is declared by the CPython headers (cpython/object.h)")
     assert got["PyDict_GetItemRaf"][0] == got["PyArray_Resize"][0] == "fail"  # a misspelt name, and NumPy's C API
     assert warnings == []
+
+
+def test_a_py_underscore_or_py_upper_name_the_headers_declare_is_ok_builtin(tmp_path, monkeypatch):
+    _include(tmp_path, monkeypatch)
+    got, _ = _block([], "Py_INCREF", "Py_BuildValue", "PY_SSIZE_T_CLEAN", "Py_ssize_t", "Py_DECREF", "Python", "PYTHON", "Py_",
+                    "Py_Gone")
+    assert got["Py_INCREF"] == ("ok_builtin", "`Py_INCREF` is declared by the CPython headers (cpython/object.h)")
+    assert got["Py_BuildValue"][0] == got["PY_SSIZE_T_CLEAN"][0] == got["Py_ssize_t"][0] == got["Py_DECREF"][0] == "ok_builtin"
+    assert got["Py_Gone"][0] == "fail"  # no header declares it
+    assert got["Python"][0] == got["PYTHON"][0] == got["Py_"][0] == "fail"  # words of a comment, of no C API shape
 
 
 def test_only_a_dot_h_file_of_the_include_directory_declares_a_name(tmp_path, monkeypatch):
@@ -246,10 +262,12 @@ def test_the_c_api_names_of_the_issue_settle_and_their_ignore_matches_nothing(tm
         "src/ext.c": "#include <Python.h>\nstatic PyObject *f(PyObject *self, PyObject *args) { return PyLong_FromLong(0); }\n",
         "AGENTS.md": "### Notes\n\n- The module init calls `PyModule_AddObjectRef`.\n"
                      "- Read a key with `PyDict_GetItemRef`, not `PyDict_GetItem`.\n"
-                     "- A buffer is requested with `PyBUF_WRITABLE`.\n- `resize` wraps `PyArray_Resize`.\n",
+                     "- A buffer is requested with `PyBUF_WRITABLE`.\n- `resize` wraps `PyArray_Resize`.\n"
+                     "- Balance `Py_INCREF` with `Py_DECREF`.\n",
     }))
     assert {n: claims[n]["status"] for n in ("PyModule_AddObjectRef", "PyDict_GetItemRef", "PyDict_GetItem",
-                                             "PyBUF_WRITABLE", "PyArray_Resize")} == {
+                                             "PyBUF_WRITABLE", "PyArray_Resize", "Py_INCREF")} == {
         "PyModule_AddObjectRef": "ok_builtin", "PyDict_GetItemRef": "ok_builtin", "PyDict_GetItem": "ok_builtin",
-        "PyBUF_WRITABLE": "ok_builtin", "PyArray_Resize": "unresolved_ignored"}
+        "PyBUF_WRITABLE": "ok_builtin", "PyArray_Resize": "unresolved_ignored", "Py_INCREF": "ok_builtin"}
+    assert claims["Py_DECREF"]["status"] == "ok_builtin"
     assert code == 0

@@ -40,7 +40,7 @@ from typing import Any
 
 from ..source import SourceError
 from ..static import status_class
-from .core import is_doc
+from .doc_files import is_doc
 
 CONFIG_PATHS = (".github/dokimi/scan.toml", ".dokimi/scan.toml")  # the lookup order of the repository config (#318)
 CONFIG_PATH = CONFIG_PATHS[1]
@@ -343,8 +343,9 @@ def dir_names(files: list[str]) -> dict[str, str]:
     return out
 
 
-C_API_NAME = re.compile(r"_?Py[A-Z]\w*")  # the shape of a CPython C API name: `PyDict_GetItemRef`, `PyBUF_WRITABLE`
-_C_API_WORD = re.compile(r"(?<!\w)_?Py[A-Z]\w*")
+_C_API_SHAPE = r"_?(?:Py(?:_[A-Za-z]|[A-Z])|PY_[A-Za-z])\w*"  # `PyDict_GetItemRef`, `PyBUF_WRITABLE`, `Py_INCREF`, `PY_SSIZE_T_CLEAN`
+C_API_NAME = re.compile(_C_API_SHAPE)
+_C_API_WORD = re.compile(rf"(?<!\w){_C_API_SHAPE}")
 
 
 class CHeaders:
