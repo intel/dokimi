@@ -34,14 +34,18 @@ LEAF_OF = {**BASE_LEAVES, **LEAF_OF_MORE}
 BY_NAME = {c.name: c for c in COMMANDS}
 
 BASELINE = Path(__file__).with_name("exit_table_undecided.txt")
-#: The rows of the baseline file: 10 cells the doc does not decide and 6 cells that fail a decided one. It only shrinks.
-BASELINE_ROWS = 16
+#: The rows of the baseline file: 10 cells the doc does not decide and 4 cells that fail a decided one. It only shrinks.
+BASELINE_ROWS = 14
 UNDECIDED_REASON = "the doc does not decide"
 DEFECT_REASONS = ("#", "defect: ")
 
 _ANSWERS = "needs an arms answers file with judge material and replies in the judge's shape: no row built yet"
 #: A capped paid leaf with no row, and why.
 NO_ROW: dict[str, str] = {
+    "agent run": "runs agents as subprocesses: cap outcomes use simulated sessions in tests/test_agent_run_spend_caps.py",
+    "scan choice": "uses several provider routes: cap outcomes use the route fixtures in tests/test_scan_choice_spend_caps.py",
+    "memory dream": "needs snapshot and event fixtures; cap refusal is covered in tests/test_memory_dream_cli.py",
+    "memory recall": "needs matched full and scoped plans; cap refusal is covered in tests/test_memory_dream_cli.py",
     "repo run": "needs Docker: its cells run an agent in a container, which the fake model does not stand behind",
     "eval skill-coverage": "needs an evals file and the replies of its two coverage prompts: no row built yet",
     "eval questions refine": "calls a model only with --fill-gaps, for a difficulty level the set lacks: no row built yet",
