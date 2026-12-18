@@ -332,3 +332,7 @@ Licensed under the [Apache License, Version 2.0](https://github.com/intel/dokimi
 for attribution. Contributions are accepted under the same license — see
 [CONTRIBUTING.md](https://github.com/intel/dokimi/blob/main/dokimi/CONTRIBUTING.md). To report a security issue, see
 [SECURITY.md](https://github.com/intel/dokimi/blob/main/dokimi/SECURITY.md).
+
+For AI-Ready delivery evidence, import saved Sandbox v0.4 scans with
+`dokimi scorecard import-sandbox --help`. See the
+[AI-Ready scorecard guide](https://github.com/intel/dokimi/blob/main/dokimi/docs/ai-ready-scorecards.md) for assembly and re-testing.

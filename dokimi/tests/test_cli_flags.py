@@ -216,6 +216,7 @@ _TYPES_BY_KIND: Mapping[str, frozenset[str]] = {
 ExceptionValue = str | bool | frozenset[str] | None
 MEANING_EXCEPTIONS: dict[tuple[str, str, str], tuple[ExceptionValue, str]] = {
     ("dokimi scorecard build", "--profile", "choices"): (None, "Release cards accept the owner's delivery profile name."),
+    ("dokimi scorecard import-sandbox", "--profile", "choices"): (None, "Sandbox profiles are declared by the product manifest."),
     ("dokimi catalog trigger-probe", "--timeout", "type"): ("float",
         "The probe accepts fractional seconds per run."),
     ("dokimi catalog routing-compare", "--arm", "choices"): (frozenset({"lexical", "model"}),

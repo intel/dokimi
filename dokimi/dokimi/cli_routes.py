@@ -1,8 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The CLI route table: where each root and leaf is listed in ``dokimi --help``, whether it
-can spend money, and which old paths are tombstones.
+"""CLI help placement, spending labels, and tombstones for command routes.
 
 ``dokimi.cli`` reads the table to build the sectioned help and the ``[free]``/``[paid]``
 labels, and ``dokimi data schema show cli_routes`` prints it. Help text stays with each
@@ -164,6 +163,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("scorecard", "build"), FREE),
     Leaf(("scorecard", "export-findings"), FREE),
     Leaf(("scorecard", "findings"), FREE),
+    Leaf(("scorecard", "import-sandbox"), FREE),
     Leaf(("recheck",), PAID),
     Leaf(("repo", "inspect"), FREE),
     Leaf(("repo", "fetch"), FREE),
