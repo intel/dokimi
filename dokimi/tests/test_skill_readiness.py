@@ -265,8 +265,18 @@ def test_existing_attachment_prints_answer_only_limit(workspace, capsys):
     ("Reporting lead approved this scope on 2026-12-10.", "Confirmation is **TBD**.", "fill in 'Owner-confirmed scope and date'"),
     ("Reporting lead approved this scope on 2026-12-10.", "Reporting lead, TBD by Friday", "fill in 'Owner-confirmed scope and date'"),
     ("Reporting lead approved this scope on 2026-12-10.", "Owner to confirm (TBD)", "fill in 'Owner-confirmed scope and date'"),
+    ("Reporting lead approved this scope on 2026-12-10.", "Reporting team, **pending owner approval**",
+     "fill in 'Owner-confirmed scope and date'"),
+    ("Reporting lead approved this scope on 2026-12-10.", "Reporting lead, `TBD` by Friday",
+     "fill in 'Owner-confirmed scope and date'"),
     ("Reporting lead approved this scope on 2026-12-10.", "N/A", "fill in 'Owner-confirmed scope and date'"),
     ("Approved for paraphrase.", "_TBD_", "source record is incomplete"),
+    ("Documentation team", "Owner TBD by Friday", "source record is incomplete. Fill in Owner or authority"),
+    ("Documentation team", "Owner: **TBD** (see Slack)", "source record is incomplete. Fill in Owner or authority"),
+    ("Documentation team", "Owner: `TBD` (see Slack)", "source record is incomplete. Fill in Owner or authority"),
+    ("Documentation team", "Pending owner approval", "source record is incomplete. Fill in Owner or authority"),
+    ("Documentation team", "Documentation team (pending owner approval)",
+     "source record is incomplete. Fill in Owner or authority"),
     ("Approved for paraphrase.", "", "source record is incomplete"),
     ("Approved for paraphrase. |\n", "Approved for paraphrase. |\n"
      "| S1 | Docs | exports.md | 2.3 | Describes an older version. | Public. |\n",
@@ -284,6 +294,7 @@ def test_existing_attachment_prints_answer_only_limit(workspace, capsys):
     ("S1 / Export", "S1, MISSING / Export", "unregistered source ID 'MISSING'"),
     ("CSV selected.", "**TBD**", "need record is incomplete"),
     ("CSV selected.", "TBD", "need record is incomplete"),
+    ("CSV selected.", "Success check _TBA_ next week", "need record is incomplete. Fill in Independent success checks"),
     ("dev / boundary", "holdout", "holdout eval id 2 is in evals.json"),
     ("dev / boundary", "maybe", "use dev, dev / boundary, dev / negative control, or holdout"),
     ("dev / negative control", "dev", "map a dev case for negative control coverage"),
@@ -374,6 +385,19 @@ def test_readiness_requires_a_skill_section_in_need_source_mappings(workspace, c
     exit_code, output = _run(root, capsys)
     assert exit_code == 1
     assert "add a skill section after the slash" in output.err
+
+
+@pytest.mark.parametrize("check", [
+    "Records the status as `TBD`.",
+    "Does not return widget IDs for requests pending owner approval.",
+])
+def test_required_brief_cells_accept_literal_product_data_and_a_source_path(workspace, capsys, check):
+    root, _ = workspace
+    text = BRIEF.replace("CSV selected.", check)
+    text = text.replace("exports.md § Limits", "references/tba-protocol.md § Limits")
+    _write(root / "brief.md", text)
+    exit_code, output = _run(root, capsys)
+    assert exit_code == 0, output.err
 
 
 def test_readiness_matches_visible_source_ids_in_markdown(workspace, capsys):

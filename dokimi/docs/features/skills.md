@@ -295,8 +295,11 @@ execution or output files.
 
 In `brief.md`, fill in the scope fields and tables shown below with your own
 evidence. Keep the headings and column names so the helper can find the
-records. Each need row cites one or more registered source IDs, separated by
-commas, before the slash and skill section. It names one eval ID in the form
+records. In the owner confirmation and required table cells, replace provisional
+text such as `Owner TBD` or `Pending owner approval`. Use the **Gap or result**
+column to record pending evaluations. Each need row cites one or more registered
+source IDs, separated by commas, before the slash and skill section. It names
+one eval ID in the form
 `eval 1`, `1`, or `Export widgets, eval 1`. Map all IDs in `evals.json` to dev
 cases, including
 separate cases for the common workflow, a boundary or failure, and a nearby

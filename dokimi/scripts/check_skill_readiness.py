@@ -42,6 +42,9 @@ _PLACEHOLDER = re.compile(
     r"(?:<[^<>\n]+>|\[fill in\]|YOUR[_ -][A-Z_ -]+|pending|unconfirmed|unknown|n/a|[-–—]+)",
     re.IGNORECASE,
 )
+# Keep marker words in path segments and filenames as evidence locators.
+_PROVISIONAL_EVIDENCE = re.compile(r"(?<![\w./\\-])(?:TBD|TBA)(?![\w/\\-]|\.\w)", re.IGNORECASE)
+_PENDING_APPROVAL = re.compile(r"\bpending\s+(?:owner\s+)?(?:approval|confirmation)\b", re.IGNORECASE)
 _BODY_PLACEHOLDER = re.compile(r"\[fill in\]|YOUR[_ -][A-Z_ -]+|pending|unconfirmed", re.IGNORECASE)
 _ANGLE_TEXT = re.compile(r"<([^\W\d_][\w-]*)(?:\s([^<>]*?))?(/?)>")
 _CLOSING_TAG = re.compile(r"</([a-zA-Z][\w-]*)\s*>")
@@ -95,10 +98,10 @@ def _read(path: Path, root: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def _plain(text: str) -> str:
+def _plain(text: str, *, omit_code: bool = False) -> str:
     inline = _MARKDOWN.parseInline(text)[0]
-    return "".join(" " if token.type in {"softbreak", "hardbreak"} else token.content
-                   for token in inline.children or []).strip()
+    spaces = {"softbreak", "hardbreak", "code_inline"} if omit_code else {"softbreak", "hardbreak"}
+    return "".join(" " if token.type in spaces else token.content for token in inline.children or []).strip()
 
 
 def _filled(value: object) -> bool:
@@ -106,6 +109,13 @@ def _filled(value: object) -> bool:
         return False
     text = _plain(value)
     return bool(text) and _DRAFT.search(text) is None and _PLACEHOLDER.fullmatch(text) is None
+
+
+def _evidence_filled(text: str, *, confirmation: bool = False) -> bool:
+    """Check that a required brief cell gives evidence, with stricter confirmation fields."""
+    prose = _plain(text, omit_code=not confirmation)
+    pending = _PENDING_APPROVAL.search(prose) if confirmation else _PENDING_APPROVAL.match(prose)
+    return _filled(text) and _PROVISIONAL_EVIDENCE.search(prose) is None and pending is None
 
 
 def _has_guidance(tokens: list[Token]) -> bool:
@@ -292,9 +302,9 @@ def _scope_issues(tokens: list[Token]) -> Iterator[str]:
             label, _, value = _plain(token.content).partition(":")
             fields[label.strip().casefold()] = value
     for field in _SCOPE_FIELDS:
-        value = fields.get(field.casefold(), "").strip()
-        provisional = field == "Owner-confirmed scope and date" and re.search(r"\b(?:TBD|TBA)\b", value, re.I)
-        if not _filled(value) or provisional:
+        value = fields.get(field.casefold(), "")
+        filled = _evidence_filled(value, confirmation=True) if field == "Owner-confirmed scope and date" else _filled(value)
+        if not filled:
             yield f"Scope and confirmation: fill in '{field}'"
 
 
@@ -324,21 +334,26 @@ def _table_body(tokens: Iterator[Token]) -> Iterator[tuple[int, list[str]]]:
         if token.type == "tr_open" and token.map is not None:
             line, row = token.map[0] + 1, []
         if token.type == "inline":
-            row.append(_plain(token.content))
-        if token.type == "tr_close" and any(row):
+            row.append(token.content)
+        if token.type == "tr_close" and any(_plain(cell) for cell in row):
             yield line, row
 
 
 def _source_ids(tokens: list[Token], issues: list[str]) -> set[str]:
     sources: set[str] = set()
     for line, row in _table_rows(tokens, _SOURCE_COLUMNS):
-        missing = [column for column, cell in zip(_SOURCE_COLUMNS, row, strict=True) if not _filled(cell)]
+        missing = [
+            column for column, cell in zip(_SOURCE_COLUMNS, row, strict=True)
+            if not _evidence_filled(cell, confirmation=column == "Owner or authority")
+        ]
         if missing:
             issues.append(f"line {line}: source record is incomplete. Fill in {', '.join(missing)}")
-        elif row[0] in sources:
-            issues.append(f"line {line}: source ID {row[0]!r} appears more than once")
+            continue
+        source = _plain(row[0])
+        if source in sources:
+            issues.append(f"line {line}: source ID {source!r} appears more than once")
         else:
-            sources.add(row[0])
+            sources.add(source)
     if not sources:
         issues.append("Source register: record a complete source row with authority, locator, version, claim and allowed use")
     return sources
@@ -385,13 +400,14 @@ def _source_reference_issues(line: int, cell: str, sources: set[str]) -> Iterato
 def _need_row(
     line: int, row: list[str], sources: set[str], issues: list[str],
 ) -> tuple[int | None, str | None]:
-    missing = [column for column, cell in zip(_NEED_COLUMNS[:-1], row[:-1], strict=True) if not _filled(cell)]
+    missing = [column for column, cell in zip(_NEED_COLUMNS[:-1], row[:-1], strict=True) if not _evidence_filled(cell)]
     if missing:
         issues.append(f"line {line}: need record is incomplete. Fill in {', '.join(missing)}")
-    issues.extend(_source_reference_issues(line, row[2], sources))
-    kind = _case_kind(row[4])
-    eval_id = _case_ref(row[3])
-    if eval_id is None and not (kind == "holdout" and row[3].casefold() == "reserved by reviewer"):
+    source_ref, scenario, category = (_plain(cell) for cell in row[2:5])
+    issues.extend(_source_reference_issues(line, source_ref, sources))
+    kind = _case_kind(category)
+    eval_id = _case_ref(scenario)
+    if eval_id is None and not (kind == "holdout" and scenario.casefold() == "reserved by reviewer"):
         example = "'eval 1' or 'Reserved by reviewer'" if kind == "holdout" else "'eval 1'"
         issues.append(f"line {line}: put an eval id like {example} in the Scenario and eval ID column")
     if kind is None:
