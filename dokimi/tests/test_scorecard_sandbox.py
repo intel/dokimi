@@ -122,3 +122,13 @@ def test_artifact_badge_eligibility_must_be_boolean(kind, badge):
     artifact = load_artifact(kind, ARTIFACT_FIXTURES / f"{kind}.v1.json")
     with pytest.raises(ArtifactValidationError, match="badge_eligible"):
         validate_artifact(kind, {**artifact, "badge_eligible": badge})
+
+
+@pytest.mark.parametrize("verdict", ["UNKNOWN", 0, {}])
+def test_release_record_rejects_unknown_source_verdict(verdict):
+    """The release record preserves scanner verdicts (docs/ai-ready-scorecards.md)."""
+    kind = "release_check"
+    artifact = load_artifact(kind, ARTIFACT_FIXTURES / f"{kind}.v1.json")
+    artifact["items"][0]["source_verdict"] = verdict
+    with pytest.raises(ArtifactValidationError, match="source_verdict"):
+        validate_artifact(kind, artifact)

@@ -29,7 +29,11 @@
       "properties": {
         "action": {"type": "integer", "minimum": 1, "maximum": 4},
         "item": {"type": "string"}, "reason": {"type": "string"}, "status": {"$ref": "#/$defs/verdict"},
-        "source_verdict": {"description": "Original verdict from the imported scanner check."},
+        "source_verdict": {
+          "type": "string",
+          "enum": ["PASS", "FAIL", "WARN", "NOT RUN", "INCONCLUSIVE"],
+          "description": "Original verdict from the imported scanner check."
+        },
         "location": {"type": "string"}, "http_status": {"type": "integer", "minimum": 100, "maximum": 599}
       }
     }},

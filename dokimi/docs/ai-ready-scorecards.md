@@ -201,8 +201,10 @@ It contains the selected profile's checks and the checks shared across profiles.
 A failed check fails its action. Missing, inconclusive or unrun checks keep the
 action open unless a check already failed. Warnings remain visible as minor
 findings and can coexist with a passing action. Keep the source scan for the
-JSON pointers recorded on each item. The importer omits diagnostic text and
-raw evidence because those fields can contain environment details or secrets.
+JSON pointers recorded on each imported item alongside its `source_verdict`
+(`PASS`, `FAIL`, `WARN`, `NOT RUN`, or `INCONCLUSIVE`). The importer omits
+diagnostic text and raw evidence because those fields can contain environment
+details or secrets.
 
 Profiles marked `badge: false` produce diagnostic cards with
 `badge_eligible: false`. When present in a release record or card,
