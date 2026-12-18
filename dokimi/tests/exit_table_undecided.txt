@@ -25,6 +25,3 @@ eval triggers generate | S3 | 5 | defect: a permanent provider error escapes as 
 eval triggers generate | S4 | 5 | defect: a permanent provider error escapes as a traceback
 # A call that raised an error nobody expects is warned about ("baseline lost 1 of 2 calls") and the run exits 0.
 skill sensitivity | S7 | 0 | defect: a call that raised is only warned about
-# A permanent provider error stops the second judge: the doc gives 1 and the run exits 0 (#2035).
-probe: second-judge call (#1853) | S3 | 0 | #2035
-probe: second-judge call (#1853) | S4 | 0 | #2035

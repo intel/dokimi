@@ -60,9 +60,11 @@ def test_every_tier_names_the_role_with_the_largest_dollars(tmp_path, capsys, ti
 
 
 def test_some_tier_names_a_role_other_than_the_extractor(tmp_path, capsys):
+    # The default extractor is the default judge (gpt-6.2-sol) reading the whole artifact, so it leads every tier.
+    # A cheap extractor leaves the judge, with its calls per answer, the largest role on some tier.
     named = set()
     for tier_flags in TIERS:
-        _, payload, _ = _estimate(tmp_path, capsys, *tier_flags)
+        _, payload, _ = _estimate(tmp_path, capsys, *tier_flags, "--extract-model", "claude-haiku-5-5")
         named.add(payload["least_sure_role"]["role"])
     assert named != {"extractor"}
 

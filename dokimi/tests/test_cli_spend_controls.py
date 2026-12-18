@@ -35,6 +35,7 @@ benchmark batch
 benchmark run
 catalog trigger-probe
 delivery scan
+eval install
 eval questions generate
 eval redteam
 eval score panel
@@ -47,6 +48,10 @@ repo skill-reach
 skill propose
 subjects run
 tasks run
+visibility generate
+visibility review
+visibility run
+visibility usage
 """.split("\n")
 ) - {""}
 
