@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import TYPE_CHECKING
 
 from . import braces
@@ -73,7 +73,8 @@ def _is_word_char(ch: str) -> bool:
 def _is_wildcard_name(span: str) -> bool:
     """``span`` is a name with ``*`` wildcards (``time_*``, ``NPY_*``, ``*_impl``): a word character beside each ``*``, no
     ``**``, and an identifier shape once each ``*`` is ``a`` or each is ``A`` (#2092). A lone leading ``*`` before a
-    letter (``*app_name``) is a C pointer or a dereference, not a pattern."""
+    letter (``*app_name``) is a C pointer or a dereference, not a pattern, and a word character on both sides of a ``*``
+    is a product (``batch_size*num_gpus``) unless the one before it is ``_`` (``get_*_name``)."""
     if "*" not in span or "**" in span:
         return False
     if span.count("*") == 1 and span[0] == "*" and span[1:2].isalpha():
@@ -82,6 +83,8 @@ def _is_wildcard_name(span: str) -> bool:
     for left, right in zip(pieces, pieces[1:], strict=False):
         if not (left and _is_word_char(left[-1])) and not (right and _is_word_char(right[0])):
             return False
+        if left and left[-1] != "_" and _is_word_char(left[-1]) and right and _is_word_char(right[0]):
+            return False  # `batch_size*num_gpus`, `MAX_SIZE*2`: a product, not a pattern
     return is_identifier(span.replace("*", "a")) or is_identifier(span.replace("*", "A"))
 
 
@@ -103,15 +106,24 @@ def _wildcard_match(pieces: list[str], word: str) -> bool:
     return pos <= tail
 
 
-def _wildcard_verdict(scan: Scan, pattern: str) -> tuple[str, str]:
-    """(status, why) of a wildcard name: ``ok`` naming the first word in sorted order that matches it, else
-    ``unresolved`` (ALL_CAPS once each ``*`` is ``A``) or ``fail``."""
-    last = pattern.split("::")[-1]  # corpus words split at `::`, so a qualified pattern is judged by its last segment
+def first_wildcard_match(pattern: str, words: Collection[str]) -> str | None:
+    """The first word of ``words`` in sorted order that the last ``::`` segment of ``pattern`` matches (corpus words
+    split at ``::``, so a qualified pattern is judged by its last segment); a segment with no ``*`` is looked up whole."""
+    last = pattern.split("::")[-1]
     pieces = last.split("*")
     if len(pieces) == 1:
-        found = last if last in scan.words() else None
-    else:
-        found = min((w for w in scan.words() if _wildcard_match(pieces, w)), default=None)
+        return last if last in words else None
+    return min((w for w in words if _wildcard_match(pieces, w)), default=None)
+
+
+def _wildcard_verdict(scan: Scan, pattern: str) -> tuple[str, str]:
+    """(status, why) of a wildcard name: ``ok`` naming the first word in sorted order that matches it, else
+    ``unresolved`` (ALL_CAPS once each ``*`` is ``A``) or ``fail``. A lone trailing ``*`` after a letter or digit
+    (``my_struct_t*``) is also read as a C pointer: ``ok`` when the name without it is a word."""
+    found = first_wildcard_match(pattern, scan.words())
+    if found is None and pattern.count("*") == 1 and pattern.endswith("*") and pattern[-2:-1].isalnum() \
+            and pattern[:-1].split("::")[-1] in scan.words():
+        return "ok", f"`{pattern}` reads as a pointer to `{pattern[:-1].split('::')[-1]}`, found in tracked non-doc files"
     if found is not None:
         return "ok", f"`{pattern}` matches `{found}` in tracked non-doc files"
     if _ALLCAPS.match(pattern.replace("*", "A")):

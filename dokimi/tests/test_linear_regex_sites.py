@@ -724,13 +724,15 @@ def test_wildcard_match_random_words_match_the_regex() -> None:
     ("*app_name", False), ("*log_dir", False), ("*ptr", False), ("*FftPlan", False),  # a C pointer, not a pattern
     ("*", False), ("**", False), ("time_**", False), ("time_**x", False), ("* x", False), ("a*", False),
     ("time_* x", False), ("std::*", False), ("time_fft", False), ("", False),
+    ("get_*_name", True), ("batch_size*num_gpus", False), ("MAX_SIZE*2", False), ("get*Name", False),  # a product
+    ("ns*::Foo", True), ("a*b_c", False),
 ])
 def test_a_wildcard_name_is_an_identifier_shape_with_a_word_character_beside_each_star(span: str, named: bool) -> None:
     assert _is_wildcard_name(span) is named
 
 
 def test_wildcard_name_check_is_linear() -> None:
-    ratio, named = growth(lambda k: partial(_is_wildcard_name, "a*" * k + "!"), 250)
+    ratio, named = growth(lambda k: partial(_is_wildcard_name, "a_*" * k + "!"), 250)
     assert named is False
     assert ratio < GROWTH_LIMIT
 

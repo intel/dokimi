@@ -147,6 +147,31 @@ def test_a_c_pointer_parameter_after_its_prototype_gives_no_identifier_claim(tmp
     assert _run(tmp_path, files, "--fail-on", "fail", capsys=capsys) == (0, [])
 
 
+def test_a_c_pointer_type_with_a_trailing_star_is_ok_while_the_type_is_in_the_tree(tmp_path, capsys):
+    agents = "# AGENTS.md\n\n- It returns a `my_struct_t*`, and a `gone_t*` too.\n"
+    files = {**FAIL, "AGENTS.md": agents, "src/a.c": "typedef struct { int x; } my_struct_t;\n"}
+    code, claims = _run(tmp_path, files, "--fail-on", "fail", capsys=capsys)
+    assert [(c["claim"], c["status"], c["why"]) for c in claims] == [
+        ("my_struct_t*", "ok", "`my_struct_t*` reads as a pointer to `my_struct_t`, found in tracked non-doc files"),
+        ("gone_t*", "fail", "`gone_t*` not found in tracked non-doc files (no word matches it)")]
+    assert code == 1
+
+
+def test_a_product_of_two_names_gives_no_identifier_claim(tmp_path, capsys):
+    agents = "# AGENTS.md\n\n- It allocates `batch_size*num_gpus` buffers of `MAX_SIZE*2` bytes.\n"
+    files = {**FAIL, "AGENTS.md": agents, "src/a.c": "int batch_size, num_gpus;\n"}
+    assert _run(tmp_path, files, "--fail-on", "fail", capsys=capsys) == (0, [])
+
+
+def test_a_wildcard_that_matches_the_stem_of_a_tracked_file_is_ok_stem(tmp_path, capsys):
+    agents = "# AGENTS.md\n\n- Run the `bench_*` scripts, not the `plot_*` ones.\n"
+    files = {**FAIL, "AGENTS.md": agents, "bench/bench_zfftnd.py": "x = 1\n", "bench/bench_fftnd.py": "y = 1\n"}
+    claims = _run(tmp_path, files, "--fail-on", "fail", capsys=capsys)[1]
+    assert [(c["claim"], c["status"], c["why"]) for c in claims] == [
+        ("bench_*", "ok_stem", "`bench_*` matches bench/bench_fftnd.py (no extension)"),
+        ("plot_*", "fail", "`plot_*` not found in tracked non-doc files (no word matches it)")]
+
+
 def test_a_star_with_no_name_around_it_or_in_a_path_gives_no_identifier_claim(tmp_path, capsys):
     agents = "# AGENTS.md\n\n- `*`, `**`, `* x`, `a*`, `time_**x`, `std::*` and `tests/test_*.py`.\n"
     files = {**FAIL, "AGENTS.md": agents, "pkg/a.py": "x = 1\n"}
