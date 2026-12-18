@@ -256,6 +256,8 @@ def test_existing_attachment_prints_answer_only_limit(workspace, capsys):
     ("Reporting lead approved this scope on 2026-12-10.", "TBD by Friday", "fill in 'Owner-confirmed scope and date'"),
     ("Reporting lead approved this scope on 2026-12-10.", "Owner **TBD**", "fill in 'Owner-confirmed scope and date'"),
     ("Reporting lead approved this scope on 2026-12-10.", "Confirmation is **TBD**.", "fill in 'Owner-confirmed scope and date'"),
+    ("Reporting lead approved this scope on 2026-12-10.", "Reporting lead, TBD by Friday", "fill in 'Owner-confirmed scope and date'"),
+    ("Reporting lead approved this scope on 2026-12-10.", "Owner to confirm (TBD)", "fill in 'Owner-confirmed scope and date'"),
     ("Reporting lead approved this scope on 2026-12-10.", "N/A", "fill in 'Owner-confirmed scope and date'"),
     ("Approved for paraphrase.", "_TBD_", "source record is incomplete"),
     ("Approved for paraphrase.", "", "source record is incomplete"),

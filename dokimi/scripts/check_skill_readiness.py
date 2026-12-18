@@ -274,7 +274,8 @@ def _scope_issues(tokens: list[Token]) -> Iterator[str]:
             fields[label.strip().casefold()] = value
     for field in _SCOPE_FIELDS:
         value = fields.get(field.casefold(), "").strip()
-        if not _filled(value) or (field == "Owner-confirmed scope and date" and re.search(r"\b(?:TBD|TBA)[.!?]?$", value, re.I)):
+        provisional = field == "Owner-confirmed scope and date" and re.search(r"\b(?:TBD|TBA)\b", value, re.I)
+        if not _filled(value) or provisional:
             yield f"Scope and confirmation: fill in '{field}'"
 
 
