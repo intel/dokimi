@@ -1,0 +1,67 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+# Parameters the harness treats as path-like (some take a name or a `NAME=DIR` pair, which the row says) of a command that has a reached parameter, whose content-fault cases (`unreadable` and the
+# `empty`, `invalid-utf8`, `truncated-json`, `json-*` cases) still never read their file (#1976): the command
+# refuses the good value, or the filler of a required argument, before it opens the file, and no table entry of
+# tests/cli_faults.py gets past that. One row per parameter: `command | parameter | what refuses first`.
+# tests/test_cli_fault_contract.py fails when a parameter is reached now (delete its row) or a new one is not
+# (add a table entry, never a row, unless it is the same kind of refusal). A command none of whose parameters
+# is reached has a `command | * | unreached | why` row of cli_fault_allowlist.txt instead.
+
+answers generate | --doc-source | a doc source is a `local:`, `url:` or `context7` name, not a file
+arms run | --resume-from | matrix cells run only the arms-runner harness, which needs a real run
+benchmark batch | --questions-root | the claude CLI is not installed, and no other model needs no key
+benchmark run | --questions-root | the claude CLI is not installed, and no other model needs no key
+catalog routing | --keep-copies-under | refused as an absolute path: the harness gives absolute paths only
+content novelty ground | --shared-lib | nm is not installed
+delivery release | --policy | needs a manifest with a profile, a task catalog and a policy that agree
+docs check | --root | needs a benchmark spec under the root
+eval check | --cache | takes NAME=DIR, not a path, and then docker
+eval check | --source-dir | needs docker
+eval leak | --proposer | only json-list: the good list names no item that is checked, as `[]` names none
+eval questions generate | --doc-source | a doc source is a `local:`, `url:` or `context7` name, not a file
+eval questions generate | --topics | only json-list: the questions are made from a topics list as from `[]`
+eval score reference | --answers | only json-list: no question of the good answers has a grading block, as with `[]`
+eval skill-coverage | evals | needs an evals.json of a skill and a model reply
+eval tasks generate | --cache-dir | --from graph needs a SCIP index
+eval tasks generate | --manifest | only for --from replay, prs or history, which exit 1 on a bad input (not 2)
+eval tasks generate | --manifest-file | only for --from replay, prs or history, which exit 1 on a bad input (not 2)
+eval tasks generate | --prompt-file | only for --from replay, prs or history, which exit 1 on a bad input (not 2)
+eval tasks generate | --prs | only for --from prs, which exits 1 on a bad file (not 2)
+eval tasks generate | --threads | only for --from replay, which exits 1 on a bad file (not 2)
+eval tasks generate | source | --from graph needs a SCIP index
+eval tasks list | --repo-root | only unreadable: the listing is the same as the good value's, so the root is not read
+explore run | --repo-root | only unreadable: the task of the good tree sets its own repo_root, so the root is not read
+memory dream | --protect | only json-list: `[]` protects no note, and the Dream answers it as it answers the good list
+recheck | --answer-key | --dry-run, which the harness gives, prints the command before it reads the file
+recheck | --cwd | --dry-run, which the harness gives, prints the command before it reads the file
+recheck | --evidence | --dry-run, which the harness gives, prints the command before it reads the file
+recheck | --notes | needs --answer-key, then a live Choice recheck
+recheck | --release-spec | --dry-run, which the harness gives, prints the command before it reads the file
+recheck | --tasks | --dry-run, which the harness gives, prints the command before it reads the file
+repo compare | --ledger | needs batches with a finished cell that matches the baseline
+repo fetch | --cache-dir | the source must be pinned as <path>@<rev>
+repo fetch | source | the source must be pinned as <path>@<rev>
+repo reach | --work-dir | needs guidance files in the source
+repo run | --bin | docker, and the arm the harness gives only while a manifest is under test
+repo run | --cache | takes NAME=DIR, not a path, and then docker
+repo run | --candidates | docker, and the arm the harness gives only while a manifest is under test
+repo run | --harness | docker, and the arm the harness gives only while a manifest is under test
+repo run | --manifest-file | docker, and the arm the harness gives only while a manifest is under test
+repo run | --name | docker, and the arm the harness gives only while a manifest is under test
+repo run | --probes | docker, and the arm the harness gives only while a manifest is under test
+repo run | --source-dir | docker, and the arm the harness gives only while a manifest is under test
+repo run | source | docker, and the arm the harness gives only while a manifest is under test
+scan choice | --context7-index | takes a Context7 path such as org/repo, not a file
+scorecard build | --pilot | takes a pilot archive of a known profile with no other evidence input
+skill propose | --holdout-questions | needs --product and --answerer
+skill propose | --skillopt-python | needs a training artifact with the arm of the seed skill
+skill propose | --train-questions | --engine skillopt reads its evidence from --training only
+skill propose | --validation-questions | --engine skillopt reads its evidence from --training only
+skill routing | --keep-copies-under | refused as an absolute path, and it needs --against
+skill sensitivity | --keep-copies-under | refused as an absolute path, and it needs --against
+subjects run | --novelty-artifact | the good subject is a repo subject, which `subjects run` does not run
+subjects run | --tasks-root | the good subject is a repo subject, which `subjects run` does not run
+subjects run | --work-harnesses | the good subject is a repo subject, which `subjects run` does not run
+trace consistency | --outcomes | only json-list: the good verdicts `{}` and `[]` give the same answer

@@ -105,6 +105,7 @@ nav:
       - troubleshooting.md
       - FAQ: faq.md
       - release-notes.md
+      - Create a product skill: start/create-skill.md
       - Skill authors and reviewers: start/skills.md
       - Repository maintainers: start/repositories.md
       - Evaluators and researchers: start/experiments.md
