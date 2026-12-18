@@ -5,6 +5,8 @@
 
 import importlib
 import json
+import math
+import random
 
 from dokimi.novelty import cost as novelty_cost
 import pytest
@@ -60,7 +62,7 @@ def test_noise_floor_nets_added_and_flags_degraded_inside_it():
     assert paired["added"] == 0.5
     assert paired["added_net_of_noise"] == 0.3
     assert paired["degraded"] == 0.1
-    assert paired["degraded_within_noise"] is True
+    assert paired["degraded_within_noise"] is None  # no probe degrades in one arm only
 
 
 def test_clustered_ci_is_wider_than_treating_paraphrases_as_independent():
@@ -126,7 +128,7 @@ def test_derived_controls_read_only_the_probes_all_three_arms_answered():
     assert paired["noise_floor"]["added"] == pytest.approx(2 / 3, abs=1e-4)
     assert paired["added"] == 0.5
     assert paired["added_net_of_noise"] == 0.0
-    assert paired["degraded_within_noise"] is True
+    assert paired["degraded_within_noise"] is None
 
 
 def test_derived_controls_are_omitted_when_no_probe_is_in_all_three_arms():
@@ -160,17 +162,72 @@ def test_an_errored_placebo_or_repeat_answer_is_not_a_wrong_answer():
     assert (paired["noise_floor"]["n_paired"], paired["noise_floor"]["added"]) == (1, 1.0)
 
 
-def test_degraded_strictly_inside_the_floor_is_within_noise_and_beyond_it_is_not():
-    # The floor's degraded rate is 3 of 4 (right then wrong without the artifact): 0.75.
-    base = [RIGHT] * 4
-    repeat = [RIGHT, WRONG, WRONG, WRONG]
-    inside = [RIGHT, WRONG, RIGHT, RIGHT]  # degraded 0.25, strictly inside the floor
-    beyond = [WRONG] * 4                   # degraded 1.0, beyond it
-    for full, expected in ((inside, True), (beyond, False)):
-        runs = [_run(f"a{i}", arm, verdicts[i]) for arm, verdicts in
-                (("no_artifact", base), ("no_artifact_repeat", repeat), ("full", full))
-                for i in range(4)]
-        assert paired_outcomes(runs)["degraded_within_noise"] is expected
+def _degrading(only_with: int, only_repeat: int, both: int = 0, stable: int = 0,
+               wrong_first: int = 0) -> list[ProbeRun]:
+    """Probes right at baseline that degrade only with the artifact, only in the repeat, in both
+    or in neither, and probes wrong at baseline, right with the artifact and wrong in the repeat."""
+    rows = ([(RIGHT, WRONG, RIGHT)] * only_with + [(RIGHT, RIGHT, WRONG)] * only_repeat
+            + [(RIGHT, WRONG, WRONG)] * both + [(RIGHT, RIGHT, RIGHT)] * stable
+            + [(WRONG, RIGHT, WRONG)] * wrong_first)
+    return [_run(f"a{i}", arm, verdict) for i, row in enumerate(rows)
+            for arm, verdict in zip(("no_artifact", "full", "no_artifact_repeat"), row, strict=True)]
+
+
+@pytest.mark.parametrize(("counts", "expected"), [
+    ((1, 0, 3), None),         # one signed atom: the test cannot reach 0.05
+    ((0, 0, 0, 10), None),     # no atom has a sign: nothing was measured, not a pass
+    ((4, 0), None),            # 4 against 0: one-sided p = 0.0625, out of reach of 0.05 at 4 atoms
+    ((5, 0), False),           # one-sided p = 0.03125
+    ((6, 0), False),           # p = 0.0156
+    ((0, 6), True),            # the repeat degrades more: not the artifact's doing
+    ((20, 0), False),          # a clear degradation
+    ((6, 3), True),            # 6 against 3: one-sided p = 0.25
+    ((4, 1), True),            # 4 against 1: one-sided p = 0.19
+    ((6, 0, 3, 3, 3), False),  # degraded in both, in neither, or wrong at baseline: not counted
+    ((4, 0, 0, 20), None),     # atoms that never degrade carry no sign, however many there are
+])
+def test_degraded_is_beyond_noise_only_by_a_sign_test_in_the_artifacts_direction(counts, expected):
+    # docs/skill-novelty.md: false only when an exact one-sided sign test is below 0.05, null
+    # when fewer than 5 atoms have a sign (#2044, review of #2117).
+    runs = _degrading(*counts)
+    assert paired_outcomes(runs)["degraded_within_noise"] is expected
+
+
+@pytest.mark.parametrize(("atoms", "expected"), [
+    (4, None),   # eight discordant probes but four atom signs: below the 5 the test needs
+    (5, False),  # five atoms, every one of them degrades: one-sided p = 0.03125
+])
+def test_the_wordings_of_one_atom_are_one_sign_of_the_degraded_test(atoms, expected):
+    # A direct probe and a paraphrase of one atom fail together (#2044, review of #2117).
+    runs = [_run(f"a{i}", arm, verdict, question=kind)
+            for i in range(atoms) for kind in ("direct", "paraphrase")
+            for arm, verdict in (("no_artifact", RIGHT), ("full", WRONG), ("no_artifact_repeat", RIGHT))]
+    assert paired_outcomes(runs)["degraded_within_noise"] is expected
+
+
+def test_an_atoms_probes_add_up_to_its_sign_whatever_their_order():
+    # Each of six atoms has a probe that degrades only with the artifact and one that does not degrade.
+    runs = [_run(f"a{i}", arm, verdict, question=q)
+            for i in range(6)
+            for q, row in (("first", (RIGHT, WRONG, RIGHT)), ("second", (RIGHT, RIGHT, RIGHT)))
+            for arm, verdict in zip(("no_artifact", "full", "no_artifact_repeat"), row, strict=True)]
+    assert paired_outcomes(runs)["degraded_within_noise"] is False
+
+
+def test_an_artifact_that_does_nothing_is_rarely_called_degraded_beyond_noise():
+    # A/A: each probe passes with a probability uniform on 0.1-0.9, the three arms independent
+    # draws of it. The comparison of two counts this replaced was false in 126 of these 300 (#2044).
+    seeds, probes = 300, 30
+    beyond = 0
+    for seed in range(1000, 1000 + seeds):
+        rng = random.Random(seed)
+        runs = []
+        for i in range(probes):
+            q = rng.uniform(0.1, 0.9)
+            runs += [_run(f"a{i}", arm, RIGHT if rng.random() < q else WRONG)
+                     for arm in ("no_artifact", "full", "no_artifact_repeat")]
+        beyond += paired_outcomes(runs)["degraded_within_noise"] is False
+    assert beyond / seeds <= 0.05 + 2 * math.sqrt(0.05 * 0.95 / seeds)
 
 
 def test_clustered_ci_has_a_minimum_of_five_atoms_and_a_pinned_interval():

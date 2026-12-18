@@ -514,7 +514,7 @@ def test_run_stamps_the_ask_rubric_hash_only_when_ask_cells_are_present(monkeypa
     runner.plugin_set = {"plugin_set": "none", "plugin_set_id": "x", "plugins": []}
     runner.grounded_from_topics, runner.session_turns = False, None
     runner.judge_context = SimpleNamespace(mode=JUDGE_CONTEXT_ARM)
-    runner.matrix_cell = None
+    runner.matrix_cell, runner.retrieval = None, None
     for name in ("_run_config", "_cost_summary", "_summarize_agentic_usage"):
         monkeypatch.setattr(runner, name, lambda *a, **k: {})
     monkeypatch.setattr(arm_runner_module, "cite_judge_materials", lambda *a: {})

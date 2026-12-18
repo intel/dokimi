@@ -177,7 +177,8 @@ Rules:
 
 - Every path is relative to the repository root.
 - A glob of `guidance.globs`, `guidance.also_scan` and `useful.edit` is matched by `match_glob`: `*` and `?` stay inside one path segment, `**/` matches zero or more directories, and a `{a,b}` brace lists alternatives (`**/{AGENTS,CLAUDE}.md`, `src/a.{h,cpp}`; a nested brace and an empty alternative `a{,b}` too). A brace with no comma (`{b}`) or no closing `}` is literal. A glob that would spell more than 16 alternatives reads each such brace as `*`.
-- `guidance.instructions: all` adds every instruction file `repo inspect` lists (`dokimi.repos.instruction_rules.RULES`: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, the `SKILL.md` of a skill under `.claude/skills/`, `.agents/skills/` or `.codex/skills/` (nested `skills/<group>/<skill>` included) and every other `*.md` file below those directories (a `reference.md` or `references/*.md` of a skill, or a README of the directory), Copilot, Cursor, Windsurf, Cline and Roo Code files), minus the local-private ones (`CLAUDE.local.md`; a glob cannot exclude one name, so the `*.md` globs below the skills directories still select a `CLAUDE.local.md` there, which `repo inspect` lists as local-private and not as a skill file), as plain globs after `globs`. `globs` may then be omitted; a manifest with neither is refused. On a manifest that also runs tasks the expanded globs are the guidance globs of `repo run` as well (§3, §4.1). The expanded globs give no "matches no file" warning for a kind the tree lacks, and a tree with none of them is still incomplete (`no guidance file to scan`).
+- A brace in `guidance.globs` is a union: the glob selects every file that any alternative selects, so `{**/AGENTS.md,**/CLAUDE.md}` in a tree with only an `AGENTS.md` reads it. `repo scan` adds to `warnings` one `guidance glob alternative matches no file: <alternative> (of <glob>, which matches another file)` for each alternative (the glob as that alternative spells it, so `.github/workflows/*.{yml,yaml}` with only `.yml` files warns for `.github/workflows/*.yaml`, and `{a,b}/{c,d}.md` with only `a/c.md` for the other three) that matches no file while the glob matches one. It changes no status, count, `incomplete` or exit code. A glob that matches no file keeps its one `guidance glob matches no file` warning, and a glob past the 16-alternative cap, or with no comma brace, has no alternative to warn for. The claims in a guidance file are judged per alternative (§8), not by this rule.
+- `guidance.instructions: all` adds every instruction file `repo inspect` lists (`dokimi.repos.instruction_rules.RULES`: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, the `SKILL.md` of a skill under `.claude/skills/`, `.agents/skills/` or `.codex/skills/` (nested `skills/<group>/<skill>` included) and every other `*.md` file below those directories (a `reference.md` or `references/*.md` of a skill, or a README of the directory), Copilot, Cursor, Windsurf, Cline and Roo Code files), minus the local-private ones (`CLAUDE.local.md`; a glob cannot exclude one name, so the `*.md` globs below the skills directories match a `CLAUDE.local.md` there, which `repo inspect` lists as local-private and not as a skill file, and the manifest leaves that base name out of those three globs wherever the guidance globs are applied (`repo scan`, `repo run`, `repo reach`, the arms' guidance history); a glob you write in `globs` that names such a file still selects it), as plain globs after `globs`. `globs` may then be omitted; a manifest with neither is refused. On a manifest that also runs tasks the expanded globs are the guidance globs of `repo run` as well (§3, §4.1). The expanded globs give no "matches no file" warning for a kind the tree lacks, and a tree with none of them is still incomplete (`no guidance file to scan`).
 - `eval_dir` and `tasks` come together or not at all, and `entry_points` needs both. Without
   them the manifest is *guidance-only*: `scan` and `reach` run on it and `eval check --schema-only` checks its
   globs, while `eval check` without `--schema-only` and `run` refuse it. `entry_points` may be left out when every
@@ -1351,7 +1352,9 @@ change; its tests are hidden and run after the agent finishes); `--prompt-file` 
 instruction, not the PR's text. From the description the command removes, counting each kind
 in `prompt_dropped`:
 
-- `code_blocks`: a fenced block whose info string is `diff` or `patch`, that holds a diff line
+- `code_blocks`: a fenced block, as CommonMark reads it (in a block quote, a list item, an HTML block such as `<details>`, or an
+  admonition or content tab body too),
+  whose info string is `diff` or `patch`, that holds a diff line
   (`diff --git`, `@@ -`, `+++ `, `--- a/`), or half or more of whose lines of 4 or more
   characters are lines the PR's diff adds or removes;
 - `links`: a link or URL to `/commit/`, `/commits/`, `/compare/`, a `.diff` or `.patch`, or
@@ -2971,17 +2974,25 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   inside the blocks is data and not instructions, and gives the label rules
   after the blocks. It writes `<cell>/hits_judged.json` (`repo_hits_judged.v1`): the
   judge, each pair's `thread`, `finding`, `comment` and `message` (the
-  match's cuts of the two texts), `label` and `reason`, the counts of
+  match's cuts of the two texts), `label`, `reason` and `prompt_sha256`
+  (the hash of the pair's prompt, absent when its text was not found), the counts of
   `same point`, `related`, `unrelated` and `unjudged`, `n_threads` (from
   `grade.json` `metrics`), the grader's `recall`, and `recall_judged`. A cell
   whose answer had no findings JSON is written with no pair and its
   `recall_judged` is the grader's `recall` (0), so it counts in its arm's
   means. A rerun
-  rewrites it. Before its first call, a run that judges (not `--dry-run`)
+  rewrites it, and takes the label of each pair that an earlier run of the same
+  judge on the batch labelled, when the pair's prompt still has its
+  `prompt_sha256`, instead of a new call (`reused`, under `data`; a pair left
+  unjudged, or whose full text changed since, is asked again); the labels of a
+  cell whose file is not written yet are kept in `<batch>/_eval/hits_judge.json`
+  after each paid call, as are another judge's labels of a cell before its
+  file is replaced, so that judge run again takes them back. Before its first call, a run that judges (not `--dry-run`)
   removes the `hits_judged.json` an earlier run left in every other finished
   cell of the batch, one regraded since into a grader failure, a grade
   without `matches` that is not a parse error, or another grader, and a line names those cells
-  (`--json`, under `data`: `stale_removed`). The command prints, per (arm, model), the cells written, their
+  (`--json`, under `data`: `stale_removed`); their labels are kept in `hits_judge.json` for the judge that
+  wrote them, so a cell graded back with the same texts is not paid for again. The command prints, per (arm, model), the cells written, their
   pairs and label counts, the mean `recall` of those cells and the mean
   `recall_judged` of those whose `recall_judged` is not null (`--json`, under `data`: the
   same as JSON); `repo compare --metric judge:recall_judged` compares it
@@ -3018,16 +3029,30 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   of the mean `recall_judged`; a line counts and names those cells
   (`unjudged cells: N`; `--json`, under `data`: `unjudged_cells`).
   `--dry-run` counts the pairs and prints their cost at list price (one call
-  each; prompt characters over 4, 100 reply tokens) and makes no call.
+  each; prompt characters over 4, 100 reply tokens) and makes no call; a pair
+  a rerun would take from an earlier run is not counted (`reused`).
   A run that judges holds the batch's lock (`<batch>/_eval/lock`, which
   `repo run` holds while it rewrites `_eval/content` and regrades cells)
   from before it reads the pairs to its end; when another run holds it, the
   command exits 1 with the message `repo run` gives, and when it cannot be
   taken (a read-only batch) it exits 2 naming the lock, both before any
   call. `--dry-run` writes nothing and takes no lock.
-  `--max-usd X` starts no new call once X is spent: a cell not fully judged
-  gets no `hits_judged.json` (one an earlier run wrote is removed), and the
-  command exits 3 (inconclusive; the cells judged keep their files). After a live judge reply with no known price, such a run
+  `--max-usd X` starts no new call once X is spent, counting what earlier
+  runs of the same judge spent on the batch (`_eval/hits_judge.json`, saved
+  after each paid call; `--json`, under `data`: `earlier_spent_usd`, and the
+  envelope's `remaining_usd` is what is left of X after both): a cell not fully judged
+  gets no `hits_judged.json` (one an earlier run wrote is removed; the pairs
+  judged in it so far are kept for a rerun), and the
+  command exits 3 (inconclusive; the cells judged keep their files). A
+  `hits_judge.json` that cannot be read, whose entry of the judge is not an
+  object with `spent_usd`, `calls` and `unpriced`, or whose `spent_usd` is not a
+  finite number of 0 or more, refuses a capped run with exit 2 before any
+  call (remove it to start the cap again); a run without `--max-usd` replaces
+  it. The total only grows, uncapped runs included: when the earlier spend
+  alone reaches X, the stop's reason gives it and the way out (a higher
+  `--max-usd`, or removing `_eval/hits_judge.json`, which also drops the
+  labels kept there). When an earlier run made a call with no known price, a capped run
+  starts no live call (drop `--max-usd` to run unmetered, or remove the file). After a live judge reply with no known price, such a run
   starts no further live call, as `novelty`'s spend cap does: the cap cannot
   be enforced on spend it cannot see. That reply still labels its pair when
   it parses (a redraw would be a further call), and pairs replayed from the
@@ -3107,11 +3132,22 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   0.05: the row's own p places 0, and above 16 changed tasks the interval's Monte Carlo draws are those of p, drawn
   once from the seed and reused at every theta, so the ends do not move between runs. Under a shift every task
   counts, the tied ones included (their delta becomes -theta), and the smallest p over n tasks is `2 / 2^n`, so
-  both ends are bounded from 6 tasks on, whatever the ties, and open (`null` under `data` in `--json`, `-inf` / `+inf` in the
-  text) at 5 or fewer, one task included. The test stays exact, with no mid-p: p(theta) is a step function and the
+  both ends are bounded from 6 tasks on, however many tasks tie, and open (`null` under `data` in `--json`, `-inf` / `+inf` in the
+  text) at 5 or fewer, one task included. When every task ties, both ends are open at every n: the inversion
+  would give [0, 0] there, a zero-width interval where nothing changed ([#2045](https://github.com/intel/dokimi/issues/2045)). The test stays exact, with no mid-p: p(theta) is a step function and the
   ends are its step points, so an end can be a delta itself, or 0. The text prints an end, the delta mean (`repo compare` and the rule
   ledger) and an arm mean at 3 decimals, and a non-zero one that would print as `0.000` at 2 significant digits
   (`+0.0002`, `1e-12`), so it keeps its side of 0.
+  A row of 2 or more tasks whose every value is 0 or 1 (a gate row at one cell per task and arm) with a changed
+  task takes Tango's score interval for a paired proportion with a continuity correction instead
+  (`delta.method` `tango_score`, the interval `mcnemar_test` prints, here printed as below): the inversion covers the true
+  delta in 88.5% of such rows at 8 tasks near a pass rate of 0.9, Tango's in at least 97% from 2 to 30 tasks
+  ([#2045](https://github.com/intel/dokimi/issues/2045)). It does not invert p, so it can exclude 0 where p is
+  0.05 or more (five tasks up and none down: p 0.0625, the interval [+0.018, +0.898] at 8 tasks); p and Holm still
+  decide the row. A gate row of several cells per task (shares such as 1/3 and 2/3) keeps the inversion, and its
+  interval is not a 95% interval when few tasks change: it covers the true delta in 90% to 97% of simulated
+  rows of 3 runs a task with an effect at 8 to 30 tasks, and none of the others tried (a Student-t over the
+  per-task deltas, Tango's over the pooled runs) reaches 95% throughout either.
   The ends and `delta.mean` are printed at 4 places, or at 2 significant digits where 4 places would give 0, so a
   non-zero one is never `0.0`: six deltas of `4e-5` give `4e-05` for the mean and both ends. `delta.mean` stays
   inside those ends. `mde`, the per-task `baseline`, `treatment` and `delta` and the arm means `baseline_mean` and
@@ -3152,7 +3188,10 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   excludes 0 while its `p_holm` is 0.05 or more (Holm's correction lifted its p
   across 0.05; the interval agrees with the raw p, and Holm's step-down has no
   interval to match) has `interval_p_disagree` `true` and a note: the interval
-  is uncorrected; `p_holm` decides this row. The inconclusive note gives way to
+  is uncorrected; `p_holm` decides this row. So does a `tango_score` row whose
+  interval excludes 0 while its `p_holm`, or its raw p outside Holm's family, is
+  0.05 or more: the note then says the interval is Tango's score interval, not
+  the sign-flip test's, and names the p that decides the row. The inconclusive note gives way to
   it. Descriptive rows with p below 0.05 are named on one line: their p is
   uncorrected and outside Holm's family. `--task ID` (repeatable) compares only
   those tasks: an id no finished cell of the batches has is refused, the tasks
@@ -3363,6 +3402,9 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   (`job.workflow_repository`), so a caller of a fork's workflow gets the fork's action and
   package without setting either; an explicit value wins. Where the context has no workflow
   repository (GitHub Enterprise Server), both default to `intel/dokimi`, as before.
+  Each job adds the checkout, `.dokimi-action/`, to the caller's `.git/info/exclude`, so `repo.dirty`
+  describes the caller's tree and not the action's checkout, and the scan does not resolve a path
+  or an identifier claim through the action's files.
 
 ```yaml
 # .github/workflows/agent-evals.yml in the repository

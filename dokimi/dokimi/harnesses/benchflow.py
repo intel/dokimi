@@ -45,6 +45,7 @@ from dokimi import docker_cmd, process
 from dokimi.measure import as_float
 
 from .benchflow_reward import read_reward
+from .claude_json import _count
 from .command import clear_run_dir
 from .harbor_export import harbor_view
 from .models import HarnessResult, OperationRecord, PreflightError
@@ -457,15 +458,15 @@ def parse_result(result: Optional[dict[str, Any]]) -> tuple[Optional[float], dic
     metrics: dict[str, Any] = {
         # BenchFlow's n_input_tokens includes cache reads and writes (and 0.7.8
         # adds the writes twice), unlike docker-claude's uncached prompt_tokens.
-        "prompt_tokens": _int(agent.get("n_input_tokens")),
-        "completion_tokens": _int(agent.get("n_output_tokens")),
-        "cache_read_tokens": _int(agent.get("n_cache_read_tokens")),
-        "cache_write_tokens": _int(agent.get("n_cache_creation_tokens")),
-        "total_tokens": _int(agent.get("total_tokens")),
-        "n_tool_calls": _int(result.get("n_tool_calls")),
+        "prompt_tokens": _count(agent.get("n_input_tokens")),
+        "completion_tokens": _count(agent.get("n_output_tokens")),
+        "cache_read_tokens": _count(agent.get("n_cache_read_tokens")),
+        "cache_write_tokens": _count(agent.get("n_cache_creation_tokens")),
+        "total_tokens": _count(agent.get("total_tokens")),
+        "n_tool_calls": _count(result.get("n_tool_calls")),
         # BenchFlow's own count (every skill call it recognised); the row's
         # n_skill_invocations is the treatment-only count from skill_loads.
-        "n_skill_invocations_benchflow": _int(result.get("n_skill_invocations")),
+        "n_skill_invocations_benchflow": _count(result.get("n_skill_invocations")),
         "skill_source": result.get("skill_source"),
         "usage_source": agent.get("usage_source"),
         "benchflow_task_digest": result.get("task_digest"),
@@ -815,10 +816,6 @@ def _load_json(path: Path) -> Optional[dict[str, Any]]:
     except (OSError, ValueError):  # ValueError covers JSONDecodeError and the int-string limit
         return None
     return data if isinstance(data, dict) else None
-
-
-def _int(value: Any) -> Optional[int]:
-    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 # Once a job has started, bench's stderr is progress (the job line, sandbox
