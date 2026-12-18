@@ -7,9 +7,9 @@ Bootstrap CIs, effect sizes, and multiple-comparison correction need no
 third-party packages. The paired tests (:func:`paired_test`,
 :func:`arm_significance`, and the interaction contrasts of
 :mod:`dokimi.eval.interactions`) are one two-sided sign-flip test on the
-per-question deltas, and their 95% interval inverts it
-(:mod:`dokimi.eval.sign_flip`, NumPy only), so the interval excludes 0 exactly
-when the raw p is below :data:`ALPHA`. Only :func:`mean_ci` reads SciPy here (and
+per-question deltas, and their 95% interval inverts it (:mod:`dokimi.eval.sign_flip`,
+NumPy only), so it excludes 0 exactly when the raw p is below :data:`ALPHA`; an arm
+of 0/1 values takes Tango's interval (#2045). Only :func:`mean_ci` reads SciPy here (and
 :mod:`dokimi.eval.proportion_ci` through :func:`_sp_stats`).
 
 Public API
@@ -40,7 +40,7 @@ point_biserial(flags, totals)
     Item-analysis discrimination: correlation of one binary item against the
     respondents' total scores.
 paired_test(treatment, control, ...)
-    Sign-flip p + its inverted 95% interval + Cohen's d_z on the deltas.
+    Sign-flip p + its inverted 95% interval (Tango's on 0/1 values) + Cohen's d_z on the deltas.
 arm_significance(evaluations, baseline_arm, ...)
     Every non-baseline arm tested against one *shared* baseline, with
     family-wise correction of the sign-flip p across the arms.
@@ -66,6 +66,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from dokimi.eval.finite_delta import checked_delta
+from dokimi.eval.paired_proportion import pass_fail_counts
 from dokimi.eval.sign_flip import (
     ALPHA,
     METHOD,
@@ -205,7 +206,7 @@ def mean_ci(
 
     Better calibrated than the percentile bootstrap at small n, and excludes zero
     exactly when a one-sample t test rejects. The paired tests do not use it (their
-    interval inverts :func:`paired_test`); the checklist, cross-judge, tool preference,
+    interval inverts the test of :func:`paired_test`, or is Tango's on 0/1 values); the checklist, cross-judge, tool preference,
     novelty sweep and grounding summaries do. Falls back to :func:`bootstrap_ci`
     (``n_resamples``) without SciPy, and for degenerate samples the interval is the mean.
     ``bounds=(lo, hi)`` clips the interval for values that cannot leave a range (shares
@@ -608,7 +609,7 @@ def _cohens_d(d_mean: float, d_sd: float) -> Optional[float]:
 
 
 def describe_deltas(
-    deltas: Sequence[float], *, confidence: float, seed: int, magnitudes: Optional[Sequence[float]] = None
+    deltas: Sequence[float], *, confidence: float, seed: int, magnitudes: Optional[Sequence[float]] = None, pass_fail: Optional[Tuple[int, int]] = None
 ) -> Dict[str, Any]:
     """Effect size, the sign-flip p, and the interval that inverts it, for a delta vector.
 
@@ -622,13 +623,13 @@ def describe_deltas(
     three gives an exact Holm p of 0.049998 (significant), but
     3 x round(0.016666, 4) = 0.0501 (not significant).
 
-    ``ci_lo``/``ci_hi`` are every shift the same test does not reject at
-    :data:`ALPHA`, uncorrected (``ci_method`` ``sign_flip_inversion``), placed
-    on 0 by that same ``p``: they exclude 0 exactly when ``p < ALPHA``. An end
-    is ``None`` where it is open, as both are at 5 or fewer pairs. ``exact``
-    holds the unrounded ends; the displayed ones are rounded to 4 places (2
-    significant digits where that would be 0), never onto or across 0, and ``delta_mean`` (:func:`round_mean`: 2 places, or 2
-    significant digits under 0.005) is held inside them.
+    ``ci_lo``/``ci_hi`` are every shift the same test does not reject at :data:`ALPHA`, uncorrected (``ci_method``
+    ``sign_flip_inversion``), placed on 0 by that same ``p``: they exclude 0 exactly when ``p < ALPHA``. With
+    ``pass_fail`` (:func:`~dokimi.eval.paired_proportion.pass_fail_counts`, a pair changed) they are Tango's interval
+    instead (``tango_score``, :func:`~dokimi.eval.sign_flip.sign_flip_row`), which does not invert ``p``. An end is
+    ``None`` where it is open, as both are at 5 or fewer pairs and when every pair ties. ``exact`` holds the unrounded
+    ends; the displayed ones are rounded to 4 places (2 significant digits where that would be 0), never onto or across
+    0, and ``delta_mean`` (:func:`round_mean`: 2 places, or 2 significant digits under 0.005) is held inside them.
 
     ``significant`` is ``None`` ("could not tell", not "no") when there is no
     p, every delta tied, or when the floor ``2 / 2**k`` over the
@@ -648,10 +649,10 @@ def describe_deltas(
     if all(math.isfinite(x) for x in d):
         if not math.isfinite(d_sd):  # the spread of finite deltas past the float range: refused, as before
             raise OverflowError("the sd of the deltas leaves the float range")
-        row = sign_flip_row(d, seed=seed, exact=True, magnitudes=magnitudes)
-        p, lo, hi, shown_lo, shown_hi = row["p"], row["lo"], row["hi"], row["ci_lo"], row["ci_hi"]
+        row = sign_flip_row(d, seed=seed, exact=True, magnitudes=magnitudes, pass_fail=pass_fail)
+        p, lo, hi, shown_lo, shown_hi, method = row["p"], row["lo"], row["hi"], row["ci_lo"], row["ci_hi"], row["method"]
     else:  # a NaN delta is no evidence either way: no p, no verdict, open ends
-        p, lo, hi, shown_lo, shown_hi = None, None, None, None, None
+        p, lo, hi, shown_lo, shown_hi, method = None, None, None, None, None, METHOD
     n_changed = sum(1 for x, w in zip(d, tie_widths(magnitudes, len(d)), strict=True) if abs(x) > w)
 
     return {
@@ -663,7 +664,7 @@ def describe_deltas(
         "ci_lo": shown_lo,
         "ci_hi": shown_hi,
         "ci_confidence": confidence,
-        "ci_method": METHOD,
+        "ci_method": method,
         # The fields above are rounded for display; a consumer that re-derives a verdict
         # or publishes the effect reads these. p_adjusted is set with the family correction.
         "exact": {"delta_mean": d_mean, "ci_lo": lo, "ci_hi": hi},
@@ -704,7 +705,7 @@ def paired_test(
     if len(treatment) != len(control) or len(treatment) < 2:
         return None
     deltas = paired_differences(treatment, control)
-    result = describe_deltas(deltas, confidence=confidence, seed=seed, magnitudes=pair_magnitudes(treatment, control))
+    result = describe_deltas(deltas, confidence=confidence, seed=seed, magnitudes=pair_magnitudes(treatment, control), pass_fail=pass_fail_counts(treatment, control))
     return finalize_result(result) if rounded else result
 
 
@@ -747,6 +748,7 @@ def arm_significance(
                 confidence=confidence,
                 seed=seed,
                 magnitudes=pair_magnitudes(treat, base),
+                pass_fail=pass_fail_counts(treat, base),
             )
 
     ordered = [a for a in targets if a in out]

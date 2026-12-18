@@ -44,6 +44,15 @@
       "type": "integer",
       "description": "Answering method version (defaults.ANSWERING_METHOD_VERSION); absent on artifacts from before it was stamped."
     },
+    "retrieval": {
+      "type": "object",
+      "description": "What the run asked the doc source for, as on arms.v1: top_k, rerank_threshold, retrieval_tokens. Written by evaluate, benchmark and answers generate when a docs arm ran; absent on files from before it was recorded and on a run with no doc source.",
+      "properties": {
+        "top_k": {"type": "integer", "minimum": 1},
+        "rerank_threshold": {"type": "number"},
+        "retrieval_tokens": {"type": "integer", "minimum": 1}
+      }
+    },
     "total_questions": {
       "type": "integer"
     },
