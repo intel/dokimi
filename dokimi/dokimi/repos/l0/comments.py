@@ -16,9 +16,13 @@ STRING = r'"(?:[^"\\\n]|\\(?:[\s\S]|\Z))*(?:"|(?=\n)|\Z)'
 RAW = r'\b(?:u8|[uUL])?R"(?P<delim>[^()\\\s"]{0,16})\((?s:.*?)(?:\)(?P=delim)"|\Z)'
 CHAR = r"'(?:[^'\\\n]|\\.){1,8}'"
 NUMBER = r"\b[0-9](?:[\w.]|'\w)*"
-# In `.js` and `.ts` a `'...'` string has any length, and a template literal `...` runs over lines.
+# In `.js` and `.ts` a `'...'` string has any length, and a template literal `...` runs over lines and holds `${`...`}`.
 _QUOTED = r"'(?:[^'\\\n]|\\(?:[\s\S]|\Z))*(?:'|(?=\n)|\Z)"
-_TEMPLATE = r"`(?:[^`\\]|\\(?:[\s\S]|\Z))*(?:`|\Z)"
+_TEMPLATE_FLAT = r"`(?:[^`\\$]|\\[\s\S]|\$(?!\{))*`"
+_TEMPLATE_NESTED = r"`(?:[^`\\$]|\\[\s\S]|\$(?!\{)|\$\{(?:[^`{}]|\{(?:[^`{}]|" + _TEMPLATE_FLAT + r")*\}|" + _TEMPLATE_FLAT + r")*\})*`"
+_TEMPLATE = _TEMPLATE_NESTED + r"|`(?:[^`\\]|\\(?:[\s\S]|\Z))*(?:`|\Z)"
+# A regex literal follows an operator, an opening bracket or `return`, or starts a line; a quote in it opens no string.
+_REGEX = r"(?:^|[=(,:\[!&|?{};]|\breturn\b)[ \t]*/(?![/*])(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+/[a-z]*"
 SCRIPT_SUFFIXES = (".js", ".ts")
 
 
@@ -29,7 +33,7 @@ def _comments(*literals: str) -> re.Pattern[str]:
 
 
 _C_COMMENT = _comments(RAW, NUMBER, STRING, CHAR)
-_SCRIPT_COMMENT = _comments(NUMBER, STRING, _QUOTED, _TEMPLATE)
+_SCRIPT_COMMENT = _comments(_REGEX, NUMBER, STRING, _QUOTED, _TEMPLATE)
 _HASH_COMMENT = re.compile(r"^[ \t]*#[^\n]*", re.M)
 
 

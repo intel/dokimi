@@ -158,11 +158,23 @@ def test_a_block_marker_in_a_raw_string_opens_no_block(text):
                                   "const g = `src/**/*.ts ${a}`;\nlet x; /* sibling_pkg */\n",
                                   "const g = `a\n/*\nb`;\nlet x; /* sibling_pkg */\n",
                                   "const g = 'don\\'t /*';\nlet x; /* sibling_pkg */\n",
-                                  "const g = `a\\` /*`;\nlet x; /* sibling_pkg */\n"],
-                         ids=["single-quoted-glob", "template-glob", "template-over-lines", "escaped-quote", "escaped-backtick"])
+                                  "const g = `a\\` /*`;\nlet x; /* sibling_pkg */\n",
+                                  "const s = `outer ${`./dist/*.js`}`;\nlet x; /* sibling_pkg */\n",
+                                  "const s = `o ${f({a: `/*`})} ${`/*`}`;\nlet x; /* sibling_pkg */\n",
+                                  'const re = /"/; /* sibling_pkg */\n',
+                                  "if (/'[/*]/.test(s)) { go(); } /* sibling_pkg */\n",
+                                  'return /"/g; /* sibling_pkg */\n'],
+                         ids=["single-quoted-glob", "template-glob", "template-over-lines", "escaped-quote", "escaped-backtick",
+                              "nested-template", "template-in-a-call-in-a-template", "regex-with-a-quote",
+                              "regex-with-a-class", "regex-after-return"])
 @pytest.mark.parametrize("suffix", [".js", ".ts"])
 def test_a_block_marker_in_a_script_string_or_template_opens_no_block(suffix, text):
     assert split("a" + suffix, text) == (text.replace("/* sibling_pkg */", " "), [(text.count("\n"), "/* sibling_pkg */")])
+
+
+def test_a_division_is_no_regex_so_a_quote_after_it_still_opens_a_string():
+    text = "let a = b / 2; let s = '/*';\nlet x; /* sibling_pkg */\n"
+    assert split("a.js", text) == (text.replace("/* sibling_pkg */", " "), [(2, "/* sibling_pkg */")])
 
 
 def test_an_unclosed_script_quote_ends_at_its_line_and_a_trailing_comment_hides_its_apostrophe():
@@ -180,8 +192,10 @@ def test_the_comment_split_is_linear_on_a_string_of_backslashes_never_closed():
     assert ratio < GROWTH_LIMIT
 
 
-@pytest.mark.parametrize("shape", [lambda k: "`\\" + "!\\" * k, lambda k: "'\\" + "!\\" * k, lambda k: "`a" * k, lambda k: "'a" * k],
-                         ids=["template-backslashes", "quote-backslashes", "templates-never-closed", "quotes-never-closed"])
+@pytest.mark.parametrize("shape", [lambda k: "`\\" + "!\\" * k, lambda k: "'\\" + "!\\" * k, lambda k: "`a" * k, lambda k: "'a" * k,
+                          lambda k: "`${" * k, lambda k: "x = /a" * k],
+                         ids=["template-backslashes", "quote-backslashes", "templates-never-closed", "quotes-never-closed",
+                              "interpolations-never-closed", "regexes-never-closed"])
 def test_the_script_comment_split_is_linear_on_literals_never_closed(shape):
     ratio, _ = growth(lambda k: partial(split, "a.js", shape(k)), 375)
     assert ratio < GROWTH_LIMIT
