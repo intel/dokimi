@@ -30,7 +30,10 @@ def _convert(scan: dict, manifest: dict, profile: str, source: str) -> dict[str,
     version = scan["scanner_version"]
     if not re.fullmatch(r"0\.4(?:\.\d+)?", version):
         raise InputError("expected a Sandbox v0.4 scanner result")
-    if scan["product"] != manifest["product"]:
+    product, manifest_product = scan["product"], manifest["product"]
+    if not isinstance(product, str) or not isinstance(manifest_product, str):
+        raise InputError("Sandbox scan and manifest product names must be strings")
+    if product != manifest_product:
         raise InputError("Sandbox scan and manifest identify different products")
     matches = [entry for entry in manifest["profiles"] if entry["id"] == profile]
     if profile not in scan["profiles"] or len(matches) != 1:
@@ -50,7 +53,7 @@ def _convert(scan: dict, manifest: dict, profile: str, source: str) -> dict[str,
                           "status": "INCONCLUSIVE", "reason": "no items declared"})
     observed = date.fromisoformat(metadata.get("date", scan["date"]))
     return {
-        "product": scan["product"], "profile": profile, "items": items, "actions": actions,
+        "product": product, "profile": profile, "items": items, "actions": actions,
         "badge_eligible": eligible, "source_version": version, "observed_at": f"{observed.isoformat()}T00:00:00Z",
     }
 

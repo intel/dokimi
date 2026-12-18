@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import sys
 
 import pytest
 
 from dokimi.artifacts import load_artifact
-from dokimi.cli import parse_args
+from dokimi.cli import main, parse_args
 from dokimi.files import InputError
 
 PRODUCT = "Extension for Scikit-learn (sklearnex)"
@@ -92,4 +93,21 @@ def test_invalid_import(tmp_path, sandbox, field, value, error):
     out = tmp_path / "release.json"
     with pytest.raises(InputError, match=error):
         command("scorecard", "import-sandbox", scan, manifest, "--profile", "intel-conda", "--out", out)
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("product", [None, 42])
+def test_non_string_product_is_a_cli_input_error(tmp_path, sandbox, product, monkeypatch, capsys):
+    """The import command returns 2 for invalid input (docs/ai-ready-scorecards.md)."""
+    for path in sandbox:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({**data, "product": product}), encoding="utf-8")
+    out = tmp_path / "release.json"
+    monkeypatch.setattr(sys, "argv", ["dokimi", "scorecard", "import-sandbox", *map(str, sandbox),
+                                     "--profile", "intel-conda", "--out", str(out)])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 2
+    error = capsys.readouterr().err
+    assert "product" in error and "Traceback" not in error
     assert not out.exists()

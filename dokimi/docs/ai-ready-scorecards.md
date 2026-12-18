@@ -188,7 +188,8 @@ Run `pytest tests/test_scorecard_findings.py` after changing findings or re-test
 ## Import a Sandbox v0.4 scan
 
 Use `scorecard import-sandbox` [free] with the saved scanner JSON and the
-manifest used for that scan. Run it once per delivery profile.
+manifest used for that scan. Both files must give the same product name as a
+string. Run it once per delivery profile.
 
 ```bash
 dokimi scorecard import-sandbox ./scorecard.json ./manifest.yaml \
