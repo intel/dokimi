@@ -97,6 +97,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("arms matrix-run", "--name"),
     ("repo run", "--timeout"),
     ("repo run", "--max-usd-per-cell"),
+    ("repo hits judge", "--max-usd"),  # its help names _eval/hits_judge.json
     ("repo run", "--arm"),
     ("repo compare", "--metric"),
     ("repo reach", "--scenarios"),
