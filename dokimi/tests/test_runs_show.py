@@ -94,6 +94,7 @@ CONTENTS = {
     "docs_run.v1": {"docs": 2},
     "dashboard.v1": {"products": 1},
     "baseline_manifest.v1": {"baselines": 2},
+    "memory_event.v1": {"scope": 1, "fallback_reasons": 0},
     "memory_snapshot.v1": {},
     "memory_dream.v1": {"operations": 0},
     "memory_probe.v1": {"trials": 1},

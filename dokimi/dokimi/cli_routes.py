@@ -62,8 +62,7 @@ class Tombstone:
     old: tuple[str, ...]
     new: tuple[str, ...]
     flags: tuple[str, ...] = ()
-    # For a move whose argv changes shape (a flag becomes a positional): the argv after ``old``
-    # becomes the whole printed argv. It replaces ``new``, ``flags`` and the rest of the argv.
+    # For a move that changes argv shape, rewrite the suffix after ``old`` as the full command.
     rewrite: Callable[[list[str]], list[str]] | None = field(default=None, compare=False)
 
 
@@ -212,7 +211,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("data", "import", "docling"), FREE),
     Leaf(("tools", "preference"), PAID),
     *(Leaf(("memory", n), PAID if n in ("dream", "recall") else FREE) for n in (
-        "budget", "ground", "probe", "usage", "lint", "brief", "diff", "ingest", "apply", "rollback", "dream", "recall"
+        "event", "budget", "ground", "probe", "usage", "lint", "brief", "diff", "ingest", "apply", "rollback", "dream", "recall"
     )),
     Leaf(("trace", "inspect"), FREE),
     Leaf(("trace", "consistency"), FREE),
@@ -610,8 +609,7 @@ def _joined_model(provider: str, model: str, *, replacement: bool) -> str:
     if not provider or (replacement and slash and prefix in _MODEL_PROVIDERS):
         return model
     if provider == "openai" and slash and prefix not in _MODEL_PROVIDERS and is_litellm_route(prefix):
-        # The bare LiteLLM route keeps the OpenAI adapter. Adding openai/
-        # would force an OpenAI-compatible endpoint instead of the named route.
+        # Keep the named LiteLLM route. An openai/ prefix forces an OpenAI-compatible endpoint.
         return model
     return f"{provider}/{model}"
 
