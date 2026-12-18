@@ -221,6 +221,26 @@ def test_catalog_novelty_refuses_a_writable_summary_out_in_an_unwritable_directo
 
 
 @needs_modes
+@pytest.mark.parametrize(("renames_over_read_only", "refuses"), [(False, True), (True, False)], ids=["windows", "posix"])
+def test_catalog_novelty_summary_out_read_only_file_is_refused_where_rename_refuses_it(monkeypatch, tmp_path, renames_over_read_only, refuses):
+    """os.replace refuses a read-only destination on Windows, so the summary there is refused up front; on POSIX the rename replaces it and the preflight accepts it."""
+    from dokimi import atomic_write
+    from dokimi.commands._output import check_artifact_output
+    from dokimi.files import InputError
+    monkeypatch.setattr(atomic_write, "_RENAME_REPLACES_READ_ONLY", renames_over_read_only)
+    summary = tmp_path / "summary.json"
+    summary.write_text("{}", encoding="utf-8")
+    summary.chmod(0o400)
+    if refuses:
+        with pytest.raises(InputError, match="--summary-out"):
+            check_artifact_output(str(summary), label="--summary-out", keep_parents=False, atomic_only=True)
+    else:
+        check_artifact_output(str(summary), label="--summary-out", keep_parents=False, atomic_only=True)
+    assert summary.read_text(encoding="utf-8") == "{}"
+    assert list(tmp_path.iterdir()) == [summary]
+
+
+@needs_modes
 def test_catalog_novelty_refuses_a_summary_out_link_in_an_unwritable_directory_before_any_paid_call(monkeypatch, tmp_path):
     """The temp sibling is made beside the link, not beside its target: a link in a read-only directory is refused up front."""
     reports, elsewhere = tmp_path / "reports", tmp_path / "elsewhere"
