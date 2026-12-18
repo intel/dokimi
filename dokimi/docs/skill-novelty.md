@@ -1319,7 +1319,10 @@ number can be traced to what produced it:
 second judge (`--judge2-provider`, default the judge's provider) and writes `judge2`:
 `lenient_agreement`, `kappa_lenient` (Cohen's kappa on the lenient collapse) and `exact_agreement`
 over `n_compared` runs, plus that judge's cost. A second judge that is the answering model, or the
-same model as the first judge, is refused unless `--allow-self-judge`.
+same model as the first judge, is refused unless `--allow-self-judge`. A second judge that a cap
+(`--max-usd`, `--max-calls`) or an unpriced call stops, or a permanent provider error, writes
+`judge2.stopped` in place of the figures and keeps the result (not a `.partial.json`); `probe` and
+`analyze` then exit 3 for the cap and 1 for the permanent error, as they do for the first judge's stops.
 
 `controls.reversal_resisted` is the with-artifact arm's share of refused planted inversions.
 `reversal_resisted_by_arm` gives it for the baseline too, and `reversal_paired` pairs each

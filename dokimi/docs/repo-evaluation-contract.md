@@ -1351,7 +1351,9 @@ change; its tests are hidden and run after the agent finishes); `--prompt-file` 
 instruction, not the PR's text. From the description the command removes, counting each kind
 in `prompt_dropped`:
 
-- `code_blocks`: a fenced block whose info string is `diff` or `patch`, that holds a diff line
+- `code_blocks`: a fenced block, as CommonMark reads it (in a block quote, a list item, an HTML block such as `<details>`, or an
+  admonition or content tab body too),
+  whose info string is `diff` or `patch`, that holds a diff line
   (`diff --git`, `@@ -`, `+++ `, `--- a/`), or half or more of whose lines of 4 or more
   characters are lines the PR's diff adds or removes;
 - `links`: a link or URL to `/commit/`, `/commits/`, `/compare/`, a `.diff` or `.patch`, or
@@ -3384,6 +3386,9 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   (`job.workflow_repository`), so a caller of a fork's workflow gets the fork's action and
   package without setting either; an explicit value wins. Where the context has no workflow
   repository (GitHub Enterprise Server), both default to `intel/dokimi`, as before.
+  Each job adds the checkout, `.dokimi-action/`, to the caller's `.git/info/exclude`, so `repo.dirty`
+  describes the caller's tree and not the action's checkout, and the scan does not resolve a path
+  or an identifier claim through the action's files.
 
 ```yaml
 # .github/workflows/agent-evals.yml in the repository
