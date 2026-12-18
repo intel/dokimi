@@ -1,0 +1,53 @@
+{
+  "schema_version": "memory_dream.v1",
+  "before": {
+    "sha256": "2c0a2e58f1114b0bc5dc581104e33340186ba517aadb3ad6473dd55987ba8188",
+    "notes": {
+      "MEMORY.md": "# Synthetic memory\n"
+    }
+  },
+  "after": {
+    "sha256": "2c0a2e58f1114b0bc5dc581104e33340186ba517aadb3ad6473dd55987ba8188",
+    "notes": {
+      "MEMORY.md": "# Synthetic memory\n"
+    }
+  },
+  "model": "synthetic-fixture",
+  "provider": "anthropic",
+  "brief": {
+    "mode": "full",
+    "reason": "no event supplied",
+    "file_count": 1,
+    "payload_bytes": 19
+  },
+  "index_growth_bytes": 0,
+  "protected_paths": [],
+  "operations": [],
+  "report": {
+    "changes": {
+      "added": [],
+      "modified": [],
+      "removed": [],
+      "moved": {}
+    },
+    "protected": {},
+    "lint": {
+      "findings": []
+    },
+    "new_lint_failures": [],
+    "ground": {
+      "notes": {}
+    },
+    "probe": null,
+    "needs_review": false,
+    "new_stale_references": []
+  },
+  "usage": {
+    "calls": 1,
+    "input_tokens": 100,
+    "output_tokens": 10,
+    "cost_usd": 0.01
+  },
+  "baseline_sha256": "2c0a2e58f1114b0bc5dc581104e33340186ba517aadb3ad6473dd55987ba8188",
+  "evidence_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}

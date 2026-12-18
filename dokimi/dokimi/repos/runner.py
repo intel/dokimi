@@ -97,7 +97,8 @@ from .harness_profile import HarnessProfile
 from .login_carry import drop_login
 from .held_guidance import HeldGuidance, held_guidance
 from .host import fingerprint_id, log_labelled, match_report, probe_host, unmet, validate_tasks
-from .manifest import match_glob, scratch_name
+from .guidance_globs import matches_guidance
+from .manifest import scratch_name
 from .process_metrics import process_metrics
 from .workspace import OVERLAY_ARM, PrepError, Task, parse_arm, prepare_workspace
 
@@ -412,7 +413,7 @@ def run_process_metrics(ctx: EvalContext, events: list[dict[str, Any]], unknown_
     ``held``: the guidance files the workspace held as the agent started; a path outside it is no guidance read
     (a multi-file read cannot say which file failed). None: any path the globs match."""
     globs = ctx.manifest.guidance_globs
-    return process_metrics(events, lambda path: any(match_glob(g, path) for g in globs) and (held is None or path in held),
+    return process_metrics(events, lambda path: matches_guidance(globs, path) and (held is None or path in held),
                            ctx.manifest.process_metrics, unknown_reads,
                            held.resolved if isinstance(held, HeldGuidance) else None)
 

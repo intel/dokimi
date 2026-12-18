@@ -100,6 +100,7 @@ def test_site_publishes_markdown_and_agent_index(tmp_path: Path) -> None:
     index = (tmp_path / "llms.txt").read_text(encoding="utf-8")
     assert index.startswith("# Dokimi\n")
     assert "https://example.test/dokimi/start/index.md" in index
+    assert "https://example.test/dokimi/start/create-skill.md): Interview" in index
     assert (tmp_path / "index.md").read_bytes() == pages[0].content_bytes
     assert (tmp_path / "start/index.md").read_bytes() == pages[1].content_bytes
     assert (tmp_path / "start/README.md").read_bytes() == pages[1].content_bytes

@@ -33,6 +33,7 @@ eval tasks generate | --threads | only for --from replay, which exits 1 on a bad
 eval tasks generate | source | --from graph needs a SCIP index
 eval tasks list | --repo-root | only unreadable: the listing is the same as the good value's, so the root is not read
 explore run | --repo-root | only unreadable: the task of the good tree sets its own repo_root, so the root is not read
+memory dream | --protect | only json-list: `[]` protects no note, and the Dream answers it as it answers the good list
 recheck | --answer-key | --dry-run, which the harness gives, prints the command before it reads the file
 recheck | --cwd | --dry-run, which the harness gives, prints the command before it reads the file
 recheck | --evidence | --dry-run, which the harness gives, prints the command before it reads the file

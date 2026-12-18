@@ -44,14 +44,25 @@ def container_evidence(result: HarnessResult, root: Path, output: Path, secrets:
         # Docker Claude reports uncached input separately. Harbor already includes its cache in prompt_tokens.
         tokens_in += (metrics.get("cache_read_tokens") or 0) + (metrics.get("cache_write_tokens") or 0)
     return {**assessment, "transcript": trace, "claimed": claimed, "wall_s": result.elapsed_sec,
-            "agent_exit": result.returncode, "cost_usd": metrics.get("cost_usd"), "turns": metrics.get("n_calls"),
+            "agent_exit": result.returncode, "agent_timeout": agent_timed_out(result),
+            "cost_usd": metrics.get("cost_usd"), "turns": metrics.get("n_calls"),
             "tokens_in": tokens_in, "tokens_out": metrics.get("completion_tokens"), "model_activity": activity}
+
+
+def _docker_timed_out(result: HarnessResult) -> bool:
+    return result.harness in {"docker-claude", "docker-oracle"} and result.returncode == 124
+
+
+def agent_timed_out(result: HarnessResult) -> bool:
+    """The container session was killed at its time limit: the agent may have made paid requests it never reported."""
+    metrics = result.metrics
+    return bool(metrics.get("timed_out") or metrics.get("solver_timeout") or _docker_timed_out(result))
 
 
 def assess_container(result: HarnessResult, root: Path) -> dict[str, Any]:
     metrics = result.metrics
     solver_timeout = metrics.get("solver_timeout")
-    docker_timed_out = result.harness in {"docker-claude", "docker-oracle"} and result.returncode == 124
+    docker_timed_out = _docker_timed_out(result)
     if metrics.get("timed_out") or metrics.get("verifier_timeout") or (docker_timed_out and not solver_timeout):
         return inconclusive("container session timed out before a checker verdict")
     if metrics.get("solver_error") or (result.reward is None and not solver_timeout):

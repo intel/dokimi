@@ -101,6 +101,8 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "tool_preference": "tool_preference.v1",
     "repo_environment": "repo_environment.v1",
     "memory_probe": "memory_probe.v1",
+    "memory_snapshot": "memory_snapshot.v1",
+    "memory_dream": "memory_dream.v1",
     "plan": "plan.v1",
     "result": "result.v1",
     "run": "run.v1",
@@ -153,7 +155,8 @@ SUPERSEDED_VERSIONS: dict[str, tuple[str, ...]] = {
 #: What a run is given (question sets, whose bytes ``question_set_hash`` digests, a ledger, a need graph),
 #: the CLI's route table, the report summary and the baselines index: :func:`save_artifact` gives them no envelope (#277, #387).
 INPUT_KINDS: frozenset[str] = frozenset({"questions", "release_check_spec", "repo_ledger", "need_graph",
-                                         "cli_routes", "report_summary", "baseline_manifest", "memory_probe"})
+                                         "cli_routes", "report_summary", "baseline_manifest", "memory_probe",
+                                         "memory_snapshot", "memory_dream"})
 
 #: The envelope keys :func:`save_artifact` writes on a run kind, after ``schema_version``.
 ENVELOPE_KEYS: tuple[str, ...] = ("run_id", "dokimi_version", "dokimi_commit")
@@ -508,21 +511,25 @@ def load_artifact(kind: str, path: Path | str, *, validate: bool = True) -> dict
 
     Every failure is an :class:`~dokimi.files.InputError` naming ``path``: a file that is
     missing, unreadable, not UTF-8 or JSON, not a JSON object, or that fails the schema, and
-    the partial file of an unfinished novelty or arms run, and a routing or sensitivity record that is
-    not a finished measurement (:func:`_unfinished_routing`).
+    the partial file of an unfinished novelty or arms run, a routing or sensitivity record that is
+    not a finished measurement (:func:`_unfinished_routing`), and a ``choice_scan`` or ``agent_run`` with a
+    ``partial`` block (a ``--max-usd`` or ``--max-calls`` limit stopped it).
     """
     data = read_json_input(path)
     if not isinstance(data, dict):
         raise InputError(f"{path} is not a {kind} artifact: expected a JSON object, got {type(data).__name__}")
+    block = data.get("partial")
+    reason = block.get("reason") if isinstance(block, dict) else None
+    advice = ("Drop --max-usd to run unmetered" if reason == "no_price" else
+              "Fix the provider error and rerun" if reason == "permanent_error" else
+              "Rerun with a higher --max-calls, or without the cap" if reason == "call_cap" else
+              "Rerun with a higher --max-usd, or without the cap")
     if _is_partial_novelty(kind, data):
-        block = data.get("partial")
-        reason = block.get("reason") if isinstance(block, dict) else None
         raise InputError(f"{path} is a partial novelty artifact: the run was stopped before it "
-                         "finished, so it is not a finished analysis. " + (
-                             "Drop --max-usd to run unmetered" if reason == "no_price" else
-                             "Fix the provider error and rerun" if reason == "permanent_error" else
-                             "Rerun with a higher --max-calls, or without the cap" if reason == "call_cap" else
-                             "Rerun with a higher --max-usd, or without the cap"))
+                         f"finished, so it is not a finished analysis. {advice}")
+    if kind in ("choice_scan", "agent_run") and isinstance(block, dict):
+        raise InputError(f"{path} is a partial {kind} artifact: a --max-usd or --max-calls limit stopped the run before it finished, so "
+                         f"it is not a complete measurement. {advice}")
     if refusal := _unfinished_routing(kind, data):
         raise InputError(f"{path} {refusal}")
     if kind == "arms":

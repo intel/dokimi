@@ -195,3 +195,126 @@ files use snapshot-relative names with `/` separators. Absolute paths and
 only as a literal part of a filename present in the snapshot. Equal inputs
 produce the same report data.
 Set `DOKIMI_RUN_ID` to a fixed value when comparing entire JSON envelopes.
+
+## Import a frozen snapshot
+
+```bash
+dokimi memory ingest claude-code before-dream --out baseline.json
+dokimi memory ingest openclaw workspace --out openclaw.json
+dokimi memory ingest letta blocks.json --out letta.json
+```
+
+The local adapters write `memory_snapshot.v1` with the note paths, UTF-8 text
+and a SHA-256 digest of the sorted note map. Claude Code includes recursive
+Markdown, including the index and archive. OpenClaw includes `MEMORY.md`
+and `memory/YYYY-MM-DD.md`. For Letta, pass a JSON array of exported core
+memory blocks with string fields `id`, `label` and `value`. IDs become filenames
+under `blocks/`. The adapters read local files and leave their inputs in place.
+The digest covers the imported text, including its line endings. Dream uses
+Claude Code's layout and its index rules.
+
+## Propose, test and apply a Dream pass
+
+Keep proposal artifacts in a private directory outside the snapshots on a
+filesystem that supports hard links. A Dream
+call sends the selected notes and event evidence to the chosen model. The saved
+`memory_dream.v1` includes both complete snapshots so rollback has the original
+bytes. The patch printed to stdout may also contain private text.
+
+```bash
+dokimi memory ingest claude-code before-session --out baseline.json
+printf '%s\n' '{"note":"The green channel is now retired.","scope":["router.md","defaults.md"]}' > event.json
+printf '%s\n' '["defaults.md"]' > protect.json
+MODEL=amazon-bedrock/claude-opus-5-5
+dokimi memory dream memory-dir --previous baseline.json --event event.json \
+  --protect protect.json --model "$MODEL" --dry-run
+dokimi memory dream memory-dir --previous baseline.json --event event.json \
+  --protect protect.json --model "$MODEL" --max-usd 1 --out scoped.json
+```
+
+The caller supplies the scope. Dream adds the index when it builds a scoped
+brief and falls back to the full snapshot when scope or dependencies are
+unknown. The previous snapshot helps select changed notes. An explicit empty
+scope selects file changes and the index. Repeat `--log` to protect notes
+observed in Claude Code sessions as well as paths named by `--protect`.
+Dream refuses a log with read errors before the model call.
+The index is still editable unless explicitly protected. A protected topic
+keeps its bytes at the original path or moves unchanged to `archive/`.
+Dokimi checks the proposal on a copy using diff, lint and grounding, and saves a reviewable
+proposal even when a check fails. Create a new proposal after resolving a failed check. `--repo` checks Git references. `--gh`
+enables GitHub lookups. `--max-usd` compares a price estimate with the cap before
+the Dream call. The default reply budget is 4,096 tokens for the complete operations JSON,
+including the full text of every rewritten note. A long index can exceed this even within
+the lint size limit. Set `--max-output-tokens` to a larger value supported by your model
+(for example `8192`) and run `--dry-run` to price that same budget. This ceiling applies to API providers. CLI-backed models
+use their own output limit. Change the example model to an API model available to you.
+
+To test recall, make a full-context proposal from the same current snapshot
+using the same baseline, protection, Dream model and flags, setting the event scope to `null` to keep the same evidence, and save it as
+`full.json`. Give each case a prompt, the exact fact it should recall and
+the exact task output it should return. For example, save this as `cases.json`.
+
+```json
+[
+  {"case":"fallback","prompt":"Find the fallback channel in memory and return its name in uppercase.",
+   "expected_fact":"teal","expected_output":"TEAL"}
+]
+```
+
+```bash
+dokimi memory recall full.json scoped.json cases.json --model "$MODEL" --max-usd 1 --out recall.json
+dokimi memory probe recall.json
+dokimi memory apply memory-dir scoped.json --probe-recording recall.json
+dokimi memory rollback memory-dir scoped.json
+```
+
+Recall runs fresh API model conversations with the bounded index and a
+read-only tool that can return individual files from the frozen snapshot.
+It compares the original and both candidates using the same prompts and
+scores exact strings. The default allows four model calls per case per
+snapshot. With `--max-usd`, recall checks the spend and estimated next call
+before each turn, and a budget stop leaves no recording. Each recording includes the hashes of the three snapshots.
+With `--json`, Dream and recall report recorded model spend even if saving
+the result fails.
+Byte-for-byte retention and the ability of a later session to find and use
+a note are separate properties. This controlled recall test exercises note
+discovery and exact task output. A live Claude Code session also depends on
+its own runtime, tools and workspace.
+
+Review the patch before applying the plan, and close sessions that may write
+to the directory. Apply checks protection, new lint failures and newly stale
+references using the supplied `--repo` and `--gh` options. If you made the
+proposal with those options, repeat them to refresh grounding before apply.
+With `--probe-recording`, apply rejects a regression for the selected
+candidate when the original session passed that measure. If no trial of the original
+succeeded at both recall and task output, apply exits 3 (inconclusive) and leaves
+the store untouched. A measured regression still fails the gate with exit 1.
+A recall measurement and a skipped Dream both emit a null JSON verdict. Apply and rollback
+verify that the live Markdown matches the saved source for the operation.
+Both commands leave the directory alone when it already matches the target.
+If the process is interrupted between directory renames, the old directory
+is available under `.<directory>.dokimi-dream/original` next to the live
+directory. Inspect those directories with writers stopped before restoring
+the original or cleaning up the transaction. Apply stops if the staged copy
+cannot preserve the current files, modes, ownership and group. A note moved
+to the archive keeps its mode through apply and rollback. An empty archive
+directory can remain after rollback. A failed apply that left the live
+directory in place removes its staged copy. If cleanup fails after installation,
+the command exits 2, reports that the update was installed and names the transaction.
+
+A scheduler such as cron can run the following command once per day. Use
+absolute paths for the memory directory, saved baseline and proposal directory
+in the scheduled job.
+
+```bash
+dokimi memory dream "$MEMORY_DIR" --previous "$BASELINE" \
+  --min-index-growth-bytes 2048 --model "$MODEL" --max-usd 1 \
+  --out "$PROPOSALS/$(date -u +%Y%m%d).json"
+```
+
+It skips proposals until the index grows by at least 2 KiB relative to the
+baseline. Skipped runs make no model call and write no proposal. Capture a new
+baseline when you want growth to be measured from a new point. Keep apply and
+rollback as review steps in that workflow. Dokimi exits 1 for a rejected
+proposal or a conflicting snapshot, 2 for invalid input or a filesystem error, and 3 when the Dream
+price estimate exceeds the configured cap or is unavailable.
