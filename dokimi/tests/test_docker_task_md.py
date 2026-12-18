@@ -867,3 +867,14 @@ def test_redaction_catches_a_bare_scheme_less_proxy_echoed_by_a_step(monkeypatch
     assert _redact("other user:p@ss@proxy:912") == "other ***@proxy:912"
     monkeypatch.setenv("http_proxy", "user@proxy:912")  # no password: nothing to hide
     assert _redact("mail user@proxy:912") == "mail user@proxy:912"
+
+
+def test_verifier_copies_stage_for_opted_in_tasks(tmp_path):
+    task = load_task(_task_md(tmp_path))
+    task.metadata["visibility_stages"] = True
+    cli = _capture()
+    out = tmp_path / "out"
+    out.mkdir()
+    DockerSolverHarness(harness_id="docker-oracle", mode="oracle", runner=cli)._verify(
+        task, "c1", out, log=io.StringIO())
+    assert ["cp", "c1:/logs/verifier/visibility-stage.txt", str(out / "visibility-stage.txt")] in cli.args
