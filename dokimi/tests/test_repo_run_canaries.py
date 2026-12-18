@@ -345,7 +345,13 @@ def test_the_floor_of_a_planted_canary_is_the_floor_of_a_given_one():
     assert MIN_LENGTH == MIN_CANARY
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root lists a mode-000 directory")
+_POSIX_PERMISSIONS = pytest.mark.skipif(
+    os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs POSIX permissions and a non-root user",
+)
+
+
+@_POSIX_PERMISSIONS
 def test_a_workspace_directory_that_cannot_be_listed_makes_the_cell_unfinished(tmp_path):
     batch = tmp_path / "b"
     _planted(_cell(batch, "t", BASE, 0, events=[_cmd("pytest")]))
@@ -362,7 +368,7 @@ def test_a_workspace_directory_that_cannot_be_listed_makes_the_cell_unfinished(t
     assert entry["cell"] == cell.name and "cannot list" in entry["reason"] and "shut" in entry["reason"]
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root lists a mode-000 directory")
+@_POSIX_PERMISSIONS
 def test_unreadable_workspace_diagnostic_redacts_the_marker(tmp_path):
     batch = tmp_path / "batch"
     cell = _planted(_cell(batch, "t", BASE, 0, events=[_cmd("pytest")]))
@@ -427,7 +433,7 @@ def test_a_deep_workspace_is_walked_and_one_past_path_max_makes_the_cell_unfinis
         _unchain(deep / "workspace")
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root opens a mode-000 file")
+@_POSIX_PERMISSIONS
 def test_a_workspace_file_that_cannot_be_opened_makes_the_cell_unfinished(tmp_path):
     batch = tmp_path / "b"
     _planted(_cell(batch, "t", BASE, 0, events=[_cmd("pytest")]))
