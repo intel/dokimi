@@ -351,6 +351,20 @@ def _schema_refuses(*path: str, value: float) -> Callable[[], bool]:
     return guard
 
 
+def _security_alpha(value: float, threshold: float | None) -> Outcome:
+    """``value`` is the Fisher p of the arm's one class with a hit, Holm-adjusted over the nine non-critical classes;
+    ``threshold`` the ``--alpha``."""
+    from unittest import mock
+
+    from dokimi.repos import security
+
+    scans = [{"model": "m", "arm": arm, "findings": [{"rule": "world-writable"}]} for arm in ("base", "treat")]
+    assert threshold is not None
+    with mock.patch.object(security, "fisher_greater", return_value=value):
+        report = security.compare_arms(scans, "base", threshold)
+    return of_flag(not any(a["failed"] for a in report["arms"]))
+
+
 def _ledger_alpha(value: float, threshold: float | None) -> Outcome:
     entry = {"error": None, "paired": 5, "unmeasured": 0, "mixed": False, "p": 0.01, "p_holm": value, "baseline": "b",
              "changed": 5, "delta": {"mean": 0.3}}
@@ -500,6 +514,9 @@ def _entries() -> list[Entry]:
         Entry("baseline_regression.max_context_drop", "dokimi.commands.baseline_regression.check (--max-context-drop)",
               "ceiling", _context_drop, 79.0, 10.0, 5.0, refuses=(argparse.ArgumentTypeError, InputError)),
         Entry("repos.gate_ok", "dokimi.repos.grading.gate_ok (a task's gate min)", "floor", _grade_gate, 0.9, 0.1, 0.5),
+        Entry("repo_security.alpha", "dokimi.repos.security.compare_arms (a class's p_holm at or above --alpha passes)",
+              "floor", _security_alpha, 0.5, 0.001, 0.05,
+              infinity={"value:+inf": "a p of +inf is above any alpha: Holm caps it at 1, which passes as a p of 1 does"}),
         Entry("spend.cap", "dokimi.spend.SpendCap.before_call (--max-usd)", "ceiling", _spend_cap, 0.1, 2.0, 1.0,
               guards={"value:nan": _unpriced(NAN), "value:-inf": _unpriced(-INF),
                       "threshold:nan": lambda: refused_by(lambda: positive_usd("nan"), argparse.ArgumentTypeError)}),
