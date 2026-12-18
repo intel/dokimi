@@ -1,0 +1,10 @@
+{
+  "schema_version": "memory_snapshot.v1",
+  "adapter": "claude-code",
+  "snapshot": {
+    "sha256": "2c0a2e58f1114b0bc5dc581104e33340186ba517aadb3ad6473dd55987ba8188",
+    "notes": {
+      "MEMORY.md": "# Synthetic memory\n"
+    }
+  }
+}

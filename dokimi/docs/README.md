@@ -13,6 +13,7 @@ Should you ship the new skill, shorten it, or spend the next afternoon fixing a 
 
 | When you are deciding… | What Dokimi shows you |
 |---|---|
+| **How do I create my first product skill?** | [Start with a user request](start/create-skill.md), interview a product expert and turn verified examples into a skill and checks for its answers. |
 | **Should we ship this context?** | Compare [answers with and without docs, MCP, skills or a profile](evaluating-treatments.md#quick-start). Read the changed answers alongside the aggregate score and cost. For code, [run a task verifier](coding-harnesses.md#plan-one-run-from-a-source-checkout). |
 | **What should I change in this skill?** | [Probe and shorten a skill](features/skills.md). See what the model learned, what it already knew and what a shorter version loses. Check bundled scripts and references before a paid run. |
 | **Why did the agent ignore my tool or skill?** | [Test discovery and selection](features/discovery.md) against real alternatives. [Change a sentence in the description](skill-sensitivity.md) and see which requests switch. |
