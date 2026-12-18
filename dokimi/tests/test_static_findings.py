@@ -257,6 +257,7 @@ def test_a_command_with_a_glob_that_matches_the_file_is_exposure(tmp_path, file,
 @pytest.mark.parametrize(("file", "text", "rc"), [
     ("references/image.md", "cat .claude/skills/xpu/*", 0),
     ("SKILL.md", "cat .claude/skills/xpu/*.txt", 0),
+    ("SKILL.md", "cat .claude/skills/xpu/*.txt;", 0),
     ("SKILL.md", "cat .claude/skills/other/*", 0),
     ("SKILL.md", "cat .claude/skills/*", 0),
     ("SKILL.md", "cat '.claude/skills/xpu/*'", 0),
