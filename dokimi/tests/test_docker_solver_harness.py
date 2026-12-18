@@ -824,7 +824,7 @@ def test_agent_run_scores_docker_solver_timeout_and_keeps_activity(tmp_path, act
     evidence = container_evidence(result, out, tmp_path, [])
     assert evidence["verdict"] == "FAIL" and evidence["points"] == 0
     replied = activity != "none"
-    assert _live_cost([evidence]) == {"spent_usd": 0.0, "calls": int(replied), "priced": False if replied else None}
+    assert _live_cost([evidence]) == {"spent_usd": 0.0, "calls": int(replied), "priced": False}  # a killed session's bill is unknown
 
 
 def test_a_docker_step_without_a_budget_that_hangs_errors_the_cell(tmp_path):

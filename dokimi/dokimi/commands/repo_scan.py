@@ -56,11 +56,11 @@ def loaded_with_default(tree, manifest) -> tuple[tuple[str, ...], tuple[str, ...
     listed = set(tree.files())
     # budget lists a rule or import that is also a guidance name (CLAUDE.local.md, or a rule linked to it) as guidance,
     # not as a rule or import: such a guidance entry that loads and that the default globs do not match is checked too
-    from dokimi.repos.manifest import match_glob
+    from dokimi.repos.guidance_globs import matches_guidance
 
     def _unmatched_guidance(e) -> bool:
         return (e["kind"] == "guidance" and e["when"] != "off"
-                and not any(match_glob(g, e["path"]) for g in manifest.guidance_globs))
+                and not matches_guidance(manifest.guidance_globs, e["path"]))
 
     reached = ((e["kind"], _listed(tree, listed, e["path"])) for e in entries
                if e["kind"] in ("rule", "import") or _unmatched_guidance(e))
@@ -71,7 +71,7 @@ def loaded_with_default(tree, manifest) -> tuple[tuple[str, ...], tuple[str, ...
                                   and (kind != "import" or _target(tree, p).endswith(".md"))]
                                  + [t for t in linked if t is not None]))
     # a file the default globs match is checked anyway, so the note counts only the files they do not match
-    new = [p for p in loaded if not any(match_glob(g, p) for g in manifest.guidance_globs)]
+    new = [p for p in loaded if not matches_guidance(manifest.guidance_globs, p)]
     if new:
         print(f"note: also checking {len(new)} files Claude Code loads beyond the default globs: rules, @ imports, "
               "and guidance names such as CLAUDE.local.md", file=sys.stderr)
@@ -162,10 +162,11 @@ def _skipped_guidance(tree, manifest, names: tuple[str, ...] = (), rules: bool =
     profile (``CLAUDE.local.md``), a Markdown file the default guidance imports (``imported``), and a directory
     that could not be listed. A Bazel build input is counted by ``scan_repo``, only when the Bazel adapter is on."""
     from dokimi.repos.budget import RULE_GLOB
+    from dokimi.repos.guidance_globs import matches_guidance
     from dokimi.repos.manifest import match_glob
 
     def checked(path: str) -> bool:
-        return (any(match_glob(g, path) for g in (*manifest.guidance_globs, *manifest.also_scan))
+        return (matches_guidance(manifest.guidance_globs, path) or any(match_glob(g, path) for g in manifest.also_scan)
                 or bool(rules and RULE_GLOB.match(path)) or posixpath.basename(path) in names
                 or path in getattr(tree, "skipped_dirs", ()) or path in imported)  # a directory hides any of them
 
@@ -526,14 +527,15 @@ def _manifest_path(payload: dict, source: tuple[str, ...] | None) -> str | None:
 def _warning_file(payload: dict, warning: str, manifest: str | None, named: list[str]) -> str | None:
     """The file a scan warning is about, from the text the scan writes: None when it names none the scan can place.
 
-    A settings error is at `scan_config["source"]`, a guidance glob or `guidance/also_scan` with no match at the manifest
+    A settings error is at `scan_config["source"]`, a guidance glob (or an alternative of one) or `guidance/also_scan` with no match at the manifest
     (when it is in the tree), and `guidance file not scanned: <file>: <why>` or `build file not scanned: <file>: <why>`
     at that file, the longest of `named` that the text starts with. `<file> is not read: ...` (a stray `scan.toml`) is at
     that file."""
     config = payload.get("scan_config") or {}
     if config.get("source") and warning in (config.get("errors") or []):
         return str(config["source"])
-    if warning.startswith(("guidance glob matches no file: ", "guidance/also_scan matches no file: ")):
+    if warning.startswith(("guidance glob matches no file: ", "guidance glob alternative matches no file: ",
+                           "guidance/also_scan matches no file: ")):
         return manifest
     for prefix in ("guidance file not scanned: ", "build file not scanned: "):
         if warning.startswith(prefix):
