@@ -50,6 +50,7 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "choice_scan.v1": ({}, 'Example Toolkit', None, '2026-12-02T00:00:00Z'),
     "release_check_spec.v1": ({}, 'example', None, None),
     "release_check.v1": ({}, 'example', None, None),
+    "install_eval.v1": ({}, 'Extension for Scikit-learn (sklearnex)', None, None),
     "ai_ready_scorecard.v1": ({}, 'Example', None, '2026-12-02T00:00:00Z'),
     "findings.v1": ({}, "Example", None, None),
     "explore_runs.v1": ({"model": "explorer-m"}, None, "explorer-m", "2026-10-04T17:47:15.816155Z"),

@@ -55,13 +55,13 @@ dokimi benchmark preflight --target onetbb
 dokimi benchmark run --target onetbb
 ```
 
-Defaults: `results/<target>_final/`, `openai/gpt-6.1-sol` answer model, `anthropic/claude-sonnet-5-5` judge, semantic-only retrieval with `top_k=3`, and `without_docs` vs `with_docs` arms.
+Defaults: `results/<target>_final/`, `anthropic/claude-haiku-5-5` answer model, `openai/gpt-6.2-sol` judge, semantic-only retrieval with `top_k=3`, and `without_docs` vs `with_docs` arms.
 
-For fair model/context comparisons, seed once and reuse questions:
+For fair model/context comparisons, reuse the seed questions and keep the judge fixed:
 
 ```bash
-dokimi benchmark run --target onetbb --out-dir results/onetbb_seed
-dokimi benchmark run --target onetbb --questions-from results/onetbb_seed --model gpt-6-astra
+dokimi benchmark run --target onetbb --judge anthropic/claude-sonnet-5-5 --out-dir results/onetbb_seed
+dokimi benchmark run --target onetbb --questions-from results/onetbb_seed --model openai/gpt-6-astra --judge anthropic/claude-sonnet-5-5
 ```
 
 0.2.0 and earlier spell this flag `--output-dir`.
@@ -107,7 +107,7 @@ dokimi eval questions generate \
   --personas personas/oneTBB.json \
   --count 2 \
   --validate \
-  --model gpt-6.1-sol
+  --model openai/gpt-6.1-sol
 ```
 
 Extracts seed topics from the docs, generates questions per persona × topic,
@@ -196,7 +196,7 @@ REPO=uxlfoundation/oneTBB
 dokimi eval personas discover --product $PRODUCT --repo $REPO --count 5 && \
 dokimi eval personas validate --file personas/$PRODUCT.json && \
 dokimi eval questions generate --product $PRODUCT --personas personas/$PRODUCT.json --validate && \
-dokimi answers generate --product $PRODUCT --questions questions/$PRODUCT.json --model gpt-6.1-sol \
+dokimi answers generate --product $PRODUCT --questions questions/$PRODUCT.json --model openai/gpt-6.1-sol \
   --out answers/$PRODUCT.json && \
 dokimi eval score pointwise --product $PRODUCT --answers answers/$PRODUCT.json --judge anthropic/claude-sonnet-5-5 \
   --out eval/$PRODUCT.json && \
@@ -235,21 +235,20 @@ artifacts under `results/` ([runs.md](runs.md)).
 
 ## Cost estimate
 
-For 35 questions on the defaults, `gpt-6.1-sol` ($2/$10 per MTok input/output)
-answering and generating and `claude-sonnet-5-5` ($2/$10) judging:
+For 35 questions on the defaults, `claude-haiku-5-5` ($0.10/$0.50 per MTok input/output)
+answering, `gpt-6.1-sol` ($2/$10) generating and `gpt-6.2-sol` ($2/$10) judging:
 
 | Step | Calls | Approx. cost |
 | --- | --- | --- |
 | Persona discovery | a few | $0.20 |
 | Question generation | ~35 | $0.20 |
-| Answer generation | ~70 (context arm + baseline) | $2 |
+| Answer generation | ~70 (context arm + baseline) | $0.10 |
 | Judge scoring | ~70 | $5 |
-| **Total** | | **~$7** |
+| **Total** | | **~$5.50** |
 
-These are the earlier measured figures (on `gpt-5.5` + `claude-sonnet-4-5`, ~$13)
-scaled by list price, not a new measurement. The defaults changed on 2026-10-13,
-so results from before are not comparable with older baselines; re-baseline — see
-[Default models](benchmarking-and-comparison.md#default-models).
+The estimate scales earlier measurements by the current models' list prices.
+Use the new defaults for both sides of a comparison.
+[Default models](benchmarking-and-comparison.md#default-models)
 
 Costs scale roughly linearly with question count. Token counts are recorded
 per answer in `answers/<product>.json`.

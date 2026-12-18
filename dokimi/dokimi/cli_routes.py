@@ -203,6 +203,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("eval", "judge", "agreement"), PAID),
     Leaf(("eval", "coverage"), FREE),
     Leaf(("eval", "graph"), PAID),
+    Leaf(("eval", "install"), PAID),
     Leaf(("eval", "headroom"), FREE),
     Leaf(("eval", "leak"), FREE),
     Leaf(("eval", "redteam"), PAID),
@@ -417,8 +418,7 @@ def _take_competitors(rest: list[str], i: int, eq: str, value: str, kept: list[s
     return i
 
 
-# The retired flags that the new leaf keeps and that take one value: the value is kept, and a second
-# plain token after it is refused by the caller.
+# Keep these one-value retired flags. The caller rejects a second plain token after the value.
 _RETIRED_VALUE_FLAGS = ("--keep-copies-under", "--max-tokens", "--max-usd", "--model", "--out", "--provider",
                         "--queries", "--queries-by-skill", "--repeats", "--seed")
 
@@ -610,6 +610,8 @@ def _joined_model(provider: str, model: str, *, replacement: bool) -> str:
     if not provider or (replacement and slash and prefix in _MODEL_PROVIDERS):
         return model
     if provider == "openai" and slash and prefix not in _MODEL_PROVIDERS and is_litellm_route(prefix):
+        # The bare LiteLLM route keeps the OpenAI adapter. Adding openai/
+        # would force an OpenAI-compatible endpoint instead of the named route.
         return model
     return f"{provider}/{model}"
 

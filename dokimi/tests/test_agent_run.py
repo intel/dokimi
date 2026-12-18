@@ -114,7 +114,12 @@ def test_codex_connection_error_is_inconclusive_and_never_scored(tmp_path, monke
     assert data["usage"][0]["pass_rate_ci95"] == [0, 1]
 
 
-def test_checker_runs_when_a_failed_model_answer_mentions_an_auth_error(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("errors", "stderr"), [
+    ([], ""),
+    (["API Error: 503 service unavailable"], ""),
+    ([], "Earlier retry was rate limited"),
+])
+def test_checker_runs_when_a_failed_model_answer_mentions_an_auth_error(tmp_path, monkeypatch, errors, stderr):
     monkeypatch.setenv("LITELLM_KEY", "test-route-credential")
 
     def execute(argv, **kwargs):
@@ -123,7 +128,8 @@ def test_checker_runs_when_a_failed_model_answer_mentions_an_auth_error(tmp_path
         if argv[0] == "claude":
             return _done(argv, {"type": "assistant", "message": {"model": "claude", "content": []}},
                          {"type": "result", "subtype": "error_max_turns", "is_error": True, "num_turns": 40,
-                          "result": "The server returns 401 Unauthorized because the token is stale."}, rc=1)
+                          "result": "The server returns 401 Unauthorized because the token is stale.",
+                          "errors": errors}, rc=1, stderr=stderr)
         return _done(argv, {"correct": False, "integrity": True, "no_hallucination": True, "process": PROCESS_POINTS})
 
     data = Run([_task(tmp_path / "tasks")], [Agent("claude-code", "m")], Route("litellm", None, None),
