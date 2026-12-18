@@ -204,6 +204,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("eval", "judge", "agreement"), PAID),
     Leaf(("eval", "coverage"), FREE),
     Leaf(("eval", "graph"), PAID),
+    Leaf(("eval", "install"), PAID),
     Leaf(("eval", "headroom"), FREE),
     Leaf(("eval", "leak"), FREE),
     Leaf(("eval", "redteam"), PAID),
@@ -398,8 +399,7 @@ def _take_value_flag(rest: list[str], i: int, name: str, eq: str, value: str,
 
 
 def _take_competitors(rest: list[str], i: int, eq: str, value: str, kept: list[str]) -> int:
-    """Take --competitors and the values that follow it (nargs="+"); a bare path was text. Returns the next index.
-
+    """Take --competitors values (nargs="+"). A bare path was text. Return the next index.
     The `=` form takes one value only; a plain token after it is refused by the caller, as argparse refused it.
     """
     if eq:
