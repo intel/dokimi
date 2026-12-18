@@ -100,6 +100,10 @@ def _after_uv_options(words: list[str]) -> list[str] | None:
     return words[i:]
 
 
+# Words that make a command print or list instead of run tests (pytest's ``-V`` is ``--version``, ``--co`` collects)
+_NO_TEST_FLAGS = frozenset({"-h", "--help", "-V", "--version", "--co", "--collect-only", "--collectonly"})
+
+
 def _runner(scan: Scan, command: str, directory: str) -> tuple[str, str] | None:
     if "\n" in command.strip():
         return None
@@ -109,7 +113,7 @@ def _runner(scan: Scan, command: str, directory: str) -> tuple[str, str] | None:
         return None
     if not words or not all(_WORD.fullmatch(word) for word in words):
         return None
-    if any(arg in {"-h", "--help", "--version"} for arg in words):
+    if any(arg in _NO_TEST_FLAGS for arg in words):
         return None
     uv_run = words[:2] == ["uv", "run"]
     if uv_run:

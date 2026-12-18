@@ -153,6 +153,7 @@ def test_a_one_line_pytest_command_is_the_pytest_runner(tmp_path, command):
     "uv run --directory x pytest", "uv run --project=x pytest", "uv run --script pytest", "uv run pip install pytest",
     "uv run", "pytest\nrm -rf x", "cd x && pytest", "pytest && echo done", "python2 -m pytest", "xpython -m pytest",
     "pytest $ARGS", "python -c pytest", "python tests.py pytest",
+    "pytest -V", "python -m pytest --co", "pytest --collect-only tests", "pytest --collectonly", "uv run pytest -V",
 ])
 def test_a_command_that_is_not_the_pytest_runner_declares_nothing(tmp_path, command):
     from dokimi.repos.environment import workflow_tests
