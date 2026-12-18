@@ -9,7 +9,8 @@ from typing import Any
 from dokimi.llm import ChatModel
 from dokimi.visibility import scenario_ids, source_identity
 
-_QUESTION_FIELDS = ('intent_id', 'realistic', 'grounded', 'valid_control')
+_INTENT_FIELDS = ('intent_id', 'realistic', 'grounded')
+_QUESTION_FIELDS = (*_INTENT_FIELDS, 'valid_control')
 _REVIEW_FIELDS = (*_QUESTION_FIELDS, 'measurable_usage')
 
 
@@ -56,6 +57,10 @@ def _summarize(rows: list[dict[str, Any]], intents: dict[str, Any], supported: s
     ]
     covered = supported.intersection(row['intent_id'] for row in passing)
     errors = len(rows) - len(reviewed)
+    matched = supported.intersection(
+        row['intent_id'] for row in reviewed
+        if row['realistic'] and row['grounded'] and not set(_INTENT_FIELDS).intersection(row.get('disagreements', []))
+    )
     weights = {key: intents[key].get('weight', 1) for key in supported}
     breakdown = {
         f'by_{field}': groups
@@ -77,6 +82,8 @@ def _summarize(rows: list[dict[str, Any]], intents: dict[str, Any], supported: s
         'unmapped': sum(row['intent_id'] is None for row in agreed),
         'covered_intents': sorted(covered), 'missing_intents': None if errors else sorted(supported - covered),
         'coverage': None if errors else len(covered) / len(supported),
+        'matched_intents': sorted(matched),
+        'intent_match_coverage': None if errors else len(matched) / len(supported),
         **breakdown,
         **disputes,
         'weighted_coverage': None if errors else sum(weights[key] for key in covered) / sum(weights.values()),

@@ -1,12 +1,10 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""The CLI route table: where each root and leaf is listed in ``dokimi --help``, whether it
-can spend money, and which old paths are tombstones.
+"""CLI routes, cost labels, and retired paths shown by ``dokimi data schema show cli_routes``.
 
-``dokimi.cli`` reads the table to build the sectioned help and the ``[free]``/``[paid]``
-labels, and ``dokimi data schema show cli_routes`` prints it. Help text stays with each
-command's parser; the table gives a one-line help only for a route whose parser has none.
+``dokimi.cli`` uses the table for sectioned help and ``[free]``/``[paid]`` labels.
+The route summary supplies help when the command's parser has none.
 
 A ``paid`` route can call a model or agent harness with some flags. A ``free`` route never does.
 A root is ``paid`` if any of its leaves is paid. The sections follow issue #94 §2.1.

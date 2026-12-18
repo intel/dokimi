@@ -67,6 +67,7 @@ FIELDS: dict[str, KindFields] = {
     "visibility_intents": KindFields(subject=("product",), counts=("intents",)),
     "visibility_query_families": KindFields(subject=("product",), counts=("families",)),
     "visibility_review": KindFields(subject=("product",), model=("model",), counts=("results",)),
+    "visibility_journey": KindFields(),
     "agent_run": KindFields(subject=("profile",), model=("sessions[].model",), time=("generated_at",),
                             counts=("sessions", "usage", "pilot_usage")),
     "eval_controls": KindFields(counts=("tasks",)),

@@ -37,6 +37,9 @@
       "type": "string",
       "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
     },
+    "split_by_family": {
+      "type": "boolean"
+    },
     "holdout_percent": {
       "type": "integer",
       "minimum": 1,
