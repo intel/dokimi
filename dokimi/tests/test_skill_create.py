@@ -231,7 +231,18 @@ def test_human_answer_with_unicode_separator_resumes_at_same_field(tmp_path, mon
 def test_resume_suggestion_keeps_special_characters_in_one_path(tmp_path, monkeypatch):
     directory = "owner's $test" if sys.platform == "win32" else 'owner "sample" $test'
     paused = _interview(tmp_path, monkeypatch, "", "--out-dir", directory)
-    argv = shlex.split(paused.stdout.split("Paused. Resume with ")[1])
+    suggestion = paused.stdout.split("Paused. Resume with ")[1].strip()
+    if sys.platform == "win32":
+        assert suggestion.endswith(r"'owner''s $test\brief.md'")
+        return
+    argv = shlex.split(suggestion)
     assert argv[:4] == ["dokimi", "skill", "create", "parcelbridge"]
     resumed = run_main([*argv[1:], "--json"], cwd=tmp_path)
     assert json.loads(resumed.stdout)["data"]["remaining"] == 10
+
+
+def test_powershell_literals_double_apostrophes(monkeypatch):
+    from dokimi.commands.skill_create import render_command
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert render_command(["dokimi", "--root", "owner's $test"]) == "dokimi --root 'owner''s $test'"

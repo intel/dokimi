@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -17,7 +16,7 @@ import yaml
 
 from dokimi import cli_output
 from dokimi.artifacts import stamp, validate_artifact
-from dokimi.commands.skill_create import QUESTIONS, _missing_fields, interview_lines
+from dokimi.commands.skill_create import QUESTIONS, _missing_fields, interview_lines, render_command
 from dokimi.commands.skill_init import validate_name
 from dokimi.files import InputError
 from dokimi.frontmatter import parse_frontmatter_strict
@@ -223,6 +222,6 @@ def cmd_skill_status(args: argparse.Namespace) -> None:
         print(f"- {blocker['message']}")
     print(progress.next_step)
     for argv in progress.commands:
-        print(shlex.join(argv))
+        print(render_command(argv))
     for key, path in artifacts.items():
         print(f"{key} — {path}")

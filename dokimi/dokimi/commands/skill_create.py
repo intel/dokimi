@@ -161,6 +161,13 @@ def cmd_skill_create(args: argparse.Namespace) -> None:
     _interview(args.name, path, previous, lines, missing)
 
 
+def render_command(argv: list[str]) -> str:
+    """Quote CLI suggestions for Windows PowerShell or a POSIX terminal."""
+    if sys.platform == "win32":
+        return " ".join("'" + word.replace("'", "''") + "'" if shlex.quote(word) != word else word for word in argv)
+    return shlex.join(argv)
+
+
 def _interview(name: str, path: Path, previous: str, lines: list[str], missing: dict[str, int]) -> None:
     print(f"Saving local notes to {path}. Use sanitized examples. Leave a line blank to pause.")
     for field, index in missing.items():
@@ -171,7 +178,7 @@ def _interview(name: str, path: Path, previous: str, lines: list[str], missing: 
         except (OSError, UnicodeError) as exc:
             raise InputError(f"Cannot read an interview answer. Resume from {path} or use --json. {exc}") from exc
         if not answer:
-            command = shlex.join(["dokimi", "skill", "create", name, "--resume-from", str(path)])
+            command = render_command(["dokimi", "skill", "create", name, "--resume-from", str(path)])
             print(f"Paused. Resume with {command}")
             return
         previous = _save(path, previous, lines, index, answer)
