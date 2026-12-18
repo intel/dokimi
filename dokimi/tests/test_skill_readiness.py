@@ -145,6 +145,21 @@ def test_skill_blockers_name_the_file_and_fix(workspace, capsys, text, message):
     assert any(line.startswith(f"{SKILL}:") and message in line for line in output.err.splitlines())
 
 
+@pytest.mark.parametrize("guidance", [
+    "Status labels\n---\n\nUse the status to decide when to retry.",
+    "<details open>\n<summary>Export format</summary>\n\nUse CSV.\n\n</details>",
+    "<!-- maintainers: keep in sync -->",
+    "<!--\nTBD: Internal note about this example.\n-->",
+    "Recognized status label:\n\nUnknown",
+])
+def test_skill_body_accepts_markdown_and_literal_labels(workspace, capsys, guidance):
+    root, _ = workspace
+    _write(root / SKILL, SKILL_TEXT + "\n" + guidance + "\n")
+    exit_code, output = _run(root, capsys)
+    assert exit_code == 0, output.err
+    assert output.err == ""
+
+
 @pytest.mark.parametrize(("text", "message"), [
     ("", "cannot read evals.json"),
     ("null", "nonempty evals list"),

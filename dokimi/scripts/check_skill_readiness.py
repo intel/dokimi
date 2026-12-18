@@ -41,6 +41,11 @@ _PLACEHOLDER = re.compile(
     r"(?:<[^<>\n]+>|\[fill in\]|YOUR[_ -][A-Z_ -]+|pending|unconfirmed|unknown|n/a|[-–—]+)",
     re.IGNORECASE,
 )
+_BODY_PLACEHOLDER = re.compile(
+    r"<(?:add|describe|explain|fill|insert|provide|replace|write)\s+[^<>]+>"
+    r"|<(?:TODO|TBD|TBA|FIXME)>|\[fill in\]|YOUR[_ -][A-Z_ -]+|pending|unconfirmed",
+    re.IGNORECASE,
+)
 _DRAFT_SKILL_LINES = {
     "Replace the draft description and every instruction below with owner-confirmed, source-backed guidance",
     "Describe the applicable tasks, supported versions, prerequisites, and conditions that require clarification.",
@@ -104,14 +109,17 @@ def _has_guidance(tokens: list[Token]) -> bool:
 
 def _draft_line(line: str) -> bool:
     plain = _plain(re.sub(r"^(?:[-+*]|[0-9]+[.)])\s+", "", line.strip()))
-    return bool(_DRAFT.search(plain) or _PLACEHOLDER.fullmatch(plain)
+    return bool(_DRAFT.search(plain) or _BODY_PLACEHOLDER.fullmatch(plain)
                 or any(plain.startswith(draft) for draft in _DRAFT_SKILL_LINES))
 
 
 def _draft_body_lines(body: str, tokens: list[Token]) -> Iterator[int]:
     literal_lines = {
         index
-        for token in tokens if token.type in {"fence", "code_block", "hr"} and token.map is not None
+        for token in tokens
+        if token.map is not None
+        and (token.type in {"fence", "code_block", "hr"}
+             or (token.type == "html_block" and token.content.lstrip().startswith("<!--")))
         for index in range(*token.map)
     }
     for index, line in enumerate(body.splitlines()):
