@@ -491,16 +491,16 @@ def test_one_task_has_an_interval_open_at_both_ends(tmp_path):
     assert "+1.000 [-inf, +inf]" in text and "+20.000 [-inf, +inf]" in text and "[+1.000, +1.000]" not in text
 
 
-def test_every_measure_gets_the_inverted_sign_flip_interval(tmp_path):
+def test_turns_get_the_inverted_sign_flip_interval_and_a_pass_fail_gate_tangos(tmp_path):
     # seven tasks, one turn count far down: a t interval would be wide and a bootstrap narrow; these are the
-    # shifts the sign-flip test (p 2/64 at 0) does not reject, for the gate share and the turns alike
+    # shifts the sign-flip test (p 2/64 at 0) does not reject. The gate's 0/1 values take Tango's interval (#2045).
     b = tmp_path / "b1"
     for i, extra in enumerate((10, 12, 11, 9, 13, 10, -2)):
         _cell(b, f"fix_{i}", "guidance:none", 1, success=i == 6, turns=10)
         _cell(b, f"fix_{i}", "guidance:raw", 1, success=True, turns=10 + extra)
     s = compare([b], "guidance:none")
     assert _row(s, "turns")["delta"] == {"mean": 9.0, "lo": 4.0, "hi": 12.0, "method": "sign_flip_inversion"}
-    assert _row(s, "gate")["delta"] == {"mean": 0.8571, "lo": 0.5, "hi": 1.0, "method": "sign_flip_inversion"}
+    assert _row(s, "gate")["delta"] == {"mean": 0.8571, "lo": 0.1113, "hi": 0.9925, "method": "tango_score"}
 
 
 def test_two_selectors_of_the_same_cells_are_refused(tmp_path):

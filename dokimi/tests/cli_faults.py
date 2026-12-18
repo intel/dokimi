@@ -97,6 +97,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("arms matrix-run", "--name"),
     ("repo run", "--timeout"),
     ("repo run", "--max-usd-per-cell"),
+    ("repo hits judge", "--max-usd"),  # its help names _eval/hits_judge.json
     ("repo run", "--arm"),
     ("repo compare", "--metric"),
     ("repo reach", "--scenarios"),
@@ -253,6 +254,7 @@ GOOD_CONTENT.update({
     ("content novelty view", "--novelty"): _NOVELTY,
     ("content novelty view", "--atoms"): _ATOMS,
     ("content novelty ground", "--atoms"): _ATOMS,
+    ("content shorten", "--atoms"): '{"atoms": []}',  # an atoms file without `atoms` is refused (#2038)
     ("benchmark run", "--questions-from"): _QUESTIONS,
     ("evaluate", "--questions"): _QUESTIONS,
     ("eval questions analyze", "--questions"): _QUESTIONS,
