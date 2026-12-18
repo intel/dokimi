@@ -119,6 +119,8 @@ morning, `release-pr.yml` opens the release PR from the branch `release/next`:
    signs the files, attaches them with their provenance and uploads them to
    PyPI once the `pypi` environment is approved. Runs that release main's
    version wait for each other, so two pushes before the tag release it once.
+5. After the new version is visible on PyPI, update the release version and
+   PyPI link on the [documentation home page](README.md).
 
 There is only ever one release PR. A PR on `release/next`, titled `release: ...`
 or labelled `release` counts, whoever opened it: while one is open no other is

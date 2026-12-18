@@ -20,6 +20,7 @@ watch:
 
 theme:
   name: material
+  custom_dir: scripts/docs/overrides
   features:
     - navigation.sections
     - navigation.top
@@ -104,6 +105,7 @@ nav:
       - system-requirements.md
       - troubleshooting.md
       - FAQ: faq.md
+      - release-notes.md
       - Create a product skill: start/create-skill.md
       - Skill authors and reviewers: start/skills.md
       - Repository maintainers: start/repositories.md

@@ -11,6 +11,7 @@ import os
 import sys
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 from dokimi.artifacts import ArtifactValidationError
 from dokimi.atomic_write import write_bytes_in_place_or_atomic
@@ -32,6 +33,33 @@ def protect_inputs(out: Path, inputs: Iterable[Path], label: str) -> None:
                     pass
             if same:
                 raise InputError(f"--out would overwrite or remove {label} input {source} via {target}")
+
+
+def task_run_cost(output: dict, *, command_template: str | None) -> dict[str, Any]:
+    """Sum known spend and count model-backed cells that reached their solver."""
+    from dokimi import cli_output
+    from dokimi.harnesses.registry import is_model_free
+
+    per_harness = output["summary"]["per_harness"]
+    model_harnesses = {name for name in per_harness if command_template or not is_model_free(name)}
+    calls = sum(
+        1 for row in output["results"]
+        if row["harness"] in model_harnesses and (
+            command_template or not _refused_before_solve(row.get("metrics", {}))
+        )
+    )
+    if not calls:
+        return cli_output.cost_of()
+
+    costs = [row.get("cost", {}) for name, row in per_harness.items() if name in model_harnesses]
+    spent = sum(cost.get("known_subtotal_usd", cost.get("total_cost_usd")) or 0.0 for cost in costs)
+    priced = sum(cost.get("cost_known_n", 0) for cost in costs) == calls
+    return cli_output.cost_of(spent_usd=spent, calls=calls, priced=priced)
+
+
+def _refused_before_solve(metrics: dict) -> bool:
+    """Use explicit Docker phase evidence, retaining the legacy unresolved-env marker."""
+    return metrics.get("solver_started") is False or bool(metrics.get("unresolved_env"))
 
 
 @contextlib.contextmanager

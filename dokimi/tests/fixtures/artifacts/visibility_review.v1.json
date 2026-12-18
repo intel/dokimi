@@ -1,0 +1,35 @@
+{
+  "schema_version": "visibility_review.v1",
+  "product": "Demo",
+  "snapshot": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "context": "docs",
+  "reference": "Independently authored",
+  "reference_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "model": "reviewer",
+  "provider": "openai",
+  "results": [
+    {
+      "scenario_id": "cluster",
+      "intent_id": "cluster",
+      "realistic": true,
+      "grounded": true,
+      "valid_control": true,
+      "measurable_usage": true,
+      "reason": "Evidence shows CPU support."
+    }
+  ],
+  "summary": {
+    "reviewed": 1,
+    "errors": 0,
+    "question_pass": 1,
+    "usage_draft_pass": 1,
+    "unsupported_matches": 0,
+    "unmapped": 0,
+    "covered_intents": [
+      "cluster"
+    ],
+    "missing_intents": [],
+    "coverage": 1,
+    "weighted_coverage": 1
+  }
+}
