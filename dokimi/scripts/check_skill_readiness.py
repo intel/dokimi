@@ -43,12 +43,18 @@ _PLACEHOLDER = re.compile(
     re.IGNORECASE,
 )
 _BODY_PLACEHOLDER = re.compile(r"\[fill in\]|YOUR[_ -][A-Z_ -]+|pending|unconfirmed", re.IGNORECASE)
-_ANGLE_TEXT = re.compile(r"<([^\W\d_][\w-]*)(?:\s[^<>]*)?/?>")
+_ANGLE_TEXT = re.compile(r"<([^\W\d_][\w-]*)(?:\s([^<>]*?))?(/?)>")
+_CLOSING_TAG = re.compile(r"</([a-zA-Z][\w-]*)\s*>")
 # CommonMark's block list omits phrasing elements and tags with separate block rules.
 _HTML_TAGS = frozenset(block_names) | frozenset(
     "a abbr area audio b bdi bdo br button canvas cite code data datalist del dfn em embed i img input ins kbd label "
     "map mark math meter noscript object output picture pre progress q rp rt ruby s samp script select slot small "
     "source span strong style sub sup svg template textarea time u var video wbr".split()
+)
+_BARE_HTML_ATTRIBUTES = frozenset(
+    "allowfullscreen async autofocus autoplay capture checked controls crossorigin default defer disabled download "
+    "formnovalidate hidden inert ismap itemscope loop multiple muted nomodule novalidate open playsinline popover "
+    "readonly required reversed selected".split()
 )
 _DRAFT_SKILL_LINES = {
     "Replace the draft description and every instruction below with owner-confirmed, source-backed guidance",
@@ -111,22 +117,32 @@ def _has_guidance(tokens: list[Token]) -> bool:
     return False
 
 
-def _draft_line(line: str) -> bool:
-    plain = _plain(re.sub(r"^(?:[-+*]|[0-9]+[.)])\s+", "", line.strip()))
+def _draft_line(line: str, closing_tags: set[str]) -> bool:
+    content = re.sub(r"^(?:[-+*]|[0-9]+[.)])\s+", "", line.strip())
+    plain = _plain(content.removeprefix("<!--").removesuffix("-->"))
     angle = _ANGLE_TEXT.fullmatch(plain)
-    scaffold = angle and angle[1].casefold() not in _HTML_TAGS and "-" not in angle[1]
+    if angle:
+        tag = angle[1].casefold()
+        attributes = (angle[2] or "").casefold()
+        html_attributes = "=" in attributes or all(
+            name in _BARE_HTML_ATTRIBUTES or name.startswith("data-") for name in attributes.split()
+        )
+        if tag in _HTML_TAGS:
+            return not html_attributes
+        return not ("-" in tag and (angle[3] or tag in closing_tags))
     return bool(_DRAFT.search(plain) or _BODY_PLACEHOLDER.fullmatch(plain)
-                or scaffold or any(plain.startswith(draft) for draft in _DRAFT_SKILL_LINES))
+                or any(plain.startswith(draft) for draft in _DRAFT_SKILL_LINES))
 
 
 def _draft_body_lines(body: str, tokens: list[Token]) -> Iterator[int]:
+    closing_tags = {tag.casefold() for tag in _CLOSING_TAG.findall(body)}
     literal_lines = {
         index
         for token in tokens if token.type in {"fence", "code_block", "hr"} and token.map is not None
         for index in range(*token.map)
     }
     for index, line in enumerate(body.splitlines()):
-        if index not in literal_lines and _draft_line(line):
+        if index not in literal_lines and _draft_line(line, closing_tags):
             yield index
 
 

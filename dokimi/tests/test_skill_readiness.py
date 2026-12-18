@@ -134,6 +134,9 @@ def test_skill_argument_is_a_skill_directory_name(tmp_path, capsys, name):
     (SKILL_TEXT + "\n- TBD: explain recovery.", "replace the draft text"),
     (SKILL_TEXT + "\n<Write the verified steps here>", "replace the draft text"),
     (SKILL_TEXT + "\n<recovery steps>", "replace the draft text"),
+    (SKILL_TEXT + "\n<recovery-steps>", "replace the draft text"),
+    (SKILL_TEXT + "\n<source path>", "replace the draft text"),
+    (SKILL_TEXT + "\n<!-- TBD: document recovery steps. -->", "replace the draft text"),
     (SKILL_TEXT + "\n<!--\nTBD: document recovery steps.\n-->", "replace the draft text"),
     (SKILL_TEXT + "\n- _Pending_", "replace the draft text"),
     (SKILL_TEXT + "\n[fill in]", "replace the draft text"),
@@ -153,6 +156,7 @@ def test_skill_blockers_name_the_file_and_fix(workspace, capsys, text, message):
     "<!-- maintainers: keep in sync -->",
     "<!--\nKeep this example in sync with the source.\n-->",
     "<span hidden>\n</span>\n\n<widget-status open>\n</widget-status>",
+    '<source src="reference.csv">',
     "Recognized status label:\n\nUnknown",
 ])
 def test_skill_body_accepts_markdown_and_literal_labels(workspace, capsys, guidance):
