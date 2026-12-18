@@ -114,6 +114,9 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("eval judge wording", "--product"),
     ("eval score pairwise", "--product"),
     ("eval score pairwise", "--baseline-arm"),
+    ("eval score pairwise", "--name"),
+    ("eval score checklist", "--name"),
+    ("eval score reference", "--name"),
     ("report opportunities", "--repository"),
     ("eval import", "--task"),
     ("catalog novelty", "--model"),
@@ -855,6 +858,7 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
             patch.setenv("PATH", str(tools))
             patch.setenv("HOME", str(home))
             patch.setenv("USERPROFILE", str(home))
+            patch.setenv("DOKIMI_RUNS_DIR", str(root / "results"))
             patch.chdir(root)
             patch.setattr(sys, "argv", ["dokimi", *argv])
             patch.setattr(cli, "build_parser", _parser)  # a parse writes only _json_argv, set before it is read
