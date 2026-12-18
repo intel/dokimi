@@ -41,8 +41,9 @@ repos:
       - id: check-added-large-files
         # Every file, not only newly added ones (500 KB limit), so CI checks too.
         args: [--enforce-all]
-        # The CLI snapshot is generated and pinned by its own test; it grows with each leaf.
-        exclude: ^dokimi/docs/reference/cli-interface\.json$
+        # The CLI snapshot is generated and pinned by its own test; it grows with each leaf. The changelog
+        # grows with each release and keeps every entry (docs/releasing.md).
+        exclude: ^dokimi/(docs/reference/cli-interface\.json|CHANGELOG\.md)$
 
   - repo: https://github.com/zizmorcore/zizmor-pre-commit
     rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8  # frozen: v1.33.1

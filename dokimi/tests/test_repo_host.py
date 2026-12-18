@@ -21,7 +21,7 @@ from types import SimpleNamespace
 import pytest
 
 from dokimi import process
-from dokimi.repos.container import ContainerResult, ContainerSpec, DockerRunner
+from dokimi.repos.container import ContainerResult, DockerRunner
 from dokimi.repos.grading import EvalContext
 from dokimi.repos.host import (
     PROBE,
@@ -37,35 +37,12 @@ from dokimi.repos.manifest import parse_manifest
 from dokimi.repos.report import format_report, load_cells, load_unsupported, summarize
 from dokimi.repos.runner import UNSUPPORTED_FILE, _mark_unsupported, run_batch
 from dokimi.repos.workspace import PrepError, Task, prepare_workspace
-from repo_eval_fixture import MANIFEST, FakeRunner, cli_parser, fake_harness, git, make_repo, write
-
-INTEL_CPUINFO = ("processor\t: 0\nvendor_id\t: GenuineIntel\nmodel name\t: Intel(R) Xeon(R) Platinum 8480+\n"
-                 "flags\t\t: fpu sse2 avx2 avx512f\n")
-AMD_CPUINFO = "processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: AMD EPYC 7763\nflags\t\t: fpu sse2 avx2\n"
-RACE = {"family": "fix", "grader": "calc", "gate": ["tests_pass"], "setup_patch": "setup.patch",
-        "prompt": "add() races; fix it.", "host": {"min_cpus": 4, "cpu_vendors": ["GenuineIntel"]}}
-
-
-def _probe_out(affinity=8, cpuinfo=INTEL_CPUINFO, cpu_max="max 100000\n"):
-    return {"affinity": affinity, "cpu_max": cpu_max, "cfs_quota_us": None, "cfs_period_us": None,
-            "cpuinfo": cpuinfo}
-
-
-class HostRunner(FakeRunner):
-    """:class:`FakeRunner` whose host-probe container prints ``probe`` (or fails when it is ``None``)."""
-
-    def __init__(self, probe):
-        super().__init__()
-        self.probe = probe
-        self.probes: list[ContainerSpec] = []
-
-    def run(self, spec, *, stdout, stderr, timeout_s):
-        if spec.argv[:3] == ["python3", "-c", PROBE]:
-            self.probes.append(spec)
-            stdout.write_text("" if self.probe is None else json.dumps(self.probe) + "\n")
-            stderr.write_text("python3: not found\n" if self.probe is None else "")
-            return ContainerResult(returncode=0 if self.probe is not None else 127, timed_out=False, wall_s=0.0)
-        return super().run(spec, stdout=stdout, stderr=stderr, timeout_s=timeout_s)
+from repo_eval_fixture import MANIFEST, FakeRunner, git, make_repo, write
+from repo_host_fakes import AMD_CPUINFO, INTEL_CPUINFO, RACE, HostRunner
+from repo_host_fakes import host_cli as _cli
+from repo_host_fakes import probe_out as _probe_out
+from repo_host_fakes import race_repo as _repo
+from repo_host_fakes import run_repo as _run
 
 
 def _task(host) -> Task:
@@ -170,18 +147,6 @@ def test_unmet_names_every_shortfall_and_what_the_container_saw():
 # ------------------------------------------------------------------ tasks check, run, report
 
 
-def _repo(tmp_path, host=None):
-    task = dict(RACE, host=host) if host is not None else RACE
-    root, _ = make_repo(tmp_path, {"fix_race": task})
-    return root
-
-
-def _cli(argv, monkeypatch, runner):
-    monkeypatch.setattr("dokimi.repos.container.DockerRunner", lambda *a, **k: runner)
-    args = cli_parser().parse_args(argv)
-    args.func(args)
-
-
 def _check(root, out, runner, monkeypatch, *extra):
     _cli(["eval", "check", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml", "--out-dir", str(out),
           "--cache-root", str(out / "caches"), *extra], monkeypatch, runner)
@@ -283,15 +248,6 @@ def test_allow_unsupported_still_fails_broken_and_egress_tasks(tmp_path, monkeyp
         assert res[task]["verdict"] == "broken"
     else:
         assert res[task]["verdict"] == "unsupported" and res[task]["unsupported_by"] == "egress"
-
-
-def _run(root, out, runner, monkeypatch, *extra):
-    exe, profile = fake_harness(out.parent)
-    monkeypatch.setenv("FAKE_ACTION", "fix")
-    _cli(["repo", "run", f"{root}@HEAD", "--manifest", ".agent-eval/repo-eval.yaml", "--harness", str(profile),
-          "--bin", str(exe), "--model", "m-1", "--name", "b1", "--out", str(out), "--cache-root",
-          str(out / "caches"), "--agent-network", "host", "--arm", "guidance:raw", "--reps", "2", *extra],
-         monkeypatch, runner)
 
 
 @pytest.fixture(scope="module")
@@ -731,9 +687,9 @@ def test_run_exits_1_when_the_probe_failed_and_still_runs_unconstrained_tasks(tm
     logged = capsys.readouterr()
     assert "2 ran, 0 already done, 0 crashed" in logged.out
     assert "the host probe failed, so these tasks have cells that were not run: fix_race" in logged.err
-    # A probe failure says nothing about the cells: no marker, so report counts them missing, not unsupported.
+    # A probe failure says nothing about the cells: report counts them probe failed, not unsupported (#687).
     assert summarize(out / "b1")["unsupported"] == []
-    assert len(summarize(out / "b1")["missing"]) == 2
+    assert len(summarize(out / "b1")["probe_failed"]) == 2
 
 
 def test_a_complete_batch_rerun_on_a_failed_probe_exits_0(finished, monkeypatch, capsys):

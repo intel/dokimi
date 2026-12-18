@@ -114,6 +114,17 @@ CI additionally holds a PR to:
   `unclear:` or `bug:` and says what the code does. The baseline only shrinks: a row whose
   site is gone fails the check, which names the row to delete, and `BASELINE_ROWS` in the
   script is lowered with it (#1620).
+- **A count read from a parsed harness or CLI result is a finite number of 0 or more.** The
+  `Count reads` step (`python scripts/check_count_reads.py`, also in `make ci-local`) fails
+  an `int(x)` of a value that is not a literal, a `len(...)` or a regular-expression group,
+  in `dokimi/harnesses/` and `dokimi/llm_cli.py`, past the per-file counts of
+  `scripts/count_reads_baseline.json`, and names the file and line. `json.loads` accepts
+  `NaN` and `Infinity`, so `int()` raises `ValueError` or `OverflowError` out of the reader,
+  and it takes `True` and a negative as a count (#1978, #1980, #2006). Read the
+  count with `harnesses/claude_json._count`, which keeps a finite number of 0 or more (a
+  fraction is truncated) and returns `None` for anything else. The
+  baseline only shrinks (`--update` lowers it); a value that is not read from a document
+  ends its line with `# count-ok: <reason>`.
 - **Three Markdown readers agree with markdown-it-py on code, headings and comments.**
   `tests/test_markdown_reference.py` compares `novelty.spans.segment`,
   `repos.l0.markdown.split` and `novelty.routing.headings_as_queries` with the block tokens
@@ -251,7 +262,7 @@ that operator's mutants on the line are then listed as waived with the reason. A
 with no operator, an unknown one or no reason waives nothing and is listed. The job is warn-only until the repository variable `MUTATION_GATE` is
 set: `scoped` fails it on an unwaived survivor under a path of `scripts/mutation_gate_paths.txt` (the modules that decide a number, a verdict or an exit code;
 a change to that list is reviewed) and reports one elsewhere as a warning; `true` fails it on an unwaived survivor anywhere; any other value is warned
-about in the job's log and gates nothing. A person sets the variable, after the team agrees to the trial of four weeks (X065 in the research register).
+about in the job's log and gates nothing. A person sets the variable, after the team agrees to the trial of four weeks (X069 in the research register).
 When the job fails, the survivors marked `yes` in the Gated column of its summary (or the `::error` lines) are the cause: add an assertion that kills the mutant, or,
 when the change cannot alter behaviour, a `# mutation-ok[<operator>]: <reason>` with the survivor's operator and a reason, not a bare `mutation-ok`, which waives nothing.
 An `inconclusive` survivor fails nothing. It ships off: replayed on

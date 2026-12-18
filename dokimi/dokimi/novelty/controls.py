@@ -10,12 +10,16 @@ interval when the paraphrases of one atom are not independent (an atom-clustered
 
 from __future__ import annotations
 
+import math
+
 from dokimi.eval.proportion_ci import clopper_pearson, student_t_ppf
 
 # A second no-artifact answer of the same probe, sampled as a new draw. Its flips against
 # the baseline are what ``added`` and ``degraded`` would be if the artifact did nothing.
 REPEAT_ARM = "no_artifact_repeat"
 PLACEBO_ARM = "placebo"
+# Level of the sign test behind ``degraded_within_noise`` (#2044).
+DEGRADED_ALPHA = 0.05
 
 
 def _key(run) -> tuple[str, str, str]:
@@ -141,18 +145,37 @@ def _common_flips(runs, *, baseline_arm: str, with_arm: str, scoring: str) -> di
     keys = [k for k in with_runs if k in baseline and k in repeat]
     if not keys:
         return None
-    added = degraded = floor_added = floor_degraded = 0
+    # mutation-ok[bump-int]: only added - floor_added is read, so a common start cancels
+    added = floor_added = 0
+    net: dict[str, int] = {}
     for key in keys:
         before = baseline[key].correct(scoring)
         after = with_runs[key].correct(scoring)
         again = repeat[key].correct(scoring)
         added += after and not before
-        degraded += before and not after
         floor_added += again and not before
-        floor_degraded += before and not again
+        net[key[0]] = net.get(key[0], 0) + (before and not after and again) - (before and after and not again)
     n = len(keys)
-    return {"added": added / n, "degraded": degraded / n,
-            "floor_added": floor_added / n, "floor_degraded": floor_degraded / n}
+    return {"added": added / n, "floor_added": floor_added / n,
+            "degraded_only_with": sum(v > 0 for v in net.values()),
+            "degraded_only_repeat": sum(v < 0 for v in net.values())}
+
+
+def _degraded_within_noise(only_with: int, only_repeat: int) -> bool | None:
+    """``False`` only when the atoms whose probes degrade more with the artifact than in the repeat
+    draw outnumber those where the repeat degrades more, by an exact one-sided sign test below
+    :data:`DEGRADED_ALPHA`; ``None`` when so few atoms have a sign that even all of them on the
+    artifact's side could not reach that level (fewer than 5). An atom's wordings fail together,
+    so the atom, not the probe, is one sign; with no artifact effect the two counts are
+    exchangeable, so the one-sided tail is the share of ``Binomial(n, 1/2)`` at or below
+    ``only_repeat``."""
+    n = only_with + only_repeat
+    # mutation-ok[shift-boundary]: 0.5 ** n is 1/2**n, never exactly 0.05
+    if 0.5 ** n >= DEGRADED_ALPHA:
+        return None
+    tail = sum(math.comb(n, i) for i in range(only_repeat + 1)) / 2 ** n
+    # mutation-ok[shift-boundary]: tail is k / 2**n, never exactly 0.05
+    return not tail < DEGRADED_ALPHA
 
 
 def control_fields(runs, *, baseline_arm: str, with_arm: str, scoring: str) -> dict:
@@ -161,6 +184,7 @@ def control_fields(runs, *, baseline_arm: str, with_arm: str, scoring: str) -> d
 
     ``added_net_of_noise`` and ``degraded_within_noise`` are omitted when no probe was
     answered in all three arms: a pass for a degradation nobody measured is worse than none.
+    ``degraded_within_noise`` is ``None`` when fewer than 5 atoms have a sign.
     """
     fields: dict = {}
     gated = placebo_gated(runs, baseline_arm=baseline_arm, with_arm=with_arm, scoring=scoring)
@@ -173,7 +197,8 @@ def control_fields(runs, *, baseline_arm: str, with_arm: str, scoring: str) -> d
                                scoring=scoring)
         if common is not None:
             fields["added_net_of_noise"] = round(common["added"] - common["floor_added"], 4)
-            fields["degraded_within_noise"] = common["degraded"] <= common["floor_degraded"]
+            fields["degraded_within_noise"] = _degraded_within_noise(
+                common["degraded_only_with"], common["degraded_only_repeat"])
     return fields
 
 
