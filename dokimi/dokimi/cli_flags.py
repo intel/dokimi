@@ -565,7 +565,7 @@ MODEL_MOVED_LEAVES: tuple[tuple[str, ...], ...] = (
     ("eval", "score", "panel"), ("eval", "triggers", "generate"), ("evaluate",),
     ("content", "novelty", "analyze"), ("content", "novelty", "atoms"), ("content", "novelty", "probe"),
     ("skill", "propose"), ("skill", "routing"), ("content", "shorten"), ("skill", "sensitivity"),
-    ("subjects", "run"), ("tools", "preference"),
+    ("subjects", "run"), ("tools", "preference"), ("memory", "dream"), ("memory", "recall"),
 )
 
 
@@ -647,6 +647,7 @@ FLAG_MOVES: tuple[FlagMove, ...] = (
         ("answers", "generate"), ("benchmark", "run"), ("benchmark", "preflight"), ("benchmark", "batch"),
     )),
     FlagMove("--max-tokens", "--max-output-tokens", leaves=(
+        ("memory", "dream"),
         ("arms", "run"), ("arms", "matrix-run"), ("subjects", "run"), ("tools", "preference"),
         ("content", "novelty", "analyze"), ("content", "novelty", "atoms"),
         ("content", "novelty", "probe"), ("skill", "propose"), ("content", "shorten"),

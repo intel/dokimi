@@ -147,12 +147,13 @@ def _snapshot_parser(mem_sub, name: str, command: Callable[[argparse.Namespace],
 
 
 def register(sub, positive_int) -> None:
-    """Add the `memory` group: check an agent's memory store. No LLM call."""
-    mem_p = sub.add_parser("memory", help="An agent's memory store (Claude Code auto memory) as a subject. No LLM call.")
+    """Add the `memory` group for an agent's memory store."""
+    mem_p = sub.add_parser("memory", help="An agent's memory store (Claude Code auto memory) as a subject.")
     mem_sub = mem_p.add_subparsers(dest="memory_cmd", required=True)
-    from dokimi.commands import memory_observations
+    from dokimi.commands import memory_dream, memory_observations
 
     memory_observations.register(mem_sub)
+    memory_dream.register(mem_sub)
     lint_p = mem_sub.add_parser(
         "lint",
         help="Deterministic checks of a memory directory: index dead links, orphans and load limit, "
