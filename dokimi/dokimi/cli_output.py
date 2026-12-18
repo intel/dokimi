@@ -102,7 +102,13 @@ def cost_from_spend(spend: Spend, *, cap_usd: float | None = None) -> dict[str, 
 
 
 def agent_session_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Add metered agent-session spend and count the calls that the available evidence supports."""
+    """Report agent-session spend rounded to six decimal places."""
+    total = sum_agent_session_cost(rows)
+    return {**total, "spent_usd": round(total["spent_usd"], 6)}
+
+
+def sum_agent_session_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Add agent-session spend without rounding and count calls the evidence supports."""
     calls = priced_calls = 0
     spent = 0.0
     for row in rows:
@@ -122,7 +128,9 @@ def agent_session_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
         if math.isfinite(total):
             spent = total
             priced_calls += count
-    return {"spent_usd": round(spent, 6), "calls": calls, "priced": priced_calls == calls if calls else None}
+    if any(row.get("agent_timeout") is True and row.get("cost_usd") is None for row in rows):
+        return {"spent_usd": spent, "calls": calls, "priced": False}  # a killed session's bill is unknown
+    return {"spent_usd": spent, "calls": calls, "priced": priced_calls == calls if calls else None}
 
 
 def emit_estimate(kind: str, data: Any, *, cap_usd: float | None,

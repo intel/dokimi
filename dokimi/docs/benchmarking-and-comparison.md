@@ -1031,9 +1031,9 @@ An artifact of a registered run kind carries the run's envelope right after its
   fixture) makes its own id unless `DOKIMI_RUN_ID` is set; that script passes it through.
 - A file saved again records the process that saved it, and so does an artifact built from a
   loaded one (`repo reach --from`).
-- The `--name` flag of `eval score pointwise` and `report eval` names the
-  output directory only; the envelope's `run_id` is the process's. That of `answers generate` names its
-  [run directory](run-directories.md), and `run.json` records it as the run's `name`. The `run_id` of each
+- The `--name` flag of `report eval` names the
+  output directory only; the envelope's `run_id` is the process's. That of `answers generate` and the
+  `eval score` leaves names its [run directory](run-directories.md), and `run.json` records it as the run's `name`. The `run_id` of each
   `effective_instructions` receipt is that receipt's own, not the envelope.
 - The input kinds carry no envelope: `questions`, `repo_ledger` and
   `need_graph` are what a run is given, and `cli_routes` describes the CLI. A question set is

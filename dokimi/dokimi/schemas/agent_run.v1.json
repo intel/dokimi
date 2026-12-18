@@ -22,6 +22,17 @@
       "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."
     },
     "generated_at": {"type": "string"},
+    "partial": {
+      "type": "object",
+      "required": ["reason", "message"],
+      "description": "Present only when --max-usd or --max-calls (or a finished session with no known cost under --max-usd) stopped `agent run`: the finished sessions are kept, the cells not run are not rows, and usage and helpers are left out because a part of the cells is no measurement. Readers of a finished run refuse it. reason: spend_cap, call_cap or no_price.",
+      "properties": {
+        "reason": {"enum": ["spend_cap", "call_cap", "no_price"]},
+        "message": {"type": "string"},
+        "sessions_done": {"type": "integer", "minimum": 0},
+        "sessions_planned": {"type": "integer", "minimum": 0}
+      }
+    },
     "observed_at": {"type": "string", "format": "date-time"},
     "mode": {"enum": ["host", "docker", "harbor", "replay"]},
     "profile": {"type": "string"},

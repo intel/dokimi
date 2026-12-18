@@ -72,9 +72,9 @@ def _stub_judge_commands(monkeypatch):
     monkeypatch.setattr(judge_reliability, "_require_arms", lambda *a, **k: None)
     monkeypatch.setattr(judge_reliability, "_check_judge_temperature", lambda *a, **k: None)
     monkeypatch.setattr(judge_reliability, "pairwise_judge", lambda args: (None, "label"))
-    monkeypatch.setattr(pairwise, "pairwise_jobs", lambda *a, **k: None)
+    monkeypatch.setattr(pairwise, "pairwise_jobs", lambda *a, **k: [()])  # one comparison to make
     monkeypatch.setattr(pairwise, "run_arm_pairwise", lambda *a, **k: _Report())
-    monkeypatch.setattr(checklist, "checklist_jobs", lambda *a, **k: None)
+    monkeypatch.setattr(checklist, "checklist_jobs", lambda *a, **k: [()])  # one answer to check
     monkeypatch.setattr(checklist, "run_checklist", lambda *a, **k: _Report())
     monkeypatch.setattr(judge, "Judge", lambda **kw: types.SimpleNamespace(llm=None))
     monkeypatch.setattr(judge_validity, "build_validity_pairs", lambda *a, **k: types.SimpleNamespace(pairs=[]))

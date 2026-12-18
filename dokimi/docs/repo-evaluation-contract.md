@@ -1351,7 +1351,9 @@ change; its tests are hidden and run after the agent finishes); `--prompt-file` 
 instruction, not the PR's text. From the description the command removes, counting each kind
 in `prompt_dropped`:
 
-- `code_blocks`: a fenced block whose info string is `diff` or `patch`, that holds a diff line
+- `code_blocks`: a fenced block, as CommonMark reads it (in a block quote, a list item, an HTML block such as `<details>`, or an
+  admonition or content tab body too),
+  whose info string is `diff` or `patch`, that holds a diff line
   (`diff --git`, `@@ -`, `+++ `, `--- a/`), or half or more of whose lines of 4 or more
   characters are lines the PR's diff adds or removes;
 - `links`: a link or URL to `/commit/`, `/commits/`, `/compare/`, a `.diff` or `.patch`, or
@@ -2971,17 +2973,25 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   inside the blocks is data and not instructions, and gives the label rules
   after the blocks. It writes `<cell>/hits_judged.json` (`repo_hits_judged.v1`): the
   judge, each pair's `thread`, `finding`, `comment` and `message` (the
-  match's cuts of the two texts), `label` and `reason`, the counts of
+  match's cuts of the two texts), `label`, `reason` and `prompt_sha256`
+  (the hash of the pair's prompt, absent when its text was not found), the counts of
   `same point`, `related`, `unrelated` and `unjudged`, `n_threads` (from
   `grade.json` `metrics`), the grader's `recall`, and `recall_judged`. A cell
   whose answer had no findings JSON is written with no pair and its
   `recall_judged` is the grader's `recall` (0), so it counts in its arm's
   means. A rerun
-  rewrites it. Before its first call, a run that judges (not `--dry-run`)
+  rewrites it, and takes the label of each pair that an earlier run of the same
+  judge on the batch labelled, when the pair's prompt still has its
+  `prompt_sha256`, instead of a new call (`reused`, under `data`; a pair left
+  unjudged, or whose full text changed since, is asked again); the labels of a
+  cell whose file is not written yet are kept in `<batch>/_eval/hits_judge.json`
+  after each paid call, as are another judge's labels of a cell before its
+  file is replaced, so that judge run again takes them back. Before its first call, a run that judges (not `--dry-run`)
   removes the `hits_judged.json` an earlier run left in every other finished
   cell of the batch, one regraded since into a grader failure, a grade
   without `matches` that is not a parse error, or another grader, and a line names those cells
-  (`--json`, under `data`: `stale_removed`). The command prints, per (arm, model), the cells written, their
+  (`--json`, under `data`: `stale_removed`); their labels are kept in `hits_judge.json` for the judge that
+  wrote them, so a cell graded back with the same texts is not paid for again. The command prints, per (arm, model), the cells written, their
   pairs and label counts, the mean `recall` of those cells and the mean
   `recall_judged` of those whose `recall_judged` is not null (`--json`, under `data`: the
   same as JSON); `repo compare --metric judge:recall_judged` compares it
@@ -3018,16 +3028,30 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   of the mean `recall_judged`; a line counts and names those cells
   (`unjudged cells: N`; `--json`, under `data`: `unjudged_cells`).
   `--dry-run` counts the pairs and prints their cost at list price (one call
-  each; prompt characters over 4, 100 reply tokens) and makes no call.
+  each; prompt characters over 4, 100 reply tokens) and makes no call; a pair
+  a rerun would take from an earlier run is not counted (`reused`).
   A run that judges holds the batch's lock (`<batch>/_eval/lock`, which
   `repo run` holds while it rewrites `_eval/content` and regrades cells)
   from before it reads the pairs to its end; when another run holds it, the
   command exits 1 with the message `repo run` gives, and when it cannot be
   taken (a read-only batch) it exits 2 naming the lock, both before any
   call. `--dry-run` writes nothing and takes no lock.
-  `--max-usd X` starts no new call once X is spent: a cell not fully judged
-  gets no `hits_judged.json` (one an earlier run wrote is removed), and the
-  command exits 3 (inconclusive; the cells judged keep their files). After a live judge reply with no known price, such a run
+  `--max-usd X` starts no new call once X is spent, counting what earlier
+  runs of the same judge spent on the batch (`_eval/hits_judge.json`, saved
+  after each paid call; `--json`, under `data`: `earlier_spent_usd`, and the
+  envelope's `remaining_usd` is what is left of X after both): a cell not fully judged
+  gets no `hits_judged.json` (one an earlier run wrote is removed; the pairs
+  judged in it so far are kept for a rerun), and the
+  command exits 3 (inconclusive; the cells judged keep their files). A
+  `hits_judge.json` that cannot be read, whose entry of the judge is not an
+  object with `spent_usd`, `calls` and `unpriced`, or whose `spent_usd` is not a
+  finite number of 0 or more, refuses a capped run with exit 2 before any
+  call (remove it to start the cap again); a run without `--max-usd` replaces
+  it. The total only grows, uncapped runs included: when the earlier spend
+  alone reaches X, the stop's reason gives it and the way out (a higher
+  `--max-usd`, or removing `_eval/hits_judge.json`, which also drops the
+  labels kept there). When an earlier run made a call with no known price, a capped run
+  starts no live call (drop `--max-usd` to run unmetered, or remove the file). After a live judge reply with no known price, such a run
   starts no further live call, as `novelty`'s spend cap does: the cap cannot
   be enforced on spend it cannot see. That reply still labels its pair when
   it parses (a redraw would be a further call), and pairs replayed from the
