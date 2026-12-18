@@ -9,6 +9,23 @@ SPDX-License-Identifier: Apache-2.0
 
 A suite can pass every case and still miss the work users care about. Map real requests to cases, inspect the gaps and check that your grader catches a known failure.
 
+## Create a product skill from user work
+
+Give your coding agent the [product skill intake workflow](../../data/skills/dokimi-design-evals/references/product-skill-intake.md)
+and point it to the workspace and sources you authorize. Start with a real
+task and what a good result looks like. The agent interviews you about gaps,
+inspects the product evidence, and records source decisions in `brief.md` so
+the work can resume across sessions.
+
+The handoff includes `skills/NAME/SKILL.md`, reviewed scenario notes exported
+as skill-creator `evals.json`, and a plan for a reviewer to keep separate holdout
+cases. Run the workflow's local checks and [import the cases as answer questions](../answer-formats.md)
+before comparing answers with `baseline` and `skill:` arms. The importer
+assigns the skill name to every case, so use a separately labeled set for
+[skill selection](../evaluating-treatments.md#skill-selection-does-the-agent-load-the-right-skill).
+A [worked example](../../data/skills/dokimi-design-evals/references/product-skill-example.md)
+shows the brief, skill, and cases.
+
 <a id="25-build-tasks-from-real-work"></a>
 
 ## Build tasks from real work

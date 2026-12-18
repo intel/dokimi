@@ -48,6 +48,10 @@ repo skill-reach
 skill propose
 subjects run
 tasks run
+visibility generate
+visibility review
+visibility run
+visibility usage
 """.split("\n")
 ) - {""}
 
