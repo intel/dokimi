@@ -147,11 +147,12 @@ def emit_estimate(kind: str, data: Any, *, cap_usd: float | None,
               limits=[{"code": limit_code, "text": refusal}])
 
 
-def limit_code_of(data: Any) -> str:
-    """The ``limits`` code of a budget stop: ``max_calls`` when the run's partial block says --max-calls stopped it."""
+def limit_code_of(data: Any, stop: BaseException | None = None) -> str:
+    """The ``limits`` code of a budget stop: ``max_calls`` when the run's partial block, or the ``reason`` of the
+    ``stop`` itself (a finished result whose second judge the call cap stopped has no partial block), says --max-calls stopped it."""
     block = data.get("partial") if isinstance(data, dict) else None
     reason = block.get("reason") if isinstance(block, dict) else None
-    return "max_calls" if reason == "call_cap" else "max_usd"
+    return "max_calls" if "call_cap" in (reason, getattr(stop, "reason", None)) else "max_usd"
 
 
 def stop_document(kind: str, data: Any, stop: SystemExit, *, limit_code: str = "max_usd",

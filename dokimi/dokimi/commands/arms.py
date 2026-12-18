@@ -280,6 +280,16 @@ def run_matrix(config: ArmsRunConfig, *, arms: str, questions: str, matrix_cells
     print(f"OK Saved matrix report:   {out_md}")
 
 
+def _check_delta_fields(flag: str, path: object, artifact: dict) -> None:
+    """Raise ``ValueError`` naming ``flag``, ``path`` and the key when ``plugin_set``, ``plugin_set_id`` or ``harness``
+    is not a string or null: all three are copied into the delta, whose schema takes only those, and the write would
+    refuse it after the comparison (docs/quickstart.md "Exit codes": a malformed input file exits 2, before any work).
+    The other copied fields are typed by ``arms.v1``, which ``load_artifact`` has checked."""
+    for key in ("plugin_set", "plugin_set_id", "harness"):
+        if key in artifact and artifact[key] is not None and not isinstance(artifact[key], str):
+            raise ValueError(f"{flag} {path}: `{key}` is not a string or null (got {type(artifact[key]).__name__})")
+
+
 def cmd_arms_plugin_delta(args: argparse.Namespace) -> None:
     """Compare paired no-plugin/plugin arms artifacts."""
     from dokimi.artifacts import load_artifact
@@ -292,7 +302,8 @@ def cmd_arms_plugin_delta(args: argparse.Namespace) -> None:
     try:
         baseline = load_artifact("arms", baseline_path)
         plugin = load_artifact("arms", Path(args.plugin_json))
-        for path, artifact in ((baseline_path, baseline), (args.plugin_json, plugin)):
+        for flag, path, artifact in (("--baseline", baseline_path, baseline), ("--plugin-json", args.plugin_json, plugin)):
+            _check_delta_fields(flag, path, artifact)
             for section in ("answers", "evaluations"):
                 records(artifact.get(section) or [], source=f"{path} {section}", kind=section)
         output = compare_plugin_runs(baseline, plugin)
