@@ -199,12 +199,12 @@ def vendor_of(model: str | None) -> str:
 
 
 def direct_model_provider(model: str | None, fallback: str | None, *, claude_alias: bool = False) -> str | None:
-    """Infer the direct API for a bare Claude or GPT ID, preserving other routes."""
+    """Infer the direct API for a bare Claude or OpenAI ID (``gpt-``, ``o3``, ``chatgpt-``), preserving other routes."""
     if fallback not in ("anthropic", "openai") or not model or "/" in model:
         return fallback
     if model.startswith("claude-") or (claude_alias and llm_cli.is_alias(model)):
         return "anthropic"
-    if model.startswith("gpt-"):
+    if vendor_of(model) == "openai":
         return "openai"
     return fallback
 

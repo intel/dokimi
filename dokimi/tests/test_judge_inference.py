@@ -17,6 +17,7 @@ from dokimi.novelty.cost import extractor_provider
 @pytest.mark.parametrize(("judge_model", "provider"), [
     ("claude-sonnet-5-5", "anthropic"),
     ("gpt-6.1-sol", "openai"),
+    ("o3-mini", "openai"),
 ])
 def test_a_bare_judge_model_takes_its_own_vendor(judge_model, provider):
     args = parse_args(["eval", "score", "pointwise", "--answers", "a.json", "--product", "p",
@@ -76,6 +77,10 @@ def test_the_answerers_family_is_refused_as_judge(answerer, judge, same):
 @pytest.mark.parametrize(("model", "provider"), [
     ("claude-sonnet-5-5", "anthropic"),
     ("gpt-6.1-sol", "openai"),
+    ("o1", "openai"),
+    ("o3-mini", "openai"),
+    ("o4-mini", "openai"),
+    ("chatgpt-4o-latest", "openai"),
 ])
 def test_bare_answer_and_ragas_models_take_their_own_provider(model, provider):
     answers = parse_args(["answers", "generate", "--product", "p", "--questions", "q.json",
