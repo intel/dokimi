@@ -210,7 +210,9 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("data", "export"), FREE),
     Leaf(("data", "import", "docling"), FREE),
     Leaf(("tools", "preference"), PAID),
-    *(Leaf(("memory", n), PAID if n in ("dream", "recall") else FREE) for n in ("ground", "probe", "usage", "lint", "brief", "diff", "ingest", "apply", "rollback", "dream", "recall")),
+    *(Leaf(("memory", n), PAID if n in ("dream", "recall") else FREE) for n in (
+        "budget", "ground", "probe", "usage", "lint", "brief", "diff", "ingest", "apply", "rollback", "dream", "recall"
+    )),
     Leaf(("trace", "inspect"), FREE),
     Leaf(("trace", "consistency"), FREE),
     Leaf(("trace", "prefilter"), FREE),

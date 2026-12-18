@@ -674,7 +674,7 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("eval", "check"), ("eval", "coverage"), ("eval", "graph"),
     ("eval", "tasks", "interview"), ("eval", "tasks", "propose"),
     ("release", "check"),
-    ("memory", "ground"), ("memory", "probe"), ("memory", "usage"),
+    ("memory", "budget"), ("memory", "ground"), ("memory", "probe"), ("memory", "usage"),
     ("eval", "inspect"), ("memory", "lint"), ("memory", "brief"), ("memory", "diff"),
     ("memory", "ingest"), ("memory", "dream"), ("memory", "recall"), ("memory", "apply"), ("memory", "rollback"),
     ("repo", "budget"), ("repo", "compare"), ("repo", "fetch"),

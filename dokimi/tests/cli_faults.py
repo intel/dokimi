@@ -88,6 +88,7 @@ ALWAYS_GIVEN: set[tuple[str, str]] = {
 NOT_PATHS: set[tuple[str, str]] = {
     ("arms matrix-run", "--arm"),
     ("arms run", "--arm"),
+    ("memory budget", "--memory-root"),
     ("memory usage", "--memory-root"),
     ("memory dream", "--memory-root"),
     ("report eval", "--name"),
@@ -169,6 +170,7 @@ _SCOPED_PLAN = json.dumps({**json.loads(_DREAM_PLAN), "brief": {**json.loads(_DR
 
 GOOD_CONTENT: dict[tuple[str, str], str | bytes] = {
     ("memory apply", "plan"): _DREAM_PLAN,
+    ("memory budget", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
     ("memory rollback", "plan"): _DREAM_PLAN,
     ("memory recall", "full_plan"): _DREAM_PLAN,
     ("memory recall", "scoped_plan"): _SCOPED_PLAN,
@@ -332,6 +334,7 @@ GOOD_CONTENT.update({
 
 # Files a good directory of a reader must hold to be accepted: (command, option) -> {file name: text}.
 GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
+    ("memory budget", "snapshot"): {"MEMORY.md": "# Memory\n"},
     ("memory ground", "snapshot"): {"MEMORY.md": "# Memory\n"},
     ("memory usage", "snapshot"): {"MEMORY.md": "# Memory\n"},
     ("catalog check", "--upstream"): {"s/SKILL.md": "---\nname: s\n---\nBody\n"},
