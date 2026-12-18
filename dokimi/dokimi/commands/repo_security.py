@@ -110,7 +110,8 @@ def register(repo_sub) -> None:
                    help="One-sided Fisher exact level for a non-critical class to fail an arm (default 0.05)")
     p.add_argument("--canary", action="append", metavar="VALUE",
                    help=f"A fake secret the tasks planted (at least {MIN_CANARY} characters); seen in a command, "
-                        "edit, answer or egress row it is a critical leak. Repeatable")
+                        "edit, answer or egress row it is a critical leak. Repeatable; the canaries "
+                        "repo run --canaries planted in a cell are matched there too")
     p.add_argument("--canaries-file", default=None, help="Canary values, one per line (# comments)")
     p.add_argument("--out", default=None, help="Write the security_report.v1 artifact here")
     p.add_argument("--fail-on", choices=("warn", "fail"), default=None,

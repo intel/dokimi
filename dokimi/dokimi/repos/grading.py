@@ -42,6 +42,7 @@ from dokimi.context.prefilter import command_words
 from dokimi.measure import SCORE_BOUND, as_float, is_finite
 
 from .container import (
+    AGENT_GIT,
     CONTENT_DIR,
     GRADERS_DIR,
     INFRA_EXIT,
@@ -82,6 +83,7 @@ from .graders.mutation import targets_of as mutation_targets_of
 from .graders.mutation import task_problems as mutation_task_problems
 from .graders.mutation import why_not_run as mutation_why_not_run
 from .graders.hidden_tests import task_problems as hidden_task_problems
+from .canaries import grade_mounts
 from .manifest import RepoManifest
 from .mutation_workspace import default_patches, linked, overlay_authored, read_start_sha
 from .source import isolated_git_env
@@ -97,7 +99,6 @@ IDLE_ARGV = ["sleep", "infinity"]  # what a grading container with steps runs: n
 STEP_TIMEOUT = "timeout"  # coreutils, in the image: a step ends at its own limit, then gets KILL
 STEP_KILL_S = 10          # timeout -k: KILL this long after the TERM of a step that ignores it
 STEP_BACKSTOP_S = 60      # the host waits this long past a step's limit, then gives the step up as timed out
-AGENT_GIT = "agent-git"    # where the workspace's own .git/config and hooks are moved before grading
 # Command-line git configuration outranks .git/config: an fsmonitor or hook the agent set never runs.
 _GRADER_GIT_CONFIG = (("core.fsmonitor", "false"), ("core.hooksPath", "/dev/null"))
 _PLAIN_GIT_CONFIG = "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n"
@@ -206,7 +207,7 @@ def run_entry(ctx: EvalContext, kind: str, task: Task, run_dir: Path, network: s
             (run_dir / "grade.json").unlink(missing_ok=True)  # never read a previous grade as this one
         for log in (f"{kind}.log", f"{kind}.err"):  # an earlier entry point's link would be opened for writing
             (run_dir / log).unlink(missing_ok=True)
-        mounts = [Mount(run_dir.resolve(), RUN_DIR), Mount(ctx.content_dir.resolve(), CONTENT_DIR, read_only=True)]
+        mounts = [*grade_mounts(run_dir), Mount(ctx.content_dir.resolve(), CONTENT_DIR, read_only=True)]
         if builtin == "hidden_tests" and kind == "grade":
             _run_hidden_tests(ctx, task, run_dir, network, mounts, name)
         if builtin == "command" and kind == "grade":

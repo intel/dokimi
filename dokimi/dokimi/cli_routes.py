@@ -389,8 +389,7 @@ def _take_value_flag(rest: list[str], i: int, name: str, eq: str, value: str,
             raise RetiredFlagError(f"argument {name}: expected one argument")
         values[name].append(rest[i + 1])
         return i + 2
-    # No value follows: the flag stays in the printed argv, and the new leaf refuses it, since it has
-    # no such flag (its error text is not the retired parser's).
+    # With no value, keep the flag so the new parser reports it as unknown.
     kept.append(rest[i])
     return i + 1
 
@@ -571,8 +570,7 @@ def moved_argv(
             continue
         if any(canon[:k] in live for k in range(n + 1, len(canon) + 1)):
             continue
-        # A group that stays under its own name (`eval score` -> `eval score pointwise`) keeps its help.
-        # A plain word after it is a mistyped leaf (argparse names the choices); an option is an old call.
+        # A retained group keeps its help and subcommand errors. An option signals an old call.
         if tomb.new[:n] == _canonical(tomb.old) and (
             all(a in ("-h", "--help") for a in argv[n:]) or not argv[n].startswith("-")
         ):
