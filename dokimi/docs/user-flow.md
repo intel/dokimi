@@ -116,3 +116,164 @@ Use same target/question/task set, then add:
 - dashboard aggregation for cross-target tracking
 
 This keeps one benchmark set and prevents false confidence from mixing unrelated question sets.
+
+## Evaluate product discovery and use
+
+Start from a pinned Git checkout or saved documentation. A product with a
+public site, hosted API, CLI manual, or tool catalog can use local snapshots of
+its documentation, API specification, examples, and limitations. The
+document source reads Markdown, reStructuredText, text, JSON, and YAML files.
+It hashes their contents and records the excerpts sent to the generator.
+
+```bash
+python cli.py visibility generate --documents /path/to/saved-product-docs \
+  --product 'Example API' --context docs --out results/visibility/scenarios.json
+```
+
+Choose `--context overview` for the overview, `--context docs` for documentation
+and examples, or `--context graph` to add resolved links. For a repository,
+pass the checkout as the positional argument and pin it with `--revision`.
+Add `--index` in graph mode to include definition excerpts from a SCIP index
+built for that revision. Repository graph mode follows relative inline Markdown
+links and reStructuredText includes. It also recognizes oneDAL's Sphinx C++ and DPC++
+example references into its oneAPI examples directory. The evidence order gives
+installation and usage pages priority alongside the oneDAL and scikit-learn-intelex
+page names `algorithms`, `patching` and `verbose`. Use `--evidence-only` to inspect
+the context before paying for generation. Use `--max-files` and `--max-lines` to adjust the
+evidence budget when a reference section sits past the default excerpt.
+The scenario bundle records model, source identity,
+evidence paths and ranges, and a usage draft with observable checks.
+
+Repeat `--family` to reserve questions for user workflows that would otherwise
+compete for the same budget. Choose families from documentation, tool
+descriptions, or product knowledge before running the review. Each family
+receives an equal share of `--count` with any remainder assigned in flag order.
+The bundle records the quotas and the family the generator assigned to each
+scenario. The reviewer gets the question, evidence, and independent reference
+intents. A generated family label does not count as evidence of coverage.
+
+```bash
+python cli.py visibility generate --documents /path/to/saved-product-docs \
+  --product 'Example API' --context docs --count 4 \
+  --family 'Search' --family 'Look up known records' \
+  --out results/visibility/family-scenarios.json
+```
+
+Review scenarios against a separately authored `visibility_intents.v1`
+artifact. Describe the user problem, decisive constraints, and whether the
+product supports it. Use `family` for the user's workflow and `capability` for
+the documented product function that solves it. One capability can cover
+several problem intents with different constraints. Use `weight` when an
+independent source establishes relative frequency or importance.
+
+```bash
+python cli.py visibility review results/visibility/scenarios.json \
+  --intents /path/to/reference-intents.json --model PROVIDER/REVIEWER_MODEL \
+  --out results/visibility/review.json
+```
+
+Use a judge different from the generator and audit its verdicts. Add
+`--judge PROVIDER/SECOND_MODEL` to get a second independent verdict for
+each scenario. Both verdicts and the fields where they differ are saved.
+A disputed intent match, grounding, realism, or control excludes the
+scenario from confirmed coverage. A dispute limited to measurability
+affects the usage draft count. Failed judge calls remain visible in partial
+results.
+
+Intent coverage is the fraction of supported reference intents matched by at least
+one realistic, evidenced question with a valid counterexample. Unsupported
+matches, unmatched questions and reviewer errors are recorded separately.
+Usage draft quality measures whether the outcome is testable. The denominator
+describes the reference inventory, so include real queries, onboarding,
+routine use, and unsupported neighboring problems before drawing conclusions.
+
+### Check coverage against observed user requests
+
+Export a UTF-8 JSONL file with one anonymized request per line. Give each
+observation a unique `id` and group requests for the same goal and decisive
+constraints under one `intent_id`. Label its workflow (`family`), related
+product function (`capability`), `applicability` (`supported` or
+`unsupported`), and mandatory `constraints` (an array). Use consistent
+annotations across each group. Review and anonymize the export before import.
+The import runs locally, and review sends the retained held-out request text
+to the chosen judge.
+
+```json
+{"id":"q1","query":"Can I retrieve two saved objects from their IDs in one call?","intent_id":"batch-ids","family":"Object retrieval","capability":"Batch lookup","applicability":"supported","constraints":["Known IDs","Single request"]}
+```
+
+```bash
+python cli.py visibility import-queries /path/to/anonymized-requests.jsonl \
+  --product 'Example API' --source 'Support sample, November' --holdout-percent 30 \
+  --out-dir results/visibility/query-import
+python cli.py visibility generate --documents /path/to/saved-product-docs \
+  --product 'Example API' --context docs --count 8 \
+  --query-families results/visibility/query-import/query-families.json \
+  --out results/visibility/observed-scenarios.json
+python cli.py visibility review results/visibility/observed-scenarios.json \
+  --intents results/visibility/query-import/holdout-intents.json \
+  --model PROVIDER/REVIEWER_MODEL --judge PROVIDER/SECOND_MODEL \
+  --out results/visibility/observed-coverage.json
+```
+
+The split hashes intent IDs within the supported and unsupported groups, so
+request order has no effect and all observations for one intent stay together.
+You need at least two supported intents, with at least one in each split.
+When there are unsupported examples, the holdout includes at least one.
+The percentage applies to intent groups and is rounded down before enforcing
+these minima. Both artifacts record the source and a digest of the export.
+
+The generation plan contains only supported development family names and their
+request counts. Generation takes the most frequent families up to the scenario
+budget, divides the budget across them evenly and records the plan digest.
+Keep the export and imported artifacts outside the product evidence. Freeze
+the sample, intent labels, and generation settings before reviewing the
+holdout. For a comparison, generate another bundle with the same evidence,
+budget, and model and omit `--query-families`. Review both on the same holdout.
+
+The held-out reference uses one request per intent (the lowest observation ID)
+and weights it by the number of observations in that group. Compare distinct
+intent coverage and frequency-weighted coverage. Use `missing_intents` to
+choose which user problems need focused scenarios or executable tasks. The
+reference measures coverage of annotated problems and constraints. Its one
+request per intent does not test performance across all paraphrases.
+If a judge call fails, the review saves completed verdicts and errors. Overall
+coverage, weighted coverage and the list of missing intents are `null` until
+all verdicts are available. The list of covered intents reflects completed
+verdicts, and the family and capability breakdowns are omitted.
+
+### Run discovery and usage trials
+
+`visibility run` measures model recall without a repository. Add
+`--target-repository` to include GitHub repository search. For standalone web
+search, provide a Responses endpoint with `--web-route` and use `--target-url`
+to record retrieval ranks for the product site. For training and
+web Choice with product-owner answer keys, use the
+[AI-Ready scorecard workflow](ai-ready-scorecards.md).
+
+Author a validated draft as an [executable task](contributing-terminal-bench-task.md)
+in a content checkout. Set the scenario's `usage_task_id` to the task directory
+name. Run an oracle and a plausible incorrect solution as separate
+`visibility usage` trials against the same verifier. Confirm that the oracle
+passes and the negative solution scores zero. Qualification compares the
+shared task inputs, including the effective instruction, verifier and
+environment. Keep these inputs as self-contained regular files in the task
+directory. Rerun older usage artifacts to record the required fingerprints.
+
+```bash
+python cli.py visibility qualify --oracle results/visibility/oracle.json \
+  --negative results/visibility/negative.json
+```
+
+Use `--phase` to record clean-install or preinstalled trials and `--arm` to
+label each variation. For Docker Claude or a command with `{prompt_quoted}`,
+`--instruction-addon` appends a treatment to the task prompt. A Docker verifier
+can opt in with `visibility_stages = true` in its task metadata and write
+`/logs/verifier/visibility-stage.txt`. A command harness writes the file into
+its trial output directory. The accepted values are `install`, `import`,
+`verify`, and `complete`. Stage names supplement the verifier score.
+
+Use `visibility report` with the discovery artifact and one `--usage` per run.
+It joins the independent measurements using scenario IDs. To measure a full
+discovery-to-use journey, run an agent that chooses and applies its tool in
+one trial.

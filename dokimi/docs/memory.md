@@ -34,6 +34,38 @@ formats without explicit paths are outside the counter.
 `data.observed_paths` lists notes with a confirmed read or injection. Review
 that list when choosing which paths to protect in the next consolidation.
 
+## Measure the memory budget
+
+```bash
+dokimi memory budget before-dream session-a.jsonl session-b.jsonl --memory-root /original/memory --json
+dokimi memory budget after-dream --json
+```
+
+The budget is an offline, read-only size report. `data.files` maps snapshot
+paths to their on-disk byte sizes, including archived Markdown. Startup
+uses only `MEMORY.md`. `startup_bytes_per_session` counts its raw prefix up
+to 200 LF-delimited lines or 25 KiB, whichever comes first. An absent index
+has zero startup bytes. The report gives the full index size and the bytes
+beyond the limit so you can see which part of a reduction affects startup.
+
+With logs, `data.observed.sessions` counts top-level session groups after
+merging overlapping logs. `startup_bytes` projects one index load per such
+group. Standalone subagent transcripts contribute confirmed on-demand
+accesses even when their top-level session log is absent. `on_demand_full_file_bytes` sums one
+current full-file size for each confirmed read and each recorded injection.
+`on_demand_by_path` gives that estimate per file, including any explicit
+access to the index. With logs, the text report shows that estimate next to
+each file size. Failed or unconfirmed reads do not contribute.
+`accesses_without_snapshot_size` counts confirmed reads and injections
+under the memory root with no file size in the snapshot. Those accesses
+contribute only to this count.
+`read_errors` reports skipped evidence. The log projection uses the current
+snapshot, even when a historical access read a different version or only part
+of a file. These sizes exclude prompt framing and are independent of model
+tokenization. Without logs, `observed` is null. `--memory-root` requires logs.
+Invalid snapshot or log paths exit 2. This includes empty directories and
+repository roots without a memory index.
+
 ## Check references in memory
 
 ```bash

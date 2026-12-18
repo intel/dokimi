@@ -44,6 +44,7 @@ from dokimi.commands import (
     subjects,
     tasks,
     tools,
+    visibility,
 )
 from dokimi import __version__, cli_routes, llm_cli, process
 from dokimi.cli_types import positive_int
@@ -322,6 +323,7 @@ def build_parser() -> argparse.ArgumentParser:
     backends.register(sub, positive_int)        # backends (CLI providers)
     data.register(sub, positive_int)            # data: schema, export, import docling (#94 M2)
 
+    visibility.register(sub, positive_int)
     _label_routes(p)
     return p
 

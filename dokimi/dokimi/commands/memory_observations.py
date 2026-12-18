@@ -65,6 +65,35 @@ def cmd_event(args: Namespace) -> None:
     print(data["note"])
 
 
+def cmd_budget(args: Namespace) -> None:
+    from dokimi import cli_output
+    from dokimi.context.session_log import SessionError
+    from dokimi.memory.budget import report
+
+    if args.memory_root is not None and not args.logs:
+        raise InputError("--memory-root requires session logs")
+    try:
+        data = report(args.snapshot, args.logs, args.memory_root)
+    except SessionError as exc:
+        raise InputError(str(exc)) from None
+    if args.json:
+        cli_output.emit_leaf("memory budget", data)
+        return
+    index = f"{data['index_bytes']} bytes" if data["index_present"] else "missing"
+    print(f"MEMORY.md: {index}  Startup: {data['startup_bytes_per_session']} bytes per session  "
+          f"Beyond limit: {data['index_bytes_beyond_limit']} bytes")
+    if (observed := data["observed"]) is not None:
+        print(f"Sessions: {observed['sessions']}  Startup: {observed['startup_bytes']} bytes  "
+              f"On demand: {observed['on_demand_full_file_bytes']} bytes using full file sizes  "
+              f"Read errors: {observed['read_errors']}  "
+              f"Accesses without snapshot size: {observed['accesses_without_snapshot_size']}")
+    for path, size in data["files"].items():
+        line = f"{path!r}  {size} bytes"
+        if observed is not None:
+            line += f"  On demand: {observed['on_demand_by_path'].get(path, 0)} bytes"
+        print(line)
+
+
 def cmd_ground(args: Namespace) -> None:
     from dokimi import cli_output
     from dokimi.memory.ground import report
@@ -113,6 +142,13 @@ def register(sub: _SubParsersAction[ArgumentParser]) -> None:
     usage.add_argument("--memory-root", help="Original absolute memory directory when the snapshot was copied")
     usage.add_argument("--json", action="store_true", help="Print cli_output.v1 with the report under data")
     usage.set_defaults(func=cmd_usage, cli_kind="memory usage", emits_cli_output=True)
+
+    budget = sub.add_parser("budget", help="Measure startup index bytes and size observed reads and injections.")
+    budget.add_argument("snapshot", help="Claude Code memory snapshot directory")
+    budget.add_argument("logs", nargs="*", help="Optional Claude Code JSONL session log paths")
+    budget.add_argument("--memory-root", help="Original absolute memory directory when the snapshot was copied")
+    budget.add_argument("--json", action="store_true", help="Print cli_output.v1 with the report under data")
+    budget.set_defaults(func=cmd_budget, cli_kind="memory budget", emits_cli_output=True)
 
     ground = sub.add_parser("ground", help="Check explicitly recorded file, commit and GitHub references.")
     ground.add_argument("snapshot", help="Claude Code memory snapshot directory")
