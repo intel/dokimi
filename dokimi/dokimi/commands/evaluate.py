@@ -31,6 +31,7 @@ from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.files import InputError
 from dokimi.model_names import warn_judge_independence, warn_recorded_self_judge
 from dokimi.commands._shared import require_ragas, run_ragas_eval, stop_if_priced
+from dokimi.commands.score_rundir import PathOf, ScoreRun, add_run_flags, refuse_run_flags, score_into, task_of
 
 
 _warn_judge_independence = warn_judge_independence
@@ -146,6 +147,7 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
     from dokimi.eval import Judge
     from dokimi.runs.resolve import resolve
 
+    refuse_run_flags(args, "eval")
     args.answers = resolve(args.answers, "answers", flag="--answers")
     run = _load_answers(args.answers)
     answers = list(run.records)
@@ -206,13 +208,24 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
         },
     )
 
-    if args.output:
-        output_path = Path(args.output)
-    elif getattr(args, "run_id", None):
-        output_path = Path(f"results/{args.product.lower()}_{args.run_id}/eval/{args.product}.json")
-    else:
-        output_path = Path(f"eval/{args.product}.json")
+    def judged(path_of: PathOf, scoring: ScoreRun | None) -> None:
+        evaluations = _judge_into(judge, args, answers, path_of("eval"))
+        if scoring is not None:
+            from dokimi.records import records
 
+            # a row the judge scored on at least one side: an errored row, an answer error or a skipped
+            # placeholder has none
+            count = sum(1 for r in records(evaluations, kind="evaluations")
+                        if any(r.score(condition) is not None for condition in r.scores))
+            scoring.scored(count, f"{count} of {len(evaluations)} answers judged")
+
+    score_into(args, judged, leaf="pointwise", judge=f"{args.judge_provider}/{args.judge_model}",
+               task=task_of(run.meta, args.product, args.answers), inputs=[("--answers", args.answers)],
+               settings=("judge_temperature", "judge_placeholder"))
+
+
+def _judge_into(judge, args: argparse.Namespace, answers: list, output_path: Path) -> list:
+    """Judge ``answers`` and save the ``eval.v1`` file at ``output_path``; a write that fails is an InputError."""
     from dokimi.records import RecordError
 
     try:
@@ -224,6 +237,7 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
     except OSError as exc:
         raise InputError(f"cannot write {output_path}: {exc.strerror or exc}") from exc
     print(f"\n✅ Saved evaluations to {output_path}")
+    return evaluations
 
 
 def cmd_eval_ragas(args: argparse.Namespace) -> None:
@@ -537,9 +551,9 @@ def register(sub, positive_int):
     score_p.add_argument("--product", required=True, help="Product name (e.g., oneTBB)")
     score_p.add_argument("--answers", required=True,
                          help="Answers JSON file, or a run (its directory, run_id or name) whose answers to read")
-    cli_flags.add(score_p, "run_name", "--name", default=None, dest="run_id", metavar="NAME",
-                  help="Run name (e.g. gpt4o). Sets output to results/{product}_{name}/eval/{product}.json")
-    cli_flags.add(score_p, "output", "--out", dest="output", default=None, help="Output file (default: eval/{product}.json)")
+    add_run_flags(score_p, "eval.v1.json")
+    cli_flags.add(score_p, "output", "--out", dest="output", default=None,
+                  help="Write the eval.v1 file here and no run directory")
     add_model_flag(
         score_p, "--judge", dest="judge_model", provider_dest="judge_provider",
         providers=JUDGE_PROVIDERS, default_model=JUDGE_MODEL_FOR_PROVIDER, default_provider=DEFAULT_JUDGE_PROVIDER,
