@@ -183,3 +183,21 @@ def test_status_does_not_suggest_import_over_a_questions_symlink(workspace):
     assert result["data"]["blockers"][0]["code"] == "questions_symlink"
     assert result["next"] == []
     assert target.read_text(encoding="utf-8") == _PRIVATE
+
+
+def test_status_rejects_duplicate_yaml_keys(workspace):
+    _finish_interview(workspace)
+    _draft(workspace)
+    path = workspace / "skills" / _NAME / "SKILL.md"
+    text = path.read_text(encoding="utf-8").replace("description:", "description: First\ndescription:")
+    path.write_text(text, encoding="utf-8")
+    assert _status(workspace)["data"]["blockers"][0]["code"] == "skill_invalid"
+
+
+def test_status_resume_command_handles_a_leading_dash(workspace):
+    folder = workspace.rename(workspace.with_name("-workspace"))
+    result = run_main(["skill", "status", _NAME, "--root=-workspace", "--json"], cwd=folder.parent)
+    resume = json.loads(result.stdout)["next"][0]["argv"]
+    resumed = run_main(resume[1:], cwd=folder.parent)
+    assert resumed.returncode == 0
+    assert json.loads(resumed.stdout)["data"]["remaining"] == 10

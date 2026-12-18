@@ -59,7 +59,8 @@ its example values. Keep the field labels when editing an existing brief.
   |---|---|---|---|---|---|
 
 - **Needs and evaluation** records the coverage, reviewer and gaps. Use stable
-  source and need IDs, and put the case ID in the scenario cell as `eval 1`, for
+  source and need IDs. Write `S1, S2 / Recovery` for two sources supporting
+  the Recovery section. Put the case ID in the scenario cell as `eval 1`, for
   example. Mark the split and role as `dev`, `dev / boundary`,
   `dev / negative control`, or `holdout` as applicable.
 

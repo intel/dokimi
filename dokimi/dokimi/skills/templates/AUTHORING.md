@@ -27,6 +27,8 @@ If the brief is empty, start by asking **“What is one real task you want an ag
 
 Turn the confirmed needs into representative scenarios. Write the prompt as a user would, with enough approved input to answer it. Avoid cues from the skill description or answer key. Cover the common task, a meaningful boundary or failure, and a negative control with a nearby request where product guidance should add no value or would interfere. Use the brief to link each case to its need and evidence.
 
+In the source register give each authority, including the owner interview, an ID. In the needs table cite registered source IDs followed by a slash and the skill section, for example `S1, S2 / Recover a timed-out purchase`. In the scenario column write `eval 1` using the matching integer ID. Label the cases `dev`, `dev / boundary`, `dev / negative control` or `holdout`. For hidden coverage write `Reserved by reviewer` in the scenario column.
+
 Fill `evals.json` with skill-creator rows. The following illustrates the syntax. Replace all example text with your own verified scenario and checks.
 
 ```json
@@ -47,7 +49,7 @@ Fill `evals.json` with skill-creator rows. The following illustrates the syntax.
 }
 ```
 
-Use stable, unique IDs. Write each expectation from the product contract or an independent observation before comparing answers. Check one observable behavior at a time, accept equivalent solutions, and check the absence of a concrete harmful error when relevant. Check that a known good answer passes and a plausible wrong answer fails. Dokimi imports these expectations as judge criteria over the answer text. The importer combines `expectations` and `assertions` in that order. Only when neither supplies a check does it use `expected_output` as the criterion. Listed files are metadata in this import. Put any permitted inputs required by the question in the prompt. Use an executable task with a verifier when success depends on filesystem changes, commands running, or output artifacts.
+Use stable, unique IDs. Write each expectation from the product contract or an independent observation before comparing answers. Check one observable behavior at a time, accept equivalent solutions, and check the absence of a concrete harmful error when relevant. Check that a known good answer passes and a plausible wrong answer fails. Dokimi imports these expectations as judge criteria over the answer text. The importer combines `expectations` and `assertions` in that order. Only when neither supplies a check does it use `expected_output` as the criterion. For new cases, keep all checks in `expectations`. When adapting an existing suite, move assertions there after existing expectations and remove the original assertions list. Listed files are metadata in this import. Use workspace-relative paths to real approved files, or keep `files` empty for synthetic prompts. Put any permitted inputs required by the question in the prompt. Use an executable task with a verifier when success depends on filesystem changes, commands running, or output artifacts.
 
 Set aside scenarios before editing the skill against pilot results. Have an owner or independent reviewer retain the held-out prompts and keys until the candidate and evaluation setup are frozen. The skill-creator importer labels every row with the skill name for selection scoring. Use the negative control here to judge answer quality with injection, and use separately labeled cases if you later measure routing.
 

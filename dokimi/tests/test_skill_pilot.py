@@ -6,13 +6,16 @@
 import json
 import shlex
 import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from dokimi import records
+from dokimi import llm, records
 from dokimi.cli import main as cli_main
 from dokimi.cli import parse_args
+from dokimi.commands import skill_pilot_run
 from dokimi.digest import digest_text
 from dokimi.eval.arm_runner import CONTEXT_PROMPT_PREFIX
 from dokimi.llm import Reply, prompt_text
@@ -20,7 +23,6 @@ from dokimi.llm_cli import CliCallError
 from dokimi.metrics.usage import UsageRecord
 from dokimi.process import Env, run
 from dokimi.skills.loader import load_skill
-from dokimi.commands import skill_pilot_run
 from scripts.run_skill_pilot import main
 
 MARKER = "demo_marker()"
@@ -434,6 +436,7 @@ def test_cli_json_preflight_is_offline(pilot, fake_llm, capsys, monkeypatch, ext
 def test_cli_json_paid_run_names_saved_evidence(pilot, fake_llm, capsys, monkeypatch):
     argv, dest = pilot
     fake_llm.respond = _reply
+    fake_llm.usage = UsageRecord(cost_usd=0.001)
     monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, "--json", *EXECUTE])
     cli_main()
 
@@ -445,6 +448,11 @@ def test_cli_json_paid_run_names_saved_evidence(pilot, fake_llm, capsys, monkeyp
     assert Path(doc["artifacts"]["report"]) == dest / "pilot.md"
     assert all(Path(path).is_file() for path in doc["artifacts"].values())
     assert len(fake_llm.requests) == 34
+    assert doc["cost"]["calls"] == 34
+    assert doc["cost"]["spent_usd"] == 0.034
+    assert doc["cost"]["priced"] is True
+    assert doc["cost"]["cap_usd"] is None
+
 
 
 def test_cli_json_stopped_run_names_partial_evidence(pilot, fake_llm, capsys, monkeypatch):
@@ -461,3 +469,34 @@ def test_cli_json_stopped_run_names_partial_evidence(pilot, fake_llm, capsys, mo
     assert "scored" not in doc["artifacts"]
     assert all(Path(path).is_file() for path in doc["artifacts"].values())
     assert fake_llm.requests and all(r.provider == "openai" for r in fake_llm.requests)
+
+    assert doc["cost"]["calls"] == len(fake_llm.requests)
+    assert doc["cost"]["priced"] is False
+
+
+def test_cli_json_cost_counts_transport_retry_and_excludes_response_cache_hits(
+    promptfoo_pilot, fake_llm, capsys, monkeypatch, tmp_path,
+):
+    argv, _ = promptfoo_pilot
+    monkeypatch.setenv("DOKIMI_RESPONSE_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(llm, "time", SimpleNamespace(time=time.time, sleep=lambda _: None))
+    fake_llm.usage = UsageRecord(cost_usd=0.001)
+    fake_llm.push(CliCallError("transient test failure", retryable=True))
+    monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, "--json", *EXECUTE])
+    cli_main()
+
+    first = json.loads(capsys.readouterr().out)
+    calls = len(fake_llm.requests)
+    assert first["status"] == "complete"
+    assert first["cost"]["calls"] == calls
+    assert first["cost"]["spent_usd"] == pytest.approx((calls - 1) * 0.001)
+    assert first["cost"]["priced"] is False
+
+    argv[argv.index("--out-dir") + 1] = str(tmp_path / "replay")
+    monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, "--json", *EXECUTE])
+    cli_main()
+
+    replay = json.loads(capsys.readouterr().out)
+    assert replay["status"] == "complete"
+    assert len(fake_llm.requests) == calls
+    assert replay["cost"]["calls"] == replay["cost"]["spent_usd"] == 0

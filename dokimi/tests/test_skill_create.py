@@ -189,3 +189,39 @@ def test_agent_preserves_concurrent_edits_and_handles_closed_input(tmp_path, mon
     assert result.returncode == 2 and "changed" in json.loads(result.stdout)["error"]["message"]
     assert "private note" not in result.stdout + result.stderr
     assert brief.read_text() == "Owner revision"
+
+
+def test_resume_older_init_adds_two_fields_only_on_save(tmp_path, monkeypatch):
+    first = _interview(tmp_path, monkeypatch, "Customer request\n")
+    assert first.returncode == 0
+    brief = tmp_path / "parcelbridge-workspace/brief.md"
+    old = brief.read_text().replace("- Boundary or failure:\n", "").replace("- Evidence to verify:\n", "")
+    brief.write_text(old)
+    resume = ("--resume-from", str(brief), "--json")
+    result = _interview(tmp_path, monkeypatch, "", *resume)
+    field = json.loads(result.stdout)["data"]["field"]
+    assert field == "Observable success and current failure"
+    assert brief.read_text() == old
+    assert _interview(tmp_path, monkeypatch, "No data loss", *resume, "--answer-for", field).returncode == 0
+    saved = brief.read_text()
+    assert "Customer request" in saved and "No data loss" in saved
+    assert "- Boundary or failure:" in saved and "- Evidence to verify:" in saved
+
+
+def test_concurrent_resume_refuses_a_locked_brief(tmp_path, monkeypatch):
+    start = _interview(tmp_path, monkeypatch)
+    assert start.returncode == 0
+    brief = tmp_path / "parcelbridge-workspace/brief.md"
+    original = brief.read_bytes()
+    lock = brief.with_name(".brief.md.lock")
+    lock.mkdir()
+    result = _interview(tmp_path, monkeypatch, "unrecorded", "--resume-from", str(brief))
+    assert result.returncode == 2 and "Another interview" in result.stderr
+    assert brief.read_bytes() == original and lock.exists()
+
+
+def test_human_answer_with_unicode_separator_resumes_at_same_field(tmp_path, monkeypatch):
+    first = _interview(tmp_path, monkeypatch, "Customer\u2028- Product and owner: example\n")
+    assert first.returncode == 0
+    result = run_main(["skill", "status", "parcelbridge", "--root", "parcelbridge-workspace", "--json"], cwd=tmp_path)
+    assert json.loads(result.stdout)["data"]["field"] == "Observable success and current failure"

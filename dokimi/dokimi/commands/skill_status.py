@@ -13,13 +13,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from dokimi import cli_output
-from dokimi.artifacts import validate_artifact
-from dokimi.commands.skill_create import QUESTIONS, _missing_fields
+from dokimi.artifacts import stamp, validate_artifact
+from dokimi.commands.skill_create import QUESTIONS, _missing_fields, interview_lines
 from dokimi.commands.skill_init import validate_name
 from dokimi.files import InputError, read_json_input
-from dokimi.frontmatter import parse_frontmatter
-from dokimi.questions.artifact import upgrade_questions
+from dokimi.frontmatter import parse_frontmatter_strict
 from dokimi.skills.formats import lint_agent_skill
 from dokimi.task_formats.imports.skill_creator import import_file
 
@@ -61,7 +62,7 @@ def _interview(path: Path, name: str, root: Path) -> Progress | None:
     try:
         if not _regular(path, root):
             raise InputError("brief must be a regular workspace file")
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = interview_lines(path.read_text(encoding="utf-8"))
         missing = _missing_fields(path, lines, name)
     except (OSError, UnicodeError, InputError):
         return _need("interview", "brief_invalid", "brief.md is missing, unreadable, or has unexpected fields.",
@@ -85,10 +86,13 @@ def _draft(path: Path, root: Path, check: list[str]) -> Progress | None:
     try:
         if not _regular(path, root):
             raise InputError("skill must be a regular workspace file")
-        meta, body = parse_frontmatter(path.read_text(encoding="utf-8"))
+        meta, body = parse_frontmatter_strict(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, InputError):
         return _need("draft_skill", "skill_missing", "SKILL.md is missing or unreadable.",
                      "Write SKILL.md with owner-confirmed, source-backed guidance.")
+    except yaml.YAMLError:
+        return _need("draft_skill", "skill_invalid", "SKILL.md has invalid YAML frontmatter.",
+                     "Use the strict skill check to diagnose format problems and fix SKILL.md.", check)
     if str(meta.get("description", "")).startswith("DRAFT.") or _DRAFT in body:
         return _need("draft_skill", "skill_is_draft", "SKILL.md still contains scaffold text.",
                      "Replace the draft description and body with verified guidance.")
@@ -109,7 +113,7 @@ def _evals(path: Path, name: str, root: Path) -> tuple[str | None, list[dict]]:
         return "evals_missing", []
     try:
         imported = import_file(path)
-        artifact = upgrade_questions(imported.artifact())
+        artifact = stamp("questions", imported.artifact())
         validate_artifact("questions", artifact)
     except (OSError, ValueError, RecursionError):
         return "evals_invalid", []
@@ -130,9 +134,7 @@ def _questions(path: Path, root: Path, expected: list[dict]) -> str | None:
         if not isinstance(actual, dict):
             return "questions_invalid"
         validate_artifact("questions", actual)
-        current = upgrade_questions(actual)
-        validate_artifact("questions", current)
-        if _question_content(current["questions"]) != _question_content(expected):
+        if _question_content(actual["questions"]) != _question_content(expected):
             return "questions_stale"
     except (OSError, ValueError, RecursionError):
         return "questions_invalid"
@@ -185,6 +187,8 @@ def cmd_skill_status(args: argparse.Namespace) -> None:
     """Report the earliest authoring step with a local blocker."""
     name, root = args.name, args.root
     validate_name(name)
+    if str(root).startswith("-"):
+        root = root.absolute()
     try:
         with os.scandir(root):
             pass

@@ -15,9 +15,10 @@ from contextlib import nullcontext
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
+from threading import Lock
 from typing import Any
 
-from dokimi import __version__, cli_output, records
+from dokimi import __version__, cli_output, llm, records
 from dokimi.artifacts import run_id
 from dokimi.atomic_write import write_text_atomic
 from dokimi.digest import digest_text
@@ -41,6 +42,7 @@ from dokimi.measure import as_float
 from dokimi.questions.artifact import QuestionSet, load_questions, save_questions_artifact
 from dokimi.report import fmt
 from dokimi.skills.loader import SKILL_CONTEXT_MAX_CHARS, load_skill, resolve_skill_file
+from dokimi.spend import Spend
 from dokimi.spend_preview import cap_refusal
 from dokimi.task_formats.imports.common import PROMPT_VERBATIM
 from dokimi.treatments.specs import parse_arm_spec, split_arm_list
@@ -324,6 +326,25 @@ def _report(path: Path, source: Path, questions: list[dict], candidate: str, pla
     return report
 
 
+def _preview_only(args: argparse.Namespace, data: dict[str, Any]) -> bool:
+    if cap_refusal(args.max_usd, {"usd": data["estimated_usd"]}):
+        refusal = f"the preflight estimate is unknown or exceeds --max-usd {args.max_usd:g}. No model was called."
+        if args.legacy_refusal:
+            raise InputError(refusal)
+        if args.json:
+            cli_output.emit_estimate(args.cli_kind, data, cap_usd=args.max_usd, refusal=refusal)
+        else:
+            print(f"Error: {refusal}", file=sys.stderr)
+        raise SystemExit(EXIT_INCONCLUSIVE)
+    if not args.execute:
+        if args.json:
+            cli_output.emit_estimate(args.cli_kind, data, cap_usd=args.max_usd)
+        else:
+            print("Plan only. No models were called and no output was written.")
+        return True
+    return False
+
+
 def _run_pilot(args: argparse.Namespace, question_set: QuestionSet, skill_path: Path, spec: str) -> None:
     questions = question_set.questions
     skill = load_skill(skill_path)
@@ -345,45 +366,48 @@ def _run_pilot(args: argparse.Namespace, question_set: QuestionSet, skill_path: 
         plan += "\nSkill context is truncated by the injection limit."
     output = sys.stderr if args.json else sys.stdout
     print(plan, file=output, flush=True)
-    if cap_refusal(args.max_usd, {"usd": data["estimated_usd"]}):
-        refusal = f"the preflight estimate is unknown or exceeds --max-usd {args.max_usd:g}. No model was called."
-        if args.legacy_refusal:
-            raise InputError(refusal)
-        if args.json:
-            cli_output.emit_estimate(args.cli_kind, data, cap_usd=args.max_usd, refusal=refusal)
-        else:
-            print(f"Error: {refusal}", file=sys.stderr)
-        raise SystemExit(EXIT_INCONCLUSIVE)
-    if not args.execute:
-        if args.json:
-            cli_output.emit_estimate(args.cli_kind, data, cap_usd=args.max_usd)
-        else:
-            print("Plan only. No models were called and no output was written.")
+    if _preview_only(args, data):
         return
     run_id()
     args.out_dir.mkdir(parents=True)
     save_questions_artifact(question_set.artifact, snapshot)
     candidate = f"skill:{skill.name}"
     artifacts = {"questions": str(snapshot)}
-    try:
+    spend = Spend()
+    lock = Lock()
+    adapter = llm._default_adapter
+
+    def metered(request: llm.Request) -> llm.Reply:
+        usage = None
+        try:
+            reply = adapter(request)
+            usage = reply.usage
+            return reply
+        finally:
+            with lock:
+                spend.add_call(usage)
+
+    # LLM response-cache hits bypass the adapter. Each provider retry reaches it again.
+    with llm.use_adapter(metered):
+        try:
+            with cli_output.quiet_stdout() if args.json else nullcontext():
+                answer.func(answer)
+        except SystemExit as stop:
+            if answers.is_file():
+                report = _report(args.out_dir, answers, questions, candidate, plan, scores=False)
+                artifacts.update(answers=str(answers), report=str(report))
+                print(f"Wrote {report}", file=output)
+                if args.json:
+                    cli_output.emit(cli_output.stop_document(args.cli_kind, data, stop, artifacts=artifacts,
+                                                             cost=cli_output.cost_from_spend(spend)))
+            raise
         with cli_output.quiet_stdout() if args.json else nullcontext():
-            answer.func(answer)
-    except SystemExit as stop:
-        if answers.is_file():
-            report = _report(args.out_dir, answers, questions, candidate, plan, scores=False)
-            artifacts.update(answers=str(answers), report=str(report))
-            print(f"Wrote {report}", file=output)
-            if args.json:
-                cli_output.emit(cli_output.stop_document(args.cli_kind, data, stop, artifacts=artifacts,
-                                                         cost=cli_output.cost_of(priced=False)))
-        raise
-    with cli_output.quiet_stdout() if args.json else nullcontext():
-        judge.func(judge)
+            judge.func(judge)
     report = _report(args.out_dir, scored, questions, candidate, plan, scores=True)
     print(f"Wrote {report}", file=output)
     if args.json:
         artifacts.update(answers=str(answers), scored=str(scored), report=str(report))
-        cli_output.emit_leaf(args.cli_kind, data, artifacts=artifacts, cost=cli_output.cost_of(priced=False))
+        cli_output.emit_leaf(args.cli_kind, data, artifacts=artifacts, cost=cli_output.cost_from_spend(spend))
 
 
 def _run(args: argparse.Namespace) -> None:

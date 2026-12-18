@@ -58,6 +58,8 @@ def _load(path: Path) -> Pilot:
 
 
 def _validate(older: Pilot, revised: Pilot) -> list[str]:
+    if older.candidate != revised.candidate:
+        raise InputError("the pilot skill names differ. Compare revisions of the same skill.")
     if older.cases.keys() != revised.cases.keys():
         raise InputError("the pilot question IDs differ")
     for qid, left in older.cases.items():

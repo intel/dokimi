@@ -111,3 +111,10 @@ def test_refuses_changed_snapshot_with_original_scoring_stamp(pilots, capsys):
     path.write_text(json.dumps(data), encoding="utf-8")
     assert main([str(p) for p in pilots]) == 2
     assert "question snapshot differs from the reference scoring inputs" in capsys.readouterr().err
+
+
+def test_refuses_revision_claims_across_different_skill_names(pilots, capsys):
+    scored = pilots[1] / "reference-scored.arms.v1.json"
+    scored.write_text(scored.read_text(encoding="utf-8").replace("skill:demo-skill", "skill:alternate"), encoding="utf-8")
+    assert main([str(p) for p in pilots]) == 2
+    assert "skill names differ" in capsys.readouterr().err

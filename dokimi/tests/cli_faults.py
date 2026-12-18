@@ -48,8 +48,7 @@ FILLERS: dict[tuple[str, str], list[str]] = {
     ("scan choice", "--mode"): ["web"],
     ("scorecard build", "product"): ["Fixture"],
     ("scorecard build", "--profile"): ["wheel"],
-    ("skill pilot", "--model"): ["openai/gpt-4.1-mini"],
-    ("skill pilot", "--judge"): ["openai/gpt-4.1-mini"],
+    **{("skill pilot", flag): ["openai/gpt-4.1-mini"] for flag in ("--model", "--judge")},
     ("skill status", "name"): ["s"],
     ("skill propose", "--skillopt-python"): ["python"],
     ("recheck", "id"): ["F-0123456789AB"],
@@ -313,13 +312,8 @@ GOOD_CONTENT.update({
     ("repo reach", "--manifest"): _GUIDANCE_MANIFEST,
     ("content novelty ground", "--header"): "int cblas_x(void);\n",
     ("skill propose", "--training"): _plugin_run("none"),
-    ("skill pilot", "--questions"): json.dumps({
-        "schema_version": "questions.v2",
-        "questions": [{
-            "id": "q", "question": "What does this skill do?",
-            "grading": {"checks": [{"type": "judge", "criterion": "Names the behavior."}]},
-        }],
-    }),
+    ("skill pilot", "--questions"): '{"schema_version":"questions.v2","questions":[{"id":"q","question":"Task?",'
+                                    '"grading":{"checks":[{"type":"judge","criterion":"Names the behavior."}]}}]}',
     ("skill create", "--resume-from"): package_files("dokimi.skills").joinpath("templates", "brief.md")
     .read_text(encoding="utf-8").replace("{{skill_name}}", "x"),
     ("repo reach", "--from"): _artifact("guidance_reach.v1.json"),
@@ -704,9 +698,8 @@ def _snapshot(*roots: Path) -> set[str]:
 
 def _filename(param: Param, stem: str, suffix: str = "") -> str:
     """Keep required filenames for both valid and faulty inputs so readers reach the contents."""
-    if (param.command, param.name) == ("skill create", "--resume-from"):
-        return "brief.md"
-    return stem + SUFFIXES.get((param.command, param.name), suffix)
+    key = param.command, param.name
+    return "brief.md" if key == ("skill create", "--resume-from") else stem + SUFFIXES.get(key, suffix)
 
 
 def _good_value(param: Param, root: Path) -> str:

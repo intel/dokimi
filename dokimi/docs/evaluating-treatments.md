@@ -420,8 +420,11 @@ scorer details, including any scores on partial text, are in
 `reference-scored.arms.v1.json`. The original
 `arms/arms.v1.json` and `arms/arms.v1.md` are kept alongside the question
 snapshot. The original arms report contains the recorded answer usage and
-available answer cost. Reconcile judge requests and retries against provider
-usage. If answer generation stops after writing an arms artifact, the pilot
+available answer cost. For execution with `--json`, the cost block counts
+answer and judge provider attempts, including retries and failed attempts.
+Response cache hits are excluded. It reports the known cost subtotal and marks
+pricing incomplete if any attempt returned no price. The preflight budget is
+shown separately in the plan data. Reconcile the subtotal against provider usage. If answer generation stops after writing an arms artifact, the pilot
 report shows the saved answers and unresolved checks without starting
 reference scoring.
 

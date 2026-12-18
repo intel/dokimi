@@ -21,7 +21,7 @@ The catalog skips directories named `template`, `templates`, `venv` and `site-pa
 dokimi skill create parcelbridge
 ```
 
-Enter one sanitized answer per line. Dokimi creates `parcelbridge-workspace` and saves each answer in `brief.md`. An empty line or the end of input pauses the interview. Run `dokimi skill create parcelbridge --resume-from parcelbridge-workspace/brief.md` from the same parent directory to continue at the first blank field. The brief must be a regular file named `brief.md` for the same skill, with one entry per interview field. If you changed the headings or fields, continue in your editor. A detected edit during a question stops the interview to preserve the edit.
+Enter one sanitized answer per line. Dokimi creates `parcelbridge-workspace` and saves each answer in `brief.md`. An empty line or the end of input pauses the interview. Run `dokimi skill create parcelbridge --resume-from parcelbridge-workspace/brief.md` from the same parent directory to continue at the first blank field. The brief must be a regular file named `brief.md` for the same skill, with one entry per interview field. If you changed the headings or fields, continue in your editor. For older workspaces created by `skill init`, the interview adds the boundary and evidence fields when you save the next answer. It leaves existing answers intact. A detected edit during a question stops the interview to preserve the edit. Concurrent saves use a temporary `.brief.md.lock` directory. If a save was interrupted, check the brief and remove the empty lock directory only after verifying that no interview is saving.
 
 **To let an agent run the interview**, give it the following instructions.
 
@@ -84,6 +84,8 @@ Record enough information in `brief.md` for another person to verify the rule. F
 | S1 · v1 Labels API, “Purchase retries” | Retry unchanged purchases with the same key (case 1). Resolve a previous purchase before changing the payload and key (case 2). | Record the manual path, revision and section. Check a working example against that revision. |
 | S2 · merchant support interview | A tracking read falls outside purchase recovery (case 3). | Record the sanitized request and the owner’s confirmation. |
 | Gap · original key lost | No verified procedure yet. | Ask the API owner for recovery instructions. Leave this case out of the supported workflow and report the gap. |
+
+In the source register, assign an ID to each authority, including interviews. In the needs table link each case using entries such as `S1 / Recover a ParcelBridge label purchase`, `eval 1` and `dev`. Use `dev / boundary` for the exception, `dev / negative control` for the nearby task and `holdout` for coverage reserved by a reviewer. Keep all private scenario details with the reviewer. The [worked brief](../../data/skills/dokimi-design-evals/references/product-skill-example.md) shows the full tables.
 
 Read the decisions back to the owner. Leave `Owner-confirmed scope and date` blank until approval. Record the confirmed scope and date there, keeping pending or declined decisions in the open decisions table. Ask which failures would block a release and agree on a measurable result before drafting. If you only have docs, mark any inferred user needs as hypotheses and ask for a real request to confirm them.
 
@@ -204,7 +206,7 @@ workspace=/path/to/parcelbridge-workspace
 python -m scripts.compare_skill_pilots "$workspace/results/pilot" "$workspace/results/revised"
 ```
 
-Review any baseline drift alongside the candidate changes. The [iteration and delivery guide](../../data/skills/dokimi-design-evals/references/skill-iteration.md) walks through regressions, a fresh holdout, installation and [testing discovery](../features/discovery.md) in a clean agent session. Injection alone measures the value of supplied text.
+Compare revisions under the same skill name. The helper rejects a name mismatch. Review any baseline drift alongside the candidate changes. The [iteration and delivery guide](../../data/skills/dokimi-design-evals/references/skill-iteration.md) walks through regressions, a fresh holdout, installation and [testing discovery](../features/discovery.md) in a clean agent session. Injection alone measures the value of supplied text.
 
 Before the holdout run, record what would justify shipping. For example, require more correct purchase recoveries than the baseline, no new incorrect purchase advice on tracking cases, and an acceptable cost. Freeze the candidate, import the holdout as `questions-holdout.json`, and check it for leakage.
 

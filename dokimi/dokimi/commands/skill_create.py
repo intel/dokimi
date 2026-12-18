@@ -60,6 +60,19 @@ def _read(path: Path) -> str:
         raise InputError(f"Cannot read {path}: {exc}") from exc
 
 
+def interview_lines(text: str) -> list[str]:
+    """Offer the two additional fields in older init briefs, persisting only on an answer."""
+    lines = text.split("\n")
+    additions = ("- Boundary or failure:", "- Evidence to verify:")
+    anchor = "- Owner-confirmed scope and date:"
+    if not any(line.startswith(additions) for line in lines):
+        for index, line in enumerate(lines):
+            if line.startswith(anchor):
+                lines[index:index] = additions
+                break
+    return lines
+
+
 def _missing_fields(path: Path, lines: list[str], name: str) -> dict[str, int]:
     if f"# Product skill brief for {name}" not in lines:
         raise InputError(f"{path} is not the brief for {name}. Check the workspace and name.")
@@ -89,12 +102,24 @@ def _agent_answer() -> str:
 def _save(path: Path, previous: str, lines: list[str], index: int, answer: str) -> str:
     lines[index] = f"{lines[index].rstrip()} {answer}"
     text = "\n".join(lines)
-    if _read(path) != previous:
-        raise InputError(f"{path} changed during the interview. Review the edits before resuming.")
+    lock = path.with_name(".brief.md.lock")
     try:
+        lock.mkdir()
+    except FileExistsError as exc:
+        raise InputError(f"Another interview is saving. Retry after it finishes. Check {lock} if interrupted.") from exc
+    except OSError as exc:
+        raise InputError(f"Cannot lock {path}: {exc}") from exc
+    try:
+        if _read(path) != previous:
+            raise InputError(f"{path} changed during the interview. Review the edits before resuming.")
         write_text_atomic(path, text)
     except (OSError, UnicodeError) as exc:
         raise InputError(f"Cannot save {path}: {exc}") from exc
+    finally:
+        try:
+            lock.rmdir()
+        except OSError as exc:
+            raise InputError(f"Check the saved answers and remove the interview lock at {lock}: {exc}") from exc
     return text
 
 
@@ -119,8 +144,10 @@ def cmd_skill_create(args: argparse.Namespace) -> None:
     else:
         workspace = args.out_dir or Path(f"{args.name}-workspace")
         path = create_workspace(args.name, workspace)["brief.md"]
+    if str(path).startswith("-"):
+        path = path.absolute()
     previous = _read(path)
-    lines = previous.split("\n")
+    lines = interview_lines(previous)
     missing = _missing_fields(path, lines, args.name)
     if args.answer_for is not None:
         if args.answer_for != next(iter(missing), None):

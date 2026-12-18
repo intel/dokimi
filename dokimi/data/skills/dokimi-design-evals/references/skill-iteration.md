@@ -69,7 +69,8 @@ skill_pilot --execute --max-usd 1.00
 ../.venv/bin/python -m scripts.compare_skill_pilots "$earlier" "$revised"
 ```
 
-The comparison reads the saved artifacts locally and prints Markdown. It checks
+Use the same skill name for both revisions. The comparison reads the saved
+artifacts locally and prints Markdown. It checks
 that both runs use the same case IDs, prompts, prompt styles and grading, and
 compares recorded model routes and answer settings where available. Its check
 numbers follow the order in `questions.json` and the tables in `pilot.md`.
