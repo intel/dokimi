@@ -563,7 +563,7 @@ def _rank_key(field: str):
 def significance_test(
     with_scores: list[float], without_scores: list[float], *, rounded: bool = True
 ) -> dict | None:
-    """Sign-flip p, its inverted 95% interval and Cohen's d_z (sample SD); ``None`` below two pairs.
+    """Sign-flip p, its inverted 95% interval (Tango's on 0/1 scores) and Cohen's d_z (sample SD); ``None`` below two pairs.
 
     Delegates to :func:`dokimi.eval.stats.paired_test` so this report
     and the arms report cannot drift apart on the test, effect-size bands or

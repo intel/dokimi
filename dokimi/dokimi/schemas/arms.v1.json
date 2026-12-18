@@ -258,9 +258,10 @@
                     "type": "integer"
                   },
                   "ci_method": {
-                    "description": "How ci_lo/ci_hi were computed. sign_flip_inversion: every shift the sign-flip test behind p does not reject at 0.05, uncorrected, so the interval excludes 0 exactly when p < 0.05; an end is null where it is open, as both are at 5 or fewer pairs. student_t (coherent with p_ttest), percentile_bootstrap and degenerate are what records written before the sign-flip test hold.",
+                    "description": "How ci_lo/ci_hi were computed. sign_flip_inversion: every shift the sign-flip test behind p does not reject at 0.05, uncorrected, so the interval excludes 0 exactly when p < 0.05; an end is null where it is open, as both are at 5 or fewer pairs and when every pair ties. tango_score: Tango's score interval for the paired proportion (continuity-corrected), for an arm whose every value is 0 or 1 over 2 or more pairs with one changed; it does not invert p, so it can exclude 0 where p is 0.05 or more. student_t (coherent with p_ttest), percentile_bootstrap and degenerate are what records written before the sign-flip test hold.",
                     "enum": [
                       "sign_flip_inversion",
+                      "tango_score",
                       "student_t",
                       "percentile_bootstrap",
                       "degenerate",
@@ -419,7 +420,7 @@
                   "degenerate",
                   "none"
                 ],
-                "description": "How ci_lo/ci_hi were computed. sign_flip_inversion: every shift the sign-flip test behind p does not reject at 0.05, uncorrected, so the interval excludes 0 exactly when p < 0.05; an end is null where it is open, as both are at 5 or fewer pairs. student_t (coherent with p_ttest), percentile_bootstrap and degenerate are what records written before the sign-flip test hold."
+                "description": "How ci_lo/ci_hi were computed. sign_flip_inversion: every shift the sign-flip test behind p does not reject at 0.05, uncorrected, so the interval excludes 0 exactly when p < 0.05; an end is null where it is open, as both are at 5 or fewer pairs and when every pair ties. student_t (coherent with p_ttest), percentile_bootstrap and degenerate are what records written before the sign-flip test hold."
               },
               "p_ttest": {
                 "type": [
