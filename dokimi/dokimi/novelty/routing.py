@@ -80,10 +80,15 @@ TOOLS:
 
 @dataclass
 class Candidate:
-    """One selectable artifact, as the selector sees it."""
+    """One selectable artifact, as the selector sees it.
+
+    ``path`` is the file it was read from (``""`` for a text artifact). Two candidates can share
+    a ``name`` when they are two copies of one skill; their paths tell them apart.
+    """
 
     name: str
     description: str
+    path: str = ""
 
     @property
     def card(self) -> str:
@@ -177,8 +182,8 @@ def lexical_routing(
         order = bm25.rank(tokens, last=gold)
         rank = order.index(gold) + 1
         ranks.append(rank)
-        per_query.append({"query": query, "rank": rank,
-                          "picked": candidates[order[0]].name})
+        per_query.append({"query": query, "rank": rank, "picked": candidates[order[0]].name,
+                          "picked_path": candidates[order[0]].path or None})
     n = len(ranks)
     return {
         "method": "bm25_name_description",
@@ -261,7 +266,7 @@ def _pick_row(base: dict, reply: str, order: list[int], candidates: list[Candida
         return {**base, "picked": None, "abstained": True,
                 "raw_reply": reply[:_RAW_REPLY_CHARS]}
     chosen = order[raw - 1]
-    return {**base, "picked": candidates[chosen].name,
+    return {**base, "picked": candidates[chosen].name, "picked_path": candidates[chosen].path or None,
             "correct": chosen == gold, "picked_at": raw,
             "gold_shown_at": order.index(gold) + 1,
             "order": [candidates[i].name for i in order]}
@@ -551,7 +556,9 @@ def load_candidate(ref: str) -> tuple[Candidate, str, str | None]:
         f"{ref} has no description; its card is a name, which is all a tool schema "
         "would show" if kind == "skill" and not description else None
     )
-    return Candidate(name=name or ref, description=description), body, warning
+    skill_md = skill_file(ref)
+    path = os.path.realpath(skill_md) if skill_md is not None else ""  # one file, one identity
+    return Candidate(name=name or ref, description=description, path=path), body, warning
 
 
 def catalog_competitors(root: str, exclude: set[str],
@@ -730,11 +737,14 @@ def _keepers_by_copy(eligible: list[tuple[Skill, str]]) -> dict[tuple[str, str],
 def check_field(gold: Candidate, competitors: list[Candidate]) -> None:
     """Refuse a competitor field in which selection is not a measurement.
 
+    A competitor is one file: a copy of the skill under test under another path is a competitor
+    of its own, and only the same file twice (or the same file as the gold card) is refused.
+
     Raises:
         RoutingInputError: No competitors (that measures whether the model uses a tool at
-            all); the artifact among its own competitors (the tie break puts the gold card
-            last, so it scores 0 against itself); a competitor named twice (counted twice
-            in "vs N competitors", and splitting the lexical tie-break between two copies
+            all); the artifact's own file among its competitors (the tie break puts the gold
+            card last, so it scores 0 against itself); a competitor file given twice (counted
+            twice in "vs N competitors", and splitting the lexical tie-break between two copies
             of one card, so the rates describe a different field).
     """
     if not competitors:
@@ -743,14 +753,13 @@ def check_field(gold: Candidate, competitors: list[Candidate]) -> None:
             "selecting from one candidate measures whether the model will use a tool at all, "
             "not whether this artifact wins"
         )
-    if any(c.name == gold.name for c in competitors):
+    if any(c.name == gold.name and c.path == gold.path for c in competitors):
         raise RoutingInputError(
             f"`{gold.name}` appears in --competitors as well as the skill under test; selection "
             "against itself is not a measurement. Drop it from the competitor list."
         )
-    names = [c.name for c in competitors]
-    name_counts = Counter(names)
-    repeated = sorted({n for n, count in name_counts.items() if count > 1})
+    file_counts = Counter((c.name, c.path) for c in competitors)
+    repeated = sorted({n for (n, _path), count in file_counts.items() if count > 1})
     if repeated:
         raise RoutingInputError(f"--competitors names {', '.join(f'`{n}`' for n in repeated)} "
                                 "more than once; pass each competitor once")
