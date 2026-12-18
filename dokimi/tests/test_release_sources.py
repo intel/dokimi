@@ -167,6 +167,16 @@ def _page(body):
     ("<div hidden><pre>no</pre></div><template><pre>no</pre></template><noscript><pre>no</pre></noscript>"
      "<pre hidden>no</pre><script>var s = '<pre>no</pre>';</script><pre>yes</pre>", ["yes"]),
     ("<pre>\nfirst line &lt;x&gt;</pre>", ["first line <x>"]),
+    ('<div class="linenodiv"><pre>1</pre></div><pre>a</pre>', ["a"]),
+    ('<div class="linenos"><pre>1</pre></div><pre>a</pre>', ["a"]),
+    ('<input hidden><img hidden src="x"><wbr hidden><pre>a</pre>', ["a"]),
+    ('<div id="linenos"><pre>a</pre></div>', ["a"]),
+    ("<p hidden>note<pre>a</pre><pre>b</pre>", ["a", "b"]),
+    ("<p hidden>note<b>inline</b></p><pre>a</pre>", ["a"]),
+    ("<ul><li hidden>x<li><pre>a</pre></li></ul><pre>b</pre>", ["a", "b"]),
+    ("<ul><li hidden>x<ul><li><pre>no</pre></ul><li><pre>a</pre></ul><pre>b</pre>", ["a", "b"]),
+    ("<ul><li hidden>x<div></div><pre>no</pre></ul><pre>a</pre>", ["a"]),
+    ("<div hidden><pre>a</pre>", []),
 ])
 def test_html_quickstart_blocks_are_the_visible_pre_elements(body, expected):
     page = _page(body)

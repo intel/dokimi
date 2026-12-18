@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from dokimi import cli, process
-from dokimi.artifacts import save_artifact
+from dokimi.artifacts import ArtifactValidationError, save_artifact
 from dokimi.files import InputError
 from dokimi.scorecard.release import checks
 from dokimi.scorecard.release_sources import page_lead
@@ -881,7 +881,7 @@ def test_a_python_block_language_is_the_only_one_the_spec_takes(tmp_path, spec):
     path = tmp_path / "spec.json"
     save_artifact("release_check_spec", spec, path)
     spec["quickstart"]["run"]["language"] = "ruby"
-    with pytest.raises(Exception, match="language"):
+    with pytest.raises(ArtifactValidationError, match="language"):
         save_artifact("release_check_spec", spec, tmp_path / "bad.json")
     with pytest.raises(InputError, match=r"quickstart/run/language: 'ruby' is not supported.*#1996"):
         checks(spec, tmp_path, runner=_never)

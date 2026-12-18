@@ -10,7 +10,7 @@ from html.parser import HTMLParser
 
 from dokimi import markdown_blocks
 
-from .release_sources import EvidenceError, fenced_block, is_html_document
+from .release_sources import EvidenceError, _Lead, fenced_block, is_html_document
 
 _DIRECTIVE = re.compile(r"\.\. [A-Za-z][A-Za-z0-9_-]*::")
 _SUFFIXES = (
@@ -66,6 +66,8 @@ class _Pre(HTMLParser):
         if tag in _VOID:
             return
         classes = set(" ".join(value or "" for name, value in attrs if name == "class").split())
+        if self.open is None:
+            self._end_omitted(tag)
         if self.open is not None:
             kind = "lineno" if classes & _INLINE_NUMBERS else ""
         elif tag in _HIDING or any(name == "hidden" for name, _ in attrs):
@@ -82,6 +84,21 @@ class _Pre(HTMLParser):
             self._numbers += 1
         self._stack.append((tag, kind))
 
+    def _end_omitted(self, tag: str) -> None:
+        """A start tag that HTML says ends a hidden ``<p>`` or ``<li>`` whose end tag is omitted."""
+        root = next((i for i, (_, kind) in enumerate(self._stack) if kind == "hide"), None)
+        if root is None:
+            return
+        opened = self._stack[root][0]
+        # mutation-ok[drop-clause]: a <pre> start tag is in _P_BLOCKS, so a tag that is not a block never decides which <pre> is seen.
+        closes_paragraph = opened == "p" and tag in _Lead._P_BLOCKS
+        closes_item = opened == "li" and tag == "li" and not any(t in _Lead._LISTS for t, _ in self._stack[root + 1:])
+        if closes_paragraph or closes_item:
+            while len(self._stack) > root:
+                _, kind = self._stack.pop()
+                if kind in {"hide", "numbers"}:
+                    self._unseen -= 1
+
     def handle_endtag(self, tag: str) -> None:
         at = next((i for i in range(len(self._stack) - 1, -1, -1) if self._stack[i][0] == tag), None)
         if at is None:
@@ -94,7 +111,7 @@ class _Pre(HTMLParser):
                 self._unseen -= 1
             elif kind == "lineno":
                 self._numbers -= 1
-            elif kind == "pre" and self.open is not None:
+            elif kind == "pre" and self.open is not None:  # mutation-ok[drop-clause]: "pre" is on the stack only while open is a list; the clause is for mypy.
                 text = "".join(self.open)
                 self.blocks.append(text[1:] if text.startswith("\n") else text)
                 self.open = None
@@ -107,7 +124,7 @@ class _Pre(HTMLParser):
 def _html_block(content: str, index: int) -> str:
     page = _Pre()
     page.feed(content)
-    page.close()
+    page.close()  # mutation-ok[delete-statement]: close() only flushes text after the last tag, which is in no block.
     if index <= len(page.blocks):
         return page.blocks[index - 1]
     if page.open is not None:
