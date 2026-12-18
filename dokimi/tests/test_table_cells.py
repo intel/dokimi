@@ -4,8 +4,8 @@
 """#2039: the functions that escape a Markdown table cell, tried on every string of one to four characters over seven
 (2,800 values) and read back by markdown-it-py's table rule. Two properties: the row keeps its two cells, and a code cell
 gives its value back. A plain cell is not held to its text: a backslash or a backtick in a value is Markdown there.
-The 16 functions at four characters take about 3 s on Linux.
-A count that only goes down closes the file: the functions that escape a cell outside ``report/fmt.py``."""
+The 17 functions at four characters take about 3 s on Linux.
+A count that only goes down closes the file: the functions that escape a cell outside ``markdown_cell.py``."""
 
 from __future__ import annotations
 
@@ -34,13 +34,8 @@ FUNCTIONS = [
     ("external.catalog_receipts", "_text", "plain"), ("repos.conformance", "_table_text", "plain"),
     ("report.delivery", "cell", "plain"), ("report.arms_report", "_md_cell", "plain"),
     ("report.matrix_rollup_report", "_md_cell", "plain"), ("report.task_runs_report", "_md_cell", "plain"),
+    ("report.visibility_report", "_cell", "plain"),
 ]
-# a function that splits the row today: the test asserts it still does, so fixing it forces the row's removal
-SPLITS_THE_ROW = {
-    "report.eval_report.fmt_question": "#2037: a carriage return in the value ends the row",
-    "report.exploration_report._cell": "#2037: a carriage return in the value ends the row",
-    "opportunities._cell": "#2037: a carriage return in the value ends the row",
-}
 ALPHABET = ["a", "|", "\\", "`", " ", "\n", "\r"]
 MAX_LENGTH = 4  # 2,800 values, about 3 s over the 16 functions; five characters are 19,607 values (70 s over 12 in the pilot)
 VALUES = ["".join(chars) for length in range(1, MAX_LENGTH + 1) for chars in itertools.product(ALPHABET, repeat=length)]
@@ -106,19 +101,10 @@ def _shown(values: list[str]) -> str:
     return f"{len(values)} of {len(VALUES)} values, the first: " + ", ".join(repr(v) for v in values[:8])
 
 
-@pytest.mark.parametrize("case", [c for c in FUNCTIONS if _label(c) not in SPLITS_THE_ROW], ids=_label)
+@pytest.mark.parametrize("case", FUNCTIONS, ids=_label)
 def test_the_row_keeps_its_two_cells(case: tuple[str, str, str]):
     splitting = _splitting(case[0], case[1])
     assert not splitting, _shown(splitting)
-
-
-@pytest.mark.parametrize("case", [c for c in FUNCTIONS if _label(c) in SPLITS_THE_ROW], ids=_label)
-def test_a_function_on_the_baseline_still_splits_the_row(case: tuple[str, str, str]):
-    reason = SPLITS_THE_ROW[_label(case)]
-    splitting = _splitting(case[0], case[1])
-    assert splitting, f"{_label(case)} no longer splits the row: remove its row from SPLITS_THE_ROW ({reason})"
-    without_return = [value for value in splitting if "\r" not in value]
-    assert not without_return, f"{_label(case)} splits the row on a value with no carriage return, not only the known defect: {_shown(without_return)}"
 
 
 @pytest.mark.parametrize("case", [c for c in FUNCTIONS if c[2] == "code"], ids=_label)
@@ -137,9 +123,9 @@ def test_a_formatter_that_adds_a_cell_is_caught_by_both_properties():
     assert not [v for v in VALUES[:50] if read_row(function(v) + " | end")[0]]
 
 
-def test_the_baseline_and_the_list_name_functions_of_the_list():
+def test_the_list_names_each_function_once():
     labels = [_label(c) for c in FUNCTIONS]
-    assert len(set(labels)) == len(labels) and set(SPLITS_THE_ROW) <= set(labels)
+    assert len(set(labels)) == len(labels)
 
 
 def test_the_reader_tells_a_split_row_and_a_changed_text_from_a_whole_one():
@@ -155,22 +141,11 @@ def test_the_reader_tells_a_split_row_and_a_changed_text_from_a_whole_one():
 
 
 PACKAGE = Path(__file__).resolve().parents[1] / "dokimi"
-SHARED_HELPER = "report/fmt.py"
+SHARED_HELPER = "markdown_cell.py"
 # the escapes outside the shared helper today: ``file:function`` (a function of one parameter that escapes ``|`` and
-# returns it) and ``file:function (inline)`` (an escape inside a longer function that builds a row). #2037 moves them
+# returns it) and ``file:function (inline)`` (an escape inside a longer function that builds a row)
 ESCAPES_OUTSIDE_THE_HELPER = {
-    "dashboard/markdown_renderer.py:_md_cell",
-    "eval_coverage.py:_cell",
-    "external/catalog_receipts.py:_text",
-    "opportunities.py:_cell",
-    "report/eval_report.py:fmt_question",
-    "report/exploration_report.py:_cell",
-    "report/summary.py:_cell",
-    "report/summary.py:_code",
-    "repos/conformance.py:_table_text",
-    "skill_coverage.py:_cell",
-    "commands/context.py:_table (inline)",
-    "scorecard/build.py:markdown (inline)",
+    "report/visibility_report.py:_cell",
 }
 
 
@@ -231,7 +206,7 @@ def test_the_rule_finds_a_function_and_an_inline_escape_in_a_source_text():
     assert pipe_escapes("def f(a):\n    return a.replace('x', 'y')\n", "y.py") == set()
 
 
-def test_ten_of_the_listed_functions_are_escapes_outside_the_helper():
+def test_each_function_escaping_outside_the_helper_is_in_the_list():
     listed = [f"{module.replace('.', '/')}.py:{name}" for module, name, _ in FUNCTIONS]
     assert sorted(s for s in listed if s in ESCAPES_OUTSIDE_THE_HELPER) == sorted(
         s for s in ESCAPES_OUTSIDE_THE_HELPER if "(inline)" not in s)
