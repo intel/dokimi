@@ -386,3 +386,83 @@ def test_only_extension_module_is_read_after_a_dot():
 def test_a_meson_call_that_is_no_literal_executable_declares_nothing(tmp_path, capsys, meson):
     assert [o for o in generated._meson("meson.build", meson) if o.name.startswith(("z", "a", "main"))] == []
     assert _status(tmp_path, capsys, {"meson.build": meson}, "./z", 'generated = "ignore"\n')[1] == "unresolved"
+
+
+def test_a_process_call_in_the_value_of_the_assignment_that_rebinds_its_variable_uses_the_old_generator(tmp_path, capsys):
+    # contract: ".gitignore paragraph": a `.process()` call belongs to the generator the variable was assigned last before it
+    meson = "g = generator(p, output: '@BASENAME@.h', arguments: ['@INPUT@', '@OUTPUT@'])\ng = g.process('src/a.in')\n"
+    files = {"sub/meson.build": meson, "sub/src/a.in": ""}
+    assert [(o.path, o.target) for o in generated._meson("sub/meson.build", meson)] == [("sub/a.h", "g")]
+    assert _status(tmp_path, capsys, files, "sub/a.h", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+
+
+def test_the_value_of_an_assignment_is_read_with_the_old_binding_to_the_end_of_its_statement():
+    spread = "g = generator(p, output: '@BASENAME@.h')\ng = g.process(\n  'a.in',\n  ['b.in'],\n)\nh = g.process('c.in')\n"
+    assert [o.path for o in generated._meson("meson.build", spread)] == ["a.h", "b.h"]
+    nested = "g = generator(p, output: '@BASENAME@.h')\ng = join(\n  g.process('a.in'),\n  g.process('b.in'),\n)\n"
+    assert [o.path for o in generated._meson("meson.build", nested)] == ["a.h", "b.h"]
+    ternary = "g = generator(p, output: '@BASENAME@.h')\nsrcs = cond ? g.process('a.in') : g.process('b.in')\ng.process('c.in')\n"
+    assert [o.path for o in generated._meson("meson.build", ternary)] == ["a.h", "b.h", "c.h"]
+
+
+def test_a_variable_holding_the_result_of_process_is_no_generator_for_the_next_call():
+    meson = "g = generator(p, output: '@BASENAME@.h')\ng = g.process('a.in')\ng.process('b.in')\n"
+    assert [o.path for o in generated._meson("meson.build", meson)] == ["a.h"]
+
+
+@pytest.mark.parametrize("kwarg", ["name_suffix: 'bin'", "name_prefix: 'lib'", "name_suffix: []", "name_suffix: suffix", "name_prefix: ''"])
+def test_a_meson_executable_with_a_name_prefix_or_suffix_declares_nothing(tmp_path, capsys, kwarg):
+    # contract: ".gitignore paragraph": the executable of `executable('<name>', ...)` is `<name>` and `<name>.exe`, unless the call renames it
+    meson = f"executable('toy_tests', 'main.c', {kwarg})\n"
+    assert generated._meson("sub/meson.build", meson) == []
+    files = {"sub/meson.build": meson, "sub/main.c": ""}
+    assert _status(tmp_path, capsys, files, "sub/toy_tests", 'generated = "ignore"\n')[:2] == (1, "fail")
+
+
+def test_a_meson_executable_keeps_its_name_when_only_another_call_or_keyword_renames():
+    meson = "executable('a', 'main.c', install: true)\nexecutable('b', 'main.c', name_suffix: 'bin')\nexecutable('c', 'main.c', 'name_suffix')\n"
+    assert sorted({o.target for o in generated._meson("meson.build", meson)}) == ["a", "c"]
+
+
+@pytest.mark.parametrize("cmake", [
+    "set_target_properties(toy_tests PROPERTIES OUTPUT_NAME toy)\n",
+    "set_target_properties(toy_tests PROPERTIES FOLDER x SUFFIX .bin)\n",
+    "set_target_properties(other toy_tests PROPERTIES PREFIX lib)\n",
+    "set_target_properties(toy_tests PROPERTIES RUNTIME_OUTPUT_NAME toy)\n",
+    "set_target_properties(toy_tests PROPERTIES DEBUG_POSTFIX d)\n",
+    "set_target_properties(toy_tests PROPERTIES OUTPUT_NAME_DEBUG toyd)\n",
+    "set_target_properties(toy_tests PROPERTIES RUNTIME_OUTPUT_NAME_DEBUG toyd)\n",
+    "set_property(TARGET toy_tests PROPERTY OUTPUT_NAME toy)\n",
+    "set_property(TARGET other toy_tests APPEND PROPERTY SUFFIX .bin)\n",
+    "set_property(TARGET toy_tests APPEND_STRING PROPERTY SUFFIX .bin)\n",
+    "set_target_properties(toy_tests PROPERTIES\n  OUTPUT_NAME \"toy\")\n",
+])
+def test_a_cmake_executable_with_another_file_name_declares_nothing(tmp_path, capsys, cmake):
+    # contract: ".gitignore paragraph": the executable of `add_executable(<name> ...)` is `<name>` and `<name>.exe`, unless its file name is set
+    text = CMAKE_EXE + cmake
+    assert generated._cmake("sub/CMakeLists.txt", text, None) == []
+    files = {"sub/CMakeLists.txt": text, "sub/main.c": ""}
+    assert _status(tmp_path, capsys, files, "sub/toy_tests", 'generated = "ignore"\n')[:2] == (1, "fail")
+
+
+def test_only_the_targets_a_property_renames_are_listed_as_renamed():
+    cmake = ("set_property(TARGET a b APPEND PROPERTY SUFFIX .x)\nset_property(TARGET c APPEND_STRING PROPERTY PREFIX p)\n"
+             "set_target_properties(d e PROPERTIES OUTPUT_NAME n)\nset_target_properties(f PROPERTIES FOLDER x)\n")
+    assert generated._renamed(generated._cmake_commands(cmake)) == {"a", "b", "c", "d", "e"}
+
+
+@pytest.mark.parametrize("cmake", [
+    "set_target_properties(toy_tests PROPERTIES FOLDER tests)\n",
+    "set_target_properties(other PROPERTIES OUTPUT_NAME toy)\n",
+    "set_property(TARGET other PROPERTY SUFFIX .bin)\n",
+    "set_property(TARGET toy_tests PROPERTY FOLDER tests)\n",
+    "set_property(GLOBAL PROPERTY SUFFIX toy_tests)\n",
+    "set_property(DIRECTORY PROPERTY OUTPUT_NAME toy_tests)\n",
+    "set_target_properties(toy_tests OUTPUT_NAME toy)\n",
+    "set_target_properties(PROPERTIES OUTPUT_NAME)\n",
+    "set_property(TARGET toy_tests)\n",
+    "set_property(TARGET toy_tests PROPERTY)\n",
+    "set_target_properties(toy_tests PROPERTIES FOLDER OUTPUT_NAME)\n",
+])
+def test_a_cmake_executable_keeps_its_name_when_the_properties_leave_its_file_name(cmake):
+    assert [o.name for o in generated._cmake("CMakeLists.txt", CMAKE_EXE + cmake, None)] == ["toy_tests", "toy_tests.exe"]

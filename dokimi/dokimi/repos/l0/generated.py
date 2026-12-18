@@ -163,6 +163,16 @@ def _pieces(args: list[Token]) -> list[list[Token]]:
 _CURRENT_DIR = ["meson", ".", "current_source_dir", "(", ")"]
 
 
+def _statement_end(toks: list[Token], start: int) -> int:
+    """The index of the first token of the statement after the one whose value starts at ``start``: the first token on a later line outside every bracket."""
+    depth = 0
+    for m in range(start, len(toks)):
+        if depth == 0 and m > start and toks[m][1] > toks[m - 1][1]:
+            return m
+        depth += _delta(toks[m][0])
+    return len(toks)
+
+
 def _processed(toks: list[Token]) -> dict[int, list[tuple[Token, bool]]]:
     """The literal strings each ``VAR.process(...)`` call passes, by the token of the ``VAR =`` it follows, with whether the source's directory is kept.
 
@@ -172,12 +182,15 @@ def _processed(toks: list[Token]) -> dict[int, list[tuple[Token, bool]]]:
     ``preserve_path_from`` is skipped, since its root is not known here.
     """
     live: dict[str, int] = {}
+    due: dict[int, list[tuple[str, int]]] = {}  # an assignment binds its name once its right-hand side has been read
     out: dict[int, list[tuple[Token, bool]]] = {}
     # mutation-ok[bump-int]: a name at the fourth token from the end can only be a `.process(` with no arguments, or an assignment with nothing after it to read
     for j in range(len(toks) - 3):
+        live.update(due.pop(j, []))
         name = toks[j][0]
+        # mutation-ok[drop-clause]: a name that is no identifier before an `=` (`+=`) is never followed by `.process(`, so what it binds is never read
         if toks[j + 1][0] == "=" and toks[j + 2][0] != "=" and _IDENT.fullmatch(name):
-            live[name] = j
+            due.setdefault(_statement_end(toks, j + 2), []).append((name, j))
         elif name in live and toks[j + 1][0] == "." and toks[j + 2][0] == "process" and toks[j + 3][0] == "(" \
                 and not (j and toks[j - 1][0] == "."):
             pieces = _pieces(_span(toks, j + 3))
@@ -247,7 +260,13 @@ def _meson(file: str, text: str) -> list[Output]:
 
 
 def _meson_executable(file: str, args: list[Token]) -> list[Output | None]:
-    """``executable('name', ...)`` writes ``name`` (and ``name.exe``) into the build directory (#2113); a name that is not one literal string is skipped."""
+    """``executable('name', ...)`` writes ``name`` (and ``name.exe``) into the build directory (#2113).
+
+    A name that is not one literal string is skipped, and so is a call with a ``name_prefix`` or ``name_suffix``: the
+    file is then ``<prefix>name.<suffix>``, which this reader does not work out.
+    """
+    if any(len(p) > 1 and p[0][0] in ("name_prefix", "name_suffix") and p[1][0] == ":" for p in _pieces(args)):
+        return []
     name = _str(args[0]) if args and (len(args) == 1 or args[1][0] == ",") else None
     return [_output(file, n, args[0][1], "executable", name) for n in (name, f"{name}.exe")] if name else []
 
@@ -326,6 +345,29 @@ def _cmake_output(file: str, arg: str, line: int, kind: str, root: str | None, t
                    exact=not file.endswith(".cmake") or bool(top and not top.group(1) and root is not None))
 
 
+def _renamed(commands: list[tuple[str, list[Token]]]) -> set[str]:
+    """The targets a ``set_target_properties`` or ``set_property(TARGET ...)`` of the file gives another file name.
+
+    The properties are ``OUTPUT_NAME``, ``RUNTIME_OUTPUT_NAME``, ``PREFIX``, ``SUFFIX``, and the ``<CONFIG>_POSTFIX`` and
+    ``OUTPUT_NAME_<CONFIG>`` of a configuration.
+    """
+    renamed: set[str] = set()
+    for name, args in commands:
+        words = [a for a, _ in args]
+        if name == "set_target_properties" and "PROPERTIES" in words:
+            at = words.index("PROPERTIES")
+            targets, props = words[:at], words[at + 1::2]
+        elif name == "set_property" and words[:1] == ["TARGET"] and "PROPERTY" in words:
+            at = words.index("PROPERTY")
+            targets, props = [w for w in words[1:at] if w not in ("APPEND", "APPEND_STRING")], words[at + 1:at + 2]
+        else:
+            continue
+        if any(p in ("OUTPUT_NAME", "RUNTIME_OUTPUT_NAME", "PREFIX", "SUFFIX") or p.endswith("_POSTFIX")
+               or p.startswith(("OUTPUT_NAME_", "RUNTIME_OUTPUT_NAME_")) for p in props):
+            renamed.update(targets)
+    return renamed
+
+
 def _cmake_executable(file: str, args: list[Token], root: str | None) -> list[Output | None]:
     """``add_executable(<name> ...)`` writes ``<name>`` (and ``<name>.exe``) into the build directory (#2113).
 
@@ -339,7 +381,9 @@ def _cmake_executable(file: str, args: list[Token], root: str | None) -> list[Ou
 
 def _cmake(file: str, text: str, root: str | None) -> list[Output]:
     found: list[Output | None] = []
-    for name, args in _cmake_commands(text):
+    commands = _cmake_commands(text)
+    renamed = _renamed(commands)
+    for name, args in commands:
         if name == "add_custom_command" and args[:1] and args[0][0] == "OUTPUT":
             rest = args[1:]
             for arg, line in rest[:next((j for j, (a, _) in enumerate(rest) if a in _CMAKE_KEYWORDS), len(rest))]:
@@ -347,7 +391,7 @@ def _cmake(file: str, text: str, root: str | None) -> list[Output]:
         elif name == "configure_file" and len(args) >= 2:
             dest = args[1][0] + (posixpath.basename(args[0][0]) if args[1][0].endswith("/") else "")  # a directory: the input's name
             found.append(_cmake_output(file, dest, args[1][1], name, root))
-        elif name == "add_executable":
+        elif name == "add_executable" and not (args and args[0][0] in renamed):
             found += _cmake_executable(file, args, root)
     return [o for o in found if o]
 
