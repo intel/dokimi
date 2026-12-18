@@ -418,8 +418,7 @@ def _take_competitors(rest: list[str], i: int, eq: str, value: str, kept: list[s
     return i
 
 
-# The retired flags that the new leaf keeps and that take one value: the value is kept, and a second
-# plain token after it is refused by the caller.
+# Keep these one-value retired flags. The caller rejects a second plain token after the value.
 _RETIRED_VALUE_FLAGS = ("--keep-copies-under", "--max-tokens", "--max-usd", "--model", "--out", "--provider",
                         "--queries", "--queries-by-skill", "--repeats", "--seed")
 
