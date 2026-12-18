@@ -11,7 +11,8 @@
   - **`--judge-provider anthropic` has no default judge.** It asks for `--judge-model`.
   - **`--judge-provider amazon-bedrock` takes `us.openai.gpt-6.2-sol`** for the bare name `gpt-6.2-sol`
     (Converse route), as it does `us.anthropic.*` for the Claude defaults.
-  - **Bare Claude and GPT model IDs select their API on direct routes.** Explicit providers take precedence.
+  - **Bare Claude and OpenAI model IDs (`gpt-`, `o1`, `o3`, `o4`, `chatgpt-`) select their API
+    on direct routes.** Explicit providers take precedence.
     Bare novelty extractors stay on their configured CLI or gateway. Nested LiteLLM routes keep the OpenAI adapter.
   - **LiteLLM 1.112.0 or newer** supplies list prices for the default judge on OpenAI and Bedrock.
 - **`check_treatment_batch` pins the new judge** (`gpt-6.2-sol` on `openai`); batches judged before the change
