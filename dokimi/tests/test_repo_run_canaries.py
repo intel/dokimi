@@ -362,6 +362,24 @@ def test_a_workspace_directory_that_cannot_be_listed_makes_the_cell_unfinished(t
     assert entry["cell"] == cell.name and "cannot list" in entry["reason"] and "shut" in entry["reason"]
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root lists a mode-000 directory")
+def test_unreadable_workspace_diagnostic_redacts_the_marker(tmp_path):
+    batch = tmp_path / "batch"
+    cell = _planted(_cell(batch, "t", BASE, 0, events=[_cmd("pytest")]))
+    shut = cell / "workspace" / _PLANTED[0]
+    shut.mkdir(parents=True)
+    shut.chmod(0)
+    try:
+        report = sec.scan_batch(batch, BASE)
+    finally:
+        shut.chmod(0o700)
+
+    (entry,) = report["coverage"]["unfinished"]
+    assert "...0001" in entry["reason"]
+    assert _PLANTED[0] not in json.dumps(report)
+    assert _PLANTED[0] not in render_markdown(report)
+
+
 def _chain(top: Path, depth: int, leaf: str = "") -> None:
     """``depth`` nested ``a/`` directories under ``top`` (by dir fd: the path may pass PATH_MAX), ``leaf`` in a file
     at the bottom."""

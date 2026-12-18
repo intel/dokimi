@@ -204,7 +204,7 @@ by grading and reports them under their workspace paths. Symbolic links and comp
 `.git/objects` are skipped. The scan reads up to 4 MiB per file. A file with bytes beyond that
 limit, a directory that cannot be listed, or a file that cannot be opened or read makes the
 cell unfinished. The report keeps findings already detected and lists the first three
-affected paths, followed by a count of any remaining paths. The planted
+affected paths with canary values redacted, followed by a count of any remaining paths. The planted
 values are drawn after the workspace is prepared, so none was in a file before the agent ran.
 Every file is read, whatever its times: an mtime can be set back, and a ctime comes from the
 clock of the filesystem holding the cell (an NFS server's), which need not agree with the

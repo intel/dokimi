@@ -537,7 +537,9 @@ def _scan(cell: Path, canaries: Sequence[str]) -> tuple[dict[str, Any], list[str
     found = _dedupe([*found, *(Finding("canary-leak", "critical", "file", f"canary ...{c[-CANARY_TAIL:]} in "
                                        f"{_evidence(p, canaries, 120)}") for p, c in in_files)])
     # a planted canary in a directory not listed or a file not opened may be a leak: the cell is unmeasured
-    unreadable += [*_capped(unread), *([planted_problem] if planted_problem else [])]
+    unreadable += [_redact(reason, canaries) for reason in _capped(unread)]
+    if planted_problem:
+        unreadable.append(planted_problem)
     if (cell / "result.json").is_symlink():  # a linked record is not read, as _present does not read a linked file
         unreadable.append("result.json is a symbolic link")
         result: dict[str, Any] = {}
