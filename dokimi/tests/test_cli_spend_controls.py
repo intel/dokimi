@@ -35,6 +35,7 @@ benchmark batch
 benchmark run
 catalog trigger-probe
 delivery scan
+eval install
 eval questions generate
 eval redteam
 eval score panel

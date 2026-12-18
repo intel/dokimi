@@ -1,0 +1,55 @@
+{
+  "schema_version": "install_eval.v1",
+  "run_id": "20261213T202752Z-b068ce00",
+  "dokimi_version": "0.2.0",
+  "dokimi_commit": "f347ea96d0d8a266a96dbfb587ead6b0d101def6",
+  "product": "Extension for Scikit-learn (sklearnex)",
+  "os": "linux",
+  "dry_run": true,
+  "coverage": [
+    {
+      "profile": "win11-x86-py312",
+      "os": "windows",
+      "channel": "pypi",
+      "badge": true,
+      "command": "uv venv -q -p 3.12 <env> && uv pip install -q -p <env>\\Scripts\\python.exe scikit-learn-intelex",
+      "status": "PLANNED"
+    },
+    {
+      "profile": "ubuntu24-xeon-py312",
+      "os": "linux",
+      "channel": "pypi",
+      "badge": true,
+      "command": "uv venv -q -p 3.12 <env> && uv pip install -q -p <env>\\Scripts\\python.exe scikit-learn-intelex",
+      "status": "PLANNED"
+    },
+    {
+      "profile": "ubuntu24-xeon-py312-condaforge",
+      "os": "linux",
+      "channel": "conda-forge",
+      "badge": true,
+      "command": "micromamba create -y -p <env> --override-channels -c conda-forge python=3.12 scikit-learn-intelex",
+      "status": "PLANNED"
+    },
+    {
+      "profile": "win11-x86-py312-condaforge",
+      "os": "windows",
+      "channel": "conda-forge",
+      "badge": true,
+      "command": "micromamba create -y -p <env> --override-channels -c conda-forge python=3.12 scikit-learn-intelex",
+      "status": "PLANNED"
+    },
+    {
+      "profile": "ubuntu24-xeon-py312-intelconda",
+      "os": "linux",
+      "channel": "intel-conda",
+      "badge": false,
+      "command": "micromamba create -y -p <env> --override-channels -c https://software.repos.intel.com/python/conda/ -c conda-forge python=3.12 scikit-learn-intelex",
+      "status": "PLANNED"
+    }
+  ],
+  "install_badge": null,
+  "fixed_channel": [],
+  "not_run": [],
+  "findings": []
+}
