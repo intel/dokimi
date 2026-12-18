@@ -417,6 +417,10 @@ concept, and the CLI answers a `FLAG_MOVES` spelling with the new argv (exit 2).
   `typecheck` job on every PR, and the Python 3.13 test leg on `main`. The other test legs
   run the ratchet and the structural checks.
 
+### Bad input files: the bad-path contract and the wrong-shape cases
+
+`tests/test_cli_fault_contract.py` gives every path parameter of the CLI a bad path or a bad file and holds it to the exit codes of `docs/quickstart.md`; its known failures are the rows of `tests/data/cli_fault_allowlist.txt`, which only shrink. `tests/test_cli_wrong_shape.py` adds, for every file parameter whose good value in `tests/cli_faults.py` is a JSON object with keys, a file that parses and is wrong in one place: each top-level key removed, set to `null`, or given another JSON type. A variant can be a valid file, so a case fails only on a traceback or exit 5, a model call before a refusal, something left behind after one that the good value does not leave too, or a connection to a remote host that the good value does not reach; exit 0 passes. The cases that fail today are the rows of `tests/data/cli_wrong_shape_baseline.txt` (`command | parameter | variant | cause`); a row is deleted when its command is fixed, and `BASELINE_ROWS` pins the count. A new `GOOD_CONTENT` entry gives its parameter variants with no new test. The sweep, off by default, adds the keys one level down and a value nested 100,000 lists deep: `DOKIMI_WRONG_SHAPE_SWEEP=1 pytest tests/test_cli_wrong_shape.py -k sweep`.
+
 ## Docs-drift checklist
 
 When your change touches user-facing behavior, confirm:
