@@ -286,12 +286,12 @@ not grade itself (refused unless `--allow-self-judge`), and the extractor must n
 answerer (`probe` warns when it is). Nothing else separates the extractor from the judge,
 so the same model, or one vendor family, can write the key and grade against it.
 
-Defaults, unchanged: `analyze` and `probe` leave `--extract-model` unset, and the extractor
-then is the judge. With no judge flags and the default answerer, that is
-`anthropic/claude-sonnet-5-5`, so a plain run has the extractor and the judge on one model.
+Defaults: `analyze` and `probe` leave `--extract-model` unset, and the extractor
+then is the judge. With no judge flags, that is `openai/gpt-6.2-sol`, so a plain run has the
+extractor and the judge on one model.
 `atoms` and the `shorten` adjudicator differ: there `--model` is the extractor (or the
 retention adjudicator), not the model under measurement, and it defaults to the judge model,
-`anthropic/claude-sonnet-5-5`. A plain `atoms` run therefore has the extractor and the judge on
+`openai/gpt-6.2-sol`. A plain `atoms` run therefore has the extractor and the judge on
 one model: pass `--extract-model` of another family there (`PROVIDER/MODEL` when it is not
 Anthropic's).
 
@@ -407,11 +407,11 @@ python cli.py content novelty analyze --artifact skill:path/to/skill \
     --judge openai/gpt-6.1-sol [--include-resources]
 ```
 
-With no `--judge-model`/`--judge-provider`, the judge is `anthropic/claude-sonnet-5-5`
-whatever the answerer's provider is; a Bedrock-only run adds `--judge-provider amazon-bedrock`.
+With no `--judge-model`/`--judge-provider`, the judge is `openai/gpt-6.2-sol`, unless the
+answerer is of the OpenAI family (then there is none); a Bedrock-only run adds `--judge-provider amazon-bedrock`.
 `--judge-provider` alone takes the default judge that runs on that provider; when none
-does (measuring `claude-sonnet-5-5` with `--judge-provider amazon-bedrock`, or the
-default `gpt-6.1-sol` with `--judge-provider openai`) the run exits and asks for
+does (measuring `gpt-6.2-sol` with `--judge-provider amazon-bedrock`, or an OpenAI answerer
+with `--judge-provider openai`) the run exits and asks for
 `--judge-model`.
 
 Without `--include-resources` this measures `SKILL.md` alone and prints, before spending

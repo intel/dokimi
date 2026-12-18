@@ -29,6 +29,10 @@ class Unavailable(RuntimeError):
     """The requested environment cannot run a session."""
 
 
+class MissingCredential(Unavailable):
+    """The selected route requires a credential the environment does not supply."""
+
+
 @dataclass(frozen=True)
 class Route:
     name: str
@@ -55,7 +59,7 @@ class Route:
         name = self.key_env or "LITELLM_KEY"
         value = os.environ.get(name)
         if not value:
-            raise Unavailable(f"missing route credential in {name}")
+            raise MissingCredential(f"missing route credential in {name}")
         return value
 
 
