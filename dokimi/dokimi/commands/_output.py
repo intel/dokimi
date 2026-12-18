@@ -154,3 +154,9 @@ def check_artifact_output(path: str, *, replace_read_only: bool = True, label: s
             tmp.unlink()
     except (OSError, ValueError) as exc:
         raise InputError(f"cannot write {label + ' ' if label else ''}{path}: {exc}") from exc
+
+
+def check_report_outputs(path: str) -> None:
+    """Exit 2 before the first judge call when the JSON at ``path`` or the Markdown beside it cannot be saved."""
+    check_artifact_output(path, keep_parents=False)
+    check_artifact_output(str(Path(path).with_suffix(".md")), replace_read_only=False, keep_parents=False)

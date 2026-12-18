@@ -22,7 +22,7 @@ from dokimi.eval.judge import JUDGE_PROVIDERS
 from dokimi.eval.judge_validity import DEFAULT_MIN_ACCURACY
 from dokimi.files import InputError, read_json_input
 from dokimi.model_names import warn_recorded_self_judge
-from dokimi.commands._output import check_artifact_output, check_optional_output, save_artifact_or_exit, write_text_or_exit
+from dokimi.commands._output import check_optional_output, save_artifact_or_exit, write_text_or_exit
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INVALID, EXIT_USAGE
 from dokimi.commands._shared import pairwise_judges, stop_if_priced, stop_if_priced_plans
 from dokimi.commands.score_rundir import CallRejected, PathOf, add_run_flags, refuse_run_flags, save_report, score_into, task_of
@@ -196,9 +196,6 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
         raise InputError(f"no question has both a `{baseline}` answer and another arm's")
     if _price_pairwise(args, records, library, baseline, arms):
         return
-    if args.output:  # exit 2 before the first judge call (docs/quickstart.md, "Exit codes"): the JSON and the Markdown beside it
-        check_artifact_output(args.output, keep_parents=False)
-        check_artifact_output(str(Path(args.output).with_suffix(".md")), replace_read_only=False, keep_parents=False)
 
     def compare(path_of: PathOf, scoring: ScoreRun | None) -> None:
         judge, label = pairwise_judge(args)  # the sampling probe, a paid call: in the run
@@ -220,9 +217,8 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
         print(f"✅ Pairwise report saved to {out} (+ .md)")
 
     score_into(args, compare, leaf="pairwise", judge=f"{args.judge_provider}/{args.judge_model}",
-               task=task_of(data, args.product, args.answers), inputs=[("--answers", args.answers)],
-               settings=("judge_temperature", "baseline_arm", "arms", "escalate_model", "escalate_provider",
-                         "escalate_ties"))
+               task=task_of(data, args.product, args.answers), inputs=[("--answers", args.answers)], check_report=True,
+               settings=("judge_temperature", "baseline_arm", "arms", "escalate_model", "escalate_provider", "escalate_ties"))
 
 
 def _price_checklist(args: argparse.Namespace, records, points, arms, asks) -> bool:
@@ -258,9 +254,6 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
         raise InputError("no question in the answers file has expected_topics in --questions")
     if _price_checklist(args, records, points, arms, asks):
         return
-    if args.output:  # exit 2 before the first judge call (docs/quickstart.md, "Exit codes"): the JSON and the Markdown beside it
-        check_artifact_output(args.output, keep_parents=False)
-        check_artifact_output(str(Path(args.output).with_suffix(".md")), replace_read_only=False, keep_parents=False)
     label = f"{args.judge_provider}/{args.judge_model}"
     print(f"Required-point coverage: {label}, {len(records)} questions, baseline `{baseline}`")
 
@@ -287,7 +280,7 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
 
     score_into(args, check, leaf="checklist", judge=label, task=task_of(data, None, args.answers),
                inputs=[("--answers", args.answers), ("--questions", args.questions)],
-               settings=("judge_temperature", "baseline_arm", "arms"))
+               settings=("judge_temperature", "baseline_arm", "arms"), check_report=True)
 
 
 def _price_wording(args: argparse.Namespace, answers: list, library: str, variants: list[str], wordings: list[str],
