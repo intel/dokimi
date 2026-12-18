@@ -671,10 +671,10 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("agent", "run"), ("agent", "replay"),
     ("backends",), ("catalog", "check"), ("catalog", "eval"), ("catalog", "formats"),
     ("delivery", "release"), ("delivery", "report"), ("delivery", "scan"), ("docs", "llms-txt"),
-    ("eval", "check"), ("eval", "coverage"), ("eval", "graph"),
+    ("eval", "check"), ("eval", "coverage"), ("eval", "graph"), ("eval", "install"),
     ("eval", "tasks", "interview"), ("eval", "tasks", "propose"),
     ("release", "check"),
-    ("memory", "ground"), ("memory", "probe"), ("memory", "usage"),
+    ("memory", "budget"), ("memory", "ground"), ("memory", "probe"), ("memory", "usage"),
     ("eval", "inspect"), ("memory", "lint"), ("memory", "brief"), ("memory", "diff"),
     ("memory", "ingest"), ("memory", "dream"), ("memory", "recall"), ("memory", "apply"), ("memory", "rollback"),
     ("repo", "budget"), ("repo", "compare"), ("repo", "fetch"),
@@ -687,6 +687,8 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("skill", "propose"), ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
     ("eval", "personas", "discover"), ("eval", "skill-coverage"), ("tools", "preference"),
     ("repo", "skill-reach"), ("tasks", "run"), ("tasks", "regrade"),
+    # The next visibility stage depends on which artifacts the user wants to evaluate.
+    *(("visibility", name) for name in ("generate", "import-queries", "review", "run", "usage", "qualify", "report")),
     # F2 slice 2 (#94): paid leaves; a success prints no `next`, an input error prints the help step
     ("catalog", "routing"), ("eval", "questions", "analyze"), ("eval", "questions", "review"),
     ("content", "novelty", "analyze"), ("skill", "sensitivity"),
