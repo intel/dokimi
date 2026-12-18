@@ -34,6 +34,7 @@ from dokimi.novelty.retention import (
     RETAINED,
     RetentionOracle,
     _key,
+    error_warning,
     lexical_overlap,
 )
 
@@ -313,7 +314,7 @@ def test_a_failed_adjudication_is_not_cached_as_absent(tmp_path):
 
     oracle = RetentionOracle(client=LLMClient(model="x", transport=flaky), cache_dir=tmp_path)
     first = oracle.verdict(atom, text)
-    assert (first.verdict, first.method) == (ABSENT, "error")
+    assert (first.verdict, first.method) == ("error", "error")
     assert oracle.stats()["llm_errors"] == 1 and not list(tmp_path.iterdir())
     # Not memoized either: the same oracle asks again, and both decisions count.
     second = oracle.verdict(atom, text)
@@ -321,6 +322,22 @@ def test_a_failed_adjudication_is_not_cached_as_absent(tmp_path):
     assert oracle.stats()["decisions"] == 2 and len(calls) == 2
     again = RetentionOracle(client=LLMClient(model="x", transport=flaky), cache_dir=tmp_path)
     assert again.verdict(atom, text).retained
+
+
+def test_an_adjudicator_exception_is_an_error_status_not_an_absent_verdict(tmp_path):
+    atom, text = _AMBIGUOUS
+
+    def throttled(prompt, system):
+        raise RuntimeError("throttled")
+
+    oracle = RetentionOracle(client=LLMClient(model="x", transport=throttled), cache_dir=tmp_path)
+    result = oracle.verdict(atom, text)
+    # An error is its own status: reading it as absent would score a failed call as a finding.
+    assert result.verdict == "error" and result.verdict != ABSENT
+    assert not result.retained and result.method == "error"
+    assert oracle.errors == 1 and oracle.escalations == 1
+    assert oracle.stats()["llm_errors"] == 1
+    assert "no usable verdict" in error_warning(oracle)
 
 
 _AMBIGUOUS = (Atom(statement="alpha beta gamma delta", question="q", answer="a",
@@ -337,7 +354,7 @@ def test_a_reply_with_no_usable_verdict_is_an_error_not_a_cached_absent(tmp_path
     oracle = RetentionOracle(client=LLMClient(model="x", transport=lambda p, s: (reply, None)),
                              cache_dir=tmp_path)
     result = oracle.verdict(atom, text)
-    assert (result.verdict, result.method) == (ABSENT, "error")
+    assert (result.verdict, result.method) == ("error", "error")
     assert oracle.stats()["llm_errors"] == 1 and not list(tmp_path.iterdir())
 
 
