@@ -35,7 +35,6 @@ import os
 import random
 import re
 from collections import Counter
-from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -48,6 +47,7 @@ from dokimi.files import InputError, refuse_device
 from .catalog_keep import check_keep_copies_under, keep_past_broken_copies, resolve_kept_copies
 from .client import LLMClient, OutputTruncated, SpendCapReached, parse_json_object
 from .noise import partial_record, repeat_noise
+from .routing_field import Candidate as Candidate, RoutingInputError as RoutingInputError, check_field as check_field
 from .routing_stop import PERMANENT_STOP, is_run_wide
 from .spans import list_fence_end, query_title, segment
 
@@ -76,24 +76,6 @@ REQUEST:
 TOOLS:
 {cards}
 """
-
-
-@dataclass
-class Candidate:
-    """One selectable artifact, as the selector sees it.
-
-    ``path`` is the file it was read from (``""`` for a text artifact). Two candidates can share
-    a ``name`` when they are two copies of one skill; their paths tell them apart.
-    """
-
-    name: str
-    description: str
-    path: str = ""
-
-    @property
-    def card(self) -> str:
-        """The text a tool schema exposes: name plus one-line description, nothing else."""
-        return f"{self.name} {self.description}".strip()
 
 
 def tokenize(text: str) -> list[str]:
@@ -539,10 +521,6 @@ def disables_model_invocation(skill_md: Path) -> bool:
         "1", "true", "yes", "on")
 
 
-class RoutingInputError(InputError):
-    """A competitor field or query file in which selection is not a measurement."""
-
-
 def load_candidate(ref: str) -> tuple[Candidate, str, str | None]:
     """An artifact as the selector sees it: ``(card, body, warning)``.
 
@@ -733,37 +711,6 @@ def _keepers_by_copy(eligible: list[tuple[Skill, str]]) -> dict[tuple[str, str],
                 len(best.path.parts), best.path.as_posix()):
             keeper[group] = skill
     return keeper
-
-
-def check_field(gold: Candidate, competitors: list[Candidate]) -> None:
-    """Refuse a competitor field in which selection is not a measurement.
-
-    A competitor is one file: a copy of the skill under test under another path is a competitor
-    of its own, and only the same file twice (or the same file as the gold card) is refused.
-
-    Raises:
-        RoutingInputError: No competitors (that measures whether the model uses a tool at
-            all); the artifact's own file among its competitors (the tie break puts the gold
-            card last, so it scores 0 against itself); a competitor file given twice (counted
-            twice in "vs N competitors", and splitting the lexical tie-break between two copies
-            of one card, so the rates describe a different field).
-    """
-    if not competitors:
-        raise RoutingInputError(
-            "routing needs competitors (--competitors, or --against for a skill's siblings): "
-            "selecting from one candidate measures whether the model will use a tool at all, "
-            "not whether this artifact wins"
-        )
-    if any(c.name == gold.name and c.path == gold.path for c in competitors):
-        raise RoutingInputError(
-            f"`{gold.name}` appears in --competitors as well as the skill under test; selection "
-            "against itself is not a measurement. Drop it from the competitor list."
-        )
-    file_counts = Counter((c.name, c.path) for c in competitors)
-    repeated = sorted({n for (n, _path), count in file_counts.items() if count > 1})
-    if repeated:
-        raise RoutingInputError(f"--competitors names {', '.join(f'`{n}`' for n in repeated)} "
-                                "more than once; pass each competitor once")
 
 
 def load_queries(path: str) -> list[str]:

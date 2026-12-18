@@ -11,7 +11,7 @@ import os
 import pytest
 
 from dokimi.cli import build_parser
-from dokimi.novelty.routing import Candidate, RoutingInputError, check_field
+from dokimi.novelty.routing import Candidate, RoutingInputError, check_field, load_candidate
 
 TBB = Candidate(name="onetbb-quickstart",
                 description="Parallelize C++ loops with oneTBB task groups")
@@ -77,3 +77,30 @@ def test_a_catalog_pick_saves_the_skill_file_path(tmp_path):
     row = json.loads(out.read_text(encoding="utf-8"))["lexical"]["per_query"][0]
     assert row["picked"] == "db-tuner"
     assert row["picked_path"] == os.path.realpath(catalog / "db-tuner" / "SKILL.md")
+
+
+def test_hard_links_cannot_route_against_the_same_file_or_list_it_twice(tmp_path):
+    ref = _copy_of(tmp_path / "first" / "a", "profile a binary with perf")
+    alias = tmp_path / "second" / "a"
+    alias.mkdir(parents=True)
+    try:
+        (alias / "SKILL.md").hardlink_to(tmp_path / "first" / "a" / "SKILL.md")
+    except OSError as error:
+        pytest.skip(f"hard links unavailable: {error}")
+    first, _, _ = load_candidate(ref)
+    second, _, _ = load_candidate(f"skill:{alias}")
+    assert first.path != second.path
+    with pytest.raises(RoutingInputError, match="against itself"):
+        check_field(first, [second])
+    with pytest.raises(RoutingInputError, match="more than once"):
+        check_field(TBB, [first, second])
+
+
+def test_file_identity_ignores_the_display_name(tmp_path):
+    path = str(tmp_path / "a" / "SKILL.md")
+    gold = Candidate("gold", "profile a binary", path=path)
+    alias = Candidate("other-name", "profile a binary", path=path)
+    with pytest.raises(RoutingInputError, match="against itself"):
+        check_field(gold, [alias])
+    with pytest.raises(RoutingInputError, match="more than once"):
+        check_field(TBB, [gold, alias])
