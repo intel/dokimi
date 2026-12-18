@@ -11,7 +11,8 @@ depends_on:
   - dokimi/dokimi/eval/agent_runner.py
   - dokimi/dokimi/mcp/factory.py
   - dokimi/scripts/sync_skilltext_profile.py
-  - dokimi/scripts/run_skill_pilot.py
+  - dokimi/dokimi/commands/skill_pilot.py
+  - dokimi/dokimi/commands/skill_pilot_run.py
 ---
 <!--
 Copyright (C) 2026 Intel Corporation
@@ -362,7 +363,7 @@ questions="$content_checkout/questions.json"
 ../.venv/bin/python cli.py eval import "$content_checkout/evals.json" --out "$questions"
 ../.venv/bin/python cli.py eval leak "$skill" "$questions"
 
-../.venv/bin/python -m scripts.run_skill_pilot \
+../.venv/bin/python cli.py skill pilot \
   --skill "$skill" --questions "$questions" \
   --model openai/gpt-4.1-mini --judge anthropic/claude-sonnet-4-6 \
   --out-dir results/skill-pilot-v1
@@ -373,17 +374,21 @@ left out. In the leak report, inspect matches and checks too short to assess.
 Then review the candidate for paraphrased expectations and near-duplicate
 cases. [Leak and split-lock details](#leak-gate-and-split-lock-is-the-candidate-skill-carrying-the-answers)
 
-By default the script plans offline using the locally installed list-price
+If you installed the package, use the `dokimi skill pilot` console command.
+
+By default the command plans offline using the locally installed list-price
 map. It makes no provider requests and writes no files. For each case the
 plan counts two answer requests and four reference judge requests per judged
 expectation. Each arm's expectation is asked in two polarities. Deterministic
 checks make no judge calls. The estimate prices answers at the configured
 `--max-output-tokens` limit and assumes 256 tokens per judge reply. Tokenization
 is approximate, and formatting redraws and transport retries can add requests.
+Add `--json` to read the plan and estimate as a `cli_output.v1` document.
+On execution the document also gives the paths to the saved evidence.
 
 Review the data sent, model routes and estimate before paying. Use a different
 model as your judge. Add `--execute --max-usd 1.00` to the same pilot command to
-run it, choosing an amount appropriate for your budget. The script refuses a
+run it, choosing an amount appropriate for your budget. The command refuses a
 run whose estimate is unknown or over that amount, before any provider call.
 The flag gates the estimate before the run and provider billing can exceed it.
 With `--execute`, the pilot copies `SKILL.md` to a temporary directory. The

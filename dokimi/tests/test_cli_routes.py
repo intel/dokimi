@@ -122,6 +122,7 @@ PAID_PATHS = {
     ("content", "novelty", "analyze"),
     ("content", "novelty", "atoms"),
     ("content", "novelty", "probe"),
+    ("skill", "pilot"),
     ("skill", "propose"),
     ("content", "shorten"),
     ("skill", "routing"),

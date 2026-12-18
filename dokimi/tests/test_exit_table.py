@@ -46,6 +46,7 @@ NO_ROW: dict[str, str] = {
     "scan choice": "uses several provider routes: cap outcomes use the route fixtures in tests/test_scan_choice_spend_caps.py",
     "memory dream": "needs snapshot and event fixtures; cap refusal is covered in tests/test_memory_dream_cli.py",
     "memory recall": "needs matched full and scoped plans; cap refusal is covered in tests/test_memory_dream_cli.py",
+    "skill pilot": "uses a preflight estimate: budget and unpriced route refusals are covered in tests/test_skill_pilot.py",
     "repo run": "needs Docker: its cells run an agent in a container, which the fake model does not stand behind",
     "eval skill-coverage": "needs an evals file and the replies of its two coverage prompts: no row built yet",
     "eval questions refine": "calls a model only with --fill-gaps, for a difficulty level the set lacks: no row built yet",

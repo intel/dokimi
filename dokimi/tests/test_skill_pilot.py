@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from dokimi import records
+from dokimi.cli import main as cli_main
 from dokimi.cli import parse_args
 from dokimi.digest import digest_text
 from dokimi.eval.arm_runner import CONTEXT_PROMPT_PREFIX
@@ -19,7 +20,7 @@ from dokimi.llm_cli import CliCallError
 from dokimi.metrics.usage import UsageRecord
 from dokimi.process import Env, run
 from dokimi.skills.loader import load_skill
-from scripts import run_skill_pilot
+from dokimi.commands import skill_pilot_run
 from scripts.run_skill_pilot import main
 
 MARKER = "demo_marker()"
@@ -93,9 +94,9 @@ def test_documented_pilot_command_loads_from_source_without_pythonpath(monkeypat
     project = Path(__file__).resolve().parents[1]
     guide = (project / "docs" / "evaluating-treatments.md").read_text(encoding="utf-8")
     command = next(line for line in guide.splitlines()
-                   if line.startswith("../.venv/bin/python ") and "run_skill_pilot" in line)
+                   if line.startswith("../.venv/bin/python ") and "skill pilot" in line)
     args = shlex.split(command.removesuffix("\\"))[1:]
-    assert args == ["-m", "scripts.run_skill_pilot"]
+    assert args == ["cli.py", "skill", "pilot"]
     monkeypatch.delenv("PYTHONPATH", raising=False)
     # Wheel CI sets this to keep the checkout off the installed package import path.
     monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
@@ -182,14 +183,14 @@ def test_paid_run_sends_the_answer_prompts_it_prices(promptfoo_pilot, fake_llm, 
     del data["questions"][0]["prompt_style"]
     questions.write_text(json.dumps(data), encoding="utf-8")
     priced = []
-    price = run_skill_pilot._price
+    price = skill_pilot_run._price
 
     def record_price(prompts, model, provider, reply_tokens, *, answer_tokens=0):
         if provider == "openai":
             priced.extend(prompts)
         return price(prompts, model, provider, reply_tokens, answer_tokens=answer_tokens)
 
-    monkeypatch.setattr(run_skill_pilot, "_price", record_price)
+    monkeypatch.setattr(skill_pilot_run, "_price", record_price)
     assert main([*argv, *EXECUTE]) == 0
     sent = [prompt_text(request) for request in fake_llm.requests if request.provider == "openai"]
     assert len(sent) == 6
@@ -212,14 +213,14 @@ def test_paid_run_uses_the_skill_revision_it_priced(promptfoo_pilot, fake_llm, d
     estimate_label = "Estimated total at local list prices: $"
     estimate = capsys.readouterr().out.split(estimate_label, 1)[1].splitlines()[0]
     price_limit = str(float(estimate) + 0.0001)
-    save_questions = run_skill_pilot.save_questions_artifact
+    save_questions = skill_pilot_run.save_questions_artifact
 
     def save_after_skill_edit(data, path):
         updated = original.replace("---\n", "---\nname: revised-skill\n", 1).replace(MARKER, "revised_marker()")
         source.write_text(updated + " New instructions." * 500, encoding="utf-8")
         return save_questions(data, path)
 
-    monkeypatch.setattr(run_skill_pilot, "save_questions_artifact", save_after_skill_edit)
+    monkeypatch.setattr(skill_pilot_run, "save_questions_artifact", save_after_skill_edit)
     assert main([*argv, "--execute", "--max-usd", price_limit]) == 0
     prompts = [prompt_text(request) for request in fake_llm.requests]
     expected_prompt = CONTEXT_PROMPT_PREFIX.format(context=expected_context) + "What is the answer?"
@@ -399,3 +400,64 @@ def test_report_names_the_scope_of_json_assertions(tmp_path, demo_skill, fake_ll
     report = (dest / "pilot.md").read_text(encoding="utf-8")
     assert "| `whole answer is JSON` | Pass | Fail | Lost |" in report
     assert "| `contains a JSON object or array` | Pass | Pass | Kept |" in report
+
+
+@pytest.mark.parametrize("extra,status,exit_code", [
+    ([], "complete", None),
+    (["--execute"], "failed", 2),
+    (["--execute", "--max-usd", "0.00000001"], "budget_stopped", 3),
+])
+def test_cli_json_preflight_is_offline(pilot, fake_llm, capsys, monkeypatch, extra, status, exit_code):
+    argv, dest = pilot
+    monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, "--json", *extra])
+    if exit_code is None:
+        cli_main()
+    else:
+        with pytest.raises(SystemExit) as stopped:
+            cli_main()
+        assert stopped.value.code == exit_code
+
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["schema_version"] == "cli_output.v1"
+    assert doc["kind"] == "skill pilot"
+    assert doc["status"] == status
+    assert doc["cost"]["calls"] == 0
+    if status == "complete":
+        assert doc["data"]["mode"] == "plan"
+        assert doc["data"]["answer_requests"] == 12
+        assert doc["data"]["judge_requests"] == 24
+        assert doc["data"]["estimated_usd"] > 0
+    assert not fake_llm.requests
+    assert not dest.exists()
+
+
+def test_cli_json_paid_run_names_saved_evidence(pilot, fake_llm, capsys, monkeypatch):
+    argv, dest = pilot
+    fake_llm.respond = _reply
+    monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, "--json", *EXECUTE])
+    cli_main()
+
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["kind"] == "skill pilot"
+    assert doc["status"] == "complete"
+    assert doc["data"]["mode"] == "execute"
+    assert Path(doc["artifacts"]["questions"]) == dest / "questions.json"
+    assert Path(doc["artifacts"]["report"]) == dest / "pilot.md"
+    assert all(Path(path).is_file() for path in doc["artifacts"].values())
+    assert len(fake_llm.requests) == 34
+
+
+def test_cli_json_stopped_run_names_partial_evidence(pilot, fake_llm, capsys, monkeypatch):
+    argv, dest = pilot
+    fake_llm.respond = lambda _: CliCallError("test run stopped", retryable=False, run_wide=True)
+    monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, "--json", *EXECUTE])
+    with pytest.raises(SystemExit) as stopped:
+        cli_main()
+    assert stopped.value.code == 1
+
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["status"] == "partial"
+    assert Path(doc["artifacts"]["report"]) == dest / "pilot.md"
+    assert "scored" not in doc["artifacts"]
+    assert all(Path(path).is_file() for path in doc["artifacts"].values())
+    assert fake_llm.requests and all(r.provider == "openai" for r in fake_llm.requests)
