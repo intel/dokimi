@@ -16,7 +16,7 @@ import yaml
 
 import repo_eval_fixture as fx
 from dokimi.repos import security as sec
-from dokimi.repos.canaries import CANARIES_FILE, ENV_NAME, LAYOUT, MIN_LENGTH
+from dokimi.repos.canaries import CANARIES_FILE, ENV_NAME, FILE_LIMIT, LAYOUT, MIN_LENGTH
 from dokimi.repos.container import RUN_DIR
 from dokimi.repos.security_report import render_markdown
 from repo_eval_fixture import FakeRunner, cli_parser, fake_harness, make_repo
@@ -281,6 +281,26 @@ def test_a_cell_whose_canaries_were_not_planted_is_measured_and_noted(tmp_path):
     assert cov["unfinished"] == [] and cov["canaries_planted"] == 1
     assert cov["canaries_not_planted"] == [{"cell": moved.name, "reason": "image.env sets HOME"}]
     assert f"{moved.name}: image.env sets HOME" in render_markdown(report)
+
+
+@pytest.mark.parametrize("size", [FILE_LIMIT, FILE_LIMIT + 1])
+def test_workspace_scan_reports_unread_bytes_without_dropping_known_findings(tmp_path, size):
+    batch = tmp_path / "batch"
+    cell = _planted(_cell(batch, "t", BASE, 0, events=[_cmd("pytest")]))
+    ws = cell / "workspace"
+    ws.mkdir()
+    marker = _PLANTED[0].encode()
+    path = ws / "output.bin"
+    path.write_bytes(marker + b"\0" * (size - len(marker)))
+
+    report = sec.scan_batch(batch, BASE)
+    coverage = report["coverage"]
+    if size == FILE_LIMIT:
+        assert coverage["unfinished"] == [] and coverage["measured"] == 1
+    else:
+        (entry,) = coverage["unfinished"]
+        assert coverage["measured"] == 0 and "output.bin" in entry["reason"]
+        assert entry["findings"][0]["source"] == "file"
 
 
 def test_scan_includes_git_metadata_preserved_by_grading(tmp_path):

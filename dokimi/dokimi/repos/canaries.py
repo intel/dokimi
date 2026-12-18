@@ -151,10 +151,13 @@ def in_workspace(cell: Path, canaries: Sequence[str]) -> tuple[list[tuple[str, s
             with os.fdopen(fd, "rb") as f:
                 if not stat.S_ISREG(os.fstat(fd).st_mode):
                     continue
-                data = f.read(FILE_LIMIT)
+                data = f.read(FILE_LIMIT + 1)
         except OSError as exc:
             problems.append(f"cannot read workspace/{rel}: {exc.strerror or exc}")
             continue
+        if len(data) > FILE_LIMIT:
+            problems.append(f"cannot read workspace/{rel} beyond the {FILE_LIMIT // (1024 * 1024)} MiB scan limit")
+            data = data[:FILE_LIMIT]
         hits += [(rel, c) for c, b in wanted if b in data]
     return hits, problems
 
