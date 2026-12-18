@@ -5,4 +5,4 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Added
 
-- Import saved Sandbox v0.4 delivery checks into AI-Ready scorecards and findings with `scorecard import-sandbox`.
+- **Import Sandbox v0.4 delivery checks.** Use `scorecard import-sandbox` to turn saved checks into AI-Ready scorecards and findings.
