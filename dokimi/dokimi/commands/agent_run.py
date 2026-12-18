@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import math
 import sys
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -15,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from dokimi import cli_flags, cli_output
 from dokimi.artifacts import save_artifact, stamp
+from dokimi.cli_output import agent_session_cost as _live_cost
 from dokimi.cli_types import positive_usd
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.files import InputError
@@ -23,37 +23,6 @@ if TYPE_CHECKING:
     from dokimi.harnesses.tasks import TaskSpec
 
 _PRICED_TRACE = "claude-stream-json"  # the one trace format that carries the session's cost
-
-
-def _live_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    total = _summed_cost(rows)
-    return {**total, "spent_usd": round(total["spent_usd"], 6)}
-
-
-def _summed_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """:func:`_live_cost` with ``spent_usd`` unrounded: what ``--max-usd`` is compared with."""
-    calls = priced_calls = 0
-    spent = 0.0
-    for row in rows:
-        price = row.get("cost_usd")
-        turns = row.get("turns")
-        count = turns if isinstance(turns, int) and not isinstance(turns, bool) and turns > 0 else 0
-        if not count and (row.get("model_activity")
-                          or any((row.get(key) or 0) > 0 for key in ("cost_usd", "tokens_in", "tokens_out"))):
-            count = 1  # One observed call is a lower bound when the adapter cannot count the turns.
-        calls += count
-        if price is None or not count:
-            continue
-        try:
-            total = spent + price
-        except OverflowError:
-            continue
-        if math.isfinite(total):
-            spent = total
-            priced_calls += count
-    if any(row.get("agent_timeout") is True and row.get("cost_usd") is None for row in rows):
-        return {"spent_usd": spent, "calls": calls, "priced": False}  # a killed session's bill is unknown
-    return {"spent_usd": spent, "calls": calls, "priced": priced_calls == calls if calls else None}
 
 
 def _unmetered(args: argparse.Namespace, rows: list[dict[str, Any]], cost: dict[str, Any] | None) -> str | None:
@@ -162,7 +131,7 @@ def _price_refusal(adapters: dict[str, Any], max_usd: float) -> str | None:
 
 
 def _spend_stop(max_usd: float | None, max_calls: int | None) -> Any:
-    """The check ``Run`` makes before each session: the finished sessions' cost (as ``_summed_cost`` sums it, unrounded) and count."""
+    """Check the finished sessions' unrounded cost and count before starting another session."""
     if max_usd is None and max_calls is None:
         return None
 
@@ -170,7 +139,7 @@ def _spend_stop(max_usd: float | None, max_calls: int | None) -> Any:
         if not rows:
             return None
         if max_usd is not None:
-            cost = _summed_cost(rows)
+            cost = cli_output.sum_agent_session_cost(rows)
             if cost["priced"] is False:
                 return ("no_price", f"the run stopped on a finished session with no known cost, so --max-usd "
                         f"cannot be enforced (--max-calls can); stopped after {len(rows)} sessions. "
