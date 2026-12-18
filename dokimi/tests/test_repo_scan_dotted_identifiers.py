@@ -280,7 +280,8 @@ FFT = "def fft():\n    pass\n"
 ADAPTERS = {"pkg/__init__.py": "", "pkg/interfaces/__init__.py": "", "pkg/interfaces/numpy_fft.py": FFT}
 
 
-@pytest.mark.parametrize("span", ["pkg.interfaces.{numpy_fft, scipy_fft}", "pkg.interfaces.{numpy_fft,scipy_fft}"], ids=["blank", "no-blank"])
+@pytest.mark.parametrize("span", ["pkg.interfaces.{numpy_fft, scipy_fft}", "pkg.interfaces.{numpy_fft,scipy_fft}", "pkg.interfaces.{ numpy_fft, scipy_fft }",
+                                  "pkg.interfaces.{numpy_fft ,scipy_fft}"], ids=["blank", "no-blank", "inside-braces", "before-comma"])
 def test_a_brace_in_a_dotted_name_is_one_claim_of_its_alternatives(tmp_path, capsys, span):
     """#2093, contract §8: a brace in a dotted name is read as alternatives, one claim, as a path brace is."""
     agents = f"- The adapters are `{span}`.\n"
@@ -441,7 +442,7 @@ def test_the_doc_suffixes_are_the_scans():
     assert dotted_names.DOC_SUFFIXES == core.DOC_SUFFIXES
 
 
-TYPO_TREE = {**NUMPY, "pkg/__init__.py": "", "pkg/core.py": "def run():\n    pass\n", "tool.py": "", "jsons.py": "", "tools/run.py": "", "build.sh": ""}
+TYPO_TREE = {**NUMPY, "pkg/__init__.py": "", "pkg/core.py": "def run():\n    pass\n", "tool.py": "def run():\n    pass\n", "use.py": "import numpy.fft\n", "jsons.py": "", "tools/run.py": "", "build.sh": ""}
 
 
 @pytest.mark.parametrize(("setting", "status", "code"), [("", "unresolved_identifier", 0), ('identifiers = "fail"\n', "fail", 1)], ids=["default", "fail"])
@@ -455,7 +456,7 @@ def test_a_typo_in_the_first_segment_is_a_claim_naming_the_near_name(tmp_path, c
 
 
 @pytest.mark.parametrize(("span", "near"), [("nmpy.fft", "the declared dependency numpy"), ("numpx.fft", "the declared dependency numpy"),
-                                            ("toool.run", "`tool`")], ids=["deletion", "substitution", "root-module"])
+                                            ("toool.run", "`tool`"), ("pgk.core.zzz", "`pkg`")], ids=["deletion", "substitution", "root-module", "module-of-package"])
 def test_each_kind_of_one_edit_is_a_typo(tmp_path, capsys, span, near):
     _, claims = _scan(tmp_path, capsys, TYPO_TREE, f"- `{span}` is called.\n")
     assert [(c["claim"], c["status"], c["why"].rpartition("did you mean ")[2]) for c in claims] == [(span, "fail", f"{near}?")]
@@ -464,7 +465,7 @@ def test_each_kind_of_one_edit_is_a_typo(tmp_path, capsys, span, near):
 @pytest.mark.parametrize("span", ["json.loads", "pk.core.run", "pkgxx.core.run", "pgk.core.run", "tols.run", "buidl.run", "pkgsub.run"],
                          ids=["stdlib", "two-characters", "two-edits", "word-of-the-tree", "directory-with-no-init", "file-that-is-no-module", "nested-package"])
 def test_a_first_segment_that_is_no_typo_gives_no_claim(tmp_path, capsys, span):
-    files = {**TYPO_TREE, "alias.py": "import pkg as pgk\n", "pkg/sub/__init__.py": ""}
+    files = {**TYPO_TREE, "alias.py": "import pkg as pgk\n", "pkg/sub/__init__.py": "def run():\n    pass\n"}
     assert _verdicts(tmp_path, capsys, files, f"- `{span}` is called.\n") == []
 
 
@@ -513,3 +514,61 @@ def test_a_manifest_inside_the_package_does_not_hold_its_name(tmp_path, capsys):
     code, claims = _scan(tmp_path, capsys, files, "- `pkg.Widget` is the class.\n", "--manifest", str(tmp_path / "repo" / manifest), "--fail-on", "fail")
     assert (code, _why(claims)) == (1, [
         ("pkg.Widget", "fail", f"`Widget` {NOT_FOUND} of the package pkg/; it is in vendor/old_widget.py")])
+
+
+@pytest.mark.parametrize(("sibling", "name", "span", "pyproject"), [
+    ("logging", "getLogger", "logging.getLogger", {}),
+    ("requests", "Session", "requests.Session", {"pyproject.toml": '[project]\nname = "mine"\ndependencies = ["requests>=2"]\n'}),
+], ids=["stdlib", "dependency"])
+def test_a_relative_name_that_starts_with_a_standard_library_or_dependency_name_a_sibling_shadows_is_unresolved(tmp_path, capsys, sibling, name, span, pyproject):
+    """A nested guidance file's `logging.getLogger` is the standard library's, though `pkg/logging.py` holds no `getLogger`."""
+    files = {**pyproject, "pkg/__init__.py": "", f"pkg/{sibling}.py": "def setup():\n    pass\n", "x.py": f"def {name}():\n    pass\n",
+             "pkg/AGENTS.md": f"- `{span}` is called.\n"}
+    code, claims = _scan(tmp_path, capsys, files, "The package is `pkg/`.\n", "--fail-on", "fail")
+    kind = "the standard library module" if sibling == "logging" else "the declared dependency requests"
+    assert (code, _by_file(claims)) == (0, [("pkg/AGENTS.md", span, "unresolved",
+        f"`{name}` {NOT_FOUND} of pkg/{sibling}.py; it is in x.py; `{sibling}` may be {kind}")])
+
+
+STAR_FILES = {".dokimi/scan.toml": "", "pkg/__init__.py": "", "vendor/old_gadget.py": "class Gadget:\n    pass\n"}
+
+
+@pytest.mark.parametrize(("files", "span"), [
+    ({"pkg/core.py": "from ._impl import *\n", "pkg/_impl.py": WIDGET}, "pkg.core.Widget"),
+    ({"pkg/core.py": "def __getattr__(name):\n    return name\n", "pkg/_impl.py": WIDGET}, "pkg.core.Widget"),
+    ({"pkg/__init__.py": "from ._core import *\n", "src/core.cpp": 'py::class_<Widget>(m, "Widget");\n'}, "pkg.Widget"),
+    ({"pkg/__init__.py": "from pkg._core import *\n", "src/core.cpp": 'py::class_<Widget>(m, "Widget");\n'}, "pkg.Widget"),
+    ({"pkg/__init__.py": "from os import *\n", "src/core.cpp": 'py::class_<Widget>(m, "Widget");\n'}, "pkg.Widget"),
+    ({"pkg/sub/__init__.py": "from ..core import *\n", "pkg/core.py": WIDGET}, "pkg.sub.Widget"),
+], ids=["module-star-import", "module-getattr", "compiled-relative", "compiled-absolute", "outside-the-package", "beyond-the-package"])
+def test_a_scope_that_can_have_attributes_defined_elsewhere_keeps_the_tree_wide_check(tmp_path, capsys, files, span):
+    """A module that star-imports a file outside it, a module `__getattr__` and a package that star-imports a compiled extension have attributes the scope's files do not spell."""
+    code, claims = _scan(tmp_path, capsys, {**STAR_FILES, **files}, f"- `{span}` is the class.\n", "--fail-on", "fail")
+    assert (code, [(c["claim"], c["status"]) for c in claims]) == (0, [(span, "ok")])
+
+
+@pytest.mark.parametrize(("files", "star"), [
+    ({"pkg/__init__.py": "from ._impl import *\n", "pkg/_impl.py": WIDGET}, "relative"),
+    ({"pkg/__init__.py": "from pkg._impl import *\n", "pkg/_impl.py": WIDGET}, "absolute"),
+    ({"pkg/__init__.py": "from . import *\n"}, "bare-dot"),
+], ids=["relative", "absolute", "bare-dot"])
+def test_a_package_that_star_imports_its_own_files_keeps_the_scoped_check(tmp_path, capsys, files, star):
+    code, claims = _scan(tmp_path, capsys, {**STAR_FILES, **files}, "- `pkg.Gadget` is the class.\n", "--fail-on", "fail")
+    assert (code, _why(claims)) == (1, [("pkg.Gadget", "fail", f"`Gadget` {NOT_FOUND} of the package pkg/; it is in vendor/old_gadget.py")])
+
+
+def test_a_package_whose_sub_package_star_imports_a_file_of_its_own_directory_keeps_the_scoped_check(tmp_path, capsys):
+    files = {**STAR_FILES, "pkg/sub/__init__.py": "", "pkg/sub/deep/x.py": "from ..helpers import *\n", "pkg/sub/helpers.py": WIDGET}
+    code, claims = _scan(tmp_path, capsys, files, "- `pkg.sub.Gadget` is the class.\n", "--fail-on", "fail")
+    assert (code, _why(claims)) == (1, [("pkg.sub.Gadget", "fail", f"`Gadget` {NOT_FOUND} of the package pkg/sub/; it is in vendor/old_gadget.py")])
+
+
+@pytest.mark.parametrize("span", ["pgk.zzz", "toool.zzz", "numpyy.zzz", "nmpy.random"], ids=["package", "root-module", "dependency", "dependency-unspelled"])
+def test_a_near_first_segment_that_no_later_segment_bears_out_is_prose(tmp_path, capsys, span):
+    """`api.example` next to `app.py` is a host name, not a typo of `app`."""
+    assert _verdicts(tmp_path, capsys, TYPO_TREE, f"- `{span}` is mentioned.\n") == []
+
+
+def test_a_near_first_segment_whose_later_segment_is_a_module_of_the_package_is_a_typo(tmp_path, capsys):
+    _, claims = _scan(tmp_path, capsys, {**TYPO_TREE, "pkg/other.py": ""}, "- `pgk.other.zzz` is called.\n")
+    assert [(c["claim"], c["status"]) for c in claims] == [("pgk.other.zzz", "fail")]

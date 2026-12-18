@@ -23,7 +23,9 @@ if TYPE_CHECKING:
 MODULE_SUFFIXES = (".py", ".pyi", ".pyx")
 DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")  # core.DOC_SUFFIXES, which core.py cannot lend: it imports this module
 FILE_EXTENSIONS = frozenset({"cfg", "conf", "env", "ini", "json", "lock", "log", "md", "py", "rst", "service", "sh", "toml", "txt", "xml", "yaml", "yml"})  # `gunicorn.conf` is a file of the repository, not a name in the package
-_BLANK_AFTER_COMMA = re.compile(r",[ \t]+")  # Markdown writes `{a, b}` as often as `{a,b}`; a comma outside a brace is no Python name either way
+_BRACE_BLANKS = re.compile(r"[ \t]*([{,}])[ \t]*")  # Markdown writes `{a, b}`, `{ a, b }` and `{a ,b}` as often as `{a,b}`; a blank outside a brace makes no Python name either way
+_STAR_IMPORT = re.compile(r"^[ \t]*from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]+\*", re.MULTILINE)
+_MODULE_GETATTR = re.compile(r"^[ \t]*def[ \t]+__getattr__\b", re.MULTILINE)
 
 def head_base(is_file: Callable[[str], bool], file: str, first: str) -> str | None:
     """Where the first segment of a dotted name in ``file`` is read: ``""`` at the root (``<first>/__init__.py`` or ``<first>.py``), else ``None`` or the nearest directory of ``file`` or above it that is inside a package (``<base>/__init__.py``) and holds ``first`` as a subpackage or a module (#2088)."""
@@ -64,14 +66,14 @@ def _walk(scan: Scan, base: str, segs: list[str]) -> tuple[int, str, str | None]
 
 
 def alternatives(claim: str) -> list[str]:
-    """The names a ``{a, b}`` brace in ``claim`` spells (blanks after a comma allowed); empty when it has no brace."""
-    return braces.expand(_BLANK_AFTER_COMMA.sub(",", claim)) or []  # mutation-ok[drop-clause]: both callers read `None` and `[]` alike
+    """The names a ``{a, b}`` brace in ``claim`` spells (blanks around a comma or inside the braces allowed); empty when it has no brace."""
+    return braces.expand(_BRACE_BLANKS.sub(r"\1", claim)) or []  # mutation-ok[drop-clause]: both callers read `None` and `[]` alike
 
 
 def check(scan: Scan, file: str, line: int, span: str, ctx: str) -> bool:
     """Claim ``span`` when it is a dotted name of Python names that starts with a package or module of the tree, or with a declared dependency; ``False`` when it is not.
 
-    A trailing argument list is dropped first. A ``{a, b}`` brace (blanks after a comma allowed) spells alternatives, each
+    A trailing argument list is dropped first. A ``{a, b}`` brace (blanks around a comma or inside the braces allowed) spells alternatives, each
     judged by :func:`verdict`; the span is one claim, ``ok`` when every alternative is, and no claim when one is no claim.
     """
     claim = call_head(span)
@@ -99,19 +101,28 @@ def verdict(scan: Scan, file: str, claim: str) -> tuple[str, str] | None:
     if base is None:
         if scan.exists(first) or segs[-1] in FILE_EXTENSIONS:
             return None
-        known = scan.cached("declared", lambda: declared(scan.text(PYPROJECT)))
+        known = _declared(scan)
         dep = known.get(normalize(first))
         if not dep:
-            return _typo(scan, first, known)
+            return _typo(scan, first, segs[1:], known)
         why = f"`{first}` is not a package or module of this tree"
         scan.cached("dependencied", dict)[why] = dep
         return "unresolved", why
     got = _resolved(scan, base, segs)
-    if base and got[0] != "ok":  # a relative name may mean another package of that name, such as an alias; the base itself is not ok
+    if base and got[0] != "ok":  # a relative name may mean another package of that name, such as an alias, or the standard library or a dependency the sibling shadows; the base itself is not ok
+        dep = _declared(scan).get(normalize(first))
+        foreign = "the standard library module" if first in sys.stdlib_module_names else f"the declared dependency {dep['name']}" if dep else None
+        if foreign:
+            return "unresolved", f"{got[1]}; `{first}` may be {foreign}"
         other = next((head for d, head in _heads(scan, first) if _resolved(scan, d, segs)[0] == "ok"), None)
         if other:
             return "unresolved", f"{got[1]}; `{first}` may be {other}, which has it"
     return got
+
+
+def _declared(scan: Scan) -> dict[str, dict[str, str]]:
+    """The dependencies ``pyproject.toml`` declares, by normalized name; read once per scan."""
+    return scan.cached("declared", lambda: declared(scan.text(PYPROJECT)))
 
 
 def _heads(scan: Scan, first: str) -> list[tuple[str, str]]:
@@ -155,23 +166,43 @@ def _one_edit(a: str, b: str) -> bool:
     return short[i:] == long[i + 1:]
 
 
-def _typo(scan: Scan, first: str, known: dict[str, dict[str, str]]) -> tuple[str, str] | None:
-    """``fail`` for a first segment one edit from a package or module at the root or from a declared dependency (#2094); ``None`` for one of 2 characters or fewer (``np``), of the standard library or that is a word of the tree, and for any other."""
-    if len(first) <= 2 or first in sys.stdlib_module_names:
+def _typo(scan: Scan, first: str, rest: list[str], known: dict[str, dict[str, str]]) -> tuple[str, str] | None:
+    """``fail`` for a first segment one edit from a package or module at the root or from a declared dependency (#2094), when ``rest`` bears the near name out; ``None`` for one of 2 characters or fewer (``np``), of the standard library or that is a word of the tree, and for any other.
+
+    A later segment bears a package or module out when it is a module of the package or a word of its files, and a dependency
+    when a non-doc file spells ``<dependency>.<segment>``; otherwise the span is prose (``api.example`` next to ``app.py``).
+    """
+    if len(first) <= 2 or first in sys.stdlib_module_names or first in scan.words():
         return None
-    heads = scan.cached("root_heads", lambda: sorted({posixpath.dirname(f) for f in scan.files if f.count("/") == 1 and f.endswith("/__init__.py")}
+    heads = scan.cached("root_heads", lambda: sorted({posixpath.dirname(f) for f in scan.files if f.count("/") == 1 and f.endswith("/__init__.py")}  # mutation-ok[drop-clause]: a directory with no `__init__.py` has no file for `_bears_out` to read, so it would claim nothing
                                                      | {f[:-3] for f in scan.files if "/" not in f and f.endswith(".py")}))
-    near = next((f"`{h}`" for h in heads if _one_edit(first, h)), None) or next(
-        (f"the declared dependency {d['name']}" for k, d in known.items() if _one_edit(normalize(first), k)), None)
-    if near is None or first in scan.words():
+    near = next((f"`{h}`" for h in heads if _one_edit(first, h) and _bears_out(scan, h, rest)), None) or next(
+        (f"the declared dependency {d['name']}" for k, d in known.items() if _one_edit(normalize(first), k) and _spelled(scan, f"{k}.{rest[0]}")), None)
+    if near is None:
         return None
     return "fail", f"`{first}` is no package or module of this tree and not found in tracked non-doc files; did you mean {near}?"
 
 
-def _scope(scan: Scan, where: str, pkg: str | None) -> tuple[bool, list[str]]:
-    """``(tracked, files)``: the files that define the attributes of the module ``where`` (its ``.py``, ``.pyi``, ``.pyx`` and ``.pxd``), or of the package ``pkg`` (its ``__init__.py`` first, then each file under it), that :func:`_code` reads (#2084); ``tracked`` is whether the tree lists any file there, read or not.
+def _bears_out(scan: Scan, head: str, rest: list[str]) -> bool:
+    """Whether a segment of ``rest`` is a module of the root package ``head`` or a word of the files of ``head`` (a package or a root module)."""
+    pkg = head if scan.is_file(f"{head}/__init__.py") else None
+    if pkg is not None and any(scan.is_file(f"{pkg}/{rest[0]}{e}") for e in (*MODULE_SUFFIXES, "/__init__.py")):  # mutation-ok[drop-clause]: a root module has no members, `None/<seg>.py` names no file
+        return True
+    words = set().union(*(_file_words(scan, f) for f in _scope(scan, f"{head}.py", pkg)[1]))
+    return any(s in words for s in rest)
 
-    Only files the tree lists under these paths count, so a package reached through a link to a directory is not tracked.
+
+def _spelled(scan: Scan, name: str) -> bool:
+    """Whether a non-doc file of the tree holds ``name``."""
+    return any(_code(scan, f) and name in scan.text(f) for f in scan.files)
+
+
+def _scope(scan: Scan, where: str, pkg: str | None) -> tuple[bool, list[str]]:
+    """``(tracked, files)``: the files that define the attributes of the module ``where`` (its ``.py``, ``.pyi``, ``.pyx`` and ``.pxd``), or of the package ``pkg`` (its ``__init__.py`` first, then each file under it), that :func:`_code` reads (#2084); ``tracked`` is whether the tree lists any file there, read or not, and none read leaves the scope open.
+
+    Only files the tree lists under these paths count, so a package reached through a link to a directory is not tracked. A module
+    ``__getattr__``, or an ``import *`` from a module that is no file of the package (any ``import *`` in a module's files), leaves
+    the scope open: its attributes may live in a file outside it, such as a compiled extension, so the caller checks the whole tree.
     """
     if pkg is None:
         stem = where.rpartition(".")[0]
@@ -179,7 +210,28 @@ def _scope(scan: Scan, where: str, pkg: str | None) -> tuple[bool, list[str]]:
     else:
         init = [f"{pkg}/__init__.py"] if f"{pkg}/__init__.py" in scan.file_set else []
         listed = init + [f for f in scan.files if f.startswith(f"{pkg}/") and f not in init]
-    return bool(listed), [f for f in listed if _code(scan, f)]
+    read = [f for f in listed if _code(scan, f)]
+    return bool(listed) and not _open(scan, pkg, read), read
+
+
+def _open(scan: Scan, pkg: str | None, files: list[str]) -> bool:
+    """Whether a file of ``files`` has a module ``__getattr__`` or an ``import *`` from a module that is not a file of the package ``pkg`` (none is, for a module)."""
+    for f in files:
+        text = scan.text(f)
+        if _MODULE_GETATTR.search(text) or any(not _held(scan, pkg, f, dots, mod) for dots, mod in _STAR_IMPORT.findall(text)):
+            return True
+    return False
+
+
+def _held(scan: Scan, pkg: str | None, file: str, dots: str, mod: str) -> bool:
+    """Whether ``from <dots><mod> import *`` in ``file`` reads a module file under the package ``pkg``."""
+    if pkg is None:
+        return False
+    base = posixpath.dirname(file)
+    for _ in dots[1:]:
+        base = posixpath.dirname(base)
+    target = posixpath.join(base, *mod.split(".")) if dots and mod else base if dots else mod.replace(".", "/")
+    return (target == pkg or target.startswith(f"{pkg}/")) and (scan.is_file(f"{target}/__init__.py") or any(scan.is_file(f"{target}{e}") for e in MODULE_SUFFIXES))
 
 
 def _code(scan: Scan, path: str) -> bool:
