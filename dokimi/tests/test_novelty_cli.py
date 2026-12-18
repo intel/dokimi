@@ -20,8 +20,6 @@ from dokimi.cli import build_parser
 from dokimi.commands import novelty as novelty_cmd
 from dokimi.defaults import (
     DEFAULT_ANSWER_MODEL,
-    DEFAULT_GENERATOR_MODEL,
-    DEFAULT_GENERATOR_PROVIDER,
     DEFAULT_JUDGE_MODEL,
     DEFAULT_JUDGE_PROVIDER,
 )
@@ -58,12 +56,12 @@ def test_the_judge_defaults_to_a_different_model_than_the_answerer():
     assert extractor.role == "extractor" and judge.role == "judge"
 
 
-@pytest.mark.parametrize("model", [DEFAULT_JUDGE_MODEL, f"us.anthropic.{DEFAULT_JUDGE_MODEL}"])
-def test_measuring_the_default_judge_moves_the_judge_to_the_other_family(model):
+@pytest.mark.parametrize("model", [DEFAULT_JUDGE_MODEL, f"us.openai.{DEFAULT_JUDGE_MODEL}"])
+def test_measuring_the_default_judge_leaves_no_default_judge_of_another_family(model):
+    # Both default judges are OpenAI models, so measuring one leaves no default judge: the run needs --judge-model.
     args = _parse("content", "novelty", "analyze", "--artifact", "skill:x", "--model", f"amazon-bedrock/{model}")
-    _extractor, answerer, judge = novelty_cost.clients(args)
-    assert answerer.model == model
-    assert (judge.model, judge.provider) == (DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER)
+    with pytest.raises(InputError, match="--judge-model"):
+        novelty_cost.clients(args)
 
 
 def test_a_judge_provider_alone_picks_the_default_judge_that_runs_there():
@@ -73,23 +71,16 @@ def test_a_judge_provider_alone_picks_the_default_judge_that_runs_there():
     assert (extractor.model, extractor.provider) == (DEFAULT_JUDGE_MODEL, "amazon-bedrock")
 
 
-def test_a_judge_provider_alone_takes_the_generator_when_the_judge_is_measured():
-    args = _parse("content", "novelty", "analyze", "--artifact", "skill:x", "--model", f"anthropic/{DEFAULT_JUDGE_MODEL}", "--judge-provider", DEFAULT_GENERATOR_PROVIDER)
-    _extractor, _answerer, judge = novelty_cost.clients(args)
-    assert (judge.model, judge.provider) == (DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER)
-
-
 @pytest.mark.parametrize("argv", [
-    # Measuring the default judge leaves only the generator, which Bedrock and anthropic
-    # do not serve: the swap must not build bedrock/gpt-6.1-sol or anthropic/gpt-6.1-sol.
-    ("--model", f"amazon-bedrock/us.anthropic.{DEFAULT_JUDGE_MODEL}",
+    # Measuring the default judge (an OpenAI model) leaves no other default judge of its family: refused, not swapped.
+    ("--model", f"amazon-bedrock/us.openai.{DEFAULT_JUDGE_MODEL}",
      "--judge-provider", "amazon-bedrock"),
+    ("--model", f"openai/{DEFAULT_JUDGE_MODEL}", "--judge-provider", "openai"),
     ("--model", f"anthropic/{DEFAULT_JUDGE_MODEL}", "--judge-provider", "anthropic"),
     # A CLI alias is its family's full id: refused here, not after the paid extraction.
     ("--model", "claude-cli/sonnet", "--judge-provider", "anthropic"),
-    ("--model", "claude-cli/sonnet", "--judge-provider", "amazon-bedrock"),
-    # The default answerer is the generator, so openai has no default judge left either.
-    ("--judge-provider", "openai"),
+    # No default judge is on anthropic (the default judge is OpenAI's).
+    ("--judge-provider", "anthropic"),
 ])
 def test_a_judge_provider_with_no_default_judge_there_exits(argv):
     args = _parse("content", "novelty", "analyze", "--artifact", "skill:x", *argv)
@@ -351,7 +342,8 @@ def test_atoms_subcommand_writes_atoms_and_span_stats(tmp_path, monkeypatch, cap
     assert "own answer key" not in capsys.readouterr().err
 
     # Measuring the model that extracted the atoms means it wrote its own answer key.
-    args = _parse(*probe, "--model", f"{DEFAULT_JUDGE_PROVIDER}/{DEFAULT_JUDGE_MODEL}")
+    args = _parse(*probe, "--model", f"{DEFAULT_JUDGE_PROVIDER}/{DEFAULT_JUDGE_MODEL}",
+                  "--judge-provider", "anthropic", "--judge-model", "claude-sonnet-5-5")
     args.func(args)
     assert "own answer key" in capsys.readouterr().err
 
