@@ -243,10 +243,11 @@ def test_the_files_are_the_adapters_reading_of_the_arms_run(monkeypatch, tmp_pat
     def strip(payload):  # the stamps of the save and the times, and the fields only the pipeline writes
         return {k: v for k, v in payload.items()
                 if k not in ("schema_version", *ENVELOPE_KEYS, "generated_at", "evaluated_at",
-                             "method_version", "run_metadata")}
+                             "method_version", "retrieval", "run_metadata")}
 
     assert strip(p.artifact) == strip(answers)
     assert strip(p_eval) == strip(evaluation)
+    assert p.artifact["retrieval"] == p_eval["retrieval"] == {"top_k": 3, "rerank_threshold": 0.3, "retrieval_tokens": 4000}
     assert p.artifact["method_version"] == p_eval["method_version"] == 4
     assert p_eval["run_metadata"] == {**evaluation["run_metadata"], "question_model": "fixture-answer-model",
                                       "question_provider": "openai", "question_set_hash": None}

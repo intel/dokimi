@@ -265,15 +265,15 @@ def _check_shipped(arm: Any, skills: list[Skill], task: Any, git_dirs: tuple[Pat
     """Refuse ``skills`` that the base of ``task`` (or the arm's guidance revision) already ships, or a link that
     preparation would refuse to install through; ``git_dirs`` is the git dir of the guidance revision and that of
     the task's base; ``shipped`` caches ``_base_skill_files`` per git dir and commit."""
-    from dokimi.repos.manifest import match_glob
+    from dokimi.repos.guidance_globs import matches_guidance
 
     drops, rev, guidance_globs = dropping
     git_dir, base_dir = git_dirs
     base_files, base_links = _cached_shipped(base_dir, task.base, shipped)
     if rev is not None:
         rev_files = _cached_shipped(git_dir, rev, shipped)[0]
-    left = [p for p in base_files if not (drops and any(match_glob(g, p) for g in guidance_globs))]
-    written = [p for p in rev_files if any(match_glob(g, p) for g in guidance_globs)] if rev else []
+    left = [p for p in base_files if not (drops and matches_guidance(guidance_globs, p))]
+    written = [p for p in rev_files if matches_guidance(guidance_globs, p)] if rev else []
     for link in base_links:  # preparation refuses to install through a link, cell by cell
         raise ArmError(f"arm {arm.spec!r}: the base of task {task.id} tracks {link} as a symlink; "
                        f"refusing to install {skills[0].name} through it")

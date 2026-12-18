@@ -23,6 +23,7 @@ import pytest
 
 from dokimi.artifacts import ArtifactValidationError, validate_artifact
 from dokimi.cli_types import positive_usd
+from dokimi.commands import agent_run
 from dokimi.commands import baseline_regression as br
 from dokimi.commands import eval_coverage
 from dokimi.eval import arms_reps, grounding
@@ -41,6 +42,7 @@ from dokimi.harnesses.benchflow import parse_result
 from dokimi.harnesses.verifier_reward import reward_in_file
 from dokimi.metrics.usage import UsageRecord
 from dokimi.records import records
+from dokimi.memory.dream import meets_index_growth
 from dokimi.repos import ledger, static_findings
 from dokimi.repos.grading import gate_ok
 from dokimi.scorecard import build as scorecard
@@ -280,8 +282,20 @@ def _unpriced(cost: float) -> Callable[[], bool]:
     return guard
 
 
+def _index_growth(value: float, threshold: float | None) -> Outcome:
+    assert threshold is not None
+    return of_flag(meets_index_growth(value, threshold))
+
+
 def _cap_refusal(value: float, threshold: float | None) -> Outcome:
     return of_flag(cap_refusal(threshold, {"usd": value}, provider="") is None)
+
+
+def _agent_run_stop(value: float, threshold: float | None) -> Outcome:
+    """One finished session that cost ``value`` against ``--max-usd``: a stop before the next session is a fail."""
+    stop = agent_run._spend_stop(threshold, None)
+    assert stop is not None
+    return "fail" if stop([{"cost_usd": value, "turns": 1}]) else "pass"
 
 
 def _grounded(value: float, threshold: float | None) -> Outcome:
@@ -335,6 +349,20 @@ def _schema_refuses(*path: str, value: float) -> Callable[[], bool]:
         node[path[-1]] = value
         return refused_by(lambda: validate_artifact("novelty", document), ArtifactValidationError)
     return guard
+
+
+def _security_alpha(value: float, threshold: float | None) -> Outcome:
+    """``value`` is the Fisher p of the arm's one class with a hit, Holm-adjusted over the nine non-critical classes;
+    ``threshold`` the ``--alpha``."""
+    from unittest import mock
+
+    from dokimi.repos import security
+
+    scans = [{"model": "m", "arm": arm, "findings": [{"rule": "world-writable"}]} for arm in ("base", "treat")]
+    assert threshold is not None
+    with mock.patch.object(security, "fisher_greater", return_value=value):
+        report = security.compare_arms(scans, "base", threshold)
+    return of_flag(not any(a["failed"] for a in report["arms"]))
 
 
 def _ledger_alpha(value: float, threshold: float | None) -> Outcome:
@@ -491,11 +519,18 @@ def _entries() -> list[Entry]:
         Entry("baseline_regression.max_context_drop", "dokimi.commands.baseline_regression.check (--max-context-drop)",
               "ceiling", _context_drop, 79.0, 10.0, 5.0, refuses=(argparse.ArgumentTypeError, InputError)),
         Entry("repos.gate_ok", "dokimi.repos.grading.gate_ok (a task's gate min)", "floor", _grade_gate, 0.9, 0.1, 0.5),
+        Entry("repo_security.alpha", "dokimi.repos.security.compare_arms (a class's p_holm at or above --alpha passes)",
+              "floor", _security_alpha, 0.5, 0.001, 0.05,
+              infinity={"value:+inf": "a p of +inf is above any alpha: Holm caps it at 1, which passes as a p of 1 does"}),
         Entry("spend.cap", "dokimi.spend.SpendCap.before_call (--max-usd)", "ceiling", _spend_cap, 0.1, 2.0, 1.0,
               guards={"value:nan": _unpriced(NAN), "value:-inf": _unpriced(-INF),
                       "threshold:nan": lambda: refused_by(lambda: positive_usd("nan"), argparse.ArgumentTypeError)}),
+        Entry("memory.dream_index_growth", "dokimi.memory.dream.meets_index_growth (--min-index-growth-bytes)",
+              "floor", _index_growth, 6.0, 4.0, 5.0, refuses=(InputError,)),
         Entry("spend_preview.cap_refusal", "dokimi.spend_preview.cap_refusal (--max-usd before the first call)", "ceiling",
               _cap_refusal, 0.5, 3.0, 1.0),
+        Entry("agent_run.spend_stop", "dokimi.commands.agent_run._spend_stop (--max-usd before each session)", "ceiling",
+              _agent_run_stop, 0.1, 2.0, 1.0),
         Entry("scorecard.coverage_threshold", "dokimi.scorecard.build._evals (minimum weighted coverage)", "floor",
               _scorecard_coverage, 0.7, 0.69, None),
         Entry("scorecard.usage_threshold", "dokimi.scorecard.build._usage_status (minimum usage)", "floor",

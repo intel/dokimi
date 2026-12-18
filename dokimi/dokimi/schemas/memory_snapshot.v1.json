@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agent memory snapshot",
+  "x-spdx-copyright": "Copyright (C) 2026 Intel Corporation",
+  "x-spdx-license": "SPDX-License-Identifier: Apache-2.0",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "memory_snapshot.v1"
+    },
+    "adapter": {
+      "enum": [
+        "claude-code",
+        "openclaw",
+        "letta"
+      ]
+    },
+    "snapshot": {
+      "type": "object",
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "notes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "sha256",
+        "notes"
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "adapter",
+    "snapshot"
+  ]
+}

@@ -55,7 +55,7 @@ def _write_report(report: dict[str, Any], out: str) -> None:
 
 
 def _gate(report: dict[str, Any], fail_on: str) -> None:
-    from dokimi.repos.security import arm_label, unmeasured
+    from dokimi.repos.security_report import arm_label, unmeasured
 
     key = "new_classes" if fail_on == "warn" else "failed"
     hit = {arm_label(a, report): sorted({*a["failed"], *a[key]}) for a in report["arms"] if a["failed"] or a[key]}
@@ -75,7 +75,8 @@ def _gate(report: dict[str, Any], fail_on: str) -> None:
 
 
 def cmd_repo_security(args: argparse.Namespace) -> None:
-    from dokimi.repos.security import SecurityError, render_markdown, scan_batch
+    from dokimi.repos.security import SecurityError, scan_batch
+    from dokimi.repos.security_report import render_markdown
 
     batch = Path(args.batch)
     if not batch.is_dir():

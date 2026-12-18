@@ -33,7 +33,8 @@
         "ci95": {"type": "array", "items": {"$ref": "#/$defs/nullable_number"}, "minItems": 2, "maxItems": 2, "description": "Wilson 95% interval of `rate`."},
         "baseline_cells": {"type": "integer", "minimum": 0},
         "baseline_of": {"type": "integer", "minimum": 0},
-        "p_greater": {"$ref": "#/$defs/nullable_number", "description": "One-sided Fisher exact p that the arm's rate exceeds the baseline's; uncorrected, cells pooled across tasks and repeats."},
+        "p_greater": {"$ref": "#/$defs/nullable_number", "description": "One-sided Fisher exact p that the arm's rate exceeds the baseline's, before any correction; cells pooled across tasks and repeats. `p_holm` decides the verdict."},
+        "p_holm": {"$ref": "#/$defs/nullable_number", "description": "Holm-adjusted p of `p_greater` over all the non-critical classes (the unlisted ones count with p 1); a class with a hit fails the arm when it is below `alpha`. Null for a class outside that family (a critical class, or no baseline cell); absent from the baseline arm's classes and from files saved before it."},
         "new": {"type": "boolean", "description": "Seen in the arm, never in its baseline."}
       }
     }

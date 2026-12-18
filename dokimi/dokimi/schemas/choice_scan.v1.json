@@ -20,6 +20,17 @@
     "product": {"type": "string", "minLength": 1},
     "owner_sources": {"description": "Product-owner HTTP(S) URL prefixes used to attribute cited sources."},
     "observed_at": {"type": "string", "format": "date-time"},
+    "partial": {
+      "type": "object",
+      "required": ["reason", "message"],
+      "description": "Present only when --max-usd or --max-calls (or a web call with no known price under --max-usd) stopped `scan choice`: the answers made before the stop are kept, the rest are NOT RUN rows, so the scores read as incomplete. Readers of a finished scan refuse it. reason: spend_cap, call_cap or no_price; answers_done of answers_planned were reached.",
+      "properties": {
+        "reason": {"enum": ["spend_cap", "call_cap", "no_price"]},
+        "message": {"type": "string"},
+        "answers_done": {"type": "integer", "minimum": 0},
+        "answers_planned": {"type": "integer", "minimum": 0}
+      }
+    },
     "scores": {
       "type": "object", "required": ["training", "web"],
       "additionalProperties": {"$ref": "#/$defs/score"}
