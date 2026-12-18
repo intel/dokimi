@@ -18,7 +18,7 @@ _SUFFIXES = (
     ((".adoc", ".asciidoc"), "AsciiDoc"),
     ((".ipynb",), "a Jupyter notebook"),
 )
-_HIDING = {"script", "style", "template", "noscript"}
+_HIDING = {"template", "noscript"}  # html.parser reads script and style as text: no <pre> start tag comes from them.
 _NUMBERS = {"linenos", "linenodiv"}
 _INLINE_NUMBERS = {"linenos", "lineno"}
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
@@ -100,7 +100,7 @@ class _Pre(HTMLParser):
                     self._unseen -= 1
 
     def handle_endtag(self, tag: str) -> None:
-        at = next((i for i in range(len(self._stack) - 1, -1, -1) if self._stack[i][0] == tag), None)
+        at = next((i for i in reversed(range(len(self._stack))) if self._stack[i][0] == tag), None)
         if at is None:
             return
         if self.open is not None and at < next(i for i, (_, k) in enumerate(self._stack) if k == "pre"):

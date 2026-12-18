@@ -177,6 +177,16 @@ def _page(body):
     ("<ul><li hidden>x<ul><li><pre>no</pre></ul><li><pre>a</pre></ul><pre>b</pre>", ["a", "b"]),
     ("<ul><li hidden>x<div></div><pre>no</pre></ul><pre>a</pre>", ["a"]),
     ("<div hidden><pre>a</pre>", []),
+    ('<pre><span></span><span class="linenos">1</span><span class="kn">import</span><span class="w"> </span>'
+     '<span class="nn">sys</span>\n<span class="linenos">2</span><span class="nb">print</span><span class="p">(</span>'
+     '<span class="mi">1</span><span class="p">)</span>\n</pre>', ["import sys\nprint(1)\n"]),
+    ("".join(f"<{tag} hidden>" for tag in (
+        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"
+    )) + "<pre>a</pre>", ["a"]),
+    ("<ul hidden><li><pre>no</pre></li></ul><pre>a</pre>", ["a"]),
+    ('<div class="linenos"><p hidden>1<p><pre>no</pre></div><pre>a</pre>', ["a"]),
+    ('<p hidden><span class="linenos">1<pre>a</pre>', ["a"]),
+    ("<div hidden><span><pre>no</pre></div><pre>a</pre>", ["a"]),
 ])
 def test_html_quickstart_blocks_are_the_visible_pre_elements(body, expected):
     page = _page(body)

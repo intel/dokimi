@@ -820,8 +820,11 @@ def test_quickstart_cannot_hide_product_errors_or_skip_the_run(tmp_path, spec, i
 
 _SPHINX = (
     '<html><body><div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>true\n</pre></div></div>'
-    '<div class="highlight-python"><div class="highlight"><pre><span class="linenos">1</span>import sys\n'
-    '<span class="linenos">2</span>print(sys.version_info[0])\n</pre></div></div></body></html>'
+    '<div class="highlight-python"><div class="highlight"><pre><span></span><span class="linenos">1</span>'
+    '<span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>\n'
+    '<span class="linenos">2</span><span class="nb">print</span><span class="p">(</span><span class="n">sys</span>'
+    '<span class="o">.</span><span class="n">version_info</span><span class="p">[</span><span class="mi">0</span>'
+    '<span class="p">])</span>\n</pre></div></div></body></html>'
 )
 
 
