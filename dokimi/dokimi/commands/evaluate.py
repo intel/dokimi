@@ -30,6 +30,7 @@ from dokimi.commands._output import save_artifact_or_exit
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.files import InputError
 from dokimi.model_names import warn_judge_independence, warn_recorded_self_judge
+from dokimi.records import retrieval_of
 from dokimi.commands._shared import require_ragas, run_ragas_eval, stop_if_priced
 from dokimi.commands.score_rundir import PathOf, ScoreRun, add_run_flags, refuse_run_flags, score_into, task_of
 
@@ -195,6 +196,7 @@ def cmd_eval_score(args: argparse.Namespace) -> None:
         judge_placeholder=getattr(args, "judge_placeholder", False),
         # The eval says which answering method made the answers it judges; an unstamped file is legacy.
         answers_method_version=method_version,
+        retrieval=retrieval_of(run.meta),
         run_metadata={
             "question_model": run.meta.get("question_model", "unknown"),
             "question_provider": run.meta.get("question_provider", "unknown"),
