@@ -216,6 +216,19 @@ def parse_arm_spec(spec: str) -> List[ArmPart]:
     return [parse_part(p) for p in parts]
 
 
+def retrieval_kinds(specs: List[str]) -> frozenset[str]:
+    """The prefixes of the arms in *specs* (``code-mode:`` and ``+`` parts looked into) that ask a doc source for docs:
+    ``docs``, ``mcp`` and ``agent``; the ones whose scores move with ``--top-k``."""
+    found: set[str] = set()
+    for spec in specs:
+        stripped = spec.strip()
+        if stripped.startswith(CODE_MODE_PREFIX):
+            found |= retrieval_kinds([stripped[len(CODE_MODE_PREFIX):]])
+            continue
+        found |= {k.prefix for part in split_combined(spec) if (k := _kind_of(part)) is not None}
+    return frozenset(found & {"docs", "mcp", "agent"})
+
+
 def content_refs(spec: str) -> List[Tuple[str, str]]:
     """``(part, content_ref)`` for each part of *spec* that reads local content.
 

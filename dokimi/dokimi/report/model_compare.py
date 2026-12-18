@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi import atomic_write, process_io
-from dokimi.records import ASK, Record, arm_answers, arm_names, arm_scores, profile_prompt_digests, read
+from dokimi.records import ASK, Record, arm_answers, arm_names, arm_scores, breadth_notes, profile_prompt_digests, read
 from dokimi.eval.judge_context import PROTOCOL_MIXED as JUDGE_CONTEXT_MIXED
 from dokimi.eval import finite_delta, stats as arm_stats
 from dokimi.eval.arm_summary import pooled_spend_fields
@@ -406,7 +406,7 @@ def check_run_consistency(
                 "row per configuration, or pass one run per configuration."
             )
 
-    return warnings
+    return warnings + breadth_notes(runs, group_name)
 
 
 # ---------------------------------------------------------------------------
