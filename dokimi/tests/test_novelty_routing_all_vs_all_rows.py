@@ -51,8 +51,11 @@ def test_a_row_reads_like_a_single_artifact_lexical_routing_row():
     queries = ["profile my binary with perf", "my slow program needs advice"]
     single = lexical_routing(FIELD, queries, gold=0)["per_query"]
     rows = all_vs_all(FIELD, {"linux-perf": queries})["lexical"]["per_query"]
-    assert [{k: v for k, v in row.items() if k not in ("gold", "scores")}
-            for row in rows] == single
+    # picked_path is left out: an all-vs-all field names each skill once (check_field_names), so a
+    # pick by name is already a pick of one file there.
+    assert [{k: v for k, v in row.items() if k not in ("gold", "scores", "picked_path")}
+            for row in rows] == [{k: v for k, v in row.items() if k != "picked_path"}
+                                 for row in single]
 
 
 def test_the_rows_rescore_to_the_own_rate_of_the_arm():
