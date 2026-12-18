@@ -112,6 +112,11 @@ def _host(path: Path) -> Optional[str]:
     return None
 
 
+def valid_skill_name(name: str) -> bool:
+    """Whether a name follows the Agent Skills naming rules."""
+    return len(name) <= SPEC_NAME_MAX and _SPEC_NAME.fullmatch(name) is not None
+
+
 def lint_agent_skill(meta: Dict[str, Any], skill_file: Path) -> List[str]:
     """Where a SKILL.md breaks the agentskills.io field limits."""
     problems = []
@@ -119,7 +124,7 @@ def lint_agent_skill(meta: Dict[str, Any], skill_file: Path) -> List[str]:
     desc = str(meta.get("description") or "")
     if not name:
         problems.append("no name")
-    elif len(name) > SPEC_NAME_MAX or not _SPEC_NAME.match(name):
+    elif not valid_skill_name(name):
         problems.append(f"name {name!r} is not 1-{SPEC_NAME_MAX} chars of a-z, 0-9, single hyphens")
     elif name != skill_file.parent.name:
         problems.append(f"name {name!r} differs from its directory {skill_file.parent.name!r}")

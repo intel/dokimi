@@ -8,20 +8,30 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from dokimi import cli_flags, cli_output
 from dokimi.artifacts import save_artifact, stamp
+from dokimi.cli_types import positive_usd
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.files import InputError
 
 if TYPE_CHECKING:
     from dokimi.harnesses.tasks import TaskSpec
 
+_PRICED_TRACE = "claude-stream-json"  # the one trace format that carries the session's cost
+
 
 def _live_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    total = _summed_cost(rows)
+    return {**total, "spent_usd": round(total["spent_usd"], 6)}
+
+
+def _summed_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """:func:`_live_cost` with ``spent_usd`` unrounded: what ``--max-usd`` is compared with."""
     calls = priced_calls = 0
     spent = 0.0
     for row in rows:
@@ -41,7 +51,18 @@ def _live_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
         if math.isfinite(total):
             spent = total
             priced_calls += count
-    return {"spent_usd": round(spent, 6), "calls": calls, "priced": priced_calls == calls if calls else None}
+    if any(row.get("agent_timeout") is True and row.get("cost_usd") is None for row in rows):
+        return {"spent_usd": spent, "calls": calls, "priced": False}  # a killed session's bill is unknown
+    return {"spent_usd": spent, "calls": calls, "priced": priced_calls == calls if calls else None}
+
+
+def _unmetered(args: argparse.Namespace, rows: list[dict[str, Any]], cost: dict[str, Any] | None) -> str | None:
+    """Why the spend under ``--max-usd`` is unknown though every session finished (the last one reported no cost), or None."""
+    cap = getattr(args, "max_usd", None)
+    if cap is None or cost is None or cost["priced"] is not False:
+        return None
+    return (f"all {len(rows)} sessions finished, but one used a model and reported no cost, so the spend "
+            f"under --max-usd {cap:g} is unknown. Usage and helper effect are scored; drop --max-usd to run unmetered")
 
 
 def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
@@ -54,24 +75,42 @@ def _publish(args: argparse.Namespace, data: dict[str, Any], kind: str) -> None:
     failed = helper_status == "FAIL" or any(r["verdict"] == "FAIL" for r in rows) or any(
         r["status"] == "FAIL" for r in data.get("controls", {}).get("tasks", [])
     )
-    incomplete = helper_status == "INCONCLUSIVE" or any(r["verdict"] == "INCONCLUSIVE" for r in rows)
+    stopped = payload.get("partial")
+    cost = _cost_under_cap(args, rows) if live else None
+    unmetered = _unmetered(args, rows, cost) if stopped is None else None
+    message = stopped["message"] if stopped is not None else unmetered
+    incomplete = (helper_status == "INCONCLUSIVE" or any(r["verdict"] == "INCONCLUSIVE" for r in rows)
+                  or message is not None)
     if args.json:
         verdict = "fail" if failed else None if incomplete else "pass"
-        cli_output.emit_leaf(kind, payload, status="partial" if live and incomplete else "complete",
-                             verdict=verdict if live else None, cost=_live_cost(rows) if live else None)
+        if message is not None:
+            cli_output.emit(_stop_document(kind, payload, failed, verdict, cost, path, message))
+        else:
+            cli_output.emit_leaf(kind, payload, status="partial" if live and incomplete else "complete",
+                                 verdict=verdict if live else None, cost=cost)
     else:
-        for row in payload.get("pilot_usage", payload["usage"]):
-            score = "INCONCLUSIVE" if row["usage"] is None else f"{row['usage']:.1f}"
-            print(f"{row['agent']}={row['model']} ({row['arm']}) Usage {score}, scored {row['coverage']:.0%}")
-        if helper_status:
-            print(f"Helper effect {helper_status}")
-        if path:
-            print(f"Evidence written to {path}")
+        _print_summary(payload, helper_status, stopped, unmetered, path)
     if live:
         if failed:
             sys.exit(EXIT_FAILURE)
         if incomplete:
             sys.exit(EXIT_INCONCLUSIVE)
+
+
+def _print_summary(payload: dict[str, Any], helper_status: str | None, stopped: dict[str, Any] | None,
+                   unmetered: str | None, path: Path | None) -> None:
+    for row in payload.get("pilot_usage", payload["usage"]):
+        score = "INCONCLUSIVE" if row["usage"] is None else f"{row['usage']:.1f}"
+        print(f"{row['agent']}={row['model']} ({row['arm']}) Usage {score}, scored {row['coverage']:.0%}")
+    if helper_status:
+        print(f"Helper effect {helper_status}")
+    if stopped is not None:
+        print(f"Stopped: {stopped['message']} ({stopped['sessions_done']} of {stopped['sessions_planned']} "
+              "sessions finished; usage and helper effect are not scored)", file=sys.stderr)
+    elif unmetered is not None:
+        print(f"Spend unknown: {unmetered}", file=sys.stderr)
+    if path:
+        print(f"Evidence written to {path}")
 
 
 def _load_tasks(path: Path) -> list[TaskSpec]:
@@ -104,7 +143,99 @@ def _run(args: argparse.Namespace) -> None:
     helpers = tuple(Helper(name, Path(directory).resolve()) for name, directory in (args.helper or []))
     run = Run(tasks, agents, route, args.mode, args.reps, args.out_dir.resolve(),
               helpers=helpers if args.arms == "base,assets" else None)
+    run = _capped(args, run)
+    if run is None:
+        return
     _publish(args, run.execute(), "agent run")
+
+
+def _price_refusal(adapters: dict[str, Any], max_usd: float) -> str | None:
+    """Why ``--max-usd`` cannot be enforced on these host agents before any session, or None.
+
+    Only a Claude stream carries ``total_cost_usd``: a Codex or Copilot transcript has no price at all.
+    """
+    unpriced = sorted(name for name, adapter in adapters.items() if adapter.trace_format != _PRICED_TRACE)
+    if not unpriced:
+        return None
+    return (f"--max-usd {max_usd:g} cannot be enforced on {', '.join(unpriced)}: its transcript reports no "
+            "price per session. Cap the run with --max-calls N (sessions) instead, or use claude-code")
+
+
+def _spend_stop(max_usd: float | None, max_calls: int | None) -> Any:
+    """The check ``Run`` makes before each session: the finished sessions' cost (as ``_summed_cost`` sums it, unrounded) and count."""
+    if max_usd is None and max_calls is None:
+        return None
+
+    def stop(rows: list[dict[str, Any]]) -> tuple[str, str] | None:
+        if not rows:
+            return None
+        if max_usd is not None:
+            cost = _summed_cost(rows)
+            if cost["priced"] is False:
+                return ("no_price", f"the run stopped on a finished session with no known cost, so --max-usd "
+                        f"cannot be enforced (--max-calls can); stopped after {len(rows)} sessions. "
+                        "Drop --max-usd to run unmetered")
+            if not cost["spent_usd"] < max_usd:  # a cap that is not a number stops the run, it never lets it go on
+                return ("spend_cap", f"spend cap reached: ${cost['spent_usd']:.2f} of ${max_usd:.2f} after "
+                        f"{len(rows)} sessions. Raise --max-usd, or run fewer sessions "
+                        "(a lower --reps, fewer --agent or tasks)")
+        if max_calls is not None and len(rows) >= max_calls:
+            return ("call_cap", f"session cap reached: {len(rows)} of {max_calls} sessions made. "
+                    "Raise --max-calls, or run fewer sessions (a lower --reps, fewer --agent or tasks)")
+        return None
+
+    return stop
+
+
+def _capped(args: argparse.Namespace, run: Any) -> Any:
+    """``run`` with its caps; None after ``--dry-run``, which starts no session and makes no directory."""
+    if args.max_usd is not None and (refusal := _price_refusal(run.validate(), args.max_usd)):
+        raise InputError(refusal)
+    if args.dry_run:
+        _dry_run(args, run)
+        return None
+    return replace(run, before_session=_spend_stop(args.max_usd, args.max_calls))
+
+
+def _dry_run(args: argparse.Namespace, run: Any) -> None:
+    """Print the planned sessions and the controls a real run would check; validate the inputs, start nothing."""
+    run.validate()
+    if run.output.exists():
+        raise InputError(f"output directory already exists: {run.output}")
+    cells = run.planned()
+    arms = run.arm_names()
+    names = [task.name for task in run.tasks]
+    agents = [f"{agent.name}={agent.model}" for agent in run.agents]
+    controls = {"mode": "host" if run.mode == "host" else "docker", "tasks": names}
+    data = {"dry_run": True, "sessions": len(cells), "tasks": names, "agents": agents, "repeats": run.repeats,
+            "arms": arms, "controls": controls}
+    if args.json:
+        cli_output.emit_estimate("agent run", data, cap_usd=args.max_usd)
+        return
+    print(f"Planned sessions: {len(cells)} = {len(names)} tasks x {len(agents)} agents x {run.repeats} repeats "
+          f"x {len(arms)} arms ({', '.join(arms)}).")
+    print(f"Controls checked first ({controls['mode']}): {', '.join(names)}. A dry run starts no session and "
+          "writes nothing.")
+
+
+def _cost_under_cap(args: argparse.Namespace, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    cost = _live_cost(rows)
+    cap = getattr(args, "max_usd", None)
+    if cap is None:
+        return cost
+    return cli_output.cost_of(spent_usd=cost["spent_usd"], calls=cost["calls"], cap_usd=cap, priced=cost["priced"])
+
+
+def _stop_document(kind: str, payload: dict[str, Any], failed: bool, verdict: str | None,
+                   cost: dict[str, Any] | None, path: Path | None, message: str) -> dict[str, Any]:
+    """The document of a run a cap stopped: exit 3 is ``budget_stopped``; a checker failure keeps exit 1 and status ``partial``."""
+    code = EXIT_FAILURE if failed else EXIT_INCONCLUSIVE
+    limit = cli_output.limit_code_of(payload)
+    doc = cli_output.stop_document(kind, payload, SystemExit(code), limit_code=limit, reason=message,
+                                   verdict=verdict, cost=cost, artifacts={"out": str(path)} if path else None)
+    if failed:
+        doc["limits"] = [{"code": limit, "text": message}]
+    return doc
 
 
 def _replay(args: argparse.Namespace) -> None:
@@ -149,6 +280,17 @@ def register(sub, positive_int) -> None:
     cli_flags.add(run, "coding_agent", "--endpoint", help="Model API base URL for host mode")
     cli_flags.add(run, "coding_agent", "--key-env",
                   help="Environment variable holding the host route credential (default for LiteLLM: LITELLM_KEY)")
+    cli_flags.add(run, "spend", "--max-usd", type=positive_usd, default=None, dest="max_usd", metavar="X",
+                  help="Stop before the next session once the finished sessions have cost this much (USD; a "
+                       "running session can overshoot it). A finished session that used a model and reported no "
+                       "cost also stops it. With --mode host, refused before any session on an agent whose "
+                       "transcript reports no price (codex): use --max-calls. Default: no cap")
+    cli_flags.add(run, "spend", "--max-calls", type=positive_int, default=None, dest="max_calls", metavar="N",
+                  help="Stop before the (N+1)th session: the unit is a session (one task, agent, repeat and arm), "
+                       "not a model call. Needs no price. Default: no cap")
+    cli_flags.add(run, "dry_run", "--dry-run", action="store_true",
+                  help="Print the planned sessions and the controls that would be checked; start no session and "
+                       "make no --out-dir")
     cli_flags.add(run, "output", "--out-dir", type=Path, required=True, help="New directory for transcripts and results")
     cli_flags.add(run, "output", "--json", action="store_true", help="Print cli_output.v1 on stdout")
     run.set_defaults(func=_run, emits_cli_output=True, cli_kind="agent run")

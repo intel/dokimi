@@ -85,10 +85,11 @@ def test_tied_tasks_count_once_shifted_off_zero():
 
 
 def test_twenty_tasks_with_few_changed_agree_with_the_exact_p():
-    # p is exact over the changed tasks, the interval Monte Carlo over all 20: 0 still falls where p says
-    six, five = sign_flip_summary(_pairs([1.0] * 6 + [0.0] * 14)), sign_flip_summary(_pairs([1.0] * 5 + [0.0] * 15))
-    assert six["p"] == 0.03125 and (six["delta"]["lo"], six["delta"]["hi"]) == (0.1, 0.5)
-    assert five["p"] == 0.0625 and (five["delta"]["lo"], five["delta"]["hi"]) == (0.0, 0.4545)
+    # p is exact over the changed tasks, the interval Monte Carlo over all 20: 0 still falls where p says.
+    # Deltas of 2, not 1: a row of 0/1 values takes Tango's interval (#2045)
+    six, five = sign_flip_summary(_pairs([2.0] * 6 + [0.0] * 14)), sign_flip_summary(_pairs([2.0] * 5 + [0.0] * 15))
+    assert six["p"] == 0.03125 and (six["delta"]["lo"], six["delta"]["hi"]) == (0.2, 1.0)
+    assert five["p"] == 0.0625 and (five["delta"]["lo"], five["delta"]["hi"]) == (0.0, 0.9091)
 
 
 def test_p_at_zero_is_the_sign_flip_p_exact_and_monte_carlo():
@@ -203,4 +204,6 @@ def test_json_rows_name_the_interval_method_and_open_ends_are_null(tmp_path, cap
     rows = json.loads(capsys.readouterr().out)["data"]["comparisons"]
     assert {r["measure"] for r in rows} == {"gate", "cost_usd", "turns"}
     assert all(r["delta"]["method"] == "sign_flip_inversion" and r["delta"]["lo"] is None
-               and r["delta"]["hi"] is None for r in rows)  # three tasks: no shift is rejected
+               and r["delta"]["hi"] is None for r in rows if r["measure"] != "gate")  # three tasks: no shift is rejected
+    gate = next(r["delta"] for r in rows if r["measure"] == "gate")  # 0/1 values: Tango's interval (#2045)
+    assert (gate["method"], gate["lo"], gate["hi"]) == ("tango_score", -0.2595, 1.0)

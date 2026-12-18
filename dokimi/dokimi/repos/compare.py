@@ -40,8 +40,9 @@ over tasks, the tasks that went up, down or stayed, and a two-sided sign-flip
 permutation p on the per-task deltas: exact up to :data:`~dokimi.eval.sign_flip.EXACT_MAX` non-zero
 deltas, Monte Carlo above. The interval inverts that test (:mod:`dokimi.eval.sign_flip`, ``delta.method``): every
 shift theta the test on the deltas minus theta does not reject at 5%, uncorrected, so it excludes 0 exactly when
-p < 0.05; an end is open (``None``) at 5 or fewer tasks. At one cell per task and arm the deltas are -1, 0
-or +1 and the exact p equals McNemar's exact test. Holm's correction runs over
+p < 0.05; an end is open (``None``) at 5 or fewer tasks, and both are when every task ties. At one cell per task and arm the deltas are -1, 0
+or +1 and the exact p equals McNemar's exact test; a row whose every value is 0 or 1 takes Tango's score interval
+(``delta.method`` ``tango_score``, :func:`~dokimi.eval.sign_flip.sign_flip_row`), which does not invert p. Holm's correction runs over
 the gate and score comparisons of one invocation; cost, turns and metrics are
 descriptive and keep their raw p.
 
@@ -58,6 +59,9 @@ whether ``mde`` is given, not its size. A row whose changed tasks cannot give p 
 never reject, so it adds nothing to the multiplier): its ``p_holm`` and ``p_holm_floor`` are ``None``. A gate or score row whose interval excludes 0 while its ``p_holm`` is 0.05
 or more (Holm lifted its p across 0.05; the interval agrees with the raw p) has ``interval_p_disagree``: the
 interval is uncorrected, and ``p_holm`` decides the row (the inconclusive note then gives way to this one). A
+``tango_score`` row has it too where its interval excludes 0 while ``p_holm`` (the raw p outside Holm's family) is
+0.05 or more, as five tasks up and none down give (p 0.0625), and the note says the interval is Tango's: that p
+decides the row. Tango's interval includes 0 at no p below 0.05 from 2 to 60 tasks. A
 descriptive row with p below 0.05 is named on a line saying its p is uncorrected and outside Holm's family.
 
 ``--task`` limits a comparison to some task ids: the others are left out, not listed as unpaired, and the
@@ -126,6 +130,7 @@ from dokimi.eval.sign_flip import (
 )
 from dokimi.eval.stats import correct_family
 from dokimi.eval.finite_delta import checked_delta, checked_mean
+from dokimi.eval.paired_proportion import pass_fail_counts
 from dokimi.model_names import same_model
 
 from .compare_judged import (check_reported, judge_names, judge_warnings, judged_cells, judged_lines,
@@ -397,7 +402,8 @@ def _holm(rows: list[dict[str, Any]]) -> None:
     for i, (row, (p, below)) in enumerate(zip(primary, correct_family(holm_family(ps, changed)), strict=True)):
         d = row["delta"]
         row["p_holm"] = p
-        row["interval_p_disagree"] = below is not None and includes_zero(d["lo"], d["hi"]) == below
+        if below is not None:  # else the raw p decides, as sign_flip_summary compared it
+            row["interval_p_disagree"] = includes_zero(d["lo"], d["hi"]) == below
         if p is not None:
             row["p_holm_floor"], reachable = holm_floor(ps, changed, i)
             row["mde"] = row["mde"] if reachable else None
@@ -594,18 +600,19 @@ def sign_flip_summary(pairs: list[dict[str, Any]], measure: str = "gate", seed: 
     The values are taken at full precision and rounded only in the output: rounded rates such as 1/3 and 2/3
     no longer sum to the same totals, which would move sign patterns across the observed one in the
     permutation test. Every measure's interval inverts the row's sign-flip test (:func:`~dokimi.eval.sign_flip.sign_flip_interval`,
-    ``delta.method``), so it excludes 0 exactly when the raw p is below 0.05; an end is ``None`` where it is open,
-    as both are at 5 or fewer tasks, one task included. ``mde`` and ``interval_p_disagree`` are the reading aids of
+    ``delta.method``), so it excludes 0 exactly when the raw p is below 0.05, except on a row of 0/1 values, which takes Tango's (``tango_score``); an end is ``None`` where it is open,
+    as both are at 5 or fewer tasks, one task included, and when every task ties. ``mde`` and ``interval_p_disagree`` are the reading aids of
     the module docstring; both read the raw p here, and :func:`compare` revisits both on a gate or score row once
     Holm's p is known. ``measure`` is not read: every measure gets the same statistics.
     """
     deltas = [p["delta"] for p in pairs]
-    magnitudes = pair_magnitudes([p["treatment"] for p in pairs], [p["baseline"] for p in pairs])
+    values = [p["treatment"] for p in pairs], [p["baseline"] for p in pairs]
+    magnitudes = pair_magnitudes(*values)
     widths = tie_widths(magnitudes, len(deltas))  # a tie is within float noise of the pair's own values
     changed = [m for m, d, w in zip(magnitudes, deltas, widths, strict=True) if abs(d) > w]  # the spread is read at their scale
     mean = checked_mean(deltas, CompareError)
     try:
-        row = sign_flip_row(deltas, seed=seed, exact=exact, magnitudes=magnitudes)
+        row = sign_flip_row(deltas, seed=seed, exact=exact, magnitudes=magnitudes, pass_fail=pass_fail_counts(*values))
         sd = statistics.stdev(deltas) if len(deltas) > 1 else 0.0
     except OverflowError as exc:  # finite deltas whose sum or spread leaves the float range: no test to run
         raise CompareError("the deltas of the tasks are too large to test: a sum or a spread of them leaves the float range") from exc
@@ -616,7 +623,7 @@ def sign_flip_summary(pairs: list[dict[str, Any]], measure: str = "gate", seed: 
         "baseline_mean": _round(_mean([p["baseline"] for p in pairs])),
         "treatment_mean": _round(_mean([p["treatment"] for p in pairs])),
         "delta": {"mean": mean if exact else within(round_off_zero(mean, 4), lo, hi), "lo": lo, "hi": hi,
-                  "method": METHOD},
+                  "method": row["method"]},
         "p": p,
         "p_holm": None,
         "p_holm_floor": None,
@@ -670,9 +677,11 @@ def _reading_notes(rows: list[dict[str, Any]], family: int) -> list[str]:
     out = []
     for r in rows:
         d, primary = r["delta"], r["measure"] in PRIMARY
-        if primary and r["interval_p_disagree"]:  # the interval agrees with the raw p: only Holm lifts p past ALPHA
-            out.append(f"  {r['measure']}: the interval {format_interval(d['lo'], d['hi'])} excludes 0 but p_holm "
-                       f"{r['p_holm']:.4g} is ≥ {ALPHA}: the interval is uncorrected; p_holm decides this row")
+        if primary and r["interval_p_disagree"]:  # Holm lifted p past ALPHA, or Tango's interval excludes 0 first
+            name, p = ("p", r["p"]) if r["p_holm"] is None else ("p_holm", r["p_holm"])
+            why = "uncorrected" if d["method"] == METHOD else "Tango's score interval, not the sign-flip test's"
+            out.append(f"  {r['measure']}: the interval {format_interval(d['lo'], d['hi'])} excludes 0 but {name} "
+                       f"{p:.4g} is ≥ {ALPHA}: the interval is {why}; {name} decides this row")
         elif primary and (note := _inconclusive_note(r, family)):
             out.append(note)
     low = [r["measure"] for r in rows if r["measure"] not in PRIMARY and r["p"] is not None and r["p"] < ALPHA]

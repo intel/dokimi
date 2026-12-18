@@ -77,6 +77,7 @@ ALWAYS_GIVEN: set[tuple[str, str]] = {
     ("catalog routing", "--queries-by-skill"),
     ("trace consistency", "traces"),
     ("skill propose", "--training"),
+    ("memory dream", "--out"),
 }
 
 # A word the heuristics read as a path although the option holds something else: (command, option).
@@ -84,6 +85,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("arms matrix-run", "--arm"),
     ("arms run", "--arm"),
     ("memory usage", "--memory-root"),
+    ("memory dream", "--memory-root"),
     ("report eval", "--name"),
     ("runs export", "run"),
     ("content novelty analyze", "--model"),
@@ -95,6 +97,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("arms matrix-run", "--name"),
     ("repo run", "--timeout"),
     ("repo run", "--max-usd-per-cell"),
+    ("repo hits judge", "--max-usd"),  # its help names _eval/hits_judge.json
     ("repo run", "--arm"),
     ("repo compare", "--metric"),
     ("repo reach", "--scenarios"),
@@ -122,6 +125,8 @@ NOT_PATHS: set[tuple[str, str]] = {
 # A path parameter whose declaration says nothing of a path (no name, help, metavar, type or default).
 PATHS: set[tuple[str, str]] = {
     ("docs compare", "--candidate"),
+    ("memory recall", "full_plan"),
+    ("memory recall", "scoped_plan"),
 }
 
 # A parameter the words of its name and help put in the wrong role: (command, option) -> role.
@@ -132,6 +137,8 @@ ROLES: dict[tuple[str, str], str] = {
     ("catalog check", "--upstream"): "dir-reader",
     ("catalog provenance", "--upstream"): "dir-reader",
     ("memory ground", "--repo"): "dir-reader",
+    ("memory apply", "--repo"): "dir-reader",
+    ("memory dream", "--repo"): "dir-reader",
     ("tasks regrade", "--task"): "dir-reader",
     ("content novelty analyze", "--artifact"): "file-reader",
     ("content novelty atoms", "--artifact"): "file-reader",
@@ -148,8 +155,19 @@ _RUNNABLE_MANIFEST = (
     '"entry_points":{"grade":"python3 {eval_dir}/grade.py grade {run_dir}"},"tasks":".agent-eval/tasks"}')
 
 # What a good file of a reader holds when `{}` is refused first: (command, option) -> text.
+_DREAM_PLAN = (Path(__file__).parent / "fixtures/artifacts/memory_dream.v1.json").read_text(encoding="utf-8")
+# `memory recall` takes a full plan and a scoped one of the same snapshots: the fixture with its brief made scoped.
+_SCOPED_PLAN = json.dumps({**json.loads(_DREAM_PLAN), "brief": {**json.loads(_DREAM_PLAN)["brief"], "mode": "scoped"}})
+
 GOOD_CONTENT: dict[tuple[str, str], str] = {
+    ("memory apply", "plan"): _DREAM_PLAN,
+    ("memory rollback", "plan"): _DREAM_PLAN,
+    ("memory recall", "full_plan"): _DREAM_PLAN,
+    ("memory recall", "scoped_plan"): _SCOPED_PLAN,
+    ("memory recall", "cases"): '[{"case": "c1", "prompt": "p", "expected_fact": "f", "expected_output": "o"}]',
     ("memory usage", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
+    ("memory dream", "--log"): '{"type":"user","message":{"content":"Task"}}\n',
+    ("memory dream", "--protect"): '["MEMORY.md"]',
     ("scan review", "scan"): (Path(__file__).parent / "fixtures/artifacts/choice_scan.v1.json").read_text(encoding="utf-8"),
     ("recheck", "--findings"): (Path(__file__).parent / "fixtures/artifacts/findings.v1.json").read_text(encoding="utf-8"),
     ("scorecard findings", "observations"): '{"product":"fixture","profile":"wheel","component":null,"findings":[]}',
@@ -236,6 +254,7 @@ GOOD_CONTENT.update({
     ("content novelty view", "--novelty"): _NOVELTY,
     ("content novelty view", "--atoms"): _ATOMS,
     ("content novelty ground", "--atoms"): _ATOMS,
+    ("content shorten", "--atoms"): '{"atoms": []}',  # an atoms file without `atoms` is refused (#2038)
     ("benchmark run", "--questions-from"): _QUESTIONS,
     ("evaluate", "--questions"): _QUESTIONS,
     ("eval questions analyze", "--questions"): _QUESTIONS,
@@ -281,6 +300,9 @@ GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
     ("catalog check", "--upstream"): {"s/SKILL.md": "---\nname: s\n---\nBody\n"},
     ("catalog provenance", "--upstream"): {"s/SKILL.md": "---\nname: s\n---\nBody\n"},
     ("memory ground", "--repo"): {"README.md": "x\n"},
+    ("memory apply", "--repo"): {"README.md": "x\n"},
+    ("memory dream", "--repo"): {"README.md": "x\n"},
+    ("memory dream", "snapshot"): {"MEMORY.md": "# Memory\n"},
     ("eval inspect", "path"): {"task.toml": 'schema_version = "1.0"\n', "instruction.md": "Do it.\n"},
     ("tasks regrade", "--task"): {"task.toml": 'schema_version = "1.0"\n', "instruction.md": "Do it.\n"},
     ("scan replay", "archive"): {"pilot-sklearnex-dokimi-2026-11.md":
@@ -355,6 +377,8 @@ GIT_DIRS: set[tuple[str, str]] = {
     ("catalog check", "--upstream"),
     ("catalog provenance", "--upstream"),
     ("memory ground", "--repo"),
+    ("memory apply", "--repo"),
+    ("memory dream", "--repo"),
 }
 
 # Any row added, deleted or swapped changes this count or digest (#1294), so review sees it; a row is added only for a
@@ -473,7 +497,7 @@ def _param(command: str, action: argparse.Action) -> Param:
     words = _name_words(action)
     text = " ".join(map(str, (action.help, action.metavar, action.default)))
     help_ = (action.help or "").lower()
-    writer = bool(words & _WRITER_WORDS) or bool(re.match(r"\s*(write|save|output)", help_)) or "written" in help_
+    writer = bool(words & _WRITER_WORDS) or bool(re.match(r"\s*(write|save|output)s?\b", help_)) or "written" in help_
     directory = bool(words & _DIR_WORDS) or str(action.metavar).upper().startswith("DIR") or (
         "director" in help_ and "file" not in help_)
     kind = "dir" if directory else "file"
