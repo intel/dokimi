@@ -281,7 +281,8 @@ def test_a_gate_row_of_two_changed_tasks_has_no_mde(tmp_path):
         _cell(b, task, "guidance:raw", 1)
     s = compare([b], "guidance:none")
     gate = _row(s, "gate")
-    assert gate["p"] == 0.5 and (gate["delta"]["lo"], gate["delta"]["hi"]) == (None, None) and gate["mde"] is None
+    # 0/1 values: Tango's interval, bounded at 3 tasks, where the inversion's ends were open (#2045)
+    assert gate["p"] == 0.5 and (gate["delta"]["lo"], gate["delta"]["hi"]) == (-0.404, 0.9823) and gate["mde"] is None
     assert ("  gate inconclusive: the interval includes 0; with 2 changed tasks the sign-flip p cannot go below "
             "0.5: no effect can reach p < 0.05 here") in format_compare(s).splitlines()
 
@@ -317,8 +318,8 @@ def test_a_gate_interval_against_p_holm_is_flagged(tmp_path):
         assert gate["delta"]["lo"] > 0 and gate["p"] == pytest.approx(2 / 64) and gate["p_holm"] == 0.0625
         assert gate["interval_p_disagree"] is True
     notes = [line for line in format_compare(s).splitlines() if line.startswith("  gate: the interval")]
-    assert notes == ["  gate: the interval [+0.500, +1.000] excludes 0 but p_holm 0.0625 is ≥ 0.05: the interval is "
-                     "uncorrected; p_holm decides this row"] * 2
+    assert notes == ["  gate: the interval [+0.111, +0.993] excludes 0 but p_holm 0.0625 is ≥ 0.05: the interval is "
+                     "Tango's score interval, not the sign-flip test's; p_holm decides this row"] * 2  # 0/1 values (#2045)
 
 
 def test_a_small_interval_against_p_holm_prints_its_ends_off_zero(tmp_path):

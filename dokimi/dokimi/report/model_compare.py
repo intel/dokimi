@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi import atomic_write, process_io
-from dokimi.records import ASK, Record, arm_answers, arm_names, arm_scores, profile_prompt_digests, read
+from dokimi.records import ASK, Record, arm_answers, arm_names, arm_scores, breadth_notes, profile_prompt_digests, read
 from dokimi.eval.judge_context import PROTOCOL_MIXED as JUDGE_CONTEXT_MIXED
 from dokimi.eval import finite_delta, stats as arm_stats
 from dokimi.eval.arm_summary import pooled_spend_fields
@@ -406,7 +406,7 @@ def check_run_consistency(
                 "row per configuration, or pass one run per configuration."
             )
 
-    return warnings
+    return warnings + breadth_notes(runs, group_name)
 
 
 # ---------------------------------------------------------------------------
@@ -563,7 +563,7 @@ def _rank_key(field: str):
 def significance_test(
     with_scores: list[float], without_scores: list[float], *, rounded: bool = True
 ) -> dict | None:
-    """Sign-flip p, its inverted 95% interval and Cohen's d_z (sample SD); ``None`` below two pairs.
+    """Sign-flip p, its inverted 95% interval (Tango's on 0/1 scores) and Cohen's d_z (sample SD); ``None`` below two pairs.
 
     Delegates to :func:`dokimi.eval.stats.paired_test` so this report
     and the arms report cannot drift apart on the test, effect-size bands or

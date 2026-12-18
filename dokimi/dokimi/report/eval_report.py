@@ -52,7 +52,8 @@ def significance_test(evals):
     what the arms and model-comparison reports use, so the three cannot drift
     apart: ``delta_std``/``cohens_d`` use the sample SD (n-1), and
     ``significant`` is ``p < 0.05`` on the one sign-flip test, whose interval
-    excludes 0 exactly then. ``None`` with fewer than two pairs.
+    excludes 0 exactly then, but on 0/1 scores, which take Tango's interval
+    (``ci_method`` ``tango_score``). ``None`` with fewer than two pairs.
 
     ``significant`` stays ``None`` when there is no verdict (every pair tied,
     or the floor ``2 / 2**k`` over the k changed pairs is not below 0.05)
