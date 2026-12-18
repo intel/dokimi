@@ -46,10 +46,12 @@ def _read(batch_dir: Path, args: argparse.Namespace) -> tuple[dict[str, Any], li
 
 
 def _cost(meter: Any, max_usd: float | None) -> dict[str, Any]:
-    """The envelope's ``cost`` for a judge run: what the calls spent against ``--max-usd``, if one was given."""
+    """The envelope's ``cost`` for a judge run: what the calls spent against ``--max-usd``, if one was given; the
+    cap's remainder counts what earlier runs of the judge spent on the batch too."""
     spent = round(meter.spent_usd, 6)
+    remaining = None if max_usd is None else round(max(max_usd - meter.earlier_usd - spent, 0.0), 6)
     return {"spent_usd": spent, "calls": meter.calls, "cap_usd": max_usd,
-            "remaining_usd": None if max_usd is None or meter.unpriced else round(max(max_usd - spent, 0.0), 6),
+            "remaining_usd": None if meter.unpriced or meter.earlier_unpriced else remaining,
             "priced": None if not meter.calls else not meter.unpriced}
 
 
@@ -94,7 +96,7 @@ def cmd_repo_hits_judge(args: argparse.Namespace) -> None:
     batch_dir = _batch(args)
     if args.dry_run:  # writes nothing: no lock
         found, pairs, _ = _read(batch_dir, args)
-        planned = estimate(found, pairs, args.judge)
+        planned = estimate(batch_dir, found, pairs, args.judge)
         if args.json:
             from dokimi import cli_output
 
@@ -199,7 +201,9 @@ def register(repo_sub, positive_int, usd: Callable[[str], float]) -> None:
                          help="A `repo hits sheet` file with `label` filled in: report agreement and Cohen's kappa "
                          "per arm and answer model between the person and the judge")
     judge_p.add_argument("--max-usd", type=usd, default=None, dest="max_usd", metavar="X",
-                         help="Start no new judge call once this much has been spent (exit 3 if a cell was left); "
+                         help="Start no new judge call once this much has been spent, counting what earlier runs "
+                         "of this judge spent on the batch (_eval/hits_judge.json: pass a higher X, or remove the file to start "
+                         "the cap again; exit 3 if a cell was left); "
                          "after a judge reply with no known price no further call starts, since the cap cannot "
                          "be enforced (drop --max-usd to run unmetered)")
     judge_p.add_argument("--dry-run", action="store_true", dest="dry_run",

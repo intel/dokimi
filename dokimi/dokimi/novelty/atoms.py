@@ -695,9 +695,9 @@ def _check_rows(where: str, rows, fields: dict, required: tuple = ()) -> None:
 
 
 def _check_record_fields(data: dict) -> None:
-    """Raise ValueError unless the spans, atoms and extraction record have their types."""
+    """Raise ValueError unless the spans, atoms and extraction record have their types; ``atoms`` is required."""
     _check_rows("spans", data.get("spans", []), _SPAN_FIELDS, _SPAN_REQUIRED)
-    _check_rows("atoms", data.get("atoms", []), _ATOM_FIELDS, _ATOM_REQUIRED)
+    _check_rows("atoms", data.get("atoms"), _ATOM_FIELDS, _ATOM_REQUIRED)  # absent is refused, not read as empty (#2038)
     extraction = data.get("extraction")
     if extraction is not None and not isinstance(extraction, dict):
         raise ValueError("'extraction' is not an object")
