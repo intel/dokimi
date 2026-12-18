@@ -138,23 +138,6 @@ record the reserved need coverage, case IDs if safe, and the reviewer, without
 revealing specifics that could guide the skill. If nobody can hold the set
 independently, record the gap and treat all visible cases as dev.
 
-## Connect each prompt to a verified need
-
-For each source, record what you inspected, its version, the specific claim
-and allowed uses. Keep raw tickets in their original system. For example,
-replace a customer identifier with a synthetic value and retain the state
-that made the operation fail. Ask the owner to verify that the substitution
-preserves the decision. Permission to read a ticket does not imply permission
-to send it to a model or publish it.
-
-Trace one row through the brief before expanding coverage. For example,
-source S1 documents a retry rule, need N1 calls for recovering after a timeout,
-and dev case 1 asks for help after an interrupted request. Put only the
-observable situation in the prompt. Keep the required retry behavior in the
-checks and the supporting citation in the brief. Give the reviewer a separate
-incident to test the same rule. If the supported version changes, revisit
-all needs linked to S1 and rerun their cases.
-
 ## Check and hand off
 
 From the Dokimi project directory in a source checkout, use the Dokimi Python
@@ -203,11 +186,6 @@ reserve fresh scenarios for the next confirmation.
 Deliver the draft skill, completed brief, reviewed scenario notes, exported dev
 cases, imported questions and check findings, with the unresolved needs and
 holdout status. The [worked product skill example](product-skill-example.md)
-shows what those files contain. For a subsequent run, compare the same answer
-model and questions in `baseline` and `skill:` arms and score saved answers against the
-imported checks. Apply the owner's data and budget permissions before model
-calls. The offline checks establish the input handoff. A paired run supplies
-the evidence about answer improvement.
-
-Use the [iteration and delivery guide](skill-iteration.md) to interpret the
-paired evidence, compare revisions and check discovery in the target agent.
+shows those files. Get owner approval for data, routes and cost before model
+calls. Use the [iteration and delivery guide](skill-iteration.md) to review
+paired evidence, compare revisions and test discovery in the target agent.

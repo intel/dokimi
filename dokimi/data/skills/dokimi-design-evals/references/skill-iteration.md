@@ -34,40 +34,22 @@ skill for copied answers or near-duplicate cases.
 
 ## Rerun and compare development pilots
 
-From the Dokimi source checkout's `dokimi/` project directory after
-`make dev`, set these paths for your revised skill and first pilot. Use the
-question snapshot, model routes and output limit from that first run. The
-routes and output limit below match the example paired pilot.
+From the checkout’s `dokimi/` project directory, use the activated Python
+environment. Replace `WORKSPACE` and `NAME`. Use the question snapshot, routes
+and output limit from the earlier run. These routes match the author guide.
 
 ```bash
-skill=/path/to/content-repository/skills/NAME
-earlier=results/skill-pilot-v1
-revised=results/skill-pilot-v2
-questions="$earlier/questions.json"
-
-../.venv/bin/python cli.py eval leak "$skill" "$questions"
-
-# Define the command once so the plan and execution use the same settings.
-skill_pilot() {
-  ../.venv/bin/python cli.py skill pilot \
-    --skill "$skill" --questions "$questions" \
-    --model openai/gpt-4.1-mini --judge anthropic/claude-sonnet-4-6 \
-    --max-output-tokens 1024 --out-dir "$revised" "$@"
-}
-skill_pilot
+python cli.py eval leak WORKSPACE/skills/NAME WORKSPACE/results/pilot/questions.json
+python cli.py skill pilot --skill WORKSPACE/skills/NAME --questions WORKSPACE/results/pilot/questions.json --model openai/gpt-4.1-mini --judge anthropic/claude-sonnet-4-6 --max-output-tokens 1024 --out-dir WORKSPACE/results/revised
 ```
 
-Read the leak findings and plan before any paid run. Once the owner has approved
-the data, routes, and budget, run the same command with the approved preflight
-limit. The example uses `1.00` USD. The limit gates the estimate and provider
-billing can exceed it. Unset the response cache for an independent repeat.
+Review leak findings and the plan. After approval of the data, models and
+budget, repeat the pilot with `--execute --max-usd 1.00`, substituting the
+approved limit. The limit gates the estimate. Billing can exceed it. For an
+independent repeat, unset `DOKIMI_RESPONSE_CACHE` first.
 
-```bash
-unset DOKIMI_RESPONSE_CACHE
-skill_pilot --execute --max-usd 1.00
-
-../.venv/bin/python -m scripts.compare_skill_pilots "$earlier" "$revised"
-```
+Compare the saved runs locally with
+`python -m scripts.compare_skill_pilots WORKSPACE/results/pilot WORKSPACE/results/revised`.
 
 Use the same skill name for both revisions. The comparison reads the saved
 artifacts locally and prints Markdown. It checks
@@ -92,17 +74,13 @@ model settings. Have the reviewer import their reserved cases separately,
 review the import report, run the leak check and plan a fresh paired pilot.
 
 ```bash
-content_checkout=/path/to/content-repository
-questions=results/skill-holdout-questions.json
-revised=results/skill-holdout-v2
-
-../.venv/bin/python cli.py eval import "$content_checkout/holdout-evals.json" --out "$questions"
-../.venv/bin/python cli.py eval leak "$skill" "$questions"
-skill_pilot
+python cli.py eval import PRIVATE/holdout-evals.json --out PRIVATE/questions.json
+python cli.py eval leak WORKSPACE/skills/NAME PRIVATE/questions.json
 ```
 
-After reviewing the plan and receiving approval for the holdout run, use
-`skill_pilot --execute --max-usd 1.00` with the approved amount. Review the
+Repeat the pilot plan with `--questions PRIVATE/questions.json` and
+`--out-dir PRIVATE/holdout` inside the reviewer's private directory.
+Request separate approval for this run before executing it. Review the
 frozen revision's holdout candidate against its paired baseline and apply the
 agreed criteria. Keep used holdout evidence with the revision that produced it.
 If any holdout result guides another edit, mark that set as used for development
@@ -111,28 +89,11 @@ and have the reviewer reserve different cases for the next holdout.
 ## Check installation and discovery in the target agent
 
 Test the exact frozen directory, including any references and scripts you plan
-to ship. Use a disposable workspace with a fresh agent session. For example,
-this shell function stages a project skill for Claude Code and starts it from the
-test workspace. Set `skill` to the full path of the frozen directory first.
-Review the files and the target client's execution permissions before running.
-
-```bash
-smoke_claude_skill() (
-  workspace=$(mktemp -d) || exit 1
-  name=$(basename "$skill") || exit 1
-  mkdir -p -- "$workspace/.claude/skills" || exit 1
-  destination="$workspace/.claude/skills/$name"
-  mkdir -- "$destination" || exit 1
-  cp -R -- "$skill"/. "$destination"/ || exit 1
-  cd -- "$workspace" || exit 1
-  claude
-)
-smoke_claude_skill
-```
-
-For another client, use its documented project skill directory and startup
-command. Always create the destination directory first and stop if it already
-exists. Check for a same-name skill elsewhere in the target client's search
+to ship. Use a disposable workspace and the client’s documented project skill
+directory. For Claude Code, for example, copy only the reviewed skill
+directory into `.claude/skills/NAME/` so that it contains `SKILL.md`.
+Stop if the destination already exists. Check permissions and launch the
+client from the workspace. Check for a same-name skill elsewhere in the target client's search
 paths so you can attribute discovery to the staged revision.
 
 1. Verify the client lists the expected skill name and description.
