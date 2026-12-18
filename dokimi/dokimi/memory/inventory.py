@@ -18,6 +18,7 @@ from dokimi import artifacts
 from dokimi.digest_entries import children_matching
 from dokimi.files import InputError, read_json_input
 from dokimi.memory.snapshots import entry_stat, read_snapshot
+from dokimi.write_probe import can_write
 
 Adapter = Literal["claude-code", "openclaw", "letta"]
 Notes = dict[str, bytes]
@@ -145,6 +146,8 @@ def baseline(path: str) -> Notes:
 
 
 def check_output(path: Path, *inputs: str) -> None:
+    """Refuse, before any paid call, an artifact path that exists, lies in an input or cannot be saved: ``save`` makes
+    the missing parents and a staging directory in the parent, so the nearest existing ancestor must take a directory."""
     if path.is_symlink() or path.exists():
         raise InputError(f"{path}: choose a new artifact path")
     resolved = path.resolve()
@@ -152,6 +155,11 @@ def check_output(path: Path, *inputs: str) -> None:
         root = Path(source).resolve()
         if resolved.is_relative_to(root):
             raise InputError(f"{path}: choose an artifact path outside the inputs")
+    ancestor = path.absolute().parent  # as save walks it: a dangling link is there, and is no folder
+    while not os.path.lexists(ancestor) and ancestor != ancestor.parent:
+        ancestor = ancestor.parent
+    if not ancestor.is_dir() or not can_write(ancestor, make_dir=True):
+        raise InputError(f"cannot write {path}: {ancestor} takes no new directory")
 
 
 def save(kind: str, path: Path, data: dict) -> None:
