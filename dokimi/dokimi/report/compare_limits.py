@@ -24,7 +24,7 @@ BASELINE_ONLY_LIMITATION = [
     ">   --product oneTBB --questions questions/oneTBB.json \\",
     ">   --arm \"baseline,docs\" \\",
     ">   --judge \\",
-    ">   --judge-model claude-sonnet-5-5",
+    ">   --judge-provider anthropic --judge-model claude-sonnet-5-5",
     "> ```",
     "> ",
     "> Treatment arm options: `docs` (Context7 documentation), `skill:<path>` (local skill), `agent` (agentic doc retrieval).",

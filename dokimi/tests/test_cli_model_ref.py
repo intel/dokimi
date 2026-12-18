@@ -12,7 +12,7 @@ from dokimi.cli import parse_args
     (["eval", "score", "pairwise", "--answers", "a.json"],
      "--judge", "openai/gpt-4o", "claude-sonnet-5-5", ("judge_model", "judge_provider", "judge_provider_named")),
     (["benchmark", "run", "--library", "onetbb"],
-     "--model", "anthropic/claude-opus-5-5", "gpt-6.1-sol", ("model", "provider")),
+     "--model", "anthropic/claude-opus-5-5", "claude-haiku-5-5", ("model", "provider")),
     (["tools", "preference", "--groups", "groups.json"],
      "--model", "anthropic/claude-haiku-5-5", "gpt-6.1-sol", ("model", "provider")),
     (["content", "novelty", "analyze", "--artifact", "skill:s"],

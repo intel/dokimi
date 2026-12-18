@@ -35,9 +35,10 @@ from dokimi.memory.blocks import (
     span_closes_ahead,
     span_end,
 )
+from dokimi.memory.snapshots import INDEX_NAME as INDEX_NAME
+from dokimi.memory.snapshots import repository_without_index
 from dokimi.memory.titles import title_spans
 
-INDEX_NAME = "MEMORY.md"
 ARCHIVE_DIR = "archive"
 _FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n(?:(.*?)\r?\n)??---[ \t]*(?:\r?\n|\Z)", re.S)
 _WS = r"[ \t\r]*(?:\n[ \t\r]*)?"  # spaces, and at most one line break: a destination may start on the next line
@@ -744,12 +745,6 @@ def _entry(root: Path, path: Path, archived: bool, *, strict: bool = False) -> M
     return MemoryEntry(rel, text, body, data, archived=archived)
 
 
-#: Files a repository root has and a memory directory does not: read as a store, its README and
-#: AGENTS.md would be linted as memory entries.
-_REPO_MARKERS = (".git", "pyproject.toml", "setup.py", "CMakeLists.txt", "package.json", "Cargo.toml", "go.mod",
-                 "MODULE.bazel", "WORKSPACE", "Makefile")
-
-
 def _check_snapshot_path(path: Path) -> bool:
     try:
         info = path.lstat()
@@ -776,25 +771,22 @@ def read_claude_memory(root: str | Path, *, strict: bool = False) -> MemoryStore
         raise MemoryStoreError(f"{root}: not a directory")
     index_path = root / INDEX_NAME
     has_index = _has_kind(index_path, index_path.is_file, strict=strict)
-    if not has_index:
-        marker = next((m for m in _REPO_MARKERS if (root / m).exists()), None)
-        if marker is not None:
-            raise MemoryStoreError(f"{root}: has {marker} and no {INDEX_NAME}, so it looks like a repository, "
-                                   "not a memory directory; pass the directory that holds the memory files")
+    if not has_index and (problem := repository_without_index(root)):
+        raise MemoryStoreError(problem)
     index = _entry(root, index_path, False, strict=strict) if has_index else None
     try:
-        topics = children_matching(root, "*.md")
+        topics = [p for p in children_matching(root, "*") if p.name.lower().endswith(".md")]
     except OSError as exc:  # the store would lint as one with no topic files
         raise MemoryStoreError(f"{root}: cannot list the memory directory: {exc}") from exc
     entries = [_entry(root, p, False, strict=strict) for p in topics
-               if p.name != INDEX_NAME and _has_kind(p, p.is_file, strict=strict)]
+               if p != index_path and _has_kind(p, p.is_file, strict=strict)]
     archive = root / ARCHIVE_DIR
     if _has_kind(archive, archive.is_dir, strict=strict):
         try:
             archived = listed_entries(archive, drop=_check_snapshot_path if strict else None)
         except OSError as exc:  # the store would lint smaller than it is
             raise MemoryStoreError(f"{archive}: cannot list the archive: {exc}") from exc
-        entries += [_entry(root, p, True, strict=strict) for p in sorted(archived) if p.match("*.md") and p.is_file()]
+        entries += [_entry(root, p, True, strict=strict) for p in sorted(archived) if p.name.lower().endswith(".md") and p.is_file()]
     if index is None and not entries:
         raise MemoryStoreError(f"{root}: no {INDEX_NAME} and no *.md files")
     return MemoryStore(root, index, entries)

@@ -236,6 +236,10 @@ MEANING_EXCEPTIONS: dict[tuple[str, str, str], tuple[ExceptionValue, str]] = {
         "The existing probe parses a float and checks its budget in the handler."),
     ("dokimi repo skill-reach", "--max-usd-per-cell", "type"): ("float",
         "The existing probe parses a float and checks its budget in the handler."),
+    ("dokimi eval install", "--profile", "choices"): (None,
+        "Profile ids come from the product manifest, so the parser cannot list them."),
+    ("dokimi eval install", "--choice", "switch"): (True,
+        "WP4b names the agent-choice mode `--choice`; it takes no file, unlike `scan choice` inputs."),
     ("dokimi arms run", "--judge", "switch"): (True,
         "a switch that adds the LLM-as-judge; the registry's role_models `--judge` takes "
         "PROVIDER/MODEL. The clash issue #94 names (sec. 2.4, D10); F1b moves this leaf to `--judge P/M`"),

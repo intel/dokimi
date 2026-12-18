@@ -185,7 +185,7 @@ def score_candidates(args: argparse.Namespace, spans: list, atoms: list, scored:
     from dokimi.novelty.shorten import build_candidates
 
     cache_dir = usable_cache_dir(args.cache_dir)
-    client = cost.client(args.extract_model or args.model, args.extract_provider or args.provider, "oracle", args) \
+    client = cost.client(args.extract_model or args.model, cost.extractor_provider(args, args.provider), "oracle", args) \
         if not args.lexical_only else None
     if client is not None and clients is not None:  # the run's calls, for the document's cost (#94 F2)
         clients.append(client)

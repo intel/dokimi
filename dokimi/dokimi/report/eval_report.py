@@ -28,6 +28,7 @@ from dokimi.process_io import text_file_bytes
 # This module defines a local ``stats()`` helper, hence the ``eval_stats`` alias.
 from dokimi.eval import stats as eval_stats
 from dokimi.eval.stats import mean_in_range
+from dokimi.markdown_cell import cell
 from dokimi.records import ASK, BASELINE, CONTEXT, Record, records
 from dokimi.report.eval_io import (
     answers_for_sidecar,
@@ -52,7 +53,8 @@ def significance_test(evals):
     what the arms and model-comparison reports use, so the three cannot drift
     apart: ``delta_std``/``cohens_d`` use the sample SD (n-1), and
     ``significant`` is ``p < 0.05`` on the one sign-flip test, whose interval
-    excludes 0 exactly then. ``None`` with fewer than two pairs.
+    excludes 0 exactly then, but on 0/1 scores, which take Tango's interval
+    (``ci_method`` ``tango_score``). ``None`` with fewer than two pairs.
 
     ``significant`` stays ``None`` when there is no verdict (every pair tied,
     or the floor ``2 / 2**k`` over the k changed pairs is not below 0.05)
@@ -179,7 +181,7 @@ def fmt_question(text: str | None) -> str:
     """Keep full question text, but make it markdown-table safe."""
     if text is None:
         return ""
-    return str(text).replace("\n", " ").replace("|", "\\|").strip()
+    return cell(text).strip()
 
 
 _STATIC_ID_RE = re.compile(r"^(.+-Q)\d+$")

@@ -33,7 +33,7 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
     """Run full evaluation pipeline (orchestrator)."""
     from dokimi.commands import pipeline_run
     from dokimi.commands._shared import resolve_top_k
-    from dokimi.mcp.factory import require_local_doc_source
+    from dokimi.mcp.factory import require_known_doc_source_format, require_local_doc_source
     from dokimi.orchestrator import EvaluationPipeline, EvaluationSettings
     from dokimi.runs.rundir import open_run
     from dokimi.runs.scan import runs_root
@@ -69,7 +69,8 @@ def cmd_evaluate(args: argparse.Namespace) -> None:
     )
 
     top_k = resolve_top_k(args.top_k)  # the flag, else the config, else the default (#1969)
-    # #1368: before the pipeline creates the output directories, one of which may be the source path
+    # #1368, #2095: before the pipeline creates the output directories, one of which may be the source path
+    require_known_doc_source_format(getattr(args, "doc_source", "context7"))
     require_local_doc_source(getattr(args, "doc_source", "context7"))
     pipeline_run.refuse_out_dir_in_a_run(args.output_dir, getattr(args, "run_name", None))
     cell = pipeline_run.PipelineCell()  # the pipeline takes its checkpoint; the run directory opens below
