@@ -22,9 +22,11 @@ _MACRO = rf"(?!namespace\b){_NAME}(?:\s*{_ARGS})?"
 # `namespace [[deprecated]] a {` and a macro or `__attribute__` after the name
 _DECLARED = re.compile(
     rf"\bnamespace\s+(?:{_ATTRIBUTE})*({_NAME})(?:\s*::\s*(?:inline\s+)?{_NAME})*(?:\s+{_MACRO})*\s*[{{=]")
-# `class A {`, `struct A;`, `union A`, `enum A {`, `enum class A : int {`, with an attribute or an export macro before the name
+# `class A {`, `struct A;`, `union A`, `enum A {`, `enum class A : int {`, with an attribute, an `alignas(...)` or an export
+# macro before the name; `final` is never the name, so `class WIDGET final {` declares WIDGET
 _TYPE = re.compile(
-    rf"\b(?:class|struct|union|enum(?:\s+(?:class|struct))?)\s+(?:{_ATTRIBUTE})*(?:[A-Z][A-Z0-9_]*\s+)?({_NAME})"
+    rf"\b(?:class|struct|union|enum(?:\s+(?:class|struct))?)\s+(?:{_ATTRIBUTE}|alignas\s*{_ARGS}\s*)*"
+    rf"(?:[A-Z][A-Z0-9_]*\s+)?(?!final\b)({_NAME})"
     r"\s*(?:final\s*)?(?:[{;]|:(?!:))")
 # Rust: `mod a;`, `pub mod a {`, `struct A`, `enum A`, `trait A`
 _RUST = re.compile(rf"\b(?:mod|struct|enum|trait)\s+({_NAME})")

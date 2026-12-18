@@ -141,6 +141,19 @@ def test_what_declares_a_namespace_of_the_tree(tmp_path, capsys, path, decl, sta
     assert [s for _, _, s, _ in _claims(data)] == [status]
 
 
+@pytest.mark.parametrize("decl", [
+    "struct alignas(16) Widget { static void run(); };\n",
+    "struct alignas(alignof(int)) [[nodiscard]] Widget;\n",
+    "class WIDGET final { public: static void run(); };\n",
+    "class DLL_API Widget final { public: static void run(); };\n",
+], ids=["alignas", "alignas-nested-parens-and-attribute", "uppercase-name-then-final", "export-macro-then-final"])
+def test_a_typo_in_a_member_of_a_type_the_tree_declares_fails(tmp_path, capsys, decl):
+    name = "WIDGET" if "WIDGET" in decl else "Widget"
+    code, data = _scan(capsys, tmp_path, {".github/dokimi/scan.toml": FAIL, "src/w.hpp": decl,
+                                          "AGENTS.md": f"- Call `{name}::rnu`.\n"})
+    assert [s for _, _, s, _ in _claims(data)] == ["fail"] and code == 1
+
+
 @pytest.mark.parametrize("shape", [
     lambda k: "namespace " + "a::" * k + "a",  # a long nested name with no `{`
     lambda k: "namespace a " * k,
@@ -152,8 +165,9 @@ def test_what_declares_a_namespace_of_the_tree(tmp_path, capsys, path, decl, sta
     lambda k: "namespace a x((((" * k,
     lambda k: "namespace a " + "x " * k,  # words with no `{`
     lambda k: "class " * k,
+    lambda k: "struct " + "alignas(((" * k,  # alignas specifiers that never close
 ], ids=["nested-no-brace", "repeated", "unclosed-raw", "unclosed-quote", "unclosed-backslashes", "unclosed-attribute",
-        "unclosed-macro-arguments", "unclosed-nested-arguments", "words-no-brace", "class-keywords"])
+        "unclosed-macro-arguments", "unclosed-nested-arguments", "words-no-brace", "class-keywords", "unclosed-alignas"])
 def test_the_namespace_read_is_linear(shape: Callable[[int], str]) -> None:
     ratio, found = growth(lambda k: partial(declared, "a.hpp", shape(k)), 375)
     assert found == []
