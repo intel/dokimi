@@ -164,7 +164,9 @@ def cmd_skill_create(args: argparse.Namespace) -> None:
 def render_command(argv: list[str]) -> str:
     """Quote CLI suggestions for Windows PowerShell or a POSIX terminal."""
     if sys.platform == "win32":
-        return " ".join("'" + word.replace("'", "''") + "'" if shlex.quote(word) != word else word for word in argv)
+        # PowerShell also treats smart single quotes as string delimiters.
+        escapes = str.maketrans({quote: quote * 2 for quote in "'‘’‚‛"})
+        return " ".join("'" + word.translate(escapes) + "'" if shlex.quote(word) != word else word for word in argv)
     return shlex.join(argv)
 
 

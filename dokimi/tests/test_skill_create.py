@@ -246,3 +246,4 @@ def test_powershell_literals_double_apostrophes(monkeypatch):
 
     monkeypatch.setattr(sys, "platform", "win32")
     assert render_command(["dokimi", "--root", "owner's $test"]) == "dokimi --root 'owner''s $test'"
+    assert render_command(["dokimi", "--root", "owner’s folder"]) == "dokimi --root 'owner’’s folder'"
