@@ -168,7 +168,7 @@ def test_planting_uses_the_effective_harness_environment(setup, monkeypatch, set
     else:
         expected_name = "NETRC"
         profile["env_allow"].append(expected_name)
-        monkeypatch.setenv(expected_name, "/tmp/fixture-netrc")
+        monkeypatch.setenv(expected_name, str(setup["profile"].with_name("fixture-netrc")))
     setup["profile"].write_text(yaml.safe_dump(profile))
 
     _run(setup, "--canaries")
