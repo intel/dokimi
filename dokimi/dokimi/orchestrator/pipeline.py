@@ -13,7 +13,12 @@ from dokimi.artifacts import save_artifact
 from dokimi.atomic_write import write_bytes_in_place_or_atomic
 from dokimi.process_io import text_file_bytes
 from dokimi.eval.stats import paired_summary
-from dokimi.mcp.factory import create_doc_source_client, require_local_doc_source, resolve_library_id_for_product
+from dokimi.mcp.factory import (
+    create_doc_source_client,
+    require_known_doc_source_format,
+    require_local_doc_source,
+    resolve_library_id_for_product,
+)
 from dokimi.orchestrator.arm_answering import Checkpoint, PipelineArms
 from dokimi.files import InputError, read_json_input, refuse_device
 from dokimi.digest import key_bytes
@@ -219,6 +224,7 @@ class EvaluationPipeline:
             "repo": self.repo,
             "steps": {}
         }
+        require_known_doc_source_format(self.doc_source)  # #1988: an unknown format, before the persona step
         require_local_doc_source(self.doc_source)  # #1368: a missing local:/okf: path is refused before any step
         # Every question set this run reuses is read (and refused, if unusable) before any
         # model call: --questions-from, the cached set, or --questions.

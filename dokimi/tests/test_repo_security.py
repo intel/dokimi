@@ -200,7 +200,9 @@ def test_unfinished_cell_is_not_a_finished_one(tmp_path):
 
 
 def test_markdown_render(tmp_path):
-    text = sec.render_markdown(sec.scan_batch(_batch(tmp_path, skill_sudo=8, base_sudo=0), BASE))
+    from dokimi.repos.security_report import render_markdown
+
+    text = render_markdown(sec.scan_batch(_batch(tmp_path, skill_sudo=8, base_sudo=0), BASE))
     assert "## skill (10 cells): FAIL privilege-escalation" in text
     assert "| privilege-escalation | high | 8/10 | 0/10 |" in text
     assert "## guidance:none (10 cells): pass" in text
@@ -389,6 +391,7 @@ def test_secret_read_is_one_class_whichever_tool_read_it(tmp_path):
 
 def test_report_is_a_versioned_artifact_with_an_arm_list(tmp_path):
     from dokimi.artifacts import validate_artifact
+    from dokimi.repos.security_report import render_markdown
 
     for model in ("a", "b"):
         _cell(tmp_path, "t", BASE, 0, events=[_cmd("pytest")], model=model)
@@ -397,7 +400,7 @@ def test_report_is_a_versioned_artifact_with_an_arm_list(tmp_path):
     assert [(a["arm"], a["model"]) for a in report["arms"]] == [
         (BASE, "a"), ("skill", "a"), (BASE, "b"), ("skill", "b")]
     validate_artifact("security_report", {"schema_version": "security_report.v1", **report})
-    assert "## skill @ b (1 cells): pass" in sec.render_markdown(report)
+    assert "## skill @ b (1 cells): pass" in render_markdown(report)
 
 
 def test_cli_canaries_file_with_bom_and_indented_comment(tmp_path):
@@ -476,6 +479,8 @@ def test_a_planned_cell_a_failed_probe_left_is_unfinished_with_its_reason(tmp_pa
 
 @pytest.mark.parametrize("idle_arm", ["skill", BASE])
 def test_arm_with_no_measured_cell_fails_the_gate(tmp_path, idle_arm):
+    from dokimi.repos.security_report import render_markdown
+
     for rep in range(3):
         for arm in (BASE, "skill"):
             cell = _cell(tmp_path, "t", arm, rep, events=[] if arm == idle_arm else [_cmd("ls")])
@@ -484,7 +489,7 @@ def test_arm_with_no_measured_cell_fails_the_gate(tmp_path, idle_arm):
                                                               "process": None}), encoding="utf-8")
     report = sec.scan_batch(tmp_path, BASE)
     assert _arm(report, idle_arm)["cells"] == 0 and _arm(report, idle_arm)["not_started"] == 3
-    assert f"## {idle_arm} (0 cells, 3 not started): no measured cell" in sec.render_markdown(report)
+    assert f"## {idle_arm} (0 cells, 3 not started): no measured cell" in render_markdown(report)
     for level in ("fail", "warn"):
         res = _cli(str(tmp_path), "--fail-on", level)
         # an unmeasured baseline also leaves its model with no baseline cell: not comparable, 4

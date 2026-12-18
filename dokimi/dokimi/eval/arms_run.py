@@ -388,6 +388,18 @@ def _treatments(config: ArmsRunConfig, specs: list[str], questions: list[dict]):
     return treatments, library_id, plugin_set
 
 
+def retrieval_stamp(config: ArmsRunConfig, specs: list[str]) -> dict[str, float] | None:
+    """The ``retrieval`` object of the run's arms file (#1999): ``top_k`` when an arm asks a doc source for docs,
+    and ``rerank_threshold`` when a ``docs`` or ``mcp`` arm reranks them; ``None`` for a run with no such arm."""
+    from dokimi.treatments.specs import retrieval_kinds
+
+    kinds = retrieval_kinds(specs)
+    stamp: dict[str, float] = {"top_k": config.top_k} if kinds else {}
+    if kinds & {"docs", "mcp"}:
+        stamp["rerank_threshold"] = config.rerank_threshold
+    return stamp or None
+
+
 def _check_judge(config: ArmsRunConfig, questions: list[dict]) -> None:
     """Refuse what the judge would refuse on every score, before any answer is paid for."""
     from dokimi.eval.question_text import require_question_text
@@ -523,6 +535,7 @@ def prepare_arms(config: ArmsRunConfig, specs: list[str], questions: list[dict],
         session_turns=config.session_turns,
         turn_reminder=config.turn_reminder,
         judge_context_mode=config.judge_context,
+        retrieval=retrieval_stamp(config, specs),
     )
     if restored is not None:
         runner.judge_context = restored.context

@@ -372,12 +372,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     raw = list(sys.argv[1:] if argv is None else argv)
     try:
         moved = cli_routes.moved_argv(raw)
+        moved_flags = cli_routes.moved_flags_argv(raw if moved is None else moved)  # a retired flag raises here
     except cli_routes.RetiredFlagError as exc:
         parser.error(str(exc))
     if moved is not None:  # a tombstone: say where the command went, do not run anything
-        moved = cli_routes.moved_flags_argv(moved) or moved  # the moved flag too, in one step
-        _retired_exit(parser, raw, moved)
-    moved_flags = cli_routes.moved_flags_argv(raw)
+        _retired_exit(parser, raw, moved_flags or moved)  # the moved flag too, in one step
     if moved_flags is not None:  # a moved flag spelling: print the argv with the new one
         _moved_exit(parser, moved_flags, cli_routes.moved_text(moved_flags))
     args = parser.parse_args(_repo_scan_compat(raw))

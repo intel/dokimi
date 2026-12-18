@@ -46,8 +46,12 @@ an agent*, not just whether its text is relevant). The rest are single-shot.
 The `docs`, `mcp:` and `agent` arms ask the doc source for `--top-k` docs per question, before reranking.
 Left out, `arms run`, `arms matrix-run` and `subjects run` use what `evaluate` and `answers generate` use:
 `retrieval.top_k` of the runtime config (3, fixed there), else 3. A run that left `--top-k` out before this
-default was unified asked for 5; pass `--top-k 5` to repeat it. An arms file does not record the breadth, so
-arms files made without `--top-k` before and after the change are not comparable.
+default was unified asked for 5; pass `--top-k 5` to repeat it. An arms file of a run with such an arm records
+the breadth as `retrieval` (`top_k`, and `rerank_threshold` for a `docs` or `mcp:` arm). `report model-compare` and
+`arms plugin-delta` warn when two files name different values of a field both name, and when one names it and another
+does not (a file made before it was recorded), and still compare them. The `answers` file of `answers generate` and
+the `answers` and `eval` files of `evaluate` and `benchmark` carry the same object, with `retrieval_tokens`, and
+`eval score pointwise` copies the object of the answers file it judges into its eval file.
 
 Each arm is a [`Treatment`](../dokimi/treatments/base.py) that produces
 an `AgentConfig` (system prompt + injected context) per question. The answers

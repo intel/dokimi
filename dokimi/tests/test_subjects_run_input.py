@@ -33,6 +33,7 @@ questions = {questions}
         encoding="utf-8",
     )
     (tmp_path / "docs").mkdir(exist_ok=True)  # the subject's doc source must exist (#1368)
+    (tmp_path / "q.json").write_text('{"questions": [{"id": "q1", "question": "Why?"}]}', encoding="utf-8")  # read first (#1989)
     monkeypatch.chdir(tmp_path)
     args = build_parser().parse_args(["subjects", "run", str(descriptor), *extra_args])
     with refusal() as out:
@@ -254,6 +255,7 @@ def test_a_subject_whose_skill_is_a_folder_or_a_skill_md_file_is_planned(tmp_pat
     skill.parent.mkdir(parents=True)
     skill.write_text("---\nname: tidy\ndescription: Tidy a loop.\n---\nBody\n", encoding="utf-8")
     descriptor = _descriptor(tmp_path, f'id = "x"\nkind = "skill"\nref = "{ref}"')
+    (tmp_path / "q").write_text('{"questions": [{"id": "q1", "question": "Why?"}]}', encoding="utf-8")  # read first (#1989)
     monkeypatch.chdir(tmp_path)
     args = build_parser().parse_args(["subjects", "run", str(descriptor)])
 
