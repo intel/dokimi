@@ -201,6 +201,49 @@ def test_the_prompt_drops_a_diff_and_change_links_and_keeps_other_links_and_hex_
                                             "https://example.invalid/wiki.\nCompare  build deadbeef1, commit .")
 
 
+def test_the_prompt_reads_a_quoted_block_as_commonmark_does_in_a_list_item_and_by_its_closing_line():
+    """#1672: a fence under a list item or in a quote is a block, its content compared without the quote marker; a
+    closer indented four spaces closes nothing."""
+    changed = {"return a * b"}
+    item = "1. Adds mul:\n\n    ```python\n    return a * b\n    ```\n\nDone."
+    prompt = authoring_prompt.build("T", item, names=[], changed_lines=changed, number=9, commits=[])
+    assert prompt.dropped["code_blocks"] == 1 and prompt.text.split("\n\n")[1:3] == ["1. Adds mul:", "Done."]
+    quoted = "> ```python\n> return a * b\n> ```\n\nDone."
+    prompt = authoring_prompt.build("T", quoted, names=[], changed_lines=changed, number=9, commits=[])
+    assert prompt.dropped["code_blocks"] == 1 and prompt.text.split("\n\n")[1] == "Done."
+    unclosed = "```\nreturn a * b\n    ```\nmore prose\nand more"
+    prompt = authoring_prompt.build("T", unclosed, names=[], changed_lines=changed, number=9, commits=[])
+    assert prompt.dropped["code_blocks"] == 0 and "    ```\nmore prose" in prompt.text
+
+
+def test_a_diff_fence_in_an_html_block_or_an_admonition_is_cut_too():
+    """A fence after <details> with no blank line is one HTML block to CommonMark; the cut must still find it."""
+    html = "Fix.\n<details><summary>patch</summary>\n```diff\ndiff --git a/x b/x\n+new line here\n```\n</details>\n"
+    prompt = authoring_prompt.build("T", html, names=[], changed_lines=set(), number=9, commits=[])
+    assert prompt.dropped["code_blocks"] == 1 and "new line here" not in prompt.text
+    assert prompt.text.split("\n\n")[1].startswith("Fix.\n<details>")
+    admonition = "Fix.\n\n!!! example\n\n    ```python\n    return a * b\n    ```\n\nDone."
+    prompt = authoring_prompt.build("T", admonition, names=[], changed_lines={"return a * b"}, number=9, commits=[])
+    assert prompt.dropped["code_blocks"] == 1 and "return a * b" not in prompt.text and "Done." in prompt.text
+
+
+def test_a_quoted_line_ending_in_a_form_feed_or_line_separator_still_matches_the_change():
+    """The lines of a block are those of markdown_blocks: a \\f or \\u2028 inside one ends none."""
+    body = "```\nx = 1\u2028y = 2 long enough\nz = 3\x0cw = 4 long enough\n```\n\nKeep."
+    changed = {"x = 1\u2028y = 2 long enough", "z = 3\x0cw = 4 long enough"}
+    prompt = authoring_prompt.build("T", body, names=[], changed_lines=changed, number=9, commits=[])
+    assert prompt.dropped["code_blocks"] == 1 and "long enough" not in prompt.text
+
+
+def test_a_lone_carriage_return_before_a_quoting_block_ends_a_line_for_the_cut_too():
+    """#1672: the body is split where markdown_blocks counts its lines, so the cut lines are the block's."""
+    body = "intro\rmore\n\n```python\nreturn a * b\n```\n\nKeep this line."
+    prompt = authoring_prompt.build("T", body, names=[], changed_lines={"return a * b"}, number=9, commits=[])
+    assert prompt.dropped["code_blocks"] == 1
+    assert "```" not in prompt.text and "return a * b" not in prompt.text and "Keep this line." in prompt.text
+    assert prompt.text.split("\n\n")[:3] == ["T", "intro\nmore", "Keep this line."]
+
+
 def test_a_line_naming_a_hidden_test_by_a_shorter_path_is_dropped():
     body = "see `tests/test_a.py`\nrun ./tests/test_a.py\nFAILED tests/test_a.py::test_x\nmytest_a.py stays"
     names = authoring_prompt.test_names(["pkg/tests/test_a.py"], [])

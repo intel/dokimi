@@ -26,7 +26,7 @@ binary artifacts. ``report model-compare`` reads the arms file itself.
   readers of the two files leave them out of the headline, as they do for the answerer's and the judge's files.
 * **Not in arms.v1, so absent:** ``retrieval_metadata`` (``fallback_triggered``, see #997), ``token_usage.
   context_chars``, ``token_usage_summary``, ``question_set_hash``, ``judge_placeholder`` (the
-  arms judge scores every answer it has). ``method_version`` is carried when the run has one.
+  arms judge scores every answer it has). ``method_version`` and ``retrieval`` are carried when the run has one.
 * **Incomplete runs.** A run a run-wide error stopped keeps its ``terminated`` block. The partial file of an
   unfinished run (``<out stem>.partial.json``, its ``partial`` block) reads as a ``terminated`` block with its
   counts and no reason, and has no eval: nothing in it was judged.
@@ -75,7 +75,7 @@ def to_binary(data: Mapping[str, Any], *, source: str = "<arms>") -> Tuple[Dict[
     rows = list(run)
     answers = [_answers_record(r, context, baseline) for r in rows]
     answers_out: Dict[str, Any] = {
-        **_present(data, "generated_at", "method_version"),
+        **_present(data, "generated_at", "method_version", "retrieval"),
         "run_intent": intent,
         "model": data.get("model"),
         "provider": data.get("provider"),
@@ -98,7 +98,7 @@ def to_binary(data: Mapping[str, Any], *, source: str = "<arms>") -> Tuple[Dict[
     return answers_out, {
         # The arms file is assembled after its judging, so its time is the eval's.
         **({"evaluated_at": data["generated_at"]} if "generated_at" in data else {}),
-        **_present(data, "method_version", *_JUDGE_FIELDS),
+        **_present(data, "method_version", "retrieval", *_JUDGE_FIELDS),
         "total_evaluations": len(evaluations),
         "evaluations": evaluations,
         "run_metadata": meta,
