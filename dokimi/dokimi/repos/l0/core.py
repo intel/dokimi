@@ -158,12 +158,8 @@ class Scan:
         self.text(path)
         return self.unread.get(path)
 
-    def words(self) -> set[str]:
-        """Every word in tracked non-doc text files, comments included, for identifier claims."""
-        return self.corpus().every
-
     def corpus(self) -> CorpusWords:
-        """The words of tracked non-doc text files, and where each word only their comments hold is (#1863)."""
+        """Every word in tracked non-doc text files (``every``, comments included) and where a word only a comment holds is (#1863)."""
         if self._words is None:
             own = frozenset(lexical(p) for p in self.manifest_paths)
             corpus = [f for f in self.files if not is_doc(f) and f not in self.guidance and not is_own_file(f, own)]

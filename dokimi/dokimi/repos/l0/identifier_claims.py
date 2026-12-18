@@ -49,7 +49,7 @@ def identifier_verdict(scan: Scan, name: str, tok: str) -> tuple[str, str]:
     """(status, why) of the token ``tok`` of ``name``: ``ok`` when a tracked non-doc file has it (``ok_comment`` when only in
     a comment, #1863), else ``unresolved`` (``name`` ALL_CAPS) or ``fail``. A ``fail`` of an ``a::b`` name whose first
     segment no tracked C or C++ file declares a namespace is ``unresolved``: likely a name of another library (#2106)."""
-    if tok in scan.words():
+    if tok in scan.corpus().every:
         if place := scan.corpus().in_comment.get(tok):
             return "ok_comment", f"`{tok}` found only in a comment, {place[0]}:{place[1]}"
         return "ok", f"`{tok}` found in tracked non-doc files"

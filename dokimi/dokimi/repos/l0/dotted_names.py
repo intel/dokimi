@@ -66,7 +66,7 @@ def check(scan: Scan, file: str, line: int, span: str, ctx: str) -> bool:
     if n == len(segs):
         scan.add(file, line, "identifier", claim, "ok", f"`{where}` is in the tree", ctx)
         return True
-    if pkg is not None and n < len(segs) - 1 and segs[n] not in scan.words():
+    if pkg is not None and n < len(segs) - 1 and segs[n] not in scan.corpus().every:
         scan.add(file, line, "identifier", claim, "fail", f"{pkg}/{segs[n]}.py or {pkg}/{segs[n]}/__init__.py not in the tree", ctx)
         return True
     status, why = identifier_verdict(scan, segs[-1], segs[-1])
