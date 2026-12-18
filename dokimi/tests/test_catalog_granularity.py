@@ -419,11 +419,61 @@ def test_a_fence_line_indented_four_spaces_is_indented_code_not_an_opener():
     assert g._fenced(["    ```x", "## A", "text"])[1] == []
 
 
+def test_a_fence_in_a_list_item_or_a_quote_is_code_with_its_container_markers_removed():
+    """#1672: fences are CommonMark's, in containers too; a block holds the content lines CommonMark gives it."""
+    lines = ["1. step", "", "    ```bash", "    ls", "    pwd", "    ```", "> ```", "> ## Not a section", "> ```"]
+    assert [h for h, _ in g._h2_sections(lines)] == [""]
+    assert g._fenced(lines) == ("1. step\n", [["ls", "pwd"], ["## Not a section"]])
+
+
+def test_an_unclosed_fence_with_content_is_a_block_and_one_without_is_none():
+    """#1672: an unclosed fence runs to the end of its container; with no content line it gives no block."""
+    assert g._fenced(["```", "x", "y"]) == ("", [["x", "y"]])
+    assert g._fenced(["text", "```"]) == ("text", [])
+    assert g._fenced(["```", "```"]) == ("", [[]])
+
+
+def test_an_unclosed_fence_keeps_its_final_blank_line_as_content():
+    """#1672: a blank last line of an unclosed fence counts toward CODE_MIN_LINES."""
+    lines = ["```", "alpha beta gamma delta", "epsilon zeta eta theta", ""]
+    assert g._fenced(lines) == ("", [["alpha beta gamma delta", "epsilon zeta eta theta", ""]])
+    doc = g._describe(_skill("blank-tail", "Use when x.", "## Sec\n\n" + "\n".join(lines) + "\n"))
+    assert len(doc.code) == 1
+
+
+def test_lines_drops_only_the_empty_rest_after_a_final_line_end():
+    """#1672: `_lines` gives what `str.splitlines` gave: the last line stays when no line end follows it."""
+    assert g._lines("x\ny") == ["x", "y"]
+    assert g._lines("x\ny\n") == ["x", "y"]
+    assert g._lines("x\n\n") == ["x", ""]
+
+
+def test_a_form_feed_or_a_line_separator_ends_no_line_of_a_skill_body():
+    """#1672: the body's lines are the ones markdown_blocks counts, so a fence ends where CommonMark ends it."""
+    body = "## Sec\n\n```\nalpha\x0c```\nbeta gamma\n```\n\n```\none\u2028two\nthree\n```\n"
+    doc = g._describe(_skill("separators", "Use when x.", body))
+    assert doc.prose == ()  # `alpha\f```` is content, not a closer: `beta gamma` stays code
+    assert doc.code == ()  # each block holds two content lines, fewer than CODE_MIN_LINES
+
+
 def test_an_inline_code_line_with_backticks_on_both_ends_is_not_a_fence_opener():
     lines = "intro\n```inline``` text\nmore prose\n## Next\nprose".splitlines()
 
-    assert all(g._outside_fences(lines))
+    assert [h for h, _ in g._h2_sections(lines)] == ["", "Next"]
     assert g._fenced(lines) == ("intro\n```inline``` text\nmore prose\n## Next\nprose", [])
+
+
+def test_a_heading_line_inside_an_html_block_opens_no_section():
+    """#2054: a fence inside an HTML block is no fence, and the `## ` lines after it are HTML text, not headings."""
+    body = ["<div>", "```", "## A", "alpha", "## B", "beta", "```"]
+    assert [h for h, _ in g._h2_sections(body)] == [""]
+    assert [h for h, _ in g._h2_sections(["text", "", "## A", "alpha"])] == ["", "A"]
+
+
+def test_a_setext_h2_opens_no_section_at_its_text_line():
+    """#2054: a setext H2 is a CommonMark heading, but only an ``## `` line opens a granularity section."""
+    sections = g._h2_sections(["Title", "---", "body", "", "## A", "x"])
+    assert sections == [("", ["Title", "---", "body", ""]), ("A", ["x"])]
 
 
 def test_catalog_check_per_skill_says_the_granularity_hints_were_not_run(overlapping_catalog, capsys):

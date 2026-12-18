@@ -120,12 +120,22 @@ def _grade_record(rec: Record, grading: Mapping[str, Any], ask: Optional[Ask]) -
     return out
 
 
+def any_graded(data: Any, questions: list[Mapping[str, Any]], *, source: str = "<answers>") -> bool:
+    """Whether :func:`score` would grade a record of ``data``: one whose question has a grading block. No call."""
+    return bool(_graded(data, questions, source)[2])
+
+
+def _graded(data: Any, questions: list[Mapping[str, Any]], source: str) -> tuple[Run, dict[str, Any], list[Record]]:
+    """The records of ``data``, the grading blocks by question id, and the records that have one."""
+    run = read(data, source=source, section="answers" if isinstance(data, Mapping) and "answers" in data else None)
+    gradings = grading_by_id(questions)
+    return run, gradings, [r for r in run if r.key in gradings]
+
+
 def score(data: Any, questions: list[Mapping[str, Any]], *, ask: Optional[Ask] = None,
           source: str = "<answers>", concurrency: int = 4) -> ReferenceRun:
     """Grade every answer in ``data`` (an answers or arms payload)."""
-    run = read(data, source=source, section="answers" if isinstance(data, Mapping) and "answers" in data else None)
-    gradings = grading_by_id(questions)
-    graded = [r for r in run if r.key in gradings]
+    run, gradings, graded = _graded(data, questions, source)
     missing = [r.key for r in run if r.key not in gradings]
     # Refused before any judge call: the checklist judge has no rubric for a clarifying question.
     # An ask set on either the answers record or its question counts.

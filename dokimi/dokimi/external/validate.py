@@ -80,7 +80,6 @@ Unicode tag, stray zero-width character) in ``SKILL.md`` or a bundled text file
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import unicodedata
@@ -89,6 +88,7 @@ from typing import Optional, Sequence
 
 import yaml
 
+from dokimi.digest import bytes_hex
 from dokimi.skills import Skill
 from dokimi.frontmatter import describe_yaml_error, parse_frontmatter_strict
 
@@ -390,7 +390,7 @@ def _frontmatter_findings(
 
 def _skill_digest(skill: Skill) -> str:
     """SHA-256 of the ``SKILL.md`` bytes: the text the model is shown when it chooses a skill."""
-    return hashlib.sha256(skill.path.read_bytes()).hexdigest()
+    return bytes_hex(skill.path.read_bytes())
 
 
 def _unloaded_safety(candidate: Path, meta: dict, root: Path, standalone: bool) -> list[Finding]:

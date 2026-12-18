@@ -48,7 +48,7 @@ from dokimi.artifacts import (
 from dokimi.provenance import ProvenanceError, parse_provenance, parse_version
 from dokimi.questions.normalizer import canonical_question, record_id
 from dokimi.records import question_id
-from dokimi.files import read_json_input
+from dokimi.files import InputError, read_json_input
 
 logger = logging.getLogger(__name__)
 
@@ -258,10 +258,19 @@ def load_questions(path: Path | str, *, validate: bool = True, flag: str | None 
 
     With ``flag`` (the option the file was given to) the file is read by
     :func:`dokimi.files.read_json_input`: an unreadable, non-UTF-8 or non-JSON file raises
-    :class:`~dokimi.files.InputError` ``<flag> <path>: <reason>``. Without it the read is bare.
+    :class:`~dokimi.files.InputError` ``<flag> <path>: <reason>``. Without it the read is bare, and a file nested
+    too deep to parse is :class:`~dokimi.files.InputError` ``<path> is not valid JSON: <reason>``, not a
+    ``RecursionError`` (docs/quickstart.md "Exit codes": a malformed input file exits 2); other faults raise as
+    the parse and the read do, for the caller to name.
     """
     # the raw value goes to the reader: ``Path("")`` is ``.``, which would hide an empty path
-    raw = json.loads(Path(path).read_text(encoding="utf-8")) if flag is None else read_json_input(path, flag=flag)
+    if flag is None:
+        try:
+            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        except RecursionError as exc:
+            raise InputError(f"{path} is not valid JSON: {exc}") from exc
+    else:
+        raw = read_json_input(path, flag=flag)
     path = Path(path)
     data, bare_list = _records(raw, path)
     data = _drop_v1_open_nulls(data, _v1_open_nulls()[0])
