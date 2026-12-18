@@ -61,3 +61,19 @@ def test_a_routing_run_takes_a_same_name_copy_as_a_competitor(tmp_path):
     paths = {os.path.realpath(tmp_path / "a" / "SKILL.md"),
              os.path.realpath(tmp_path / "copy" / "a" / "SKILL.md")}
     assert lexical["per_query"][0]["picked_path"] in paths
+
+
+def test_a_catalog_pick_saves_the_skill_file_path(tmp_path):
+    gold = _skill(tmp_path, "a", "profile a binary with perf")
+    catalog = tmp_path / "catalog"
+    catalog.mkdir()
+    _skill(catalog, "db-tuner", "index a database query")
+    queries = tmp_path / "queries.txt"
+    queries.write_text("index a database query\n", encoding="utf-8")
+    out = tmp_path / "routing.json"
+    args = _parse("skill", "routing", gold, "--against", str(catalog),
+                  "--queries", str(queries), "--out", str(out))
+    args.func(args)
+    row = json.loads(out.read_text(encoding="utf-8"))["lexical"]["per_query"][0]
+    assert row["picked"] == "db-tuner"
+    assert row["picked_path"] == os.path.realpath(catalog / "db-tuner" / "SKILL.md")

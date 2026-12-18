@@ -610,7 +610,8 @@ def catalog_competitors(root: str, exclude: set[str],
                 notes.append(f"left out catalog skill {skill.name!r} at {skill.path}: "
                              f"identical to {keeper[(skill.name, digest)].path}")
             continue
-        candidates.append(Candidate(name=skill.name, description=skill.description))
+        candidates.append(Candidate(name=skill.name, description=skill.description,
+                                    path=os.path.realpath(skill.path)))
     return candidates
 
 
