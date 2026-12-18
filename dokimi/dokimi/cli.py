@@ -44,13 +44,22 @@ from dokimi.commands import (
     subjects,
     tasks,
     tools,
+    visibility,
 )
 from dokimi import __version__, cli_routes, llm_cli, process
 from dokimi.cli_types import positive_int
 from dokimi.console import tolerate_console_encoding
 from dokimi.defaults import JUDGE_MODEL_FOR_PROVIDER
 from dokimi.exit_codes import EXIT_INFRA, EXIT_USAGE
-from dokimi.judge_rule import JudgeIsAnswerer, apply_default_judge, follow_answerer_cli, refuse_judge_model
+from dokimi.judge_rule import (
+    JudgeIsAnswerer,
+    apply_default_judge,
+    default_judge_conflict,
+    follow_answerer_cli,
+    infer_judge_provider,
+    refuse_judge_model,
+)
+from dokimi.model_names import direct_model_provider
 
 
 def _subparsers(parser: argparse.ArgumentParser) -> argparse._SubParsersAction | None:
@@ -322,6 +331,7 @@ def build_parser() -> argparse.ArgumentParser:
     backends.register(sub, positive_int)        # backends (CLI providers)
     data.register(sub, positive_int)            # data: schema, export, import docling (#94 M2)
 
+    visibility.register(sub, positive_int)
     _label_routes(p)
     return p
 
@@ -332,10 +342,10 @@ def _names_model(token: str) -> bool:
     return flag.startswith("--mod") and "--model".startswith(flag)
 
 
-def _names_judge_provider(token: str) -> bool:
-    """True for ``--judge-provider`` (``=value`` too) or an argparse abbreviation of it (``--judge-p``)."""
+def _names_provider(token: str, role: str) -> bool:
+    """True for a provider flag, including a value or argparse abbreviation."""
     flag = token.split("=", 1)[0]
-    return flag.startswith("--judge-p") and "--judge-provider".startswith(flag)
+    return flag.startswith(f"--{role}-p") and f"--{role}-provider".startswith(flag)
 
 
 def _fill_default_judge(parser: argparse.ArgumentParser, args: argparse.Namespace, *, separate_flags: bool) -> None:
@@ -347,7 +357,7 @@ def _fill_default_judge(parser: argparse.ArgumentParser, args: argparse.Namespac
         apply_default_judge(args, matrix=bool(matrix), named=args.judge_provider_named)
     except ValueError as e:
         if isinstance(e, JudgeIsAnswerer) and not separate_flags:
-            parser.error(f"the default judge is the model under measurement ({args.model}); "
+            parser.error(f"{default_judge_conflict(args.model)}; "
                          "pass --judge PROVIDER/MODEL to choose another model")
         parser.error(str(e))
 
@@ -383,10 +393,13 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     # argparse fills --judge-provider with its default (anthropic), so the rule needs to know whether one was named.
     # ``--judge PROVIDER/MODEL`` sets it too (ProviderModelAction), so keep what the parser stored.
     args.judge_provider_named = bool(getattr(args, "judge_provider_named", False)) or any(
-        _names_judge_provider(t) for t in raw)
+        _names_provider(t, "judge") for t in raw)
     args.model_named = any(_names_model(t) for t in raw)
     separate_judge_flags = args.cmd in {"arms", "subjects", "skill", "catalog", "content"}
     # A command that reads its answerer from a descriptor (subjects run) resolves the judge itself, once it is loaded.
+    infer_judge_provider(args)
+    if hasattr(args, "ragas_model") and not any(_names_provider(t, "ragas") for t in raw):
+        args.ragas_provider = direct_model_provider(args.ragas_model, args.ragas_provider)
     _fill_default_judge(parser, args, separate_flags=separate_judge_flags)
     # An explicit --judge-model on a CLI answerer judges on its CLI too, unless --judge-provider names one.
     # A command that defers its judge (subjects run) follows its answerer once the descriptor is loaded.

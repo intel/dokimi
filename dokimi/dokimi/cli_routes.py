@@ -87,6 +87,7 @@ ROOTS: tuple[Root, ...] = (
     Root("skill", "Subjects"),
     Root("repo", "Subjects"),
     Root("scan", "Subjects"),
+    Root("visibility", "Subjects"),
     Root("scorecard", "Subjects"),
     Root("memory", "Subjects"),
     Root("eval", "Evals"),
@@ -157,8 +158,9 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("repo", "scan"), FREE),
     Leaf(("release", "check"), FREE),
     Leaf(("scan", "choice"), PAID),
-    Leaf(("scan", "review"), FREE),
-    Leaf(("scan", "replay"), FREE),
+    *(Leaf(("visibility", name), PAID) for name in ("generate", "review", "run", "usage")),
+    *(Leaf(("visibility", name), FREE) for name in ("import-queries", "qualify", "report")),
+    *(Leaf(("scan", name), FREE) for name in ("review", "replay")),
     Leaf(("scorecard", "build"), FREE),
     Leaf(("scorecard", "export-findings"), FREE),
     Leaf(("scorecard", "findings"), FREE),
@@ -169,8 +171,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("repo", "skill-reach"), PAID),
     Leaf(("repo", "budget"), FREE),
     Leaf(("repo", "run"), PAID),
-    Leaf(("repo", "report"), FREE),
-    Leaf(("repo", "compare"), FREE),
+    *(Leaf(("repo", name), FREE) for name in ("report", "compare")),
     Leaf(("repo", "hits", "judge"), PAID),
     Leaf(("repo", "hits", "sheet"), FREE),
     Leaf(("repo", "security"), FREE),
@@ -209,7 +210,9 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("data", "export"), FREE),
     Leaf(("data", "import", "docling"), FREE),
     Leaf(("tools", "preference"), PAID),
-    *(Leaf(("memory", n), PAID if n in ("dream", "recall") else FREE) for n in ("ground", "probe", "usage", "lint", "brief", "diff", "ingest", "apply", "rollback", "dream", "recall")),
+    *(Leaf(("memory", n), PAID if n in ("dream", "recall") else FREE) for n in (
+        "budget", "ground", "probe", "usage", "lint", "brief", "diff", "ingest", "apply", "rollback", "dream", "recall"
+    )),
     Leaf(("trace", "inspect"), FREE),
     Leaf(("trace", "consistency"), FREE),
     Leaf(("trace", "prefilter"), FREE),
@@ -607,6 +610,8 @@ def _joined_model(provider: str, model: str, *, replacement: bool) -> str:
     if not provider or (replacement and slash and prefix in _MODEL_PROVIDERS):
         return model
     if provider == "openai" and slash and prefix not in _MODEL_PROVIDERS and is_litellm_route(prefix):
+        # The bare LiteLLM route keeps the OpenAI adapter. Adding openai/
+        # would force an OpenAI-compatible endpoint instead of the named route.
         return model
     return f"{provider}/{model}"
 

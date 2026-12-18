@@ -303,7 +303,7 @@ def _novelty_atoms(args: argparse.Namespace, state: dict) -> None:
     out = Path(args.out) if args.out else default_dir(args.artifact) / "atoms.json"
     check_artifact_output(str(out))  # exit 2 before the first paid call, as probe refuses its --out (#94 F2)
     check_artifact_output(str(fresh_partial_destination(out)))
-    extractor = cost.client(args.extract_model or args.model, args.extract_provider or args.provider, "extractor", args)
+    extractor = cost.client(args.extract_model or args.model, cost.extractor_provider(args, args.provider), "extractor", args)
     state["clients"] = [extractor]
     spans = segment(artifact_bundle.text)
     cap = settings.values["max_atoms"]
