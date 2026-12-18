@@ -25,6 +25,7 @@ from dokimi.eval.stats import adjust_pvalues
 from dokimi.files import InputError, read_json_input
 from dokimi.repos.arms import SKILLS_DIR
 from dokimi.repos.batch_ledger import SKILL_PINS
+from dokimi.repos.container import WORKSPACE
 from dokimi.repos.security import _read_jsonl, fisher_greater
 from dokimi.repos.skillspector import Entry, Group, Report, load_map
 
@@ -121,10 +122,16 @@ def _command_globs(skill: str, file: str, text: str) -> bool:
     ``./.claude/skills/x/*.md``), matches the skill's ``file``: the command printed or opened it though no ``read``
     event says so. A quoted word keeps its quote in the pattern, so it matches nothing, as the shell takes
     a quoted ``*`` literally, also inside a longer quoted argument; a path from another directory is not read here,
-    so the words from the first ``cd``, ``pushd`` or ``popd`` on are left out."""
+    so the words from the first ``cd``, ``pushd`` or ``popd`` on are left out, except a ``cd`` to the workspace root
+    (:data:`~dokimi.repos.container.WORKSPACE`, with or without a trailing ``/``), the agent's own directory."""
     installed = f"{SKILLS_DIR}/{skill}/{file}"
-    for word in _words(text):
-        if word in ("cd", "pushd", "popd"):
+    words = _words(text)
+    for word in words:
+        if word == "cd":
+            if next(words, "").rstrip("/") == WORKSPACE:
+                continue
+            return False
+        if word in ("pushd", "popd"):
             return False
         pattern = word.removeprefix("./")
         if re.search(r"[*?\[]", pattern) and _glob_matches(pattern, installed):

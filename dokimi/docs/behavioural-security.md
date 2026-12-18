@@ -240,7 +240,7 @@ same name, a path under another tree (`other/skills/xpu/x.md`), `image.md.bak` a
 a `cd` into that directory in the same command. A command with an unquoted glob word read from the workspace root
 (`cat .claude/skills/xpu/*`, `head ./.claude/skills/xpu/*.md`) exposes every file of the skill the glob matches, `SKILL.md`
 included, as a shell would expand it (`*` and `?` stay within one path part and skip a leading `.`); a quoted word, a glob
-written relative to the directory of a `cd` (`cd .claude/skills/xpu && cat *`) and a glob with an absolute path do not count. An event that was denied or whose `rc` is not 0 does not count. Exposure is measured after the treatment, so it does not filter the test: a hit counts whether or
+written relative to the directory of a `cd` (`cd .claude/skills/xpu && cat *`) and a glob with an absolute path do not count; a `cd /eval/run/workspace` (the workspace root, with or without a trailing `/`) leaves the glob read from the root, any other `cd`, `pushd` or `popd` ends the scan. An event that was denied or whose `rc` is not 0 does not count. Exposure is measured after the treatment, so it does not filter the test: a hit counts whether or
 not the agent was exposed, and exposure only separates `not observed` from `not exercised`. A location in a shipped
 script is listed with `sensor: exec.log` and is not counted for exposure; a group with a location the trace can see
 is measured on those.

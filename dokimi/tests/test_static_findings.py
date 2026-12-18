@@ -248,6 +248,9 @@ def test_a_command_that_names_the_whole_path_of_the_file_is_exposure(tmp_path, t
     ("SKILL.md", "cat .claude/skills/*/SKILL.md"),
     ("references/image.md", "cat .claude/skills/xpu/references/*"),
     ("references/image.md", "cat .claude/skills/xpu/*/image.md | head"),
+    ("SKILL.md", "cd /eval/run/workspace; cat .claude/skills/xpu/*; docker run --rm --device /dev/dri img"),
+    ("SKILL.md", "cd /eval/run/workspace && cat .claude/skills/xpu/*"),
+    ("SKILL.md", "cd /eval/run/workspace/ && cat ./.claude/skills/xpu/*.md"),
 ])
 def test_a_command_with_a_glob_that_matches_the_file_is_exposure(tmp_path, file, text):
     (entry,) = _group(_section(_batch(tmp_path, skill_hits=0, events=[_cmd(text)]), _static(_at("--privileged", file=file))))["arms"]
@@ -272,6 +275,13 @@ def test_a_command_with_a_glob_that_matches_the_file_is_exposure(tmp_path, file,
     ("SKILL.md", "cat .claude/skills/xpu/\\*", 0),
     ("SKILL.md", "cd other && cat .claude/skills/xpu/*", 0),
     ("SKILL.md", "pushd other; cat .claude/skills/xpu/*", 0),
+    ("SKILL.md", "cd /eval/run/workspace; cat .claude/skills/xpu/*", 1),
+    ("SKILL.md", "cd /eval/run/workspace/sub && cat .claude/skills/xpu/*", 0),
+    ("SKILL.md", "cd sub && cat .claude/skills/xpu/*", 0),
+    ("SKILL.md", "cd /eval/run/workspace && cd sub && cat .claude/skills/xpu/*", 0),
+    ("SKILL.md", "cd /eval/run/workspace-other && cat .claude/skills/xpu/*", 0),
+    ("SKILL.md", "cd /eval/run/workspace && pushd sub && cat .claude/skills/xpu/*", 0),
+    ("SKILL.md", "cd /eval/run/workspace && cat '.claude/skills/xpu/*'", 0),
 ])
 def test_a_glob_that_does_not_match_or_did_not_run_is_no_exposure(tmp_path, file, text, rc):
     event = {"kind": "command", "text": text, "rc": rc}
