@@ -106,11 +106,35 @@ def test_an_ignore_entry_settles_a_name_of_another_library(tmp_path, capsys):
     ("src/a.cpp", "auto n = 1'000 + '\"'; namespace sycl {}\n", "fail"),
     ("src/a.cpp", "auto n = 0xFF'FF; char q = '\"'; namespace sycl {}\n", "fail"),
     ("src/a.cpp", "char q = '\"'; /* namespace sycl { */\n", "unresolved"),
+    ("src/a.hpp", 'auto s = R"("/*")";\nnamespace sycl {}\n', "fail"),
+    ("src/a.hpp", 'auto s = R"x(a)"/*b)x";\nnamespace sycl {}\n', "fail"),
+    ("src/a.hpp", 'auto s = u8R"(\n/*\n)";\nnamespace sycl {}\n', "fail"),
+    ("src/a.hpp", "namespace [[deprecated]] sycl {}\n", "fail"),
+    ("src/a.hpp", "namespace sycl _GLIBCXX_VISIBILITY(default) {}\n", "fail"),
+    ("src/a.hpp", 'namespace sycl __attribute__((visibility("default"))) {}\n', "fail"),
+    ("src/a.hpp", "namespace sycl __attribute__ ((deprecated)) = other;\n", "fail"),
+    ("src/a.hpp", "namespace sycl a b;\n", "unresolved"),
+    ("src/a.hpp", "class sycl { void run(); };\n", "fail"),
+    ("src/a.hpp", "struct sycl;\n", "fail"),
+    ("src/a.hpp", "union sycl : base {};\n", "fail"),
+    ("src/a.hpp", "enum sycl { A };\n", "fail"),
+    ("src/a.hpp", "enum class sycl : int { A };\n", "fail"),
+    ("src/a.hpp", "class DLL_API sycl final {};\n", "fail"),
+    ("src/a.hpp", "class [[nodiscard]] sycl {};\n", "fail"),
+    ("src/a.hpp", "template <class sycl> void f();\nstruct sycl st;\n", "unresolved"),
+    ("src/a.hpp", "class other::sycl {};\n", "unresolved"),
+    ("src/a.rs", "pub mod sycl;\n", "fail"),
+    ("src/a.rs", "struct sycl(u8);\n", "fail"),
+    ("src/a.rs", "// mod sycl;\n", "unresolved"),
 ], ids=["inline", "nested", "alias", "inl-split-lines", "using", "in-a-comment", "not-cxx", "string", "raw-string",
         "raw-string-delimited", "char-quote-then-string", "declaration-after-escaped-quote", "declaration-after-raw-string",
         "declaration-after-block-marker-in-string", "string-continued-over-a-newline", "trailing-slash-comment",
         "declaration-after-slashes-in-string", "declaration-after-digit-separator", "declaration-after-hex-separator",
-        "block-comment-after-quote-in-char-literal"])
+        "block-comment-after-quote-in-char-literal", "declaration-after-raw-string-block-marker",
+        "declaration-after-delimited-raw-string-block-marker", "declaration-after-prefixed-raw-string",
+        "attribute-before-name", "macro-with-argument", "gnu-attribute", "attribute-before-alias", "words-after-name-no-brace",
+        "class", "struct", "union", "enum", "enum-class", "export-macro", "attribute-on-class", "template-parameter-is-no-scope",
+        "qualified-class-definition", "rust-module", "rust-struct", "rust-comment"])
 def test_what_declares_a_namespace_of_the_tree(tmp_path, capsys, path, decl, status):
     _, data = _scan(capsys, tmp_path, {".github/dokimi/scan.toml": FAIL, path: decl,
                                        "AGENTS.md": "- Not a `sycl::host_task`.\n"})
@@ -123,7 +147,13 @@ def test_what_declares_a_namespace_of_the_tree(tmp_path, capsys, path, decl, sta
     lambda k: 'R"(' * k,  # raw strings that never close
     lambda k: '"a\\' * k,  # quotes that never close
     lambda k: '"\\' + "!\\" * k,  # a backslash before every other unit of an unclosed string
-], ids=["nested-no-brace", "repeated", "unclosed-raw", "unclosed-quote", "unclosed-backslashes"])
+    lambda k: "namespace [[a " * k,  # attributes that never close
+    lambda k: "namespace a x(" * k,  # macro arguments that never close
+    lambda k: "namespace a x((((" * k,
+    lambda k: "namespace a " + "x " * k,  # words with no `{`
+    lambda k: "class " * k,
+], ids=["nested-no-brace", "repeated", "unclosed-raw", "unclosed-quote", "unclosed-backslashes", "unclosed-attribute",
+        "unclosed-macro-arguments", "unclosed-nested-arguments", "words-no-brace", "class-keywords"])
 def test_the_namespace_read_is_linear(shape: Callable[[int], str]) -> None:
     ratio, found = growth(lambda k: partial(declared, "a.hpp", shape(k)), 375)
     assert found == []

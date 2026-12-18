@@ -50,7 +50,7 @@ def _word_pattern(text: str) -> str:
 @dataclass
 class CorpusWords:
     """The words of the corpus: ``every`` one, and for each word only comments hold the ``(file, line)`` of the first
-    such comment (#1863); and the ``namespaces`` its C and C++ code declares (#2106)."""
+    such comment (#1863); and the ``namespaces`` (scopes: namespaces, types, Rust modules) its code declares (#2106)."""
 
     every: set[str]
     in_comment: dict[str, tuple[str, int]]

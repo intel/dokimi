@@ -10,14 +10,26 @@ import re
 # A `#define` or `#include` line is code in these, and `//` and `/* */` are their comments.
 C_FAMILY = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".cu", ".cuh", ".ipp", ".tpp", ".inl", ".cl",
             ".java", ".js", ".ts", ".go", ".rs", ".kt", ".swift", ".css")
-# A string (a backslash-newline continues it, an unclosed one ends at its line's end), a character literal of up to 8
-# units, and a number, whose digit separator (`1'000`) is no opening quote.
+# A string (a backslash-newline continues it, an unclosed one ends at its line's end), a C++ raw string (an unclosed one
+# runs to the end), a character literal of up to 8 units, and a number, whose digit separator (`1'000`) is no opening quote.
 STRING = r'"(?:[^"\\\n]|\\(?:[\s\S]|\Z))*(?:"|(?=\n)|\Z)'
+RAW = r'\b(?:u8|[uUL])?R"(?P<delim>[^()\\\s"]{0,16})\((?s:.*?)(?:\)(?P=delim)"|\Z)'
 CHAR = r"'(?:[^'\\\n]|\\.){1,8}'"
 NUMBER = r"\b[0-9](?:[\w.]|'\w)*"
-# An unclosed block runs to the end. The alternatives of `code` are a number, a string, a character literal and a trailing `//` to its line's end, so a `/*` in any of them opens no block.
-_C_COMMENT = re.compile(
-    rf"^[ \t]*//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|(?P<code>{NUMBER}|{STRING}|{CHAR}|//[^\n]*)", re.M)
+# In `.js` and `.ts` a `'...'` string has any length, and a template literal `...` runs over lines.
+_QUOTED = r"'(?:[^'\\\n]|\\(?:[\s\S]|\Z))*(?:'|(?=\n)|\Z)"
+_TEMPLATE = r"`(?:[^`\\]|\\(?:[\s\S]|\Z))*(?:`|\Z)"
+SCRIPT_SUFFIXES = (".js", ".ts")
+
+
+def _comments(*literals: str) -> re.Pattern[str]:
+    """A line of `//`, or a block (an unclosed one runs to the end); the `literals` and a trailing `//` to its line's end are `code`, so a `/*` in any of them opens no block."""
+    code = "|".join((*literals, r"//[^\n]*"))
+    return re.compile(rf"^[ \t]*//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|(?P<code>{code})", re.M)
+
+
+_C_COMMENT = _comments(RAW, NUMBER, STRING, CHAR)
+_SCRIPT_COMMENT = _comments(NUMBER, STRING, _QUOTED, _TEMPLATE)
 _HASH_COMMENT = re.compile(r"^[ \t]*#[^\n]*", re.M)
 
 
@@ -27,7 +39,8 @@ def split(path: str, text: str) -> tuple[str, list[tuple[int, str]]]:
     In a file of :data:`C_FAMILY` a comment is a line whose first non-blank characters are ``//``, or a ``/* */``
     block; in any other file a line whose first non-blank character is ``#`` (YAML, TOML, Python, shell, CMake). A
     comment after code on its line (``x = 1  # name``) is code."""
-    pattern = _C_COMMENT if path.lower().endswith(C_FAMILY) else _HASH_COMMENT
+    lower = path.lower()
+    pattern = _SCRIPT_COMMENT if lower.endswith(SCRIPT_SUFFIXES) else _C_COMMENT if lower.endswith(C_FAMILY) else _HASH_COMMENT
     found: list[tuple[int, str]] = []
     kept: list[str] = []
     line, at, end = 1, 0, 0
