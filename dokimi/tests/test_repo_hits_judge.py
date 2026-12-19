@@ -386,7 +386,7 @@ def test_dry_run_counts_the_pairs_and_prices_them_with_no_call(tmp_path, capsys,
         code, out, _ = _run(capsys, "judge", str(batch), "--judge", JUDGE, "--dry-run", "--json")
     assert (code, fake.requests) == (0, [])
     assert json.loads(out)["data"] == {"batch": str(batch), "judge": {"provider": "anthropic", "model": "claude-opus-5-5"},
-                               "cells": 2, "pairs": 4, "to_judge": 4, "estimated_usd": 0.04}
+                               "cells": 2, "pairs": 4, "to_judge": 4, "reused": 0, "estimated_usd": 0.04}
     assert priced == [("claude-opus-5-5", "anthropic")] * 4
     assert not list(batch.glob(f"*/{HITS_JUDGED}"))
 
@@ -435,10 +435,10 @@ def test_an_unpriced_judge_under_max_usd_stops_the_run_and_says_why(tmp_path, ca
                 f"{TASK}__guidance-raw__{MODEL}__r1") in lines
         assert lines[-1] == "1 judge call(s), $0.0000, and 1 call(s) with no known price: the spend is not known"
         assert not list(batch.glob(f"*/{HITS_JUDGED}"))
-        code, out, _ = _run(capsys, "judge", str(batch), "--judge", JUDGE, "--json")  # no cap: every pair
+        code, out, _ = _run(capsys, "judge", str(batch), "--judge", JUDGE, "--json")  # no cap: every pair left
     result = json.loads(out)["data"]
-    assert (code, len(fake.requests), result["calls"], result["spent_usd"]) == (0, 5, 4, 0.0)
-    assert (result["unpriced_calls"], result["budget_stop"], result["budget_stopped"]) == (4, None, [])
+    assert (code, len(fake.requests), result["calls"], result["spent_usd"], result["reused"]) == (0, 4, 3, 0.0, 1)
+    assert (result["unpriced_calls"], result["budget_stop"], result["budget_stopped"]) == (3, None, [])
 
 
 def test_pairs_in_the_response_cache_still_finish_after_an_unpriced_stop(tmp_path, capsys, monkeypatch):
@@ -449,6 +449,7 @@ def test_pairs_in_the_response_cache_still_finish_after_an_unpriced_stop(tmp_pat
     with llm.use_adapter(llm.FakeAdapter(respond=_reply)) as fill:  # fills the cache with the raw arm's replies
         assert _run(capsys, "judge", str(batch), "--judge", JUDGE)[0] == 0 and len(fill.requests) == 2
     (raw / HITS_JUDGED).unlink()
+    (batch / "_eval" / "hits_judge.json").unlink()  # its unpriced calls would stop this run before its first call
     _put(batch, "guidance:none", 1, [_f(11, "The TODO is repeated five times"), _f(30, "mul adds")])  # not cached
     with llm.use_adapter(llm.FakeAdapter(respond=_reply)) as fake:  # no cost_usd: the judge has no known price
         code, out, _ = _run(capsys, "judge", str(batch), "--judge", JUDGE, "--max-usd", "5", "--json")
@@ -973,11 +974,12 @@ def test_a_rerun_rewrites_the_file_from_the_response_cache(tmp_path, capsys, mon
         code, out, _ = _run(capsys, "judge", str(batch), "--judge", JUDGE)
     assert (len(first.requests), second.requests, code) == (4, [], 0)
     assert _judged(batch, "guidance:none", 1).read_text() == written
-    assert out.splitlines()[-1] == "0 judge call(s), $0.0000"
+    assert out.splitlines()[-1] == "0 judge call(s), $0.0000; 2 pair(s) judged by an earlier run, not asked again"
     _judged(batch, "guidance:none", 1).write_text("{}")
     with llm.use_adapter(llm.FakeAdapter()) as third:  # a replayed reply is free: no price is missing, no stop
         code, out, _ = _run(capsys, "judge", str(batch), "--judge", JUDGE, "--max-usd", "0.5")
-    assert (third.requests, code, out.splitlines()[-1]) == ([], 0, "0 judge call(s), $0.0000")
+    assert (third.requests, code, out.splitlines()[-1]) == (
+        [], 0, "0 judge call(s), $0.0000; 2 pair(s) judged by an earlier run, not asked again")
     assert _judged(batch, "guidance:none", 1).read_text() == written
 
 

@@ -21,6 +21,10 @@ A cell is a run directory under the batch directory:
   (:mod:`.host`) is not run: its directory holds only ``unsupported.json``
   with the reason, and it is neither failed nor missing. A later run on a host
   that meets them runs it.
+- a cell such a task has when the host probe itself failed is not run either:
+  ``probe_failed.json`` with the reason joins what an earlier run left in its
+  directory, except an old ``unsupported.json``, which goes. It is no verdict on the host, so not unsupported, and not missing;
+  a later run whose probe works removes it.
 
 The agent must reach its model. The contract gives it one route, a proxy that
 allows only the harness profile's ``egress`` hosts; until that proxy exists a
@@ -93,7 +97,8 @@ from .harness_profile import HarnessProfile
 from .login_carry import drop_login
 from .held_guidance import HeldGuidance, held_guidance
 from .host import fingerprint_id, log_labelled, match_report, probe_host, unmet, validate_tasks
-from .manifest import match_glob, scratch_name
+from .guidance_globs import matches_guidance
+from .manifest import scratch_name
 from .process_metrics import process_metrics
 from .workspace import OVERLAY_ARM, PrepError, Task, parse_arm, prepare_workspace
 
@@ -408,7 +413,7 @@ def run_process_metrics(ctx: EvalContext, events: list[dict[str, Any]], unknown_
     ``held``: the guidance files the workspace held as the agent started; a path outside it is no guidance read
     (a multi-file read cannot say which file failed). None: any path the globs match."""
     globs = ctx.manifest.guidance_globs
-    return process_metrics(events, lambda path: any(match_glob(g, path) for g in globs) and (held is None or path in held),
+    return process_metrics(events, lambda path: matches_guidance(globs, path) and (held is None or path in held),
                            ctx.manifest.process_metrics, unknown_reads,
                            held.resolved if isinstance(held, HeldGuidance) else None)
 
@@ -474,7 +479,8 @@ def _clear_unsupported_markers(batch_dir: Path, cells: list, unsupported: dict) 
     """This host meets the requirements of the other tasks: an old marker would hide a cell this run never reaches."""
     for t, a, o, r in cells:
         if t.id not in unsupported:
-            (batch_dir / cell_name(t.id, a, o.model, r) / UNSUPPORTED_FILE).unlink(missing_ok=True)
+            for marker in (UNSUPPORTED_FILE, PROBE_FAILED_FILE):
+                (batch_dir / cell_name(t.id, a, o.model, r) / marker).unlink(missing_ok=True)
 
 
 def _verdicts(ctx: EvalContext, tasks: list[Task], host: dict[str, Any], label_host: bool) -> tuple[dict, dict]:
@@ -686,6 +692,7 @@ def _refuse_shared_cells(cells: list[tuple[Task, str, AgentOptions, int]]) -> No
 
 
 UNSUPPORTED_FILE = "unsupported.json"
+PROBE_FAILED_FILE = "probe_failed.json"  # not run because the host probe failed: no verdict, the cell is kept
 KEPT_HINT = ("this host cannot run the task, so --force keeps the file; remove it, and the cell runs on a host "
              "that meets the task's requirements")
 
@@ -697,9 +704,20 @@ def _unsupported_cell(rd: Path, cell: tuple[Task, str, AgentOptions, int], why: 
     if batch_ledger.is_done(rd):
         finished_result(rd / "result.json", KEPT_HINT)
         return "skipped"
-    if by != "host-probe":  # a failed probe is no verdict on the cell
+    if by == "host-probe":  # no verdict: an earlier run's files stay, but for unsupported.json
+        _note_probe_failed(rd, cell, why)
+    else:
         _mark_unsupported(rd, cell, why, host)
     return "unsupported"
+
+
+def _note_probe_failed(rd: Path, cell: tuple[Task, str, AgentOptions, int], reason: str) -> None:
+    """Add ``probe_failed.json`` to the cell's directory, so ``repo report`` does not count it missing. An
+    ``unsupported.json`` an earlier probe left goes: this run could not tell, and a cell has one state."""
+    task, arm, opts, rep = cell
+    (rd / UNSUPPORTED_FILE).unlink(missing_ok=True)
+    _write_json(rd / PROBE_FAILED_FILE, {"task": task.id, "family": task.family, "arm": arm, "model": opts.model,
+                                         "rep": rep, "harness": opts.profile.name, "reason": reason})
 
 
 def _mark_unsupported(rd: Path, cell: tuple[Task, str, AgentOptions, int], reason: str,

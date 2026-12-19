@@ -18,7 +18,9 @@ code.
 - [System requirements](system-requirements.md).
 - [Troubleshooting](troubleshooting.md).
 - [FAQ](faq.md).
+- [Release notes and upgrades](release-notes.md).
 - [Choose a guide](start/README.md).
+- [Create and evaluate a product skill](start/create-skill.md).
 - [Skill authors and reviewers](start/skills.md).
 - [Repository maintainers](start/repositories.md).
 - [Evaluators and researchers](start/experiments.md).

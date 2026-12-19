@@ -166,9 +166,20 @@ def _online_resolution(ref: Reference, states: dict[str, str | None], online: bo
 
 
 def report(store: MemoryStore, repo: Path | None, *, online: bool = False) -> GroundReport:
-    head = _head(repo)
+    return _report(store, repo, repository_head(repo), online, {}, {})
+
+
+def report_pair(before: MemoryStore, after: MemoryStore, repo: Path | None,
+                *, online: bool = False) -> tuple[GroundReport, GroundReport]:
+    head = repository_head(repo)
     states: dict[str, str | None] = {}
     local: dict[Reference, Resolution] = {}
+    return (_report(before, repo, head, online, states, local),
+            _report(after, repo, head, online, states, local))
+
+
+def _report(store: MemoryStore, repo: Path | None, head: str, online: bool,
+            states: dict[str, str | None], local: dict[Reference, Resolution]) -> GroundReport:
     notes: dict[str, Note] = {}
     totals: Counter[str] = Counter()
     entries = [*store.entries, store.index] if store.index is not None else store.entries
@@ -189,7 +200,7 @@ def report(store: MemoryStore, repo: Path | None, *, online: bool = False) -> Gr
     return {"commit": head or None, "counts": dict(sorted(totals.items())), "notes": notes}
 
 
-def _head(repo: Path | None) -> str:
+def repository_head(repo: Path | None) -> str:
     if repo is None:
         return ""
     result = _git(repo, "rev-parse", "--verify", "HEAD^{commit}")

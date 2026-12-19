@@ -127,6 +127,7 @@ class ArmRunner:
         turn_reminder: Optional[str] = None,
         unsupported_seed: Optional[int] = None,
         judge_context_mode: str = JUDGE_CONTEXT_ARM,
+        retrieval: Optional[Dict[str, Any]] = None,
     ):
         if not treatments:
             raise ValueError("ArmRunner requires at least one treatment arm")
@@ -153,11 +154,9 @@ class ArmRunner:
         self.max_tokens = max_tokens
         self.temperature = temperature
         self.seed, self.unsupported_seed = seed, unsupported_seed
-        self.session_turns = session_turns
-        self.turn_reminder = turn_reminder
+        self.session_turns, self.turn_reminder = session_turns, turn_reminder
         self.grounded_from_topics = grounded_from_topics
-        self.harness = harness
-        self.matrix_cell = matrix_cell
+        self.harness, self.matrix_cell, self.retrieval = harness, matrix_cell, retrieval
         # Treatment material per (question, arm), handed from answering to
         # judging without going through the persisted record. See
         # :mod:`dokimi.eval.judge_context`.
@@ -715,6 +714,7 @@ class ArmRunner:
             "baseline_arm": baseline_arm,
             "total_questions": len(records),
             "run_config": self._run_config(),
+            **({"retrieval": dict(self.retrieval)} if self.retrieval else {}),
             "grounded_from_topics": self.grounded_from_topics,
             "grounded_questions": sum(
                 1 for r in records if r.get("ground_truth_chunk")
