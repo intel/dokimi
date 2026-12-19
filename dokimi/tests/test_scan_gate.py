@@ -113,6 +113,19 @@ def test_an_ignore_entry_for_the_stem_of_a_tracked_file_matches_nothing(tmp_path
     assert doc["data"]["scan_config"]["ignore"][0]["hits"] == 0
 
 
+def test_a_wildcard_claim_is_ok_stem_only_when_a_stem_matches_it_and_the_claim_is_no_ok_already():
+    def claim(**over):
+        return {"kind": "identifier", "claim": "bench_*", "status": "fail", "why": "w", **over}
+
+    claims = [claim(), claim(claim="plot_*"), claim(claim="ns::bench_*"), claim(status="ok", why="found"),
+              claim(kind="path"), claim(claim="bench_")]
+    apply_config(claims, parse_config(""), ["bench/bench_fftnd.py", "docs/bench_doc.md"])
+    assert [(c["status"], c["why"]) for c in claims] == [
+        ("ok_stem", "`bench_*` matches bench/bench_fftnd.py (no extension)"), ("fail", "w"),
+        ("ok_stem", "`ns::bench_*` matches bench/bench_fftnd.py (no extension)"), ("ok", "found"),
+        ("fail", "w"), ("fail", "w")]
+
+
 def test_builtin_check_is_a_whole_name_of_a_framework_identifier_not_ok_already():
     def claim(**over):
         return {"kind": "identifier", "claim": "ImportError", "status": "unresolved", "why": "w", **over}
