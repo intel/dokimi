@@ -139,6 +139,7 @@ def test_a_pytest_step_below_a_project_root_is_that_roots_check(tmp_path):
 @pytest.mark.parametrize("command", [
     "pytest", "pytest -q tests", "python -m pytest", "python3 -m pytest -v", "python3.12 -m pytest", "uv run pytest",
     "uv run python -m pytest", "uv run --frozen --with x pytest -q", "uv run -m pytest", 'pytest "tests/a.py"',
+    "pytest -qkV tests", "pytest -kV", "pytest -qx", "pytest -mh tests",
 ])
 def test_a_one_line_pytest_command_is_the_pytest_runner(tmp_path, command):
     from dokimi.repos.environment import workflow_tests
@@ -155,7 +156,7 @@ def test_a_one_line_pytest_command_is_the_pytest_runner(tmp_path, command):
     "pytest $ARGS", "python -c pytest", "python tests.py pytest",
     "pytest -V", "python -m pytest --co", "pytest --collect-only tests", "pytest --collectonly", "uv run pytest -V",
     "pytest --fixtures", "pytest --funcargs", "python -m pytest --fixtures-per-test tests", "pytest --setup-plan",
-    "uv run pytest --setup-only",
+    "uv run pytest --setup-only", "pytest -qV", "python -m pytest -qh", "uv run pytest -xqV tests",
 ])
 def test_a_command_that_is_not_the_pytest_runner_declares_nothing(tmp_path, command):
     from dokimi.repos.environment import workflow_tests
