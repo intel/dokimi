@@ -37,8 +37,8 @@ These commands make no model calls.
 
 def _guide_block(guide: str, language: str) -> str:
     blocks = re.findall(rf"^```{language}\n(.*?)^```[ \t]*$", guide, re.MULTILINE | re.DOTALL)
-    if len(blocks) != 1:
-        raise ValueError(f"docs/start/create-skill.md must contain exactly one {language} example block")
+    if len(blocks) != 1 or not blocks[0].strip():
+        raise ValueError(f"docs/start/create-skill.md must contain exactly one nonempty {language} example block")
     return blocks[0]
 
 

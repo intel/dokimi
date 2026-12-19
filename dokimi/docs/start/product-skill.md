@@ -65,13 +65,18 @@ Check that the help lists `--out-dir`. If the command is missing, confirm that `
 
 ## Try the example
 
-[Download the ParcelBridge example ZIP](https://intel.github.io/dokimi/assets/parcelbridge-example.zip). Extract it in the parent folder so `parcelbridge-example` sits beside `dokimi-source`. The archive contains a fictional shipping skill, its three development prompts and a README. If the download is unavailable, [start your own workspace](#start-your-own-product) with the example name, copy the two example blocks from the [walkthrough](create-skill.md) and run the checks from that workspace. Skip the directory change below in that case.
+[Download the ParcelBridge example ZIP](https://intel.github.io/dokimi/assets/parcelbridge-example.zip). The archive contains a fictional shipping skill, its three development prompts and a README.
+
+If the download is unavailable, [start your own workspace](#start-your-own-product) with the example name, copy the two example blocks from the [walkthrough](create-skill.md) and run the checks from that workspace. Skip the extraction steps in that case.
+
+Save the ZIP beside `dokimi-source`. It already contains the top-level directory. Make sure `parcelbridge-example` does not exist before extracting. Use these commands in either shell.
 
 ```bash
+python -m zipfile -e parcelbridge-example.zip .
 cd parcelbridge-example
 ```
 
-Go straight to [the local checks](#check-the-draft-and-preview-cost). To start your own product afterwards, return to the parent folder and create a separate workspace.
+You should see `evals.json` in this directory. Go straight to [the local checks](#check-the-draft-and-preview-cost). To start your own product afterwards, return to the parent folder and create a separate workspace.
 
 ## Start your own product
 
@@ -95,7 +100,9 @@ Open this workspace in your agent or editor. The starter has empty cases and a d
 
 ## Check the draft and preview cost
 
-Run these commands inside either workspace. Replace `parcelbridge` for your own product. Review each result before moving on.
+Run these commands inside the workspace. Use your skill name in place of `parcelbridge`. Review each result before moving on.
+
+**Existing draft** — Start in the directory containing your development `evals.json`. Use the skill’s declared name for the strict check and set `--root` to the directory containing the skill folder. In both the leak check and the pilot, pass the actual directory containing `SKILL.md`. For example, if the file is `parcelbridge/SKILL.md` beside your evals, replace `skills/parcelbridge` with `./parcelbridge` in those two commands. Quote paths with spaces. Keep the questions and results outside the skill folder.
 
 ```bash
 dokimi skill check --root . parcelbridge --strict

@@ -45,14 +45,16 @@ def test_archive_contains_only_the_walkthrough_files():
 
 
 @pytest.mark.parametrize("language", ["json", "markdown"])
-def test_missing_or_ambiguous_example_refuses_publication(language):
+def test_missing_empty_or_ambiguous_example_refuses_publication(language):
     guide = GUIDE.read_text(encoding="utf-8")
-    for broken in (guide.replace(f"```{language}", "```text"), guide + f"\n```{language}\nsecond\n```\n"):
+    empty = re.sub(rf"^```{language}\n.*?^```", f"```{language}\n  \n```", guide, flags=re.MULTILINE | re.DOTALL)
+    for broken in (guide.replace(f"```{language}", "```text"), guide + f"\n```{language}\nsecond\n```\n", empty):
         with pytest.raises(ValueError, match=language):
             example_zip(broken)
 
 
-def test_downloaded_example_runs_offline(tmp_path, fake_llm, capsys, monkeypatch):
+@pytest.mark.parametrize("existing_draft", [False, True])
+def test_downloaded_example_runs_offline(tmp_path, fake_llm, capsys, monkeypatch, existing_draft):
     """Follow docs/start/product-skill.md from the example download through the plan-only stop."""
     entry = GUIDE.with_name("product-skill.md").read_text(encoding="utf-8")
     assert f"https://intel.github.io/dokimi/{ASSET_PATH}" in entry
@@ -70,6 +72,10 @@ def test_downloaded_example_runs_offline(tmp_path, fake_llm, capsys, monkeypatch
     ]
     checks = entry.split("## Check the draft and preview cost", 1)[1]
     assert [shlex.split(line)[1:] for line in checks.splitlines() if line.startswith("dokimi ")] == commands
+    if existing_draft:
+        replacement, = re.findall(r"replace `skills/parcelbridge` with `([^`]+)`", checks)
+        (workspace / "skills/parcelbridge").rename(workspace / "parcelbridge")
+        commands[-1][2] = replacement
     for command in commands:
         result = run_main(command, cwd=workspace)
         assert result.returncode == 0, (command, result.stdout, result.stderr)
@@ -80,7 +86,10 @@ def test_downloaded_example_runs_offline(tmp_path, fake_llm, capsys, monkeypatch
 
     preview, = [shlex.split(line) for line in checks.splitlines() if line.startswith("python ")]
     assert preview[:2] == ["python", "../dokimi-source/dokimi/scripts/run_skill_pilot.py"]
+    assert (GUIDE.parents[3] / preview[1].removeprefix("../dokimi-source/")).is_file()
     assert "--execute" not in preview
+    if existing_draft:
+        preview[preview.index("--skill") + 1] = replacement
     monkeypatch.chdir(workspace)
     assert plan_pilot(preview[2:]) == 0
     plan = capsys.readouterr().out
