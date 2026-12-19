@@ -1,22 +1,16 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Eval coverage of a subject's problem space, from files only (issue #331, AC-J07-007).
+"""Eval coverage of a subject's problem space (issue #331).
 
-The problem space is a frozen need graph (``need_graph.v1``): the graph
-:func:`dokimi.novelty.needs.build_need_graph` builds from a subject's name and description,
-written once and kept next to the suite. Each eval names the nodes it grades in ``needs``:
+The problem space is the need graph (``need_graph.v1``, written by ``eval graph``). Each eval is
+mapped to the graph nodes it grades by :mod:`dokimi.eval_coverage_map`, and that map lives in a
+dokimi-owned sidecar, never in the user's files. :func:`coverage_report` is a pure function of the
+graph and the map, so the same map always gives the same report.
 
-* a row of a skill-creator ``evals.json``: ``{"id": ..., "needs": ["n1", "n4"]}``;
-* a task's ``task.toml`` / ``task.md``: ``metadata.needs`` (a list; a bare string is refused).
-
-:func:`coverage_report` is a pure function of the graph and those labels, so the same files
-always give the same report. No model is called here; drafting labels is a separate, paid step.
-
-Relevance of one eval: ``relevant_core`` (names a core or rare_critical node),
-``relevant_peripheral`` (only branch or supporting nodes), ``out_of_scope`` (only nodes the
-graph marks out of scope), ``orphan`` (``needs: []``: it grades nothing the subject is for)
-and ``unlabelled`` (no ``needs`` at all: not yet mapped, so it covers nothing).
+Relevance of one eval: ``relevant_core`` (maps to a core or rare_critical node),
+``relevant_peripheral`` (only branch or supporting nodes), ``out_of_scope`` (only nodes the graph
+marks out of scope), ``orphan`` (maps to no node of the graph). Evals with no map entry are left out of the report.
 """
 
 from __future__ import annotations
@@ -35,22 +29,35 @@ from dokimi.novelty.needs import PATH_WEIGHTS
 
 CRITICAL = ("core", "rare_critical")
 CLASSES = ("core", "rare_critical", "branch", "supporting", "out_of_scope")
+#: Longest text one eval contributes to its row digest and to the mapper's prompt.
+_EXPECTATION_KEYS = ("expectations", "assertions", "checks")
 
 
 @dataclass(frozen=True)
-class LabelledEval:
-    """One eval and the need-node ids it says it grades (``None``: the row or task has no ``needs`` key)."""
+class EvalRow:
+    """One eval as the mapper reads it: its id, where it came from, that text, and the digest that keys the map."""
+
+    id: str
+    source: str  # "evals.json" or "task"
+    text: str
+    digest: str
+
+
+@dataclass(frozen=True)
+class Mapping:
+    """The graph nodes one eval grades, who said so, and how the mapper's draws agreed (None when a person did)."""
 
     id: str
     source: str
-    needs: tuple[str, ...] | None
-    malformed: bool = False  # ``needs`` is there but is not a list of strings
+    nodes: tuple[str, ...]
+    confirmed_by: str = "model"
+    agreement: float | None = None
 
 
 def load_graph(path: Path) -> dict:
     """Read and validate a ``need_graph.v1`` file (an unstamped file is valid).
 
-    Raises ``ValueError`` when two nodes share an id: ids are what the ``needs`` labels join on.
+    Raises ``ValueError`` when two nodes share an id: ids are what the map's entries join on.
     """
     graph = load_artifact("need_graph", Path(path))
     ids = [n["id"] for n in graph["nodes"]]
@@ -71,17 +78,6 @@ def graph_digest(graph: dict) -> str:
                     for n in graph["nodes"]), key=lambda n: n["id"])
     blob = json.dumps(nodes, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(blob.encode("utf-8", "surrogatepass")).hexdigest()
-
-
-_ABSENT = object()  # no ``needs`` key at all: not the same as ``"needs": null``, which is malformed
-
-
-def _labelled(eid: str, source: str, value: Any) -> LabelledEval:
-    if value is _ABSENT:
-        return LabelledEval(eid, source, None)
-    if isinstance(value, list) and all(isinstance(v, str) for v in value):
-        return LabelledEval(eid, source, tuple(value))
-    return LabelledEval(eid, source, None, malformed=True)
 
 
 def read_evals_rows(path: Path) -> list[Any]:
@@ -117,7 +113,7 @@ def _is_task(path: Path) -> bool:
 
 
 def input_files(root: Path) -> list[Path]:
-    """The resolved files :func:`read_labels` reads under ``root``, so an output can be refused when it would
+    """The resolved files :func:`read_eval_rows` reads under ``root``, so an output can be refused when it would
     overwrite one of them."""
     files = _evals_files(root)
     if root.is_dir():
@@ -144,34 +140,76 @@ def exact_shares(report: dict) -> dict[str, float | None]:
     }
 
 
-def read_labels(root: Path) -> list[LabelledEval]:
-    """Every eval under ``root`` with its ``needs``: skill-creator ``evals.json`` rows, then tasks.
+def _text_of(row: dict) -> str:
+    """What the mapper reads of one evals.json row: its prompt, expected output, expectations and file names."""
+    parts = [f"prompt: {row.get('prompt', '')}", f"expected output: {row.get('expected_output', '')}"]
+    for key in _EXPECTATION_KEYS:
+        if row.get(key):
+            parts.append(f"{key}: {json.dumps(row[key], ensure_ascii=False)}")
+    if isinstance(row.get("files"), list):
+        parts.append("files: " + ", ".join(str(f) for f in row["files"]))
+    return "\n".join(parts)  # whole text: the digest must see every edit (the mapper prompt is cut)
+
+
+def _file_digest(base: Path, name: str) -> str | None:
+    """sha256 of a file the eval names, when it is a file under ``base``; None otherwise (the name still counts)."""
+    try:
+        path = (base / name).resolve(strict=True)
+        if not path.is_file() or base.resolve() not in path.parents:
+            return None
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _digest(text: str, files: list[tuple[str, str | None]]) -> str:
+    blob = json.dumps({"text": text, "files": files}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(blob.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _task_text(task_dir: Path) -> str:
+    try:
+        read_task_config(task_dir)  # an unreadable task is refused, as every task reader refuses it
+    except (ValueError, OSError) as exc:
+        raise ValueError(f"{task_dir}: unreadable task ({exc})") from exc
+    for name in ("instruction.md", "task.md"):
+        path = task_dir / name
+        if path.is_file():
+            return "task instruction: " + path.read_text(encoding="utf-8", errors="replace")
+    if task_format(task_dir) == tbench_v1.FORMAT:  # terminal-bench v1: the instruction is the task.yaml key
+        from dokimi.yaml_safe import load_no_alias_yaml
+
+        return "task instruction: " + tbench_v1.read(task_dir, load_no_alias_yaml)[1]
+    return f"task: {task_dir.name}"
+
+
+def read_eval_rows(root: Path) -> list[EvalRow]:
+    """Every eval under ``root``: skill-creator ``evals.json`` rows, then tasks.
 
     ``root`` is an ``evals.json`` file, a skill directory (its ``evals/evals.json``) or a tasks
     root whose child directories are tasks. Raises ``ValueError`` on an unreadable ``evals.json``
-    or task.
+    or task. Nothing here reads a label from the user's files.
     """
-    out: list[LabelledEval] = []
+    out: list[EvalRow] = []
     for path in _evals_files(root):
-        rows = read_evals_rows(path)
-        for index, row in enumerate(rows):
-            if isinstance(row, dict):
-                out.append(_labelled(str(row.get("id", index)), path.name, row.get("needs", _ABSENT)))
+        base = path.parent.parent if path.parent.name == "evals" else path.parent
+        for index, row in enumerate(read_evals_rows(path)):
+            if not isinstance(row, dict):
+                continue
+            text = _text_of(row)
+            names = [f for f in row["files"] if isinstance(f, str)] if isinstance(row.get("files"), list) else []
+            out.append(EvalRow(str(row.get("id", index)), path.name, text,
+                               _digest(text, [(f, _file_digest(base, f)) for f in names])))
     if root.is_dir():
         for task_dir in sorted(p for p in root.iterdir() if _is_task(p)):
-            try:
-                meta = read_task_config(task_dir).get("metadata", {})
-            except (ValueError, OSError) as exc:
-                raise ValueError(f"{task_dir}: unreadable task ({exc})") from exc
-            needs = meta.get("needs", _ABSENT) if isinstance(meta, dict) else _ABSENT
-            out.append(_labelled(task_dir.name, "task", needs))
+            text = _task_text(task_dir)
+            files = [(name, _file_digest(task_dir, name)) for name in _TASK_FILES if (task_dir / name).is_file()]
+            out.append(EvalRow(task_dir.name, "task", text, _digest(text, files)))
     return out
 
 
-def _relevance(needs: tuple[str, ...] | None, classes: dict[str, str]) -> str:
-    if needs is None:
-        return "unlabelled"
-    named = [classes[n] for n in needs if n in classes]
+def _relevance(nodes: tuple[str, ...], classes: dict[str, str]) -> str:
+    named = [classes[n] for n in nodes if n in classes]
     if not named:
         return "orphan"
     if any(c in CRITICAL for c in named):
@@ -185,19 +223,15 @@ def _share(nodes: list[dict], covered: set[str]) -> float | None:
     return round(sum(n["id"] in covered for n in nodes) / len(nodes), 4) if nodes else None
 
 
-def coverage_report(graph: dict, evals: list[LabelledEval], evals_root: str, *,
-                    label_catalog: list[LabelledEval] | None = None) -> dict:
-    """The ``eval_coverage.v1`` payload (unstamped) for ``graph`` and ``evals``."""
+def coverage_report(graph: dict, mappings: list[Mapping], evals_root: str, *, map_info: dict,
+                    mapper: dict) -> dict:
+    """The ``eval_coverage.v2`` payload (unstamped) for ``graph`` and the mapped evals."""
     classes = {n["id"]: n["path_class"] for n in graph["nodes"]}
-    labels = evals if label_catalog is None else label_catalog
-    problems = [{"eval": e.id, "source": e.source, "kind": "malformed_needs", "need": None}
-                for e in labels if e.malformed]
-    problems += [{"eval": e.id, "source": e.source, "kind": "unknown_need", "need": n}
-                 for e in labels for n in (e.needs or ()) if n not in classes]
-    covered = {n for e in evals for n in (e.needs or ()) if n in classes}
+    covered = {n for m in mappings for n in m.nodes if n in classes}
     scope = [n for n in graph["nodes"] if n["path_class"] != "out_of_scope"]
     weight = sum(PATH_WEIGHTS[n["path_class"]] for n in scope)
     critical = [n for n in scope if n["path_class"] in CRITICAL]
+    uncovered = [n for n in scope if n["id"] not in covered]
     return {
         "evals_root": evals_root,
         "graph": {
@@ -208,6 +242,7 @@ def coverage_report(graph: dict, evals: list[LabelledEval], evals_root: str, *,
             "hypotheses": sum(n.get("confirmed_by", "hypothesis") == "hypothesis"
                               for n in graph["nodes"]),
         },
+        "map": map_info,
         "coverage": {
             "weights": {c: PATH_WEIGHTS[c] for c in CLASSES},
             "weighted": round(sum(PATH_WEIGHTS[n["path_class"]] for n in scope
@@ -220,22 +255,18 @@ def coverage_report(graph: dict, evals: list[LabelledEval], evals_root: str, *,
                          for c in CLASSES},
         },
         "gaps": [{"id": n["id"], "path_class": n["path_class"], "text": n["text"],
-                  "confirmed_by": n.get("confirmed_by", "hypothesis")}
-                 for n in critical if n["id"] not in covered],
-        "evals": [{"id": e.id, "source": e.source, "needs": list(e.needs or ()),
-                   "relevance": _relevance(e.needs, classes)} for e in evals],
-        "problems": problems,
+                  "confirmed_by": n.get("confirmed_by", "hypothesis")} for n in critical if n["id"] not in covered],
+        "uncovered": [{"id": n["id"], "path_class": n["path_class"], "text": n["text"]} for n in uncovered],
+        "orphans": [m.id for m in mappings if _relevance(m.nodes, classes) == "orphan"],
+        "evals": [{"id": m.id, "source": m.source, "nodes": list(m.nodes),
+                   "relevance": _relevance(m.nodes, classes), "confirmed_by": m.confirmed_by,
+                   "agreement": m.agreement} for m in mappings],
+        "mapper": mapper,
     }
 
 
 def _pct(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.0%}"
-
-
-def _problem(p: dict) -> str:
-    what = "needs is not a list of node ids" if p["kind"] == "malformed_needs" \
-        else f"unknown need id {p['need']!r}"
-    return f"- {p['eval']} ({p['source']}): {what}"
 
 
 def _cell(text: str) -> str:
@@ -245,13 +276,17 @@ def _cell(text: str) -> str:
 
 def render_markdown(report: dict) -> str:
     """The report as Markdown, for a suite's README or the PR that changes the suite."""
-    g, c = report["graph"], report["coverage"]
+    g, c, m = report["graph"], report["coverage"], report["mapper"]
     lines = [
         f"## Eval coverage: {g['artifact_name']} (graph {g['digest'][:12]})",
         "",
         f"Weighted coverage {_pct(c['weighted'])}; core + rare_critical "
         f"{_pct(c['core_rare_critical'])}; rare_critical {_pct(c['rare_critical'])}. "
         f"{g['hypotheses']} of {g['nodes']} nodes are unconfirmed hypotheses.",
+        "",
+        f"Mapper: {m['draws']} draw(s), agreement {_pct(m['mean_agreement'])}, "
+        f"{len(m['split_evals'])} eval(s) split between draws, noise {_pct(m['noise'])}, "
+        f"{m['user_confirmed']} confirmed by a person. Orphan evals: {len(report['orphans'])}.",
         "",
     ]
     if controls := report.get("controls"):
@@ -265,14 +300,12 @@ def render_markdown(report: dict) -> str:
             "",
         ]
     lines += [
-        "| Eval | Source | Needs | Relevance |",
-        "|---|---|---|---|",
+        "| Eval | Source | Nodes | Relevance | Confirmed by |",
+        "|---|---|---|---|---|",
     ]
-    lines += [f"| {_cell(e['id'])} | {_cell(e['source'])} | {_cell(', '.join(e['needs']) or '-')} | {e['relevance']} |"
-              for e in report["evals"]]
-    lines += ["", "Gaps (core and rare_critical nodes no eval names):"]
+    lines += [f"| {_cell(e['id'])} | {_cell(e['source'])} | {_cell(', '.join(e['nodes']) or '-')} | "
+              f"{e['relevance']} | {e['confirmed_by']} |" for e in report["evals"]]
+    lines += ["", "Gaps (core and rare_critical nodes no eval grades):"]
     lines += [f"- {n['id']} [{n['path_class']}, {n['confirmed_by']}] {n['text']}"
               for n in report["gaps"]] or ["- none"]
-    if report["problems"]:
-        lines += ["", "Problems:"] + [_problem(p) for p in report["problems"]]
     return "\n".join(lines) + "\n"

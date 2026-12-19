@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""``eval coverage``: coverage and relevance of an eval set against a frozen need graph (#331)."""
+"""``eval coverage``: coverage of a need graph by the evals, mapped by dokimi into a sidecar (#331)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.files import InputError
 
 METRICS = ("weighted", "core_rare_critical", "rare_critical")
+DRAW_COUNTS = (1, 3, 5)
 
 
 def _floor(value: str) -> tuple[str, float]:
@@ -30,6 +31,25 @@ def _floor(value: str) -> tuple[str, float]:
     return metric, floor
 
 
+def _draws(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected 1, 3 or 5, got {value!r}") from None
+    if number not in DRAW_COUNTS:
+        raise argparse.ArgumentTypeError(f"expected 1, 3 or 5, got {number}")
+    return number
+
+
+def _correction(value: str) -> tuple[str, list[str]]:
+    """``ID=n1,n2`` (an empty right side says the eval grades no node)."""
+    eval_id, sep, nodes = value.rpartition("=")  # node ids have no '=', eval ids may
+    if not sep or not eval_id.strip():
+        raise argparse.ArgumentTypeError(f"expected ID=n1,n2, got {value!r}")
+    # order-preserving dedupe: a repeated node would fail the map's uniqueItems after the paid calls
+    return eval_id.strip(), list(dict.fromkeys(n.strip() for n in nodes.split(",") if n.strip()))
+
+
 def _below(report: dict, floors: list[tuple[str, float]]) -> list[str]:
     from dokimi.eval_coverage import exact_shares
 
@@ -44,26 +64,20 @@ def _below(report: dict, floors: list[tuple[str, float]]) -> list[str]:
     return out
 
 
-def _refuse_out_over_input(args: argparse.Namespace, root: Path) -> None:
-    """Exit 2 when ``--out`` cannot be resolved (a symlink loop) or would overwrite an input or the sibling."""
-    from dokimi.eval_coverage import input_files
-
+def _refuse_over(target: str, label: str, inputs: set[Path], out: str | None = None) -> None:
+    """Exit 2 when ``target`` cannot be resolved (a symlink loop) or would overwrite an input or ``out``."""
     try:
-        # save_artifact also removes <out>.rejected after a valid save, so that sibling is an output too
-        out = Path(args.out)
-        outputs = (out, out.with_name(out.name + ".rejected"))
-        inputs = {Path(args.graph).resolve(), *input_files(root)}
-        if args.controls_report:
-            inputs.add(Path(args.controls_report).resolve())
-        clobbers = any(p.resolve() in inputs for p in outputs)
+        path = Path(target)
+        outputs = {path.resolve(), path.with_name(path.name + ".rejected").resolve()}
+        clobbers = bool(outputs & inputs) or (out is not None and Path(out).resolve() in outputs)
     except (OSError, RuntimeError, ValueError) as exc:  # a symlink loop: Python 3.11/3.12 raise RuntimeError
-        print(f"Error: cannot resolve {args.out}: {exc}", file=sys.stderr)
+        print(f"Error: cannot resolve {target}: {exc}", file=sys.stderr)
         sys.exit(EXIT_USAGE)
     if clobbers:
-        raise InputError(f"--out would overwrite an input file: {args.out}")
+        raise InputError(f"{label} would overwrite an input file: {target}")
 
 
-def _controlled(evals, root: Path, path: str):
+def _controlled(rows, root: Path, path: str):
     from dokimi.agent_run.controls import source_summary, task_control_digest
     from dokimi.artifacts import load_artifact
 
@@ -75,7 +89,7 @@ def _controlled(evals, root: Path, path: str):
                 passed.setdefault(row["task"], {})[row["task_digest"]] = row
         approved = []
         matched = {}
-        for entry in evals:
+        for entry in rows:
             if entry.source != "task":
                 continue
             task = (root / entry.id).resolve(strict=True)
@@ -88,11 +102,31 @@ def _controlled(evals, root: Path, path: str):
                 matched[task] = row
     except (OSError, RuntimeError, ValueError) as exc:
         raise InputError(f"cannot validate controls report: {exc}") from exc
-    return approved, {"record": path, "excluded": len(evals) - len(approved), **source_summary(list(matched.values()))}
+    kept = {(e.source, e.id) for e in approved}
+    summary = {"record": path, "excluded": len(rows) - len(approved), **source_summary(list(matched.values()))}
+    return kept, summary
 
 
-def _measure(args: argparse.Namespace) -> dict:
-    from dokimi.eval_coverage import coverage_report, load_graph, read_labels
+def _resolve_corrections(pairs, rows, graph: dict) -> dict[tuple[str, str], list[str]]:
+    nodes = {n["id"] for n in graph["nodes"]}
+    out: dict[tuple[str, str], list[str]] = {}
+    for eval_id, chosen in pairs:
+        matches = [r for r in rows if r.id == eval_id]
+        if not matches:
+            raise InputError(f"--set: no eval or task with id {eval_id!r}")
+        if len(matches) > 1:
+            raise InputError(f"--set: {eval_id!r} names more than one eval ({', '.join(m.source for m in matches)})")
+        unknown = [n for n in chosen if n not in nodes]
+        if unknown:
+            raise InputError(f"--set {eval_id}: no node {', '.join(unknown)} in the graph")
+        out[(matches[0].source, matches[0].id)] = chosen
+    return out
+
+
+def _inputs(args: argparse.Namespace):
+    """The evals root, graph, rows and map path, checked: an unreadable or duplicated input is an input error."""
+    from dokimi.eval_coverage import load_graph, read_eval_rows
+    from dokimi.eval_coverage_map import default_map_path
 
     root = Path(args.evals)
     try:
@@ -101,27 +135,97 @@ def _measure(args: argparse.Namespace) -> dict:
         raise InputError(f"cannot read {root}: {exc.strerror or exc}") from exc
     if not present:
         raise InputError(f"{root} does not exist")
+    graph_path = Path(args.graph)
+    map_path = Path(args.map) if args.map else default_map_path(graph_path)
     try:
-        graph = load_graph(Path(args.graph))
-        evals = read_labels(root)
+        graph = load_graph(graph_path)
+        rows = read_eval_rows(root)
     except (OSError, ValueError) as exc:
         raise InputError(str(exc)) from exc
-    if not evals:
+    if not rows:
         raise InputError(f"no evals.json rows or tasks under {root}")
+    keys = [(r.source, r.id) for r in rows]
+    dupes = sorted({k[1] for k in keys if keys.count(k) > 1})
+    if dupes:
+        raise InputError(f"duplicate eval ids under {root}: {', '.join(dupes)}")
+    return root, graph, graph_path, rows, map_path
+
+
+def _check_outputs(args: argparse.Namespace, root: Path, rows, map_path: Path, graph_path: Path) -> None:
+    """Refuse a --map or --out that would overwrite an input, and a --out for a task that is a control."""
+    from dokimi.eval_coverage import input_files
+
+    inputs = {graph_path.resolve(), *input_files(root)}
+    if args.controls_report:
+        inputs.add(Path(args.controls_report).resolve())
+    _refuse_over(str(map_path), "--map", inputs, args.out)
     if args.out:
-        _refuse_out_over_input(args, root)
+        _refuse_over(args.out, "--out", inputs | {map_path.resolve()})
         if args.controls_report:
             from dokimi.agent_run.controls import refuse_control_output
 
-            refuse_control_output(Path(args.out), [root / e.id for e in evals if e.source == "task"], "--out")
-    label_catalog = evals
+            refuse_control_output(Path(args.out), [root / e.id for e in rows if e.source == "task"], "--out")
+
+
+def _map(args: argparse.Namespace, graph, rows, map_path: Path):
+    """Map the rows that need it (one model call each) and write the map; returns the built entries and mapper."""
+    from dokimi.eval_coverage_map import build, read_map, write_map
+    from dokimi.llm import PROVIDER_ALIASES
+    from dokimi.novelty.client import LLMClient
+    from dokimi.novelty.cost import spend_cap
+
+    try:
+        previous = read_map(map_path)
+    except (OSError, ValueError) as exc:
+        raise InputError(str(exc)) from exc
+    corrections = _resolve_corrections(args.set or [], rows, graph)
+    provider, model = args.extract_model
+    provider = PROVIDER_ALIASES.get(provider, provider)
+    client = LLMClient(model=model, provider=provider, role="map", cap=spend_cap(args, provider),
+                       output_limit_configurable=False)
+    built = build(graph, rows, previous, client=client, model=f"{provider}/{model}", draws=args.draws,
+                  corrections=corrections)
+    write_map(map_path, built.entries)  # the paid mappings of the good rows are kept before any refusal below
+    spend = client.spend()
+    if spend.calls:
+        print(f"Mapped {built.mapper['mapped']} eval(s) with {spend.calls} model call(s), "
+              f"${spend.spent_usd:.4f}", file=sys.stderr)
+    failed = built.failed
+    if failed:
+        names = ", ".join(f"{f['source']} eval {f['id']!r}" for f in failed)
+        raise InputError(f"{len(failed)} eval(s) could not be mapped; the map keeps the others, so rerun to map "
+                         f"only these: {names}")
+    return built, client
+
+
+def _cost(client, cap: float | None) -> dict:
+    """The cli_output cost block for the mapper's calls (the same shape ``eval graph`` emits)."""
+    spend = client.spend()
+    spent = round(spend.spent_usd, 6)
+    return {"spent_usd": spent, "cap_usd": cap, "calls": spend.calls,
+            "priced": not spend.unpriced_calls if spend.calls else None,
+            "remaining_usd": round(cap - spent, 6) if cap is not None and not spend.unpriced_calls else None}
+
+
+def _measure(args: argparse.Namespace):
+    from dokimi.eval_coverage import coverage_report, graph_digest
+    from dokimi.eval_coverage_map import mappings
+
+    root, graph, graph_path, rows, map_path = _inputs(args)
+    _check_outputs(args, root, rows, map_path, graph_path)
+    selected = {(r.source, r.id) for r in rows}
     controls = None
-    if args.controls_report:
-        evals, controls = _controlled(evals, root, args.controls_report)
-    report = coverage_report(graph, evals, str(root), label_catalog=label_catalog)
+    if args.controls_report:  # before any paid call: a bad controls file must not cost a mapping run
+        selected, controls = _controlled(rows, root, args.controls_report)
+    built, client = _map(args, graph, rows, map_path)
+    entries = [e for e in built.entries if (e["source"], e["id"]) in selected]
+    report = coverage_report(
+        graph, mappings(entries), str(root),
+        map_info={"file": map_path.name, "entries": len(built.entries), "graph_digest": graph_digest(graph)},
+        mapper=built.mapper)
     if controls is not None:
         report["controls"] = controls
-    return report
+    return report, client
 
 
 def _write(report: dict, out: str) -> dict:
@@ -135,21 +239,28 @@ def _write(report: dict, out: str) -> dict:
 
 
 def cmd_eval_coverage(args: argparse.Namespace) -> None:
-    """Print the report; exit 2 on an unreadable input or a bad ``needs`` label, 1 under a floor."""
+    """Print the report; exit 2 on an unreadable input, 1 under a floor."""
     from dokimi.cli_output import emit_leaf
     from dokimi.eval_coverage import render_markdown
 
-    report = _measure(args)
+    from dokimi.novelty.client import SpendCapReached
+
+    try:
+        report, client = _measure(args)
+    except SpendCapReached as exc:  # the map is written only when the whole run finishes: nothing is kept
+        flag = {"call_cap": "--max-calls", "spend_cap": "--max-usd"}.get(exc.reason)
+        head = f"the {flag} cap was reached: " if flag else ""
+        print(f"Error: {head}{exc}; nothing was written", file=sys.stderr)
+        sys.exit(EXIT_FAILURE)
     if args.out:
         report = _write(report, args.out)
     if not args.json:
         print(render_markdown(report))
-    if report["problems"]:
-        raise InputError(f"{len(report['problems'])} problem(s) with the evals' needs labels")
     floors = args.min or ([("weighted", 0.7)] if args.controls_report else [])
     failed = _below(report, floors)
     if args.json:
-        emit_leaf("eval coverage", report, verdict="fail" if failed else "pass")
+        emit_leaf("eval coverage", report, verdict="fail" if failed else "pass",
+                  cost=_cost(client, args.max_usd))
     if failed:
         print("FAIL: " + "; ".join(failed), file=sys.stderr)
         sys.exit(EXIT_FAILURE)
@@ -157,14 +268,29 @@ def cmd_eval_coverage(args: argparse.Namespace) -> None:
 
 def register(eval_sub) -> None:
     """Add ``eval coverage`` to the ``eval`` group."""
+    from dokimi.commands._shared import judge_ref as model_ref
+    from dokimi.commands.novelty_run import add_spend_cap
+    # the model the experiments measured (issue #331); the judge default is another model
+    default = "amazon-bedrock/us.anthropic.claude-sonnet-5-5"
     p = eval_sub.add_parser(
         "coverage",
-        help="Coverage of a frozen need graph by an eval set's `needs` labels (no model call)",
+        help="Coverage of a need graph by the evals, mapped into a dokimi-owned sidecar (model calls for new rows)",
     )
     p.add_argument("evals", help="evals.json, a skill directory (evals/evals.json) or a tasks root")
     p.add_argument("--graph", required=True,
                    help="need_graph.v1 file (a novelty need graph is valid as written)")
-    p.add_argument("--out", default=None, help="Write the eval_coverage.v1 artifact here")
+    p.add_argument("--map", default=None, metavar="FILE",
+                   help="coverage_map.v1 sidecar read and written by dokimi "
+                        "(default: coverage-map.json next to the graph). Never a user file")
+    p.add_argument("--set", type=_correction, action="append", metavar="ID=n1,n2",
+                   help="Record a person's mapping of eval ID to these nodes (confirmed_by: user); kept while "
+                        "the eval and graph do not change. Repeatable")
+    p.add_argument("--draws", type=_draws, default=1,
+                   help="Mapper draws per eval, majority vote (1, 3 or 5; default 1)")
+    p.add_argument("--extract-model", type=model_ref, default=model_ref(default), dest="extract_model",
+                   metavar="PROVIDER/MODEL", help=f"Mapper model (default: {default})")
+    add_spend_cap(p)
+    p.add_argument("--out", default=None, help="Write the eval_coverage.v2 artifact here")
     p.add_argument("--min", type=_floor, action="append", metavar="[METRIC=]X",
                    help="Exit 1 when a coverage figure is below X (0-1) or n/a (the graph has no "
                         "node of that class); METRIC is weighted (default), core_rare_critical or "

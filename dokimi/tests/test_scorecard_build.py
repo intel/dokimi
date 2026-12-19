@@ -7,7 +7,12 @@ from dataclasses import replace
 import pytest
 
 from dokimi.artifacts import load_artifact, save_artifact
-from dokimi.eval_coverage import LabelledEval, coverage_report
+from dokimi.eval_coverage import Mapping, coverage_report
+
+
+def _coverage(graph, mappings):
+    return coverage_report(graph, mappings, "fixtures", map_info={"file": "coverage-map.json", "entries": len(mappings), "graph_digest": "0" * 64},
+                           mapper={"model": "m", "prompt_version": "p", "draws": 1, "mapped": 0, "reused": 0, "user_confirmed": 0, "stale_confirmations": 0, "removed_entries": 0, "unknown_nodes": 0, "mean_agreement": None, "split_evals": [], "noise": None})
 from dokimi.scorecard.build import Evidence, Inputs, build, markdown
 from dokimi.scorecard.choice import report
 
@@ -15,8 +20,7 @@ from dokimi.scorecard.choice import report
 def _ready(choice):
     release = Evidence({"actions": {str(i): "PASS" for i in range(1, 5)}}, "release.json")
     graph = {"artifact_name": "Example", "nodes": [{"id": "n1", "path_class": "core", "text": "Fit"}]}
-    labels = [LabelledEval("fit", "task", ("n1",))]
-    coverage = coverage_report(graph, labels, "fixtures")
+    coverage = _coverage(graph, [Mapping("fit", "task", ("n1",))])
     coverage["controls"] = {"source_mix": {"real": 1}, "mostly_synthetic": False}
     sessions = [{"task": "fit", "group": "Core", "agent": "codex", "model": "m", "arm": "base", "repeat": i,
                  "verdict": "PASS", "points": 90, "claimed": True} for i in range(1, 4)]
@@ -58,23 +62,6 @@ def test_release_failure_wins_over_choice_and_inconclusive_preserves_open():
     incomplete = build(ready)
     assert incomplete["release"] == "OPEN"
     assert incomplete["actions"][0]["status"] == "OPEN"
-
-
-def test_coverage_with_label_errors_keeps_the_release_open():
-    ready = _ready(Evidence(_search(True), "choice.json"))
-    graph = {"artifact_name": "Example", "nodes": [{"id": "n1", "path_class": "core", "text": "Fit"}]}
-    report = coverage_report(graph, [LabelledEval("fit", "task", ("n1", "unknown"))], "fixtures")
-    report["controls"] = ready.coverage.data["controls"]
-    assert report["coverage"]["weighted"] == 1.0
-    assert report["problems"][0]["kind"] == "unknown_need"
-
-    result = build(replace(ready, coverage=Evidence(report, "coverage.json")))
-
-    assert result["release"] == "OPEN"
-    action = result["actions"][4]
-    assert action["status"] == "OPEN"
-    assert "needs label" in action["measurement"]
-    assert action["record"] == "coverage.json"
 
 
 @pytest.mark.parametrize(("record", "target"), [
@@ -396,3 +383,15 @@ def test_pilot_can_display_historical_choice_without_a_green_release():
 
     assert card["choice"] == 10
     assert card["release"] == "YELLOW"
+
+
+def test_a_superseded_report_with_problems_stays_open_not_fail():
+    # eval_coverage.v1 carried needs label errors; with them the scorecard must say OPEN, not FAIL on the coverage.
+    graph = {"artifact_name": "Example", "nodes": [{"id": "n1", "path_class": "core", "text": "Fit"}]}
+    report = _coverage(graph, [])  # nothing mapped: weighted coverage is 0, which would be FAIL without problems
+    report["controls"] = {"source_mix": {"real": 1}, "mostly_synthetic": False}
+    report["problems"] = ["eval 'x' names an unknown need"]
+    ready = replace(_ready(Evidence(_search(True), "choice.json")), coverage=Evidence(report, "coverage.json"))
+    action = build(ready)["actions"][4]
+    assert action["status"] == "OPEN"
+    assert action["measurement"] == "Invalid coverage evidence (1 needs label errors)"

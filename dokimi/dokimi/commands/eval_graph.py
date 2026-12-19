@@ -5,8 +5,8 @@
 
 The graph is built from the skill's name and description only; the body is read off the
 disk with the frontmatter but never reaches the model. The written file is the frozen
-input: the command never replaces an existing file, since every ``needs`` label points at
-its ids.
+input: the command never replaces an existing file, since the coverage map (``eval coverage``)
+points at its ids.
 """
 
 from __future__ import annotations
@@ -193,7 +193,7 @@ def cmd_eval_graph(args: argparse.Namespace) -> None:
     counts = graph.summary()["by_path_class"]
     print(f"{out}: {len(graph.nodes)} nodes ("
           + ", ".join(f"{c} {n}" for c, n in counts.items() if n) + ")")
-    print("Every node is a hypothesis: review the file, then label the evals' `needs` with its ids.")
+    print("Every node is a hypothesis: review the file, then run `dokimi eval coverage` to map the evals to its ids.")
 
 
 _NO_HARD_LINKS = {errno.EPERM, errno.EOPNOTSUPP, errno.ENOTSUP}

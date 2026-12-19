@@ -95,15 +95,15 @@ Before using documentation as agent context, run documentation metrics on struct
 
 **Availability:** Available on main.
 
-Provide a frozen need graph and explicit needs labels on the eval checks. Inspect uncovered needs, relevance and supported coverage floors. Building the graph is a separate step: `dokimi eval graph` (one model call, paid).
+Provide a frozen need graph. dokimi maps each eval check to the graph nodes it grades (a model call per new check, cached in a sidecar). Inspect uncovered needs, relevance and supported coverage floors. Building the graph is a separate step: `dokimi eval graph` (one model call, paid).
 
-**Input:** A frozen need graph and eval checks with explicit need labels.
+**Input:** A frozen need graph and the eval checks; dokimi maps each check to the graph nodes it grades, in a sidecar file.
 
 **Scope and limits:** Basic eval coverage in main; graph builder on main ([#594](https://github.com/intel/dokimi/pull/594) (merged)); broader [#331](https://github.com/intel/dokimi/issues/331).
 
 **Result:** Coverage gaps within the declared need-space model, not all possible user work.
 
-**Next step:** Use the existing coverage command with your frozen graph and explicit labels. Review the graph that `eval graph` builds separately; its generated needs remain hypotheses.
+**Next step:** Run `eval coverage` with your frozen graph; the mapping goes to `coverage-map.json`, not your eval files. Review the graph that `eval graph` builds separately; its generated needs remain hypotheses.
 
 [Coverage command reference](https://intel.github.io/dokimi/reference/cli/eval/) · [Implementation](../../dokimi/commands/eval_coverage.py) · [Back to feature tree](README.md)
 

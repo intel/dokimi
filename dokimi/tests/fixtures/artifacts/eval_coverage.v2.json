@@ -1,0 +1,102 @@
+{
+  "schema_version": "eval_coverage.v2",
+  "evals_root": "dpnp-io",
+  "graph": {
+    "artifact_name": "dpnp-io",
+    "digest": "bbb04c9708adb565e0a4fd44f6d42c948d1e44418d80bfbc6eac9fe4fd0fc529",
+    "nodes": 3,
+    "in_scope": 2,
+    "hypotheses": 3
+  },
+  "map": {
+    "file": "coverage-map.json",
+    "entries": 2,
+    "graph_digest": "bbb04c9708adb565e0a4fd44f6d42c948d1e44418d80bfbc6eac9fe4fd0fc529"
+  },
+  "coverage": {
+    "weights": {
+      "core": 1.0,
+      "rare_critical": 1.0,
+      "branch": 0.7,
+      "supporting": 0.4,
+      "out_of_scope": 0.0
+    },
+    "weighted": 0.5,
+    "core_rare_critical": 0.5,
+    "rare_critical": 0.0,
+    "by_class": {
+      "core": {
+        "covered": 1,
+        "total": 1
+      },
+      "rare_critical": {
+        "covered": 0,
+        "total": 1
+      },
+      "branch": {
+        "covered": 0,
+        "total": 0
+      },
+      "supporting": {
+        "covered": 0,
+        "total": 0
+      },
+      "out_of_scope": {
+        "covered": 0,
+        "total": 1
+      }
+    }
+  },
+  "gaps": [
+    {
+      "id": "n2",
+      "path_class": "rare_critical",
+      "text": "keep allow_pickle=False for untrusted files",
+      "confirmed_by": "hypothesis"
+    }
+  ],
+  "uncovered": [
+    {
+      "id": "n2",
+      "path_class": "rare_critical",
+      "text": "keep allow_pickle=False for untrusted files"
+    }
+  ],
+  "orphans": [
+    "css"
+  ],
+  "evals": [
+    {
+      "id": "save",
+      "source": "evals.json",
+      "nodes": [
+        "n1"
+      ],
+      "relevance": "relevant_core",
+      "confirmed_by": "model",
+      "agreement": null
+    },
+    {
+      "id": "css",
+      "source": "evals.json",
+      "nodes": [],
+      "relevance": "orphan",
+      "confirmed_by": "model",
+      "agreement": null
+    }
+  ],
+  "mapper": {
+    "model": "openai/gpt-6.2-sol",
+    "prompt_version": "eval-coverage-map.v1",
+    "draws": 1,
+    "mapped": 2,
+    "reused": 0,
+    "user_confirmed": 0,
+    "stale_confirmations": 0,
+    "removed_entries": 0,
+    "unknown_nodes": 0,
+    "mean_agreement": null,
+    "split_evals": [],
+    "noise": null
+  }
+}

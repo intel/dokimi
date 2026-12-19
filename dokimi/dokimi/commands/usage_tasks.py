@@ -96,14 +96,20 @@ def control_check(args: Namespace) -> None:
 
 def _propose(args: Namespace) -> None:
     from dokimi.agent_run.authoring import propose
-    from dokimi.eval_coverage import load_graph, read_labels
+    from dokimi.eval_coverage import load_graph, read_eval_rows
+    from dokimi.eval_coverage_map import covered_nodes, default_map_path
 
+    if args.map and not args.evals:
+        raise InputError("--map is read only with --evals: the map says which needs the existing evals cover")
     try:
         graph = load_graph(args.graph)
-        if args.evals and not args.evals.exists():
-            raise FileNotFoundError(args.evals)
-        evals = read_labels(args.evals) if args.evals else []
-        rows = propose(graph, evals, args.out_dir, args.group)
+        covered: set[str] = set()
+        if args.evals:
+            if not args.evals.exists():
+                raise FileNotFoundError(args.evals)
+            map_path = args.map or default_map_path(args.graph)
+            covered = covered_nodes(graph, read_eval_rows(args.evals), map_path)
+        rows = propose(graph, covered, args.out_dir, args.group)
     except (OSError, ValueError) as exc:
         raise InputError(f"cannot draft Usage tasks: {exc}") from exc
     if args.json:
@@ -140,8 +146,10 @@ def register(sub) -> None:
     draft = sub.add_parser("propose", help="Draft synthetic Usage tasks for uncovered need nodes",
                            description="[free] Exit 0 when drafts are written or 2 for invalid input.")
     draft.add_argument("--graph", required=True, type=Path, help="Frozen need graph")
-    cli_flags.add(draft, "usage_evidence", "--evals", type=Path, help="Existing eval catalog whose labels mark covered needs")
+    cli_flags.add(draft, "usage_evidence", "--evals", type=Path, help="Existing eval catalog; the mapped needs of its evals are covered (see eval coverage)")
     cli_flags.add(draft, "usage_evidence", "--group", choices=tuple(GROUP_WEIGHTS), default="Core", help="Initial Usage group for the drafts")
+    draft.add_argument("--map", type=Path, default=None,
+                       help="The coverage-map.json that eval coverage --map wrote (default: beside the graph)")
     draft.add_argument("--out-dir", required=True, type=Path, help="New directory for drafts")
     draft.add_argument("--json", action="store_true", help="Print cli_output.v1 on stdout")
     draft.set_defaults(func=_propose, emits_cli_output=True, cli_kind="eval tasks propose")

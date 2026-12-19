@@ -17,7 +17,7 @@ from dokimi.agent_run.controls import check_controls, task_control_digest
 from dokimi.agent_run.runner import Agent, Run
 from dokimi.artifacts import save_artifact
 from dokimi.commands.eval_coverage import _controlled
-from dokimi.eval_coverage import read_labels
+from dokimi.eval_coverage import read_eval_rows
 from dokimi.harnesses.models import HarnessResult
 from dokimi.harnesses.tasks import load_task
 from tests.fast_venv import without_pip
@@ -32,7 +32,7 @@ def task(tmp_path):
         (control / "answer.txt").write_text(outcome, encoding="utf-8")
         (control / "transcript.jsonl").write_text('{"type":"fixture"}\n', encoding="utf-8")
     (root / "task.toml").write_text(
-        '[metadata]\nsource = "synthetic"\nusage_group = "Core"\nneeds = ["n1"]\n'
+        '[metadata]\nsource = "synthetic"\nusage_group = "Core"\n'
         '[verifier]\nhost_command = ["{python}", "{checker}", "{transcript}"]\n', encoding="utf-8",
     )
     (root / "instruction.md").write_text("Compute 42.\n", encoding="utf-8")
@@ -45,6 +45,17 @@ def task(tmp_path):
         'process=dict(friction=12, speed=10, efficiency=10, recovery=8, docs=10))))\n', encoding="utf-8",
     )
     return load_task(root)
+
+
+@pytest.fixture(autouse=True)
+def _mapper_answers_n1(monkeypatch):
+    """The model mapper: every eval grades node n1 (the coverage map is built by dokimi, not read from the tasks)."""
+    from dokimi.novelty.client import LLMClient
+
+    def transport(self, prompt, system, *, accept=None, draw=0):
+        return json.dumps({"nodes": ["n1"]}), None
+
+    monkeypatch.setattr(LLMClient, "_default_transport", transport)
 
 
 def in_process_runner(monkeypatch):
@@ -81,8 +92,8 @@ def test_free_control_check_gates_coverage_and_expires_after_checker_change(task
     assert record["mostly_synthetic"] and record["source_mix"]["synthetic"] == 1
     report = tmp_path / "controls.json"
     save_artifact("eval_controls", record, report)
-    labels = read_labels(task.path.parent)
-    assert _controlled(labels, task.path.parent, str(report))[0] == labels
+    labels = read_eval_rows(task.path.parent)
+    assert _controlled(labels, task.path.parent, str(report))[0] == {(r.source, r.id) for r in labels}
 
     from dokimi import cli
 
@@ -100,7 +111,7 @@ def test_free_control_check_gates_coverage_and_expires_after_checker_change(task
     script = task.path / "check.py"
     script.write_text(script.read_text().replace('answer == "42"', 'answer in {"42", "41"}'), encoding="utf-8")
     approved, controls = _controlled(labels, task.path.parent, str(report))
-    assert approved == [] and not controls["mostly_synthetic"] and controls["excluded"] == 1
+    assert approved == set() and not controls["mostly_synthetic"] and controls["excluded"] == 1
     blocked = Run([task], [Agent("codex", "m")], Route("litellm", None, "LITELLM_KEY"),
                   "host", 1, tmp_path / "blocked", runner=runner).execute()
     assert blocked["controls"]["tasks"][0]["wrong"] == "PASS"
@@ -111,10 +122,10 @@ def test_proposal_skips_covered_and_out_of_scope_needs(task, tmp_path):
     nodes = [{"id": id_, "text": text, "path_class": kind} for id_, text, kind in [
         ("n1", "Compute", "core"), ("n2", "Diagnose", "rare_critical"), ("n3", "Display", "out_of_scope"),
     ]]
-    drafts = propose({"artifact_name": "fixture", "nodes": nodes}, read_labels(task.path.parent), tmp_path / "drafts", "Diagnose")
+    drafts = propose({"artifact_name": "fixture", "nodes": nodes}, {"n1"}, tmp_path / "drafts", "Diagnose")
     assert [draft["need"] for draft in drafts] == ["n2"]
     draft = load_task(drafts[0]["path"])
-    assert draft.metadata["needs"] == ["n2"]
+    assert "needs" not in draft.metadata
     assert draft.metadata["usage_group"] == "Diagnose"
     assert "INCONCLUSIVE" in (draft.path / "check.py").read_text()
 
@@ -196,6 +207,9 @@ def test_authoring_commands_write_a_draft_and_owner_key(task, tmp_path, monkeypa
         {"id": "n1", "text": "Compute", "path_class": "core"},
         {"id": "n2", "text": "Diagnose", "path_class": "rare_critical"},
     ]}), encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "coverage", str(task.path.parent), "--graph", str(graph)])
+    cli.main()  # the map that propose reads is built first: its mapper is the stub above
+    capsys.readouterr()
     drafts = tmp_path / "drafts"
     monkeypatch.setattr("sys.argv", ["dokimi", "eval", "tasks", "propose", "--graph", str(graph),
                                      "--evals", str(task.path.parent), "--out-dir", str(drafts), "--json"])
@@ -390,9 +404,9 @@ def test_controlled_coverage_resolves_task_alias(task, tmp_path, label):
     root.mkdir()
     _make_symlink(root / label, task.path, directory=True)
     report = _coverage_controls_report(task, tmp_path / "controls.json")
-    labels = read_labels(root)
+    labels = read_eval_rows(root)
     approved, controls = _controlled(labels, root, str(report))
-    assert [row.id for row in approved] == [label]
+    assert approved == {("task", label)}
     assert controls["source_mix"]["synthetic"] == 1
 
 
@@ -414,8 +428,8 @@ def test_controlled_coverage_matches_aliased_tasks_with_the_same_name(task, tmp_
     payload["tasks"].append({**payload["tasks"][0], "task_digest": task_control_digest(other)})
     payload["source_mix"]["synthetic"] = 2
     save_artifact("eval_controls", payload, report)
-    approved, evidence = _controlled(read_labels(catalog), catalog, str(report))
-    assert [entry.id for entry in approved] == ["first", "second"]
+    approved, evidence = _controlled(read_eval_rows(catalog), catalog, str(report))
+    assert approved == {("task", "first"), ("task", "second")}
     assert evidence["source_mix"]["synthetic"] == 2
 
 
@@ -477,19 +491,17 @@ def test_coverage_output_cannot_alias_a_task_file_by_hard_link(task, tmp_path, m
     assert checker.read_bytes() == original
 
 
-def test_controlled_coverage_checks_labels_on_excluded_tasks(task, tmp_path, monkeypatch, capsys):
+def test_controlled_coverage_refuses_an_unreadable_excluded_task(task, tmp_path, monkeypatch, capsys):
     from dokimi import cli
 
     excluded = task.path.parent / "other"
     excluded.mkdir()
-    (excluded / "task.toml").write_text('[metadata]\nneeds = ["unknown"]\n', encoding="utf-8")
+    (excluded / "task.toml").write_text("[metadata\nsource = \n", encoding="utf-8")  # not TOML
     (excluded / "instruction.md").touch()
     monkeypatch.setattr("sys.argv", _coverage_argv(task, tmp_path))
     with pytest.raises(SystemExit, match="2"):
         cli.main()
-    output = capsys.readouterr()
-    assert "unknown need id 'unknown'" in output.out
-    assert "1 problem(s)" in output.err
+    assert "unreadable task" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("alias", ["hard", "rejected"])
