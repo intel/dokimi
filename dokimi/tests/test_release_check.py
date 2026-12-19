@@ -879,18 +879,19 @@ def test_python_block_runs_after_the_install_block_changed_directory(tmp_path, s
 
 
 @pytest.mark.parametrize("shell, name, quoted", [
-    ("sh", "a b", "'{}/quickstart-run.py'"),
-    ("bash", "a b", "'{}/quickstart-run.py'"),
-    ("bash", "plain", "{}/quickstart-run.py"),
-    ("cmd", "a b", '"{}/quickstart-run.py"'),
-    ("powershell", "a b", "'{}/quickstart-run.py'"),
-    ("powershell", "it's", "'{}/quickstart-run.py'"),
+    ("sh", "a b", "'{}'"),
+    ("bash", "a b", "'{}'"),
+    ("bash", "plain", "{}"),
+    ("cmd", "a b", '"{}"'),
+    ("powershell", "a b", "'{}'"),
+    ("powershell", "it's", "'{}'"),
 ])
 def test_python_block_command_names_its_file_by_a_path_quoted_for_the_shell(tmp_path, shell, name, quoted):
     work = tmp_path / name
     work.mkdir()
     command = _command("print(1)\n", "python", work, "run", shell)
-    assert command == "python " + quoted.format(str(work).replace("'", "''") if "'" in name else work)
+    path = str(work / "quickstart-run.py")
+    assert command == "python " + quoted.format(path.replace("'", "''") if "'" in name else path)
     assert (work / "quickstart-run.py").read_text() == "print(1)\n"
 
 
