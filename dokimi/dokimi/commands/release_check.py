@@ -90,6 +90,11 @@ def _check(args: Namespace) -> None:
         for row in data["items"]:
             reason = f" ({row['reason']})" if "reason" in row else ""
             print(f"{row['action']} {row['status']} {row['item']}{reason}")
+            for check in row.get("checks", []):
+                if check["status"] != "PASS":
+                    where = "".join(f", {label}{check[key]}" for key, label in (("location", "at "), ("http_status", "HTTP "))
+                                    if key in check)
+                    print(f"  {check['check']} {check['status']} ({check['reason']}{where})")
     if "FAIL" in statuses:
         sys.exit(EXIT_FAILURE)
     if "INCONCLUSIVE" in statuses:
