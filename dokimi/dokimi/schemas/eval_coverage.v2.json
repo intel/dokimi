@@ -291,7 +291,9 @@
         "unknown_nodes",
         "mean_agreement",
         "split_evals",
-        "noise"
+        "noise",
+        "unmapped",
+        "stopped"
       ],
       "additionalProperties": false,
       "properties": {
@@ -347,6 +349,16 @@
         "noise": {
           "type": [
             "number",
+            "null"
+          ]
+        },
+        "unmapped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stopped": {
+          "type": [
+            "string",
             "null"
           ]
         }

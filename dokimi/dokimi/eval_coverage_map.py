@@ -22,7 +22,7 @@ from typing import Any
 from dokimi.artifacts import load_artifact, save_artifact
 from dokimi.eval_coverage import EvalRow, Mapping, graph_digest
 from dokimi.files import InputError
-from dokimi.novelty.client import accepting, parse_json_object
+from dokimi.novelty.client import SpendCapReached, accepting, parse_json_object
 
 KIND = "coverage_map"
 PROMPT_VERSION = "eval-coverage-map.v1"
@@ -100,11 +100,16 @@ class Built:
 
 def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict], *, client: Any,
           model: str, draws: int, corrections: dict[tuple[str, str], list[str]]) -> Built:
-    """Entries for every row: a correction, a fresh earlier entry, or a new mapping. Rows gone from the input drop out."""
+    """Entries for every row: a correction, a fresh earlier entry, or a new mapping. Rows gone from the input drop out.
+
+    A spend cap (or a stop) ends the run early: the mappings paid for so far are kept, the rows it did not reach
+    have no entry (``mapper["unmapped"]``) and ``mapper["stopped"]`` names the reason. A rerun maps only those rows.
+    """
     gd = graph_digest(graph)
     order = {n["id"]: i for i, n in enumerate(graph["nodes"])}
     entries: list[dict] = []
     failed: list[dict] = []
+    stopped: str | None = None
     stale = mapped = reused = unknown = 0
     for row in rows:
         key = (row.source, row.id)
@@ -118,6 +123,10 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict
         elif prev is not None and _fresh(prev, row, gd, model, draws):
             entry = prev
             reused += 1
+        elif stopped is not None:  # the run is over: this row needs a call, so it waits for the next run
+            if prev is not None and prev.get("confirmed_by") == "user":
+                entries.append(prev)
+            continue
         else:
             if prev is not None and prev.get("confirmed_by") == "user":
                 stale += 1  # the eval or the graph moved under a person's correction: it is re-mapped, and reported
@@ -128,6 +137,11 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict
                 if prev is not None and prev.get("confirmed_by") == "user":
                     entries.append(prev)  # a person's correction survives the failed re-map; its digest is stale
                 continue
+            except SpendCapReached as exc:  # paid for: the earlier rows stay mapped; this row and the rest do not
+                stopped = exc.reason
+                if prev is not None and prev.get("confirmed_by") == "user":
+                    entries.append(prev)
+                continue
             valid = [{n for n in s if n in order} for s in sets]
             unknown += sum(len(s) - len(v) for s, v in zip(sets, valid, strict=True))
             entry = {"source": row.source, "id": row.id, "row_digest": row.digest, "graph_digest": gd,
@@ -137,6 +151,8 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict
             mapped += 1
         entries.append({**entry, "nodes": sorted(entry["nodes"], key=lambda n: order.get(n, len(order)))})
     removed = len(set(previous) - {(r.source, r.id) for r in rows})
+    mapped_keys = {(e["source"], e["id"]) for e in entries}
+    unmapped = sum((r.source, r.id) not in mapped_keys for r in rows)
     model_entries = [e for e in entries if e["confirmed_by"] == "model" and e["agreement"] is not None]
     split = [e["id"] for e in model_entries if e["agreement"] < 1.0]
     mapper = {"model": model, "prompt_version": PROMPT_VERSION, "draws": draws,
@@ -145,7 +161,8 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict
               "mean_agreement": (round(sum(e["agreement"] for e in model_entries) / len(model_entries), 4)
                                  if model_entries else None),
               "split_evals": split,
-              "noise": round(len(split) / len(model_entries), 4) if model_entries else None}
+              "noise": round(len(split) / len(model_entries), 4) if model_entries else None,
+              "unmapped": unmapped, "stopped": stopped}
     return Built(entries, mapper, failed)
 
 

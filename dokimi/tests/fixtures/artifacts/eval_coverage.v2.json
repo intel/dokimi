@@ -97,6 +97,8 @@
     "unknown_nodes": 0,
     "mean_agreement": null,
     "split_evals": [],
-    "noise": null
+    "noise": null,
+    "unmapped": 0,
+    "stopped": null
   }
 }

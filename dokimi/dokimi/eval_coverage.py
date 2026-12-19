@@ -289,6 +289,9 @@ def render_markdown(report: dict) -> str:
         f"{m['user_confirmed']} confirmed by a person. Orphan evals: {len(report['orphans'])}.",
         "",
     ]
+    if m["stopped"]:
+        lines += [f"Partial: a cap stopped the run ({m['stopped']}); {m['unmapped']} eval(s) are unmapped and not "
+                  "counted. Rerun to map them.", ""]
     if controls := report.get("controls"):
         mix = controls["source_mix"]
         lines += [

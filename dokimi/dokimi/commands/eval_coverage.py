@@ -198,15 +198,6 @@ def _map(args: argparse.Namespace, graph, rows, map_path: Path):
     return built, client
 
 
-def _cost(client, cap: float | None) -> dict:
-    """The cli_output cost block for the mapper's calls (the same shape ``eval graph`` emits)."""
-    spend = client.spend()
-    spent = round(spend.spent_usd, 6)
-    return {"spent_usd": spent, "cap_usd": cap, "calls": spend.calls,
-            "priced": not spend.unpriced_calls if spend.calls else None,
-            "remaining_usd": round(cap - spent, 6) if cap is not None and not spend.unpriced_calls else None}
-
-
 def _measure(args: argparse.Namespace):
     from dokimi.eval_coverage import coverage_report, graph_digest
     from dokimi.eval_coverage_map import mappings
@@ -238,29 +229,38 @@ def _write(report: dict, out: str) -> dict:
         sys.exit(EXIT_USAGE)
 
 
+_STOP_REASONS = {"call_cap": "--max-calls cap", "spend_cap": "--max-usd cap",
+                 "no_price": "call with no known price", "stopped": "stop signal"}
+
+
 def cmd_eval_coverage(args: argparse.Namespace) -> None:
-    """Print the report; exit 2 on an unreadable input, 1 under a floor."""
+    """Print the report; exit 2 on an unreadable input, 1 under a floor or when a cap stopped the run.
+
+    A run a cap stopped keeps the mappings it paid for and reports the rest as unmapped (a partial report);
+    it exits 1 with the reason, and a rerun maps only the unmapped evals.
+    """
     from dokimi.cli_output import emit_leaf
     from dokimi.eval_coverage import render_markdown
+    from dokimi.novelty.cost import cost_block
 
-    from dokimi.novelty.client import SpendCapReached
-
-    try:
-        report, client = _measure(args)
-    except SpendCapReached as exc:  # the map is written only when the whole run finishes: nothing is kept
-        flag = {"call_cap": "--max-calls", "spend_cap": "--max-usd"}.get(exc.reason)
-        head = f"the {flag} cap was reached: " if flag else ""
-        print(f"Error: {head}{exc}; nothing was written", file=sys.stderr)
-        sys.exit(EXIT_FAILURE)
+    report, client = _measure(args)
     if args.out:
         report = _write(report, args.out)
     if not args.json:
         print(render_markdown(report))
+    stopped, unmapped = report["mapper"]["stopped"], report["mapper"]["unmapped"]
     floors = args.min or ([("weighted", 0.7)] if args.controls_report else [])
-    failed = _below(report, floors)
+    failed = [] if stopped else _below(report, floors)
+    stop_message = (f"the run stopped at the {_STOP_REASONS.get(stopped, stopped)} with {unmapped} eval(s) unmapped; "
+                    "the map keeps the mapped evals and the report is partial. Rerun to map only the unmapped evals"
+                    ) if stopped else None
     if args.json:
-        emit_leaf("eval coverage", report, verdict="fail" if failed else "pass",
-                  cost=_cost(client, args.max_usd))
+        verdict = None if stopped else ("fail" if failed else "pass")
+        emit_leaf("eval coverage", report, status="budget_stopped" if stopped else "complete", verdict=verdict,
+                  reason=stop_message, cost=cost_block(client, args.max_usd))
+    if stopped:
+        print(f"Error: {stop_message}", file=sys.stderr)
+        sys.exit(EXIT_FAILURE)
     if failed:
         print("FAIL: " + "; ".join(failed), file=sys.stderr)
         sys.exit(EXIT_FAILURE)
