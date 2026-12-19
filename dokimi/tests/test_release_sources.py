@@ -203,6 +203,28 @@ def test_html_quickstart_blocks_are_the_visible_pre_elements(body, expected):
     assert caught.value.status == "FAIL"
 
 
+@pytest.mark.parametrize("tag", ["textarea", "title"])
+def test_a_pre_tag_reported_inside_a_textarea_or_title_is_no_block(tag):
+    # Python releases before the RCDATA fix of html.parser report the tags of a textarea or title as start tags: feed those events.
+    page = release_blocks._Pre()
+    page.handle_starttag(tag, [])
+    page.handle_starttag("pre", [])
+    page.handle_data("false")
+    page.handle_endtag("pre")
+    page.handle_endtag(tag)
+    for text in ("true", "true"):
+        page.handle_starttag("pre", [])
+        page.handle_data(text)
+        page.handle_endtag("pre")
+    assert page.blocks == ["true", "true"]
+
+
+@pytest.mark.parametrize("tag", ["textarea", "title"])
+def test_html_quickstart_numbers_the_pre_elements_a_browser_shows(tag):
+    page = _page(f"<{tag}><pre>false</pre></{tag}><pre>true</pre><pre>a</pre>")
+    assert [release_blocks.quickstart_block("page.html", page, n) for n in (1, 2)] == ["true", "a"]
+
+
 @pytest.mark.parametrize("newline", ["\r\n", "\r"])
 def test_html_quickstart_blocks_end_their_lines_with_a_line_feed(newline):
     page = _page(f"<pre>true{newline}</pre><pre>a{newline}b</pre>")

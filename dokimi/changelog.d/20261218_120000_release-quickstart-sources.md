@@ -6,7 +6,7 @@ SPDX-License-Identifier: Apache-2.0
 ### Added
 
 - **A `release check` quickstart block can be Python** — `"language": "python"` on the `install` or `run` block of a `release_check_spec.v1` writes the block to a file in the check's workspace and runs `python <file>` in the same shell session, with the fresh environment's interpreter. Without it a block is a shell block, as before (#1996).
-- **A rendered HTML page is read by its `<pre>` blocks** — block N of an HTML quickstart source is the Nth visible `<pre>`: tags dropped, character references decoded, line numbers (`linenos`, `lineno`, `linenodiv`) left out, and hidden, `script`, `style`, `template` and `noscript` content not counted (#1996).
+- **A rendered HTML page is read by its `<pre>` blocks** — block N of an HTML quickstart source is the Nth visible `<pre>`: tags dropped, character references decoded, line numbers (`linenos`, `lineno`, `linenodiv`) left out, and hidden, `script`, `style`, `template` and `noscript` content not counted, and a `<pre>` written inside a `textarea` or `title` (text in a browser) no block (#1996).
 
 ### Fixed
 

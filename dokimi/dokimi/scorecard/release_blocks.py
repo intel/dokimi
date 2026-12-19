@@ -19,6 +19,7 @@ _SUFFIXES = (
     ((".ipynb",), "a Jupyter notebook"),
 )
 _HIDING = {"template", "noscript", "script", "style"}  # html.parser reads script and style as text: no <pre> start tag comes from them, but a <pre> holds their text.
+_RCDATA = {"textarea", "title"}  # A browser reads their content as text; older html.parser releases report a tag in it.
 _NUMBERS = {"linenos", "linenodiv"}
 _INLINE_NUMBERS = {"linenos", "lineno"}
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
@@ -70,7 +71,7 @@ class _Pre(HTMLParser):
         classes = set(" ".join(value or "" for name, value in attrs if name == "class").split())
         if self.open is None:
             self._end_omitted(tag)
-        if tag in _HIDING or any(name == "hidden" for name, _ in attrs):
+        if tag in _HIDING or (tag in _RCDATA and self.open is None) or any(name == "hidden" for name, _ in attrs):
             kind = "hide"
         elif self.open is not None:
             kind = "lineno" if classes & _INLINE_NUMBERS else ""
