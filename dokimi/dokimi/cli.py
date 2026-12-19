@@ -112,6 +112,13 @@ class _RoutedParser(argparse.ArgumentParser):
         listed = {action.dest: action for action in sub._choices_actions} if sub else {}
         fmt = self._get_formatter()
         fmt.add_usage(self.usage, self._actions, self._mutually_exclusive_groups)
+        fmt.start_section("Common tasks")
+        fmt.add_text(
+            "Compare Claude Code traces (local, no model call):\n"
+            f"  {context.TRACE_COMPARE_EXAMPLE}\n"
+            "  Details: dokimi context trace --help"
+        )
+        fmt.end_section()
         # A parser root missing from cli_routes.ROOTS is left out of this list;
         # test_route_table_matches_the_parser_leaves_and_roots fails on it.
         for section in cli_routes.SECTIONS:
@@ -296,7 +303,7 @@ class _LeafParser(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     """Build CLI argument parser."""
 
-    p = _RoutedParser(prog="dokimi")
+    p = _RoutedParser(prog="dokimi", formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True, parser_class=_LeafParser)
 
@@ -325,7 +332,7 @@ def build_parser() -> argparse.ArgumentParser:
     repo.register(sub, positive_int, eval_sub)  # repo; eval check
     tools.register(sub, positive_int)           # tools (tool-choice probes)
     memory.register(sub, positive_int)          # memory: lint, brief, diff (#728)
-    context.register(sub, positive_int)         # trace: inspect, consistency, prefilter (#94 M2)
+    context.register(sub, positive_int)         # context trace; trace inspect, consistency, prefilter
     runs.register(sub, positive_int)            # runs (the artifacts under the runs root)
     delivery.register(sub)
     backends.register(sub, positive_int)        # backends (CLI providers)

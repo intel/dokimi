@@ -74,6 +74,7 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "task_inspect.v1": ({}, "tests/fixtures/task_formats", None, None),
     "cli_routes.v1": ({}, None, None, None),
     "report_summary.v1": ({}, None, None, None),
+    "context_trace_summary.v1": ({}, None, None, None),
     "repo_ledger.v1": ({}, None, None, None),
     "headroom.v1": ({}, None, None, None),
     "arms_reps.v1": ({}, "onetbb", None, None),

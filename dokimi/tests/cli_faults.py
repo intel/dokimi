@@ -205,6 +205,7 @@ GOOD_CONTENT: dict[tuple[str, str], str | bytes] = {
     ("eval questions generate", "--personas"): '{"personas":[]}',
     ("memory diff", "--protect"): "[]",
     ("trace inspect", "traces"): '{"type":"system","subtype":"init","model":"m","tools":["Read"]}\n',
+    ("context trace", "traces"): '{"type":"system","subtype":"init","model":"m","tools":["Read"]}\n',
     ("trace prefilter", "sessions"): '{"type":"user","message":{"role":"user","content":"Task"}}\n',
     ("report eval", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
     ("report generate", "--eval"): '{"evaluations": [{"question_id": "q1"}]}',
@@ -440,6 +441,7 @@ ALLOWLIST_DIGEST = "1665ba68fa61"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {
+    "context trace": frozenset({1}),
     "repo run": frozenset({1, 2}),
     "eval check": frozenset({1, 2}),
 }
