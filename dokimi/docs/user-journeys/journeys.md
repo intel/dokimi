@@ -111,8 +111,11 @@ use; the budget.
 5. Change the skill (`python cli.py content shorten` proposes cuts with the
    protected parts pinned).
 6. Re-measure the edited skill against the same probes, and on the tasks it is
-   meant to help with, against the unedited one.
-7. Keep the change, revise it, or reject it, with the numbers.
+   meant to help with, against the unedited one: both skills in one run
+   (`python cli.py agent run --arms base,assets --compare edited=original`).
+7. Join the novelty result to that task effect in one report
+   (`python cli.py content novelty join`), then keep the change, revise it, or
+   reject it, with the numbers.
 
 **Branches.**
 
@@ -137,10 +140,10 @@ are not quoted.
 
 **Today.** Steps 1–6 for novelty are available and walked through in
 [the novelty walkthrough](../skill-novelty-walkthrough.md). Task-level
-re-measurement of a skill exists through arms (`python cli.py arms run`) and
-executable tasks (`python cli.py tasks run`). Joining the novelty diagnosis to
-the task-level effect in one report, and a recorded keep/reject decision, are
-**proposed**.
+re-measurement of an edited skill against its original is one step on
+executable tasks (`python cli.py agent run --compare`), with the paired effect
+and its interval. `python cli.py content novelty join` puts the novelty result
+beside that effect in one report. A recorded keep/reject decision is **proposed**.
 
 **Connections.** Uses J7 for tasks and J14 for single steps; feeds J12 (protect
 the improvement) and J13 (reassess later).
@@ -160,11 +163,11 @@ records it as a gap.
 - **AC-J02-001** A re-measurement of an edited skill probes the edited entry point with the inventory of the original, so before and after are answered on the same probes.
 - **AC-J02-002** Probing an inventory extracted from a different version of the skill is refused, not silently scored.
 - **AC-J02-003** A change that shows no improvement is reported as a measured result with its numbers, and the journey ends successfully. *Manual.*
-- **AC-J02-004** A novelty result alone is never reported as an improvement in task outcomes. *Manual until a task-level join exists.*
+- **AC-J02-004** A novelty result alone is never reported as an improvement in task outcomes.
 
 #### UC-J02-002 Re-measure the edit on the skill's tasks
 
-- **AC-J02-005** The edited and the original skill run on the same task set, model and repetitions, and the report gives the effect with its uncertainty. *Proposed as one step; today two separate runs.*
+- **AC-J02-005** The edited and the original skill run on the same task set, model and repetitions, and the report gives the effect with its uncertainty.
 
 #### UC-J02-003 Improve a skill automatically
 

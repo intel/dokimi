@@ -1,0 +1,63 @@
+{
+  "schema_version": "novelty_task_join.v1",
+  "run_id": "demo",
+  "dokimi_version": "0.1.0",
+  "generated_at": "2026-12-19T00:00:00+00:00",
+  "scoring": "lenient",
+  "novelty": {
+    "ref": "skill:/skills/fit-edited",
+    "ref_digest": null,
+    "model": "answerer-m",
+    "judge_model": "judge-m",
+    "run_id": null,
+    "added": 1.0,
+    "ci95_added": null,
+    "n_paired": 4
+  },
+  "reference_novelty": null,
+  "task": {
+    "agent_run": "agent-run-1",
+    "treated": "edited",
+    "reference": "original",
+    "routes": [
+      {
+        "agent": "claude-code",
+        "model": "m",
+        "tasks": 3,
+        "paired_tasks": 3,
+        "paired_sessions": 6,
+        "planned_sessions": 6,
+        "coverage": 1.0,
+        "reference_credit": 0.5,
+        "treated_credit": 0.5,
+        "effect": 0.0,
+        "ci95": [
+          -0.9937,
+          0.9937
+        ],
+        "interval": "student_t",
+        "outcome": "no_change",
+        "per_task": [
+          {
+            "task": "a",
+            "pairs": 2,
+            "effect": 0.4
+          },
+          {
+            "task": "b",
+            "pairs": 2,
+            "effect": -0.4
+          },
+          {
+            "task": "c",
+            "pairs": 2,
+            "effect": 0.0
+          }
+        ]
+      }
+    ]
+  },
+  "task_outcome": "no_change",
+  "improved_in_task_outcomes": false,
+  "conclusion": "No improvement in task outcomes is shown for edited over original: the 95% interval of the task effect includes 0. Novelty measures what the skill adds to the model's answers, not a task effect."
+}

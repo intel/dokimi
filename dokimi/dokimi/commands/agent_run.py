@@ -73,6 +73,8 @@ def _print_summary(payload: dict[str, Any], helper_status: str | None, stopped: 
         print(f"{row['agent']}={row['model']} ({row['arm']}) Usage {score}, scored {row['coverage']:.0%}")
     if helper_status:
         print(f"Helper effect {helper_status}")
+    for row in payload.get("variants", []):
+        print(_variant_line(row))
     if stopped is not None:
         print(f"Stopped: {stopped['message']} ({stopped['sessions_done']} of {stopped['sessions_planned']} "
               "sessions finished; usage and helper effect are not scored)", file=sys.stderr)
@@ -80,6 +82,16 @@ def _print_summary(payload: dict[str, Any], helper_status: str | None, stopped: 
         print(f"Spend unknown: {unmetered}", file=sys.stderr)
     if path:
         print(f"Evidence written to {path}")
+
+
+def _variant_line(row: dict[str, Any]) -> str:
+    """One comparison of an edited helper with its original: the paired effect on rubric credit and its interval."""
+    name = f"{row['treated']} vs {row['reference']}, {row['agent']}={row['model']}"
+    scored = f"{row['paired_tasks']} tasks, {row['paired_sessions']} of {row['planned_sessions']} sessions paired"
+    if row["effect"] is None:
+        return f"{name}: no paired cell scored ({scored}), inconclusive"
+    ci = "no interval" if row["ci95"] is None else f"95% CI [{row['ci95'][0]:+.3f}, {row['ci95'][1]:+.3f}]"
+    return f"{name}: credit effect {row['effect']:+.3f}, {ci} ({scored}), {row['outcome']}"
 
 
 def _load_tasks(path: Path) -> list[TaskSpec]:
@@ -109,9 +121,11 @@ def _run(args: argparse.Namespace) -> None:
     route = Route(args.route, args.endpoint, args.key_env)
     if args.helper and args.arms != "base,assets":
         raise InputError("--helper needs --arms base,assets")
+    if args.compare and args.arms != "base,assets":
+        raise InputError("--compare needs --arms base,assets and a --helper for each name")
     helpers = tuple(Helper(name, Path(directory).resolve()) for name, directory in (args.helper or []))
     run = Run(tasks, agents, route, args.mode, args.reps, args.out_dir.resolve(),
-              helpers=helpers if args.arms == "base,assets" else None)
+              helpers=helpers if args.arms == "base,assets" else None, compare=tuple(args.compare or ()))
     run = _capped(args, run)
     if run is None:
         return
@@ -178,11 +192,15 @@ def _dry_run(args: argparse.Namespace, run: Any) -> None:
     controls = {"mode": "host" if run.mode == "host" else "docker", "tasks": names}
     data = {"dry_run": True, "sessions": len(cells), "tasks": names, "agents": agents, "repeats": run.repeats,
             "arms": arms, "controls": controls}
+    if run.compare:
+        data["compare"] = [f"{a}={b}" for a, b in run.compare]
     if args.json:
         cli_output.emit_estimate("agent run", data, cap_usd=args.max_usd)
         return
     print(f"Planned sessions: {len(cells)} = {len(names)} tasks x {len(agents)} agents x {run.repeats} repeats "
           f"x {len(arms)} arms ({', '.join(arms)}).")
+    if run.compare:
+        print(f"Compared on the same cells: {', '.join(f'{a} vs {b}' for a, b in run.compare)}.")
     print(f"Controls checked first ({controls['mode']}): {', '.join(names)}. A dry run starts no session and "
           "writes nothing.")
 
@@ -227,13 +245,21 @@ def _helper(value: str) -> tuple[str, str]:
     return name, directory
 
 
+def _compare(value: str) -> tuple[str, str]:
+    treated, sep, reference = value.partition("=")
+    if not sep or not treated or not reference:
+        raise argparse.ArgumentTypeError("expected EDITED=ORIGINAL, two --helper names")
+    return treated, reference
+
+
 def register(sub, positive_int) -> None:
     root = sub.add_parser("agent", help="Measure how coding agents use a product")
     leaves = root.add_subparsers(dest="agent_cmd", required=True)
     run = leaves.add_parser("run", help="Run and independently check coding-agent sessions",
                             description="[paid] Exit 0 when controls, sessions and any helper gate pass, "
                             "1 on a checker, control or helper failure, 2 for invalid input, "
-                            "and 3 when evidence is inconclusive and no checker failed.")
+                            "and 3 when evidence is inconclusive and no checker failed. A --compare "
+                            "outcome is reported and sets no exit code.")
     cli_flags.add(run, "inputs", "--tasks", required=True, type=Path, help="External directory of executable tasks")
     cli_flags.add(run, "coding_agent", "--agent", action="append", type=_agent, required=True,
                   help="Agent and route model. Repeat for multiple pairs. Built-ins: claude-code, codex")
@@ -244,6 +270,10 @@ def register(sub, positive_int) -> None:
                      help="Compare baseline Usage with each shipping helper")
     cli_flags.add(run, "usage_evidence", "--helper", action="append", type=_helper, metavar="NAME=DIR",
                   help="Shipping helper overlay for host mode. Repeat for multiple helpers.")
+    cli_flags.add(run, "usage_evidence", "--compare", action="append", type=_compare, metavar="EDITED=ORIGINAL",
+                  help="Also report the paired effect of one --helper against another on the same tasks, agents "
+                       "and repeats, with its 95%% interval: an edited skill against its original. Repeatable. "
+                       "Reported only; it does not change the exit code")
     cli_flags.add(run, "coding_agent", "--route", choices=("litellm", "bedrock"), default="litellm",
                   help="Model route for host mode")
     cli_flags.add(run, "coding_agent", "--endpoint", help="Model API base URL for host mode")

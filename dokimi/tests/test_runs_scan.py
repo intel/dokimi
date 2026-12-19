@@ -42,6 +42,7 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "novelty_atoms.v1": ({}, "skill:/tmp/run/accel-tuning/SKILL.md", "answerer-m", None),
     "delivery.v1": ({}, "linux-cpu", None, "2026-11-23T12:00:00Z"),
     "novelty_retest.v1": ({}, "skill:/s/one", None, None),
+    "novelty_task_join.v1": ({}, "skill:/skills/fit-edited", "m", "2026-12-19T00:00:00+00:00"),
     "routing.v1": ({}, "skill:/s/perf", "selector-m", None),
     "skill_sensitivity.v1": ({}, "skill:/s/perf", "selector-m", None),
     "task_runs.v1": ({}, None, "haiku", "2026-01-01T00:00:00Z"),

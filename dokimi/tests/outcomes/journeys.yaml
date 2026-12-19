@@ -463,13 +463,29 @@ criteria:
         invokes: ["content novelty atoms --out"]
         stubs: [every model client (scripted transport)]
   AC-J02-004:
-    delivery: partial
-    enforce: false
+    delivery: available
+    enforce: true
+    capability: novelty
+    surfaces: ["content novelty join --novelty --agent-run"]
     refs: [docs/skill-novelty-walkthrough.md#what-this-path-does-not-tell-you]
-    gaps: ["stated in the docs; no report joins novelty to a task-level effect"]
+    evidence:
+      - id: cjm-novelty-task-join
+        kind: cli_scenario
+        invokes: ["content novelty join --novelty --agent-run"]
+        stubs: []
+    scope: the join reads saved novelty and agent-run files; neither run is made here
   AC-J02-005:
-    delivery: proposed
-    gaps: ["before/after task runs exist separately (arms run, tasks run) but are not one step"]
+    delivery: available
+    enforce: true
+    capability: arms
+    surfaces: ["agent run --helper --compare"]
+    refs: ["docs/coding-harnesses.md#compare-an-edited-skill-with-its-original"]
+    evidence:
+      - id: cjm-variant-compare
+        kind: cli_scenario
+        invokes: ["agent run --helper --compare"]
+        stubs: [each session (scored from a table, no agent or checker runs), checker controls]
+    scope: host mode only, as for --helper; the sessions are stubbed, so this shows the pairing and the interval, not an agent's result
 
   # ---------------------------------------------------------------- J15
   AC-J02-006:

@@ -369,6 +369,17 @@ GOOD_CONTENT.update({
     ("visibility usage", "--instruction-addon"): "Save the clustering output.\n",
 })
 
+# `content novelty join` reads an agent run made with `--compare`: the fixture with the join fixture's comparison.
+_JOINED = json.loads(_artifact("novelty_task_join.v1.json"))
+_COMPARED_RUN = json.dumps({**json.loads(_artifact("agent_run.v1.json")), "variants": [
+    {"treated": _JOINED["task"]["treated"], "reference": _JOINED["task"]["reference"], **row}
+    for row in _JOINED["task"]["routes"]]})
+GOOD_CONTENT.update({
+    ("content novelty join", "--novelty"): _NOVELTY,
+    ("content novelty join", "--reference-novelty"): _NOVELTY,
+    ("content novelty join", "--agent-run"): _COMPARED_RUN,
+})
+
 # Files a good directory of a reader must hold to be accepted: (command, option) -> {file name: text}.
 GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
     ("memory budget", "snapshot"): {"MEMORY.md": "# Memory\n"},

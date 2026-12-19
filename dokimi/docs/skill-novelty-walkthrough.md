@@ -242,6 +242,27 @@ and two `analyze` cells compare only when those blocks match.
 - Whether the artifact helps on real work. `added` is knowledge delivery; ranking 13
   artifacts inside one model against the measured task delta gave **−0.446**, with
   per-model correlations disagreeing in sign. Use
-  [evaluating-treatments.md](evaluating-treatments.md) for the outcome question.
+  [evaluating-treatments.md](evaluating-treatments.md) for the outcome question,
+  or measure the edit on the skill's tasks and join the two results (below).
 - Anything comparable across artifacts. Every number here is a property of one
   `(artifact, model)` pair at one probe budget.
+
+## Join the novelty result to the task effect
+
+Run the original and the edited skill on the skill's executable tasks in one
+`agent run`, as in
+[Compare an edited skill with its original](coding-harnesses.md#compare-an-edited-skill-with-its-original).
+Then put the edited skill's `novelty.json` beside that run's effect. No model is called:
+
+```bash
+python cli.py content novelty join --novelty <after>/novelty.json \
+  --reference-novelty <before>/novelty.json --agent-run <run>/agent-run.json \
+  --compare edited=original --out-dir <join>
+```
+
+`join.md` and `join.json` lead with the conclusion. It reads only the task effect:
+`improved_in_task_outcomes` is true only when every agent route `improved`, with its 95%
+interval above 0. The novelty rows sit below it as a diagnostic. A higher `added` share with a task
+interval that includes 0 is reported as no improvement in task outcomes. The command
+exits 0 whatever the effect and 2 for an input it cannot use: a missing, empty, partial
+or invalid file, or a run with no `--compare`.
