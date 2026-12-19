@@ -571,6 +571,27 @@ def test_a_module_getattr_in_the_module_scope_leaves_the_scope_open(tmp_path, ca
     assert (code, [(c["claim"], c["status"]) for c in claims]) == (0, [("pkg.core.Widget", "ok")])
 
 
+@pytest.mark.parametrize("module", [
+    '"""Example:\nfrom external import *\n"""\n',
+    "# from external import *\n",
+    "def show():\n    return 'from external import *'\n",
+], ids=["docstring", "comment", "string-in-function"])
+def test_an_import_example_that_is_no_statement_leaves_the_scope_closed(tmp_path, capsys, module):
+    files = {**VENDORED, "pkg/__init__.py": "", "pkg/core.py": module}
+    code, claims = _scan(tmp_path, capsys, files, "- `pkg.core.Widget` is the class.\n", "--fail-on", "fail")
+    assert (code, _why(claims)) == (1, [("pkg.core.Widget", "fail", f"`Widget` {NOT_FOUND} of pkg/core.py; it is in vendor/old_widget.py")])
+
+
+@pytest.mark.parametrize("module", [
+    "\ufeffdef __getattr__(name):\n    return name\n",
+    "\ufefffrom external import *\n",
+], ids=["getattr", "star-import"])
+def test_a_module_with_a_byte_order_mark_leaves_the_scope_open_as_one_without(tmp_path, capsys, module):
+    files = {**VENDORED, "pkg/__init__.py": "", "pkg/core.py": module}
+    code, claims = _scan(tmp_path, capsys, files, "- `pkg.core.Widget` is the class.\n", "--fail-on", "fail")
+    assert (code, [(c["claim"], c["status"]) for c in claims]) == (0, [("pkg.core.Widget", "ok")])
+
+
 def test_a_scan_report_that_alone_spells_the_corrected_name_does_not_corroborate_a_typo(tmp_path, capsys):
     """A `repo_readiness` report outside `.dokimi/` is no evidence of a name, as it is none of an identifier."""
     report = '{"schema_version": "repo_readiness.v1", "claims": [{"claim": "numpy.fft"}]}\n'

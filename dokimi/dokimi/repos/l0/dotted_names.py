@@ -218,33 +218,38 @@ def _scope(scan: Scan, where: str, pkg: str | None) -> tuple[bool, list[str]]:
 def _open(scan: Scan, pkg: str | None, files: list[str]) -> bool:
     """Whether a file of ``files`` has a module ``__getattr__`` or an ``import *`` from a module that is not a file of the package ``pkg`` (none is, for a module)."""
     for f in files:
-        text = scan.text(f)
-        if _module_getattr(scan, f, text) or any(not _held(scan, pkg, f, dots, mod) for dots, mod in _STAR_IMPORT.findall(text)):
+        getattr_, stars = _module_hooks(scan, f)
+        if getattr_ or any(not _held(scan, pkg, f, dots, mod) for dots, mod in stars):
             return True
     return False
 
 
-def _module_getattr(scan: Scan, path: str, text: str) -> bool:
-    """Whether the module ``path`` defines ``__getattr__`` in its own scope (at the top level or under an ``if`` or ``try``), not in a class or a function: a method hook gives no attribute of the module; read once per scan."""
-    cache: dict[str, bool] = scan.cached("module_getattr", dict)
+def _module_hooks(scan: Scan, path: str) -> tuple[bool, list[tuple[str, str]]]:
+    """``(getattr_, stars)`` of the module ``path``: whether it defines ``__getattr__`` in its own scope (at the top level or under an ``if`` or ``try``), not in a class or a function (a method hook gives no attribute of the module), and the ``(dots, module)`` of each ``from <dots><module> import *`` statement; read once per scan."""
+    cache: dict[str, tuple[bool, list[tuple[str, str]]]] = scan.cached("module_hooks", dict)
     if path not in cache:
-        cache[path] = _defines_getattr(text)
+        cache[path] = _read_hooks(scan.text(path))
     return cache[path]
 
 
-def _defines_getattr(text: str) -> bool:
+def _read_hooks(text: str) -> tuple[bool, list[tuple[str, str]]]:
+    """Read the hooks of a module's text: from its syntax tree, and from its lines when ``ast`` cannot read it (Cython); a docstring or comment that shows an import is no statement."""
+    text = text.removeprefix("\ufeff")
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return _MODULE_GETATTR.search(text) is not None
+        return _MODULE_GETATTR.search(text) is not None, _STAR_IMPORT.findall(text)
+    getattr_, stars = False, []
     todo: list[ast.AST] = list(tree.body)
     while todo:
         node = todo.pop()
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "__getattr__":
-            return True
+            getattr_ = True
+        if isinstance(node, ast.ImportFrom) and any(a.name == "*" for a in node.names):
+            stars.append(("." * node.level, node.module or ""))
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             todo.extend(c for c in ast.iter_child_nodes(node) if isinstance(c, (ast.stmt, ast.excepthandler, ast.match_case)))
-    return False
+    return getattr_, stars
 
 
 def _held(scan: Scan, pkg: str | None, file: str, dots: str, mod: str) -> bool:
