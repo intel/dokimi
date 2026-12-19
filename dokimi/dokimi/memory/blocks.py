@@ -6,10 +6,27 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
+from html import unescape
 
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
+_ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
+_MD_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
+_WIKILINK = re.compile(r"\[\[([^\]\n]+)\]\]")
 _LIST_ITEM = re.compile(r" *(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)")
 _BLOCK_START = re.compile(r" {0,3}(?:#{1,6}(?:[ \t]|$)|>)")
+
+
+def decode_link_destination(raw: str) -> str:
+    """Decode Markdown escapes and entities in a link destination."""
+    return _ENTITY.sub(lambda m: unescape(m.group()), _MD_ESCAPE.sub(r"\1", raw.strip("<>")))
+
+
+def wikilink_targets(lines: Iterable[str]) -> list[tuple[int, str]]:
+    """Return each wikilink's one-based line and target, without its anchor or label."""
+    return [(n, re.split(r"[|#]", m.group(1), maxsplit=1)[0].strip())
+            for n, line in enumerate(lines, 1)
+            for m in _WIKILINK.finditer(line)]
 
 
 def fence_opener(line: str) -> str:

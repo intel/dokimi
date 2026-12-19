@@ -133,6 +133,7 @@ FIELDS: dict[str, KindFields] = {
     "dashboard": KindFields(subject=("products[].product",), model=("products[].judge_model",),
                             time=("generated_at",), counts=("products",)),
     "baseline_manifest": KindFields(subject=("baselines[].product",), counts=("baselines",)),
+    "memory_event": KindFields(counts=("scope", "fallback_reasons")),
     "memory_probe": KindFields(model=("model",), counts=("trials",)),
     "memory_snapshot": KindFields(),
     "memory_dream": KindFields(model=("model",), counts=("operations",)),

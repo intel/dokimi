@@ -9,6 +9,7 @@ import contextlib
 import errno
 import os
 import sys
+import tempfile
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -122,27 +123,87 @@ def write_report_text(path: Path, text: str) -> None:
     write_bytes_in_place_or_atomic(path, text_file_bytes(text))
 
 
-def check_artifact_output(path: str, *, replace_read_only: bool = True) -> None:
+@contextlib.contextmanager
+def _directories_made(directory: Path, *, keep: bool = False):
+    """Make the missing directories of ``directory`` for a probe and remove them on the way out, so a check leaves nothing behind.
+
+    With ``keep`` the ones made stay once the probe passes; one that fails still removes them."""
+    made: list[Path] = []
+    try:
+        for step in reversed([directory, *directory.parents]):
+            if not step.is_dir():  # a file or a dangling link there: mkdir refuses it, as mkdir(exist_ok=True) did
+                step.mkdir()
+                made.append(step)
+        yield
+    except BaseException:
+        keep = False
+        raise
+    finally:
+        for step in reversed([] if keep else made):
+            with contextlib.suppress(OSError):
+                step.rmdir()
+
+
+def probe_output_dir(path: str | Path) -> None:
+    """Raise ``OSError`` when ``path`` cannot be made or written as a directory.
+
+    The probe makes the missing directories and a temp file, then removes them: a refusal, and a pass, leave nothing behind."""
+    directory = Path(path)
+    with _directories_made(directory), tempfile.TemporaryFile(dir=directory):
+        pass
+
+
+def check_output_dir(path: str | Path, label: str = "") -> None:
+    """Raise ``InputError("cannot write ...")`` (exit 2, docs/quickstart.md "Exit codes") when ``path`` cannot be made or written as a directory.
+
+    :func:`probe_output_dir` makes nothing that stays. ``label`` (``--out-dir``) is named before the path in the message."""
+    try:
+        probe_output_dir(path)
+    except OSError as exc:
+        raise InputError(f"cannot write {label + ' ' if label else ''}{path}: {exc}") from exc
+
+
+def check_optional_output(path: str | None) -> None:
+    """:func:`check_artifact_output` of an ``--out`` that may be left out, that makes nothing: the check of a paid leaf before its first call."""
+    if path:
+        check_artifact_output(path, keep_parents=False)
+
+
+def check_artifact_output(path: str, *, replace_read_only: bool = True, label: str = "", keep_parents: bool = True,
+                          atomic_only: bool = False) -> None:
     """Exit 2 before any probe call when a save to ``path`` would fail, probed with a temp file that is removed.
 
-    ``replace_read_only=False`` is for a save that writes the file in place: a read-only file is then refused."""
+    The missing directories of ``path`` are made and, by default, left: a caller that writes a checkpoint beside the output relies on them.
+    ``keep_parents=False`` removes them again, so a command that refuses something else afterwards leaves nothing behind.
+    ``replace_read_only=False`` is for a save that writes the file in place: a read-only file is then refused.
+    ``atomic_only=True`` is for a save by :func:`dokimi.atomic_write.write_text_atomic`, which always makes a temp sibling and never writes in place: the directory must take that file even when ``path`` is a writable file in it.
+    ``label`` (``--summary-out``) is named before the path in the message."""
+    from dokimi import atomic_write
     from dokimi.artifacts import _write_target
     from dokimi.atomic_write import publishes_by_rename, tmp_sibling
 
     target = Path(path)
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        resolved = _write_target(target)
-        if resolved.is_dir():
-            raise IsADirectoryError(errno.EISDIR, "Is a directory", path)
-        if not publishes_by_rename(resolved, replace_read_only=replace_read_only):
-            # The save writes this file in place, as it writes a file in a read-only directory: the file must take a write.
-            if not os.access(resolved, os.W_OK):
-                raise PermissionError(errno.EACCES, "Permission denied", path)
-            return
-        tmp = tmp_sibling(resolved)  # the save's tmp name
-        with tmp.open("xb"):
-            pass
-        tmp.unlink()
+        with _directories_made(target.parent, keep=keep_parents):
+            resolved = _write_target(target)
+            if resolved.is_dir():
+                raise IsADirectoryError(errno.EISDIR, "Is a directory", path)
+            if atomic_only and not atomic_write._RENAME_REPLACES_READ_ONLY and target.is_file() and not target.is_symlink() and not os.access(target, os.W_OK):
+                raise PermissionError(errno.EACCES, "Permission denied", path)  # Windows os.replace refuses a read-only destination
+            if not atomic_only and not publishes_by_rename(resolved, replace_read_only=replace_read_only):
+                # The save writes this file in place, as it writes a file in a read-only directory: the file must take a write.
+                if not os.access(resolved, os.W_OK):
+                    raise PermissionError(errno.EACCES, "Permission denied", path)
+                return
+            tmp = tmp_sibling(target if atomic_only else resolved)  # the save's tmp name: write_text_atomic writes it beside a link, not its target
+            with tmp.open("xb"):
+                pass
+            tmp.unlink()
     except (OSError, ValueError) as exc:
-        raise InputError(f"cannot write {path}: {exc}") from exc
+        raise InputError(f"cannot write {label + ' ' if label else ''}{path}: {exc}") from exc
+
+
+def check_report_outputs(path: str) -> None:
+    """Exit 2 before the first judge call when the JSON at ``path`` or the Markdown beside it cannot be saved."""
+    check_artifact_output(path, keep_parents=False)
+    check_artifact_output(str(Path(path).with_suffix(".md")), replace_read_only=False, keep_parents=False)

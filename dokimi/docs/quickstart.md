@@ -115,6 +115,8 @@ LLM-validates them (threshold 60/100), and deduplicates via embeddings
 (similarity > 0.85). Expected output: ~30–50 unique questions in
 `questions/oneTBB.json`.
 
+A verdict needs enough questions: a `—` means the set was too small to give a verdict, and a `no` means the evidence did not clear 0.05, not that there is no effect; at 8 questions a `no` is weak evidence ([how many questions a verdict needs](benchmarking-and-comparison.md#how-many-questions-a-verdict-needs)).
+
 ### Step 3 — Generate context-arm and baseline answers
 
 ```bash

@@ -111,6 +111,7 @@ dokimi = [
   "repos/profiles/*.yaml",
   "repos/conformance_profiles/*.yaml",
   "repos/skill_fixtures.yaml",
+  "repos/skillspector_map.json",
   "repos/support/*.py",
   "harnesses/swebench_specs.json",
   "external/legacy_models.toml",

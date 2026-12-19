@@ -415,15 +415,15 @@ def test_preflight_missing_credential_wins_over_a_check_failure(monkeypatch, tmp
 
 @pytest.mark.outcome("pinned-questions-preflight")
 def test_preflight_input_error_wins_over_a_check_failure(monkeypatch, tmp_path, capsys):
-    # An input the run would refuse (here an unwritable output dir) makes the refusal a usage
-    # error (2), even when a check also failed.
+    # A refused input (here an unwritable output dir) is a usage error (2), and the doc source is not built then:
+    # its cache directory would be left behind (#2019), so its failed check is not listed beside the refusal.
     blocker = tmp_path / "file"
     blocker.write_text("not a directory", encoding="utf-8")
     with refusal() as exc:
         _preflight_with_doc_source(monkeypatch, tmp_path, "--out-dir", str(blocker / "out"))
     assert exc.code == 2
     err = capsys.readouterr().err
-    assert "output dir not writable" in err and "doc source check failed" in err
+    assert "output dir not writable" in err and "doc source check failed" not in err
 
 
 @pytest.mark.outcome("pinned-questions-preflight")

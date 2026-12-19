@@ -19,7 +19,8 @@ import shlex
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
-from dokimi.cli_flags import FLAG_JOINS, FLAG_MOVES, FlagJoin, FlagMove, retired_reason
+from dokimi.cli_flags import (FLAG_JOINS, FLAG_MOVES, RETIRED_VALIDATE_OPTIONS,
+                              RETIRED_VALIDATE_VALUE_OPTIONS, FlagJoin, FlagMove, retired_reason)
 from dokimi.llm import is_litellm_route
 from dokimi.llm_providers import ANSWER_PROVIDERS, PROVIDER_ALIASES
 
@@ -62,7 +63,7 @@ class Tombstone:
     old: tuple[str, ...]
     new: tuple[str, ...]
     flags: tuple[str, ...] = ()
-    # A rewrite replaces the printed argv, such as when a flag becomes positional.
+    # For a move that changes argv shape, rewrite the suffix after ``old`` as the full command.
     rewrite: Callable[[list[str]], list[str]] | None = field(default=None, compare=False)
 
 
@@ -213,7 +214,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("data", "import", "docling"), FREE),
     Leaf(("tools", "preference"), PAID),
     *(Leaf(("memory", n), PAID if n in ("dream", "recall") else FREE) for n in (
-        "budget", "ground", "probe", "usage", "lint", "brief", "diff", "ingest", "apply", "rollback", "dream", "recall"
+        "event", "budget", "ground", "probe", "usage", "lint", "brief", "diff", "ingest", "apply", "rollback", "dream", "recall"
     )),
     Leaf(("trace", "inspect"), FREE),
     Leaf(("trace", "consistency"), FREE),
@@ -232,10 +233,6 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("data", "schema", "show"), FREE),
 )
 
-_RETIRED_VALIDATE_OPTIONS: tuple[str, ...] = (
-    "--manifest", "--manifest-file", "--cache-dir", "--out", "--json", "--fail-on", "--help",
-)
-_RETIRED_VALIDATE_VALUE_OPTIONS: frozenset[str] = frozenset({"--manifest", "--manifest-file", "--cache-dir", "--out", "--fail-on"})
 
 
 def _retired_validate_option(tok: str) -> str | None:
@@ -244,9 +241,9 @@ def _retired_validate_option(tok: str) -> str | None:
     name = tok.split("=", 1)[0]
     if not name.startswith("--"):
         return None
-    if name in _RETIRED_VALIDATE_OPTIONS:
+    if name in RETIRED_VALIDATE_OPTIONS:
         return name
-    hits = [opt for opt in _RETIRED_VALIDATE_OPTIONS if opt.startswith(name)]
+    hits = [opt for opt in RETIRED_VALIDATE_OPTIONS if opt.startswith(name)]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -257,7 +254,7 @@ def _retired_validate_value(token: str) -> bool:
     if " " not in token or token.startswith("-h"):  # -h was the only short option
         return False
     name = token.partition("=")[0]
-    return not (name.startswith("--") and any(opt.startswith(name) for opt in _RETIRED_VALIDATE_OPTIONS))
+    return not (name.startswith("--") and any(opt.startswith(name) for opt in RETIRED_VALIDATE_OPTIONS))
 
 
 def _repo_validate_argv(rest: list[str]) -> list[str]:
@@ -280,7 +277,7 @@ def _repo_validate_argv(rest: list[str]) -> list[str]:
             continue
         _, eq, value = rest[i].partition("=")
         nxt = rest[i + 1] if i + 1 < len(rest) else None
-        if nxt is not None and opt in _RETIRED_VALIDATE_VALUE_OPTIONS and not eq and _retired_validate_value(nxt):
+        if nxt is not None and opt in RETIRED_VALIDATE_VALUE_OPTIONS and not eq and _retired_validate_value(nxt):
             args, i = [opt, nxt], i + 2  # argparse: an option is no value; `-` and -1 are
         else:
             args, i = [f"{opt}{eq}{value}"], i + 1
@@ -609,8 +606,7 @@ def _joined_model(provider: str, model: str, *, replacement: bool) -> str:
     if not provider or (replacement and slash and prefix in _MODEL_PROVIDERS):
         return model
     if provider == "openai" and slash and prefix not in _MODEL_PROVIDERS and is_litellm_route(prefix):
-        # The bare LiteLLM route keeps the OpenAI adapter. Adding openai/
-        # would force an OpenAI-compatible endpoint instead of the named route.
+        # Keep the named LiteLLM route. An openai/ prefix forces an OpenAI-compatible endpoint.
         return model
     return f"{provider}/{model}"
 
