@@ -78,6 +78,17 @@ class ContextTrace:
     def main_calls(self) -> list[dict[str, Any]]:
         return [c for c in self.calls if c["agent"] is None]
 
+    def compact(self) -> dict[str, Any]:
+        """A missing main-thread prompt makes the total unknown, even if a peak was observed."""
+        main = self.main_calls()
+        prompts = [c["prompt_tokens"] for c in main if c["prompt_tokens"] is not None]
+        complete = bool(main) and len(prompts) == len(main)
+        status = "ok" if complete else "partial" if prompts else "no_usage"
+        return {"status": "partial" if self.errors else status, "main_calls": len(main),
+                "subagent_calls": len(self.calls) - len(main), "compactions": len(self.compactions),
+                "peak_prompt_tokens": max(prompts, default=None),
+                "total_prompt_tokens": sum(prompts) if complete and not self.errors else None}
+
     def summary(self, window: int | None = None) -> dict[str, Any]:
         """The numbers a comparison reads; ``window`` (tokens) adds how full the peak got."""
         main = self.main_calls()

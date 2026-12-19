@@ -12,6 +12,9 @@ SPDX-License-Identifier: Apache-2.0
 
 # The runs root: `runs list`, `runs show`, `runs rm`, `runs gc`, `runs baseline`, `runs export`, `runs import` and `--eval RUN`
 
+For [tool studies](tool-study.md), `runs list` shows the variant and models.
+`runs show` counts all trial rows, including rows without a verdict.
+
 For resumable task journals, `runs list` reads the task names and model from the plan
 or saved cell identity. `runs show` counts the tasks and harnesses in a plan and
 the declared files in a submission.

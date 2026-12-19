@@ -271,6 +271,11 @@ _VISIBILITY_REQUESTS = "\n".join(
 # Appended after the table above, so that no line of it moves (#1976). A key given again here replaces the one above:
 # the `{}`-free file of `memory diff --protect` and `report generate --questions` differs from an empty list.
 GOOD_CONTENT.update({
+    ("tools inspect", "--mcp"): '{"tools":[]}',
+    ("tools optimize", "--baseline"): _artifact("tool_study.v1.json"),
+    ("tools optimize", "--candidate"): _artifact("tool_study.v1.json").replace('"stock"', '"candidate"'),
+    ("tools compare", "--baseline"): _artifact("tool_study.v1.json"),
+    ("tools compare", "--candidate"): _artifact("tool_study.v1.json").replace('"stock"', '"candidate"'),
     ("arms matrix-run", "--questions"): _QUESTIONS,
     ("arms matrix-run", "--matrix-cells"): _CELLS,
     ("arms run", "--questions"): _QUESTIONS,

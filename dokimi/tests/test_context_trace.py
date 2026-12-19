@@ -656,3 +656,31 @@ def test_a_synthetic_reply_without_usage_is_not_a_model_call():
         {"type": "assistant", "message": {"model": "<synthetic>", "content": []}},
     )
     assert [c["prompt_tokens"] for c in parse_trace(raw).calls] == [10]
+
+
+def test_compact_trace_keeps_paths_and_partial_evidence(tmp_path, capsys):
+    good, bad, partial, empty = (tmp_path / name for name in ("a b", "missing", "partial", "empty"))
+    good.write_text(RUN)
+    partial.write_text(_drop_usage(RUN, "m2"))
+    empty.write_text(_jsonl(INIT))
+    single = _run_cli(["trace", "inspect", str(good), "--summary", "--json"], capsys)
+    complete = json.loads(single.out)
+    assert complete["status"] == "complete" and complete["reason"] is None
+    paths = [str(p) for p in (good, bad, good, partial, empty)]
+    with pytest.raises(SystemExit, match="1"):
+        _run_cli(["trace", "inspect", *paths, "--summary", "--json"], capsys)
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["status"] == "partial"
+    rows = doc["data"]
+    assert [r["trace"] for r in rows] == paths
+    assert rows[0] == rows[2] == dict(trace=paths[0], status="ok", main_calls=5, subagent_calls=1,
+                                      peak_prompt_tokens=20815, total_prompt_tokens=85350, compactions=1)
+    assert [r["status"] for r in rows] == ["ok", "invalid", "ok", "partial", "no_usage"]
+    assert rows[3]["peak_prompt_tokens"] == 20815 and rows[3]["total_prompt_tokens"] is None
+    assert rows[1]["main_calls"] is None and rows[4]["main_calls"] == 0
+
+
+@pytest.mark.parametrize("flags", [[], ["--json", "--calls"], ["--json", "--window", "10"]])
+def test_summary_flag_contract(flags, capsys):
+    with pytest.raises(InputError, match="--summary requires"):
+        _run_cli(["trace", "inspect", "missing", "--summary", *flags], capsys)

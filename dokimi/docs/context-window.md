@@ -71,6 +71,14 @@ out; the others still print, the document has `status` `partial`, and the comman
 reads, the command refuses the input: exit 2, and with `--json` an `input` error document.
 A trace that reads with skipped lines (each named on stderr) is also `partial`, and the exit code stays 0.
 
+For a compact view run `python cli.py trace inspect run.jsonl --summary --json`.
+The summary keeps one row per path, including duplicates and invalid files.
+Peak and total prompt tokens include cache reads and writes on the main thread.
+Subagent calls are counted separately. A gap in main-thread usage or a parsing
+warning leaves the total null. The peak covers known calls only. Row status is
+`ok`, `invalid`, `partial` or `no_usage`. Any non-ok row gives exit 1 and a partial
+document. The summary requires JSON and rejects the calls and window options.
+
 ## Comparing context layers
 
 Several traces print as one table, so the layers of a context compare side by

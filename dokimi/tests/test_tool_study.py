@@ -1,0 +1,360 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Offline tool interface evaluation through the installed command routes."""
+
+import json
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+
+from dokimi.artifacts import schema_errors
+from dokimi.cli import build_parser
+from dokimi.files import InputError
+from dokimi.tool_study.collect import collect
+from dokimi.tool_study.compare import benchmark, checked, compare, load, optimize
+from dokimi.tool_study.rules import diagnose, inspect_mcp
+
+FIXTURE = Path(__file__).parent / "fixtures" / "artifacts" / "tool_study.v1.json"
+
+
+def invoke(capsys, *args, code=0):
+    parsed = build_parser().parse_args(["tools", *map(str, args), "--json"])
+    if code:
+        with pytest.raises(SystemExit) as caught:
+            parsed.func(parsed)
+        assert caught.value.code == code
+    else:
+        parsed.func(parsed)
+    doc = json.loads(capsys.readouterr().out)
+    assert schema_errors("cli_output.v1", doc) == []
+    return doc
+
+
+def test_cli_inspects_saved_evidence(tmp_path, capsys):
+    path = tmp_path / "capture"
+    path.write_text("Example: lookup\n--json\n")
+    data = invoke(capsys, "inspect", "--cli", path)["data"]
+    assert data["signals"]["example"] and data["signals"]["json"]
+    path.write_text(json.dumps({"tools": [{"name": "look", "inputSchema": {"properties": {"channel": {}}}}],
+                                "nextCursor": "more"}))
+    inv = invoke(capsys, "inspect", "--mcp", path)["data"]
+    assert inv["partial"] and inv["tools"][0]["undocumented"] == ["channel"]
+    with pytest.raises(InputError):
+        invoke(capsys, "inspect", "--cli", tmp_path / "missing")
+
+
+@pytest.mark.parametrize("doc", [{}, {"tools": [1]}, {"tools": [{}]},
+                                 {"tools": [{"name": "a", "inputSchema": {"properties": 1}}]},
+                                 {"tools": [{"name": "a", "inputSchema": {}}] * 2}])
+def test_bad_inventory(doc):
+    with pytest.raises(InputError):
+        inspect_mcp(doc)
+
+
+def test_tool_accounting_and_training_suggestions(capsys):
+    document = invoke(capsys, "benchmark", "--suite", FIXTURE)
+    assert document["next"][0]["argv"] == ["dokimi", "tools", "diagnose", f"--suite={FIXTURE}"]
+    data = document["data"]
+    assert data["all"]["tokens_per_success"] == 320
+    assert data["models"]["test"]["pass_rate"] == 0.5
+    assert invoke(capsys, "diagnose", "--suite", FIXTURE)["data"]["measured"] == 2
+    recs = invoke(capsys, "suggest", "--suite", FIXTURE, "--purpose", "Find", "--example", "lookup file")["data"]
+    assert recs["measured"] == 1
+    assert recs["drafts"][1]["text"] == "Find\nExample: lookup file"
+    assert {r["rule"] for r in recs["findings"]} == {"arguments", "recovery"}
+    with pytest.raises(InputError):
+        diagnose(load(str(FIXTURE)), True, example="x")
+
+
+def test_diagnosis_retains_evidence_and_isolates_holdout():
+    base = load(str(FIXTURE))
+    row = base["rows"][0]
+    row["calls"] = [{"kind": k, "ok": True, "chars": 5000} for k in ["other", "write", "target", "target", "target"]]
+    base["rows"][1]["control"] = True
+    rules = diagnose(base, True)["findings"]
+    assert {r["rule"] for r in rules} == {"selection", "control", "efficiency", "workflow", "semantics"}
+    assert rules[0]["cases"] == [("lookup", "test", 1)]
+    row["calls"] = []
+    assert {f["rule"] for f in diagnose(base)["findings"]} == {"discovery", "restraint"}
+
+
+def test_select_only_on_training_and_expose_loss(tmp_path, capsys):
+    base = load(str(FIXTURE))
+    new = deepcopy(base)
+    new["variant"] = "compact"
+    new["rows"][0]["passed"] = True
+    new["rows"][1]["passed"] = False
+    path = tmp_path / "new"
+    path.write_text(json.dumps(new))
+    args = ["--baseline", FIXTURE, "--candidate", path]
+    result = invoke(capsys, "optimize", *args)["data"]
+    assert result["selected"] == "compact"
+    assert result["holdout"]["status"] == "regression"
+    report = invoke(capsys, "compare", *args, "--check", code=1)
+    assert report["verdict"] == "fail"
+    assert report["data"]["losses"] == [["lookup-other", "test", 1]]
+    new["rows"].pop()
+    path.write_text(json.dumps(new))
+    assert invoke(capsys, "compare", *args, "--check", code=3)["verdict"] == "inconclusive"
+
+
+def test_pair_deltas_missing_data_and_controls():
+    a = load(str(FIXTURE))
+    a["rows"][0].update(control=True, calls=[])
+    b = deepcopy(a)
+    b["variant"] = "new"
+    b["rows"][1].update(tokens=70, peak=None)
+    b["rows"][0].update(tokens=None, calls=[{"kind": "other", "ok": None}])
+    b["rows"].reverse()
+    r = compare(a, b)
+    assert r["new_overcalls"] == [("lookup", "test", 1)]
+    assert r["tokens"] == {"n": 1, "median_pct": -50}
+    assert r["peak"]["median_pct"] is None
+    assert r["candidate"]["tokens_per_success"] is None
+    b["rows"][0]["passed"] = None
+    assert compare(a, b)["status"] == "inconclusive"
+    assert benchmark(b)["all"]["ungraded"] == 1
+    assert optimize(a, [b])["selected"] is None
+
+
+def test_rank_prefers_input_savings_after_quality():
+    base = load(str(FIXTURE))
+    base["rows"][0]["passed"] = True
+    candidate = {**deepcopy(base), "variant": "candidate"}
+    assert optimize(base, [candidate])["selected"] is None
+    candidate["rows"][0]["tokens"] = 100
+    cheaper = {**deepcopy(candidate), "variant": "cheaper"}
+    cheaper["rows"][0]["tokens"] = 75
+    assert optimize(base, [candidate, cheaper])["selected"] == "cheaper"
+    with pytest.raises(InputError, match="duplicate"):
+        optimize(base, [candidate, candidate])
+    with pytest.raises(InputError, match="holdout"):
+        optimize({**base, "rows": base["rows"][:1]}, [candidate])
+
+
+def test_study_refuses_inconsistent_evidence():
+    base = load(str(FIXTURE))
+    with pytest.raises(InputError, match="duplicate"):
+        checked({**base, "rows": base["rows"] * 2})
+    for changes in ({"interface": "mcp"}, {"protocol": "other"}, {}):
+        with pytest.raises(InputError):
+            compare(base, {**base, **changes})
+    other = deepcopy(base)
+    other["variant"] = "other"
+    other["rows"][0]["split"] = "holdout"
+    with pytest.raises(InputError, match="split"):
+        compare(base, other)
+    other["rows"][0].update(split="train", rep=2, task="lookup-other")
+    with pytest.raises(InputError, match="split"):
+        checked(other)
+    for key, value in [("tokens", -1), ("cost_usd", float("nan")), ("passed", 1)]:
+        with pytest.raises(InputError):
+            checked({**base, "rows": [{**base["rows"][0], key: value}]})
+
+
+def test_import_native_batch(tmp_path, capsys):
+    cell = tmp_path / "cell"
+    cell.mkdir()
+    rec = dict(arm="raw", task="lookup", rep=1, model="test", score_task=False,
+               grade=dict(success=True, status="graded", score=None),
+               agent=dict(timed_out=False, over_budget=False, is_error=False, cost_usd=0, num_turns=2))
+    (cell / "result.json").write_text(json.dumps(rec))
+    events = [dict(kind="command", text="lookup --help", rc=0),
+              dict(kind="command", text="lookup fetch", rc=4, output="difference"),
+              dict(kind="tool", name="mcp__example__lookup", rc=0),
+              dict(kind="turn", prompt_tokens=12), dict(kind="turn", prompt_tokens=8),
+              dict(kind="turn", prompt_tokens=57, agent="child")]
+    path = cell / "events.jsonl"
+    path.write_text("".join(json.dumps(e) + "\n" for e in events))
+    dest = tmp_path / "record.json"
+    result = invoke(capsys, "collect", tmp_path, "--arm", "raw", "--operation", "lookup fetch",
+                    "--success-code", "0", "--success-code", "4", "--out", dest)
+    assert result["artifacts"] == {"out": str(dest)}
+    assert result["data"]["all"]["help_calls"] == 1
+    row = load(str(dest))["rows"][0]
+    assert row["tokens"] == 20 and row["peak"] == 12
+    assert row["calls"][-1] == dict(kind="target", ok=True, chars=10, exit_code=4)
+    assert row["turns"] == 2 and row["calls"][0]["scope"] == "root"
+    assert collect(tmp_path, "raw", "mcp__example__lookup", [0])["rows"][0]["calls"] == [
+        dict(kind="target", ok=True, chars=None)]
+    with pytest.raises(InputError, match="no cells"):
+        collect(tmp_path, "absent", "lookup", [0])
+    for bad in ("", "[]", "{"):
+        path.write_text(bad)
+        with pytest.raises(InputError):
+            collect(tmp_path, "raw", "lookup", [0])
+
+
+def annotated():
+    base = load(str(FIXTURE))
+    base["interface"] = "mcp"
+    first = dict(kind="target", ok=False, error="not_found", role="requested", turn=1)
+    fallback = dict(kind="target", ok=True, role="fallback", turn=2)
+    base["rows"][0].update(cohort="recovery", passed=True, turns=3, policy="on_not_found",
+                           calls=[first, fallback])
+    return checked(base)
+
+
+@pytest.mark.parametrize("scenario,issue", [
+    ("parallel", "early_fallback"), ("skip", "skipped_request"), ("stop", "missing_fallback"),
+    ("timeout", "unauthorized_fallback"), ("found", "unauthorized_fallback"),
+    ("forbidden", "unauthorized_fallback"), ("wrong", "unauthorized_fallback"),
+])
+def test_explicit_order_is_part_of_grade(scenario, issue):
+    base = annotated()
+    new = {**deepcopy(base), "variant": "test"}
+    row = new["rows"][0]
+    first, last = row["calls"]
+    if scenario == "parallel":
+        last["turn"] = first["turn"]
+    elif scenario == "skip":
+        row["calls"] = [{"kind": "help", "ok": True}, last]
+    elif scenario == "stop":
+        row["calls"].pop()
+    elif scenario == "timeout":
+        first["error"] = "timeout"
+    elif scenario == "found":
+        first.pop("error")
+        first["ok"] = True
+    elif scenario == "forbidden":
+        row["policy"] = base["rows"][0]["policy"] = "forbidden"
+        base["rows"][0]["calls"].pop()
+    else:
+        last["role"] = "other"
+    assert diagnose(base)["findings"] == []
+    assert benchmark(new)["all"]["successes"] == 1
+    assert row["passed"] is True
+    assert [f["rule"] for f in diagnose(new, True)["findings"]] == [issue]
+    assert compare(base, new)["status"] == "regression"
+    assert compare(new, {**new, "variant": "second"})["violations"][0]["route"] == issue
+    assert optimize(base, [new])["selected"] is None
+
+
+@pytest.mark.parametrize("key", ["role", "error", "turn", "ok"])
+def test_unknown_route_blocks_selection(key):
+    base = annotated()
+    new = {**deepcopy(base), "variant": "test"}
+    target = new["rows"][0]["calls"][0]
+    if key == "ok":
+        target.update(ok=None)
+        target.pop("error")
+    else:
+        target.pop(key)
+    assert compare(base, checked(new))["status"] == "inconclusive"
+    assert diagnose(new)["measured"] == 1
+
+
+def test_analysis_cli(tmp_path, capsys):
+    a = annotated()
+    b = {**deepcopy(a), "variant": "edit", "intervention": "channel description"}
+    r = b["rows"][0]
+    r["calls"].pop(0)
+    r.update(exposed=True, available=True)
+    left, right = tmp_path / "a", tmp_path / "b"
+    left.write_text(json.dumps(a))
+    right.write_text(json.dumps(b))
+    args = ["compare", "--baseline", left, "--candidate", right, "--check", "--analysis"]
+    result = invoke(capsys, *args, code=1)["data"]["analysis"]
+    assert result["intervention"] == "channel description"
+    group = result["cohorts"]["recovery"]
+    assert group["baseline"]["tokens_per_turn"] == 60
+    assert group["candidate"]["answers_correct"] == 1
+    assert group["candidate"]["successes"] == 0
+    assert group["candidate"]["routes"] == {"skipped_request": 1}
+    assert group["quality"]["ci95"] == [None, None]
+    assert group["candidate"]["exposed"] == 1
+    assert group["quality"]["delta"] == -1
+    assert group["status"] == "inconclusive"
+    result = invoke(capsys, *args[:-1], "--require-cohort", "discovery", code=3)["data"]["analysis"]
+    assert result["status"] == "invalid_benchmark" and result["missing_cohorts"] == ["discovery"]
+    r["invalid_reason"] = "broken verifier"
+    right.write_text(json.dumps(b))
+    result = invoke(capsys, *args, code=3)["data"]["analysis"]
+    assert result["invalid"]["edit"][0]["reason"] == "broken verifier"
+    assert result["pairs"] == 1 and result["status"] == "invalid_benchmark"
+
+
+def test_grouped_analysis_keeps_attempts_and_independent_families_separate():
+    from dokimi.tool_study.analysis import analyze
+
+    a = annotated()
+    a["rows"] = [dict(a["rows"][1], task=str(i), family=str(i // 2), rep=j)
+                 for i in range(20) for j in (1, 2)]
+    b = {**deepcopy(a), "variant": "other"}
+    for row in b["rows"]:
+        row["tokens"] = 100
+    report = analyze(checked(a), checked(b), [], None)["analysis"]
+    assert report["status"] == "inconclusive"
+    assert report["quality"]["families"] == 10 and report["pairs"] == 40
+    assert report["input"]["delta"] == -40
+    assert analyze(a, b, [], 50)["analysis"]["status"] == "efficiency_improved"
+    for row in a["rows"]:
+        row["passed"] = False
+    assert analyze(a, b, [], None)["analysis"]["status"] == "quality_improved"
+    assert analyze(b, a, [], None)["analysis"]["status"] == "regression"
+    a["rows"][0]["tokens"] = None
+    assert analyze(b, a, [], None)["analysis"]["input"] is None
+    with pytest.raises(InputError, match="margin"):
+        analyze(a, b, [], float("nan"))
+
+
+def test_diagnose_skill_and_parse_only_with_evidence():
+    from dokimi.tool_study.analysis import describe
+
+    a = load(str(FIXTURE))
+    row = a["rows"][0]
+    row.update(exposed=False, cohort="skill", calls=[
+        dict(kind="help", ok=True, scope="operation"), dict(kind="other", ok=False, exit_code=2),
+    ])
+    recs = {f["rule"]: f for f in diagnose(a, True)["findings"]}
+    assert recs["skill"]["surface"] == "skill"
+    assert "arguments" not in recs
+    row["calls"][1]["error"] = "parse"
+    row["calls"].append(dict(kind="other", ok=False, error="unknown_command"))
+    data = describe([row])
+    assert data["exit_2"] == 1 and data["help"] == {"operation": 1}
+    assert data["errors"] == {"parse": 1, "unknown_command": 1}
+    assert {"unknown_command", "arguments"} <= {f["rule"] for f in diagnose(a)["findings"]}
+
+
+def test_refuse_inconsistent_annotations():
+    a = annotated()
+    b = deepcopy(a)
+    b["rows"][1]["family"] = "lookup"
+    with pytest.raises(InputError, match="family"):
+        checked(b)
+    for change in [dict(control=True), dict(calls=[dict(kind="help", role="other", ok=True)]),
+                   dict(calls=[dict(kind="target", error="parse", ok=True)]),
+                   dict(calls=a["rows"][0]["calls"][::-1])]:
+        b = deepcopy(a)
+        b["rows"][0].update(change)
+        with pytest.raises(InputError):
+            checked(b)
+
+
+def test_compare_with_unchanged_repeat_and_improvement_check(capsys, tmp_path):
+    base = load(str(FIXTURE))
+    base["rows"] = [dict(base["rows"][0], task=str(i), cohort="search") for i in range(12)]
+    paths = [tmp_path / name for name in ("base", "repeat", "edit")]
+    for path in paths:
+        path.write_text(json.dumps(dict(base, variant=path.name)))
+    args = ["compare", "--baseline", paths[0], "--repeat-baseline", paths[1], "--candidate", paths[2], "--check"]
+    same = invoke(capsys, *args)["data"]
+    assert same["unchanged_repeat"]["variants"] == ["base", "repeat"]
+    assert same["against_repeat"]["variants"] == ["repeat", "edit"]
+    assert same["status"] == "no_observed_regression"
+    strict = args + ["--require-improvement"]
+    assert invoke(capsys, *strict, code=3)["data"]["status"] == "inconclusive"
+    edit = dict(base, variant="edit", rows=[dict(r, passed=True) for r in base["rows"]])
+    paths[2].write_text(json.dumps(edit))
+    confirmed = invoke(capsys, *strict)["data"]
+    assert confirmed["analysis"]["status"] == confirmed["against_repeat"]["analysis"]["status"] == "quality_improved"
+    paths[1].write_text(json.dumps(dict(edit, variant="repeat")))
+    assert invoke(capsys, *strict, code=3)["data"]["unchanged_repeat"]["pairs"] == 12
+    paths[1].write_text(json.dumps(dict(edit, variant="repeat", rows=edit["rows"][1:])))
+    assert invoke(capsys, *args, code=3)["data"]["against_repeat"]["unpaired"] == [["0", "test", 1]]
+    paths[1].write_text(json.dumps(dict(edit, variant="repeat")))
+    paths[2].write_text(json.dumps(dict(base, variant="edit")))
+    assert invoke(capsys, *strict, code=1)["data"]["against_repeat"]["status"] == "regression"

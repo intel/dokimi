@@ -22,6 +22,9 @@ def cmd_context_trace(args: argparse.Namespace) -> None:
     from dokimi import cli_output
     from dokimi.context import TraceError, read_trace
 
+    if args.summary:
+        _compact_traces(args)
+        return
     rows, failed, skipped = [], False, False
     for name in args.traces:
         try:
@@ -50,6 +53,32 @@ def cmd_context_trace(args: argparse.Namespace) -> None:
         _print_text(rows, args)
     if failed:
         sys.exit(EXIT_FAILURE)
+
+
+def _compact_traces(args: argparse.Namespace) -> None:
+    """Keep one row per argument, including unreadable paths."""
+    from dokimi import cli_output
+    from dokimi.context import TraceError, read_trace
+
+    if not args.json or args.calls or args.window is not None:
+        raise InputError("--summary requires --json and cannot be used with --calls or --window")
+    rows = []
+    for name in args.traces:
+        try:
+            trace = read_trace(Path(name))
+        except TraceError as exc:
+            print(str(exc), file=sys.stderr)
+            rows.append(dict(trace=name, status="invalid", main_calls=None, subagent_calls=None,
+                             total_prompt_tokens=None, peak_prompt_tokens=None, compactions=None))
+            continue
+        for problem in trace.errors:
+            print(f"warning: {name}: {problem}", file=sys.stderr)
+        rows.append({"trace": name, **trace.compact()})
+    partial = any(row["status"] != "ok" for row in rows)
+    cli_output.emit_leaf("trace inspect", rows, status="partial" if partial else "complete",
+                         reason="some traces lack complete usage" if partial else None)
+    if partial:
+        raise SystemExit(EXIT_FAILURE)
 
 
 def _print_text(rows: list[dict], args: argparse.Namespace) -> None:
@@ -377,6 +406,9 @@ def register(sub, positive_int) -> None:
                            help="`claude -p --output-format stream-json --verbose` output files")
     inspect_p.add_argument("--window", type=positive_int, default=None,
                            help="Context window of the model in tokens; adds the peak's fill fraction")
+    inspect_p.add_argument("--summary", action="store_true",
+                           help="With --json, give main-thread total and peak prompt tokens including cache, "
+                           "excluding subagents. Example: dokimi trace inspect run.jsonl --summary --json")
     inspect_p.add_argument("--calls", action="store_true",
                            help="Also give every call's token counts and every compaction event")
     inspect_p.add_argument("--json", action="store_true", help="Print cli_output.v1 on stdout (the summaries under data)")

@@ -666,8 +666,10 @@ def test_a_leaf_usage_error_without_json_prints_its_message_on_stderr_only(monke
 
 
 #: #941: every --json leaf is in exactly one of these sets, so a new leaf has to choose.
-LEAVES_WITH_NEXT = {("repo", "scan"), ("repo", "inspect"), ("runs", "list")}
+LEAVES_WITH_NEXT = {("tools", "benchmark"), ("tools", "diagnose"),
+                    ("repo", "scan"), ("repo", "inspect"), ("runs", "list")}
 LEAVES_WITHOUT_NEXT_BY_DESIGN = {
+    ("tools", "inspect"), ("tools", "collect"), ("tools", "compare"), ("tools", "suggest"), ("tools", "optimize"),
     ("agent", "run"), ("agent", "replay"),
     ("backends",), ("catalog", "check"), ("catalog", "eval"), ("catalog", "formats"),
     ("delivery", "release"), ("delivery", "report"), ("delivery", "scan"), ("docs", "llms-txt"),
@@ -726,6 +728,8 @@ def test_every_leaf_in_the_next_set_prints_a_step_on_a_real_run(monkeypatch, cap
     monkeypatch.delenv("DOKIMI_RUNS_DIR", raising=False)
     cache = ["--cache-dir", str(tmp_path / "cache")]
     real = {("repo", "scan"): [str(repo), *cache], ("repo", "inspect"): [str(repo), *cache], ("runs", "list"): []}
+    for leaf in ("benchmark", "diagnose"):
+        real[("tools", leaf)] = ["--suite", str(Path(__file__).parent / "fixtures/artifacts/tool_study.v1.json")]
     assert set(real) == LEAVES_WITH_NEXT
     for leaf, extra in real.items():
         doc = _json_run(monkeypatch, capsys, [*leaf, *extra])
