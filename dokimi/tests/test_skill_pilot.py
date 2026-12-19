@@ -486,6 +486,34 @@ def test_cli_json_stopped_run_names_partial_evidence(pilot, fake_llm, capsys, mo
     assert doc["cost"]["priced"] is False
 
 
+def test_cli_json_failed_answers_save_identifies_the_checkpoint(pilot, fake_llm, capsys, monkeypatch):
+    from dokimi.eval import arm_runner
+
+    argv, dest = pilot
+    answers = dest / "arms" / "arms.v1.json"
+    save = arm_runner.save_artifact
+
+    def fail_final(kind, payload, path):
+        if path == answers:
+            raise OSError(errno.ENOSPC, "test disk full", path)
+        return save(kind, payload, path)
+
+    monkeypatch.setattr(arm_runner, "save_artifact", fail_final)
+    fake_llm.respond = _reply
+    fake_llm.usage = UsageRecord(cost_usd=0.001)
+    monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, "--json", *EXECUTE])
+    with pytest.raises(SystemExit) as stopped:
+        cli_main()
+    assert stopped.value.code == 2
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["cost"]["calls"] == len(fake_llm.requests) == 12
+    assert doc["cost"]["spent_usd"] == 0.012
+    assert not answers.exists()
+    checkpoint = dest / "arms" / "arms.v1.partial.json"
+    assert json.loads(checkpoint.read_text(encoding="utf-8"))["partial"]["questions_recorded"] == 6
+    assert doc["artifacts"] == {"questions": str(dest / "questions.json"), "partial_answers": str(checkpoint)}
+
+
 @pytest.mark.parametrize("failed_output", ["scored", "report"])
 def test_cli_json_paid_write_failure_keeps_saved_evidence(
     pilot, fake_llm, capsys, monkeypatch, failed_output,

@@ -433,7 +433,11 @@ def _run_pilot(args: argparse.Namespace, question_set: QuestionSet, skill_path: 
     args.out_dir.mkdir(parents=True)
     save_questions_artifact(question_set.artifact, snapshot)
     candidate = f"skill:{skill.name}"
-    paths = {"questions": snapshot, "answers": answers, "scored": scored, "report": args.out_dir / "pilot.md"}
+    # This pilot owns a fresh output directory, so the arms checkpoint uses the first available name.
+    paths = {
+        "questions": snapshot, "answers": answers, "partial_answers": answers.with_suffix(".partial.json"),
+        "scored": scored, "report": args.out_dir / "pilot.md",
+    }
     spend = Spend()
     lock = Lock()
     adapter = llm._default_adapter

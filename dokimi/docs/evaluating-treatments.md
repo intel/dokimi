@@ -385,6 +385,10 @@ checks make no judge calls. The estimate prices answers at the configured
 is approximate, and formatting redraws and transport retries can add requests.
 Add `--json` to read the plan and estimate as a `cli_output.v1` document.
 On execution the document also gives the paths to the saved evidence.
+If a write fails after model calls, check `cost` and `artifacts` before retrying.
+When the final answers could not be saved, `artifacts.partial_answers` can
+point to a checkpoint. Review it for completed work. Scoring requires the
+finished answers file.
 
 Review the data sent, model routes and estimate before paying. Use a different
 model as your judge. Add `--execute --max-usd 1.00` to the same pilot command to
