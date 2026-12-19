@@ -2599,9 +2599,9 @@ the repository cannot fix:
   (`namespace std _GLIBCXX_VISIBILITY(default) {`, `namespace a __attribute__((...)) {`). A class, struct, union or enum
   (`class A {`, `struct A;`, `enum class A : int {`, also with an attribute or an upper-case export macro before the
   name) is a scope of the tree too, so `A::typo` keeps its check; in a Rust file so is a `mod`, `struct`, `enum` or
-  `trait` (`config::typo` for `mod config`, but `mycrate::config::typo` is `unresolved` as long as `mycrate`, the crate's own
+  `trait`, also as a raw identifier `mod r#config` (`config::typo` for `mod config`, but `mycrate::config::typo` is `unresolved` as long as `mycrate`, the crate's own
   name, is no scope it declares). `using namespace a;`
-  declares nothing, and neither does a string, raw string or character literal, or a `//` comment (also one after code), that spells one; the `'` of a digit separator (`1'000`) opens no character literal. A name whose last segment is found stays `ok`, and one whose first segment is a namespace of the tree
+  declares nothing, and neither does a string, raw string (a Rust `r#"..."#` too) or character literal, or a `//` comment (also one after code), that spells one; the `'` of a digit separator (`1'000`) opens no character literal. A name whose last segment is found stays `ok`, and one whose first segment is a namespace of the tree
   keeps the check of a bare name (`toy::keep_alvie` fails with `identifiers = "fail"` when the tree declares
   `namespace toy`). So a typo in the first segment (`dptcl::utils::keep`) is `unresolved`, not `fail`, and in a tree with
   no C or C++ file every such name not found is `unresolved`. No setting settles it; an `[[ignore]]` entry does.

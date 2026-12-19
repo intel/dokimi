@@ -126,6 +126,13 @@ def test_an_ignore_entry_settles_a_name_of_another_library(tmp_path, capsys):
     ("src/a.rs", "pub mod sycl;\n", "fail"),
     ("src/a.rs", "struct sycl(u8);\n", "fail"),
     ("src/a.rs", "// mod sycl;\n", "unresolved"),
+    ("src/a.rs", "pub mod r#sycl {}\n", "fail"),
+    ("src/a.rs", 'const S: &str = r#"example " mod sycl; "#;\n', "unresolved"),
+    ("src/a.rs", 'const S: &[u8] = br##"a "# mod sycl; "##;\n', "unresolved"),
+    ("src/a.rs", 'const S: &str = r"mod sycl;";\n', "unresolved"),
+    ("src/a.rs", 'const S: &str = r#"a"#; mod sycl;\n', "fail"),
+    ("src/a.hpp", "namespace sycl M((( x ))) {}\n", "fail"),
+    ("src/a.hpp", "namespace sycl M(((( x )))) {}\n", "unresolved"),
 ], ids=["inline", "nested", "alias", "inl-split-lines", "using", "in-a-comment", "not-cxx", "string", "raw-string",
         "raw-string-delimited", "char-quote-then-string", "declaration-after-escaped-quote", "declaration-after-raw-string",
         "declaration-after-block-marker-in-string", "string-continued-over-a-newline", "trailing-slash-comment",
@@ -134,7 +141,9 @@ def test_an_ignore_entry_settles_a_name_of_another_library(tmp_path, capsys):
         "declaration-after-delimited-raw-string-block-marker", "declaration-after-prefixed-raw-string",
         "attribute-before-name", "macro-with-argument", "gnu-attribute", "attribute-before-alias", "words-after-name-no-brace",
         "class", "struct", "union", "enum", "enum-class", "export-macro", "attribute-on-class", "template-parameter-is-no-scope",
-        "qualified-class-definition", "rust-module", "rust-struct", "rust-comment"])
+        "qualified-class-definition", "rust-module", "rust-struct", "rust-comment",
+        "rust-raw-identifier", "rust-raw-string-with-a-quote", "rust-raw-byte-string-with-hashes", "rust-raw-string-no-hash",
+        "rust-declaration-after-raw-string", "macro-arguments-three-deep", "macro-arguments-four-deep"])
 def test_what_declares_a_namespace_of_the_tree(tmp_path, capsys, path, decl, status):
     _, data = _scan(capsys, tmp_path, {".github/dokimi/scan.toml": FAIL, path: decl,
                                        "AGENTS.md": "- Not a `sycl::host_task`.\n"})
