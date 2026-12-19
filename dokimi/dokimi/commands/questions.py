@@ -16,7 +16,7 @@ from dokimi.cli_model_ref import add_model_flag
 from dokimi.cli_types import positive_usd
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.llm import ANSWER_PROVIDERS, CALLER_CHOICES
-from dokimi.commands._output import exit_on_rejected, exit_on_unwritable
+from dokimi.commands._output import check_artifact_output, exit_on_rejected, exit_on_unwritable
 from dokimi.commands._shared import stop_if_priced_plans
 from dokimi.commands.datagen_rundir import (add_out_dir, copy_out, invalid_if_rejected, leaf_run, read_run,
                                             refuse_run_files)
@@ -64,6 +64,36 @@ def _load_personas(path: str) -> list:
     return personas
 
 
+_JSON_TYPES = {list: "an array", dict: "an object", bool: "a boolean", int: "a number", float: "a number",
+               type(None): "null", str: "a string"}
+
+
+def _refuse_untyped_text(raw: list, source: str, *, objects: bool = False) -> None:
+    """Exit 2 naming ``--questions``, the file, the record and its key when a question's ``question`` or ``text``
+    holds a value that is neither a string nor null; with ``objects``, also a record that is not an object when
+    another one is (a set the leaf reads as objects).
+
+    Contract: docs/quickstart.md "Exit codes", a malformed input file exits 2. Read before any model call, so no
+    call is paid for a set the command then refuses; an absent or null text is left to each leaf, as before.
+    """
+    from dokimi.records import question_id
+
+    mixed = objects and any(isinstance(q, dict) for q in raw)
+    for index, q in enumerate(raw):
+        if not isinstance(q, dict):
+            if mixed:
+                raise InputError(f"--questions {source}: question {index} is "
+                                 f"{_JSON_TYPES[type(q)]}, not an object")
+            continue
+        qid = question_id(q)
+        which = f"question {index}" + (f" (id {qid!r})" if qid is not None else "")
+        for key in ("question", "text"):
+            value = q.get(key)
+            if value is not None and not isinstance(value, str):
+                raise InputError(f"--questions {source}: {which}: `{key}` is "
+                                 f"{_JSON_TYPES[type(value)]}, not a string")
+
+
 def _panel_questions(questions_data, source: str):
     """The question strings of a panel-review input, and the JSON they were read from for the self-judge warning.
 
@@ -90,6 +120,7 @@ def _panel_questions(questions_data, source: str):
         raw = questions_data
     if not isinstance(raw, list):
         raise InputError("expected a list of questions")
+    _refuse_untyped_text(raw, source)
     questions = [
         (q.get("question") or q.get("text") or "").strip() if isinstance(q, dict) else str(q)
         for q in raw if q
@@ -197,6 +228,14 @@ def _kept_reviews(out: Path, reviews_saved: int) -> int:
     return 0
 
 
+def _check_report_writable(args: argparse.Namespace, path: Path) -> None:
+    """Exit 2 before the first model call when the report cannot be saved at ``path`` (``--out``, else the default).
+
+    With --out-dir the run directory holds the report, and refuse_run_files has checked --out (docs/quickstart.md, "Exit codes")."""
+    if getattr(args, "out_dir", None) is None:
+        check_artifact_output(str(path), keep_parents=False)
+
+
 def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
     from dokimi.questions.panel_reviewer import QuestionPanelReviewer, DEFAULT_REVIEWERS
 
@@ -232,6 +271,7 @@ def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
         return
     if verdict == spend_preview.REFUSED:
         sys.exit(EXIT_INCONCLUSIVE)
+    _check_report_writable(args, output_path)
 
     n_eff = min(len(questions), args.limit) if args.limit else len(questions)
     print(f"Panel review: {n_eff} questions × {len(reviewers)} reviewers → {n_eff * len(reviewers)} LLM calls")
@@ -296,6 +336,9 @@ def cmd_questions_refine(args: argparse.Namespace) -> None:
         raise InputError(f"cannot read {args.questions}: {exc}") from exc
     except ValueError as exc:  # ArtifactValidationError: malformed JSON structure
         raise InputError(str(exc)) from exc
+    # the set above is upgraded to questions.v2 (the rename drops or merges a v1 `text`); the keys as written are checked
+    written = _extract_questions(read_json_input(args.questions, flag="--questions"), args.questions)
+    _refuse_untyped_text(written, args.questions, objects=True)
 
     target = {
         "beginner":     args.target_beginner,
@@ -401,6 +444,7 @@ def _questions_analyze(args: argparse.Namespace, state: dict[str, Any]) -> None:
     read_run(args, "questions", "questions", "--questions")
     questions_data = _load_questions_json(args.questions)
     raw = _extract_questions(questions_data, args.questions)
+    _refuse_untyped_text(raw, args.questions, objects=True)  # before the prompts are priced and any call is made
     if raw and isinstance(raw[0], dict):
         normalized = normalize_questions(raw)
         questions = [q["question"] for q in normalized]
@@ -426,6 +470,7 @@ def _questions_analyze(args: argparse.Namespace, state: dict[str, Any]) -> None:
         return
     if verdict == spend_preview.REFUSED:
         sys.exit(EXIT_INCONCLUSIVE)
+    _check_report_writable(args, out_path(args, None, "question_quality", questions_rundir.QUALITY_REPORT.format(product=args.product)))
 
     print(f"Analyzing {len(questions)} questions for '{args.product}'...")
     print(f"Model: {args.provider}/{args.model} | concurrency: {args.concurrency}\n")
@@ -497,9 +542,6 @@ def cmd_questions_generate(args: argparse.Namespace) -> None:
     config = load_runtime_config()
 
     _product_config = (config.get("products") or {}).get(args.product, {})
-    _retrieval_cfg = config.get("retrieval") or {}
-    if args.top_k is None:
-        args.top_k = _retrieval_cfg.get("top_k", 3)
 
     # The prompts name the subject: the description when given, else the product label (#G-014)
     subject = getattr(args, "product_description", None) or args.product
@@ -584,7 +626,6 @@ def register(eval_sub, positive_int) -> None:
                   help="Output file (default: questions/{product}.json; with --out-dir, a copy only when given)")
     add_out_dir(gen_q_p, "questions.v2.json")
     gen_q_p.add_argument("--topics", default=None, help="Optional: path to topics JSON (auto-extracted if not provided)")
-    gen_q_p.add_argument("--top-k", type=int, default=None, dest="top_k", help="Docs to retrieve per topic (default from config)")
     gen_q_p.add_argument("--count", type=int, default=2, help="Questions per topic per persona")
     gen_q_p.add_argument("--validate", action="store_true", help="Enable validation and deduplication")
     gen_q_p.add_argument("--embeddings", default="auto", choices=["auto", "openai", "local"],

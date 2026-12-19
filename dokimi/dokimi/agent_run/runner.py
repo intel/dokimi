@@ -13,6 +13,7 @@ import shutil
 import sys
 import tempfile
 import time
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -31,16 +32,10 @@ from .adapters import Adapter, ClaudeCode, Codex, Route, Unavailable, adapter_fo
 from .checker import SYSTEM_ENV, check, inconclusive, refuse_workspace_checker, session_env
 from .container import claim, container_evidence, model_activity
 from .controls import check_controls, task_control_digest
+from .diagnostics import unavailable_reason
 from .helpers import Helper, helper_effects
 from .scoring import GROUP_WEIGHTS, usage_summary
 
-_ENV_ERROR = re.compile(
-    r"api error|proxyerror|proxy error|stream disconnected|throttlingexception|serviceunavailable|"
-    r"reconnecting|connection (?:refused|timed out)|certificate verify failed|enotfound|"
-    r"(?:missing|no) (?:required )?(?:gpu|docker)|gpu (?:is )?not available|unauthorized|authentication failed|"
-    r"invalid api key|failed to connect|invalid model|model not found",
-    re.IGNORECASE,
-)
 _SECRET_NAME = re.compile(r"TOKEN|PASSWORD|PASSWD|AUTH|SECRET|KEY|PROXY", re.IGNORECASE)
 _NAMESPACE_ERROR = re.compile(r"(?m)^bwrap: (?:Creating new namespace failed|No permissions to create a new namespace)")
 _HOST_CAPTURE_LIMIT = 16 * 1024 * 1024
@@ -53,6 +48,8 @@ class Agent:
 
 
 SessionCell = tuple[str, Agent, int, str]
+#: Asked before each session with the finished ones: ``(reason, message)`` stops the run, ``None`` goes on.
+SessionStop = Callable[[list[dict[str, Any]]], tuple[str, str] | None]
 
 
 @dataclass(frozen=True)
@@ -65,6 +62,18 @@ class Run:
     output: Path
     runner: process.Runner = process.run
     helpers: tuple[Helper, ...] | None = None
+    before_session: SessionStop | None = None
+
+    def arm_names(self) -> list[str]:
+        """The arms of a run: ``base`` and one per helper."""
+        return ["base", *(helper.name for helper in self.helpers or ())]
+
+    def planned(self) -> tuple[SessionCell, ...]:
+        """The sessions a run would make, in order: tasks x agents x repeats x arms."""
+        return self._cells([task.name for task in self.tasks], self.arm_names())
+
+    def _cells(self, tasks: Iterable[str], arms: Iterable[str]) -> tuple[SessionCell, ...]:
+        return tuple(itertools.product(tasks, self.agents, range(1, self.repeats + 1), arms))
 
     def execute(self, *, cells: tuple[SessionCell, ...] | None = None) -> dict[str, Any]:
         if not self.helpers:
@@ -81,18 +90,28 @@ class Run:
             for task, agent, rep, arm in selected
         )):
             raise InputError("selected sessions must be distinct cells in the run plan")
-        cells = selected if selected is not None else itertools.product(tasks, self.agents, range(1, self.repeats + 1), arms)
+        cells = selected if selected is not None else self._cells(tasks, arms)
         try:
             self.output.mkdir(parents=True, exist_ok=False)
         except FileExistsError as exc:
             raise InputError(f"output directory already exists: {self.output}") from exc
         controls = check_controls(self.tasks, "host" if self.mode == "host" else "docker", runner=self.runner)
         control_rows = {row["task"]: row for row in controls["tasks"]}
-        rows = [self.session(tasks[task], agent, rep, adapters.get(agent.name), index, control_rows[task], arms[arm])
-                for index, (task, agent, rep, arm) in enumerate(cells, 1)]
+        rows: list[dict[str, Any]] = []
+        stop = None
+        for index, (task, agent, rep, arm) in enumerate(cells, 1):
+            stop = self.before_session(rows) if self.before_session is not None else None
+            if stop is not None:
+                break
+            rows.append(self.session(tasks[task], agent, rep, adapters.get(agent.name), index, control_rows[task], arms[arm]))
+        # A run a cap stopped has no usage or helper verdict: a part of the cells is no measurement.
+        whole = selected is None and stop is None
         result = {"mode": self.mode, "repeats": self.repeats, "sessions": rows,
-                  "usage": usage_summary(rows, self.repeats) if selected is None else [], "controls": controls}
-        if self.helpers is not None and selected is None:
+                  "usage": usage_summary(rows, self.repeats) if whole else [], "controls": controls}
+        if stop is not None:
+            result["partial"] = {"reason": stop[0], "message": stop[1], "sessions_done": len(rows),
+                                 "sessions_planned": len(cells)}
+        if self.helpers is not None and whole:
             result["helpers"] = helper_effects(rows, helpers, self.repeats)
         return result
 
@@ -220,7 +239,7 @@ class Run:
                    *_environment_secrets()]
         trace_path = output / "transcript.jsonl"
         trace_path.write_text(redact(proc.stdout, secrets), encoding="utf-8", errors="replace")
-        reason = _unavailable(proc, trace)
+        reason = unavailable_reason(proc, trace)
         verdict = (inconclusive(reason) if reason else self._host_check(task, workspace, trace_path, task_digest))
         if sandbox and verdict["verdict"] == "FAIL" and self._sandbox_failed(os.path.abspath(sandbox), trace, tmp, home):
             verdict = inconclusive("Codex could not create a Linux workspace sandbox")
@@ -298,18 +317,3 @@ def _input_tokens(trace: Transcript, fmt: str) -> int | None:
 
 def _environment_secrets() -> list[str]:
     return [v for k, v in os.environ.items() if _SECRET_NAME.search(k)]
-
-
-def _unavailable(proc: process.Completed, trace: Transcript) -> str | None:
-    if proc.returncode in {126, 127}:
-        return "agent executable is unavailable"
-    if proc.ok and not trace.is_error and trace.answer:
-        return None
-    diagnostics = [proc.stderr, *trace.errors]
-    if not model_activity(trace):
-        diagnostics.append(trace.answer)
-    if _ENV_ERROR.search("\n".join(diagnostics)):
-        return "agent could not reach its model or environment"
-    if not proc.timed_out and not (trace.result_seen or trace.events or trace.answer):
-        return "agent did not start or produced no usable transcript"
-    return None

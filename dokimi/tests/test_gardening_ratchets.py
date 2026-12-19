@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import textwrap
@@ -312,7 +313,7 @@ def _result(new: dict[str, int]) -> dict[str, dict]:
 
 def test_the_report_says_the_result_in_one_plain_sentence():
     clean = report.markdown(_result({}), [])
-    assert clean.startswith("**No new problems; the 5 gardening checks passed.**")
+    assert clean.startswith("**No new problems; the 6 gardening checks passed.**")
     two = report.markdown(_result({"tree_walks": 1, "test_cross_imports": 1}), [])
     assert two.startswith("**2 new problems: a function copies dokimi's unreadable-folder helper, and a test imports "
                           "from another test.**")
@@ -320,7 +321,7 @@ def test_the_report_says_the_result_in_one_plain_sentence():
     for jargon in ("ratchet", "baseline", "RecursionError", "noqa"):
         assert jargon not in top
     assert "<details><summary>Second copy of the unreadable-folder helper (1)</summary>" in two
-    assert "<details><summary>Passed (3)</summary>" in two
+    assert "<details><summary>Passed (4)</summary>" in two
     assert "Function that only tests use (0)" not in two  # a check with nothing to report is only in Passed
 
 
@@ -328,7 +329,7 @@ def test_a_check_that_wrote_no_result_is_said_not_passed():
     data = _result({})
     del data["deep_parse"]
     assert report.markdown(data, [report.CHECKS["deep_parse"][0]]).startswith(
-        "**No new problems found, but 1 of the 5 gardening checks did not report.**")
+        "**No new problems found, but 1 of the 6 gardening checks did not report.**")
 
 
 def test_the_comment_workflow_carries_the_same_check_texts_as_the_report():
@@ -392,6 +393,23 @@ def test_test_only_code_ignores_untracked_files(tmp_path):
     _git(tmp_path, "add", ".")
     _write(tmp_path / "dokimi" / "results" / "run.json", '{"called": "helper"}\n')
     assert only.find(tmp_path) == ["dokimi/dokimi/m.py:1:helper"]
+
+
+@pytest.mark.parametrize("changelog", ["dokimi/CHANGELOG.md", "dokimi/changelog.d/20261217_fix.md"])
+def test_test_only_code_reads_a_fragment_as_the_changelog_it_becomes(tmp_path, changelog):
+    # a release moves the fragments into CHANGELOG.md; the verdict must not change when it does
+    _only_tree(tmp_path)
+    _write(tmp_path / changelog, "- **Fixed** `helper` returns 1.\n")
+    assert only.find(tmp_path) == []
+
+
+def test_the_large_file_hook_lets_the_changelog_grow():
+    # every release adds a section and CHANGELOG.md keeps every entry, so a size cap would stop a release
+    config = (PROJECT.parent / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    hook = config.split("- id: check-added-large-files", 1)[1].split("- id:", 1)[0]
+    exclude = next(line.split(":", 1)[1].strip() for line in hook.splitlines() if line.strip().startswith("exclude:"))
+    assert re.search(exclude, "dokimi/CHANGELOG.md")
+    assert not re.search(exclude, "dokimi/docs/README.md")
 
 
 @pytest.mark.parametrize("src, expected", [

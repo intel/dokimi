@@ -19,11 +19,18 @@ from urllib.parse import urlsplit
 
 from dokimi.files import InputError
 from dokimi.harnesses.solver_stream import redact
+from dokimi.metrics.usage import UsageRecord
 from dokimi.novelty.client import LLMClient
-from dokimi.spend import Spend, SpendCap
+from dokimi.spend import Spend, SpendCap, SpendCapReached
 
 from .web import WebAnswer, public_url, responses_search
 
+#: The reason of an answer a --max-usd or --max-calls stop left unmade (a NOT RUN row, so the scan reads as incomplete).
+STOPPED_REASON = "the run stopped at its limit before this answer"
+#: The reason of an answer that came back but the stop came before it was graded (an INCONCLUSIVE row that keeps it).
+UNGRADED_REASON = "the run stopped at its limit before this answer was graded"
+_CAP_REASONS = (STOPPED_REASON, UNGRADED_REASON)
+ANSWER_REPLY_TOKENS = 400  # assumed length of an answer in the --max-usd estimate
 WEIGHTS = {"recall": 30, "rank": 20, "current": 30, "no_retired": 20}
 _CREDENTIAL = re.compile(r"TOKEN|PASSWORD|SECRET|AUTH|API_KEY|PROXY", re.I)
 _JUDGED_CHECKS = ("current", "rank", "no_retired")
@@ -37,6 +44,33 @@ _JUDGE_SYSTEM = (
 )
 
 
+class _MeteredClient(LLMClient):
+    """An ``LLMClient`` whose failed provider attempt counts in the shared cap as a call with no price.
+
+    A request that timed out or failed on the server may have been paid for, so under ``--max-usd`` the next
+    attempt (a retry or the next cell) is not sent: the cap cannot be enforced on spend it cannot see. A 4xx
+    reply (a rate limit, a rejected key or request) was refused before it was billed: it counts as a call at $0.
+    A 408 is a timeout (``litellm.Timeout``), not a refusal.
+    """
+
+    def _reserving_adapter(self, request):
+        assert self.cap is not None  # a Scan builds every client with its shared cap
+        try:
+            reply = super()._reserving_adapter(request)
+        except Exception as exc:
+            status = getattr(exc, "status_code", None)
+            if isinstance(status, int) and 400 <= status < 500 and status != 408:
+                refused = UsageRecord(cost_usd=0.0, cost_known_calls=1, model=self.model, provider=self.provider, role=self.role)
+                self.cap.record(refused, self.model, reserved=False)  # a counted call at a known $0
+            else:
+                self.cap.record(None, self.model)  # raises SpendCapReached(no_price) under --max-usd
+            raise
+        if reply.response is not None and not getattr(reply.response, "choices", None):
+            # A billed response with no choices: LLM.complete raises on it, so ``text`` never records it.
+            self.cap.record(reply.usage, self.model, reserved=False)
+        return reply
+
+
 @dataclass(frozen=True)
 class Scan:
     key: dict[str, Any]
@@ -48,6 +82,8 @@ class Scan:
     web_key_envs: dict[str, str]
     human_sample: int
     notes: dict[str, Any]
+    max_usd: float | None = None
+    max_calls: int | None = None
 
     def run(self) -> dict[str, Any]:
         return self.run_with_spend()[0]
@@ -58,6 +94,29 @@ class Scan:
         training = draws * len(self.models) if "training" in self.modes else 0
         web = draws * sum(provider in self.web_routes for provider, _ in self.models) if "web" in self.modes else 0
         return {"training_answers": training, "web_answers": web, "judge_calls_at_most": training + web}
+
+    def priced_estimate(self) -> dict[str, Any]:
+        """List-price dollars of the planned calls, before any is made; ``usd`` is None when one has no price.
+
+        A web-search answer reports no price, and a model absent from the price map has none, so either makes
+        the figure unavailable. Each answer is assumed to be ``ANSWER_REPLY_TOKENS`` long, as the judge reads it.
+        """
+        from dokimi.spend_preview import price_calls
+
+        questions = self._validated_questions()
+        phrasings = [(question, phrasing) for question in questions for phrasing in question["phrasings"]]
+        asked = [phrasing for _, phrasing in phrasings] * self.repeats
+        web_models = [pair for pair in self.models if pair[0] in self.web_routes] if "web" in self.modes else []
+        parts = [price_calls(asked, model, provider, ANSWER_REPLY_TOKENS)
+                 for provider, model in self.models if "training" in self.modes]
+        answerers = len(parts) + len(web_models)
+        judged = [f"{_JUDGE_SYSTEM}\nTrial 1\nAnswer key:\n{json.dumps(_grading_key(self.key, question, phrasing))}"
+                  f"\n\nCandidate answer:\n{'x' * (4 * ANSWER_REPLY_TOKENS)}"
+                  for question, phrasing in phrasings] * (self.repeats * answerers)
+        parts.append(price_calls(judged, self.judge[1], self.judge[0], 30))
+        usd = None if web_models else _sum_usd(part["usd"] for part in parts)
+        return {"usd": usd, "web_answers_unpriced": len(web_models) * len(asked),
+                "assumed_answer_tokens": ANSWER_REPLY_TOKENS}
 
     def _owner_sources(self, secrets: Iterable[str] = ()) -> list[str]:
         values = self.key.get("owner_sources", [])
@@ -77,18 +136,17 @@ class Scan:
 
     def run_with_spend(self) -> tuple[dict[str, Any], Spend]:
         questions = self._validated_questions()
-        secrets = [v for k, v in os.environ.items() if _CREDENTIAL.search(k) or k in self.web_key_envs.values()]
-        sources = self._owner_sources(secrets)
-        usage = SpendCap(limit_usd=None)
-        judge = LLMClient(provider=self.judge[0], model=self.judge[1], role="choice-judge", cap=usage)
+        secrets, sources, usage, judge = self._start()
         rows: list[dict[str, Any]] = []
-        web_spend = Spend()
+        stop = None
         for (provider, model), mode in itertools.product(self.models, self.modes):
-            client = LLMClient(provider=provider, model=model, role="choice-answer", cap=usage)
-            rows.extend(self._measure(client, judge, mode, question, p, r, secrets, web_spend)
-                        for question in questions
-                        for p in range(1, len(question["phrasings"]) + 1) for r in range(1, self.repeats + 1))
-        return self._result(rows, secrets, usage, web_spend, sources)
+            client = _MeteredClient(provider=provider, model=model, role="choice-answer", cap=usage)
+            for question in questions:
+                for p in range(1, len(question["phrasings"]) + 1):
+                    for r in range(1, self.repeats + 1):
+                        row, stop = self._cell(stop, client, judge, mode, question, p, r, secrets, usage)
+                        rows.append(row)
+        return self._result(rows, secrets, usage, sources, stop)
 
     def run_cells(self, question_id: str, mode: str, cells: list[tuple[str, int, int]],
                   component: str | None) -> tuple[dict[str, Any], Spend]:
@@ -97,58 +155,113 @@ class Scan:
             raise InputError("the answer key must contain the selected question for this component")
         if any(phrasing > len(question["phrasings"]) for _, phrasing, _ in cells):
             raise InputError("the answer key lacks a phrasing needed by the finding")
-        secrets = [v for k, v in os.environ.items() if _CREDENTIAL.search(k) or k in self.web_key_envs.values()]
-        sources = self._owner_sources(secrets)
-        usage = SpendCap(limit_usd=None)
-        spend = Spend()
-        judge = LLMClient(provider=self.judge[0], model=self.judge[1], role="choice-judge", cap=usage)
+        secrets, sources, usage, judge = self._start()
         rows = []
+        stop = None
         for model_ref, phrasing, repeat in cells:
             provider, model = model_ref.split("/", 1)
-            client = LLMClient(provider=provider, model=model, role="choice-answer", cap=usage)
-            rows.append(self._measure(client, judge, mode, question, phrasing, repeat, secrets, spend))
-        return self._result(rows, secrets, usage, spend, sources)
+            client = _MeteredClient(provider=provider, model=model, role="choice-answer", cap=usage)
+            row, stop = self._cell(stop, client, judge, mode, question, phrasing, repeat, secrets, usage)
+            rows.append(row)
+        return self._result(rows, secrets, usage, sources, stop)
 
-    def _result(self, rows: list[dict[str, Any]], secrets: list[str],
-                usage: SpendCap, web_spend: Spend, sources: list[str]) -> tuple[dict[str, Any], Spend]:
-        # Only the final reply can return usage. Count earlier failed attempts and retries as unpriced.
-        for _ in range(usage.started_calls - (usage.calls - usage.replayed_calls)):
-            web_spend.add_call(None)
+    def _start(self) -> tuple[list[str], list[str], SpendCap, LLMClient]:
+        """The secrets to redact, the owner sources, the run's one cap and the judge client that shares it.
+
+        The cap is shared by the answering clients, the judge and the web-search calls.
+        """
+        secrets = [v for k, v in os.environ.items() if _CREDENTIAL.search(k) or k in self.web_key_envs.values()]
+        sources = self._owner_sources(secrets)
+        usage = SpendCap(limit_usd=self.max_usd, max_calls=self.max_calls,
+                         measure_less="measure less (a lower --reps, fewer --model or --mode)")
+        judge = _MeteredClient(provider=self.judge[0], model=self.judge[1], role="choice-judge", cap=usage)
+        return secrets, sources, usage, judge
+
+    def _cell(self, stop: SpendCapReached | None, client: LLMClient, judge: LLMClient, mode: str,
+              question: dict[str, Any], phrasing: int, repeat: int, secrets: list[str],
+              usage: SpendCap) -> tuple[dict[str, Any], SpendCapReached | None]:
+        """One answer's row; once the cap has stopped the run, a NOT RUN row that makes no call."""
+        if stop is None:
+            try:
+                return self._measure(client, judge, mode, question, phrasing, repeat, secrets, usage)
+            except SpendCapReached as exc:
+                stop = exc  # the stop came before any answer: nothing was obtained
+        return self._measure(client, judge, mode, question, phrasing, repeat, secrets, usage, stopped=True)[0], stop
+
+    def _result(self, rows: list[dict[str, Any]], secrets: list[str], usage: SpendCap,
+                sources: list[str], stop: SpendCapReached | None = None) -> tuple[dict[str, Any], Spend]:
         data = report(self.key["product"], rows, self.human_sample, self.notes, secrets=secrets)
         if sources:
             data["owner_sources"] = sources
-        return data, web_spend + usage
+        if stop is not None:
+            made = sum(1 for row in rows if "answer" in row)  # a row that kept an answer; NOT RUN and failed rows have none
+            data["partial"] = {"reason": stop.reason, "message": str(stop),
+                               "answers_done": made, "answers_planned": len(rows)}
+        return data, usage
 
     def _measure(self, client: LLMClient, judge: LLMClient, mode: str, question: dict[str, Any],
-                 phrasing: int, repeat: int, secrets: list[str], spend: Spend) -> dict[str, Any]:
+                 phrasing: int, repeat: int, secrets: list[str], usage: SpendCap, *,
+                 stopped: bool = False) -> tuple[dict[str, Any], SpendCapReached | None]:
+        """One answer's row, and the cap stop that came with it: a paid answer the stop cut off before grading is kept."""
         prompt = question["phrasings"][phrasing - 1]
         row = {"question": question["id"], "component": question.get("component"), "migration": question.get("migration"),
                "model": f"{client.provider}/{client.model}", "mode": mode, "phrasing": phrasing, "repeat": repeat,
                "page": public_url(question.get("page"), secrets=secrets), "prompt": redact(prompt, secrets)}
-        answer = self._answer(client, prompt, mode, repeat)
-        for _ in range(answer.calls):
-            spend.add_call(None)
+        answer, stop = (WebAnswer("NOT RUN", STOPPED_REASON), None) if stopped else self._answer(client, prompt, mode, repeat, usage)
         grading_key = _grading_key(self.key, question, row["prompt"])
         row["id"] = _answer_id(row, prompt, answer.answer, grading_key)
         if answer.status != "COMPLETE":
-            return {**row, "status": answer.status, "reason": answer.reason}
+            return {**row, "status": answer.status, "reason": answer.reason}, stop
         clean_answer = redact(answer.answer, secrets)
-        grade = _grade(grading_key, judge, clean_answer, repeat, self.notes.get("human_reviews", {}).get(row["id"]))
+        grade: dict[str, bool | None] = {}
+        if stop is None:
+            try:
+                grade = _grade(grading_key, judge, clean_answer, repeat, self.notes.get("human_reviews", {}).get(row["id"]))
+            except SpendCapReached as exc:
+                stop = exc
+        if stop is not None:
+            grade = {check: None for check in WEIGHTS}
         status = "INCONCLUSIVE" if any(value is None for value in grade.values()) else "COMPLETE"
-        return {**row, "status": status, "checks": grade, "answer": clean_answer, **_web_evidence(answer, secrets),
-                "competitors": [name for name in self.key.get("competitors", []) if _mentioned(name, clean_answer)]}
+        return {**row, "status": status, **({"reason": UNGRADED_REASON} if stop is not None else {}),
+                "checks": grade, "answer": clean_answer, **_web_evidence(answer, secrets),
+                "competitors": [name for name in self.key.get("competitors", []) if _mentioned(name, clean_answer)]}, stop
 
-    def _answer(self, client: LLMClient, prompt: str, mode: str, repeat: int) -> WebAnswer:
+    def _answer(self, client: LLMClient, prompt: str, mode: str, repeat: int,
+                usage: SpendCap) -> tuple[WebAnswer, SpendCapReached | None]:
         if mode == "web":
-            return responses_search(prompt, client.model, self.web_routes.get(client.provider),
-                                    self.web_key_envs.get(client.provider, ""))
+            return self._search(client, prompt, usage)
         try:
             answer = client.text(prompt, draw=repeat, accept=lambda text: bool(text.strip()))
+        except SpendCapReached as exc:
+            if not (exc.reply or "").strip():
+                raise  # no reply came back: the answer was never made
+            return WebAnswer("COMPLETE", answer=exc.reply or ""), exc  # a paid reply: kept, and not graded
         except Exception:  # noqa: BLE001 - backend failures are recorded as unavailable without raw credentials or output
-            return WebAnswer("INCONCLUSIVE", "training-only model call failed")
+            return WebAnswer("INCONCLUSIVE", "training-only model call failed"), None
         if not answer.strip():
-            return WebAnswer("INCONCLUSIVE", "training-only model replied without an answer")
-        return WebAnswer("COMPLETE", answer=answer)
+            return WebAnswer("INCONCLUSIVE", "training-only model replied without an answer"), None
+        return WebAnswer("COMPLETE", answer=answer), None
+
+    def _search(self, client: LLMClient, prompt: str,
+                usage: SpendCap) -> tuple[WebAnswer, SpendCapReached | None]:
+        """A web-search answer, counted against the run's cap: one call, whose price no route reports."""
+        endpoint = self.web_routes.get(client.provider)
+        key_env = self.web_key_envs.get(client.provider, "")
+        if endpoint is None or not os.environ.get(key_env):  # no route or credential: no request is made, so no slot
+            return responses_search(prompt, client.model, endpoint, key_env), None
+        usage.before_call(client.model)
+        answer = responses_search(prompt, client.model, endpoint, key_env)
+        try:
+            usage.record(None, client.model)  # an unpriced call: under --max-usd this stops the run
+        except SpendCapReached as exc:
+            return answer, exc  # the search was paid for: its answer is kept
+        return answer, None
+
+
+def _sum_usd(values: Iterable[float | None]) -> float | None:
+    given = list(values)
+    priced = [value for value in given if value is not None]
+    return round(sum(priced), 6) if len(priced) == len(given) else None
 
 
 def _check_page(question: dict[str, Any]) -> None:
@@ -304,7 +417,8 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     scored = [r for r in rows if r["status"] == "COMPLETE"]
     counts = {k: sum(r["checks"][k] is True for r in scored) for k in WEIGHTS}
     coverage = len(scored) / len(rows) if rows else 0
-    status = "COMPLETE" if scored and coverage >= 0.7 else "INCONCLUSIVE" if any(
+    cut_by_cap = any(r.get("reason") in _CAP_REASONS for r in rows)  # a spend cap left answers unmade: no Choice value
+    status = "COMPLETE" if scored and coverage >= 0.7 and not cut_by_cap else "INCONCLUSIVE" if any(
         row["status"] != "NOT RUN" for row in rows) else "NOT RUN"
     return {"status": status, "answers": len(scored), "planned": len(rows), "coverage": coverage,
             "counts": counts, "choice": score_counts(counts, len(scored)) if status == "COMPLETE" else None}

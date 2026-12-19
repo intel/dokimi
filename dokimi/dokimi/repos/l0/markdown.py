@@ -52,6 +52,7 @@ class Pieces:
     fences: list[Fence] = field(default_factory=list)
     parents: dict[int, list[int]] = field(default_factory=dict)  # list item line -> lines of the items it is nested in, nearest first
     item_of: dict[int, int] = field(default_factory=dict)  # continuation line of a list item -> line of its item (its parents are the item's)
+    items: set[int] = field(default_factory=set)  # the lines that open a list item, nested or not
 
 
 def _nest(stack: list[tuple[int, int]], line: str, n: int, pieces: Pieces) -> None:
@@ -75,6 +76,7 @@ def _nest(stack: list[tuple[int, int]], line: str, n: int, pieces: Pieces) -> No
             if owner in pieces.parents:
                 pieces.parents[n] = pieces.parents[owner]
         return
+    pieces.items.add(n)
     indent = len(item.group(1))
     while stack and stack[-1][0] > indent:
         stack.pop()

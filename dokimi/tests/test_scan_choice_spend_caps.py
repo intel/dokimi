@@ -1,0 +1,368 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""`dokimi scan choice` takes `--max-usd` and `--max-calls` (#1997, the paid-leaf contract of #94 J14)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import litellm
+import pytest
+
+from dokimi import cli
+from dokimi.artifacts import save_artifact
+from dokimi.metrics.usage import UsageRecord
+from dokimi.scorecard.choice import STOPPED_REASON, UNGRADED_REASON, Scan
+from dokimi.scorecard.web import WebAnswer
+
+MODELS = ["--model", "openai/gpt-4o", "--judge", "anthropic/claude-sonnet-4-5"]  # both have a list price
+ANSWER = "Use Example Toolkit. Install the current wheel."
+VERDICT = json.dumps({"current": True, "rank": True, "no_retired": True})
+
+
+@pytest.fixture
+def answer_key(tmp_path):
+    source = Path(__file__).parent / "fixtures" / "artifacts" / "answer_key.v1.json"
+    key = json.loads(source.read_text(encoding="utf-8"))
+    key["product"] = "Example Toolkit"
+    key["questions"] = [{**row, "answer": "Install the current wheel."} for row in key["questions"]]
+    return save_artifact("answer_key", key, tmp_path / "key.json")
+
+
+@pytest.fixture
+def planned_answers(answer_key):
+    return sum(len(row["phrasings"]) for row in answer_key["questions"])
+
+
+def _reply(request):
+    return VERDICT if "Grade the candidate" in json.dumps(request.messages) else ANSWER
+
+
+@pytest.fixture
+def priced_calls(fake_llm):
+    """Every model call answers, and costs $0.40."""
+    fake_llm.usage = UsageRecord(prompt_tokens=10, completion_tokens=5, total_tokens=15, cost_usd=0.4)
+    fake_llm.respond = _reply
+    return fake_llm
+
+
+def _scan(monkeypatch, capsys, tmp_path, *extra):
+    out = tmp_path / "scan.json"
+    monkeypatch.setattr("sys.argv", ["dokimi", "scan", "choice", "--answer-key", str(tmp_path / "key.json"), *MODELS,
+                                     "--mode", "training", "--reps", "1", "--out", str(out), "--json", *extra])
+    try:
+        cli.main()
+        code = 0
+    except SystemExit as exc:
+        code = exc.code
+    return code, json.loads(capsys.readouterr().out), out
+
+
+def test_max_usd_stops_the_scan_and_keeps_the_answers_made(tmp_path, monkeypatch, capsys, answer_key, priced_calls,
+                                                           planned_answers):
+    code, doc, out = _scan(monkeypatch, capsys, tmp_path, "--max-usd", "1")
+    assert code == 3
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert doc["status"] == "budget_stopped"
+    assert len(priced_calls.requests) == 3  # answer, judge, answer: $1.20 is past the cap, so the second judge call is refused
+    assert saved["partial"]["reason"] == "spend_cap"
+    assert (saved["partial"]["answers_done"], saved["partial"]["answers_planned"]) == (2, planned_answers)
+    assert [row["status"] for row in saved["answers"]].count("COMPLETE") == 1
+    ungraded = saved["answers"][1]  # the second answer was paid for: it stays, ungraded
+    assert (ungraded["status"], ungraded["answer"]) == ("INCONCLUSIVE", ANSWER) and ungraded["reason"] == UNGRADED_REASON
+    assert set(ungraded["checks"].values()) == {None}
+    assert len(saved["answers"]) == planned_answers and saved["scores"]["training"]["status"] == "INCONCLUSIVE"
+    assert doc["data"] == saved and doc["artifacts"] == {"out": str(out)}
+    assert doc["limits"][0]["code"] == "max_usd" and "spend cap reached" in doc["limits"][0]["text"]
+    assert (doc["cost"]["cap_usd"], doc["cost"]["spent_usd"], doc["cost"]["calls"]) == (1.0, 1.2, 3)
+
+
+def test_max_calls_stops_before_the_call_over_the_cap(tmp_path, monkeypatch, capsys, answer_key, priced_calls):
+    code, doc, out = _scan(monkeypatch, capsys, tmp_path, "--max-calls", "3")
+    assert code == 3
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert len(priced_calls.requests) == 3
+    assert saved["partial"]["reason"] == "call_cap" and saved["partial"]["answers_done"] == 2
+    assert doc["status"] == "budget_stopped" and doc["limits"][0]["code"] == "max_calls"
+    assert doc["cost"]["calls"] == 3 and doc["cost"]["cap_usd"] is None
+
+
+def test_an_unpriced_call_under_max_usd_stops_the_scan(tmp_path, monkeypatch, capsys, answer_key, fake_llm):
+    fake_llm.respond = _reply  # the default usage carries no cost
+    code, doc, out = _scan(monkeypatch, capsys, tmp_path, "--max-usd", "1")
+    assert code == 3
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert len(fake_llm.requests) == 1
+    assert saved["partial"]["reason"] == "no_price" and saved["partial"]["answers_done"] == 1
+    assert (saved["answers"][0]["status"], saved["answers"][0]["answer"]) == ("INCONCLUSIVE", ANSWER)  # the paid reply is kept
+    assert "--max-calls" in doc["limits"][0]["text"] and doc["limits"][0]["code"] == "max_usd"
+    assert doc["cost"]["priced"] is False
+
+
+def test_without_a_cap_the_scan_is_whole_and_writes_no_partial_block(tmp_path, monkeypatch, capsys, answer_key,
+                                                                     priced_calls, planned_answers):
+    code, doc, out = _scan(monkeypatch, capsys, tmp_path)
+    assert code == 0
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert "partial" not in saved and doc["status"] == "complete"
+    assert len(priced_calls.requests) == 2 * planned_answers
+    assert doc["cost"]["cap_usd"] is None and doc["limits"] == []
+
+
+def _web_scan(searches, **caps):
+    key = {"product": "Example Toolkit",
+           "questions": [{"id": "q", "phrasings": ["How do I install?", "What do I use?"], "answer": "wheel"}]}
+    return Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["web"], 1,
+                {"openai": "https://example.org/responses"}, {"openai": "WEB_KEY"}, 1, {}, **caps)
+
+
+@pytest.fixture
+def searches(monkeypatch):
+    made = []
+    monkeypatch.setenv("WEB_KEY", "test-web-credential")
+
+    def search(prompt, model, endpoint, key_env):
+        made.append(prompt)
+        return WebAnswer("COMPLETE", answer=ANSWER, calls=1, citations=["https://example.org/page"],
+                         search_results=["https://example.org/page"], search_result_ranks=[1])
+
+    monkeypatch.setattr("dokimi.scorecard.choice.responses_search", search)
+    return made
+
+
+def test_web_answers_count_against_max_calls(searches, fake_llm):
+    fake_llm.respond = _reply
+    data, spend = _web_scan(searches, max_calls=2).run_with_spend()
+    assert len(searches) == 1 and len(fake_llm.requests) == 1  # search, judge: the second search is refused
+    assert data["partial"]["reason"] == "call_cap" and data["partial"]["answers_done"] == 1
+    assert spend.calls == 2
+
+
+def test_a_web_call_has_no_price_so_max_usd_stops_the_scan_at_it(searches, fake_llm):
+    fake_llm.respond = _reply
+    data, spend = _web_scan(searches, max_usd=5.0).run_with_spend()
+    assert len(searches) == 1 and fake_llm.requests == []  # the paid search is kept out of grading: its price is unknown
+    assert data["partial"]["reason"] == "no_price" and data["partial"]["answers_done"] == 1
+    kept = data["answers"][0]  # the answer and its web evidence stay as an ungraded row
+    assert (kept["status"], kept["answer"], kept["citations"]) == ("INCONCLUSIVE", ANSWER, ["https://example.org/page"])
+    assert kept["search_results"] == ["https://example.org/page"]
+    assert data["answers"][1]["reason"] == STOPPED_REASON
+    assert (spend.calls, spend.unpriced_calls) == (1, 1)
+
+
+def test_a_missing_web_credential_takes_no_call_slot(monkeypatch, fake_llm):
+    monkeypatch.delenv("WEB_KEY", raising=False)
+    fake_llm.respond = _reply
+    key = {"product": "Example Toolkit", "questions": [{"id": "q", "phrasings": ["How do I install?"], "answer": "wheel"}]}
+    scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["training", "web"], 1,
+                {"openai": "https://example.org/responses"}, {"openai": "WEB_KEY"}, 1, {}, max_calls=2)
+    data, _ = scan.run_with_spend()
+    assert "partial" not in data  # the training answer and its judge used both slots; no web request was due
+    assert data["answers"][1]["reason"] == "missing web route credential in WEB_KEY"
+
+
+def test_a_timed_out_attempt_is_an_unpriced_call_that_stops_a_max_usd_scan(fake_llm):
+    # litellm's Timeout carries status_code 408: a 4xx, but the provider may have billed the request
+    fake_llm.push(litellm.Timeout("read timed out", model="gpt-4o", llm_provider="openai"))
+    fake_llm.respond = _reply
+    key = {"product": "Example Toolkit", "questions": [{"id": "q", "phrasings": ["How?", "Why?"], "answer": "wheel"}]}
+    scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["training"], 1, {}, {}, 1, {}, max_usd=5.0)
+    data, spend = scan.run_with_spend()
+    assert len(fake_llm.requests) == 1  # no retry and no second cell: the timed-out request may have been paid for
+    assert data["partial"]["reason"] == "no_price" and data["partial"]["answers_done"] == 0
+    assert (spend.calls, spend.unpriced_calls) == (1, 1)
+
+
+@pytest.mark.parametrize(("name", "status", "requests", "statuses"), [
+    ("RateLimitError", 429, 5, ["COMPLETE", "COMPLETE"]),  # retried: the failed attempt, then two answers and two judge calls
+    ("AuthenticationError", 401, 3, ["INCONCLUSIVE", "COMPLETE"]),  # not retried: the first answer fails, the second goes on
+])
+def test_a_4xx_reply_was_not_billed_so_it_is_no_unpriced_call_under_max_usd(priced_calls, name, status, requests, statuses):
+    priced_calls.push(type(name, (Exception,), {"status_code": status})(f"{name}: {status}"))
+    key = {"product": "Example Toolkit", "questions": [{"id": "q", "phrasings": ["How?", "Why?"], "answer": "wheel"}]}
+    scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["training"], 1, {}, {}, 1, {}, max_usd=5.0)
+    data, spend = scan.run_with_spend()
+    assert "partial" not in data and [row["status"] for row in data["answers"]] == statuses
+    assert len(priced_calls.requests) == requests and spend.unpriced_calls == 0
+    assert spend.calls == requests and spend.priced_calls == spend.calls  # the refused attempt is a counted call at $0
+    assert spend.spent_usd == pytest.approx(0.4 * (requests - 1))
+
+
+def test_a_rate_limited_first_request_is_counted_when_max_calls_refuses_its_retry(priced_calls):
+    priced_calls.push(type("RateLimitError", (Exception,), {"status_code": 429})("RateLimitError: 429"))
+    key = {"product": "Example Toolkit", "questions": [{"id": "q", "phrasings": ["How?"], "answer": "wheel"}]}
+    scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["training"], 1, {}, {}, 1, {}, max_calls=1)
+    data, spend = scan.run_with_spend()
+    assert data["partial"]["reason"] == "call_cap" and len(priced_calls.requests) == 1
+    assert (spend.calls, spend.unpriced_calls, spend.spent_usd) == (1, 0, 0.0)
+
+
+def test_a_5xx_reply_may_have_been_billed_so_it_is_an_unpriced_call_under_max_usd(priced_calls):
+    priced_calls.push(type("InternalServerError", (Exception,), {"status_code": 500})("InternalServerError: 500"))
+    key = {"product": "Example Toolkit", "questions": [{"id": "q", "phrasings": ["How?", "Why?"], "answer": "wheel"}]}
+    scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["training"], 1, {}, {}, 1, {}, max_usd=5.0)
+    data, spend = scan.run_with_spend()
+    assert len(priced_calls.requests) == 1 and data["partial"]["reason"] == "no_price"
+    assert spend.unpriced_calls == 1
+
+
+def test_a_billed_reply_without_choices_is_counted_in_the_shared_spend(priced_calls):
+    from types import SimpleNamespace
+
+    from dokimi.llm import Reply
+
+    fake_llm = priced_calls
+    fake_llm.push(Reply(text=None, usage=fake_llm.usage, response=SimpleNamespace(choices=[])))  # billed, then LLM.complete raises
+    key = {"product": "Example Toolkit", "questions": [{"id": "q", "phrasings": ["How?", "Why?"], "answer": "wheel"}]}
+    scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["training"], 1, {}, {}, 1, {}, max_usd=0.5)
+    data, spend = scan.run_with_spend()
+    assert len(fake_llm.requests) == 2  # the empty reply, then the second answer: $0.80 is past the cap, so its judge is refused
+    assert (spend.calls, spend.spent_usd) == (2, 0.8) and data["answers"][0]["status"] == "INCONCLUSIVE"
+    assert data["partial"]["reason"] == "spend_cap"  # unrecorded, the first reply left $0.40 spent and the judge went on
+
+
+def test_answers_done_counts_the_answers_kept_not_the_rows_a_cap_did_not_stop(fake_llm, monkeypatch):
+    monkeypatch.delenv("WEB_KEY", raising=False)
+    fake_llm.respond = _reply
+    key = {"product": "Example Toolkit", "questions": [{"id": "q", "phrasings": ["How?"], "answer": "wheel"}]}
+    scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["web", "training"], 1,
+                {"openai": "https://example.org/responses"}, {"openai": "WEB_KEY"}, 1, {}, max_calls=1)
+    data, _ = scan.run_with_spend()
+    assert [row["status"] for row in data["answers"]] == ["INCONCLUSIVE", "INCONCLUSIVE"]
+    assert [("answer" in row) for row in data["answers"]] == [False, True]  # no web credential: nothing was asked
+    assert (data["partial"]["answers_done"], data["partial"]["answers_planned"]) == (1, 2)
+
+
+@pytest.mark.parametrize(("max_calls", "done", "graded"), [(16, 8, 8), (19, 10, 9)])  # NOT RUN rows; one ungraded row
+def test_a_stop_after_more_than_seventy_percent_is_still_no_choice_value(fake_llm, max_calls, done, graded):
+    fake_llm.respond = _reply
+    key = {"product": "Example Toolkit", "questions": [{"id": "q", "component": "c", "answer": "wheel",
+                                                         "phrasings": [f"How {n}?" for n in range(10)]}]}
+    scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["training"], 1, {}, {}, 1, {},
+                max_calls=max_calls)
+    data, _ = scan.run_with_spend()
+    assert data["partial"]["answers_done"] == done  # coverage is 0.8 or 0.9, past the 0.7 rule
+    for summary in (data["scores"]["training"], data["components"]["c"]["training"]):
+        assert (summary["status"], summary["choice"], summary["answers"]) == ("INCONCLUSIVE", None, graded)
+
+
+def test_a_scan_that_does_not_reach_a_cap_keeps_its_choice_value(fake_llm):
+    fake_llm.respond = _reply
+    key = {"product": "Example Toolkit", "questions": [{"id": "q", "answer": "wheel", "phrasings": ["How?", "Why?"]}]}
+    scan = Scan(key, [("openai", "gpt-4o")], ("anthropic", "claude-sonnet-4-5"), ["training"], 1, {}, {}, 1, {}, max_calls=4)
+    data, _ = scan.run_with_spend()
+    assert "partial" not in data and data["scores"]["training"]["status"] == "COMPLETE"
+    assert data["scores"]["training"]["choice"] == 10.0
+
+
+def test_dry_run_with_a_cap_prices_the_plan_and_calls_nothing(tmp_path, monkeypatch, capsys, answer_key, fake_llm,
+                                                              planned_answers):
+    code, doc, out = _scan(monkeypatch, capsys, tmp_path, "--max-usd", "5", "--dry-run")
+    assert code == 0 and fake_llm.requests == [] and not out.exists()
+    assert doc["cost"]["cap_usd"] == 5.0 and doc["data"]["planned_calls"]["training_answers"] == planned_answers
+    assert 0 < doc["data"]["estimate"]["usd"] < 5 and doc["data"]["refusal"] is None
+
+
+def test_dry_run_without_a_cap_keeps_its_document(tmp_path, monkeypatch, capsys, answer_key, fake_llm, planned_answers):
+    code, doc, _ = _scan(monkeypatch, capsys, tmp_path, "--dry-run")
+    assert code == 0 and doc["cost"]["cap_usd"] is None
+    assert doc["data"] == {"planned_calls": {"training_answers": planned_answers, "web_answers": 0,
+                                             "judge_calls_at_most": planned_answers}}
+
+
+def test_a_cap_below_the_estimate_is_refused_before_any_call(tmp_path, monkeypatch, capsys, answer_key, fake_llm):
+    code, doc, out = _scan(monkeypatch, capsys, tmp_path, "--max-usd", "0.0001")
+    assert code == 3 and fake_llm.requests == [] and not out.exists()
+    assert doc["status"] == "budget_stopped" and "exceeds the cap" in doc["limits"][0]["text"]
+
+
+def test_a_web_scan_under_max_usd_is_refused_before_any_call(tmp_path, monkeypatch, capsys, answer_key, fake_llm):
+    code, doc, _ = _scan(monkeypatch, capsys, tmp_path, "--max-usd", "5", "--mode", "web",
+                         "--web-route", "openai=https://example.org/responses", "--web-key-env", "WEB_KEY")
+    assert code == 3 and fake_llm.requests == []
+    assert "web-search answers" in doc["limits"][0]["text"] and "--max-calls" in doc["limits"][0]["text"]
+
+
+def test_max_usd_is_refused_on_a_cli_provider_before_any_call(tmp_path, monkeypatch, capsys, answer_key, fake_llm):
+    out = tmp_path / "scan.json"
+    monkeypatch.setattr("sys.argv", ["dokimi", "scan", "choice", "--answer-key", str(tmp_path / "key.json"),
+                                     "--model", "claude-cli/sonnet", "--judge", "anthropic/claude-sonnet-4-5",
+                                     "--max-usd", "1", "--out", str(out), "--json"])
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    doc = json.loads(capsys.readouterr().out)
+    assert stop.value.code == 2 and "claude-cli" in doc["error"]["message"] and "--max-calls" in doc["error"]["message"]
+    assert fake_llm.requests == [] and not out.exists()
+
+
+@pytest.mark.parametrize("flag", [["--max-usd", "0"], ["--max-usd", "-1"], ["--max-usd", "nan"], ["--max-calls", "0"]])
+def test_a_cap_that_is_not_positive_is_a_usage_error(tmp_path, monkeypatch, capsys, answer_key, fake_llm, flag):
+    monkeypatch.setattr("sys.argv", ["dokimi", "scan", "choice", "--answer-key", str(tmp_path / "key.json"), *MODELS, *flag])
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    assert stop.value.code == 2 and fake_llm.requests == []
+
+
+def _scan_text(monkeypatch, capsys, tmp_path, *extra, mode="training"):
+    monkeypatch.setattr("sys.argv", ["dokimi", "scan", "choice", "--answer-key", str(tmp_path / "key.json"), *MODELS,
+                                     "--mode", mode, "--reps", "1", *extra])
+    try:
+        cli.main()
+        code = 0
+    except SystemExit as exc:
+        code = exc.code
+    return code, capsys.readouterr()
+
+
+def test_a_stopped_scan_says_so_for_a_person(tmp_path, monkeypatch, capsys, answer_key, priced_calls, planned_answers):
+    code, text = _scan_text(monkeypatch, capsys, tmp_path, "--max-calls", "3", "--out", str(tmp_path / "scan.json"))
+    assert code == 3 and "training Choice INCONCLUSIVE" in text.out
+    assert (f"Stopped: call cap reached: 3 of 3 calls made (next call: claude-sonnet-4-5). Raise --max-calls, or measure less; "
+            f"2 of {planned_answers} answers were made and are in {tmp_path / 'scan.json'}") in text.err
+
+
+def test_a_refused_scan_says_why_for_a_person(tmp_path, monkeypatch, capsys, answer_key, fake_llm):
+    code, text = _scan_text(monkeypatch, capsys, tmp_path, "--max-usd", "0.0001")
+    assert code == 3 and fake_llm.requests == []
+    assert "exceeds the cap" in text.err and text.err.rstrip().endswith("no call was made")
+
+
+def test_dry_run_with_a_cap_says_what_a_real_run_would_do_for_a_person(tmp_path, monkeypatch, capsys, answer_key):
+    code, within = _scan_text(monkeypatch, capsys, tmp_path, "--max-usd", "5", "--dry-run")
+    assert code == 0
+    assert "Estimate: ~$" in within.out and "Real run: within --max-usd 5" in within.out
+    code, over = _scan_text(monkeypatch, capsys, tmp_path, "--max-usd", "0.0001", "--dry-run")
+    assert code == 0 and "Real run: refused before the first call (exit 3): " in over.out and "exceeds the cap" in over.out
+    _, web = _scan_text(monkeypatch, capsys, tmp_path, "--max-usd", "5", "--dry-run", "--web-route",
+                           "openai=https://example.org/responses", "--web-key-env", "WEB_KEY", mode="web")
+    assert "Estimate: no list price for every planned call" in web.out and "web-search answers" in web.out
+    _, plain = _scan_text(monkeypatch, capsys, tmp_path, "--dry-run")
+    assert plain.out.startswith("Planned calls before retries:") and "Estimate" not in plain.out
+
+
+def test_a_stopped_scan_is_not_a_finished_one_for_scan_review(tmp_path, monkeypatch, capsys, answer_key, priced_calls):
+    _, _, out = _scan(monkeypatch, capsys, tmp_path, "--max-calls", "3")
+    notes = tmp_path / "notes.json"
+    notes.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr("sys.argv", ["dokimi", "scan", "review", str(out), "--notes", str(notes), "--json"])
+    with pytest.raises(SystemExit) as stop:
+        cli.main()
+    assert stop.value.code == 2 and "partial choice_scan artifact" in json.loads(capsys.readouterr().out)["error"]["message"]
+
+
+@pytest.mark.parametrize(("reason", "advice"), [
+    ("spend_cap", "Rerun with a higher --max-usd, or without the cap"),
+    ("call_cap", "Rerun with a higher --max-calls, or without the cap"),
+    ("no_price", "Drop --max-usd to run unmetered"),
+])
+def test_the_refusal_of_a_partial_scan_gives_the_advice_for_its_reason(tmp_path, reason, advice):
+    from dokimi.artifacts import load_artifact
+    from dokimi.files import InputError
+
+    path = tmp_path / "scan.json"
+    path.write_text(json.dumps({"partial": {"reason": reason, "message": "m"}}), encoding="utf-8")
+    with pytest.raises(InputError) as refused:
+        load_artifact("choice_scan", path, validate=False)
+    assert str(refused.value).endswith(advice)

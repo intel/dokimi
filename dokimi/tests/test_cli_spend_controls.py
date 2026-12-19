@@ -27,7 +27,6 @@ _spec.loader.exec_module(scs)
 # and a --max-proposals limit. Holdout evaluation adds answer and judge calls.
 UNCAPPED = frozenset(
     """
-agent run
 recheck
 answers generate
 arms matrix-run
@@ -36,6 +35,7 @@ benchmark batch
 benchmark run
 catalog trigger-probe
 delivery scan
+eval install
 eval questions generate
 eval redteam
 eval score panel
@@ -45,10 +45,13 @@ evaluate
 explore run
 repo reach
 repo skill-reach
-scan choice
 skill propose
 subjects run
 tasks run
+visibility generate
+visibility review
+visibility run
+visibility usage
 """.split("\n")
 ) - {""}
 

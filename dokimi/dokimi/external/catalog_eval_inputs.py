@@ -5,12 +5,11 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import stat
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
+from dokimi.digest import bytes_hex, json_hex
 from dokimi.skills.loader import VENDORED_DIR_NAMES
 
 from .catalog import DEFAULT_TASKS_SUBDIR
@@ -79,7 +78,7 @@ def finding(code: str, message: str, path: str = "", level: str = "error") -> di
 
 def digest(value: Any) -> str:
     """Hash canonical data, independent of checkout location or traversal order."""
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
+    return json_hex(value)
 
 
 def _skipped(child: Path) -> bool:
@@ -103,7 +102,7 @@ class Inputs:
             content = path.read_bytes()
         except OSError as exc:
             raise ValueError(f"cannot read {path}: {exc}") from exc
-        relative, current = path.relative_to(self.root).as_posix(), hashlib.sha256(content).hexdigest()
+        relative, current = path.relative_to(self.root).as_posix(), bytes_hex(content)
         if self.hashes.setdefault(relative, current) != current:
             raise ValueError(f"catalog input changed while checking: {relative}")
         return content

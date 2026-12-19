@@ -19,7 +19,8 @@ import shlex
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
-from dokimi.cli_flags import FLAG_JOINS, FLAG_MOVES, FlagJoin, FlagMove
+from dokimi.cli_flags import (FLAG_JOINS, FLAG_MOVES, RETIRED_VALIDATE_OPTIONS,
+                              RETIRED_VALIDATE_VALUE_OPTIONS, FlagJoin, FlagMove, retired_reason)
 from dokimi.llm import is_litellm_route
 from dokimi.llm_providers import ANSWER_PROVIDERS, PROVIDER_ALIASES
 
@@ -87,6 +88,7 @@ ROOTS: tuple[Root, ...] = (
     Root("skill", "Subjects"),
     Root("repo", "Subjects"),
     Root("scan", "Subjects"),
+    Root("visibility", "Subjects"),
     Root("scorecard", "Subjects"),
     Root("memory", "Subjects"),
     Root("eval", "Evals"),
@@ -146,6 +148,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("content", "novelty", "retest"), FREE),
     Leaf(("skill", "propose"), PAID),
     Leaf(("content", "shorten"), PAID),
+    Leaf(("skill", "init"), FREE),
     Leaf(("skill", "check"), FREE),
     Leaf(("skill", "routing"), PAID),
     Leaf(("skill", "sensitivity"), PAID),
@@ -156,8 +159,9 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("repo", "scan"), FREE),
     Leaf(("release", "check"), FREE),
     Leaf(("scan", "choice"), PAID),
-    Leaf(("scan", "review"), FREE),
-    Leaf(("scan", "replay"), FREE),
+    *(Leaf(("visibility", name), PAID) for name in ("generate", "review", "run", "usage")),
+    *(Leaf(("visibility", name), FREE) for name in ("import-queries", "qualify", "report")),
+    *(Leaf(("scan", name), FREE) for name in ("review", "replay")),
     Leaf(("scorecard", "build"), FREE),
     Leaf(("scorecard", "export-findings"), FREE),
     Leaf(("scorecard", "findings"), FREE),
@@ -168,8 +172,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("repo", "skill-reach"), PAID),
     Leaf(("repo", "budget"), FREE),
     Leaf(("repo", "run"), PAID),
-    Leaf(("repo", "report"), FREE),
-    Leaf(("repo", "compare"), FREE),
+    *(Leaf(("repo", name), FREE) for name in ("report", "compare")),
     Leaf(("repo", "hits", "judge"), PAID),
     Leaf(("repo", "hits", "sheet"), FREE),
     Leaf(("repo", "security"), FREE),
@@ -201,6 +204,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("eval", "judge", "agreement"), PAID),
     Leaf(("eval", "coverage"), FREE),
     Leaf(("eval", "graph"), PAID),
+    Leaf(("eval", "install"), PAID),
     Leaf(("eval", "headroom"), FREE),
     Leaf(("eval", "leak"), FREE),
     Leaf(("eval", "redteam"), PAID),
@@ -208,7 +212,9 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("data", "export"), FREE),
     Leaf(("data", "import", "docling"), FREE),
     Leaf(("tools", "preference"), PAID),
-    *(Leaf(("memory", name), FREE) for name in ("ground", "probe", "usage", "lint", "brief", "diff")),
+    *(Leaf(("memory", n), PAID if n in ("dream", "recall") else FREE) for n in (
+        "budget", "ground", "probe", "usage", "lint", "brief", "diff", "ingest", "apply", "rollback", "dream", "recall"
+    )),
     Leaf(("trace", "inspect"), FREE),
     Leaf(("trace", "consistency"), FREE),
     Leaf(("trace", "prefilter"), FREE),
@@ -226,10 +232,6 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("data", "schema", "show"), FREE),
 )
 
-_RETIRED_VALIDATE_OPTIONS: tuple[str, ...] = (
-    "--manifest", "--manifest-file", "--cache-dir", "--out", "--json", "--fail-on", "--help",
-)
-_RETIRED_VALIDATE_VALUE_OPTIONS: frozenset[str] = frozenset({"--manifest", "--manifest-file", "--cache-dir", "--out", "--fail-on"})
 
 
 def _retired_validate_option(tok: str) -> str | None:
@@ -238,9 +240,9 @@ def _retired_validate_option(tok: str) -> str | None:
     name = tok.split("=", 1)[0]
     if not name.startswith("--"):
         return None
-    if name in _RETIRED_VALIDATE_OPTIONS:
+    if name in RETIRED_VALIDATE_OPTIONS:
         return name
-    hits = [opt for opt in _RETIRED_VALIDATE_OPTIONS if opt.startswith(name)]
+    hits = [opt for opt in RETIRED_VALIDATE_OPTIONS if opt.startswith(name)]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -251,7 +253,7 @@ def _retired_validate_value(token: str) -> bool:
     if " " not in token or token.startswith("-h"):  # -h was the only short option
         return False
     name = token.partition("=")[0]
-    return not (name.startswith("--") and any(opt.startswith(name) for opt in _RETIRED_VALIDATE_OPTIONS))
+    return not (name.startswith("--") and any(opt.startswith(name) for opt in RETIRED_VALIDATE_OPTIONS))
 
 
 def _repo_validate_argv(rest: list[str]) -> list[str]:
@@ -274,7 +276,7 @@ def _repo_validate_argv(rest: list[str]) -> list[str]:
             continue
         _, eq, value = rest[i].partition("=")
         nxt = rest[i + 1] if i + 1 < len(rest) else None
-        if nxt is not None and opt in _RETIRED_VALIDATE_VALUE_OPTIONS and not eq and _retired_validate_value(nxt):
+        if nxt is not None and opt in RETIRED_VALIDATE_VALUE_OPTIONS and not eq and _retired_validate_value(nxt):
             args, i = [opt, nxt], i + 2  # argparse: an option is no value; `-` and -1 are
         else:
             args, i = [f"{opt}{eq}{value}"], i + 1
@@ -413,8 +415,7 @@ def _take_competitors(rest: list[str], i: int, eq: str, value: str, kept: list[s
     return i
 
 
-# The retired flags that the new leaf keeps and that take one value: the value is kept, and a second
-# plain token after it is refused by the caller.
+# Keep these one-value retired flags. The caller rejects a second plain token after the value.
 _RETIRED_VALUE_FLAGS = ("--keep-copies-under", "--max-tokens", "--max-usd", "--model", "--out", "--provider",
                         "--queries", "--queries-by-skill", "--repeats", "--seed")
 
@@ -606,6 +607,8 @@ def _joined_model(provider: str, model: str, *, replacement: bool) -> str:
     if not provider or (replacement and slash and prefix in _MODEL_PROVIDERS):
         return model
     if provider == "openai" and slash and prefix not in _MODEL_PROVIDERS and is_litellm_route(prefix):
+        # The bare LiteLLM route keeps the OpenAI adapter. Adding openai/
+        # would force an OpenAI-compatible endpoint instead of the named route.
         return model
     return f"{provider}/{model}"
 
@@ -669,6 +672,7 @@ def moved_flags_argv(argv: Sequence[str]) -> list[str] | None:
 
     A move can land on a spelling that moves again (``--out-json`` -> ``--out`` -> ``--out-dir`` on a directory leaf),
     so the rewrite repeats. A cycle in FLAG_MOVES would repeat forever: the loop stops after one step per move.
+    A flag of RETIRED_FLAGS on its leaf has no new spelling: it raises :class:`RetiredFlagError` with the reason.
     """
     rewritten = list(argv)
     moved = False
@@ -685,6 +689,8 @@ def _move_once(argv: list[str]) -> list[str] | None:
     canon = _canonical(tuple(argv))
     leaf = max((leaf.path for leaf in LEAVES if canon[: len(leaf.path)] == leaf.path),
                key=len, default=())
+    if (why := retired_reason(argv[len(leaf):], leaf)) is not None:
+        raise RetiredFlagError(why)  # a flag with no new spelling to print (#2000)
     changed = False
     tokens = list(argv)
     for join in FLAG_JOINS:
