@@ -557,6 +557,32 @@ def test_cli_json_paid_write_failure_keeps_saved_evidence(
     assert not (dest / "pilot.md").exists()
 
 
+def test_cli_json_interrupted_judge_preserves_spend_and_answers(pilot, fake_llm, capsys, monkeypatch):
+    argv, dest = pilot
+
+    def interrupt_judge(request):
+        if request.provider == "anthropic":
+            raise KeyboardInterrupt
+        return _reply(request)
+
+    fake_llm.respond = interrupt_judge
+    fake_llm.usage = UsageRecord(cost_usd=0.001)
+    monkeypatch.setattr(sys, "argv", ["dokimi", "skill", "pilot", *argv, "--json", *EXECUTE])
+    with pytest.raises(KeyboardInterrupt):
+        cli_main()
+
+    doc = json.loads(capsys.readouterr().out)
+    assert doc["status"] == "partial"
+    assert "interrupted" in doc["reason"]
+    assert doc["cost"]["calls"] == len(fake_llm.requests) > 12
+    assert doc["cost"]["spent_usd"] == 0.012
+    assert doc["cost"]["priced"] is False  # The judge request never returned its usage.
+    assert doc["artifacts"] == {
+        "questions": str(dest / "questions.json"), "answers": str(dest / "arms" / "arms.v1.json"),
+    }
+    assert all(Path(path).is_file() for path in doc["artifacts"].values())
+
+
 def test_cli_json_paid_score_exit_keeps_saved_evidence(pilot, fake_llm, capsys, monkeypatch):
     from dokimi.commands import answer_formats
 

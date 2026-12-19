@@ -348,9 +348,15 @@ def _preview_only(args: argparse.Namespace, data: dict[str, Any]) -> bool:
     return False
 
 
-def _failure_document(args: argparse.Namespace, error: Exception | SystemExit, data: dict[str, Any],
+def _failure_document(args: argparse.Namespace, error: Exception | SystemExit | KeyboardInterrupt, data: dict[str, Any],
                       artifacts: dict[str, str], spend: Spend) -> dict[str, Any]:
     cost = cli_output.cost_from_spend(spend)
+    if isinstance(error, KeyboardInterrupt):
+        kept = "answers" in artifacts or "partial_answers" in artifacts
+        return cli_output.envelope(
+            args.cli_kind, run_id=cli_output.current_run_id(), status="partial" if kept else "failed",
+            reason="Pilot interrupted. Check provider usage before retrying.", data=data if kept else None,
+            artifacts=artifacts, cost=cost)
     code = "infra"
     message = str(error) or type(error).__name__
     reason = f"the run failed: {message}"
@@ -387,7 +393,7 @@ def _preserve_paid_evidence(args: argparse.Namespace, data: dict[str, Any], path
                             spend: Spend) -> Iterator[None]:
     try:
         yield
-    except (Exception, SystemExit) as exc:
+    except (Exception, SystemExit, KeyboardInterrupt) as exc:
         cli_output.emit(_failure_document(args, exc, data, _published(paths), spend))
         raise
 
