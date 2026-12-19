@@ -451,6 +451,10 @@ def test_only_the_targets_a_property_renames_are_listed_as_renamed():
     assert generated._renamed(generated._cmake_commands(cmake)) == {"a", "b", "c", "d", "e"}
 
 
+def test_the_last_target_before_properties_is_not_read_as_a_property_name():
+    assert generated._renamed(generated._cmake_commands("set_target_properties(PREFIX PROPERTIES FOLDER x)\n")) == set()
+
+
 @pytest.mark.parametrize("cmake", [
     "set_target_properties(toy_tests PROPERTIES FOLDER tests)\n",
     "set_target_properties(other PROPERTIES OUTPUT_NAME toy)\n",
@@ -463,6 +467,10 @@ def test_only_the_targets_a_property_renames_are_listed_as_renamed():
     "set_property(TARGET toy_tests)\n",
     "set_property(TARGET toy_tests PROPERTY)\n",
     "set_target_properties(toy_tests PROPERTIES FOLDER OUTPUT_NAME)\n",
+    "set_tests_properties(toy_tests PROPERTIES OUTPUT_NAME toy)\n",
+    "set_source_files_properties(toy_tests PROPERTIES SUFFIX .bin)\n",
+    "set_property(TEST toy_tests PROPERTY OUTPUT_NAME toy)\n",
+    "set_property(SOURCE toy_tests PROPERTY SUFFIX .bin)\n",
 ])
 def test_a_cmake_executable_keeps_its_name_when_the_properties_leave_its_file_name(cmake):
     assert [o.name for o in generated._cmake("CMakeLists.txt", CMAKE_EXE + cmake, None)] == ["toy_tests", "toy_tests.exe"]

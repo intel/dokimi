@@ -170,7 +170,7 @@ def _statement_end(toks: list[Token], start: int) -> int:
         if depth == 0 and m > start and toks[m][1] > toks[m - 1][1]:
             return m
         depth += _delta(toks[m][0])
-    return len(toks)
+    return len(toks)  # mutation-ok[return-none]: the caller reads a key only below ``len(toks) - 3``, so the end-of-file key is never looked up
 
 
 def _processed(toks: list[Token]) -> dict[int, list[tuple[Token, bool]]]:
