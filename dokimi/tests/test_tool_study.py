@@ -477,9 +477,9 @@ def test_result_only_completion_must_agree_with_recorded_call_counts(tmp_path):
 
 def test_custom_profile_needs_its_converter(tmp_path, capsys):
     _native(tmp_path, "renamed", [dict(kind="tool", name="books.find")])
-    with pytest.raises(InputError, match="--trace-format"):
+    with pytest.raises(InputError, match="--trace-converter"):
         collect(tmp_path, "raw", "mcp__books__find", [0])
     output = tmp_path / "study.json"
     invoke(capsys, "collect", tmp_path, "--arm", "raw", "--operation", "mcp__books__find",
-           "--trace-format", "codex-json", "--out", output)
+           "--trace-converter", "codex-json", "--out", output)
     assert load(str(output))["rows"][0]["calls"] == [dict(kind="target", ok=None, chars=None)]

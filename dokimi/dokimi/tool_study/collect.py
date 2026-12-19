@@ -118,7 +118,7 @@ def _row(cell: dict, path: Path, operation: str, codes: list[int], trace_format:
     name = cell.get("harness")
     harness = trace_format or _FORMATS.get(str(name), "")
     if name and not harness:
-        raise InputError(f"{path}: specify --trace-format for custom harness {name}")
+        raise InputError(f"{path}: specify --trace-converter for custom harness {name}")
     if cell["score_task"]:
         raise InputError(f"{path}: expected a gate task")
     reason = _invalid_reason(cell)
