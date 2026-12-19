@@ -11,6 +11,7 @@ key has the meaning the proposal gives it. The schema is ``dokimi/schemas/cli_ou
 from __future__ import annotations
 
 import json
+import math
 from argparse import Namespace
 from typing import TYPE_CHECKING, Any
 
@@ -100,6 +101,38 @@ def cost_from_spend(spend: Spend, *, cap_usd: float | None = None) -> dict[str, 
                    priced=not spend.unpriced_calls if spend.calls else None)
 
 
+def agent_session_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Report agent-session spend rounded to six decimal places."""
+    total = sum_agent_session_cost(rows)
+    return {**total, "spent_usd": round(total["spent_usd"], 6)}
+
+
+def sum_agent_session_cost(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Add agent-session spend without rounding and count calls the evidence supports."""
+    calls = priced_calls = 0
+    spent = 0.0
+    for row in rows:
+        price = row.get("cost_usd")
+        turns = row.get("turns")
+        count = turns if isinstance(turns, int) and not isinstance(turns, bool) and turns > 0 else 0
+        if not count and (row.get("model_activity")
+                          or any((row.get(key) or 0) > 0 for key in ("cost_usd", "tokens_in", "tokens_out"))):
+            count = 1  # One observed call is a lower bound when the adapter cannot count the turns.
+        calls += count
+        if price is None or not count:
+            continue
+        try:
+            total = spent + price
+        except OverflowError:
+            continue
+        if math.isfinite(total):
+            spent = total
+            priced_calls += count
+    if any(row.get("agent_timeout") is True and row.get("cost_usd") is None for row in rows):
+        return {"spent_usd": spent, "calls": calls, "priced": False}  # a killed session's bill is unknown
+    return {"spent_usd": spent, "calls": calls, "priced": priced_calls == calls if calls else None}
+
+
 def emit_estimate(kind: str, data: Any, *, cap_usd: float | None,
                   refusal: str | None = None, written: str | None = None, limit_code: str = "max_usd") -> None:
     """The document of a paid leaf's price preview: ``--dry-run`` (status ``complete``) or a budget refusal
@@ -114,11 +147,12 @@ def emit_estimate(kind: str, data: Any, *, cap_usd: float | None,
               limits=[{"code": limit_code, "text": refusal}])
 
 
-def limit_code_of(data: Any) -> str:
-    """The ``limits`` code of a budget stop: ``max_calls`` when the run's partial block says --max-calls stopped it."""
+def limit_code_of(data: Any, stop: BaseException | None = None) -> str:
+    """The ``limits`` code of a budget stop: ``max_calls`` when the run's partial block, or the ``reason`` of the
+    ``stop`` itself (a finished result whose second judge the call cap stopped has no partial block), says --max-calls stopped it."""
     block = data.get("partial") if isinstance(data, dict) else None
     reason = block.get("reason") if isinstance(block, dict) else None
-    return "max_calls" if reason == "call_cap" else "max_usd"
+    return "max_calls" if "call_cap" in (reason, getattr(stop, "reason", None)) else "max_usd"
 
 
 def stop_document(kind: str, data: Any, stop: SystemExit, *, limit_code: str = "max_usd",

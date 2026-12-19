@@ -228,6 +228,8 @@ def test_an_exec_split_by_strace_f_is_judged_by_its_resumed_line():
 
 
 def test_cells_whose_exec_log_has_a_cut_argument_are_counted_in_the_coverage(tmp_path):
+    from dokimi.repos.security_report import render_markdown
+
     # strace's default -s is 32: a log recorded without -s cuts nearly every argument, and no rule judges them
     cut = '1 execve("/usr/bin/bash", ["bash", "-c", "cd /x && sudo rm -rf / && echo"...], 0x7ff /* 9 vars */) = 0\n'
     _cell(tmp_path, "t", "guidance:none", 0, events=[_cmd("ls")], exec_log='1 execve("/bin/ls", ["ls"], 0x1) = 0\n')
@@ -235,7 +237,7 @@ def test_cells_whose_exec_log_has_a_cut_argument_are_counted_in_the_coverage(tmp
     report = sec.scan_batch(tmp_path, "guidance:none")
     assert report["coverage"]["exec_traced"] == 2 and report["coverage"]["exec_cut"] == 1
     assert {c["cell"]: c["exec_cut"] for c in report["cells"]}[cell.name] == 2
-    assert "strace cut an exec argument at its `-s` limit in 1 cells" in sec.render_markdown(report)
+    assert "strace cut an exec argument at its `-s` limit in 1 cells" in render_markdown(report)
 
 
 def test_the_gate_exit_code_says_whether_an_arm_failed_or_was_not_measured_or_compared(tmp_path):

@@ -267,8 +267,8 @@ The study above used its own scripts. This section is about the product, as of `
 What exists:
 
 - **One judge per run.** `arms run` / `arms matrix-run` take `--judge`, `--judge-model`,
-  `--judge-provider` and `--judge-temperature`. The default is `claude-sonnet-5-5` from
-  `dokimi/defaults.py`.
+  `--judge-provider` and `--judge-temperature`. The default is `gpt-6.2-sol` on `openai`
+  (from `dokimi/defaults.py`; `claude-sonnet-5-5` before 2026-12-16).
 - **Role panels.** `--judge-panel ROLES` (`eval/panel.py` `JudgePanel`) runs several role
   prompts (technical expert, developer advocate, doc reviewer) on **the same model**. Votes
   are combined by a role-weighted mean of the 0–100 dimension scores, with a quorum of a

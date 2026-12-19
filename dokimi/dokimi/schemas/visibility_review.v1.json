@@ -1,0 +1,348 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/visibility_review.v1.json",
+  "title": "Question review and independent intent coverage",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "visibility_review.v1"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])",
+      "description": "The envelope: the id of the run that saved this file (dokimi.artifacts.run_id). Absent from files saved before the envelope."
+    },
+    "dokimi_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The envelope: the dokimi version that saved this file. Absent from files saved before the envelope."
+    },
+    "dokimi_commit": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{40}(?![\\s\\S])",
+      "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."
+    },
+    "product": {
+      "type": "string",
+      "minLength": 1
+    },
+    "context": {
+      "enum": [
+        "overview",
+        "docs",
+        "graph"
+      ]
+    },
+    "reference": {
+      "type": "string",
+      "minLength": 1
+    },
+    "reference_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1
+    },
+    "provider": {
+      "type": "string",
+      "minLength": 1
+    },
+    "results": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "scenario_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "error": {
+                "type": "string",
+                "minLength": 1
+              },
+              "second_review": {
+                "$ref": "#/$defs/second_review"
+              }
+            },
+            "required": [
+              "scenario_id",
+              "error"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "scenario_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "intent_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              },
+              "realistic": {
+                "type": "boolean"
+              },
+              "grounded": {
+                "type": "boolean"
+              },
+              "valid_control": {
+                "type": "boolean"
+              },
+              "measurable_usage": {
+                "type": "boolean"
+              },
+              "second_review": {
+                "$ref": "#/$defs/second_review"
+              },
+              "disagreements": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "enum": [
+                    "intent_id",
+                    "realistic",
+                    "grounded",
+                    "valid_control",
+                    "measurable_usage"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "scenario_id",
+              "intent_id",
+              "reason",
+              "realistic",
+              "grounded",
+              "valid_control",
+              "measurable_usage"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "summary": {
+      "type": "object",
+      "properties": {
+        "reviewed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "errors": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "question_pass": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "usage_draft_pass": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unsupported_matches": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unmapped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "covered_intents": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "missing_intents": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "coverage": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "weighted_coverage": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "by_family": {
+          "$ref": "#/$defs/breakdown"
+        },
+        "by_capability": {
+          "$ref": "#/$defs/breakdown"
+        },
+        "disputed_questions": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "disputed_usage": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "reviewed",
+        "errors",
+        "question_pass",
+        "usage_draft_pass",
+        "unsupported_matches",
+        "unmapped",
+        "covered_intents",
+        "missing_intents",
+        "coverage",
+        "weighted_coverage"
+      ],
+      "additionalProperties": false
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^([a-f0-9]{40}|[a-f0-9]{64})$"
+    },
+    "snapshot": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "second_judge": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "provider": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "model",
+        "provider"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "product",
+    "context",
+    "reference",
+    "reference_sha256",
+    "model",
+    "provider",
+    "results",
+    "summary"
+  ],
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "required": [
+        "commit"
+      ]
+    },
+    {
+      "required": [
+        "snapshot"
+      ]
+    }
+  ],
+  "$defs": {
+    "breakdown": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "covered",
+          "total"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "covered": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "second_review": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "error": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "error"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "intent_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            },
+            "realistic": {
+              "type": "boolean"
+            },
+            "grounded": {
+              "type": "boolean"
+            },
+            "valid_control": {
+              "type": "boolean"
+            },
+            "measurable_usage": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "intent_id",
+            "reason",
+            "realistic",
+            "grounded",
+            "valid_control",
+            "measurable_usage"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

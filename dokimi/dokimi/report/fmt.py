@@ -11,66 +11,13 @@ what they print for ``None``.
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
-from markdown_it import MarkdownIt
-from markdown_it.rules_inline import StateInline, backtick
-
 from dokimi.eval.sign_flip import fmt_delta, fmt_small
+from dokimi.markdown_cell import cell as cell, code_cell as code_cell  # re-exported: the cell escapes live in markdown_cell
 from dokimi.measure import is_number
 
 DASH = "—"
-_PIPE_WITH_BACKSLASHES = re.compile(r"(?<!\\)(\\*)\|")
-
-
-def _mark_code_span(state: StateInline, silent: bool) -> bool:
-    start, first_token = state.pos, len(state.tokens)
-    matched = backtick(state, silent)
-    if len(state.tokens) > first_token and state.tokens[-1].type == "code_inline":
-        state.tokens[-1].meta["report_code_span"] = (start, state.pos)
-    return matched
-
-
-_CELL_PARSER = MarkdownIt("commonmark")
-_CELL_PARSER.inline.ruler.at("backticks", _mark_code_span)
-
-
-def _escape_pipes_in_text(text: str) -> str:
-    # Escape existing backslashes before a pipe so the pipe's escape survives.
-    return _PIPE_WITH_BACKSLASHES.sub(lambda match: match[1] * 2 + r"\|", text)
-
-
-def cell(value: Any) -> str:
-    """Keep pipes and line breaks inside one Markdown table cell."""
-    text = str(value).replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
-    if "`" not in text or r"\|" not in text:
-        return _escape_pipes_in_text(text)
-
-    parts: list[str] = []
-    last = 0
-    for token in _CELL_PARSER.inline.parse(text, _CELL_PARSER, {}, []):
-        span = token.meta.get("report_code_span")
-        if span is None:
-            continue
-        start, end = span
-        parts.append(_escape_pipes_in_text(text[last:start]))
-        # A code span interprets its backslashes literally after the table escape.
-        parts.append(text[start:end].replace("|", r"\|"))
-        last = end
-    parts.append(_escape_pipes_in_text(text[last:]))
-    return "".join(parts)
-
-
-def code_cell(value: Any) -> str:
-    """A value as a Markdown code span for a table cell, backticks included. The fence is one backtick longer than
-    the longest backtick run in the value, so a backtick in the value stays inside the span; a value that starts or
-    ends with a backtick gets a space inside each fence. A line break is a space; a pipe gets the table escape, and
-    the backslashes of the span stay literal, as in :func:`cell`."""
-    text = str(value).replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
-    fence = "`" * (max((len(run) for run in re.findall(r"`+", text)), default=0) + 1)
-    pad = " " if text.startswith("`") or text.endswith("`") else ""
-    return f"{fence}{pad}{text.replace('|', chr(92) + '|')}{pad}{fence}"
 
 
 def fixed(value: Any, digits: int = 1, *, missing: str = DASH) -> str:
