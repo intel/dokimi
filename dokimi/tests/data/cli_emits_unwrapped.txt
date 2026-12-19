@@ -21,6 +21,7 @@ benchmark run
 catalog intents
 catalog list
 catalog novelty
+catalog similar
 catalog provenance
 catalog repair-receipt
 catalog routing-compare

@@ -1,0 +1,165 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""`catalog similar` (#424): copies collapse, candidate pairs are filtered, clusters are candidates only."""
+
+from __future__ import annotations
+
+import json
+from argparse import Namespace
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from dokimi.external import similar, similar_copies, similar_render
+from dokimi.external.similar import Unit
+
+PORT_BODY = " ".join(f"Port the fallback wrapper call number {n} to the device queue." for n in range(14))
+OTHER_BODY = " ".join(f"Benchmark the serving latency run number {n} with the load generator." for n in range(14))
+
+
+def _unit(label: str, description: str, body: str = PORT_BODY, domain: str = "") -> Unit:
+    return Unit(label=label, name=label.rsplit("/", 1)[-1], description=description, body=body, domain=domain)
+
+
+def test_exact_copy_collapses_into_its_original():
+    units = [_unit("a/one", "Port NumPy code to dpnp. Use when migrating NumPy."),
+             _unit("b/copy", "Port NumPy code to dpnp. Use when migrating NumPy.")]
+    plan = similar_copies.collapse([u.description for u in units], [u.body for u in units])
+    assert plan.rep_of == (0, 0)
+    assert plan.kind == ("original", "exact")
+
+
+def test_near_copy_with_a_few_edited_words_collapses():
+    edited = PORT_BODY.replace("call number 3", "call number three", 1)
+    descriptions = ["Port NumPy code to dpnp."] * 2
+    plan = similar_copies.collapse(descriptions, [PORT_BODY, edited])
+    assert plan.rep_of == (0, 0)
+    assert plan.kind == ("original", "near")
+
+
+def test_different_bodies_do_not_collapse():
+    plan = similar_copies.collapse(["Port NumPy code.", "Serving latency."], [PORT_BODY, OTHER_BODY])
+    assert plan.rep_of == (0, 1)
+
+
+def test_shingle_hashes_of_short_and_empty_bodies():
+    memo: dict[str, int] = {}
+    assert similar_copies.shingle_hashes("", memo).size == 0
+    assert similar_copies.shingle_hashes("three short words", memo).size == 1  # the whole body is one shingle
+
+
+def test_minhash_confirms_a_pair_only_above_the_jaccard_floor():
+    assert similar_copies.near_copy_edges([PORT_BODY, PORT_BODY], [0, 1]) == [(0, 1)]
+    assert similar_copies.near_copy_edges([PORT_BODY, OTHER_BODY], [0, 1]) == []
+
+
+def test_top_k_pairs_is_empty_for_a_single_skill():
+    matrix, _ = similar.tfidf(["port numpy code"])
+    assert similar.top_k_pairs(matrix, 10, 0.1) == {}
+
+
+def test_related_pair_with_shared_trigger_forms_a_cluster():
+    units = [
+        _unit("a/port", "Port NumPy code to dpnp. Use when the user asks to migrate NumPy arrays to dpnp.",
+              PORT_BODY + " alpha"),
+        _unit("b/port-plus", "Port NumPy code to dpnp on GPUs. Use when the user asks to migrate NumPy arrays.",
+              OTHER_BODY),
+        _unit("c/bench", "Benchmark serving latency. Use when measuring the throughput of a model server.",
+              OTHER_BODY + " beta"),
+    ]
+    result = similar.similar(units)
+    assert [c.representatives for c in result.clusters] == [(0, 1)]
+    assert result.clusters[0].top_terms
+    assert result.edges[0].shared_triggers
+
+
+def test_description_match_without_shared_trigger_needs_the_strong_bypass():
+    description_a = "Port NumPy code to dpnp on Intel GPUs. Use when migrating arrays."
+    description_b = "Port NumPy code to dpnp on Intel GPUs. Handle the wrapper fallback path."
+    units = [_unit("a/one", description_a, PORT_BODY + " one"), _unit("b/two", description_b, OTHER_BODY)]
+    assert similar.similar(units, cosine_strong=1.01).clusters == ()
+    assert len(similar.similar(units, cosine_strong=0.5).edges) == 1
+
+
+def test_same_domain_drops_cross_domain_pairs():
+    units = [
+        _unit("x/one", "Port NumPy code to dpnp. Use when the user asks to migrate NumPy arrays.", PORT_BODY, "x"),
+        _unit("y/two", "Port NumPy code to dpnp. Use when the user asks to migrate NumPy arrays.", OTHER_BODY, "y"),
+    ]
+    assert len(similar.similar(units).clusters) == 1
+    assert similar.similar(units, same_domain=True).clusters == ()
+
+
+def test_boilerplate_trigger_words_are_dropped_but_small_catalogs_keep_theirs():
+    many = [frozenset({"asks", f"word{i}"}) for i in range(200)]
+    cleaned = similar.drop_boilerplate_triggers(many)
+    assert all("asks" not in t for t in cleaned) and all(f"word{i}" in t for i, t in enumerate(cleaned))
+    few = [frozenset({"asks"}), frozenset({"asks"})]
+    assert similar.drop_boilerplate_triggers(few) == few
+
+
+def test_mutual_top_k_drops_a_hub_only_neighbour():
+    base = "Port NumPy code to dpnp. Use when the user asks to migrate NumPy arrays."
+    units = [_unit(f"s/{i}", base + f" variant {i}", OTHER_BODY + f" {i}") for i in range(3)]
+    units.append(_unit("s/hub", base + " hub", PORT_BODY))
+    matrix, _ = similar.tfidf([u.description for u in units])
+    one_way = similar.top_k_pairs(matrix, 1, 0.1)
+    assert set(one_way) == {(0, 1), (0, 2), (0, 3)}  # the hub (3) and skill 0 are each other's nearest
+    assert set(similar.top_k_pairs(matrix, 1, 0.1, mutual=True)) == {(0, 1)}
+
+
+def test_result_is_deterministic():
+    units = [_unit(f"s/{i}", "Port NumPy code to dpnp. Use when the user asks to migrate arrays.", OTHER_BODY + str(i))
+             for i in range(4)]
+    first = similar_render.to_dict(similar.similar(units))
+    second = similar_render.to_dict(similar.similar(units))
+    first.pop("seconds")
+    second.pop("seconds")
+    assert first == second
+
+
+def test_payload_and_markdown_render_copies_and_clusters():
+    units = [_unit("a/one", "Port NumPy code to dpnp. Use when the user asks to migrate arrays.", PORT_BODY),
+             _unit("b/copy", "Port NumPy code to dpnp. Use when the user asks to migrate arrays.", PORT_BODY),
+             _unit("c/two", "Port NumPy code to dpnp. Use when the user asks to migrate arrays.", OTHER_BODY)]
+    result = similar.similar(units)
+    payload = similar_render.to_dict(result)
+    assert payload["schema"] == similar_render.SCHEMA
+    assert payload["counts"]["exact_copies"] == 1
+    assert payload["duplicate_groups"] == [{"representative": "a/one", "copies": [{"label": "b/copy", "kind": "exact"}]}]
+    assert payload["clusters"][0]["size"] == 2
+    assert "| 1 | 2 | 1 |" in similar_render.to_markdown(result)
+    json.dumps(payload)  # serialisable as it is
+
+
+def test_empty_catalog_has_no_clusters():
+    result = similar.similar([])
+    assert result.clusters == () and result.edges == ()
+
+
+def test_cli_writes_sidecars_and_refuses_an_unreadable_root(tmp_path: Path):
+    from dokimi.commands.catalog_similar import SIMILAR_JSON, SIMILAR_MD, cmd_catalog_similar
+    from dokimi.files import InputError
+
+    root = tmp_path / "catalog"
+    for name, desc, body in (("port-a", "Port NumPy code to dpnp. Use when the user asks to migrate arrays.", PORT_BODY),
+                             ("port-b", "Port NumPy code to dpnp on GPUs. Use when the user asks to migrate arrays.", OTHER_BODY)):
+        (root / "skills" / name).mkdir(parents=True)
+        (root / "skills" / name / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {desc}\n---\n{body}\n",
+                                                         encoding="utf-8")
+    out = tmp_path / "out"
+    args = Namespace(root=str(root), top_k=10, same_domain=False, out=str(out))
+    cmd_catalog_similar(args)
+    payload = json.loads((out / SIMILAR_JSON).read_text(encoding="utf-8"))
+    assert payload["counts"]["units"] == 2
+    assert (out / SIMILAR_MD).read_text(encoding="utf-8").startswith("# Similar skills")
+    with pytest.raises(InputError):
+        cmd_catalog_similar(Namespace(root=str(tmp_path / "missing" / "deeper"), top_k=10, same_domain=False,
+                                      out=None))
+
+
+def test_cosine_rejects_zero_vectors_without_nan():
+    matrix, _ = similar.tfidf(["the and of", "port numpy"])  # the first has no content word
+    assert np.isfinite(matrix.toarray()).all()
