@@ -291,7 +291,7 @@ def test_discovery_fit_keeps_ranks_and_partial_errors(tmp_path, bundle_path, mon
         return dict(status='unknown', reason='The excerpt does not mention the CLI')
 
     _install(monkeypatch, responder)
-    args = _parse('run', bundle_path, '--model', 'openai/answer', '--fit-judge', 'openai/judge', '--out', output)
+    args = _parse('run', bundle_path, '--model', 'openai/answer', '--judge', 'openai/judge', '--out', output)
     if invalid:
         with pytest.raises(SystemExit, match='Partial results'):
             args.func(args)
@@ -310,7 +310,7 @@ def test_discovery_fit_keeps_ranks_and_partial_errors(tmp_path, bundle_path, mon
 
 
 def test_fit_requires_distinct_routes(tmp_path, bundle_path):
-    args = _parse('run', bundle_path, '--model', 'openai/same', '--fit-judge', 'openai/same',
+    args = _parse('run', bundle_path, '--model', 'openai/same', '--judge', 'openai/same',
                   '--out', tmp_path / 'run.json')
     with pytest.raises(InputError, match='different model routes'):
         args.func(args)

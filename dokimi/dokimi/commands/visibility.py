@@ -170,21 +170,7 @@ def _generate_drafts(args: argparse.Namespace, data: dict[str, Any], aliases: li
         scenarios = visibility.parse_scenarios(response.content, aliases, paths, count)
         if intake:
             scenarios = visibility_workflow.order_request_drafts(scenarios, requests)
-        for scenario in scenarios:
-            scenario.pop('scenario_id', None)
-            scenario.pop('usage_task_id', None)
-            if not quotas:
-                scenario.pop('generation_family', None)
-            if not intake:
-                scenario.pop('request_id', None)
-        data['scenarios'] = scenarios
-        validate_artifact('visibility_scenarios', stamp('visibility_scenarios', data))
-        visibility.validate_family_allocation(scenarios, quotas)
-        for scenario_id, scenario in zip(visibility.scenario_ids(data), scenarios, strict=True):
-            if 'evidence_refs' not in scenario or 'usage_draft' not in scenario:
-                raise ValueError('Generated scenarios require evidence_refs and usage_draft')
-            scenario['scenario_id'] = scenario_id
-        visibility.validate_evidence_refs(data)
+        _store_drafts(data, scenarios, quotas, from_requests=intake is not None)
     except ValueError as exc:
         reason = f'Invalid model-generated scenarios: {exc}'
         if args.json:
@@ -193,6 +179,25 @@ def _generate_drafts(args: argparse.Namespace, data: dict[str, Any], aliases: li
         else:
             print(reason, file=sys.stderr)
         raise SystemExit(EXIT_FAILURE) from exc
+
+
+def _store_drafts(data: dict[str, Any], scenarios: list[Any], quotas: dict[str, int], *,
+                  from_requests: bool) -> None:
+    for scenario in scenarios:
+        scenario.pop('scenario_id', None)
+        scenario.pop('usage_task_id', None)
+        if not quotas:
+            scenario.pop('generation_family', None)
+        if not from_requests:
+            scenario.pop('request_id', None)
+    data['scenarios'] = scenarios
+    validate_artifact('visibility_scenarios', stamp('visibility_scenarios', data))
+    visibility.validate_family_allocation(scenarios, quotas)
+    for scenario_id, scenario in zip(visibility.scenario_ids(data), scenarios, strict=True):
+        if 'evidence_refs' not in scenario or 'usage_draft' not in scenario:
+            raise ValueError('Generated scenarios require evidence_refs and usage_draft')
+        scenario['scenario_id'] = scenario_id
+    visibility.validate_evidence_refs(data)
 
 
 def generate(args: argparse.Namespace) -> None:
@@ -232,9 +237,21 @@ def generate(args: argparse.Namespace) -> None:
               f"{counts['unknown']} unknown request(s) to {args.output}")
 
 
-def run(args: argparse.Namespace) -> None:
+def _search_config(args: argparse.Namespace, spend: Spend) -> tuple[Callable[[str], WebAnswer] | None, tuple[str, ...]]:
     from dokimi.scorecard.web import check_route, public_url, responses_search
 
+    web = None
+    if args.web_route:
+        check_route(args.web_route)
+        search = partial(responses_search, model=args.model, endpoint=args.web_route, key_env=args.web_key_env)
+        web = partial(_metered_web_search, search, spend)
+    target_urls = tuple(url.rstrip('/') for url in args.target_url)
+    if target_urls and (not web or any(public_url(url) != url for url in target_urls)):
+        raise ValueError('--target-url requires --web-route and public HTTP(S) URL prefixes')
+    return web, target_urls
+
+
+def run(args: argparse.Namespace) -> None:
     spend = Spend()
     try:
         if args.limit > 100:
@@ -242,19 +259,12 @@ def run(args: argparse.Namespace) -> None:
         if args.scenarios.resolve() == args.output.resolve():
             raise ValueError('Output must differ from the scenario bundle')
         bundle = load_artifact('visibility_scenarios', args.scenarios)
-        web = None
-        if args.web_route:
-            check_route(args.web_route)
-            search = partial(responses_search, model=args.model, endpoint=args.web_route, key_env=args.web_key_env)
-            web = partial(_metered_web_search, search, spend)
-        target_urls = tuple(url.rstrip('/') for url in args.target_url)
-        if target_urls and (not web or any(public_url(url) != url for url in target_urls)):
-            raise ValueError('--target-url requires --web-route and public HTTP(S) URL prefixes')
+        web, target_urls = _search_config(args, spend)
         check_artifact_output(str(args.output))
         fit_judge = None
         if args.fit_model is not None:
             if resolve_model(args.model, args.provider) == resolve_model(args.fit_model, args.fit_provider):
-                raise ValueError('Use different model routes for --model and --fit-judge')
+                raise ValueError('Use different model routes for --model and --judge')
             fit_judge = dict(model=args.fit_model, provider=args.fit_provider)
         model = _MeteredModel(get_llm(args.provider, args.model), spend)
         rows = visibility.run_discovery(bundle, args.target_repository, model,
@@ -587,7 +597,7 @@ def register(sub: argparse._SubParsersAction, positive_int: Callable[[str], int]
         help='LLM provider and model',
     )
     add_model_flag(
-        experiment, '--fit-judge', dest='fit_model', provider_dest='fit_provider', providers=CALLER_CHOICES,
+        experiment, '--judge', dest='fit_model', provider_dest='fit_provider', providers=CALLER_CHOICES,
         default_model=None, default_provider=DEFAULT_GENERATOR_PROVIDER,
         help='Independent model for recommendation fit against product evidence',
     )

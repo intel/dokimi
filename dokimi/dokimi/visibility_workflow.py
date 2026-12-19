@@ -110,22 +110,7 @@ def repair_controls(bundle: dict[str, Any], review: dict[str, Any], repair: Call
     if discovery is not None and digest != discovery.get('scenarios_sha256'):
         raise ValueError('Discovery must have been produced from this exact bundle. Rerun visibility run.')
     ids = scenario_ids(bundle)
-    reviews = _by_id(review['results'], 'scenario_id', set(ids))
-    alternatives = _full_control_recommendations(discovery)
-    candidates = {}
-    for key, scenario in zip(ids, bundle['scenarios'], strict=True):
-        row = reviews[key]
-        other = row.get('second_review', {})
-        found = alternatives.get(key, [])
-        failed = []
-        if 'error' not in row and 'error' not in other:
-            failed = [judge['reason'] for judge in (row, other) if judge.get('valid_control') is False]
-        if not failed and not found:
-            continue
-        candidates[key] = dict(
-            discovery_prompt=scenario['discovery_prompt'], negative_control=scenario['negative_control'],
-            reasons=failed, full_fit_recommendations=found, evidence_paths=scenario['evidence_paths'],
-        )
+    candidates = _repair_candidates(bundle['scenarios'], ids, review, discovery)
     if not candidates:
         return []
     prompt = (
@@ -155,6 +140,27 @@ def repair_controls(bundle: dict[str, Any], review: dict[str, Any], repair: Call
     parse_scenarios(json.dumps(scenarios), [bundle['product'], *bundle['aliases']], paths, len(scenarios))
     bundle['scenarios'] = scenarios
     return list(candidates)
+
+
+def _repair_candidates(scenarios: list[dict[str, Any]], ids: list[str], review: dict[str, Any],
+                       discovery: dict[str, Any] | None) -> dict[str, Any]:
+    reviews = _by_id(review['results'], 'scenario_id', set(ids))
+    alternatives = _full_control_recommendations(discovery)
+    candidates = {}
+    for key, scenario in zip(ids, scenarios, strict=True):
+        row = reviews[key]
+        other = row.get('second_review', {})
+        found = alternatives.get(key, [])
+        failed = []
+        if 'error' not in row and 'error' not in other:
+            failed = [judge['reason'] for judge in (row, other) if judge.get('valid_control') is False]
+        if not failed and not found:
+            continue
+        candidates[key] = dict(
+            discovery_prompt=scenario['discovery_prompt'], negative_control=scenario['negative_control'],
+            reasons=failed, full_fit_recommendations=found, evidence_paths=scenario['evidence_paths'],
+        )
+    return candidates
 
 
 def _full_control_recommendations(discovery: dict[str, Any] | None) -> dict[str, list[dict[str, Any]]]:

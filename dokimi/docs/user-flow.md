@@ -281,7 +281,7 @@ artifact to rewrite controls that a completed review marked invalid, including
 when the two judges disagree on control validity. An errored verdict leaves the
 control pending review. Older reviews without a bundle digest need to be run
 again before repair. Pass `--discovery` with a matching `visibility run` artifact
-from `--fit-judge` to also repair controls where the target recommendation
+from `--judge` to also repair controls where the target recommendation
 satisfied all requirements. This can expose an alternative solution that the
 original review missed.
 
@@ -305,7 +305,7 @@ to record retrieval ranks for the product site. For training and
 web Choice with product-owner answer keys, use the
 [AI-Ready scorecard workflow](ai-ready-scorecards.md).
 
-Add `--fit-judge PROVIDER/MODEL` with a different model route from `--model`
+Add `--judge PROVIDER/MODEL` with a different model route from `--model`
 to judge recommendation fit against the saved evidence. Both discovery and
 control results keep their original recommendation ranks. Fit distinguishes
 `full` coverage of the requirements, `partial` coverage or a conditional
