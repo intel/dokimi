@@ -33,6 +33,8 @@ from dokimi.repos.shell_walk import unwrap_shell
 from dokimi.repos.shell_words import ASSIGN, PIP, program_name
 
 from .install_command_args import CONDA_CHANNEL, PIP_INDEX, PIP_LINKS, command_arguments, installer_arguments
+from .install_golden import field_errors as golden_field_errors
+from .install_golden import unsupported
 
 BUILTIN: dict[str, dict[str, Any]] = {
     "pypi": {"kind": "pip"},
@@ -170,7 +172,7 @@ def _golden_errors(golden: Any, path: str) -> list[str]:
               if golden.get(field) is not None and not isinstance(golden[field], str)]
     if golden.get("install") is not None and not _names(golden["install"]):
         errors.append(f"{path}.install must be a list of package names")
-    return errors
+    return [*errors, *golden_field_errors(golden, path)]
 
 
 def _choice_errors(manifest: dict[str, Any]) -> list[str]:
@@ -623,6 +625,9 @@ def plan_profile(manifest: dict[str, Any], profile: dict[str, Any], env: Path, *
                            "badge": in_badge(profile)}
     if error or spec is None:
         return {**row, "status": "FAIL", "reason": error}
+    not_run = unsupported(golden)
+    if not_run:
+        return {**row, "status": "INCONCLUSIVE", "reason": not_run}
     if not golden.get("install") or not golden.get("run") or not golden.get("success"):
         return {**row, "status": "INCONCLUSIVE", "reason": "profile has no golden_path install, run and success"}
     profile_os = profile.get("os")
@@ -635,17 +640,21 @@ def plan_profile(manifest: dict[str, Any], profile: dict[str, Any], env: Path, *
 
 def run_profile(manifest: dict[str, Any], profile: dict[str, Any], *, os_name: str,
                 runner: process.Runner = process.run, timeout: float = 1200) -> dict[str, Any]:
-    """Install one profile through its channel into a clean env and run its golden path."""
+    """Install one profile through its channel into a clean env and run its golden path.
+
+    ``golden_path.install_timeout`` replaces ``timeout`` for the install step.
+    """
     with tempfile.TemporaryDirectory(prefix="dokimi-install-", ignore_cleanup_errors=True) as tmp:
         row = plan_profile(manifest, profile, Path(tmp) / "env", os_name=os_name)
         if "spec" not in row:
             return row
         spec = row.pop("spec")
         packages = row.pop("packages")
+        install_timeout = profile["golden_path"].get("install_timeout") or timeout
         python, rc, log, timed_out = create(spec, Path(tmp) / "env", str(profile.get("python") or "3.12"),
-                                            packages, runner=runner, timeout=timeout)
+                                            packages, runner=runner, timeout=install_timeout)
         if timed_out:
-            return {**row, "status": "INCONCLUSIVE", "reason": f"install timed out after {timeout:g} s",
+            return {**row, "status": "INCONCLUSIVE", "reason": f"install timed out after {install_timeout:g} s",
                     "log_tail": _tail(log)}
         if rc is None or python is None:
             return {**row, "status": "INCONCLUSIVE", "reason": log}
@@ -662,10 +671,14 @@ def _install_failure(log: str) -> dict[str, Any]:
 
 def golden_check(python: Path, golden: dict[str, Any], cwd: Path, *, runner: process.Runner = process.run,
                  timeout: float = 600) -> dict[str, Any]:
-    """PASS when the golden path completes successfully and prints its success text."""
-    done = runner([str(python), "-c", str(golden["run"])], cwd=cwd, timeout=timeout, env=tool_env())
+    """PASS when the golden path exits 0 and its ``success`` regular expression matches the output.
+
+    ``golden_path.env`` is set for the run (the install step does not get it) and ``golden_path.timeout`` replaces ``timeout``.
+    """
+    done = runner([str(python), "-c", str(golden["run"])], cwd=cwd, timeout=golden.get("timeout") or timeout,
+                  env=tool_env(golden.get("env")))
     output = done.stdout + done.stderr
-    if done.ok and str(golden["success"]) in output:
+    if done.ok and re.search(str(golden["success"]), output):
         return {"status": "PASS"}
     if _ENV_ERROR.search(output):
         return {"status": "INCONCLUSIVE", "reason": "golden path hit a network or disk error", "log_tail": _tail(output)}
@@ -674,7 +687,7 @@ def golden_check(python: Path, golden: dict[str, Any], cwd: Path, *, runner: pro
     elif not done.ok:
         reason = f"golden path failed with exit {done.returncode}"
     else:
-        reason = f"success text {golden['success']!r} not in the output"
+        reason = f"success pattern {golden['success']!r} does not match the output"
     return {"status": "FAIL", "reason": reason, "log_tail": _tail(output)}
 
 
