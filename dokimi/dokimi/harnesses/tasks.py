@@ -432,6 +432,23 @@ def _check_docker_image(fmt: str, environment: dict[str, Any], path: Path) -> No
         raise ValueError(f"task.toml [environment] docker_image must be a string, not {image!r}: {path}")
 
 
+def read_task_instruction(path: Path) -> str | None:
+    """The instruction the task loader runs for the task at *path*, read by the reader of the task's own format.
+
+    None when the task has none (a Harbor task without instruction.md; its task.md, if any, is an author's note).
+    Raises ``ValueError`` on an unreadable file.
+    """
+
+    path = Path(path)
+    fmt = task_format(path)
+    if fmt is None:
+        return None
+    try:
+        return _read_tables(path, fmt)[1]
+    except FileNotFoundError:
+        return None
+
+
 def read_task_config(path: Path) -> dict[str, Any]:
     """The raw config tables of a task directory, without the instruction.
 

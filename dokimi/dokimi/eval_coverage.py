@@ -23,7 +23,13 @@ from typing import Any
 
 from dokimi.artifacts import load_artifact
 from dokimi.harnesses import tbench_v1
-from dokimi.harnesses.tasks import FORMAT_TASK_MD, is_task_dir, read_task_config, task_format
+from dokimi.harnesses.tasks import (
+    FORMAT_TASK_MD,
+    is_task_dir,
+    read_task_config,
+    read_task_instruction,
+    task_format,
+)
 from dokimi.markdown_cell import cell
 from dokimi.novelty.needs import PATH_WEIGHTS
 
@@ -170,16 +176,11 @@ def _digest(text: str, files: list[tuple[str, str | None]]) -> str:
 def _task_text(task_dir: Path) -> str:
     try:
         read_task_config(task_dir)  # an unreadable task is refused, as every task reader refuses it
+        instruction = read_task_instruction(task_dir)  # the loader's own instruction for this format
     except (ValueError, OSError) as exc:
         raise ValueError(f"{task_dir}: unreadable task ({exc})") from exc
-    for name in ("instruction.md", "task.md"):
-        path = task_dir / name
-        if path.is_file():
-            return "task instruction: " + path.read_text(encoding="utf-8", errors="replace")
-    if task_format(task_dir) == tbench_v1.FORMAT:  # terminal-bench v1: the instruction is the task.yaml key
-        from dokimi.yaml_safe import load_no_alias_yaml
-
-        return "task instruction: " + tbench_v1.read(task_dir, load_no_alias_yaml)[1]
+    if instruction is not None:
+        return "task instruction: " + instruction
     return f"task: {task_dir.name}"
 
 

@@ -15,7 +15,7 @@ majority vote; a person's correction (``confirmed_by: user``) is kept while its 
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -62,16 +62,15 @@ def _agreement(draws: list[set[str]]) -> float | None:
     return round(sum(1.0 if not (a | b) else len(a & b) / len(a | b) for a, b in pairs) / len(pairs), 4)
 
 
-def _ask(client: Any, graph: dict, row: EvalRow, draws: int) -> list[set[str]]:
-    sets: list[set[str]] = []
-    for draw in range(draws):
+def _ask(client: Any, graph: dict, row: EvalRow, draws: int, sets: list[set[str]]) -> None:
+    """Ask for the draws ``sets`` does not hold yet. Each paid reply is appended as it arrives, so a stop keeps it."""
+    for draw in range(len(sets), draws):
         try:
             reply = client.text(mapper_prompt(graph, row), system=SYSTEM, accept=accepting(_nodes_reply),
                                 draw=draw)
             sets.append(set(_nodes_reply(reply)["nodes"]))
         except ValueError as exc:
             raise InputError(f"the mapper gave no usable reply for {row.source} eval {row.id!r}: {exc}") from exc
-    return sets
 
 
 def _fresh(entry: dict, row: EvalRow, gd: str, model: str, draws: int) -> bool:
@@ -93,84 +92,141 @@ def read_map(path: Path) -> dict[tuple[str, str], dict]:
 
 @dataclass
 class Built:
-    entries: list[dict]
+    entries: list[dict]  # the mappings that hold for this run's rows: what the report reads
+    kept: list[dict]     # a person's correction this run could not refresh: kept on disk, never counted as covered
+    pending: list[dict]  # the paid draws of rows no run has finished, for the rerun
     mapper: dict
-    failed: list[dict]  # rows the mapper gave no usable reply for: not in entries, not in the report
+    failed: list[dict]   # rows the mapper failed on: not in current, not in the report; a rerun maps them
 
 
-def _keep_correction(prev: dict | None, entries: list[dict]) -> None:
-    """A person's correction survives a run that could not map its row: the entry is kept as it was."""
-    if prev is not None and prev.get("confirmed_by") == "user":
-        entries.append(prev)
+def _sorted_entry(entry: dict, order: dict[str, int]) -> dict:
+    return {**entry, "nodes": sorted(entry["nodes"], key=lambda n: order.get(n, len(order)))}
+
+
+def _correction(row: EvalRow, gd: str, nodes: list[str]) -> dict:
+    return {"source": row.source, "id": row.id, "row_digest": row.digest, "graph_digest": gd,
+            "model": None, "prompt_version": None, "draws": None, "nodes": nodes, "confirmed_by": "user",
+            "agreement": None}
+
+
+def _mapping(row: EvalRow, gd: str, model: str, draws: int, sets: list[set[str]], order: dict[str, int]):
+    """The mapping a row's draws make, and how many nodes the mapper named that the graph does not have."""
+    valid = [{n for n in s if n in order} for s in sets]
+    unknown = sum(len(s) - len(v) for s, v in zip(sets, valid, strict=True))
+    entry = {"source": row.source, "id": row.id, "row_digest": row.digest, "graph_digest": gd, "model": model,
+             "prompt_version": PROMPT_VERSION, "draws": draws, "nodes": sorted(_majority(valid), key=lambda n: order[n]),
+             "confirmed_by": "model", "agreement": _agreement(valid)}
+    return entry, unknown
+
+
+def _pending_fresh(rec: dict, row: EvalRow, gd: str, model: str, draws: int) -> bool:
+    return (rec.get("row_digest") == row.digest and rec.get("graph_digest") == gd and rec.get("model") == model
+            and rec.get("prompt_version") == PROMPT_VERSION and rec.get("draws") == draws)
+
+
+def _resume(rec: dict | None, row: EvalRow, gd: str, model: str, draws: int) -> list[set[str]]:
+    """The paid draws of an earlier run that stopped on this row, when its digests and settings still hold."""
+    if rec is None or not _pending_fresh(rec, row, gd, model, draws):
+        return []
+    return [set(s) for s in rec["sets"]][:draws]
+
+
+@dataclass
+class _Run:
+    gd: str
+    order: dict[str, int]
+    model: str
+    draws: int
+    current: list[dict] = field(default_factory=list)
+    kept: list[dict] = field(default_factory=list)
+    pending: list[dict] = field(default_factory=list)
+    failed: list[dict] = field(default_factory=list)
+    stopped: str | None = None
+    mapped: int = 0
+    reused: int = 0
+    stale: int = 0
+    unknown: int = 0
+
+    def map_row(self, client: Any, graph: dict, row: EvalRow, prev: dict | None, resume: dict | None) -> None:
+        sets = _resume(resume, row, self.gd, self.model, self.draws)
+        if self.stopped is not None:  # the run is over: the row waits for the next one, with its paid draws
+            return self.park(row, prev, sets)
+        try:
+            _ask(client, graph, row, self.draws, sets)
+        except SpendCapReached as exc:  # paid for: the earlier rows stay mapped; this row and the rest do not
+            self.stopped = exc.reason
+            return self.park(row, prev, sets)
+        except Exception as exc:  # noqa: BLE001 - any mapper failure (transports raise many types): the others still count
+            self.failed.append({"source": row.source, "id": row.id, "reason": str(exc) or type(exc).__name__})
+            return self.park(row, prev, sets)
+        entry, unknown = _mapping(row, self.gd, self.model, self.draws, sets, self.order)
+        self.current.append(_sorted_entry(entry, self.order))
+        self.mapped += 1
+        self.unknown += unknown
+
+    def park(self, row: EvalRow, prev: dict | None, sets: list[set[str]]) -> None:
+        """A row this run did not finish: a person's correction is kept on disk (never counted), its draws are kept."""
+        if prev is not None and prev.get("confirmed_by") == "user":
+            self.kept.append(prev)
+        if sets:
+            self.pending.append({"source": row.source, "id": row.id, "row_digest": row.digest,
+                                 "graph_digest": self.gd, "model": self.model, "prompt_version": PROMPT_VERSION,
+                                 "draws": self.draws, "sets": [sorted(s) for s in sets]})
 
 
 def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict], *, client: Any,
-          model: str, draws: int, corrections: dict[tuple[str, str], list[str]]) -> Built:
+          model: str, draws: int, corrections: dict[tuple[str, str], list[str]],
+          pending: dict[tuple[str, str], dict] | None = None) -> Built:
     """Entries for every row: a correction, a fresh earlier entry, or a new mapping. Rows gone from the input drop out.
 
     A spend cap (or a stop) ends the run early: the mappings paid for so far are kept, the rows it did not reach
-    have no entry (``mapper["unmapped"]``) and ``mapper["stopped"]`` names the reason. A rerun maps only those rows.
+    have no entry (``mapper["unmapped"]``) and ``mapper["stopped"]`` names the reason. Draws paid for on a row
+    the run did not finish are kept in ``pending``; a rerun passes them back and pays only for the rest. Any
+    other mapper failure is listed in ``failed`` and the run goes on to the next row.
     """
     gd = graph_digest(graph)
     order = {n["id"]: i for i, n in enumerate(graph["nodes"])}
-    entries: list[dict] = []
-    failed: list[dict] = []
-    stopped: str | None = None
-    stale = mapped = reused = unknown = 0
+    run = _Run(gd, order, model, draws)
     for row in rows:
         key = (row.source, row.id)
         prev = previous.get(key)
-        entry: dict[str, Any]
         if key in corrections:
-            nodes = corrections[key]
-            entry = {"source": row.source, "id": row.id, "row_digest": row.digest, "graph_digest": gd,
-                     "model": None, "prompt_version": None, "draws": None, "nodes": nodes,
-                     "confirmed_by": "user", "agreement": None}
+            run.current.append(_sorted_entry(_correction(row, gd, corrections[key]), order))
         elif prev is not None and _fresh(prev, row, gd, model, draws):
-            entry = prev
-            reused += 1
-        elif stopped is not None:  # the run is over: this row needs a call, so it waits for the next run
-            _keep_correction(prev, entries)
-            continue
+            run.current.append(_sorted_entry(prev, order))
+            run.reused += 1
         else:
             if prev is not None and prev.get("confirmed_by") == "user":
-                stale += 1  # the eval or the graph moved under a person's correction: it is re-mapped, and reported
-            try:
-                sets = _ask(client, graph, row, draws)
-            except InputError as exc:  # keep the paid mappings of the other rows; a rerun maps this one
-                failed.append({"source": row.source, "id": row.id, "reason": str(exc)})
-                _keep_correction(prev, entries)  # its digest is stale; the rerun re-maps it
-                continue
-            except SpendCapReached as exc:  # paid for: the earlier rows stay mapped; this row and the rest do not
-                stopped = exc.reason
-                _keep_correction(prev, entries)
-                continue
-            valid = [{n for n in s if n in order} for s in sets]
-            unknown += sum(len(s) - len(v) for s, v in zip(sets, valid, strict=True))
-            entry = {"source": row.source, "id": row.id, "row_digest": row.digest, "graph_digest": gd,
-                     "model": model, "prompt_version": PROMPT_VERSION, "draws": draws,
-                     "nodes": sorted(_majority(valid), key=lambda n: order[n]), "confirmed_by": "model",
-                     "agreement": _agreement(valid)}
-            mapped += 1
-        entries.append({**entry, "nodes": sorted(entry["nodes"], key=lambda n: order.get(n, len(order)))})
+                run.stale += 1  # the eval or the graph moved under a person's correction: it is re-mapped, and reported
+            run.map_row(client, graph, row, prev, (pending or {}).get(key))
+    current = run.current
     removed = len(set(previous) - {(r.source, r.id) for r in rows})
-    mapped_keys = {(e["source"], e["id"]) for e in entries}
+    mapped_keys = {(e["source"], e["id"]) for e in current}
     unmapped = sum((r.source, r.id) not in mapped_keys for r in rows)
-    model_entries = [e for e in entries if e["confirmed_by"] == "model" and e["agreement"] is not None]
+    model_entries = [e for e in current if e["confirmed_by"] == "model" and e["agreement"] is not None]
     split = [e["id"] for e in model_entries if e["agreement"] < 1.0]
     mapper = {"model": model, "prompt_version": PROMPT_VERSION, "draws": draws,
-              "mapped": mapped, "reused": reused, "user_confirmed": sum(e["confirmed_by"] == "user" for e in entries),
-              "stale_confirmations": stale, "removed_entries": removed, "unknown_nodes": unknown,
+              "mapped": run.mapped, "reused": run.reused,
+              "user_confirmed": sum(e["confirmed_by"] == "user" for e in current),
+              "stale_confirmations": run.stale, "removed_entries": removed, "unknown_nodes": run.unknown,
               "mean_agreement": (round(sum(e["agreement"] for e in model_entries) / len(model_entries), 4)
                                  if model_entries else None),
               "split_evals": split,
               "noise": round(len(split) / len(model_entries), 4) if model_entries else None,
-              "unmapped": unmapped, "stopped": stopped}
-    return Built(entries, mapper, failed)
+              "unmapped": unmapped, "stopped": run.stopped}
+    return Built(current, run.kept, run.pending, mapper, run.failed)
 
 
-def write_map(path: Path, entries: list[dict]) -> None:
-    save_artifact(KIND, {"artifact_name": KIND, "entries": entries}, path)
+def read_pending(path: Path) -> dict[tuple[str, str], dict]:
+    """The paid draws of rows an earlier run did not finish, keyed by (source, id); empty when there are none."""
+    if not path.exists():
+        return {}
+    data = load_artifact(KIND, path)
+    return {(p["source"], p["id"]): p for p in data.get("pending", [])}
+
+
+def write_map(path: Path, entries: list[dict], pending: list[dict]) -> None:
+    save_artifact(KIND, {"artifact_name": KIND, "entries": entries, "pending": pending}, path)
 
 
 def mappings(entries: list[dict]) -> list[Mapping]:

@@ -25,7 +25,7 @@ from dokimi.eval_coverage import (
     read_eval_rows,
     render_markdown,
 )
-from dokimi.eval_coverage_map import build, covered_nodes, default_map_path, read_map
+from dokimi.eval_coverage_map import build, covered_nodes, default_map_path, mappings, read_map
 from dokimi.files import InputError
 from dokimi.novelty.client import LLMClient
 from dokimi.novelty.needs import NeedGraph, NeedNode
@@ -168,7 +168,7 @@ def test_a_spend_cap_refusal_maps_nothing_and_reports_a_partial_run(tmp_path, mo
     monkeypatch.setattr(SpendCap, "before_call", refuse)
     skill, graph, out = _skill(tmp_path), _graph(tmp_path), tmp_path / "coverage.json"
     result = _run(capsys, str(skill), "--graph", str(graph), "--max-calls", "1", "--out", str(out))
-    assert result.returncode == 1
+    assert result.returncode == 3  # a budget stop that keeps a partial file: exit 3 (docs/quickstart.md)
     assert "the run stopped at the --max-calls cap with 4 eval(s) unmapped" in result.stderr
     assert json.loads(out.read_text())["mapper"]["unmapped"] == 4
 
@@ -177,7 +177,7 @@ def test_a_capped_run_keeps_its_paid_mappings_and_a_rerun_maps_only_the_rest(tmp
     prompts = _stub(monkeypatch)
     skill, graph, out = _skill(tmp_path), _graph(tmp_path), tmp_path / "coverage.json"
     capped = _run(capsys, str(skill), "--graph", str(graph), "--max-calls", "2", "--out", str(out))
-    assert capped.returncode == 1  # a cap that stops the run exits with the cap's code
+    assert capped.returncode == 3  # a budget stop that keeps the paid rows exits 3
     assert "the run stopped at the --max-calls cap with 2 eval(s) unmapped" in capped.stderr
     partial = json.loads(out.read_text())["mapper"]
     assert (partial["stopped"], partial["mapped"], partial["unmapped"]) == ("call_cap", 2, 2)
@@ -206,7 +206,7 @@ def test_an_unusable_reply_keeps_the_other_mappings_and_a_rerun_pays_only_for_it
 
     monkeypatch.setattr(LLMClient, "_default_transport", transport)
     result = _run(capsys, str(skill), "--graph", str(graph))
-    assert result.returncode == 2  # an InputError: the rerun is the fix
+    assert result.returncode == 1  # a mapper failure the run went past: exit 1, the rerun is the fix
     assert "could not be mapped" in result.stderr and "'css'" in result.stderr
     kept = json.loads((tmp_path / "coverage-map.json").read_text())["entries"]
     assert {e["id"] for e in kept} == {"save", "big-file", "plot"}  # the paid rows survive the refusal
@@ -352,7 +352,98 @@ def test_a_failed_remap_keeps_a_person_correction_for_the_next_run():
     built = build(graph, [EvalRow("save", "evals.json", "new text", "new")], previous, client=Silent(),
                   model="m/x", draws=1, corrections={})
     assert [f["id"] for f in built.failed] == ["save"]
-    assert [(e["id"], e["confirmed_by"], e["row_digest"]) for e in built.entries] == [("save", "user", "old")]
+    assert [(e["id"], e["confirmed_by"], e["row_digest"]) for e in built.kept] == [("save", "user", "old")]
+
+
+class _Scripted:
+    """A mapper that answers from a script; a scripted exception is raised instead of a reply."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.calls = 0
+
+    def text(self, prompt, system=None, accept=None, draw=0):
+        self.calls += 1
+        item = self.script.pop(0)
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+
+_GRAPH_TWO = {"artifact_name": "g", "nodes": [{"id": "n1", "text": "a", "path_class": "core"},
+                                              {"id": "n2", "text": "b", "path_class": "core"}]}
+
+
+def test_a_mapper_transport_error_keeps_the_paid_rows_and_names_the_failed_one():
+    rows = [EvalRow(str(i), "evals.json", f"eval {i}", f"d{i}") for i in range(3)]
+    client = _Scripted(['{"nodes": ["n1"]}', RuntimeError("HTTP 500"), '{"nodes": ["n1"]}'])
+    built = build(_GRAPH_TWO, rows, {}, client=client, model="p/m", draws=1, corrections={})
+    assert [e["id"] for e in built.entries] == ["0", "2"]
+    assert [(f["id"], "HTTP 500" in f["reason"]) for f in built.failed] == [("1", True)]
+    assert built.mapper["unmapped"] == 1 and built.mapper["stopped"] is None
+
+
+def test_a_transport_error_on_one_eval_keeps_the_others_and_exits_1(tmp_path, monkeypatch, capsys):
+    skill, graph = _skill(tmp_path), _graph(tmp_path)
+
+    def transport(self, prompt, system, *, accept=None, draw=0):
+        if "prompt: fix my css" in prompt:
+            raise RuntimeError("HTTP 500")
+        return json.dumps({"nodes": ANSWERS[next(k for k in ANSWERS if f"prompt: {k}" in prompt)]}), None
+
+    monkeypatch.setattr(LLMClient, "_default_transport", transport)
+    result = _run(capsys, str(skill), "--graph", str(graph))
+    assert result.returncode == 1, result.stderr
+    assert "could not be mapped" in result.stderr and "'css'" in result.stderr and "HTTP 500" in result.stderr
+    kept = json.loads((tmp_path / "coverage-map.json").read_text())["entries"]
+    assert {e["id"] for e in kept} == {"save", "big-file", "plot"}
+
+
+def test_a_stale_correction_is_not_covered_when_a_cap_stops_the_run():
+    from dokimi.novelty.client import SpendCapReached
+
+    rows = [EvalRow("0", "evals.json", "eval 0", "d0"), EvalRow("1", "evals.json", "eval 1, edited", "d1new")]
+    previous = {("evals.json", "1"): {
+        "source": "evals.json", "id": "1", "row_digest": "d1old", "graph_digest": graph_digest(_GRAPH_TWO),
+        "model": None, "prompt_version": None, "draws": None, "nodes": ["n2"], "confirmed_by": "user",
+        "agreement": None}}
+    client = _Scripted(['{"nodes": ["n1"]}', SpendCapReached("cap", reason="spend_cap")])
+    built = build(_GRAPH_TWO, rows, previous, client=client, model="p/m", draws=1, corrections={})
+    assert [e["id"] for e in built.entries] == ["0"]  # the stale correction is not a current mapping
+    assert built.mapper["stale_confirmations"] == 1 and built.mapper["unmapped"] == 1
+    assert built.mapper["stopped"] == "spend_cap"
+    assert [(e["id"], e["row_digest"]) for e in built.kept] == [("1", "d1old")]  # kept on disk, not reported
+    report = coverage_report(_GRAPH_TWO, mappings(built.entries), "x", map_info={}, mapper=built.mapper)
+    assert report["coverage"]["by_class"]["core"]["covered"] == 1  # n1 only: the stale n2 claim is not counted
+
+
+def test_a_cap_mid_row_keeps_the_paid_draws_and_a_rerun_pays_only_for_the_rest():
+    from dokimi.novelty.client import SpendCapReached
+
+    rows = [EvalRow("0", "evals.json", "eval 0", "d0")]
+    first = _Scripted(['{"nodes": ["n1"]}', SpendCapReached("cap", reason="spend_cap")])
+    built = build(_GRAPH_TWO, rows, {}, client=first, model="p/m", draws=3, corrections={})
+    assert built.entries == [] and built.mapper["unmapped"] == 1
+    assert [(p["id"], p["sets"]) for p in built.pending] == [("0", [["n1"]])]
+
+    second = _Scripted(['{"nodes": ["n1"]}', '{"nodes": ["n1"]}'])
+    pending = {("evals.json", p["id"]): p for p in built.pending}
+    rerun = build(_GRAPH_TWO, rows, {}, client=second, model="p/m", draws=3, corrections={}, pending=pending)
+    assert second.calls == 2  # draw 0 was paid for in the first run: only draws 1 and 2 are asked
+    assert [(e["nodes"], e["draws"], e["agreement"]) for e in rerun.entries] == [(["n1"], 3, 1.0)]
+    assert rerun.pending == []
+
+
+def test_a_cap_mid_row_on_the_cli_keeps_the_paid_draws_for_the_rerun(tmp_path, monkeypatch, capsys):
+    prompts = _stub(monkeypatch)
+    skill, graph = _skill(tmp_path, ROWS[:1]), _graph(tmp_path)
+    capped = _run(capsys, str(skill), "--graph", str(graph), "--draws", "3", "--max-calls", "2")
+    assert capped.returncode == 3 and len(prompts) == 2
+    prompts.clear()
+    rerun = _run(capsys, str(skill), "--graph", str(graph), "--draws", "3")
+    assert rerun.returncode == 0 and len(prompts) == 1  # the two paid draws are not paid again
+    entry = json.loads((tmp_path / "coverage-map.json").read_text())["entries"][0]
+    assert (entry["nodes"], entry["draws"]) == (["n1"], 3)
 
 
 def test_a_terminal_bench_v1_task_is_mapped_by_its_instruction(tmp_path):
@@ -361,6 +452,14 @@ def test_a_terminal_bench_v1_task_is_mapped_by_its_instruction(tmp_path):
     (task / "run-tests.sh").write_text("pytest\n")
     (task / "task.yaml").write_text("instruction: Write the word hello to /app/out.txt.\nparser_name: pytest\n")
     assert _task_text(task) == "task instruction: Write the word hello to /app/out.txt."
+
+
+def test_a_harbor_task_whose_task_md_is_an_author_note_is_not_sent_as_the_instruction(tmp_path):
+    task = tmp_path / "fix-bug"
+    task.mkdir()
+    (task / "task.toml").write_text('version = "1.0"\n')  # no instruction.md: the loader has no instruction
+    (task / "task.md").write_text("TODO: decide how the grader checks this\n")  # an author note, not the instruction
+    assert _task_text(task) == "task: fix-bug"
 
 
 def test_an_unpriced_stop_is_not_reported_as_a_usd_cap(tmp_path, monkeypatch, capsys):
@@ -373,7 +472,7 @@ def test_an_unpriced_stop_is_not_reported_as_a_usd_cap(tmp_path, monkeypatch, ca
 
     monkeypatch.setattr(SpendCap, "before_call", refuse)
     result = _run(capsys, str(_skill(tmp_path)), "--graph", str(_graph(tmp_path)), "--max-usd", "1")
-    assert result.returncode == 1
+    assert result.returncode == 3
     assert "--max-usd cap" not in result.stderr and "no known price" in result.stderr
 
 
@@ -750,7 +849,7 @@ def test_graph_with_only_out_of_scope_nodes_has_no_coverage_figures(tmp_path):
     }
 
 
-def test_markdown_lists_problems_and_says_none_without_gaps(tmp_path, capsys, monkeypatch):
+def test_markdown_omits_problems_and_says_none_without_gaps(tmp_path, capsys, monkeypatch):
     # v2 has no problems list: an id the mapper invents is dropped and counted in the mapper block
     rows = [{"id": "all", "needs": ["n1", "n2", "n3", "n9"]}]
     res = _run(capsys, str(_mapped_skill(tmp_path, monkeypatch, rows)), "--graph", str(_graph(tmp_path)))

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from dokimi import cli_flags
-from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
 from dokimi.files import InputError
 
 METRICS = ("weighted", "core_rare_critical", "rare_critical")
@@ -168,14 +168,14 @@ def _check_outputs(args: argparse.Namespace, root: Path, rows, map_path: Path, g
 
 
 def _map(args: argparse.Namespace, graph, rows, map_path: Path):
-    """Map the rows that need it (one model call each) and write the map; returns the built entries and mapper."""
-    from dokimi.eval_coverage_map import build, read_map, write_map
+    """Map the rows that need it (one model call each) and write the map; returns the built run and the client."""
+    from dokimi.eval_coverage_map import build, read_map, read_pending, write_map
     from dokimi.llm import PROVIDER_ALIASES
     from dokimi.novelty.client import LLMClient
     from dokimi.novelty.cost import spend_cap
 
     try:
-        previous = read_map(map_path)
+        previous, pending = read_map(map_path), read_pending(map_path)
     except (OSError, ValueError) as exc:
         raise InputError(str(exc)) from exc
     corrections = _resolve_corrections(args.set or [], rows, graph)
@@ -184,21 +184,17 @@ def _map(args: argparse.Namespace, graph, rows, map_path: Path):
     client = LLMClient(model=model, provider=provider, role="map", cap=spend_cap(args, provider),
                        output_limit_configurable=False)
     built = build(graph, rows, previous, client=client, model=f"{provider}/{model}", draws=args.draws,
-                  corrections=corrections)
-    write_map(map_path, built.entries)  # the paid mappings of the good rows are kept before any refusal below
+                  corrections=corrections, pending=pending)
+    write_map(map_path, built.entries + built.kept, built.pending)  # paid for: kept before the run reports how it ended
     spend = client.spend()
     if spend.calls:
         print(f"Mapped {built.mapper['mapped']} eval(s) with {spend.calls} model call(s), "
               f"${spend.spent_usd:.4f}", file=sys.stderr)
-    failed = built.failed
-    if failed:
-        names = ", ".join(f"{f['source']} eval {f['id']!r}" for f in failed)
-        raise InputError(f"{len(failed)} eval(s) could not be mapped; the map keeps the others, so rerun to map "
-                         f"only these: {names}")
     return built, client
 
 
 def _measure(args: argparse.Namespace):
+    """The report, the client and the rows the mapper failed on (a partial report when it did)."""
     from dokimi.eval_coverage import coverage_report, graph_digest
     from dokimi.eval_coverage_map import mappings
 
@@ -216,7 +212,7 @@ def _measure(args: argparse.Namespace):
         mapper=built.mapper)
     if controls is not None:
         report["controls"] = controls
-    return report, client
+    return report, client, built.failed
 
 
 def _write(report: dict, out: str) -> dict:
@@ -233,36 +229,47 @@ _STOP_REASONS = {"call_cap": "--max-calls cap", "spend_cap": "--max-usd cap",
                  "no_price": "call with no known price", "stopped": "stop signal"}
 
 
-def cmd_eval_coverage(args: argparse.Namespace) -> None:
-    """Print the report; exit 2 on an unreadable input, 1 under a floor or when a cap stopped the run.
+def _failure_message(failed: list[dict]) -> str:
+    names = ", ".join(f"{f['source']} eval {f['id']!r} ({f['reason']})" for f in failed)
+    return (f"{len(failed)} eval(s) could not be mapped: {names}; the map keeps the others and the report is "
+            "partial. Rerun to map only these")
 
-    A run a cap stopped keeps the mappings it paid for and reports the rest as unmapped (a partial report);
-    it exits 1 with the reason, and a rerun maps only the unmapped evals.
+
+def cmd_eval_coverage(args: argparse.Namespace) -> None:
+    """Print the report. Exit 3 when a budget stop ended the run (a partial report, the rerun maps the rest; the
+    budget-stop code of docs/quickstart.md), 1 when the mapper failed on an eval (a partial report) or a floor
+    failed, 2 on an unreadable input.
     """
     from dokimi.cli_output import emit_leaf
     from dokimi.eval_coverage import render_markdown
     from dokimi.novelty.cost import cost_block
 
-    report, client = _measure(args)
+    report, client, failed = _measure(args)
     if args.out:
         report = _write(report, args.out)
     if not args.json:
         print(render_markdown(report))
     stopped, unmapped = report["mapper"]["stopped"], report["mapper"]["unmapped"]
     floors = args.min or ([("weighted", 0.7)] if args.controls_report else [])
-    failed = [] if stopped else _below(report, floors)
+    partial = bool(stopped or failed)  # a floor is not judged on a partial report
+    below = [] if partial else _below(report, floors)
     stop_message = (f"the run stopped at the {_STOP_REASONS.get(stopped, stopped)} with {unmapped} eval(s) unmapped; "
                     "the map keeps the mapped evals and the report is partial. Rerun to map only the unmapped evals"
                     ) if stopped else None
+    failure_message = _failure_message(failed) if failed else None
+    reason = "; ".join(m for m in (stop_message, failure_message) if m) or None
     if args.json:
-        verdict = None if stopped else ("fail" if failed else "pass")
-        emit_leaf("eval coverage", report, status="budget_stopped" if stopped else "complete", verdict=verdict,
-                  reason=stop_message, cost=cost_block(client, args.max_usd))
+        status = "budget_stopped" if stopped else ("partial" if failed else "complete")
+        verdict = None if partial else ("fail" if below else "pass")
+        emit_leaf("eval coverage", report, status=status, verdict=verdict, reason=reason,
+                  cost=cost_block(client, args.max_usd))
+    if reason:
+        print(f"Error: {reason}", file=sys.stderr)
     if stopped:
-        print(f"Error: {stop_message}", file=sys.stderr)
-        sys.exit(EXIT_FAILURE)
-    if failed:
-        print("FAIL: " + "; ".join(failed), file=sys.stderr)
+        sys.exit(EXIT_INCONCLUSIVE)
+    if failed or below:
+        if below:
+            print("FAIL: " + "; ".join(below), file=sys.stderr)
         sys.exit(EXIT_FAILURE)
 
 

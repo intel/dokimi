@@ -7,6 +7,25 @@
   "required": ["schema_version", "artifact_name", "entries"],
   "additionalProperties": false,
   "properties": {
+    "pending": {
+      "type": "array",
+      "description": "The paid draws of a row an earlier run did not finish (a cap or a mapper failure stopped it mid-row). A rerun with the same digests, model, prompt version and draws count passes them back and asks only for the rest.",
+      "items": {
+        "type": "object",
+        "required": ["source", "id", "row_digest", "graph_digest", "model", "prompt_version", "draws", "sets"],
+        "additionalProperties": false,
+        "properties": {
+          "source": {"type": "string"},
+          "id": {"type": "string"},
+          "row_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "graph_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "model": {"type": "string"},
+          "prompt_version": {"type": "string"},
+          "draws": {"enum": [1, 3, 5]},
+          "sets": {"type": "array", "maxItems": 4, "items": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}}
+        }
+      }
+    },
     "schema_version": {"const": "coverage_map.v1"},
     "artifact_name": {"const": "coverage_map"},
     "entries": {
