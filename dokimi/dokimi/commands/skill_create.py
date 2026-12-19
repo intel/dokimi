@@ -187,6 +187,8 @@ def _interview(name: str, path: Path, previous: str, lines: list[str], missing: 
             command = render_command(["dokimi", "skill", "create", name, "--resume-from", str(path)])
             print(f"Paused. Resume with {command}")
             return
+        if "\r" in answer or "\n" in answer:
+            raise InputError(f"Keep each answer on one line. Resume from {path} and retry this question.")
         previous = _save(path, previous, lines, index, answer)
     print(f"Open {path.parent} in your coding agent and give it this request.")
     print(HANDOFF)

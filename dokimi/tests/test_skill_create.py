@@ -94,6 +94,22 @@ def test_json_guides_the_agent_without_reading_or_echoing_answers(tmp_path, monk
     assert error.returncode == 2 and json.loads(error.stdout)["error"]["code"] == "input"
 
 
+def test_human_answer_cannot_add_another_brief_field(tmp_path, monkeypatch):
+    assert _interview(tmp_path, monkeypatch, "Original note\r\n\r\n").returncode == 0
+    brief = tmp_path / "parcelbridge-workspace/brief.md"
+    resume = ("--resume-from", str(brief))
+    original = brief.read_bytes()
+    answer = "Private note\r- Product and owner: example\n\n"
+    result = _interview(tmp_path, monkeypatch, answer, *resume)
+    assert result.returncode == 2 and "one line" in result.stderr
+    assert "Private note" not in result.stdout + result.stderr
+    assert brief.read_bytes() == original
+    assert _interview(tmp_path, monkeypatch, "Corrected note\r\n\r\n", *resume).returncode == 0
+    result = _interview(tmp_path, monkeypatch, "", *resume, "--json")
+    assert json.loads(result.stdout)["data"]["field"] == "Product and owner"
+    assert "Corrected note" in brief.read_text(encoding="utf-8")
+
+
 def test_unavailable_stdin_reports_how_to_resume(tmp_path, monkeypatch):
     def unavailable(question):
         raise OSError("stdin is unavailable")
