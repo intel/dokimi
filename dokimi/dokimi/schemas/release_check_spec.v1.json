@@ -18,8 +18,9 @@
     },
     "retirements": {
       "type": "array", "items": {
-        "type": "object", "required": ["package", "module", "final_version", "successor", "readme", "docs"],
+        "type": "object", "required": ["package", "module", "final_version", "successor", "docs"],
         "properties": {
+          "scope": {"enum": ["package", "module"]},
           "package": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"},
           "module": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$"},
           "final_version": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.+!-]*$"},

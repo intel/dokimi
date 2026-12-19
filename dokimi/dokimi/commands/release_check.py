@@ -65,9 +65,10 @@ def _evidence_inputs(spec: dict, spec_path: Path, base: Path) -> list[Path]:
 
 
 def _check(args: Namespace) -> None:
-    from dokimi.scorecard.release import checks
+    from dokimi.scorecard.release import checks, require_package_readmes
 
     spec = load_artifact("release_check_spec", args.spec)
+    require_package_readmes(spec)
     base = args.spec.resolve().parent
     inputs = _evidence_inputs(spec, args.spec, base)
     if args.out:

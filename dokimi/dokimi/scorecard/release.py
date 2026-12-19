@@ -70,6 +70,7 @@ if (-not $?) { exit 1 }
 
 
 def checks(spec: dict[str, Any], base: Path, *, runner: process.Runner = process.run) -> dict[str, Any]:
+    require_package_readmes(spec)
     items = [item.record() for item in _items(spec, base, runner)]
     for missing in ("pages", "docs_files"):
         if not spec.get(missing):
@@ -83,6 +84,7 @@ def checks(spec: dict[str, Any], base: Path, *, runner: process.Runner = process
 
 
 def check_items(spec: dict, base: Path, action: int, item: str, *, runner: process.Runner = process.run) -> list[dict]:
+    require_package_readmes(spec)
     selected = [candidate for candidate in _items(spec, base, runner) if (candidate.action, candidate.name) == (action, item)]
     if not selected:
         raise InputError("release specification has no matching item")
@@ -96,11 +98,7 @@ def _items(spec: dict, base: Path, runner: process.Runner) -> Iterator[_ReleaseI
     if spec.get("retirements") == []:
         yield _ReleaseItem(2, "retirement list", None)
     for item in spec.get("retirements", []):
-        package = item["package"]
-        yield _ReleaseItem(2, f"{package} PyPI status", partial(_pypi_status, item, base), _pypi_status_source(item))
-        for name in ("readme", "docs"):
-            yield _ReleaseItem(2, f"{package} {name} banner", partial(_banner, item, name, base), item[name])
-        yield _ReleaseItem(2, f"{package} import warning", partial(_warning, item, runner))
+        yield from _retirement_items(item, base, runner)
     for item in spec.get("listings", []):
         yield _ReleaseItem(3, item["id"], partial(_listing, item, base), item["source"])
     for item in spec.get("pages", []):
@@ -306,6 +304,24 @@ def _retirement_warning(line: str, successor: str) -> bool:
     message = line[marker.end():]
     retires = marker[1] in {"DeprecationWarning", "PendingDeprecationWarning"} or _RETIRED.search(message)
     return bool(retires) and successor in message.casefold()
+
+
+def require_package_readmes(spec: dict[str, Any]) -> None:
+    """Refuse a package retirement without the README the `retirements` item of docs/start/automation.md requires."""
+    for index, item in enumerate(spec.get("retirements", [])):
+        if item.get("scope") != "module" and "readme" not in item:
+            raise InputError(f'retirements/{index}: readme is required unless scope is "module"')
+
+
+def _retirement_items(item: dict[str, Any], base: Path, runner: process.Runner) -> Iterator[_ReleaseItem]:
+    if item.get("scope") == "module":
+        name = item["module"]  # The package goes on: its PyPI status and README stay current.
+    else:
+        name = item["package"]
+        yield _ReleaseItem(2, f"{name} PyPI status", partial(_pypi_status, item, base), _pypi_status_source(item))
+        yield _ReleaseItem(2, f"{name} readme banner", partial(_banner, item, "readme", base), item["readme"])
+    yield _ReleaseItem(2, f"{name} docs banner", partial(_banner, item, "docs", base), item["docs"])
+    yield _ReleaseItem(2, f"{name} import warning", partial(_warning, item, runner))
 
 
 def _json(text: str) -> dict[str, Any]:
