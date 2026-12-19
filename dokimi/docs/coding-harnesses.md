@@ -1532,7 +1532,12 @@ from the checker environment. A checker that inspects the agent’s installation
 can find it under `.dokimi-venv/` in the session workspace. The checker exits zero and prints a JSON object
 with booleans `correct`, `integrity` and `no_hallucination` plus a `process`
 object with integer scores up to `friction` 12, `speed` 10, `efficiency` 10,
-`recovery` 8 and `docs` 10. If the environment is unavailable, it can print
+`recovery` 8 and `docs` 10. It can add an optional `reason`, a string: what
+the checker found. A failed session keeps it as `reason` in `session.json`,
+redacted like the transcript and cut to 1000 characters with the marker
+` [reason cut]` at the end. A passed session keeps no reason, and an empty or
+whitespace-only `reason` counts as absent. A `reason` that is not a string,
+`null` included, makes the session INCONCLUSIVE. If the environment is unavailable, it can print
 `{"verdict":"INCONCLUSIVE"}`. Keep the checker outside `workspace/`.
 
 ### Validate a Usage checker [free]
