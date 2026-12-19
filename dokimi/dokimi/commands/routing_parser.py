@@ -75,7 +75,7 @@ def add_skill_sensitivity(skill_sub, positive_int) -> None:
     cli_flags.add(sens_p, "tokens", "--max-output-tokens", metavar="N", type=positive_int, default=None,
                   dest="max_tokens", help="Maximum output tokens per selection call")
     sens_p.add_argument("--seed", type=int, default=0,
-                        help="Seeds the card order (the same permutation in every arm) and the bootstrap")
+                        help="Seeds the card order (the same permutation in every arm), and the interval's bootstrap when SciPy is missing")
     cli_flags.add(sens_p, "reps", "--reps", type=positive_int, default=1, dest="repeats", metavar="N",
                   help="Ask the model N times per query per arm; N times the calls")
     cli_flags.add(sens_p, "dry_run", "--dry-run", action="store_true", dest="estimate_only",
