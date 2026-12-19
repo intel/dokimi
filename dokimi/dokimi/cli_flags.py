@@ -736,6 +736,12 @@ RETIRED_FLAGS: tuple[RetiredFlag, ...] = (
 )
 
 
+RETIRED_VALIDATE_OPTIONS: tuple[str, ...] = (
+    "--manifest", "--manifest-file", "--cache-dir", "--out", "--json", "--fail-on", "--help",
+)
+RETIRED_VALIDATE_VALUE_OPTIONS: frozenset[str] = frozenset({"--manifest", "--manifest-file", "--cache-dir", "--out", "--fail-on"})
+
+
 def retired_reason(tokens: Iterable[str], leaf: tuple[str, ...]) -> str | None:
     """Why a flag in ``tokens`` (the argv after the leaf's name) is retired on ``leaf``, or None when none is."""
     for token in tokens:

@@ -91,6 +91,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("arms run", "--arm"),
     ("memory budget", "--memory-root"),
     ("memory usage", "--memory-root"),
+    ("memory event", "--memory-root"),
     ("memory dream", "--memory-root"),
     ("report eval", "--name"),
     ("runs export", "run"),
@@ -170,6 +171,7 @@ _DREAM_PLAN = (Path(__file__).parent / "fixtures/artifacts/memory_dream.v1.json"
 _SCOPED_PLAN = json.dumps({**json.loads(_DREAM_PLAN), "brief": {**json.loads(_DREAM_PLAN)["brief"], "mode": "scoped"}})
 
 GOOD_CONTENT: dict[tuple[str, str], str | bytes] = {
+    ("memory event", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
     ("memory apply", "plan"): _DREAM_PLAN,
     ("memory budget", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
     ("memory rollback", "plan"): _DREAM_PLAN,
@@ -435,8 +437,8 @@ GIT_DIRS: set[tuple[str, str]] = {
 
 # Any row added, deleted or swapped changes this count or digest (#1294), so review sees it; a row is added only for a
 # case that a better good value made the contract reach (#1976), never to excuse a new failure.
-ALLOWLIST_ROWS = 62
-ALLOWLIST_DIGEST = "170f27d6d17c"
+ALLOWLIST_ROWS = 23
+ALLOWLIST_DIGEST = "1665ba68fa61"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {

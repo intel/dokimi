@@ -28,6 +28,7 @@ from dokimi.process_io import text_file_bytes
 # This module defines a local ``stats()`` helper, hence the ``eval_stats`` alias.
 from dokimi.eval import stats as eval_stats
 from dokimi.eval.stats import mean_in_range
+from dokimi.markdown_cell import cell
 from dokimi.records import ASK, BASELINE, CONTEXT, Record, records
 from dokimi.report.eval_io import (
     answers_for_sidecar,
@@ -180,7 +181,7 @@ def fmt_question(text: str | None) -> str:
     """Keep full question text, but make it markdown-table safe."""
     if text is None:
         return ""
-    return str(text).replace("\n", " ").replace("|", "\\|").strip()
+    return cell(text).strip()
 
 
 _STATIC_ID_RE = re.compile(r"^(.+-Q)\d+$")
