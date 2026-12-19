@@ -244,6 +244,58 @@ coverage, weighted coverage and the list of missing intents are `null` until
 all verdicts are available. The list of covered intents reflects completed
 verdicts, and the family and capability breakdowns are omitted.
 
+### Draft from individual development requests
+
+Use a separate development sample when you want prompts to capture the
+requirements of individual users. Prepare UTF-8 JSONL with unique, non-sensitive
+IDs, anonymized requests, and optional binding `constraints`. Sample one row per
+distinct problem and constraint set. Keep held-out intents and their paraphrases
+out of this file, and keep the file outside the product evidence. The selected
+model receives the development text.
+
+```json
+{"id":"dev-42","query":"Can I fetch two objects when I already know their IDs?","constraints":["One request"]}
+```
+
+```bash
+python cli.py visibility generate --documents /path/to/saved-product-docs \
+  --product 'Example API' --context graph --user-requests /path/to/development.jsonl \
+  --out results/visibility/request-scenarios.json
+```
+
+The model first classifies each request against the collected evidence.
+`supported` requires evidence for all binding requirements. `unsupported`
+requires evidence of a conflict. `unknown` records missing or inconclusive
+evidence. The bundle saves request IDs, reasons, the input digest and citations
+for known decisions. A second call drafts one scenario for each supported
+request, including a positive prompt, a control, and a usage draft. This mode
+uses the number of supported requests as its scenario count. When none are
+supported, the bundle records the classifications and has no scenarios.
+Use the independent reference and a separate judge to audit the prompts,
+including whether each retained the original binding constraints.
+
+### Repair weak negative controls
+
+Run `visibility review` on the exact bundle to repair. Use the resulting
+artifact to rewrite controls that a completed review marked invalid, including
+when the two judges disagree on control validity. An errored verdict leaves the
+control pending review. Older reviews without a bundle digest need to be run
+again before repair. Pass `--discovery` with a matching `visibility run` artifact
+from `--judge` to also repair controls where the target recommendation
+satisfied all requirements. This can expose an alternative solution that the
+original review missed.
+
+```bash
+python cli.py visibility repair-controls results/visibility/request-scenarios.json \
+  --review results/visibility/request-review.json --model PROVIDER/REPAIR_MODEL \
+  --out results/visibility/repaired-scenarios.json
+```
+
+Only the selected control text changes within each scenario. The discovery
+prompt, usage draft, task link, and scenario ID are preserved. Review the
+new bundle to confirm that each revised control changes one binding
+requirement and makes the product unsuitable as stated.
+
 ### Run discovery and usage trials
 
 `visibility run` measures model recall without a repository. Add
@@ -252,6 +304,17 @@ search, provide a Responses endpoint with `--web-route` and use `--target-url`
 to record retrieval ranks for the product site. For training and
 web Choice with product-owner answer keys, use the
 [AI-Ready scorecard workflow](ai-ready-scorecards.md).
+
+Add `--judge PROVIDER/MODEL` with a different model route from `--model`
+to judge recommendation fit against the saved evidence. Both discovery and
+control results keep their original recommendation ranks. Fit distinguishes
+`full` coverage of the requirements, `partial` coverage or a conditional
+workaround, `incompatible` recommendations, and `unknown` fit when the evidence
+is insufficient. An answer without a target recommendation is `absent`
+and costs no fit call. A failed fit call leaves the original answer available
+with a fit error. Compare full-fit recommendations on discovery prompts and
+controls, and audit the judge's stored explanations before interpreting borderline
+cases.
 
 Author a validated draft as an [executable task](contributing-terminal-bench-task.md)
 in a content checkout. Set the scenario's `usage_task_id` to the task directory
