@@ -14,6 +14,7 @@ timeout, install_timeout, expect_warning, env, kind, ...``, defaults ``kind`` to
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,7 @@ import pytest
 
 from dokimi import process
 from dokimi.files import InputError
-from dokimi.scorecard import install
+from dokimi.scorecard import install, install_agents, install_golden
 
 GPU_OUTPUT = ("Array x allocated on the device: Device(level_zero:gpu:0)\n"
               "Result y is located on the device: Device(level_zero:gpu:0)\n"
@@ -318,3 +319,74 @@ def test_python_kind_empty_expect_warning_and_unknown_fields_run_as_before(tmp_p
     runner = golden_runner()
     assert run_one(manifest, prof, runner)["status"] == "PASS"
     assert len(runner.calls) == 3
+
+
+NESTED = "(a|aa)+$"
+BACKTRACKING_OUTPUT = "a" * 100 + "!"
+
+
+@pytest.fixture
+def short_match_bound(monkeypatch: pytest.MonkeyPatch) -> float:
+    """The match bound patched down, so a test that loses the bound ends by pytest-timeout and not in minutes."""
+    monkeypatch.setattr(install_golden, "MATCH_TIMEOUT", 0.25)
+    return 0.25
+
+
+def test_a_pattern_that_backtracks_for_ever_is_inconclusive_within_the_bound(
+        tmp_path: Path, short_match_bound: float) -> None:
+    """Template: ``success`` is a regex on stdout+stderr. ``(a|aa)+$`` on 100 ``a`` and ``!`` must not stall the parent."""
+    golden = {"run": "print()", "success": NESTED, "timeout": 1}
+    runner = golden_runner(BACKTRACKING_OUTPUT)
+    started = time.perf_counter()
+    row = install.golden_check(Path("python"), golden, tmp_path, runner=runner)
+    assert time.perf_counter() - started < 20 * short_match_bound
+    assert row == {"status": "INCONCLUSIVE", "reason": f"success pattern {NESTED!r} did not finish matching in 0.25 s",
+                   "log_tail": BACKTRACKING_OUTPUT}
+
+
+@pytest.mark.usefixtures("tools")
+def test_a_slow_pattern_is_inconclusive_for_a_profile_and_the_badge(tmp_path: Path, short_match_bound: float) -> None:
+    """Template: ``success`` is a regex. A match that did not finish judged nothing: INCONCLUSIVE, never FAIL or PASS."""
+    text = single(f"    install: [x]\n    run: print(1)\n    success: '{NESTED}'\n    timeout: 1\n")
+    manifest, prof = profile_of(tmp_path, "a", text)
+    row = run_one(manifest, prof, golden_runner(BACKTRACKING_OUTPUT))
+    assert row["status"] == "INCONCLUSIVE"
+    assert row["reason"].startswith(f"success pattern {NESTED!r} did not finish matching in ")
+    assert install.worst([{**row, "badge": True}]) == "INCONCLUSIVE"
+
+
+def test_nested_quantifier_pattern_that_regex_settles_at_once_is_a_plain_fail(tmp_path: Path) -> None:
+    """Template: ``success`` is a regex. ``(a+)+$`` (``re`` backtracks for ever on it) is answered by ``regex`` with no match."""
+    golden = {"run": "print()", "success": "(a+)+$"}
+    row = install.golden_check(Path("python"), golden, tmp_path, runner=golden_runner(BACKTRACKING_OUTPUT))
+    assert row["reason"] == "success pattern '(a+)+$' does not match the output"
+
+
+def test_a_slow_pattern_on_a_run_that_failed_is_not_matched(tmp_path: Path, short_match_bound: float) -> None:
+    """Template: exit code must be 0. A run that exited 1 is a FAIL by its exit, with no match attempted."""
+    runner = process.FakeRunner(lambda call: process.reply(BACKTRACKING_OUTPUT, returncode=1))
+    row = install.golden_check(Path("python"), {"run": "print()", "success": NESTED}, tmp_path, runner=runner)
+    assert row["reason"] == "golden path failed with exit 1"
+
+
+def test_the_agent_path_records_a_slow_pattern_as_inconclusive(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, short_match_bound: float) -> None:
+    """Template: ``success`` is a regex. The agent-run golden check shares ``golden_check``, so it gets the bound too."""
+    monkeypatch.setattr(install, "host_os", lambda: "linux")
+    manifest = {"profiles": [{"os": "linux", "channel": "pypi", "golden_path": {"run": "print()", "success": NESTED}}]}
+    row = install_agents._golden(manifest, "pypi", tmp_path, Path("python"), golden_runner(BACKTRACKING_OUTPUT))
+    assert row["status"] == "INCONCLUSIVE"
+    assert row["reason"] == f"success pattern {NESTED!r} did not finish matching in 0.25 s"
+
+
+def test_a_pattern_is_validated_by_the_module_that_matches_it(tmp_path: Path) -> None:
+    """Validator: ``bad regex`` for a ``success`` that does not compile. ``\\p{L}`` is one ``regex`` takes and ``re`` rejects."""
+    text = single("    install: [x]\n    run: print(1)\n    success: '\\p{L}+ \\d'\n    expect_warning: ''\n")
+    _, prof = profile_of(tmp_path, "a", text)
+    row = install.golden_check(Path("python"), prof["golden_path"], tmp_path, runner=golden_runner("été 5\n"))
+    assert row == {"status": "PASS"}
+
+
+def test_the_match_bound_is_a_few_seconds() -> None:
+    """The unpatched bound: long enough for a real pattern on the 1 MiB capture, short enough to end a stuck run."""
+    assert 1 <= install_golden.MATCH_TIMEOUT <= 10

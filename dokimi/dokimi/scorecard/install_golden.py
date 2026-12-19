@@ -12,8 +12,25 @@ defaults ``kind`` to ``python`` and reports ``<where>.golden_path.<field>: bad r
 from __future__ import annotations
 
 import math
-import re
 from typing import Any
+
+import regex
+
+#: Seconds the ``success`` match may run in the parent (``re`` has no timeout; a nested quantifier can backtrack for ever).
+MATCH_TIMEOUT = 5.0
+
+
+def matches(pattern: str, text: str) -> bool | None:
+    """Whether ``pattern`` is found in ``text``; ``None`` when the match runs past :data:`MATCH_TIMEOUT`."""
+    try:
+        return regex.search(pattern, text, timeout=MATCH_TIMEOUT) is not None
+    except TimeoutError:
+        return None
+
+
+def slow_reason(pattern: str) -> str:
+    """The reason of a ``success`` match that did not finish: the product's output was not judged."""
+    return f"success pattern {pattern!r} did not finish matching in {MATCH_TIMEOUT:g} s"
 
 
 def field_errors(golden: dict[str, Any], path: str) -> list[str]:
@@ -32,14 +49,17 @@ def unsupported(golden: dict[str, Any]) -> str | None:
 
 
 def _pattern_errors(golden: dict[str, Any], path: str) -> list[str]:
-    """The scanner's validator runs ``re.compile`` on ``success`` and ``expect_warning`` ("bad regex")."""
+    """The scanner's validator runs ``re.compile`` on ``success`` and ``expect_warning`` ("bad regex").
+
+    Compiled with ``regex``, the module that matches ``success``, so a pattern that passes is one the match accepts.
+    """
     errors = []
     for field in ("success", "expect_warning"):
         value = golden.get(field)
         if isinstance(value, str):
             try:
-                re.compile(value)
-            except (re.error, RecursionError, OverflowError) as exc:
+                regex.compile(value)
+            except (regex.error, RecursionError, OverflowError) as exc:
                 errors.append(f"{path}.{field}: bad regex: {exc}")
     return errors
 

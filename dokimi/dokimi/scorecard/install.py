@@ -34,7 +34,7 @@ from dokimi.repos.shell_words import ASSIGN, PIP, program_name
 
 from .install_command_args import CONDA_CHANNEL, PIP_INDEX, PIP_LINKS, command_arguments, installer_arguments
 from .install_golden import field_errors as golden_field_errors
-from .install_golden import unsupported
+from .install_golden import matches, slow_reason, unsupported
 
 BUILTIN: dict[str, dict[str, Any]] = {
     "pypi": {"kind": "pip"},
@@ -674,12 +674,16 @@ def golden_check(python: Path, golden: dict[str, Any], cwd: Path, *, runner: pro
     """PASS when the golden path exits 0 and its ``success`` regular expression matches the output.
 
     ``golden_path.env`` is set for the run (the install step does not get it) and ``golden_path.timeout`` replaces ``timeout``.
+    The match stops after ``install_golden.MATCH_TIMEOUT`` seconds: INCONCLUSIVE, the output was not judged.
     """
     done = runner([str(python), "-c", str(golden["run"])], cwd=cwd, timeout=golden.get("timeout") or timeout,
                   env=tool_env(golden.get("env")))
     output = done.stdout + done.stderr
-    if done.ok and re.search(str(golden["success"]), output):
+    found = matches(str(golden["success"]), output) if done.ok else False
+    if found:
         return {"status": "PASS"}
+    if found is None:
+        return {"status": "INCONCLUSIVE", "reason": slow_reason(str(golden["success"])), "log_tail": _tail(output)}
     if _ENV_ERROR.search(output):
         return {"status": "INCONCLUSIVE", "reason": "golden path hit a network or disk error", "log_tail": _tail(output)}
     if done.timed_out:
