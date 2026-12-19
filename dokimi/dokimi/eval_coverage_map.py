@@ -98,6 +98,12 @@ class Built:
     failed: list[dict]  # rows the mapper gave no usable reply for: not in entries, not in the report
 
 
+def _keep_correction(prev: dict | None, entries: list[dict]) -> None:
+    """A person's correction survives a run that could not map its row: the entry is kept as it was."""
+    if prev is not None and prev.get("confirmed_by") == "user":
+        entries.append(prev)
+
+
 def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict], *, client: Any,
           model: str, draws: int, corrections: dict[tuple[str, str], list[str]]) -> Built:
     """Entries for every row: a correction, a fresh earlier entry, or a new mapping. Rows gone from the input drop out.
@@ -124,8 +130,7 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict
             entry = prev
             reused += 1
         elif stopped is not None:  # the run is over: this row needs a call, so it waits for the next run
-            if prev is not None and prev.get("confirmed_by") == "user":
-                entries.append(prev)
+            _keep_correction(prev, entries)
             continue
         else:
             if prev is not None and prev.get("confirmed_by") == "user":
@@ -134,13 +139,11 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict
                 sets = _ask(client, graph, row, draws)
             except InputError as exc:  # keep the paid mappings of the other rows; a rerun maps this one
                 failed.append({"source": row.source, "id": row.id, "reason": str(exc)})
-                if prev is not None and prev.get("confirmed_by") == "user":
-                    entries.append(prev)  # a person's correction survives the failed re-map; its digest is stale
+                _keep_correction(prev, entries)  # its digest is stale; the rerun re-maps it
                 continue
             except SpendCapReached as exc:  # paid for: the earlier rows stay mapped; this row and the rest do not
                 stopped = exc.reason
-                if prev is not None and prev.get("confirmed_by") == "user":
-                    entries.append(prev)
+                _keep_correction(prev, entries)
                 continue
             valid = [{n for n in s if n in order} for s in sets]
             unknown += sum(len(s) - len(v) for s, v in zip(sets, valid, strict=True))
