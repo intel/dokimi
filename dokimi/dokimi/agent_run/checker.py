@@ -109,8 +109,10 @@ def _kept_reason(output: dict[str, Any], redact: Callable[[str], str]) -> str | 
     if "reason" not in output:
         return None
     text = output["reason"]
+    if text is None:
+        return None
     if not isinstance(text, str):
-        raise ValueError("checker reason must be a string (docs/coding-harnesses.md, the checker contract)")
+        raise ValueError("checker reason must be a string or null (docs/coding-harnesses.md, the checker contract)")
     if not text.strip():
         return None
     text = redact(text)

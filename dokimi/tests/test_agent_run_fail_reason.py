@@ -69,11 +69,23 @@ def test_a_failed_session_without_a_reason_has_none(tmp_path, monkeypatch):
     assert row["verdict"] == "FAIL" and "reason" not in row
 
 
-@pytest.mark.parametrize("reason", [42, 1.5, True, ["a"], {"why": "a"}, None])
+@pytest.mark.parametrize("reason", [42, 1.5, True, False, ["a"], {"why": "a"}, []])
 def test_a_reason_of_another_type_makes_the_session_inconclusive(tmp_path, monkeypatch, reason):
-    """A `reason` that is not a string, `null` included, makes the session INCONCLUSIVE."""
+    """A `reason` that is not a string and not `null` makes the session INCONCLUSIVE."""
     row = _session(tmp_path, monkeypatch, {**_GPU_CHECK, "reason": reason})
     assert (row["verdict"], row["points"], row["reason"]) == ("INCONCLUSIVE", None, _RUBRIC)
+
+
+def test_a_null_reason_on_a_fail_counts_as_absent(tmp_path, monkeypatch):
+    """`"reason": null` counts as absent: the FAIL is decided by the booleans and keeps no reason."""
+    row = _session(tmp_path, monkeypatch, {**_GPU_CHECK, "reason": None})
+    assert (row["verdict"], row["points"]) == ("FAIL", 75) and "reason" not in row
+
+
+def test_a_null_reason_on_a_pass_counts_as_absent(tmp_path, monkeypatch):
+    """`"reason": null` counts as absent: the PASS stays a PASS with no reason."""
+    row = _session(tmp_path, monkeypatch, {**_GPU_CHECK, "integrity": True, "reason": None})
+    assert (row["verdict"], row["points"]) == ("PASS", 90) and "reason" not in row
 
 
 @pytest.mark.parametrize("reason", ["", "   ", "\n\t "])

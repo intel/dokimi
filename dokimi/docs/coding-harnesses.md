@@ -1536,8 +1536,8 @@ object with integer scores up to `friction` 12, `speed` 10, `efficiency` 10,
 the checker found. A failed session keeps it as `reason` in `session.json`,
 redacted like the transcript and cut to 1000 characters with the marker
 ` [reason cut]` at the end. A passed session keeps no reason, and an empty or
-whitespace-only `reason` counts as absent. A `reason` that is not a string,
-`null` included, makes the session INCONCLUSIVE. If the environment is unavailable, it can print
+whitespace-only `reason`, and `"reason": null`, count as absent. A `reason`
+that is not a string and not `null` makes the session INCONCLUSIVE. If the environment is unavailable, it can print
 `{"verdict":"INCONCLUSIVE"}`. Keep the checker outside `workspace/`.
 
 ### Validate a Usage checker [free]
