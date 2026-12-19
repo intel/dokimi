@@ -9,7 +9,6 @@ import argparse
 import contextlib
 import os
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any, Callable, Iterator, List, cast
 
@@ -354,6 +353,25 @@ def _check_golden_set(questions_root: str, key: str, refuse: Callable[[str], Non
     check_cached_set(out_dir, key, golden, golden_questions, refuse)
 
 
+def _refuse_unusable_paths(plan: dict, refuse: Callable[[str], None]) -> bool:
+    """Refuse an output dir that cannot be made and written, before anything makes a directory; True when it is, or
+    when the questions root is not a directory or holds no golden set (_check_golden_set names that refusal). The probe
+    makes nothing that stays (#1309: an existing directory passes mkdir, so a file made in it shows it takes files)."""
+    from dokimi.commands._output import probe_output_dir
+
+    refused = False
+    try:
+        probe_output_dir(plan["output_dir"])
+    except OSError as exc:
+        refuse(f"output dir not writable: {plan['output_dir']} ({exc})")
+        refused = True
+    root = None if plan["questions_from"] else plan["questions_root"]  # --questions-from takes precedence
+    if root:
+        golden = Path(root) / f"{plan['target'].lower()}_golden.json"
+        refused = refused or not (Path(root).is_dir() and golden.is_file())
+    return refused
+
+
 def _check_doc_source(plan: dict, entry: Any, refuse: Callable[[str], None], errors: list[str],
                       warnings: list[str]) -> None:
     """The doc source must build. A --doc-source value the factory rejects is a refusal (exit 2);
@@ -399,16 +417,9 @@ def cmd_benchmark_preflight(args: argparse.Namespace) -> None:
         refusals.append(message)
         errors.append(message)
 
-    try:
-        out_dir = Path(plan["output_dir"])
-        out_dir.mkdir(parents=True, exist_ok=True)
-        # #1309: an existing directory passes mkdir; creating a file in it shows it takes files.
-        with tempfile.TemporaryFile(dir=out_dir):
-            pass
-    except OSError as exc:
-        refuse(f"output dir not writable: {plan['output_dir']} ({exc})")
-
-    _check_doc_source(plan, entry, refuse, errors, warnings)
+    # A path that is refused is known before the doc source is built, which makes its cache directory (docs/quickstart.md, "Exit codes").
+    if not _refuse_unusable_paths(plan, refuse):
+        _check_doc_source(plan, entry, refuse, errors, warnings)
 
     if plan["questions_from"]:
         qf, questions, problem = _check_questions_from(plan["questions_from"], entry.key)

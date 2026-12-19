@@ -79,7 +79,8 @@ def test_probe_and_shorten_hand_the_answer_key_checks_a_parsed_record(tmp_path, 
 @pytest.mark.parametrize("role,command", [("extractor", ["novelty", "atoms"]), ("oracle", ["shorten"])])
 @pytest.mark.parametrize(("ref", "model", "provider"), [
     ("openai/gpt-4o", "gpt-4o", "openai"),
-    ("gpt-4o", "gpt-4o", "anthropic"),
+    ("gpt-4o", "gpt-4o", "openai"),  # a bare name takes its own vendor's provider
+    ("claude-sonnet-5-5", "claude-sonnet-5-5", "anthropic"),
 ])
 def test_atoms_and_shorten_route_the_extractor_override(tmp_path, monkeypatch, role, command, ref, model, provider):
     class ClientCreated(Exception):

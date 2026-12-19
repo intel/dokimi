@@ -250,6 +250,8 @@ def _record_url(record: str, directory: Path | None = None) -> str:
 
 
 def markdown(card: dict[str, Any], *, directory: Path | None = None) -> str:
+    from dokimi import markdown_cell  # local: the import block is under change in open PR #2014; whoever merges second moves this to it
+
     component = f" · {card['component']}" if card.get("component") else ""
     lines = [f"# {card['product']}{component}", "", f"**{card['badge']}**", "", card["profile"], "",
              "| Action | Measured | Status | Record |", "|---|---|---|---|"]
@@ -257,7 +259,7 @@ def markdown(card: dict[str, Any], *, directory: Path | None = None) -> str:
         links = [f"[Evidence]({_record_url(row['record'], directory)})"] if row["record"] else []
         links.extend(f"[Previous evidence]({_record_url(record, directory)})" for record in row.get("related_records", []))
         link = _action_links(card, row, ", ".join(links) or "—", directory)
-        measured = " ".join(row["measurement"].replace("|", r"\|").splitlines())
+        measured = markdown_cell.cell(row["measurement"])
         lines.append(f"| {row['action']}. {row['name']} | {measured} | {row['status']} | {link} |")
     lines += ["", "## Fixes", ""]
     lines.extend(f"- {fix['text']}" for fix in card["fixes"])

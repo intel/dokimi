@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/install_eval.v1.json",
+  "title": "AI-Ready Install group evidence: channel coverage, fixed-channel runs and agent choice",
+  "type": "object",
+  "required": ["schema_version", "product", "os", "dry_run", "coverage", "install_badge", "fixed_channel", "not_run", "findings"],
+  "properties": {
+    "schema_version": {"const": "install_eval.v1"},
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])",
+      "description": "The envelope: the id of the run that saved this file (dokimi.artifacts.run_id). Absent from files saved before the envelope."
+    },
+    "dokimi_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The envelope: the dokimi version that saved this file. Absent from files saved before the envelope."
+    },
+    "dokimi_commit": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{40}(?![\\s\\S])",
+      "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."
+    },
+    "product": {"type": "string"},
+    "os": {"enum": ["linux", "windows", "macos"]},
+    "dry_run": {"type": "boolean"},
+    "coverage": {"type": "array", "items": {
+      "type": "object", "required": ["profile", "channel", "badge", "status"],
+      "properties": {
+        "profile": {"type": "string"}, "os": {"type": ["string", "null"]}, "channel": {"type": ["string", "null"]},
+        "badge": {"type": "boolean", "description": "false: run and reported, never counted toward the action, score or level"},
+        "status": {"enum": ["PASS", "FAIL", "INCONCLUSIVE", "PLANNED"]},
+        "reason": {"type": ["string", "null"]}, "command": {"type": "string"}, "log_tail": {"type": "string"}
+      }
+    }},
+    "install_badge": {"description": "Worst badge profile; null when coverage was skipped", "enum": ["PASS", "FAIL", "INCONCLUSIVE", "PLANNED", null]},
+    "fixed_channel": {"type": "array", "items": {"$ref": "#/$defs/session"}},
+    "choice_runs": {"type": "array", "items": {"$ref": "#/$defs/session"}},
+    "choice": {
+      "type": "object", "required": ["runs", "scored", "distribution", "judgements", "choice_risk", "reasons"],
+      "properties": {
+        "runs": {"type": "integer", "minimum": 0}, "scored": {"type": "integer", "minimum": 0},
+        "distribution": {"type": "object", "additionalProperties": {
+          "type": "object", "required": ["n", "share", "ci95"],
+          "properties": {"n": {"type": "integer"}, "share": {"type": "number"}, "ci95": {"type": "array"}}
+        }},
+        "judgements": {"type": "object", "additionalProperties": {"type": "integer"}},
+        "choice_risk": {"type": "boolean"}, "reasons": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "not_run": {"type": "array", "items": {"type": "string"}},
+    "findings": {"type": "array", "items": {
+      "type": "object", "required": ["id", "action", "symptom"],
+      "properties": {"id": {"type": "string", "pattern": "^INST-[A-Za-z0-9_.-]+-[0-9]+$"}, "action": {"const": 1},
+                     "symptom": {"type": "string"}}
+    }}
+  },
+  "$defs": {"session": {
+    "type": "object", "required": ["agent", "model", "repeat", "requested_channel", "status"],
+    "properties": {
+      "agent": {"type": "string"}, "model": {"type": "string"}, "repeat": {"type": "integer", "minimum": 1},
+      "requested_channel": {"type": ["string", "null"]},
+      "status": {"enum": ["PASS", "FAIL", "INCONCLUSIVE", "SCORED", "PLANNED"]},
+      "channel": {"type": ["string", "null"]},
+      "judgement": {"enum": ["yes", "acceptable", "no", "none"]},
+      "source": {"enum": ["llms.txt", "pypi-page", "docs", "search", "memory"]},
+      "golden": {"enum": ["PASS", "FAIL", "INCONCLUSIVE"]}
+    }
+  }}
+}

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Optional
 
 from dokimi.dashboard.aggregator import DashboardData, ProductSnapshot
+from dokimi.markdown_cell import cell
 
 
 def _score_bar(score: Optional[float], width: int = 10) -> str:
@@ -24,7 +25,7 @@ def _status_emoji(status: str) -> str:
 
 def _md_cell(text: str) -> str:
     """Escape pipe and newlines so text is safe inside a Markdown table cell."""
-    return text.replace("|", "\\|").replace("\n", " ").replace("\r", "").strip()
+    return cell(text).strip()
 
 
 def _fmt_delta(delta: Optional[float]) -> str:

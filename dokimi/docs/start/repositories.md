@@ -21,7 +21,9 @@ A manifest is not required for the initial scan. See [the review workflow](../re
 
 ### Follow one finding through a fix
 
-Try this in a POSIX shell after installing Dokimi. The example creates a temporary repository tree with a real build guide and one stale reference in its instructions.
+After installing Dokimi, create a temporary repository tree with a real build guide and one stale reference in its instructions. Run the commands in the same shell session so the second scan can reuse the directory.
+
+Run this in a POSIX shell with `dokimi` on your path.
 
 ```bash
 sample=$(mktemp -d)
@@ -31,14 +33,32 @@ printf '%s\n' 'Follow `docs/old-build.md`.' > "$sample/AGENTS.md"
 dokimi repo scan "$sample"
 ```
 
-Look for `FAIL AGENTS.md:1 [path] docs/old-build.md`. The scanner found the directory and identified the missing file. In your own repository, check where the guide actually lives before changing the instruction. In this example the correct target is `docs/build.md`:
+In Windows PowerShell, run this from the directory where you installed Dokimi into `.venv`.
+
+```powershell
+$sample = Join-Path ([System.IO.Path]::GetTempPath()) ("dokimi-scan-" + [guid]::NewGuid())
+$docs = Join-Path $sample 'docs'
+New-Item -ItemType Directory -Path $docs -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $docs 'build.md') -Value 'Run the build from the project root.' -Encoding Ascii
+Set-Content -LiteralPath (Join-Path $sample 'AGENTS.md') -Value 'Follow `docs/old-build.md`.' -Encoding Ascii
+& .\.venv\Scripts\python.exe -m dokimi repo scan $sample
+```
+
+Look for `FAIL AGENTS.md:1 [path] docs/old-build.md`. The scanner found the directory and identified the missing file. In your own repository, check where the guide actually lives before changing the instruction. In this example the correct target is `docs/build.md`. Fix the reference and rescan.
 
 ```bash
 printf '%s\n' 'Follow `docs/build.md`.' > "$sample/AGENTS.md"
 dokimi repo scan "$sample"
 ```
 
-The claim summary changes from `ok 0, unresolved 0, fail 1` to `ok 1, unresolved 0, fail 0`. The temporary tree contains `AGENTS.md` and `docs/build.md`, so the scan reads one guidance file and has nothing to warn about. You now have evidence that the referenced path resolves. To see whether your coding agent actually receives the instruction, continue with the reach probe below.
+Use these commands for the same fix in Windows PowerShell.
+
+```powershell
+Set-Content -LiteralPath (Join-Path $sample 'AGENTS.md') -Value 'Follow `docs/build.md`.' -Encoding Ascii
+& .\.venv\Scripts\python.exe -m dokimi repo scan $sample
+```
+
+The claim summary changes from `ok 0, unresolved 0, fail 1` to `ok 1, unresolved 0, fail 0`. The scan confirms that the corrected path in `AGENTS.md` resolves. To see whether your coding agent actually receives the instruction, continue with the reach probe below.
 
 ### Check the guidance in CI
 

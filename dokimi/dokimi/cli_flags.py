@@ -581,6 +581,7 @@ MODEL_MOVED_LEAVES: tuple[tuple[str, ...], ...] = (
     ("content", "novelty", "analyze"), ("content", "novelty", "atoms"), ("content", "novelty", "probe"),
     ("skill", "propose"), ("skill", "routing"), ("content", "shorten"), ("skill", "sensitivity"),
     ("subjects", "run"), ("tools", "preference"), ("memory", "dream"), ("memory", "recall"),
+    ("visibility", "generate"), ("visibility", "review"), ("visibility", "run"),
 )
 
 
@@ -733,6 +734,12 @@ RETIRED_FLAGS: tuple[RetiredFlag, ...] = (
         leaves=(("eval", "questions", "generate"),),
     ),
 )
+
+
+RETIRED_VALIDATE_OPTIONS: tuple[str, ...] = (
+    "--manifest", "--manifest-file", "--cache-dir", "--out", "--json", "--fail-on", "--help",
+)
+RETIRED_VALIDATE_VALUE_OPTIONS: frozenset[str] = frozenset({"--manifest", "--manifest-file", "--cache-dir", "--out", "--fail-on"})
 
 
 def retired_reason(tokens: Iterable[str], leaf: tuple[str, ...]) -> str | None:

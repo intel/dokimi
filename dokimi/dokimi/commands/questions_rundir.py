@@ -20,6 +20,9 @@ from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
 
 
+QUALITY_REPORT = "reports/{product}_question_quality.json"  # where `eval questions analyze` saves without --out
+
+
 def record_question_call_results(state: dict[str, Any], failed: int, total: int) -> None:
     """Set the envelope status from the result of each paid classification or vote."""
     state["data"]["failed_calls"] = failed
@@ -180,7 +183,7 @@ def analyze_into(args: argparse.Namespace, analyzer, questions: list, state: dic
         if len(report.trivial_questions) > 5:
             print(f"  … and {len(report.trivial_questions) - 5} more (see report file)")
 
-    output_path = out_path(args, run, "question_quality", f"reports/{args.product}_question_quality.json")
+    output_path = out_path(args, run, "question_quality", QUALITY_REPORT.format(product=args.product))
     with exit_on_unwritable(output_path), exit_on_rejected("question_quality"), \
             invalid_if_rejected(run, "question_quality"):
         analyzer.save_report(report, output_path)
