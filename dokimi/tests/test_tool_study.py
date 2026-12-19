@@ -454,3 +454,32 @@ def test_collect_refuses_harness_drift_and_keeps_nonfatal_notes(tmp_path):
     assert a["rows"][0]["passed"] is False
     with pytest.raises(InputError, match="protocol"):
         compare(a, b)
+
+
+def test_collector_handles_review_profiles_and_one_turn_limit(tmp_path):
+    _native(tmp_path, "codex-review", [dict(kind="tool", name="books.find")],
+            num_turns=1, is_error=True, result_subtype="error_max_turns")
+    row = collect(tmp_path, "raw", "mcp__books__find", [0])["rows"][0]
+    assert row["passed"] is False and row["calls"] == [dict(kind="target", ok=None, chars=None)]
+
+
+def test_result_only_completion_must_agree_with_recorded_call_counts(tmp_path):
+    _native(tmp_path, "copilot", [], num_turns=None)
+    result = tmp_path / "raw" / "result.json"
+    record = json.loads(result.read_text())
+    result.write_text(json.dumps(dict(record, process={"tool_calls": 0})))
+    assert collect(tmp_path, "raw", "lookup", [0])["rows"][0]["calls"] == []
+    record["agent"]["num_turns"] = 2
+    result.write_text(json.dumps(dict(record, process={"tool_calls": 1})))
+    with pytest.raises(InputError, match="no events"):
+        collect(tmp_path, "raw", "lookup", [0])
+
+
+def test_custom_profile_needs_its_converter(tmp_path, capsys):
+    _native(tmp_path, "renamed", [dict(kind="tool", name="books.find")])
+    with pytest.raises(InputError, match="--trace-format"):
+        collect(tmp_path, "raw", "mcp__books__find", [0])
+    output = tmp_path / "study.json"
+    invoke(capsys, "collect", tmp_path, "--arm", "raw", "--operation", "mcp__books__find",
+           "--trace-format", "codex-json", "--out", output)
+    assert load(str(output))["rows"][0]["calls"] == [dict(kind="target", ok=None, chars=None)]

@@ -17,6 +17,10 @@ from dokimi.repos.compare_values import agent_outage
 from .compare import checked
 
 
+_FORMATS = {"claude-code": "claude-stream-json", "codex": "codex-json", "codex-review": "codex-json",
+            "copilot": "copilot-json", "copilot-review": "copilot-json"}
+
+
 def text_input(path: Path) -> str:
     refuse_device(path)
     try:
@@ -42,7 +46,7 @@ def _mcp_kind(event: dict, operation: str, harness: str) -> str | None:
     name = str(event.get("name", ""))
     if event["kind"] != "tool":
         return None
-    if harness == "codex" and "." in name:
+    if harness == "codex-json" and "." in name:
         return "target" if name == operation[5:].replace("__", ".", 1) else "other"
     if name.startswith("mcp__"):
         return "target" if name == operation else "other"
@@ -74,7 +78,7 @@ def _calls(events: list[dict], operation: str, codes: list[int], harness: str) -
             continue
         rc = event.get("rc")
         output = event.get("output")
-        exact = event["kind"] == "command" and not event.get("rc_from") and harness != "claude-code"
+        exact = event["kind"] == "command" and not event.get("rc_from") and harness != "claude-stream-json"
         success = codes if exact else [0]
         call = {"kind": kind, "ok": rc in success if type(rc) is int else None,
                 "chars": len(output) if isinstance(output, str) else None}
@@ -88,7 +92,7 @@ def _calls(events: list[dict], operation: str, codes: list[int], harness: str) -
 
 
 def _invalid_reason(cell: dict) -> str | None:
-    if agent_outage(cell):
+    if cell["agent"].get("result_subtype") != "error_max_turns" and agent_outage(cell):
         return "agent outage"
     notes = ("process metrics failed", "choice matching failed", "probe matching failed", "run_context.json not written")
     if any(not str(msg).startswith(notes) for msg in cell["agent"].get("trace_errors") or []):
@@ -98,18 +102,27 @@ def _invalid_reason(cell: dict) -> str | None:
     return None
 
 
-def _empty_completion(harness: str, agent: dict, reason: str | None) -> bool:
-    return harness in ("copilot", "copilot-review") and (agent["num_turns"] or 0) > 0 and reason is None
+def _empty_completion(harness: str, cell: dict, reason: str | None) -> bool:
+    if harness != "copilot-json" or reason:
+        return False
+    process = cell.get("process")
+    calls = process.get("tool_calls") if isinstance(process, dict) else None
+    if calls is not None:
+        return type(calls) is int and calls == 0
+    return (cell["agent"]["num_turns"] or 0) > 0
 
 
-def _row(cell: dict, path: Path, operation: str, codes: list[int]) -> dict:
+def _row(cell: dict, path: Path, operation: str, codes: list[int], trace_format: str | None) -> dict:
     events = _events(path)
     grade, agent = cell["grade"], cell["agent"]
-    harness = cell.get("harness", "")
+    name = cell.get("harness")
+    harness = trace_format or _FORMATS.get(str(name), "")
+    if name and not harness:
+        raise InputError(f"{path}: specify --trace-format for custom harness {name}")
     if cell["score_task"]:
         raise InputError(f"{path}: expected a gate task")
     reason = _invalid_reason(cell)
-    if not events and not _empty_completion(harness, agent, reason):
+    if not events and not _empty_completion(harness, cell, reason):
         raise InputError(f"{path}: no events")
     passed = False if grade["status"] == "grader_failure" else grade["success"]
     prompts: list = [e.get("prompt_tokens") for e in events if e["kind"] == "turn" and not e.get("agent")]
@@ -123,7 +136,7 @@ def _row(cell: dict, path: Path, operation: str, codes: list[int]) -> dict:
             "calls": _calls(events, operation, codes, harness)}
 
 
-def collect(batch: Path, arm: str, operation: str, codes: list[int]) -> dict:
+def collect(batch: Path, arm: str, operation: str, codes: list[int], trace_format: str | None = None) -> dict:
     if not operation.strip():
         raise InputError("empty operation")
     try:
@@ -134,11 +147,11 @@ def collect(batch: Path, arm: str, operation: str, codes: list[int]) -> dict:
     except report.CellFileError as exc:
         raise InputError(str(exc)) from exc
     selected = [c for c in cells if c["arm"] == arm]
-    rows = [_row(c, batch / c["cell"] / "events.jsonl", operation, codes) for c in selected]
+    rows = [_row(c, batch / c["cell"] / "events.jsonl", operation, codes, trace_format) for c in selected]
     if not rows:
         raise InputError(f"{batch}: no cells for {arm}")
     executions = sorted({json.dumps([c.get(k) for k in ("model", "model_resolved", "harness", "harness_version")])
                          for c in selected})
     return checked({"schema_version": "tool_study.v1", "variant": arm,
-                    "protocol": json.dumps([str(batch.resolve()), operation, sorted(codes), executions]),
+                    "protocol": json.dumps([str(batch.resolve()), operation, sorted(codes), executions, trace_format]),
                     "interface": "mcp" if operation.startswith("mcp__") else "cli", "rows": rows})

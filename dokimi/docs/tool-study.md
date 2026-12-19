@@ -53,7 +53,9 @@ Wrappers, shell pipelines and aliases need external annotation. Use repeated
 `--success-code` options to replace the default of zero for domain-specific exits.
 The option applies only to native numeric exits. Claude Code and Copilot
 success flags retain their reported outcome without an invented exit code.
-For MCP, use a full normalized tool name. Codex events named server.tool
+For a custom harness, supply `--trace-format` with the profile's recorded
+converter name (claude-stream-json, codex-json or copilot-json). The built-in
+profiles include their review variants. For MCP, use a full normalized tool name. Codex events named server.tool
 match the corresponding mcp__server__tool operation. Other MCP calls count as other operations.
 The [events format](events-format.md) supplies the call status. A missing status
 stays unknown. A digest alone cannot identify a wrong argument. Main-thread

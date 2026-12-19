@@ -35,7 +35,7 @@ def _run(args: argparse.Namespace) -> dict:
     if command == "inspect":
         return inspect_help(text_input(Path(args.cli))) if args.cli is not None else inspect_mcp(read_json_input(args.mcp))
     if command == "collect":
-        study = collect(Path(args.directory), args.arm, args.operation, args.success_code or [0])
+        study = collect(Path(args.directory), args.arm, args.operation, args.success_code or [0], args.trace_format)
         try:
             save_artifact("tool_study", study, Path(args.out))
         except OSError as exc:
@@ -92,6 +92,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     collect.add_argument("directory", help="Completed repository batch directory")
     cli_flags.add(collect, "arm", "--arm", required=True, help="Exact recorded arm label")
     collect.add_argument("--operation", required=True, help="CLI route or full mcp__server__tool name")
+    collect.add_argument("--trace-format", choices=("claude-stream-json", "codex-json", "copilot-json"),
+                         help="Trace converter used by a custom harness profile")
     collect.add_argument("--success-code", type=int, action="append", help="Successful exit code, repeatable (default 0)")
     cli_flags.add(collect, "output", "--out", required=True, help="Write tool_study.v1 here")
     for name, description in [
