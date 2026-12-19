@@ -91,6 +91,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("arms run", "--arm"),
     ("memory budget", "--memory-root"),
     ("memory usage", "--memory-root"),
+    ("memory event", "--memory-root"),
     ("memory dream", "--memory-root"),
     ("report eval", "--name"),
     ("runs export", "run"),
@@ -170,6 +171,7 @@ _DREAM_PLAN = (Path(__file__).parent / "fixtures/artifacts/memory_dream.v1.json"
 _SCOPED_PLAN = json.dumps({**json.loads(_DREAM_PLAN), "brief": {**json.loads(_DREAM_PLAN)["brief"], "mode": "scoped"}})
 
 GOOD_CONTENT: dict[tuple[str, str], str | bytes] = {
+    ("memory event", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
     ("memory apply", "plan"): _DREAM_PLAN,
     ("memory budget", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
     ("memory rollback", "plan"): _DREAM_PLAN,
