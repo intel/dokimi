@@ -2628,7 +2628,7 @@ The report keeps observations apart from findings:
   literal GitHub Actions `run` steps for `node --test`, `python -m unittest`,
   `pytest` or `python -m pytest` (the word is exactly `pytest`: `pytest-cov`
   and `pip install pytest` declare nothing, nor does a step with `-h`, `--help`, `-V`, `--version`, `--co` or
-  `--collect-only`, which print or list and run no test), or a Python script that calls
+  `--collect-only`, `--fixtures`, `--funcargs`, `--fixtures-per-test`, `--setup-plan` or `--setup-only`, which print, list or plan and run no test), or a Python script that calls
   `unittest.main()` in its main guard. A
   workflow can declare these directly or through `uv run`, with or without
   `uv run` options before the command (`uv run --frozen --with x python -m unittest`, `uv run pytest`;

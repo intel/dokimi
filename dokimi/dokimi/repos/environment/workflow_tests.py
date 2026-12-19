@@ -100,8 +100,10 @@ def _after_uv_options(words: list[str]) -> list[str] | None:
     return words[i:]
 
 
-# Words that make a command print or list instead of run tests (pytest's ``-V`` is ``--version``, ``--co`` collects)
-_NO_TEST_FLAGS = frozenset({"-h", "--help", "-V", "--version", "--co", "--collect-only", "--collectonly"})
+# Words that make a command print or list instead of run tests (pytest's ``-V`` is ``--version``, ``--co`` collects,
+# ``--fixtures`` lists fixtures, ``--setup-plan`` and ``--setup-only`` set up or plan without executing a test)
+_NO_TEST_FLAGS = frozenset({"-h", "--help", "-V", "--version", "--co", "--collect-only", "--collectonly",
+                            "--fixtures", "--funcargs", "--fixtures-per-test", "--setup-plan", "--setup-only"})
 
 
 def _runner(scan: Scan, command: str, directory: str) -> tuple[str, str] | None:
