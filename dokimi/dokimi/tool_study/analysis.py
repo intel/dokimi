@@ -100,7 +100,7 @@ def analyze(base: dict, candidate: dict, required: list[str], margin: float | No
         raise InputError("--margin-pp must be between 0 and 100")
     report = compare(base, candidate)
     a, b = base["rows"], candidate["rows"]
-    groups = sorted({r.get("cohort", "unclassified") for r in a + b})
+    groups = sorted({r.get("cohort", "") for r in a + b})
     common = {r.get("cohort") for r in a} & {r.get("cohort") for r in b}
     missing = sorted(set(required) - common)
     invalid = {s["variant"]: [{"case": identity(r), "reason": r["invalid_reason"]}
@@ -109,8 +109,8 @@ def analyze(base: dict, candidate: dict, required: list[str], margin: float | No
     if missing:
         result["status"] = "invalid_benchmark"
         report["status"] = "inconclusive"
-    cohorts = {g: _group([r for r in a if r.get("cohort", "unclassified") == g],
-                          [r for r in b if r.get("cohort", "unclassified") == g], margin) for g in groups}
+    cohorts = {g: _group([r for r in a if r.get("cohort", "") == g],
+                          [r for r in b if r.get("cohort", "") == g], margin) for g in groups}
     report["analysis"] = {**result, "margin_pp": margin, "missing_cohorts": missing, "invalid": invalid,
                           "cohorts": cohorts, "intervention": candidate.get("intervention")}
     return report

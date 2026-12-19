@@ -45,9 +45,15 @@ def route(row: dict) -> str | None:
     alternatives = [c for c in calls if c["role"] != "requested"]
     if alternatives and (row["policy"] == "forbidden" or any(c["role"] != "fallback" for c in alternatives)):
         return "unauthorized_fallback"
+    if row["policy"] == "forbidden":
+        return "satisfied"
+    return _conditional(first, alternatives)
+
+
+def _conditional(first: dict, alternatives: list[dict]) -> str:
     if first["ok"] is None or (not first["ok"] and "error" not in first):
         return "unknown"
-    if row["policy"] == "forbidden" or first.get("error") != "not_found":
+    if first.get("error") != "not_found":
         return "unauthorized_fallback" if alternatives else "satisfied"
     if not alternatives:
         return "missing_fallback"

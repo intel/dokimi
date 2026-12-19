@@ -81,6 +81,20 @@ def inspect_mcp(document: dict) -> dict:
     return {"interface": "mcp", "tools": inventory, "partial": bool(document.get("nextCursor"))}
 
 
+def _earlier(first: dict, second: dict) -> bool:
+    return "turn" not in first or "turn" not in second or first["turn"] < second["turn"]
+
+
+def _preview_before_write(calls: list[dict]) -> bool:
+    prior = []
+    for call in calls:
+        if call["kind"] == "preview":
+            prior.append(call)
+        if call["kind"] == "write":
+            return any(_earlier(p, call) for p in prior)
+    return True
+
+
 def _sequence(calls: list[dict]) -> list[str]:
     kinds = [c["kind"] for c in calls]
     flags = []
@@ -92,9 +106,15 @@ def _sequence(calls: list[dict]) -> list[str]:
         flags.append("efficiency")
     if kinds.count("target") >= 3:
         flags.append("workflow")
-    if "write" in kinds and "preview" not in kinds[:kinds.index("write")]:
+    if not _preview_before_write(calls):
         flags.append("control")
     return flags
+
+
+def _unrecovered(calls: list[dict]) -> bool:
+    last = max((i for i, c in enumerate(calls) if c["ok"] is False), default=-1)
+    return last >= 0 and not any(c["kind"] == "target" and c["ok"] and _earlier(calls[last], c)
+                                 for c in calls[last + 1:])
 
 
 def _observations(row: dict) -> list[str]:
@@ -114,10 +134,7 @@ def _observations(row: dict) -> list[str]:
             flags.append("semantics")
         elif not calls or all(c["kind"] in ("help", "other") for c in calls):
             flags.append("discovery")
-    last_failure = max((i for i, c in enumerate(calls) if c["ok"] is False), default=-1)
-    if outcome == "satisfied":
-        return flags
-    if last_failure >= 0 and not any(c["kind"] == "target" and c["ok"] for c in calls[last_failure + 1:]):
+    if outcome != "satisfied" and _unrecovered(calls):
         flags.append("recovery")
     return flags
 

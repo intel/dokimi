@@ -684,3 +684,10 @@ def test_compact_trace_keeps_paths_and_partial_evidence(tmp_path, capsys):
 def test_summary_flag_contract(flags, capsys):
     with pytest.raises(InputError, match="--summary requires"):
         _run_cli(["trace", "inspect", "missing", "--summary", *flags], capsys)
+
+
+def test_compact_trace_with_a_lost_line_keeps_peak_only():
+    row = parse_trace(RUN + "\n{broken").compact()
+    assert row["status"] == "partial"
+    assert row["peak_prompt_tokens"] == 20815
+    assert row["total_prompt_tokens"] is None

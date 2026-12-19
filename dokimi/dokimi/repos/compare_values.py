@@ -55,7 +55,7 @@ def task_values(
                 found["gate"] = [float(bool(r["grade"]["success"])) for r in recs]
             # unmeasured: a grader failure, or an agent outage (see _agent_outage); either way its 0 is not a measurement
             grader_failed = any(
-                r["grade"]["status"] == "grader_failure" or _agent_outage(r) for r in recs
+                r["grade"]["status"] == "grader_failure" or agent_outage(r) for r in recs
             )
         nums = {measure: finite_values(vals) for measure, vals in found.items()}
         score_max_vals = [r.get("score_max") for r in recs]
@@ -91,7 +91,7 @@ def task_values(
     return out
 
 
-def _agent_outage(rec: dict[str, Any]) -> bool:
+def agent_outage(rec: dict[str, Any]) -> bool:
     """A cell whose agent never ran: an error result with no turn count or at most one turn, or a harness that
     exited non-zero before it reported any turn (no result record, so no ``is_error``) and was not killed for
     its timeout: an agent killed at its timeout did attempt the task."""

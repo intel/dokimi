@@ -51,7 +51,10 @@ For a CLI, use an operation such as `--operation "catalog release"`. Matching
 covers direct commands starting with that executable, including a path to it.
 Wrappers, shell pipelines and aliases need external annotation. Use repeated
 `--success-code` options to replace the default of zero for domain-specific exits.
-For MCP, use a full normalized tool name. Other MCP calls count as other operations.
+The option applies only to native numeric exits. Claude Code and Copilot
+success flags retain their reported outcome without an invented exit code.
+For MCP, use a full normalized tool name. Codex events named server.tool
+match the corresponding mcp__server__tool operation. Other MCP calls count as other operations.
 The [events format](events-format.md) supplies the call status. A missing status
 stays unknown. A digest alone cannot identify a wrong argument. Main-thread
 prompt totals and peaks cover recorded turns only. Missing turns in the original
@@ -62,7 +65,13 @@ which the runner may clip.
 
 Each file describes one variant. Set protocol to the same identifier for matching
 task inputs, grader, agent configuration and budget. Change it when any of these
-change. Collector output uses the batch location, operation and status codes.
+change. Collector output uses the batch location, operation, status codes, recorded
+model resolutions and harness versions. It keeps the recorded task families.
+A graded attempt at the turn limit keeps its grade. A grader failure scores
+zero under the [repository contract](repo-evaluation-contract.md). A missing
+grade, agent outage or damaged trace makes the comparison inconclusive.
+A completed Copilot turn with no recorded tool events keeps an empty call
+list and unknown usage.
 It labels all tasks as training tasks with control false. Assign held-out tasks
 and no-tool controls consistently before selecting a variant.
 
@@ -170,6 +179,7 @@ Leave unknown observations unset. Include all assigned cases in the study.
 python cli.py tools compare --baseline base.json --candidate edit.json --analysis --require-cohort recovery --check --json
 ```
 
+The empty key groups tasks without a cohort label.
 Repeat the cohort requirement for each class the claim needs. An absent class
 makes the check inconclusive. For a confirmed harness defect set invalid_reason
 on the affected row. Analysis reports the reason, excludes both sides of that

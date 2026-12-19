@@ -290,6 +290,7 @@ def test_grouped_analysis_keeps_attempts_and_independent_families_separate():
     assert report["quality"]["families"] == 10 and report["pairs"] == 40
     assert report["input"]["delta"] == -40
     assert analyze(a, b, [], 50)["analysis"]["status"] == "efficiency_improved"
+    assert analyze(a, b, [], 1)["analysis"]["status"] == "inconclusive"
     for row in a["rows"]:
         row["passed"] = False
     assert analyze(a, b, [], None)["analysis"]["status"] == "quality_improved"
@@ -358,3 +359,98 @@ def test_compare_with_unchanged_repeat_and_improvement_check(capsys, tmp_path):
     paths[1].write_text(json.dumps(dict(edit, variant="repeat")))
     paths[2].write_text(json.dumps(dict(base, variant="edit")))
     assert invoke(capsys, *strict, code=1)["data"]["against_repeat"]["status"] == "regression"
+
+
+def _native(batch, harness, events, *, arm="raw", status="graded", **agent):
+    cell = batch / arm
+    cell.mkdir()
+    run = dict(timed_out=False, over_budget=False, is_error=False, cost_usd=0, num_turns=2)
+    record = dict(arm=arm, harness=harness, task="first", family="shared", rep=1, model="test", score_task=False,
+                  grade=dict(success=False, status=status, score=None), agent={**run, **agent})
+    (cell / "result.json").write_text(json.dumps(record))
+    (cell / "events.jsonl").write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in events))
+
+
+def test_collector_retains_families_status_and_unicode(tmp_path):
+    _native(tmp_path, "codex", [dict(kind="command", text="lookup", rc=4, output="a\u2028b"),
+                                dict(kind="tool", name="books.find"), dict(kind="tool", name="books.list")])
+    cli = collect(tmp_path, "raw", "lookup", [4])["rows"][0]
+    assert cli["family"] == "shared"
+    assert cli["calls"] == [dict(kind="target", ok=True, chars=3, exit_code=4)]
+    mcp = collect(tmp_path, "raw", "mcp__books__find", [0])["rows"][0]
+    assert mcp["calls"] == [dict(kind=k, ok=None, chars=None) for k in ("target", "other")]
+
+
+@pytest.mark.parametrize("harness,extra", [("claude-code", {}), ("copilot", {"rc_from": "success"})])
+def test_collect_does_not_treat_boolean_failure_as_exit_code(tmp_path, harness, extra):
+    _native(tmp_path, harness, [dict(kind="command", text="lookup", rc=1, **extra),
+                                dict(kind="tool", name="mcp__books__find", rc=1)])
+    for op in ("lookup", "mcp__books__find"):
+        assert collect(tmp_path, "raw", op, [1])["rows"][0]["calls"] == [dict(kind="target", ok=False, chars=None)]
+
+
+def test_native_grades_and_no_tool_completion(tmp_path):
+    _native(tmp_path, "copilot", [])
+    row = collect(tmp_path, "raw", "lookup", [0])["rows"][0]
+    assert row["calls"] == [] and row["tokens"] is None and row["passed"] is False
+    for name, status, agent, passed in [
+        ("limit", "graded", dict(is_error=True, result_subtype="error_max_turns"), False),
+        ("outage", "graded", dict(is_error=True, num_turns=0), None),
+        ("grader", "grader_failure", {}, False),
+        ("metric", "graded", dict(trace_errors=["process metrics failed"]), False),
+        ("unknown", "graded", dict(trace_errors=["line 4: not JSON"]), None),
+    ]:
+        _native(tmp_path, "codex", [dict(kind="turn")], arm=name, status=status, **agent)
+        assert collect(tmp_path, name, "lookup", [0])["rows"][0]["passed"] is passed
+
+
+def test_no_substitution_needs_no_error_type_and_shared_violation_fails():
+    a = annotated()
+    r = a["rows"][0]
+    r.update(policy="forbidden")
+    alt = r["calls"].pop()
+    r["calls"][0].pop("error")
+    assert compare(a, dict(a, variant="repeat"))["status"] == "no_observed_regression"
+    r["calls"].append(alt)
+    assert compare(a, dict(a, variant="repeat"))["status"] == "regression"
+
+
+def test_preview_must_precede_write_turn():
+    a = load(str(FIXTURE))
+    a["rows"][0].update(calls=[dict(kind=k, turn=1, ok=True) for k in ("preview", "write")])
+    assert "control" in {item["rule"] for item in diagnose(a)["findings"]}
+    a["rows"][0]["calls"][1]["turn"] = 2
+    assert "control" not in {item["rule"] for item in diagnose(a)["findings"]}
+
+
+def test_family_weights_cohorts_and_control_check():
+    from dokimi.tool_study.analysis import analyze
+
+    a = load(str(FIXTURE))
+    a["rows"] = [dict(a["rows"][0], task=task, family="f", rep=rep, calls=[], control=True)
+                 for task, rep in [("x", 1), ("x", 2), ("y", 1)]]
+    a["rows"][-1]["cohort"] = "unclassified"
+    b = dict(deepcopy(a), variant="edit")
+    b["rows"][-1].update(passed=True, calls=[dict(kind="target", ok=True)])
+    result = analyze(a, b, [], None)
+    assert result["analysis"]["quality"]["delta"] == 0.5
+    assert result["analysis"]["cohorts"]["unclassified"]["pairs"] == 1
+    assert result["status"] == "regression"
+
+
+def test_detection_requires_a_later_turn_for_recovery():
+    study = load(str(FIXTURE))
+    row = study["rows"][0]
+    row.update(passed=True, calls=[dict(kind="target", turn=2, ok=ok, chars=4096) for ok in (False, True)])
+    assert [f["rule"] for f in diagnose(study)["findings"]] == ["recovery"]
+    row["calls"][-1]["turn"] = 3
+    assert diagnose(study)["findings"] == []
+
+
+def test_collect_refuses_harness_drift_and_keeps_nonfatal_notes(tmp_path):
+    for name, harness in [("a", "codex"), ("b", "claude-code")]:
+        _native(tmp_path, harness, [dict(kind="turn")], arm=name, trace_errors=["run_context.json not written"])
+    a, b = (collect(tmp_path, name, "lookup", [0]) for name in ("a", "b"))
+    assert a["rows"][0]["passed"] is False
+    with pytest.raises(InputError, match="protocol"):
+        compare(a, b)
