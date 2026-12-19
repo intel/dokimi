@@ -335,6 +335,7 @@ Use your project's test runner for a direct correctness check of a patch. Dokimi
 - [System requirements]({base}/system-requirements.md): Check Python, platforms, and prerequisites by workflow.
 - [Troubleshooting]({base}/troubleshooting.md): Diagnose installation, provider, and runtime errors.
 - [FAQ]({base}/faq.md): Find answers about inputs, credentials, and what Dokimi measures.
+- [Start a product skill]({base}/start/product-skill.md) with a copyable assignment, local checks and a cost preview.
 - [Create a product skill]({base}/start/create-skill.md): Interview the owner, prepare cases and evaluate the draft.
 - [Q&A pipeline walkthrough]({base}/quickstart.md): Run a model-backed evaluation from questions through judging and reporting.
 - [External content]({base}/external-content.md): Supply skills, question sets, repositories and executable tasks.
