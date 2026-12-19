@@ -187,6 +187,13 @@ def _page(body):
     ('<div class="linenos"><p hidden>1<p><pre>no</pre></div><pre>a</pre>', ["a"]),
     ('<p hidden><span class="linenos">1<pre>a</pre>', ["a"]),
     ("<div hidden><span><pre>no</pre></div><pre>a</pre>", ["a"]),
+    ("<p hidden><b>inline<pre>a</pre>", ["a"]),
+    ("<pre>echo ok<br>false</pre><pre>a<br />b<br/>c</pre>", ["echo ok\nfalse", "a\nb\nc"]),
+    ('<pre>a<span class="linenos">1<br></span><span hidden>x<br>y</span>b</pre>', ["ab"]),
+    ("<br><pre>true<span hidden>; false</span></pre>", ["true"]),
+    ("<pre>a<span hidden><i>x</i>y</span>b</pre><pre>c</pre>", ["ab", "c"]),
+    ("<pre>a<script>rm -rf x</script>b<style>p {}</style>c<template>t</template>d<noscript>n</noscript>e</pre>", ["abcde"]),
+    ("<pre>a<span hidden><pre>x</pre></span>b</pre>", ["ab"]),
 ])
 def test_html_quickstart_blocks_are_the_visible_pre_elements(body, expected):
     page = _page(body)
@@ -194,6 +201,12 @@ def test_html_quickstart_blocks_are_the_visible_pre_elements(body, expected):
     with pytest.raises(release_sources.EvidenceError, match=rf"HTML document has no <pre> block {len(expected) + 1}") as caught:
         release_blocks.quickstart_block("page.html", page, len(expected) + 1)
     assert caught.value.status == "FAIL"
+
+
+@pytest.mark.parametrize("newline", ["\r\n", "\r"])
+def test_html_quickstart_blocks_end_their_lines_with_a_line_feed(newline):
+    page = _page(f"<pre>true{newline}</pre><pre>a{newline}b</pre>")
+    assert [release_blocks.quickstart_block("page.html", page, n) for n in (1, 2)] == ["true\n", "a\nb"]
 
 
 @pytest.mark.parametrize("index, reason", [

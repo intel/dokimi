@@ -18,7 +18,7 @@ _SUFFIXES = (
     ((".adoc", ".asciidoc"), "AsciiDoc"),
     ((".ipynb",), "a Jupyter notebook"),
 )
-_HIDING = {"template", "noscript"}  # html.parser reads script and style as text: no <pre> start tag comes from them.
+_HIDING = {"template", "noscript", "script", "style"}  # html.parser reads script and style as text: no <pre> start tag comes from them, but a <pre> holds their text.
 _NUMBERS = {"linenos", "linenodiv"}
 _INLINE_NUMBERS = {"linenos", "lineno"}
 _VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
@@ -64,14 +64,16 @@ class _Pre(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in _VOID:
+            if tag == "br":
+                self.handle_data("\n")
             return
         classes = set(" ".join(value or "" for name, value in attrs if name == "class").split())
         if self.open is None:
             self._end_omitted(tag)
-        if self.open is not None:
-            kind = "lineno" if classes & _INLINE_NUMBERS else ""
-        elif tag in _HIDING or any(name == "hidden" for name, _ in attrs):
+        if tag in _HIDING or any(name == "hidden" for name, _ in attrs):
             kind = "hide"
+        elif self.open is not None:
+            kind = "lineno" if classes & _INLINE_NUMBERS else ""
         elif classes & _NUMBERS:
             kind = "numbers"
         else:
@@ -117,13 +119,13 @@ class _Pre(HTMLParser):
                 self.open = None
 
     def handle_data(self, data: str) -> None:
-        if self.open is not None and not self._numbers:
+        if self.open is not None and not self._numbers and not self._unseen:
             self.open.append(data)
 
 
 def _html_block(content: str, index: int) -> str:
     page = _Pre()
-    page.feed(content)
+    page.feed(content.replace("\r\n", "\n").replace("\r", "\n"))
     page.close()  # mutation-ok[delete-statement]: close() only flushes text after the last tag, which is in no block.
     if index <= len(page.blocks):
         return page.blocks[index - 1]

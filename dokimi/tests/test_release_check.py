@@ -3,6 +3,7 @@
 
 import json
 import os
+import re
 import shutil
 import sys
 from functools import partial
@@ -14,7 +15,7 @@ import pytest
 from dokimi import cli, process
 from dokimi.artifacts import ArtifactValidationError, save_artifact
 from dokimi.files import InputError
-from dokimi.scorecard.release import checks
+from dokimi.scorecard.release import _command, checks
 from dokimi.scorecard.release_sources import page_lead
 from tests.fast_venv import without_pip
 
@@ -866,7 +867,31 @@ def test_sphinx_html_quickstart_runs_its_pre_blocks_without_line_numbers_and_pyt
     row = _quickstart_row(tmp_path, spec, {"sphinx.html": _SPHINX}, {"source": "sphinx.html", "block": 1},
                           {"source": "sphinx.html", "block": 2, "language": "python"}, run)
     assert row["status"] == "PASS"
-    assert ran[-1] == 'true\n\n: > "$DOKIMI_RELEASE_PHASE"\npython quickstart-run.py'
+    assert re.fullmatch(r'true\n\n: > "\$DOKIMI_RELEASE_PHASE"\npython /\S+/quickstart-run\.py', ran[-1])
+
+
+@pytest.mark.skipif(not shutil.which("sh"), reason="this quickstart documents a POSIX shell")
+def test_python_block_runs_after_the_install_block_changed_directory(tmp_path, spec):
+    row = _quickstart_row(tmp_path, spec, {"python.md": "```sh\nmkdir project\ncd project\n```\n\n```python\nprint('ok')\n```\n"},
+                          {"source": "python.md", "block": 1}, {"source": "python.md", "block": 2, "language": "python"},
+                          without_pip)
+    assert row["status"] == "PASS"
+
+
+@pytest.mark.parametrize("shell, name, quoted", [
+    ("sh", "a b", "'{}/quickstart-run.py'"),
+    ("bash", "a b", "'{}/quickstart-run.py'"),
+    ("bash", "plain", "{}/quickstart-run.py"),
+    ("cmd", "a b", '"{}/quickstart-run.py"'),
+    ("powershell", "a b", "'{}/quickstart-run.py'"),
+    ("powershell", "it's", "'{}/quickstart-run.py'"),
+])
+def test_python_block_command_names_its_file_by_a_path_quoted_for_the_shell(tmp_path, shell, name, quoted):
+    work = tmp_path / name
+    work.mkdir()
+    command = _command("print(1)\n", "python", work, "run", shell)
+    assert command == "python " + quoted.format(str(work).replace("'", "''") if "'" in name else work)
+    assert (work / "quickstart-run.py").read_text() == "print(1)\n"
 
 
 @pytest.mark.skipif(not shutil.which("sh"), reason="this quickstart documents a POSIX shell")
