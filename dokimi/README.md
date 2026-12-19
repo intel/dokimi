@@ -214,12 +214,12 @@ python cli.py benchmark run --target onetbb --reps 3
 
 The pipeline reads a golden set under `--questions-root` or a set from `--questions-from`, or else discovers (or loads) personas and generates (or reuses) questions from them; it then answers each question in context-arm and baseline conditions, scores both answers with an independent judge, and writes model metadata, token usage, `question_set_hash`, reports, and trust-gate signals. For compatibility, persisted answer/evaluation JSON still uses the legacy `with_docs` and `without_docs` keys for those two conditions.
 
-For fair multi-model comparisons, generate one question set and reuse it:
+For fair multi-model comparisons, use the same question set and judge in every run:
 
 ```bash
-python cli.py benchmark run --target onedal --out-dir results/onedal_seed
-python cli.py benchmark run --target onedal --questions-from results/onedal_seed --model gpt-6-astra
-python cli.py benchmark run --target onedal --questions-from results/onedal_seed --model anthropic/claude-opus-5-5
+python cli.py benchmark run --target onedal --judge anthropic/claude-sonnet-5-5 --out-dir results/onedal_seed
+python cli.py benchmark run --target onedal --questions-from results/onedal_seed --model openai/gpt-6-astra --judge anthropic/claude-sonnet-5-5 --out-dir results/onedal_gpt-6-astra
+python cli.py benchmark run --target onedal --questions-from results/onedal_seed --model anthropic/claude-opus-5-5 --judge anthropic/claude-sonnet-5-5 --out-dir results/onedal_claude-opus-5-5
 ```
 
 Generated artifacts — answer runs, judge scores and benchmark snapshots — go under `results/`, `reports/`, `answers/`, `eval/` or `baselines/`; those paths are git-ignored and no captured run is committed. Curated, version-controlled *inputs* live under `data/` (`data/skills/fastcontext/`, `data/agent_profiles/`, `data/explore_tasks/`) — see [`data/README.md`](https://github.com/intel/dokimi/blob/main/dokimi/data/README.md). Product skills, question sets and personas are evaluation content: they come from a separate content repository and are passed in by path (`skill:<path>`, `--questions <path>`, `--questions-root <dir>`).

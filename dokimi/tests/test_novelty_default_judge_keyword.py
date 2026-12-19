@@ -8,4 +8,4 @@ from dokimi.novelty.client import default_judge
 
 
 def test_the_novelty_default_judge_takes_the_model_keyword():
-    assert default_judge(model="gpt-6.1-sol") == (DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER)
+    assert default_judge(model="claude-haiku-5-5") == (DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER)

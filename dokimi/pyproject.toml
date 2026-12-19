@@ -28,7 +28,7 @@ classifiers = [
 dependencies = [
   "PyYAML>=6.0.1,<7",
   "jsonschema>=4.20,<5",
-  "litellm>=1.108.4",
+  "litellm>=1.112.0",
   "httpx>=0.27.0",
   "numpy>=1.24.0",
   "scipy>=1.11.0",
@@ -109,6 +109,7 @@ dokimi = [
   "repos/profiles/*.yaml",
   "repos/conformance_profiles/*.yaml",
   "repos/skill_fixtures.yaml",
+  "repos/skillspector_map.json",
   "repos/support/*.py",
   "harnesses/swebench_specs.json",
   "external/legacy_models.toml",

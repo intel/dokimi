@@ -30,6 +30,7 @@ from typing import Any
 from dokimi.artifacts import load_artifact
 from dokimi.harnesses import tbench_v1
 from dokimi.harnesses.tasks import FORMAT_TASK_MD, is_task_dir, read_task_config, task_format
+from dokimi.markdown_cell import cell
 from dokimi.novelty.needs import PATH_WEIGHTS
 
 CRITICAL = ("core", "rare_critical")
@@ -239,7 +240,7 @@ def _problem(p: dict) -> str:
 
 def _cell(text: str) -> str:
     """A Markdown table cell: pipes escaped, line breaks flattened so the row stays one line."""
-    return " ".join(text.replace("|", "\\|").splitlines())
+    return cell(text)
 
 
 def render_markdown(report: dict) -> str:

@@ -32,10 +32,10 @@ from dokimi.eval.arms_refusals import refuse_cli_arms, refuse_cli_cell, refuse_c
 from dokimi.eval.cells import HARNESS_ARMS_RUNNER, MatrixCellDescriptor
 from dokimi.eval.judge_context import JUDGE_CONTEXT_ARM
 from dokimi.eval.question_text import EmptyQuestionError
-from dokimi.judge_rule import JudgeIsAnswerer, default_judge
+from dokimi.judge_rule import JudgeIsAnswerer, answerers_family, default_judge, default_judge_conflict
 from dokimi.llm_cli import backend as cli_backend, check_signed_in as check_clis_signed_in
 from dokimi.files import InputError
-from dokimi.model_names import check_bedrock_model, same_model, warn_judge_independence
+from dokimi.model_names import check_bedrock_model, direct_model_provider, warn_judge_independence
 from dokimi.records import question_id
 
 if TYPE_CHECKING:
@@ -125,7 +125,8 @@ class ArmsRunConfig:
                 # still the answerer (refuse_deferred_self_judge). A run that does not judge keeps it, as before.
                 model, picked = DeferredJudge(default_judge(None, self.judge_provider)[0]), self.judge_provider
             if provider is None:
-                model = _FollowedDefaultJudge(model)
+                if not isinstance(model, DeferredJudge):
+                    model = _FollowedDefaultJudge(model)
                 object.__setattr__(self, "judge_provider", picked)
             object.__setattr__(self, "judge_model", model)
         elif (self.judge and self.matrix_cell is None and self.judge_provider is JUDGE_PROVIDER_DEFAULT
@@ -133,6 +134,9 @@ class ArmsRunConfig:
             # An explicit judge model with the provider left out judges on a CLI answerer's CLI, as the left-out one does.
             # Not for a matrix cell: its replace() would follow the cell's CLI, not the matrix's.
             object.__setattr__(self, "judge_provider", _FollowedJudgeProvider(self.provider))
+        elif self.judge_provider is JUDGE_PROVIDER_DEFAULT:
+            provider = direct_model_provider(self.judge_model, self.judge_provider, claude_alias=True)
+            object.__setattr__(self, "judge_provider", provider)
 
 
 def refuse_deferred_self_judge(config: ArmsRunConfig) -> None:
@@ -142,9 +146,9 @@ def refuse_deferred_self_judge(config: ArmsRunConfig) -> None:
     """
     # A matrix cell is warned, not refused: one judge serves every cell, as on the CLI (the changelog says so).
     if (config.judge and config.matrix_cell is None and isinstance(config.judge_model, DeferredJudge)
-            and same_model(config.judge_model, config.model)):
-        raise JudgeIsAnswerer(f"--judge-provider {config.judge_provider}: the default judge there is the model under "
-                              f"measurement ({config.model}); pass --judge-model as well")
+            and answerers_family(config.model, config.judge_model)):
+        conflict = default_judge_conflict(config.model, config.judge_model)
+        raise JudgeIsAnswerer(f"--judge-provider {config.judge_provider}: {conflict}; pass --judge-model as well")
 
 
 class LibraryIdError(ValueError):

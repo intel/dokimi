@@ -22,7 +22,7 @@ from dokimi.eval.judge import JUDGE_PROVIDERS
 from dokimi.eval.judge_validity import DEFAULT_MIN_ACCURACY
 from dokimi.files import InputError, read_json_input
 from dokimi.model_names import warn_recorded_self_judge
-from dokimi.commands._output import save_artifact_or_exit, write_text_or_exit
+from dokimi.commands._output import check_optional_output, save_artifact_or_exit, write_text_or_exit
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INVALID, EXIT_USAGE
 from dokimi.commands._shared import pairwise_judges, stop_if_priced, stop_if_priced_plans
 from dokimi.commands.score_rundir import CallRejected, PathOf, add_run_flags, refuse_run_flags, save_report, score_into, task_of
@@ -217,9 +217,8 @@ def cmd_eval_pairwise(args: argparse.Namespace) -> None:
         print(f"✅ Pairwise report saved to {out} (+ .md)")
 
     score_into(args, compare, leaf="pairwise", judge=f"{args.judge_provider}/{args.judge_model}",
-               task=task_of(data, args.product, args.answers), inputs=[("--answers", args.answers)],
-               settings=("judge_temperature", "baseline_arm", "arms", "escalate_model", "escalate_provider",
-                         "escalate_ties"))
+               task=task_of(data, args.product, args.answers), inputs=[("--answers", args.answers)], check_report=True,
+               settings=("judge_temperature", "baseline_arm", "arms", "escalate_model", "escalate_provider", "escalate_ties"))
 
 
 def _price_checklist(args: argparse.Namespace, records, points, arms, asks) -> bool:
@@ -281,7 +280,7 @@ def cmd_eval_checklist(args: argparse.Namespace) -> None:
 
     score_into(args, check, leaf="checklist", judge=label, task=task_of(data, None, args.answers),
                inputs=[("--answers", args.answers), ("--questions", args.questions)],
-               settings=("judge_temperature", "baseline_arm", "arms"))
+               settings=("judge_temperature", "baseline_arm", "arms"), check_report=True)
 
 
 def _price_wording(args: argparse.Namespace, answers: list, library: str, variants: list[str], wordings: list[str],
@@ -340,6 +339,7 @@ def cmd_eval_judge_wording(args: argparse.Namespace) -> None:
           f"(original, {redraws} re-draw(s), {', '.join(wordings)})")
     if _price_wording(args, answers, library, variants, wordings, len(pairs), label):
         return
+    check_optional_output(args.output)  # exit 2 before the first judge call (docs/quickstart.md, "Exit codes")
     _check_judge_temperature(judges, args.judge_temperature)
 
     def scorer_for(template, draw):
@@ -785,7 +785,7 @@ def register(score_sub, judge_sub, positive_int) -> None:
     pw.add_argument("--escalate-model", default=None, dest="escalate_model",
                     help="Re-ask questions the judge left undecided (tie or order-inconsistent) with this model")
     pw.add_argument("--escalate-provider", default=None, dest="escalate_provider", choices=JUDGE_PROVIDERS,
-                    help="Provider for --escalate-model")
+                    help="Provider for --escalate-model. Defaults to the judge provider when named. With the default provider, a bare Claude or GPT ID can select its direct API.")
     pw.add_argument("--escalate-ties", action="store_true", dest="escalate_ties",
                     help="Also escalate questions the judge called TIE in both orders (default: only "
                          "order-inconsistent ones)")
