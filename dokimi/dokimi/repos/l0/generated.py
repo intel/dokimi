@@ -357,7 +357,7 @@ def _cmake_output(file: str, arg: str, line: int, kind: str, root: str | None, t
 def _renamed(commands: list[tuple[str, list[Token]]]) -> set[str]:
     """The targets a ``set_target_properties`` or ``set_property(TARGET ...)`` of the file gives another file name or directory.
 
-    The properties are ``OUTPUT_NAME``, ``RUNTIME_OUTPUT_NAME``, ``RUNTIME_OUTPUT_DIRECTORY``, ``PREFIX``, ``SUFFIX``, and the
+    The properties are ``MACOSX_BUNDLE`` (the executable moves into ``<name>.app``), ``OUTPUT_NAME``, ``RUNTIME_OUTPUT_NAME``, ``RUNTIME_OUTPUT_DIRECTORY``, ``PREFIX``, ``SUFFIX``, and the
     ``<CONFIG>_POSTFIX``, ``OUTPUT_NAME_<CONFIG>``, ``RUNTIME_OUTPUT_NAME_<CONFIG>`` and ``RUNTIME_OUTPUT_DIRECTORY_<CONFIG>`` of a configuration.
     """
     renamed: set[str] = set()
@@ -371,7 +371,7 @@ def _renamed(commands: list[tuple[str, list[Token]]]) -> set[str]:
             targets, props = [w for w in words[1:at] if w not in ("APPEND", "APPEND_STRING")], words[at + 1:at + 2]
         else:
             continue
-        if any(p in ("OUTPUT_NAME", "RUNTIME_OUTPUT_NAME", "RUNTIME_OUTPUT_DIRECTORY", "PREFIX", "SUFFIX") or p.endswith("_POSTFIX")
+        if any(p in ("OUTPUT_NAME", "RUNTIME_OUTPUT_NAME", "RUNTIME_OUTPUT_DIRECTORY", "PREFIX", "SUFFIX", "MACOSX_BUNDLE") or p.endswith("_POSTFIX")
                or p.startswith(("OUTPUT_NAME_", "RUNTIME_OUTPUT_NAME_", "RUNTIME_OUTPUT_DIRECTORY_")) for p in props):
             renamed.update(targets)
     return renamed
@@ -380,9 +380,10 @@ def _renamed(commands: list[tuple[str, list[Token]]]) -> set[str]:
 def _cmake_executable(file: str, args: list[Token], root: str | None) -> list[Output | None]:
     """``add_executable(<name> ...)`` writes ``<name>`` (and ``<name>.exe``) into the build directory (#2113).
 
-    An ``IMPORTED`` or ``ALIAS`` target builds nothing, and a name with ``${...}`` or ``$<...>`` is skipped by ``_output``.
+    An ``IMPORTED`` or ``ALIAS`` target builds nothing, a ``MACOSX_BUNDLE`` target is written inside ``<name>.app`` instead, and a
+    name with ``${...}`` or ``$<...>`` is skipped by ``_output``.
     """
-    if not args or (len(args) > 1 and args[1][0] in ("IMPORTED", "ALIAS")):
+    if not args or (len(args) > 1 and args[1][0] in ("IMPORTED", "ALIAS")) or any(a == "MACOSX_BUNDLE" for a, _ in args[1:]):
         return []
     name, line = args[0]
     return [_cmake_output(file, n, line, "add_executable", root, name) for n in (name, f"{name}.exe")]

@@ -179,6 +179,16 @@ def test_a_cmake_target_that_builds_no_executable_declares_nothing(tmp_path, cap
     assert _status(tmp_path, capsys, {"CMakeLists.txt": cmake}, "./x", 'generated = "ignore"\n')[1] == "unresolved"
 
 
+@pytest.mark.parametrize("cmake", [
+    "add_executable(toy_tests MACOSX_BUNDLE main.c)\n",
+    "add_executable(toy_tests WIN32 MACOSX_BUNDLE EXCLUDE_FROM_ALL main.c)\n",
+])
+def test_a_macosx_bundle_executable_is_not_declared_at_an_ordinary_path(tmp_path, capsys, cmake):
+    assert generated._cmake("sub/CMakeLists.txt", cmake, None) == []
+    files = {"sub/CMakeLists.txt": cmake, "sub/main.c": ""}
+    assert _status(tmp_path, capsys, files, "sub/toy_tests", 'generated = "ignore"\n')[:2] == (1, "fail")
+
+
 def test_an_add_executable_that_never_closes_is_read_to_the_end_of_the_file(tmp_path, capsys):
     assert [o.name for o in generated._cmake("CMakeLists.txt", "add_executable(x main.c\n", None)] == ["x", "x.exe"]
     assert [o.name for o in generated._cmake("CMakeLists.txt", "add_executable(", None)] == []
@@ -442,6 +452,8 @@ def test_a_meson_executable_keeps_its_name_when_only_another_call_or_keyword_ren
     "set_target_properties(toy_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY \"${CMAKE_BINARY_DIR}/bin\")\n",
     "set_target_properties(toy_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY_DEBUG bin/debug)\n",
     "set_property(TARGET toy_tests PROPERTY RUNTIME_OUTPUT_DIRECTORY bin)\n",
+    "set_target_properties(toy_tests PROPERTIES MACOSX_BUNDLE TRUE)\n",
+    "set_property(TARGET toy_tests PROPERTY MACOSX_BUNDLE ON)\n",
 ])
 def test_a_cmake_executable_with_another_file_name_declares_nothing(tmp_path, capsys, cmake):
     # contract: ".gitignore paragraph": the executable of `add_executable(<name> ...)` is `<name>` and `<name>.exe`, unless its file name is set
