@@ -59,7 +59,8 @@ its example values. Keep the field labels when editing an existing brief.
   |---|---|---|---|---|---|
 
 - **Needs and evaluation** records the coverage, reviewer and gaps. Use stable
-  source and need IDs, and put the case ID in the scenario cell as `eval 1`, for
+  source and need IDs. Write `S1, S2 / Recovery` for two sources supporting
+  the Recovery section. Put the case ID in the scenario cell as `eval 1`, for
   example. Mark the split and role as `dev`, `dev / boundary`,
   `dev / negative control`, or `holdout` as applicable.
 
@@ -185,8 +186,6 @@ reserve fresh scenarios for the next confirmation.
 Deliver the draft skill, completed brief, reviewed scenario notes, exported dev
 cases, imported questions and check findings, with the unresolved needs and
 holdout status. The [worked product skill example](product-skill-example.md)
-shows what those files contain. For a subsequent run, compare the same answer
-model and questions in `baseline` and `skill:` arms and score saved answers against the
-imported checks. Apply the owner's data and budget permissions before model
-calls. The offline checks establish the input handoff. A paired run supplies
-the evidence about answer improvement.
+shows those files. Get owner approval for data, routes and cost before model
+calls. Use the [iteration and delivery guide](skill-iteration.md) to review
+paired evidence, compare revisions and test discovery in the target agent.

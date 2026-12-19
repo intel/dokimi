@@ -27,6 +27,7 @@ import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cache
+from importlib.resources import files as package_files
 from pathlib import Path
 
 import pytest
@@ -47,6 +48,8 @@ FILLERS: dict[tuple[str, str], list[str]] = {
     ("scan choice", "--mode"): ["web"],
     ("scorecard build", "product"): ["Fixture"],
     ("scorecard build", "--profile"): ["wheel"],
+    **{("skill pilot", flag): ["openai/gpt-4.1-mini"] for flag in ("--model", "--judge")},
+    ("skill status", "name"): ["s"],
     ("skill propose", "--skillopt-python"): ["python"],
     ("recheck", "id"): ["F-0123456789AB"],
     ("recheck", "--dry-run"): [],
@@ -92,6 +95,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("memory budget", "--memory-root"),
     ("memory usage", "--memory-root"),
     ("memory dream", "--memory-root"),
+    ("skill create", "--answer-for"),  # A field label. Its help mentions the required --json flag.
     ("report eval", "--name"),
     ("runs export", "run"),
     ("content novelty analyze", "--model"),
@@ -308,6 +312,10 @@ GOOD_CONTENT.update({
     ("repo reach", "--manifest"): _GUIDANCE_MANIFEST,
     ("content novelty ground", "--header"): "int cblas_x(void);\n",
     ("skill propose", "--training"): _plugin_run("none"),
+    ("skill pilot", "--questions"): '{"schema_version":"questions.v2","questions":[{"id":"q","question":"Task?",'
+                                    '"grading":{"checks":[{"type":"judge","criterion":"Names the behavior."}]}}]}',
+    ("skill create", "--resume-from"): package_files("dokimi.skills").joinpath("templates", "brief.md")
+    .read_text(encoding="utf-8").replace("{{skill_name}}", "x"),
     ("repo reach", "--from"): _artifact("guidance_reach.v1.json"),
     ("eval native-import", "log"):
         '{"eval":{"model":"m"},"samples":[{"id":1,"input":"q","output":{"completion":"a"},"scores":{"match":{"value":"C"}}}]}',
@@ -359,6 +367,7 @@ GOOD_TREE.update({
     ("eval leak", "skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("catalog check", "--root"): _SKILL,
     ("catalog novelty", "root"): _SKILL,
+    ("skill pilot", "--skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("skill propose", "skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("skill routing", "artifact"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("skill sensitivity", "artifact"): {"SKILL.md": _SKILL["s/SKILL.md"]},
@@ -406,6 +415,8 @@ WHEN_TESTING: dict[tuple[str, str], dict[str, list[str] | None]] = {
     ("catalog provenance", "--root"): {"--upstream-manifest": None},
     ("eval leak", "--lock"): {"--split": None},
     ("arms run", "--resume-from"): {"--matrix-cells": None},
+    ("skill create", "--resume-from"): {"--json": []},
+    ("skill pilot", "--out-dir"): {"--execute": [], "--max-usd": ["1"]},
     ("eval leak", "--proposer"): {"--split": None},
     ("eval judge agreement", "--questions"): {"--grounded": []},
     ("eval tasks list", "--repo-root"): {"--format": ["localization"]},
@@ -685,12 +696,18 @@ def _snapshot(*roots: Path) -> set[str]:
     return seen
 
 
+def _filename(param: Param, stem: str, suffix: str = "") -> str:
+    """Keep required filenames for both valid and faulty inputs so readers reach the contents."""
+    key = param.command, param.name
+    return "brief.md" if key == ("skill create", "--resume-from") else stem + SUFFIXES.get(key, suffix)
+
+
 def _good_value(param: Param, root: Path) -> str:
     """A value that reads (or writes) fine: a ``{}`` JSON file, an empty directory, a fresh output path."""
     stem = re.sub(r"\W+", "_", param.name).strip("_")
     kind, role = param.role.split("-")
     if role == "reader":
-        target = root / "good" / (stem + SUFFIXES.get((param.command, param.name), ""))
+        target = root / "good" / _filename(param, stem)
         if kind == "dir":
             target.mkdir(parents=True, exist_ok=True)
             for name, text in GOOD_TREE.get((param.command, param.name), {}).items():
@@ -739,13 +756,13 @@ def _typed(param: Param, value: str, root: Path) -> str:
 def _outside(fault: str, param: Param, root: Path, outside: Path) -> str:
     """A path that leads out of ``root`` to a valid target: a link, a `..` path or an absolute one."""
     kind = param.role.split("-")[0]
-    target = outside / ("t" if kind == "dir" else "t" + SUFFIXES.get((param.command, param.name), ".json"))
+    target = outside / ("t" if kind == "dir" else _filename(param, "t", ".json"))
     if kind == "dir":
         target.mkdir()
     else:
         _write_good_content(target, param)
     if fault == "link-out-of-root":
-        link = root / ("bad" + SUFFIXES.get((param.command, param.name), ""))
+        link = root / _filename(param, "bad")
         link.symlink_to(target)
         return _typed(param, str(link), root)
     return os.path.join("..", outside.name, target.name) if fault == "dotdot" else str(target)
@@ -754,7 +771,7 @@ def _outside(fault: str, param: Param, root: Path, outside: Path) -> str:
 def _bad_value(case: Case, root: Path, outside: Path) -> str:
     """Build the bad path under ``root`` (the working directory) or ``outside`` it, and return it as typed."""
     fault, kind = case.fault, case.param.role.split("-")[0]
-    bad = root / ("bad" + SUFFIXES.get((case.param.command, case.param.name), ""))
+    bad = root / _filename(case.param, "bad")
     if fault in {"link-out-of-root", "dotdot", "absolute"}:
         return _outside(fault, case.param, root, outside)
     if fault == "directory":

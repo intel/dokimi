@@ -55,6 +55,7 @@ NO_ROW: dict[str, str] = {
     "eval judge validate": _ANSWERS,
     "eval judge wording": _ANSWERS,
     "eval judge agreement": _ANSWERS,
+    "skill pilot": "uses a preflight estimate: budget and unpriced route refusals are covered in tests/test_skill_pilot.py",
 }
 
 CELLS = [pytest.param(c, s, id=f"{c.name.replace(' ', '-').replace(':', '')}-{s.id}")
