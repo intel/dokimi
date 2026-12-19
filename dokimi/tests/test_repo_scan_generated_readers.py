@@ -106,6 +106,8 @@ def test_a_path_pyproject_does_not_declare_stays_a_failure_under_an_existing_dir
     "[tool]\nscikit-build = 3\nsetuptools_scm = [1]\n",
     "[tool.scikit-build]\ngenerate = 3\n",
     "[tool.scikit-build]\ngenerate = [3, 'pkg/_version.py', {path = 3}, {template = 'x'}]\n",
+    "[tool.scikit-build]\ngenerate = [{path = 'pkg/_version.py'}, 3]\n",
+    "[tool.scikit-build]\ngenerate = [3, {path = 'pkg/_version.py'}]\n",
     "[tool.setuptools_scm]\nversion_file = 3\nwrite_to = ['pkg/_version.py']\n",
     "[tool.hatch.build.hooks]\nvcs = 'pkg/_version.py'\n",
     "[tool.scikit-build.generate]\npath = 'pkg/_version.py'\n",
@@ -500,6 +502,21 @@ def test_a_cmake_executable_keeps_its_name_when_the_properties_leave_its_file_na
 def test_an_unquoted_cmake_argument_is_a_list_and_a_quoted_or_bracket_one_is_not():
     cmake = 'f(a;b;;c d\\;e "f;g" [[h;i]] ;)\n'
     assert generated._cmake_commands(cmake) == [("f", [("a", 1), ("b", 1), ("c", 1), ("d\\;e", 1), ("f;g", 1), ("h;i", 1)])]
+
+
+def test_a_semicolon_between_balanced_square_brackets_stays_in_one_cmake_argument():
+    def args(text):
+        return [a for a, _ in generated._cmake_commands(text)[0][1]]
+    assert args("f(a[;b;]c d;e[x[;y]];z)\n") == ["a[;b;]c", "d", "e[x[;y]]", "z"]
+    assert args("f(a[;b;c d]e;f)\n") == ["a[", "b", "c", "d]e", "f"]
+    assert args("f(a];b[c;d)\n") == ["a]", "b[c", "d"]
+
+
+def test_a_configure_file_with_a_bracketed_semicolon_in_its_input_declares_only_its_output(tmp_path, capsys):
+    cmake = "configure_file(input[;out/stale.h;]template real.h)\n"
+    files = {"CMakeLists.txt": cmake, "input[;out/stale.h;]template": "", "out/keep.h": ""}
+    assert [o.name for o in generated._cmake("CMakeLists.txt", cmake, None)] == ["real.h"]
+    assert _status(tmp_path, capsys, files, "out/stale.h", 'generated = "ignore"\n') == (1, "fail", "out/ exists but out/stale.h does not")
 
 
 @pytest.mark.parametrize("empty", ['""', "[[]]", "[=[]=]"])

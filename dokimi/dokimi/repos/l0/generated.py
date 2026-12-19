@@ -301,9 +301,29 @@ def _cmake_commands(text: str) -> list[tuple[str, list[Token]]]:
                     break
             elif depth == 1:
                 quoted = arg[:1] == '"' or _CMAKE_BRACKET.fullmatch(arg)
-                args += [(a, line) for a in ([_cmake_arg(arg)] if quoted else _CMAKE_LIST_SEPARATOR.split(arg)) if quoted or a]  # an unquoted `a;b` is two arguments; an empty quoted one stays
+                args += [(a, line) for a in ([_cmake_arg(arg)] if quoted else _cmake_list(arg)) if quoted or a]  # an unquoted `a;b` is two arguments; an empty quoted one stays
         calls.append((tok.lower(), args))
     return calls
+
+
+def _cmake_list(arg: str) -> list[str]:
+    """The elements of an unquoted argument: it splits at each ``;`` that is not escaped and not between a balanced ``[`` and ``]``, as CMake expands a list.
+
+    A ``[`` that no ``]`` closes does not hold a ``;``, so such an argument splits at every unescaped ``;``.
+    """
+    parts, depth, start = [], 0, 0
+    for m in re.finditer(r"\\[\s\S]|[\[\];]", arg):
+        c = m.group()
+        if c == "[":
+            depth += 1
+        elif c == "]":
+            depth = max(0, depth - 1)
+        elif c == ";" and depth == 0:
+            parts.append(arg[start:m.start()])
+            start = m.end()
+    if depth:
+        return _CMAKE_LIST_SEPARATOR.split(arg)
+    return parts + [arg[start:]]
 
 
 def _cmake_arg(tok: str) -> str:
@@ -424,11 +444,11 @@ _PYPROJECT_TABLES = (  # (the table's keys, its string keys that name a generate
 
 
 def _tables(data: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
-    """The tables at ``keys``: each table of an array when the last key is ``generate``, the one table otherwise; none for a value of any other shape."""
+    """The tables at ``keys``: each table of an array of tables when the last key is ``generate``, the one table otherwise; none for a value of any other shape, an array with an element that is no table included."""
     for key in keys:
         data = data.get(key) if isinstance(data, dict) else None
     if keys[-1] == "generate":
-        return [t for t in data if isinstance(t, dict)] if isinstance(data, list) else []
+        return list(data) if isinstance(data, list) and all(isinstance(t, dict) for t in data) else []
     return [data] if isinstance(data, dict) else []
 
 
