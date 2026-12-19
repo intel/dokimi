@@ -240,7 +240,7 @@ class Run:
         trace_path = output / "transcript.jsonl"
         trace_path.write_text(redact(proc.stdout, secrets), encoding="utf-8", errors="replace")
         reason = unavailable_reason(proc, trace)
-        verdict = (inconclusive(reason) if reason else self._host_check(task, workspace, trace_path, task_digest))
+        verdict = (inconclusive(reason) if reason else self._host_check(task, workspace, trace_path, task_digest, secrets))
         if sandbox and verdict["verdict"] == "FAIL" and self._sandbox_failed(os.path.abspath(sandbox), trace, tmp, home):
             verdict = inconclusive("Codex could not create a Linux workspace sandbox")
         activity = model_activity(trace) or (trace_format == "text" and proc.ok and bool(trace.answer))
@@ -257,7 +257,8 @@ class Run:
             return False
         return not probe.ok and bool(_NAMESPACE_ERROR.search(probe.stderr))
 
-    def _host_check(self, task: TaskSpec, workspace: Path, trace_path: Path, task_digest: str) -> dict[str, Any]:
+    def _host_check(self, task: TaskSpec, workspace: Path, trace_path: Path, task_digest: str,
+                    secrets: list[str]) -> dict[str, Any]:
         try:
             with tempfile.TemporaryDirectory(prefix="dokimi-checker-", ignore_cleanup_errors=True) as scratch:
                 checker_home = Path(scratch)
@@ -265,7 +266,8 @@ class Run:
                 self._create_venv(checker_home, checker_venv, session_env(checker_home, checker_venv))
                 if task_control_digest(task.path) != task_digest:
                     return inconclusive("task files changed during the session")
-                return check(task, workspace, checker_venv, checker_home, trace_path, runner=self.runner)
+                return check(task, workspace, checker_venv, checker_home, trace_path, runner=self.runner,
+                             redact=lambda text: redact(text, secrets))
         except (OSError, RuntimeError):
             return inconclusive("could not prepare or run the host checker")
 
