@@ -119,7 +119,7 @@ def paired_delta(baseline_rows: list[dict], ablated_rows: list[dict], *, seed: i
     (:func:`dokimi.eval.stats.mean_ci`), clipped to [-1, 1]; without SciPy it is a percentile
     bootstrap of :data:`RESAMPLES` resamples from ``seed``. Queries that all move by the same
     amount give a zero-width interval at that amount. ``significant`` is that the interval
-    excludes 0, on :data:`MIN_QUERIES_SIGNIFICANT` or more queries, or on
+    excludes 0 before its ends are rounded to four places, on :data:`MIN_QUERIES_SIGNIFICANT` or more queries, or on
     :data:`MIN_QUERIES_ZERO_WIDTH` or more when the per-query deltas are all the same.
     ``queries_worse`` and ``queries_better`` count the queries whose own hit rate fell or rose.
     """
@@ -137,9 +137,10 @@ def _paired(baseline_rows: list[dict], ablated_rows: list[dict], seed: int) -> t
                  "ablated_rate": None, "delta": None, "ci_low": None, "ci_high": None,
                  "significant": False, "queries_worse": 0, "queries_better": 0}, None)
     per_query = [arm[q] - base[q] for q in shared]
-    ci = mean_ci(per_query, confidence=CONFIDENCE, seed=seed, bounds=(-1.0, 1.0), n_resamples=RESAMPLES)
-    low, high = ci["lo"], ci["hi"]
-    constant = max(per_query) - min(per_query) <= 1e-9  # the deltas themselves, not the rounded ends
+    ci = mean_ci(per_query, confidence=CONFIDENCE, seed=seed, ndigits=None, bounds=(-1.0, 1.0), n_resamples=RESAMPLES)
+    low, high = ci["lo"], ci["hi"]  # unrounded: the verdict reads these, the saved ends are rounded for display
+    constant = max(per_query) - min(per_query) <= 1e-9  # mutation-ok[shift-boundary]: a spread of exactly 1e-9 needs rates no hits/attempts ratio gives
+    # mutation-ok[drop-clause]: mean_ci calls a sample degenerate at the same 1e-9 spread, so the second clause only guards a rounding edge of that rule
     floor = MIN_QUERIES_ZERO_WIDTH if constant or ci.get("method") == "degenerate" else MIN_QUERIES_SIGNIFICANT
     paired = {
         "n_queries": len(shared),
@@ -147,8 +148,8 @@ def _paired(baseline_rows: list[dict], ablated_rows: list[dict], seed: int) -> t
         "baseline_rate": round(fmean(base[q] for q in shared), 4),
         "ablated_rate": round(fmean(arm[q] for q in shared), 4),
         "delta": round(fmean(per_query), 4),
-        "ci_low": low,
-        "ci_high": high,
+        "ci_low": round(low, 4),
+        "ci_high": round(high, 4),
         "significant": len(shared) >= floor and (low > 0 or high < 0),
         "queries_worse": sum(d < 0 for d in per_query),
         "queries_better": sum(d > 0 for d in per_query),

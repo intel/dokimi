@@ -20,6 +20,7 @@ from dokimi.novelty import cost as novelty_cost
 from dokimi.novelty.client import LLMClient
 from dokimi.novelty.routing import Candidate
 from dokimi.novelty.sensitivity import (
+    _interval_method,
     ablations,
     arm_plan,
     paired_delta,
@@ -205,8 +206,9 @@ def test_an_abstention_counts_as_a_miss_in_the_denominator():
 
 def test_no_shared_query_gives_no_delta_rather_than_a_zero():
     result = paired_delta([_row("a", correct=True)], [_row("b", correct=True)])
-    assert result["n_queries"] == 0
-    assert result["delta"] is None and result["ci_low"] is None
+    assert result == {"n_queries": 0, "n_queries_dropped": 2, "baseline_rate": None, "ablated_rate": None,
+                      "delta": None, "ci_low": None, "ci_high": None, "significant": False,
+                      "queries_worse": 0, "queries_better": 0}
 
 
 def test_one_shared_query_is_never_called_significant():
@@ -336,6 +338,49 @@ def test_a_t_interval_is_significant_when_it_excludes_zero_on_either_side(base_h
     pytest.importorskip("scipy.stats")
     result = paired_delta(_rows_of(base_hits), _rows_of(arm_hits))
     assert result["ci_low"] != result["ci_high"] and result["significant"] is significant
+
+
+def test_an_interval_that_rounds_to_zero_but_excludes_it_is_significant():
+    # docs/skill-sensitivity.md: `significant` reads the ends before rounding; the t interval of these six deltas opens at 1.46e-6
+    pytest.importorskip("scipy.stats")
+    base = _rate_rows([9, 0, 0, 0, 0, 0], [20] * 6)
+    arm = _rate_rows([0, 10, 14, 14, 15, 16], [20] * 6)  # deltas -0.45, 0.5, 0.7, 0.7, 0.75, 0.8
+    result = paired_delta(base, arm)
+    assert (result["ci_low"], result["significant"]) == (0.0, True)
+
+
+def test_an_interval_that_rounds_to_zero_and_includes_it_is_not_significant():
+    pytest.importorskip("scipy.stats")
+    base = _rate_rows([9, 0, 0, 0, 0, 0], [20] * 6)
+    arm = _rate_rows([0, 10, 14, 14, 15, 15], [20] * 6)  # the last delta is 0.05 lower: the interval opens below 0
+    result = paired_delta(base, arm)
+    assert (result["ci_low"] < 0.0, result["significant"]) == (True, False)
+
+
+@pytest.mark.parametrize("queries,significant", [(5, False), (6, True)])
+def test_without_scipy_equal_deltas_keep_the_zero_width_floor(monkeypatch, queries, significant):
+    from dokimi.eval import stats
+
+    monkeypatch.setattr(stats, "HAS_SCIPY", False)
+    base = [_row(f"q{i}", correct=True) for i in range(queries)]
+    arm = [_row(f"q{i}", correct=False) for i in range(queries)]
+    assert paired_delta(base, arm)["significant"] is significant
+
+
+@pytest.mark.parametrize("used,has_scipy,names_bootstrap", [
+    (set(), True, False),
+    (set(), False, True),
+    ({None}, False, True),
+    ({"degenerate"}, False, True),
+    ({"degenerate"}, True, False),
+    ({"student_t"}, False, False),
+    ({"percentile_bootstrap"}, True, True),
+])
+def test_the_interval_named_follows_the_methods_used_before_scipy_is_asked(monkeypatch, used, has_scipy, names_bootstrap):
+    from dokimi.eval import stats
+
+    monkeypatch.setattr(stats, "HAS_SCIPY", has_scipy)
+    assert _interval_method(used).startswith("percentile bootstrap") is names_bootstrap
 
 
 def test_a_scipy_that_does_not_load_labels_the_bootstrap_interval_it_gave(monkeypatch):

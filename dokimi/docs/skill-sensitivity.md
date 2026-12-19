@@ -40,7 +40,7 @@ A file saved before the schema has neither key.
 | `sentences[i].baseline_rate`, `ablated_rate` | Mean per-query selection rates over queries with a reply in both arms |
 | `sentences[i].delta` | Mean paired change in selection rate. A negative value means removing sentence `i` lowers selection |
 | `sentences[i].ci_low`, `ci_high` | 95% Student-t interval of the per-query deltas, clipped to [-1, 1]. Without SciPy, a paired percentile bootstrap over the queries (2,000 resamples, `--seed` default 0). The result's `ci.method` names the one the run used |
-| `sentences[i].significant` | The interval excludes 0 |
+| `sentences[i].significant` | The interval excludes 0, read before `ci_low` and `ci_high` are rounded to four places (an end saved as `0.0` can still be above 0), and the query floor below holds |
 | `queries_worse`, `queries_better` | Queries whose own hit rate fell or rose: one query moving, or many |
 | `largest` | Up to three sentences with the largest non-zero `|delta|` |
 
