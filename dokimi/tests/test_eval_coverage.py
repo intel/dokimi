@@ -480,9 +480,13 @@ def test_an_unpriced_stop_is_not_reported_as_a_usd_cap(tmp_path, monkeypatch, ca
         raise SpendCapReached("the run stopped on a call with no known price", reason="no_price")
 
     monkeypatch.setattr(SpendCap, "before_call", refuse)
-    result = _run(capsys, str(_skill(tmp_path)), "--graph", str(_graph(tmp_path)), "--max-usd", "1")
+    skill, graph = _skill(tmp_path), _graph(tmp_path)
+    result = _run(capsys, str(skill), "--graph", str(graph), "--max-usd", "1")
     assert result.returncode == 3
     assert "--max-usd cap" not in result.stderr and "no known price" in result.stderr
+    (tmp_path / "coverage-map.json").unlink(missing_ok=True)
+    unpriced = _run(capsys, str(skill), "--graph", str(graph), "--max-usd", "1", "--json")
+    assert json.loads(unpriced.stdout)["limits"] == []  # no cap was named: the call had no price to measure
 
 
 def test_default_mapper_is_the_model_the_experiments_measured():

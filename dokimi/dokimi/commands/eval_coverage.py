@@ -225,6 +225,7 @@ def _write(report: dict, out: str) -> dict:
         sys.exit(EXIT_USAGE)
 
 
+_LIMIT_CODES = {"call_cap": "max_calls", "spend_cap": "max_usd"}  # the stops a named cap made
 _STOP_REASONS = {"call_cap": "--max-calls cap", "spend_cap": "--max-usd cap",
                  "no_price": "call with no known price", "stopped": "stop signal"}
 
@@ -261,7 +262,7 @@ def cmd_eval_coverage(args: argparse.Namespace) -> None:
     if args.json:
         status = "budget_stopped" if stopped else ("partial" if failed else "complete")
         verdict = None if partial else ("fail" if below else "pass")
-        limits = [{"code": "max_calls" if stopped == "call_cap" else "max_usd", "text": stop_message}] if stopped else []
+        limits = [{"code": _LIMIT_CODES[stopped], "text": stop_message}] if stopped in _LIMIT_CODES else []
         emit_leaf("eval coverage", report, status=status, verdict=verdict, reason=reason, limits=limits,
                   cost=cost_block(client, args.max_usd))
     if reason:
