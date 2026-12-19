@@ -116,6 +116,7 @@ def test_a_path_pyproject_does_not_declare_stays_a_failure_under_an_existing_dir
     "[tool.setuptools_scm]\nversion_file = '../_version.py'\n",
     "",
     "a = " + "[" * 5000 + "]" * 5000 + "\n",
+    "n = " + "9" * 5000 + "\n",
 ])
 def test_a_pyproject_of_the_wrong_shape_declares_nothing(tmp_path, capsys, pyproject):
     # contract: "A file ... nested too deep, or a table of the wrong shape, declares nothing"
@@ -436,6 +437,11 @@ def test_a_meson_executable_keeps_its_name_when_only_another_call_or_keyword_ren
     "set_property(TARGET other toy_tests APPEND PROPERTY SUFFIX .bin)\n",
     "set_property(TARGET toy_tests APPEND_STRING PROPERTY SUFFIX .bin)\n",
     "set_target_properties(toy_tests PROPERTIES\n  OUTPUT_NAME \"toy\")\n",
+    "set_target_properties(toy_tests;other PROPERTIES OUTPUT_NAME renamed)\n",
+    "set_property(TARGET toy_tests;other PROPERTY SUFFIX .bin)\n",
+    "set_target_properties(toy_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY \"${CMAKE_BINARY_DIR}/bin\")\n",
+    "set_target_properties(toy_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY_DEBUG bin/debug)\n",
+    "set_property(TARGET toy_tests PROPERTY RUNTIME_OUTPUT_DIRECTORY bin)\n",
 ])
 def test_a_cmake_executable_with_another_file_name_declares_nothing(tmp_path, capsys, cmake):
     # contract: ".gitignore paragraph": the executable of `add_executable(<name> ...)` is `<name>` and `<name>.exe`, unless its file name is set
@@ -471,6 +477,29 @@ def test_the_last_target_before_properties_is_not_read_as_a_property_name():
     "set_source_files_properties(toy_tests PROPERTIES SUFFIX .bin)\n",
     "set_property(TEST toy_tests PROPERTY OUTPUT_NAME toy)\n",
     "set_property(SOURCE toy_tests PROPERTY SUFFIX .bin)\n",
+    "set_target_properties(\"toy_tests;other\" PROPERTIES OUTPUT_NAME renamed)\n",
+    "set_target_properties(toy_tests\\;other PROPERTIES OUTPUT_NAME renamed)\n",
+    "set_target_properties(toy_tests PROPERTIES ARCHIVE_OUTPUT_DIRECTORY lib)\n",
 ])
 def test_a_cmake_executable_keeps_its_name_when_the_properties_leave_its_file_name(cmake):
     assert [o.name for o in generated._cmake("CMakeLists.txt", CMAKE_EXE + cmake, None)] == ["toy_tests", "toy_tests.exe"]
+
+
+def test_an_unquoted_cmake_argument_is_a_list_and_a_quoted_or_bracket_one_is_not():
+    cmake = 'f(a;b;;c d\\;e "f;g" [[h;i]] ;)\n'
+    assert generated._cmake_commands(cmake) == [("f", [("a", 1), ("b", 1), ("c", 1), ("d\\;e", 1), ("f;g", 1), ("h;i", 1)])]
+
+
+def test_a_continued_meson_line_does_not_end_the_statement_or_move_a_line_number():
+    meson = "g = \\\n  generator(p, output: '@BASENAME@.h')\nx = a + \\\n  g.process('a.in')\ng.process(\\\n 'b.in')\ng = 1\n"
+    assert [(o.path, o.line) for o in generated._meson("meson.build", meson)] == [("a.h", 2), ("b.h", 2)]
+    kept = "g = generator(p, output: '@BASENAME@.h')\ng = g.process('a.in') + \\\n  g.process('b.in')\ng.process('c.in')\n"
+    assert [o.path for o in generated._meson("meson.build", kept)] == ["a.h", "b.h"]
+    crlf = "g = \\\r\n generator(p, output: '@BASENAME@.h')\r\ng.process('a.in')\r\n"
+    assert [o.path for o in generated._meson("meson.build", crlf)] == ["a.h"]
+
+
+def test_a_generator_assigned_across_a_continued_line_settles_its_output(tmp_path, capsys):
+    meson = "g = \\\n  generator(p, output: '@BASENAME@.h')\ng.process('a.in')\n"
+    files = {"sub/meson.build": meson, "sub/a.in": ""}
+    assert _status(tmp_path, capsys, files, "sub/a.h", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")

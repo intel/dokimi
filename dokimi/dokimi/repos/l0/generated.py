@@ -39,7 +39,7 @@ from typing import Any
 from .gitignore import IGNORES_IT
 
 GENERATES_IT = " generates it when the project is built"  # ends the reason of a path a build rule declares as an output (the build directory, or the source tree for a version file)
-_MESON_TOKEN = re.compile(r"'''[\s\S]*?'''|'(?:\\.|[^'\\\n])*'|#[^\n]*|[A-Za-z_]\w*|\S")
+_MESON_TOKEN = re.compile(r"'''[\s\S]*?'''|'(?:\\.|[^'\\\n])*'|#[^\n]*|\\\r?\n|[A-Za-z_]\w*|\S")
 _MESON_CALLS = frozenset({"custom_target", "configure_file", "executable", "extension_module", "generator"})
 _IDENT = re.compile(r"[A-Za-z_]\w*")
 _GENERATED_NAME = re.compile(r"@(BASENAME|PLAINNAME)@")
@@ -47,6 +47,7 @@ _CMAKE_TOKEN = re.compile(r'#\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*|\[(=*)\[[\s\S]*?\]\2
 _CMAKE_BRACKET = re.compile(r"\[(=*)\[\n?([\s\S]*?)\]\1\]")  # a bracket argument: its first newline is not part of it
 _CMAKE_CONTINUATION = re.compile(r"\\\r?\n")  # a line continuation of a quoted argument
 _CMAKE_DIR = re.compile(r"\$\{CMAKE_(CURRENT_)?(?:SOURCE|BINARY)_DIR\}/")
+_CMAKE_LIST_SEPARATOR = re.compile(r"(?<!\\);")  # the `;` that splits an unquoted argument into a list
 _DRIVE = re.compile(r"[A-Za-z]:")  # `C:/x`: an absolute Windows path, outside the build directory
 _CMAKE_KEYWORDS = frozenset({
     "COMMAND", "ARGS", "DEPENDS", "BYPRODUCTS", "MAIN_DEPENDENCY", "IMPLICIT_DEPENDS", "WORKING_DIRECTORY", "COMMENT",
@@ -87,13 +88,16 @@ def _output(file: str, name: str, line: int, kind: str, target: str = "", exact:
     return Output(posixpath.basename(name), path if exact else "", file, line, kind, target)
 
 
-def _tokens(rx: re.Pattern[str], text: str) -> list[Token]:
+def _tokens(rx: re.Pattern[str], text: str, joined: set[int] | None = None) -> list[Token]:
+    """The tokens of ``text`` with their lines; a comment is no token, nor is the ``\\`` that ends a Meson line, whose line goes into ``joined``."""
     out: list[Token] = []
     line = last = 0
     for m in rx.finditer(text):
         line += text.count("\n", last, m.start())
         last = m.start()
-        if not m.group().startswith("#"):  # a comment is no token
+        if joined is not None and m.group().startswith("\\"):
+            joined.add(line + 1)
+        elif not m.group().startswith("#"):
             out.append((m.group(), line + 1))
     return out
 
@@ -163,17 +167,17 @@ def _pieces(args: list[Token]) -> list[list[Token]]:
 _CURRENT_DIR = ["meson", ".", "current_source_dir", "(", ")"]
 
 
-def _statement_end(toks: list[Token], start: int) -> int:
-    """The index of the first token of the statement after the one whose value starts at ``start``: the first token on a later line outside every bracket."""
+def _statement_end(toks: list[Token], start: int, joined: set[int]) -> int:
+    """The index of the first token of the statement after the one whose value starts at ``start``: the first token on a later line outside every bracket, and on no line a ``\\`` continues."""
     depth = 0
     for m in range(start, len(toks)):
-        if depth == 0 and m > start and toks[m][1] > toks[m - 1][1]:
+        if depth == 0 and m > start and toks[m][1] > toks[m - 1][1] and toks[m][1] - 1 not in joined:
             return m
         depth += _delta(toks[m][0])
     return len(toks)  # mutation-ok[return-none]: the caller reads a key only below ``len(toks) - 3``, so the end-of-file key is never looked up
 
 
-def _processed(toks: list[Token]) -> dict[int, list[tuple[Token, bool]]]:
+def _processed(toks: list[Token], joined: set[int]) -> dict[int, list[tuple[Token, bool]]]:
     """The literal strings each ``VAR.process(...)`` call passes, by the token of the ``VAR =`` it follows, with whether the source's directory is kept.
 
     A string or a list of strings stands alone; a variable, a call, a keyword argument and a list built elsewhere
@@ -190,7 +194,7 @@ def _processed(toks: list[Token]) -> dict[int, list[tuple[Token, bool]]]:
         name = toks[j][0]
         # mutation-ok[drop-clause]: a name that is no identifier before an `=` (`+=`) is never followed by `.process(`, so what it binds is never read
         if toks[j + 1][0] == "=" and toks[j + 2][0] != "=" and _IDENT.fullmatch(name):
-            due.setdefault(_statement_end(toks, j + 2), []).append((name, j))
+            due.setdefault(_statement_end(toks, j + 2, joined), []).append((name, j))
         elif name in live and toks[j + 1][0] == "." and toks[j + 2][0] == "process" and toks[j + 3][0] == "(" \
                 and not (j and toks[j - 1][0] == "."):
             pieces = _pieces(_span(toks, j + 3))
@@ -239,8 +243,9 @@ def _meson_extension(file: str, args: list[Token]) -> list[Output | None]:
 
 
 def _meson(file: str, text: str) -> list[Output]:
-    toks = _tokens(_MESON_TOKEN, text)
-    processed = _processed(toks)
+    joined: set[int] = set()
+    toks = _tokens(_MESON_TOKEN, text, joined)
+    processed = _processed(toks, joined)
     found: list[Output | None] = []
     for i, (tok, _) in enumerate(toks):
         if tok not in _MESON_CALLS or i + 1 >= len(toks) or toks[i + 1][0] != "(" or (i and toks[i - 1][0] == "." and tok != "extension_module"):
@@ -272,7 +277,10 @@ def _meson_executable(file: str, args: list[Token]) -> list[Output | None]:
 
 
 def _cmake_commands(text: str) -> list[tuple[str, list[Token]]]:
-    """``(name, arguments)`` of each command call, the name in lower case; an argument in a nested ``(`` is left out."""
+    """``(name, arguments)`` of each command call, the name in lower case; an argument in a nested ``(`` is left out.
+
+    An unquoted argument ``a;b`` is the two arguments ``a`` and ``b``, as CMake expands it; a quoted or bracket argument stays one.
+    """
     toks = _tokens(_CMAKE_TOKEN, text)
     calls: list[tuple[str, list[Token]]] = []
     top = 0  # the depth of the parentheses open before this token: a name inside another command's `(` is its argument
@@ -292,7 +300,8 @@ def _cmake_commands(text: str) -> list[tuple[str, list[Token]]]:
                 if depth == 0:
                     break
             elif depth == 1:
-                args.append((_cmake_arg(arg), line))
+                quoted = arg[:1] == '"' or _CMAKE_BRACKET.fullmatch(arg)
+                args += [(a, line) for a in ([_cmake_arg(arg)] if quoted else _CMAKE_LIST_SEPARATOR.split(arg)) if a]  # an unquoted `a;b` is two arguments
         calls.append((tok.lower(), args))
     return calls
 
@@ -346,10 +355,10 @@ def _cmake_output(file: str, arg: str, line: int, kind: str, root: str | None, t
 
 
 def _renamed(commands: list[tuple[str, list[Token]]]) -> set[str]:
-    """The targets a ``set_target_properties`` or ``set_property(TARGET ...)`` of the file gives another file name.
+    """The targets a ``set_target_properties`` or ``set_property(TARGET ...)`` of the file gives another file name or directory.
 
-    The properties are ``OUTPUT_NAME``, ``RUNTIME_OUTPUT_NAME``, ``PREFIX``, ``SUFFIX``, and the ``<CONFIG>_POSTFIX`` and
-    ``OUTPUT_NAME_<CONFIG>`` of a configuration.
+    The properties are ``OUTPUT_NAME``, ``RUNTIME_OUTPUT_NAME``, ``RUNTIME_OUTPUT_DIRECTORY``, ``PREFIX``, ``SUFFIX``, and the
+    ``<CONFIG>_POSTFIX``, ``OUTPUT_NAME_<CONFIG>``, ``RUNTIME_OUTPUT_NAME_<CONFIG>`` and ``RUNTIME_OUTPUT_DIRECTORY_<CONFIG>`` of a configuration.
     """
     renamed: set[str] = set()
     for name, args in commands:
@@ -362,8 +371,8 @@ def _renamed(commands: list[tuple[str, list[Token]]]) -> set[str]:
             targets, props = [w for w in words[1:at] if w not in ("APPEND", "APPEND_STRING")], words[at + 1:at + 2]
         else:
             continue
-        if any(p in ("OUTPUT_NAME", "RUNTIME_OUTPUT_NAME", "PREFIX", "SUFFIX") or p.endswith("_POSTFIX")
-               or p.startswith(("OUTPUT_NAME_", "RUNTIME_OUTPUT_NAME_")) for p in props):
+        if any(p in ("OUTPUT_NAME", "RUNTIME_OUTPUT_NAME", "RUNTIME_OUTPUT_DIRECTORY", "PREFIX", "SUFFIX") or p.endswith("_POSTFIX")
+               or p.startswith(("OUTPUT_NAME_", "RUNTIME_OUTPUT_NAME_", "RUNTIME_OUTPUT_DIRECTORY_")) for p in props):
             renamed.update(targets)
     return renamed
 
@@ -447,7 +456,7 @@ def _pyproject(text: str) -> list[Output]:
     """
     try:
         data = tomllib.loads(text)
-    except (tomllib.TOMLDecodeError, RecursionError):  # the scanned tree is untrusted: a deep nesting must not stop the scan
+    except (ValueError, RecursionError):  # the scanned tree is untrusted: a deep nesting or an integer of thousands of digits (a plain ValueError; TOMLDecodeError is one too) must not stop the scan
         return []
     lines = text.splitlines()
     found: list[Output] = []
