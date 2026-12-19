@@ -90,7 +90,8 @@ and candidate hooks, external diff tools and filesystem monitors are not run.
 Exit 0 means the deterministic checks passed, exit 1 reports validation findings,
 and exit 2 reports unusable input or output. A failed validation rewrites the
 receipts with failure; an input error removes earlier success receipts and leaves
-an error report when the output directory is usable. The directory must be empty
+an error report only in an output directory that already exists and is usable (a
+new `--out-dir` is not made). The directory must be empty
 or contain only this command's earlier receipts, and must be outside the entire
 catalog checkout and its ancestors. The directory itself is never renamed or
 removed, so it may be a mount point, the current directory or sit under a

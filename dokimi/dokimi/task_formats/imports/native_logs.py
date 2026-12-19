@@ -80,8 +80,53 @@ def _inspect_input(value: Any) -> str:
     return str(value)
 
 
+_OBJECT_OR_NULL = (lambda v: v is None or isinstance(v, Mapping), "an object or null")
+_LIST_OR_NULL = (lambda v: v is None or isinstance(v, list), "a list or null")
+_STRING_OR_NULL = (lambda v: v is None or isinstance(v, str), "a string or null")
+_INDEX_OR_NULL = (lambda v: v is None or (isinstance(v, (int, str)) and not isinstance(v, bool)),
+                  "an integer, a string or null")
+_BOOL_OR_NULL = (lambda v: v is None or isinstance(v, bool), "true, false or null")
+
+
+class _FieldError(ValueError):
+    """A field of a native log holds a value of a type the reader cannot take; ``read_log`` adds the file."""
+
+
+def _require(row: Any, where: str, fields: Mapping[str, tuple]) -> None:
+    """Raise :class:`_FieldError` unless ``row`` is an object whose ``fields`` (the ones it has) hold their type."""
+    if not isinstance(row, Mapping):
+        raise _FieldError(f"{where} is not an object")
+    for key, (ok, what) in fields.items():
+        if key in row and not ok(row[key]):
+            raise _FieldError(f"{where}.{key} is not {what}" if where else f"{key} is not {what}")
+
+
+def _check_inspect(data: Mapping[str, Any]) -> None:
+    """Raise :class:`_FieldError` naming the field of an Inspect log that holds a value the reader cannot take: the
+    values it copies into ``answers.v1`` and ``eval.v1`` (docs/quickstart.md "Exit codes": a malformed input file
+    exits 2, before anything is written)."""
+    _require(data, "", {"eval": _OBJECT_OR_NULL, "samples": _LIST_OR_NULL})
+    _require(data.get("eval") or {}, "eval", {"model": _STRING_OR_NULL})
+    for i, sample in enumerate(data.get("samples") or []):
+        where = f"samples[{i}]"
+        _require(sample, where, {"output": _OBJECT_OR_NULL, "scores": _OBJECT_OR_NULL})
+        _require(sample.get("output") or {}, f"{where}.output", {"completion": _STRING_OR_NULL})
+        for name, score in (sample.get("scores") or {}).items():
+            _require(score, f"{where}.scores.{name}", {})
+
+
+def _check_promptfoo(results: list) -> None:
+    """Raise :class:`_FieldError` naming the field of a promptfoo result that holds a value the reader cannot take."""
+    for i, result in enumerate(results):
+        where = f"results.results[{i}]"
+        _require(result, where, {"provider": _OBJECT_OR_NULL, "testIdx": _INDEX_OR_NULL,
+                                 "promptIdx": _INDEX_OR_NULL, "prompt": _OBJECT_OR_NULL,
+                                 "response": _OBJECT_OR_NULL, "success": _BOOL_OR_NULL})
+
+
 def read_inspect(data: Mapping[str, Any]) -> NativeRun:
     """An Inspect ``json`` log; the first scorer's value is the native verdict."""
+    _check_inspect(data)
     model = (data.get("eval") or {}).get("model")
     run = NativeRun("inspect", model)
     for s in data.get("samples") or []:
@@ -100,6 +145,7 @@ def read_inspect(data: Mapping[str, Any]) -> NativeRun:
 def read_promptfoo(data: Mapping[str, Any]) -> NativeRun:
     """promptfoo ``-o out.json``; one provider per file (several ids would collide)."""
     results = (data.get("results") or {}).get("results") or []
+    _check_promptfoo(results)
     providers = {str((r.get("provider") or {}).get("id")) for r in results}
     if len(providers) > 1:
         raise ValueError(f"promptfoo output has {len(providers)} providers; filter to one ({sorted(providers)})")
@@ -120,8 +166,12 @@ def read_promptfoo(data: Mapping[str, Any]) -> NativeRun:
 def read_log(path: Path) -> NativeRun:
     """A native log, by shape: Inspect (``eval`` + ``samples``) or promptfoo (``results.results``)."""
     data = read_json_input(path)  # the shared reader: a deeply nested log is an InputError, not a RecursionError
-    if isinstance(data, Mapping) and "samples" in data and "eval" in data:
-        return read_inspect(data)
-    if isinstance(data, Mapping) and isinstance((data.get("results") or {}).get("results"), list):
-        return read_promptfoo(data)
+    try:
+        if isinstance(data, Mapping) and "samples" in data and "eval" in data:
+            return read_inspect(data)
+        outer = data.get("results") if isinstance(data, Mapping) else None
+        if isinstance(outer, Mapping) and isinstance(outer.get("results"), list):
+            return read_promptfoo(data)
+    except _FieldError as exc:  # a field of the log with a value of another type
+        raise ValueError(f"{path}: {exc}") from exc
     raise ValueError(f"{path}: neither an Inspect json log nor a promptfoo output file")

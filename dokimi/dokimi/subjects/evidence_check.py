@@ -23,6 +23,7 @@ import re
 from typing import Any, Mapping
 
 from dokimi.eval.judge_context import PROTOCOL_MIXED
+from dokimi.eval.paired_proportion import METHOD as TANGO_METHOD
 from dokimi.measure import as_float
 
 #: What dokimi's awareness arms measure; a change to what the digest covers bumps the version.
@@ -179,6 +180,8 @@ def _disagreements(result: Mapping[str, Any], resolved: Mapping[str, Any]) -> li
     out = []
     for field, key in _AGREES.items():
         value = _field(result, field)
+        if field == "ci.method" and value == TANGO_METHOD and resolved.get(key) == _SIGN_FLIP_TEST:
+            continue  # a pass/fail arm's interval is Tango's; its test, which protocol.resolved.test names, is the sign-flip test
         if value is not None and key in resolved and resolved[key] != value:
             out.append(f"{field} differs from protocol.resolved.{key}")
     return out
@@ -214,6 +217,7 @@ _FALLBACK_KEYS = ("harness", "judge_model", "judge_provider", "metric", "verdict
 REQUIRED_INPUTS = ("alpha", "ci_confidence", "correction", "eval_set_digest", "family_tested", "judge_context",
                    "judge_model", "judge_prompt_sha256", "judge_provider", "judge_sampling", "metric",
                    "repeats", "test")
+_SIGN_FLIP_TEST = "sign_flip_inversion"  # the value of dokimi.eval.sign_flip.METHOD, without importing that module
 #: Fields a result states that its protocol resolves too: a digest over the resolved inputs cannot
 #: catch a result that states another value for them.
 _AGREES = {

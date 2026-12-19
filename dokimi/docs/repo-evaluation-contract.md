@@ -177,7 +177,8 @@ Rules:
 
 - Every path is relative to the repository root.
 - A glob of `guidance.globs`, `guidance.also_scan` and `useful.edit` is matched by `match_glob`: `*` and `?` stay inside one path segment, `**/` matches zero or more directories, and a `{a,b}` brace lists alternatives (`**/{AGENTS,CLAUDE}.md`, `src/a.{h,cpp}`; a nested brace and an empty alternative `a{,b}` too). A brace with no comma (`{b}`) or no closing `}` is literal. A glob that would spell more than 16 alternatives reads each such brace as `*`.
-- `guidance.instructions: all` adds every instruction file `repo inspect` lists (`dokimi.repos.instruction_rules.RULES`: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, the `SKILL.md` of a skill under `.claude/skills/`, `.agents/skills/` or `.codex/skills/` (nested `skills/<group>/<skill>` included) and every other `*.md` file below those directories (a `reference.md` or `references/*.md` of a skill, or a README of the directory), Copilot, Cursor, Windsurf, Cline and Roo Code files), minus the local-private ones (`CLAUDE.local.md`; a glob cannot exclude one name, so the `*.md` globs below the skills directories still select a `CLAUDE.local.md` there, which `repo inspect` lists as local-private and not as a skill file), as plain globs after `globs`. `globs` may then be omitted; a manifest with neither is refused. On a manifest that also runs tasks the expanded globs are the guidance globs of `repo run` as well (§3, §4.1). The expanded globs give no "matches no file" warning for a kind the tree lacks, and a tree with none of them is still incomplete (`no guidance file to scan`).
+- A brace in `guidance.globs` is a union: the glob selects every file that any alternative selects, so `{**/AGENTS.md,**/CLAUDE.md}` in a tree with only an `AGENTS.md` reads it. `repo scan` adds to `warnings` one `guidance glob alternative matches no file: <alternative> (of <glob>, which matches another file)` for each alternative (the glob as that alternative spells it, so `.github/workflows/*.{yml,yaml}` with only `.yml` files warns for `.github/workflows/*.yaml`, and `{a,b}/{c,d}.md` with only `a/c.md` for the other three) that matches no file while the glob matches one. It changes no status, count, `incomplete` or exit code. A glob that matches no file keeps its one `guidance glob matches no file` warning, and a glob past the 16-alternative cap, or with no comma brace, has no alternative to warn for. The claims in a guidance file are judged per alternative (§8), not by this rule.
+- `guidance.instructions: all` adds every instruction file `repo inspect` lists (`dokimi.repos.instruction_rules.RULES`: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, the `SKILL.md` of a skill under `.claude/skills/`, `.agents/skills/` or `.codex/skills/` (nested `skills/<group>/<skill>` included) and every other `*.md` file below those directories (a `reference.md` or `references/*.md` of a skill, or a README of the directory), Copilot, Cursor, Windsurf, Cline and Roo Code files), minus the local-private ones (`CLAUDE.local.md`; a glob cannot exclude one name, so the `*.md` globs below the skills directories match a `CLAUDE.local.md` there, which `repo inspect` lists as local-private and not as a skill file, and the manifest leaves that base name out of those three globs wherever the guidance globs are applied (`repo scan`, `repo run`, `repo reach`, the arms' guidance history); a glob you write in `globs` that names such a file still selects it), as plain globs after `globs`. `globs` may then be omitted; a manifest with neither is refused. On a manifest that also runs tasks the expanded globs are the guidance globs of `repo run` as well (§3, §4.1). The expanded globs give no "matches no file" warning for a kind the tree lacks, and a tree with none of them is still incomplete (`no guidance file to scan`).
 - `eval_dir` and `tasks` come together or not at all, and `entry_points` needs both. Without
   them the manifest is *guidance-only*: `scan` and `reach` run on it and `eval check --schema-only` checks its
   globs, while `eval check` without `--schema-only` and `run` refuse it. `entry_points` may be left out when every
@@ -1351,7 +1352,9 @@ change; its tests are hidden and run after the agent finishes); `--prompt-file` 
 instruction, not the PR's text. From the description the command removes, counting each kind
 in `prompt_dropped`:
 
-- `code_blocks`: a fenced block whose info string is `diff` or `patch`, that holds a diff line
+- `code_blocks`: a fenced block, as CommonMark reads it (in a block quote, a list item, an HTML block such as `<details>`, or an
+  admonition or content tab body too),
+  whose info string is `diff` or `patch`, that holds a diff line
   (`diff --git`, `@@ -`, `+++ `, `--- a/`), or half or more of whose lines of 4 or more
   characters are lines the PR's diff adds or removes;
 - `links`: a link or URL to `/commit/`, `/commits/`, `/compare/`, a `.diff` or `.patch`, or
@@ -2282,7 +2285,7 @@ directory or file of the tree is judged as any other path. A dotted name whose f
 reason and has no `dependency`. `dependencies = "ignore"` in `scan.toml` counts such a claim as ignored. `ok_suffix`
 and `ok_basename` resolve a path but cannot see it renamed, which then reads as
 `unresolved`, which `--fail-on fail` alone does not count; with `--baseline`, a claim that resolved at the baseline and is `unresolved`
-now is `fail_regressed`, so a bare name whose file was renamed or deleted fails (see `--baseline` below).
+now is `fail_regressed`, so a bare name whose file was renamed or deleted fails, and so does one whose file was deleted while another file still has the name (see `--baseline` below).
 Guidance the gate must protect without a baseline names its paths from the repository
 root, with two exceptions for a bare name. A bare name in a list item nested under
 one whose code span names a directory of the tree (``- **Workflows:** `.github/workflows/` ``
@@ -2301,7 +2304,7 @@ tried as `.github/workflows/<name>` (`ok`); when no file of that name is anywher
 directory exists it is `fail`, and a name another file has (a local action's `action.yml`) stays `ok_basename`. Both
 `why` texts name the rule. Under both rules, a name starting with `.` that ends a longer file name of the tree
 (the suffix `.lock.yml` beside `triage.lock.yml`) is read as before. A bare name elsewhere that names some file or directory is `ok_basename`,
-which a move out of `.github/workflows/` does not change. A glob is tried the same
+which a move out of `.github/workflows/` does not change. When several files have the name, its `why` (`bare name; N match(es), e.g. <match>`) and the claim's `match` field name the one nearest the claim: a match under a directory another code span of the same list item names (`` `ISSUE_TEMPLATE/` ... `config.yml` ``), else the one that shares the most leading directories with the guidance file (one under the file's own directory shares all of them), then path order. A glob is tried the same
 way: `ok` when something matches at the file's directory or an ancestor, `fail`
 when its literal parent directory exists there and nothing in it matches
 (`src/*.zzz`), `ok_suffix` when it ends a longer path in the tree,
@@ -2578,7 +2581,7 @@ the repository cannot fix:
 - `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
   `repo_readiness.v1` report of the run a [runs baseline](runs.md#reading-a-baseline-baselinename) points to. A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate
-  counts only the rest. A key the baseline fails n times covers n claims; a repeat beyond that is new. A claim that resolved at the baseline (`ok`, `ok_basename`, `ok_suffix` or any other `ok_*`), matched the same way by file, kind and text, and is `unresolved` now (a path under a renamed or deleted directory, a bare name whose file was renamed or deleted) is `fail_regressed`: a new failure that `new` counts and the gate fails on, once per claim the baseline resolved, with the baseline's reason in its `why`. A claim still `unresolved` that the baseline holds as `fail_regressed` is `fail_regressed` and `baselined` (`known`), as for any other failure the baseline holds. A claim `unresolved_*` now, one a `.gitignore` rule (`gitignore`), a build rule (`generated`) or a declared dependency (`dependency`) settles, a `python_fence` (its `unresolved` means not type-checked), one `unresolved` or `fail` at the baseline, and one the baseline does not hold keep their status. Without `--baseline` nothing reads the earlier state, and a rename stays `unresolved`. The `baseline` block gives `known`, `new` and `fixed`. A repository commits
+  counts only the rest. A key the baseline fails n times covers n claims; a repeat beyond that is new. A claim that resolved at the baseline (`ok`, `ok_basename`, `ok_suffix` or any other `ok_*`), matched the same way by file, kind and text, and is `unresolved` now (a path under a renamed or deleted directory, a bare name whose file was renamed or deleted) is `fail_regressed`: a new failure that `new` counts and the gate fails on, once per claim the baseline resolved, with the baseline's reason in its `why`. A claim still `unresolved` that the baseline holds as `fail_regressed` is `fail_regressed` and `baselined` (`known`), as for any other failure the baseline holds. A claim turned `fail_regressed` because it is `unresolved` now keeps the baseline's `match` of its occurrence, so deleting a bare name's other files and restoring only one of them still fails while the meant file is gone. A claim of the baseline that carries a `match` (the file or directory a path claim resolved to: the nearest match of a bare name, the path itself, the first match of an `ok_suffix`), matched the same way (the n-th claim of a key in both reports, whatever the status of the claims before it), whose `match` the tree no longer holds (neither a tracked file, a directory of one or a submodule's directory, nor a path below a tracked symlink; a regular file above the path holds nothing below it) while the claim still resolves now through another file, is `fail_regressed` too: a bare name several files held whose meant file was deleted, or a path (`README.md` in `sub/AGENTS.md`, resolved to `sub/README.md`) that now reaches the root file of that name, with `resolved at the baseline to <match>, which the tree no longer holds; resolves now to <match>` in its `why`. The claim's `match` then stays the file the guidance meant, so a report with it, used as the next baseline, finds that file still gone and holds the claim `baselined` (`known`) until the file returns or the guidance changes. A claim that fails on its own (`fail`) now, in the place of a `fail_regressed` claim of the baseline, stays `fail_regressed` with that `match`, so the file meant is not lost when the fallback is deleted too. An `[[ignore]]` entry of `scan.toml` that matches a claim this rule would turn makes it `unresolved_ignored` instead, counted as a hit of the entry and no failure. When several claims of a key are `unresolved` now, the one whose own place resolved at the baseline turns before one that was `unresolved` there. A baseline name or suffix guess that had one match is not read this way, since a moved file is the same file, and a glob, a brace or an Action a claim resolved through has no `match`. A baseline report written before `match` existed reads only the `ok` `path` claims of the scan itself, taking a `why` of one bare path (no space) as the file; every other reason, and the `e.g.` text of a name, which named the first match in path order, is not read. A claim `unresolved_*` now, one a `.gitignore` rule (`gitignore`), a build rule (`generated`) or a declared dependency (`dependency`) settles, a `python_fence` (its `unresolved` means not type-checked), one `unresolved` or `fail` at the baseline, and one the baseline does not hold keep their status. Without `--baseline` nothing reads the earlier state, and a rename stays `unresolved`. The `baseline` block gives `known`, `new` and `fixed`, then what else changed between the two reports (a pin bump or a manifest change adds, drops or reopens claims without failing one): the claims of the head with no counterpart in the baseline (`added`, `n_added`), the baseline's with none in the head (`gone`, `n_gone`) and those whose final status differs, after `scan.toml` and the baseline rules (`changed`, `n_changed`, with `changed_by` counting each `"<old> -> <new>"`). A claim is matched by file, kind and text and its order among the claims of that key, so an edit above it moves it without making it gone and added. Each entry has `file`, `line`, `kind` and `claim`, and `status` (added: the head's, gone: the baseline's) or `old` and `new` (changed); a claim this rule turned `fail_regressed` is changed from its status at the baseline. The text line prints the counts after the fail counts (`baseline base.json: 0 new fail, 0 known, 0 fixed; 2 added, 0 gone, 1 changed (unresolved_ignored -> unresolved: 1)`) and one line per changed claim, the first 20 and then `... and N more`, none for an added or gone one; `--json` carries the whole block. No exit code changes: `--fail-on fail` reads failed claims only. A repository commits
   one report as its baseline, so adoption needs no cleanup first and a PR fails only on drift it
   adds. Not implemented yet: the pre-commit↔CI
 file-set parity check.
@@ -2978,17 +2981,25 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   inside the blocks is data and not instructions, and gives the label rules
   after the blocks. It writes `<cell>/hits_judged.json` (`repo_hits_judged.v1`): the
   judge, each pair's `thread`, `finding`, `comment` and `message` (the
-  match's cuts of the two texts), `label` and `reason`, the counts of
+  match's cuts of the two texts), `label`, `reason` and `prompt_sha256`
+  (the hash of the pair's prompt, absent when its text was not found), the counts of
   `same point`, `related`, `unrelated` and `unjudged`, `n_threads` (from
   `grade.json` `metrics`), the grader's `recall`, and `recall_judged`. A cell
   whose answer had no findings JSON is written with no pair and its
   `recall_judged` is the grader's `recall` (0), so it counts in its arm's
   means. A rerun
-  rewrites it. Before its first call, a run that judges (not `--dry-run`)
+  rewrites it, and takes the label of each pair that an earlier run of the same
+  judge on the batch labelled, when the pair's prompt still has its
+  `prompt_sha256`, instead of a new call (`reused`, under `data`; a pair left
+  unjudged, or whose full text changed since, is asked again); the labels of a
+  cell whose file is not written yet are kept in `<batch>/_eval/hits_judge.json`
+  after each paid call, as are another judge's labels of a cell before its
+  file is replaced, so that judge run again takes them back. Before its first call, a run that judges (not `--dry-run`)
   removes the `hits_judged.json` an earlier run left in every other finished
   cell of the batch, one regraded since into a grader failure, a grade
   without `matches` that is not a parse error, or another grader, and a line names those cells
-  (`--json`, under `data`: `stale_removed`). The command prints, per (arm, model), the cells written, their
+  (`--json`, under `data`: `stale_removed`); their labels are kept in `hits_judge.json` for the judge that
+  wrote them, so a cell graded back with the same texts is not paid for again. The command prints, per (arm, model), the cells written, their
   pairs and label counts, the mean `recall` of those cells and the mean
   `recall_judged` of those whose `recall_judged` is not null (`--json`, under `data`: the
   same as JSON); `repo compare --metric judge:recall_judged` compares it
@@ -3025,16 +3036,30 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   of the mean `recall_judged`; a line counts and names those cells
   (`unjudged cells: N`; `--json`, under `data`: `unjudged_cells`).
   `--dry-run` counts the pairs and prints their cost at list price (one call
-  each; prompt characters over 4, 100 reply tokens) and makes no call.
+  each; prompt characters over 4, 100 reply tokens) and makes no call; a pair
+  a rerun would take from an earlier run is not counted (`reused`).
   A run that judges holds the batch's lock (`<batch>/_eval/lock`, which
   `repo run` holds while it rewrites `_eval/content` and regrades cells)
   from before it reads the pairs to its end; when another run holds it, the
   command exits 1 with the message `repo run` gives, and when it cannot be
   taken (a read-only batch) it exits 2 naming the lock, both before any
   call. `--dry-run` writes nothing and takes no lock.
-  `--max-usd X` starts no new call once X is spent: a cell not fully judged
-  gets no `hits_judged.json` (one an earlier run wrote is removed), and the
-  command exits 3 (inconclusive; the cells judged keep their files). After a live judge reply with no known price, such a run
+  `--max-usd X` starts no new call once X is spent, counting what earlier
+  runs of the same judge spent on the batch (`_eval/hits_judge.json`, saved
+  after each paid call; `--json`, under `data`: `earlier_spent_usd`, and the
+  envelope's `remaining_usd` is what is left of X after both): a cell not fully judged
+  gets no `hits_judged.json` (one an earlier run wrote is removed; the pairs
+  judged in it so far are kept for a rerun), and the
+  command exits 3 (inconclusive; the cells judged keep their files). A
+  `hits_judge.json` that cannot be read, whose entry of the judge is not an
+  object with `spent_usd`, `calls` and `unpriced`, or whose `spent_usd` is not a
+  finite number of 0 or more, refuses a capped run with exit 2 before any
+  call (remove it to start the cap again); a run without `--max-usd` replaces
+  it. The total only grows, uncapped runs included: when the earlier spend
+  alone reaches X, the stop's reason gives it and the way out (a higher
+  `--max-usd`, or removing `_eval/hits_judge.json`, which also drops the
+  labels kept there). When an earlier run made a call with no known price, a capped run
+  starts no live call (drop `--max-usd` to run unmetered, or remove the file). After a live judge reply with no known price, such a run
   starts no further live call, as `novelty`'s spend cap does: the cap cannot
   be enforced on spend it cannot see. That reply still labels its pair when
   it parses (a redraw would be a further call), and pairs replayed from the
@@ -3114,11 +3139,22 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   0.05: the row's own p places 0, and above 16 changed tasks the interval's Monte Carlo draws are those of p, drawn
   once from the seed and reused at every theta, so the ends do not move between runs. Under a shift every task
   counts, the tied ones included (their delta becomes -theta), and the smallest p over n tasks is `2 / 2^n`, so
-  both ends are bounded from 6 tasks on, whatever the ties, and open (`null` under `data` in `--json`, `-inf` / `+inf` in the
-  text) at 5 or fewer, one task included. The test stays exact, with no mid-p: p(theta) is a step function and the
+  both ends are bounded from 6 tasks on, however many tasks tie, and open (`null` under `data` in `--json`, `-inf` / `+inf` in the
+  text) at 5 or fewer, one task included. When every task ties, both ends are open at every n: the inversion
+  would give [0, 0] there, a zero-width interval where nothing changed ([#2045](https://github.com/intel/dokimi/issues/2045)). The test stays exact, with no mid-p: p(theta) is a step function and the
   ends are its step points, so an end can be a delta itself, or 0. The text prints an end, the delta mean (`repo compare` and the rule
   ledger) and an arm mean at 3 decimals, and a non-zero one that would print as `0.000` at 2 significant digits
   (`+0.0002`, `1e-12`), so it keeps its side of 0.
+  A row of 2 or more tasks whose every value is 0 or 1 (a gate row at one cell per task and arm) with a changed
+  task takes Tango's score interval for a paired proportion with a continuity correction instead
+  (`delta.method` `tango_score`, the interval `mcnemar_test` prints, here printed as below): the inversion covers the true
+  delta in 88.5% of such rows at 8 tasks near a pass rate of 0.9, Tango's in at least 97% from 2 to 30 tasks
+  ([#2045](https://github.com/intel/dokimi/issues/2045)). It does not invert p, so it can exclude 0 where p is
+  0.05 or more (five tasks up and none down: p 0.0625, the interval [+0.018, +0.898] at 8 tasks); p and Holm still
+  decide the row. A gate row of several cells per task (shares such as 1/3 and 2/3) keeps the inversion, and its
+  interval is not a 95% interval when few tasks change: it covers the true delta in 90% to 97% of simulated
+  rows of 3 runs a task with an effect at 8 to 30 tasks, and none of the others tried (a Student-t over the
+  per-task deltas, Tango's over the pooled runs) reaches 95% throughout either.
   The ends and `delta.mean` are printed at 4 places, or at 2 significant digits where 4 places would give 0, so a
   non-zero one is never `0.0`: six deltas of `4e-5` give `4e-05` for the mean and both ends. `delta.mean` stays
   inside those ends. `mde`, the per-task `baseline`, `treatment` and `delta` and the arm means `baseline_mean` and
@@ -3159,7 +3195,10 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   excludes 0 while its `p_holm` is 0.05 or more (Holm's correction lifted its p
   across 0.05; the interval agrees with the raw p, and Holm's step-down has no
   interval to match) has `interval_p_disagree` `true` and a note: the interval
-  is uncorrected; `p_holm` decides this row. The inconclusive note gives way to
+  is uncorrected; `p_holm` decides this row. So does a `tango_score` row whose
+  interval excludes 0 while its `p_holm`, or its raw p outside Holm's family, is
+  0.05 or more: the note then says the interval is Tango's score interval, not
+  the sign-flip test's, and names the p that decides the row. The inconclusive note gives way to
   it. Descriptive rows with p below 0.05 are named on one line: their p is
   uncorrected and outside Holm's family. `--task ID` (repeatable) compares only
   those tasks: an id no finished cell of the batches has is refused, the tasks
@@ -3318,7 +3357,7 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   (report only by default; `scan-baseline: base` adds, on a `pull_request` event, a scan of the base commit (`HEAD^1` of the test merge commit, a checkout of depth 2) whose report goes to the head scan as `--baseline`, and uploads it as `repo-baseline.json`; the head scan runs without it, with a notice, when the base has no manifest, and with a warning when the base scan fails; `scan-fail-on: fail` passes `--fail-on fail`, so a failed claim or an incomplete scan fails the job after the summary and the artifact are written, and an unresolved claim never does. A gate that passes carries `verdict: pass`, so the summary reads `pass` instead of `report_only`. Report: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary (the Source column reads `repo-scan.json`, not the runner's path), and the log carries the counts too, as a `::notice title=repo scan::claims: <total> (ok <n>, unresolved <n>[ (<n> ignored)], fail <n>)` line that leads the annotations and ends with `; baseline: <new> new fail, <known> known, <fixed> fixed` when the report holds a `baseline` block, so a reader of `gh run view --log` has them without the artifact; the
   `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding (an `error` finding under `--fail-on fail`, unless the baseline holds it, then `info`; `--format annotations` emits it as `::error file=...,line=...` and `--format sarif` as `error`) and an unresolved one an `info` finding,
   so `--format annotations` emits an unresolved claim as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
-  a claim `unresolved_ignored` by `scan.toml` (`.github/dokimi/` or `.dokimi/`) is no finding, and an unused or redundant `[[ignore]]` entry is an `info` finding); `tasks-check` runs `eval check`
+  a claim `unresolved_ignored` by `scan.toml` (`.github/dokimi/` or `.dokimi/`) is no finding, an unused or redundant `[[ignore]]` entry is an `info` finding, and with `--baseline` a claim whose status changed since the baseline and has no finding by its new status (not a failing claim, not an unresolved one that is not `unresolved_ignored`) is a further `info` finding `baseline-changed` at its line, the first 20 of them; `tasks-check` runs `eval check`
   for each selected task in a job of its own (docker; the image is built from the
   manifest's Dockerfile), and uploads `check.json` and the grade logs. If the job is
   cancelled by its `timeout-minutes` before the check finishes, the Summary step
@@ -3369,6 +3408,9 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   (`job.workflow_repository`), so a caller of a fork's workflow gets the fork's action and
   package without setting either; an explicit value wins. Where the context has no workflow
   repository (GitHub Enterprise Server), both default to `intel/dokimi`, as before.
+  Each job adds the checkout, `.dokimi-action/`, to the caller's `.git/info/exclude`, so `repo.dirty`
+  describes the caller's tree and not the action's checkout, and the scan does not resolve a path
+  or an identifier claim through the action's files.
 
 ```yaml
 # .github/workflows/agent-evals.yml in the repository

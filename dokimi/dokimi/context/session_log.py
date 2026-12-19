@@ -151,7 +151,9 @@ def merge_repeats(sessions: list[Session]) -> tuple[list[Session], list[str]]:
             record_ids.update(session.record_ids)
             notes.append(f"{session.name}: repeats records of {first.name} (a resumed or forked session); read as one")
         errors = [e for s in (first, *rest) for e in s.errors]  # #938: a merged log's skipped records still count
-        merged.append(Session(first.name, in_time_order(events), errors, record_ids=record_ids) if rest else first)
+        sidechain_only = all(session.sidechain_only for session in (first, *rest))
+        merged.append(Session(first.name, in_time_order(events), errors,
+                              sidechain_only=sidechain_only, record_ids=record_ids) if rest else first)
     return merged, notes
 
 
