@@ -50,12 +50,14 @@ def test_the_env_profile_for_the_same_model_wins(monkeypatch, bare, var):
 @pytest.mark.parametrize("override", ["us.anthropic.claude-sonnet-4-6", "claude-sonnet-5-5"])
 def test_an_env_profile_for_another_model_or_not_a_bedrock_id_is_ignored(monkeypatch, override):
     monkeypatch.setenv("ANTHROPIC_DEFAULT_SONNET_MODEL", override)
-    assert bedrock(DEFAULT_JUDGE_MODEL) == f"bedrock/us.anthropic.{DEFAULT_JUDGE_MODEL}"
+    assert bedrock("claude-sonnet-5-5") == "bedrock/us.anthropic.claude-sonnet-5-5"
 
 
 def test_the_default_judge_resolves_on_bedrock(monkeypatch):
+    # The default judge is an OpenAI model: its Bedrock id is an openai. profile, routed via Converse.
     monkeypatch.delenv("ANTHROPIC_DEFAULT_SONNET_MODEL", raising=False)
-    assert bedrock(DEFAULT_JUDGE_MODEL).startswith("bedrock/us.anthropic.")
+    assert DEFAULT_JUDGE_MODEL == "gpt-6.2-sol"
+    assert bedrock(DEFAULT_JUDGE_MODEL) == "bedrock/converse/us.openai.gpt-6.2-sol"
 
 
 def test_an_unknown_bare_name_is_left_alone(monkeypatch):

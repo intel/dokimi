@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import hashlib
 import json
 import math
 import re
@@ -38,6 +37,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 from dokimi import __version__, cli_flags
 from dokimi.atomic_write import write_text_atomic
 from dokimi.cli_types import unit_interval
+from dokimi.commands._output import check_artifact_output, check_output_dir
 from dokimi.commands.novelty_run import stops_at_cap
 from dokimi.novelty.sweep import bundle_instances, read_rows, resumable, summarize, summary_lines
 from dokimi.files import InputError
@@ -113,11 +113,11 @@ class _Item:
 def _skill_digest(skill_md: Path) -> str:
     """The digest a resumed run compares: the directory tree, and the entry point's loaded content
     (a symlinked SKILL.md changes its target's text without changing the link the tree digest reads)."""
-    from dokimi.digest import tree_digest
+    from dokimi.digest import bytes_hex, text_hex, tree_digest
 
-    entry = hashlib.sha256(skill_md.read_bytes()).hexdigest()
+    entry = bytes_hex(skill_md.read_bytes())
     tree = tree_digest(skill_md.parent.resolve(), tracked={})  # resolved: tree_digest hashes a symlinked ROOT by its link text
-    return hashlib.sha256(f"{tree}:{entry}".encode("utf-8", errors="surrogatepass")).hexdigest()
+    return text_hex(f"{tree}:{entry}")
 
 
 def _candidate(skill_md: Path, root: Path, unlisted: dict[Path, OSError]) -> Optional[_Item]:
@@ -183,13 +183,16 @@ DIRNAME_CHARS = 80
 
 def _dirname(key: str) -> str:
     """A directory name for one skill's outputs: readable, and unique even when two keys read alike."""
+    from dokimi.digest import text_hex
+
     readable = re.sub(r"[^A-Za-z0-9._-]+", "_", key).strip("_")[-DIRNAME_CHARS:].strip("_") or "root"
-    return f"{readable}-{hashlib.sha256(key.encode('utf-8', errors='surrogatepass')).hexdigest()[:8]}"
+    return f"{readable}-{text_hex(key)[:8]}"
 
 
 def _fingerprint(args: argparse.Namespace, placebo_text: Optional[str]) -> dict[str, Any]:
     """The settings a measured row was made under; a resumed run keeps a row only when these are unchanged."""
     from dokimi.commands.novelty_flags import settings_from_args
+    from dokimi.digest import text_hex
     from dokimi.novelty import cost
 
     fingerprint = {
@@ -208,7 +211,7 @@ def _fingerprint(args: argparse.Namespace, placebo_text: Optional[str]) -> dict[
         "allow_self_judge": args.allow_self_judge,
         "max_file_words": args.max_file_words,
         "max_resource_words": args.max_resource_words,
-        "placebo_text": hashlib.sha256(placebo_text.encode("utf-8", errors="surrogatepass")).hexdigest() if placebo_text else None,
+        "placebo_text": text_hex(placebo_text) if placebo_text else None,
     }
     return json.loads(json.dumps(fingerprint, default=str))
 
@@ -470,7 +473,11 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     whole = " and ".join(([f"${args.max_usd:g}"] if args.max_usd is not None else [])
                          + ([f"{args.max_calls} calls"] if getattr(args, "max_calls", None) else []))
     print(f"# budget {whole} for the whole run{per}", file=sys.stderr)
+    # Exit 2 before the first paid call and before any directory is made (docs/quickstart.md, "Exit codes"); --resume replaces the rows file.
+    check_output_dir(out_dir, label="--out-dir")
+    check_artifact_output(str(jsonl), label="--jsonl", keep_parents=False, atomic_only=args.resume)
     out_dir.mkdir(parents=True, exist_ok=True)
+    jsonl.parent.mkdir(parents=True, exist_ok=True)  # the check above removed the directories it made; _Sink opens the file without making them
     new_rows = _sweep_rows(todo, args=args, run_cap=run_cap, kept=kept, others=others, total=len(items),
                            jsonl=jsonl,
                            out_dir=out_dir, placebo_text=placebo_text, cache_dir=cache_dir,
@@ -524,10 +531,7 @@ def _refuse_unsafe_summary_out(args: argparse.Namespace, jsonl: Path, out_dir: P
         raise InputError(f"--summary-out {summary_out} is the --jsonl file: the summary would replace the rows")
     if _is_a_novelty_file(summary_out, out_dir):
         raise InputError(f"--summary-out {summary_out} is a skill's novelty file under --out-dir: the summary would replace it")
-    try:
-        summary_out.parent.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise InputError(f"cannot write --summary-out {summary_out}: {exc}") from exc
+    check_artifact_output(str(summary_out), label="--summary-out", keep_parents=False, atomic_only=True)  # exit 2 (docs/quickstart.md "Exit codes"), nothing made
 
 
 def _summary_only(jsonl: Path, strata, args: argparse.Namespace) -> None:

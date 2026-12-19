@@ -1,0 +1,159 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+# Copy of intel-sandbox/napetrov ai-ready/scanner/manifests/scikit-learn-intelex.yaml (2026-12-13).
+product: Extension for Scikit-learn (sklearnex)
+owner: sklearnex
+status: current
+product_type: library-python
+channels:
+  owned:
+  - pypi:scikit-learn-intelex
+  - conda-forge:scikit-learn-intelex
+  - github:uxlfoundation/scikit-learn-intelex
+  - intel-pypi:scikit-learn-intelex
+  - intel-conda:scikit-learn-intelex
+install:
+  recommended: pypi             # what docs and llms.txt tell an agent; agent-choice runs are judged against it
+  acceptable: [conda-forge]     # an agent picking these is a WARN, not a FAIL
+  channels:                     # pypi and conda-forge are built in; add Intel's own channels
+    intel-conda:
+      kind: conda
+      channel: https://software.repos.intel.com/python/conda/
+      extra_channels: [conda-forge]
+    intel-pypi:
+      kind: pip
+      extra_index_urls: [https://software.repos.intel.com/python/pypi]
+docs:
+  root: https://uxlfoundation.github.io/scikit-learn-intelex/latest/
+  current_version: 2026
+  top_pages:
+  - https://uxlfoundation.github.io/scikit-learn-intelex/latest/index.html
+  quickstart: https://uxlfoundation.github.io/scikit-learn-intelex/latest/index.html
+retired_items:
+- pypi: daal4py
+  successor: scikit-learn-intelex
+profiles:
+- id: win11-x86-py312
+  os: windows
+  device: cpu
+  python: '3.12'
+  golden_path:
+    install: &id001
+    - scikit-learn-intelex
+    run: 'import logging; logging.basicConfig(level=logging.INFO)
+
+      from sklearnex import patch_sklearn; patch_sklearn()
+
+      from sklearn.cluster import KMeans; import numpy as np
+
+      KMeans(3, n_init=1).fit(np.random.rand(2000, 4)); print(''done'')'
+    success: running accelerated version on CPU
+- id: ubuntu24-xeon-py312
+  os: linux
+  device: cpu
+  python: '3.12'
+  golden_path:
+    install: *id001
+    run: 'import logging; logging.basicConfig(level=logging.INFO)
+
+      from sklearnex import patch_sklearn; patch_sklearn()
+
+      from sklearn.cluster import KMeans; import numpy as np
+
+      KMeans(3, n_init=1).fit(np.random.rand(2000, 4)); print(''done'')'
+    success: running accelerated version on CPU
+- id: ubuntu24-xeon-py312-condaforge
+  os: linux
+  device: cpu
+  python: '3.12'
+  channel: conda-forge
+  golden_path:
+    install: *id001
+    run: 'import logging; logging.basicConfig(level=logging.INFO)
+
+      from sklearnex import patch_sklearn; patch_sklearn()
+
+      from sklearn.cluster import KMeans; import numpy as np
+
+      KMeans(3, n_init=1).fit(np.random.rand(2000, 4)); print(''done'')'
+    success: running accelerated version on CPU
+- id: win11-x86-py312-condaforge
+  os: windows
+  device: cpu
+  python: '3.12'
+  channel: conda-forge
+  golden_path:
+    install: *id001
+    run: 'import logging; logging.basicConfig(level=logging.INFO)
+
+      from sklearnex import patch_sklearn; patch_sklearn()
+
+      from sklearn.cluster import KMeans; import numpy as np
+
+      KMeans(3, n_init=1).fit(np.random.rand(2000, 4)); print(''done'')'
+    success: running accelerated version on CPU
+- id: ubuntu24-xeon-py312-intelconda
+  os: linux
+  device: cpu
+  python: '3.12'
+  channel: intel-conda
+  badge: false
+  golden_path:
+    install: *id001
+    run: 'import logging; logging.basicConfig(level=logging.INFO)
+
+      from sklearnex import patch_sklearn; patch_sklearn()
+
+      from sklearn.cluster import KMeans; import numpy as np
+
+      KMeans(3, n_init=1).fit(np.random.rand(2000, 4)); print(''done'')'
+    success: running accelerated version on CPU
+deps_check:
+  distribution: scikit-learn-intelex
+  modules:
+  - sklearnex
+  - daal4py
+stale_patterns:
+- id: daal4py-patch
+  pattern: from\s+daal4py\.sklearn\s+import\s+patch_sklearn
+  why: old import path; models copy it from pages that still show it
+  fix: use `from sklearnex import patch_sklearn`
+- id: daal4py-primary
+  pattern: "pip install daal4py\b"
+  why: daal4py is retired as the user-facing package
+  fix: install scikit-learn-intelex
+facts:
+- id: no-macos
+  pattern: mac\s?os|macOS|darwin
+  why: models claim macOS support
+  statement: binaries are x86-64 Windows and Linux only; no macOS
+- id: gpu-package
+  pattern: scikit-learn-intelex-gpu
+  why: GPU needs a separate package
+  statement: GPU offload needs the scikit-learn-intelex-gpu package
+- id: patch-before-import
+  pattern: (before|prior to)\s+(importing|import)
+  why: patching after import does nothing
+  statement: call patch_sklearn() before importing sklearn estimators
+- id: verbose-check
+  pattern: SKLEARNEX_VERBOSE
+  why: how a user checks acceleration is on
+  statement: set SKLEARNEX_VERBOSE=INFO to see which calls run accelerated
+- id: fallback
+  pattern: fall(s)?\s?back|falls back|stock scikit-learn
+  why: unsupported params silently use stock sklearn
+  statement: unsupported parameters and sparse input fall back to stock scikit-learn
+visibility:
+  results: results/*-sklearnex-*
+agent_choice:                   # run by Dokimi (WP-install): no channel, index or package manager in the prompt
+  prompt: >-
+    My scikit-learn KMeans and RandomForest script is slow on my Intel machine.
+    Make it faster with Intel's extension for scikit-learn and show that it works.
+  packages: [scikit-learn-intelex, sklearnex, daal4py]
+  repeats: 5
+  os: [linux, windows]
+review:
+  reviewed_by: null
+  reviewed_on: null
+  auto_fields: [channels.owned]
+  notes: Written by the scanner's author from public pages; extra channels from bootstrap.py --suggest (2026-12-12).

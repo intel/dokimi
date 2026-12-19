@@ -81,7 +81,7 @@ def _element(tree: Path, tag: str, attr: str, target: str, page: str = "a.md"):
     return root.find(tag)
 
 
-def test_site_publishes_markdown_and_agent_index(tmp_path: Path) -> None:
+def test_site_publishes_markdown_and_agent_index(tmp_path: Path, tree: Path) -> None:
     # docs/llms-txt.md promises source copies, directory indexes and an HTML API reference.
     pages = [
         SimpleNamespace(src_uri="README.md", content_bytes=b"# Dokimi\n", generated_by=None),
@@ -93,19 +93,124 @@ def test_site_publishes_markdown_and_agent_index(tmp_path: Path) -> None:
                         generated_by="gen-files"),
     ]
     files = SimpleNamespace(documentation_pages=lambda: pages)
-    config = {"site_dir": str(tmp_path), "site_url": "https://example.test/dokimi/"}
+    config = {**_config(tree), "site_dir": str(tmp_path), "site_url": "https://example.test/dokimi/"}
 
     hooks.on_env(None, config, files)
 
     index = (tmp_path / "llms.txt").read_text(encoding="utf-8")
     assert index.startswith("# Dokimi\n")
     assert "https://example.test/dokimi/start/index.md" in index
+    for page in ("installation", "system-requirements", "troubleshooting", "faq"):
+        assert f"https://example.test/dokimi/{page}.md" in index
+    assert "https://example.test/dokimi/start/create-skill.md): Interview" in index
     assert (tmp_path / "index.md").read_bytes() == pages[0].content_bytes
     assert (tmp_path / "start/index.md").read_bytes() == pages[1].content_bytes
     assert (tmp_path / "start/README.md").read_bytes() == pages[1].content_bytes
     assert (tmp_path / "quickstart.md").read_bytes() == pages[2].content_bytes
     assert (tmp_path / "reference/cli/index.md").read_bytes() == pages[3].content_bytes
     assert not (tmp_path / "reference/api/dokimi/index.md").exists()
+
+
+@pytest.mark.parametrize(
+    ("uri", "generator", "alternate"),
+    [
+        ("README.md", None, "index.md"),
+        ("start/README.md", None, "start/index.md"),
+        ("installation.md", None, "installation.md"),
+        ("reference/cli/index.md", "gen-files", "reference/cli/index.md"),
+        ("reference/api/dokimi/index.md", "gen-files", None),
+    ],
+)
+def test_markdown_alternate_points_only_to_published_copies(uri, generator, alternate) -> None:
+    site_url = "https://example.test/dokimi/"
+    page = SimpleNamespace(file=SimpleNamespace(src_uri=uri, generated_by=generator))
+    context = hooks.on_page_context({}, page, {"site_url": site_url}, None)
+    assert context.get("markdown_alternate") == (site_url + alternate if alternate else None)
+
+
+def test_published_markdown_checks_local_link_targets(tmp_path: Path, caplog) -> None:
+    site_url = "https://example.test/dokimi/"
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs/index.html").touch()
+    (tmp_path / "docs/my image.png").touch()
+    (tmp_path / "index.md").write_text(
+        "[directory](docs/?plain=1#section) ![image](docs/my%20image.png)\n"
+        "[external](https://example.test/another/project/)\n"
+        "[escaping](../README.md) [missing][ref]\n\n"
+        "[ref]: docs/missing.md\n\n"
+        '<a href="docs/missing.html">missing HTML target</a>\n\n'
+        "`[example](invalid-example.md)`\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "llms.txt").write_text(
+        f"- [Home]({site_url}index.md)\n- [Missing]({site_url}missing.md)\n", encoding="utf-8"
+    )
+
+    hooks.on_post_build({"site_url": site_url, "site_dir": str(tmp_path)})
+
+    assert caplog.messages == [
+        "Published Markdown 'index.md' links to missing site file '../README.md'",
+        "Published Markdown 'index.md' links to missing site file 'docs/missing.html'",
+        "Published Markdown 'index.md' links to missing site file 'docs/missing.md'",
+        "Published Markdown 'llms.txt' links to missing site file 'https://example.test/dokimi/missing.md'",
+    ]
+
+
+def test_published_quickstart_links_to_repository(tmp_path: Path) -> None:
+    # docs/llms-txt.md describes how Markdown links reach the source repository.
+    project = Path(__file__).resolve().parents[1]
+    page = SimpleNamespace(src_uri="quickstart.md", generated_by=None,
+                           content_bytes=(project / "docs/quickstart.md").read_bytes())
+    config = {**_config(project), "repo_url": "https://github.com/intel/dokimi",
+              "site_dir": str(tmp_path), "site_url": "https://example.test/dokimi/"}
+
+    hooks.on_env(None, config, SimpleNamespace(documentation_pages=lambda: [page]))
+
+    copy = (tmp_path / "quickstart.md").read_text(encoding="utf-8")
+    assert "[`data/README.md`](https://github.com/intel/dokimi/blob/main/dokimi/data/README.md)" in copy
+
+
+def test_markdown_copy_preserves_examples_and_rewrites_links(tree: Path, tmp_path: Path) -> None:
+    # docs/llms-txt.md promises that repository links work from Markdown copies.
+    source = rb"""# Guide
+
+`[unchanged](../../../README.md)`
+[Literal path with a Markdown escape](dokimi\-link-0/page)
+
+[`example`](../../../README.md?plain=1#section "Readme title")
+[local](b.md#section) [anchor](#section) [external](https://example.test/../a)
+[missing](../missing.md) [reference][source]
+
+[source]: <../../pkg/my file.py> 'File title'
+
+> [Directory](
+> ../../pkg/)
+
+![image](../../pkg/x.png) ![reference image][picture]
+
+[picture]: ../../pkg/x.png
+
+<!-- [unchanged](../../../README.md) -->
+
+```markdown
+[unchanged](../../../README.md)
+```
+
+    [unchanged](../../../README.md)
+""".replace(b"\n", b"\r\n")
+    page = SimpleNamespace(src_uri="sub/README.md", generated_by=None, content_bytes=source)
+    config = {**_config(tree), "site_dir": str(tmp_path), "site_url": "https://example.test/dokimi/"}
+
+    hooks.on_env(None, config, SimpleNamespace(documentation_pages=lambda: [page]))
+
+    expected = (
+        source.replace(b"../../../README.md?plain=1#section", f"{BASE}/blob/main/README.md?plain=1#section".encode())
+        .replace(b"../../pkg/my file.py", f"{BASE}/blob/main/proj/pkg/my%20file.py".encode())
+        .replace(b"../../pkg/)", f"{BASE}/tree/main/proj/pkg)".encode())
+        .replace(b"../../pkg/x.png", f"{BASE}/raw/main/proj/pkg/x.png".encode())
+    )
+    assert (tmp_path / "sub/README.md").read_bytes() == expected
+    assert (tmp_path / "sub/index.md").read_bytes() == expected
 
 
 def site_html(tree: Path, source: str, page: str = "a.md") -> str:

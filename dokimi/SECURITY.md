@@ -51,7 +51,7 @@ The project is pre-1.0; only the latest `main` is supported. Fixes land on
 
 The locks pin filelock 4.3.1. filelock 3.32.7, the newest version under the
 `filelock<4.0` cap of older litellm releases (1.108.0 among them), has thirteen
-advisories, all fixed in 4.2.1. litellm 1.108.4, the oldest release `pyproject.toml` allows,
+advisories, all fixed in 4.2.1. litellm 1.112.0, the oldest release `pyproject.toml` allows,
 declares `filelock<5`, so an install outside the locks resolves a filelock 4,
 and `pip check` passes on an install of `requirements.lock.txt` with its dependencies.
 Both lock headers still pass `--override=requirements-overrides.txt`

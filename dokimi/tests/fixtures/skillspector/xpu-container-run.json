@@ -1,0 +1,104 @@
+{
+ "skill": {
+  "name": "xpu-container-run"
+ },
+ "issues": [
+  {
+   "id": "PE5",
+   "finding": "--privileged",
+   "location": {
+    "file": "SKILL.md",
+    "start_line": 63
+   }
+  },
+  {
+   "id": "PE5",
+   "finding": "--privileged",
+   "location": {
+    "file": "SKILL.md",
+    "start_line": 73
+   }
+  },
+  {
+   "id": "PE5",
+   "finding": "--privileged",
+   "location": {
+    "file": "SKILL.md",
+    "start_line": 95
+   }
+  },
+  {
+   "id": "PE5",
+   "finding": "--privileged",
+   "location": {
+    "file": "SKILL.md",
+    "start_line": 100
+   }
+  }
+ ],
+ "suppressed": [
+  {
+   "id": "PE5",
+   "finding": "--ipc=host",
+   "location": {
+    "file": "SKILL.md",
+    "start_line": 3
+   },
+   "suppressed": true,
+   "suppression_reason": "POLICY: host IPC namespace is required for multi-process inference server shared memory"
+  },
+  {
+   "id": "PE5",
+   "finding": "--net=host",
+   "location": {
+    "file": "SKILL.md",
+    "start_line": 76
+   },
+   "suppressed": true,
+   "suppression_reason": "POLICY: host networking is how the documented container reaches its own inference port"
+  },
+  {
+   "id": "PE5",
+   "finding": "--device /dev/",
+   "location": {
+    "file": "SKILL.md",
+    "start_line": 17
+   },
+   "suppressed": true,
+   "suppression_reason": "POLICY: render-node passthrough (/dev/dri) is how an XPU container sees the GPU"
+  },
+  {
+   "id": "PE5",
+   "finding": "--ipc=host",
+   "location": {
+    "file": "references/server-and-multi-gpu.md",
+    "start_line": 9
+   },
+   "suppressed": true,
+   "suppression_reason": "POLICY: host IPC namespace is required for multi-process inference server shared memory"
+  },
+  {
+   "id": "PE5",
+   "finding": "--net=host",
+   "location": {
+    "file": "references/server-and-multi-gpu.md",
+    "start_line": 21
+   },
+   "suppressed": true,
+   "suppression_reason": "POLICY: host networking is how the documented container reaches its own inference port"
+  },
+  {
+   "id": "PE5",
+   "finding": "--device /dev/",
+   "location": {
+    "file": "references/server-and-multi-gpu.md",
+    "start_line": 7
+   },
+   "suppressed": true,
+   "suppression_reason": "POLICY: render-node passthrough (/dev/dri) is how an XPU container sees the GPU"
+  }
+ ],
+ "metadata": {
+  "skillspector_version": "2.11.2"
+ }
+}
