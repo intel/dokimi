@@ -301,7 +301,7 @@ def _cmake_commands(text: str) -> list[tuple[str, list[Token]]]:
                     break
             elif depth == 1:
                 quoted = arg[:1] == '"' or _CMAKE_BRACKET.fullmatch(arg)
-                args += [(a, line) for a in ([_cmake_arg(arg)] if quoted else _CMAKE_LIST_SEPARATOR.split(arg)) if a]  # an unquoted `a;b` is two arguments
+                args += [(a, line) for a in ([_cmake_arg(arg)] if quoted else _CMAKE_LIST_SEPARATOR.split(arg)) if quoted or a]  # an unquoted `a;b` is two arguments; an empty quoted one stays
         calls.append((tok.lower(), args))
     return calls
 

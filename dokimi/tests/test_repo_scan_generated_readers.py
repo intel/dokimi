@@ -490,6 +490,16 @@ def test_an_unquoted_cmake_argument_is_a_list_and_a_quoted_or_bracket_one_is_not
     assert generated._cmake_commands(cmake) == [("f", [("a", 1), ("b", 1), ("c", 1), ("d\\;e", 1), ("f;g", 1), ("h;i", 1)])]
 
 
+@pytest.mark.parametrize("empty", ['""', "[[]]", "[=[]=]"])
+def test_an_empty_quoted_cmake_value_keeps_the_property_pairs_in_place(tmp_path, capsys, empty):
+    commands = generated._cmake_commands(f"f(a {empty} b)\n")
+    assert [a for a, _ in commands[0][1]] == ["a", "", "b"]
+    text = CMAKE_EXE + f"set_target_properties(toy_tests PROPERTIES FOLDER {empty} OUTPUT_NAME renamed)\n"
+    assert generated._cmake("sub/CMakeLists.txt", text, None) == []
+    files = {"sub/CMakeLists.txt": text, "sub/main.c": ""}
+    assert _status(tmp_path, capsys, files, "sub/toy_tests", 'generated = "ignore"\n')[:2] == (1, "fail")
+
+
 def test_a_continued_meson_line_does_not_end_the_statement_or_move_a_line_number():
     meson = "g = \\\n  generator(p, output: '@BASENAME@.h')\nx = a + \\\n  g.process('a.in')\ng.process(\\\n 'b.in')\ng = 1\n"
     assert [(o.path, o.line) for o in generated._meson("meson.build", meson)] == [("a.h", 2), ("b.h", 2)]
