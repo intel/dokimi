@@ -86,7 +86,9 @@ these fields. Relative source paths are relative to the specification.
   listing. Include PyPI, conda-forge, Docker Hub, Hugging Face, GitHub and
   any other channel the release claims.
 - `pages` lists the top doc pages, with `id`, `source`, expected `title`
-  and `lead` phrases, and the `markdown` source. Set `lead_lines` to
+  and `lead` phrases, and the `markdown` source. Each page row records
+  all three checks, title, lead and Markdown copy, in `checks`, and the
+  row's status is the worst of them. Set `lead_lines` to
   change how many visible Markdown text lines or HTML text blocks are read. The
   default is five. Set `docs_files` to the locations of `llms.txt` and `llms-full.txt`.
 

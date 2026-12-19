@@ -113,7 +113,7 @@ def _items(spec: dict, base: Path, runner: process.Runner) -> Iterator[_ReleaseI
 class _ReleaseItem:
     action: int
     name: str
-    execute: Callable[[], None] | None
+    execute: Callable[[], list[dict[str, Any]] | None] | None
     source: str | None = None
 
     def record(self) -> dict[str, Any]:
@@ -128,16 +128,25 @@ class _ReleaseItem:
         if self.execute is None:
             return {**row, "status": "PASS", "reason": "no retirements declared"}
         try:
-            self.execute()
+            page_checks = self.execute()
         except EvidenceError as exc:
-            if exc.location:
-                row["location"] = exc.location
-            if exc.http_status is not None:
-                row["http_status"] = exc.http_status
-            return {**row, "status": exc.status, "reason": str(exc)}
+            return {**row, **_failure(exc)}
         except OSError:
             return {**row, "status": "INCONCLUSIVE", "reason": "could not launch or prepare check"}
-        return {**row, "status": "PASS"}
+        if page_checks is None:
+            return {**row, "status": "PASS"}
+        status = _status(page_checks)
+        first = next(check for check in page_checks if check["status"] == status)
+        return {**row, **{key: value for key, value in first.items() if key != "check"}, "checks": page_checks}
+
+
+def _failure(exc: EvidenceError) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    if exc.location:
+        result["location"] = exc.location
+    if exc.http_status is not None:
+        result["http_status"] = exc.http_status
+    return {**result, "status": exc.status, "reason": str(exc)}
 
 
 def _status(items: list[dict[str, Any]]) -> str:
@@ -341,13 +350,29 @@ def _same_json_scalar(observed: Any, expected: Any) -> bool:
     return isinstance(observed, bool) == isinstance(expected, bool) and observed == expected
 
 
-def _page(item: dict[str, Any], base: Path) -> None:
-    title, lead = page_lead(read_source(item["source"], base), item.get("lead_lines", 5))
-    if not all(t.casefold() in title.casefold() for t in item["title"]):
-        raise EvidenceError("FAIL", "page title omits expected words")
-    if not all(t.casefold() in lead.casefold() for t in item["lead"]):
-        raise EvidenceError("FAIL", "page opening omits the current answer")
-    _text_file(item["markdown"], base)
+def _page(item: dict[str, Any], base: Path) -> list[dict[str, Any]]:
+    """Run the title, lead and Markdown copy checks of a page (docs/start/automation.md, `pages`)."""
+    source = item["source"]
+    try:
+        title, lead = page_lead(read_source(source, base), item.get("lead_lines", 5))
+    except EvidenceError as exc:
+        titled = opened = _failure(exc)
+    else:
+        titled = _phrases(item["title"], title, "page title omits expected words", source)
+        opened = _phrases(item["lead"], lead, "page opening omits the current answer", source)
+    try:
+        _text_file(item["markdown"], base)
+    except EvidenceError as exc:
+        copy = _failure(exc)
+    else:
+        copy = {"status": "PASS"}
+    return [{"check": "title", **titled}, {"check": "lead", **opened}, {"check": "markdown", **copy}]
+
+
+def _phrases(expected: list[str], text: str, reason: str, source: str) -> dict[str, Any]:
+    if all(t.casefold() in text.casefold() for t in expected):
+        return {"status": "PASS"}
+    return {"location": source, "status": "FAIL", "reason": reason}
 
 
 def _text_file(path: str, base: Path) -> None:
