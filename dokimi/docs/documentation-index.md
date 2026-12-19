@@ -20,6 +20,7 @@ code.
 - [FAQ](faq.md).
 - [Release notes and upgrades](release-notes.md).
 - [Choose a guide](start/README.md).
+- [Build a skill for your product](start/product-skill.md).
 - [Create and evaluate a product skill](start/create-skill.md).
 - [Skill authors and reviewers](start/skills.md).
 - [Repository maintainers](start/repositories.md).

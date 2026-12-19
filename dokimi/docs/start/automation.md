@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 For coding agents operating Dokimi and maintainers integrating checks into automation. Start from an explicit subject, scope and output location; select the same workflow a human would use.
 
-When the user needs a new product skill, [start an authoring workspace](create-skill.md) and follow its `AUTHORING.md` with the product expert. Record the next open question in `brief.md` so another agent can resume the interview.
+When the user needs a new product skill, [take the authoring assignment](product-skill.md#give-your-agent-the-assignment), [initialize a workspace](create-skill.md) and follow its `AUTHORING.md` with the product expert. Record the next open question in `brief.md` so another agent can resume the interview.
 
 ## Produce a key-free catalog report
 

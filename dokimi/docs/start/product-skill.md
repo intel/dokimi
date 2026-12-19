@@ -1,0 +1,123 @@
+<!--
+Copyright (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Build a skill for your product
+
+Bring one real request and someone who can verify the answer. You can start in an empty folder with no Dokimi account, product registration, fork or pull request. Your work stays in your own directory. Dokimi can check a draft and estimate a comparison without model credentials. Your coding agent may have its own costs and data policy.
+
+- **Have an agent?** [Give it the assignment](#give-your-agent-the-assignment) and let it interview you.
+- **Want to see the result first?** [Set up Dokimi](#set-up-dokimi), then [try a fictional example](#try-the-example).
+- **Already have a draft?** [Set up the tools](#set-up-dokimi) and [check your inputs](#check-the-draft-and-preview-cost) with your own skill path and development cases.
+
+## Give your agent the assignment
+
+Open a folder where you can keep private working notes. Give your coding agent [this page as Markdown](https://intel.github.io/dokimi/start/product-skill.md) or its contents, then paste this request. The agent needs file and terminal access.
+
+```text
+Help me build a skill for one task in my product. Use the interview at
+https://intel.github.io/dokimi/start/create-skill.md
+and the setup and offline preview on this page.
+Start by asking for one recent user request. Then ask what went wrong
+and how I would recognize success. Ask one question at a time.
+Agree on a workspace and allowed sources with me. Use the public Dokimi
+main checkout for the tools. Keep my materials outside that checkout.
+If a brief exists, read it and resume from its next open question.
+Otherwise use dokimi skill init and read AUTHORING.md and brief.md.
+Record each verified rule, source revision, permission and uncertainty.
+Show me the proposed scope and ask for confirmation before drafting.
+Write realistic prompts and observable checks for the normal case, a
+boundary and an unrelated control. Save them in evals.json outside the skill folder.
+Draft SKILL.md, run the local checks and show the offline cost preview.
+Stop there. Report the files, open questions and next decision. Do not
+send my inputs to evaluation providers or publish anything without
+my explicit approval.
+```
+
+The product owner decides which evidence applies and what counts as success. If the agent cannot access a source, give it an approved excerpt or leave the claim open. Use sanitized examples even during the interview.
+
+## Set up Dokimi
+
+Use Git and Python 3.11 or newer. Start in an empty parent folder. These commands install from public `main` and keep the source, environment and workspace side by side. Installation needs internet access. Choose one shell and stay in it.
+
+**Linux or macOS**
+
+```bash
+git clone --depth 1 --branch main https://github.com/intel/dokimi.git dokimi-source
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ./dokimi-source/dokimi
+dokimi skill init --help
+```
+
+**Windows PowerShell**
+
+```powershell
+git clone --depth 1 --branch main https://github.com/intel/dokimi.git dokimi-source
+py -3 -m venv .venv
+$env:Path = (Resolve-Path .\.venv\Scripts).Path + ";" + $env:Path
+python -m pip install -e ./dokimi-source/dokimi
+dokimi skill init --help
+```
+
+Check that the help lists `--out-dir`. If the command is missing, confirm that `python -m pip show dokimi` points at this checkout and reopen the environment in your current shell. [Installation help](../installation.md#install-from-source)
+
+## Try the example
+
+[Download the ParcelBridge example ZIP](https://intel.github.io/dokimi/assets/parcelbridge-example.zip). Extract it in the parent folder so `parcelbridge-example` sits beside `dokimi-source`. The archive contains a fictional shipping skill, its three development prompts and a README. If the download is unavailable, [start your own workspace](#start-your-own-product) with the example name, copy the two example blocks from the [walkthrough](create-skill.md) and run the checks from that workspace. Skip the directory change below in that case.
+
+```bash
+cd parcelbridge-example
+```
+
+Go straight to [the local checks](#check-the-draft-and-preview-cost). To start your own product afterwards, return to the parent folder and create a separate workspace.
+
+## Start your own product
+
+From the parent folder, choose a short lowercase name such as `parcelbridge`. Substitute your name for `parcelbridge` throughout the commands. Use a new destination. If you already have a workspace, open its `brief.md` and resume there.
+
+```bash
+dokimi skill init parcelbridge --out-dir parcelbridge-workspace
+cd parcelbridge-workspace
+```
+
+Open this workspace in your agent or editor. The starter has empty cases and a draft. Complete these steps before running the checks.
+
+| Step | Who does what | What to keep |
+| --- | --- | --- |
+| Interview | The owner describes a real request, the first decision, a failure and a similar task outside scope. The agent follows `AUTHORING.md`. | In `brief.md`, record the user, outcome, version, sources, permissions and next question. |
+| Verify | Check each claim against approved product docs, examples or tests. Ask the owner to resolve conflicts and confirm scope. | A source and revision per decision, gaps and the owner's confirmation. |
+| Design cases | Write prompts in users’ words. Give each an observable pass condition. Keep a separate set of unseen cases with an independent reviewer. | Development prompts and checks in `evals.json`. Keep the answer key outside the skill. |
+| Draft | Explain when to use the skill, the decisions to make and when to stop. | `skills/parcelbridge/SKILL.md`. Share only the reviewed skill folder with the answering agent. |
+
+[See a worked interview, sources, prompts and skill](create-skill.md). For automation, append `--json` to the initialization command and read `artifacts` and `data.agent_prompt`. To resume, open the existing folder, read the brief and continue from the next question. A second initialization refuses to overwrite it.
+
+## Check the draft and preview cost
+
+Run these commands inside either workspace. Replace `parcelbridge` for your own product. Review each result before moving on.
+
+```bash
+dokimi skill check --root . parcelbridge --strict
+dokimi eval import evals.json --out questions.json
+dokimi eval leak skills/parcelbridge questions.json
+```
+
+For the example, expect one skill, three imported questions, six judge checks and no flagged overlaps. The `lossy` note means the judge sees answer text alone. It does not indicate a dropped question. Investigate skipped cases or copied answers. A format check can pass on an unfinished draft. Review the content too.
+
+If your workspace is elsewhere, replace `../dokimi-source` with the absolute path to the checkout and quote the entire script path.
+
+```bash
+python ../dokimi-source/dokimi/scripts/run_skill_pilot.py --skill skills/parcelbridge --questions questions.json --model openai/gpt-4.1-mini --judge anthropic/claude-sonnet-4-6 --out-dir results/pilot-v1
+```
+
+The example plans six answers and 24 judge requests. Look for `Plan only`. No models are called and no result directory is created. This is a cost estimate. You still need a comparison to learn whether the skill helps.
+
+## Decide whether to run and what to ship
+
+1. Show the owner the data that would leave the workspace, the two model routes and the estimate. If permission or budget is missing, save the next decision in the brief and stop.
+2. Only after approval, follow [Run a paired skill pilot](../evaluating-treatments.md#run-a-paired-skill-pilot). Configure the approved provider credentials. For an approved estimate limit of one US dollar, append `--execute --max-usd 1.00` to the preview command. The budget check gates the estimate. Retries can increase the bill.
+3. Read `results/pilot-v1/pilot.md` with the owner. Check gains and losses against the actual answers, resolve disputed scores, and keep the control passing. Save the revision and decision in the brief. Change one instruction and repeat with the same cases and a fresh output directory.
+4. Before distributing the skill, evaluate the chosen draft on unseen cases and [check whether the target agent selects it](../features/discovery.md). The pilot supplies skill text directly. Keep private notes, evals and reports out of the distribution.
+
+For help, [search or open a public issue](https://github.com/intel/dokimi/issues) with a sanitized reproduction, your OS, the checkout revision and the failing step. Keep private inputs and credentials out of the issue.
