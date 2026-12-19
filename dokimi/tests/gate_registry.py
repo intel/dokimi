@@ -40,10 +40,11 @@ from dokimi.gate.trust_gate import evaluate_trust
 from dokimi.gate.verdict import Verdict
 from dokimi.harnesses.benchflow import parse_result
 from dokimi.harnesses.verifier_reward import reward_in_file
+from dokimi.memory.dream import meets_index_growth
 from dokimi.metrics.usage import UsageRecord
 from dokimi.records import records
-from dokimi.memory.dream import meets_index_growth
-from dokimi.repos import ledger
+from dokimi.report.visibility_report import qualify_usage
+from dokimi.repos import ledger, static_findings
 from dokimi.repos.grading import gate_ok
 from dokimi.scorecard import build as scorecard
 from dokimi.scorecard.visibility import _authority, meets_choice_threshold
@@ -373,6 +374,11 @@ def _ledger_alpha(value: float, threshold: float | None) -> Outcome:
     return of_flag(verdict in (ledger.KEEP, ledger.REVIEW))
 
 
+def _static_confirmed(value: float, threshold: float | None) -> Outcome:
+    assert threshold is not None
+    return of_flag(static_findings.group_state(5, 0, value, threshold) == "confirmed")
+
+
 def _significant(value: float, threshold: float | None) -> Outcome:
     result = describe_deltas([0.3] * 8 + [value], confidence=0.95, seed=0)["significant"]
     return "not measured" if result is None else of_flag(bool(result))
@@ -389,6 +395,16 @@ _JSON_NUMBER = {"nan": "NaN", "inf": "Infinity", "-inf": "-Infinity"}
 def _reward_file(value: float, threshold: float | None) -> Outcome:
     token = _JSON_NUMBER.get(repr(value), repr(value))
     return of_flag(reward_in_file("reward.json", f'{{"reward": {token}}}'.encode()) >= 1.0)
+
+
+def _visibility_reward(value: float, *, negative: bool) -> Outcome:
+    context = dict(product="Demo", snapshot="a" * 64, scenario_tasks={"scenario": "task"},
+                   task_input_sha256={"task": "b" * 64})
+    oracle = dict(visibility=context, harnesses=["oracle"],
+                  results=[dict(task="task", reward=1 if negative else value, metrics={})])
+    control = dict(visibility=context, harnesses=["control"],
+                   results=[dict(task="task", reward=value if negative else 0, metrics={})])
+    return of_flag(qualify_usage(oracle, control)["task"])
 
 
 _PLUS_INF_FLOOR = "`+inf` meets a floor"
@@ -549,10 +565,16 @@ def _entries() -> list[Entry]:
                      | {"threshold:nan": _scores_dropped(arms_reps.rep_scores, NAN)}),
         Entry("ledger.alpha", "dokimi.repos.ledger._verdict (p_holm below alpha)", "ceiling",
               _ledger_alpha, 0.001, 0.5, 0.05),
+        Entry("static_findings.confirmed", "dokimi.repos.static_findings.group_state (p_holm below alpha)", "ceiling",
+              _static_confirmed, 0.001, 0.5, 0.05),
         Entry("stats.significant", "dokimi.eval.stats.describe_deltas (significant at ALPHA)", "floor",
               _significant, 0.3, -100.0, None),
         Entry("benchflow.reward", "dokimi.harnesses.benchflow.parse_result (reward of 1.0)", "floor",
               _benchflow_reward, 1.0, 0.0, None),
+        Entry("visibility.oracle_reward", "dokimi.report.visibility_report.qualify_usage (oracle reward of one)", "floor",
+              lambda value, _: _visibility_reward(value, negative=False), 1.0, 0.5, None),
+        Entry("visibility.negative_reward", "dokimi.report.visibility_report.qualify_usage (negative reward of zero)", "ceiling",
+              lambda value, _: _visibility_reward(value, negative=True), 0.0, 0.5, None),
         Entry("verifier_reward.reward_file", "dokimi.harnesses.verifier_reward.reward_in_file (reward of 1.0)", "floor",
               _reward_file, 1.0, 0.0, None, refuses=(ValueError,)),
     ]

@@ -14,6 +14,10 @@ from typing import Literal, TypedDict
 from dokimi.digest_entries import listed_entries
 from dokimi.files import InputError, read_json_input
 
+INDEX_NAME = "MEMORY.md"
+_REPO_MARKERS = (".git", "pyproject.toml", "setup.py", "CMakeLists.txt", "package.json", "Cargo.toml", "go.mod",
+                 "MODULE.bazel", "WORKSPACE", "Makefile")
+
 
 class Event(TypedDict, total=False):
     note: str
@@ -44,6 +48,15 @@ class Brief(TypedDict):
     payload_bytes: int
 
 
+def repository_without_index(root: Path) -> str | None:
+    """Explain why a directory with a repository marker is invalid when its index is absent."""
+    marker = next((name for name in _REPO_MARKERS if (root / name).exists()), None)
+    if marker is None:
+        return None
+    return (f"{root}: has {marker} and no {INDEX_NAME}, so it looks like a repository, "
+            "not a memory directory; pass the directory that holds the memory files")
+
+
 def entry_stat(path: Path) -> os.stat_result:
     info = path.lstat()
     if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
@@ -56,8 +69,8 @@ def _reject_link(path: Path) -> bool:
     return False
 
 
-def read_snapshot(directory: str) -> dict[str, bytes]:
-    """Read regular Markdown files recursively, preserving their original bytes."""
+def snapshot_entries(directory: str) -> dict[str, os.stat_result]:
+    """Inventory the regular Markdown files in a snapshot without opening them."""
     if not directory:
         raise InputError('snapshot "": no directory given')
     root = Path(directory)
@@ -65,21 +78,30 @@ def read_snapshot(directory: str) -> dict[str, bytes]:
         if not stat.S_ISDIR(entry_stat(root).st_mode):
             raise InputError(f"{root}: not a directory")
         return {
-            path.relative_to(root).as_posix(): data
+            path.relative_to(root).as_posix(): info
             for path in sorted(listed_entries(root, drop=_reject_link))
-            if path.name.lower().endswith(".md") and (data := _read_note(path)) is not None
+            if path.name.lower().endswith(".md") and (info := _note_stat(path)) is not None
         }
     except OSError as exc:
         raise InputError(f"cannot read snapshot {root}: {exc}") from exc
 
 
-def _read_note(path: Path) -> bytes | None:
-    mode = entry_stat(path).st_mode
-    if stat.S_ISDIR(mode):
+def _note_stat(path: Path) -> os.stat_result | None:
+    info = entry_stat(path)
+    if stat.S_ISDIR(info.st_mode):
         return None
-    if not stat.S_ISREG(mode):
+    if not stat.S_ISREG(info.st_mode):
         raise InputError(f"{path}: expected a regular Markdown file")
-    return path.read_bytes()
+    return info
+
+
+def read_snapshot(directory: str) -> dict[str, bytes]:
+    """Read regular Markdown files recursively, preserving their original bytes."""
+    root = Path(directory)
+    try:
+        return {name: (root / name).read_bytes() for name in snapshot_entries(directory)}
+    except OSError as exc:
+        raise InputError(f"cannot read snapshot {root}: {exc}") from exc
 
 
 def _paths(value: object, source: str, snapshot: dict[str, bytes]) -> list[str]:

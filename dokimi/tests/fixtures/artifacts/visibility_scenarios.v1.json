@@ -1,0 +1,20 @@
+{
+  "schema_version": "visibility_scenarios.v1",
+  "product": "Demo Library",
+  "aliases": ["demo-lib"],
+  "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "evidence": [{"path": "README.md", "start_line": 1, "end_line": 1, "text": "CPU clustering"}],
+  "edges": [],
+  "scenarios": [
+    {
+      "scenario_id": "cpu-clustering",
+      "usage_task_id": "demo-lib-cluster",
+      "role": "Analyst",
+      "discovery_prompt": "Which library can cluster data on a CPU?",
+      "negative_control": "Which library can cluster data on a CUDA GPU?",
+      "usage_task": "Cluster the noisy input.",
+      "acceptance": "Recover both partitions.",
+      "evidence_paths": ["README.md"]
+    }
+  ]
+}
