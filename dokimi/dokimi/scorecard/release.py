@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import sys
 import sysconfig
 import tempfile
@@ -23,7 +24,8 @@ from dokimi import process
 from dokimi.agent_run.checker import SYSTEM_ENV, venv_bin
 from dokimi.files import InputError
 
-from .release_sources import EvidenceError, fenced_block, is_html_document, page_lead, read_source, source_url
+from .release_blocks import quickstart_block
+from .release_sources import EvidenceError, is_html_document, page_lead, read_source, source_url
 
 _ENV_ERROR = re.compile(
     r"proxy\s*error|connecttimeout|connection (?:refused|timed out|broken)|certificate verify failed|"
@@ -147,9 +149,11 @@ def _status(items: list[dict[str, Any]]) -> str:
 def _install(spec: dict[str, Any], base: Path, runner: process.Runner) -> None:
     if spec.get("workaround"):
         raise EvidenceError("FAIL", "install or quickstart required a workaround")
-    commands = [_fenced_source(spec[phase], base) for phase in ("install", "run")]
+    texts = {phase: _fenced_source(spec[phase], base) for phase in ("install", "run")}
     with tempfile.TemporaryDirectory(prefix="dokimi-release-") as tmp:
         workspace = Path(tmp)
+        shell = _selected_shell(spec)
+        commands = [_command(text, spec[phase].get("language"), workspace, phase, shell) for phase, text in texts.items()]
         env, _ = _venv(workspace, runner)
         preflight = spec.get("preflight")
         if preflight and not runner(preflight, cwd=workspace, env=env, timeout=30).ok:
@@ -161,10 +165,31 @@ def _fenced_source(item: dict[str, Any], base: Path) -> str:
     source = item["source"]
     content = read_source(source, base)
     try:
-        return fenced_block(content, item["block"])
+        return quickstart_block(source, content, item["block"])
     except EvidenceError as exc:
         exc.location = source
         raise
+
+
+def _selected_shell(spec: dict[str, Any]) -> str:
+    return spec.get("shell") or ("cmd" if os.name == "nt" else "sh")
+
+
+def _command(text: str, language: str | None, workspace: Path, phase: str, shell: str) -> str:
+    """The shell text of a published block: a Python block is written to a file and run by the environment's `python`.
+
+    The file is named by its absolute path, quoted for ``shell``, since an install block may have changed directory."""
+    if language is None:
+        return text
+    if language != "python":
+        raise InputError(f"quickstart/{phase}/language: {language!r} is not supported; use python or omit it (#1996)")
+    path = workspace / f"quickstart-{phase}.py"
+    path.write_text(text, encoding="utf-8", errors="replace")
+    if shell == "cmd":
+        return f'python "{path}"'
+    if shell == "powershell":
+        return "python '" + str(path).replace("'", "''") + "'"
+    return f"python {shlex.quote(str(path))}"
 
 
 def _venv(workspace: Path, runner: process.Runner) -> tuple[process.Env, Path]:
@@ -203,7 +228,7 @@ def _host_path() -> list[str]:
 
 def _quickstart_command(commands: list[str], workspace: Path, env: process.Env,
                         runner: process.Runner, spec: dict[str, Any]) -> None:
-    selected = spec.get("shell") or ("cmd" if os.name == "nt" else "sh")
+    selected = _selected_shell(spec)
     phase = workspace / "quickstart-started"
     env = replace(env, set={**env.set, "DOKIMI_RELEASE_PHASE": str(phase)})
     install, quickstart = commands
