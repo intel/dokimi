@@ -485,6 +485,20 @@ execution-verified task track (`cli.py tasks run`) has a binary outcome per task
 and uses McNemar's exact test instead — see
 [coding-harnesses.md](coding-harnesses.md).
 
+### How many questions a verdict needs
+
+A `—` means the floor rule withheld a verdict: the set was too small to give one. A `no` is a verdict, and says only that the evidence did not clear 0.05, not that there is no effect; at 8 questions it is weak evidence, since a real difference of 0.7 sd is found in under a quarter of the runs. A difference of 0.7 sd needs about 16 questions to be found two times in three and about 30 to be found nine times in ten.
+
+The numbers come from `stats.paired_test` on simulated sets, beside the floor rule above: integer scores from 0 to 10, a question's difficulty shared by both arms (sd 1.5), noise of sd 1 in each arm, 300 seeded datasets a cell. The pair delta then has an sd of 1.41, so a difference of 0.5 points is 0.35 sd and 1.0 point is 0.7 sd.
+
+| Questions | No verdict, with no difference | Significant, with no difference | A difference of 0.35 sd (0.5 points) is found | Of 0.7 sd (1.0 point) |
+|---|---:|---:|---:|---:|
+| 8 | 41.7% | 2.0% | 7.3% | 22.7% |
+| 16 | 0.0% | 3.0% | 18.7% | 66.0% |
+| 30 | 0.0% | 2.7% | 42.3% | 92.0% |
+
+"No verdict" is the share of datasets whose `significant` is none (the floor rule leaves no verdict); "significant" and "found" are the shares with p < 0.05, which is where `significant` is true, with no difference and with the stated difference. At 8 questions between a quarter and a third of the runs get no verdict even with a real difference: 35.3% at 0.5 points and 27.7% at 1.0. `tests/test_power_table_doc.py` recomputes the table and fails when these numbers differ from what the code gives.
+
 ### Pinning sampling
 
 Answer generation and grading are both sampled calls, so two identical runs
