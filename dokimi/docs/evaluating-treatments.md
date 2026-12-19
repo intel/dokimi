@@ -387,7 +387,7 @@ Add `--json` to read the plan and estimate as a `cli_output.v1` document.
 On execution the document also gives the paths to the saved evidence.
 If a write fails or you interrupt scoring with Ctrl+C, check `cost` and
 `artifacts` before retrying. When `cost.priced` is false, the subtotal
-excludes requests without usage data. Check your provider’s records.
+excludes requests without a known price. Check your provider’s records.
 When the final answers could not be saved, `artifacts.partial_answers` can
 point to a checkpoint. Review it for completed work. Scoring requires the
 finished answers file.
