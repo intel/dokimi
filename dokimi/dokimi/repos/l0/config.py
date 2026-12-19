@@ -40,6 +40,7 @@ from typing import Any
 
 from ..source import SourceError
 from ..static import status_class
+from . import dotted_names
 from .core import is_doc
 
 CONFIG_PATHS = (".github/dokimi/scan.toml", ".dokimi/scan.toml")  # the lookup order of the repository config (#318)
@@ -195,9 +196,21 @@ def load_config(tree: Any) -> ScanConfig:
 
 
 def _in_package(claim: dict[str, Any], is_file: Callable[[str], bool]) -> bool:
-    """Whether ``claim`` is a dotted name that starts at a package of the tree: no bare name; one on a root module (``app.log``) is."""
+    """Whether ``claim`` is a dotted name that starts at a package of the tree, at the root or inside one at the base its guidance file reads it at (#2088): no bare name; one on a root module (``app.log``) is.
+
+    A ``{a,b}`` brace is judged by the alternative the verdict names, else by any alternative.
+    """
     name = str(claim.get("claim"))
-    return "." in name and is_file(name.split(".")[0] + "/__init__.py")
+    alts = dotted_names.alternatives(name) or [name]
+    why = str(claim.get("why"))
+    failing = [a for a in alts if why.startswith(f"{a}: ")] or alts
+    return any(_starts_in_package(a, str(claim.get("file", "")), is_file) for a in failing)
+
+
+def _starts_in_package(name: str, file: str, is_file: Callable[[str], bool]) -> bool:
+    first = name.split(".")[0]
+    base = dotted_names.head_base(is_file, file, first)
+    return "." in name and base is not None and (base != "" or is_file(first + "/__init__.py"))
 
 
 def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterable[str] = (),
