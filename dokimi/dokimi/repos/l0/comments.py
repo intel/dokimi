@@ -1,0 +1,60 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""The comments of a tracked file, read by its suffix without a lexer, for the identifier check (contract §8, #1863)."""
+
+from __future__ import annotations
+
+import re
+
+# A `#define` or `#include` line is code in these, and `//` and `/* */` are their comments.
+C_FAMILY = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".cu", ".cuh", ".ipp", ".tpp", ".inl", ".cl",
+            ".java", ".js", ".ts", ".go", ".rs", ".kt", ".swift", ".css")
+# A string (a backslash-newline continues it, an unclosed one ends at its line's end), a C++ raw string (an unclosed one
+# runs to the end), a character literal of up to 8 units, and a number, whose digit separator (`1'000`) is no opening quote.
+STRING = r'"(?:[^"\\\n]|\\(?:[\s\S]|\Z))*(?:"|(?=\n)|\Z)'
+RAW = r'\b(?:u8|[uUL])?R"(?P<delim>[^()\\\s"]{0,16})\((?s:.*?)(?:\)(?P=delim)"|\Z)'
+CHAR = r"'(?:[^'\\\n]|\\.){1,8}'"
+NUMBER = r"\b[0-9](?:[\w.]|'\w)*"
+# In `.js` and `.ts` a `'...'` string has any length, and a template literal `...` runs over lines and holds `${`...`}`.
+_QUOTED = r"'(?:[^'\\\n]|\\(?:[\s\S]|\Z))*(?:'|(?=\n)|\Z)"
+_TEMPLATE_FLAT = r"`(?:[^`\\$]|\\[\s\S]|\$(?!\{))*`"
+_TEMPLATE_NESTED = r"`(?:[^`\\$]|\\[\s\S]|\$(?!\{)|\$\{(?:[^`{}]|\{(?:[^`{}]|" + _TEMPLATE_FLAT + r")*\}|" + _TEMPLATE_FLAT + r")*\})*`"
+_TEMPLATE = _TEMPLATE_NESTED + r"|`(?:[^`\\]|\\(?:[\s\S]|\Z))*(?:`|\Z)"
+# A regex literal follows an operator, an opening bracket or `return`, or starts a line; a quote in it opens no string.
+_REGEX = r"(?:^|[=(,:\[!&|?{};]|\breturn\b)[ \t]*/(?![/*])(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+/[a-z]*"
+SCRIPT_SUFFIXES = (".js", ".ts")
+
+
+def _comments(*literals: str) -> re.Pattern[str]:
+    """A line of `//`, or a block (an unclosed one runs to the end); the `literals` and a trailing `//` to its line's end are `code`, so a `/*` in any of them opens no block."""
+    code = "|".join((*literals, r"//[^\n]*"))
+    return re.compile(rf"^[ \t]*//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|(?P<code>{code})", re.M)
+
+
+_C_COMMENT = _comments(RAW, NUMBER, STRING, CHAR)
+_SCRIPT_COMMENT = _comments(_REGEX, NUMBER, STRING, _QUOTED, _TEMPLATE)
+_HASH_COMMENT = re.compile(r"^[ \t]*#[^\n]*", re.M)
+
+
+def split(path: str, text: str) -> tuple[str, list[tuple[int, str]]]:
+    """``text`` with its comments blanked, and each line of them as ``(line, text)``, 1-based.
+
+    In a file of :data:`C_FAMILY` a comment is a line whose first non-blank characters are ``//``, or a ``/* */``
+    block; in any other file a line whose first non-blank character is ``#`` (YAML, TOML, Python, shell, CMake). A
+    comment after code on its line (``x = 1  # name``) is code."""
+    lower = path.lower()
+    pattern = _SCRIPT_COMMENT if lower.endswith(SCRIPT_SUFFIXES) else _C_COMMENT if lower.endswith(C_FAMILY) else _HASH_COMMENT
+    found: list[tuple[int, str]] = []
+    kept: list[str] = []
+    line, at, end = 1, 0, 0
+    for m in pattern.finditer(text):
+        if m.lastgroup == "code":
+            continue
+        line += text.count("\n", at, m.start())
+        at = m.start()
+        found.extend((line + k, part) for k, part in enumerate(m.group().split("\n")))
+        kept.append(text[end:m.start()])
+        end = m.end()
+    kept.append(text[end:])
+    return " ".join(kept), found

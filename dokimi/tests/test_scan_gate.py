@@ -55,7 +55,8 @@ def test_a_bare_name_the_tree_lacks_is_unresolved_and_a_file_stem_is_found(tmp_p
 
 
 def test_a_namespace_qualified_name_the_tree_lacks_is_unresolved_like_a_bare_one(tmp_path, capsys):
-    _write(tmp_path, {"AGENTS.md": "Use `GoneNamespace::GoneClass`.\n", "src/a.py": "x = 1\n"})
+    _write(tmp_path, {"AGENTS.md": "Use `GoneNamespace::GoneClass`.\n", "src/a.py": "x = 1\n",
+                      "src/a.hpp": "namespace GoneNamespace {}\n"})  # a namespace of the tree (#2106)
     code, doc = _scan(capsys, str(tmp_path), "--fail-on", "fail")
     assert _status(doc["data"], "GoneNamespace::GoneClass") == "unresolved_identifier"
     assert code == 0
@@ -502,6 +503,7 @@ def test_a_multi_dot_or_doc_file_is_not_the_stem_of_a_missing_identifier(tmp_pat
 
 def test_a_qualified_name_is_not_found_by_the_stem_of_its_last_component(tmp_path, capsys):
     _write(tmp_path, {"DemoWidget.py": "pass\n", ".dokimi/scan.toml": 'identifiers = "fail"\n',
+                      "src/a.hpp": "namespace WrongNamespace {}\n",  # a namespace of the tree (#2106)
                       "AGENTS.md": "Use `WrongNamespace::DemoWidget`.\n"})
     code, doc = _scan(capsys, str(tmp_path), "--fail-on", "fail")
     assert _status(doc["data"], "WrongNamespace::DemoWidget") == "fail" and code == 1

@@ -207,7 +207,7 @@ def test_a_name_with_a_combining_mark_is_one_word_of_the_tree(tmp_path, capsys, 
 
 
 def test_a_non_ascii_character_that_cannot_continue_an_identifier_ends_a_word_of_the_tree(tmp_path, capsys):
-    files = {"pkg/__init__.py": "# see—old_name\n"}
+    files = {"pkg/__init__.py": 'NOTE = "see—old_name"\n'}  # in code: a word only a comment has is ok_comment (#1863)
     assert _verdicts(tmp_path, capsys, files, "- `pkg.old_name` and `pkg.see` are named.\n") == [
         (1, "pkg.old_name", "ok"), (1, "pkg.see", "ok")]
 
