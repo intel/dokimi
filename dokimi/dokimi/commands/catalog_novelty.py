@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 from dokimi import __version__, cli_flags
 from dokimi.atomic_write import write_text_atomic
 from dokimi.cli_types import unit_interval
+from dokimi.commands._output import check_artifact_output, check_output_dir
 from dokimi.commands.novelty_run import stops_at_cap
 from dokimi.novelty.sweep import bundle_instances, read_rows, resumable, summarize, summary_lines
 from dokimi.files import InputError
@@ -472,7 +473,11 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     whole = " and ".join(([f"${args.max_usd:g}"] if args.max_usd is not None else [])
                          + ([f"{args.max_calls} calls"] if getattr(args, "max_calls", None) else []))
     print(f"# budget {whole} for the whole run{per}", file=sys.stderr)
+    # Exit 2 before the first paid call and before any directory is made (docs/quickstart.md, "Exit codes"); --resume replaces the rows file.
+    check_output_dir(out_dir, label="--out-dir")
+    check_artifact_output(str(jsonl), label="--jsonl", keep_parents=False, atomic_only=args.resume)
     out_dir.mkdir(parents=True, exist_ok=True)
+    jsonl.parent.mkdir(parents=True, exist_ok=True)  # the check above removed the directories it made; _Sink opens the file without making them
     new_rows = _sweep_rows(todo, args=args, run_cap=run_cap, kept=kept, others=others, total=len(items),
                            jsonl=jsonl,
                            out_dir=out_dir, placebo_text=placebo_text, cache_dir=cache_dir,
@@ -526,10 +531,7 @@ def _refuse_unsafe_summary_out(args: argparse.Namespace, jsonl: Path, out_dir: P
         raise InputError(f"--summary-out {summary_out} is the --jsonl file: the summary would replace the rows")
     if _is_a_novelty_file(summary_out, out_dir):
         raise InputError(f"--summary-out {summary_out} is a skill's novelty file under --out-dir: the summary would replace it")
-    try:
-        summary_out.parent.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise InputError(f"cannot write --summary-out {summary_out}: {exc}") from exc
+    check_artifact_output(str(summary_out), label="--summary-out", keep_parents=False, atomic_only=True)  # exit 2 (docs/quickstart.md "Exit codes"), nothing made
 
 
 def _summary_only(jsonl: Path, strata, args: argparse.Namespace) -> None:

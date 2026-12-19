@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from dokimi.cli import build_parser
+from tests.cli_refusal import refusal
 
 
 def _grounding(tmp_path: Path, output: Path) -> None:
@@ -42,7 +43,7 @@ def test_output_below_a_file_exits_2_naming_the_path(tmp_path, capsys):
     assert "Traceback" not in err
 
 
-def test_judge_validity_output_below_a_file_exits_2_naming_the_path(tmp_path, monkeypatch, capsys):
+def test_judge_validity_output_below_a_file_exits_2_naming_the_path(tmp_path, monkeypatch):
     import dokimi.eval.judge as judge_mod
     import dokimi.eval.judge_validity as jv
 
@@ -54,16 +55,18 @@ def test_judge_validity_output_below_a_file_exits_2_naming_the_path(tmp_path, mo
         for i in range(20)
     ]), encoding="utf-8")
     monkeypatch.setattr(judge_mod, "Judge", lambda **kw: None)
-    monkeypatch.setattr(jv, "judge_scorer", lambda judge: lambda lib, q, a: float(len(a)))
+    scored: list[str] = []
+    monkeypatch.setattr(jv, "judge_scorer", lambda judge: lambda lib, q, a: scored.append(a) or float(len(a)))
     blocker = tmp_path / "blocker"
     blocker.write_text("x", encoding="utf-8")
     target = blocker / "validity.json"
     args = build_parser().parse_args(["eval", "judge", "validate", "--answers", str(answers), "--bases", "20",
                                       "--variants", "truncate_20", "--out", str(target)])
-    with pytest.raises(SystemExit) as exc:
+    with refusal() as outcome:  # an InputError that cli.main turns into exit 2
         args.func(args)
-    assert exc.value.code == 2
-    assert f"Error: cannot write {target}" in capsys.readouterr().err
+    assert outcome.code == 2
+    assert f"Error: cannot write {target}" in outcome.err
+    assert scored == []  # refused before the first judge call
 
 
 def test_output_that_is_a_directory_exits_2_naming_the_path(tmp_path, capsys):
