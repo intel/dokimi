@@ -114,8 +114,13 @@ class _RoutedParser(argparse.ArgumentParser):
         fmt.add_usage(self.usage, self._actions, self._mutually_exclusive_groups)
         fmt.start_section("Common tasks")
         fmt.add_text(
-            "Compare Claude Code traces (local, no model call):\n"
-            f"  {context.TRACE_COMPARE_EXAMPLE}\n"
+            "Analyze Claude Code traces locally (no model call):\n"
+            "  Compare peak and total prompt tokens, including cache:\n"
+            f"    {context.TRACE_COMPARE_EXAMPLE}\n"
+            "  Measure window fill (replace 128000 with the window size):\n"
+            '    dokimi context trace "run.jsonl" --window 128000 --json\n'
+            "  Inspect individual calls, cache and compaction:\n"
+            '    dokimi context trace "run.jsonl" --calls --json\n'
             "  Details: dokimi context trace --help"
         )
         fmt.end_section()

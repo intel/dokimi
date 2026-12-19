@@ -194,7 +194,20 @@ def test_context_trace_help_leads_with_mode_examples(monkeypatch, capsys):
     for parent, catalog in (((), "The loop:"), (("context",), "positional arguments:")):
         got = _main_cli(monkeypatch, capsys, *parent, "--help", exit_code=0)
         assert compare in got.out.split(catalog)[0]
-        assert "local, no model call" in got.out and got.err == ""
+        assert "no model call" in got.out and got.err == ""
+
+
+def test_root_help_lists_the_three_local_trace_commands(monkeypatch, capsys):
+    got = _main_cli(monkeypatch, capsys, "--help", exit_code=0)
+    guide = got.out.split("The loop:")[0]
+    examples = [
+        'dokimi context trace "before.jsonl" "after.jsonl" --summary --json',
+        'dokimi context trace "run.jsonl" --window 128000 --json',
+        'dokimi context trace "run.jsonl" --calls --json',
+        "dokimi context trace --help",
+    ]
+    positions = [guide.index(example) for example in examples]
+    assert positions == sorted(positions) and got.err == ""
 
 
 def test_context_trace_keeps_the_existing_detail_modes(monkeypatch, capsys, tmp_path):
