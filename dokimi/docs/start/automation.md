@@ -85,8 +85,8 @@ these fields. Relative source paths are relative to the specification.
   A module retirement checks only the `docs` page banner and the import warning,
   in items named after the `module`, such as `dpctl.tensor docs banner`.
   It skips the PyPI status and the README, which stay current for the package,
-  and does not read `readme` or `simple_api`. The default `scope` is `package`,
-  and only a package retirement requires `readme`.
+  and does not read `readme` or `simple_api`. Any other `scope`, or none, is
+  read as a package retirement, and only a package retirement requires `readme`.
 - `listings` names the checked listings by `id` and `source`. Set `fields`
   to exact dotted JSON values or `contains` to the expected text on that
   listing. Include PyPI, conda-forge, Docker Hub, Hugging Face, GitHub and

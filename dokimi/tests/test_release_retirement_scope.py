@@ -17,6 +17,7 @@ DPCTL = {"package": "dpctl", "module": "dpctl.tensor", "final_version": "0.21.1"
          "docs": "https://intelpython.github.io/dpctl/latest/index.html"}
 BANNER_FAIL = "opening text needs a retirement banner naming the successor"
 TENSOR_WARNING = b"DeprecationWarning: dpctl.tensor is deprecated and removed in dpctl 0.22.0, use dpnp.tensor\n"
+OTHER_SCOPES = ["channel", "", 1, None, "Module", ["module"]]
 
 
 def _entry(tmp_path, **changes):
@@ -91,7 +92,7 @@ def test_module_retirement_reads_no_readme_or_simple_api(tmp_path):
 
 @pytest.mark.parametrize("scope", [None, "package"])
 def test_package_retirement_keeps_its_four_items(tmp_path, monkeypatch, scope):
-    """docs/start/automation.md:88-89: the default `scope` is `package`, with the four package-named items."""
+    """docs/start/automation.md:88-89: no `scope`, or `package`, is a package retirement with the four package-named items."""
     entry = _entry(tmp_path, **({} if scope is None else {"scope": scope}))
     exit_code, out = _release_check(tmp_path, monkeypatch, _spec(entry), _runner([]))
     rows = _action2(load_artifact("release_check", out))
@@ -119,12 +120,12 @@ def _marking_runner(marker):
     return run
 
 
-@pytest.mark.parametrize("scope", [None, "package"])
+@pytest.mark.parametrize("scope", ["absent", "package", "channel", 1, None])
 def test_package_retirement_without_readme_is_refused_before_the_quickstart(tmp_path, monkeypatch, capsys, scope):
     """docs/start/automation.md:89: only a package retirement requires `readme`; without it, exit 2 before any check."""
     module = _entry(tmp_path, scope="module", docs="tensor.html")
     package = {key: value for key, value in _entry(tmp_path).items() if key != "readme"}
-    if scope:
+    if scope != "absent":
         package["scope"] = scope
     marker = tmp_path / "quickstart-ran"
     out = tmp_path / "new" / "release-check.json"
@@ -151,14 +152,24 @@ def test_quickstart_still_runs_beside_a_module_retirement_without_readme(tmp_pat
     assert marker.exists()
 
 
-@pytest.mark.parametrize("scope", ["channel", "", 1, None, "Module"])
-def test_other_scope_values_are_invalid_input(tmp_path, monkeypatch, capsys, scope):
-    """docs/start/automation.md:84,88: `scope` is `module` or the default `package`."""
-    calls = []
-    exit_code, out = _release_check(tmp_path, monkeypatch, _spec(_entry(tmp_path, scope=scope)), _runner(calls))
-    assert exit_code == 2
-    assert "retirements/0/scope" in capsys.readouterr().err
-    assert calls == [] and not out.exists()
+@pytest.mark.parametrize("scope", OTHER_SCOPES)
+def test_other_scope_values_read_as_a_package_retirement(tmp_path, monkeypatch, scope):
+    """docs/start/automation.md:88-89: any other `scope`, or none, is read as a package retirement."""
+    _, plain = _release_check(tmp_path, monkeypatch, _spec(_entry(tmp_path)), _runner([]), tmp_path / "plain.json")
+    exit_code, out = _release_check(tmp_path, monkeypatch, _spec(_entry(tmp_path, scope=scope)), _runner([]))
+    assert exit_code == 1
+    rows = _action2(load_artifact("release_check", out))
+    assert rows == _action2(load_artifact("release_check", plain))
+    assert list(rows) == ["dpctl PyPI status", "dpctl readme banner", "dpctl docs banner", "dpctl import warning"]
+
+
+@pytest.mark.parametrize("scope", [*OTHER_SCOPES, "package", "module"])
+def test_every_scope_value_is_a_valid_v1_spec(tmp_path, scope):
+    """AGENTS.md:139-140: a schema version is edited in place only to widen it, so v1 takes any `scope` it took before."""
+    specfile = tmp_path / "spec.json"
+    specfile.write_text(json.dumps({**_spec({**DPCTL, "scope": scope}), "schema_version": "release_check_spec.v1"}),
+                        encoding="utf-8")
+    assert load_artifact("release_check_spec", specfile)["retirements"][0]["scope"] == scope
 
 
 def test_two_retired_modules_of_one_package_are_selected_apart(tmp_path):
