@@ -243,6 +243,10 @@
         "provider"
       ],
       "additionalProperties": false
+    },
+    "scenarios_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
     }
   },
   "required": [

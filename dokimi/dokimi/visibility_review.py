@@ -32,7 +32,8 @@ def review_scenarios(bundle: dict[str, Any], reference: dict[str, Any], model: C
         paths = set(scenario['evidence_paths'])
         payload = {
             'product': bundle['product'], 'reference': list(intents.values()),
-            'scenario': {k: v for k, v in scenario.items() if k not in {'scenario_id', 'usage_task_id', 'generation_family'}},
+            'scenario': {k: v for k, v in scenario.items()
+                         if k not in {'scenario_id', 'usage_task_id', 'generation_family', 'request_id'}},
             'excerpts': [source for source in bundle['evidence'] if source['path'] in paths],
         }
         text = _review_prompt(payload)
@@ -127,6 +128,9 @@ def _review_prompt(payload: dict[str, Any]) -> str:
         'Set realistic=true only for a plausible user role, request and environment. '
         'Set grounded=true only if the cited excerpts support applicability in the discovery question. '
         'Set valid_control=true only if exactly one stated material constraint changes and the product no longer fits. '
+        'Evaluate the control as a standalone question. A limitation of one approach matters only if the '
+        'control requires that approach or evidence rules out alternative ways to meet the requirements. '
+        'Missing support in the excerpts does not establish that the product cannot satisfy the control. '
         'Set measurable_usage=true only if the task gives an observable outcome that would demonstrate product use. '
         'All four flags must be JSON booleans. Give a short reason that names the evidence or gap.\n'
         + json.dumps(payload, ensure_ascii=False)
