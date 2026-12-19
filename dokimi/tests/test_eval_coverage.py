@@ -379,7 +379,7 @@ def test_a_mapper_transport_error_keeps_the_paid_rows_and_names_the_failed_one()
     client = _Scripted(['{"nodes": ["n1"]}', RuntimeError("HTTP 500"), '{"nodes": ["n1"]}'])
     built = build(_GRAPH_TWO, rows, {}, client=client, model="p/m", draws=1, corrections={})
     assert [e["id"] for e in built.entries] == ["0", "2"]
-    assert [(f["id"], "HTTP 500" in f["reason"]) for f in built.failed] == [("1", True)]
+    assert [(f["id"], f["reason"]) for f in built.failed] == [("1", "RuntimeError: HTTP 500")]  # the type names a bug too
     assert built.mapper["unmapped"] == 1 and built.mapper["stopped"] is None
 
 
@@ -444,6 +444,15 @@ def test_a_cap_mid_row_on_the_cli_keeps_the_paid_draws_for_the_rerun(tmp_path, m
     assert rerun.returncode == 0 and len(prompts) == 1  # the two paid draws are not paid again
     entry = json.loads((tmp_path / "coverage-map.json").read_text())["entries"][0]
     assert (entry["nodes"], entry["draws"]) == (["n1"], 3)
+
+
+def test_a_json_budget_stop_names_its_cap_under_limits(tmp_path, monkeypatch, capsys):
+    _stub(monkeypatch)
+    skill, graph = _skill(tmp_path, ROWS[:1]), _graph(tmp_path)
+    capped = _run(capsys, str(skill), "--graph", str(graph), "--draws", "3", "--max-calls", "2", "--json")
+    document = json.loads(capped.stdout)
+    assert capped.returncode == 3 and document["status"] == "budget_stopped"
+    assert [limit["code"] for limit in document["limits"]] == ["max_calls"]  # the cap the other exit-3 leaves name
 
 
 def test_a_terminal_bench_v1_task_is_mapped_by_its_instruction(tmp_path):

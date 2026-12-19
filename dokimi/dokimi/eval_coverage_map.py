@@ -157,7 +157,7 @@ class _Run:
             self.stopped = exc.reason
             return self.park(row, prev, sets)
         except Exception as exc:  # noqa: BLE001 - any mapper failure (transports raise many types): the others still count
-            self.failed.append({"source": row.source, "id": row.id, "reason": str(exc) or type(exc).__name__})
+            self.failed.append({"source": row.source, "id": row.id, "reason": f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__})
             return self.park(row, prev, sets)
         entry, unknown = _mapping(row, self.gd, self.model, self.draws, sets, self.order)
         self.current.append(_sorted_entry(entry, self.order))
@@ -197,7 +197,7 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict
             run.reused += 1
         else:
             if prev is not None and prev.get("confirmed_by") == "user":
-                run.stale += 1  # the eval or the graph moved under a person's correction: it is re-mapped, and reported
+                run.stale += 1  # the eval or the graph moved under a person's correction: counted as stale, even when a cap parks the row
             run.map_row(client, graph, row, prev, (pending or {}).get(key))
     current = run.current
     removed = len(set(previous) - {(r.source, r.id) for r in rows})

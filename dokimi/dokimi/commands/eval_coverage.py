@@ -261,7 +261,8 @@ def cmd_eval_coverage(args: argparse.Namespace) -> None:
     if args.json:
         status = "budget_stopped" if stopped else ("partial" if failed else "complete")
         verdict = None if partial else ("fail" if below else "pass")
-        emit_leaf("eval coverage", report, status=status, verdict=verdict, reason=reason,
+        limits = [{"code": "max_calls" if stopped == "call_cap" else "max_usd", "text": stop_message}] if stopped else []
+        emit_leaf("eval coverage", report, status=status, verdict=verdict, reason=reason, limits=limits,
                   cost=cost_block(client, args.max_usd))
     if reason:
         print(f"Error: {reason}", file=sys.stderr)
