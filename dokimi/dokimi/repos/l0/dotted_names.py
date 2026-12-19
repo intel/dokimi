@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import ast
 import itertools
 import posixpath
 import re
@@ -15,7 +16,7 @@ from typing import TYPE_CHECKING
 from . import braces
 from .dependencies import PYPROJECT, declared, normalize
 from .identifier_claims import call_head, identifier_verdict
-from .own_files import corpus_words, is_own_file, lexical
+from .own_files import corpus_words, is_own_file, is_scan_report, lexical
 
 if TYPE_CHECKING:
     from .core import Scan
@@ -25,7 +26,7 @@ DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")  # core.DOC_SUFFIXES, which core
 FILE_EXTENSIONS = frozenset({"cfg", "conf", "env", "ini", "json", "lock", "log", "md", "py", "rst", "service", "sh", "toml", "txt", "xml", "yaml", "yml"})  # `gunicorn.conf` is a file of the repository, not a name in the package
 _BRACE_BLANKS = re.compile(r"[ \t]*([{,}])[ \t]*")  # Markdown writes `{a, b}`, `{ a, b }` and `{a ,b}` as often as `{a,b}`; a blank outside a brace makes no Python name either way
 _STAR_IMPORT = re.compile(r"^[ \t]*from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]+\*", re.MULTILINE)
-_MODULE_GETATTR = re.compile(r"^[ \t]*def[ \t]+__getattr__\b", re.MULTILINE)
+_MODULE_GETATTR = re.compile(r"^(?:async[ \t]+)?def[ \t]+__getattr__\b", re.MULTILINE)  # a file `ast` cannot read (Cython): the definition at the left margin
 
 def head_base(is_file: Callable[[str], bool], file: str, first: str) -> str | None:
     """Where the first segment of a dotted name in ``file`` is read: ``""`` at the root (``<first>/__init__.py`` or ``<first>.py``), else ``None`` or the nearest directory of ``file`` or above it that is inside a package (``<base>/__init__.py``) and holds ``first`` as a subpackage or a module (#2088)."""
@@ -194,7 +195,7 @@ def _bears_out(scan: Scan, head: str, rest: list[str]) -> bool:
 
 def _spelled(scan: Scan, name: str) -> bool:
     """Whether a non-doc file of the tree holds ``name``."""
-    return any(_code(scan, f) and name in scan.text(f) for f in scan.files)
+    return any(_code(scan, f) and name in (text := scan.text(f)) and not is_scan_report(text) for f in scan.files)
 
 
 def _scope(scan: Scan, where: str, pkg: str | None) -> tuple[bool, list[str]]:
@@ -218,8 +219,31 @@ def _open(scan: Scan, pkg: str | None, files: list[str]) -> bool:
     """Whether a file of ``files`` has a module ``__getattr__`` or an ``import *`` from a module that is not a file of the package ``pkg`` (none is, for a module)."""
     for f in files:
         text = scan.text(f)
-        if _MODULE_GETATTR.search(text) or any(not _held(scan, pkg, f, dots, mod) for dots, mod in _STAR_IMPORT.findall(text)):
+        if _module_getattr(scan, f, text) or any(not _held(scan, pkg, f, dots, mod) for dots, mod in _STAR_IMPORT.findall(text)):
             return True
+    return False
+
+
+def _module_getattr(scan: Scan, path: str, text: str) -> bool:
+    """Whether the module ``path`` defines ``__getattr__`` in its own scope (at the top level or under an ``if`` or ``try``), not in a class or a function: a method hook gives no attribute of the module; read once per scan."""
+    cache: dict[str, bool] = scan.cached("module_getattr", dict)
+    if path not in cache:
+        cache[path] = _defines_getattr(text)
+    return cache[path]
+
+
+def _defines_getattr(text: str) -> bool:
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return _MODULE_GETATTR.search(text) is not None
+    todo: list[ast.AST] = list(tree.body)
+    while todo:
+        node = todo.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "__getattr__":
+            return True
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            todo.extend(c for c in ast.iter_child_nodes(node) if isinstance(c, (ast.stmt, ast.excepthandler, ast.match_case)))
     return False
 
 

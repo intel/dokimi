@@ -547,6 +547,44 @@ def test_a_scope_that_can_have_attributes_defined_elsewhere_keeps_the_tree_wide_
     assert (code, [(c["claim"], c["status"]) for c in claims]) == (0, [(span, "ok")])
 
 
+@pytest.mark.parametrize("module", [
+    "class Proxy:\n    def __getattr__(self, name):\n        raise AttributeError(name)\n",
+    "def make():\n    def __getattr__(name):\n        return name\n",
+    "class Proxy:\n    if True:\n        def __getattr__(self, name):\n            raise AttributeError(name)\n",
+], ids=["method", "nested-function", "method-under-if"])
+def test_a_getattr_of_a_class_or_a_function_gives_the_module_no_attribute(tmp_path, capsys, module):
+    """An instance's `__getattr__` provides no attribute of the module, so the scoped check stands."""
+    files = {**VENDORED, "pkg/__init__.py": "", "pkg/core.py": module}
+    code, claims = _scan(tmp_path, capsys, files, "- `pkg.core.Widget` is the class.\n", "--fail-on", "fail")
+    assert (code, _why(claims)) == (1, [("pkg.core.Widget", "fail", f"`Widget` {NOT_FOUND} of pkg/core.py; it is in vendor/old_widget.py")])
+
+
+@pytest.mark.parametrize("module", [
+    "if True:\n    def __getattr__(name):\n        return name\n",
+    "try:\n    pass\nexcept ImportError:\n    async def __getattr__(name):\n        return name\n",
+    "def __getattr__(name):  # a hook\n    return name\n",
+    "cdef int x\ndef __getattr__(name):\n    return name\n",
+], ids=["under-if", "under-except", "top-level", "cython"])
+def test_a_module_getattr_in_the_module_scope_leaves_the_scope_open(tmp_path, capsys, module):
+    files = {**VENDORED, "pkg/__init__.py": "", "pkg/core.py": module}
+    code, claims = _scan(tmp_path, capsys, files, "- `pkg.core.Widget` is the class.\n", "--fail-on", "fail")
+    assert (code, [(c["claim"], c["status"]) for c in claims]) == (0, [("pkg.core.Widget", "ok")])
+
+
+def test_a_scan_report_that_alone_spells_the_corrected_name_does_not_corroborate_a_typo(tmp_path, capsys):
+    """A `repo_readiness` report outside `.dokimi/` is no evidence of a name, as it is none of an identifier."""
+    report = '{"schema_version": "repo_readiness.v1", "claims": [{"claim": "numpy.fft"}]}\n'
+    files = {**NUMPY, "baseline/readiness.json": report, ".dokimi/scan.toml": 'identifiers = "fail"\n'}
+    code, claims = _scan(tmp_path, capsys, files, "- `numpyy.fft` is called.\n", "--fail-on", "fail")
+    assert (code, claims) == (0, [])
+
+
+def test_a_data_file_that_spells_the_corrected_name_still_corroborates_a_typo(tmp_path, capsys):
+    files = {**NUMPY, "data.json": '{"use": "numpy.fft"}\n', ".dokimi/scan.toml": 'identifiers = "fail"\n'}
+    code, claims = _scan(tmp_path, capsys, files, "- `numpyy.fft` is called.\n", "--fail-on", "fail")
+    assert (code, [(c["claim"], c["status"]) for c in claims]) == (1, [("numpyy.fft", "fail")])
+
+
 @pytest.mark.parametrize(("files", "star"), [
     ({"pkg/__init__.py": "from ._impl import *\n", "pkg/_impl.py": WIDGET}, "relative"),
     ({"pkg/__init__.py": "from pkg._impl import *\n", "pkg/_impl.py": WIDGET}, "absolute"),
