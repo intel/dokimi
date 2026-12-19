@@ -1,0 +1,48 @@
+{
+ "skill": {
+  "name": "xpu-system-setup"
+ },
+ "issues": [
+  {
+   "id": "RA2",
+   "finding": "systemctl enable",
+   "location": {
+    "file": "scripts/setup_xpu_system.sh",
+    "start_line": 738
+   }
+  },
+  {
+   "id": "RA2",
+   "finding": "systemctl enable",
+   "location": {
+    "file": "scripts/setup_xpu_system.sh",
+    "start_line": 749
+   }
+  }
+ ],
+ "suppressed": [
+  {
+   "id": "PE2",
+   "finding": "sudo ",
+   "location": {
+    "file": "SKILL.md",
+    "start_line": 261
+   },
+   "suppressed": true,
+   "suppression_reason": "POLICY: elevation is the subject of these skills - driver install, perf_event_paranoid, cgroup limits - and each documents that it needs sudo"
+  },
+  {
+   "id": "PE2",
+   "finding": "sudo ",
+   "location": {
+    "file": "scripts/check_battlemage_prerequisites.sh",
+    "start_line": 129
+   },
+   "suppressed": true,
+   "suppression_reason": "POLICY: elevation is the subject of these skills - driver install, perf_event_paranoid, cgroup limits - and each documents that it needs sudo"
+  }
+ ],
+ "metadata": {
+  "skillspector_version": "2.11.2"
+ }
+}

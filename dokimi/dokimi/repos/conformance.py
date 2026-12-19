@@ -24,7 +24,7 @@ from typing import Any, Callable, Collection, Mapping, Sequence
 
 import yaml
 
-from dokimi import process
+from dokimi import markdown_cell, process
 from dokimi.artifacts import load_artifact, save_artifact, schema_errors
 from dokimi.repos.reach import PROSE_LIMIT
 from dokimi.digest_entries import listed_entries
@@ -361,7 +361,7 @@ def write_matrix(matrix: Mapping[str, Any], path: Path) -> None:
 
 def _table_text(text: str) -> str:
     """One table cell: a stderr reason can run over several lines, and a pipe would end the cell early."""
-    return " ".join(text.split()).replace("|", "\\|")
+    return markdown_cell.cell(" ".join(text.split()))
 
 
 def _cell_text(cell: Mapping[str, Any] | None) -> str:

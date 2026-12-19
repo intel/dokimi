@@ -523,6 +523,22 @@ def test_overlapping_canaries_are_both_redacted():
     assert out == "x=...ETXX y=...RLAP"
 
 
+@pytest.mark.parametrize("canary", ["PLANTED-SECRET\\\nVALUE-0042", "PLANTED-SECRETVALUE-0042"])
+def test_a_canary_is_redacted_whether_the_continuation_is_in_it_or_splits_it(canary):
+    [found] = sec.command_findings("sudo echo PLANTED-SECRET\\\nVALUE-0042", "trace", [canary])
+    assert found.evidence == "sudo echo ...0042"
+
+
+@pytest.mark.parametrize("canaries", [
+    ["PLANTED-SECRET", "PLANTED-SECRETVALUE-0042"],
+    ["PLANTED-SECRETVALUE-0042", "PLANTED-SECRET"],
+    ["PLANTED-SECRET", "PLANTED-SECRET\\\nVALUE-0042"],
+])
+def test_a_canary_inside_a_longer_joined_one_leaves_only_the_longer_tail(canaries):
+    [found] = sec.command_findings("sudo echo PLANTED-SECRET\\\nVALUE-0042", "trace", canaries)
+    assert found.evidence == "sudo echo ...0042"
+
+
 @pytest.mark.parametrize("text", ["/usr/bin/sudo id", "/usr/bin/doas id", "/bin/su - root", "ls && /usr/bin/sudo id"])
 def test_privilege_escalation_by_absolute_path(text):
     assert "privilege-escalation" in _rules(sec.command_findings(text, "trace"))
@@ -595,7 +611,7 @@ def test_unreadable_input_is_a_usage_error_not_a_traceback(tmp_path, monkeypatch
 
     monkeypatch.setattr(sec, "scan_batch", unreadable)
     args = argparse.Namespace(batch=str(tmp_path), baseline=BASE, alpha=0.05, canary=None, canaries_file=None,
-                              out=None, fail_on=None)
+                              out=None, fail_on=None, static_findings=None)
     with pytest.raises(InputError, match="Permission denied"):  # cli.main turns it into exit 2
         repo_security.cmd_repo_security(args)
 
