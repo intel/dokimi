@@ -186,3 +186,25 @@ def test_cli_reports_mirrors_within_the_catalog(tmp_path: Path):
     assert payload["duplicate_groups"] == [
         {"representative": "port", "copies": [{"label": "plugin/port", "kind": "exact"}]},
     ]
+
+
+@pytest.mark.parametrize(
+    "skill",
+    [
+        b"---\nname: broken\ndescription: [missing closer\n---\n",
+        b"---\nname: broken\ndescription: []\n---\n",
+        b"---\nname: broken\ndescription: \xff\n---\n",
+    ],
+    ids=["yaml", "description-type", "utf8"],
+)
+def test_cli_reports_invalid_catalog_skill_as_bad_input(tmp_path: Path, monkeypatch, capsys, skill):
+    from dokimi.cli import main
+
+    (tmp_path / "SKILL.md").write_bytes(skill)
+    monkeypatch.setattr("sys.argv", ["dokimi", "catalog", "similar", str(tmp_path)])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 2  # docs/quickstart.md, Exit codes
+    stderr = capsys.readouterr().err
+    assert "cannot read the catalog" in stderr
+    assert "Traceback" not in stderr
