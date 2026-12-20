@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.repos.l0 import core, dotted_names
+from dokimi.repos.l0 import doc_files, dotted_names
 from dokimi.repos.l0.config import NOT_FOUND, apply_config, parse_config
 from dokimi.repos.l0.core import Scan
 from dokimi.repos.source import WorkTree
@@ -439,7 +439,7 @@ def test_a_package_reached_through_a_link_keeps_the_check_of_the_last_segment(tm
 
 
 def test_the_doc_suffixes_are_the_scans():
-    assert dotted_names.DOC_SUFFIXES == core.DOC_SUFFIXES
+    assert dotted_names.DOC_SUFFIXES == doc_files.DOC_SUFFIXES
 
 
 TYPO_TREE = {**NUMPY, "pkg/__init__.py": "", "pkg/core.py": "def run():\n    pass\n", "tool.py": "def run():\n    pass\n", "use.py": "import numpy.fft\n", "jsons.py": "", "tools/run.py": "", "build.sh": ""}
