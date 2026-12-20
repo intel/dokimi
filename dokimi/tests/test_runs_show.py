@@ -68,6 +68,7 @@ CONTENTS = {
     "leak.v1": {"violations": 1, "items": 2},
     "eval_coverage.v1": {"gaps": 1, "evals": 2, "problems": 0},
     "catalog_eval.v1": {"skills": 1, "problems": 0},
+    "catalog_similar.v1": {"duplicate_groups": 1, "clusters": 1, "edges": 1},
     "need_graph.v1": {"nodes": 3, "edges": 1},
     "task_inspect.v1": {"items": 4},
     "delivery.v1": {"required": 2, "observations": 2},

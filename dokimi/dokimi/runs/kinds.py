@@ -111,6 +111,7 @@ FIELDS: dict[str, KindFields] = {
     "skill_coverage": KindFields(subject=("skill.name",), model=("model.model",),
                                  counts=("requirements", "candidate_checks")),
     "catalog_eval": KindFields(subject=("root",), counts=("skills", "problems")),
+    "catalog_similar": KindFields(counts=("duplicate_groups", "clusters", "edges")),
     "reach_matrix": KindFields(time=("generated_at",), counts=("runs", "cells")),
     "repo_hits_judged": KindFields(subject=("task",), model=("judge.model",), counts=("pairs",)),
     "security_report": KindFields(subject=("batch",), model=("arms[].model",), counts=("arms", "cells")),
