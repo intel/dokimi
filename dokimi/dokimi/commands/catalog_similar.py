@@ -56,7 +56,7 @@ def _write_outputs(out: Path, payload: dict, markdown: str) -> None:
 
 
 def cmd_catalog_similar(args: argparse.Namespace) -> None:
-    from dokimi.commands._output import check_artifact_output, check_output_dir, exit_on_unwritable
+    from dokimi.commands._output import check_artifact_output, check_output_dir, exit_on_unwritable, protect_inputs
     from dokimi.external import similar, similar_render
 
     root = Path(args.root)
@@ -69,6 +69,8 @@ def cmd_catalog_similar(args: argparse.Namespace) -> None:
     if not units:
         print(f"no skills under {root}", file=sys.stderr)
         raise SystemExit(EXIT_FAILURE)
+    if out is not None:
+        protect_inputs(out / SIMILAR_JSON, (root / unit.label / "SKILL.md" for unit in units), "catalog skill")
     result = similar.similar(units, top_k=args.top_k, same_domain=args.same_domain)
     payload = similar_render.to_dict(result)
     markdown = similar_render.to_markdown(result)

@@ -302,3 +302,22 @@ def test_neighbour_search_and_trigger_frequencies_use_only_representatives():
     assert result.clusters[0].representatives == (edge.a, edge.b)
     assert result.clusters[0].members == tuple(range(len(copies) + 2))
     assert result.clusters[0].top_terms == baseline.clusters[0].top_terms
+
+
+def test_cli_refuses_a_json_sidecar_linked_to_a_catalog_skill(tmp_path: Path, monkeypatch, capsys):
+    from dokimi.cli import main
+
+    root = tmp_path / "catalog"
+    _write_skill(root, "port", PORT_BODY)
+    source = root / "SKILL.md"
+    original = source.read_bytes()
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "similar.json").hardlink_to(source)
+    monkeypatch.setattr("sys.argv", ["dokimi", "catalog", "similar", str(root), "--out", str(out)])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 2
+    assert "would overwrite or remove catalog skill input" in capsys.readouterr().err
+    assert source.read_bytes() == original
+    assert not (out / "similar.md").exists()
