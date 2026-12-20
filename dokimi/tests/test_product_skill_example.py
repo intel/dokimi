@@ -88,6 +88,9 @@ def test_downloaded_example_runs_offline(tmp_path, fake_llm, capsys, monkeypatch
     assert preview[:2] == ["python", "../dokimi-source/dokimi/scripts/run_skill_pilot.py"]
     assert (GUIDE.parents[3] / preview[1].removeprefix("../dokimi-source/")).is_file()
     assert "--execute" not in preview
+    output = Path(preview[preview.index("--out-dir") + 1])
+    assert output == Path("results/pilot")
+    assert f"`{(output / 'pilot.md').as_posix()}`" in checks
     if existing_draft:
         preview[preview.index("--skill") + 1] = replacement
     monkeypatch.chdir(workspace)
@@ -97,4 +100,25 @@ def test_downloaded_example_runs_offline(tmp_path, fake_llm, capsys, monkeypatch
     assert "Reference judge requests: 24" in plan
     assert "Plan only" in plan
     assert not (workspace / "results").exists()
+    assert not fake_llm.requests
+
+    with pytest.raises(SystemExit) as missing_cap:
+        plan_pilot([*preview[2:], "--execute"])
+    assert missing_cap.value.code == 2
+    assert "--execute requires --max-usd" in capsys.readouterr().err
+    assert not (workspace / "results").exists()
+    assert not fake_llm.requests
+
+    assert plan_pilot([*preview[2:], "--execute", "--max-usd", "0.00000001"]) == 2
+    assert "preflight estimate is unknown or exceeds --max-usd" in capsys.readouterr().err
+    assert not (workspace / "results").exists()
+    assert not fake_llm.requests
+
+    output.mkdir(parents=True)
+    report = output / "pilot.md"
+    report.write_text("prior evidence", encoding="utf-8")
+    assert plan_pilot([*preview[2:], "--execute", "--max-usd", "1.00"]) == 2
+    assert "Choose a fresh directory for each run" in capsys.readouterr().err
+    assert list(output.iterdir()) == [report]
+    assert report.read_text(encoding="utf-8") == "prior evidence"
     assert not fake_llm.requests
