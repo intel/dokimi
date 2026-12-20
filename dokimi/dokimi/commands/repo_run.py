@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from dokimi.repos.manifest import RepoManifest
 
 from dokimi.atomic_write import write_text_atomic
@@ -78,7 +80,8 @@ def _refuse_escape(path: str) -> None:
 
 def _read_inputs(args: argparse.Namespace, source):
     """The source tree, its manifest and the ``--suite`` file: the reads that need no output directory.
-    Both commands do them before they create one, so a refusal of ``--manifest`` or ``--suite`` leaves nothing."""
+    Both commands do them before they create one, so a refusal of ``--manifest`` or ``--suite``, or of a manifest
+    that is not runnable or declares no ``image``, leaves nothing."""
     from ._shared import cache_dir_from_args
     from .repo import manifest_for_tree, open_listed
 
@@ -89,6 +92,12 @@ def _read_inputs(args: argparse.Namespace, source):
         from dokimi.repos.suite import load_suite
 
         suite = load_suite(tree, args.suite, args.allow_floating_suite_revs)
+    from dokimi.repos.manifest import require_runnable
+
+    _check_task_json_links(tree, manifest)  # refuse task paths that leave the source repository
+    require_runnable(manifest)
+    if manifest.image is None:
+        raise ValueError(f"{manifest.path} declares no `image`; entry points and agents run in it")
     return tree, manifest, suite
 
 
@@ -111,15 +120,10 @@ def _context(args: argparse.Namespace, out: Path, source, pin: bool = False, inp
     from dokimi.repos.source import default_cache_dir
     from dokimi.repos.workspace import export_build_context, export_eval_dir, source_git_dir
 
-    from dokimi.repos.manifest import require_runnable
-
     from ._shared import cache_dir_from_args
 
     tree, manifest, suite_file = inputs or _read_inputs(args, source)
-    _check_task_json_links(tree, manifest)  # refuse task paths that leave the source repository
-    require_runnable(manifest)
-    if manifest.image is None:
-        raise ValueError(f"{manifest.path} declares no `image`; entry points and agents run in it")
+    assert manifest.image is not None  # nosec B101 - _read_inputs refused a manifest without one
     _check_cache_paths(args, manifest)  # before the export and the image build (#826)
     git_dir = source_git_dir(source, tree, cache_dir_from_args(args))
     content = out / "_eval" / "content"
@@ -274,6 +278,27 @@ def cmd_eval_check(args: argparse.Namespace) -> None:
     return cmd_repo_tasks_check(args)
 
 
+@contextlib.contextmanager
+def _removed_on_failure(out: Path) -> Iterator[None]:
+    """Leave ``out`` as it was when the body fails: remove ``out`` if this run created it, else only the ``_eval`` and
+    ``check`` entries it created. Nothing reads them after a failure, and a verdict (a task that is BROKEN) is no failure."""
+    created = not out.exists()
+    try:
+        before = set(os.listdir(out)) if not created else set()
+    except OSError:  # cannot tell what was there: remove nothing
+        before = {"_eval", "check"}
+    try:
+        yield
+    except BaseException:
+        if created:
+            shutil.rmtree(out, ignore_errors=True)
+        else:
+            for name in ("_eval", "check"):
+                if name not in before:
+                    shutil.rmtree(out / name, ignore_errors=True)
+        raise
+
+
 def cmd_repo_tasks_check(args: argparse.Namespace) -> None:
     """Self-check (no LLM): null fails the gate, oracle passes it, the agent cannot see the tasks."""
     from dokimi.repos.arms import check_arms
@@ -286,22 +311,23 @@ def cmd_repo_tasks_check(args: argparse.Namespace) -> None:
     source = parse_source(args)
     refuse_typed(source, args)  # before the manifest, the image build and the tasks
     _check_cache_flags(args)  # before the source is opened
-    try:
-        ctx, _ = _context(args, out, source)  # reads the manifest and the suite before it creates `out`
-        tasks = load_tasks(ctx.content_dir, ctx.manifest, args.task)
-        arms = [a for spec in args.arm or () for a in spec.split(",") if a]
-        check_arms([parse_arm(a) for a in arms], ctx.content_dir, tasks, ctx.git_dir, ctx.manifest.guidance_globs,
-                   ctx.manifest.id, ctx.base_dirs())  # skill paths exist, catalogs hold each expected_skill
-        if arms:
-            print(f"{len(arms)} arm(s) ok: {', '.join(arms)}", file=sys.stderr)
-        print(f"{len(tasks)} task(s), image {ctx.image}{' (warm: with network)' if args.warm else ''}",
-              file=sys.stderr)
-        results = run_check(ctx, tasks, out / "check", warm=args.warm, jobs=args.jobs, log=_progress)
-    except InputError:  # a ValueError: a bad cache path is a usage error (2), not a failed run (1) (#826)
-        raise
-    except run_errors() as exc:
-        print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(EXIT_FAILURE)
+    with _removed_on_failure(out):  # a refusal or a failed docker step leaves no work directory (#2056)
+        try:
+            ctx, _ = _context(args, out, source)  # reads the manifest and the suite before it creates `out`
+            tasks = load_tasks(ctx.content_dir, ctx.manifest, args.task)
+            arms = [a for spec in args.arm or () for a in spec.split(",") if a]
+            check_arms([parse_arm(a) for a in arms], ctx.content_dir, tasks, ctx.git_dir, ctx.manifest.guidance_globs,
+                       ctx.manifest.id, ctx.base_dirs())  # skill paths exist, catalogs hold each expected_skill
+            if arms:
+                print(f"{len(arms)} arm(s) ok: {', '.join(arms)}", file=sys.stderr)
+            print(f"{len(tasks)} task(s), image {ctx.image}{' (warm: with network)' if args.warm else ''}",
+                  file=sys.stderr)
+            results = run_check(ctx, tasks, out / "check", warm=args.warm, jobs=args.jobs, log=_progress)
+        except InputError:  # a ValueError: a bad cache path is a usage error (2), not a failed run (1) (#826)
+            raise
+        except run_errors() as exc:
+            print(f"✗ {exc}", file=sys.stderr)
+            sys.exit(EXIT_FAILURE)
     bad = [r for r in results if r["verdict"] != "ok"]
     print(f"{len(results) - len(bad)}/{len(results)} ok; wrote {out / 'check' / 'check.json'}")
     unavailable = [r["task"] for r in bad if r.get("unsupported_by") == "suite"]
