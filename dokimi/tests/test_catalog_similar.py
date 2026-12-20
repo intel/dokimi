@@ -236,3 +236,20 @@ def test_cli_same_domain_uses_the_first_path_segment(tmp_path: Path):
     cmd_catalog_similar(Namespace(root=str(root), top_k=10, same_domain=True, out=str(out)))
     payload = json.loads((out / "similar.json").read_text(encoding="utf-8"))
     assert [(edge["a"], edge["b"]) for edge in payload["edges"]] == [("x", "x/child")]
+
+
+@pytest.mark.parametrize("sidecar", ["similar.json", "similar.md"])
+def test_cli_reports_conflicting_output_path_as_bad_input(tmp_path: Path, monkeypatch, capsys, sidecar):
+    from dokimi.cli import main
+
+    root = tmp_path / "catalog"
+    _write_skill(root, "port", PORT_BODY)
+    out = tmp_path / "out"
+    (out / sidecar).mkdir(parents=True)
+    monkeypatch.setattr("sys.argv", ["dokimi", "catalog", "similar", str(root), "--out", str(out)])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 2  # docs/quickstart.md, Exit codes
+    stderr = capsys.readouterr().err
+    assert sidecar in stderr and "Traceback" not in stderr
+    assert sorted(p.name for p in out.iterdir()) == [sidecar]

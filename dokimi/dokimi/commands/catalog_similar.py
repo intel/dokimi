@@ -56,12 +56,15 @@ def _write_outputs(out: Path, payload: dict, markdown: str) -> None:
 
 
 def cmd_catalog_similar(args: argparse.Namespace) -> None:
-    from dokimi.commands._output import check_output_dir
+    from dokimi.commands._output import check_artifact_output, check_output_dir, exit_on_unwritable
     from dokimi.external import similar, similar_render
 
     root = Path(args.root)
-    if args.out is not None:
-        check_output_dir(args.out, "--out")
+    out = Path(args.out) if args.out is not None else None
+    if out is not None:
+        check_output_dir(out, "--out")
+        check_artifact_output(str(out / SIMILAR_JSON), label="--out", keep_parents=False, atomic_only=True)
+        check_artifact_output(str(out / SIMILAR_MD), label="--out", keep_parents=False, atomic_only=True)
     units = _load_units(root)
     if not units:
         print(f"no skills under {root}", file=sys.stderr)
@@ -69,11 +72,12 @@ def cmd_catalog_similar(args: argparse.Namespace) -> None:
     result = similar.similar(units, top_k=args.top_k, same_domain=args.same_domain)
     payload = similar_render.to_dict(result)
     markdown = similar_render.to_markdown(result)
-    if args.out is not None:
-        _write_outputs(Path(args.out), payload, markdown)
+    if out is not None:
+        with exit_on_unwritable(out):
+            _write_outputs(out, payload, markdown)
     print(markdown, end="")
-    if args.out is not None:
-        print(f"wrote {Path(args.out) / SIMILAR_JSON} and {Path(args.out) / SIMILAR_MD}")
+    if out is not None:
+        print(f"wrote {out / SIMILAR_JSON} and {out / SIMILAR_MD}")
 
 
 def register(catalog_sub, positive_int) -> None:
