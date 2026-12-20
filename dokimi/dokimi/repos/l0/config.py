@@ -40,7 +40,9 @@ from typing import Any
 
 from ..source import SourceError
 from ..static import status_class
+from . import dotted_names
 from .core import is_doc
+from .identifier_claims import first_wildcard_match
 
 CONFIG_PATHS = (".github/dokimi/scan.toml", ".dokimi/scan.toml")  # the lookup order of the repository config (#318)
 CONFIG_PATH = CONFIG_PATHS[1]
@@ -195,9 +197,21 @@ def load_config(tree: Any) -> ScanConfig:
 
 
 def _in_package(claim: dict[str, Any], is_file: Callable[[str], bool]) -> bool:
-    """Whether ``claim`` is a dotted name that starts at a package of the tree: no bare name; one on a root module (``app.log``) is."""
+    """Whether ``claim`` is a dotted name that starts at a package of the tree, at the root or inside one at the base its guidance file reads it at (#2088): no bare name; one on a root module (``app.log``) is.
+
+    A ``{a,b}`` brace is judged by the alternative the verdict names, else by any alternative.
+    """
     name = str(claim.get("claim"))
-    return "." in name and is_file(name.split(".")[0] + "/__init__.py")
+    alts = dotted_names.alternatives(name) or [name]
+    why = str(claim.get("why"))
+    failing = [a for a in alts if why.startswith(f"{a}: ")] or alts
+    return any(_starts_in_package(a, str(claim.get("file", "")), is_file) for a in failing)
+
+
+def _starts_in_package(name: str, file: str, is_file: Callable[[str], bool]) -> bool:
+    first = name.split(".")[0]
+    base = dotted_names.head_base(is_file, file, first)
+    return "." in name and base is not None and (base != "" or is_file(first + "/__init__.py"))
 
 
 def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterable[str] = (),
@@ -276,8 +290,12 @@ def _settle_name(claim: dict[str, Any], status: str, stems: dict[str, str]) -> b
     if claim.get("kind") != "identifier" or status.startswith("ok") or "." in str(claim.get("claim")):
         # a dotted name is no bare name: a file stem or a builtin does not settle `pkg.gone.name`
         return False  # mutation-ok[return-none]: the one caller only tests the result for truth, so None reads as False
-    if stem := stems.get(str(claim.get("claim"))):
-        claim["status"], claim["why"] = "ok_stem", f"`{claim['claim']}` names {stem} (no extension)"
+    name = str(claim.get("claim"))
+    if stem := stems.get(name):
+        claim["status"], claim["why"] = "ok_stem", f"`{name}` names {stem} (no extension)"
+        return True
+    if "*" in name and (found := first_wildcard_match(name, stems.keys())):
+        claim["status"], claim["why"] = "ok_stem", f"`{name}` matches {stems[found]} (no extension)"
         return True
     if _is_builtin(claim.get("claim")):
         claim["status"], claim["why"] = "ok_builtin", f"`{claim['claim']}` is a Python builtin"

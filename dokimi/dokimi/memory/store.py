@@ -4,8 +4,7 @@
 """Read a Claude Code auto-memory directory into entries: the index, topic files, the archive.
 
 Layout (https://code.claude.com/docs/en/memory): ``MEMORY.md`` is the index, every other
-``*.md`` is a topic file with optional YAML frontmatter (``name``, ``description``, ``type``,
-``modified``). Files under ``archive/`` are kept but not linked from the index.
+``*.md`` is a topic file with optional YAML frontmatter. Files under ``archive/`` are kept outside the index.
 """
 
 from __future__ import annotations
@@ -16,7 +15,6 @@ from bisect import bisect_right
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import cached_property
-from html import unescape
 from pathlib import Path
 from typing import Protocol
 from urllib.parse import unquote
@@ -29,11 +27,13 @@ from dokimi.memory.blocks import (
     FENCE as _FENCE,
     close_ahead,
     closes_fence,
+    decode_link_destination as decode_link_destination,
     fence_opener,
     indented_code,
     resume_comment,
     span_closes_ahead,
     span_end,
+    wikilink_targets,
 )
 from dokimi.memory.snapshots import INDEX_NAME as INDEX_NAME
 from dokimi.memory.snapshots import repository_without_index
@@ -49,9 +49,6 @@ _MD_REF_DEF = re.compile(  # a definition: label, destination, then nothing or a
 _MD_LABEL = re.compile(r"\[([^\[\]\n]+)\]")
 _LABEL_ACROSS_LINES = re.compile(r"\[([^\[\]]+)\]")  # used on two joined lines: a label may wrap a line break
 _EMPTY_LINK = re.compile(r"\]\(\s*(?:<>\s*)?\)")  # [t]() is an inline link with an empty destination
-_ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")  # a reference ends in a semicolon
-_MD_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
-_WIKILINK = re.compile(r"\[\[([^\]\n]+)\]\]")
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+:")  # two letters or more, so a drive path like C:\\x is not a scheme
 _BACKTICK_RUN = re.compile(r"(?<!`)`+(?!`)")
 _BLANKS = re.compile(_WS)
@@ -91,9 +88,7 @@ class MemoryEntry:
     @property
     def wikilinks(self) -> list[tuple[int, str]]:
         """``(line, target)`` of every ``[[target]]``, 1-based lines of the whole file."""
-        return [(n, re.split(r"[|#]", m.group(1), maxsplit=1)[0].strip())
-                for n, line in enumerate(self.text.split("\n"), 1)
-                for m in _WIKILINK.finditer(line)]
+        return wikilink_targets(self.text.split("\n"))
 
 
 @dataclass
@@ -114,13 +109,13 @@ class MemoryStore:
         return out
 
     def index_targets(self) -> list[tuple[int, str, bool]]:
-        """``(line, target, checked)`` of every relative link in the index (URLs and anchors left out).
+        """Relative targets in the index, including unused reference definitions."""
+        return self.markdown_targets(self.index.text) if self.index else []
 
-        ``checked`` is False for a definition no link uses: it names its file, but is not rendered as a link.
-        """
-        if self.index is None:
-            return []
-        source = self.index.text.split("\n")
+    @staticmethod
+    def markdown_targets(text: str) -> list[tuple[int, str, bool]]:
+        """Return ``(line, decoded target without fragment, rendered)`` for relative Markdown links."""
+        source = text.split("\n")
         lines, filled = _blank_blocks(source)  # blanked to the same columns, so a label is read from the raw text
         defs = _definitions(lines)
         used = _used_labels(filled, source, defs)
@@ -156,11 +151,6 @@ class MemoryStore:
     def index_links(self) -> list[tuple[int, str]]:
         """``(line, target)`` of every index link that is rendered, i.e. checked: unused definitions are left out."""
         return [(n, target) for n, target, checked in self.index_targets() if checked]
-
-
-def decode_link_destination(raw: str) -> str:
-    """Decode Markdown escapes and entities in a link destination."""
-    return _ENTITY.sub(lambda m: unescape(m.group()), _MD_ESCAPE.sub(r"\1", raw.strip("<>")))
 
 
 def inline_link_destination(line: str, start: int) -> tuple[str, int] | None:
@@ -732,6 +722,11 @@ def _entry(root: Path, path: Path, archived: bool, *, strict: bool = False) -> M
         if strict or path == root / INDEX_NAME:
             raise MemoryStoreError(f"{path}: unreadable: {exc.strerror or exc}") from None
         return MemoryEntry(rel, "", "", None, f"unreadable: {exc.strerror or exc}", archived)
+    return parse_entry(rel, text, archived=archived)
+
+
+def parse_entry(rel: str, text: str, *, archived: bool = False) -> MemoryEntry:
+    """Parse a note's frontmatter from already read text."""
     m = _FRONTMATTER.match(text)
     if not m:
         return MemoryEntry(rel, text, text, None, archived=archived)

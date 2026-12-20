@@ -17,9 +17,13 @@ def register(sub, positive_int) -> None:
     skill_sub = skill_p.add_subparsers(dest="skill_cmd", required=True)
     register_check(skill_sub)
     from dokimi.commands.routing_parser import add_skill_routing, add_skill_sensitivity
+    from dokimi.commands.skill_capture_help import register_capture_help
+    from dokimi.commands.skill_drift import register_drift
     from dokimi.commands.skill_init import register_init
     from dokimi.commands.skill_propose import register_propose
 
+    register_capture_help(skill_sub)
+    register_drift(skill_sub)
     register_init(skill_sub)
     add_skill_routing(skill_sub, positive_int)
     add_skill_sensitivity(skill_sub, positive_int)

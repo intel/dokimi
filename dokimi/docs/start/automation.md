@@ -57,11 +57,20 @@ The specification identifies the `product` and `profile` and can include
 these fields. Relative source paths are relative to the specification.
 
 - `quickstart` names `install` and `run`, each with its source document and
-  one-based `block` number. Dokimi executes both fenced shell blocks as
-  published, in the same shell session on the machine running Dokimi, with
-  a fresh Python environment and home directory. Use only trusted sources.
-  Run specifications that execute remote snippets on a disposable machine
-  or in a container.
+  one-based `block` number. A source is a Markdown document, whose blocks are
+  its fenced code blocks, or a rendered HTML page, whose blocks are its
+  `<pre>` elements in page order (line numbers left out). Dokimi executes
+  both blocks as published, in the same shell session on the machine running
+  Dokimi, with a fresh Python environment and home directory. Use only
+  trusted sources. Run specifications that execute remote snippets on a
+  disposable machine or in a container. A block is a shell block; set
+  `"language": "python"` on a block to run it as a Python file with that
+  environment's `python`. A reStructuredText source (a `.rst` or `.rst.txt`
+  name, or a `.. name::` directive in the text), an AsciiDoc source
+  (`.adoc`, `.asciidoc`), a notebook (`.ipynb`), a Markdown fence with no
+  closing fence and an HTML `<pre>` with no closing tag are recorded as
+  inconclusive and nothing is run: name the rendered HTML page or a Markdown
+  file instead.
   Set `shell` to `sh`, `bash`, `cmd` or `powershell` if the snippets use a
   specific shell. Write `cmd` snippets as commands for the Command Prompt.
   Supply input to commands through redirection within the snippet. Commands
@@ -86,7 +95,9 @@ these fields. Relative source paths are relative to the specification.
   listing. Include PyPI, conda-forge, Docker Hub, Hugging Face, GitHub and
   any other channel the release claims.
 - `pages` lists the top doc pages, with `id`, `source`, expected `title`
-  and `lead` phrases, and the `markdown` source. Set `lead_lines` to
+  and `lead` phrases, and the `markdown` source. Each page row records
+  all three checks, title, lead and Markdown copy, in `checks`, and the
+  row's status is the worst of them. Set `lead_lines` to
   change how many visible Markdown text lines or HTML text blocks are read. The
   default is five. Set `docs_files` to the locations of `llms.txt` and `llms-full.txt`.
 
