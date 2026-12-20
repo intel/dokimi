@@ -187,21 +187,14 @@ def _check_outputs(args: argparse.Namespace, root: Path, rows: list[EvalRow], ma
         refuse_control_output(map_path, tasks, "--map")
         if args.out:
             refuse_control_output(Path(args.out), tasks, "--out")
-        if args.draft_evals:
-            refuse_control_output(Path(args.draft_evals), tasks, "--draft-evals")
     verifier_dirs = {directory for row in rows for directory in row.verifier_dirs}
-    drafts = {Path(args.draft_evals).resolve()} if args.draft_evals else set()
-    if args.draft_evals:
-        _refuse_over(args.draft_evals, "--draft-evals", inputs | {map_path.resolve()}, verifier_dirs)
-    _refuse_over(str(map_path), "--map", inputs | drafts, verifier_dirs)
+    _refuse_over(str(map_path), "--map", inputs, verifier_dirs)
     if args.out:
         rejected_map = map_path.with_name(map_path.name + ".rejected").resolve()
-        _refuse_over(args.out, "--out", inputs | {map_path.resolve(), rejected_map} | drafts, verifier_dirs)
+        _refuse_over(args.out, "--out", inputs | {map_path.resolve(), rejected_map}, verifier_dirs)
     check_artifact_output(str(map_path), label="--map", keep_parents=False)
     if args.out:
         check_artifact_output(args.out, label="--out", keep_parents=False)
-    if args.draft_evals:
-        check_artifact_output(args.draft_evals, label="--draft-evals", keep_parents=False)
 
 
 def _emit_write_error(args: argparse.Namespace, client: LLMClient, exc: Exception, code: str) -> None:
@@ -304,17 +297,6 @@ def _write(payload: dict, args: argparse.Namespace, client: LLMClient, out: str,
         raise
 
 
-def _draft(args: argparse.Namespace, graph, rows, root: Path, report: dict, client) -> dict:
-    """Draft the uncovered core and rare_critical nodes into ``--draft-evals``; the written payload."""
-    from dokimi.eval_drafts import KIND, draft_targets, run_drafts
-    from dokimi.llm import PROVIDER_ALIASES
-
-    provider, model = args.extract_model
-    name = f"{PROVIDER_ALIASES.get(provider, provider)}/{model}"
-    payload = run_drafts(client, graph, draft_targets(report), rows, root=str(root), model=name)
-    return _write(payload, args, client, args.draft_evals, KIND)
-
-
 _LIMIT_CODES = {"call_cap": "max_calls", "spend_cap": "max_usd"}  # the stops a named cap made
 _STOP_REASONS = {"call_cap": "--max-calls cap", "spend_cap": "--max-usd cap",
                  "no_price": "call with no known price", "stopped": "stop signal"}
@@ -330,26 +312,6 @@ def _permanent_message(unmapped: int, stop_error: str | None) -> str:
     return (f"a permanent error stopped the run with {unmapped} eval(s) unmapped ({stop_error or 'provider error'}); "
             "the map keeps the mapped evals and the report is partial; fix the provider error and rerun to map "
             "the unmapped evals")
-
-
-def _draft_stop_message(drafts: dict) -> str | None:
-    from dokimi.novelty.routing_stop import PERMANENT_REASON
-
-    stopped = drafts["stopped"]
-    if not stopped:
-        return None
-    if stopped == PERMANENT_REASON:
-        return (f"a permanent error stopped the drafting ({drafts['stop_error'] or 'provider error'}) with "
-                f"{drafts['not_attempted']} target(s) not attempted; fix the provider error and rerun: a rerun drafts every "
-                f"target again and replaces the drafts file")
-    return (f"the drafting stopped at the {_STOP_REASONS.get(stopped, stopped)} with {drafts['not_attempted']} "
-            "target(s) not attempted; raise the cap and rerun: a rerun drafts every target again and replaces the drafts file")
-
-
-def _draft_failure_message(drafts: dict) -> str | None:
-    if not drafts["failed"]:
-        return None
-    return f"{drafts['failed']} draft call(s) failed; the drafts file keeps the others (see its targets)"
 
 
 def _stop_message(stopped: str | None, unmapped: int, stop_error: str | None) -> str | None:
@@ -384,7 +346,7 @@ def _exit(stops: list, failing: bool, below: list[str]) -> None:
 
     if PERMANENT_REASON in stops:
         sys.exit(EXIT_FAILURE)
-    if below:  # a floor failure on a whole map outranks a draft-stage budget stop
+    if below:  # a floor failure on a whole map
         print("FAIL: " + "; ".join(below), file=sys.stderr)
         sys.exit(EXIT_FAILURE)
     if any(stops):
@@ -393,60 +355,35 @@ def _exit(stops: list, failing: bool, below: list[str]) -> None:
         sys.exit(EXIT_FAILURE)
 
 
-def _maybe_draft(args: argparse.Namespace, graph, rows, root: Path, report: dict, client, partial: bool):
-    """The drafts (or None) and the note for why none were written."""
-    if not args.draft_evals:
-        return None, None
-    if partial:  # drafts check against a whole map: a partial one makes no drafts
-        return None, "drafts not written: the map is partial; rerun to map every eval, then draft"
-    return _draft(args, graph, rows, root, report, client), None
-
-
 def cmd_eval_coverage(args: argparse.Namespace) -> None:
     """Print the report. Exit 1 when a permanent provider error stopped the run (no key, unknown model, auth: the
     provider needs fixing before a rerun), 3 when a budget stop ended the run (a partial report; the rerun maps the
-    rest; the budget-stop code of docs/quickstart.md), 1 when the mapper or a draft call failed on an item (a partial
-    report) or a floor failed, 2 on an unreadable input.
+    rest; the budget-stop code of docs/quickstart.md), 1 when the mapper failed on an item (a partial report) or a
+    floor failed, 2 on an unreadable input. Map-only: drafting is ``eval draft-evals``.
     """
     from dokimi.cli_output import emit_leaf
     from dokimi.eval_coverage import render_markdown
     from dokimi.novelty.cost import cost_block
 
-    report, client, built, graph, rows, root = _measure(args)
+    report, client, built, _graph, _rows, _root = _measure(args)
     if args.out:
         report = _write(report, args, client, args.out)
     failed = built.failed
     stopped = report["mapper"]["stopped"]
-    drafts, draft_note = _maybe_draft(args, graph, rows, root, report, client, bool(stopped or failed))
+    partial = bool(stopped or failed)  # a floor is not judged on a partial map
     if not args.json:
         print(render_markdown(report))
-    d_stopped = drafts["stopped"] if drafts else None
-    d_failed = drafts["failed"] if drafts else 0
-    partial = bool(stopped or failed)  # a floor is not judged on a partial map; the drafts do not change that
     floors = args.min or ([("weighted", 0.7)] if args.controls_report else [])
     below = [] if partial else _below(report, floors)
     stop_message = _stop_message(stopped, report["mapper"]["unmapped"], built.stop_error)
-    draft_stop = _draft_stop_message(drafts) if drafts else None
-    messages = [stop_message, _failure_message(failed) if failed else None, draft_stop,
-                _draft_failure_message(drafts) if drafts else None, draft_note]
-    reason = "; ".join(m for m in messages if m) or None
-    stops = [stopped, d_stopped]
+    reason = "; ".join(m for m in (stop_message, _failure_message(failed) if failed else None) if m) or None
     if args.json:
-        emit_leaf("eval coverage", report, status=_status(stops, bool(failed or d_failed)),
+        emit_leaf("eval coverage", report, status=_status([stopped], bool(failed)),
                   verdict=None if partial else ("fail" if below else "pass"), reason=reason,
-                  limits=_limits([(stopped, stop_message), (d_stopped, draft_stop)]),
-                  artifacts={"drafts": args.draft_evals} if drafts else None,
-                  cost=cost_block(client, args.max_usd))
-    if drafts:
-        print(f"Drafts: {drafts['self_check']['kept']} kept of {drafts['self_check']['checked']} self-checked "
-              f"({_rate(drafts['self_check']['hit_rate'])}); written to {args.draft_evals}", file=sys.stderr)
+                  limits=_limits([(stopped, stop_message)]), cost=cost_block(client, args.max_usd))
     if reason:
         print(f"Error: {reason}", file=sys.stderr)
-    _exit(stops, bool(failed or d_failed), below)
-
-
-def _rate(value: float | None) -> str:
-    return "n/a" if value is None else f"{value:.0%}"
+    _exit([stopped], bool(failed), below)
 
 
 def register(eval_sub) -> None:
@@ -474,10 +411,6 @@ def register(eval_sub) -> None:
                    metavar="PROVIDER/MODEL", help=f"Mapper model (default: {default})")
     add_spend_cap(p)
     p.add_argument("--out", default=None, help="Write the eval_coverage.v2 artifact here")
-    p.add_argument("--draft-evals", default=None, metavar="OUT", dest="draft_evals",
-                   help="Write draft evals (eval_drafts.v1, labelled draft) for the uncovered core and rare_critical "
-                        "nodes here; each is kept only when the mapper maps it back to its node. Paid, within the "
-                        "spend cap. Your evals are never written")
     p.add_argument("--min", type=_floor, action="append", metavar="[METRIC=]X",
                    help="Exit 1 when a coverage figure is below X (0-1) or n/a (the graph has no "
                         "node of that class); METRIC is weighted (default), core_rare_critical or "

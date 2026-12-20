@@ -1,12 +1,20 @@
+<!--
+Copyright (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
 ### Added
 
-- **`eval coverage --draft-evals OUT` drafts evals for the gaps.** For each uncovered core and rare_critical node of the
-  need graph, the model writes one draft eval (the evals.json row shape: `id`, `prompt`, `expected_output`,
-  `expectations`). Each draft goes through the mapper once (one draw, whatever `--draws` says) and is kept only when it maps back to its
-  own node; a miss is listed with the nodes it did map to. The drafts go to `OUT` as `eval_drafts.v1`, labelled
-  `draft: true` in the envelope with a `self_check` (checked, kept, missed, hit rate). Your evals are never written,
-  and an output that would overwrite an input is refused. Paid, within `--max-usd` and `--max-calls`. The drafts run
-  only when the map is whole.
+- **`eval draft-evals` drafts evals for the gaps.** A new paid leaf, separate from the map-only `eval coverage`:
+  `dokimi eval draft-evals EVALS --graph GRAPH --draft-evals OUT`. It needs a complete coverage map (run `eval coverage`
+  first; an unmapped eval exits 2 before any call). For each uncovered core and rare_critical node the model writes one
+  draft eval in the user's own row shape (the same keys as the evals.json rows, `checks` or `assertions` or
+  `expectations`; `expectations` only when no row has one). Each draft goes through the mapper once and is kept only
+  when it maps back to its own node; a miss is listed with the nodes it did map to. Each kept draft records its target
+  node, the graph digest, the model and the prompt version. The drafts go to `OUT` as `eval_drafts.v1`, labelled
+  `draft: true`, with a `self_check`. Your evals and the coverage map are never written. `OUT` is validated before any
+  paid call: a symlink (a loop too), a directory, a missing parent, an unwritable path, or an input file is refused with
+  exit 2. Paid, within `--max-usd` and `--max-calls`. There is no resume: a rerun drafts every target again.
 - **A permanent provider error stops `eval coverage` at the first failing call** (no key, an unknown model, a refused
   account). The mappings paid for so far are kept, and the run exits 1 with `status: partial` and a message to fix the
-  provider and rerun. Before, every remaining eval failed one by one.
+  provider and rerun. Before, every remaining eval failed one by one. Provider error text is redacted before it is saved.

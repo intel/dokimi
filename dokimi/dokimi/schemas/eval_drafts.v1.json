@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/intel/dokimi/schemas/eval_drafts.v1.json",
   "title": "Draft evals for uncovered need-graph nodes v1",
-  "description": "What `eval coverage --draft-evals` wrote: a draft for each uncovered core or rare_critical node. `evals` holds the drafts kept (the mapper maps each back to its node); `targets` records every outcome. A draft file, labelled by draft: true; the user's evals are never written. Each row has the evals.json shape and no dokimi field.",
+  "description": "What `eval draft-evals` wrote: a draft for each uncovered core or rare_critical node. `evals` holds the drafts kept (the mapper maps each back to its node), each with its target, graph digest, model and prompt version; `targets` records every outcome. A draft file, labelled by draft: true; the user's evals and the coverage map are never written. Each row has the user's evals.json row shape (its expectation key mirrored) and no dokimi field. A rerun drafts every target again; nothing resumes.",
   "type": "object",
   "required": [
     "schema_version",
@@ -16,6 +16,7 @@
     "graph",
     "model",
     "prompt_version",
+    "expectation_key",
     "self_check",
     "targets",
     "not_attempted",
@@ -100,6 +101,14 @@
     },
     "prompt_version": {
       "const": "eval-drafts.v1"
+    },
+    "expectation_key": {
+      "enum": [
+        "expectations",
+        "assertions",
+        "checks"
+      ],
+      "description": "The key every draft row keeps its expectations under: the key the user's evals.json rows use (most rows win); expectations when no row has one."
     },
     "self_check": {
       "type": "object",
@@ -191,32 +200,94 @@
       "items": {
         "type": "object",
         "required": [
-          "id",
-          "prompt",
-          "expected_output",
-          "expectations"
+          "target",
+          "graph_digest",
+          "model",
+          "prompt_version",
+          "row"
         ],
         "additionalProperties": false,
-        "description": "The user's evals.json row shape. Nothing in a row is dokimi's: the draft label is in the envelope.",
+        "description": "A kept draft: its target node, the graph digest, model and prompt version it was made with, and the row.",
         "properties": {
-          "id": {
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The need-graph node the draft was written for (and maps back to)."
+          },
+          "graph_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "model": {
             "type": "string",
             "minLength": 1
           },
-          "prompt": {
-            "type": "string",
-            "minLength": 1
+          "prompt_version": {
+            "const": "eval-drafts.v1"
           },
-          "expected_output": {
-            "type": "string",
-            "minLength": 1
-          },
-          "expectations": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "type": "string",
-              "minLength": 1
+          "row": {
+            "type": "object",
+            "description": "The user's evals.json row shape. Nothing in a row is dokimi's: the draft label is in the envelope.",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "prompt",
+              "expected_output"
+            ],
+            "anyOf": [
+              {
+                "required": [
+                  "expectations"
+                ]
+              },
+              {
+                "required": [
+                  "assertions"
+                ]
+              },
+              {
+                "required": [
+                  "checks"
+                ]
+              }
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "prompt": {
+                "type": "string",
+                "minLength": 1
+              },
+              "expected_output": {
+                "type": "string",
+                "minLength": 1
+              },
+              "expectations": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "assertions": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "checks": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
             }
           }
         }

@@ -16,8 +16,8 @@ maps to no node. A rerun on the same evals and graph makes no call and gives
 the same numbers. Paste its Markdown under the table below. It does not replace the areas in the table,
 and a node the graph never had is still a gap nobody looked at.
 
-`--draft-evals OUT` writes draft evals for those uncovered core and rare_critical nodes to `OUT`, never to your
-evals. The model writes one draft per node; dokimi maps each draft back with the same mapper and keeps it only when
+`dokimi eval draft-evals --graph GRAPH --draft-evals OUT` writes draft evals for those uncovered core and rare_critical
+nodes to `OUT` (a separate paid step that needs a complete coverage map), never to your evals. The model writes one draft per node; dokimi maps each draft back with the same mapper and keeps it only when
 it maps to its own node, so the file's `self_check` says how often a draft reached its node. The file is labelled
 `draft: true` in its envelope. A draft that passes is a starting point for review, not a covered scenario: adopt it
 into the suite as a reviewed scenario or leave it out.

@@ -257,23 +257,39 @@ def default_map_path(graph_path: Path) -> Path:
     return graph_path.resolve().parent / DEFAULT_MAP_NAME
 
 
-def covered_nodes(graph: dict, rows: list[EvalRow], path: Path) -> set[str]:
-    """The graph nodes the evals grade, read from the map without any model call.
+def _usable(entry: dict | None, row: EvalRow, gd: str, model: str | None) -> bool:
+    """Whether a map entry holds for this eval text and graph; with ``model``, made by it (or confirmed by a person)."""
+    if entry is None or entry["row_digest"] != row.digest or entry["graph_digest"] != gd:
+        return False
+    if model is None or entry["confirmed_by"] == "user":
+        return True
+    return entry["model"] == model and entry["prompt_version"] == PROMPT_VERSION
 
-    Raises ``InputError`` when an eval has no entry for this graph and eval text: the map has to be built first
-    with ``dokimi eval coverage``.
+
+def fresh_entries(graph: dict, rows: list[EvalRow], path: Path, *, model: str | None = None) -> list[dict]:
+    """The map's entries for ``rows``, read without any model call; each must hold for this graph and eval text.
+
+    With ``model``, an entry the mapper made with another model (or another prompt version) does not count either.
+    Raises ``InputError`` naming the evals with no usable entry: the map has to be built first with
+    ``dokimi eval coverage``.
     """
     entries = read_map(path)
     gd = graph_digest(graph)
+    found: list[dict] = []
     missing = []
-    nodes: set[str] = set()
     for row in rows:
         entry = entries.get((row.source, row.id))
-        if entry is None or entry["row_digest"] != row.digest or entry["graph_digest"] != gd:
-            missing.append(f"{row.source}:{row.id}")
+        if entry is not None and _usable(entry, row, gd, model):
+            found.append(entry)
         else:
-            nodes.update(entry["nodes"])
+            missing.append(f"{row.source}:{row.id}")
     if missing:
-        raise InputError(f"{len(missing)} eval(s) not mapped to this graph in {path} ({', '.join(missing[:5])}"
+        by = f" by {model}" if model else ""
+        raise InputError(f"{len(missing)} eval(s) not mapped to this graph{by} in {path} ({', '.join(missing[:5])}"
                          f"{', ...' if len(missing) > 5 else ''}); run `dokimi eval coverage` on the evals first")
-    return nodes
+    return found
+
+
+def covered_nodes(graph: dict, rows: list[EvalRow], path: Path) -> set[str]:
+    """The graph nodes the evals grade, read from the map without any model call (see :func:`fresh_entries`)."""
+    return {n for entry in fresh_entries(graph, rows, path) for n in entry["nodes"]}

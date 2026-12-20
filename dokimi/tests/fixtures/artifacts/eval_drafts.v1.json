@@ -39,12 +39,19 @@
   "not_attempted": 0,
   "evals": [
     {
-      "id": "draft-n2",
-      "prompt": "Map a file larger than RAM.",
-      "expected_output": "The agent uses numpy.memmap.",
-      "expectations": [
-        "the agent uses memory mapping"
-      ]
+      "target": "n2",
+      "graph_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "model": "amazon-bedrock/us.anthropic.claude-sonnet-5-5",
+      "prompt_version": "eval-drafts.v1",
+      "row": {
+        "id": "draft-n2",
+        "prompt": "Map a file larger than RAM.",
+        "expected_output": "The agent uses numpy.memmap.",
+        "checks": [
+          "the agent uses memory mapping"
+        ]
+      }
     }
-  ]
+  ],
+  "expectation_key": "checks"
 }
