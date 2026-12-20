@@ -1,0 +1,92 @@
+{
+  "schema_version": "catalog_similar.v1",
+  "run_id": "catalog-similar-example",
+  "dokimi_version": "0.3.0",
+  "dokimi_commit": "4663336cedc1f704d37d3c32c38f28ae1bed0065",
+  "params": {
+    "top_k": 10,
+    "same_domain": false,
+    "cosine_min": 0.25,
+    "trigger_min": 0.1,
+    "cosine_strong": 0.5,
+    "mutual": true,
+    "trigger_max_df": 0.01
+  },
+  "counts": {
+    "units": 3,
+    "exact_copies": 1,
+    "near_copies": 0,
+    "representatives": 2,
+    "duplicate_groups": 1,
+    "edges": 1,
+    "clusters": 1,
+    "clustered_representatives": 2
+  },
+  "seconds": {
+    "copies": 0.001,
+    "blocking": 0.001,
+    "filter_and_cluster": 0.001
+  },
+  "duplicate_groups": [
+    {
+      "representative": "a/one",
+      "copies": [
+        {
+          "label": "b/copy",
+          "kind": "exact"
+        }
+      ]
+    }
+  ],
+  "clusters": [
+    {
+      "id": 1,
+      "size": 2,
+      "representatives": [
+        "a/one",
+        "c/two"
+      ],
+      "members": [
+        {
+          "label": "a/one",
+          "name": "one",
+          "kind": "original",
+          "dup_of": null
+        },
+        {
+          "label": "b/copy",
+          "name": "copy",
+          "kind": "exact",
+          "dup_of": "a/one"
+        },
+        {
+          "label": "c/two",
+          "name": "two",
+          "kind": "original",
+          "dup_of": null
+        }
+      ],
+      "top_terms": [
+        "port",
+        "numpy",
+        "code",
+        "dpnp",
+        "asks"
+      ],
+      "max_cosine": 1.0
+    }
+  ],
+  "edges": [
+    {
+      "a": "a/one",
+      "b": "c/two",
+      "cosine": 1.0,
+      "trigger_jaccard": 1.0,
+      "shared_triggers": [
+        "arrays",
+        "asks",
+        "migrate"
+      ]
+    }
+  ]
+}

@@ -126,7 +126,7 @@ def test_payload_and_markdown_render_copies_and_clusters():
              _unit("c/two", "Port NumPy code to dpnp. Use when the user asks to migrate arrays.", OTHER_BODY)]
     result = similar.similar(units)
     payload = similar_render.to_dict(result)
-    assert payload["schema"] == similar_render.SCHEMA
+    assert payload["schema_version"] == similar_render.SCHEMA
     assert payload["counts"]["exact_copies"] == 1
     assert payload["duplicate_groups"] == [{"representative": "a/one", "copies": [{"label": "b/copy", "kind": "exact"}]}]
     assert payload["clusters"][0]["size"] == 2
@@ -140,6 +140,7 @@ def test_empty_catalog_has_no_clusters():
 
 
 def test_cli_writes_sidecars_and_refuses_an_unreadable_root(tmp_path: Path):
+    from dokimi.artifacts import load_artifact
     from dokimi.commands.catalog_similar import SIMILAR_JSON, SIMILAR_MD, cmd_catalog_similar
     from dokimi.files import InputError
 
@@ -152,7 +153,7 @@ def test_cli_writes_sidecars_and_refuses_an_unreadable_root(tmp_path: Path):
     out = tmp_path / "out"
     args = Namespace(root=str(root), top_k=10, same_domain=False, out=str(out))
     cmd_catalog_similar(args)
-    payload = json.loads((out / SIMILAR_JSON).read_text(encoding="utf-8"))
+    payload = load_artifact("catalog_similar", out / SIMILAR_JSON)
     assert payload["counts"]["units"] == 2
     assert (out / SIMILAR_MD).read_text(encoding="utf-8").startswith("# Similar skills")
     with pytest.raises(InputError):

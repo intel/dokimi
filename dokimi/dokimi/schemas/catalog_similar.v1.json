@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/catalog_similar.v1.json",
+  "title": "Catalog skill similarity candidates",
+  "type": "object",
+  "required": ["schema_version", "params", "counts", "seconds", "duplicate_groups", "clusters", "edges"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "catalog_similar.v1"},
+    "run_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])"},
+    "dokimi_version": {"type": "string", "minLength": 1},
+    "dokimi_commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}(?![\\s\\S])"},
+    "params": {
+      "type": "object",
+      "required": ["top_k", "same_domain", "cosine_min", "trigger_min", "cosine_strong", "mutual", "trigger_max_df"],
+      "additionalProperties": false,
+      "properties": {
+        "top_k": {"type": "integer", "minimum": 1},
+        "same_domain": {"type": "boolean"},
+        "cosine_min": {"type": "number"},
+        "trigger_min": {"type": "number"},
+        "cosine_strong": {"type": "number"},
+        "mutual": {"type": "boolean"},
+        "trigger_max_df": {"$ref": "#/$defs/rate"}
+      }
+    },
+    "counts": {
+      "type": "object",
+      "required": ["units", "exact_copies", "near_copies", "representatives", "duplicate_groups", "edges",
+                   "clusters", "clustered_representatives"],
+      "maxProperties": 8,
+      "additionalProperties": {"$ref": "#/$defs/count"}
+    },
+    "seconds": {
+      "type": "object",
+      "required": ["copies", "blocking", "filter_and_cluster"],
+      "maxProperties": 3,
+      "additionalProperties": {"type": "number", "minimum": 0}
+    },
+    "duplicate_groups": {"type": "array", "items": {"$ref": "#/$defs/duplicate_group"}},
+    "clusters": {"type": "array", "items": {"$ref": "#/$defs/cluster"}},
+    "edges": {"type": "array", "items": {"$ref": "#/$defs/edge"}}
+  },
+  "$defs": {
+    "count": {"type": "integer", "minimum": 0},
+    "rate": {"type": "number", "minimum": 0, "maximum": 1},
+    "label": {"type": "string", "minLength": 1},
+    "words": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "duplicate_group": {
+      "type": "object",
+      "required": ["representative", "copies"],
+      "additionalProperties": false,
+      "properties": {
+        "representative": {"$ref": "#/$defs/label"},
+        "copies": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["label", "kind"],
+            "additionalProperties": false,
+            "properties": {
+              "label": {"$ref": "#/$defs/label"},
+              "kind": {"enum": ["exact", "near"]}
+            }
+          }
+        }
+      }
+    },
+    "cluster": {
+      "type": "object",
+      "required": ["id", "size", "representatives", "members", "top_terms", "max_cosine"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "integer", "minimum": 1},
+        "size": {"type": "integer", "minimum": 2},
+        "representatives": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/label"}},
+        "members": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/member"}},
+        "top_terms": {"$ref": "#/$defs/words"},
+        "max_cosine": {"$ref": "#/$defs/rate"}
+      }
+    },
+    "member": {
+      "type": "object",
+      "required": ["label", "name", "kind", "dup_of"],
+      "additionalProperties": false,
+      "properties": {
+        "label": {"$ref": "#/$defs/label"},
+        "name": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["original", "exact", "near"]},
+        "dup_of": {"type": ["string", "null"]}
+      }
+    },
+    "edge": {
+      "type": "object",
+      "required": ["a", "b", "cosine", "trigger_jaccard", "shared_triggers"],
+      "additionalProperties": false,
+      "properties": {
+        "a": {"$ref": "#/$defs/label"},
+        "b": {"$ref": "#/$defs/label"},
+        "cosine": {"$ref": "#/$defs/rate"},
+        "trigger_jaccard": {"$ref": "#/$defs/rate"},
+        "shared_triggers": {"$ref": "#/$defs/words"}
+      }
+    }
+  }
+}

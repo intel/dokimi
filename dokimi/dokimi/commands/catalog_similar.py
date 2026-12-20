@@ -15,7 +15,6 @@ output is a set of candidates to read and to route-test, never a verdict on conf
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
@@ -48,10 +47,11 @@ def _load_units(root: Path) -> list:
 
 
 def _write_outputs(out: Path, payload: dict, markdown: str) -> None:
+    from dokimi.artifacts import save_artifact
     from dokimi.atomic_write import write_text_atomic
+    from dokimi.external.similar_render import ARTIFACT_KIND
 
-    out.mkdir(parents=True, exist_ok=True)
-    write_text_atomic(out / SIMILAR_JSON, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+    save_artifact(ARTIFACT_KIND, payload, out / SIMILAR_JSON, ensure_ascii=False)
     write_text_atomic(out / SIMILAR_MD, markdown)
 
 
@@ -63,7 +63,7 @@ def cmd_catalog_similar(args: argparse.Namespace) -> None:
     out = Path(args.out) if args.out is not None else None
     if out is not None:
         check_output_dir(out, "--out")
-        check_artifact_output(str(out / SIMILAR_JSON), label="--out", keep_parents=False, atomic_only=True)
+        check_artifact_output(str(out / SIMILAR_JSON), label="--out", keep_parents=False)
         check_artifact_output(str(out / SIMILAR_MD), label="--out", keep_parents=False, atomic_only=True)
     units = _load_units(root)
     if not units:

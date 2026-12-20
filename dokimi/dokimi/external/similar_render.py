@@ -7,9 +7,11 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from dokimi.artifacts import SCHEMA_VERSIONS
 from dokimi.external.similar import SimilarResult
 
-SCHEMA = "catalog_similar.v1"
+ARTIFACT_KIND = "catalog_similar"
+SCHEMA = SCHEMA_VERSIONS[ARTIFACT_KIND]
 MARKDOWN_CLUSTER_LIMIT = 20  # clusters in the Markdown table; the JSON sidecar keeps every cluster
 CHAIN_WARN_SIZE = 20  # a cluster this large is usually a chain of links, not a family of similar skills
 
@@ -27,7 +29,7 @@ def to_dict(result: SimilarResult) -> dict:
     units = result.units
     copies = _copies_by_rep(result)
     return {
-        "schema": SCHEMA,
+        "schema_version": SCHEMA,
         "params": result.params,
         "counts": result.counts(),
         "seconds": result.seconds,
