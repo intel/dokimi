@@ -138,6 +138,15 @@ def test_check_claims_a_dotted_name_of_a_known_head(tmp_path, span, claim):
     assert _checked(tmp_path, span) == (True, [claim])
 
 
+def test_a_missing_segment_after_a_module_is_judged_as_a_name_not_as_a_missing_file_of_a_package(tmp_path):
+    for rel, text in TREE.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    scan = Scan(WorkTree(tmp_path), frozenset())
+    assert dotted_names.check(scan, "AGENTS.md", 1, "mod.gone.x", "- `mod.gone.x`")
+    assert [c.why for c in scan.claims] == ["`x` not found in tracked non-doc files"]
+
+
 def test_a_name_that_is_a_path_stays_a_path(tmp_path, capsys):
     _, claims = _scan(tmp_path, capsys, {"pkg/__init__.py": RENAMED, "pkg.py": ""}, "- `pkg.py` is a file.\n")
     assert claims == []
