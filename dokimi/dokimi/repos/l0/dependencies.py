@@ -8,7 +8,10 @@ from __future__ import annotations
 import re
 import tomllib
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .core import Scan
 
 PYPROJECT = "pyproject.toml"
 _NAME = re.compile(r"\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)(?=\s*(?:$|[\[(<>=!~;@]))")  # PEP 508: the leading name
@@ -28,6 +31,15 @@ def found_in(known: dict[str, dict[str, str]], target: str, paths: list[str], ex
     if any(exists("/".join(p.split("/")[:len(p.split("/")) - target.count("/")])) for p in paths):
         return None
     return known.get(normalize(target.split("/")[0]))
+
+
+def noted(scan: Scan, target: str, paths: list[str], why: str, verdict: tuple[str, str]) -> tuple[str, str]:
+    """``verdict`` of the path or glob ``target`` the tree lacks, after recording for :meth:`.Scan.add` the declared dependency
+    its first part names (:func:`found_in`), when ``verdict`` kept the reason ``why``: no ``.gitignore`` or build rule settled it (#1742).
+    A first part with a wildcard is never a declared name, which holds no ``*``, ``?`` or ``[``."""
+    if verdict[1] == why and (dep := found_in(scan.cached("declared", lambda: declared(scan.text(PYPROJECT))), target, paths, scan.exists)):
+        scan.cached("dependencied", dict)[why] = dep
+    return verdict
 
 
 def recorded(seen: dict[str, dict[str, str]], status: str, why: str) -> dict[str, str] | None:

@@ -24,7 +24,7 @@ from ..source import GitTree, RepoTree, SourceError
 from . import bare_names, branches, braces, dotted_names, generated, own_repo, workflows
 from .config_paths import config_fail
 from .claim import Claim
-from .dependencies import PYPROJECT, declared, found_in, note_of, recorded
+from .dependencies import note_of, noted, recorded
 from .generated import GENERATES_IT
 from .gitignore import IGNORES_IT, GitIgnore, Rule, literal_dir, rule_of
 from .held import held_dirs
@@ -334,11 +334,8 @@ class Scan:
         return self._unplaced(target, paths, is_dir, tried + self._unread_note(p, cands))
 
     def _unplaced(self, target: str, paths: list[str], is_dir: bool, why: str) -> tuple[str, str]:
-        """``unresolved`` for a path the tree lacks; :meth:`add` names the declared dependency its first part is, if no ``.gitignore`` rule does."""
-        status, reason = self._missing(paths, is_dir, why, "unresolved", bare=target if "/" not in target else "")
-        if reason == why and (dep := found_in(self.cached("declared", lambda: declared(self.text(PYPROJECT))), target, paths, self.exists)):
-            self.cached("dependencied", dict)[why] = dep
-        return status, reason
+        """``unresolved`` for a path the tree lacks; :meth:`add` names the declared dependency its first part is, if no ``.gitignore`` rule does (:func:`.dependencies.noted`)."""
+        return noted(self, target, paths, why, self._missing(paths, is_dir, why, "unresolved", bare=target if "/" not in target else ""))
 
     def _named(self, name: str, is_dir: bool) -> list[str]:
         """The files and directories called ``name``; only the directories (or links to one) if ``is_dir``."""
@@ -422,8 +419,8 @@ class Scan:
             for p in self._probes(posixpath.normpath(posixpath.join(b, pat))):
                 # mutation-ok[drop-clause]: two bases make the same probe only from one directory prefix, so `ok` agrees
                 prefix_ok[p] = prefix_ok.get(p, False) or ok
-        return self._missing(list(prefix_ok), is_dir, f"glob {pat} matches nothing in the tree; a build may create it",
-                             "unresolved", prefix_ok)
+        why = f"glob {pat} matches nothing in the tree; a build may create it"
+        return noted(self, pat, [posixpath.normpath(posixpath.join(b, pat)) for b in bases], why, self._missing(list(prefix_ok), is_dir, why, "unresolved", prefix_ok))
 
     def _in_parent(self, bases: list[str], pat: str, is_dir: bool) -> tuple[str, str] | None:
         """``fail`` for a glob no base matches whose literal parent is a directory at a base, or a link to one.

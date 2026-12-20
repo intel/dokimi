@@ -2271,7 +2271,7 @@ PEP 503 normalizes a project name (lower case, each run of `-`, `_` and `.` as o
 missing, unreadable, not TOML or of the wrong shape, and a requirement that is no name, are skipped, and the path keeps the
 reason of any other unresolved path. The note is added to the final reason, after any other note (a file the scan did not
 read), and a rule that turns an `unresolved` path into `fail` (a literal configuration file such as `numpy/config.toml`)
-runs first. A directory claim (`numpy/`) is a path of that kind. A brace claim carries `dependency` only when every
+runs first. A directory claim (`numpy/`) is a path of that kind, and so is a glob that matches nothing whose first part, read whole, is a declared dependency (`numpy/random/*.py`, with `glob numpy/random/*.py matches nothing in the tree; a build may create it` before the note); a first part with a wildcard (`*/random/*.py`, `numpy*/x/*.py`) is no name. A brace claim carries `dependency` only when every
 alternative that is not `ok` starts with a declared dependency; `{numpy,scipy}/random/tests` with only NumPy declared
 keeps the reason of the `scipy` alternative and no `dependency`. A brace that mixes a declared dependency with a path a
 `.gitignore` rule explains (`{numpy,cache}/tests`) is no more settled by `dependencies = "ignore"` or `gitignored = "ignore"`
