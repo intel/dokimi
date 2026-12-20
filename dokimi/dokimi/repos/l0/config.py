@@ -17,6 +17,9 @@ dependencies = "unresolved"  # or "ignore": a path inside a dependency of pyproj
 pattern = "mkl_*"            # fnmatch on the claim text
 kind = "identifier"          # optional: only claims of this kind
 reason = "sibling packages in other repositories"
+[[unscanned]]
+path = "CHANGELOG.md"        # fnmatch on the tree path of a doc or instruction file the scan does not read
+reason = "release history, old paths on purpose"
 ```
 
 A baseline is an earlier ``repo_readiness.v1`` report (``repo scan --out``). With it, a gate
@@ -56,6 +59,7 @@ DEPENDENCIES_POLICIES = ("unresolved", "ignore")
 SETTINGS = ("gitignored", "generated", "dependencies")  # the settings that settle an unresolved claim, in the order they apply
 NOT_FOUND = "not found in tracked non-doc files"
 IGNORE_HEADER = re.compile(r"\s*\[\[ignore\]\]\s*(#.*)?")
+UNSCANNED_HEADER = re.compile(r"\s*\[\[unscanned\]\]\s*(#.*)?")
 ONE_LINE_STRING = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
 
 
@@ -72,6 +76,18 @@ class Ignore:
 
 
 @dataclass(frozen=True)
+class Unscanned:
+    """An ``[[unscanned]]`` entry (#1753): a doc or instruction file the scan does not read, left out on purpose."""
+
+    path: str  # fnmatch on the tree path, as an [[ignore]] pattern is on the claim text
+    reason: str
+    line: int | None = None  # the line of its [[unscanned]] header, None when the text's headers do not map to entries
+
+    def matches(self, path: str) -> bool:
+        return fnmatch.fnmatchcase(path, self.path)
+
+
+@dataclass(frozen=True)
 class ScanConfig:
     identifiers: str = "unresolved"
     ignore: tuple[Ignore, ...] = ()
@@ -81,6 +97,7 @@ class ScanConfig:
     generated: str = "unresolved"
     dependencies: str = "unresolved"
     warnings: tuple[str, ...] = field(default=())  # said, never a reason for an incomplete scan
+    unscanned: tuple[Unscanned, ...] = ()
 
 
 def _parse_ignores(raw: Any, source: str, errors: list[str]) -> list[Ignore]:
@@ -107,12 +124,43 @@ def _parse_ignores(raw: Any, source: str, errors: list[str]) -> list[Ignore]:
     return ignores
 
 
-def _ignore_header_lines(text: str) -> list[int]:
-    """The 1-based lines of ``text`` that are an ``[[ignore]]`` header: a line that starts outside a multi-line string."""
+def _parse_unscanned(raw: Any, source: str, errors: list[str], text: str) -> list[Unscanned]:
+    """The ``[[unscanned]]`` entries of ``raw`` (#1753), each at its header's line as an ``[[ignore]]`` entry is; each
+    mistake goes to ``errors`` and drops its entry."""
+    if not isinstance(raw, list):
+        errors.append(f"{source}: unscanned must be a list of [[unscanned]] tables, not {type(raw).__name__}")
+        return []
+    entries: list[Unscanned] = []
+    for i, entry in enumerate(raw, 1):
+        if problem := _unscanned_problem(entry):
+            errors.append(f"{source}: unscanned entry {i} {problem}")
+        else:
+            entries.append(Unscanned(entry["path"], entry["reason"].strip()))
+    headers = _ignore_header_lines(text, UNSCANNED_HEADER)
+    if len(headers) == len(entries):  # as for [[ignore]]: no line rather than a wrong one
+        # mutation-ok[flip-bool]: the length guard above makes strict=True never differ from strict=False
+        entries = [replace(entry, line=n) for entry, n in zip(entries, headers, strict=True)]
+    return entries
+
+
+def _unscanned_problem(entry: Any) -> str | None:
+    """What is wrong with one ``[[unscanned]]`` table, as the error names it; None when nothing is."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not entry["path"]:
+        return "needs a non-empty path"
+    if not isinstance(entry.get("reason"), str) or not entry["reason"].strip():
+        return f"({entry['path']!r}) needs a reason"
+    if unknown := sorted(set(entry) - {"path", "reason"}):  # a typo such as reasons must not pass unread
+        return f"({entry['path']!r}) has unknown key(s) {', '.join(unknown)}"
+    return None
+
+
+def _ignore_header_lines(text: str, header: re.Pattern[str] = IGNORE_HEADER) -> list[int]:
+    """The 1-based lines of ``text`` that are a ``header`` (``[[ignore]]``, ``[[unscanned]]``): a line that starts
+    outside a multi-line string."""
     found: list[int] = []
     delimiter = ""  # the open multi-line string's delimiter, "" outside one
     for n, line in enumerate(text.split("\n"), 1):  # TOML ends a line at LF only: U+2028 may sit in a string
-        if not delimiter and IGNORE_HEADER.fullmatch(line):
+        if not delimiter and header.fullmatch(line):
             found.append(n)
         i = 0
         while i < len(line):
@@ -165,13 +213,14 @@ def parse_config(text: str, source: str = CONFIG_PATH) -> ScanConfig:
     if len(headers) == len(ignores):  # an inline `ignore = [...]` or a miss of the scan leaves no line, not a wrong one
         # mutation-ok[flip-bool]: the length guard above makes strict=True never differ from strict=False
         ignores = [replace(ignore, line=n) for ignore, n in zip(ignores, headers, strict=True)]
-    unknown = sorted(set(data) - {"identifiers", "gitignored", "generated", "dependencies", "ignore"})
+    unscanned = _parse_unscanned(data.get("unscanned", []), source, errors, text)
+    unknown = sorted(set(data) - {"identifiers", "gitignored", "generated", "dependencies", "ignore", "unscanned"})
     if unknown:
         errors.append(f"{source}: unknown key(s) {', '.join(unknown)}")
     if errors:  # one mistake discards every setting, so a half-read file never changes a verdict
         return ScanConfig(source=source, errors=tuple(errors))
     return ScanConfig(identifiers, tuple(ignores), source, gitignored=gitignored, generated=generated,
-                      dependencies=dependencies)
+                      dependencies=dependencies, unscanned=tuple(unscanned))
 
 
 def load_config(tree: Any) -> ScanConfig:

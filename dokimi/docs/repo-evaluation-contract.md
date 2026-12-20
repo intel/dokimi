@@ -2480,6 +2480,7 @@ does not fail the gate, so a file the gate must see belongs in `also_scan`.
 A tracked instruction file that `repo inspect` lists and no guidance glob or `also_scan` entry matches (local-private
 `CLAUDE.local.md` excepted, and a link to a scanned file, `CLAUDE.md -> AGENTS.md`) is one more warning, `instruction file not scanned: <path> (<harnesses>)`, in tree order
 after the coverage warnings. It changes no count and is no reason for `incomplete`, so `--fail-on fail` exits as before.
+A file the repository leaves out on purpose (a vendored or generated rule file) takes an `[[unscanned]]` entry in `scan.toml` (see the `scan.toml` item below): its warning is dropped, and the file is kept in `scan_config.unscanned` with the entry's reason.
 With `--json`, a scan that passes `--fail-on fail` carries `verdict: pass` on the
 document and on every guidance-file subject, so `report summary` reads `pass`; a scan
 without the flag has `verdict: null` and reads `report_only`, and a failed gate keeps
@@ -2490,8 +2491,8 @@ output prints them after the warnings, on one `incomplete: ...` line, and when
 `--fail-on fail` exits 1 on an incomplete scan it prints them on stderr as
 `✗ scan incomplete: ...`.
 With `--json`, every warning is also a `warn` finding `scan-warning` of the subject named by the manifest `id`
-(after the guidance files; there is none when the scan has no warning, no `referenced_unscanned` and no unused or redundant
-`[[ignore]]` entry), located at the file it is about: the
+(after the guidance files; there is none when the scan has no warning, no `referenced_unscanned` note, no unused or redundant
+`[[ignore]]` entry and no unused or stale `[[unscanned]]` entry), located at the file it is about: the
 `.dokimi/scan.toml` of a settings error, the manifest of a glob or `also_scan` entry with no match, the guidance or
 build file that was not scanned, the `scan.toml`, `scan.yaml` or `scan.yml` that is not read. A manifest outside the tree, or the built-in default, is no file: those findings have none.
 
@@ -2510,6 +2511,18 @@ it. The text output prints one line after `claims:`, `named by the guidance, not
 `report summary` shows the same text as an `info` finding `referenced-unscanned` of the subject named by the manifest
 `id`, at the manifest (none outside the tree). To act on it, list the file
 under `guidance.also_scan`; leave out one whose paths are old on purpose (a changelog).
+Each entry also carries `counts`, the claims the doc gives when scanned as an `also_scan` doc with the same `scan.toml` settings
+(`{"ok": 0, "unresolved": 0, "fail": 1, "total": 1}`, the shape of a `by_file` entry; absent for a doc that cannot be read).
+They are in no total: `counts`, `by_file`, `by_kind`, `claims` and the exit code read only the files the scan reads. A doc whose
+`counts.total` is 0 has nothing to check: it stays in the list and leaves the text line and the `referenced-unscanned` finding.
+A doc an `[[unscanned]]` entry of `scan.toml` matches (#1753) carries `acknowledged`, the entry's reason, and leaves the text line
+and the finding too; the text output prints `acknowledged in .github/dokimi/scan.toml, not scanned: CHANGELOG.md` instead, one
+line for every file the entries matched. An entry that matched only docs of the list that now give no `fail` and no open
+`unresolved` claim (an `unresolved_ignored` one is settled) is an `info` finding `stale_unscanned`, `[[unscanned]] entry
+CHANGELOG.md: the doc now scans clean (12 ok, 0 unresolved, 0 fail); drop the entry or list it under guidance.also_scan`, and an
+entry that matched no file is an `info` finding `unused_unscanned`, `[[unscanned]] entry docs/gone.md matched no file; remove
+it or fix its path`; both are at `scan_config.source` and the line of the entry's header, on the subject named by the manifest
+`id`. None of these changes a count, status, `incomplete` or exit code. Checking the listed docs reads each once more, one hop.
 
 Statuses are those of §4.4. Only `fail` counts against the guidance;
 `unresolved` needs a human look.
@@ -2545,6 +2558,14 @@ the repository cannot fix:
   `reason`, a non-list `ignore`) is a warning that discards every setting in it and keeps the defaults, and
   makes the scan `incomplete`, so `--fail-on fail` exits 1 until the file is fixed. An ignore applies to the claims of
   `--static` too, after they are merged; the identifier setting applies to the scan's own claims.
+  Each `[[unscanned]]` entry (`path`, an fnmatch on the tree path, where `*` also matches `/`; a required `reason`) acknowledges
+  a file the scan does not read on purpose (#1753): a doc of `referenced_unscanned` or an instruction file of the
+  `instruction file not scanned` warning. A file counts for the first entry that matches it. An entry without a `reason`, a
+  `path` that is not a non-empty string, an unknown key in an entry or a non-list `unscanned` is an error of the file, as for
+  `[[ignore]]`. The `scan_config` block lists each entry as `unscanned[]`, with `path`, `reason`, `line` (of its header, null
+  when the headers do not map one to one to the entries) and `matched` (the listed docs, then the instruction files, it
+  acknowledges), and the `settings:` line counts them (`1 [[unscanned]] entry`). What the entry does to the list, the text
+  output and the findings is in the `referenced_unscanned` paragraph above.
   `gitignored = "unresolved"` (the default) leaves a claim a tracked `.gitignore` ignores `unresolved`;
   `gitignored = "ignore"` makes each such claim `unresolved_ignored`, so one line settles every
   gitignored name. Its reason begins with `ignored by` and the path of the file that was read (`.dokimi/scan.toml` or `.github/dokimi/scan.toml`), names the rule by file, line and pattern (`.gitignore:1`, `.asv/`) and ends with `was:` and the earlier reason. A claim a `.gitignore` rule made `unresolved` carries the rule as `gitignore` in the report. An `[[ignore]]`
