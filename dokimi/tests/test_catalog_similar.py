@@ -267,3 +267,20 @@ def test_exact_copy_of_a_near_copy_is_near_to_the_reported_representative():
 def test_exact_copy_keys_keep_the_description_and_body_separate():
     plan = similar_copies.collapse(["Move arrays", "Move"], ["to dpnp", "arrays to dpnp"])
     assert plan.rep_of == (0, 1)
+
+
+def test_body_copies_with_distinct_descriptions_enter_lsh_once(monkeypatch):
+    original_pairs = similar_copies._candidate_pairs
+    candidate_counts = []
+
+    def count_candidates(signatures):
+        candidate_counts.append(len(signatures))
+        return original_pairs(signatures)
+
+    monkeypatch.setattr(similar_copies, "_candidate_pairs", count_candidates)
+    descriptions = [f"Port NumPy code, variant {i}." for i in range(32)]
+    bodies = [PORT_BODY.upper(), PORT_BODY.replace(" ", "  "), *([PORT_BODY] * 30)]
+    plan = similar_copies.collapse(descriptions, bodies)
+    assert candidate_counts == [1]
+    assert plan.rep_of == (0,) * len(bodies)
+    assert plan.kind == ("original",) + ("near",) * (len(bodies) - 1)

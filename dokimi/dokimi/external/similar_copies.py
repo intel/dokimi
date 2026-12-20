@@ -124,15 +124,27 @@ def _jaccard(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def near_copy_edges(bodies: Sequence[str], candidates: Sequence[int]) -> list[tuple[int, int]]:
-    """Confirmed near-copy pairs among *candidates* (indices into *bodies*)."""
+    """Near-copy edges connecting the groups among *candidates* (indices into *bodies*)."""
     memo: dict[str, int] = {}
     perm_a, perm_b = _permutations()
-    hashes = {i: shingle_hashes(bodies[i], memo) for i in candidates}
-    signatures = {i: minhash_signature(h, perm_a, perm_b) for i, h in hashes.items() if h.size}
-    return [
-        (i, j) for i, j in sorted(_candidate_pairs(signatures))
+    first: dict[bytes, int] = {}
+    hashes: dict[int, np.ndarray] = {}
+    edges = []
+    for i in candidates:
+        shingles = shingle_hashes(bodies[i], memo)
+        if not shingles.size:
+            continue
+        representative = first.setdefault(shingles.tobytes(), i)
+        if representative == i:
+            hashes[i] = shingles
+        else:
+            edges.append((min(i, representative), max(i, representative)))
+    signatures = {i: minhash_signature(h, perm_a, perm_b) for i, h in hashes.items()}
+    edges.extend(
+        (i, j) for i, j in _candidate_pairs(signatures)
         if _jaccard(hashes[i], hashes[j]) >= NEAR_COPY_JACCARD
-    ]
+    )
+    return sorted(edges)
 
 
 def collapse(descriptions: Sequence[str], bodies: Sequence[str]) -> CopyPlan:
