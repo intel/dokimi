@@ -580,7 +580,7 @@ class Scan:
             check_identifier(self, file, line, span, ctx)
 
     def check_command(self, file: str, line: int, text: str, ctx: str) -> None:
-        from . import adapters
+        from . import adapters, command_claims
 
         items = shell_items(text)
         ops = [x if isinstance(x, str) else "" for x in items]  # the operator at each position, if it is one
@@ -591,10 +591,7 @@ class Scan:
             if toks[0] in ("cd", "pushd", "popd"):
                 self._chdir(file, toks, ops[i - 1] if i else "", ops[i + 1] if i + 1 < len(ops) else "")
                 continue
-            if toks[0] in ("python", "python3") and len(toks) > 1 and toks[1].endswith(".py"):
-                r = self.resolve_path(file, toks[1])
-                if r:
-                    self.add(file, line, "script_path", toks[1], r[0], r[1], text, match=self.matched if r[0].startswith("ok") and "{" not in toks[1] else "")  # a brace is judged per alternative
+            command_claims.check(self, file, line, toks, text)
             entry = adapters.COMMANDS.get(toks[0])
             if entry is not None and entry[0] in self.adapters:
                 entry[1](self, file, line, toks, text)
