@@ -49,6 +49,7 @@ python cli.py tools compare --baseline base.json --candidate edit.json --check -
 
 For a CLI, use an operation such as `--operation "catalog release"`. Matching
 covers direct commands starting with that executable, including a path to it.
+This includes a PowerShell call operator before an executable path.
 Wrappers, aliases, and commands with shell control operators or redirections need external annotation. Use repeated
 `--success-code` options to replace the default of zero for domain-specific exits.
 The option applies only to native numeric exits. Claude Code and Copilot
@@ -72,6 +73,8 @@ model resolutions and harness versions. It keeps the recorded task families.
 A graded attempt at the turn limit keeps its grade. A grader failure scores
 zero under the [repository contract](repo-evaluation-contract.md). A missing
 grade, agent outage or damaged trace makes the comparison inconclusive.
+Empty command or tool identifiers from existing trace converters count as trace
+errors. Missing or non-string identifiers raise an input error with the trace line.
 A completed Copilot turn with no recorded tool events keeps an empty call
 list and unknown usage.
 It labels all tasks as training tasks with control false. Assign held-out tasks

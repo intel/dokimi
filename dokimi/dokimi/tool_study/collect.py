@@ -32,8 +32,9 @@ def text_input(path: Path) -> str:
         raise InputError(f"{path}: {exc}") from exc
 
 
-def _events(path: Path) -> list[dict]:
+def _events(path: Path) -> tuple[list[dict], bool]:
     rows = []
+    invalid_identifiers = False
     for i, line in enumerate(StringIO(text_input(path)), 1):
         try:
             event = json.loads(line)
@@ -43,10 +44,14 @@ def _events(path: Path) -> list[dict]:
             raise InputError(f"{path}:{i}: expected an event object with kind")
         if field := _EVENT_IDENTIFIERS.get(event["kind"]):
             value = event.get(field)
-            if not isinstance(value, str) or not value.strip():
-                raise InputError(f"{path}:{i}: {event['kind']} event requires nonempty {field}")
+            if not isinstance(value, str):
+                raise InputError(f"{path}:{i}: {event['kind']} event requires string {field}")
+            if not value.strip():
+                # Existing converters can write an empty identifier for an unreadable call.
+                invalid_identifiers = True
+                continue
         rows.append(event)
-    return rows
+    return rows, invalid_identifiers
 
 
 def _mcp_kind(event: dict, operation: str, harness: str) -> str | None:
@@ -60,18 +65,28 @@ def _mcp_kind(event: dict, operation: str, harness: str) -> str | None:
     return None
 
 
-def _command_args(text: str) -> list[str]:
-    executable = text.lstrip().lstrip("\"'")
-    if PureWindowsPath(executable).drive or executable.startswith((".\\", "..\\")):
-        lexer = shlex.shlex(text, posix=True)
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        lexer.escape = ""
-        argv = list(lexer)
-        if argv:
-            argv[0] = PureWindowsPath(argv[0]).name
-        return argv
-    return shlex.split(text)
+def _command_args(text: str, target: str) -> list[str]:
+    text = text.strip()
+    # PowerShell uses a leading call operator to invoke a quoted executable path.
+    if text.startswith(("& ", "&\t")):
+        text = text[1:].lstrip(" \t")
+    shell_text = masked(text)
+    if any(operator in shell_text for operator in "|&;()<>\r\n"):
+        return []
+    executable = text.lstrip("\"'")
+    windows_path = PureWindowsPath(executable).drive or executable.startswith((".\\", "..\\"))
+    if not windows_path:
+        argv = shlex.split(text)
+        if not argv or PurePosixPath(argv[0]).name == target or "\\" not in text:
+            return argv
+    lexer = shlex.shlex(text, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    lexer.escape = ""
+    argv = list(lexer)
+    if argv and (windows_path or ("/" not in argv[0] and "\\" in argv[0])):
+        argv[0] = PureWindowsPath(argv[0]).name
+    return argv
 
 
 def _kind(event: dict, operation: str, harness: str) -> str | None:
@@ -79,15 +94,11 @@ def _kind(event: dict, operation: str, harness: str) -> str | None:
         return _mcp_kind(event, operation, harness)
     if event["kind"] != "command":
         return None
-    text = event["text"].strip()
-    shell_text = masked(text)
-    if any(operator in shell_text for operator in "|&;()<>\r\n"):
-        return None
+    route = operation.split()
     try:
-        argv = _command_args(text)
+        argv = _command_args(event["text"], route[0])
     except ValueError:
         return None
-    route = operation.split()
     if not argv or PurePosixPath(argv[0]).name != route[0]:
         return None
     if {"--help", "-h"}.intersection(takewhile(lambda arg: arg != "--", argv[1:])):
@@ -110,7 +121,7 @@ def _calls(events: list[dict], operation: str, codes: list[int], harness: str) -
         if exact and type(rc) is int:
             call["exit_code"] = rc
         if kind == "help":
-            argv = _command_args(event["text"])
+            argv = _command_args(event["text"], operation.split()[0])
             call["scope"] = "root" if argv[1] in ("--help", "-h") else "operation"
         calls.append(call)
     return calls
@@ -141,7 +152,7 @@ def _empty_completion(harness: str, cell: dict, reason: str | None) -> bool:
 
 
 def _row(cell: dict, path: Path, operation: str, codes: list[int], trace_format: str | None) -> dict:
-    events = _events(path)
+    events, invalid_identifiers = _events(path)
     grade, agent = cell["grade"], cell["agent"]
     name = cell.get("harness")
     harness = trace_format or _FORMATS.get(str(name), "")
@@ -149,8 +160,8 @@ def _row(cell: dict, path: Path, operation: str, codes: list[int], trace_format:
         raise InputError(f"{path}: specify --trace-converter for custom harness {name}")
     if cell["score_task"]:
         raise InputError(f"{path}: expected a gate task")
-    reason = _invalid_reason(cell, path)
-    if not events and not _empty_completion(harness, cell, reason):
+    reason = _invalid_reason(cell, path) or ("trace error" if invalid_identifiers else None)
+    if not events and not invalid_identifiers and not _empty_completion(harness, cell, reason):
         raise InputError(f"{path}: no events")
     passed = False if grade["status"] == "grader_failure" else grade["success"]
     prompts: list = [e.get("prompt_tokens") for e in events if e["kind"] == "turn" and not e.get("agent")]

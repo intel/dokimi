@@ -382,7 +382,7 @@ def test_collector_retains_families_status_and_unicode(tmp_path):
 
 
 @pytest.mark.parametrize(("kind", "field"), [("command", "text"), ("tool", "name")])
-@pytest.mark.parametrize("value", [None, 3, " "])
+@pytest.mark.parametrize("value", [None, 3])
 def test_collect_rejects_unidentified_events(tmp_path, kind, field, value):
     event = {"kind": kind, **({field: value} if value is not None else {})}
     _native(tmp_path, "codex", [event])
@@ -390,17 +390,51 @@ def test_collect_rejects_unidentified_events(tmp_path, kind, field, value):
         collect(tmp_path, "raw", "lookup", [0])
 
 
+@pytest.mark.parametrize("event", [dict(kind="command", text="", rc=None), dict(kind="tool", name=" ")])
+def test_collect_marks_empty_converter_identifiers_as_trace_errors(tmp_path, event):
+    _native(tmp_path, "copilot", [event, dict(kind="command", text="lookup fetch", rc=0)])
+    row = collect(tmp_path, "raw", "lookup fetch", [0])["rows"][0]
+    assert row["invalid_reason"] == "trace error"
+    assert row["passed"] is None
+    assert row["calls"] == [dict(kind="target", ok=True, chars=None, exit_code=0)]
+
+
+def test_collect_marks_trace_with_only_blank_identifiers_as_inconclusive(tmp_path):
+    _native(tmp_path, "copilot", [dict(kind="command", text="", rc=None)])
+    row = collect(tmp_path, "raw", "lookup", [0])["rows"][0]
+    assert row["invalid_reason"] == "trace error"
+    assert row["passed"] is None
+    assert row["calls"] == []
+
+
 @pytest.mark.parametrize("command", [
     r"C:\tools\catalog.exe release",
     r'"C:\Program Files\catalog.exe" release',
     r"\\server\share\catalog.exe release",
     r".\tools\catalog.exe release",
+    r"tools\catalog.exe release",
+    r"\tools\catalog.exe release",
+    r'& "C:\Program Files\catalog.exe" release',
     r"/some\ path/catalog.exe release",
 ])
 def test_collect_matches_direct_commands_across_platforms(tmp_path, command):
     _native(tmp_path, "codex", [dict(kind="command", text=command, rc=4)])
     row = collect(tmp_path, "raw", "catalog.exe release", [4])["rows"][0]
     assert row["calls"] == [dict(kind="target", ok=True, chars=None, exit_code=4)]
+
+
+def test_collect_classifies_powershell_help_without_counting_compound_commands(tmp_path):
+    commands = [r'& "C:\Program Files\catalog.exe" --help',
+                r'& "C:\Program Files\catalog.exe" release --help',
+                r'& "C:\Program Files\catalog.exe" release | Out-Null']
+    _native(tmp_path, "codex", [dict(kind="command", text=cmd, rc=0) for cmd in commands])
+    calls = collect(tmp_path, "raw", "catalog.exe release", [0])["rows"][0]["calls"]
+    assert [(call["kind"], call["scope"]) for call in calls] == [("help", "root"), ("help", "operation")]
+
+
+def test_collect_preserves_posix_escapes_in_executable_paths(tmp_path):
+    _native(tmp_path, "codex", [dict(kind="command", text=r"/some/not\catalog.exe release", rc=0)])
+    assert collect(tmp_path, "raw", "catalog.exe release", [0])["rows"][0]["calls"] == []
 
 
 @pytest.mark.parametrize("flag", ["-h", "--help"])
