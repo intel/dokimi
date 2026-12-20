@@ -23,6 +23,7 @@ from dokimi.artifacts import load_artifact, save_artifact
 from dokimi.eval_coverage import MAPPER_TEXT_LIMIT, EvalRow, Mapping, graph_digest
 from dokimi.files import InputError
 from dokimi.novelty.client import SpendCapReached, accepting, parse_json_object
+from dokimi.novelty.routing_stop import PERMANENT_REASON, is_run_wide
 
 KIND = "coverage_map"
 PROMPT_VERSION = "eval-coverage-map.v1"
@@ -73,6 +74,13 @@ def _ask(client: Any, graph: dict, row: EvalRow, draws: int, sets: list[set[str]
             raise InputError(f"the mapper gave no usable reply for {row.source} eval {row.id!r}: {exc}") from exc
 
 
+def map_once(client: Any, graph: dict, row: EvalRow) -> set[str]:
+    """The nodes one eval grades, by one draw of the strict mapper: the self-check of a draft (``eval_drafts``)."""
+    sets: list[set[str]] = []
+    _ask(client, graph, row, 1, sets)
+    return sets[0]
+
+
 def _fresh(entry: dict, row: EvalRow, gd: str, model: str, draws: int) -> bool:
     if entry.get("row_digest") != row.digest or entry.get("graph_digest") != gd:
         return False
@@ -97,6 +105,7 @@ class Built:
     pending: list[dict]  # the paid draws of rows no run has finished, for the rerun
     mapper: dict
     failed: list[dict]   # rows the mapper failed on: not in current, not in the report; a rerun maps them
+    stop_error: str | None = None  # the provider error text of a permanent_error stop (the rows after it were not sent)
 
 
 def _sorted_entry(entry: dict, order: dict[str, int]) -> dict:
@@ -142,6 +151,7 @@ class _Run:
     pending: list[dict] = field(default_factory=list)
     failed: list[dict] = field(default_factory=list)
     stopped: str | None = None
+    stop_error: str | None = None
     mapped: int = 0
     reused: int = 0
     stale: int = 0
@@ -163,6 +173,9 @@ class _Run:
             if len(sets) < self.draws:
                 return self.park(row, prev, sets)
         except Exception as exc:  # noqa: BLE001 - any mapper failure (transports raise many types): the others still count
+            if is_run_wide(exc):  # no key, an unknown model, a refused account: every later row would fail the same way
+                self.stopped, self.stop_error = PERMANENT_REASON, str(exc)[:200] or type(exc).__name__
+                return self.park(row, prev, sets)
             self.failed.append({"source": row.source, "id": row.id, "reason": f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__})
             return self.park(row, prev, sets)
         entry, unknown = _mapping(row, self.gd, self.model, self.draws, sets, self.order)
@@ -220,7 +233,7 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict
               "split_evals": split,
               "noise": round(len(split) / len(model_entries), 4) if model_entries else None,
               "unmapped": unmapped, "stopped": run.stopped}
-    return Built(current, run.kept, run.pending, mapper, run.failed)
+    return Built(current, run.kept, run.pending, mapper, run.failed, run.stop_error)
 
 
 def read_pending(path: Path) -> dict[tuple[str, str], dict]:

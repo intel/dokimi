@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,6 +30,7 @@ from dokimi.novelty.client import LLMClient
 from dokimi.novelty.needs import NeedGraph, NeedNode
 from dokimi.novelty.needs import load_graph as novelty_load_graph
 from tests.cli_refusal import refusal
+from tests.tree_digest import tree_bytes
 
 NODES = [
     {"id": "n1", "text": "convert with asnumpy before numpy.save", "path_class": "core"},
@@ -88,11 +88,6 @@ def _run(capsys, *argv: str) -> SimpleNamespace:
     return SimpleNamespace(returncode=outcome.code, stdout=out.out, stderr=out.err)
 
 
-def _tree_bytes(root: Path) -> dict[str, str]:
-    return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in sorted(root.rglob("*")) if p.is_file()}
-
-
 def test_graph_digest_ignores_order_and_extra_keys_but_not_text(tmp_path):
     graph = load_graph(_graph(tmp_path))
     shuffled = {"artifact_name": "other", "nodes": [{**n, "extra": 1} for n in reversed(NODES)]}
@@ -143,12 +138,12 @@ def test_exact_shares_are_unrounded(tmp_path):
 def test_first_run_maps_and_rerun_reuses_with_no_call_and_same_report(tmp_path, monkeypatch, capsys):
     prompts = _stub(monkeypatch)
     skill, graph = _skill(tmp_path), _graph(tmp_path)
-    before = _tree_bytes(skill)
+    before = tree_bytes(skill)
     first = tmp_path / "first.json"
     assert _run(capsys, str(skill), "--graph", str(graph), "--out", str(first)).returncode == 0
     assert len(prompts) == len(ROWS)
     assert (tmp_path / "coverage-map.json").is_file()
-    assert _tree_bytes(skill) == before  # no eval file is written or changed
+    assert tree_bytes(skill) == before  # no eval file is written or changed
 
     prompts.clear()
     second = tmp_path / "second.json"
@@ -916,3 +911,57 @@ def test_peripheral_eval_and_task_metadata_needs(tmp_path, capsys, monkeypatch):
     assert [(e["id"], e["source"], e["nodes"]) for e in report["evals"]] == [("hdf5-write", "task", ["n4"])]
     assert report["evals"][0]["relevance"] == "relevant_peripheral"
     assert report["coverage"]["by_class"]["branch"] == {"covered": 1, "total": 1}
+
+
+class NotFoundError(Exception):
+    """Named as litellm's: an unknown model fails every later call alike (routing_stop reads the class name)."""
+
+
+def test_a_run_wide_provider_error_stops_at_that_row_and_keeps_the_paid_mappings():
+    rows = [EvalRow(str(i), "evals.json", f"eval {i}", f"d{i}") for i in range(3)]
+    client = _Scripted(['{"nodes": ["n1"]}', NotFoundError("model not found"), '{"nodes": ["n1"]}'])
+    built = build(_GRAPH_TWO, rows, {}, client=client, model="p/m", draws=1, corrections={})
+    assert client.calls == 2  # the row after the refusal is never sent
+    assert [e["id"] for e in built.entries] == ["0"]
+    assert built.mapper["stopped"] == "permanent_error" and built.mapper["unmapped"] == 2
+    assert built.failed == [] and built.stop_error == "model not found"
+
+
+def test_a_transient_error_still_fails_one_row_and_the_run_goes_on():
+    rows = [EvalRow(str(i), "evals.json", f"eval {i}", f"d{i}") for i in range(2)]
+    client = _Scripted([RuntimeError("HTTP 500"), '{"nodes": ["n1"]}'])
+    built = build(_GRAPH_TWO, rows, {}, client=client, model="p/m", draws=1, corrections={})
+    assert client.calls == 2 and built.mapper["stopped"] is None and built.stop_error is None
+
+
+def test_a_run_wide_error_exits_1_keeps_the_mappings_and_names_the_provider_error(tmp_path, monkeypatch, capsys):
+    calls: list[str] = []
+
+    def transport(self, prompt, system, *, accept=None, draw=0):
+        calls.append(prompt)
+        if len(calls) == 2:
+            raise NotFoundError("model not found: us.anthropic.no-such-model")
+        return json.dumps({"nodes": ["n1"]}), None
+
+    monkeypatch.setattr(LLMClient, "_default_transport", transport)
+    skill, graph = _skill(tmp_path), _graph(tmp_path)
+    result = _run(capsys, str(skill), "--graph", str(graph))
+    assert result.returncode == 1, result.stderr  # the contract's permanent provider error, not a budget stop (3)
+    assert len(calls) == 2  # the two evals after the refusal are never sent
+    assert "permanent error" in result.stderr and "model not found" in result.stderr
+    assert "fix the provider error" in result.stderr
+    kept = json.loads((tmp_path / "coverage-map.json").read_text())["entries"]
+    assert [e["id"] for e in kept] == ["save"]
+
+
+def test_a_run_wide_error_json_is_partial_with_no_budget_limit(tmp_path, monkeypatch, capsys):
+    def transport(self, prompt, system, *, accept=None, draw=0):
+        raise NotFoundError("model not found")
+
+    monkeypatch.setattr(LLMClient, "_default_transport", transport)
+    result = _run(capsys, str(_skill(tmp_path)), "--graph", str(_graph(tmp_path)), "--json")
+    document = json.loads(result.stdout)
+    assert result.returncode == 1
+    assert document["status"] == "partial" and document["limits"] == []
+    assert document["data"]["mapper"]["stopped"] == "permanent_error"
+    assert document["data"]["mapper"]["unmapped"] == len(ROWS)  # the first refusal stops the run: no row is sent

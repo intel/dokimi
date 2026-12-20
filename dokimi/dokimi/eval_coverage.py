@@ -276,6 +276,12 @@ def read_eval_rows(root: Path) -> list[EvalRow]:
     return out
 
 
+def draft_eval_row(row: dict, row_id: str) -> EvalRow:
+    """A draft eval (``eval coverage --draft-evals``) as the mapper reads an evals.json row: the same text and digest rules."""
+    text = _text_of(row)
+    return EvalRow(row_id, "draft", text, _digest(text, []))
+
+
 def _relevance(nodes: tuple[str, ...], classes: dict[str, str]) -> str:
     named = [classes[n] for n in nodes if n in classes]
     if not named:
@@ -358,7 +364,8 @@ def render_markdown(report: dict) -> str:
         "",
     ]
     if m["stopped"]:
-        lines += [f"Partial: a cap stopped the run ({m['stopped']}); {m['unmapped']} eval(s) are unmapped and not "
+        who = "a provider error" if m["stopped"] == "permanent_error" else "a cap"
+        lines += [f"Partial: {who} stopped the run ({m['stopped']}); {m['unmapped']} eval(s) are unmapped and not "
                   "counted. Rerun to map them.", ""]
     if controls := report.get("controls"):
         mix = controls["source_mix"]

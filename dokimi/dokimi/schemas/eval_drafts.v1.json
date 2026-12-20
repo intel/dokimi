@@ -1,0 +1,226 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/eval_drafts.v1.json",
+  "title": "Draft evals for uncovered need-graph nodes v1",
+  "description": "What `eval coverage --draft-evals` wrote: one draft eval per uncovered core or rare_critical node, kept only when the mapper maps it back to its node. A draft file, labelled by draft: true; the user's evals are never written. Each row has the evals.json shape and no dokimi field.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "artifact_name",
+    "draft",
+    "status",
+    "stopped",
+    "stop_error",
+    "failed",
+    "evals_root",
+    "graph",
+    "model",
+    "prompt_version",
+    "self_check",
+    "targets",
+    "not_attempted",
+    "evals"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "eval_drafts.v1"
+    },
+    "artifact_name": {
+      "const": "eval_drafts"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])",
+      "description": "The envelope: the id of the run that saved this file (dokimi.artifacts.run_id). Absent from files saved before the envelope."
+    },
+    "dokimi_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The envelope: the dokimi version that saved this file. Absent from files saved before the envelope."
+    },
+    "dokimi_commit": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{40}(?![\\s\\S])",
+      "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."
+    },
+    "draft": {
+      "const": true,
+      "description": "Always true: every row in this file is a draft to review, not an eval."
+    },
+    "status": {
+      "enum": [
+        "complete",
+        "partial"
+      ]
+    },
+    "stopped": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "spend_cap, call_cap, no_price, stopped or permanent_error: why drafting ended early."
+    },
+    "stop_error": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "failed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Draft or self-check calls that failed and the run went on."
+    },
+    "evals_root": {
+      "type": "string"
+    },
+    "graph": {
+      "type": "object",
+      "required": [
+        "artifact_name",
+        "digest"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "artifact_name": {
+          "type": "string"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "model": {
+      "type": "string"
+    },
+    "prompt_version": {
+      "const": "eval-drafts.v1"
+    },
+    "self_check": {
+      "type": "object",
+      "required": [
+        "checked",
+        "kept",
+        "missed",
+        "hit_rate"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "checked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kept": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hit_rate": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "targets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "node",
+          "path_class",
+          "draft_id",
+          "outcome"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "node": {
+            "type": "string"
+          },
+          "path_class": {
+            "enum": [
+              "core",
+              "rare_critical"
+            ]
+          },
+          "draft_id": {
+            "type": "string",
+            "description": "The id the draft row has in evals, or would have had (the one that failed or was stopped)."
+          },
+          "outcome": {
+            "enum": [
+              "kept",
+              "missed",
+              "failed",
+              "stopped"
+            ],
+            "description": "kept: the mapper maps the draft to its node. missed: it maps elsewhere (dropped). failed: a model call failed or its reply was unusable. stopped: a cap or a permanent error ended the run first."
+          },
+          "mapped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "uniqueItems": true,
+            "description": "missed only: the nodes the mapper gave the draft."
+          },
+          "reason": {
+            "type": "string",
+            "description": "failed only: the error, one line."
+          }
+        }
+      }
+    },
+    "not_attempted": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "evals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "prompt",
+          "expected_output",
+          "expectations"
+        ],
+        "additionalProperties": false,
+        "description": "The user's evals.json row shape. Nothing in a row is dokimi's: the draft label is in the envelope.",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expected_output": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expectations": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    }
+  }
+}
