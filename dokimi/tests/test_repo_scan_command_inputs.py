@@ -62,6 +62,40 @@ def test_each_positional_argument_after_the_script_is_a_claim_at_the_directory_o
     assert _claims(_scan(capsys, root)[1]) == [("script_path", "show.py", "ok"), ("path", "data/a.yaml", "ok"), ("path", "data/b.yaml", "unresolved")]
 
 
+BY_PATH = "- Build: `ci/build.py --system wheel`.\n- Check: `./ci/check.sh --fast`, `ci/run.sh` and\n\n```bash\nbash -e -o pipefail -x ci/lint.sh\nsh ci/test.sh --fast\n```\n"
+SCRIPTS = ("ci/build.py", "ci/check.sh", "ci/run.sh", "ci/lint.sh", "ci/test.sh", "ci/keep.sh")
+
+
+def test_a_script_run_by_its_path_is_a_script_claim_that_fails_once_the_script_is_deleted(tmp_path, capsys):
+    root = _tree(tmp_path / "r", BY_PATH, *SCRIPTS)
+    code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    assert code == 0 and {c: (k, s) for k, c, s in _claims(before)} == {  # a span of one word, `ci/run.sh`, stays a path claim
+        "ci/build.py": ("script_path", "ok"), "./ci/check.sh": ("script_path", "ok"), "ci/run.sh": ("path", "ok"),
+        "ci/lint.sh": ("script_path", "ok"), "ci/test.sh": ("script_path", "ok")}
+    for name in ("build.py", "check.sh", "lint.sh", "test.sh"):
+        (root / "ci" / name).unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    failed = {c["claim"]: c["why"] for c in data["claims"] if c["status"] == "fail"}
+    assert code == 1 and failed == {"ci/build.py": "ci/ exists but ci/build.py does not", "./ci/check.sh": "ci/ exists but ci/check.sh does not",
+                                    "ci/lint.sh": "ci/ exists but ci/lint.sh does not", "ci/test.sh": "ci/ exists but ci/test.sh does not"}
+
+
+def test_a_script_by_its_path_is_read_from_the_directory_of_a_cd(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\ncd ci\n./build.py --x\nbash lint.sh\n```\n", "ci/build.py")
+    assert _claims(_scan(capsys, root)[1]) == [("script_path", "./build.py", "ok"), ("script_path", "lint.sh", "unresolved")]
+
+
+@pytest.mark.parametrize("command", [
+    "build.py --system wheel", "bash", "sh -c ci/build.sh", "bash -ec ci/build.sh", "bash -o pipefail -c 'ci/build.sh'",
+    "/usr/bin/env python", "~/bin/tool --x", "$HOME/ci/build.sh --x", "$ROOT/build.sh", "<dir>/build.sh --x", "https://example.com/ci/run.sh --x",
+    "docs/ folder", "src/*.c files", "ci/{a,b}.sh run", "bash $SCRIPT", "bash -x https://example.com/run.sh",
+    "../.venv/bin/python -m pytest", ".venv/bin/pytest -q", "venv/bin/python x.py", "env/Scripts/python.exe x.py",
+])
+def test_a_command_that_runs_no_script_by_a_relative_path_gives_no_claim(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n\n`{command}`\n", "docs/api.md", "build.py", "src/a.c")
+    assert _claims(_scan(capsys, root)[1]) == []
+
+
 @pytest.mark.parametrize("command", ["sphinx-build -M html docs/source docs/build", "sphinx-build -b html -j auto -D a=b docs/source docs/build -W"])
 def test_the_source_directory_of_a_sphinx_build_is_a_claim_whose_miss_fails_and_its_output_is_none(tmp_path, capsys, command):
     root = _tree(tmp_path / "r", f"- Build the docs with `{command}`.\n", "docs/source/conf.py")

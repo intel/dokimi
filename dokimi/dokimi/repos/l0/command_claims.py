@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from . import braces
@@ -49,14 +50,43 @@ def _sphinx_source(scan: Scan, file: str, line: int, toks: list[str], text: str)
             return
 
 
+_VENV_BIN = re.compile(r"(?:^|/)\.?(?:venv|env)/(?:bin|Scripts)/")  # `.venv/bin/python`: a virtualenv's executable, installed, never tracked
+
+
+def _by_path(word: str) -> bool:
+    """A first word that runs a script by its path (``ci/build.py``, ``./ci/check.sh``): it holds a ``/`` and is no directory,
+    glob or virtualenv executable."""
+    return ("/" in word and not word.endswith("/") and not any(c in word for c in "*?[{") and not _VENV_BIN.search(word)
+            and _is_input(word))
+
+
+def _shell_script(toks: list[str]) -> str:
+    """The script ``bash`` or ``sh`` runs: the first word after its options (``-e``, ``-x``, ``-o pipefail``); none for ``-c``."""
+    words = iter(toks[1:])
+    for word in words:
+        if word in ("-o", "+o"):
+            next(words, None)
+        elif re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", word):
+            return ""  # a command string
+        elif not word.startswith(("-", "+")):
+            return word
+    return ""
+
+
 def reads(toks: list[str]) -> bool:
-    """Whether a code span with these words is a command :func:`check` reads, besides the ones of ``adapters.COMMANDS``."""
-    return bool(toks) and toks[0] == "sphinx-build"
+    """Whether a code span with these words is a command :func:`check` reads, besides the ones of ``adapters.COMMANDS``:
+    ``sphinx-build``, and a script run by its path with arguments (a span of one word is a ``path`` claim)."""
+    return bool(toks) and (toks[0] == "sphinx-build" or len(toks) > 1 and _by_path(toks[0]))
 
 
 def check(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:
     if toks[0] == "sphinx-build":
         _sphinx_source(scan, file, line, toks, text)
+    elif toks[0] in ("bash", "sh"):
+        if _is_input(script := _shell_script(toks)):
+            claim(scan, file, line, "script_path", script, text)
+    elif _by_path(toks[0]):
+        claim(scan, file, line, "script_path", toks[0], text)
     elif toks[0] in ("python", "python3") and len(toks) > 1 and toks[1].endswith(".py"):
         claim(scan, file, line, "script_path", toks[1], text)
         for before, word in zip(toks[1:], toks[2:], strict=False):  # a word right after an option is its value
