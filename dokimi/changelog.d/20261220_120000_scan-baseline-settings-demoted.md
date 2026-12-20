@@ -1,0 +1,8 @@
+<!--
+Copyright (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
+### Fixed
+
+- **`repo scan --baseline` no longer counts a failure that weaker settings hold as fixed.** A baseline failure that still resolves nowhere, and that the head holds as `unresolved_identifier` or as `unresolved_ignored` by an `[[ignore]]` entry or a setting the baseline lacked (a deleted `.github/dokimi/scan.toml`, `identifiers = "unresolved"`, `gitignored = "ignore"`), is counted in the `baseline` block's new `demoted`, not in `fixed`, and the block's new `settings_changed` lists what differs from the baseline's `scan_config`. A change that can only weaken the settings adds one warning that names what changed (`.github/dokimi/scan.toml removed; identifiers fail -> unresolved`); the console line, `report summary` and the claims notice of `repo-eval.yml` add `, <n> demoted`. No verdict or exit code changes (#2108).
