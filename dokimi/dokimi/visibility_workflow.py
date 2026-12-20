@@ -170,8 +170,12 @@ def _full_control_recommendations(discovery: dict[str, Any] | None) -> dict[str,
             fit = row.get('recommendation_fit', {})
             rank = row.get('recommendation_rank')
             if row['condition'] == 'control' and fit.get('status') == 'full' and rank is not None:
+                recommendations = row.get('recommendations', [])
+                if rank > len(recommendations):
+                    raise ValueError(f"Recommendation rank {rank} for scenario {row['scenario_id']} is out of bounds. "
+                                     'Rerun visibility run.')
                 alternatives.setdefault(row['scenario_id'], []).append(
-                    dict(recommendation=row['recommendations'][rank - 1], reason=fit['reason'])
+                    dict(recommendation=recommendations[int(rank) - 1], reason=fit['reason'])
                 )
     return alternatives
 

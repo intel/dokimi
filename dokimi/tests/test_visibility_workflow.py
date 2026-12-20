@@ -232,25 +232,38 @@ def test_repair_only_failed_controls(tmp_path, bundle_path, monkeypatch, case):
         assert after['control_repair']['scenario_ids'] == ['bad']
 
 
-@pytest.mark.parametrize('stale', [False, True])
-def test_full_control_fit_triggers_repair_even_when_review_passes(tmp_path, bundle_path, monkeypatch, stale):
+@pytest.mark.parametrize(('rank', 'case', 'error'), [
+    (1, 'valid', None),
+    (1.0, 'valid', None),
+    (2, 'valid', 'Recommendation rank 2 for scenario bad is out of bounds.*Rerun visibility run'),
+    (1, 'error_row', 'Recommendation rank 1 for scenario bad is out of bounds.*Rerun visibility run'),
+    (1, 'stale', 'Rerun visibility run'),
+])
+def test_repair_controls_from_full_fit(tmp_path, bundle_path, monkeypatch, rank, case, error):
     review = _review(tmp_path, bundle_path, monkeypatch, 'agreed')
     before = load_artifact('visibility_scenarios', bundle_path)
     discovery = tmp_path / 'discovery.json'
     def trial(index, status, condition):
         return dict(scenario=index, scenario_id=before['scenarios'][index - 1]['scenario_id'], condition=condition,
-                    arm='recall', question='Question', response='Answer', recommendation_rank=1,
+                    arm='recall', question='Question', response='Answer',
+                    recommendation_rank=rank if index == 1 else 1,
                     recommendations=[dict(name='Example Tool', rationale='Documented alternative', sources=[])],
                     recommendation_fit=dict(status=status, reason='Known capabilities'))
+    control = trial(1, 'full', 'control')
+    if case == 'error_row':
+        del control['recommendations']
+        del control['response']
+        control.update(error_stage='answer', error='No answer')
     save_artifact('visibility_discovery', dict(
         product=before['product'], snapshot=before['snapshot'], aliases=before['aliases'],
         model='answer', provider='openai', limit=10,
         fit_judge=dict(model='judge', provider='openai'),
-        scenarios_sha256='0' * 64 if stale else artifact_digest(before),
-        results=[trial(1, 'full', 'control'), trial(2, 'partial', 'control'), trial(2, 'full', 'discovery')],
+        scenarios_sha256='0' * 64 if case == 'stale' else artifact_digest(before),
+        results=[control, trial(2, 'partial', 'control'), trial(2, 'full', 'discovery')],
     ), discovery)
     updated = 'Can I fetch two known IDs in one call completely offline?'
     def responder(_, prompt):
+        assert error is None, 'Invalid discovery should be rejected before calling the model'
         candidates = json.loads(prompt.split('\n', 1)[1])['candidates']
         assert list(candidates) == ['bad']
         assert candidates['bad']['reasons'] == []
@@ -259,8 +272,8 @@ def test_full_control_fit_triggers_repair_even_when_review_passes(tmp_path, bund
     _install(monkeypatch, responder)
     output = tmp_path / 'repair.json'
     args = _parse('repair-controls', bundle_path, '--review', review, '--discovery', discovery, '--out', output)
-    if stale:
-        with pytest.raises(InputError, match='Rerun visibility run'):
+    if error:
+        with pytest.raises(InputError, match=error):
             args.func(args)
         assert not output.exists()
     else:
