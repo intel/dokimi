@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import shlex
 from io import StringIO
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from dokimi.files import InputError, refuse_device
 from dokimi.repos import report
@@ -58,17 +58,31 @@ def _mcp_kind(event: dict, operation: str, harness: str) -> str | None:
     return None
 
 
+def _command_args(text: str) -> list[str]:
+    executable = text.lstrip().lstrip("\"'")
+    if PureWindowsPath(executable).drive or executable.startswith((".\\", "..\\")):
+        lexer = shlex.shlex(text, posix=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        lexer.escape = ""
+        argv = list(lexer)
+        if argv:
+            argv[0] = PureWindowsPath(argv[0]).name
+        return argv
+    return shlex.split(text)
+
+
 def _kind(event: dict, operation: str, harness: str) -> str | None:
     if operation.startswith("mcp__"):
         return _mcp_kind(event, operation, harness)
     if event["kind"] != "command":
         return None
     try:
-        argv = shlex.split(event["text"])
+        argv = _command_args(event["text"])
     except ValueError:
         return None
     route = operation.split()
-    if not argv or Path(argv[0]).name != route[0]:
+    if not argv or PurePosixPath(argv[0]).name != route[0]:
         return None
     if {"--help", "-h"}.intersection(argv):
         return "help"
@@ -90,7 +104,7 @@ def _calls(events: list[dict], operation: str, codes: list[int], harness: str) -
         if exact and type(rc) is int:
             call["exit_code"] = rc
         if kind == "help":
-            argv = shlex.split(event["text"])
+            argv = _command_args(event["text"])
             call["scope"] = "root" if argv[1] in ("--help", "-h") else "operation"
         calls.append(call)
     return calls

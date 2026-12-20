@@ -390,6 +390,19 @@ def test_collect_rejects_unidentified_events(tmp_path, kind, field, value):
         collect(tmp_path, "raw", "lookup", [0])
 
 
+@pytest.mark.parametrize("command", [
+    r"C:\tools\catalog.exe release",
+    r'"C:\Program Files\catalog.exe" release',
+    r"\\server\share\catalog.exe release",
+    r".\tools\catalog.exe release",
+    r"/some\ path/catalog.exe release",
+])
+def test_collect_matches_direct_commands_across_platforms(tmp_path, command):
+    _native(tmp_path, "codex", [dict(kind="command", text=command, rc=4)])
+    row = collect(tmp_path, "raw", "catalog.exe release", [4])["rows"][0]
+    assert row["calls"] == [dict(kind="target", ok=True, chars=None, exit_code=4)]
+
+
 @pytest.mark.parametrize("harness,extra", [("claude-code", {}), ("copilot", {"rc_from": "success"})])
 def test_collect_does_not_treat_boolean_failure_as_exit_code(tmp_path, harness, extra):
     _native(tmp_path, harness, [dict(kind="command", text="lookup", rc=1, **extra),
