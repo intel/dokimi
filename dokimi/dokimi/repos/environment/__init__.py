@@ -21,6 +21,7 @@ from dokimi.repos.code_index import CodeIndex
 from dokimi.repos.l0.core import Scan
 from dokimi.repos.project_markers import MAKEFILE_NAMES
 from dokimi.repos.source import RepoTree, SourceError, WorkTree
+from dokimi.repos.worktree_head import head_of
 
 from .checks import KINDS, Check, detect_checks, package_json_unreadable
 from .files import LARGE_BYTES, inventory, sizes
@@ -314,6 +315,7 @@ def inspect_repo(tree: RepoTree, large: int = LARGE_BYTES, index: CodeIndex | No
 
     With ``index`` (a SCIP index of the tree, read with no root prefix), the payload has a ``structure``
     section and findings drawn from it."""
+    head, dirty = head_of(tree)  # read before the inspection, as for ``repo scan``
     scan = Scan(tree, frozenset())
     size_of = sizes(tree)
     read_size, unusable = _read_sizes(tree, scan.files, size_of)
@@ -335,7 +337,7 @@ def inspect_repo(tree: RepoTree, large: int = LARGE_BYTES, index: CodeIndex | No
     findings.sort(key=lambda f: (-SEVERITY_RANK[f["severity"]], f["rule"], f["path"] or "", f["id"]))
 
     payload = {
-        "repo": {"tree": tree.label, "sha": getattr(tree, "sha", None)},
+        "repo": {"tree": tree.label, "sha": getattr(tree, "sha", None), "head": head, "dirty": dirty},
         "instructions": [i.to_dict() for i in instructions],
         "checks": [c.to_dict() for c in checks],
         "capabilities": [c.to_dict() for c in capabilities],
