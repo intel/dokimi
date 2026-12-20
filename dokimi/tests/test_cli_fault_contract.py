@@ -19,11 +19,13 @@ reached, never passed (#1961): a command that refuses the good value by its name
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from functools import cache
 from pathlib import Path
@@ -33,9 +35,60 @@ import pytest
 from tests import cli_faults as faults
 from tests.cli_faults import Case, Param, Result
 
+
+def _importable(module: str) -> bool:
+    """Whether ``module`` can be imported; a dotted name whose parent package is missing cannot."""
+    try:
+        return importlib.util.find_spec(module) is not None
+    except ModuleNotFoundError:
+        return False
+
+
+def _load_allowlist(path: Path) -> list[tuple[str, str, str, str, str]]:
+    """Rows ``(command, parameter, fault, reason, interpreter_gate)``; ``#`` starts a comment line.
+
+    A reason starting ``python <3.14:`` or ``python >=3.14:`` applies on those interpreters only, and one
+    starting ``without <module>:`` only while that module cannot be imported (an optional extra): a row
+    for the other side is returned with the gate ``off``.
+    """
+    rows = []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        command, name, fault, reason = (part.strip() for part in raw.split("|", 3))
+        gate = "on"
+        match = re.match(r"python (<|>=)3\.14:", reason)
+        if match and (sys.version_info >= (3, 14)) != (match.group(1) == ">="):
+            gate = "off"
+        extra = re.match(r"without ([A-Za-z_][\w.]*):", reason)
+        if extra and _importable(extra.group(1)):
+            gate = "off"
+        rows.append((command, name, fault, reason, gate))
+    return rows
+
+
+def _load_unreached(path: Path) -> dict[str, str]:
+    """``command | parameter`` -> what refuses first, from the rows ``command | parameter | reason`` of ``path``.
+
+    A row without the three parts, or a parameter given twice, raises ``ValueError`` naming the line (#1976).
+    """
+    rows: dict[str, str] = {}
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        parts = [part.strip() for part in raw.split("|", 2)]
+        if len(parts) != 3 or not all(parts):
+            raise ValueError(f"{path.name}:{number}: expected `command | parameter | reason`, got {raw!r}")
+        key = f"{parts[0]} | {parts[1]}"
+        if key in rows:
+            raise ValueError(f"{path.name}:{number}: `{key}` is listed twice")
+        rows[key] = parts[2]
+    return rows
+
+
 ALLOWLIST = Path(__file__).parent / "data" / "cli_fault_allowlist.txt"
 PARAMS = faults.path_params()
-ROWS = faults.load_allowlist(ALLOWLIST)
+ROWS = _load_allowlist(ALLOWLIST)
 
 
 def _possible_cases(param: Param) -> set[str]:
@@ -199,7 +252,7 @@ def test_a_row_for_the_other_side_of_python_3_14_is_off(tmp_path):
     path = tmp_path / "rows.txt"
     path.write_text("a | b | missing | python <3.14: x\nc | d | missing | python >=3.14: y\ne | f | missing | z\n",
                     encoding="utf-8")
-    gates = {row[0]: row[4] for row in faults.load_allowlist(path)}
+    gates = {row[0]: row[4] for row in _load_allowlist(path)}
     assert sorted(gates.values()) == ["off", "on", "on"] and gates["e"] == "on" and gates["a"] != gates["c"]
 
 
@@ -210,7 +263,7 @@ def test_a_without_row_is_off_once_its_module_imports(tmp_path):
     path.write_text("a | * | unreached | without json: x\nb | * | unreached | without no_such_module_xyz: y\n"
                     "c | * | unreached | needs json: z\n"
                     "d | * | unreached | without no_such_package_xyz.sub: w\n", encoding="utf-8")
-    gates = {row[0]: row[4] for row in faults.load_allowlist(path)}
+    gates = {row[0]: row[4] for row in _load_allowlist(path)}
     # A dotted module under a missing package is not importable, and parsing it does not raise.
     assert gates == {"a": "off", "b": "on", "c": "on", "d": "on"}
 
@@ -265,7 +318,7 @@ def test_an_inactive_wildcard_row_exempts_no_command_from_the_content_inventory(
 def test_the_parameters_whose_content_cases_never_read_their_file_are_the_ones_listed():
     """#1976: a content-fault case that the command answers as it answers the good value never read its file. The
     parameters that still have such a case must be exactly the rows of `cli_fault_unreached_params.txt`."""
-    listed = set(faults.load_unreached(UNREACHED_PARAMS).keys())
+    listed = set(_load_unreached(UNREACHED_PARAMS).keys())
     exempt = _exempt_commands(ROWS)
     found = set()
     for command, params in PARAMS.items():
@@ -282,13 +335,13 @@ def test_the_unreached_list_reads_its_rows_and_names_the_line_of_a_malformed_one
     """#1976: a row without a parameter or a reason, or a parameter listed twice, fails with its line number."""
     good = tmp_path / "good.txt"
     good.write_text("# c\n\na b | --x | refuses first | and more\n", encoding="utf-8")
-    assert faults.load_unreached(good) == {"a b | --x": "refuses first | and more"}
+    assert _load_unreached(good) == {"a b | --x": "refuses first | and more"}
     for text, line in (("a b --x reason\n", 1), ("# c\na b | --x\n", 2), ("a b | | why\n", 1), ("a | --x | \n", 1),
                        ("a | --x | one\n\na | --x | two\n", 3)):
         bad = tmp_path / "bad.txt"
         bad.write_text(text, encoding="utf-8")
         with pytest.raises(ValueError, match=rf"^bad\.txt:{line}: "):
-            faults.load_unreached(bad)
+            _load_unreached(bad)
 
 
 def test_the_long_answers_repeat_every_answer_of_the_fixture_whatever_its_text():
