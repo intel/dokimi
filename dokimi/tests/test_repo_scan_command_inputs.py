@@ -62,6 +62,24 @@ def test_each_positional_argument_after_the_script_is_a_claim_at_the_directory_o
     assert _claims(_scan(capsys, root)[1]) == [("script_path", "show.py", "ok"), ("path", "data/a.yaml", "ok"), ("path", "data/b.yaml", "unresolved")]
 
 
+@pytest.mark.parametrize("command", ["sphinx-build -M html docs/source docs/build", "sphinx-build -b html -j auto -D a=b docs/source docs/build -W"])
+def test_the_source_directory_of_a_sphinx_build_is_a_claim_whose_miss_fails_and_its_output_is_none(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"- Build the docs with `{command}`.\n", "docs/source/conf.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--out", str(tmp_path / "before.json"))
+    assert code == 0 and _claims(data) == [("path", "docs/source", "ok")]
+    (root / "docs/source/conf.py").rename(root / "docs/conf.py")
+    (root / "docs/source").rmdir()
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [("path", "docs/source", "fail")]
+
+
+@pytest.mark.parametrize("command", ["sphinx-build -M html $SRC docs/build", "sphinx-build -b html /abs/src docs/build", "sphinx-build -b html -c docs/conf",
+                                     "sphinx-build -M html <source> <build>", "sphinx-build -h"])
+def test_a_sphinx_build_whose_source_is_not_a_relative_path_gives_no_claim(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "docs/source/conf.py", "docs/conf")
+    assert _claims(_scan(capsys, root)[1]) == []
+
+
 @pytest.mark.parametrize("command", [
     "python ci/matrix.py --event pr",
     "python ci/build.py --python VERSION --output /tmp/out",

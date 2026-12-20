@@ -33,8 +33,31 @@ def _is_input(word: str) -> bool:
             and braces.pathlike(word))
 
 
+_SPHINX_VALUE = frozenset({"-b", "-M", "-c", "-d", "-D", "-t", "-A", "-j", "-w"})  # the options of `sphinx-build` that take a value
+
+
+def _sphinx_source(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:
+    """``sphinx-build [options] SOURCEDIR OUTPUTDIR``: the first word that is no option or its value (``-M html``, ``-b html``)
+    is the source directory, an input, so a miss is ``fail`` as for a code span; the output directory gives no claim."""
+    words = iter(toks[1:])
+    for word in words:
+        if word in _SPHINX_VALUE:
+            next(words, None)
+        elif not word.startswith("-"):
+            if _is_input(word):
+                claim(scan, file, line, "path", word, text)
+            return
+
+
+def reads(toks: list[str]) -> bool:
+    """Whether a code span with these words is a command :func:`check` reads, besides the ones of ``adapters.COMMANDS``."""
+    return bool(toks) and toks[0] == "sphinx-build"
+
+
 def check(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:
-    if toks[0] in ("python", "python3") and len(toks) > 1 and toks[1].endswith(".py"):
+    if toks[0] == "sphinx-build":
+        _sphinx_source(scan, file, line, toks, text)
+    elif toks[0] in ("python", "python3") and len(toks) > 1 and toks[1].endswith(".py"):
         claim(scan, file, line, "script_path", toks[1], text)
         for before, word in zip(toks[1:], toks[2:], strict=False):  # a word right after an option is its value
             if not before.startswith("-") and _is_input(word):

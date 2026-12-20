@@ -561,9 +561,9 @@ class Scan:
                 self.add(file, line, "link", target, "ok" if found else "fail", why + more, ctx, reaches=path)
 
     def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None, near: tuple[str, ...] = ()) -> None:
-        from . import adapters
+        from . import adapters, command_claims
         toks = tokens(span)
-        if toks and toks[0] in adapters.COMMANDS:
+        if toks and (toks[0] in adapters.COMMANDS or command_claims.reads(toks)):
             self.check_command(file, line, span, ctx)
             self._cd, self._cd_stack = None, []
             return
