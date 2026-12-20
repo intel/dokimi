@@ -18,14 +18,18 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, NoReturn, TypeVar
 
 from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from dokimi.novelty.client import LLMClient
     from dokimi.novelty.needs import NeedGraph
+
+T = TypeVar("T")
 
 
 def _frozen(out: Path) -> InputError:
@@ -142,13 +146,34 @@ def _graph_failed(args: argparse.Namespace, client: LLMClient, message: str,
     sys.exit(EXIT_FAILURE)
 
 
-def _author(name: str, description: str, args: argparse.Namespace, client: LLMClient) -> tuple[NeedGraph, bool]:
-    """Ask the graph author for the graph. Returns (graph, unmetered); exits 1 on a failed call."""
-    from dokimi.novelty.client import SpendCapReached
-    from dokimi.novelty.needs import build_need_graph
+def _asked(call: Callable[[], T]) -> T:
+    """``call()``, asked once more when its reply is unusable: no JSON, or no node (#331).
+
+    The second ask is a new sample: a reply the cache rejects is never stored, so it is not replayed.
+    It is billed to the run's one cap like every call. A second bad reply propagates to the caller.
+    """
+    from dokimi.novelty.client import UnparseableReply
 
     try:
-        return build_need_graph(name, description, client=client, strict=True), False
+        return call()
+    except UnparseableReply as exc:
+        print(f"Warning: the model's reply was unusable ({exc}); asking once more", file=sys.stderr)
+    return call()
+
+
+def _author(name: str, description: str, args: argparse.Namespace, client: LLMClient) -> tuple[NeedGraph, bool]:
+    """Ask the graph author for the graph. Returns (graph, unmetered); exits 1 on a failed call."""
+    from dokimi.novelty.client import SpendCapReached, UnparseableReply
+    from dokimi.novelty.needs import build_need_graph
+
+    def ask() -> NeedGraph:
+        graph = build_need_graph(name, description, client=client, strict=True)
+        if not graph.nodes:  # a reply with no usable node is as unusable as one that is no JSON
+            raise UnparseableReply("no usable need node")
+        return graph
+
+    try:
+        return _asked(ask), False
     except SpendCapReached as exc:
         reply = exc.reply or ""
         # A reply cut at the output ceiling is no graph, priced or not (as LLMClient.text refuses it).
@@ -165,7 +190,7 @@ def cmd_eval_graph(args: argparse.Namespace) -> None:
     """Write a need_graph.v1 file; exit 2 on a bad input or an existing --out, 1 on a failed or empty build."""
     from dokimi.novelty.client import LLMClient
     from dokimi.novelty.cost import spend_cap
-    from dokimi.novelty.needs import PROMPT_VERSION
+    from dokimi.novelty.needs import PROMPT_VERSION, drop_goal_nodes
 
     out = Path(args.out)
     name, description = _preflight(out, args.skill)
@@ -173,12 +198,14 @@ def cmd_eval_graph(args: argparse.Namespace) -> None:
     client = LLMClient(model=model, provider=provider, role="graph", cap=spend_cap(args, provider),
                        output_limit_configurable=False)
     graph, unmetered = _author(name, description, args, client)
+    goal_nodes = drop_goal_nodes(graph)
     if not graph.nodes:
         _graph_failed(args, client, f"Error: the model returned no usable need node for {name}; nothing was written")
     if unmetered:  # said only once the reply is a graph: a refusal names no graph
         print(f"Warning: no price is known for {provider}/{model}, so this call could not be metered; "
               "its reply is the graph", file=sys.stderr)
-    graph.provenance = {"model": f"{provider}/{model}", "prompt_version": PROMPT_VERSION, "draws": 1}
+    graph.provenance = {"model": f"{provider}/{model}", "prompt_version": PROMPT_VERSION, "draws": 1,
+                        "removed": {"goal_label": goal_nodes}}
     data = graph.as_dict()
     if args.json:
         from dokimi.novelty.cost import cost_block
@@ -235,9 +262,7 @@ def register(eval_sub) -> None:
     """Add ``eval graph`` to the ``eval`` group."""
     from dokimi.commands.novelty_run import add_spend_cap
     from dokimi.commands._shared import judge_ref as model_ref
-    from dokimi.defaults import DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
-
-    default = f"{DEFAULT_JUDGE_PROVIDER}/{DEFAULT_JUDGE_MODEL}"
+    from dokimi.defaults import DEFAULT_EXTRACT_MODEL_REF as default
     p = eval_sub.add_parser(
         "graph",
         help="Build the need graph for `eval coverage` from a skill's name and description (one model call)",

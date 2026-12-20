@@ -350,8 +350,7 @@ def register(eval_sub) -> None:
     """Add ``eval coverage`` to the ``eval`` group."""
     from dokimi.commands._shared import judge_ref as model_ref
     from dokimi.commands.novelty_run import add_spend_cap
-    # the model the experiments measured (issue #331); the judge default is another model
-    default = "amazon-bedrock/us.anthropic.claude-sonnet-5-5"
+    from dokimi.defaults import DEFAULT_EXTRACT_MODEL_REF as default  # the model the experiments measured (#331)
     p = eval_sub.add_parser(
         "coverage",
         help="Coverage of a need graph by the evals, mapped into a dokimi-owned sidecar (model calls for new rows)",

@@ -71,7 +71,8 @@ def test_graph_is_built_from_name_and_description_only_and_scores_with_coverage(
     assert len(prompts) == 1 and "Edit Excel workbooks safely" in prompts[0]
     assert BODY_MARKER not in prompts[0]
     data = load_artifact("need_graph", out)
-    assert data["provenance"] == {"model": "anthropic/m1", "prompt_version": PROMPT_VERSION, "draws": 1}
+    assert data["provenance"] == {"model": "anthropic/m1", "prompt_version": PROMPT_VERSION, "draws": 1,
+                                  "removed": {"goal_label": 0}}
     assert {n["confirmed_by"] for n in data["nodes"]} == {"hypothesis"}
     report = coverage_report(load_graph(out), [Mapping("save", "evals.json", ("n1",))], "xlsx",
                              map_info={"file": "coverage-map.json", "entries": 1, "graph_digest": "0" * 64},
@@ -460,8 +461,8 @@ def test_a_blank_description_is_refused_before_the_call(tmp_path, monkeypatch, c
     assert prompts == [] and not out.exists()
 
 
-def test_the_default_graph_author_is_recorded_in_provenance(tmp_path, monkeypatch, capsys):
-    from dokimi.defaults import DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
+def test_the_default_graph_author_is_the_bedrock_extract_model_not_the_judge(tmp_path, monkeypatch, capsys):
+    from dokimi.defaults import DEFAULT_EXTRACT_MODEL_REF
 
     _stub(monkeypatch, REPLY)
     out = tmp_path / "g.json"
@@ -469,7 +470,8 @@ def test_the_default_graph_author_is_recorded_in_provenance(tmp_path, monkeypatc
     result = _run(capsys, str(_skill(tmp_path)), "--out", str(out))
 
     assert result.returncode == 0, result.stderr
-    assert load_artifact("need_graph", out)["provenance"]["model"] == f"{DEFAULT_JUDGE_PROVIDER}/{DEFAULT_JUDGE_MODEL}"
+    assert load_artifact("need_graph", out)["provenance"]["model"] == DEFAULT_EXTRACT_MODEL_REF
+    assert DEFAULT_EXTRACT_MODEL_REF == "amazon-bedrock/us.anthropic.claude-sonnet-5-5"
 
 
 def test_a_reply_whose_nodes_or_edges_are_not_lists_is_refused_not_crashed(tmp_path, monkeypatch, capsys):
@@ -557,3 +559,72 @@ def test_a_full_disk_while_probing_hard_links_is_refused_not_a_traceback(tmp_pat
 
     assert result.returncode == 2 and "No space left" in result.stderr
     assert prompts == [] and not out.exists()
+
+
+def _replies(monkeypatch, *replies) -> list[str]:
+    """Each model call gets the next reply (the last one repeats); a string is sent as-is, anything else as JSON."""
+    sent: list[str] = []
+
+    def transport(self, prompt, system, *, accept=None, draw=0):
+        if self.cap is not None:  # the real transport reserves a slot per provider request, as its adapter does
+            self.cap.before_call(self.model)
+        reply = replies[min(len(sent), len(replies) - 1)]
+        sent.append(prompt)
+        return reply if isinstance(reply, str) else json.dumps(reply), None
+
+    monkeypatch.setattr(LLMClient, "_default_transport", transport)
+    return sent
+
+
+def test_a_goal_restatement_node_is_dropped_with_its_edges_and_counted(tmp_path, monkeypatch, capsys):
+    goal = {"id": "n0", "text": "Goal: edit Excel workbooks safely", "type": "intent", "path_class": "core"}
+    _stub(monkeypatch, {"nodes": [goal, *REPLY["nodes"]],
+                        "edges": [{"from": "n0", "to": "n1", "kind": "requires"}, *REPLY["edges"]]})
+    out = tmp_path / "g.json"
+
+    result = _run(capsys, str(_skill(tmp_path)), "--out", str(out))
+
+    assert result.returncode == 0, result.stderr
+    data = load_artifact("need_graph", out)
+    assert [n["text"] for n in data["nodes"]] == [n["text"] for n in REPLY["nodes"]]
+    assert all("n0" not in (e["from"], e["to"]) for e in data["edges"])
+    assert data["provenance"]["removed"] == {"goal_label": 1}
+
+
+def test_a_malformed_reply_is_asked_once_more_and_the_second_reply_is_the_graph(tmp_path, monkeypatch, capsys):
+    sent = _replies(monkeypatch, "not json at all", REPLY)
+    out = tmp_path / "g.json"
+
+    result = _run(capsys, str(_skill(tmp_path)), "--out", str(out))
+
+    assert result.returncode == 0, result.stderr
+    assert len(sent) == 2 and "asking once more" in result.stderr
+    assert load_artifact("need_graph", out)["nodes"]
+
+
+def test_a_second_malformed_reply_fails_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    sent = _replies(monkeypatch, "not json at all", "still not json")
+    out = tmp_path / "g.json"
+
+    result = _run(capsys, str(_skill(tmp_path)), "--out", str(out))
+
+    assert result.returncode == 1 and len(sent) == 2 and not out.exists()
+
+
+def test_an_empty_reply_is_asked_once_more_before_the_run_fails(tmp_path, monkeypatch, capsys):
+    sent = _replies(monkeypatch, {"nodes": []}, REPLY)
+    out = tmp_path / "g.json"
+
+    result = _run(capsys, str(_skill(tmp_path)), "--out", str(out))
+
+    assert result.returncode == 0, result.stderr
+    assert len(sent) == 2 and "no usable need node" in result.stderr
+
+
+def test_the_retry_is_billed_to_the_run_cap(tmp_path, monkeypatch, capsys):
+    sent = _replies(monkeypatch, "not json at all", REPLY)
+    out = tmp_path / "g.json"
+
+    result = _run(capsys, str(_skill(tmp_path)), "--out", str(out), "--max-calls", "1")
+
+    assert result.returncode == 1 and len(sent) == 1 and not out.exists()
