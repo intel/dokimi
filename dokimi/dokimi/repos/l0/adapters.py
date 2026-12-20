@@ -640,7 +640,8 @@ def _cmake_source(scan: Scan, file: str, line: int, src: str, text: str) -> None
             if not d.startswith("..")]
     hit = next((d for d in dirs if scan.exists(posixpath.join(d, "CMakeLists.txt"))), None)
     if hit is not None:
-        scan.add(file, line, "cmake_src", src, "ok", f"{posixpath.normpath(posixpath.join(hit, 'CMakeLists.txt'))} exists", text)
+        found = posixpath.normpath(posixpath.join(hit, "CMakeLists.txt"))
+        scan.add(file, line, "cmake_src", src, "ok", f"{found} exists", text, match=found)
     elif cd is None:
         scan.add(file, line, "cmake_src", src, "unresolved",
                  f"no CMakeLists.txt in {', '.join(dirs) or src}; it depends on where the command runs", text)
@@ -669,9 +670,10 @@ def _pytest(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
         # with --pyargs pytest imports the name first, and reads it as a path only when no module has it
         if pyargs and _MODULE_NAME.match(path) and not (r and r[0].startswith("ok")):
             kind, r = "pytest_module", _pytest_module(scan, file, path)
+            scan.matched = r[1] if r[0] == "ok" else ""  # the module's file
         if r is None:
             continue
-        scan.add(file, line, kind, path, r[0], r[1], text)
+        scan.add(file, line, kind, path, r[0], r[1], text, match=scan.matched if r[0].startswith("ok") and "{" not in path else "")  # a brace is judged per alternative
         if node and not dynamic(node):
             # `tests/{a,b}.py::test_x` names the node in each file: every one that is found, by path, by bare name or below a directory the text does not name, must define it
             alts = braces.expand(path)
