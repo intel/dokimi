@@ -406,6 +406,8 @@ def cmd_repo_run(args: argparse.Namespace) -> None:
     """Run agents on the tasks, grade every run, write one result.json per cell. With --json (#94 F2) stdout holds
     the one cli_output.v1 document and the run's own lines go to stderr."""
     apply_preflight_flag(args)
+    if args.egress_proxy and args.agent_network:
+        raise InputError("--egress-proxy gives the agent its own network; drop --agent-network")
     arms = [a for spec in args.arm for a in spec.split(",") if a]
     batch_dir = (Path(args.out) / args.batch).resolve()
     if args.json:
@@ -470,6 +472,7 @@ def _run_locked(args: argparse.Namespace, arms: list[str], batch_dir: Path, lock
         skill_pin = pin_skills(batch_dir, arms, ctx.content_dir)  # a resume may not swap an arm's skills
         validate_tasks(tasks)  # refuse malformed host requirements before containers start
         options = [AgentOptions(profile=profile, model=m, harness_bin=harness_bin, agent_network=args.agent_network,
+                                egress_proxy=args.egress_proxy,
                                 tools=args.tools, delegation=args.delegation, timeout_s=args.timeout,
                                 max_turns=args.max_turns, budget_usd=args.budget, probes=probes, candidates=candidates) for m in args.model]
         _refuse_before_any_cell(ctx, tasks, options[0])
@@ -702,8 +705,12 @@ def register(repo_sub, eval_sub, positive_int, source_help: str, cache_help: str
                        help="Harness executable on this host, mounted read-only into the agent's container "
                        "(default: the profile's `bin` on PATH)")
     run_p.add_argument("--agent-network", choices=("host", "bridge"), default=None, dest="agent_network",
-                       help="REQUIRED while the egress proxy is not implemented: the agent's container gets "
-                       "this network, so its commands can reach any host. Recorded in meta.json")
+                       help="REQUIRED unless --egress-proxy is given: the agent's container gets this network, "
+                       "so its commands can reach any host. Recorded in meta.json")
+    run_p.add_argument("--egress-proxy", action="store_true", dest="egress_proxy",
+                       help="Route the agent's requests through an egress sidecar on a per-cell internal network: "
+                       "only the profile's and the task's egress hosts are reached, and every request, allowed or "
+                       "refused, is kept as the cell's egress.jsonl. Off by default; changes the execution id")
     run_p.add_argument("--tools", default="all", help="Profile tool mode (default: all)")
     run_p.add_argument("--delegation", choices=DELEGATION_MODES, default="native",
                        help="native: the agent may start subagents (default); none: the profile's tool "

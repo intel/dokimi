@@ -43,7 +43,6 @@ import shlex
 import shutil
 import subprocess
 import tempfile
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional
@@ -52,8 +51,8 @@ from dokimi import docker_cmd, process
 from dokimi.docker_cmd import Docker
 from dokimi.docker_cmd import STEP_TIMEOUT_S as DOCKER_STEP_TIMEOUT
 
-from . import egress_proxy
-from .models import DockerAddressPoolExhausted
+from .egress_sidecar import create_internal_network, start_sidecar
+from .models import DockerAddressPoolExhausted  # noqa: F401 - re-exported: callers catch it from here
 from .agent_sandbox import (
     PROBE_DIRECT,
     PROBE_URL,
@@ -68,7 +67,6 @@ from .agent_sandbox import (
 )
 from .egress_proxy import (
     env_true,
-    host_env,
     llm_hosts,
     loopback_base_urls,
     normalize_entry,
@@ -114,22 +112,8 @@ def claude_binary() -> Path:
 
 
 def _create_network(docker: Docker, label: str, network: str, log) -> None:
-    result = docker(["network", "create", "--internal", "--label", label, network], log, check=False)
-    if result.timed_out:
-        raise RuntimeError(f"docker network failed (timed out after {DOCKER_STEP_TIMEOUT:g}s); see run.log")
-    if result.returncode == 0:
-        return
-    diagnostics = (
-        "all predefined address pools have been fully subnetted",
-        "could not find an available, non-overlapping IPv4 address pool among the defaults",
-    )
-    for message in diagnostics:
-        if message.casefold() in result.stderr.casefold():
-            raise DockerAddressPoolExhausted(
-                f"Docker: {message}. Check the daemon's default-address-pools and concurrent "
-                "isolated networks before retrying."
-            )
-    raise RuntimeError(f"docker network failed (exit {result.returncode}); see run.log")
+    create_internal_network(docker, label, network, log, timeout_message=(
+        f"docker network failed (timed out after {DOCKER_STEP_TIMEOUT:g}s); see run.log"))
 
 
 @dataclass
@@ -192,20 +176,8 @@ class ContainerSandbox:
 
     def _start_proxy(self, docker: Docker, log) -> None:
         """Create the sidecar on bridge, copy the proxy in, join the internal network, start."""
-        upstream = [a for k in sorted(host_env()) for a in ("-e", k)]
-        docker(["create", "--name", self.proxy_name, "--network", "bridge", "--label", self.label,
-                *upstream, PROXY_IMAGE, "python", "-u", "/egress_proxy.py",
-                # Listen on the internal network only: not every container on bridge.
-                "--bind", "egress", "--port", str(PROXY_PORT), "--allow", ",".join(self.allow)], log)
-        docker(["cp", egress_proxy.__file__, f"{self.proxy_name}:/egress_proxy.py"], log)
-        docker(["network", "connect", "--alias", "egress", self.network, self.proxy_name], log)
-        docker(["start", self.proxy_name], log)
-        for _ in range(100):  # the agent must not race a proxy that is not listening yet
-            out = docker(["logs", self.proxy_name], log, check=False)
-            if '"ready": true' in (getattr(out, "stdout", "") or ""):
-                return
-            time.sleep(0.2)
-        raise RuntimeError(f"egress proxy {self.proxy_name} did not start; see run.log")
+        start_sidecar(docker, log, name=self.proxy_name, network=self.network, label=self.label,
+                      allow=self.allow, image=PROXY_IMAGE)
 
     def verifier_sidecar(self, docker: Docker, log, allow: list[str]) -> "ContainerSandbox":
         """A fresh sidecar on this network for the verifier's allowlist, after :meth:`stop_proxy`.

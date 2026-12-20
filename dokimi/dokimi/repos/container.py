@@ -170,6 +170,8 @@ class ContainerSpec:
     network: str = "none"
     name: str | None = None
     user: str | None = None
+    # ``network`` is a per-run network the caller created (the egress sidecar's internal one), not one of NETWORKS.
+    own_network: bool = False
     survives_halt: bool = False  # a grading container: a Ctrl-C lets it finish, and it may start during the halt
 
 
@@ -207,6 +209,10 @@ class ContainerRunner(Protocol):
               timeout_s: float = BUILD_TIMEOUT_S) -> None: ...
 
     def image_exists(self, tag: str) -> bool: ...
+
+    def docker_call(self, args: list[str], log, *, check: bool = True) -> process.Completed:
+        """One ``docker`` subcommand (the sidecar's network and container steps); its output goes to *log*."""
+        ...
 
 
 def host_user() -> str | None:
@@ -260,7 +266,7 @@ class DockerRunner:
         self.cpus = cpus  # docker --cpus: caps each container's CPU time, so a shared host is not starved
 
     def argv(self, spec: ContainerSpec, *, detach: bool = False) -> list[str]:
-        if spec.network not in NETWORKS:
+        if spec.network not in NETWORKS and not spec.own_network:
             raise ContainerError(f"unknown network {spec.network!r} (known: {', '.join(NETWORKS)})")
         policy = repo_container_policy(spec.network, cpus=self.cpus)
         user = spec.user or host_user()
@@ -302,6 +308,16 @@ class DockerRunner:
             tail = stderr.read_text(encoding="utf-8", errors="replace").strip()[-500:]
             raise DockerError(f"docker run failed: {tail}")
         return result
+
+    def docker_call(self, args: list[str], log, *, check: bool = True) -> process.Completed:
+        """One ``docker`` subcommand; a failure (exit or timeout) is a :class:`DockerError` when *check*."""
+        proc = self.runner([self.docker, *args], timeout=docker_cmd.CALL_TIMEOUT_S, env=process.Env.inherit())
+        log.write(f"$ docker {' '.join(args)}\n")
+        log.write(proc.stdout + proc.stderr)
+        if check and (proc.timed_out or proc.returncode != 0):
+            tail = (proc.stderr or proc.stdout).strip()[-300:]
+            raise DockerError(f"docker {args[0]} failed (exit {proc.returncode}): {tail}")
+        return proc
 
     def _kill(self, name: str) -> None:
         try:

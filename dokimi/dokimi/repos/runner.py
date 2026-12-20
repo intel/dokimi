@@ -93,6 +93,7 @@ from .probes import effective_patterns, probes_for, with_probes
 from .uptake import arm_uptake
 from .useful import first_useful
 from .grading import EvalContext, failed_outcome, outcome, run_entry
+from .egress import PROXIED_NETWORK, EgressSidecar, allowed_hosts
 from .harness_profile import HarnessProfile
 from .login_carry import drop_login
 from .held_guidance import HeldGuidance, held_guidance
@@ -120,6 +121,7 @@ class AgentOptions:
     model: str
     harness_bin: Path              # host executable, mounted read-only at /eval/harness/<name>
     agent_network: str | None = None  # explicit opt-in while the egress proxy is missing
+    egress_proxy: bool = False     # --egress-proxy: the agent's requests go through a per-cell sidecar (repos/egress.py)
     harness_version: str | None = None
     tools: str = "all"
     delegation: str = "native"     # DELEGATION_MODES; "none" runs the profile's no-subagent tool arguments
@@ -142,7 +144,9 @@ def execution_record(opts: AgentOptions, arm: str | None = None, *,
                   for n in opts.profile.bin_companions}
     overlay = opts.profile.overlay if arm is not None and parse_arm(arm).base == OVERLAY_ARM else None
     probes = {**(manifest_probes or {}), **(opts.probes or {})} or None
-    inputs = {"candidates": opts.candidates, "probes": probes}
+    inputs: dict[str, Any] = {"candidates": opts.candidates, "probes": probes}
+    if opts.egress_proxy:  # added only when on: the other cells keep their execution ids
+        inputs["egress_proxy"] = True
     return batch_ledger.execution_record(opts.profile, opts.tools, opts.delegation, harness_sha256(opts.harness_bin),
                                          opts.harness_version, companions, overlay, inputs)
 
@@ -156,9 +160,20 @@ def check_batch_executions(batch_dir: Path, options: list[AgentOptions], replaci
     batch_ledger.check_batch_executions(batch_dir, wanted, replacing)
 
 
+def agent_egress_hosts(opts: AgentOptions, task: Task) -> tuple[str, ...]:
+    """The hosts an agent of this profile and task must reach: the harness profile's and the task's ``egress``."""
+    return tuple(opts.profile.egress) + tuple(task.egress)
+
+
 def agent_network(opts: AgentOptions, ctx: EvalContext, task: Task) -> str:
-    """The agent container's network: offline only when nothing needs egress, else the explicit opt-in."""
-    needs = tuple(opts.profile.egress) + task.egress
+    """The agent container's network: offline only when nothing needs egress, else the explicit opt-in.
+
+    With ``--egress-proxy`` it is the cell's own internal network, which :func:`run_cell` creates with its sidecar;
+    this returns the marker :data:`PROXIED_NETWORK` and checks the allowlist before any container starts."""
+    if opts.egress_proxy:
+        allowed_hosts(agent_egress_hosts(opts, task))
+        return PROXIED_NETWORK
+    needs = agent_egress_hosts(opts, task)
     network = ctx.manifest.image.network if ctx.manifest.image else "none"
     if not needs or network == "public":
         return opts.agent_network or docker_network(network)
@@ -279,7 +294,7 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
                              base_git_dir=ctx.git_dir_for(task.id))
     held = held_guidance(rd, ctx.manifest)  # before the agent runs: a file it creates is not guidance it read
     meta.update(harness=opts.profile.name, harness_version=opts.harness_version, model=opts.model, rep=rep,
-                batch=batch_dir.name, agent_network=network, egress_proxy=False, execution=execution, host=host,
+                batch=batch_dir.name, agent_network=network, egress_proxy=opts.egress_proxy, execution=execution, host=host,
                 isolation=opts.profile.isolation, **_cpu_provenance(cpus, "container_cpus"))
     _add_origin(meta, ctx, task, match)
     present = _workspace_args(task, opts, rd, meta)
@@ -292,6 +307,10 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
     mounts += [*harness_mounts(opts), Mount(SUPPORT_HOST, SUPPORT_DIR, read_only=True)]
     passed = add_harness_env(opts.profile, env, CONFIG_DIR)  # credentials by name only
     env["DOKIMI_HOOK_LOG"] = f"{CONFIG_DIR}/hook.log"
+    # Opened after the last step that can fail before the try below, whose finally closes it on every exit.
+    sidecar = EgressSidecar.open(ctx.runner, rd.name, agent_egress_hosts(opts, task)) if opts.egress_proxy else None
+    if sidecar is not None:
+        env.update(sidecar.proxy_env())
     try:  # the cell's dir is kept: a carried login must not stay in it, whatever fails once it is copied
         opts.profile.write_config(rd / "config", {"config_dir": CONFIG_DIR, "support_dir": SUPPORT_DIR})
         config_sha = run_context.config_digests(rd, opts.profile, present)  # before the agent can change them
@@ -299,7 +318,8 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
                                  tools=opts.tools, delegation=opts.delegation, max_turns=int(caps["max_turns"]),
                                  budget_usd=caps["budget_usd"], bin_path=bin_in, present=present)
         spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts, env=env, pass_env=passed,
-                             network=network, name=container_name(rd.name, "agent"))
+                             network=sidecar.network if sidecar is not None else network,
+                             own_network=sidecar is not None, name=container_name(rd.name, "agent"))
         result = ctx.runner.run(spec, stdout=rd / "agent.stdout", stderr=rd / "agent.stderr",
                                 timeout_s=caps["timeout_s"])
     finally:  # a failed write-back is noted below: it must not cost the finished call its grade and charge
@@ -307,6 +327,8 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
             drop_login(opts.profile, rd / "config")
         except OSError as exc:
             login_note = f"the carried login could not be written back or removed: {exc}"
+        if sidecar is not None:  # the decisions go to egress.jsonl and the sidecar goes, whatever the agent did
+            sidecar.close(rd)
 
     # The agent has run and may have spent its cap: from here on the cell is graded, never dropped,
     # except a crash before its first trace line (CellCrash below).
@@ -318,6 +340,8 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
         "cache_write_tokens": None, "usage_scope": None, "first_prompt_tokens": None, "subagent_calls": None,
         "plugins": [], "over_budget": False, "caps": caps, "network": network,
         "trace_errors": [login_note] if login_note else [], **_cpu_provenance(cpus, "cpus")}
+    if sidecar is not None:
+        agent["egress_proxy"] = sidecar.summary()
     process: dict[str, Any] | None = None  # null when the trace could not be read
     added = meta.get("arm_patch") or {}
     uptake_of = (added.get("added") or [], added.get("mcp_servers") or [])

@@ -64,6 +64,7 @@ from dokimi.digest_entries import children_holding, unlistable_message
 from dokimi.eval.binary_stats import wilson_interval
 from dokimi.eval.sign_flip import round_off_zero
 from dokimi.measure import as_float, is_number
+from dokimi.repos.egress import PROXIED_NETWORK
 from dokimi.provenance import STATUSES, UNKNOWN
 from dokimi.model_names import same_model
 
@@ -411,7 +412,7 @@ def summarize(batch_dir: Path) -> dict[str, Any]:
             "unsupported": load_unsupported(batch_dir),
             "probe_failed": load_probe_failed(batch_dir),
             "total_cost_usd": round(sum(r["agent"]["cost_usd"] or 0 for r in cells), 6),
-            "unproxied_network": sorted({str(r["agent"].get("network")) for r in cells} - {"none"}),
+            "unproxied_network": sorted({str(r["agent"].get("network")) for r in cells} - {"none", PROXIED_NETWORK}),
             "model_mismatch": model_mismatch(cells)}
 
 
