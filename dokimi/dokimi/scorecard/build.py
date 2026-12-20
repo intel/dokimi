@@ -125,6 +125,10 @@ def _evals(rows: list[dict[str, Any]], evidence: Evidence) -> None:
     if problems:
         _apply(rows, 5, "OPEN", f"Invalid coverage evidence ({len(problems)} needs label errors)", evidence.record)
         return
+    mapper = evidence.data.get("mapper", {})
+    if mapper.get("stopped") or mapper.get("unmapped"):
+        _apply(rows, 5, "OPEN", "Partial eval coverage evidence", evidence.record)
+        return
     from dokimi.eval_coverage import exact_shares
 
     weighted = exact_shares(evidence.data)["weighted"]

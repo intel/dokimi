@@ -395,3 +395,12 @@ def test_a_superseded_report_with_problems_stays_open_not_fail():
     action = build(ready)["actions"][4]
     assert action["status"] == "OPEN"
     assert action["measurement"] == "Invalid coverage evidence (1 needs label errors)"
+
+
+@pytest.mark.parametrize("stopped,unmapped", [("no_price", 0), (None, 1)])
+def test_partial_mapping_keeps_controlled_coverage_open(stopped, unmapped):
+    ready = _ready(Evidence())
+    ready.coverage.data["mapper"].update(stopped=stopped, unmapped=unmapped)
+    action = build(ready)["actions"][4]
+    assert action["status"] == "OPEN"
+    assert "partial" in action["measurement"].lower()
