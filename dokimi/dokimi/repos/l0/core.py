@@ -595,9 +595,7 @@ class Scan:
                 r = self.resolve_path(file, toks[1])
                 if r:
                     self.add(file, line, "script_path", toks[1], r[0], r[1], text, match=self.matched if r[0].startswith("ok") and "{" not in toks[1] else "")  # a brace is judged per alternative
-            entry = adapters.COMMANDS.get(toks[0])
-            if entry is not None and entry[0] in self.adapters:
-                entry[1](self, file, line, toks, text)
+            adapters.run_command(self, file, line, toks, text)
 
     @property
     def cd_dirs(self) -> list[str] | None:
@@ -636,7 +634,7 @@ class Scan:
         if fence.lines and (fence.lang in STARLARK_LANGS or fence.lang in PYTHON_LANGS):
             code = textwrap.dedent("\n".join(text for _, text in fence.lines)).split("\n")
             fence = Fence(fence.line, fence.lang, [(n, t) for (n, _), t in zip(fence.lines, code, strict=True)])  # in a list item
-            if "bazel" in self.adapters and (fence.lang in STARLARK_LANGS or adapters.reads_as_build(self, fence)):
+            if fence.lang in STARLARK_LANGS or adapters.reads_as_build(self, fence):  # with bazel off, a place of #1750
                 adapters.check_starlark(self, file, fence)
             return
         if fence.lang not in SHELL_LANGS:

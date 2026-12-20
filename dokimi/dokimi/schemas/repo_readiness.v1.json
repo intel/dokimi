@@ -47,6 +47,20 @@
       "items": {"enum": ["bazel", "make", "cmake", "pytest", "pre-commit"]}
     },
     "adapters_detected": {"type": "boolean", "description": "True when the manifest declared no build_systems and the adapters were chosen from the files at the root."},
+    "adapters_off": {
+      "type": "array",
+      "description": "One entry per adapter (bazel, make, cmake, pytest) that is off while a scanned file names a command of it with a word to check, a Bazel label or a fence of BUILD code (#1750): those give no claim. Changes no count, status or exit code. Absent when there is none, and from reports written before it was added.",
+      "items": {
+        "type": "object",
+        "required": ["adapter", "places", "count", "reason"],
+        "properties": {
+          "adapter": {"enum": ["bazel", "make", "cmake", "pytest"]},
+          "places": {"type": "array", "items": {"type": "string"}, "description": "`<file>:<line>` of each such command or label, sorted by file then line."},
+          "count": {"type": "integer", "minimum": 1},
+          "reason": {"type": "string", "description": "Why the adapter is off: the marker files detection found none of, or that the manifest's build_systems does not list it."}
+        }
+      }
+    },
     "counts": {"$ref": "#/$defs/counts"},
     "by_source": {
       "type": "object",

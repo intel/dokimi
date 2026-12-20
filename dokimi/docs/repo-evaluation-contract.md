@@ -2170,6 +2170,18 @@ a pytest section also selects `pytest`), and the report says so. The `pytest`
 adapter only claims what the guidance's `pytest` commands name, so a repository
 whose guidance names none sees no change.
 
+A command of an adapter that is off gives no claim, so the path or target in it goes unchecked; the report says so once per
+adapter (#1750). When a scanned file names a `pytest` (`py.test`, `python -m pytest`), `make` (`gmake`), `cmake` or `bazel`
+(`bazelisk`) command with a word that is not an option (`make -j4` alone names nothing), a Bazel label, or a fence of BUILD code
+(a Starlark fence, or a `python` fence that reads as BUILD code, at the fence's line), and that adapter is off, the report's `adapters_off` holds `{"adapter": "pytest", "places": ["AGENTS.md:36", "CONTRIBUTING.md:39"], "count": 2,
+"reason": "no pytest.ini, tox.ini, conftest.py, test file, [tool.pytest] or [tool:pytest]"}` (the places sorted by file and
+line; with `build_systems` set, the reason is `the manifest's build_systems does not list it`), the text output prints after
+its first line `pytest commands at AGENTS.md:36 and CONTRIBUTING.md:39 are not checked: the pytest adapter is off (<reason>);
+list it in build_systems` (the first two places, then `and N more`; `bazel commands and labels` for Bazel), and `--json` adds
+an `info` finding `adapter-off` with that text at the first place. A doc the scan does not read (one of
+`referenced_unscanned`) adds no place, and `pre-commit` has no note. The field is absent when there is no such command, and it
+changes no count, status, `incomplete` or exit code.
+
 Starlark is a Python dialect, so guidance often fences a BUILD snippet as
 `python`. With the `bazel` adapter on, such a fence is checked as Starlark when
 it reads as BUILD code: it loads a label, or a line starts a call to a native

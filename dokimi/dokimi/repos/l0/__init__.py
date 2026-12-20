@@ -23,6 +23,7 @@ from ..source import RepoTree, SourceError
 from ..static import STATUS_CLASSES, check_static, status_class
 from ..worktree_head import head_of
 from .adapters import ADAPTERS, detect
+from .adapters_off import adapters_off
 from .config import apply_config, load_config
 from .core import Claim, Scan
 from .typecheck import Check, check_fences
@@ -143,6 +144,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     checked = [f for f in files if f not in skipped and f not in aliases]
     for f in checked:
         scan.check_file(f)
+    off = adapters_off(scan, detected)  # the scanned files' commands only: a listed doc is checked later, on a copy
     typecheck_block = None if typecheck is None else check_fences(scan, checked, typecheck)
     framework = [dict(c.to_dict(), source="framework") for c in scan.claims]  # a rule's frontmatter is blanked (Scan)
 
@@ -209,6 +211,8 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     }
     docs = [item["file"] for item in payload["referenced_unscanned"]]
     scan_config["unscanned"] = acknowledged_block(config.unscanned, [*docs, *instructions])
+    if off:
+        payload["adapters_off"] = off  # absent when no adapter that is off has a command in the guidance (#1750)
     return payload
 
 

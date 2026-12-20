@@ -544,6 +544,7 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
               for w in payload.get("warnings") or []]
     if note := unscanned_note(payload):
         warned.append(finding("info", "referenced-unscanned", note, manifest))
+    warned.extend(_adapters_off_findings(payload))
     warned.extend(_settings_findings(payload.get("scan_config"), manifest))
     warned.extend(_ignore_findings(payload.get("scan_config")))
     warned.extend(_unscanned_findings(payload.get("scan_config"), payload.get("referenced_unscanned")))
@@ -581,3 +582,16 @@ def _warning_file(payload: dict, warning: str, manifest: str | None, named: list
             rest = warning.removeprefix(prefix)
             return next((f for f in named if rest.startswith(f + ": ")), None)
     return next((f for f in named if warning.startswith(f + " is not read: ")), None)
+
+
+def _adapters_off_findings(payload: dict) -> list[dict]:
+    """An `info` finding `adapter-off` per entry of `adapters_off` (#1750), with its note as the message, at the first
+    place the guidance names a command of that adapter."""
+    from dokimi.cli_output import finding
+    from dokimi.repos.l0.adapters_off import adapters_off_notes
+
+    out = []
+    for note, first in adapters_off_notes(payload):
+        file, _, line = first.rpartition(":")
+        out.append(finding("info", "adapter-off", note, file or first, int(line) if line.isdigit() else None))
+    return out

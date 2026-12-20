@@ -154,12 +154,16 @@ def _scanned_files_text(payload: dict) -> str:
 
 
 def print_scan_text(manifest, payload: dict, written: list[str]) -> None:
-    """The text report of ``repo scan``: the counts, the warnings, the typecheck and static lines, the FAIL lines,
-    then a ``wrote`` line for each of ``written``."""
+    """The text report of ``repo scan``: the adapters that are off while the guidance names their commands, the counts,
+    the warnings, the typecheck and static lines, the FAIL lines, then a ``wrote`` line for each of ``written``."""
+    from dokimi.repos.l0.adapters_off import adapters_off_notes
+
     c = payload["counts"]
     detected = " (detected)" if payload["adapters_detected"] else ""
     print(f"{manifest.id}: {_scanned_files_text(payload)} in {payload['repo']['tree']}; "
           f"adapters: {', '.join(payload['adapters']) or 'none'}{detected}")
+    for note, _ in adapters_off_notes(payload):  # #1750
+        print(f"  {note}")
     ignored = f" ({c['ignored']} ignored)" if c.get("ignored") else ""
     by_name = [f"{c[key]} by {what}" for key, what in (("basename", "bare name"), ("suffix", "suffix")) if c.get(key)]
     unguarded = f" ({', '.join(by_name)})" if by_name else ""
