@@ -33,6 +33,7 @@ import pytest
 
 from dokimi import cli, llm
 from tests import cli_fault_fixtures
+from tests.cli_reach import reached  # noqa: F401 - the contract's tests call faults.reached
 from tests.cli_refusal import refusal
 
 # ---- Names kept by hand -------------------------------------------------------------------------
@@ -697,12 +698,29 @@ def _snapshot(*roots: Path) -> set[str]:
     return seen
 
 
+def _file_name(param: Param) -> str:
+    """The name of the good file of a reader, which every bad file of a file reader keeps in the directory `bad` (#2057).
+
+    A command that writes a report beside its input names it after the input (`answers_crossjudge.json`), so a bad file
+    that had another name would answer differently without the command having read it.
+    """
+    return re.sub(r"\W+", "_", param.name).strip("_") + SUFFIXES.get((param.command, param.name), "")
+
+
+def _bad_path(param: Param, root: Path) -> Path:
+    """Where the bad value of ``param`` is made: the good file's name in `bad` for a file reader, `bad` otherwise."""
+    if param.role == "file-reader":
+        (root / "bad").mkdir(exist_ok=True)
+        return root / "bad" / _file_name(param)
+    return root / ("bad" + SUFFIXES.get((param.command, param.name), ""))
+
+
 def _good_value(param: Param, root: Path) -> str:
     """A value that reads (or writes) fine: a ``{}`` JSON file, an empty directory, a fresh output path."""
     stem = re.sub(r"\W+", "_", param.name).strip("_")
     kind, role = param.role.split("-")
     if role == "reader":
-        target = root / "good" / (stem + SUFFIXES.get((param.command, param.name), ""))
+        target = root / "good" / _file_name(param)
         if kind == "dir":
             target.mkdir(parents=True, exist_ok=True)
             for name, text in GOOD_TREE.get((param.command, param.name), {}).items():
@@ -757,7 +775,7 @@ def _outside(fault: str, param: Param, root: Path, outside: Path) -> str:
     else:
         _write_good_content(target, param)
     if fault == "link-out-of-root":
-        link = root / ("bad" + SUFFIXES.get((param.command, param.name), ""))
+        link = _bad_path(param, root)
         link.symlink_to(target)
         return _typed(param, str(link), root)
     return os.path.join("..", outside.name, target.name) if fault == "dotdot" else str(target)
@@ -766,7 +784,7 @@ def _outside(fault: str, param: Param, root: Path, outside: Path) -> str:
 def _bad_value(case: Case, root: Path, outside: Path) -> str:
     """Build the bad path under ``root`` (the working directory) or ``outside`` it, and return it as typed."""
     fault, kind = case.fault, case.param.role.split("-")[0]
-    bad = root / ("bad" + SUFFIXES.get((case.param.command, case.param.name), ""))
+    bad = _bad_path(case.param, root)
     if fault in {"link-out-of-root", "dotdot", "absolute"}:
         return _outside(fault, case.param, root, outside)
     if fault == "directory":
@@ -897,30 +915,6 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
                 except OSError:
                     pass
         shutil.rmtree(base, ignore_errors=True)
-
-
-def _normal(text: str) -> str:
-    """``text`` with the temporary directory of a run (``/tmp/...`` or ``C:\\...``) replaced by ``<tmp>``."""
-    return re.sub(r"(?:[A-Za-z]:)?[\\/][^\s:'\"]*dokimi-faults-[^/\\\s]*", "<tmp>", text)
-
-
-def _answer(result: Result) -> tuple[int, str, str]:
-    """A result as the command answered it: the value it was given and the temporary directory replaced."""
-    def clean(text: str) -> str:
-        if result.path:  # the whole path, not a piece of a longer name or path
-            text = re.sub(rf"(?<![\w./-]){re.escape(result.path)}(?![\w-])", "<path>", text)
-        return _normal(text)
-
-    return result.code, clean(result.out), clean(result.err)
-
-
-def reached(case_result: Result, good: Result) -> bool:
-    """A case counts only when the command answered it differently from the good value, its path aside (#1961).
-
-    A command that refuses the good value by its name, with a message naming the path, answers every bad
-    file differently by that path alone; such a case never read the file.
-    """
-    return _answer(case_result) != _answer(good)
 
 
 def fault_of(case: Case, result: Result) -> str:
