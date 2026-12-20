@@ -591,3 +591,11 @@ def test_artifact_stamps_the_questions_digest_in_both_shapes(tmp_path):
     kind, payload = artifact(score(arms, _QUESTIONS), arms, judge_model=None, judge_provider=None,
                              questions_path="q.json", questions_sha256=digest)
     assert save_artifact(kind, payload, tmp_path / "arms.json")["reference_scoring"]["questions_sha256"] == digest
+
+
+@pytest.mark.parametrize(("check", "answer"), [
+    ({"known": ["--3d", "--8bit"]}, 'tool --3d=--stdin --8bit "name --output"'),
+    ({"pattern": r"(?<![\w-])(--[A-Za-z][\w-]*)", "known": ["--input"]}, "tool --input=--stdin"),
+])
+def test_identifier_checks_ignore_option_values(check, answer):
+    assert reference_checks.identifier_names(check, answer) == ([], True)

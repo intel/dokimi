@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Claude Code memory event inferred from session paths and snapshot changes",
+  "type": "object",
+  "required": ["schema_version", "note", "scope", "target_digest", "paths", "fallback_reasons",
+               "logs", "sessions", "read_errors"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "memory_event.v1"},
+    "note": {"type": "string", "minLength": 1},
+    "scope": {"type": ["array", "null"], "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "target_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "paths": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+          "enum": ["added", "modified", "move_destination", "read", "injection", "prompt_reference", "note_link"]
+        }
+      }
+    },
+    "fallback_reasons": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": ["log_read_errors", "missing_session_path", "no_path_evidence", "unconfirmed_read",
+                 "unpaired_removal", "unreadable_note", "unresolved_access", "unresolved_injection",
+                 "unresolved_note_link"]
+      }
+    },
+    "logs": {"type": "integer", "minimum": 1},
+    "sessions": {"type": "integer", "minimum": 1},
+    "read_errors": {"type": "integer", "minimum": 0}
+  },
+  "if": {"properties": {"scope": {"type": "null"}}},
+  "then": {"properties": {"fallback_reasons": {"minItems": 1}}},
+  "else": {"properties": {"fallback_reasons": {"maxItems": 0}, "scope": {"minItems": 1}}}
+}

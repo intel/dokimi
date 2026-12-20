@@ -47,6 +47,7 @@ FILLERS: dict[tuple[str, str], list[str]] = {
     ("scan choice", "--mode"): ["web"],
     ("scorecard build", "product"): ["Fixture"],
     ("scorecard build", "--profile"): ["wheel"],
+    ("skill capture-help", "command"): ["--", sys.executable, "--help"],
     ("skill propose", "--skillopt-python"): ["python"],
     ("recheck", "id"): ["F-0123456789AB"],
     ("recheck", "--dry-run"): [],
@@ -91,6 +92,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("arms run", "--arm"),
     ("memory budget", "--memory-root"),
     ("memory usage", "--memory-root"),
+    ("memory event", "--memory-root"),
     ("memory dream", "--memory-root"),
     ("report eval", "--name"),
     ("runs export", "run"),
@@ -148,6 +150,7 @@ ROLES: dict[tuple[str, str], str] = {
     ("memory ground", "--repo"): "dir-reader",
     ("memory apply", "--repo"): "dir-reader",
     ("memory dream", "--repo"): "dir-reader",
+    ("skill drift", "--skill"): "dir-reader",
     ("tasks regrade", "--task"): "dir-reader",
     ("content novelty analyze", "--artifact"): "file-reader",
     ("content novelty atoms", "--artifact"): "file-reader",
@@ -170,6 +173,7 @@ _DREAM_PLAN = (Path(__file__).parent / "fixtures/artifacts/memory_dream.v1.json"
 _SCOPED_PLAN = json.dumps({**json.loads(_DREAM_PLAN), "brief": {**json.loads(_DREAM_PLAN)["brief"], "mode": "scoped"}})
 
 GOOD_CONTENT: dict[tuple[str, str], str | bytes] = {
+    ("memory event", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
     ("memory apply", "plan"): _DREAM_PLAN,
     ("memory budget", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
     ("memory rollback", "plan"): _DREAM_PLAN,
@@ -269,6 +273,7 @@ _VISIBILITY_REQUESTS = "\n".join(
 # Appended after the table above, so that no line of it moves (#1976). A key given again here replaces the one above:
 # the `{}`-free file of `memory diff --protect` and `report generate --questions` differs from an empty list.
 GOOD_CONTENT.update({
+    ("skill drift", "spec"): _artifact("skill_drift_spec.v1.json").replace('"install-1.txt"', '"skill/install-1.txt"'),
     ("arms matrix-run", "--questions"): _QUESTIONS,
     ("arms matrix-run", "--matrix-cells"): _CELLS,
     ("arms run", "--questions"): _QUESTIONS,
@@ -360,6 +365,10 @@ GOOD_TREE.update({
     ("catalog check", "--root"): _SKILL,
     ("catalog novelty", "root"): _SKILL,
     ("skill propose", "skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
+    ("skill drift", "--skill"): {
+        "SKILL.md": "Use the example/server image.\n",
+        "install-1.txt": "Pull example/server.\n",
+    },
     ("skill routing", "artifact"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("skill sensitivity", "artifact"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("repo security", "batch"): {"c/result.json": '{"task":"t","arm":"guidance:none","model":"m"}'},

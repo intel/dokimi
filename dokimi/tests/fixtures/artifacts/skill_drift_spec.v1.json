@@ -1,0 +1,20 @@
+{
+  "schema_version": "skill_drift_spec.v1",
+  "baseline": "old",
+  "targets": {
+    "old": {
+      "version": "1.0",
+      "environment": "Linux",
+      "sources": {"install": {"location": "install-1.txt", "origin": "https://example.org/1/install"}}
+    }
+  },
+  "claims": {
+    "image": {
+      "statement": "The guide recommends example/server.",
+      "path": "SKILL.md",
+      "quote": "Use the example/server image.",
+      "dependency": "unguarded",
+      "check": {"source": "install", "contains": "example/server", "contradicts": "example/new-server"}
+    }
+  }
+}
