@@ -19,7 +19,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import TYPE_CHECKING, Any, Iterable, Optional
 
 from dokimi.harnesses.egress_proxy import normalize_entry, parse_log
 from dokimi.harnesses.egress_sidecar import (
@@ -31,6 +31,10 @@ from dokimi.harnesses.egress_sidecar import (
 )
 
 from .container import ContainerError, ContainerRunner, DockerError
+
+if TYPE_CHECKING:
+    from .harness_profile import HarnessProfile
+    from .workspace import Task
 
 # What a cell's ``agent.network`` records when its egress runs through the sidecar: not a docker network, and not
 # "none" (report.py flags every other network as one the agent reached directly).
@@ -65,6 +69,52 @@ def _slug(cell: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]", "-", cell)[:80].strip("-.") or "cell"
 
 
+def egress_hosts(profile: HarnessProfile, task: Task) -> tuple[str, ...]:
+    """The hosts an agent of this profile and task must reach: the harness profile's and the task's ``egress``."""
+    return tuple(profile.egress) + tuple(task.egress)
+
+
+def egress_inputs(on: bool) -> dict[str, Any]:
+    """The execution-id input of the flag: nothing when off, so the cells of a run without it keep their ids."""
+    return {"egress_proxy": True} if on else {}
+
+
+def proxied_network(profile: HarnessProfile, task: Task) -> str:
+    """The agent network of a cell with a sidecar: its allowlist is checked before any container starts."""
+    allowed_hosts(egress_hosts(profile, task))
+    return PROXIED_NETWORK
+
+
+class NoSidecar:
+    """No sidecar: the cell runs as it did before ``--egress-proxy``."""
+
+    own_network = False
+
+    def network_for(self, network: str) -> str:
+        return network
+
+    def proxy_env(self) -> dict[str, str]:
+        return {}
+
+    def result_fields(self) -> dict[str, Any]:
+        return {}
+
+    def __enter__(self) -> "NoSidecar":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+def open_for_cell(on: bool, runner: ContainerRunner, rd: Path, profile: HarnessProfile, task: Task):
+    """The cell's :class:`EgressSidecar` when *on*, else a :class:`NoSidecar`. As a context manager it is closed on exit."""
+    if not on:
+        return NoSidecar()
+    sidecar = EgressSidecar.open(runner, rd.name, egress_hosts(profile, task))
+    sidecar.rd = rd
+    return sidecar
+
+
 @dataclass
 class EgressSidecar:
     """One cell's sidecar: :attr:`network` is the agent's network, :attr:`name` the proxy container."""
@@ -79,6 +129,7 @@ class EgressSidecar:
     )
     removed: bool = False
     _closed: bool = False
+    rd: Optional[Path] = None  # the cell's dir, where the context manager's exit writes egress.jsonl
 
     @classmethod
     def open(cls, runner: ContainerRunner, cell: str, allow: Iterable[str]) -> "EgressSidecar":
@@ -120,6 +171,25 @@ class EgressSidecar:
 
     def proxy_env(self) -> dict[str, str]:
         return agent_proxy_env()
+
+    @property
+    def own_network(self) -> bool:
+        return True
+
+    def network_for(self, network: str) -> str:
+        return self.network
+
+    def result_fields(self) -> dict[str, Any]:
+        return {"egress_proxy": self.summary()}
+
+    def __enter__(self) -> "EgressSidecar":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self.rd is not None:
+            self.close(self.rd)
+        else:
+            self._remove()
 
     def close(self, rd: Path) -> None:
         """Keep the decisions as ``rd/egress.jsonl`` (an unreadable log writes none), then remove the sidecar and its

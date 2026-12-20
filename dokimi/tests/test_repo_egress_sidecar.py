@@ -17,7 +17,8 @@ from dokimi import process
 from dokimi.harnesses import egress_sidecar
 from dokimi.repos import egress as repo_egress
 from dokimi.repos.container import ContainerError, ContainerSpec, DockerError, DockerRunner
-from dokimi.repos.runner import PROXIED_NETWORK, AgentOptions, agent_network, execution_record
+from dokimi.repos.egress import PROXIED_NETWORK
+from dokimi.repos.runner import AgentOptions, agent_network, execution_record
 from dokimi.repos.harness_profile import load_profile
 from repo_eval_fixture import fake_harness
 

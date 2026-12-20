@@ -93,7 +93,7 @@ from .probes import effective_patterns, probes_for, with_probes
 from .uptake import arm_uptake
 from .useful import first_useful
 from .grading import EvalContext, failed_outcome, outcome, run_entry
-from .egress import PROXIED_NETWORK, EgressSidecar, allowed_hosts
+from .egress import egress_inputs, open_for_cell, proxied_network
 from .harness_profile import HarnessProfile
 from .login_carry import drop_login
 from .held_guidance import HeldGuidance, held_guidance
@@ -144,9 +144,7 @@ def execution_record(opts: AgentOptions, arm: str | None = None, *,
                   for n in opts.profile.bin_companions}
     overlay = opts.profile.overlay if arm is not None and parse_arm(arm).base == OVERLAY_ARM else None
     probes = {**(manifest_probes or {}), **(opts.probes or {})} or None
-    inputs: dict[str, Any] = {"candidates": opts.candidates, "probes": probes}
-    if opts.egress_proxy:  # added only when on: the other cells keep their execution ids
-        inputs["egress_proxy"] = True
+    inputs: dict[str, Any] = {"candidates": opts.candidates, "probes": probes, **egress_inputs(opts.egress_proxy)}
     return batch_ledger.execution_record(opts.profile, opts.tools, opts.delegation, harness_sha256(opts.harness_bin),
                                          opts.harness_version, companions, overlay, inputs)
 
@@ -160,20 +158,11 @@ def check_batch_executions(batch_dir: Path, options: list[AgentOptions], replaci
     batch_ledger.check_batch_executions(batch_dir, wanted, replacing)
 
 
-def agent_egress_hosts(opts: AgentOptions, task: Task) -> tuple[str, ...]:
-    """The hosts an agent of this profile and task must reach: the harness profile's and the task's ``egress``."""
-    return tuple(opts.profile.egress) + tuple(task.egress)
-
-
 def agent_network(opts: AgentOptions, ctx: EvalContext, task: Task) -> str:
-    """The agent container's network: offline only when nothing needs egress, else the explicit opt-in.
-
-    With ``--egress-proxy`` it is the cell's own internal network, which :func:`run_cell` creates with its sidecar;
-    this returns the marker :data:`PROXIED_NETWORK` and checks the allowlist before any container starts."""
+    """The agent container's network: offline only when nothing needs egress, else the explicit opt-in."""
     if opts.egress_proxy:
-        allowed_hosts(agent_egress_hosts(opts, task))
-        return PROXIED_NETWORK
-    needs = agent_egress_hosts(opts, task)
+        return proxied_network(opts.profile, task)
+    needs = tuple(opts.profile.egress) + tuple(task.egress)
     network = ctx.manifest.image.network if ctx.manifest.image else "none"
     if not needs or network == "public":
         return opts.agent_network or docker_network(network)
@@ -307,28 +296,21 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
     mounts += [*harness_mounts(opts), Mount(SUPPORT_HOST, SUPPORT_DIR, read_only=True)]
     passed = add_harness_env(opts.profile, env, CONFIG_DIR)  # credentials by name only
     env["DOKIMI_HOOK_LOG"] = f"{CONFIG_DIR}/hook.log"
-    # Opened after the last step that can fail before the try below, whose finally closes it on every exit.
-    sidecar = EgressSidecar.open(ctx.runner, rd.name, agent_egress_hosts(opts, task)) if opts.egress_proxy else None
-    if sidecar is not None:
-        env.update(sidecar.proxy_env())
-    try:  # the cell's dir is kept: a carried login must not stay in it, whatever fails once it is copied
-        opts.profile.write_config(rd / "config", {"config_dir": CONFIG_DIR, "support_dir": SUPPORT_DIR})
-        config_sha = run_context.config_digests(rd, opts.profile, present)  # before the agent can change them
-        argv = opts.profile.argv(prompt=opts.profile.prompt(str(task.raw["prompt"])), model=opts.model,
-                                 tools=opts.tools, delegation=opts.delegation, max_turns=int(caps["max_turns"]),
-                                 budget_usd=caps["budget_usd"], bin_path=bin_in, present=present)
-        spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts, env=env, pass_env=passed,
-                             network=sidecar.network if sidecar is not None else network,
-                             own_network=sidecar is not None, name=container_name(rd.name, "agent"))
-        result = ctx.runner.run(spec, stdout=rd / "agent.stdout", stderr=rd / "agent.stderr",
-                                timeout_s=caps["timeout_s"])
-    finally:  # a failed write-back is noted below: it must not cost the finished call its grade and charge
-        try:
-            drop_login(opts.profile, rd / "config")
-        except OSError as exc:
-            login_note = f"the carried login could not be written back or removed: {exc}"
-        if sidecar is not None:  # the decisions go to egress.jsonl and the sidecar goes, whatever the agent did
-            sidecar.close(rd)
+    with open_for_cell(opts.egress_proxy, ctx.runner, rd, opts.profile, task) as sidecar:
+        try:  # the cell's dir is kept: a carried login must not stay in it, whatever fails once it is copied
+            opts.profile.write_config(rd / "config", {"config_dir": CONFIG_DIR, "support_dir": SUPPORT_DIR})
+            config_sha = run_context.config_digests(rd, opts.profile, present)  # before the agent can change them
+            argv = opts.profile.argv(prompt=opts.profile.prompt(str(task.raw["prompt"])), model=opts.model, tools=opts.tools,
+                                     delegation=opts.delegation, max_turns=int(caps["max_turns"]), budget_usd=caps["budget_usd"],
+                                     bin_path=bin_in, present=present)
+            spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts, env={**env, **sidecar.proxy_env()},
+                                 pass_env=passed, network=sidecar.network_for(network), own_network=sidecar.own_network, name=container_name(rd.name, "agent"))
+            result = ctx.runner.run(spec, stdout=rd / "agent.stdout", stderr=rd / "agent.stderr", timeout_s=caps["timeout_s"])
+        finally:  # a failed write-back is noted below: it must not cost the finished call its grade and charge
+            try:
+                drop_login(opts.profile, rd / "config")
+            except OSError as exc:
+                login_note = f"the carried login could not be written back or removed: {exc}"
 
     # The agent has run and may have spent its cap: from here on the cell is graded, never dropped,
     # except a crash before its first trace line (CellCrash below).
@@ -339,9 +321,7 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
         "input_tokens": None, "output_tokens": None, "cache_read_tokens": None,
         "cache_write_tokens": None, "usage_scope": None, "first_prompt_tokens": None, "subagent_calls": None,
         "plugins": [], "over_budget": False, "caps": caps, "network": network,
-        "trace_errors": [login_note] if login_note else [], **_cpu_provenance(cpus, "cpus")}
-    if sidecar is not None:
-        agent["egress_proxy"] = sidecar.summary()
+        "trace_errors": [login_note] if login_note else [], **_cpu_provenance(cpus, "cpus"), **sidecar.result_fields()}
     process: dict[str, Any] | None = None  # null when the trace could not be read
     added = meta.get("arm_patch") or {}
     uptake_of = (added.get("added") or [], added.get("mcp_servers") or [])
