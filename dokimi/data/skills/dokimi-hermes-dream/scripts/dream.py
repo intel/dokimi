@@ -106,7 +106,7 @@ def freeze(args):
 
 def manifest(root):
     doc = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-    if doc["version"] != 1 or not isinstance(doc["paths"], dict):
+    if not isinstance(doc, dict) or doc["version"] != 1 or not isinstance(doc["paths"], dict):
         raise ValueError("unsupported snapshot manifest")
     if any(topic_name(name) != topic for name, topic in doc["paths"].items()):
         raise ValueError("invalid snapshot path mapping")

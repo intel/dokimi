@@ -40,16 +40,16 @@ def helper(tmp_path, monkeypatch, capsys):
     # Exercise both parsers in-process; a loaded CLI can serve every step.
     monkeypatch.setitem(entry.__globals__, "cli", invoke_cli)
 
-    def run(*args, ok=True):
+    def run(*args, error_code=None):
         monkeypatch.setattr(sys, "argv", [str(script), *map(str, args)])
         mask = os.umask(0o077)
         try:
-            if ok:
+            if error_code is None:
                 entry()
                 return json.loads(capsys.readouterr().out)
             with pytest.raises(SystemExit) as exc:
                 entry()
-            assert exc.value.code
+            assert exc.value.code == error_code
             captured = capsys.readouterr()
             return captured.err + captured.out
         finally:
@@ -122,7 +122,23 @@ def test_profile_keeps_original_bytes_and_rejects_linked_notes(helper, tmp_path)
     user.write_text("changed preference")
     current = tmp_path / "current"
     helper("freeze", "hermes", source, current)
-    assert "review" in helper("diff", before, current, "--protect", "USER.md", ok=False)
+    assert "review" in helper("diff", before, current, "--protect", "USER.md", error_code=1)
     user.unlink()
     user.symlink_to(source / "MEMORY.md")
-    assert helper("freeze", "hermes", source, tmp_path / "linked", ok=False)
+    assert helper("freeze", "hermes", source, tmp_path / "linked", error_code=2)
+
+
+@pytest.mark.parametrize("value", [[], None, 23, "text"])
+@pytest.mark.parametrize("command", ["brief", "diff", "preview", "propose"])
+def test_snapshot_commands_reject_a_non_object_manifest(helper, tmp_path, value, command):
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    (snapshot / "manifest.json").write_text(json.dumps(value))
+    args = []
+    if command in ("preview", "propose"):
+        args.extend(["--model", "amazon-bedrock/claude-haiku-5-5"])
+    if command == "propose":
+        args.extend(["--max-usd", "0.01", "--out", tmp_path / "plan.json"])
+
+    message = helper(command, snapshot, snapshot, *args, error_code=2)
+    assert message == "dokimi dream skill: unsupported snapshot manifest\n"
