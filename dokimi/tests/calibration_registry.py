@@ -26,6 +26,7 @@ from dokimi.eval.arms_reps import pool_reps
 from dokimi.eval.cross_judge import Measure
 from dokimi.eval.interactions import interaction_significance
 from dokimi.eval.judge_sequential import sprt
+from dokimi.harnesses.runner import _correct_across_harnesses
 from dokimi.novelty.controls import clustered_ci, control_fields
 from dokimi.novelty.retest import retest_summary
 from dokimi.novelty.sensitivity import paired_delta
@@ -150,6 +151,18 @@ ENTRIES: tuple[Entry, ...] = (
           "the pairs of mcnemar.level, one run a task, with a treatment that adds 1 on the logit; the truth is the "
           "population delta", "coverage", m.draw_mcnemar_interval,
           tuple(_scores(f"{n} tasks, base {b}", n=n, base=b, effect=1.0) for b in (0.5, 0.9) for n in (8, 12, 20, 30))),
+    Entry("interaction.family", "eval/interactions.py interaction_significance (apply_correction, Holm)",
+          "arms run: summary.interactions.p_adjusted and significant_adjusted",
+          "four factorial cells (docs and mcp, each with skill:x and skill:y) with no interaction, on the scores of "
+          "interaction.level; the claim is family-wise", "level", m.draw_interaction_family,
+          (*(_scores(f"{n} questions, 4 cells", n=n, effect=1.0) for n in (8, 12)),
+           *(Cell(f"{n} questions, 4 cells", {"n": n, "effect": 1.0}, weekly=True) for n in (16, 24)))),
+    Entry("mcnemar.family", "harnesses/runner.py _correct_across_harnesses (adjust_pvalues, Holm)",
+          "tasks run: task_runs.v1 summary.comparisons.mcnemar.p_adjusted and significant_adjusted",
+          "k harnesses with no effect against one baseline harness's pass/fail outcomes, the pairs of mcnemar.level; "
+          "the claim is family-wise", "level", m.draw_mcnemar_family,
+          (*(_scores(f"{k} harnesses, {n} tasks, base 0.5", n=n, k=k, base=0.5) for k, n in ((3, 20), (8, 20), (8, 30))),
+           Cell("5 harnesses, 30 tasks, base 0.5", {"n": 30, "k": 5, "base": 0.5}, weekly=True))),
     Entry("sign_test.level", "eval/binary_stats.py exact_binomial_two_sided (via eval/cross_judge.py Measure.versus)",
           "eval judge agreement: p_sign and significant; eval score pairwise and eval score checklist: p_sign; "
           "catalog routing-compare: p_value", "the 0..10 scores of paired_test.level, no effect, ties dropped", "level",
@@ -321,7 +334,7 @@ FIELDS: dict[str, tuple[str, ...]] = {
     f"{_ARM}.p_adjusted": ("arm_significance.holm",), f"{_ARM}.significant_adjusted": ("arm_significance.holm",),
     f"{_IX}.ci_lo": ("interaction.interval",), f"{_IX}.ci_hi": ("interaction.interval",),
     f"{_IX}.p": ("interaction.level",), f"{_IX}.significant": ("interaction.level",),
-    f"{_IX}.p_adjusted": ("interaction.level",), f"{_IX}.significant_adjusted": ("interaction.level",),
+    f"{_IX}.p_adjusted": ("interaction.family",), f"{_IX}.significant_adjusted": ("interaction.family",),
     "arms_reps.v1.json:comparisons.noise_floor": ("arms_reps.verdict",),
     "install_eval.v1.json:choice.distribution.ci95": ("wilson.interval",),
     "novelty.v1.json:paired.ci95_added": ("clustered_ci.interval",),
@@ -334,7 +347,7 @@ FIELDS: dict[str, tuple[str, ...]] = {
     "task_runs.v1.json:summary.per_harness.pass_rate_ci": ("wilson.interval",),
     f"{_MC}.ci_lo": ("mcnemar.interval",), f"{_MC}.ci_hi": ("mcnemar.interval",),
     f"{_MC}.p_exact": ("mcnemar.level",), f"{_MC}.significant": ("mcnemar.level",),
-    f"{_MC}.p_adjusted": ("mcnemar.level",), f"{_MC}.significant_adjusted": ("mcnemar.level",),
+    f"{_MC}.p_adjusted": ("mcnemar.family",), f"{_MC}.significant_adjusted": ("mcnemar.family",),
     "tool_preference.v1.json:$estimate.ci95": ("mean_ci.interval",),
 }
 
@@ -385,6 +398,18 @@ def _mcnemar(t: list[bool], c: list[bool]) -> dict:
 def _holm(score: float) -> dict:
     ev = m.evaluations({"baseline": [score] * 8, "a0": [score] * 8, "a1": [score] * 8})
     return {a: (r["p_adjusted"], r["significant_adjusted"]) for a, r in stats.arm_significance(ev, "baseline").items()}
+
+
+def _family(p_exacts: list[float | None]) -> list[tuple[Any, Any]]:
+    comparisons = {f"h{i}": {"mcnemar": {"p_exact": p}} for i, p in enumerate(p_exacts)}
+    _correct_across_harnesses(comparisons)
+    return [(c["mcnemar"].get("p_adjusted"), c["mcnemar"].get("significant_adjusted")) for c in comparisons.values()]
+
+
+def _interaction_family(score: float) -> list[tuple[Any, Any]]:
+    ev = m.evaluations({a: [score] * 8 for a in m.FOUR_CELL_ARMS})
+    return [(r["p_adjusted"], r["significant_adjusted"])
+            for r in interaction_significance(ev, list(m.FOUR_CELL_ARMS), "baseline")]
 
 
 def _interaction(score: float) -> dict:
@@ -452,6 +477,11 @@ DEGENERATE: tuple[Degenerate, ...] = (
     Degenerate("arm_significance.holm", "3 arms of 8 equal scores", lambda: _holm(5.0),
                {"a0": (None, None), "a1": (None, None)}),
     Degenerate("interaction.level", "8 questions, all scores equal", lambda: _interaction(5.0), OPEN),
+    Degenerate("interaction.family", "4 cells of 8 questions, all scores equal", lambda: _interaction_family(5.0),
+               [(None, None)] * 4),
+    Degenerate("mcnemar.family", "3 harnesses, p_exact 0.03, 0.2 and none: the 0.03 is not significant at a family of 2",
+               lambda: _family([0.03, 0.2, None]), [(0.06, False), (0.2, False), (None, None)]),
+    Degenerate("mcnemar.family", "2 harnesses, p_exact 0.01 and 0.02", lambda: _family([0.01, 0.02]), [(0.02, True), (0.02, True)]),
     Degenerate("interaction.interval", "8 tasks, no success in any arm", lambda: _interaction(0.0), OPEN),
     Degenerate("arms_reps.verdict", "3 reps, every question tied", lambda: _reps(50.0), ("inconclusive", 0.0)),
     Degenerate("arms_reps.verdict", "3 reps, every question +10", lambda: _reps(60.0), ("differs", 0.0)),

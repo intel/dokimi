@@ -20,6 +20,7 @@ from dokimi.eval.arms_reps import pool_reps
 from dokimi.eval.cross_judge import Measure
 from dokimi.eval.interactions import interaction_significance
 from dokimi.eval.judge_sequential import sprt, sprt_bounds
+from dokimi.harnesses.runner import _correct_across_harnesses
 from dokimi.novelty.controls import clustered_ci, control_fields
 from dokimi.novelty.retest import retest_summary
 from dokimi.novelty.sensitivity import paired_delta
@@ -141,6 +142,20 @@ def draw_interaction_level(p: Params, seed: int) -> bool:
     return _interaction(arms, seed)["significant"] is True
 
 
+FOUR_CELL_ARMS = ("baseline", "docs", "mcp", "skill:x", "skill:y", "docs+skill:x", "docs+skill:y", "mcp+skill:x", "mcp+skill:y")
+
+
+def draw_interaction_family(p: Params, seed: int) -> bool:
+    """Four factorial cells, none with an interaction: any contrast ``significant_adjusted`` after the family's Holm."""
+    rng = rng_of("ixf", p, seed)
+    qs = [rng.gauss(6.0, 1.5) for _ in range(p["n"])]
+    e = p["effect"]
+    arms = {a: [q + s + rng.gauss(0, 1) for q in qs] for a, s in zip(FOUR_CELL_ARMS, (0.0, *[e] * 4, *[2 * e] * 4), strict=True)}
+    res = interaction_significance(evaluations(arms), list(FOUR_CELL_ARMS), "baseline", seed=seed)
+    assert len(res) == 4
+    return any(r["significant_adjusted"] is True for r in res)
+
+
 def draw_interaction_pass_fail(p: Params, seed: int) -> bool:
     """Pass/fail arms, one run a task: A and B add ``effect`` on the logit, A+B twice it; the interval holds the contrast."""
     rng, lb, e = rng_of("ixb", p, seed), math.log(p["base"] / (1 - p["base"])), p["effect"]
@@ -186,6 +201,18 @@ def draw_mcnemar_level(p: Params, seed: int) -> bool:
     """No mean effect: McNemar's exact p calls a difference (``significant`` True)."""
     t, c, units = bit_pairs(rng_of("mc", p, seed), p)
     return binary_stats.mcnemar_test(t, c, units=units)["significant"] is True
+
+
+def draw_mcnemar_family(p: Params, seed: int) -> bool:
+    """``k`` harnesses with no effect against one baseline harness: any ``significant_adjusted`` after the sweep's Holm."""
+    rng = rng_of("mcf", p, seed)
+    lb = math.log(p["base"] / (1 - p["base"]))
+    zs = [lb + rng.gauss(0, 1.5) for _ in range(p["n"])]
+    base = [rng.random() < expit(z) for z in zs]
+    comparisons = {f"h{j}": {"mcnemar": binary_stats.mcnemar_test([rng.random() < expit(z) for z in zs], base)}
+                   for j in range(p["k"])}
+    _correct_across_harnesses(comparisons)
+    return any(c["mcnemar"]["significant_adjusted"] is True for c in comparisons.values())
 
 
 def draw_mcnemar_interval(p: Params, seed: int) -> bool:
