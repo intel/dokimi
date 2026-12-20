@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import shlex
 from io import StringIO
+from itertools import takewhile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from dokimi.files import InputError, refuse_device
@@ -84,7 +85,7 @@ def _kind(event: dict, operation: str, harness: str) -> str | None:
     route = operation.split()
     if not argv or PurePosixPath(argv[0]).name != route[0]:
         return None
-    if {"--help", "-h"}.intersection(argv):
+    if {"--help", "-h"}.intersection(takewhile(lambda arg: arg != "--", argv[1:])):
         return "help"
     return "target" if argv[1:len(route)] == route[1:] else "other"
 

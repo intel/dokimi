@@ -403,6 +403,16 @@ def test_collect_matches_direct_commands_across_platforms(tmp_path, command):
     assert row["calls"] == [dict(kind="target", ok=True, chars=None, exit_code=4)]
 
 
+@pytest.mark.parametrize("flag", ["-h", "--help"])
+def test_collect_only_matches_help_before_end_of_options(tmp_path, flag):
+    commands = [f"lookup {flag}", f"lookup fetch {flag} -- value", f"lookup fetch -- {flag}"]
+    _native(tmp_path, "codex", [dict(kind="command", text=cmd, rc=0) for cmd in commands])
+    calls = collect(tmp_path, "raw", "lookup fetch", [0])["rows"][0]["calls"]
+    assert [(call["kind"], call.get("scope")) for call in calls] == [
+        ("help", "root"), ("help", "operation"), ("target", None),
+    ]
+
+
 @pytest.mark.parametrize("harness,extra", [("claude-code", {}), ("copilot", {"rc_from": "success"})])
 def test_collect_does_not_treat_boolean_failure_as_exit_code(tmp_path, harness, extra):
     _native(tmp_path, harness, [dict(kind="command", text="lookup", rc=1, **extra),
