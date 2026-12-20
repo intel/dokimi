@@ -47,6 +47,7 @@ class EvalRow:
     source: str  # "evals.json" or "task"
     text: str
     digest: str
+    files: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -118,13 +119,18 @@ def _is_task(path: Path) -> bool:
         return fh.readline().strip() == "---"
 
 
-def input_files(root: Path) -> list[Path]:
-    """The resolved files :func:`read_eval_rows` reads under ``root``, so an output can be refused when it would
-    overwrite one of them."""
+def _task_config_files(task_dir: Path) -> list[Path]:
+    return [task_dir / name for name in _TASK_FILES if (task_dir / name).is_file()]
+
+
+def input_files(root: Path, rows: list[EvalRow] | None = None) -> list[Path]:
+    """The manifests and task definitions under the root, plus files read by any supplied rows."""
     files = _evals_files(root)
-    if root.is_dir():
+    if rows is not None:
+        files += [path for row in rows for path in row.files]
+    elif root.is_dir():  # skill coverage uses the definitions and enumerates its own checks
         for task_dir in (p for p in root.iterdir() if _is_task(p)):
-            files += [task_dir / name for name in _TASK_FILES if (task_dir / name).is_file()]
+            files += _task_config_files(task_dir)
     return [p.resolve() for p in files]
 
 
@@ -157,14 +163,24 @@ def _text_of(row: dict) -> str:
     return "\n".join(parts)  # whole text: the digest must see every edit (the mapper prompt is cut)
 
 
-def _file_digest(base: Path, name: str) -> str | None:
-    """sha256 of a file the eval names, when it is a file under ``base``; None otherwise (the name still counts)."""
+def _local_file(base: Path, name: str) -> Path | None:
+    """Resolve a named fixture only when it stays inside its eval directory."""
     try:
         path = (base / name).resolve(strict=True)
-        if not path.is_file() or base.resolve() not in path.parents:
-            return None
-        return hashlib.sha256(path.read_bytes()).hexdigest()
+        if path.is_file() and base.resolve() in path.parents:
+            return path
     except (OSError, RuntimeError, ValueError):
+        pass
+    return None
+
+
+def _file_digest(path: Path | None) -> str | None:
+    if path is None:
+        return None
+    try:
+        with path.open("rb") as handle:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+    except OSError:
         return None
 
 
@@ -199,13 +215,16 @@ def read_eval_rows(root: Path) -> list[EvalRow]:
                 continue
             text = _text_of(row)
             names = [f for f in row["files"] if isinstance(f, str)] if isinstance(row.get("files"), list) else []
+            files = [(name, _local_file(base, name)) for name in names]
             out.append(EvalRow(str(row.get("id", index)), path.name, text,
-                               _digest(text, [(f, _file_digest(base, f)) for f in names])))
+                               _digest(text, [(name, _file_digest(file)) for name, file in files]),
+                               tuple(file for _, file in files if file is not None)))
     if root.is_dir():
         for task_dir in sorted(p for p in root.iterdir() if _is_task(p)):
             text = _task_text(task_dir)
-            files = [(name, _file_digest(task_dir, name)) for name in _TASK_FILES if (task_dir / name).is_file()]
-            out.append(EvalRow(task_dir.name, "task", text, _digest(text, files)))
+            paths = _task_config_files(task_dir)
+            files = [(path.name, _file_digest(_local_file(task_dir, path.name))) for path in paths]
+            out.append(EvalRow(task_dir.name, "task", text, _digest(text, files), tuple(p.resolve() for p in paths)))
     return out
 
 

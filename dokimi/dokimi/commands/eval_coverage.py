@@ -64,12 +64,19 @@ def _below(report: dict, floors: list[tuple[str, float]]) -> list[str]:
     return out
 
 
-def _refuse_over(target: str, label: str, inputs: set[Path], out: str | None = None) -> None:
-    """Exit 2 when ``target`` cannot be resolved (a symlink loop) or would overwrite an input or ``out``."""
+def _same_file(source: Path, target: Path) -> bool:
+    try:
+        return source.samefile(target)
+    except OSError:  # a destination need not exist yet
+        return False
+
+
+def _refuse_over(target: str, label: str, inputs: set[Path]) -> None:
+    """Exit 2 when ``target`` cannot be resolved (a symlink loop) or would overwrite an input."""
     try:
         path = Path(target)
         outputs = {path.resolve(), path.with_name(path.name + ".rejected").resolve()}
-        clobbers = bool(outputs & inputs) or (out is not None and Path(out).resolve() in outputs)
+        clobbers = bool(outputs & inputs) or any(_same_file(p, source) for p in outputs for source in inputs)
     except (OSError, RuntimeError, ValueError) as exc:  # a symlink loop: Python 3.11/3.12 raise RuntimeError
         print(f"Error: cannot resolve {target}: {exc}", file=sys.stderr)
         sys.exit(EXIT_USAGE)
@@ -152,19 +159,23 @@ def _inputs(args: argparse.Namespace):
 
 
 def _check_outputs(args: argparse.Namespace, root: Path, rows, map_path: Path, graph_path: Path) -> None:
-    """Refuse a --map or --out that would overwrite an input, and a --out for a task that is a control."""
+    """Validate both destinations before the mapper can incur any cost."""
     from dokimi.eval_coverage import input_files
 
-    inputs = {graph_path.resolve(), *input_files(root)}
+    inputs = {graph_path.resolve(), *input_files(root, rows)}
     if args.controls_report:
         inputs.add(Path(args.controls_report).resolve())
-    _refuse_over(str(map_path), "--map", inputs, args.out)
-    if args.out:
-        _refuse_over(args.out, "--out", inputs | {map_path.resolve()})
-        if args.controls_report:
-            from dokimi.agent_run.controls import refuse_control_output
+    if args.controls_report:
+        from dokimi.agent_run.controls import refuse_control_output
 
-            refuse_control_output(Path(args.out), [root / e.id for e in rows if e.source == "task"], "--out")
+        tasks = [root / e.id for e in rows if e.source == "task"]
+        refuse_control_output(map_path, tasks, "--map")
+        if args.out:
+            refuse_control_output(Path(args.out), tasks, "--out")
+    _refuse_over(str(map_path), "--map", inputs)
+    if args.out:
+        rejected_map = map_path.with_name(map_path.name + ".rejected").resolve()
+        _refuse_over(args.out, "--out", inputs | {map_path.resolve(), rejected_map})
 
 
 def _map(args: argparse.Namespace, graph, rows, map_path: Path):

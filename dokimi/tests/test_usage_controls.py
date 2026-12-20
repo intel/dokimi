@@ -673,3 +673,16 @@ def test_controls_reject_file_as_output_directory(task, tmp_path, monkeypatch, c
     assert f"--out-dir {output}" in detail["message"]
     assert "Traceback" not in captured.err
     assert output.read_text(encoding="utf-8") == "keep this file"
+
+
+def test_coverage_map_alone_cannot_modify_a_controlled_task(task, tmp_path, monkeypatch, capsys):
+    from dokimi import cli
+
+    before = task_control_digest(task.path)
+    sidecar = task.path / "coverage-map.json"
+    monkeypatch.setattr("sys.argv", [*_coverage_argv(task, tmp_path), "--map", str(sidecar)])
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+    assert "--map must be outside the task directories" in capsys.readouterr().err
+    assert not sidecar.exists()
+    assert task_control_digest(task.path) == before
