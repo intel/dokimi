@@ -79,6 +79,8 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "plugin_delta": "plugin_delta.v1",
     "subject_scorecard": "subject_scorecard.v2",
     "skill_evidence": "skill_evidence.v1",
+    "skill_drift": "skill_drift.v1",
+    "skill_drift_spec": "skill_drift_spec.v1",
     "novelty": "novelty.v1",
     "novelty_atoms": "novelty_atoms.v1",
     "novelty_retest": "novelty_retest.v1",
@@ -163,7 +165,8 @@ SUPERSEDED_VERSIONS: dict[str, tuple[str, ...]] = {
 
 #: What a run is given (question sets, whose bytes ``question_set_hash`` digests, a ledger, a need graph),
 #: the CLI's route table, the report summary and the baselines index: :func:`save_artifact` gives them no envelope (#277, #387).
-INPUT_KINDS: frozenset[str] = frozenset({"questions", "release_check_spec", "repo_ledger", "need_graph", "coverage_map",
+INPUT_KINDS: frozenset[str] = frozenset({"questions", "release_check_spec", "skill_drift_spec", "repo_ledger",
+                                         "need_graph", "coverage_map",
                                          "cli_routes", "report_summary", "baseline_manifest", "memory_probe",
                                          "memory_event", "memory_snapshot", "memory_dream"})
 

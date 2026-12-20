@@ -360,7 +360,8 @@ with no testable task stay unverified and are listed as such.
 of the assessment.
 
 **Today.** Catalog scanning (`python cli.py catalog check`), routing and
-novelty exist. A per-claim assessment report is **proposed**.
+novelty exist. [Skill drift](../skill-drift.md) reports evidence for
+reviewed claims across versions and environments.
 
 **Connections.** Usually continues as J6.
 
