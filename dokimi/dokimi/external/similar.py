@@ -164,14 +164,12 @@ def drop_boilerplate_triggers(triggers: list[frozenset[str]], max_df: float = TR
     return [t - common for t in triggers]
 
 
-def _accepted_edges(units: Sequence[Unit], cosines: dict[tuple[int, int], float], plan: CopyPlan,
+def _accepted_edges(units: Sequence[Unit], cosines: dict[tuple[int, int], float],
                     triggers: list[frozenset[str]], *, same_domain: bool, trigger_min: float,
                     cosine_strong: float) -> list[Edge]:
     """Pairs of representatives that pass the trigger-overlap filter (and the domain filter, when asked)."""
     edges = []
     for (a, b), cosine in sorted(cosines.items()):
-        if plan.rep_of[a] != a or plan.rep_of[b] != b:
-            continue  # copies join their representative's cluster; they are not candidates of their own
         if same_domain and units[a].domain != units[b].domain:
             continue
         shared = triggers[a] & triggers[b]
@@ -204,24 +202,20 @@ def _top_terms(members: Sequence[int], matrix: sparse.csr_matrix, terms: list[st
     return tuple(terms[j] for j in order if scores[j] > 0)
 
 
-def _clusters(units: Sequence[Unit], edges: Sequence[Edge], plan: CopyPlan, matrix: sparse.csr_matrix,
-              terms: list[str]) -> tuple[Cluster, ...]:
+def _clusters(units: Sequence[Unit], edges: Sequence[Edge], rep_ids: list[int], plan: CopyPlan,
+              matrix: sparse.csr_matrix, terms: list[str]) -> tuple[Cluster, ...]:
     members_of: dict[int, list[int]] = defaultdict(list)
     for i, rep in enumerate(plan.rep_of):
         members_of[rep].append(i)
-    reps = plan.representatives()  # ascending, so a representative's position is its index in reps
-    position = {rep: k for k, rep in enumerate(reps)}
-    component_edges = [Edge(position[e.a], position[e.b], e.cosine, e.trigger_jaccard, e.shared_triggers)
-                       for e in edges]
     out = []
-    for _, members in sorted(_components(len(reps), component_edges).items(),
-                             key=lambda item: units[reps[item[1][0]]].label):
-        rep_ids = tuple(reps[k] for k in members)
-        in_cluster = set(rep_ids)
-        all_members = tuple(sorted(i for r in rep_ids for i in members_of[r]))
-        top = _top_terms(rep_ids, matrix, terms)
+    components = _components(len(rep_ids), edges)
+    for members in sorted(components.values(), key=lambda component: units[rep_ids[component[0]]].label):
+        representatives = tuple(rep_ids[i] for i in members)
+        in_cluster = set(members)
+        all_members = tuple(sorted(i for r in representatives for i in members_of[r]))
+        top = _top_terms(members, matrix, terms)
         cos = max((e.cosine for e in edges if e.a in in_cluster and e.b in in_cluster), default=0.0)
-        out.append(Cluster(0, rep_ids, all_members, top, cos))
+        out.append(Cluster(0, representatives, all_members, top, cos))
     for k, cluster in enumerate(out, start=1):
         cluster.cluster_id = k
     return tuple(out)
@@ -236,17 +230,21 @@ def similar(units: Sequence[Unit], *, top_k: int = DEFAULT_TOP_K, same_domain: b
     plan = collapse([u.description for u in units], [u.body for u in units])
     seconds["copies"] = time.perf_counter() - started
     started = time.perf_counter()
-    matrix, terms = tfidf([u.description for u in units])
+    rep_ids = plan.representatives()
+    representatives = [units[i] for i in rep_ids]
+    matrix, terms = tfidf([u.description for u in representatives])
     cosines = top_k_pairs(matrix, top_k, cosine_min, mutual=mutual)
     seconds["blocking"] = time.perf_counter() - started
     started = time.perf_counter()
-    triggers = drop_boilerplate_triggers([_trigger_words(u.description) for u in units])
-    edges = _accepted_edges(units, cosines, plan, triggers, same_domain=same_domain, trigger_min=trigger_min,
+    triggers = drop_boilerplate_triggers([_trigger_words(u.description) for u in representatives])
+    edges = _accepted_edges(representatives, cosines, triggers, same_domain=same_domain, trigger_min=trigger_min,
                             cosine_strong=cosine_strong)
-    clusters = _clusters(units, edges, plan, matrix, terms)
+    clusters = _clusters(units, edges, rep_ids, plan, matrix, terms)
+    original_edges = tuple(Edge(rep_ids[e.a], rep_ids[e.b], e.cosine, e.trigger_jaccard, e.shared_triggers)
+                           for e in edges)
     seconds["filter_and_cluster"] = time.perf_counter() - started
     params = {"top_k": top_k, "same_domain": same_domain, "cosine_min": cosine_min, "trigger_min": trigger_min,
               "cosine_strong": cosine_strong, "mutual": mutual,
               "trigger_max_df": TRIGGER_MAX_DF}
-    return SimilarResult(units=units, plan=plan, edges=tuple(edges), clusters=clusters, params=params,
+    return SimilarResult(units=units, plan=plan, edges=original_edges, clusters=clusters, params=params,
                          seconds={k: round(v, 3) for k, v in seconds.items()})

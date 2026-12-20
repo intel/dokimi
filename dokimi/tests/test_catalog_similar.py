@@ -284,3 +284,20 @@ def test_body_copies_with_distinct_descriptions_enter_lsh_once(monkeypatch):
     assert candidate_counts == [1]
     assert plan.rep_of == (0,) * len(bodies)
     assert plan.kind == ("original",) + ("near",) * (len(bodies) - 1)
+
+
+def test_neighbour_search_and_trigger_frequencies_use_only_representatives():
+    first = _unit("a/one", "Port NumPy code to dpnp. Use when the user asks to migrate NumPy arrays.")
+    final = _unit("c/two", "Port NumPy code to dpnp on GPUs. Use when the user asks to migrate arrays.", OTHER_BODY)
+    copies = [_unit(f"b/copy-{i}", first.description) for i in range(12)]
+    baseline = similar.similar([first, final])
+    result = similar.similar([first, *copies, final])
+    assert len(baseline.edges) == len(result.edges) == 1
+    edge = result.edges[0]
+    assert (edge.a, edge.b) == (0, len(copies) + 1)
+    assert edge.cosine == baseline.edges[0].cosine
+    assert edge.trigger_jaccard == baseline.edges[0].trigger_jaccard > 0
+    assert edge.shared_triggers == baseline.edges[0].shared_triggers
+    assert result.clusters[0].representatives == (edge.a, edge.b)
+    assert result.clusters[0].members == tuple(range(len(copies) + 2))
+    assert result.clusters[0].top_terms == baseline.clusters[0].top_terms
