@@ -583,14 +583,15 @@ def test_a_prompt_file_replaces_the_default_prompt(hist, tmp_path):
     assert _load(tmp_path / "tasks", 7)[0]["prompt"] == "Review HEAD as a dpnp maintainer."
 
 
-@pytest.mark.parametrize("content, message", [
-    (None, "cannot read the threads file"),
-    ("{not json", "cannot read the threads file"),
-    ('{"data": {"search": {"nodes": []}}}', "the threads file holds no pull request"),
-    ('[{"number": "7", "reviewThreads": []}]', "a pull request's number must be an integer, not '7'"),
-    ('[{"number": 7, "reviewThreads": "x"}]', "pull request 7: reviewThreads is not a list of nodes"),
+@pytest.mark.parametrize("content, message, code", [
+    (None, "cannot read the threads file", 2),
+    ("{not json", "cannot read the threads file", 2),
+    ('{"data": {"search": {"nodes": []}}}', "the threads file holds no pull request", 1),
+    ('[{"number": "7", "reviewThreads": []}]', "a pull request's number must be an integer, not '7'", 1),
+    ('[{"number": 7, "reviewThreads": "x"}]', "pull request 7: reviewThreads is not a list of nodes", 1),
 ])
-def test_an_unusable_threads_file_exits_1_with_the_reason(hist, tmp_path, capsys, content, message):
+def test_an_unusable_threads_file_exits_with_the_reason(hist, tmp_path, capsys, content, message, code):
+    """#2018: a file that cannot be read or parsed is a bad invocation (exit 2, docs/quickstart.md); one that parses but holds no usable pull request is exit 1."""
     path = tmp_path / "threads.json"
     if content is not None:
         path.write_text(content, encoding="utf-8")
@@ -599,11 +600,11 @@ def test_an_unusable_threads_file_exits_1_with_the_reason(hist, tmp_path, capsys
                                       "--out", str(tmp_path / "tasks")])
     with pytest.raises(SystemExit) as exc:
         args.func(args)
-    assert exc.value.code == 1 and message in capsys.readouterr().err
+    assert exc.value.code == code and message in capsys.readouterr().err
     assert not (tmp_path / "tasks").exists()
 
 
-def test_a_threads_file_nested_past_the_parsers_limit_exits_1(hist, tmp_path, capsys, monkeypatch):
+def test_a_threads_file_nested_past_the_parsers_limit_exits_2(hist, tmp_path, capsys, monkeypatch):
     """How deep ``json.loads`` goes depends on the interpreter (on 3.14, on the C stack), so the
     RecursionError is raised here rather than by a deep document."""
     def too_deep(*_args, **_kwargs):
@@ -617,7 +618,7 @@ def test_a_threads_file_nested_past_the_parsers_limit_exits_1(hist, tmp_path, ca
                                       "--out", str(tmp_path / "tasks")])
     with pytest.raises(SystemExit) as exc:
         args.func(args)
-    assert exc.value.code == 1 and "cannot read the threads file" in capsys.readouterr().err
+    assert exc.value.code == 2 and "cannot read the threads file" in capsys.readouterr().err
     assert not (tmp_path / "tasks").exists()
 
 

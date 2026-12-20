@@ -32,6 +32,7 @@ from pathlib import Path
 import pytest
 
 from dokimi import cli, llm
+from tests import cli_fault_fixtures
 from tests.cli_refusal import refusal
 
 # ---- Names kept by hand -------------------------------------------------------------------------
@@ -426,7 +427,6 @@ WHEN_TESTING: dict[tuple[str, str], dict[str, list[str] | None]] = {
     ("visibility generate", "--query-families"): {"--documents": None},
     ("visibility generate", "--out"): {"--documents": None},
 }
-
 # Commands that open their source `.` as a git repository: the working directory is one, holding the eval tree of
 # `_RUNNABLE_MANIFEST` (#1961).
 GIT_ROOT = {"eval check", "repo run"}
@@ -442,10 +442,13 @@ GIT_DIRS: set[tuple[str, str]] = {
     ("visibility generate", "repo"),
 }
 
+# The entries added for #2021 live in tests/cli_fault_fixtures.py, so that this file stays under its length cap.
+cli_fault_fixtures.extend(GOOD_CONTENT, GOOD_TREE, WHEN_TESTING, IN_TREE, FILLERS)
+
 # Any row added, deleted or swapped changes this count or digest (#1294), so review sees it; a row is added only for a
 # case that a better good value made the contract reach (#1976), never to excuse a new failure.
-ALLOWLIST_ROWS = 23
-ALLOWLIST_DIGEST = "1665ba68fa61"
+ALLOWLIST_ROWS = 41
+ALLOWLIST_DIGEST = "d0ee06474e9d"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {

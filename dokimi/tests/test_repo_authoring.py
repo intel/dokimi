@@ -451,14 +451,15 @@ def test_an_out_directory_that_cannot_be_listed_exits_1_naming_it_and_authors_no
     assert exc.value.code == 1 and err.startswith("✗ ") and f"cannot list {out}: Permission denied" in err
 
 
-@pytest.mark.parametrize(("raw", "message"), [
-    (None, "cannot read the pull request file"),
-    ("", "cannot read the pull request file"),
-    ("[]", "holds no pull request: no object with `number` and `mergeCommit`"),
-    ('{"data": {"x": 1}}', "holds no pull request"),
-    ('[{"number": null, "mergeCommit": null}]', "a pull request's number must be an integer, not None"),
+@pytest.mark.parametrize(("raw", "message", "code"), [
+    (None, "cannot read the pull request file", 2),
+    ("", "cannot read the pull request file", 2),
+    ("[]", "holds no pull request: no object with `number` and `mergeCommit`", 1),
+    ('{"data": {"x": 1}}', "holds no pull request", 1),
+    ('[{"number": null, "mergeCommit": null}]', "a pull request's number must be an integer, not None", 1),
 ])
-def test_an_unusable_pr_file_exits_1_with_the_reason(toy, tmp_path, capsys, raw, message):
+def test_an_unusable_pr_file_exits_with_the_reason(toy, tmp_path, capsys, raw, message, code):
+    """#2018: a file that cannot be read or parsed is a bad invocation (exit 2, docs/quickstart.md); one that parses but holds no usable pull request is exit 1."""
     path = tmp_path / "prs.json"
     if raw is not None:
         path.write_text(raw, encoding="utf-8")
@@ -467,7 +468,7 @@ def test_an_unusable_pr_file_exits_1_with_the_reason(toy, tmp_path, capsys, raw,
     with pytest.raises(SystemExit) as exc:
         args.func(args)
     err = capsys.readouterr().err
-    assert exc.value.code == 1 and err.startswith("✗ ") and message in err
+    assert exc.value.code == code and err.startswith("✗ ") and message in err
 
 
 def test_no_task_from_any_pr_exits_1(toy, tmp_path, capsys):

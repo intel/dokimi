@@ -1186,7 +1186,7 @@ whose revision is still missing is listed and left out.
 
 The command exits 2, before it reads the threads file, on a malformed source,
 an unpinned remote, a local source that is not a directory, a pinned local path inside a repository
-that is not its root (`<repo>/sub@<sha>`: give the root), or a `--cache-dir` that is not a usable directory. It exits 1 when the threads file cannot be read or holds no pull
+that is not its root (`<repo>/sub@<sha>`: give the root), or a `--cache-dir` that is not a usable directory, and also 2 when the threads file cannot be read or parsed (`✗ cannot read the threads file <path>: ...`). It exits 1 when the threads file holds no pull
 request, when no pull request gave a task (written, or kept from before), and
 on an error that is not one pull request's own: a malformed pull request, a
 source it cannot open, a manifest that is missing or malformed, the prompt file, or a task it cannot write. Each prints
@@ -1395,7 +1395,7 @@ and `headRefOid` it lacks from `origin`; a local repository is read as it is, so
 The command prints one line per pull request (`written`, `kept` or `skipped`, with the
 reason or the counts) and a summary. It exits 2, before it reads the pull request file, on a
 malformed source, an unpinned remote, a local source that is not a directory, a pinned local path inside
-a repository that is not its root (`<repo>/sub@<sha>`: give the root), or a `--cache-dir` that is not a usable directory. It exits 1 when the pull request file cannot be read or
+a repository that is not its root (`<repo>/sub@<sha>`: give the root), or a `--cache-dir` that is not a usable directory, and also 2 when the pull request file cannot be read or parsed (`✗ cannot read the pull request file <path>: ...`). It exits 1 when the pull request file
 holds no pull request, when no pull request gave a task (written, or kept from before), and on
 an error that is not one pull request's own: a malformed pull request (a `number` that is not
 an integer), a source it cannot open, a manifest that is missing or malformed, the prompt file (unreadable or empty), an `--out-dir` that cannot be listed (its tasks cannot be told from none, so a pull request

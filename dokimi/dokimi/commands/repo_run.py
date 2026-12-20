@@ -22,7 +22,7 @@ from dokimi.atomic_write import write_text_atomic
 from dokimi import cli_flags
 from dokimi.cli_types import docker_cpus, positive_usd
 from dokimi import docker_cmd
-from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INFRA
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INFRA, EXIT_USAGE
 from dokimi.repos.container import DEFAULT_NAME_PREFIX, NAME_PREFIX_RE
 from dokimi.repos.harness_profile import DELEGATION_MODES
 from dokimi.repos.source import SourceArgumentError, tree_path
@@ -321,9 +321,20 @@ def cmd_repo_tasks_check(args: argparse.Namespace) -> None:
         sys.exit(EXIT_FAILURE)
 
 
+def _read_pull_requests(path: str, key: str = "reviewThreads", what: str = "threads file") -> list:
+    """The pull requests of ``path``; a file that cannot be read or parsed is a bad invocation: exit 2 (#2018)."""
+    from dokimi.repos.replay import UnreadableFile, read_threads
+
+    try:
+        return read_threads(Path(path), key, what)
+    except UnreadableFile as exc:
+        print(f"✗ {exc}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
 def cmd_repo_tasks_replay(args: argparse.Namespace) -> None:
     """One dokimi:review_replay task per merged PR of a recorded threads file (contract §4.6; no LLM, no GitHub)."""
-    from dokimi.repos.replay import DEFAULT_PROMPT, History, Options, build_all, read_threads
+    from dokimi.repos.replay import DEFAULT_PROMPT, History, Options, build_all
     from dokimi.repos.workspace import source_git_dir
 
     from ._shared import cache_dir_from_args, parse_source
@@ -332,7 +343,7 @@ def cmd_repo_tasks_replay(args: argparse.Namespace) -> None:
     source = parse_source(args)
     refuse_typed(source, args)  # before the input files: a source refusal is not masked by an unreadable one
     try:
-        prs = read_threads(Path(args.threads))
+        prs = _read_pull_requests(args.threads)
         prompt = Path(args.prompt_file).read_text(encoding="utf-8").strip() if args.prompt_file else DEFAULT_PROMPT
         if not prompt:
             raise ValueError(f"the prompt file {args.prompt_file} is empty")
@@ -360,7 +371,7 @@ def cmd_repo_tasks_replay(args: argparse.Namespace) -> None:
 
 def cmd_repo_tasks_authoring(args: argparse.Namespace) -> None:
     """One dokimi:hidden_tests task per merged PR of a recorded PR file (contract §4.8; no LLM, no GitHub)."""
-    from dokimi.repos.replay import History, read_threads
+    from dokimi.repos.replay import History
     from dokimi.repos.replay.authoring import Options
     from dokimi.repos.replay.authoring_prompt import DEFAULT_INSTRUCTION
     from dokimi.repos.replay.authoring_prs import build_all
@@ -372,7 +383,7 @@ def cmd_repo_tasks_authoring(args: argparse.Namespace) -> None:
     source = parse_source(args)
     refuse_typed(source, args)  # before the input files: a source refusal is not masked by an unreadable one
     try:
-        prs = read_threads(Path(args.prs), "mergeCommit", "pull request file")
+        prs = _read_pull_requests(args.prs, "mergeCommit", "pull request file")
         text = Path(args.prompt_file).read_text(encoding="utf-8").strip() if args.prompt_file else DEFAULT_INSTRUCTION
         if not text:
             raise ValueError(f"the prompt file {args.prompt_file} is empty")

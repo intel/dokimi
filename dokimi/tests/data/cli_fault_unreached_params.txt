@@ -24,13 +24,7 @@ eval questions generate | --doc-source | a doc source is a `local:`, `url:` or `
 eval questions generate | --topics | only json-list: the questions are made from a topics list as from `[]`
 eval score reference | --answers | only json-list: no question of the good answers has a grading block, as with `[]`
 eval skill-coverage | evals | needs an evals.json of a skill and a model reply
-eval tasks generate | --cache-dir | --from graph needs a SCIP index
-eval tasks generate | --manifest | only for --from replay, prs or history, which exit 1 on a bad input (not 2)
-eval tasks generate | --manifest-file | only for --from replay, prs or history, which exit 1 on a bad input (not 2)
-eval tasks generate | --prompt-file | only for --from replay, prs or history, which exit 1 on a bad input (not 2)
-eval tasks generate | --prs | only for --from prs, which exits 1 on a bad file (not 2)
-eval tasks generate | --threads | only for --from replay, which exits 1 on a bad file (not 2)
-eval tasks generate | source | --from graph needs a SCIP index
+eval tasks generate | --prompt-file | only truncated-json and json-*: a prompt is free text, so a JSON-looking file is a valid prompt
 eval tasks list | --repo-root | only unreadable: the listing is the same as the good value's, so the root is not read
 explore run | --repo-root | only unreadable: the task of the good tree sets its own repo_root, so the root is not read
 memory dream | --protect | only json-list: `[]` protects no note, and the Dream answers it as it answers the good list
