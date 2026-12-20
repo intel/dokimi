@@ -398,9 +398,13 @@ def _renamed(commands: list[tuple[str, list[Token]]]) -> set[str]:
 
 
 def _sets_runtime_directory(text: str) -> bool:
-    """Whether ``text`` calls ``set`` on ``CMAKE_RUNTIME_OUTPUT_DIRECTORY`` or its ``_<CONFIG>`` form, which every later target takes as its output directory."""
+    """Whether ``text`` gives ``CMAKE_RUNTIME_OUTPUT_DIRECTORY`` or its ``_<CONFIG>`` form a non-empty value, which every later target takes as its output directory.
+
+    ``set(CMAKE_RUNTIME_OUTPUT_DIRECTORY)`` unsets it, an empty value leaves the default, and another variable whose name begins with it is not it.
+    """
     return "CMAKE_RUNTIME_OUTPUT_DIRECTORY" in text and any(
-        name == "set" and args and args[0][0].startswith("CMAKE_RUNTIME_OUTPUT_DIRECTORY") for name, args in _cmake_commands(text))
+        name == "set" and len(args) > 1 and re.fullmatch(r"CMAKE_RUNTIME_OUTPUT_DIRECTORY(_[A-Z0-9_]+)?", args[0][0]) is not None and args[1][0] != ""
+        for name, args in _cmake_commands(text))
 
 
 def _cmake_executable(file: str, args: list[Token], root: str | None) -> list[Output | None]:

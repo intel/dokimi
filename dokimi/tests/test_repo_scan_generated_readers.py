@@ -484,6 +484,18 @@ def test_a_cmake_executable_is_declared_when_only_a_comment_or_another_variable_
     assert _status(tmp_path, capsys, files, "./toy_tests", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
 
 
+@pytest.mark.parametrize("setting", [
+    "set(CMAKE_RUNTIME_OUTPUT_DIRECTORYBackup OFF)\n",
+    "set(CMAKE_RUNTIME_OUTPUT_DIRECTORY)\n",
+    "set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG)\n",
+    'set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "")\n',
+])
+def test_a_cmake_executable_is_declared_when_the_runtime_directory_is_unset_or_another_variable(tmp_path, capsys, setting):
+    # contract: ".gitignore paragraph": the executable of `add_executable(<name> ...)` is `<name>` and `<name>.exe`, unless the build directory is set
+    files = {"sub/CMakeLists.txt": setting + "add_executable(toy_tests main.c)\n", "sub/main.c": ""}
+    assert _status(tmp_path, capsys, files, "sub/toy_tests", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+
+
 def test_only_the_targets_a_property_renames_are_listed_as_renamed():
     cmake = ("set_property(TARGET a b APPEND PROPERTY SUFFIX .x)\nset_property(TARGET c APPEND_STRING PROPERTY PREFIX p)\n"
              "set_target_properties(d e PROPERTIES OUTPUT_NAME n)\nset_target_properties(f PROPERTIES FOLDER x)\n")
