@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from dokimi.cli import build_parser
+from dokimi.repos.l0 import adapters, command_claims, core
 
 MANIFEST = "schema: repo_manifest.v1\nid: toy\nsource: {url: https://example.invalid/toy}\nguidance:\n  instructions: all\n"
 
@@ -136,6 +137,30 @@ def test_an_install_command_that_names_no_relative_file_gives_no_claim(tmp_path,
 
 
 PYTEST = "[tool.pytest.ini_options]\n"
+
+
+def test_a_placeholder_word_is_a_str_equal_to_the_expansion_form_that_also_holds_its_glob():
+    (_, path, literal), = core.commands("pytest tests/<file>.py::<test> tests/$_.py")
+    assert (path, literal) == ("tests/$_.py::$_", "tests/$_.py")
+    assert isinstance(path, command_claims.Placeholder) and path.glob == "tests/*.py::*" and type(literal) is str
+
+
+def test_only_the_commands_the_adapters_or_command_claims_read_are_sent_from_a_code_span_to_check_command():
+    assert "sphinx-build" not in adapters.COMMANDS and "pip" not in adapters.COMMANDS and "ci/build.py" not in adapters.COMMANDS
+    reads = [command_claims.reads(words.split()) for words in ("sphinx-build docs out", "pip install -r a.txt", "ci/build.py --x", "ci/build.py", "pip list", "make", "")]
+    assert reads == [True, True, True, False, False, False, False]
+
+
+def test_every_option_of_sphinx_build_that_takes_a_value_is_skipped_before_the_source_directory(tmp_path, capsys):
+    options = "-b html -c conf -d cache -D a=b -t tag -A x=y -j auto -w warn.log"
+    root = _tree(tmp_path / "r", f"- `sphinx-build {options} docs/source docs/build`\n", "docs/source/conf.py")
+    assert _claims(_scan(capsys, root)[1]) == [("path", "docs/source", "ok")]
+
+
+def test_a_literal_glob_that_is_no_placeholder_is_still_a_pytest_path(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\npytest *\n```\n", "tests/test_a.py")
+    (root / "pyproject.toml").write_text("[tool.pytest.ini_options]\n", encoding="utf-8")
+    assert [(k, c) for k, c, _ in _claims(_scan(capsys, root)[1]) if k.startswith("pytest")] == [("pytest_path", "*")]
 
 
 def _pytest_claims(data: dict) -> list[tuple[str, str, str]]:
