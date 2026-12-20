@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/skill_drift.v1.json",
+  "title": "Skill ecosystem drift results",
+  "type": "object",
+  "required": ["schema_version", "skill", "checked_at", "baseline", "claims", "targets", "dependency"],
+  "properties": {
+    "schema_version": {"const": "skill_drift.v1"},
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])",
+      "description": "The envelope: the id of the run that saved this file (dokimi.artifacts.run_id). Absent from files saved before the envelope."
+    },
+    "dokimi_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The envelope: the dokimi version that saved this file. Absent from files saved before the envelope."
+    },
+    "dokimi_commit": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{40}(?![\\s\\S])",
+      "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."
+    },
+    "skill": {"type": "string"},
+    "checked_at": {"type": "string", "format": "date-time"},
+    "baseline": {"type": "string"},
+    "claims": {
+      "type": "object", "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "required": ["statement", "dependency", "span"],
+        "properties": {
+          "statement": {"type": "string"},
+          "dependency": {"enum": ["general", "scoped", "adaptive", "unguarded"]},
+          "applies_to": {"type": "array", "items": {"type": "string"}},
+          "check": {"type": "object"},
+          "span": {
+            "type": "object",
+            "required": ["path", "quote", "start_line", "end_line", "sha256"],
+            "properties": {
+              "path": {"type": "string"},
+              "quote": {"type": "string"},
+              "start_line": {"type": "integer", "minimum": 1},
+              "end_line": {"type": "integer", "minimum": 1},
+              "sha256": {"$ref": "#/$defs/digest"}
+            }
+          }
+        }
+      }
+    },
+    "targets": {
+      "type": "object", "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "required": ["version", "environment", "sources", "verdicts", "counts", "retention"],
+        "properties": {
+          "version": {"type": "string"},
+          "environment": {"type": "string"},
+          "wheel_tags": {"type": "array", "items": {"type": "string"}},
+          "sources": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": ["location"],
+              "properties": {
+                "location": {"type": "string"},
+                "origin": {"type": "string"},
+                "http_status": {"type": "integer", "minimum": 100, "maximum": 599},
+                "sha256": {"$ref": "#/$defs/digest"},
+                "error": {"type": "string"}
+              },
+              "oneOf": [{"required": ["sha256"]}, {"required": ["error"]}]
+            }
+          },
+          "verdicts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": ["status", "reason"],
+              "properties": {
+                "status": {"enum": ["supported", "contradicted", "unverified", "out_of_scope"]},
+                "reason": {"type": "string"},
+                "source": {"type": "string"},
+                "observed": {"type": ["string", "number", "boolean", "null"]}
+              }
+            }
+          },
+          "counts": {"$ref": "#/$defs/counts"},
+          "retention": {
+            "allOf": [
+              {"$ref": "#/$defs/counts"},
+              {
+                "required": ["eligible", "confirmed_rate"],
+                "properties": {
+                  "eligible": {"$ref": "#/$defs/count"},
+                  "confirmed_rate": {"$ref": "#/$defs/rate"}
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "dependency": {
+      "type": "object",
+      "required": ["total", "general", "scoped", "adaptive", "unguarded", "dependent_rate", "unguarded_rate"],
+      "properties": {
+        "total": {"type": "integer", "minimum": 1},
+        "general": {"$ref": "#/$defs/count"},
+        "scoped": {"$ref": "#/$defs/count"},
+        "adaptive": {"$ref": "#/$defs/count"},
+        "unguarded": {"$ref": "#/$defs/count"},
+        "dependent_rate": {"$ref": "#/$defs/rate"},
+        "unguarded_rate": {"$ref": "#/$defs/rate"}
+      }
+    }
+  },
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "count": {"type": "integer", "minimum": 0},
+    "rate": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+    "counts": {
+      "type": "object",
+      "required": ["supported", "contradicted", "unverified", "out_of_scope"],
+      "properties": {
+        "supported": {"$ref": "#/$defs/count"},
+        "contradicted": {"$ref": "#/$defs/count"},
+        "unverified": {"$ref": "#/$defs/count"},
+        "out_of_scope": {"$ref": "#/$defs/count"}
+      }
+    }
+  }
+}

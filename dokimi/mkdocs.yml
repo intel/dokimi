@@ -151,6 +151,7 @@ nav:
       - session-prefilter.md
   - Content novelty:
       - skill-novelty.md
+      - skill-drift.md
       - skill-novelty-walkthrough.md
       - skill-novelty-evidence.md
       - skill-sensitivity.md

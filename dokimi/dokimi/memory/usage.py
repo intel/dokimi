@@ -78,6 +78,21 @@ def _counts_as_access(event: Event) -> bool:
     return event.kind == "memory_injection" or (event.kind == "tool" and event.tool_name == "Read")
 
 
+def memory_roots(snapshot: Path, source: str | None) -> tuple[PurePath, ...]:
+    root = _path_spec(source if source is not None else os.path.abspath(snapshot))
+    if not root.is_absolute() or ".." in root.parts or "\x00" in str(root):
+        raise InputError("--memory-root must be an absolute path without parent traversal")
+    return (root,) if source is not None else (root, _path_spec(str(snapshot.resolve())))
+
+
+def read_memory_logs(logs: list[str]) -> tuple[list[Session], int, int]:
+    paths = sorted({Path(log).absolute() for log in logs})
+    logs_read = [read_session_tree(path, memory_signals=True) for path in paths]
+    omitted = sum(len(session.errors) + session.errors_dropped for session in logs_read)
+    sessions, _ = merge_repeats(logs_read)
+    return sessions, len(paths), omitted
+
+
 def report(store: MemoryStore, logs: list[str], source: str | None = None) -> UsageReport:
     paths = [entry.path for entry in store.entries]
     if store.index is not None:
@@ -93,14 +108,11 @@ def report_paths(snapshot: Path, relative_paths: Collection[str], logs: list[str
 def observe_paths(snapshot: Path, relative_paths: Collection[str], logs: list[str],
                   source: str | None, *, count_unmeasured: bool = False) -> PathObservations:
     """Read memory activity once and count session groups that can load the startup index."""
-    root = _path_spec(source if source is not None else os.path.abspath(snapshot))
-    if not root.is_absolute() or ".." in root.parts or "\x00" in str(root):
-        raise InputError("--memory-root must be an absolute path without parent traversal")
-    roots = (root,) if source is not None else (root, _path_spec(str(snapshot.resolve())))
+    roots = memory_roots(snapshot, source)
     names = {base / name: name for base in roots for name in relative_paths}
 
     def match(value: str) -> str | None:
-        path = type(root)(value)
+        path = type(roots[0])(value)
         name = names.get(path)
         if name is not None or not count_unmeasured:
             return name
@@ -112,10 +124,7 @@ def observe_paths(snapshot: Path, relative_paths: Collection[str], logs: list[st
                 return relative.casefold() if isinstance(path, PureWindowsPath) else relative
         return None
 
-    paths = sorted({Path(log).absolute() for log in logs})
-    logs_read = [read_session_tree(path, memory_signals=True) for path in paths]
-    omitted = sum(len(session.errors) + session.errors_dropped for session in logs_read)
-    sessions, _ = merge_repeats(logs_read)
+    sessions, log_count, omitted = read_memory_logs(logs)
     totals = {name: Usage() for name in sorted(relative_paths)}
     unmeasured = 0
     for session in sessions:
@@ -129,7 +138,7 @@ def observe_paths(snapshot: Path, relative_paths: Collection[str], logs: list[st
             total.injections += counts.injections
             total.sessions += int(counts.observed)
     usage: UsageReport = {
-        "logs": len(paths),
+        "logs": log_count,
         "sessions": len(sessions),
         "read_errors": omitted,
         "notes": {name: asdict(counts) for name, counts in totals.items()},
