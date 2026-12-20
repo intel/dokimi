@@ -203,7 +203,7 @@ def _emit_write_error(args: argparse.Namespace, client: LLMClient, exc: Exceptio
         from dokimi.novelty.cost import cost_block
 
         args_doc = cli_output.error_document(
-            "eval coverage", code, str(exc), run_id=cli_output.current_run_id(), reason=str(exc),
+            getattr(args, "cli_kind", "eval coverage"), code, str(exc), run_id=cli_output.current_run_id(), reason=str(exc),
             cost=cost_block(client, args.max_usd),
         )
         if code == "input":

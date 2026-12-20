@@ -369,3 +369,18 @@ def test_the_draft_leaf_writes_its_result_as_cli_output_with_the_cost_block(tmp_
     assert document["status"] == "complete" and document["verdict"] is None
     assert document["artifacts"] == {"drafts": str(out)} and "cost" in document
     assert out.exists()
+
+
+def test_a_draft_write_failure_names_the_draft_leaf_in_the_json_envelope(tmp_path, monkeypatch, capsys):
+    from dokimi import artifacts
+
+    _, skill, graph, out = _mapped(tmp_path, capsys, monkeypatch)
+
+    def disk_full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(artifacts, "save_artifact", disk_full)
+    result = _draft(capsys, skill, graph, out, "--json")
+    document = json.loads(result.stdout)
+    assert document["kind"] == "eval draft-evals"
+    assert document["status"] == "failed" and document["error"]["code"] == "input"
