@@ -560,8 +560,11 @@ class Scan:
                 why = f"resolves to {path}" if found else f"{path} does not exist"
                 self.add(file, line, "link", target, "ok" if found else "fail", why + more, ctx, reaches=path)
 
-    def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None, near: tuple[str, ...] = ()) -> None:
-        from . import adapters
+    def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None, near: tuple[str, ...] = (), strong: bool = False) -> None:
+        from . import adapters, strong_names
+        if strong:  # a bold name at the head of a list item: a path, never a command or an identifier
+            strong_names.path_claim(self, file, line, span, ctx, under, near)
+            return
         toks = tokens(span)
         if toks and toks[0] in adapters.COMMANDS:
             self.check_command(file, line, span, ctx)
@@ -572,10 +575,7 @@ class Scan:
         if check_suffix_pair(self, self._is_dir, ancestors(file) if self._cd is None else self._cd, file, line, span, ctx):
             return
         if braces.pathlike(span) or span in ROOT_FILES:
-            r = self.resolve_path(file, span, prose=True, under=under, near=near)
-            if r:
-                r = config_fail(span, r, self.exists) or r
-                self.add(file, line, "path", span, r[0], r[1], ctx, match=self.matched if r[0].startswith("ok") and "{" not in span else "")  # a brace is judged per alternative
+            strong_names.path_claim(self, file, line, span, ctx, under, near)
         elif not dotted_names.check(self, file, line, span, ctx):
             check_identifier(self, file, line, span, ctx)
 
@@ -657,13 +657,13 @@ class Scan:
     def check_file(self, file: str) -> None:
         from . import versions
 
-        pieces = split(self.text(file))
+        pieces = split(self.text(file), ROOT_FILES)
         for n, target, ctx in pieces.links:
             self.check_link(file, n, target, ctx)
         under = bare_names.list_dirs(self, pieces, ancestors(file))
         near = bare_names.item_dirs(self, pieces, ancestors(file))
         for i, (n, span, ctx) in enumerate(pieces.spans):
-            self.check_span(file, n, span, ctx, under.get(i), near.get(i, ()))
+            self.check_span(file, n, span, ctx, under.get(i), near.get(i, ()), i in pieces.strong)
         for fence in pieces.fences:
             self.check_fence(file, fence)
         versions.check(self, file, pieces)

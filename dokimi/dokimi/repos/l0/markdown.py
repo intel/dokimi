@@ -10,9 +10,12 @@ checks. Line numbers are 1-based, as in an editor.
 from __future__ import annotations
 
 import re
+from collections.abc import Container
 from dataclasses import dataclass, field
 
 from dokimi.quote_marks import code_indented, strip_quote_marks
+
+from . import strong_names
 
 SHELL_LANGS = frozenset({"", "bash", "sh", "shell", "console", "zsh"})  # not `text`: that is output
 STARLARK_LANGS = frozenset({"starlark", "bzl", "bazel", "build"})
@@ -53,6 +56,7 @@ class Pieces:
     parents: dict[int, list[int]] = field(default_factory=dict)  # list item line -> lines of the items it is nested in, nearest first
     item_of: dict[int, int] = field(default_factory=dict)  # continuation line of a list item -> line of its item (its parents are the item's)
     items: set[int] = field(default_factory=set)  # the lines that open a list item, nested or not
+    strong: set[int] = field(default_factory=set)  # indexes in ``spans`` of a bold name at the head of a list item, a path span only
 
 
 def _nest(stack: list[tuple[int, int]], line: str, n: int, pieces: Pieces) -> None:
@@ -94,8 +98,17 @@ def _close_items(stack: list[tuple[int, int]], line: str) -> None:
         stack.pop()
 
 
-def split(text: str) -> Pieces:
+def _add_strong(pieces: Pieces, n: int, line: str, root_files: Container[str]) -> None:
+    """Add the bold name at the head of the list item that opens on line ``n`` to ``spans``, before the code spans of the line."""
+    if name := strong_names.head(line, root_files):
+        pieces.strong.add(len(pieces.spans))
+        pieces.spans.append((n, name, line))
+
+
+def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
     """Links and spans outside fences, and every fenced block with its language.
+
+    A bold name at the head of a list item is a span too (``strong``) when it has the shape of a path or is one of ``root_files``.
 
     A fence in a block quote is read too: its lines lose the quote's markers (a deeper ``>`` is content) and it
     ends with its quote, at the first line with fewer markers, which is then read as any other line.
@@ -140,6 +153,7 @@ def split(text: str) -> Pieces:
         prose = _SPAN_RE.sub("", line)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))
+        _add_strong(out, n, line, root_files)
         spans = _SPAN_RE.findall(_PATH_NOTATION.sub("", line))
         out.spans.extend((n, s.strip(), line) for s in spans if s.strip())
         out.notation.extend((n, s.strip(), line) for m in _PATH_NOTATION.finditer(line) for s in _SPAN_RE.findall(m.group()))

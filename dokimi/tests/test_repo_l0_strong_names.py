@@ -1,0 +1,186 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""#2074: a file name in bold at the head of a list item (``- **build.sh** - ...``) is a path claim, as a code span is.
+
+Contract: repo-evaluation-contract.md, section 8, "A bold name at the head of a list item".
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from dokimi.cli import build_parser
+from dokimi.repos.l0 import braces
+from dokimi.repos.l0.core import ROOT_FILES
+from dokimi.repos.l0.markdown import split
+
+MANIFEST = "schema: repo_manifest.v1\nid: toy\nsource: {url: https://example.invalid/toy}\nguidance:\n  instructions: all\n"
+BASE = {".github/dokimi/repo.yaml": MANIFEST, "recipe/build.sh": "echo build\n", "recipe/meta.yaml": "name: toy\n"}
+
+
+def _write(root: Path, files: dict[str, str]) -> Path:
+    for rel, text in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return root
+
+
+def _scan(capsys, root: Path, *argv: str) -> tuple[int, dict]:
+    args = build_parser().parse_args(["repo", "scan", str(root), "--manifest", ".github/dokimi/repo.yaml", *argv, "--json"])
+    code = 0
+    try:
+        args.func(args)
+    except SystemExit as exc:
+        code = int(exc.code or 0)
+    return code, json.loads(capsys.readouterr().out)["data"]
+
+
+def _rows(data: dict, file: str = "AGENTS.md") -> dict[str, tuple[str, str, int, str]]:
+    """The claims of ``file`` by name: ``(kind, status, line, match)``."""
+    return {c["claim"]: (c["kind"], c["status"], c["line"], c.get("match", "")) for c in data["claims"] if c["file"] == file}
+
+
+def _why(data: dict, name: str, file: str = "AGENTS.md") -> str | None:
+    return next((c["why"] for c in data["claims"] if c["file"] == file and c["claim"] == name), None)
+
+
+def _strong(text: str) -> list[str]:
+    pieces = split(text, ROOT_FILES)
+    return [pieces.spans[i][1] for i in sorted(pieces.strong)]
+
+
+@pytest.mark.parametrize("name", ["meta.yaml", "build.sh", "bld.bat", "coverity.yml", "actions/conda-python-matrix/", "test_mkl_service.py", "Node.js"])
+def test_pathlike_accepts_the_names_of_a_list_of_files(name):
+    assert braces.pathlike(name)
+
+
+@pytest.mark.parametrize("label", ["Linux:", "Windows:", "Thread safety:", "Python 3.14 ABI selection:", "README", "e.g.", "v1.2", "ASP.NET"])
+def test_pathlike_refuses_a_bold_label(label):
+    assert not braces.pathlike(label)
+
+
+@pytest.mark.parametrize("text, names", [
+    ("- **build.sh** - the build\n", ["build.sh"]),
+    ("* **build.sh** - the build\n", ["build.sh"]),
+    ("+ **build.sh** - the build\n", ["build.sh"]),
+    ("1. **build.sh** - the build\n", ["build.sh"]),
+    ("2) **build.sh** - the build\n", ["build.sh"]),
+    ("- `recipe/`\n  - **build.sh** - the build\n", ["build.sh"]),
+    ("- **actions/conda-python-matrix/** - the matrix\n", ["actions/conda-python-matrix/"]),
+    ("- **Makefile** - the targets\n", ["Makefile"]),
+    ("- **a.py** and **b.py**\n", ["a.py"]),
+    ("- `recipe/`\n\t- **build.sh** - the build\n", ["build.sh"]),
+])
+def test_a_bold_name_at_the_head_of_a_list_item_is_collected(text, names):
+    assert _strong(text) == names
+
+
+@pytest.mark.parametrize("text", [
+    "- **Linux:** the build.sh script\n",
+    "- **Python 3.14 ABI selection:** `x.py`\n",
+    "- **README** - the readme\n",
+    "- **e.g.** a name\n",
+    "- **v1.2** - a release\n",
+    "- **ASP.NET** - a framework\n",
+    "- **my build.sh** - a name with a space\n",
+    "- The **build.sh** script builds it\n",
+    "- Run `make`, then **build.sh**\n",
+    "- *build.sh* - emphasis\n",
+    "- __build.sh__ - strong by underscores\n",
+    "**build.sh** - a paragraph, no item\n",
+    "Text with **build.sh** in a sentence.\n",
+    "-**build.sh** - no space after the marker\n",
+    "```\n- **build.sh** - in a fence\n```\n",
+    "- `a **build.sh** b`\n",
+    "- **a*b.sh**\n",
+])
+def test_a_bold_span_that_is_no_name_at_the_head_of_an_item_is_not_collected(text):
+    assert _strong(text) == []
+
+
+def test_a_collected_name_comes_before_the_code_spans_of_its_line_and_takes_the_line_text():
+    pieces = split("- **build.sh** - runs `make`\n", ROOT_FILES)
+    assert pieces.spans == [(1, "build.sh", "- **build.sh** - runs `make`"), (1, "make", "- **build.sh** - runs `make`")]
+    assert pieces.strong == {0}
+
+
+def test_the_issue_repro_deleting_the_bold_name_fails_the_scan(tmp_path, capsys):
+    agents = "# AGENTS.md\n\n- **recipe/build.sh** - the Linux build script\n- `recipe/meta.yaml` - the package metadata\n"
+    root = _write(tmp_path / "r", {**BASE, "AGENTS.md": agents})
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0
+    assert _rows(data) == {"recipe/build.sh": ("path", "ok", 3, "recipe/build.sh"), "recipe/meta.yaml": ("path", "ok", 4, "recipe/meta.yaml")}
+    (root / "recipe/build.sh").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1
+    assert _rows(data)["recipe/build.sh"] == ("path", "fail", 3, "")
+    assert _why(data, "recipe/build.sh") == "recipe/ exists but recipe/build.sh does not"
+
+
+def test_a_baseline_fails_the_deletion_of_a_bold_name(tmp_path, capsys):
+    root = _write(tmp_path / "r", {**BASE, "AGENTS.md": "- **recipe/build.sh** - the build\n"})
+    base = tmp_path / "base.json"
+    _scan(capsys, root, "--out", str(base))
+    assert _rows(json.loads(base.read_text(encoding="utf-8"))) == {"recipe/build.sh": ("path", "ok", 1, "recipe/build.sh")}
+    (root / "recipe/build.sh").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(base))
+    assert code == 1 and data["baseline"]["new"] == 1
+    assert [c["baselined"] for c in data["claims"] if c["claim"] == "recipe/build.sh"] == [False]
+
+
+def test_a_bare_bold_name_is_read_in_the_directory_a_parent_item_names(tmp_path, capsys):
+    files = {**BASE, "AGENTS.md": "- `recipe/`\n  - **build.sh** - the build\n  - **meta.yaml** - the metadata\n", "other/build.sh": ""}
+    root = _write(tmp_path / "r", files)
+    rows = _rows(_scan(capsys, root)[1])
+    assert (rows["build.sh"], rows["meta.yaml"]) == (("path", "ok", 2, "recipe/build.sh"), ("path", "ok", 3, "recipe/meta.yaml"))
+    (root / "recipe/build.sh").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _rows(data)["build.sh"][1] == "fail"
+    assert _why(data, "build.sh").startswith("recipe/ exists but recipe/build.sh does not")
+
+
+def test_a_bare_bold_name_is_read_at_the_guidance_files_own_directory_first(tmp_path, capsys):
+    files = {**BASE, "recipe/AGENTS.md": "- **build.sh** - the build\n", "aaa/build.sh": ""}
+    rows = _rows(_scan(capsys, _write(tmp_path / "r", files))[1], "recipe/AGENTS.md")
+    assert rows == {"build.sh": ("path", "ok", 1, "recipe/build.sh")}
+
+
+def test_a_bold_name_next_to_a_code_span_of_a_directory_is_read_there(tmp_path, capsys):
+    files = {**BASE, "AGENTS.md": "- **meta.yaml** in `recipe/`\n", "aaa/meta.yaml": ""}
+    rows = _rows(_scan(capsys, _write(tmp_path / "r", files))[1])
+    assert rows["meta.yaml"] == ("path", "ok_basename", 1, "recipe/meta.yaml")
+
+
+def test_a_bold_name_the_tree_lacks_as_a_bare_name_is_unresolved_not_fail(tmp_path, capsys):
+    files = {**BASE, "AGENTS.md": "- **Node.js** - the runtime\n- **gone.sh** - a script\n"}
+    code, data = _scan(capsys, _write(tmp_path / "r", files), "--fail-on", "fail")
+    assert code == 0
+    assert _rows(data) == {"Node.js": ("path", "unresolved", 1, ""), "gone.sh": ("path", "unresolved", 2, "")}
+
+
+def test_bold_labels_and_bold_spans_elsewhere_give_no_claim(tmp_path, capsys):
+    agents = ("- **Linux:** build with it\n- **Windows:** the same\n- **Thread safety:** none\n- **Python 3.14 ABI selection:** see below\n"
+              "- **README** - the readme\n- **e.g.** a name\n- **v1.2** - a release\n- **ASP.NET** - a framework\n"
+              "Run **build.sh** in a paragraph, or - **meta.yaml** in a sentence.\n- Run **build.sh** first\n"
+              "```\n- **build.sh** - in a fence\n```\n- `x **build.sh** y`\n")
+    data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}))[1]
+    assert _rows(data) == {}
+
+
+def test_a_bold_name_is_a_path_never_an_identifier_or_a_command(tmp_path, capsys):
+    agents = "- **make.sh** - a script\n- **MKL_THREADS** - a variable\n- **pytest** - a runner\n- **NPY_INT32/64** - the integers\n"
+    rows = _rows(_scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}))[1])
+    assert sorted(rows) == ["NPY_INT32/64", "make.sh"]
+    assert {kind for kind, *_ in rows.values()} == {"path"}
+
+
+def test_a_bold_workflow_name_gives_no_python_version_claim(tmp_path, capsys):
+    flow = "on: push\njobs:\n  t:\n    strategy: {matrix: {python: ['3.11', '3.12']}}\n    runs-on: ubuntu-latest\n    steps: []\n"
+    files = {**BASE, ".github/workflows/ci.yml": flow, ".github/AGENTS.md": "- **ci.yml** - runs py3.9-3.10\n- `ci.yml` - runs py3.9-3.10\n"}
+    rows = [(c["kind"], c["claim"], c["status"], c["line"]) for c in _scan(capsys, _write(tmp_path / "r", files))[1]["claims"] if c["file"] == ".github/AGENTS.md"]
+    assert sorted(rows) == [("path", "ci.yml", "ok", 1), ("path", "ci.yml", "ok", 2), ("python_versions", "py3.9-3.10", "fail", 2)]

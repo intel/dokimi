@@ -1,0 +1,8 @@
+<!--
+Copyright (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
+### Changed
+
+- **`repo scan` checks a file name in bold at the head of a list item, such as `- **build.sh** - the build script`, as a path.** The name must follow the list marker (`-`, `*`, `+`, `1.`, `1)`), have no space and have the shape of a path or be a root file name. It gets a `path` claim with the rules of a code span (the directory a parent list item names, the nearest base first, the bare-name lookup) and a `match`, so deleting the file fails the scan, `--baseline` included; a bold name that is no file and that the tree lacks, such as `**Node.js**`, is `unresolved`. A bold label (`**Linux:**`, `**README**`), bold later in an item or in a sentence, and bold in a code fence or a code span give no claim (#2074).

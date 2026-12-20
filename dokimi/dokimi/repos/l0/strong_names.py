@@ -1,0 +1,36 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""A file name in bold at the head of a list item (``- **build.sh** - the build script``).
+
+It is read as a path span, as a code span would be: the list convention of an AGENTS.md that lists its files.
+A bold label (``**Linux:**``), a name with a space and a bold span anywhere else in an item are no claim.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Container
+from typing import TYPE_CHECKING
+
+from . import braces
+from .config_paths import config_fail
+
+if TYPE_CHECKING:
+    from .core import Scan
+
+_HEAD = re.compile(r"^ *(?:[-*+]|\d{1,9}[.)])[ \t]+\*\*([^*]+)\*\*")
+
+
+def head(line: str, root_files: Container[str]) -> str | None:
+    """The bold name at the head of the list item that opens on ``line``, when it has the shape of a path or is one of ``root_files``."""
+    m = _HEAD.match(line.expandtabs(4))
+    return m[1] if m and (braces.pathlike(m[1]) or m[1] in root_files) else None
+
+
+def path_claim(scan: Scan, file: str, line: int, span: str, ctx: str, under: str | None, near: tuple[str, ...]) -> None:
+    """The ``path`` claim of a span that has the shape of a path (a code span or a bold name), with its ``match``."""
+    r = scan.resolve_path(file, span, prose=True, under=under, near=near)
+    if r:
+        r = config_fail(span, r, scan.exists) or r
+        scan.add(file, line, "path", span, r[0], r[1], ctx, match=scan.matched if r[0].startswith("ok") and "{" not in span else "")  # a brace is judged per alternative
