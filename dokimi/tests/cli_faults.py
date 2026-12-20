@@ -40,6 +40,7 @@ from tests.cli_refusal import refusal
 FILLERS: dict[tuple[str, str], list[str]] = {
     ("agent run", "--agent"): ["claude-code=openai/gpt-4o-mini"],
     ("explore run", "--all"): [],
+    ("eval install", "--dry-run"): [],
     ("repo hits judge", "--judge"): ["openai/gpt-4o-mini"],
     ("scan choice", "--model"): ["openai/fixture"],
     ("scan choice", "--judge"): ["anthropic/fixture"],
@@ -47,6 +48,7 @@ FILLERS: dict[tuple[str, str], list[str]] = {
     ("scorecard build", "product"): ["Fixture"],
     ("scorecard build", "--profile"): ["wheel"],
     ("scorecard import-sandbox", "--profile"): ["wheel"],
+    ("skill capture-help", "command"): ["--", sys.executable, "--help"],
     ("skill propose", "--skillopt-python"): ["python"],
     ("recheck", "id"): ["F-0123456789AB"],
     ("recheck", "--dry-run"): [],
@@ -91,6 +93,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("arms run", "--arm"),
     ("memory budget", "--memory-root"),
     ("memory usage", "--memory-root"),
+    ("memory event", "--memory-root"),
     ("memory dream", "--memory-root"),
     ("report eval", "--name"),
     ("runs export", "run"),
@@ -148,6 +151,7 @@ ROLES: dict[tuple[str, str], str] = {
     ("memory ground", "--repo"): "dir-reader",
     ("memory apply", "--repo"): "dir-reader",
     ("memory dream", "--repo"): "dir-reader",
+    ("skill drift", "--skill"): "dir-reader",
     ("tasks regrade", "--task"): "dir-reader",
     ("content novelty analyze", "--artifact"): "file-reader",
     ("content novelty atoms", "--artifact"): "file-reader",
@@ -170,6 +174,7 @@ _DREAM_PLAN = (Path(__file__).parent / "fixtures/artifacts/memory_dream.v1.json"
 _SCOPED_PLAN = json.dumps({**json.loads(_DREAM_PLAN), "brief": {**json.loads(_DREAM_PLAN)["brief"], "mode": "scoped"}})
 
 GOOD_CONTENT: dict[tuple[str, str], str | bytes] = {
+    ("memory event", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
     ("memory apply", "plan"): _DREAM_PLAN,
     ("memory budget", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
     ("memory rollback", "plan"): _DREAM_PLAN,
@@ -190,6 +195,7 @@ GOOD_CONTENT: dict[tuple[str, str], str | bytes] = {
     ("release check", "spec"): '{"schema_version":"release_check_spec.v1","product":"fixture","profile":"wheel"}',
     ("subjects run", "subject"): '[subject]\nid = "x"\nkind = "repo"\nref = "/src/x"\n',
     ("eval check", "--manifest"): _RUNNABLE_MANIFEST,
+    ("eval install", "manifest"): '{"product":"Fixture"}',
     ("repo run", "--manifest"): _RUNNABLE_MANIFEST,
     ("repo scan", "--manifest"): '{"schema":"repo_manifest.v1","id":"x","guidance":{"instructions":"all"}}',
     ("eval check", "--suite"): '{"schema":"suite_manifest.v1","id":"s","repos":{"sc":"https://example.invalid/scaffold@'
@@ -272,6 +278,7 @@ _VISIBILITY_REQUESTS = "\n".join(
 # Appended after the table above, so that no line of it moves (#1976). A key given again here replaces the one above:
 # the `{}`-free file of `memory diff --protect` and `report generate --questions` differs from an empty list.
 GOOD_CONTENT.update({
+    ("skill drift", "spec"): _artifact("skill_drift_spec.v1.json").replace('"install-1.txt"', '"skill/install-1.txt"'),
     ("arms matrix-run", "--questions"): _QUESTIONS,
     ("arms matrix-run", "--matrix-cells"): _CELLS,
     ("arms run", "--questions"): _QUESTIONS,
@@ -363,6 +370,10 @@ GOOD_TREE.update({
     ("catalog check", "--root"): _SKILL,
     ("catalog novelty", "root"): _SKILL,
     ("skill propose", "skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
+    ("skill drift", "--skill"): {
+        "SKILL.md": "Use the example/server image.\n",
+        "install-1.txt": "Pull example/server.\n",
+    },
     ("skill routing", "artifact"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("skill sensitivity", "artifact"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("repo security", "batch"): {"c/result.json": '{"task":"t","arm":"guidance:none","model":"m"}'},
@@ -438,8 +449,8 @@ GIT_DIRS: set[tuple[str, str]] = {
 
 # Any row added, deleted or swapped changes this count or digest (#1294), so review sees it; a row is added only for a
 # case that a better good value made the contract reach (#1976), never to excuse a new failure.
-ALLOWLIST_ROWS = 62
-ALLOWLIST_DIGEST = "170f27d6d17c"
+ALLOWLIST_ROWS = 23
+ALLOWLIST_DIGEST = "1665ba68fa61"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {

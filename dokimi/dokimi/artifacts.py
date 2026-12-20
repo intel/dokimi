@@ -79,6 +79,8 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "plugin_delta": "plugin_delta.v1",
     "subject_scorecard": "subject_scorecard.v2",
     "skill_evidence": "skill_evidence.v1",
+    "skill_drift": "skill_drift.v1",
+    "skill_drift_spec": "skill_drift_spec.v1",
     "novelty": "novelty.v1",
     "novelty_atoms": "novelty_atoms.v1",
     "novelty_retest": "novelty_retest.v1",
@@ -97,6 +99,7 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "choice_scan": "choice_scan.v1",
     "release_check": "release_check.v1",
     "release_check_spec": "release_check_spec.v1",
+    "install_eval": "install_eval.v1",
     "ai_ready_scorecard": "ai_ready_scorecard.v1",
     "findings": "findings.v1",
     "explore_runs": "explore_runs.v1",
@@ -106,6 +109,7 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "tool_preference": "tool_preference.v1",
     "repo_environment": "repo_environment.v1",
     "memory_probe": "memory_probe.v1",
+    "memory_event": "memory_event.v1",
     "memory_snapshot": "memory_snapshot.v1",
     "memory_dream": "memory_dream.v1",
     "plan": "plan.v1",
@@ -159,9 +163,9 @@ SUPERSEDED_VERSIONS: dict[str, tuple[str, ...]] = {
 
 #: What a run is given (question sets, whose bytes ``question_set_hash`` digests, a ledger, a need graph),
 #: the CLI's route table, the report summary and the baselines index: :func:`save_artifact` gives them no envelope (#277, #387).
-INPUT_KINDS: frozenset[str] = frozenset({"questions", "release_check_spec", "repo_ledger", "need_graph",
+INPUT_KINDS: frozenset[str] = frozenset({"questions", "release_check_spec", "skill_drift_spec", "repo_ledger", "need_graph",
                                          "cli_routes", "report_summary", "baseline_manifest", "memory_probe",
-                                         "memory_snapshot", "memory_dream"})
+                                         "memory_event", "memory_snapshot", "memory_dream"})
 
 #: The envelope keys :func:`save_artifact` writes on a run kind, after ``schema_version``.
 ENVELOPE_KEYS: tuple[str, ...] = ("run_id", "dokimi_version", "dokimi_commit")
