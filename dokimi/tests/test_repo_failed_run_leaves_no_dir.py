@@ -142,6 +142,15 @@ def test_a_check_of_an_unknown_task_leaves_no_out_dir(tmp_path, monkeypatch, cap
     assert not out.exists()  # the eval tree was exported before the task was looked up
 
 
+def test_a_check_with_arms_names_them_and_keeps_its_report(tmp_path, monkeypatch, capsys):
+    root, _ = make_repo(tmp_path)
+    out = tmp_path / "chk"
+    _call(_check_argv(tmp_path, root, ".agent-eval/repo-eval.yaml", out) + ["--arm", "guidance:none"], monkeypatch,
+          FakeRunner())
+    assert "1 arm(s) ok: guidance:none" in capsys.readouterr().err
+    assert (out / "check" / "check.json").is_file()
+
+
 def test_a_check_that_finds_a_broken_task_keeps_its_report(tmp_path, monkeypatch, capsys):
     root, _ = make_repo(tmp_path)
     grader = root / ".agent-eval" / "grade.py"
