@@ -288,13 +288,16 @@ def render_markdown(summary: dict[str, Any]) -> str:
 
 
 def _by_name_block(check: dict[str, Any]) -> list[str]:
-    """The collapsed list of a check's claims that resolve by name (#1715); nothing when it has none."""
+    """The collapsed list of a check's claims that resolve by name (#1715); nothing when it has none. Its heading says
+    what the gate sees of them: nothing moved without a baseline, a renamed or deleted file with one (#2108)."""
     names = check.get("by_name")
     if not names:
         return []
+    seen = ("with the baseline, the gate fails one whose file is renamed or deleted, or whose matched file of several "
+            "is deleted; one match moved under the same name passes") if check.get("baseline") else "the gate cannot see them moved"
     lines = ["", "<details>",
              f"<summary>{len(names)} claims of {_cell(check['source'])} resolve by name, not from the repository root "
-             "(the gate cannot see them moved)</summary>", "",
+             f"({seen})</summary>", "",
              "| File | Line | Claim | Status | Matched |", "|---|---|---|---|---|"]
     lines += [f"| {_cell(n['file'])} | {_cell(n['line'])} | {_code(n['claim'])} | {n['status']} "
               f"| {_code(n['matched'])} |" for n in names[:MAX_LISTED]]

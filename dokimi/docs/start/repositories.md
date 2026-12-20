@@ -131,7 +131,17 @@ reason = "lives in the sibling repository"   # required
 
 A claim settled this way is counted as `unresolved` and `ignored`, not as `fail`. A key the file does not know, or an `[[ignore]]` without a `reason`, discards the whole file and makes the scan incomplete, so `scan-fail-on: fail` fails until it is fixed. A `scan.toml`, `scan.yaml` or `scan.yml` directly in `dokimi/`, `.dokimi/`, `.github/dokimi/` or `.github/` (other than the two paths above) is not read, and the report names it in a warning.
 
-To get the counts the CI job reports, run the same scan locally: `dokimi repo scan . --manifest .github/dokimi/repo.yaml --fail-on fail`.
+Nothing requires the file: a pull request that deletes it scans with the defaults, and with `scan-baseline: base` the report only warns (`scan settings weaker than at the baseline: .github/dokimi/scan.toml removed; ...`) and counts the base failures that the defaults no longer fail as `demoted`. To make deleting or moving it fail the job, name it by its path in a guidance file, for example ``Settle a claim in `.github/dokimi/scan.toml`.`` in `AGENTS.md`: that path claim then fails at the head (`.github/dokimi/ exists but .github/dokimi/scan.toml does not`), with or without a baseline.
+
+To get the counts the CI job reports, run the same scan locally: `dokimi repo scan . --manifest .github/dokimi/repo.yaml --fail-on fail`. That is the job without a baseline. With `scan-baseline: base` the job's result can differ both ways: a claim that is `fail_regressed` in the job is only `unresolved` locally, and a failure the base already had is known in the job and fails locally. For those counts, scan the branch the pull request targets first and pass its report as the baseline:
+
+```bash
+git fetch origin main
+dokimi repo scan .@origin/main --manifest .github/dokimi/repo.yaml --out ../base.json
+dokimi repo scan . --manifest .github/dokimi/repo.yaml --fail-on fail --baseline ../base.json
+```
+
+The job scans the test merge commit and its first parent, the target branch's tip when the job ran, while `.` is the working tree with its uncommitted changes, so a branch behind its target or a local edit can still give other counts. The first command exits 2 when the target branch has no manifest yet (the pull request that adds the caller), where the job scans without a baseline. Write `base.json` outside the tree, as above: a file inside it makes the head scan report the tree as dirty.
 
 Pin the workflow in `uses:` to the commit of a release tag; Dependabot bumps that line. `scan-fail-on`, `scan-baseline`, `instructions: all` and `scan.toml` (its path `.github/dokimi/scan.toml` and every setting of the sample above) are in the workflow and package only from the commit they were added in, so a caller that needs one that no release has yet pins a `main` commit and bumps it by hand, with `ignore: [{dependency-name: "intel/dokimi/*"}]` in its Dependabot config (`intel/dokimi` alone does not match, because Dependabot names a reusable workflow by its path). The full input list is in [CI for a repository](../repo-evaluation-contract.md#9-running).
 
