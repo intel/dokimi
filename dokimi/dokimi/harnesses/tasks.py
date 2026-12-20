@@ -735,9 +735,15 @@ def _plain(value: Any) -> Any:
     return value
 
 
+def task_verifier_dirs(root: Path, fmt: str) -> tuple[Path, ...]:
+    """The candidate verifier directories for this layout, in lookup order."""
+    return tuple(root / name for name in _TESTS_DIRS[fmt])
+
+
 def task_verifier_dir(root: Path, fmt: str) -> Path:
     """The directory selected for a task's verifier in this layout."""
-    return _first_dir(root, _TESTS_DIRS[fmt])
+    dirs = task_verifier_dirs(root, fmt)
+    return next((directory for directory in dirs if directory.is_dir()), dirs[0])
 
 
 def _first_dir(root: Path, names: tuple[str, ...]) -> Path:

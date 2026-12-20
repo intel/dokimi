@@ -105,8 +105,9 @@ For executable tasks, the mapper sees the active instruction and excerpts from
 task-local checker and verifier sources. Changes to verifier files invalidate
 the task's cached mapping.
 
-Coverage map and report paths must be separate from their inputs. When a
-controls report is supplied, both outputs must live outside task directories.
+Coverage map and report paths must be separate from their inputs and outside
+verifier directories. With a controls report, both outputs must live outside
+the task directories.
 An unwritable destination exits 2. If the map becomes unwritable during a run,
 the command attempts to save a recovery map and prints its path. Pass that path
 to `--map` to resume. A spend stop keeps completed mappings and draws. The

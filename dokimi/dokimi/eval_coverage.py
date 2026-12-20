@@ -31,6 +31,7 @@ from dokimi.harnesses.tasks import (
     read_task_instruction,
     task_format,
     task_verifier_dir,
+    task_verifier_dirs,
 )
 from dokimi.markdown_cell import cell
 from dokimi.novelty.needs import PATH_WEIGHTS
@@ -54,6 +55,7 @@ class EvalRow:
     digest: str
     files: tuple[Path, ...] = ()
     grader: str = ""
+    verifier_dirs: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -206,8 +208,7 @@ def _task_text(task_dir: Path) -> str:
     return f"task: {task_dir.name}"
 
 
-def _verifier_files(task_dir: Path) -> list[Path]:
-    fmt = task_format(task_dir)
+def _verifier_files(task_dir: Path, fmt: str | None) -> list[Path]:
     files = [task_dir / "check.py"]
     if fmt == tbench_v1.FORMAT:
         files.append(task_dir / "run-tests.sh")
@@ -239,12 +240,15 @@ def _verifier_text(files: list[tuple[str, Path | None]]) -> str:
 def _task_row(task_dir: Path) -> EvalRow:
     text = _task_text(task_dir)
     configs = _task_config_files(task_dir)
-    checks = _verifier_files(task_dir)
+    fmt = task_format(task_dir)
+    checks = _verifier_files(task_dir, fmt)
     files = [(p.relative_to(task_dir).as_posix(), _local_file(task_dir, p.relative_to(task_dir).as_posix()))
              for p in [*configs, *checks]]
     digest = _digest(text, [(name, _file_digest(path)) for name, path in files])
     grader = _verifier_text(files[len(configs):])
-    return EvalRow(task_dir.name, "task", text, digest, tuple(p.resolve() for p in [*configs, *checks]), grader)
+    verifier_dirs = tuple(directory.resolve() for directory in task_verifier_dirs(task_dir, fmt)) if fmt else ()
+    return EvalRow(task_dir.name, "task", text, digest, tuple(p.resolve() for p in [*configs, *checks]),
+                   grader, verifier_dirs)
 
 
 def read_eval_rows(root: Path) -> list[EvalRow]:

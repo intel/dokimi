@@ -78,17 +78,26 @@ def _same_file(source: Path, target: Path) -> bool:
         return False
 
 
-def _refuse_over(target: str, label: str, inputs: set[Path]) -> None:
+def _overlaps_directory(paths: tuple[Path, ...], directories: set[Path]) -> bool:
+    return any(path.is_relative_to(directory) for path in paths for directory in directories)
+
+
+def _refuse_over(target: str, label: str, inputs: set[Path], verifier_dirs: set[Path]) -> None:
     """Exit 2 when ``target`` cannot be resolved (a symlink loop) or would overwrite an input."""
     try:
         path = Path(target)
-        outputs = {path.resolve(), path.with_name(path.name + ".rejected").resolve()}
+        rejected = path.with_name(path.name + ".rejected")
+        outputs = {path.resolve(), rejected.resolve()}
         clobbers = bool(outputs & inputs) or any(_same_file(p, source) for p in outputs for source in inputs)
+        parent = path.parent.resolve()
+        in_verifier = _overlaps_directory((*outputs, parent / path.name, parent / rejected.name), verifier_dirs)
     except (OSError, RuntimeError, ValueError) as exc:  # a symlink loop: Python 3.11/3.12 raise RuntimeError
         print(f"Error: cannot resolve {target}: {exc}", file=sys.stderr)
         sys.exit(EXIT_USAGE)
     if clobbers:
         raise InputError(f"{label} would overwrite an input file: {target}")
+    if in_verifier:
+        raise InputError(f"{label} must be outside the verifier directories: {target}")
 
 
 def _controlled(rows, root: Path, path: str):
@@ -173,17 +182,17 @@ def _check_outputs(args: argparse.Namespace, root: Path, rows: list[EvalRow], ma
     inputs = {graph_path.resolve(), *input_files(root, rows)}
     if args.controls_report:
         inputs.add(Path(args.controls_report).resolve())
-    if args.controls_report:
         from dokimi.agent_run.controls import refuse_control_output
 
         tasks = [root / e.id for e in rows if e.source == "task"]
         refuse_control_output(map_path, tasks, "--map")
         if args.out:
             refuse_control_output(Path(args.out), tasks, "--out")
-    _refuse_over(str(map_path), "--map", inputs)
+    verifier_dirs = {directory for row in rows for directory in row.verifier_dirs}
+    _refuse_over(str(map_path), "--map", inputs, verifier_dirs)
     if args.out:
         rejected_map = map_path.with_name(map_path.name + ".rejected").resolve()
-        _refuse_over(args.out, "--out", inputs | {map_path.resolve(), rejected_map})
+        _refuse_over(args.out, "--out", inputs | {map_path.resolve(), rejected_map}, verifier_dirs)
     check_artifact_output(str(map_path), label="--map", keep_parents=False)
     if args.out:
         check_artifact_output(args.out, label="--out", keep_parents=False)

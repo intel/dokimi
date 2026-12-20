@@ -212,3 +212,20 @@ def test_an_unusable_unpriced_reply_is_left_unmapped(tmp_path, capsys, reply):
     assert status.returncode == 3
     assert json.loads(status.stdout)["data"]["mapper"]["unmapped"] == 1
     assert not read_map(default_map_path(graph))
+
+
+@pytest.mark.parametrize("option", ["--map", "--out"])
+def test_coverage_output_cannot_become_a_new_verifier_input(tmp_path, capsys, option):
+    tasks = tmp_path / "tasks"
+    task = tasks / "example"
+    (task / "tests").mkdir(parents=True)
+    (task / "task.toml").touch()
+    (task / "instruction.md").write_text("Produce a result.", encoding="utf-8")
+    output = task / "tests" / "artifact.json"
+    mapper = llm.FakeAdapter('{"nodes": ["n1"]}')
+    with llm.use_adapter(mapper):
+        result = _run(capsys, str(tasks), "--graph", str(_graph(tmp_path)), option, str(output))
+    assert result.returncode == 2
+    assert "verifier directory" in result.stderr
+    assert not output.exists()
+    assert mapper.requests == []
