@@ -116,11 +116,14 @@ def _calls(events: list[dict], operation: str, codes: list[int], harness: str) -
     return calls
 
 
-def _invalid_reason(cell: dict) -> str | None:
+def _invalid_reason(cell: dict, path: Path) -> str | None:
+    trace_errors = cell["agent"].get("trace_errors", [])
+    if not isinstance(trace_errors, list) or any(not isinstance(msg, str) for msg in trace_errors):
+        raise InputError(f"{path.with_name('result.json')}: agent.trace_errors must be an array of strings")
     if cell["agent"].get("result_subtype") != "error_max_turns" and agent_outage(cell):
         return "agent outage"
     notes = ("process metrics failed", "choice matching failed", "probe matching failed", "run_context.json not written")
-    if any(not str(msg).startswith(notes) for msg in cell["agent"].get("trace_errors") or []):
+    if any(not msg.startswith(notes) for msg in trace_errors):
         return "trace error"
     if cell["grade"]["status"] not in ("graded", "grader_failure"):
         return "grade unavailable"
@@ -146,7 +149,7 @@ def _row(cell: dict, path: Path, operation: str, codes: list[int], trace_format:
         raise InputError(f"{path}: specify --trace-converter for custom harness {name}")
     if cell["score_task"]:
         raise InputError(f"{path}: expected a gate task")
-    reason = _invalid_reason(cell)
+    reason = _invalid_reason(cell, path)
     if not events and not _empty_completion(harness, cell, reason):
         raise InputError(f"{path}: no events")
     passed = False if grade["status"] == "grader_failure" else grade["success"]

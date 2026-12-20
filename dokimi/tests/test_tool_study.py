@@ -423,6 +423,13 @@ def test_collect_does_not_count_shell_status_as_tool_exit(tmp_path):
     assert calls == [dict(kind="target", ok=True, chars=None, exit_code=4)] * 3
 
 
+@pytest.mark.parametrize("trace_errors", [1, "bad event", [1], None, {}])
+def test_collect_rejects_invalid_trace_errors(tmp_path, trace_errors):
+    _native(tmp_path, "codex", [dict(kind="turn")], trace_errors=trace_errors)
+    with pytest.raises(InputError, match=r"result.json: agent.trace_errors must be an array of strings"):
+        collect(tmp_path, "raw", "lookup", [0])
+
+
 @pytest.mark.parametrize("harness,extra", [("claude-code", {}), ("copilot", {"rc_from": "success"})])
 def test_collect_does_not_treat_boolean_failure_as_exit_code(tmp_path, harness, extra):
     _native(tmp_path, harness, [dict(kind="command", text="lookup", rc=1, **extra),
