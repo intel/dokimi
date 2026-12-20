@@ -120,6 +120,18 @@ def _marking_runner(marker):
     return run
 
 
+def test_module_retirement_ignores_a_readme_and_simple_api_source_that_a_package_would_reject(tmp_path, monkeypatch):
+    """docs/start/automation.md:87-88: `release check` reads no `readme` or `simple_api` of a module retirement, so a URL with a query there is not refused."""
+    unused = {"readme": "https://example.invalid/readme?ref=v1", "simple_api": "https://example.invalid/simple?x=1"}
+    module = _entry(tmp_path, scope="module", docs="tensor.html", **unused)
+    exit_code, out = _release_check(tmp_path, monkeypatch, _spec(module), _runner([]))
+    assert exit_code == 3
+    assert list(_action2(load_artifact("release_check", out))) == ["dpctl.tensor docs banner", "dpctl.tensor import warning"]
+    package = _entry(tmp_path, readme=unused["readme"])
+    exit_code, _ = _release_check(tmp_path, monkeypatch, _spec(package), _runner([]), tmp_path / "package.json")
+    assert exit_code == 2
+
+
 @pytest.mark.parametrize("scope", ["absent", "package", "channel", 1, None])
 def test_package_retirement_without_readme_is_refused_before_the_quickstart(tmp_path, monkeypatch, capsys, scope):
     """docs/start/automation.md:89: only a package retirement requires `readme`; without it, exit 2 before any check."""

@@ -54,7 +54,8 @@ def declared_sources(spec: dict[str, Any]) -> Iterator[tuple[str, str]]:
                           ("listings", ("source",)), ("pages", ("source", "markdown"))):
         for index, item in enumerate(spec.get(group, [])):
             for field in fields:
-                if field in item:
+                module_ignores = group == "retirements" and item.get("scope") == "module" and field != "docs"
+                if field in item and not module_ignores:
                     yield f"{group}/{index}/{field}", item[field]
     for name, target in spec.get("docs_files", {}).items():
         yield f"docs_files/{name}", target
