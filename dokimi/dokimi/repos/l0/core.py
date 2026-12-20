@@ -363,18 +363,20 @@ class Scan:
         return ("ok", f"used by {used}") if used else own and self._as_branch(name, own)
 
     def _as_branch(self, name: str, verdict: tuple[str, str]) -> tuple[str, str]:
-        """``ok`` for an ``unresolved`` path a name or pattern of :mod:`.branches` names, else ``verdict``.
+        """``ok`` for an ``unresolved`` or ``ok_suffix`` path a name or pattern of :mod:`.branches` names, else ``verdict``.
 
-        Only ``unresolved``: a ``fail`` or ``ok_suffix`` found the path's directory or the path itself. A name
-        whose first directory the tree holds at the root (``tools/old/x`` beside ``tools/``, or a link ``tools`` to a
+        A ``fail`` found the path's directory or the path itself at a base; an ``ok_suffix`` only a directory of that name
+        below one the text does not name (``docs/release/`` for ``release/*``), which the branch reading comes before (#2087).
+        A name whose first directory the tree holds at the root (``tools/old/x`` beside ``tools/``, or a link ``tools`` to a
         directory) is a path. Left ``unresolved``, its reason also names each file the branch reading skipped, once.
         """
-        if verdict[0] != "unresolved" or self._is_dir(name.split("/")[0]):
+        if verdict[0] not in ("unresolved", "ok_suffix") or self._is_dir(name.split("/")[0]):
             return verdict
         branch = branches.branch_of(self, name, [_fill(name, f) for f in _FILLS])
         if branch:
+            self.matched = ""  # a branch is no file of the tree: the suffix match is not the claim's
             return "ok", branch
-        notes = [f"; {f} was not read ({why})" for f, why in branches.unread_files(self).items()]
+        notes = [f"; {f} was not read ({why})" for f, why in branches.unread_files(self).items()] if verdict[0] == "unresolved" else []
         return verdict[0], verdict[1] + "".join(n for n in notes if n not in verdict[1])  # the Action note may have it
 
     def _reads_as_action(self, name: str, cands: list[str]) -> bool:

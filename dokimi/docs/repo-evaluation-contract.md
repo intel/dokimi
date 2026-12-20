@@ -2356,11 +2356,14 @@ one of those workflows or local actions was not read (too big, binary, a danglin
 link), an `owner/name` the tree does not hold, outside a root directory (or a link to one), that no
 read file uses keeps its `unresolved` (`tried ...`) or `fail` (`<dir>/ exists but
 ...`) verdict, and its reason also names each such file, as `<file> was not read
-(<why>)`, joined with `; `. A path or glob the rules above leave `unresolved`,
-whose first directory is not one at the repository root (nor a link to a
-directory there), is `ok` when the
-repository configures it as a branch (a `fail`, `ok_suffix` or other verdict
-stays): a `--branch` name or a `--pattern` regex, in each form the hook's
+(<why>)`, joined with `; `. A path or glob the rules above leave `unresolved`
+or `ok_suffix`, whose first directory is not one at the repository root (nor a
+link to a directory there), is `ok` when the
+repository configures it as a branch: the branch reading comes before a suffix
+match on a directory of that name below the root (`release/*` beside
+`docs/release/notes.md`), and a `fail` or other verdict stays. An `ok_suffix`
+no branch rule names stays `ok_suffix`, with no note of a file not read. The
+sources are: a `--branch` name or a `--pattern` regex, in each form the hook's
 argparse reads (`-b X`, `-bX`, `-b=X`, `--branch=X`, a prefix such as `--bra X`;
 the same of `-p`), in the `args` of a `no-commit-to-branch` hook of the
 root `.pre-commit-config.yaml`, or a `branches` or `branches-ignore` filter of
