@@ -235,3 +235,17 @@ def test_a_sphinx_build_whose_source_is_not_a_relative_path_gives_no_claim(tmp_p
 def test_an_option_its_value_an_absolute_path_a_url_or_a_placeholder_gives_no_claim_beyond_the_script(tmp_path, capsys, command):
     root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "ci/matrix.py", "ci/build.py", "data/config.yaml")
     assert [k for k, _, _ in _claims(_scan(capsys, root)[1])] == ["script_path"]
+
+
+MODULES = "Run `python -m pkg`, `python3 -u -X dev -m pkg.tool --fast`, `python -m pkg.gone`, `python -m bare`, `python -m pip install x`, `python -m http.server` and `python -m pytest tests`.\n"
+
+
+def test_python_dash_m_reads_a_module_of_a_package_the_tree_holds_and_fails_once_its_file_is_deleted(tmp_path, capsys):
+    root = _tree(tmp_path / "r", MODULES, "src/pkg/__init__.py", "src/pkg/__main__.py", "src/pkg/tool.py", "src/bare/__init__.py", "tests/test_a.py")
+    code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    modules = [c for c in _claims(before) if c[0] == "script_path"]
+    assert code == 0 and modules == [("script_path", "pkg", "ok"), ("script_path", "pkg.tool", "ok"), ("script_path", "pkg.gone", "fail"), ("script_path", "bare", "fail")]
+    (root / "src/pkg/__main__.py").unlink()
+    (root / "src/pkg/tool.py").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and [c[2] for c in _claims(data) if c[0] == "script_path"] == ["fail", "fail", "fail", "fail"]

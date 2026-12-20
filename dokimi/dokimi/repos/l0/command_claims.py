@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import posixpath
 import re
 from typing import TYPE_CHECKING
 
@@ -135,6 +136,44 @@ def _check_install(scan: Scan, file: str, line: int, found: tuple[list[str], tup
             claim(scan, file, line, "path", word, text)
 
 
+_MODULE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
+_INTERPRETER_VALUE = frozenset({"-X", "-W", "-Q"})  # the options of `python` that take a value
+
+
+def _module_of(toks: list[str]) -> str:
+    """The module of ``python [options] -m MODULE``; none when the command runs a script, ``-c`` or ``pytest`` (the pytest adapter reads that)."""
+    words = iter(toks[1:])
+    for word in words:
+        if word == "-m":
+            name = next(words, "")
+            return name if _MODULE.fullmatch(name) and name != "pytest" else ""
+        if word in _INTERPRETER_VALUE:
+            next(words, None)
+        elif not word.startswith("-"):
+            return ""
+    return ""
+
+
+def _run_module(scan: Scan, file: str, line: int, name: str, text: str) -> None:
+    """``python -m a.b``: ``a/b.py``, or ``a/b/__main__.py`` of a package, at an import root (the root or ``src/`` of the tree
+    or of a directory from ``file`` up). Only a package the tree holds there is read, so ``pip``, ``venv`` and ``http.server`` give
+    no claim; a module or ``__main__.py`` missing from one is ``fail``."""
+    bases, d = [""], posixpath.dirname(file)
+    while d:  # the directory of the file, each one above it, then the root: nearest first
+        bases.insert(len(bases) - 1, d)
+        d = posixpath.dirname(d)
+    roots = [r for b in bases for r in (b, posixpath.join(b, "src"))]
+    rel, top = name.replace(".", "/"), name.partition(".")[0]
+    if not any(scan.exists(posixpath.join(r, top, "__init__.py")) or scan.exists(posixpath.join(r, top + ".py")) for r in roots):
+        return
+    for leaf in (rel + ".py", rel + "/__main__.py"):
+        if found := next((p for r in roots if scan.exists(p := posixpath.normpath(posixpath.join(r, leaf)))), ""):
+            scan.add(file, line, "script_path", name, "ok", found, text, match=found)
+            return
+    package = any(scan.exists(posixpath.join(r, rel, "__init__.py")) for r in roots)
+    scan.add(file, line, "script_path", name, "fail", f"package {name} has no __main__.py" if package else f"no module {name} in the package {top}", text)
+
+
 def reads(toks: list[str]) -> bool:
     """Whether a code span with these words is a command :func:`check` reads, besides the ones of ``adapters.COMMANDS``:
     ``sphinx-build``, an install command, and a script run by its path with arguments (a span of one word is a ``path`` claim)."""
@@ -151,6 +190,8 @@ def check(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:
             claim(scan, file, line, "script_path", script, text)
     elif _by_path(toks[0]):
         claim(scan, file, line, "script_path", toks[0], text)
+    elif toks[0] in ("python", "python3") and (name := _module_of(toks)):
+        _run_module(scan, file, line, name, text)
     elif toks[0] in ("python", "python3") and len(toks) > 1 and toks[1].endswith(".py"):
         claim(scan, file, line, "script_path", toks[1], text)
         for before, word in zip(toks[1:], toks[2:], strict=False):  # a word right after an option is its value
