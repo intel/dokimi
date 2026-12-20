@@ -21,6 +21,7 @@ def extend(good_content: dict, good_tree: dict, when_testing: dict, in_tree: set
         ("eval tasks generate", "--threads"): '[{"number": 1, "reviewThreads": []}]',
         ("eval tasks generate", "--prs"): '[{"number": 1, "mergeCommit": null}]',
     })
+    good_content[("trace consistency", "--outcomes")] = '{"traces": true}'
     when_testing.update({
         ("eval tasks generate", "--threads"): {"--from": ["replay"]},
         ("eval tasks generate", "--prs"): {"--from": ["prs"]},
