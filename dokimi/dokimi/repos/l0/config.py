@@ -443,7 +443,8 @@ def _keep_target(payload: dict[str, Any], baseline: dict[str, Any]) -> None:
             claim["why"] = f"fails, as at the baseline, where it had stopped resolving {target}; {claim.get('why')}"
 
 
-def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -> None:
+def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
+             fragment: Callable[[str], str | None] = lambda _path: None) -> None:
     """Turn each ``unresolved`` claim whose key the baseline resolved into ``fail_regressed`` (#1857, #1729).
 
     A key the baseline resolved n times turns at most n claims, as a new failure. A key the baseline holds as
@@ -451,9 +452,12 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
     failed now) gives it up, one baseline failure covering at most one claim. A claim a ``.gitignore`` rule
     (``gitignore``), a build rule (``generated``) or a declared dependency (``dependency``) settles keeps its
     reading, and so does an ``unresolved_*`` one and a ``python_fence``, whose ``unresolved`` means not
-    type-checked (no ``--python-env``, an older tool, a module the environment lacks), not gone."""
+    type-checked (no ``--python-env``, an older tool, a module the environment lacks), not gone. So does a claim
+    that resolved at the baseline to a changelog fragment, which a release deletes: ``fragment`` gives the note of
+    a path that is one (:func:`_kept_fragment`, #2112)."""
     claims = baseline.get("claims") or []
     resolved = [c for c in claims if status_class(str(c.get("status", ""))) == "ok"]
+    reached = _reached(resolved)
     why = {_key(c): str(c.get("why")) for c in resolved}
     ok_left = Counter(_key(c) for c in resolved)
     ok_left.subtract(_still_ok(payload["claims"], claims))  # an occurrence that still resolves is matched first; only the rest can regress
@@ -467,7 +471,7 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
         key = _key(claim)
         places[key] += 1
         place = places[key] - 1  # a claim keeps the file its own occurrence meant, whichever others still resolve
-        if not _turnable(claim):
+        if not _turnable(claim) or _kept_fragment(claim, reached.get(key, []), fragment):
             continue
         entries = held.get(key, [])
         # an entry at a place of another claim now is that claim's (see :func:`_moved`); only one past the last claim is free
@@ -498,6 +502,26 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
         claim["status"] = "fail_regressed"
         if match:
             claim["match"] = match  # the file meant stays, so a report used as the next baseline still finds it gone (see :func:`_moved`)
+
+
+def _reached(resolved: list[dict[str, Any]]) -> dict[tuple[str, str, str], list[str]]:
+    """Per key, the files the baseline's resolved claims reached: each one's ``match``, or of a report written before
+    ``match``, the ``why`` of an ``ok`` path claim of the scan that is one bare path (:func:`_meant`)."""
+    out: dict[tuple[str, str, str], list[str]] = {}
+    for c in resolved:
+        if path := (c.get("match") if "match" in c else _meant(c)):
+            out.setdefault(_key(c), []).append(str(path))
+    return out
+
+
+def _kept_fragment(claim: dict[str, Any], reached: list[str], fragment: Callable[[str], str | None]) -> bool:
+    """Whether a file ``claim`` reached at the baseline is a changelog fragment (#2112); its note then goes in the claim's ``why``,
+    which stays ``unresolved``."""
+    for path in reached:
+        if note := fragment(path):
+            claim["why"] = f"resolved at the baseline ({path}), {note}; {claim.get('why')}"
+            return True
+    return False
 
 
 def _ambiguous(claim: dict[str, Any]) -> bool:
@@ -587,14 +611,15 @@ def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[st
 
 def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: str,
                    files: Iterable[str] | None = None, is_link: Callable[[str], bool] = lambda _path: False,
-                   held_dirs: Iterable[str] = ()) -> dict[str, Any]:
+                   held_dirs: Iterable[str] = (), fragment: Callable[[str], str | None] = lambda _path: None) -> dict[str, Any]:
     """Mark each ``fail`` claim the baseline report also fails ``baselined``; the ``baseline`` block of the report.
 
     A claim the baseline resolved and that is ``unresolved`` now becomes the new failure ``fail_regressed``, and the
     counts of the report follow. With the head's ``files``, so does one whose ``match`` at the baseline left the tree
     while it resolves to another file now; ``is_link`` says whether a tracked path is a symlink, the only kind of file a path below it can be held by,
     and ``held_dirs`` are the directories the scan counts as present that hold no tracked file (a submodule's).
-    The settings both reports applied are compared by :func:`_settings_drift`, which changes no verdict."""
+    The settings both reports applied are compared by :func:`_settings_drift`, which changes no verdict. ``fragment`` gives
+    the note of a path that is a changelog fragment of the head's config, None for any other (see :func:`_regress`)."""
     old = Counter(_key(c) for c in baseline.get("claims") or [] if str(c.get("status", "")).startswith("fail"))
     now_fail = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     left = Counter(old)  # a key the baseline holds n times covers n claims; the rest are new
@@ -603,7 +628,7 @@ def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: st
         if claim["baselined"]:
             left[_key(claim)] -= 1
     _keep_target(payload, baseline)
-    _regress(payload, baseline, left)
+    _regress(payload, baseline, left, fragment)
     if files is not None:
         _moved(payload, baseline, files, left, is_link, held_dirs)
     failing = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]

@@ -26,6 +26,7 @@ from .adapters import ADAPTERS, detect
 from .config import apply_config, load_config
 from .core import Claim, Scan
 from .typecheck import Check, check_fences
+from .fragments import fragment_dirs, is_fragment
 
 __all__ = ["ADAPTERS", "Check", "Claim", "Scan", "guidance_files", "scan_repo"]
 
@@ -183,6 +184,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     # any other path the tree could not look at stays a warning, so the report does not hide it (#959 review of #1028)
     warnings += [w for w in getattr(tree, "skipped", ()) if w not in warnings]
     sha = getattr(tree, "sha", None)
+    fragments = fragment_dirs(tree)
     return {
         "repo": {"id": manifest.id, "tree": tree.label, "sha": sha, "head": head, "dirty": dirty,
                  "manifest": manifest.path},
@@ -201,7 +203,8 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
         "incomplete": bool(reasons),
         "incomplete_reasons": reasons,
         "scan_config": scan_config,
-        "referenced_unscanned": _referenced_unscanned(claims, files, scan),
+        "referenced_unscanned": [r for r in _referenced_unscanned(claims, files, scan)
+                                 if not is_fragment(r["file"], fragments)],  # a release deletes a fragment (#2112)
         "claims": claims,
     }
 
