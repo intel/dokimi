@@ -160,7 +160,18 @@ def test_json_prints_the_report_under_data_and_the_summary_on_stderr(tmp_path, m
     captured = capsys.readouterr()
     document = json.loads(captured.out)
     assert document["data"]["improved_in_task_outcomes"] is True
+    validate_artifact("novelty_task_join", document["data"])  # stamped without --out-dir too
+    assert document["data"]["schema_version"] == "novelty_task_join.v1"
     assert captured.err.startswith("Task outcomes improved")
+
+
+def test_json_prints_what_out_dir_saves(tmp_path, monkeypatch, capsys):
+    """`join --json` help, "the joined report under data": the same document join.json holds."""
+    novelty = _write(tmp_path, "novelty.json", "novelty", _novelty(1.0))
+    run = _write(tmp_path, "agent-run.json", "agent_run", _agent_run(("claude-code", IMPROVED)))
+    assert _join_cli(monkeypatch, novelty, run, "--json", "--out-dir", str(tmp_path / "join")) == 0
+    saved = json.loads((tmp_path / "join" / "join.json").read_text(encoding="utf-8"))
+    assert json.loads(capsys.readouterr().out)["data"] == saved
 
 
 def test_the_markdown_puts_the_task_effect_before_the_novelty_diagnosis():

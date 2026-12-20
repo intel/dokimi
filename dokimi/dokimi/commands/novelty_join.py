@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi import cli_flags, cli_output
-from dokimi.artifacts import ArtifactValidationError, load_artifact, save_artifact, validate_artifact
+from dokimi.artifacts import ArtifactValidationError, load_artifact, save_artifact, stamp, validate_artifact
 from dokimi.commands._output import check_artifact_output
 from dokimi.files import InputError
 
@@ -30,8 +30,8 @@ def cmd_novelty_join(args: argparse.Namespace) -> None:
         check_artifact_output(str(out / "join.md"), replace_read_only=False, keep_parents=False)  # written in place
     novelty = _load_novelty(args.novelty)
     reference = _load_novelty(args.reference_novelty) if args.reference_novelty else None
-    report = join(novelty, load_artifact("agent_run", args.agent_run), args.compare,
-                  reference_novelty=reference, scoring=args.scoring)
+    report = stamp("novelty_task_join", join(novelty, load_artifact("agent_run", args.agent_run), args.compare,
+                                             reference_novelty=reference, scoring=args.scoring))  # --json, saved or not
     with cli_output.quiet_stdout() if args.json else contextlib.nullcontext():
         _print(report, args.scoring)
         if out is not None:
