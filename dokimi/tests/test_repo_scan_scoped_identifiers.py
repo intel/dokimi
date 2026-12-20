@@ -131,6 +131,10 @@ def test_an_ignore_entry_settles_a_name_of_another_library(tmp_path, capsys):
     ("src/a.rs", 'const S: &[u8] = br##"a "# mod sycl; "##;\n', "unresolved"),
     ("src/a.rs", 'const S: &str = r"mod sycl;";\n', "unresolved"),
     ("src/a.rs", 'const S: &str = r#"a"#; mod sycl;\n', "fail"),
+    ("src/a.rs", "/* outer /* inner */ mod sycl; */\n", "unresolved"),
+    ("src/a.rs", "/* a /* b /* c */ */ mod sycl; */\n", "unresolved"),
+    ("src/a.rs", "/* outer /* inner */ */ mod sycl;\n", "fail"),
+    ("src/a.hpp", "/* outer /* inner */ namespace sycl {}\n", "fail"),
     ("src/a.hpp", "namespace sycl M((( x ))) {}\n", "fail"),
     ("src/a.hpp", "namespace sycl M(((( x )))) {}\n", "unresolved"),
 ], ids=["inline", "nested", "alias", "inl-split-lines", "using", "in-a-comment", "not-cxx", "string", "raw-string",
@@ -143,7 +147,8 @@ def test_an_ignore_entry_settles_a_name_of_another_library(tmp_path, capsys):
         "class", "struct", "union", "enum", "enum-class", "export-macro", "attribute-on-class", "template-parameter-is-no-scope",
         "qualified-class-definition", "rust-module", "rust-struct", "rust-comment",
         "rust-raw-identifier", "rust-raw-string-with-a-quote", "rust-raw-byte-string-with-hashes", "rust-raw-string-no-hash",
-        "rust-declaration-after-raw-string", "macro-arguments-three-deep", "macro-arguments-four-deep"])
+        "rust-declaration-after-raw-string", "rust-nested-comment", "rust-nested-comment-three-deep",
+        "rust-declaration-after-nested-comment", "c-block-comments-do-not-nest", "macro-arguments-three-deep", "macro-arguments-four-deep"])
 def test_what_declares_a_namespace_of_the_tree(tmp_path, capsys, path, decl, status):
     _, data = _scan(capsys, tmp_path, {".github/dokimi/scan.toml": FAIL, path: decl,
                                        "AGENTS.md": "- Not a `sycl::host_task`.\n"})

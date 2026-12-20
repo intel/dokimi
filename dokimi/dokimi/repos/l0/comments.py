@@ -41,6 +41,19 @@ _SCRIPT_COMMENT = _comments(_REGEX, NUMBER, STRING, _QUOTED, _TEMPLATE)
 _HASH_COMMENT = re.compile(r"^[ \t]*#[^\n]*", re.M)
 
 
+_BLOCK_EDGE = re.compile(r"/\*|\*/")
+
+
+def _rust_block_end(text: str, start: int) -> int:
+    """The end of the Rust block comment that opens at ``start``: a ``/*`` inside it nests, so it ends at the ``*/`` that balances the first ``/*`` (an unclosed one runs to the end)."""
+    depth = 0
+    for edge in _BLOCK_EDGE.finditer(text, start):
+        depth += 1 if edge.group() == "/*" else -1
+        if depth == 0:
+            return edge.end()
+    return len(text)
+
+
 def split(path: str, text: str) -> tuple[str, list[tuple[int, str]]]:
     """``text`` with its comments blanked, and each line of them as ``(line, text)``, 1-based.
 
@@ -52,13 +65,19 @@ def split(path: str, text: str) -> tuple[str, list[tuple[int, str]]]:
     found: list[tuple[int, str]] = []
     kept: list[str] = []
     line, at, end = 1, 0, 0
-    for m in pattern.finditer(text):
+    rust = pattern is _RUST_COMMENT
+    pos = 0
+    while (m := pattern.search(text, pos)) is not None:
+        stop = m.end()
+        if m.lastgroup != "code" and rust and m.group().startswith("/*"):
+            stop = _rust_block_end(text, m.start())
+        pos = max(stop, m.start() + 1)
         if m.lastgroup == "code":
             continue
         line += text.count("\n", at, m.start())
         at = m.start()
-        found.extend((line + k, part) for k, part in enumerate(m.group().split("\n")))
+        found.extend((line + k, part) for k, part in enumerate(text[m.start():stop].split("\n")))
         kept.append(text[end:m.start()])
-        end = m.end()
+        end = stop
     kept.append(text[end:])
     return " ".join(kept), found
