@@ -17,6 +17,25 @@ if TYPE_CHECKING:
     from .core import Scan
 
 
+PLACEHOLDER = "$\ue000"  # what ``shell_items`` writes for a ``<placeholder>``, until :func:`marked` reads the word
+
+
+class Placeholder(str):
+    """A shell word with a ``<placeholder>`` in it. It is ``$_`` there, like an expansion, so a reader that skips an
+    expansion skips it; ``glob`` is the word with each placeholder as ``*``. A literal ``$_`` is a plain ``str``."""
+
+    glob: str
+
+
+def marked(word: str) -> str:
+    """``word`` as :class:`Placeholder` when ``shell_items`` wrote a placeholder in it, else itself."""
+    if "\ue000" not in word:
+        return word
+    holes = Placeholder(word.replace("\ue000", "_"))
+    holes.glob = word.replace(PLACEHOLDER, "*")
+    return holes
+
+
 def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may_be_output: bool = False) -> None:
     """A ``kind`` claim for ``word``, resolved as the script is (the guidance file's directory and each one above it,
     or the directory of a ``cd``). ``may_be_output``: a file the tree lacks is ``unresolved``, not ``fail``, since the

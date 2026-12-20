@@ -765,7 +765,9 @@ def shell_items(text: str) -> list[list[str] | str]:
     assignments and ``sudo`` / ``env`` / ``time``. A ``<placeholder>`` becomes ``$_``, like an
     expansion: the word it is in is not literal text.
     """
-    text = _REDIRECT.sub(" ", _FILL_IN.sub("$_", _substitutions(text)))
+    from . import command_claims
+
+    text = _REDIRECT.sub(" ", _FILL_IN.sub(command_claims.PLACEHOLDER, _substitutions(text)))
     lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     lexer.commenters = ""
@@ -773,6 +775,7 @@ def shell_items(text: str) -> list[list[str] | str]:
         words = list(lexer)
     except ValueError:
         words = text.split()
+    words = [command_claims.marked(w) for w in words]
     out: list[list[str] | str] = []
     current: list[str] = []
     for w in words:

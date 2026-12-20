@@ -135,6 +135,42 @@ def test_an_install_command_that_names_no_relative_file_gives_no_claim(tmp_path,
     assert _claims(_scan(capsys, root)[1]) == []
 
 
+PYTEST = "[tool.pytest.ini_options]\n"
+
+
+def _pytest_claims(data: dict) -> list[tuple[str, str, str]]:
+    return [(k, c, s) for k, c, s in _claims(data) if k.startswith("pytest")]
+
+
+@pytest.mark.parametrize("command", ["pytest tests/<file>.py::<test>", "python -m pytest tests/<file>.py", "pytest -q tests/<file>.py::<test>"])
+def test_a_placeholder_in_a_pytest_path_is_read_as_a_glob_so_renaming_the_directory_fails_the_baseline_gate(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "tests/test_a.py")
+    (root / "pyproject.toml").write_text(PYTEST, encoding="utf-8")
+    code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    assert code == 0 and _pytest_claims(before) == [("pytest_path", "tests/*.py", "ok")]  # `<test>` is no node to check
+    (root / "tests/test_a.py").rename(root / "test_a.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and _pytest_claims(data) == [("pytest_path", "tests/*.py", "fail_regressed")]
+    assert _scan(capsys, root, "--fail-on", "fail")[0] == 0 and _pytest_claims(_scan(capsys, root)[1]) == [("pytest_path", "tests/*.py", "unresolved")]
+
+
+def test_a_placeholder_node_is_not_checked_in_the_files_a_brace_path_names(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\npytest tests/{a,b}/<file>.py::<test>\npytest tests/{a,b}/<file>.py::test_x\n```\n", "tests/a/test_1.py", "tests/b/test_1.py")
+    (root / "pyproject.toml").write_text(PYTEST, encoding="utf-8")
+    assert _pytest_claims(_scan(capsys, root)[1]) == [
+        ("pytest_path", "tests/{a,b}/*.py", "ok"), ("pytest_path", "tests/{a,b}/*.py", "ok"), ("pytest_node", "tests/{a,b}/*.py::test_x", "fail")]
+
+
+@pytest.mark.parametrize("command", [
+    "pytest $TESTS/a.py", "pytest ${DIR}/<file>.py", "pytest tests/$_.py", "pytest tests/$_.py::test_x", "pytest tests/$(ls)/a.py", "pytest <file>", "pytest <dir>/",
+    "pytest <file>::test_x", "pytest tests/$_/<file>.py", "pytest $HOME/<dir>/a.py::<test>",
+])
+def test_a_real_expansion_or_a_path_of_placeholders_alone_gives_no_pytest_claim(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "tests/test_a.py")
+    (root / "pyproject.toml").write_text(PYTEST, encoding="utf-8")
+    assert _pytest_claims(_scan(capsys, root)[1]) == []
+
+
 @pytest.mark.parametrize("command", ["sphinx-build -M html docs/source docs/build", "sphinx-build -b html -j auto -D a=b docs/source docs/build -W"])
 def test_the_source_directory_of_a_sphinx_build_is_a_claim_whose_miss_fails_and_its_output_is_none(tmp_path, capsys, command):
     root = _tree(tmp_path / "r", f"- Build the docs with `{command}`.\n", "docs/source/conf.py")

@@ -661,7 +661,10 @@ def _pytest(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
             continue
         if t.startswith("-"):
             continue
-        path, _, node = t.partition("::")
+        holes = getattr(t, "glob", None)  # a word with a `<placeholder>` is read as a glob, each placeholder as `*`; a `$VAR` or a literal `$_` is skipped
+        path, node = (holes or t).partition("::")[0], t.partition("::")[2]  # the node is no glob: a placeholder in it is skipped
+        if holes and not path.strip("*/"):
+            continue  # nothing but placeholders
         kind, r = "pytest_path", scan.resolve_path(file, path)
         # with --pyargs pytest imports the name first, and reads it as a path only when no module has it
         if pyargs and _MODULE_NAME.match(path) and not (r and r[0].startswith("ok")):
@@ -676,7 +679,7 @@ def _pytest(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
             over = alts is None and braces.over_cap(path)  # past the cap each brace is read as `*`, and the node in each file that matches
             hits = node_files.node_files(scan, file, [path] if over else alts or [], vs, ancestors, glob_regex)
             if hits:
-                scan.add(file, line, "pytest_node", t, *braces.defined_in(hits, scan.text, node), text)
+                scan.add(file, line, "pytest_node", f"{path}::{node}", *braces.defined_in(hits, scan.text, node), text)
 
 
 def _pytest_module(scan: Scan, file: str, name: str) -> tuple[str, str]:
