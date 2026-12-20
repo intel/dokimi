@@ -84,11 +84,11 @@ def _by_path(word: str) -> bool:
 
 
 def _shell_script(toks: list[str]) -> str:
-    """The script ``bash`` or ``sh`` runs: the first word after its options (``-e``, ``-x``, ``-o pipefail``); none for ``-c`` or
+    """The script ``bash`` or ``sh`` runs: the first word after its options (``-e``, ``-x``, ``-o pipefail``, ``-O extglob``, ``--rcfile FILE``); none for ``-c`` or
     ``-s`` (a command string, the program from stdin: the words after them are its arguments) or for ``-`` (stdin)."""
     words = iter(toks[1:])
     for word in words:
-        if word in ("-o", "+o"):
+        if word in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file"):
             next(words, None)
         elif word == "-" or re.fullmatch(r"-[A-Za-z]*[cs][A-Za-z]*", word):
             return ""
@@ -146,7 +146,7 @@ def _check_install(scan: Scan, file: str, line: int, found: tuple[list[str], tup
             elif not word.startswith("-"):
                 files.append(word)
     for word in files:
-        if _is_input(word):  # `.` has no shape of a path claim
+        if _is_input(word) or _NAME.fullmatch(word):  # a bare name (`-e pkg`, `-r requirements`) is a file here, as the position makes it one; `.` has no shape of a path claim
             claim(scan, file, line, "path", word, text)
 
 
@@ -185,25 +185,27 @@ def _run_module(scan: Scan, file: str, line: int, name: str, text: str) -> None:
     home = next((r for r in roots if scan.exists(posixpath.join(r, top, "__init__.py")) or scan.exists(posixpath.join(r, top + ".py"))), None)
     if home is None:
         return
+    def package(pkg: str) -> bool:
+        return scan.exists(posixpath.join(pkg, "__init__.py")) or not scan.exists(pkg + ".py") and scan.exists(pkg) and not scan.is_file(pkg)  # a regular package, or a namespace one
+
     here = home
-    for i, part in enumerate(parts):
-        last, pkg = i == len(parts) - 1, posixpath.join(here, part)
-        module = scan.exists(pkg + ".py")
-        if scan.exists(posixpath.join(pkg, "__init__.py")) or not module and scan.exists(pkg) and not scan.is_file(pkg):  # a regular package, or a namespace one
-            if not last:
-                here = pkg
-                continue
-            main = posixpath.normpath(posixpath.join(pkg, "__main__.py"))
-            if scan.exists(main):
-                scan.add(file, line, "script_path", name, "ok", main, text, match=main)
-            else:
-                scan.add(file, line, "script_path", name, "fail", f"package {name} has no __main__.py", text)
-        elif module and last:
-            found = posixpath.normpath(pkg + ".py")
-            scan.add(file, line, "script_path", name, "ok", found, text, match=found)
-        else:
+    for part in parts[:-1]:
+        here = posixpath.join(here, part)
+        if not package(here):
             scan.add(file, line, "script_path", name, "fail", f"no module {name} in the package {top}", text)
-        return
+            return
+    pkg = posixpath.join(here, parts[-1])
+    if package(pkg):
+        main = posixpath.normpath(posixpath.join(pkg, "__main__.py"))
+        if scan.exists(main):
+            scan.add(file, line, "script_path", name, "ok", main, text, match=main)
+        else:
+            scan.add(file, line, "script_path", name, "fail", f"package {name} has no __main__.py", text)
+    elif scan.exists(pkg + ".py"):
+        found = posixpath.normpath(pkg + ".py")
+        scan.add(file, line, "script_path", name, "ok", found, text, match=found)
+    else:
+        scan.add(file, line, "script_path", name, "fail", f"no module {name} in the package {top}", text)
 
 
 def reads(toks: list[str]) -> bool:

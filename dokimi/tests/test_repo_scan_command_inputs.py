@@ -314,6 +314,49 @@ def test_a_long_option_of_sphinx_build_takes_its_value_so_the_source_directory_s
     assert _claims(_scan(capsys, root)[1]) == [("path", "docs/source", "ok")]
 
 
+@pytest.mark.parametrize(("command", "tracked", "word"), [
+    ("pip install -e pkg", "pkg/pyproject.toml", "pkg"), ("pip install --editable pkg[dev]", "pkg/pyproject.toml", "pkg"),
+    ("pip install -r requirements", "requirements", "requirements"), ("pip install -rrequirements", "requirements", "requirements"),
+    ("uv pip sync requirements", "requirements", "requirements"), ("conda env create -f environment", "environment", "environment"),
+])
+def test_a_bare_name_in_a_file_valued_install_position_is_a_claim_whose_rename_fails_the_baseline_gate(tmp_path, capsys, command, tracked, word):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n\n`{command}`\n", tracked)
+    code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    assert code == 0 and _claims(before) == [("path", word, "ok")] * 2
+    (root / word).rename(root / "renamed")
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and _claims(data) == [("path", word, "fail_regressed")] * 2
+
+
+@pytest.mark.parametrize("command", ["pip install -e $PKG", "pip install -e git+https://example.com/p.git", "pip install -r /abs/requirements", "pip install -r <name>"])
+def test_a_bare_name_rule_keeps_the_url_expansion_and_absolute_exclusions(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "pkg/pyproject.toml")
+    assert _claims(_scan(capsys, root)[1]) == []
+
+
+@pytest.mark.parametrize("command", ["bash -O extglob ci/build.sh", "bash +O extglob ci/build.sh", "bash --rcfile ci/bashrc.sh ci/build.sh", "sh --init-file ci/bashrc.sh ci/build.sh"])
+def test_the_value_of_a_bash_option_is_skipped_so_the_script_stays_the_claim_and_its_deletion_fails(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n\n`{command}`\n", "ci/build.sh", "ci/bashrc.sh")
+    code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    assert code == 0 and _claims(before) == [("script_path", "ci/build.sh", "ok")] * 2
+    (root / "ci/build.sh").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and _claims(data) == [("script_path", "ci/build.sh", "fail")] * 2
+
+
+def test_a_missing_literal_test_file_before_a_placeholder_node_fails_while_a_placeholder_in_the_path_stays_unresolved(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\npytest tests/missing.py::<test>\npytest tests/<file>.py::<test>\n```\n", "tests/test_a.py")
+    (root / "pyproject.toml").write_text(PYTEST, encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _pytest_claims(data) == [("pytest_path", "tests/missing.py", "fail"), ("pytest_path", "tests/*.py", "ok")]
+
+
+def test_a_module_whose_parent_is_a_plain_module_not_a_package_fails(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "Run `python -m flat.sub.deep`.\n", "flat/__init__.py", "flat/sub.py", "flat/sub/deep.py")
+    data = _scan(capsys, root)[1]
+    assert [(c["status"], c["why"]) for c in data["claims"] if c["kind"] == "script_path"] == [("fail", "no module flat.sub.deep in the package flat")]
+
+
 def test_a_bare_source_directory_of_sphinx_build_is_a_claim_whose_rename_fails_the_baseline_gate(tmp_path, capsys):
     root = _tree(tmp_path / "r", "```bash\nsphinx-build -b html docs _build\nsphinx-build . _build\n```\n", "docs/conf.py")
     code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))

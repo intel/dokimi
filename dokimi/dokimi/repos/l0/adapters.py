@@ -662,7 +662,8 @@ def _pytest(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
             continue
         if t.startswith("-"):
             continue
-        holes = getattr(t, "glob", None)  # a word with a `<placeholder>` is read as a glob, each placeholder as `*`; a `$VAR` or a literal `$_` is skipped
+        glob = getattr(t, "glob", None)  # a word with a `<placeholder>` is read as a glob, each placeholder as `*`; a `$VAR` or a literal `$_` is skipped
+        holes = glob if glob is not None and glob.partition("::")[0] != t.partition("::")[0] else None  # only a placeholder before `::` makes the path a template
         path, node = (holes or t).partition("::")[0], t.partition("::")[2]  # the node is no glob: a placeholder in it is skipped
         if holes and not path.strip("*/"):
             continue  # nothing but placeholders
