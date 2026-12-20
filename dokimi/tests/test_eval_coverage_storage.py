@@ -226,6 +226,6 @@ def test_coverage_output_cannot_become_a_new_verifier_input(tmp_path, capsys, op
     with llm.use_adapter(mapper):
         result = _run(capsys, str(tasks), "--graph", str(_graph(tmp_path)), option, str(output))
     assert result.returncode == 2
-    assert "verifier directory" in result.stderr
+    assert "outside the verifier directories" in result.stderr
     assert not output.exists()
     assert mapper.requests == []
