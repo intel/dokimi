@@ -229,3 +229,14 @@ def test_a_floor_failure_outranks_a_draft_cap_stop_and_keeps_its_exit_1(tmp_path
     document = json.loads(result.stdout)
     assert document["verdict"] == "fail" and document["status"] == "budget_stopped"
     assert "FAIL: " in result.stderr
+
+
+def test_a_drafting_cap_stop_says_a_rerun_drafts_every_target_again(tmp_path, monkeypatch, capsys):
+    """A rerun starts from the first target and replaces the file, so the message must not promise a resume."""
+    _stub(monkeypatch)
+    skill, graph = _write_skill(tmp_path)
+    out = tmp_path / "drafts.json"
+    result = _run(capsys, str(skill), "--graph", str(graph), "--draft-evals", str(out), "--max-calls", "3")
+    assert result.returncode == 3, result.stderr
+    assert "a rerun drafts every target again and replaces the drafts file" in result.stderr
+    assert "draft the rest" not in result.stderr

@@ -340,9 +340,10 @@ def _draft_stop_message(drafts: dict) -> str | None:
         return None
     if stopped == PERMANENT_REASON:
         return (f"a permanent error stopped the drafting ({drafts['stop_error'] or 'provider error'}) with "
-                f"{drafts['not_attempted']} target(s) not attempted; fix the provider error and rerun to draft the rest")
+                f"{drafts['not_attempted']} target(s) not attempted; fix the provider error and rerun: a rerun drafts every "
+                f"target again and replaces the drafts file")
     return (f"the drafting stopped at the {_STOP_REASONS.get(stopped, stopped)} with {drafts['not_attempted']} "
-            "target(s) not attempted; rerun to draft the rest")
+            "target(s) not attempted; raise the cap and rerun: a rerun drafts every target again and replaces the drafts file")
 
 
 def _draft_failure_message(drafts: dict) -> str | None:
