@@ -210,8 +210,6 @@ ENTRIES: tuple[Entry, ...] = (
 
 BY_NAME: dict[str, Entry] = {e.name: e for e in ENTRIES}
 
-#: ``entry | cell`` -> why the cell is short of its claim today. A reason starts with one of ``LABELS``; a row leaves
-#: when its cell passes.
 _BOX_2114 = ("#2046 box \"Check the skill sensitivity interval under constant per-query deltas and few queries\" (#2114): "
              "at 5 queries x 1 repeat many samples move every query alike and give a zero-width interval")
 _BOX_2116 = ("#2046 box \"Quantify uncertainty for novelty added net of noise under repeated no-effect draws\" (#2116): "
