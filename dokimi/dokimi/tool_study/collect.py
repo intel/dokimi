@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from dokimi.files import InputError, refuse_device
 from dokimi.repos import report
 from dokimi.repos.compare_values import agent_outage
+from dokimi.repos.shell_redirects import masked
 
 from .compare import checked
 
@@ -78,8 +79,12 @@ def _kind(event: dict, operation: str, harness: str) -> str | None:
         return _mcp_kind(event, operation, harness)
     if event["kind"] != "command":
         return None
+    text = event["text"].strip()
+    shell_text = masked(text)
+    if any(operator in shell_text for operator in "|&;()<>\r\n"):
+        return None
     try:
-        argv = _command_args(event["text"])
+        argv = _command_args(text)
     except ValueError:
         return None
     route = operation.split()

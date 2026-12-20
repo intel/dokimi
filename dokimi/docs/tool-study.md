@@ -49,7 +49,7 @@ python cli.py tools compare --baseline base.json --candidate edit.json --check -
 
 For a CLI, use an operation such as `--operation "catalog release"`. Matching
 covers direct commands starting with that executable, including a path to it.
-Wrappers, shell pipelines and aliases need external annotation. Use repeated
+Wrappers, aliases, and commands with shell control operators or redirections need external annotation. Use repeated
 `--success-code` options to replace the default of zero for domain-specific exits.
 The option applies only to native numeric exits. Claude Code and Copilot
 success flags retain their reported outcome without an invented exit code.

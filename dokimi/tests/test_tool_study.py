@@ -413,6 +413,16 @@ def test_collect_only_matches_help_before_end_of_options(tmp_path, flag):
     ]
 
 
+def test_collect_does_not_count_shell_status_as_tool_exit(tmp_path):
+    compound = ["lookup fetch || true", "lookup fetch|cat", "lookup fetch && echo ok",
+                "lookup fetch\ntrue", "lookup fetch > output.log", "lookup fetch 2>&1"]
+    direct = ['lookup fetch "|"', r"lookup fetch \|", "lookup fetch\n"]
+    _native(tmp_path, "codex", [dict(kind="command", text=cmd, rc=0) for cmd in compound]
+            + [dict(kind="command", text=cmd, rc=4) for cmd in direct])
+    calls = collect(tmp_path, "raw", "lookup fetch", [4])["rows"][0]["calls"]
+    assert calls == [dict(kind="target", ok=True, chars=None, exit_code=4)] * 3
+
+
 @pytest.mark.parametrize("harness,extra", [("claude-code", {}), ("copilot", {"rc_from": "success"})])
 def test_collect_does_not_treat_boolean_failure_as_exit_code(tmp_path, harness, extra):
     _native(tmp_path, harness, [dict(kind="command", text="lookup", rc=1, **extra),
