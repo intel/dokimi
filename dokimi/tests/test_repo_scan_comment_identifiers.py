@@ -162,6 +162,11 @@ def test_a_block_marker_in_a_rust_raw_string_opens_no_block(text):
     assert split("lib.rs", text) == (text.replace("/* sibling_pkg */", " "), [(text.count("\n"), "/* sibling_pkg */")])
 
 
+def test_an_unclosed_nested_rust_block_comment_runs_to_the_end():
+    text = "let x = 1;\n/* a /* b */ mod m;"
+    assert split("lib.rs", text) == ("let x = 1;\n ", [(2, "/* a /* b */ mod m;")])
+
+
 def test_a_rust_module_after_a_raw_string_with_a_block_marker_is_declared():
     text = 'pub const E: &str = r#"quote " includes /* as data"#;\npub mod config { pub fn load() {} }\n'
     assert corpus_words([("lib.rs", text)]).namespaces == {"config"}

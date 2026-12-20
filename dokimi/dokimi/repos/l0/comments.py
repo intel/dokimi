@@ -71,7 +71,7 @@ def split(path: str, text: str) -> tuple[str, list[tuple[int, str]]]:
         stop = m.end()
         if m.lastgroup != "code" and rust and m.group().startswith("/*"):
             stop = _rust_block_end(text, m.start())
-        pos = max(stop, m.start() + 1)
+        pos = stop
         if m.lastgroup == "code":
             continue
         line += text.count("\n", at, m.start())
