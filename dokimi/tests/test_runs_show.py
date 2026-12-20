@@ -56,6 +56,8 @@ CONTENTS = {
     "security_report.v1": {"arms": 2, "cells": 4},
     "subject_scorecard.v2": {"cells": 0},
     "skill_evidence.v1": {"results": 2, "warnings": 0},
+    "skill_drift.v1": {},
+    "skill_drift_spec.v1": {},
     "cli_routes.v1": {"roots": 2, "leaves": 2, "tombstones": 1},
     "report_summary.v1": {"checks": 1, "subjects": 1},
     "repo_ledger.v1": {"rules": 2},

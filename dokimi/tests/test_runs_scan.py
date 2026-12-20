@@ -35,6 +35,8 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "plugin_delta.v1": ({}, "oneTBB", "m", None),
     "subject_scorecard.v2": ({}, "docs-subject", None, "2026-10-04T17:47:19.175356Z"),
     "skill_evidence.v1": ({}, "s", None, "2026-10-31T10:05:00Z"),
+    "skill_drift.v1": ({}, "skills/example", None, "2026-12-14T00:00:00+00:00"),
+    "skill_drift_spec.v1": ({}, None, None, None),
     "novelty.v1": ({}, "skill:/tmp/run/accel-tuning/SKILL.md", "answerer-m",
                    "2026-10-04T17:47:16.841483Z"),
     "novelty_atoms.v1": ({}, "skill:/tmp/run/accel-tuning/SKILL.md", "answerer-m", None),

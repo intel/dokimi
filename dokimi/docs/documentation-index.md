@@ -133,6 +133,7 @@ The [feature tree](features/README.md) links to the illustrated feature cards, g
 
 ## Content novelty
 
+- [skill-drift.md](skill-drift.md) — check reviewed skill claims against evidence for specific ecosystem releases.
 - [skill-novelty.md](skill-novelty.md) — what a skill or text file adds to a given model.
   See the added/redundant/degraded/still-missing 2×2 per
   knowledge atom, span/topic/term attribution with colour legend, and
