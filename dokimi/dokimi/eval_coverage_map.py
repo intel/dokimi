@@ -153,9 +153,15 @@ class _Run:
             return self.park(row, prev, sets)
         try:
             _ask(client, graph, row, self.draws, sets)
-        except SpendCapReached as exc:  # paid for: the earlier rows stay mapped; this row and the rest do not
+        except SpendCapReached as exc:
             self.stopped = exc.reason
-            return self.park(row, prev, sets)
+            if exc.reply and not exc.truncated:
+                try:
+                    sets.append(set(_nodes_reply(exc.reply)["nodes"]))
+                except ValueError:
+                    pass  # the paid reply was unusable, so retain only earlier draws
+            if len(sets) < self.draws:
+                return self.park(row, prev, sets)
         except Exception as exc:  # noqa: BLE001 - any mapper failure (transports raise many types): the others still count
             self.failed.append({"source": row.source, "id": row.id, "reason": f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__})
             return self.park(row, prev, sets)

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from dokimi import cli, llm
+from dokimi.artifacts import load_artifact
 from dokimi.eval_coverage_map import default_map_path, read_map
 from dokimi.metrics.usage import UsageRecord
 from tests.cli_refusal import refusal
@@ -85,6 +86,20 @@ def test_unwritable_map_path_is_rejected_before_model_calls(tmp_path, monkeypatc
     assert exc.value.code == 2
     assert "--map" in capsys.readouterr().err
     assert mapper.requests == []
+
+
+def test_mapping_keeps_a_completed_unpriced_reply(tmp_path, capsys):
+    skill, graph = _skill(tmp_path, [ROW]), _graph(tmp_path)
+    mapper = llm.FakeAdapter('{"nodes": ["n1"]}')
+    with llm.use_adapter(mapper):
+        result = _run(capsys, str(skill), "--graph", str(graph), "--max-usd", "1", "--json")
+        assert result.returncode == 3
+        report = json.loads(result.stdout)
+        assert report["data"]["mapper"]["stopped"] == "no_price"
+        assert report["data"]["mapper"]["unmapped"] == 0
+        assert report["data"]["evals"][0]["nodes"] == ["n1"]
+        assert _run(capsys, str(skill), "--graph", str(graph)).returncode == 0
+    assert len(mapper.requests) == 1
 
 
 @pytest.mark.parametrize("layout,grader", [
@@ -168,3 +183,32 @@ def test_coverage_report_publish_failure_keeps_call_accounting(tmp_path, monkeyp
     document = json.loads(capsys.readouterr().out)
     assert document["cost"]["calls"] == len(mapper.requests) == 1
     assert document["cost"]["spent_usd"] == 0.012
+
+
+def test_capped_multidraw_resumes_its_unpriced_reply(tmp_path, capsys):
+    skill, graph = _skill(tmp_path, [ROW]), _graph(tmp_path)
+    first = llm.FakeAdapter('{"nodes": ["n1"]}')
+    argv = [str(skill), "--graph", str(graph), "--draws", "3"]
+    with llm.use_adapter(first):
+        status = _run(capsys, *argv, "--max-usd", "1", "--json")
+    assert status.returncode == 3
+    sidecar = load_artifact("coverage_map", default_map_path(graph))
+    assert sidecar["pending"][0]["sets"] == [["n1"]]
+    remaining = llm.FakeAdapter('{"nodes": ["n1"]}', '{"nodes": ["n2"]}')
+    with llm.use_adapter(remaining):
+        assert _run(capsys, *argv).returncode == 0
+    assert len(first.requests) == 1 and len(remaining.requests) == 2
+    assert read_map(default_map_path(graph))[("evals.json", "save")]["nodes"] == ["n1"]
+
+
+@pytest.mark.parametrize("reply", [
+    llm.Reply('{"nodes": ["n1"]}', usage=UsageRecord(), finish_reason="length"),
+    llm.Reply('not JSON', usage=UsageRecord(), finish_reason="stop"),
+])
+def test_an_unusable_unpriced_reply_is_left_unmapped(tmp_path, capsys, reply):
+    skill, graph = _skill(tmp_path, [ROW]), _graph(tmp_path)
+    with llm.use_adapter(llm.FakeAdapter(reply)):
+        status = _run(capsys, str(skill), "--graph", str(graph), "--max-usd", "1", "--json")
+    assert status.returncode == 3
+    assert json.loads(status.stdout)["data"]["mapper"]["unmapped"] == 1
+    assert not read_map(default_map_path(graph))
