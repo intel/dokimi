@@ -65,14 +65,46 @@ def _overall(outcomes: set[str]) -> str:
     return "no_change"
 
 
-def _novelty(artifact: dict[str, Any], scoring: str) -> dict[str, Any]:
-    row = (artifact.get("paired") or {}).get(scoring)
+_SOURCES = "pass the novelty.json of `content novelty analyze` or the output of `content novelty probe`"
+
+
+def _novelty(record: dict[str, Any], scoring: str) -> dict[str, Any]:
+    """The block of an ``analyze`` novelty.v1 (``artifact`` an object) or a ``probe`` record (``artifact`` the ref).
+
+    A probe record has no schema, so every field read is checked here (docs/skill-novelty-walkthrough.md).
+    """
+    artifact = record.get("artifact")
+    ref, digest = ((artifact.get("ref"), artifact.get("ref_digest")) if isinstance(artifact, dict)
+                   else (artifact, record.get("ref_digest")))
+    if not isinstance(ref, str) or not ref:
+        raise InputError(f"the novelty file names no artifact: {_SOURCES}")
+    paired = record.get("paired")
+    row = paired.get(scoring) if isinstance(paired, dict) else None
     if not isinstance(row, dict):  # novelty.v1 does not require `paired`: an atoms-only file has none
-        raise InputError(f"the novelty file of {artifact['artifact']['ref']} has no paired {scoring} result: "
-                         "pass the novelty.json of `content novelty analyze` or `probe`")
-    return {"ref": artifact["artifact"]["ref"], "ref_digest": artifact["artifact"].get("ref_digest"),
-            "model": artifact["model"], "judge_model": artifact["judge_model"], "run_id": artifact.get("run_id"),
-            "added": row["added"], "ci95_added": row.get("ci95_added"), "n_paired": row["n_paired"]}
+        raise InputError(f"the novelty file of {ref} has no paired {scoring} result: {_SOURCES}")
+    block = {"ref": ref, "ref_digest": digest, "model": record.get("model"), "judge_model": record.get("judge_model"),
+             "run_id": record.get("run_id"), "added": row.get("added"), "ci95_added": row.get("ci95_added"),
+             "n_paired": row.get("n_paired")}
+    if wrong := [name for name, ok in _checks(block) if not ok]:
+        raise InputError(f"the novelty file of {ref} has {', '.join(wrong)} of the wrong type or out of range "
+                         f"({scoring} scoring): {_SOURCES}")
+    return block
+
+
+def _checks(block: dict[str, Any]) -> list[tuple[str, bool]]:
+    """The novelty block of schemas/novelty_task_join.v1.json, field by field."""
+    ci, n = block["ci95_added"], block["n_paired"]
+    return [("model", isinstance(block["model"], str)), ("judge_model", isinstance(block["judge_model"], str)),
+            ("ref_digest", block["ref_digest"] is None or isinstance(block["ref_digest"], str)),
+            ("run_id", block["run_id"] is None or isinstance(block["run_id"], str)),
+            ("added", _share(block["added"])),
+            ("ci95_added", ci is None or isinstance(ci, list) and len(ci) == 2 and all(map(_share, ci))),
+            ("n_paired", isinstance(n, int) and not isinstance(n, bool) and n >= 0)]
+
+
+def _share(value: Any) -> bool:
+    """A finite number in [0, 1]: not a bool, a string or NaN."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1
 
 
 def _conclusion(outcome: str, treated: str, reference: str) -> str:

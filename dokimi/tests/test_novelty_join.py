@@ -19,6 +19,10 @@ from dokimi import cli
 from dokimi.agent_run.variants import variant_effects
 from dokimi.artifacts import save_artifact, validate_artifact
 from dokimi.files import InputError
+from dokimi.commands.novelty_budget import save_probe_measure, write_run
+from dokimi.novelty.measure import MeasureResult, ProbeRun
+from dokimi.novelty.probes import ProbeSet
+from dokimi.novelty.report import build_probe_record
 from dokimi.novelty.task_join import join, render_markdown
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "artifacts"
@@ -164,6 +168,84 @@ def test_the_markdown_puts_the_task_effect_before_the_novelty_diagnosis():
     assert markdown.index("## Task effect (decides the conclusion)") < markdown.index("## Novelty diagnosis")
     assert "| claude-code | m | +0.267 | [+" in markdown
     assert "reference:" not in markdown, "no reference row without --reference-novelty"
+
+
+def _probe_record(ref: str = "skill:/skills/fit-edited") -> dict:
+    """What `content novelty probe` writes: two atoms the skill added, one it already knew."""
+    runs = [ProbeRun(atom_id=atom, probe_kind="direct", arm=arm, question="q", response="r", verdict=verdict)
+            for atom, before, after in (("a1", "wrong_other", "correct_complete"),
+                                        ("a2", "wrong_other", "correct_complete"),
+                                        ("a3", "correct_complete", "correct_complete"))
+            for arm, verdict in (("no_artifact", before), ("full", after))]
+    return build_probe_record(artifact_ref=ref, model="answerer-m", judge_model="judge-j", probed_bundle=None,
+                              atoms_bundle=None, probe_set=ProbeSet(probes=[]),
+                              measure_result=MeasureResult(runs=runs, arms=("no_artifact", "full")))
+
+
+def _join_cli(monkeypatch, novelty: Path, run: Path, *extra: str) -> int:
+    monkeypatch.setattr(sys, "argv", ["dokimi", "content", "novelty", "join", "--novelty", str(novelty),
+                                     "--agent-run", str(run), *extra])
+    return _exit_code()
+
+
+def test_the_output_of_probe_is_joined_as_the_walkthrough_says(tmp_path, monkeypatch):
+    """docs/skill-novelty-walkthrough.md, "Join the novelty result to the task effect": `probes.json` of `probe`."""
+    finished = MeasureResult()  # nothing left unrun or ungraded: the record is written at --out
+    after = save_probe_measure(_probe_record(), tmp_path / "after" / "probes.json", finished)
+    before = save_probe_measure(_probe_record("skill:/skills/fit"), tmp_path / "before" / "probes.json", finished)
+    run = _write(tmp_path, "agent-run.json", "agent_run", _agent_run(("claude-code", UNCHANGED)))
+    out = tmp_path / "join"
+    assert _join_cli(monkeypatch, after, run, "--reference-novelty", str(before), "--out-dir", str(out)) == 0
+
+    report = json.loads((out / "join.json").read_text(encoding="utf-8"))
+    validate_artifact("novelty_task_join", report)
+    assert report["novelty"] == {"ref": "skill:/skills/fit-edited", "ref_digest": None, "model": "answerer-m",
+                                 "judge_model": "judge-j", "run_id": None, "added": pytest.approx(2 / 3, abs=1e-4),
+                                 "ci95_added": report["novelty"]["ci95_added"], "n_paired": 3}
+    assert report["reference_novelty"]["ref"] == "skill:/skills/fit"
+    assert report["improved_in_task_outcomes"] is False
+
+
+def test_a_partial_probe_result_is_refused_with_exit_two(tmp_path, monkeypatch):
+    partial = write_run(_probe_record(), tmp_path / "probes.json",
+                        {"reason": "spend_cap", "calls_done": 2, "calls_planned": 6, "message": "stopped"})
+    run = _write(tmp_path, "agent-run.json", "agent_run", _agent_run(("claude-code", IMPROVED)))
+    assert _join_cli(monkeypatch, partial, run, "--out-dir", str(tmp_path / "join")) == 2
+    assert not (tmp_path / "join" / "join.json").exists()
+
+
+@pytest.mark.parametrize(("change", "named"), [
+    (lambda r: r.update(artifact=""), "names no artifact"),
+    (lambda r: r.update(paired=[]), "no paired lenient result"),
+    (lambda r: r.update(model=None), "model of the wrong type"),
+    (lambda r: r.update(judge_model=7), "judge_model of the wrong type"),
+    (lambda r: r.update(ref_digest=["d"]), "ref_digest of the wrong type"),
+    (lambda r: r.update(run_id=1), "run_id of the wrong type"),
+    (lambda r: r["paired"]["lenient"].update(added="0.5"), "added of the wrong type"),
+    (lambda r: r["paired"]["lenient"].update(added=True), "added of the wrong type"),
+    (lambda r: r["paired"]["lenient"].update(added=float("nan")), "added of the wrong type"),
+    (lambda r: r["paired"]["lenient"].update(added=1.5), "added of the wrong type"),
+    (lambda r: r["paired"]["lenient"].update(ci95_added=[0.1]), "ci95_added of the wrong type"),
+    (lambda r: r["paired"]["lenient"].update(ci95_added=[0.1, "x"]), "ci95_added of the wrong type"),
+    (lambda r: r["paired"]["lenient"].update(n_paired=-1), "n_paired of the wrong type"),
+    (lambda r: r["paired"]["lenient"].update(n_paired=2.5), "n_paired of the wrong type"),
+])
+def test_a_probe_record_with_a_field_of_the_wrong_shape_is_refused(change, named):
+    """A probe record has no schema: the fields the join reads are checked (schemas/novelty_task_join.v1.json)."""
+    record = _probe_record()
+    change(record)
+    with pytest.raises(InputError, match=named):
+        join(record, _agent_run(("claude-code", IMPROVED)))
+
+
+def test_an_analyze_file_is_still_checked_against_its_schema(tmp_path, monkeypatch, capsys):
+    novelty = _novelty(1.0)
+    novelty["artifact"] = "skill:/skills/fit-edited"  # the probe shape, but with schema_version: not a probe record
+    path = tmp_path / "novelty.json"
+    path.write_text(json.dumps(novelty), encoding="utf-8")
+    run = _write(tmp_path, "agent-run.json", "agent_run", _agent_run(("claude-code", IMPROVED)))
+    assert _join_cli(monkeypatch, path, run) == 2
+    assert "is not a valid novelty artifact" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("bad", ["missing", "empty", "partial", "not-an-object"])

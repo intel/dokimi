@@ -252,7 +252,8 @@ and two `analyze` cells compare only when those blocks match.
 Run the original and the edited skill on the skill's executable tasks in one
 `agent run`, as in
 [Compare an edited skill with its original](coding-harnesses.md#compare-an-edited-skill-with-its-original).
-Then put the edited skill's `novelty.json` beside that run's effect. No model is called:
+Then put the edited skill's novelty result beside that run's effect: the `novelty.json`
+of `analyze`, or the `probes.json` of `probe` (the re-measure step above). No model is called:
 
 ```bash
 python cli.py content novelty join --novelty <after>/novelty.json \
@@ -265,4 +266,4 @@ python cli.py content novelty join --novelty <after>/novelty.json \
 interval above 0. The novelty rows sit below it as a diagnostic. A higher `added` share with a task
 interval that includes 0 is reported as no improvement in task outcomes. The command
 exits 0 whatever the effect and 2 for an input it cannot use: a missing, empty, partial
-or invalid file, or a run with no `--compare`.
+or invalid file (a probe record with a field of the wrong type, too), or a run with no `--compare`.

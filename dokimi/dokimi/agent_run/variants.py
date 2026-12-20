@@ -51,17 +51,18 @@ def _compare(rows: list[dict[str, Any]], treated: str, reference: str, agent: st
     by_task: dict[str, list[tuple[float, float]]] = defaultdict(list)
     for task, repeat in sorted(before.keys() & after.keys()):
         by_task[task].append((before[task, repeat], after[task, repeat]))
-    deltas = [round(mean(b - a for a, b in cells), 4) for cells in by_task.values()]
-    per_task = [{"task": task, "pairs": len(cells), "effect": delta}
-                for (task, cells), delta in zip(by_task.items(), deltas, strict=True)]
+    # Unrounded: a rounded effect or interval end can move the interval across 0 (#2183 review).
+    deltas = [mean(b - a for a, b in cells) for cells in by_task.values()]
+    per_task = [{"task": task, "pairs": len(cells), "effect": round(delta, 4)}
+                for (task, cells), delta in zip(by_task.items(), deltas, strict=True)]  # mutation-ok[flip-bool]: deltas is built from by_task
     tasks = len({row["task"] for row in route})
     planned = tasks * repeats
     paired = sum(len(cells) for cells in by_task.values())
     coverage = paired / planned if planned else 0.0
     ci95 = interval = None
-    effect = round(mean(deltas), 4) if deltas else None
+    effect = mean(deltas) if deltas else None
     if len(deltas) >= MIN_PAIRED_TASKS:
-        ci = mean_ci(deltas, bounds=(-1.0, 1.0))
+        ci = mean_ci(deltas, ndigits=None, bounds=(-1.0, 1.0))
         effect, ci95, interval = ci["mean"], [ci["lo"], ci["hi"]], ci["method"]
     cells = [cell for task_cells in by_task.values() for cell in task_cells]
     return {

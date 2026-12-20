@@ -1732,7 +1732,8 @@ scored on both sides is a pair. Each task's effect is the mean of its paired
 differences, edited minus original, and `effect` is the mean over tasks. The
 95% interval `ci95` is a Student-t interval over the per-task effects. Tasks are
 the unit, because repeats of one task are not independent. It is `null` with
-fewer than two paired tasks.
+fewer than two paired tasks. `effect` and `ci95` are not rounded, so rounding
+cannot move the interval across 0; `per_task` effects are rounded to 4 places.
 
 `outcome` reads that interval against 0:
 

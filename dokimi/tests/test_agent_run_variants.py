@@ -12,7 +12,7 @@ import sys
 
 import pytest
 
-from dokimi import cli
+from dokimi import cli, cli_flags
 from dokimi.agent_run.helpers import Helper
 from dokimi.agent_run.runner import Run
 from dokimi.agent_run.variants import variant_effects, task_outcome
@@ -68,9 +68,34 @@ def test_a_cell_unscored_on_either_side_is_left_out_of_the_pairs():
                       "edited": {"a": [100, 100], "b": [None, 60], "c": [60, 60]}}))
     assert row["per_task"] == [{"task": "a", "pairs": 1, "effect": 0.5}, {"task": "b", "pairs": 1, "effect": 0.1},
                                {"task": "c", "pairs": 2, "effect": 0.1}]
-    assert (row["paired_sessions"], row["coverage"]) == (4, pytest.approx(4 / 6, abs=1e-4))
+    assert (row["paired_sessions"], row["coverage"]) == (4, 0.6667)
     assert row["ci95"] is not None
     assert row["outcome"] == "inconclusive", "below 70% paired coverage no outcome is read"
+
+
+def test_an_inconclusive_session_is_not_paired_even_with_points():
+    rows = _rows({"original": {"a": [50, 50], "b": [50, 50]}, "edited": {"a": [90, 90], "b": [90, 90]}})
+    rows[-1]["verdict"] = "INCONCLUSIVE"
+    assert _one(rows)["paired_sessions"] == 3
+
+
+def test_routes_of_one_agent_with_two_models_are_compared_apart():
+    rows = _rows({"original": {"a": [50, 50], "b": [50, 50]}, "edited": {"a": [90, 90], "b": [90, 90]}})
+    rows += [dict(row, model="m2", points=50) for row in rows]
+    first, second = variant_effects(rows, (("edited", "original"),), 2)
+    assert [(row["model"], row["effect"]) for row in (first, second)] == [("m", pytest.approx(0.4)), ("m2", 0.0)]
+
+
+def test_a_per_task_effect_is_rounded_to_four_places():
+    row = _one(_rows({"original": {"a": [50, 50, 50], "b": [50, 50, 50]},
+                      "edited": {"a": [60, 60, 50], "b": [60, 60, 50]}}), repeats=3)
+    assert [task["effect"] for task in row["per_task"]] == [0.0667, 0.0667]
+    assert row["effect"] == pytest.approx(0.2 / 3)
+
+
+def test_compare_is_recorded_as_a_repeatable_flag():
+    concept = next(c for c in cli_flags.CONCEPTS if c.name == "usage_evidence")
+    assert next(flag for flag in concept.canonical if flag.spelling == "--compare").repeatable
 
 
 def test_a_failed_session_with_no_rubric_points_is_not_paired():
@@ -84,6 +109,24 @@ def test_an_interval_of_two_tasks_is_clipped_to_the_credit_range():
     row = _one(_rows({"original": {"a": [0, 0], "b": [50, 50]}, "edited": {"a": [90, 90], "b": [60, 60]}}))
     assert row["ci95"] == [-1.0, 1.0]
     assert row["outcome"] == "no_change"
+
+
+@pytest.mark.parametrize(("gains", "expected"), [((2, 3), "no_change"), ((1, 1), "improved")])
+def test_the_outcome_reads_the_unrounded_interval(gains, expected):
+    """One-point gains in a few of 250 repeats: per-task effects of 0.00004 to 0.00012, below 4-place rounding.
+
+    Rounded, (2, 3) became two equal effects of 0.0001, a point interval above 0, and (1, 1) one at 0.0.
+    """
+    repeats = 250
+    original = {task: [50] * repeats for task in ("a", "b")}
+    edited = {task: [51] * k + [50] * (repeats - k) for task, k in zip(("a", "b"), gains, strict=True)}
+    row = _one(_rows({"original": original, "edited": edited}), repeats)
+    assert row["outcome"] == expected
+    assert row["effect"] == pytest.approx(sum(gains) / 2 * 0.01 / repeats)
+    if expected == "no_change":
+        assert row["ci95"][0] < 0 < row["ci95"][1]
+    else:
+        assert row["ci95"][0] > 0
 
 
 def test_an_arm_with_no_scored_cell_has_no_effect():

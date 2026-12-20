@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi import cli_flags, cli_output
-from dokimi.artifacts import load_artifact, save_artifact
+from dokimi.artifacts import ArtifactValidationError, load_artifact, save_artifact, validate_artifact
 from dokimi.commands._output import check_artifact_output
 from dokimi.files import InputError
 
@@ -28,8 +28,8 @@ def cmd_novelty_join(args: argparse.Namespace) -> None:
                 raise InputError(f"{out / name} is a directory; remove it or pick another --out-dir")
         check_artifact_output(str(out / "join.json"), keep_parents=False)
         check_artifact_output(str(out / "join.md"), replace_read_only=False, keep_parents=False)  # written in place
-    novelty = load_artifact("novelty", args.novelty)
-    reference = load_artifact("novelty", args.reference_novelty) if args.reference_novelty else None
+    novelty = _load_novelty(args.novelty)
+    reference = _load_novelty(args.reference_novelty) if args.reference_novelty else None
     report = join(novelty, load_artifact("agent_run", args.agent_run), args.compare,
                   reference_novelty=reference, scoring=args.scoring)
     with cli_output.quiet_stdout() if args.json else contextlib.nullcontext():
@@ -42,6 +42,18 @@ def cmd_novelty_join(args: argparse.Namespace) -> None:
         cli_output.emit_leaf("content novelty join", report, subjects=[{"subject": report["novelty"]["ref"],
                                                                        "verdict": None}],
                              artifacts={"out": str(out / "join.json")} if out is not None else None)
+
+
+def _load_novelty(path: str) -> dict[str, Any]:
+    """The novelty.v1 of ``analyze``, or the record of ``probe``: no schema, ``artifact`` the ref (task_join checks it)."""
+    data = load_artifact("novelty", path, validate=False)  # refuses the partial file of either command
+    if "schema_version" not in data and isinstance(data.get("artifact"), str):
+        return data
+    try:
+        validate_artifact("novelty", data)
+    except ArtifactValidationError as exc:
+        raise InputError(f"{path} is not a valid novelty artifact: {exc}") from exc
+    return data
 
 
 def _print(report: dict[str, Any], scoring: str) -> None:
@@ -68,9 +80,9 @@ def register(novelty_sub) -> None:
         description="[free] Exit 0 when the report is made, whatever the effect, and 2 for invalid input. "
                     "The conclusion reads only the task effect of `agent run --compare`.")
     join_p.add_argument("--novelty", required=True,
-                        help="novelty.json of the edited skill (`content novelty analyze` or `probe`)")
+                        help="The edited skill's novelty.json (`content novelty analyze`) or probes.json (`probe`)")
     join_p.add_argument("--reference-novelty", default=None, dest="reference_novelty",
-                        help="novelty.json of the original skill, shown beside it")
+                        help="The same file of the original skill, shown beside it")
     join_p.add_argument("--agent-run", required=True, dest="agent_run",
                         help="agent-run.json of `agent run --compare EDITED=ORIGINAL`")
     join_p.add_argument("--compare", type=_pair, default=None, metavar="EDITED=ORIGINAL",
