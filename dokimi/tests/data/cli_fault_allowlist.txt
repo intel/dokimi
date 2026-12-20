@@ -23,9 +23,6 @@ report summary | inputs | invalid-utf8 | exit 0, nothing on stderr
 report summary | inputs | truncated-json | exit 0, nothing on stderr
 
 # Cases the contract could not tell from the good value's until a good value got past the first refusal (#1976).
-benchmark preflight | --questions-root | unreadable | python <3.14: exit 5 with a traceback (PermissionError)
-catalog novelty | root | unreadable | exit 1
-catalog provenance | --root | unreadable | python <3.14: exit 5 with a traceback (PermissionError)
 catalog show | --intents | empty | exit 0
 eval leak | --lock | missing | exit 3: a lock that is not there is made at first use, so the run is not refused
 eval leak | --lock | dangling-link | exit 3: a lock that is not there is made at first use, so the run is not refused

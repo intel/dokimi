@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 
 from dokimi import cli_flags
-from dokimi.files import InputError
+from dokimi.files import InputError, refuse_unlistable_dir
 
 
 def _rel(skill_dir: Path, root: Path) -> str:
@@ -114,6 +114,7 @@ def cmd_catalog_provenance(args: argparse.Namespace) -> None:
     root = Path(args.root)
     if not root.is_dir():
         raise InputError(f"--root is not a directory: {root}")
+    refuse_unlistable_dir(root, "--root")  # before Python 3.14, is_file() under it raises PermissionError (#2020)
     if not args.upstream and not args.upstream_manifest:
         raise InputError("catalog provenance needs --upstream CHECKOUT (a git checkout) or "
                          "--upstream-manifest FILE: dokimi ships no upstream list")

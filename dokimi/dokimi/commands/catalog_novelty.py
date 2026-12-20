@@ -40,7 +40,7 @@ from dokimi.cli_types import unit_interval
 from dokimi.commands._output import check_artifact_output, check_output_dir
 from dokimi.commands.novelty_run import stops_at_cap
 from dokimi.novelty.sweep import bundle_instances, read_rows, resumable, summarize, summary_lines
-from dokimi.files import InputError
+from dokimi.files import InputError, refuse_unlistable_dir
 
 if TYPE_CHECKING:
     from dokimi.novelty.client import SpendCap
@@ -453,6 +453,7 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
         return
     if not root.is_dir():
         raise InputError(f"ROOT is not a directory: {root}")
+    refuse_unlistable_dir(root, "ROOT")  # a root that cannot be listed is a bad invocation, not an error row of the sweep (#2020)
     _refuse_unsafe_run(args, jsonl, out_dir)
     placebo_text = placebo_text_for_arms_or_exit(args.placebo_text, arms_from_spec(args.arms))
     cache_dir = usable_cache_dir(args.cache_dir)
