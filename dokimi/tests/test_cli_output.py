@@ -675,6 +675,7 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("eval", "tasks", "interview"), ("eval", "tasks", "propose"),
     ("release", "check"),
     ("memory", "budget"), ("memory", "ground"), ("memory", "probe"), ("memory", "usage"),
+    ("memory", "event"),
     ("eval", "inspect"), ("memory", "lint"), ("memory", "brief"), ("memory", "diff"),
     ("memory", "ingest"), ("memory", "dream"), ("memory", "recall"), ("memory", "apply"), ("memory", "rollback"),
     ("repo", "budget"), ("repo", "compare"), ("repo", "fetch"),
@@ -683,6 +684,7 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("scan", "choice"), ("scan", "replay"), ("scan", "review"),
     ("scorecard", "build"),
     ("recheck",), ("scorecard", "findings"), ("scorecard", "export-findings"),
+    ("skill", "capture-help"), ("skill", "drift"),
     ("skill", "create"),  # The agent asks data.question and records the answer in the brief.
     ("skill", "pilot"),  # Execution needs owner approval. Inspect the budget or the paired results.
     ("skill", "init"),  # The next step is an owner interview using data.agent_prompt.
