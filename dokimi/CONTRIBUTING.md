@@ -260,7 +260,12 @@ survivor that cannot change behaviour takes `# mutation-ok[<operator>]: <reason>
 its line or alone on the line above, naming the survivor's operator (several: `[a, b]`); only
 that operator's mutants on the line are then listed as waived with the reason. A `mutation-ok`
 with no operator, an unknown one or no reason waives nothing and is listed. The job is warn-only until the repository variable `MUTATION_GATE` is
-`true`; then an unwaived survivor fails it. It ships off, with no date to turn it on: replayed on
+set: `scoped` fails it on an unwaived survivor under a path of `scripts/mutation_gate_paths.txt` (the modules that decide a number, a verdict or an exit code;
+a change to that list is reviewed) and reports one elsewhere as a warning; `true` fails it on an unwaived survivor anywhere; any other value is warned
+about in the job's log and gates nothing. A person sets the variable, after the team agrees to the trial of four weeks (X069 in the research register).
+When the job fails, the survivors marked `yes` in the Gated column of its summary (or the `::error` lines) are the cause: add an assertion that kills the mutant, or,
+when the change cannot alter behaviour, a `# mutation-ok[<operator>]: <reason>` with the survivor's operator and a reason, not a bare `mutation-ok`, which waives nothing.
+An `inconclusive` survivor fails nothing. It ships off: replayed on
 ten merged PRs, 7 leave a survivor, most of them a clause of a condition no test needs.
 
 **Mutation pilot.** mutmut (pinned in `requirements-mutation.txt`, locked apart from the tools lock) mutates the
