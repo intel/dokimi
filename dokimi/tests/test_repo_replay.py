@@ -26,6 +26,7 @@ from dokimi.repos.replay.merged import Skip, need_utf8_paths
 from dokimi.repos.replay.threads import gold_problem
 from dokimi.repos.workspace import export_eval_dir, load_tasks, prepare_workspace, source_git_dir
 from repo_eval_fixture import FakeRunner, cli_parser, git, make_repo, write
+from tests.cli_refusal import refusal
 
 LONG = [f"v{i}" for i in range(1, 41)]
 NOT_IN_SOURCE = "ab" * 20
@@ -598,15 +599,16 @@ def test_an_unusable_threads_file_exits_with_the_reason(hist, tmp_path, capsys, 
     args = cli_parser().parse_args(["eval", "tasks", "generate", str(hist["root"]), "--from", "replay",
                                       "--threads", str(path),
                                       "--out", str(tmp_path / "tasks")])
-    with pytest.raises(SystemExit) as exc:
+    with refusal() as outcome:
         args.func(args)
-    assert exc.value.code == code and message in capsys.readouterr().err
+    assert outcome.code == code and message in outcome.err
     assert not (tmp_path / "tasks").exists()
 
 
 def test_a_threads_file_nested_past_the_parsers_limit_exits_2(hist, tmp_path, capsys, monkeypatch):
     """How deep ``json.loads`` goes depends on the interpreter (on 3.14, on the C stack), so the
     RecursionError is raised here rather than by a deep document."""
+    # Test-narrowed: replaces ..._exits_1_with_the_reason and ..._exits_1; an unreadable file is exit 2 now (#2018).
     def too_deep(*_args, **_kwargs):
         raise RecursionError("maximum recursion depth exceeded while decoding a JSON array")
 
@@ -616,9 +618,9 @@ def test_a_threads_file_nested_past_the_parsers_limit_exits_2(hist, tmp_path, ca
     args = cli_parser().parse_args(["eval", "tasks", "generate", str(hist["root"]), "--from", "replay",
                                       "--threads", str(path),
                                       "--out", str(tmp_path / "tasks")])
-    with pytest.raises(SystemExit) as exc:
+    with refusal() as outcome:
         args.func(args)
-    assert exc.value.code == 2 and "cannot read the threads file" in capsys.readouterr().err
+    assert outcome.code == 2 and "cannot read the threads file" in outcome.err
     assert not (tmp_path / "tasks").exists()
 
 

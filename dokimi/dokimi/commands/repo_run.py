@@ -22,7 +22,7 @@ from dokimi.atomic_write import write_text_atomic
 from dokimi import cli_flags
 from dokimi.cli_types import docker_cpus, positive_usd
 from dokimi import docker_cmd
-from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INFRA, EXIT_USAGE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_INFRA
 from dokimi.repos.container import DEFAULT_NAME_PREFIX, NAME_PREFIX_RE
 from dokimi.repos.harness_profile import DELEGATION_MODES
 from dokimi.repos.source import SourceArgumentError, tree_path
@@ -328,8 +328,7 @@ def _read_pull_requests(path: str, key: str = "reviewThreads", what: str = "thre
     try:
         return read_threads(Path(path), key, what)
     except UnreadableFile as exc:
-        print(f"✗ {exc}", file=sys.stderr)
-        sys.exit(EXIT_USAGE)
+        raise InputError(str(exc)) from exc
 
 
 def cmd_repo_tasks_replay(args: argparse.Namespace) -> None:

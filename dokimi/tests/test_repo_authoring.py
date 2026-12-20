@@ -26,6 +26,7 @@ from dokimi.repos.replay import History, authoring_prompt
 from dokimi.repos.replay.authoring import family, is_test_file, is_test_path
 from dokimi.repos.workspace import Task
 from repo_eval_fixture import FakeRunner, cli_parser, git, write
+from tests.cli_refusal import refusal
 
 TEST_CMD = "python3 -m pytest -q -p no:cacheprovider --junitxml={out} {tests}"
 MANIFEST = {
@@ -465,10 +466,10 @@ def test_an_unusable_pr_file_exits_with_the_reason(toy, tmp_path, capsys, raw, m
         path.write_text(raw, encoding="utf-8")
     args = cli_parser().parse_args(["eval", "tasks", "generate", str(toy["root"]), "--from", "prs",
                                       "--prs", str(path), "--out", str(tmp_path / "tasks")])
-    with pytest.raises(SystemExit) as exc:
+    # Test-narrowed: replaces test_an_unusable_pr_file_exits_1_with_the_reason; an unreadable file is exit 2 now (#2018).
+    with refusal() as outcome:
         args.func(args)
-    err = capsys.readouterr().err
-    assert exc.value.code == code and err.startswith("✗ ") and message in err
+    assert outcome.code == code and outcome.err.startswith("Error: " if code == 2 else "✗ ") and message in outcome.err
 
 
 def test_no_task_from_any_pr_exits_1(toy, tmp_path, capsys):
