@@ -379,6 +379,22 @@ def test_the_agent_path_records_a_slow_pattern_as_inconclusive(
     assert row["reason"] == f"success pattern {NESTED!r} did not finish matching in 0.25 s"
 
 
+@pytest.mark.parametrize(("extra", "reason"), [
+    ({"expect_warning": "Retired module"}, "golden_path.expect_warning is not checked by eval install"),
+    ({"kind": "cpp"}, "golden_path.kind 'cpp' is not run by eval install"),
+])
+def test_the_agent_path_does_not_pass_a_golden_it_cannot_evaluate(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: dict[str, str], reason: str) -> None:
+    """Template: expect_warning and kind. The agent-run golden check gives INCONCLUSIVE, as the profile run does, and runs nothing."""
+    monkeypatch.setattr(install, "host_os", lambda: "linux")
+    golden = {"run": "print('hello 3')", "success": r"hello \d+", **extra}
+    manifest = {"profiles": [{"os": "linux", "channel": "pypi", "golden_path": golden}]}
+    runner = golden_runner("hello 3\n")
+    row = install_agents._golden(manifest, "pypi", tmp_path, Path("python"), runner)
+    assert row == {"status": "INCONCLUSIVE", "reason": reason}
+    assert not runner.calls
+
+
 def test_a_pattern_is_validated_by_the_module_that_matches_it(tmp_path: Path) -> None:
     """Validator: ``bad regex`` for a ``success`` that does not compile. ``\\p{L}`` is one ``regex`` takes and ``re`` rejects."""
     text = single("    install: [x]\n    run: print(1)\n    success: '\\p{L}+ \\d'\n    expect_warning: ''\n")

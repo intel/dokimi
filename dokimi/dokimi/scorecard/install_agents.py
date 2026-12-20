@@ -32,6 +32,7 @@ from dokimi.repos.transcript import Transcript
 
 from . import install
 from .install_command_args import MAMBA_ROOT_OPTIONS, command_arguments
+from .install_golden import unsupported
 
 _SECRET_NAME = re.compile(r"TOKEN|PASSWORD|PASSWD|AUTH|SECRET|KEY|PROXY", re.IGNORECASE)
 _CAPTURE_LIMIT = 16 * 1024 * 1024
@@ -197,6 +198,8 @@ def _golden(manifest: dict[str, Any], channel: str | None, workspace: Path, pyth
                    and path.get("run") and path.get("success")), None)
     if not golden:
         return {"status": "INCONCLUSIVE", "reason": f"no golden_path for {channel or 'unknown channel'} on {os_name}"}
+    if not_run := unsupported(golden):
+        return {"status": "INCONCLUSIVE", "reason": not_run}
     if python is None:
         return {"status": "INCONCLUSIVE", "reason": "could not identify the Python environment used for the install"}
     return install.golden_check(python, golden, workspace, runner=runner)
