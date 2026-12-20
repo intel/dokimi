@@ -3,4 +3,4 @@ SPDX-License-Identifier: Apache-2.0 -->
 
 ### Added
 
-- An installable Hermes skill for estimating and proposing Dokimi Dream edits on frozen profile or wiki memory.
+- **Hermes Dream skill.** Estimate and propose Dokimi Dream edits on frozen profile or wiki memory.
