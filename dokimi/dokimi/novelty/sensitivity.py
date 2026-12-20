@@ -6,7 +6,7 @@
 For each sentence of the description, the sentence is removed from the card the selector sees
 and the routing questions are asked again: the model picks from the same field, with the gold
 card either whole (the baseline) or one sentence short. The change in the selection rate, with
-a paired bootstrap interval over the queries, is that sentence's sensitivity.
+a Student-t interval of the per-query deltas, is that sentence's sensitivity.
 
 This is the cheap proxy. It reuses the model-choice arm of :mod:`dokimi.novelty.routing`, so it
 inherits that arm's caveat: it measures a model's choice from cards, not a harness. The
@@ -17,21 +17,23 @@ run has checked it.
 
 from __future__ import annotations
 
-import random
 import re
 from dataclasses import dataclass
 from statistics import fmean
 
-from dokimi.eval.stats import percentile_bounds
+from dokimi.eval import stats
+from dokimi.eval.stats import mean_ci
 from dokimi.novelty.noise import partial_record
 from dokimi.novelty.routing import Candidate, model_routing
 
-#: Bootstrap resamples and the interval's level. Fixed, so a result can be re-read.
+#: The interval's level, and the bootstrap resamples of its fallback without SciPy. Fixed, so a result can be re-read.
 RESAMPLES = 2000
 CONFIDENCE = 0.95
-#: Fewer shared queries than this and the interval is not read as significant: with one or two
-#: queries every resample repeats the same pairs, so the interval collapses onto the point delta.
+#: Fewer shared queries than this and the interval is not read as significant: a few queries
+#: that move alike give a narrow interval that the queries cannot back.
 MIN_QUERIES_SIGNIFICANT = 5
+#: A zero-width interval means every query moved alike, which is a sign test: it rejects at 5% from 6 queries (p = 2/2**6), not at 5 (p = 2/2**5 = 0.0625).
+MIN_QUERIES_ZERO_WIDTH = 6
 SEED = 0
 
 _SENTENCE_END = re.compile(r"""(?P<punctuation>[.!?])["'’”]*(?P<space> )(?=\S)""")
@@ -109,28 +111,38 @@ def _query_rates(rows: list[dict]) -> dict[str, float]:
     return {query: hits / attempts for query, (hits, attempts) in tally.items()}
 
 
-def paired_delta(baseline_rows: list[dict], ablated_rows: list[dict], *, seed: int = SEED,
-                 resamples: int = RESAMPLES) -> dict:
+def paired_delta(baseline_rows: list[dict], ablated_rows: list[dict], *, seed: int = SEED) -> dict:
     """The change in selection rate from baseline to ablated, over the queries both arms attempted.
 
     Each shared query has equal weight in both arms regardless of how many repeats returned.
-    The interval resamples paired query deltas and takes percentiles at :data:`CONFIDENCE`.
+    The interval is the Student-t interval at :data:`CONFIDENCE` of the per-query deltas
+    (:func:`dokimi.eval.stats.mean_ci`), clipped to [-1, 1]; without SciPy it is a percentile
+    bootstrap of :data:`RESAMPLES` resamples from ``seed``. Queries that all move by the same
+    amount give a zero-width interval at that amount. ``significant`` is that the interval
+    excludes 0 before its ends are rounded to four places, on :data:`MIN_QUERIES_SIGNIFICANT` or more queries, or on
+    :data:`MIN_QUERIES_ZERO_WIDTH` or more when the per-query deltas are all the same.
     ``queries_worse`` and ``queries_better`` count the queries whose own hit rate fell or rose.
     """
+    return _paired(baseline_rows, ablated_rows, seed)[0]
+
+
+def _paired(baseline_rows: list[dict], ablated_rows: list[dict], seed: int) -> tuple[dict, str | None]:
+    """:func:`paired_delta` and the ``method`` :func:`mean_ci` reports for its interval (None with no shared query)."""
     base, arm = _query_rates(baseline_rows), _query_rates(ablated_rows)
     shared = sorted(base.keys() & arm.keys())
     attempted = {row["query"] for rows in (baseline_rows, ablated_rows) for row in rows}
     dropped = len(attempted) - len(shared)
     if not shared:
-        return {"n_queries": 0, "n_queries_dropped": dropped, "baseline_rate": None,
-                "ablated_rate": None, "delta": None, "ci_low": None, "ci_high": None,
-                "significant": False, "queries_worse": 0, "queries_better": 0}
+        return ({"n_queries": 0, "n_queries_dropped": dropped, "baseline_rate": None,
+                 "ablated_rate": None, "delta": None, "ci_low": None, "ci_high": None,
+                 "significant": False, "queries_worse": 0, "queries_better": 0}, None)
     per_query = [arm[q] - base[q] for q in shared]
-    rng = random.Random(seed)
-    draws = sorted(fmean(per_query[rng.randrange(len(per_query))] for _ in per_query)
-                   for _ in range(resamples))
-    low, high = percentile_bounds(draws, CONFIDENCE)
-    return {
+    ci = mean_ci(per_query, confidence=CONFIDENCE, seed=seed, ndigits=None, bounds=(-1.0, 1.0), n_resamples=RESAMPLES)
+    low, high = ci["lo"], ci["hi"]  # unrounded: the verdict reads these, the saved ends are rounded for display
+    constant = max(per_query) - min(per_query) <= 1e-9  # mutation-ok[shift-boundary]: a spread of exactly 1e-9 needs rates no hits/attempts ratio gives
+    # mutation-ok[drop-clause]: mean_ci calls a sample degenerate at the same 1e-9 spread, so the second clause only guards a rounding edge of that rule
+    floor = MIN_QUERIES_ZERO_WIDTH if constant or ci.get("method") == "degenerate" else MIN_QUERIES_SIGNIFICANT
+    paired = {
         "n_queries": len(shared),
         "n_queries_dropped": dropped,
         "baseline_rate": round(fmean(base[q] for q in shared), 4),
@@ -138,10 +150,22 @@ def paired_delta(baseline_rows: list[dict], ablated_rows: list[dict], *, seed: i
         "delta": round(fmean(per_query), 4),
         "ci_low": round(low, 4),
         "ci_high": round(high, 4),
-        "significant": len(shared) >= MIN_QUERIES_SIGNIFICANT and (low > 0 or high < 0),
+        "significant": len(shared) >= floor and (low > 0 or high < 0),
         "queries_worse": sum(d < 0 for d in per_query),
         "queries_better": sum(d > 0 for d in per_query),
     }
+    return paired, ci.get("method")
+
+
+def _interval_method(used: set[str | None]) -> str:
+    """The interval the sentences got, from the ``method`` of their :func:`mean_ci` calls.
+
+    A bootstrap among them names the bootstrap; with none computed yet, SciPy's presence decides.
+    """
+    undecided = not used - {None, "degenerate"}
+    if "percentile_bootstrap" in used or (undecided and not stats.HAS_SCIPY):
+        return f"percentile bootstrap over queries, {RESAMPLES} resamples, clipped to [-1, 1]"
+    return "Student-t interval of the per-query deltas, clipped to [-1, 1]"
 
 
 def run_sensitivity(gold: Candidate, competitors: list[Candidate], queries: list[str], *,
@@ -170,7 +194,7 @@ def run_sensitivity(gold: Candidate, competitors: list[Candidate], queries: list
         "baseline": {k: base[k] for k in ("selection_rate", "selection_rate_among_answered",
                                           "n_calls", "n_abstained", "n_failed")},
         "baseline_card": plan[0][1][0].card,
-        "ci": {"level": CONFIDENCE, "method": f"paired percentile bootstrap over queries, {RESAMPLES} resamples"},
+        "ci": {"level": CONFIDENCE, "method": _interval_method(set())},
         "sentences": [],
         "largest": [],
         "note": (
@@ -184,11 +208,14 @@ def run_sensitivity(gold: Candidate, competitors: list[Candidate], queries: list
         return _stopped(result, base, done_calls, planned)
     if base["selection_rate"] is None:
         return result
+    methods: set[str | None] = set()
     for (_label, field), ablation in zip(plan[1:], ablations(gold.description), strict=True):
         arm = model_routing(field, queries, client=client, gold=0, seed=seed, repeats=repeats)
         done_calls += arm["n_calls"]
         if arm["n_calls"] == calls_per_arm:
-            paired = paired_delta(base["per_query"], arm["per_query"], seed=seed)
+            paired, method = _paired(base["per_query"], arm["per_query"], seed)
+            methods.add(method)
+            result["ci"]["method"] = _interval_method(methods)
             result["sentences"].append({
                 "index": ablation.index,
                 "sentence": ablation.sentence,

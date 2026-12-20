@@ -579,7 +579,7 @@ jobs:
           version: '11.3.1'
 
   # Mutates only the package lines a PR changes and runs the tests covering each (scripts/mutate_changed.py).
-  # Survivors go to the step summary, annotations and a sticky PR comment (cli-interface-comment.yml); MUTATION_GATE=true fails on one.
+  # Survivors go to the step summary, annotations and a sticky PR comment (cli-interface-comment.yml); MUTATION_GATE=scoped fails on one under scripts/mutation_gate_paths.txt, true on one anywhere.
   mutation-diff:
     name: Mutation of changed lines
     if: github.event_name == 'pull_request'
@@ -598,8 +598,8 @@ jobs:
           cache-dependency-path: dokimi/requirements.lock.txt
       - name: Install deps
         run: pip install --no-deps --require-hashes -r requirements.lock.txt
-      # No new mutant after 900 s (80 mutants took at most 810 s on ten merged PRs); MUTATION_GATE=true fails on an unwaived
-      # survivor and ships unset, warn and comment only, as 7 of those ten PRs leave one (vchamarthi/dokimi#89).
+      # No new mutant after 900 s (80 mutants took at most 810 s on ten merged PRs); MUTATION_GATE=scoped or true fails on an unwaived
+      # survivor (see above) and ships unset, warn and comment only, as 7 of those ten PRs leave one (vchamarthi/dokimi#89).
       - name: Mutate changed lines
         timeout-minutes: 22
         env:
@@ -607,7 +607,12 @@ jobs:
           MUTATION_GATE: ${{ vars.MUTATION_GATE }}
         run: |
           gate=()
-          if [ "$MUTATION_GATE" = true ]; then gate=(--fail-on-survivor); fi
+          case "$MUTATION_GATE" in
+            scoped) gate=(--gate-paths scripts/mutation_gate_paths.txt) ;;
+            true) gate=(--fail-on-survivor) ;;
+            "") ;;
+            *) printf '::warning::MUTATION_GATE is "%s", not scoped or true: the job warns only\n' "$MUTATION_GATE" ;;
+          esac
           python scripts/mutate_changed.py --base "origin/$BASE_REF" --max-mutants 80 --budget 900 \
             --mutant-timeout 120 --json mutation-diff.json --markdown mutation-diff.md \
             --comment-json mutation-diff-comment.json "${gate[@]}"
