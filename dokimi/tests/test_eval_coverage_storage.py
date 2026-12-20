@@ -10,6 +10,7 @@ import pytest
 
 from dokimi import cli, llm
 from dokimi.eval_coverage_map import default_map_path, read_map
+from dokimi.metrics.usage import UsageRecord
 from tests.cli_refusal import refusal
 
 ROW = {"id": "save", "prompt": "save a dpnp array", "expected_output": "uses asnumpy"}
@@ -73,6 +74,19 @@ def test_coverage_report_cannot_alias_the_map_by_hard_link(tmp_path, capsys):
     assert sidecar.read_bytes() == before
 
 
+def test_unwritable_map_path_is_rejected_before_model_calls(tmp_path, monkeypatch, capsys):
+    graph = _graph(tmp_path)
+    skill = _skill(tmp_path, [ROW])
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "coverage", str(skill), "--graph", str(graph),
+                                    "--map", str(graph / "map.json")])
+    mapper = llm.FakeAdapter()
+    with llm.use_adapter(mapper), pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2
+    assert "--map" in capsys.readouterr().err
+    assert mapper.requests == []
+
+
 @pytest.mark.parametrize("layout,grader", [
     ("harbor", "check.py"),
     ("harbor", "tests/helpers/assertions.py"),
@@ -103,3 +117,54 @@ def test_task_verifier_changes_invalidate_mapping_and_are_described(tmp_path, ca
     assert len(mapper.requests) == 2
     assert grader in mapper.prompts[1] and "# needs changed" in mapper.prompts[1]
     assert read_map(default_map_path(graph))[("task", "example")]["nodes"] == ["n2"]
+
+
+def test_coverage_map_publish_failure_preserves_paid_work_and_spend(tmp_path, monkeypatch, capsys):
+    from dokimi import eval_coverage_map
+
+    graph, skill = _graph(tmp_path), _skill(tmp_path, [ROW])
+    output = default_map_path(graph)
+    recovery = tmp_path / "recovery"
+    recovery.mkdir()
+    write_map = eval_coverage_map.write_map
+
+    def fail_first(path, *args):
+        if path == output:
+            raise OSError("disk went offline")
+        return write_map(path, *args)
+
+    monkeypatch.setattr(eval_coverage_map, "write_map", fail_first)
+    monkeypatch.setattr("tempfile.mkdtemp", lambda **kwargs: str(recovery))
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "coverage", str(skill), "--graph", str(graph), "--json"])
+    mapper = llm.FakeAdapter('{"nodes": ["n1"]}', usage=UsageRecord(cost_usd=0.012))
+    with llm.use_adapter(mapper), pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2
+    result = json.loads(capsys.readouterr().out)
+    assert result["cost"]["calls"] == len(mapper.requests) == 1
+    assert result["cost"]["spent_usd"] == 0.012
+    assert str(recovery) in result["error"]["message"]
+    assert read_map(recovery / output.name)[("evals.json", "save")]["nodes"] == ["n1"]
+
+
+def test_coverage_report_publish_failure_keeps_call_accounting(tmp_path, monkeypatch, capsys):
+    from dokimi import artifacts
+
+    graph, skill = _graph(tmp_path), _skill(tmp_path, [ROW])
+    write = artifacts.save_artifact
+
+    def fail_report(kind, *args):
+        if kind == "eval_coverage":
+            raise OSError("disk went offline")
+        return write(kind, *args)
+
+    monkeypatch.setattr(artifacts, "save_artifact", fail_report)
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "coverage", str(skill), "--graph", str(graph), "--json",
+                                    "--out", str(tmp_path / "report.json")])
+    mapper = llm.FakeAdapter('{"nodes": ["n1"]}', usage=UsageRecord(cost_usd=0.012))
+    with llm.use_adapter(mapper), pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 2
+    document = json.loads(capsys.readouterr().out)
+    assert document["cost"]["calls"] == len(mapper.requests) == 1
+    assert document["cost"]["spent_usd"] == 0.012

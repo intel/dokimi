@@ -7,7 +7,14 @@ from __future__ import annotations
 
 import argparse
 import sys
+import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from dokimi.eval_coverage import EvalRow
+    from dokimi.eval_coverage_map import Built
+    from dokimi.novelty.client import LLMClient
 
 from dokimi import cli_flags
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
@@ -143,11 +150,11 @@ def _inputs(args: argparse.Namespace):
     if not present:
         raise InputError(f"{root} does not exist")
     graph_path = Path(args.graph)
-    map_path = Path(args.map) if args.map else default_map_path(graph_path)
     try:
         graph = load_graph(graph_path)
         rows = read_eval_rows(root)
-    except (OSError, ValueError) as exc:
+        map_path = Path(args.map) if args.map else default_map_path(graph_path)
+    except (OSError, RuntimeError, ValueError) as exc:
         raise InputError(str(exc)) from exc
     if not rows:
         raise InputError(f"no evals.json rows or tasks under {root}")
@@ -158,8 +165,9 @@ def _inputs(args: argparse.Namespace):
     return root, graph, graph_path, rows, map_path
 
 
-def _check_outputs(args: argparse.Namespace, root: Path, rows, map_path: Path, graph_path: Path) -> None:
+def _check_outputs(args: argparse.Namespace, root: Path, rows: list[EvalRow], map_path: Path, graph_path: Path) -> None:
     """Validate both destinations before the mapper can incur any cost."""
+    from dokimi.commands._output import check_artifact_output
     from dokimi.eval_coverage import input_files
 
     inputs = {graph_path.resolve(), *input_files(root, rows)}
@@ -176,11 +184,51 @@ def _check_outputs(args: argparse.Namespace, root: Path, rows, map_path: Path, g
     if args.out:
         rejected_map = map_path.with_name(map_path.name + ".rejected").resolve()
         _refuse_over(args.out, "--out", inputs | {map_path.resolve(), rejected_map})
+    check_artifact_output(str(map_path), label="--map", keep_parents=False)
+    if args.out:
+        check_artifact_output(args.out, label="--out", keep_parents=False)
+
+
+def _emit_write_error(args: argparse.Namespace, client: LLMClient, exc: Exception, code: str) -> None:
+    if args.json:
+        from dokimi import cli_output
+        from dokimi.novelty.cost import cost_block
+
+        args_doc = cli_output.error_document(
+            "eval coverage", code, str(exc), run_id=cli_output.current_run_id(), reason=str(exc),
+            cost=cost_block(client, args.max_usd),
+        )
+        if code == "input":
+            args_doc["next"] = cli_output.input_help_steps(cli_output.input_help_argv(args))
+        cli_output.emit(args_doc)
+
+
+def _publish_map(path: Path, built: Built, args: argparse.Namespace, client: LLMClient) -> None:
+    from dokimi.artifacts import ArtifactValidationError
+    from dokimi.eval_coverage_map import write_map
+
+    entries = built.entries + built.kept
+    try:
+        write_map(path, entries, built.pending)
+    except OSError as exc:
+        try:
+            recovery = Path(tempfile.mkdtemp(prefix="dokimi-coverage-")) / path.name
+            write_map(recovery, entries, built.pending)
+        except (OSError, ArtifactValidationError) as fallback:
+            diagnostic = f"could not save a recovery map: {fallback}"
+        else:
+            diagnostic = f"map saved to {recovery}; pass it to --map to resume"
+        error = InputError(f"cannot write --map {path}: {exc.strerror or exc}. {diagnostic}")
+        _emit_write_error(args, client, error, "input")
+        raise error from exc
+    except ArtifactValidationError as exc:
+        _emit_write_error(args, client, exc, "infra")
+        raise
 
 
 def _map(args: argparse.Namespace, graph, rows, map_path: Path):
     """Map the rows that need it (one model call each) and write the map; returns the built run and the client."""
-    from dokimi.eval_coverage_map import build, read_map, read_pending, write_map
+    from dokimi.eval_coverage_map import build, read_map, read_pending
     from dokimi.llm import PROVIDER_ALIASES
     from dokimi.novelty.client import LLMClient
     from dokimi.novelty.cost import spend_cap
@@ -196,7 +244,7 @@ def _map(args: argparse.Namespace, graph, rows, map_path: Path):
                        output_limit_configurable=False)
     built = build(graph, rows, previous, client=client, model=f"{provider}/{model}", draws=args.draws,
                   corrections=corrections, pending=pending)
-    write_map(map_path, built.entries + built.kept, built.pending)  # paid for: kept before the run reports how it ended
+    _publish_map(map_path, built, args, client)
     spend = client.spend()
     if spend.calls:
         print(f"Mapped {built.mapper['mapped']} eval(s) with {spend.calls} model call(s), "
@@ -226,14 +274,18 @@ def _measure(args: argparse.Namespace):
     return report, client, built.failed
 
 
-def _write(report: dict, out: str) -> dict:
-    from dokimi.artifacts import save_artifact
+def _write(report: dict, args: argparse.Namespace, client: LLMClient) -> dict:
+    from dokimi.artifacts import ArtifactValidationError, save_artifact
 
     try:
-        return save_artifact("eval_coverage", report, Path(out))
+        return save_artifact("eval_coverage", report, Path(args.out))
     except OSError as exc:
-        print(f"Error: cannot write {out}: {exc.strerror or exc}", file=sys.stderr)
-        sys.exit(EXIT_USAGE)
+        error = InputError(f"cannot write {args.out}: {exc.strerror or exc}")
+        _emit_write_error(args, client, error, "input")
+        raise error from exc
+    except ArtifactValidationError as exc:
+        _emit_write_error(args, client, exc, "infra")
+        raise
 
 
 _LIMIT_CODES = {"call_cap": "max_calls", "spend_cap": "max_usd"}  # the stops a named cap made
@@ -258,7 +310,7 @@ def cmd_eval_coverage(args: argparse.Namespace) -> None:
 
     report, client, failed = _measure(args)
     if args.out:
-        report = _write(report, args.out)
+        report = _write(report, args, client)
     if not args.json:
         print(render_markdown(report))
     stopped, unmapped = report["mapper"]["stopped"], report["mapper"]["unmapped"]
