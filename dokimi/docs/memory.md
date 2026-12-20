@@ -384,3 +384,5 @@ baseline when you want growth to be measured from a new point. Keep apply and
 rollback as review steps in that workflow. Dokimi exits 1 for a rejected
 proposal or a conflicting snapshot, 2 for invalid input or a filesystem error, and 3 when the Dream
 price estimate exceeds the configured cap or is unavailable.
+
+For an on-demand Dream from Hermes, copy the [Dokimi Hermes Dream skill](https://github.com/intel/dokimi/tree/main/dokimi/data/skills/dokimi-hermes-dream) into the active profile’s `skills/` directory. Keep its `scripts/` subdirectory. The helper uses the installed Dokimi CLI to price and check a proposal on frozen copies of profile memory or the dreaming provider’s Markdown wiki.
