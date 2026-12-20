@@ -2,35 +2,58 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise the installed skill's helper with the real offline Dokimi CLI."""
 
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 import os
 import shutil
-import subprocess
+import runpy
 import sys
 from pathlib import Path
 
 import pytest
+
+from dokimi.cli import main as dokimi_cli
 
 PROJECT = Path(__file__).resolve().parents[1]
 BUNDLE = PROJECT / "data" / "skills" / "dokimi-hermes-dream"
 
 
 @pytest.fixture
-def helper(tmp_path):
+def helper(tmp_path, monkeypatch, capsys):
     installed = tmp_path / "profile" / "skills" / BUNDLE.name
     shutil.copytree(BUNDLE, installed)
     script = installed / "scripts" / "dream.py"
+    entry = runpy.run_path(str(script))["main"]
+
+    def invoke_cli(*args):
+        monkeypatch.setattr(sys, "argv", ["dokimi", "memory", *map(str, args), "--json"])
+        output = StringIO()
+        try:
+            with redirect_stdout(output):
+                dokimi_cli()
+        except SystemExit:
+            print(output.getvalue())
+            raise
+        return json.loads(output.getvalue())
+
+    # Exercise both parsers in-process; a loaded CLI can serve every step.
+    monkeypatch.setitem(entry.__globals__, "cli", invoke_cli)
 
     def run(*args, ok=True):
-        result = subprocess.run(
-            [sys.executable, script, *args], capture_output=True, text=True,
-            env={**os.environ, "DOKIMI_CLI": str(PROJECT / "cli.py")},
-        )
-        if ok:
-            assert result.returncode == 0, result.stderr + result.stdout
-            return json.loads(result.stdout)
-        assert result.returncode != 0
-        return result.stderr + result.stdout
+        monkeypatch.setattr(sys, "argv", [str(script), *map(str, args)])
+        mask = os.umask(0o077)
+        try:
+            if ok:
+                entry()
+                return json.loads(capsys.readouterr().out)
+            with pytest.raises(SystemExit) as exc:
+                entry()
+            assert exc.value.code
+            captured = capsys.readouterr()
+            return captured.err + captured.out
+        finally:
+            os.umask(mask)
 
     return run
 
