@@ -25,8 +25,8 @@ from ..worktree_head import head_of
 from .adapters import ADAPTERS, detect
 from .config import apply_config, load_config
 from .core import Claim, Scan
-from .typecheck import Check, check_fences
 from .fragments import fragment_dirs, is_fragment
+from .typecheck import Check, check_fences
 
 __all__ = ["ADAPTERS", "Check", "Claim", "Scan", "guidance_files", "scan_repo"]
 
@@ -128,6 +128,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     """
     head, dirty = head_of(tree)  # read before the scan, §8
     files = guidance_files(tree, manifest, also)
+    fragments = fragment_dirs(tree)
     if manifest_files is None:
         manifest_files = (manifest.path, *_link_target(tree, manifest.path))
     scan = Scan(tree, frozenset(manifest.build_systems), repo_url=manifest.source_url, guidance=tuple(files),
@@ -184,7 +185,6 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     # any other path the tree could not look at stays a warning, so the report does not hide it (#959 review of #1028)
     warnings += [w for w in getattr(tree, "skipped", ()) if w not in warnings]
     sha = getattr(tree, "sha", None)
-    fragments = fragment_dirs(tree)
     return {
         "repo": {"id": manifest.id, "tree": tree.label, "sha": sha, "head": head, "dirty": dirty,
                  "manifest": manifest.path},
