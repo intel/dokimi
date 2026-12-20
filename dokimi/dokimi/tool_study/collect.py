@@ -19,6 +19,7 @@ from .compare import checked
 
 _FORMATS = {"claude-code": "claude-stream-json", "codex": "codex-json", "codex-review": "codex-json",
             "copilot": "copilot-json", "copilot-review": "copilot-json"}
+_EVENT_IDENTIFIERS = {"command": "text", "tool": "name"}
 
 
 def text_input(path: Path) -> str:
@@ -38,14 +39,18 @@ def _events(path: Path) -> list[dict]:
             raise InputError(f"{path}:{i}: invalid event JSON") from exc
         if not isinstance(event, dict) or not isinstance(event.get("kind"), str):
             raise InputError(f"{path}:{i}: expected an event object with kind")
+        if field := _EVENT_IDENTIFIERS.get(event["kind"]):
+            value = event.get(field)
+            if not isinstance(value, str) or not value.strip():
+                raise InputError(f"{path}:{i}: {event['kind']} event requires nonempty {field}")
         rows.append(event)
     return rows
 
 
 def _mcp_kind(event: dict, operation: str, harness: str) -> str | None:
-    name = str(event.get("name", ""))
     if event["kind"] != "tool":
         return None
+    name = event["name"]
     if harness == "codex-json" and "." in name:
         return "target" if name == operation[5:].replace("__", ".", 1) else "other"
     if name.startswith("mcp__"):
@@ -59,7 +64,7 @@ def _kind(event: dict, operation: str, harness: str) -> str | None:
     if event["kind"] != "command":
         return None
     try:
-        argv = shlex.split(str(event.get("text", "")))
+        argv = shlex.split(event["text"])
     except ValueError:
         return None
     route = operation.split()

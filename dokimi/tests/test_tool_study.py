@@ -381,6 +381,15 @@ def test_collector_retains_families_status_and_unicode(tmp_path):
     assert mcp["calls"] == [dict(kind=k, ok=None, chars=None) for k in ("target", "other")]
 
 
+@pytest.mark.parametrize(("kind", "field"), [("command", "text"), ("tool", "name")])
+@pytest.mark.parametrize("value", [None, 3, " "])
+def test_collect_rejects_unidentified_events(tmp_path, kind, field, value):
+    event = {"kind": kind, **({field: value} if value is not None else {})}
+    _native(tmp_path, "codex", [event])
+    with pytest.raises(InputError, match=rf"events.jsonl:1:.*{kind}.*{field}"):
+        collect(tmp_path, "raw", "lookup", [0])
+
+
 @pytest.mark.parametrize("harness,extra", [("claude-code", {}), ("copilot", {"rc_from": "success"})])
 def test_collect_does_not_treat_boolean_failure_as_exit_code(tmp_path, harness, extra):
     _native(tmp_path, harness, [dict(kind="command", text="lookup", rc=1, **extra),
