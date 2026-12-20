@@ -465,6 +465,25 @@ def test_a_cmake_executable_with_another_file_name_declares_nothing(tmp_path, ca
     assert _status(tmp_path, capsys, files, "sub/toy_tests", 'generated = "ignore"\n')[:2] == (1, "fail")
 
 
+@pytest.mark.parametrize("setting", [
+    'set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")\n',
+    "set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG bin/debug)\n",
+])
+def test_a_cmake_executable_is_not_declared_when_the_tree_sets_the_runtime_output_directory(tmp_path, capsys, setting):
+    # contract: ".gitignore paragraph": the executable of `add_executable(<name> ...)` is `<name>` and `<name>.exe`, unless the build directory is set
+    top = f"cmake_minimum_required(VERSION 3.20)\n{setting}add_subdirectory(sub)\n"
+    files = {"CMakeLists.txt": top, "sub/CMakeLists.txt": "add_executable(toy_tests main.c)\n", "sub/main.c": ""}
+    assert _status(tmp_path, capsys, files, "sub/toy_tests", 'generated = "ignore"\n')[:2] == (1, "fail")
+    own = {"sub/CMakeLists.txt": setting + "add_executable(toy_tests main.c)\n", "sub/main.c": ""}
+    assert _status(tmp_path / "own", capsys, own, "sub/toy_tests", 'generated = "ignore"\n')[:2] == (1, "fail")
+
+
+def test_a_cmake_executable_is_declared_when_only_a_comment_or_another_variable_names_the_runtime_directory(tmp_path, capsys):
+    cmake = "# set(CMAKE_RUNTIME_OUTPUT_DIRECTORY bin)\nset(CMAKE_LIBRARY_OUTPUT_DIRECTORY lib)\nmessage(CMAKE_RUNTIME_OUTPUT_DIRECTORY)\n" + CMAKE_EXE
+    files = {"CMakeLists.txt": cmake, "tests/main.cpp": ""}
+    assert _status(tmp_path, capsys, files, "./toy_tests", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+
+
 def test_only_the_targets_a_property_renames_are_listed_as_renamed():
     cmake = ("set_property(TARGET a b APPEND PROPERTY SUFFIX .x)\nset_property(TARGET c APPEND_STRING PROPERTY PREFIX p)\n"
              "set_target_properties(d e PROPERTIES OUTPUT_NAME n)\nset_target_properties(f PROPERTIES FOLDER x)\n")

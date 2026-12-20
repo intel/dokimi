@@ -397,6 +397,12 @@ def _renamed(commands: list[tuple[str, list[Token]]]) -> set[str]:
     return renamed
 
 
+def _sets_runtime_directory(text: str) -> bool:
+    """Whether ``text`` calls ``set`` on ``CMAKE_RUNTIME_OUTPUT_DIRECTORY`` or its ``_<CONFIG>`` form, which every later target takes as its output directory."""
+    return "CMAKE_RUNTIME_OUTPUT_DIRECTORY" in text and any(
+        name == "set" and args and args[0][0].startswith("CMAKE_RUNTIME_OUTPUT_DIRECTORY") for name, args in _cmake_commands(text))
+
+
 def _cmake_executable(file: str, args: list[Token], root: str | None) -> list[Output | None]:
     """``add_executable(<name> ...)`` writes ``<name>`` (and ``<name>.exe``) into the build directory (#2113).
 
@@ -409,7 +415,8 @@ def _cmake_executable(file: str, args: list[Token], root: str | None) -> list[Ou
     return [_cmake_output(file, n, line, "add_executable", root, name) for n in (name, f"{name}.exe")]
 
 
-def _cmake(file: str, text: str, root: str | None) -> list[Output]:
+def _cmake(file: str, text: str, root: str | None, runtime_directory: bool = False) -> list[Output]:
+    """The outputs of a CMake file; ``runtime_directory`` (a ``set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ...)`` in the tree) leaves its executables out."""
     found: list[Output | None] = []
     commands = _cmake_commands(text)
     renamed = _renamed(commands)
@@ -421,7 +428,7 @@ def _cmake(file: str, text: str, root: str | None) -> list[Output]:
         elif name == "configure_file" and len(args) >= 2:
             dest = args[1][0] + (posixpath.basename(args[0][0]) if args[1][0].endswith("/") else "")  # a directory: the input's name
             found.append(_cmake_output(file, dest, args[1][1], name, root))
-        elif name == "add_executable" and not (args and args[0][0] in renamed):
+        elif name == "add_executable" and not runtime_directory and not (args and args[0][0] in renamed):
             found += _cmake_executable(file, args, root)
     return [o for o in found if o]
 
@@ -506,10 +513,11 @@ def outputs(scan: Any, build_names: BuildNames) -> tuple[dict[str, Output], dict
         by_name: dict[str, Output] = {}
         by_path: dict[str, Output] = {}
         found: list[Output] = []
+        runtime_directory = any(_sets_runtime_directory(scan.text(f)) for f in build if posixpath.basename(f) not in ("meson.build", "BUILD", "BUILD.bazel"))
         for f in build:
             base = posixpath.basename(f)
             found += _meson(f, scan.text(f)) if base == "meson.build" else _bazel(scan, f, build_names) if base in ("BUILD", "BUILD.bazel") \
-                else _cmake(f, scan.text(f), _source_root(scan.file_set, f))
+                else _cmake(f, scan.text(f), _source_root(scan.file_set, f), runtime_directory)
         for o in found + _pyproject(scan.text("pyproject.toml")):
             by_name.setdefault(o.name, o)
             by_path.setdefault(o.path, o)  # an output with no known path is under "", which no claim has
