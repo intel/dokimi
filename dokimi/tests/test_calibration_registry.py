@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 from tests import calibration_registry as reg
 
@@ -65,6 +66,16 @@ def test_a_weekly_cell_holds_its_claim_or_has_its_baseline_row(entry: reg.Entry,
     value, read = reg.share(entry, cell)
     found = problems(entry, cell, value, read, reg.BASELINE)
     assert not found, "\n".join(found)
+
+
+def test_a_scheduled_run_selects_the_weekly_cells() -> None:
+    """#2046: a weekly cell skips itself without ``-m weekly``, so the weekly and manual runs of ci.yml must pass it."""
+    ci = yaml.safe_load((REPO.parent / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    steps = [s for s in ci["jobs"]["test"]["steps"] if "-m weekly" in s.get("run", "")]
+    assert len(steps) == 1
+    assert "tests/test_calibration_registry.py" in steps[0]["run"]
+    assert "schedule" in steps[0]["if"] and "workflow_dispatch" in steps[0]["if"]
+    assert "pull_request" not in steps[0]["if"]
 
 
 def test_the_baseline_only_shrinks() -> None:
