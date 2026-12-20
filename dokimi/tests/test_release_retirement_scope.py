@@ -10,6 +10,7 @@ import pytest
 from dokimi import cli, process
 from dokimi.artifacts import load_artifact
 from dokimi.files import InputError
+from dokimi.scorecard import release_sources
 from dokimi.scorecard.release import check_items, checks
 
 DPCTL = {"package": "dpctl", "module": "dpctl.tensor", "final_version": "0.21.1", "successor": "dpnp",
@@ -197,6 +198,23 @@ def test_two_retired_modules_of_one_package_are_selected_apart(tmp_path):
     [row] = check_items(_spec(tensor, memory), tmp_path, 2, "dpctl.tensor import warning", runner=_runner(calls))
     assert (row["item"], row["status"]) == ("dpctl.tensor import warning", "PASS")
     assert [argv[-1] for argv in calls if "-W" in argv] == ["dpctl.tensor"]
+
+
+def test_declared_sources_skip_only_readme_and_simple_api_of_a_module_retirement():
+    """docs/start/automation.md:87-88: only a module retirement's `readme` and `simple_api` are not evidence inputs."""
+    module = {**DPCTL, "scope": "module", "simple_api": "simple.json"}
+    package = {**DPCTL, "simple_api": "simple.json"}
+    bare = {"package": "dpctl", "module": "dpctl.tensor", "docs": "bare.html"}
+    spec = {"retirements": [module, package, bare],
+            "listings": [{"scope": "module", "source": "listing.md"}],
+            "pages": [{"scope": "module", "source": "page.md", "markdown": "page-md.md"}]}
+    assert list(release_sources.declared_sources(spec)) == [
+        ("retirements/0/docs", DPCTL["docs"]),
+        ("retirements/1/readme", DPCTL["readme"]), ("retirements/1/docs", DPCTL["docs"]),
+        ("retirements/1/simple_api", "simple.json"),
+        ("retirements/2/docs", "bare.html"),
+        ("listings/0/source", "listing.md"),
+        ("pages/0/source", "page.md"), ("pages/0/markdown", "page-md.md")]
 
 
 def test_module_retirement_takes_the_published_entry(tmp_path):
