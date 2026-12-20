@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -107,6 +108,27 @@ def test_an_existing_empty_out_dir_stays_after_a_failed_docker_image_check(tmp_p
         _call(_check_argv(tmp_path, root, "m.json", out), monkeypatch, _NoDocker())
     capsys.readouterr()
     assert out.is_dir() and not list(out.iterdir())
+
+
+def test_a_check_whose_out_dir_cannot_be_listed_removes_nothing(tmp_path, monkeypatch, capsys):
+    root, _ = make_repo(tmp_path)
+    _write_manifest(root, "m.json", ("source",))
+    out = (tmp_path / "work").resolve()
+    (out / "_eval").mkdir(parents=True)
+    (out / "_eval" / "mine.txt").write_text("mine\n", encoding="utf-8")
+    real_listdir = os.listdir
+
+    def listdir(path="."):
+        if Path(path) == out:  # what `out` held is unknown
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_listdir(path)
+
+    monkeypatch.setattr(os, "listdir", listdir)
+    with pytest.raises(SystemExit) as exc:
+        _call(_check_argv(tmp_path, root, "m.json", out), monkeypatch, _NoDocker())
+    capsys.readouterr()
+    assert exc.value.code == 1
+    assert (out / "_eval" / "mine.txt").read_text(encoding="utf-8") == "mine\n"
 
 
 def test_a_check_of_an_unknown_task_leaves_no_out_dir(tmp_path, monkeypatch, capsys):
