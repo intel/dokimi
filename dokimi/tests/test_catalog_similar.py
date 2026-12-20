@@ -254,3 +254,16 @@ def test_cli_reports_conflicting_output_path_as_bad_input(tmp_path: Path, monkey
     stderr = capsys.readouterr().err
     assert sidecar in stderr and "Traceback" not in stderr
     assert sorted(p.name for p in out.iterdir()) == [sidecar]
+
+
+def test_exact_copy_of_a_near_copy_is_near_to_the_reported_representative():
+    edited = PORT_BODY.replace("call number 3", "call number three", 1)
+    descriptions = ["Port NumPy code.", "Use when porting NumPy.", "Use when porting NumPy."]
+    plan = similar_copies.collapse(descriptions, [PORT_BODY, edited, edited])
+    assert plan.rep_of == (0, 0, 0)
+    assert plan.kind == ("original", "near", "near")
+
+
+def test_exact_copy_keys_keep_the_description_and_body_separate():
+    plan = similar_copies.collapse(["Move arrays", "Move"], ["to dpnp", "arrays to dpnp"])
+    assert plan.rep_of == (0, 1)

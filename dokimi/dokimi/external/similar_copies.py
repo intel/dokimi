@@ -30,8 +30,8 @@ _MULT = np.uint64(1000003)
 class CopyPlan:
     """For each unit: the representative it collapses into, and how it differs from that representative.
 
-    ``kind`` is ``original`` (the representative itself), ``exact`` (byte-identical description and body),
-    or ``near`` (MinHash Jaccard at least ``NEAR_COPY_JACCARD``).
+    ``kind`` is ``original`` (the representative itself), ``exact`` (same normalized description and body),
+    or ``near`` (linked to the representative through one or more near-copy pairs).
     """
 
     rep_of: tuple[int, ...]
@@ -43,7 +43,9 @@ class CopyPlan:
 
 def exact_key(description: str, body: str) -> str:
     """SHA-256 of the whitespace-normalised description and body: the text a harness shows the model."""
-    text = " ".join(f"{description}\n{body}".split())
+    normalized_description = " ".join(description.split())
+    normalized_body = " ".join(body.split())
+    text = f"{len(normalized_description)}:{normalized_description}{normalized_body}"
     return hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
@@ -151,12 +153,12 @@ def collapse(descriptions: Sequence[str], bodies: Sequence[str]) -> CopyPlan:
     for i, j in near_copy_edges(bodies, originals):
         _union(parent, i, j)
     rep_of = tuple(find_root(parent, i) for i in range(n))
-    return CopyPlan(rep_of=rep_of, kind=tuple(_kind(i, rep_of, keys, first) for i in range(n)))
+    return CopyPlan(rep_of=rep_of, kind=tuple(_kind(i, rep_of[i], keys) for i in range(n)))
 
 
-def _kind(i: int, rep_of: tuple[int, ...], keys: list[str], first: dict[str, int]) -> str:
-    if rep_of[i] == i:
+def _kind(i: int, representative: int, keys: list[str]) -> str:
+    if i == representative:
         return "original"
-    if first[keys[i]] != i:
+    if keys[i] == keys[representative]:
         return "exact"
     return "near"
