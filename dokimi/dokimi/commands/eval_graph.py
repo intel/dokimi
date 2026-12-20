@@ -146,61 +146,72 @@ def _graph_failed(args: argparse.Namespace, client: LLMClient, message: str,
     sys.exit(EXIT_FAILURE)
 
 
-def _asked(call: Callable[[], T]) -> T:
-    """``call()``, asked once more when its reply is unusable: no JSON, or no node (#331).
+def _asked(call: Callable[[int], T]) -> T:
+    """``call(attempt)``, asked once more when its reply is unusable: no JSON, or no node (#331).
 
-    The second ask is a new sample: a reply the cache rejects is never stored, so it is not replayed.
-    It is billed to the run's one cap like every call. A second bad reply propagates to the caller.
+    The second ask has its own draw index, so the response cache cannot replay the first reply (a
+    reply with a node is cached even when it is only a goal restatement). It is billed to the run's
+    one cap like every call. A second bad reply propagates to the caller.
     """
     from dokimi.novelty.client import UnparseableReply
 
     try:
-        return call()
+        return call(0)
     except UnparseableReply as exc:
         print(f"Warning: the model's reply was unusable ({exc}); asking once more", file=sys.stderr)
-    return call()
+    return call(1)
 
 
-def _author(name: str, description: str, args: argparse.Namespace, client: LLMClient) -> tuple[NeedGraph, bool]:
-    """Ask the graph author for the graph. Returns (graph, unmetered); exits 1 on a failed call."""
+def _author(name: str, description: str, args: argparse.Namespace,
+            client: LLMClient) -> tuple[NeedGraph, bool, int]:
+    """Ask the graph author for the graph. Returns (graph, unmetered, goal nodes removed); exits 1 on a failed call.
+
+    A reply is unusable when no node is left once the ``Goal:`` restatement is removed, so the
+    retry covers a goal-only reply too.
+    """
     from dokimi.novelty.client import SpendCapReached, UnparseableReply
-    from dokimi.novelty.needs import build_need_graph
+    from dokimi.novelty.needs import build_need_graph, drop_goal_nodes
 
-    def ask() -> NeedGraph:
-        graph = build_need_graph(name, description, client=client, strict=True)
-        if not graph.nodes:  # a reply with no usable node is as unusable as one that is no JSON
+    def ask(attempt: int) -> tuple[NeedGraph, bool, int]:
+        try:
+            graph = build_need_graph(name, description, client=client, strict=True, draw=attempt)
+            unmetered = False
+        except SpendCapReached as exc:
+            reply = exc.reply or ""
+            # A reply cut at the output ceiling is no graph, priced or not (as LLMClient.text refuses it).
+            if exc.reason != "no_price" or not reply.strip() or exc.truncated:
+                raise
+            # The call is paid for and its reply is the graph, as measure.py keeps such a reply.
+            graph, unmetered = _graph_from_unmetered(name, description, reply), True
+        goal_nodes = drop_goal_nodes(graph)
+        if not graph.nodes:
             raise UnparseableReply("no usable need node")
-        return graph
+        return graph, unmetered, goal_nodes
 
     try:
-        return _asked(ask), False
+        return _asked(ask)
     except SpendCapReached as exc:
-        reply = exc.reply or ""
-        # A reply cut at the output ceiling is no graph, priced or not (as LLMClient.text refuses it).
-        if exc.reason != "no_price" or not reply.strip() or exc.truncated:
-            _graph_failed(args, client, f"{exc}; nothing was written", status="budget_stopped")
-        # The call is paid for and its reply is the graph, as measure.py keeps such a reply.
-        return _graph_from_unmetered(name, description, reply), True
+        _graph_failed(args, client, f"{exc}; nothing was written", status="budget_stopped")
+    except UnparseableReply:
+        _graph_failed(args, client, f"Error: the model returned no usable need node for {name}; nothing was written")
     except Exception as exc:  # noqa: BLE001 - an unreachable model exits non-zero, not "an empty graph"
         _graph_failed(args, client, f"Error: the graph-author call failed: {exc}; nothing was written",
                       reason="The graph-author call failed. See stderr.")
+
 
 
 def cmd_eval_graph(args: argparse.Namespace) -> None:
     """Write a need_graph.v1 file; exit 2 on a bad input or an existing --out, 1 on a failed or empty build."""
     from dokimi.novelty.client import LLMClient
     from dokimi.novelty.cost import spend_cap
-    from dokimi.novelty.needs import PROMPT_VERSION, drop_goal_nodes
+    from dokimi.novelty.needs import PROMPT_VERSION
 
     out = Path(args.out)
     name, description = _preflight(out, args.skill)
     provider, model = _provider_and_model(args)
     client = LLMClient(model=model, provider=provider, role="graph", cap=spend_cap(args, provider),
                        output_limit_configurable=False)
-    graph, unmetered = _author(name, description, args, client)
-    goal_nodes = drop_goal_nodes(graph)
-    if not graph.nodes:
-        _graph_failed(args, client, f"Error: the model returned no usable need node for {name}; nothing was written")
+    graph, unmetered, goal_nodes = _author(name, description, args, client)
     if unmetered:  # said only once the reply is a graph: a refusal names no graph
         print(f"Warning: no price is known for {provider}/{model}, so this call could not be metered; "
               "its reply is the graph", file=sys.stderr)

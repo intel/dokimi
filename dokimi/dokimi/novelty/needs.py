@@ -164,7 +164,7 @@ class NeedGraph:
 
 
 def build_need_graph(name: str, description: str, *, client: LLMClient, strict: bool = False,
-                     failed: list[str] | None = None) -> NeedGraph:
+                     failed: list[str] | None = None, draw: int = 0) -> NeedGraph:
     """Build a need graph from an artifact's name and description **only**.
 
     The signature is the guarantee: there is no parameter through which the body could
@@ -182,6 +182,7 @@ def build_need_graph(name: str, description: str, *, client: LLMClient, strict: 
             system=_GRAPH_SYSTEM,
             usable=_has_a_node,
             strict=False,
+            draw=draw,
         )
     except Exception as exc:
         if strict:

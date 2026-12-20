@@ -628,3 +628,28 @@ def test_the_retry_is_billed_to_the_run_cap(tmp_path, monkeypatch, capsys):
     result = _run(capsys, str(_skill(tmp_path)), "--out", str(out), "--max-calls", "1")
 
     assert result.returncode == 1 and len(sent) == 1 and not out.exists()
+
+
+def test_a_goal_only_reply_is_asked_once_more_and_not_published(tmp_path, monkeypatch, capsys):
+    goal = {"nodes": [{"id": "n1", "text": "Goal: edit Excel workbooks safely", "type": "intent",
+                       "path_class": "core"}]}
+    sent = _replies(monkeypatch, goal, REPLY)
+    out = tmp_path / "g.json"
+
+    result = _run(capsys, str(_skill(tmp_path)), "--out", str(out))
+
+    assert result.returncode == 0, result.stderr
+    assert len(sent) == 2 and "asking once more" in result.stderr
+    data = load_artifact("need_graph", out)
+    assert data["provenance"]["removed"] == {"goal_label": 0}
+
+
+def test_a_second_reply_with_no_node_says_the_model_returned_none(tmp_path, monkeypatch, capsys):
+    sent = _replies(monkeypatch, {"nodes": []}, {"nodes": []})
+    out = tmp_path / "g.json"
+
+    result = _run(capsys, str(_skill(tmp_path)), "--out", str(out))
+
+    assert result.returncode == 1 and len(sent) == 2 and not out.exists()
+    assert "the model returned no usable need node" in result.stderr
+    assert "call failed" not in result.stderr
