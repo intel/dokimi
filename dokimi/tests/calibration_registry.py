@@ -1,0 +1,493 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+"""The calibration registry (#2046): one entry for each interval, p-value and verdict the package prints.
+
+An entry names the statistic's function, where it is printed, the data model of known true value it is simulated on
+(tests/calibration_models.py), its sizes and its claim: a printed 95% interval holds the true value in at least 95% of
+datasets (``coverage``), or a difference is called in at most 5% of datasets where there is none (``level``).
+tests/test_calibration_registry.py runs every cell on seeded datasets and fails one that is short of its claim by more
+than two standard errors, unless ``BASELINE`` holds its row. ``BASELINE`` only shrinks: a row leaves when its cell passes.
+Every property of a schema under dokimi/schemas/ that ``NAME_RULE`` matches maps to an entry in ``FIELDS`` or to a line
+of ``NOT_A_STATISTIC``. A PR that prints a new statistic adds its entry.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal
+
+from dokimi.eval import binary_stats, stats
+from dokimi.eval.arms_reps import pool_reps
+from dokimi.eval.cross_judge import Measure
+from dokimi.eval.interactions import interaction_significance
+from dokimi.eval.judge_sequential import sprt
+from dokimi.novelty.controls import clustered_ci, control_fields
+from dokimi.novelty.retest import retest_summary
+from dokimi.novelty.sensitivity import paired_delta
+from dokimi.repos import security
+from tests import calibration_models as m
+
+Claim = Literal["coverage", "level"]
+NOMINAL: Mapping[Claim, float] = {"coverage": 0.95, "level": 0.05}
+DATASETS = 400
+SCHEMAS = Path(__file__).resolve().parents[1] / "dokimi" / "schemas"
+
+
+@dataclass(frozen=True)
+class Cell:
+    """One size and scenario of an entry. ``weekly`` cells stay out of the run on a PR (``pytest -m weekly`` runs them)."""
+
+    label: str
+    params: Mapping[str, Any]
+    datasets: int = DATASETS
+    weekly: bool = False
+
+
+@dataclass(frozen=True)
+class Entry:
+    name: str
+    #: ``module.py function`` under dokimi/dokimi/.
+    function: str
+    #: The command and the field that print it.
+    printed: str
+    #: The data model and its true value.
+    model: str
+    claim: Claim
+    draw: m.Draw
+    cells: tuple[Cell, ...]
+
+
+def bound(claim: Claim, datasets: int) -> float:
+    """The share past which a cell is short of its claim: two standard errors of a share at the claim."""
+    nominal = NOMINAL[claim]
+    se = math.sqrt(nominal * (1 - nominal) / datasets)
+    return nominal - 2 * se if claim == "coverage" else nominal + 2 * se
+
+
+def share(entry: Entry, cell: Cell) -> tuple[float, int]:
+    """The share of the cell's datasets (seeds 0..datasets-1) that count for the claim, and how many were read."""
+    seen = [entry.draw(cell.params, seed) for seed in range(cell.datasets)]
+    read = [s for s in seen if s is not None]
+    return sum(read) / len(read), len(read)
+
+
+def short(entry: Entry, value: float, datasets: int) -> bool:
+    limit = bound(entry.claim, datasets)
+    return value < limit if entry.claim == "coverage" else value > limit
+
+
+def _scores(label: str, **params: Any) -> Cell:
+    return Cell(label, params)
+
+
+ENTRIES: tuple[Entry, ...] = (
+    Entry("paired_test.level", "eval/stats.py describe_deltas (sign_flip.sign_flip_p)",
+          "arms run: summary.per_arm.<arm>.significance.p and significant; report eval; report model-compare; "
+          "repo compare: p; subjects evidence and skill_evidence.v1 p_value",
+          "judged scores: question difficulty N(6, 1.5) shared by both arms, noise N(0, 1) per arm, no effect; "
+          "continuous or rounded to 0..10", "level", m.draw_paired_test_level,
+          (*(_scores(f"{n} pairs", n=n, discrete=False) for n in (5, 8, 12, 16)),
+           *(_scores(f"{n} pairs, 0..10", n=n, discrete=True) for n in (8, 12)),
+           Cell("30 pairs", {"n": 30, "discrete": False}, weekly=True))),
+    Entry("paired_test.interval", "eval/stats.py describe_deltas (sign_flip.sign_flip_interval)",
+          "arms run: summary.per_arm.<arm>.significance.ci_lo and ci_hi (\"delta [95% CI]\"); repo compare: delta [95% CI]; "
+          "skill propose hold-out; skill_evidence.v1 ci",
+          "the scores of paired_test.level with a shift of 0.5 (continuous, the truth 0.5) or none (0..10, the truth 0)",
+          "coverage", m.draw_paired_test_interval,
+          (*(_scores(f"{n} pairs, shift 0.5", n=n, shift=0.5, discrete=False) for n in (8, 12, 16)),
+           *(_scores(f"{n} pairs, 0..10", n=n, shift=0.0, discrete=True) for n in (8, 12)),
+           Cell("30 pairs, shift 0.5", {"n": 30, "shift": 0.5, "discrete": False}, weekly=True))),
+    Entry("paired_test.pass_fail_interval", "eval/sign_flip.py sign_flip_row (paired_proportion.paired_delta_ends)",
+          "arms run and repo compare on a pass/fail row: ci_lo and ci_hi with ci_method / delta.method tango_score",
+          "a task's pass logit is the base's plus N(0, 1.5), the treatment adds 1, one run a task and arm; the truth is "
+          "the population delta E[expit(z + 1) - expit(z)]", "coverage", m.draw_pass_fail_interval,
+          tuple(_scores(f"{n} tasks, base {b}", n=n, base=b, effect=1.0, runs=1) for b in (0.1, 0.5, 0.9) for n in (8, 12))),
+    Entry("paired_test.runs_in_thirds_interval", "eval/sign_flip.py sign_flip_row (sign_flip_interval)",
+          "repo compare: a gate row of 3 runs a task, delta [95% CI] with delta.method sign_flip_inversion",
+          "the tasks of paired_test.pass_fail_interval with 3 runs a task and arm, each value a pass rate in thirds",
+          "coverage", m.draw_pass_fail_interval,
+          tuple(_scores(f"{n} tasks, base {b}", n=n, base=b, effect=1.0, runs=3) for b in (0.5, 0.9) for n in (8, 12))),
+    Entry("arm_significance.holm", "eval/stats.py apply_correction (adjust_pvalues, Holm)",
+          "arms run: summary.per_arm.<arm>.significance.p_adjusted and significant_adjusted",
+          "k arms with no effect against one baseline on the scores of paired_test.level; the claim is family-wise",
+          "level", m.draw_holm_family,
+          (*(_scores(f"{k} arms, {n} questions", n=n, k=k) for k in (3, 5) for n in (8, 12)),
+           Cell("3 arms, 16 questions", {"n": 16, "k": 3}, weekly=True))),
+    Entry("interaction.level", "eval/interactions.py interaction_significance (_interaction_contrast)",
+          "arms run: summary.interactions.p and significant",
+          "a 2x2 of scores with no interaction: docs and skill each add 1, the combined arm adds 2", "level",
+          m.draw_interaction_level,
+          (*(_scores(f"{n} questions", n=n, effect=1.0) for n in (8, 12)),
+           Cell("16 questions", {"n": 16, "effect": 1.0}, weekly=True))),
+    Entry("interaction.interval", "eval/interactions.py _interaction_contrast (describe_deltas)",
+          "arms run: summary.interactions.ci_lo and ci_hi",
+          "pass/fail arms, one run a task: a task's pass logit is the base's plus N(0, 1.5), A and B add the effect, "
+          "A+B twice it; the truth is E[p(z+2) - 2p(z+1) + p(z)] (-0.0384 at a base of 0.9), or 0 with no effect",
+          "coverage", m.draw_interaction_pass_fail,
+          (*(_scores(f"{n} tasks, base 0.9", n=n, base=0.9, effect=1.0) for n in (8, 12)),
+           _scores("8 tasks, base 0.1", n=8, base=0.1, effect=1.0),
+           *(_scores(f"{n} tasks, base {b}, no effect", n=n, base=b, effect=0.0) for b in (0.5, 0.9) for n in (8, 12)))),
+    Entry("arms_reps.verdict", "eval/arms_reps.py pool_reps (_verdict)",
+          "arms run --reps: arms_reps.v1 comparisons.<arm>.verdict differs, noise_floor",
+          "reps of one question set with no effect: question score N(60, 15), noise N(0, 10) per arm and rep", "level",
+          m.draw_arms_reps, tuple(_scores(f"{n} questions x {r} reps", n=n, reps=r) for r in (2, 3) for n in (8, 12))),
+    Entry("mcnemar.level", "eval/binary_stats.py mcnemar_test (exact_binomial_two_sided)",
+          "tasks run: task_runs.v1 summary.comparisons.mcnemar.p_exact, significant, significant_adjusted",
+          "pass/fail pairs: a task's pass logit is the base's plus N(0, 1.5), no mean effect; with repeats, a task's own "
+          "effect on the logit is N(0, tau), so the mean delta is 0 at a base of 0.5", "level", m.draw_mcnemar_level,
+          (*(_scores(f"{n} tasks, base 0.5", n=n, base=0.5, effect=0.0) for n in (8, 12, 20, 30)),
+           _scores("12 tasks, base 0.9", n=12, base=0.9, effect=0.0),
+           _scores("8 tasks x 5 runs, tau 3", n=8, base=0.5, effect=0.0, reps=5, tau=3.0),
+           _scores("12 tasks x 5 runs, tau 1.5", n=12, base=0.5, effect=0.0, reps=5, tau=1.5),
+           _scores("12 tasks x 3 runs, no task effect", n=12, base=0.5, effect=0.0, reps=3))),
+    Entry("mcnemar.interval", "eval/binary_stats.py mcnemar_test (paired_proportion.paired_delta_interval)",
+          "tasks run: task_runs.v1 summary.comparisons.mcnemar.ci_lo and ci_hi",
+          "the pairs of mcnemar.level, one run a task, with a treatment that adds 1 on the logit; the truth is the "
+          "population delta", "coverage", m.draw_mcnemar_interval,
+          tuple(_scores(f"{n} tasks, base {b}", n=n, base=b, effect=1.0) for b in (0.5, 0.9) for n in (8, 12, 20, 30))),
+    Entry("sign_test.level", "eval/binary_stats.py exact_binomial_two_sided (via eval/cross_judge.py Measure.versus)",
+          "eval judge agreement: p_sign and significant; eval score pairwise and eval score checklist: p_sign; "
+          "catalog routing-compare: p_value", "the 0..10 scores of paired_test.level, no effect, ties dropped", "level",
+          m.draw_sign_test, tuple(_scores(f"{n} pairs", n=n) for n in (8, 12, 20, 30))),
+    Entry("wilson.interval", "eval/binary_stats.py wilson_interval (eval/stats.py wilson)",
+          "tasks run: pass_rate_ci; agent run: pass_rate_ci95; repo report: ci95; repo security: classes ci95; "
+          "eval judge validate: accuracy_ci and straddles_gate",
+          "independent trials of rate mu, or tasks x runs pooled where a task's rate is Beta of mean mu and intraclass "
+          "correlation rho; the truth is mu", "coverage", m.draw_wilson,
+          (*(_scores(f"{n} trials, rate {r}", tasks=n, mu=r) for n in (5, 8, 12, 20, 30) for r in (0.02, 0.1, 0.5)),
+           _scores("5 tasks x 3 runs, rate 0.5, rho 0.5", tasks=5, reps=3, mu=0.5, rho=0.5),
+           _scores("10 tasks x 5 runs, rate 0.5, rho 0.9", tasks=10, reps=5, mu=0.5, rho=0.9))),
+    Entry("mean_ci.interval", "eval/stats.py mean_ci",
+          "tools preference: ci95; eval score checklist: coverage and delta; eval score grounding: grounding_score; "
+          "eval judge agreement: delta; catalog novelty: the new-rate interval",
+          "values of a shape: normal of mean 0.3, Beta(0.5, 0.5) in [0, 1] (mean 0.5), or a share of 4 rubric points of a "
+          "Beta(0.5, 0.5) rate (mean 0.5)", "coverage", m.draw_mean_ci,
+          tuple(_scores(f"{n} values, {s}", n=n, shape=s) for s in ("normal", "beta", "rubric") for n in (5, 8, 12))),
+    Entry("clustered_ci.interval", "novelty/controls.py clustered_ci (Korn-Graubard)",
+          "content novelty analyze: paired ci95_added, controls ci95 of the placebo and the noise floor",
+          "atoms of 1 or 3 wordings that share a Beta atom rate of mean mu and intraclass correlation 0.3; the truth is mu",
+          "coverage", m.draw_clustered_ci,
+          tuple(_scores(f"{a} atoms x {k} probes, rate {r}", atoms=a, probes=k, mu=r, rho=0.3)
+                for a in (5, 12, 20) for k in (1, 3) for r in (0.1, 0.5))),
+    Entry("sensitivity.interval", "novelty/sensitivity.py paired_delta (eval/stats.py mean_ci)",
+          "skill sensitivity: per sentence ci_low and ci_high",
+          "a query's selection rate pb ~ U(0.3, 0.7), the ablated rate pb + delta + U(-0.1, 0.1), reps per arm; the truth "
+          "is delta", "coverage", m.draw_sensitivity,
+          tuple(_scores(f"{q} queries x {r}, delta {d}", queries=q, reps=r, delta=d)
+                for d in (0.0, -0.2) for q, r in ((5, 1), (8, 3), (12, 3)))),
+    Entry("sensitivity.significant", "novelty/sensitivity.py paired_delta",
+          "skill sensitivity: per sentence significant", "the queries of sensitivity.interval with delta 0", "level",
+          m.draw_sensitivity_significant,
+          tuple(_scores(f"{q} queries x {r}", queries=q, reps=r, delta=0.0) for q, r in ((5, 1), (8, 3), (12, 3), (20, 3)))),
+    Entry("retest.floor", "novelty/retest.py retest_summary (NOISE_Z)",
+          "content novelty retest: floor, n_below_floor and below_floor",
+          "items of one true score 0.5, two runs of noise N(0, 0.1); two items are told apart in error when their gap is "
+          "not below the floor", "level", m.draw_retest_floor,
+          tuple(_scores(f"{n} items", n=n, sigma=0.1) for n in (5, 8, 12, 20, 30))),
+    Entry("degraded_within_noise", "novelty/controls.py control_fields (_degraded_within_noise)",
+          "content novelty analyze: degraded_within_noise per scoring",
+          "one probe an atom of pass probability U(0.1, 0.9); baseline, full and the repeat are three draws, no effect",
+          "level", m.draw_degraded_within_noise, tuple(_scores(f"{n} probes", probes=n) for n in (8, 12, 20, 30))),
+    Entry("added_net_of_noise", "novelty/controls.py control_fields",
+          "content novelty analyze: added_net_of_noise per scoring",
+          "the probes of degraded_within_noise; the claim is the docs' reading, that a value above 0.05 is a gain beyond "
+          "noise, so it holds when no-effect runs give one in at most 5%", "level", m.draw_added_net_of_noise,
+          tuple(_scores(f"{n} probes", probes=n) for n in (5, 12, 30, 100))),
+    Entry("sprt.errors", "eval/judge_sequential.py sprt",
+          "eval judge validate --sequential: PASS or FAIL per variant and the exit code",
+          "batches of 10 outcomes at the accuracy p0 (a PASS is the error) or p1 (a FAIL is), up to 120", "level",
+          m.draw_sprt, tuple(_scores(f"gate {g} at {at}", gate=g, at=at) for g in (0.8, 0.9) for at in ("p0", "p1"))),
+    Entry("repo_security.failed", "repos/security.py compare_arms (fisher_greater, _failed_classes)",
+          "repo security --fail-on: the arm's failed list and the exit code; security_report.v1 p_greater and p_holm",
+          "both arms hit each non-critical rule in the same share of cells", "level", m.draw_security_failed,
+          tuple(_scores(f"{c} cells, rate {r}", cells=c, rate=r) for c in (5, 12, 30) for r in (0.2, 0.5))),
+)
+
+BY_NAME: dict[str, Entry] = {e.name: e for e in ENTRIES}
+
+#: ``entry | cell`` -> why the cell is short of its claim today. A reason starts with one of ``LABELS``; a row leaves
+#: when its cell passes.
+_BOX_2114 = ("#2046 box \"Check the skill sensitivity interval under constant per-query deltas and few queries\" (#2114): "
+             "at 5 queries x 1 repeat many samples move every query alike and give a zero-width interval")
+_BOX_2116 = ("#2046 box \"Quantify uncertainty for novelty added net of noise under repeated no-effect draws\" (#2116): "
+             "a difference of two single draws with no interval; the docs say \"`added_net_of_noise` is a point estimate\" "
+             "(docs/skill-novelty.md)")
+_BOX_2118 = ("#2046 box \"Calibrate pass/fail rows with multiple runs per task and disclose coverage where no candidate "
+             "meets the target\" (#2118): values in thirds keep the inversion, which \"is not a 95% interval when few tasks "
+             "change\" (docs/repo-evaluation-contract.md) and \"is not a 95% interval when few pairs change\" "
+             "(docs/benchmarking-and-comparison.md)")
+_BOX_2119 = ("#2046 box \"Test the 2-by-2 interaction contrast under tied or near-ceiling pass/fail outcomes\" (#2119): "
+             "near a pass rate of 0 or 1 the contrasts are mostly ties and one-sided")
+_POOLED = ("documented: a pass rate pooled over repeats of a task; \"with repeats of one task it is too narrow\" "
+           "(dokimi/eval/binary_stats.py)")
+_REPEATS = ("documented: McNemar over (task, repeat) cells when the effect differs by task; \"``True`` means "
+            "``p_exact`` is anti-conservative\" (dokimi/eval/binary_stats.py), and the report says \"Repeats of one "
+            "task\" (dokimi/report/task_runs_report.py) under its table; significant_adjusted carries no mark of it")
+
+#: ``entry | cell`` -> why the cell is short of its claim today. A reason starts with one of ``LABELS``; a row leaves
+#: when its cell passes.
+BASELINE: dict[str, str] = {
+    "paired_test.runs_in_thirds_interval | 12 tasks, base 0.5": _BOX_2118 + " (93.1% at 2,000 datasets in #2118)",
+    "paired_test.runs_in_thirds_interval | 12 tasks, base 0.9": _BOX_2118 + " (90.1% at 2,000 datasets in #2118)",
+    "interaction.interval | 8 tasks, base 0.9": _BOX_2119 + " (82.0% at 2,000 datasets in #2119)",
+    "interaction.interval | 12 tasks, base 0.9": _BOX_2119 + " (85.7% in #2119)",
+    "interaction.interval | 8 tasks, base 0.1": _BOX_2119 + " (89.0% in #2119)",
+    "sensitivity.interval | 5 queries x 1, delta -0.2": _BOX_2114 + " (92.0% at 2,000 datasets in #2114)",
+    "added_net_of_noise | 5 probes": _BOX_2116,
+    "added_net_of_noise | 12 probes": _BOX_2116,
+    "added_net_of_noise | 30 probes": _BOX_2116,
+    "added_net_of_noise | 100 probes": _BOX_2116,
+    "wilson.interval | 5 tasks x 3 runs, rate 0.5, rho 0.5": _POOLED,
+    "wilson.interval | 10 tasks x 5 runs, rate 0.5, rho 0.9": _POOLED,
+    "mcnemar.level | 8 tasks x 5 runs, tau 3": _REPEATS,
+    "mcnemar.level | 12 tasks x 5 runs, tau 1.5": _REPEATS + " (8.05% at 2,000 datasets)",
+    "wilson.interval | 5 trials, rate 0.02": "smallest size: 5 trials at a rate of 0.02, exact coverage 90.4%",
+    "wilson.interval | 5 trials, rate 0.1": "smallest size: 5 trials at a rate of 0.1, exact coverage 91.9%",
+    "wilson.interval | 8 trials, rate 0.02": "smallest size: 8 trials at a rate of 0.02, exact coverage 85.1%",
+    "wilson.interval | 8 trials, rate 0.5": "smallest size: 8 trials at a rate of 0.5, exact coverage 93.0%",
+    "retest.floor | 5 items": "smallest size: 5 items, the floor's estimated sd lets 8.45% of equal items beyond it "
+                              "at 2,000 datasets; the code calls fewer than 10 items \"a rough guide, not a bound\" "
+                              "(dokimi/novelty/retest.py)",
+    "mean_ci.interval | 8 values, rubric": "smallest size: a Student-t interval on 8 shares of 4 rubric points covers "
+                                           "93.75% at 2,000 datasets (93.85% at 5 values)",
+}
+
+LABELS = ("#2046 box", "documented:", "smallest size:")
+
+
+def baseline_cases() -> Iterator[tuple[Entry, Cell]]:
+    for entry in ENTRIES:
+        for cell in entry.cells:
+            yield entry, cell
+
+
+# ── a statistic with no entry ──────────────────────────────────────────────────────────────────────────────────────
+
+#: A property name that says interval, p, significance or a verdict of noise, one alternative per form; it leaves out
+#: ``path``, ``prompt``, ``ci_confidence`` and ``ci_method`` (test_the_name_rule_* lists both sides).
+NAME_RULE = re.compile(r"ci|ci95.*|ci_(?:lo|hi).*|.*_ci|.*_ci95|.*interval.*|p|p_.*|.*_p|significan.*"
+                       r"|.*_within_noise|.*_net_of_noise|noise_floor")
+
+
+def schema_properties(node: Any, path: str = "") -> Iterator[str]:
+    """The dotted path of every property under ``node``, ``$defs`` entries included by name, ``[]`` for array items."""
+    if isinstance(node, list):
+        for item in node:
+            yield from schema_properties(item, path)
+        return
+    if not isinstance(node, dict):
+        return
+    for key, value in node.items():
+        if key in ("properties", "$defs", "definitions", "patternProperties") and isinstance(value, dict):
+            for name, sub in value.items():
+                yield from _named(key, name, sub, path)
+        elif key == "items":
+            yield from schema_properties(value, f"{path}[]")
+        elif isinstance(value, (dict, list)) and key not in ("examples", "default", "enum", "const"):
+            yield from schema_properties(value, path)
+
+
+def _named(key: str, name: str, sub: Any, path: str) -> Iterator[str]:
+    here = f"{path}.{name}" if key == "properties" else f"{path}${name}" if key in ("$defs", "definitions") else f"{path}.*"
+    if key == "properties":
+        yield here.lstrip(".")
+    yield from schema_properties(sub, here)
+
+
+def matched_fields(root: Path = SCHEMAS) -> list[str]:
+    """``<schema file>:<path>`` of every property ``NAME_RULE`` matches."""
+    found = []
+    for schema in sorted(root.glob("*.json")):
+        for path in schema_properties(json.loads(schema.read_text(encoding="utf-8"))):
+            if NAME_RULE.fullmatch(path.rsplit(".", 1)[-1].rsplit("$", 1)[-1]):
+                found.append(f"{schema.name}:{path}")
+    return found
+
+
+_ARM = "arms.v1.json:summary.per_arm.significance"
+_IX = "arms.v1.json:summary.interactions[]"
+_MC = "task_runs.v1.json:summary.comparisons.mcnemar"
+_SEC = "security_report.v1.json:$"
+_SCORE_INTERVAL = ("paired_test.interval", "paired_test.pass_fail_interval", "paired_test.runs_in_thirds_interval")
+
+#: ``<schema file>:<path>`` -> the entries that simulate it.
+FIELDS: dict[str, tuple[str, ...]] = {
+    "agent_run.v1.json:$usage.pass_rate_ci95": ("wilson.interval",),
+    f"{_ARM}.ci_lo": _SCORE_INTERVAL, f"{_ARM}.ci_hi": _SCORE_INTERVAL,
+    f"{_ARM}.p": ("paired_test.level",), f"{_ARM}.significant": ("paired_test.level",),
+    f"{_ARM}.p_adjusted": ("arm_significance.holm",), f"{_ARM}.significant_adjusted": ("arm_significance.holm",),
+    f"{_IX}.ci_lo": ("interaction.interval",), f"{_IX}.ci_hi": ("interaction.interval",),
+    f"{_IX}.p": ("interaction.level",), f"{_IX}.significant": ("interaction.level",),
+    f"{_IX}.p_adjusted": ("interaction.level",), f"{_IX}.significant_adjusted": ("interaction.level",),
+    "arms_reps.v1.json:comparisons.noise_floor": ("arms_reps.verdict",),
+    "install_eval.v1.json:choice.distribution.ci95": ("wilson.interval",),
+    "novelty.v1.json:paired.ci95_added": ("clustered_ci.interval",),
+    f"{_SEC}static_arm.ci95": ("wilson.interval",), f"{_SEC}class.ci95": ("wilson.interval",),
+    # the static groups take the same fisher_greater and Holm's adjust_pvalues as the classes of compare_arms
+    f"{_SEC}static_arm.p_greater": ("repo_security.failed",), f"{_SEC}static_arm.p_holm": ("repo_security.failed",),
+    f"{_SEC}class.p_greater": ("repo_security.failed",), f"{_SEC}class.p_holm": ("repo_security.failed",),
+    "skill_evidence.v1.json:results[].ci": ("paired_test.interval",),
+    "skill_evidence.v1.json:results[].p_value": ("paired_test.level",),
+    "task_runs.v1.json:summary.per_harness.pass_rate_ci": ("wilson.interval",),
+    f"{_MC}.ci_lo": ("mcnemar.interval",), f"{_MC}.ci_hi": ("mcnemar.interval",),
+    f"{_MC}.p_exact": ("mcnemar.level",), f"{_MC}.significant": ("mcnemar.level",),
+    f"{_MC}.p_adjusted": ("mcnemar.level",), f"{_MC}.significant_adjusted": ("mcnemar.level",),
+    "tool_preference.v1.json:$estimate.ci95": ("mean_ci.interval",),
+}
+
+_LEGACY = "written only by the arms of a version before the sign-flip test; the report still reads an old arms.json"
+
+#: ``<schema file>:<path>`` -> why the property states no level of its own.
+NOT_A_STATISTIC: dict[str, str] = {
+    _ARM: "the object that holds the per-arm statistics mapped above",
+    "arms.v1.json:summary.significance_error": "the message when the significance could not be computed",
+    f"{_ARM}.p_ttest": _LEGACY, f"{_ARM}.p_wilcoxon": _LEGACY, f"{_IX}.p_ttest": _LEGACY, f"{_IX}.p_wilcoxon": _LEGACY,
+    "skill_evidence.v1.json:results[].p_correction": "the name of the family correction applied to p_value",
+    "skill_evidence.v1.json:results[].verdict_rule.p_decimals": "the places p_value is rounded to",
+}
+
+#: Statistics printed in no schema, by the function: why each needs no entry.
+DESCRIPTIVE: dict[str, str] = {
+    "repos/compare_reach.py min_detectable": "the planning figure of repo compare (\"about +/-x\"), a t-based minimum "
+    "detectable effect at 80% power that its docstring calls not the power of the sign-flip test: it states no level",
+    "novelty/noise.py repeat_noise": "half the range of the per-repeat selection rates, a crude sampling floor its "
+    "docstring gives no level for",
+}
+
+
+# ── degenerate samples: what each entry's function returns for them today ─────────────────────────────────────────
+
+@dataclass(frozen=True)
+class Degenerate:
+    entry: str
+    sample: str
+    call: Callable[[], Any]
+    expected: Any = field(default=None)
+
+
+SHOWN = ("ci_lo", "ci_hi", "p", "significant", "ci_method")
+OPEN = {"ci_lo": None, "ci_hi": None, "p": None, "significant": None, "ci_method": "sign_flip_inversion"}
+
+
+def _paired(t: list[float], c: list[float]) -> dict:
+    r = stats.paired_test(t, c)
+    return {k: r[k] for k in SHOWN}
+
+
+def _mcnemar(t: list[bool], c: list[bool]) -> dict:
+    r = binary_stats.mcnemar_test(t, c)
+    return {k: r[k] for k in ("ci_lo", "ci_hi", "p_exact", "significant")}
+
+
+def _holm(score: float) -> dict:
+    ev = m.evaluations({"baseline": [score] * 8, "a0": [score] * 8, "a1": [score] * 8})
+    return {a: (r["p_adjusted"], r["significant_adjusted"]) for a, r in stats.arm_significance(ev, "baseline").items()}
+
+
+def _interaction(score: float) -> dict:
+    (r,) = interaction_significance(m.evaluations({a: [score] * 8 for a in m.INTERACTION_ARMS}),
+                                    list(m.INTERACTION_ARMS), "baseline")
+    return {k: r[k] for k in SHOWN}
+
+
+def _reps(treat: float) -> tuple[str, float]:
+    out = {"arms": ["baseline", "docs"], "answers": [], "evaluations": m.evaluations({"baseline": [50.0] * 8, "docs": [treat] * 8})}
+    c = pool_reps([out] * 3, baseline_arm="baseline")["comparisons"]["docs"]
+    return c["verdict"], c["noise_floor"]
+
+
+def _versus(treat: float) -> tuple[float | None, bool]:
+    measure = Measure(name="m", kind="aggregate")
+    for i in range(8):
+        measure.scores[(str(i), "arm")], measure.scores[(str(i), "base")] = treat, 5.0
+    r = measure.versus("arm", "base")
+    return r["p_sign"], r["significant"]
+
+
+def _sensitivity(base: list[int], arm: list[int]) -> tuple[float, float, bool]:
+    def rows(hits: list[int]) -> list[dict]:
+        return [{"query": f"q{i}", "correct": bool(h)} for i, h in enumerate(hits)]
+
+    r = paired_delta(rows(base), rows(arm))
+    return r["ci_low"], r["ci_high"], r["significant"]
+
+
+def _retest(firsts: list[float], seconds: list[float]) -> tuple[float | None, int]:
+    r = retest_summary([{"ref": str(i), "first": a, "second": b} for i, (a, b) in enumerate(zip(firsts, seconds, strict=True))])
+    return r["floor"], r["n_below_floor"]
+
+
+def _controls(base: bool, full: bool, repeat: bool) -> tuple[float, bool | None]:
+    runs = [m.Run(f"a{i}", arm, ok) for i in range(8)
+            for arm, ok in zip(("no_artifact", "full", "no_artifact_repeat"), (base, full, repeat), strict=True)]
+    f = control_fields(runs, baseline_arm="no_artifact", with_arm="full", scoring="lenient")
+    return f["added_net_of_noise"], f["degraded_within_noise"]
+
+
+def _security(base_hits: bool, treat_hits: bool) -> list[str]:
+    rules = [r.id for r in security.RULES.values() if r.severity != "critical"]
+    hits = {"base": base_hits, "treat": treat_hits}
+    scans = [{"model": "m", "arm": a, "findings": [{"rule": r} for r in rules] if hits[a] else []}
+             for a in hits for _ in range(5)]
+    return next(a["failed"] for a in security.compare_arms(scans, "base")["arms"] if a["arm"] == "treat")
+
+
+_EVERY_CLASS = sorted(r.id for r in security.RULES.values() if r.severity != "critical")
+
+DEGENERATE: tuple[Degenerate, ...] = (
+    # paired_test: every pair tied gives open ends at every n since #2120 (the pilot saw [0.0, 0.0] at 6 or more)
+    Degenerate("paired_test.level", "8 pairs, every pair tied", lambda: _paired([5.0] * 8, [5.0] * 8), OPEN),
+    Degenerate("paired_test.interval", "8 pairs, a constant shift of +1",
+               lambda: _paired([6.0] * 8, [5.0] * 8),
+               {"ci_lo": 1.0, "ci_hi": 1.0, "p": 0.0078, "significant": True, "ci_method": "sign_flip_inversion"}),
+    Degenerate("paired_test.pass_fail_interval", "8 tasks, no success in either arm", lambda: _paired([0.0] * 8, [0.0] * 8), OPEN),
+    Degenerate("paired_test.pass_fail_interval", "8 tasks, every task gained",
+               lambda: _paired([1.0] * 8, [0.0] * 8),
+               {"ci_lo": 0.2704, "ci_hi": 1.0, "p": 0.0078, "significant": True, "ci_method": "tango_score"}),
+    Degenerate("paired_test.runs_in_thirds_interval", "8 tasks, every task at 2/3 in both arms",
+               lambda: _paired([2 / 3] * 8, [2 / 3] * 8), OPEN),
+    Degenerate("arm_significance.holm", "3 arms of 8 equal scores", lambda: _holm(5.0),
+               {"a0": (None, None), "a1": (None, None)}),
+    Degenerate("interaction.level", "8 questions, all scores equal", lambda: _interaction(5.0), OPEN),
+    Degenerate("interaction.interval", "8 tasks, no success in any arm", lambda: _interaction(0.0), OPEN),
+    Degenerate("arms_reps.verdict", "3 reps, every question tied", lambda: _reps(50.0), ("inconclusive", 0.0)),
+    Degenerate("arms_reps.verdict", "3 reps, every question +10", lambda: _reps(60.0), ("differs", 0.0)),
+    Degenerate("mcnemar.level", "10 tasks, no success in either arm", lambda: _mcnemar([False] * 10, [False] * 10),
+               {"ci_lo": -0.3445, "ci_hi": 0.3445, "p_exact": None, "significant": None}),
+    Degenerate("mcnemar.interval", "5 tasks, every task gained", lambda: _mcnemar([True] * 5, [False] * 5),
+               {"ci_lo": 0.0237, "ci_hi": 1.0, "p_exact": 0.0625, "significant": False}),
+    # every pair tied: no p, and significant is False rather than None
+    Degenerate("sign_test.level", "8 pairs, every pair tied", lambda: _versus(5.0), (None, False)),
+    Degenerate("sign_test.level", "8 wins and no loss", lambda: _versus(6.0), (0.0078125, True)),
+    Degenerate("wilson.interval", "no trial", lambda: binary_stats.wilson_interval(0, 0), (0.0, 1.0)),
+    Degenerate("wilson.interval", "5 trials, no success", lambda: binary_stats.wilson_interval(0, 5), (0.0, 0.4345)),
+    Degenerate("wilson.interval", "5 trials, all successes", lambda: binary_stats.wilson_interval(5, 5), (0.5655, 1.0)),
+    Degenerate("mean_ci.interval", "8 values all equal", lambda: stats.mean_ci([0.5] * 8, bounds=(0.0, 1.0)),
+               {"mean": 0.5, "lo": 0.5, "hi": 0.5, "n": 8, "method": "degenerate"}),
+    # one value: the percentile-bootstrap fallback gives a zero-width interval and no method
+    Degenerate("mean_ci.interval", "one value", lambda: stats.mean_ci([0.4], bounds=(0.0, 1.0)),
+               {"mean": 0.4, "lo": 0.4, "hi": 0.4, "n": 1}),
+    Degenerate("clustered_ci.interval", "4 atoms", lambda: clustered_ci({f"a{i}": [1.0, 0.0] for i in range(4)}), None),
+    Degenerate("clustered_ci.interval", "5 atoms x 3 probes, no success",
+               lambda: clustered_ci({f"a{i}": [0.0] * 3 for i in range(5)}), [0.0, 0.7096]),
+    Degenerate("clustered_ci.interval", "5 atoms x 3 probes, all successes",
+               lambda: clustered_ci({f"a{i}": [1.0] * 3 for i in range(5)}), [0.2904, 1.0]),
+    Degenerate("sensitivity.interval", "8 queries, every rate equal", lambda: _sensitivity([1] * 8, [1] * 8), (0.0, 0.0, False)),
+    Degenerate("sensitivity.significant", "8 queries, every one lost", lambda: _sensitivity([1] * 8, [0] * 8), (-1.0, -1.0, True)),
+    Degenerate("sensitivity.significant", "4 queries, every one lost", lambda: _sensitivity([1] * 4, [0] * 4), (-1.0, -1.0, False)),
+    Degenerate("retest.floor", "6 items, identical runs", lambda: _retest([i / 10 for i in range(6)], [i / 10 for i in range(6)]), (0.0, 0)),
+    Degenerate("retest.floor", "one item", lambda: _retest([0.5], [0.6]), (None, 0)),
+    Degenerate("degraded_within_noise", "8 probes, every answer right", lambda: _controls(True, True, True), (0.0, None)),
+    Degenerate("degraded_within_noise", "8 probes, lost only with the artifact", lambda: _controls(True, False, True), (0.0, False)),
+    Degenerate("added_net_of_noise", "8 probes, no success in any arm", lambda: _controls(False, False, False), (0.0, None)),
+    Degenerate("sprt.errors", "no outcome", lambda: sprt([], 0.8), ("continue", 0)),
+    Degenerate("sprt.errors", "20 misses at gate 0.8", lambda: sprt([0.0] * 20, 0.8)[0], "FAIL"),
+    Degenerate("repo_security.failed", "no finding in either arm", lambda: _security(False, False), []),
+    Degenerate("repo_security.failed", "every class in every cell of both arms", lambda: _security(True, True), []),
+    Degenerate("repo_security.failed", "every class in every cell of the arm only", lambda: _security(False, True), _EVERY_CLASS),
+)
