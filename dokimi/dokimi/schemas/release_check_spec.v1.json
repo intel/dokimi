@@ -58,7 +58,8 @@
     "texts": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}},
     "block": {
       "type": "object", "required": ["source", "block"],
-      "properties": {"source": {"$ref": "#/$defs/text"}, "block": {"type": "integer", "minimum": 1}}
+      "properties": {"source": {"$ref": "#/$defs/text"}, "block": {"type": "integer", "minimum": 1},
+                     "language": {"type": "string", "enum": ["python"]}}
     }
   }
 }
