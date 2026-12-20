@@ -302,9 +302,10 @@ def test_a_script_of_bash_or_sh_in_a_code_span_is_a_claim_that_fails_once_the_sc
     assert code == 1 and _claims(data) == [("script_path", "ci/check.sh", "fail"), ("script_path", "ci/lint.sh", "ok")]
 
 
-@pytest.mark.parametrize("command", ["pip-sync --dry-run env/a.txt", "uv pip sync --quiet env/a.txt", "uv pip sync --python 3.12 env/a.txt", "pip-sync -f wheels/dir env/a.txt", "uv pip sync -p tools/py env/a.txt", "uv pip sync --cache-dir other/b.txt env/a.txt"])
+@pytest.mark.parametrize("command", ["pip-sync --dry-run env/a.txt", "uv pip sync --quiet env/a.txt", "uv pip sync --python 3.12 env/a.txt", "pip-sync -f wheels/dir env/a.txt", "uv pip sync -p tools/py env/a.txt", "uv pip sync --cache-dir other/b.txt env/a.txt",
+                                     "uv pip sync --refresh-package numpy env/a.txt", "uv pip sync --no-build-package numpy env/a.txt", "uv pip sync --no-build-isolation-package numpy env/a.txt"])
 def test_a_flag_before_a_requirements_file_of_a_sync_command_keeps_the_claim_and_an_option_value_gives_none(tmp_path, capsys, command):
-    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "env/a.txt")
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "env/a.txt", "numpy/x.py")
     assert _claims(_scan(capsys, root)[1]) == [("path", "env/a.txt", "ok")]
 
 

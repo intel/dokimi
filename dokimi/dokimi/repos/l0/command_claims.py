@@ -102,7 +102,9 @@ _SYNC_VALUE = frozenset({"-p", "--python", "-i", "--index-url", "--extra-index-u
                          "--trusted-host", "--python-executable", "--python-version", "--python-platform", "--pip-args", "--target", "--prefix",
                          "--cache-dir", "--config-file", "--config", "--directory", "--project", "--link-mode", "--index-strategy",
                          "--keyring-provider", "--no-binary", "--only-binary", "--reinstall-package", "--color", "--exclude-newer",
-                         "--allow-insecure-host", "-C", "--config-setting"})  # the options of `uv pip sync` and `pip-sync` that take a value
+                         "--allow-insecure-host", "-C", "--config-setting", "--config-settings", "--config-settings-package", "--refresh-package",
+                         "--no-build-package", "--no-binary-package", "--no-build-isolation-package", "--no-editable-package", "--no-sources-package",
+                         "--exclude-newer-package", "--torch-backend"})  # the options of `uv pip sync` and `pip-sync` that take a value
 # the words that start an install command -> the options whose value is a file, and whether its other words are files too
 # (`uv pip sync` and `pip-sync` read the requirements files they are given)
 _INSTALLS: dict[tuple[str, ...], tuple[tuple[str, ...], bool]] = {
