@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi.artifacts import load_artifact, save_artifact
-from dokimi.eval_coverage import EvalRow, Mapping, graph_digest
+from dokimi.eval_coverage import MAPPER_TEXT_LIMIT, EvalRow, Mapping, graph_digest
 from dokimi.files import InputError
 from dokimi.novelty.client import SpendCapReached, accepting, parse_json_object
 
@@ -31,13 +31,13 @@ RULE = ("Pick only the nodes this eval directly tests: nodes that the expected o
         "handling correctly. Usually one to four nodes. If no node in the graph is what this eval tests, "
         "return an empty list.")
 DEFAULT_MAP_NAME = "coverage-map.json"
-#: The mapper reads at most this much of an eval (cost bound); the digest covers all of it.
-MAPPER_TEXT_LIMIT = 4000
 
 
 def mapper_prompt(graph: dict, row: EvalRow) -> str:
     nodes = "\n".join(f"{n['id']}: {n['text']}" for n in graph["nodes"])
-    return (f"NEED GRAPH (id: need)\n{nodes}\n\nEVAL\n{row.text[:MAPPER_TEXT_LIMIT]}\n\n{RULE}\n"
+    grader = f"\n\nVERIFIER\n{row.grader}" if row.grader else ""
+    text = row.text[:MAPPER_TEXT_LIMIT - len(grader)] + grader
+    return (f"NEED GRAPH (id: need)\n{nodes}\n\nEVAL\n{text}\n\n{RULE}\n"
             'Reply ONLY JSON: {"nodes": ["n1", "n2"]}')
 
 

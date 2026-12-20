@@ -71,3 +71,35 @@ def test_coverage_report_cannot_alias_the_map_by_hard_link(tmp_path, capsys):
     result = _run(capsys, str(skill), "--graph", str(graph), "--out", str(report))
     assert result.returncode == 2
     assert sidecar.read_bytes() == before
+
+
+@pytest.mark.parametrize("layout,grader", [
+    ("harbor", "check.py"),
+    ("harbor", "tests/helpers/assertions.py"),
+    ("benchflow", "verifier/test.sh"),
+    ("terminal-bench", "run-tests.sh"),
+])
+def test_task_verifier_changes_invalidate_mapping_and_are_described(tmp_path, capsys, layout, grader):
+    tasks = tmp_path / "tasks"
+    task = tasks / "example"
+    task.mkdir(parents=True)
+    if layout == "harbor":
+        (task / "task.toml").touch()
+        (task / "instruction.md").write_text("Produce a result.", encoding="utf-8")
+    elif layout == "benchflow":
+        (task / "task.md").write_text("---\nschema_version: '1.3'\n---\nProduce a result.\n", encoding="utf-8")
+    else:
+        (task / "task.yaml").write_text("instruction: Produce a result.\nparser_name: pytest\n", encoding="utf-8")
+        (task / "run-tests.sh").touch()
+    source = task / grader
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("# needs first", encoding="utf-8")
+    graph = _graph(tmp_path)
+    mapper = llm.FakeAdapter('{"nodes": ["n1"]}', '{"nodes": ["n2"]}')
+    with llm.use_adapter(mapper):
+        assert _run(capsys, str(tasks), "--graph", str(graph)).returncode == 0
+        source.write_text("# needs changed", encoding="utf-8")
+        assert _run(capsys, str(tasks), "--graph", str(graph)).returncode == 0
+    assert len(mapper.requests) == 2
+    assert grader in mapper.prompts[1] and "# needs changed" in mapper.prompts[1]
+    assert read_map(default_map_path(graph))[("task", "example")]["nodes"] == ["n2"]

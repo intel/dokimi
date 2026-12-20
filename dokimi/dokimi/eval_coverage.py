@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from dokimi.artifacts import load_artifact
+from dokimi.digest_entries import listed_entries
 from dokimi.harnesses import tbench_v1
 from dokimi.harnesses.tasks import (
     FORMAT_TASK_MD,
@@ -29,13 +30,17 @@ from dokimi.harnesses.tasks import (
     read_task_config,
     read_task_instruction,
     task_format,
+    task_verifier_dir,
 )
 from dokimi.markdown_cell import cell
 from dokimi.novelty.needs import PATH_WEIGHTS
 
 CRITICAL = ("core", "rare_critical")
 CLASSES = ("core", "rare_critical", "branch", "supporting", "out_of_scope")
-#: Longest text one eval contributes to its row digest and to the mapper's prompt.
+#: Longest text one eval contributes to the mapper's prompt.
+MAPPER_TEXT_LIMIT = 4000
+_VERIFIER_TEXT_LIMIT = MAPPER_TEXT_LIMIT // 2
+_VERIFIER_TEXT_EXTENSIONS = {".sh", ".bat", ".ps1", ".py", ".js", ".ts", ".rb", ".json", ".yaml", ".yml", ".toml"}
 _EXPECTATION_KEYS = ("expectations", "assertions", "checks")
 
 
@@ -48,6 +53,7 @@ class EvalRow:
     text: str
     digest: str
     files: tuple[Path, ...] = ()
+    grader: str = ""
 
 
 @dataclass(frozen=True)
@@ -200,6 +206,47 @@ def _task_text(task_dir: Path) -> str:
     return f"task: {task_dir.name}"
 
 
+def _verifier_files(task_dir: Path) -> list[Path]:
+    fmt = task_format(task_dir)
+    files = [task_dir / "check.py"]
+    if fmt == tbench_v1.FORMAT:
+        files.append(task_dir / "run-tests.sh")
+    if fmt is not None:
+        verifier = task_verifier_dir(task_dir, fmt)
+        resolved, root = verifier.resolve(), task_dir.resolve()
+        if resolved.is_dir() and root in resolved.parents:
+            files.extend(verifier / path.relative_to(resolved) for path in listed_entries(resolved))
+    return sorted(path for path in files if path.is_file())
+
+
+def _verifier_text(files: list[tuple[str, Path | None]]) -> str:
+    """A bounded excerpt of textual checks. The digest still covers every verifier file."""
+    excerpts: list[str] = []
+    budget = _VERIFIER_TEXT_LIMIT
+    for name, path in files:
+        if path is None or path.suffix.lower() not in _VERIFIER_TEXT_EXTENSIONS:
+            continue
+        header = f"{name}:\n"
+        if budget <= len(header):
+            break
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            excerpt = header + handle.read(budget - len(header))
+        excerpts.append(excerpt)
+        budget -= len(excerpt) + 1
+    return "\n".join(excerpts)
+
+
+def _task_row(task_dir: Path) -> EvalRow:
+    text = _task_text(task_dir)
+    configs = _task_config_files(task_dir)
+    checks = _verifier_files(task_dir)
+    files = [(p.relative_to(task_dir).as_posix(), _local_file(task_dir, p.relative_to(task_dir).as_posix()))
+             for p in [*configs, *checks]]
+    digest = _digest(text, [(name, _file_digest(path)) for name, path in files])
+    grader = _verifier_text(files[len(configs):])
+    return EvalRow(task_dir.name, "task", text, digest, tuple(p.resolve() for p in [*configs, *checks]), grader)
+
+
 def read_eval_rows(root: Path) -> list[EvalRow]:
     """Every eval under ``root``: skill-creator ``evals.json`` rows, then tasks.
 
@@ -221,10 +268,7 @@ def read_eval_rows(root: Path) -> list[EvalRow]:
                                tuple(file for _, file in files if file is not None)))
     if root.is_dir():
         for task_dir in sorted(p for p in root.iterdir() if _is_task(p)):
-            text = _task_text(task_dir)
-            paths = _task_config_files(task_dir)
-            files = [(path.name, _file_digest(_local_file(task_dir, path.name))) for path in paths]
-            out.append(EvalRow(task_dir.name, "task", text, _digest(text, files), tuple(p.resolve() for p in paths)))
+            out.append(_task_row(task_dir))
     return out
 
 

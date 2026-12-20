@@ -113,7 +113,7 @@ class TaskSpec:
 
     @property
     def tests_dir(self) -> Path:
-        return _first_dir(self.path, _TESTS_DIRS[self.format])
+        return task_verifier_dir(self.path, self.format)
 
     @property
     def _tb(self) -> dict[str, Any]:
@@ -733,6 +733,11 @@ def _plain(value: Any) -> Any:
     if isinstance(value, (datetime.date, datetime.time)):  # datetime is a date
         return value.isoformat()
     return value
+
+
+def task_verifier_dir(root: Path, fmt: str) -> Path:
+    """The directory selected for a task's verifier in this layout."""
+    return _first_dir(root, _TESTS_DIRS[fmt])
 
 
 def _first_dir(root: Path, names: tuple[str, ...]) -> Path:
