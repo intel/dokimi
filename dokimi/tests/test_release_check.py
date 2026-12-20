@@ -590,7 +590,9 @@ def test_bad_spec_error_names_invalid_field(tmp_path, spec, monkeypatch, capsys)
     assert "spec.json" in error and "quickstart/install/block" in error
 
 
-@pytest.mark.parametrize("source", ["https://[invalid", "https://example.org/doc?draft=1", "https://example.org:bad/doc"])
+@pytest.mark.parametrize("source", [
+    "https://[invalid", "https://example.org/doc?draft=1", "https://example.org:bad/doc", "https://☃.example/",
+])
 def test_bad_source_url_is_input_error_before_any_checks(tmp_path, spec, monkeypatch, capsys, source):
     spec["docs_files"]["llms.txt"] = source
     specfile = tmp_path / "spec.json"

@@ -48,6 +48,8 @@ FIELDS: dict[str, KindFields] = {
                                     counts=("cells",)),
     "skill_evidence": KindFields(subject=("subject.id",), time=("generated_at",),
                                  counts=("results", "warnings")),
+    "skill_drift": KindFields(subject=("skill",), time=("checked_at",)),
+    "skill_drift_spec": KindFields(),
     "novelty": KindFields(subject=("artifact.ref",), model=("model",), time=("generated_at",),
                           counts=("conflicts", "warnings")),
     "novelty_atoms": KindFields(subject=("artifact_ref",), model=("model",),
