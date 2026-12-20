@@ -206,3 +206,26 @@ def test_drafts_output_that_is_the_map_is_refused(tmp_path, monkeypatch, capsys)
     result = _run(capsys, str(skill), "--graph", str(graph), "--map", str(tmp_path / "m.json"),
                   "--draft-evals", str(tmp_path / "m.json"))
     assert result.returncode == 2 and not (tmp_path / "m.json").exists()
+
+
+def test_a_floor_failure_on_a_whole_map_is_judged_even_when_a_draft_call_fails(tmp_path, monkeypatch, capsys):
+    """The floor is judged on the map alone: one unparseable draft reply must not hide the fail verdict."""
+    _stub(monkeypatch, {"n2": {"broken": True}})
+    skill, graph = _write_skill(tmp_path)
+    out = tmp_path / "drafts.json"
+    result = _run(capsys, str(skill), "--graph", str(graph), "--draft-evals", str(out), "--min", "0.9", "--json")
+    assert result.returncode == 1, result.stderr
+    assert json.loads(result.stdout)["verdict"] == "fail"
+    assert "FAIL: " in result.stderr
+
+
+def test_a_floor_failure_outranks_a_draft_cap_stop_and_keeps_its_exit_1(tmp_path, monkeypatch, capsys):
+    _stub(monkeypatch)
+    skill, graph = _write_skill(tmp_path)
+    out = tmp_path / "drafts.json"
+    result = _run(capsys, str(skill), "--graph", str(graph), "--draft-evals", str(out), "--max-calls", "3",
+                  "--min", "0.9", "--json")
+    assert result.returncode == 1, result.stderr  # not 3: the map is whole and the floor failed
+    document = json.loads(result.stdout)
+    assert document["verdict"] == "fail" and document["status"] == "budget_stopped"
+    assert "FAIL: " in result.stderr

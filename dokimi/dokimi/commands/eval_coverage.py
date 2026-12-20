@@ -383,11 +383,12 @@ def _exit(stops: list, failing: bool, below: list[str]) -> None:
 
     if PERMANENT_REASON in stops:
         sys.exit(EXIT_FAILURE)
+    if below:  # a floor failure on a whole map outranks a draft-stage budget stop
+        print("FAIL: " + "; ".join(below), file=sys.stderr)
+        sys.exit(EXIT_FAILURE)
     if any(stops):
         sys.exit(EXIT_INCONCLUSIVE)
-    if failing or below:
-        if below:
-            print("FAIL: " + "; ".join(below), file=sys.stderr)
+    if failing:
         sys.exit(EXIT_FAILURE)
 
 
@@ -420,7 +421,7 @@ def cmd_eval_coverage(args: argparse.Namespace) -> None:
         print(render_markdown(report))
     d_stopped = drafts["stopped"] if drafts else None
     d_failed = drafts["failed"] if drafts else 0
-    partial = bool(stopped or failed or (drafts and drafts["status"] == "partial"))  # a floor is not judged on partial
+    partial = bool(stopped or failed)  # a floor is not judged on a partial map; the drafts do not change that
     floors = args.min or ([("weighted", 0.7)] if args.controls_report else [])
     below = [] if partial else _below(report, floors)
     stop_message = _stop_message(stopped, report["mapper"]["unmapped"], built.stop_error)

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/intel/dokimi/schemas/eval_drafts.v1.json",
   "title": "Draft evals for uncovered need-graph nodes v1",
-  "description": "What `eval coverage --draft-evals` wrote: one draft eval per uncovered core or rare_critical node, kept only when the mapper maps it back to its node. A draft file, labelled by draft: true; the user's evals are never written. Each row has the evals.json shape and no dokimi field.",
+  "description": "What `eval coverage --draft-evals` wrote: a draft for each uncovered core or rare_critical node. `evals` holds the drafts kept (the mapper maps each back to its node); `targets` records every outcome. A draft file, labelled by draft: true; the user's evals are never written. Each row has the evals.json shape and no dokimi field.",
   "type": "object",
   "required": [
     "schema_version",
