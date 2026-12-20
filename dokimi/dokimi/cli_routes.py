@@ -148,8 +148,10 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("content", "novelty", "retest"), FREE),
     Leaf(("skill", "propose"), PAID),
     Leaf(("content", "shorten"), PAID),
+    Leaf(("skill", "capture-help"), FREE),
     Leaf(("skill", "init"), FREE),
     Leaf(("skill", "check"), FREE),
+    Leaf(("skill", "drift"), FREE),
     Leaf(("skill", "routing"), PAID),
     Leaf(("skill", "sensitivity"), PAID),
     Leaf(("catalog", "routing"), PAID),
@@ -390,15 +392,13 @@ def _take_value_flag(rest: list[str], i: int, name: str, eq: str, value: str,
             raise RetiredFlagError(f"argument {name}: expected one argument")
         values[name].append(rest[i + 1])
         return i + 2
-    # No value follows: the flag stays in the printed argv, and the new leaf refuses it, since it has
-    # no such flag (its error text is not the retired parser's).
+    # With no value, retain the flag so the new leaf rejects it with its own error text.
     kept.append(rest[i])
     return i + 1
 
 
 def _take_competitors(rest: list[str], i: int, eq: str, value: str, kept: list[str]) -> int:
-    """Take --competitors and the values that follow it (nargs="+"); a bare path was text. Returns the next index.
-
+    """Take --competitors values (nargs="+"). A bare path was text. Return the next index.
     The `=` form takes one value only; a plain token after it is refused by the caller, as argparse refused it.
     """
     if eq:
@@ -416,7 +416,7 @@ def _take_competitors(rest: list[str], i: int, eq: str, value: str, kept: list[s
     return i
 
 
-# Keep these one-value retired flags. The caller rejects a second plain token after the value.
+# These retired flags keep one value. The caller rejects a second plain token.
 _RETIRED_VALUE_FLAGS = ("--keep-copies-under", "--max-tokens", "--max-usd", "--model", "--out", "--provider",
                         "--queries", "--queries-by-skill", "--repeats", "--seed")
 
@@ -762,8 +762,7 @@ def tombstone_problems(tombstones: tuple[Tombstone, ...] | None = None) -> list[
     for tomb in TOMBSTONES if tombstones is None else tombstones:
         if not tomb.old or tomb.old[0].startswith("-"):  # an empty path matches every argv
             problems.append(f"{' '.join(tomb.old) or '(empty)'} is not a command path")
-        # A group the move leaves in place (`eval score`) is a route, but not an old one.
-        # Only a group of two or more words can stay in place; a whole root or alias cannot.
+        # Only a group below a root (e.g. `eval score`) can stay under its old path.
         stays = len(tomb.old) > 1 and tomb.new[: len(tomb.old)] == _canonical(tomb.old)
         if _is_route(tomb.old) and not stays:
             problems.append(f"{' '.join(tomb.old)} is still a live route")

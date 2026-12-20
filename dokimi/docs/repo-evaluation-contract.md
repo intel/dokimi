@@ -3380,8 +3380,9 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   that commit's hashed dependency lock (`pip install --no-deps --require-hashes`), so a rerun checks with the
   same framework and dependencies. `validate` and `scan` install the core lock,
   `requirements-core.lock.txt` (`deps: core` of `actions/setup`): PyYAML, jsonschema, regex,
-  markdown-it-py and their dependencies, nine packages on Python 3.13, the only ones `eval check --schema-only`,
-  `repo scan` and `report summary` import. `tasks-check` installs `requirements.lock.txt`
+  markdown-it-py, packaging and their dependencies. This lock covers
+  `eval check --schema-only`, `repo scan`, `report summary`, and offline `skill drift` replay.
+  `tasks-check` installs `requirements.lock.txt`
   (the `deps` default, `full`). Moving the pin is a change to the calling
   workflow, so it runs the smoke set. The ref must contain `actions/setup`: a
   ref from before that action fails at "Set up dokimi". The action is checked out at that ref, so a ref
