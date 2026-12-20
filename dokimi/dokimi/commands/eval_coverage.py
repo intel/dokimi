@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from dokimi.novelty.client import LLMClient
 
 from dokimi import cli_flags
-from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
+from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE
 from dokimi.files import InputError
 
 METRICS = ("weighted", "core_rare_critical", "rare_critical")
@@ -92,8 +92,7 @@ def _refuse_over(target: str, label: str, inputs: set[Path], verifier_dirs: set[
         parent = path.parent.resolve()
         in_verifier = _overlaps_directory((*outputs, parent / path.name, parent / rejected.name), verifier_dirs)
     except (OSError, RuntimeError, ValueError) as exc:  # a symlink loop: Python 3.11/3.12 raise RuntimeError
-        print(f"Error: cannot resolve {target}: {exc}", file=sys.stderr)
-        sys.exit(EXIT_USAGE)
+        raise InputError(f"cannot resolve {target}: {exc}") from exc
     if clobbers:
         raise InputError(f"{label} would overwrite an input file: {target}")
     if in_verifier:
