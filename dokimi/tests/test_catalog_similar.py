@@ -174,18 +174,19 @@ def _write_skill(root: Path, name: str, body: str) -> None:
     )
 
 
-def test_cli_reports_mirrors_within_the_catalog(tmp_path: Path):
+@pytest.mark.parametrize(("original", "mirror"), [("port", "plugin/port"), (".", "-port")])
+def test_cli_reports_mirrors_within_the_catalog(tmp_path: Path, original, mirror):
     from dokimi.commands.catalog_similar import cmd_catalog_similar
 
     root = tmp_path / "catalog"
-    for location in ("port", "plugin/port", "template/port", "node_modules/port"):
+    for location in (original, mirror, "template/port", "node_modules/port"):
         _write_skill(root / location, "port", PORT_BODY)
     out = tmp_path / "out"
     cmd_catalog_similar(Namespace(root=str(root), top_k=10, same_domain=False, out=str(out)))
     payload = json.loads((out / "similar.json").read_text(encoding="utf-8"))
     assert payload["counts"]["units"] == 2
     assert payload["duplicate_groups"] == [
-        {"representative": "port", "copies": [{"label": "plugin/port", "kind": "exact"}]},
+        {"representative": original, "copies": [{"label": mirror, "kind": "exact"}]},
     ]
 
 

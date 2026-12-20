@@ -43,7 +43,7 @@ def _load_units(root: Path) -> list:
     except (OSError, ValueError, RecursionError) as exc:
         raise InputError(f"cannot read the catalog under {root}: {exc}") from exc
     units = [_unit(s, root) for s in skills]
-    return sorted(units, key=lambda u: (u.label.count("/"), u.label))
+    return sorted(units, key=lambda u: (len(Path(u.label).parts), u.label))
 
 
 def _write_outputs(out: Path, payload: dict, markdown: str) -> None:
