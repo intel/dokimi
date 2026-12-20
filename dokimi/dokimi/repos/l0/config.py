@@ -42,6 +42,7 @@ from ..source import SourceError
 from ..static import status_class
 from . import dotted_names
 from .core import is_doc
+from .identifier_claims import first_wildcard_match
 
 CONFIG_PATHS = (".github/dokimi/scan.toml", ".dokimi/scan.toml")  # the lookup order of the repository config (#318)
 CONFIG_PATH = CONFIG_PATHS[1]
@@ -289,8 +290,12 @@ def _settle_name(claim: dict[str, Any], status: str, stems: dict[str, str]) -> b
     if claim.get("kind") != "identifier" or status.startswith("ok") or "." in str(claim.get("claim")):
         # a dotted name is no bare name: a file stem or a builtin does not settle `pkg.gone.name`
         return False  # mutation-ok[return-none]: the one caller only tests the result for truth, so None reads as False
-    if stem := stems.get(str(claim.get("claim"))):
-        claim["status"], claim["why"] = "ok_stem", f"`{claim['claim']}` names {stem} (no extension)"
+    name = str(claim.get("claim"))
+    if stem := stems.get(name):
+        claim["status"], claim["why"] = "ok_stem", f"`{name}` names {stem} (no extension)"
+        return True
+    if "*" in name and (found := first_wildcard_match(name, stems.keys())):
+        claim["status"], claim["why"] = "ok_stem", f"`{name}` matches {stems[found]} (no extension)"
         return True
     if _is_builtin(claim.get("claim")):
         claim["status"], claim["why"] = "ok_builtin", f"`{claim['claim']}` is a Python builtin"
