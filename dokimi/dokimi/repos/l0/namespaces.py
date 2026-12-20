@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from dokimi.repos.l0.comments import CHAR, NUMBER, RAW, STRING
+from dokimi.repos.l0.comments import CHAR, NUMBER, RAW, RUST_RAW, STRING
 
 CXX_SUFFIXES = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".cu", ".cuh", ".ipp", ".tpp", ".inl")
 _NAME = r"[A-Za-z_]\w*"
@@ -30,14 +30,11 @@ _TYPE = re.compile(
     r"\s*(?:final\s*)?(?:[{;]|:(?!:))")
 # Rust: `mod a;`, `pub mod a {`, `struct A`, `enum A`, `trait A`, each also as a raw identifier `mod r#a`
 _RUST = re.compile(rf"\b(?:mod|struct|enum|trait)\s+(?:r#)?({_NAME})")
-# A Rust raw string `r"..."`, `br#"..."#`, `cr##"..."##` ends at its quote and as many `#` as it opened with (an unclosed one
-# runs to the end)
-_RUST_RAW = r'\b(?:b|c)?r(?P<hashes>#*)"(?s:.*?)(?:"(?P=hashes)|\Z)'
 
 # A raw string (an unclosed one runs to the end), a number (so its `'` digit separator opens no character literal), an
 # ordinary string, a character literal or a `//` comment to its line's end, none of which declares anything
 _LITERAL = re.compile(rf"{RAW}|{NUMBER}|{STRING}|{CHAR}|//[^\n]*")
-_RUST_LITERAL = re.compile(rf"{_RUST_RAW}|{NUMBER}|{STRING}|{CHAR}|//[^\n]*")
+_RUST_LITERAL = re.compile(rf"{RUST_RAW}|{NUMBER}|{STRING}|{CHAR}|//[^\n]*")
 
 
 def declared(path: str, text: str) -> list[str]:

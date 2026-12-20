@@ -154,6 +154,26 @@ def test_a_block_marker_in_a_raw_string_opens_no_block(text):
     assert split("a.cpp", text) == (text.replace("/* sibling_pkg */", " "), [(text.count("\n"), "/* sibling_pkg */")])
 
 
+@pytest.mark.parametrize("text", ['pub const E: &str = r#"quote " includes /* as data"#;\nlet x = 1; /* sibling_pkg */\n',
+                                  'let s = r"/*";\nlet x = 1; /* sibling_pkg */\n',
+                                  'let s = br##"a "# /* b"##;\nlet x = 1; /* sibling_pkg */\n'],
+                         ids=["raw-string-with-a-quote", "raw-string", "raw-string-two-hashes"])
+def test_a_block_marker_in_a_rust_raw_string_opens_no_block(text):
+    assert split("lib.rs", text) == (text.replace("/* sibling_pkg */", " "), [(text.count("\n"), "/* sibling_pkg */")])
+
+
+def test_a_rust_module_after_a_raw_string_with_a_block_marker_is_declared():
+    text = 'pub const E: &str = r#"quote " includes /* as data"#;\npub mod config { pub fn load() {} }\n'
+    assert corpus_words([("lib.rs", text)]).namespaces == {"config"}
+
+
+def test_a_missing_member_of_a_rust_module_after_a_raw_string_with_a_block_marker_fails(tmp_path, capsys):
+    lib = 'pub const E: &str = r#"quote " includes /* as data"#;\npub mod config { pub fn load() {} }\n'
+    code, doc = _scan(capsys, tmp_path, {"AGENTS.md": "- Call `config::lodd`\n", "src/lib.rs": lib, ".dokimi/scan.toml": FAIL}, "--json")
+    assert [(c, s) for c, s, _ in _claims(doc) if c == "config::lodd"] == [("config::lodd", "fail")]
+    assert code == 1
+
+
 @pytest.mark.parametrize("text", ["const g = './dist/*.js';\nlet x; /* sibling_pkg */\n",
                                   "const g = `src/**/*.ts ${a}`;\nlet x; /* sibling_pkg */\n",
                                   "const g = `a\n/*\nb`;\nlet x; /* sibling_pkg */\n",

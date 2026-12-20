@@ -14,6 +14,9 @@ C_FAMILY = (".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".cu", ".c
 # runs to the end), a character literal of up to 8 units, and a number, whose digit separator (`1'000`) is no opening quote.
 STRING = r'"(?:[^"\\\n]|\\(?:[\s\S]|\Z))*(?:"|(?=\n)|\Z)'
 RAW = r'\b(?:u8|[uUL])?R"(?P<delim>[^()\\\s"]{0,16})\((?s:.*?)(?:\)(?P=delim)"|\Z)'
+# A Rust raw string `r"..."`, `br#"..."#`, `cr##"..."##` ends at its quote and as many `#` as it opened with (an unclosed one
+# runs to the end); a `/*` in it opens no block comment.
+RUST_RAW = r'\b(?:b|c)?r(?P<hashes>#*)"(?s:.*?)(?:"(?P=hashes)|\Z)'
 CHAR = r"'(?:[^'\\\n]|\\.){1,8}'"
 NUMBER = r"\b[0-9](?:[\w.]|'\w)*"
 # In `.js` and `.ts` a `'...'` string has any length, and a template literal `...` runs over lines and holds `${`...`}`.
@@ -33,6 +36,7 @@ def _comments(*literals: str) -> re.Pattern[str]:
 
 
 _C_COMMENT = _comments(RAW, NUMBER, STRING, CHAR)
+_RUST_COMMENT = _comments(RUST_RAW, NUMBER, STRING, CHAR)
 _SCRIPT_COMMENT = _comments(_REGEX, NUMBER, STRING, _QUOTED, _TEMPLATE)
 _HASH_COMMENT = re.compile(r"^[ \t]*#[^\n]*", re.M)
 
@@ -44,7 +48,7 @@ def split(path: str, text: str) -> tuple[str, list[tuple[int, str]]]:
     block; in any other file a line whose first non-blank character is ``#`` (YAML, TOML, Python, shell, CMake). A
     comment after code on its line (``x = 1  # name``) is code."""
     lower = path.lower()
-    pattern = _SCRIPT_COMMENT if lower.endswith(SCRIPT_SUFFIXES) else _C_COMMENT if lower.endswith(C_FAMILY) else _HASH_COMMENT
+    pattern = _SCRIPT_COMMENT if lower.endswith(SCRIPT_SUFFIXES) else _RUST_COMMENT if lower.endswith(".rs") else _C_COMMENT if lower.endswith(C_FAMILY) else _HASH_COMMENT
     found: list[tuple[int, str]] = []
     kept: list[str] = []
     line, at, end = 1, 0, 0
