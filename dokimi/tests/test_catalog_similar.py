@@ -223,3 +223,16 @@ def test_cli_uses_distinct_labels_for_root_and_child_skills(tmp_path: Path):
     assert [(member["label"], member["name"]) for member in payload["clusters"][0]["members"]] == [
         (".", "port"), ("port", "port"),
     ]
+
+
+def test_cli_same_domain_uses_the_first_path_segment(tmp_path: Path):
+    from dokimi.commands.catalog_similar import cmd_catalog_similar
+
+    root = tmp_path / "catalog"
+    _write_skill(root / "x", "one", PORT_BODY)
+    _write_skill(root / "x" / "child", "child", "Unrelated training progress and validation metrics.")
+    _write_skill(root / "y", "two", OTHER_BODY)
+    out = tmp_path / "out"
+    cmd_catalog_similar(Namespace(root=str(root), top_k=10, same_domain=True, out=str(out)))
+    payload = json.loads((out / "similar.json").read_text(encoding="utf-8"))
+    assert [(edge["a"], edge["b"]) for edge in payload["edges"]] == [("x", "x/child")]
