@@ -73,14 +73,59 @@ def _shell_script(toks: list[str]) -> str:
     return ""
 
 
+_PIP = ("-r", "--requirement", "-c", "--constraint", "-e", "--editable")
+# the words that start an install command -> the options whose value is a file, and whether its other words are files too
+# (`uv pip sync` and `pip-sync` read the requirements files they are given)
+_INSTALLS: dict[tuple[str, ...], tuple[tuple[str, ...], bool]] = {
+    **{(*head, "install"): (_PIP, False) for head in (("pip",), ("pip3",), ("python", "-m", "pip"), ("python3", "-m", "pip"), ("uv", "pip"))},
+    ("uv", "pip", "sync"): (_PIP, True), ("pip-sync",): (_PIP, True),
+    **{(tool, *sub): (opts, False) for tool in ("conda", "mamba", "micromamba")
+       for sub, opts in ((("env", "create"), ("-f", "--file")), (("env", "update"), ("-f", "--file")), (("install",), ("--file",)), (("create",), ("--file",)))},
+}
+
+
+def _install(toks: list[str]) -> tuple[list[str], tuple[str, ...], bool] | None:
+    """The words after an install command, the options whose value is a file and whether its other words are; ``None`` for another command."""
+    for head, (names, positional) in _INSTALLS.items():
+        if tuple(toks[:len(head)]) == head:
+            return toks[len(head):], names, positional
+    return None
+
+
+def _values(words: list[str], names: tuple[str, ...]) -> list[tuple[str, str]]:
+    """Each (option, value) of ``names`` in ``words``: ``-r FILE``, ``-rFILE``, ``--requirement FILE`` and ``--requirement=FILE``."""
+    found = []
+    for i, word in enumerate(words):
+        opt, equals, value = word.partition("=")
+        if word in names:
+            found += [(word, words[i + 1])] if i + 1 < len(words) else []
+        elif equals and opt in names and opt.startswith("--"):
+            found.append((opt, value))
+        elif len(word) > 2 and not word.startswith("--") and word[:2] in names:
+            found.append((word[:2], word[2:]))
+    return found
+
+
+def _check_install(scan: Scan, file: str, line: int, found: tuple[list[str], tuple[str, ...], bool], text: str) -> None:
+    words, names, positional = found
+    files = [re.sub(r"\[[^\]]*\]$", "", value) for _, value in _values(words, names)]  # `-e ./pkg[dev]` is `./pkg`
+    if positional:
+        files += [word for before, word in zip(["", *words], words, strict=False) if not before.startswith("-") and not word.startswith("-")]
+    for word in files:
+        if _is_input(word):  # `.` has no shape of a path claim
+            claim(scan, file, line, "path", word, text)
+
+
 def reads(toks: list[str]) -> bool:
     """Whether a code span with these words is a command :func:`check` reads, besides the ones of ``adapters.COMMANDS``:
-    ``sphinx-build``, and a script run by its path with arguments (a span of one word is a ``path`` claim)."""
-    return bool(toks) and (toks[0] == "sphinx-build" or len(toks) > 1 and _by_path(toks[0]))
+    ``sphinx-build``, an install command, and a script run by its path with arguments (a span of one word is a ``path`` claim)."""
+    return bool(toks) and (toks[0] == "sphinx-build" or _install(toks) is not None or len(toks) > 1 and _by_path(toks[0]))
 
 
 def check(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:
-    if toks[0] == "sphinx-build":
+    if (install := _install(toks)) is not None:
+        _check_install(scan, file, line, install, text)
+    elif toks[0] == "sphinx-build":
         _sphinx_source(scan, file, line, toks, text)
     elif toks[0] in ("bash", "sh"):
         if _is_input(script := _shell_script(toks)):

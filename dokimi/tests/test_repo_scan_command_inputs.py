@@ -96,6 +96,45 @@ def test_a_command_that_runs_no_script_by_a_relative_path_gives_no_claim(tmp_pat
     assert _claims(_scan(capsys, root)[1]) == []
 
 
+INSTALLS = [
+    ("pip install -r env/a.txt", "env/a.txt"), ("pip install --requirement env/a.txt", "env/a.txt"), ("pip install -renv/a.txt", "env/a.txt"),
+    ("pip install --requirement=env/a.txt", "env/a.txt"), ("pip install -c env/a.txt numpy", "env/a.txt"), ("pip3 install -r env/a.txt", "env/a.txt"),
+    ("python -m pip install -r env/a.txt", "env/a.txt"), ("python3 -m pip install -r env/a.txt", "env/a.txt"),
+    ("uv pip install -r env/a.txt", "env/a.txt"), ("uv pip sync env/a.txt", "env/a.txt"), ("uv pip sync -r env/a.txt", "env/a.txt"),
+    ("pip-sync env/a.txt", "env/a.txt"), ("pip install -e env/a.txt", "env/a.txt"), ("pip install --editable ./env/a.txt[dev]", "./env/a.txt"),
+    ("conda env create -f env/a.txt", "env/a.txt"), ("conda env update --file env/a.txt", "env/a.txt"), ("mamba env create -f env/a.txt", "env/a.txt"),
+    ("micromamba env update -f env/a.txt", "env/a.txt"), ("conda install -n x --file env/a.txt", "env/a.txt"), ("conda create -n x --file env/a.txt", "env/a.txt"),
+]
+
+
+@pytest.mark.parametrize(("command", "word"), INSTALLS)
+def test_the_file_an_install_command_reads_is_a_claim_whose_rename_fails_the_baseline_gate(tmp_path, capsys, command, word):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n\n`{command}`\n", "env/a.txt", "other/b.txt")
+    code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    assert code == 0 and _claims(before) == [("path", word, "ok")] * 2
+    (root / "env/a.txt").rename(root / "other/a.txt")
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and data["baseline"]["new"] == 2 and _claims(data) == [("path", word, "fail_regressed")] * 2
+
+
+def test_an_install_file_is_read_from_the_directory_of_a_cd(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\ncd sub\npip install -r env/a.txt\n```\n", "sub/env/a.txt", "env/a.txt")
+    assert [c["why"] for c in _scan(capsys, root)[1]["claims"] if c["kind"] == "path"] == ["sub/env/a.txt"]
+
+
+@pytest.mark.parametrize("command", [
+    "pip install numpy", "pip install -e .", "pip install -e .[dev]", "pip install --editable=.", "pip install ./env/a.txt", "pip install -r", "pip install -r=env/a.txt", "conda install -n x ./env/a.txt",
+    "pip install -r https://example.com/env/a.txt", "pip install -r $REQ", "pip install -r ${DIR}/a.txt", "pip install -r <file>", "pip install -r /abs/env/a.txt",
+    "pip install -r env/{name}.txt", "pip install -r ~/a.txt", "pip install -e git+https://example.com/p.git", "pip download -r env/a.txt", "pip list -r env/a.txt",
+    "uv pip install env/a.txt", "uv pip sync --python 3.12", "uv pip sync $REQ", "conda install -f env/a.txt", "conda env list --file env/a.txt",
+    "conda env create -n x python=3.12", "conda env create -f https://example.com/a.yml", "conda env create -f $ENV_FILE", "mamba list --file env/a.txt",
+    "python -m pip download -r env/a.txt", "pip-sync",
+])
+def test_an_install_command_that_names_no_relative_file_gives_no_claim(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n\n`{command}`\n", "env/a.txt")
+    assert _claims(_scan(capsys, root)[1]) == []
+
+
 @pytest.mark.parametrize("command", ["sphinx-build -M html docs/source docs/build", "sphinx-build -b html -j auto -D a=b docs/source docs/build -W"])
 def test_the_source_directory_of_a_sphinx_build_is_a_claim_whose_miss_fails_and_its_output_is_none(tmp_path, capsys, command):
     root = _tree(tmp_path / "r", f"- Build the docs with `{command}`.\n", "docs/source/conf.py")
