@@ -2291,7 +2291,7 @@ root, with two exceptions for a bare name. A bare name in a list item nested und
 one whose code span names a directory of the tree (``- **Workflows:** `.github/workflows/` ``
 then ``  - `lint.yml` ``) is read in that directory: `ok` there, else `fail` with
 `.github/workflows/ exists but .github/workflows/lint.yml does not`, and a file of that name
-elsewhere does not help. Only the first code span of the nested item (the name it lists) is read there; a later
+elsewhere does not help. A bare glob of `*`, `?` or `[` there (``  - `kern_*.hpp` ``) is read as the glob `<directory>/<glob>`: `ok` with `glob mkl/kern_*.hpp -> e.g. mkl/kern_a.hpp` when something there matches it, else `fail` with `mkl/ exists but nothing in it matches kern_*.hpp`, whatever matches elsewhere; a `<placeholder>` or `{brace}` is read as elsewhere, and a glob's claim has no `match`. Only the first code span of the nested item (the name it lists) is read there; a later
 span of the same item, on its first line or a continuation line, is read as outside a list, so a root file its
 description names (``- `ci.yml` — builds the `pyproject.toml` project``) resolves from the guidance file's directory and its ancestors. Only the nearest item above with a code span counts, and none when it
 names no directory or two; an item is nested in the one above when its marker starts at or after that
@@ -2309,7 +2309,7 @@ way: `ok` when something matches at the file's directory or an ancestor, `fail`
 when its literal parent directory exists there and nothing in it matches
 (`src/*.zzz`), `ok_suffix` when it ends a longer path in the tree,
 `ok_basename` when it has no `/` and matches the name of some file or
-directory (`type_dispatch*.hpp`), and `unresolved` otherwise (`build/*.o`, `out/<run>/grade.json`). A `<placeholder>`
+directory (`type_dispatch*.hpp`; its `why`, `bare glob; N match(es) in D directories, e.g. <match>`, names the match nearest the claim as for a bare name, with no `match` field), and `unresolved` otherwise (`build/*.o`, `out/<run>/grade.json`). A `<placeholder>`
 or a wildcard in the directory part is never `fail`. A `*` may span
 directories and `**/` matches zero or more. A trailing slash on a file
 (`src/mod.py/`) is `fail`, and a glob ending in `/` (`src/m*/`) matches only a directory. A brace with a comma, in the name

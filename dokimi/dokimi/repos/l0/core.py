@@ -305,7 +305,7 @@ class Scan:
         held = (own_repo.verdict(self._own_slug, p, cands, self.exists) if prose else None) or self._submodule_or_action(p, cands) or bare_names.under_verdict(self, under, p)
         if held:
             return held
-        verdict = self._glob(bases, rel) if any(c in rel for c in "*<>{") else self._lookup(file, p, rel, cands, near)
+        verdict = self._glob(bases, rel, file, near) if any(c in rel for c in "*<>{") else self._lookup(file, p, rel, cands, near)
         return self._as_branch(p, verdict)
 
     def _lookup(self, file: str, p: str, rel: str, cands: list[str], near: tuple[str, ...] = ()) -> tuple[str, str]:
@@ -396,8 +396,8 @@ class Scan:
             return ""
         return "".join(f"; {f} was not read ({why})" for f, why in workflows.unread_action_files(self).items())
 
-    def _glob(self, bases: list[str], rel: str) -> tuple[str, str]:
-        """A glob is judged like the plain path it generalises (see :meth:`resolve_path`)."""
+    def _glob(self, bases: list[str], rel: str, file: str, near: tuple[str, ...]) -> tuple[str, str]:
+        """A glob is judged like the plain path it generalises (see :meth:`resolve_path`); a glob of a name alone in ``file`` like a bare name."""
         template = re.search(r"<[^>]+>|\{[^},]*\}", rel) is not None  # `<run>`: a name to fill in, maybe no instance yet
         pat = posixpath.normpath(braces.starred(re.sub(r"<[^>]+>", "*", rel)).rstrip("/"))
         is_dir = rel.endswith("/")
@@ -414,7 +414,7 @@ class Scan:
             hit = self._match(glob_regex("*/" + pat), is_dir)
             if hit:
                 return "ok_suffix", f"below a directory the text does not name; e.g. {hit}"
-        elif bare := self._bare_glob(pat, is_dir):
+        elif bare := self._bare_glob(pat, is_dir, file, near):
             return bare
         prefix_ok: dict[str, bool] = {}  # each probe: the literal directory prefix exists at the base it was made for
         for b in bases:
@@ -453,17 +453,17 @@ class Scan:
         return next((x for x in self._every() if x.startswith(pre) and rx.match(x[len(pre):])
                      and (not is_dir or self._is_dir(x))), None)
 
-    def _bare_glob(self, pat: str, is_dir: bool) -> tuple[str, str] | None:
-        """``ok_basename`` for a glob of a name alone (``type_dispatch*.hpp``) that names some file or directory
-        (a directory if ``is_dir``)."""
+    def _glob_hit(self, full: str) -> str | None:
+        """The first file or directory of the tree that the glob ``full`` matches (see :func:`glob_regex`)."""
+        return self._match(glob_regex(full), False)
+
+    def _bare_glob(self, pat: str, is_dir: bool, file: str, near: tuple[str, ...]) -> tuple[str, str] | None:
+        """``ok_basename`` for a glob of a name alone (``type_dispatch*.hpp``) that names some file or directory (a directory if ``is_dir``), naming the match nearest ``file`` (:func:`.bare_names.nearest`)."""
         rx = glob_regex(pat)
-        hits = [x for n in sorted(n for n in self.by_name if rx.match(n)) for x in self.by_name[n]
-                if not is_dir or self._is_dir(x)]
-        if not hits:
+        if not (hits := bare_names.nearest(self, [x for n in sorted(n for n in self.by_name if rx.match(n)) for x in self.by_name[n] if not is_dir or self._is_dir(x)], file, near)):
             return None
         dirs = len({posixpath.dirname(x) for x in hits})
-        return "ok_basename", (f"bare glob; {len(hits)} match(es) in {dirs} "
-                               f"director{'y' if dirs == 1 else 'ies'}, e.g. {hits[0]}")
+        return "ok_basename", f"bare glob; {len(hits)} match(es) in {dirs} director{'y' if dirs == 1 else 'ies'}, e.g. {hits[0]}"
 
     def _probes(self, full: str) -> list[str]:
         """Files the glob ``full`` names, to ask the ``.gitignore`` about: a probe of a few names, not every one.
