@@ -87,7 +87,7 @@ def test_a_script_by_its_path_is_read_from_the_directory_of_a_cd(tmp_path, capsy
 
 
 @pytest.mark.parametrize("command", [
-    "build.py --system wheel", "bash", "sh -c ci/build.sh", "bash -ec ci/build.sh", "bash -o pipefail -c 'ci/build.sh'",
+    "build.py --system wheel", "python -u", "bash", "sh -c ci/build.sh", "bash -ec ci/build.sh", "bash -o pipefail -c 'ci/build.sh'",
     "/usr/bin/env python", "~/bin/tool --x", "$HOME/ci/build.sh --x", "$ROOT/build.sh", "<dir>/build.sh --x", "https://example.com/ci/run.sh --x",
     "docs/ folder", "src/*.c files", "ci/{a,b}.sh run", "bash $SCRIPT", "bash -x https://example.com/run.sh",
     "../.venv/bin/python -m pytest", ".venv/bin/pytest -q", "venv/bin/python x.py", "env/Scripts/python.exe x.py",
@@ -249,3 +249,75 @@ def test_python_dash_m_reads_a_module_of_a_package_the_tree_holds_and_fails_once
     (root / "src/pkg/tool.py").unlink()
     code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
     assert code == 1 and [c[2] for c in _claims(data) if c[0] == "script_path"] == ["fail", "fail", "fail", "fail"]
+
+
+def test_a_pytest_template_whose_directory_survives_with_no_match_is_unresolved_not_fail(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\npytest tests/<file>.py\n```\n", "tests/README.md")
+    (root / "pyproject.toml").write_text(PYTEST, encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and _pytest_claims(data) == [("pytest_path", "tests/*.py", "unresolved")]
+
+
+def test_a_module_is_read_in_the_directory_of_a_cd_not_at_the_root(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\ncd sub\npython -m pkg\n```\n", "pkg/__init__.py", "pkg/__main__.py", "sub/pkg/__init__.py", "sub/pkg/__main__.py")
+    code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    assert code == 0 and [c["why"] for c in before["claims"] if c["kind"] == "script_path"] == ["sub/pkg/__main__.py"]
+    (root / "sub/pkg/__main__.py").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and [c[2] for c in _claims(data) if c[0] == "script_path"] == ["fail"]
+
+
+def test_a_module_after_a_cd_the_scan_cannot_follow_gives_no_claim(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\ncd $BUILD\npython -m pkg\n```\n", "pkg/__init__.py", "pkg/__main__.py")
+    assert _claims(_scan(capsys, root)[1]) == []
+
+
+def test_a_package_comes_before_a_module_of_its_name_so_the_main_module_of_the_package_is_the_claim(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "Run `python -m pkg` and `python -m flat.sub`.\n", "pkg.py", "pkg/__init__.py", "pkg/__main__.py", "flat.py")
+    code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    assert code == 0 and [(c["claim"], c["status"], c["why"]) for c in before["claims"] if c["kind"] == "script_path"] == [
+        ("pkg", "ok", "pkg/__main__.py"), ("flat.sub", "fail", "no module flat.sub in the package flat")]
+    (root / "pkg/__main__.py").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and [(c["claim"], c["status"]) for c in data["claims"] if c["kind"] == "script_path"] == [("pkg", "fail"), ("flat.sub", "fail")]
+
+
+def test_a_module_of_an_earlier_import_root_hides_the_package_of_a_later_one(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "Run `python -m pkg`.\n", "pkg.py", "src/pkg/__init__.py", "src/pkg/__main__.py")
+    assert [c["why"] for c in _scan(capsys, root)[1]["claims"] if c["kind"] == "script_path"] == ["pkg.py"]
+
+
+@pytest.mark.parametrize("command", ["printf x | bash -s -- docs/result.txt", "sh -s docs/result.txt", "bash -es docs/result.txt", "bash - docs/result.txt"])
+def test_a_shell_that_reads_its_program_from_stdin_gives_no_script_claim(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n\n`{command}`\n", "docs/a.txt")
+    assert _claims(_scan(capsys, root)[1]) == []
+
+
+def test_a_script_of_bash_or_sh_in_a_code_span_is_a_claim_that_fails_once_the_script_is_deleted(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "Run `bash -e ci/check.sh` or `sh ci/lint.sh --fast`.\n", "ci/check.sh", "ci/lint.sh")
+    code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    assert code == 0 and _claims(before) == [("script_path", "ci/check.sh", "ok"), ("script_path", "ci/lint.sh", "ok")]
+    (root / "ci/check.sh").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and _claims(data) == [("script_path", "ci/check.sh", "fail"), ("script_path", "ci/lint.sh", "ok")]
+
+
+@pytest.mark.parametrize("command", ["pip-sync --dry-run env/a.txt", "uv pip sync --quiet env/a.txt", "uv pip sync --python 3.12 env/a.txt", "pip-sync -f wheels/dir env/a.txt", "uv pip sync -p tools/py env/a.txt", "uv pip sync --cache-dir other/b.txt env/a.txt"])
+def test_a_flag_before_a_requirements_file_of_a_sync_command_keeps_the_claim_and_an_option_value_gives_none(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "env/a.txt")
+    assert _claims(_scan(capsys, root)[1]) == [("path", "env/a.txt", "ok")]
+
+
+@pytest.mark.parametrize("command", ["sphinx-build --builder html docs/source docs/build", "sphinx-build -b html docs/source docs/build", "sphinx-build --conf-dir docs --jobs auto -W docs/source docs/build"])
+def test_a_long_option_of_sphinx_build_takes_its_value_so_the_source_directory_stays_the_claim(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "docs/source/conf.py", "docs/conf.py")
+    assert _claims(_scan(capsys, root)[1]) == [("path", "docs/source", "ok")]
+
+
+def test_a_bare_source_directory_of_sphinx_build_is_a_claim_whose_rename_fails_the_baseline_gate(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\nsphinx-build -b html docs _build\nsphinx-build . _build\n```\n", "docs/conf.py")
+    code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    assert code == 0 and _claims(before) == [("path", "docs", "ok")]
+    (root / "docs").rename(root / "doc")
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and _claims(data) == [("path", "docs", "fail_regressed")]

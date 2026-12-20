@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 from . import braces
 
-if TYPE_CHECKING:
+if TYPE_CHECKING:  # mutation-ok[negate-condition]: the import is read by type checkers only, `from __future__ import annotations` keeps the names unevaluated
     from .core import Scan
 
 
@@ -54,18 +54,21 @@ def _is_input(word: str) -> bool:
             and braces.pathlike(word))
 
 
-_SPHINX_VALUE = frozenset({"-b", "-M", "-c", "-d", "-D", "-t", "-A", "-j", "-w"})  # the options of `sphinx-build` that take a value
+_SPHINX_VALUE = frozenset({"-b", "-M", "-c", "-d", "-D", "-t", "-A", "-j", "-w", "--builder", "--conf-dir", "--doctree-dir", "--define",
+                           "--html-define", "--tag", "--jobs", "--warning-file"})  # the options of `sphinx-build` that take a value
+_NAME = re.compile(r"\w[\w.-]*/?")  # a directory written as a bare name (`docs`)
 
 
 def _sphinx_source(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:
-    """``sphinx-build [options] SOURCEDIR OUTPUTDIR``: the first word that is no option or its value (``-M html``, ``-b html``)
-    is the source directory, an input, so a miss is ``fail`` as for a code span; the output directory gives no claim."""
+    """``sphinx-build [options] SOURCEDIR OUTPUTDIR``: the first word that is no option or its value (``-M html``, ``--builder html``)
+    is the source directory, an input, so a miss is ``fail`` as for a code span; a bare name such as ``docs`` is one too, as the
+    position makes it a directory. The output directory gives no claim."""
     words = iter(toks[1:])
     for word in words:
         if word in _SPHINX_VALUE:
             next(words, None)
         elif not word.startswith("-"):
-            if _is_input(word):
+            if _is_input(word) or _NAME.fullmatch(word):
                 claim(scan, file, line, "path", word, text)
             return
 
@@ -81,19 +84,25 @@ def _by_path(word: str) -> bool:
 
 
 def _shell_script(toks: list[str]) -> str:
-    """The script ``bash`` or ``sh`` runs: the first word after its options (``-e``, ``-x``, ``-o pipefail``); none for ``-c``."""
+    """The script ``bash`` or ``sh`` runs: the first word after its options (``-e``, ``-x``, ``-o pipefail``); none for ``-c`` or
+    ``-s`` (a command string, the program from stdin: the words after them are its arguments) or for ``-`` (stdin)."""
     words = iter(toks[1:])
     for word in words:
         if word in ("-o", "+o"):
             next(words, None)
-        elif re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", word):
-            return ""  # a command string
+        elif word == "-" or re.fullmatch(r"-[A-Za-z]*[cs][A-Za-z]*", word):
+            return ""
         elif not word.startswith(("-", "+")):
             return word
     return ""
 
 
 _PIP = ("-r", "--requirement", "-c", "--constraint", "-e", "--editable")
+_SYNC_VALUE = frozenset({"-p", "--python", "-i", "--index-url", "--extra-index-url", "-f", "--find-links", "--index", "--default-index",
+                         "--trusted-host", "--python-executable", "--python-version", "--python-platform", "--pip-args", "--target", "--prefix",
+                         "--cache-dir", "--config-file", "--config", "--directory", "--project", "--link-mode", "--index-strategy",
+                         "--keyring-provider", "--no-binary", "--only-binary", "--reinstall-package", "--color", "--exclude-newer",
+                         "--allow-insecure-host", "-C", "--config-setting"})  # the options of `uv pip sync` and `pip-sync` that take a value
 # the words that start an install command -> the options whose value is a file, and whether its other words are files too
 # (`uv pip sync` and `pip-sync` read the requirements files they are given)
 _INSTALLS: dict[tuple[str, ...], tuple[tuple[str, ...], bool]] = {
@@ -130,7 +139,12 @@ def _check_install(scan: Scan, file: str, line: int, found: tuple[list[str], tup
     words, names, positional = found
     files = [re.sub(r"\[[^\]]*\]$", "", value) for _, value in _values(words, names)]  # `-e ./pkg[dev]` is `./pkg`
     if positional:
-        files += [word for before, word in zip(["", *words], words, strict=False) if not before.startswith("-") and not word.startswith("-")]
+        rest = iter(words)
+        for word in rest:
+            if word in names or word in _SYNC_VALUE:
+                next(rest, None)  # the value of an option
+            elif not word.startswith("-"):
+                files.append(word)
     for word in files:
         if _is_input(word):  # `.` has no shape of a path claim
             claim(scan, file, line, "path", word, text)
@@ -150,34 +164,54 @@ def _module_of(toks: list[str]) -> str:
         if word in _INTERPRETER_VALUE:
             next(words, None)
         elif not word.startswith("-"):
-            return ""
-    return ""
+            return ""  # mutation-ok[return-none]: the caller reads a falsy name, `""` or `None`, as no module
+    return ""  # mutation-ok[return-none]: the same
 
 
 def _run_module(scan: Scan, file: str, line: int, name: str, text: str) -> None:
-    """``python -m a.b``: ``a/b.py``, or ``a/b/__main__.py`` of a package, at an import root (the root or ``src/`` of the tree
-    or of a directory from ``file`` up). Only a package the tree holds there is read, so ``pip``, ``venv`` and ``http.server`` give
-    no claim; a module or ``__main__.py`` missing from one is ``fail``."""
+    """``python -m a.b``: ``a/b.py``, or ``a/b/__main__.py`` of a package, at the import root that holds ``a``: the root or ``src/``
+    of the directory of a ``cd``, else of the tree or of a directory from ``file`` up, nearest first. As Python picks, a package
+    (``__init__.py``) comes before a module of its name at each level, and only a package's ``__main__.py`` is run. Only a package
+    or module of the tree is read, so ``pip``, ``venv`` and ``http.server`` give no claim; a missing module or ``__main__.py`` is ``fail``."""
     bases, d = [""], posixpath.dirname(file)
     while d:  # the directory of the file, each one above it, then the root: nearest first
         bases.insert(len(bases) - 1, d)
         d = posixpath.dirname(d)
+    if (cd := scan.cd_dirs) is not None:
+        bases = cd  # `python -m` imports from the directory it runs in
     roots = [r for b in bases for r in (b, posixpath.join(b, "src"))]
-    rel, top = name.replace(".", "/"), name.partition(".")[0]
-    if not any(scan.exists(posixpath.join(r, top, "__init__.py")) or scan.exists(posixpath.join(r, top + ".py")) for r in roots):
+    parts = name.split(".")
+    top = parts[0]
+    home = next((r for r in roots if scan.exists(posixpath.join(r, top, "__init__.py")) or scan.exists(posixpath.join(r, top + ".py"))), None)
+    if home is None:
         return
-    for leaf in (rel + ".py", rel + "/__main__.py"):
-        if found := next((p for r in roots if scan.exists(p := posixpath.normpath(posixpath.join(r, leaf)))), ""):
+    here = home
+    for i, part in enumerate(parts):
+        last, pkg = i == len(parts) - 1, posixpath.join(here, part)
+        module = scan.exists(pkg + ".py")
+        if scan.exists(posixpath.join(pkg, "__init__.py")) or not module and scan.exists(pkg) and not scan.is_file(pkg):  # a regular package, or a namespace one
+            if not last:
+                here = pkg
+                continue
+            main = posixpath.normpath(posixpath.join(pkg, "__main__.py"))
+            if scan.exists(main):
+                scan.add(file, line, "script_path", name, "ok", main, text, match=main)
+            else:
+                scan.add(file, line, "script_path", name, "fail", f"package {name} has no __main__.py", text)
+        elif module and last:
+            found = posixpath.normpath(pkg + ".py")
             scan.add(file, line, "script_path", name, "ok", found, text, match=found)
-            return
-    package = any(scan.exists(posixpath.join(r, rel, "__init__.py")) for r in roots)
-    scan.add(file, line, "script_path", name, "fail", f"package {name} has no __main__.py" if package else f"no module {name} in the package {top}", text)
+        else:
+            scan.add(file, line, "script_path", name, "fail", f"no module {name} in the package {top}", text)
+        return
 
 
 def reads(toks: list[str]) -> bool:
     """Whether a code span with these words is a command :func:`check` reads, besides the ones of ``adapters.COMMANDS``:
-    ``sphinx-build``, an install command, and a script run by its path with arguments (a span of one word is a ``path`` claim)."""
-    return bool(toks) and (toks[0] == "sphinx-build" or _install(toks) is not None or len(toks) > 1 and _by_path(toks[0]))
+    ``sphinx-build``, an install command, a script ``bash`` or ``sh`` runs, and a script run by its path with arguments (a span of
+    one word is a ``path`` claim)."""
+    return bool(toks) and (toks[0] == "sphinx-build" or _install(toks) is not None or len(toks) > 1 and _by_path(toks[0])
+                           or toks[0] in ("bash", "sh") and _is_input(_shell_script(toks)))
 
 
 def check(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:

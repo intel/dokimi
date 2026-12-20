@@ -667,6 +667,8 @@ def _pytest(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
         if holes and not path.strip("*/"):
             continue  # nothing but placeholders
         kind, r = "pytest_path", scan.resolve_path(file, path)
+        if holes and r and r[0] == "fail":
+            r = "unresolved", r[1]  # a template: the file a placeholder names may not exist yet, as for `<run>` in a path claim
         # with --pyargs pytest imports the name first, and reads it as a path only when no module has it
         if pyargs and _MODULE_NAME.match(path) and not (r and r[0].startswith("ok")):
             kind, r = "pytest_module", _pytest_module(scan, file, path)
