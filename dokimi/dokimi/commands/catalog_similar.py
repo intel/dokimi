@@ -28,12 +28,7 @@ SIMILAR_MD = "similar.md"
 def _unit(skill, root: Path):
     from dokimi.external.similar import Unit
 
-    try:
-        label = skill.path.parent.relative_to(root).as_posix()
-    except ValueError:
-        label = skill.path.parent.as_posix()
-    if label in ("", "."):
-        label = skill.name
+    label = skill.path.parent.relative_to(root).as_posix()
     parts = label.split("/")
     domain = parts[0] if len(parts) > 1 else ""
     return Unit(label=label, name=skill.name, description=" ".join(skill.description.split()),

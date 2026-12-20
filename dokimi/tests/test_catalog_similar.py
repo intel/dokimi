@@ -208,3 +208,18 @@ def test_cli_reports_invalid_catalog_skill_as_bad_input(tmp_path: Path, monkeypa
     stderr = capsys.readouterr().err
     assert "cannot read the catalog" in stderr
     assert "Traceback" not in stderr
+
+
+def test_cli_uses_distinct_labels_for_root_and_child_skills(tmp_path: Path):
+    from dokimi.commands.catalog_similar import cmd_catalog_similar
+
+    root = tmp_path / "catalog"
+    _write_skill(root, "port", PORT_BODY)
+    _write_skill(root / "port", "port", OTHER_BODY)
+    out = tmp_path / "out"
+    cmd_catalog_similar(Namespace(root=str(root), top_k=10, same_domain=False, out=str(out)))
+    payload = json.loads((out / "similar.json").read_text(encoding="utf-8"))
+    assert [(edge["a"], edge["b"]) for edge in payload["edges"]] == [(".", "port")]
+    assert [(member["label"], member["name"]) for member in payload["clusters"][0]["members"]] == [
+        (".", "port"), ("port", "port"),
+    ]
