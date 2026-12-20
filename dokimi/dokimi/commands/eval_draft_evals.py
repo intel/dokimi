@@ -23,10 +23,14 @@ _FLAG = "--draft-evals"
 _LIMIT_CODES = {"call_cap": "max_calls", "spend_cap": "max_usd"}
 
 
-def check_draft_output(target: str, inputs: set[Path], map_path: Path, rows) -> None:
+def check_draft_output(target: str, inputs: set[Path], map_path: Path, rows=(),
+                       controlled: list[Path] | tuple = ()) -> None:
     """Refuse, before any model call, a --draft-evals that cannot be written: a symlink (a loop too), a directory,
-    a missing parent, a place this user cannot write, or an input file (the evals, the graph, the map, a controls
-    report) or its ``.rejected`` sibling. Raises ``InputError``; nothing is written."""
+    a missing parent, a place this user cannot write, an input file (the evals, the graph, the map, a controls
+    report) or its ``.rejected`` sibling, or a path inside or linked to a controlled task. Raises ``InputError``;
+    nothing is written."""
+    from dokimi.agent_run.controls import refuse_control_output
+
     path = Path(target)
     if path.is_symlink():  # a symlink loop is one too; is_symlink does not follow it
         raise InputError(f"{_FLAG} is a symlink, name a regular file: {target}")
@@ -43,6 +47,8 @@ def check_draft_output(target: str, inputs: set[Path], map_path: Path, rows) -> 
     from dokimi.commands._output import check_artifact_output
 
     check_artifact_output(target, label=_FLAG, keep_parents=False)  # the save's own probe, before any paid call
+    if controlled:  # a control task is never written over, by a path inside it or a link to one of its files
+        refuse_control_output(path, list(controlled), _FLAG)
 
 
 def _stop_message(stopped: str, drafts: dict) -> str:
@@ -53,6 +59,10 @@ def _stop_message(stopped: str, drafts: dict) -> str:
         return (f"a permanent error stopped the drafting ({drafts['stop_error'] or 'provider error'}) with "
                 f"{drafts['not_attempted']} target(s) not attempted; fix the provider error and rerun: a rerun drafts "
                 "every target again and replaces the drafts file")
+    if stopped == "no_price":  # raising the cap cannot price a model: the fix is the price, or no cap
+        return (f"a call with no known price stopped the drafting with {drafts['not_attempted']} target(s) not "
+                "attempted; price the model or drop --max-usd to run unmetered, then rerun: a rerun drafts every "
+                "target again and replaces the drafts file")
     return (f"the drafting stopped at the {_STOP_REASONS.get(stopped, stopped)} with {drafts['not_attempted']} "
             "target(s) not attempted; raise the cap and rerun: a rerun drafts every target again and replaces the "
             "drafts file")
@@ -114,7 +124,8 @@ def cmd_eval_draft_evals(args: argparse.Namespace) -> None:
     if args.controls_report:  # before any paid call: a bad controls file must not cost a drafting run
         inputs.add(Path(args.controls_report).resolve())
         selected, _summary = _controlled(rows, root, args.controls_report)
-    check_draft_output(args.draft_evals, inputs, map_path, rows)
+    controlled = [root / r.id for r in rows if r.source == "task"] if args.controls_report else ()
+    check_draft_output(args.draft_evals, inputs, map_path, rows, controlled)
     provider, model = args.extract_model
     provider = PROVIDER_ALIASES.get(provider, provider)
     name = f"{provider}/{model}"

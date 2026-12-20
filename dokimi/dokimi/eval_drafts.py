@@ -12,14 +12,10 @@ prompt version, and the user's evals are never written. A rerun drafts every tar
 
 from __future__ import annotations
 
-import os
-import re
-from collections.abc import Callable
 from typing import Any
 
 from dokimi.eval_coverage import EvalRow, draft_eval_row, graph_digest
-from dokimi.eval_coverage_map import map_once
-from dokimi.harnesses.solver_stream import redact
+from dokimi.eval_coverage_map import map_once, secrets_scrubber
 from dokimi.novelty.client import SpendCapReached, accepting, parse_json_object
 from dokimi.novelty.routing_stop import PERMANENT_REASON, is_run_wide
 
@@ -30,8 +26,6 @@ TARGET_CLASSES = ("rare_critical", "core")  # rare first: the scarcest nodes get
 EXAMPLES = 5  # the user's evals shown to the model as style
 EXAMPLE_CHARS = 300
 SYSTEM = "You write one agent-skill eval for one node of a need graph. Reply with JSON only."
-#: Names of environment variables whose values are credentials (the same rule the run records use).
-_SECRET_NAME = re.compile(r"TOKEN|PASSWORD|PASSWD|AUTH|SECRET|KEY|PROXY", re.IGNORECASE)
 
 
 def draft_prompt(graph: dict, target: dict, examples: list[str], key: str) -> str:
@@ -78,12 +72,6 @@ def _draft_id(node_id: str, taken: set[str]) -> str:
     return candidate
 
 
-def _secrets() -> Callable[[str], str]:
-    """A scrubber for text that may carry a provider error: the values of the credential variables are hidden."""
-    values = [v for k, v in os.environ.items() if _SECRET_NAME.search(k)]
-    return lambda text: redact(text, values)
-
-
 def _attempt(client: Any, graph: dict, node: dict, draft_id: str, examples: list[str], key: str):
     """One draft call and its self-check: the draft and the node ids the mapper maps it to."""
     reply = client.text(draft_prompt(graph, node, examples, key), system=SYSTEM,
@@ -100,7 +88,7 @@ def run_drafts(client: Any, graph: dict, targets: list[dict], rows: list[EvalRow
     ``not_attempted``, and the drafts kept so far stay. Any other failed call is one failed target and the run goes
     on. Error text is redacted (the credential variables' values) before it is kept.
     """
-    scrub = _secrets()
+    scrub = secrets_scrubber()
     gd = graph_digest(graph)
     taken = {r.id for r in rows}
     examples = [r.text[:EXAMPLE_CHARS].replace("\n", " | ") for r in rows if r.source == "evals.json"][:EXAMPLES]
@@ -116,7 +104,7 @@ def run_drafts(client: Any, graph: dict, targets: list[dict], rows: list[EvalRow
         if isinstance(exc, SpendCapReached):
             stopped = exc.reason
         elif isinstance(exc, Exception) and is_run_wide(exc):
-            stopped, stop_error = PERMANENT_REASON, scrub(str(exc)[:200]) or type(exc).__name__
+            stopped, stop_error = PERMANENT_REASON, scrub(str(exc))[:200] or type(exc).__name__
         else:
             failed += 1
             entry["outcome"] = "failed"

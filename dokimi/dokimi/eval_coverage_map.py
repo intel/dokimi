@@ -14,7 +14,10 @@ majority vote; a person's correction (``confirmed_by: user``) is kept while its 
 
 from __future__ import annotations
 
+import os
+import re
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -22,12 +25,21 @@ from typing import Any
 from dokimi.artifacts import load_artifact, save_artifact
 from dokimi.eval_coverage import MAPPER_TEXT_LIMIT, EvalRow, Mapping, graph_digest
 from dokimi.files import InputError
+from dokimi.harnesses.solver_stream import redact
 from dokimi.novelty.client import SpendCapReached, accepting, parse_json_object
 from dokimi.novelty.routing_stop import PERMANENT_REASON, is_run_wide
 
 KIND = "coverage_map"
 PROMPT_VERSION = "eval-coverage-map.v1"
 SYSTEM = "You map one agent-skill eval onto the nodes of a need graph. Reply with JSON only."
+#: Names of environment variables whose values are credentials (the same rule the run records use).
+_SECRET_NAME = re.compile(r"TOKEN|PASSWORD|PASSWD|AUTH|SECRET|KEY|PROXY", re.IGNORECASE)
+
+
+def secrets_scrubber() -> Callable[[str], str]:
+    """A scrubber for text that may carry a provider error: the values of the credential variables are hidden."""
+    values = [v for k, v in os.environ.items() if _SECRET_NAME.search(k)]
+    return lambda text: redact(text, values)
 RULE = ("Pick only the nodes this eval directly tests: nodes that the expected output must show the agent "
         "handling correctly. Usually one to four nodes. If no node in the graph is what this eval tests, "
         "return an empty list.")
@@ -173,10 +185,12 @@ class _Run:
             if len(sets) < self.draws:
                 return self.park(row, prev, sets)
         except Exception as exc:  # noqa: BLE001 - any mapper failure (transports raise many types): the others still count
+            scrub = secrets_scrubber()  # provider error text reaches the map run output and the report: hide the keys
             if is_run_wide(exc):  # no key, an unknown model, a refused account: every later row would fail the same way
-                self.stopped, self.stop_error = PERMANENT_REASON, str(exc)[:200] or type(exc).__name__
+                self.stopped, self.stop_error = PERMANENT_REASON, scrub(str(exc))[:200] or type(exc).__name__
                 return self.park(row, prev, sets)
-            self.failed.append({"source": row.source, "id": row.id, "reason": f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__})
+            text = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+            self.failed.append({"source": row.source, "id": row.id, "reason": scrub(text)})
             return self.park(row, prev, sets)
         entry, unknown = _mapping(row, self.gd, self.model, self.draws, sets, self.order)
         self.current.append(_sorted_entry(entry, self.order))

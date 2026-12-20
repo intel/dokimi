@@ -321,6 +321,36 @@ def test_a_draft_output_that_cannot_be_written_is_refused_before_any_model_call(
     assert real.read_text() == "{}"
 
 
+@pytest.mark.parametrize("exc", [NotFoundError(f"model not found, key {SECRET}"), RuntimeError(f"token {SECRET}")],
+                         ids=["permanent", "failed"])
+def test_a_coverage_provider_error_is_redacted_in_the_map_run_output(tmp_path, monkeypatch, capsys, exc):
+    monkeypatch.setenv("DOKIMI_TEST_API_KEY", SECRET)
+    _stub(monkeypatch, fail_on="save a dpnp array", fail_with=exc)
+    skill, graph = _write_skill(tmp_path)
+    result = _map(capsys, skill, graph, "--json")
+    output = result.stdout + result.stderr
+    assert SECRET not in output and "[REDACTED]" in output
+
+
+def test_a_no_price_stop_says_to_price_the_model_not_to_raise_the_cap():
+    from dokimi.commands.eval_draft_evals import _stop_message
+
+    message = _stop_message("no_price", {"not_attempted": 2, "stop_error": None})
+    assert "raise the cap" not in message and "price the model" in message and "2 target(s)" in message
+
+
+def test_a_draft_output_inside_a_controlled_task_is_refused_before_any_model_call(tmp_path):
+    from dokimi.commands.eval_draft_evals import check_draft_output
+    from dokimi.files import InputError
+
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "check.py").write_text("x")
+    with pytest.raises(InputError, match="outside the task directories"):
+        check_draft_output(str(task / "drafts.json"), set(), tmp_path / "map.json", controlled=[task])
+    check_draft_output(str(task / "drafts.json"), set(), tmp_path / "map.json")  # without controls, it is allowed
+
+
 def test_eval_coverage_has_no_drafting_flag_and_makes_no_drafting_call(tmp_path, monkeypatch, capsys):
     prompts = _stub(monkeypatch)
     skill, graph = _write_skill(tmp_path)
