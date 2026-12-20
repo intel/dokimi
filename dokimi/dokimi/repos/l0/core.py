@@ -32,6 +32,7 @@ from .identifier_claims import call_head, check_identifier, check_suffix_pair
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
 from .own_files import corpus_words, is_own_file, lexical
 from .rule_links import loaded_text, rule_link_targets
+from ..instruction_rules import paths_from_root
 
 # Identifiers found only in prose are not in the code.
 DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")
@@ -670,13 +671,10 @@ class Scan:
 
 
 def ancestors(file: str) -> list[str]:
-    """The directory of ``file``, each directory above it, then the root (nearest first): where a relative path in it is tried."""
-    bases = []
-    d = posixpath.dirname(file)
-    while d:
-        bases.append(d)
-        d = posixpath.dirname(d)
-    return [*bases, ""]
+    """The directory of ``file``, each directory above it, then the root (nearest first): where a relative path in it is tried.
+    The root only for a file whose paths the harness reads from the root (:func:`~dokimi.repos.instruction_rules.paths_from_root`, #2073)."""
+    parts = [] if paths_from_root(file) else file.split("/")[:-1]
+    return [*("/".join(parts[:i]) for i in range(len(parts), 0, -1)), ""]
 
 
 def _heredoc_tag(text: str) -> tuple[str, bool]:
