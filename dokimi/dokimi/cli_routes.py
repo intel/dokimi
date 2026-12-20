@@ -145,6 +145,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("content", "novelty", "items"), FREE),
     Leaf(("content", "novelty", "view"), FREE),
     Leaf(("content", "novelty", "retest"), FREE),
+    Leaf(("skill", "propose"), PAID),
     Leaf(("content", "shorten"), PAID),
     Leaf(("skill", "capture-help"), FREE),
     Leaf(("skill", "init"), FREE),
