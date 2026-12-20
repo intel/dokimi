@@ -124,16 +124,16 @@ Run these commands inside the workspace. Use your skill name in place of `parcel
 
 **Existing draft** — Start in the directory containing your development `evals.json`. Use the skill’s declared name for the strict check and set `--root` to the directory containing the skill folder. In both the leak check and the pilot, pass the actual directory containing `SKILL.md`. For example, if the file is `parcelbridge/SKILL.md` beside your evals, replace `skills/parcelbridge` with `./parcelbridge` in those two commands. Quote paths with spaces. Keep the questions and results outside the skill folder.
 
+Use an explicit `Use when` trigger in the frontmatter description for the strict check. Here is the example description.
+
+```yaml
+description: Use when developers need to recover a timed-out ParcelBridge v1 label purchase, including retries and address changes.
+```
+
 ```bash
 dokimi skill check --root . parcelbridge --strict
 dokimi eval import evals.json --out questions.json
 dokimi eval leak skills/parcelbridge questions.json
-```
-
-Use an explicit `Use when` trigger in the frontmatter description for the strict check. The example uses:
-
-```yaml
-description: Use when developers need to recover a timed-out ParcelBridge v1 label purchase, including retries and address changes.
 ```
 
 For the example, expect one skill, three imported questions, six judge checks and no flagged overlaps. The `lossy` note means the judge sees answer text alone. It does not indicate a dropped question. Investigate skipped cases or copied answers. A format check can pass on an unfinished draft. Review the content too.
@@ -145,6 +145,19 @@ python ../dokimi-source/dokimi/scripts/run_skill_pilot.py --skill skills/parcelb
 ```
 
 The example plans six answers and 24 judge requests. Look for `Plan only`. No models are called and no result directory is created. This is a cost estimate. You still need a comparison to learn whether the skill helps.
+
+## Verify the handoff
+
+Before connecting a provider, ask a second person or a fresh agent session to open the workspace with no chat history. Keep the review local. Try these checks.
+
+| Scenario | What a reviewer should see |
+| --- | --- |
+| Resume the interview | The reviewer can name the next open question from `brief.md`, identify the owner and find a versioned source for each rule. Completed answers survive the handoff. |
+| Check the grading | Pick one prompt. Score a correct answer and a plausible mistake by hand against each criterion. If both pass, tighten the check or ask the owner to clarify the rule. |
+| Check the boundary and control | The boundary calls for a different decision. The unrelated request can succeed without product instructions. The skill folder contains neither the prompts nor the answer key. |
+| Preview twice | The same inputs give the same request counts. Both previews stop at `Plan only` and leave the output path available. |
+
+Record the revision, commands, counts, failures and next decision in the brief. If a step fails, fix that step and repeat it before requesting approval.
 
 ## Decide whether to run and what to ship
 
