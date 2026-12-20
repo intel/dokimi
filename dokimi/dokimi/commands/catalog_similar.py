@@ -45,7 +45,7 @@ def _load_units(root: Path) -> list:
     from dokimi.skills.loader import discover_skills
 
     try:
-        skills = discover_skills(root)
+        skills = discover_skills(root, include_mirrors=True)
     except OSError as exc:
         raise InputError(f"cannot read the catalog under {root}: {exc}") from exc
     units = [_unit(s, root) for s in skills]

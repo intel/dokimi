@@ -163,3 +163,26 @@ def test_cli_writes_sidecars_and_refuses_an_unreadable_root(tmp_path: Path):
 def test_cosine_rejects_zero_vectors_without_nan():
     matrix, _ = similar.tfidf(["the and of", "port numpy"])  # the first has no content word
     assert np.isfinite(matrix.toarray()).all()
+
+
+def _write_skill(root: Path, name: str, body: str) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: Port NumPy code to dpnp.\n---\n{body}\n",
+        encoding="utf-8",
+    )
+
+
+def test_cli_reports_mirrors_within_the_catalog(tmp_path: Path):
+    from dokimi.commands.catalog_similar import cmd_catalog_similar
+
+    root = tmp_path / "catalog"
+    for location in ("port", "plugin/port", "template/port", "node_modules/port"):
+        _write_skill(root / location, "port", PORT_BODY)
+    out = tmp_path / "out"
+    cmd_catalog_similar(Namespace(root=str(root), top_k=10, same_domain=False, out=str(out)))
+    payload = json.loads((out / "similar.json").read_text(encoding="utf-8"))
+    assert payload["counts"]["units"] == 2
+    assert payload["duplicate_groups"] == [
+        {"representative": "port", "copies": [{"label": "plugin/port", "kind": "exact"}]},
+    ]
