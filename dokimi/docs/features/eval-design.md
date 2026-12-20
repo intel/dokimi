@@ -101,6 +101,17 @@ Provide a frozen need graph. dokimi maps each eval check to the graph nodes it g
 
 **Scope and limits:** Basic eval coverage in main; graph builder on main ([#594](https://github.com/intel/dokimi/pull/594) (merged)); broader [#331](https://github.com/intel/dokimi/issues/331).
 
+For executable tasks, the mapper sees the active instruction and excerpts from
+task-local checker and verifier sources. Changes to verifier files invalidate
+the task's cached mapping.
+
+Coverage map and report paths must be separate from their inputs. When a
+controls report is supplied, both outputs must live outside task directories.
+An unwritable destination exits 2. If the map becomes unwritable during a run,
+the command attempts to save a recovery map and prints its path. Pass that path
+to `--map` to resume. A spend stop keeps completed mappings and draws. The
+scorecard keeps Action 5 open while mapping is incomplete or stopped.
+
 **Result:** Coverage gaps within the declared need-space model, not all possible user work.
 
 **Next step:** Run `eval coverage` with your frozen graph; the mapping goes to `coverage-map.json`, not your eval files. Review the graph that `eval graph` builds separately; its generated needs remain hypotheses.
