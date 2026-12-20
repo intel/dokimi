@@ -40,7 +40,7 @@ def collect(root, layout):
                 raise ValueError(f"linked wiki path: {item}")
             if item.is_dir():
                 yield from tree(item)
-            elif item.suffix == ".md":
+            elif item.suffix.lower() == ".md":
                 yield item
 
     directory(root)

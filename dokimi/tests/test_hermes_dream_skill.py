@@ -86,6 +86,30 @@ def test_wiki_event_and_zero_call_skip(helper, tmp_path):
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Hermes helper uses POSIX file descriptors")
+def test_wiki_captures_mixed_case_markdown_and_detects_changes(helper, tmp_path):
+    host = tmp_path / "wiki-store"
+    (host / "wiki").mkdir(parents=True)
+    (host / "notes").mkdir()
+    (host / "index.md").write_text("[[rules]]")
+    rules = host / "wiki" / "rules.MD"
+    rules.write_bytes(b"Amber route.\r\n")
+    (host / "notes" / "desk.Md").write_text("Backup desk")
+    before = tmp_path / "before"
+    helper("freeze", "hermes-wiki", host, before)
+    mapping = json.loads((before / "manifest.json").read_text())["paths"]
+    assert set(mapping) == {"index.md", "wiki/rules.MD", "notes/desk.Md"}
+    assert (before / "store" / mapping["wiki/rules.MD"]).read_bytes() == b"Amber route.\r\n"
+
+    rules.write_text("Blue route.")
+    current = tmp_path / "current"
+    helper("freeze", "hermes-wiki", host, current)
+    report = helper("preview", before, current, "--if-changed", "--scope", "wiki/rules.MD",
+                    "--model", "amazon-bedrock/claude-haiku-5-5")
+    assert report["data"]["brief"]["mode"] == "scoped"
+    assert report["data"]["estimate"]["calls"] == 1
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Hermes helper uses POSIX file descriptors")
 def test_profile_keeps_original_bytes_and_rejects_linked_notes(helper, tmp_path):
     source = tmp_path / "memories"
     source.mkdir()
