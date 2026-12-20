@@ -479,7 +479,8 @@ def test_a_cmake_executable_is_not_declared_when_the_tree_sets_the_runtime_outpu
 
 
 def test_a_cmake_executable_is_declared_when_only_a_comment_or_another_variable_names_the_runtime_directory(tmp_path, capsys):
-    cmake = "# set(CMAKE_RUNTIME_OUTPUT_DIRECTORY bin)\nset(CMAKE_LIBRARY_OUTPUT_DIRECTORY lib)\nmessage(CMAKE_RUNTIME_OUTPUT_DIRECTORY)\n" + CMAKE_EXE
+    cmake = "# set(CMAKE_RUNTIME_OUTPUT_DIRECTORY bin)\nset(CMAKE_LIBRARY_OUTPUT_DIRECTORY lib)\nmessage(CMAKE_RUNTIME_OUTPUT_DIRECTORY)\n" \
+        "unset(CMAKE_RUNTIME_OUTPUT_DIRECTORY bin)\n" + CMAKE_EXE
     files = {"CMakeLists.txt": cmake, "tests/main.cpp": ""}
     assert _status(tmp_path, capsys, files, "./toy_tests", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
 
