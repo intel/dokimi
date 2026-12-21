@@ -38,7 +38,9 @@ FUNCTIONS = [
 ]
 ALPHABET = ["a", "|", "\\", "`", " ", "\n", "\r"]
 MAX_LENGTH = 4  # 2,800 values, about 3 s over the 16 functions; five characters are 19,607 values (70 s over 12 in the pilot)
-VALUES = ["".join(chars) for length in range(1, MAX_LENGTH + 1) for chars in itertools.product(ALPHABET, repeat=length)]
+VALUES = [""] + [
+    "".join(chars) for length in range(1, MAX_LENGTH + 1) for chars in itertools.product(ALPHABET, repeat=length)
+]
 _PARSER = MarkdownIt("commonmark").enable("table")
 _SPACES = re.compile(r"\s+")
 _SEPARATOR = re.compile(r"(?<!\\)\|")

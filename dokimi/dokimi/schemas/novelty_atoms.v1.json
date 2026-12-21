@@ -127,6 +127,10 @@
               null
             ],
             "description": "dokimi.novelty.classify.categorize; null when classification did not run or gave the atom no verdict."
+          },
+          "meta": {
+            "type": "object",
+            "description": "What `content novelty ground` writes on an atom: meta.grading (identifier vetoes) and meta.key_status. Absent from a file `analyze` wrote."
           }
         }
       }
