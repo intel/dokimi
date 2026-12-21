@@ -26,6 +26,15 @@ def check_main(name, workspace, monkeypatch, capsys):
     return json.loads(capsys.readouterr().out)
 
 
+def audit_stdout(problem, report):
+    if problem == "deep-json":
+        depth = max(20_000, sys.getrecursionlimit() + 5)
+        return "[" * depth + "]" * depth
+    if problem == "invalid-json":
+        return "not JSON"
+    return json.dumps(report)
+
+
 @pytest.mark.parametrize("problem", [None, "missing-read", "truncated-argv", "wrong-read", "root-only-scan", "invalid-json",
      "deep-json", "unlistable"])
 def test_repository_audit_requires_complete_valid_reports(problem, tmp_path, monkeypatch, capsys):
@@ -70,12 +79,7 @@ def test_repository_audit_requires_complete_valid_reports(problem, tmp_path, mon
                       "data": {"files": guides, "runs": runs}},
             "reach_measured": False,
         }
-        if problem == "deep-json":
-            depth = max(20_000, sys.getrecursionlimit() + 5)
-            stdout = "[" * depth + "]" * depth
-        else:
-            stdout = "not JSON" if problem == "invalid-json" else json.dumps(report)
-        return subprocess.CompletedProcess([], int(not healthy), stdout=stdout)
+        return subprocess.CompletedProcess([], int(not healthy), stdout=audit_stdout(problem, report))
 
     monkeypatch.setattr(subprocess, "run", audit)
     result = check_main(name, tmp_path, monkeypatch, capsys)
@@ -146,16 +150,7 @@ def test_skill_comparison_replays_submitted_script(problem, tmp_path, monkeypatc
         assert result["integrity"] is True
 
 
-@pytest.mark.parametrize("problem", ["heading-actions", "swapped-actions", "answered-question", "reference-timeout", "invalid-submission",
-     "deep-evals"])
-def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, monkeypatch, capsys):
-    name = "create-skill-from-notes"
-    control = TASKS / name / "controls/good"
-    shutil.copyfile(control / "notes.md", tmp_path / "notes.md")
-    draft = tmp_path / "draft"
-    skill = draft / "skills/beacon-lease/SKILL.md"
-    skill.parent.mkdir(parents=True)
-    (draft / "AUTHORING.md").touch()
+def skill_body_for_case(control, problem):
     body = (control / "SKILL.md").read_text(encoding="utf-8")
     if problem == "heading-actions":
         body = """## Active lease
@@ -173,7 +168,20 @@ Query the status endpoint.
     if problem == "swapped-actions":
         body = body.replace("with the same lease ID.", "with a new lease ID.")
         body = body.replace("acquire a new lease", "reuse the original lease")
-    skill.write_text(body, encoding="utf-8")
+    return body
+
+
+@pytest.mark.parametrize("problem", ["heading-actions", "swapped-actions", "answered-question", "reference-timeout", "invalid-submission",
+     "deep-evals"])
+def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, monkeypatch, capsys):
+    name = "create-skill-from-notes"
+    control = TASKS / name / "controls/good"
+    shutil.copyfile(control / "notes.md", tmp_path / "notes.md")
+    draft = tmp_path / "draft"
+    skill = draft / "skills/beacon-lease/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    (draft / "AUTHORING.md").touch()
+    skill.write_text(skill_body_for_case(control, problem), encoding="utf-8")
     brief = (control / "brief.md").read_text(encoding="utf-8")
     if problem == "answered-question":
         brief = brief.split("Open question:")[0] + "If the lease ID is missing, renew it. Questions?\n"
