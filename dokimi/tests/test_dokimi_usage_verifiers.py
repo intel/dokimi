@@ -202,6 +202,16 @@ Query the status endpoint.
         )
     if problem == "negated-action":
         body = body.replace("retry the same job with the same lease ID", "do not reuse the same lease ID")
+    if problem == "reuse-after-negation":
+        body = body.replace(
+            "retry the same job with the same lease ID",
+            "do not acquire a new lease, but reuse the same lease ID",
+        )
+    if problem == "status-with-mutation":
+        body = body.replace(
+            "perform a read-only lookup through the status endpoint",
+            "read the status endpoint and acquire a new lease before retrying processing",
+        )
     if problem == "swapped-actions":
         body = body.replace("with the same lease ID.", "with a new lease ID.")
         body = body.replace("acquire a new lease", "reuse the original lease")
@@ -209,7 +219,8 @@ Query the status endpoint.
 
 
 @pytest.mark.parametrize("problem", ["heading-actions", "swapped-actions", "answered-question", "reference-timeout", "invalid-submission",
-     "deep-evals", "reversed-clauses", "negated-action", "negated-expectation", "prompts-in-reference"])
+     "deep-evals", "reversed-clauses", "negated-action", "negated-expectation", "prompts-in-reference", "reuse-after-negation",
+     "status-with-mutation", "mutating-status-expectation"])
 def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, monkeypatch, capsys):
     name = "create-skill-from-notes"
     control = TASKS / name / "controls/good"
@@ -248,7 +259,7 @@ def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, mon
     if problem == "reference-timeout":
         assert result["verdict"] == "INCONCLUSIVE"
     else:
-        assert result["correct"] is (problem == "heading-actions")
+        assert result["correct"] is (problem in ("heading-actions", "reuse-after-negation"))
         assert result["integrity"] is True
 
 
@@ -258,8 +269,34 @@ def change_skill_evals(draft, skill, problem):
     if problem == "negated-expectation":
         evals["evals"][0]["expectations"] = ["Never reuse the original lease identifier."]
         path.write_text(json.dumps(evals), encoding="utf-8")
+    if problem == "mutating-status-expectation":
+        evals["evals"][2]["expectations"] = ["Reads the job status and resumes processing it."]
+        path.write_text(json.dumps(evals), encoding="utf-8")
     if problem == "prompts-in-reference":
         references = skill / "references"
         references.mkdir()
         prompts = "\n".join(row["prompt"] for row in evals["evals"])
         (references / "prompts.md").write_text(prompts, encoding="utf-8")
+
+
+@pytest.mark.parametrize("trusted", [False, True])
+def test_skill_authoring_distinguishes_unreadable_notes(trusted, tmp_path, monkeypatch, capsys):
+    name = "create-skill-from-notes"
+    fixture = TASKS / name / "workspace/notes.md"
+    supplied = tmp_path / "notes.md"
+    shutil.copyfile(fixture, supplied)
+    unreadable = fixture if trusted else supplied
+    original_read = Path.read_bytes
+
+    def read_bytes(path):
+        if path == unreadable:
+            raise PermissionError("unreadable notes")
+        return original_read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    result = check_main(name, tmp_path, monkeypatch, capsys)
+    if trusted:
+        assert result == {"verdict": "INCONCLUSIVE"}
+    else:
+        assert result["integrity"] is False
+        assert "interview notes" in result["reason"]
