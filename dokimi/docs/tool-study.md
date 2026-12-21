@@ -49,7 +49,8 @@ python cli.py tools compare --baseline base.json --candidate edit.json --check -
 
 For a CLI, use an operation such as `--operation "catalog release"`. Matching
 covers direct commands starting with that executable, including a path to it.
-This includes a PowerShell call operator before an executable path.
+This includes a PowerShell call operator before an executable path. The collector
+matches the executable name with or without a Windows `.exe`, `.cmd`, or `.bat` suffix.
 Wrappers, aliases, and commands with shell control operators or redirections need external annotation. Use repeated
 `--success-code` options to replace the default of zero for native numeric
 exits from the target operation. Help and other subcommands still use zero. Claude Code and Copilot

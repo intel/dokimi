@@ -434,7 +434,11 @@ def test_collect_marks_trace_with_only_blank_identifiers_as_inconclusive(tmp_pat
     assert row["calls"] == []
 
 
+@pytest.mark.parametrize("operation", ["catalog release", "catalog.exe release"])
 @pytest.mark.parametrize("command", [
+    "catalog release",
+    r"C:\tools\catalog.CMD release",
+    r"tools\catalog.bat release",
     r"C:\tools\catalog.exe release",
     r'"C:\Program Files\catalog.exe" release',
     r"\\server\share\catalog.exe release",
@@ -444,9 +448,9 @@ def test_collect_marks_trace_with_only_blank_identifiers_as_inconclusive(tmp_pat
     r'& "C:\Program Files\catalog.exe" release',
     r"/some\ path/catalog.exe release",
 ])
-def test_collect_matches_direct_commands_across_platforms(tmp_path, command):
+def test_collect_matches_direct_commands_across_platforms(tmp_path, command, operation):
     _native(tmp_path, "codex", [dict(kind="command", text=command, rc=4)])
-    row = collect(tmp_path, "raw", "catalog.exe release", [4])["rows"][0]
+    row = collect(tmp_path, "raw", operation, [4])["rows"][0]
     assert row["calls"] == [dict(kind="target", ok=True, chars=None, exit_code=4)]
 
 

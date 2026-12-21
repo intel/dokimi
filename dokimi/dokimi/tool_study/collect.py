@@ -65,6 +65,11 @@ def _mcp_kind(event: dict, operation: str, harness: str) -> str | None:
     return None
 
 
+def _executable_name(arg: str) -> str:
+    path = PurePosixPath(arg)
+    return path.stem if path.suffix.lower() in (".exe", ".cmd", ".bat") else path.name
+
+
 def _command_args(text: str, target: str) -> list[str]:
     text = text.strip()
     # PowerShell uses a leading call operator to invoke a quoted executable path.
@@ -77,7 +82,7 @@ def _command_args(text: str, target: str) -> list[str]:
     windows_path = PureWindowsPath(executable).drive or executable.startswith((".\\", "..\\"))
     if not windows_path:
         argv = shlex.split(text)
-        if not argv or PurePosixPath(argv[0]).name == target or "\\" not in text:
+        if not argv or _executable_name(argv[0]) == _executable_name(target) or "\\" not in text:
             return argv
     lexer = shlex.shlex(text, posix=True)
     lexer.whitespace_split = True
@@ -99,7 +104,7 @@ def _kind(event: dict, operation: str, harness: str) -> str | None:
         argv = _command_args(event["text"], route[0])
     except ValueError:
         return None
-    if not argv or PurePosixPath(argv[0]).name != route[0]:
+    if not argv or _executable_name(argv[0]) != _executable_name(route[0]):
         return None
     if {"--help", "-h"}.intersection(takewhile(lambda arg: arg != "--", argv[1:])):
         return "help"
