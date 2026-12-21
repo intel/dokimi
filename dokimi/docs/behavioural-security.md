@@ -34,17 +34,19 @@ commands can reach any host: an unrestricted-network opt-in, not a default.
 With `--egress-proxy` the agent gets a network of its own with no route out (`docker network
 create --internal`). The only way out is an egress sidecar on that network, which runs the
 same stdlib proxy as the solver sandbox (`harnesses/egress_proxy.py`) and answers as
-`egress:3128`. The agent's `HTTP_PROXY`/`HTTPS_PROXY` point at it; `NO_PROXY` keeps
-localhost direct. The allowlist is the profile's `egress` plus the task's `egress`; a
-wildcard host is refused before any container starts. Every CONNECT, allowed or denied, is
-one row of the sidecar's log.
+`egress:3128`. The framework sets the agent's proxy variables and keeps localhost direct.
+The sign-in preflight uses its own sidecar. The allowlist uses the profile's `egress` plus
+the task's `egress`. For the bundled `claude-code` profile, the configured provider's exact
+endpoints replace the built-in provider entries. User-supplied wildcards are refused before
+any container starts. Every CONNECT, allowed or denied, is one row of the sidecar's log.
 
 After the agent exits the sidecar's log is written to `<cell>/egress.jsonl`, outside the
 mounted directories, and the sidecar and network are removed on every exit path, including
 a failed start or an interrupted or raising run. The cell's `meta.json` records
 `egress_proxy: true`, and `result.json` gets an `egress_proxy` summary (`network`, `allow`,
-`log_known`, `requests`, `denied`, `removed`). If the log could not be read, `log_known` is
-false and no `egress.jsonl` is written, so the cell counts as having no egress sensor.
+`log_known`, `requests`, `denied`, `removed`). An unreadable or truncated log, or a failed
+write, leaves `log_known` false and no `egress.jsonl`. The cell then counts as having no
+egress sensor. Docker startup and cleanup diagnostics are saved in `egress-sidecar.log`.
 
 Off by default. The flag enters the execution id only when given, so a run without it keeps
 the ids and cells it had before. A batch whose cells mix the two settings is refused by the

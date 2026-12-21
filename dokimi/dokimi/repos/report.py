@@ -455,7 +455,7 @@ def format_report(summary: dict[str, Any]) -> str:
     lines += _not_run_lines(summary.get("probe_failed", []), "probe failed (not run; rerun on a host whose probe works)")
     if summary["unproxied_network"]:
         lines.append("warning: agents ran with network " + ", ".join(summary["unproxied_network"])
-                     + " instead of the egress proxy (not implemented); their commands could reach any host")
+                     + " and could reach any host; use --egress-proxy for allowlisted access")
     lines += [f"warning: {w}" for w in mismatch_warnings(summary["model_mismatch"])]
     return "\n".join(lines)
 

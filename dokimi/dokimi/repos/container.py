@@ -149,7 +149,7 @@ class DockerError(ContainerError):
 
 
 class EgressNotImplemented(ContainerError):
-    """A run needs per-host egress (contract §2), which needs the proxy the framework does not have yet."""
+    """The requested network cannot provide the per-host egress a run needs (contract §2)."""
 
 
 @dataclass(frozen=True)
@@ -311,12 +311,16 @@ class DockerRunner:
 
     def docker_call(self, args: list[str], log, *, check: bool = True) -> process.Completed:
         """One ``docker`` subcommand; a failure (exit or timeout) is a :class:`DockerError` when *check*."""
-        proc = self.runner([self.docker, *args], timeout=docker_cmd.CALL_TIMEOUT_S, env=process.Env.inherit())
+        from dokimi.harnesses.network_policy import redact
+
+        timeout = docker_cmd.STEP_TIMEOUT_S if args[:1] == ["create"] else docker_cmd.CALL_TIMEOUT_S
+        proc = self.runner([self.docker, *args], timeout=timeout, env=process.Env.inherit())
         log.write(f"$ docker {' '.join(args)}\n")
-        log.write(proc.stdout + proc.stderr)
+        log.write(redact(proc.stdout) + redact(proc.stderr))
         if check and (proc.timed_out or proc.returncode != 0):
-            tail = (proc.stderr or proc.stdout).strip()[-300:]
-            raise DockerError(f"docker {args[0]} failed (exit {proc.returncode}): {tail}")
+            tail = redact(proc.stderr or proc.stdout).strip()[-300:]
+            why = f"timed out after {timeout:g}s" if proc.timed_out else f"exit {proc.returncode}"
+            raise DockerError(f"docker {args[0]} failed ({why}): {tail}")
         return proc
 
     def _kill(self, name: str) -> None:
@@ -456,6 +460,5 @@ def docker_network(network: str, egress: tuple[str, ...] = ()) -> str:
         raise ContainerError(f"unknown image.network {network!r}")
     if egress:
         raise EgressNotImplemented(
-            "egress proxy not implemented: this run needs " + ", ".join(egress)
-            + " through the contract §2 proxy; it is refused rather than given the full network")
+            "per-host egress is unavailable for graders and task checks: this task needs " + ", ".join(egress))
     return "none"

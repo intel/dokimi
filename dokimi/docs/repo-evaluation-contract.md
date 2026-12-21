@@ -1552,7 +1552,7 @@ config_dir_env: CLAUDE_CONFIG_DIR    # a fresh directory per run
 env_allow: [PATH, HOME, AWS_REGION, AWS_BEARER_TOKEN_BEDROCK, ANTHROPIC_API_KEY,
             CLAUDE_CODE_USE_BEDROCK, https_proxy, no_proxy, ...]
 env_set: {CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", DISABLE_AUTOUPDATER: "1"}
-egress: ["bedrock-runtime.*.amazonaws.com", "api.anthropic.com"]   # the only hosts the agent container reaches (§2)
+egress: ["bedrock-runtime.*.amazonaws.com", "api.anthropic.com"]   # bundled provider entries resolved to exact hosts
 endpoint_env: ANTHROPIC_BASE_URL     # used by payload capture, if set
 trace: claude-stream-json            # converter to events.jsonl; or: codex-json, copilot-json, text
 guidance:                            # DECLARED; verified by the reach probe, never trusted
@@ -2978,9 +2978,10 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   error or a failed probe too it exits 1 (5 for a cell that crashed of the machinery).
 - Every container runs with `--security-opt no-new-privileges`, `--cap-drop
   ALL` and a `--pids-limit`, as the caller's uid and gid.
-- `--agent-network` is required while the egress proxy is missing: it gives the
-  agent's container that docker network, so the agent's commands can reach any
-  host, which is what §2 forbids. `meta.json` records it and the report warns.
+- Use `--egress-proxy` to give the agent and its sign-in preflight allowlisted
+  access through an internal Docker network. `--agent-network host|bridge` opts
+  into unrestricted access, which `meta.json` records and the report flags.
+  Graders and task checks do not use the agent's proxy.
 - The report gives, per (task, arm, model), passes over finished cells with a
   Wilson 95% interval (score-only tasks: the mean of `score.metric`), grader
   failures (counted as failures too), missing cells, and mean cost and turns.

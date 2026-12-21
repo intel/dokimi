@@ -401,7 +401,7 @@ def test_score_only_task_and_missing_cells(setup, monkeypatch, capsys):
     args = cli_parser().parse_args(["repo", "report", str(batch)])
     args.func(args)
     text = capsys.readouterr().out
-    assert "fix_add" in text and "3/3 pass" in text and "score 1.00" in text and "instead of the egress proxy" in text
+    assert "fix_add" in text and "3/3 pass" in text and "score 1.00" in text and "use --egress-proxy" in text
 
 
 def test_agent_timeout_is_killed_and_still_graded(setup, monkeypatch, capsys):
@@ -419,7 +419,7 @@ def test_run_refuses_to_open_the_network_silently(setup, capsys):
     with pytest.raises(SystemExit) as exc:
         _run(setup, "--arm", "guidance:raw", network=False)
     assert exc.value.code == 1
-    assert "egress proxy not implemented" in capsys.readouterr().err
+    assert "Pass --egress-proxy" in capsys.readouterr().err
     assert not list((setup["out"] / "b1").glob("*/meta.json"))
 
 
@@ -432,7 +432,7 @@ def test_run_refuses_an_egress_task_before_any_cell(tmp_path, monkeypatch, capsy
     s = {"root": root, "exe": exe, "profile": profile, "out": tmp_path / "runs"}
     with pytest.raises(SystemExit) as exc:
         _run(s, "--arm", "guidance:raw", "--task", "fix_pip")  # --agent-network host does not open grading
-    assert exc.value.code == 1 and "egress proxy not implemented" in capsys.readouterr().err
+    assert exc.value.code == 1 and "per-host egress is unavailable" in capsys.readouterr().err
     assert not list((s["out"] / "b1").glob("*/meta.json"))
 
 
@@ -446,7 +446,7 @@ def test_an_egress_task_refuses_a_batch_that_also_holds_ordinary_tasks(tmp_path,
     s = {"root": root, "exe": exe, "profile": profile, "out": tmp_path / "runs"}
     with pytest.raises(SystemExit) as exc:
         _run(s, "--arm", "guidance:raw")  # no --task: fix_add and review_add run unless the batch is refused first
-    assert exc.value.code == 1 and "egress proxy not implemented" in capsys.readouterr().err
+    assert exc.value.code == 1 and "per-host egress is unavailable" in capsys.readouterr().err
     assert not runner.specs  # no ordinary cell started, so none spent
     assert not [p for p in (s["out"] / "b1").glob("*") if p.name != "_eval"]  # only the batch's eval snapshot
 
