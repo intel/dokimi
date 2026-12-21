@@ -20,14 +20,17 @@ Each row ends in exit 2 naming the parameter, the file and the key, with no mode
 
 from __future__ import annotations
 
+import argparse
 import json
 from functools import cache
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 
 from dokimi import artifacts
+from dokimi.commands.novelty_ground import cmd_novelty_ground
 from tests import cli_faults as faults
 from tests.cli_faults import Case, Result
 
@@ -126,6 +129,23 @@ def test_a_questions_v2_file_without_questions_is_refused_too(command):
     assert_refused_clean(result)
     assert f"--questions {result.path} is not a valid questions artifact" in result.err
     assert "'questions' is a required property" in result.err
+
+
+def test_a_stamped_atoms_file_that_ground_wrote_can_be_grounded_again(tmp_path, capsys):
+    """The default `--out` is the atoms file itself: the `meta` that `ground` adds to an atom is part of `novelty_atoms.v1`, so the second run refreshes the snapshot."""
+    doc = good_doc("content novelty ground", "--atoms")
+    doc["atoms"][0]["statement"] = "run git --verbose to see more"
+    atoms = tmp_path / "atoms.json"
+    atoms.write_text(json.dumps(doc), encoding="utf-8")
+    args = argparse.Namespace(tool=["git"], header=None, shared_lib=None, prefix=None, tool_version=None,
+                              atoms=str(atoms), out=None)
+    with mock.patch("dokimi.novelty.grounding.help_text", return_value="  --verbose  be verbose\n"):
+        cmd_novelty_ground(args)
+        first = json.loads(atoms.read_text(encoding="utf-8"))
+        cmd_novelty_ground(args)
+    assert first["atoms"][0]["meta"]["grading"]["checks"]
+    assert json.loads(atoms.read_text(encoding="utf-8")) == first
+    assert "1 of" in capsys.readouterr().err
 
 
 # ---- A file without its stamp ------------------------------------------------------------------------------------
