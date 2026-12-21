@@ -22,6 +22,9 @@ from .scoring import has_repeat_identity
 MIN_PAIRED_COVERAGE = 0.7
 #: An interval needs two tasks: the tasks are the unit, repeats of one task are not independent.
 MIN_PAIRED_TASKS = 2
+#: Tasks that all moved alike give a zero-width interval, which is a sign test: it rejects at 5% from 6 tasks
+#: (p = 2/2**6), not 5; novelty/sensitivity.py reads a zero-width interval the same way (#2183 review).
+MIN_PAIRED_TASKS_ZERO_WIDTH = 6
 
 
 def variant_effects(rows: list[dict[str, Any]], pairs: tuple[tuple[str, str], ...],
@@ -32,9 +35,15 @@ def variant_effects(rows: list[dict[str, Any]], pairs: tuple[tuple[str, str], ..
             for treated, reference in pairs for agent, model in routes]
 
 
-def task_outcome(ci95: list[float] | None, coverage: float) -> str:
-    """``improved`` or ``regressed`` only when the interval excludes 0 on enough paired cells; NaN reads as no evidence."""
+def task_outcome(ci95: list[float] | None, coverage: float, *, tasks: int, constant: bool) -> str:
+    """``improved`` or ``regressed`` only when the interval excludes 0 on enough paired cells; NaN reads as no evidence.
+
+    ``constant`` is that every task's effect was the same (a zero-width interval): read only on
+    :data:`MIN_PAIRED_TASKS_ZERO_WIDTH` tasks or more.
+    """
     if not coverage >= MIN_PAIRED_COVERAGE or ci95 is None or not all(math.isfinite(end) for end in ci95):
+        return "inconclusive"
+    if constant and tasks < MIN_PAIRED_TASKS_ZERO_WIDTH:
         return "inconclusive"
     low, high = ci95
     if low > 0:
@@ -64,15 +73,18 @@ def _compare(rows: list[dict[str, Any]], treated: str, reference: str, agent: st
     if len(deltas) >= MIN_PAIRED_TASKS:
         ci = mean_ci(deltas, ndigits=None, bounds=(-1.0, 1.0))
         effect, ci95, interval = ci["mean"], [ci["lo"], ci["hi"]], ci["method"]
-    cells = [cell for task_cells in by_task.values() for cell in task_cells]
+    # The spread, not mean_ci's method: its bootstrap fallback without SciPy does not report "degenerate".
+    constant = bool(deltas) and max(deltas) - min(deltas) <= 1e-9  # mutation-ok[shift-boundary]: no two credit means differ by exactly 1e-9
+    # Each task's mean credit, then the mean over tasks, as for `effect`: a task with more pairs has no more weight.
+    task_credits = [(mean(a for a, _ in cells), mean(b for _, b in cells)) for cells in by_task.values()]
     return {
         "treated": treated, "reference": reference, "agent": agent, "model": model,
         "tasks": tasks, "paired_tasks": len(per_task),
         "paired_sessions": paired, "planned_sessions": planned, "coverage": round(coverage, 4),
-        "reference_credit": round(mean(a for a, _ in cells), 4) if cells else None,
-        "treated_credit": round(mean(b for _, b in cells), 4) if cells else None,
+        "reference_credit": round(mean(a for a, _ in task_credits), 4) if task_credits else None,
+        "treated_credit": round(mean(b for _, b in task_credits), 4) if task_credits else None,
         "effect": effect, "ci95": ci95, "interval": interval,
-        "outcome": task_outcome(ci95, coverage), "per_task": per_task,
+        "outcome": task_outcome(ci95, coverage, tasks=len(deltas), constant=constant), "per_task": per_task,
     }
 
 

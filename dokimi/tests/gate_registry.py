@@ -306,18 +306,24 @@ _VARIANT_OUTCOMES: dict[str, Outcome] = {"improved": "pass", "no_change": "fail"
 
 def _variant_low(value: float, threshold: float | None) -> Outcome:
     """The lower end of an edit's task-effect interval against 0: ``improved`` is the pass."""
-    return _VARIANT_OUTCOMES[task_outcome([value, value + 0.1], 1.0)]
+    return _VARIANT_OUTCOMES[task_outcome([value, value + 0.1], 1.0, tasks=2, constant=False)]
 
 
 def _variant_high(value: float, threshold: float | None) -> Outcome:
     """The upper end against 0: ``regressed`` is the fail; an interval that is not a number is not measured."""
-    outcome = task_outcome([value - 0.1, value], 1.0)
+    outcome = task_outcome([value - 0.1, value], 1.0, tasks=2, constant=False)
     return "fail" if outcome == "regressed" else "not measured" if outcome == "inconclusive" else "pass"
 
 
 def _variant_coverage(value: float, threshold: float | None) -> Outcome:
     """The paired coverage against MIN_PAIRED_COVERAGE: below it no outcome is read."""
-    return "not measured" if task_outcome([0.1, 0.2], value) == "inconclusive" else "pass"
+    return "not measured" if task_outcome([0.1, 0.2], value, tasks=2, constant=False) == "inconclusive" else "pass"
+
+
+def _variant_zero_width_tasks(value: float, threshold: float | None) -> Outcome:
+    """The paired tasks of a zero-width interval against MIN_PAIRED_TASKS_ZERO_WIDTH: below it no outcome is read."""
+    outcome = task_outcome([0.1, 0.1], 1.0, tasks=round(value), constant=True)
+    return "not measured" if outcome == "inconclusive" else "pass"
 
 
 def _grounded(value: float, threshold: float | None) -> Outcome:
@@ -576,6 +582,9 @@ def _entries() -> list[Entry]:
               "floor", _variant_high, 0.0, -0.05, None),
         Entry("agent_run.variant_coverage", "dokimi.agent_run.variants.task_outcome (paired coverage of 0.7)",
               "floor", _variant_coverage, 0.7, 0.69, None, value_side=False, fails_as="not measured"),
+        Entry("agent_run.variant_zero_width_tasks",
+              "dokimi.agent_run.variants.task_outcome (6 paired tasks for a zero-width interval)",
+              "floor", _variant_zero_width_tasks, 6.0, 5.0, None, value_side=False, fails_as="not measured"),
         Entry("scorecard.coverage_threshold", "dokimi.scorecard.build._evals (minimum weighted coverage)", "floor",
               _scorecard_coverage, 0.7, 0.69, None),
         Entry("scorecard.usage_threshold", "dokimi.scorecard.build._usage_status (minimum usage)", "floor",

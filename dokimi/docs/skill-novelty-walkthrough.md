@@ -266,4 +266,5 @@ python cli.py content novelty join --novelty <after>/novelty.json \
 interval above 0. The novelty rows sit below it as a diagnostic. A higher `added` share with a task
 interval that includes 0 is reported as no improvement in task outcomes. The command
 exits 0 whatever the effect and 2 for an input it cannot use: a missing, empty, partial
-or invalid file (a probe record with a field of the wrong type, too), or a run with no `--compare`.
+or invalid file (a probe record with a field of the wrong type, too), a novelty result with
+no paired probe (`n_paired` 0, so `added` was not measured), or a run with no `--compare`.

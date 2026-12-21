@@ -1740,8 +1740,13 @@ cannot move the interval across 0; `per_task` effects are rounded to 4 places.
 - `improved` when the interval is above 0;
 - `regressed` when it is below 0;
 - `no_change` when it includes 0;
-- `inconclusive` with no interval, or when fewer than 70% of the planned
-  cells are paired (`coverage`).
+- `inconclusive` with no interval, when fewer than 70% of the planned
+  cells are paired (`coverage`), or when every task has the same effect
+  (a zero-width interval) on fewer than six paired tasks. Tasks that all
+  moved alike are a sign test, which needs six tasks at 5%.
+
+`reference_credit` and `treated_credit` are each arm's mean credit over
+the paired cells of a task, then over tasks, as `effect` is.
 
 A `no_change` or `regressed` outcome is a measured result. `--compare` sets no
 exit code: the run exits as it would without it. A run that a cap stopped has
@@ -1750,4 +1755,4 @@ the interval and the refusals.
 
 To report the edit's novelty result beside this effect, pass the run's
 `agent-run.json` to `dokimi content novelty join` (see
-[the novelty walkthrough](skill-novelty-walkthrough.md#what-this-path-does-not-tell-you)).
+[the novelty walkthrough](skill-novelty-walkthrough.md#join-the-novelty-result-to-the-task-effect)).

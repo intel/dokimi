@@ -111,22 +111,49 @@ def test_an_interval_of_two_tasks_is_clipped_to_the_credit_range():
     assert row["outcome"] == "no_change"
 
 
-@pytest.mark.parametrize(("gains", "expected"), [((2, 3), "no_change"), ((1, 1), "improved")])
+@pytest.mark.parametrize(("gains", "expected"), [((2, 3), "no_change"), ((1,) * 6, "improved")])
 def test_the_outcome_reads_the_unrounded_interval(gains, expected):
     """One-point gains in a few of 250 repeats: per-task effects of 0.00004 to 0.00012, below 4-place rounding.
 
-    Rounded, (2, 3) became two equal effects of 0.0001, a point interval above 0, and (1, 1) one at 0.0.
+    Rounded, (2, 3) became two equal effects of 0.0001, a point interval above 0, and six gains of 1 a point at 0.0.
     """
     repeats = 250
-    original = {task: [50] * repeats for task in ("a", "b")}
-    edited = {task: [51] * k + [50] * (repeats - k) for task, k in zip(("a", "b"), gains, strict=True)}
+    tasks = "abcdef"[:len(gains)]
+    original = {task: [50] * repeats for task in tasks}
+    edited = {task: [51] * k + [50] * (repeats - k) for task, k in zip(tasks, gains, strict=True)}
     row = _one(_rows({"original": original, "edited": edited}), repeats)
     assert row["outcome"] == expected
-    assert row["effect"] == pytest.approx(sum(gains) / 2 * 0.01 / repeats)
+    assert row["effect"] == pytest.approx(sum(gains) / len(gains) * 0.01 / repeats)
     if expected == "no_change":
         assert row["ci95"][0] < 0 < row["ci95"][1]
     else:
         assert row["ci95"][0] > 0
+
+
+@pytest.mark.parametrize(("tasks", "expected"), [(2, "inconclusive"), (5, "inconclusive"), (6, "improved")])
+def test_tasks_that_all_moved_alike_are_read_only_from_six(tasks, expected):
+    """Equal per-task effects give a zero-width interval: it is a sign test, which needs 6 tasks at 5%.
+
+    docs/coding-harnesses.md, "Compare an edited skill with its original": `inconclusive` below six tasks.
+    """
+    names = "abcdef"[:tasks]
+    row = _one(_rows({"original": {t: [0] for t in names}, "edited": {t: [100] for t in names}}), repeats=1)
+    assert row["ci95"] == [1.0, 1.0]
+    assert row["outcome"] == expected
+
+
+def test_a_zero_width_interval_below_zero_is_not_read_on_two_tasks():
+    row = _one(_rows({"original": {"a": [60, 60], "b": [70, 70]}, "edited": {"a": [40, 40], "b": [50, 50]}}))
+    assert row["ci95"] == [pytest.approx(-0.2), pytest.approx(-0.2)]
+    assert row["outcome"] == "inconclusive"
+
+
+def test_the_credits_are_means_over_tasks_as_the_effect_is():
+    """Three pairs of +0.5 on a and one of -0.5 on b: the effect is 0, and so is treated minus reference credit."""
+    row = _one(_rows({"original": {"a": [0, 0, 0], "b": [100, None, None]},
+                      "edited": {"a": [50, 50, 50], "b": [50, None, None]}}), repeats=3)
+    assert row["effect"] == pytest.approx(0.0)
+    assert (row["reference_credit"], row["treated_credit"]) == (0.5, 0.5)
 
 
 def test_an_arm_with_no_scored_cell_has_no_effect():
@@ -165,8 +192,9 @@ def test_a_run_a_cap_stopped_has_no_variants(tmp_path, scripted_sessions):
 
 
 def test_each_agent_route_is_compared_on_its_own_cells():
-    rows = (_rows({"original": {"a": [50, 50], "b": [50, 50]}, "edited": {"a": [90, 90], "b": [80, 90]}}, "claude-code")
-            + _rows({"original": {"a": [50, 50], "b": [50, 50]}, "edited": {"a": [10, 20], "b": [20, 10]}}, "codex"))
+    original = {"a": [50, 50], "b": [50, 50], "c": [50, 50]}
+    rows = (_rows({"original": original, "edited": {"a": [90, 90], "b": [80, 90], "c": [90, 90]}}, "claude-code")
+            + _rows({"original": original, "edited": {"a": [10, 20], "b": [20, 10], "c": [10, 10]}}, "codex"))
     claude, codex = variant_effects(rows, (("edited", "original"),), 2)
     assert (claude["agent"], claude["outcome"]) == ("claude-code", "improved")
     assert (codex["agent"], codex["outcome"]) == ("codex", "regressed")
@@ -184,7 +212,7 @@ def test_each_agent_route_is_compared_on_its_own_cells():
     (None, 1.0, "inconclusive"),
 ])
 def test_the_outcome_reads_the_interval_against_zero(ci95, coverage, expected):
-    assert task_outcome(ci95, coverage) == expected
+    assert task_outcome(ci95, coverage, tasks=2, constant=False) == expected
 
 
 @pytest.mark.parametrize(("pairs", "helpers", "message"), [

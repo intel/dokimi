@@ -88,6 +88,9 @@ def _novelty(record: dict[str, Any], scoring: str) -> dict[str, Any]:
     if wrong := [name for name, ok in _checks(block) if not ok]:
         raise InputError(f"the novelty file of {ref} has {', '.join(wrong)} of the wrong type or out of range "
                          f"({scoring} scoring): {_SOURCES}")
+    if block["n_paired"] == 0:  # `added` is then 0.0 with nothing measured (#2183 review)
+        raise InputError(f"the novelty file of {ref} has no paired probe ({scoring} scoring): every probe of one "
+                         "arm errored or was dropped; rerun `content novelty probe` or `analyze`")
     return block
 
 

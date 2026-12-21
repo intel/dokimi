@@ -151,6 +151,7 @@ def test_a_novelty_file_without_a_paired_result_is_refused(paired):
         join(novelty, _agent_run(("claude-code", IMPROVED)))
 
 
+
 def test_json_prints_the_report_under_data_and_the_summary_on_stderr(tmp_path, monkeypatch, capsys):
     novelty = _write(tmp_path, "novelty.json", "novelty", _novelty(1.0))
     run = _write(tmp_path, "agent-run.json", "agent_run", _agent_run(("claude-code", IMPROVED)))
@@ -249,6 +250,19 @@ def test_a_probe_record_with_a_field_of_the_wrong_shape_is_refused(change, named
         join(record, _agent_run(("claude-code", IMPROVED)))
 
 
+def test_a_novelty_file_with_no_paired_probe_is_refused(tmp_path, monkeypatch, capsys):
+    """`n_paired` 0 (every probe of one arm errored) leaves `added` at 0.0 with nothing measured: exit 2, not 0.000."""
+    for record in (_novelty(0.0), _probe_record()):  # analyze's novelty.v1 and probe's record
+        record["paired"]["lenient"].update(n_paired=0, ci95_added=None)
+        with pytest.raises(InputError, match="has no paired probe"):
+            join(record, _agent_run(("claude-code", IMPROVED)))
+    novelty = _novelty(0.0)
+    novelty["paired"]["lenient"].update(n_paired=0, ci95_added=None)
+    run = _write(tmp_path, "agent-run.json", "agent_run", _agent_run(("claude-code", IMPROVED)))
+    assert _join_cli(monkeypatch, _write(tmp_path, "novelty.json", "novelty", novelty), run) == 2
+    assert "no paired probe" in capsys.readouterr().err
+
+
 def test_an_analyze_file_is_still_checked_against_its_schema(tmp_path, monkeypatch, capsys):
     novelty = _novelty(1.0)
     novelty["artifact"] = "skill:/skills/fit-edited"  # the probe shape, but with schema_version: not a probe record
@@ -259,15 +273,17 @@ def test_an_analyze_file_is_still_checked_against_its_schema(tmp_path, monkeypat
     assert "is not a valid novelty artifact" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("bad", ["missing", "empty", "partial", "not-an-object"])
+@pytest.mark.parametrize("bad", ["missing", "empty", "partial", "stopped", "not-an-object"])
 def test_cli_refuses_an_unusable_agent_run_with_exit_two(tmp_path, monkeypatch, capsys, bad):
     novelty = _write(tmp_path, "novelty.json", "novelty", _novelty(1.0))
     run = tmp_path / "agent-run.json"
     if bad == "empty":
         run.write_text("", encoding="utf-8")
-    elif bad == "partial":
-        run.write_text(json.dumps({**_agent_run(("claude-code", IMPROVED)),
-                                   "partial": {"reason": "call_cap", "message": "stopped"}}), encoding="utf-8")
+    elif bad in ("partial", "stopped"):  # a cap stop writes no variants (agent_run.v1 `partial`); `partial` keeps them
+        stopped = {**_agent_run(("claude-code", IMPROVED)), "partial": {"reason": "call_cap", "message": "stopped"}}
+        if bad == "stopped":
+            del stopped["variants"]
+        run.write_text(json.dumps(stopped), encoding="utf-8")
     elif bad == "not-an-object":
         run.write_text("[]", encoding="utf-8")
     out = tmp_path / "join"
@@ -275,6 +291,9 @@ def test_cli_refuses_an_unusable_agent_run_with_exit_two(tmp_path, monkeypatch, 
                                      "--agent-run", str(run), "--out-dir", str(out)])
     assert _exit_code() == 2
     assert not (out / "join.json").exists()
+    if bad in ("partial", "stopped"):  # told the run was stopped, not to rerun with --compare
+        err = capsys.readouterr().err
+        assert "stopped the run before it finished" in err and "--compare" not in err
 
 
 def test_cli_refuses_an_out_dir_that_is_a_file_before_reading_inputs(tmp_path, monkeypatch):
