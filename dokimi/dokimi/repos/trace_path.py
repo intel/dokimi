@@ -35,7 +35,6 @@ NOISE = frozenset({"echo", "cd", "set", "export", "unset", "true", ":", "mkdir",
                     "fi", "if", "printf", "shopt", "trap", "wait", "sleep", "local", "return", "break",
                     "then", "do", "else", "elif", "[", "[[", "test", "read"})  # guards and loop plumbing, no step
 LEAD = re.compile(r"^(?:do|then|else|if|elif|while|until)\s+")  # a condition is a command: read what follows
-SUBSTITUTION = re.compile(r"\$\(|`|<\(|>\(")  # a command run inside another: the inner one may be a step
 # commands that look up or print a name and never run it: ``grep -rn pytest`` is no test run
 INSPECT_HEADS = frozenset({"grep", "egrep", "fgrep", "rg", "which", "whereis", "type", "cat", "head", "tail", "less",
                            "more", "ls", "wc", "file", "stat", "diff", "cmp", "sort", "cut", "awk", "readlink"})
@@ -135,6 +134,8 @@ def phase_of(part: str) -> str | None:
     """The phase label of one command part, or ``None`` for noise and pure reads."""
     text = LEAD.sub("", part.strip()).lstrip("({").rstrip(")}").rstrip()  # a subshell's parens are not words
     head = HEREDOC.sub(" ", text)  # the operator goes; a redirect after it stays
+    while (prefix := PREFIX.match(head)):
+        head = head[prefix.end():]
     words = head.split()
     if not words or words[0] in NOISE:
         return None
@@ -147,7 +148,7 @@ def phase_of(part: str) -> str | None:
     if READ_ONLY.match(scan):
         # a pure read is no step, whatever file it names (pytest.ini, ./src/x.py); a read that writes is an author step
         return "author" if REDIRECT.search(scan) else None
-    if words[0] in INSPECT_HEADS and not SUBSTITUTION.search(unquoted):  # it names a tool and does not run it
+    if words[0] in INSPECT_HEADS:  # it names a tool and does not run it
         return "author" if REDIRECT.search(scan) else "inspect"  # a write after it is still an author step
     for label, pattern in PHASES:
         if pattern.search(scan):
@@ -256,8 +257,78 @@ def pipeline_labels(stages: list[tuple[str | None, str]]) -> list[str]:
     return out
 
 
+_SUB_MARK = "__dokimi_sub__"  # what a command substitution leaves in the command it sits in: an argument, not a run
+_SUB_WORD = f" {_SUB_MARK} "
+PREFIX = re.compile(rf"\s*(?:{_SUB_MARK}|[A-Za-z_]\w*=\S*)(?:\s+|$)")  # leading NAME=value sets a variable, a run's output names no tool
+
+
+def _close_paren(text: str, start: int) -> tuple[str, int] | None:
+    """The text up to the ``)`` that closes an open ``(`` before ``start``, and the index after it; None if none closes."""
+    depth = 1
+    i = start
+    while i < len(text):
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[start:i], i + 1
+        i += 1
+    return None
+
+
+def split_substitutions(text: str) -> tuple[str, list[str]]:
+    """``text`` with each command substitution replaced by ``SUB``, and the bodies of those commands.
+
+    ``$(...)``, backticks and ``<(...)``/``>(...)`` run their command, so each body is labelled as a command of
+    its own. Single quotes stop all of them; double quotes stop ``<(`` and ``>(`` but not ``$(`` or backticks.
+    """
+    out: list[str] = []
+    bodies: list[str] = []
+    in_single = in_double = False
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if in_single:
+            in_single = ch != "'"
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < len(text):
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        if ch == "'" and not in_double:
+            in_single = True
+        elif ch == '"':
+            in_double = not in_double
+        elif ch == "`" and text.find("`", i + 1) != -1:
+            end = text.find("`", i + 1)
+            bodies.append(text[i + 1:end])
+            out.append(_SUB_WORD)
+            i = end + 1
+            continue
+        elif text.startswith("$(", i) or (not in_double and text.startswith(("<(", ">("), i)):
+            closed = _close_paren(text, i + 2)
+            if closed is not None:  # an unclosed one opens nothing: its text stays literal
+                body, i = closed
+                bodies.append(body)
+                out.append(_SUB_WORD)
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out), bodies
+
+
 def command_labels(text: str) -> list[str]:
-    """The labels of one command event; ``bash -c '...'`` counts as the command it runs."""
+    """The labels of one command event; ``bash -c '...'`` counts as the command it runs.
+
+    A command substitution is labelled as a command of its own, ahead of the command it sits in.
+    """
     labels: list[str] = []
     for part in split_script(strip_heredocs(text)):
         wrapped = WRAPPED.match(part.text)
@@ -265,7 +336,10 @@ def command_labels(text: str) -> list[str]:
             labels.extend(command_labels(wrapped.group("s") if wrapped.group("s") is not None
                                          else wrapped.group("d")))
             continue
-        labels.extend(pipeline_labels([(phase_of(stage), stage) for stage in pipe_stages(part.text)]))
+        outer, bodies = split_substitutions(part.text)
+        for body in bodies:
+            labels.extend(command_labels(body))
+        labels.extend(pipeline_labels([(phase_of(stage), stage) for stage in pipe_stages(outer)]))
     return labels
 
 
