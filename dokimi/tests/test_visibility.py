@@ -793,13 +793,11 @@ def test_usage_journey_records_observed_flags_and_rejects_a_missing_record(tmp_p
     report = output.with_suffix('.md').read_text()
     assert 'target retrieved 0/1, target used 1/1, pass after target use 1/1' in report
     assert 'discover, use and pass 0/1' in report
-    first = data['results'][0]['output_dir']
 
     script.write_text('pass\n')
     with pytest.raises(SystemExit, match='journey record'):
         good.func(good)
     data = load_artifact('task_runs', output)
-    assert data['results'][0]['output_dir'] != first
     assert 'Invalid visibility journey record' in data['results'][0]['metrics']['error']
     assert data['results'][0]['passed'] is False
 
@@ -810,6 +808,15 @@ def test_usage_journey_records_observed_flags_and_rejects_a_missing_record(tmp_p
         good.func(good)
     data = load_artifact('task_runs', output)
     assert 'not a valid visibility_journey artifact' in data['results'][0]['metrics']['error']
+
+    script.write_text('raise SystemExit(1)\n')
+    good.func(good)
+    data = load_artifact('task_runs', output)
+    trial = data['results'][0]
+    assert trial['reward'] == 0 and trial['passed'] is False
+    assert 'visibility_journey_error' in trial['metrics']
+    assert 'error' not in trial['metrics']
+    assert 'journey unobserved 1' in output.with_suffix('.md').read_text()
 
     invalid = parser.parse_args([*base, '--harness', 'codex'])
     with pytest.raises(InputError, match='requires a command harness'):

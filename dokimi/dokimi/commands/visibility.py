@@ -287,7 +287,7 @@ def _record_journey(row: dict[str, Any]) -> None:
         row['metrics']['visibility_journey'] = {key: observation[key] for key in ('retrieved', 'used')}
     except ValueError as exc:
         message = f'Invalid visibility journey record: {exc}'
-        if row['metrics'].get('timed_out'):
+        if not row['passed']:
             row['metrics']['visibility_journey_error'] = message
         else:
             row['metrics']['error'] = message

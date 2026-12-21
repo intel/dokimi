@@ -295,8 +295,9 @@ as `retrieved` and `used` in a `visibility_journey.v1` record named
 `visibility-journey.json` in the trial output directory. Derive the fields
 from the actual search and tool calls.
 The task verifier checks the outcome independently. A missing or invalid
-record is a trial error. Timeouts still count as failed trials, and the
-report shows when their retrieval and use could not be observed. Each run
+record is a trial error when the verifier passed. Scored failures, including
+timeouts, still count as failed trials, and the report shows when retrieval
+and use could not be observed. Each run
 gets a fresh work directory.
 
 Both the usage Markdown report and the joined report show target retrieval,
