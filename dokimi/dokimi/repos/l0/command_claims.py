@@ -45,15 +45,18 @@ def pytest_word(word: str) -> tuple[str, str, bool]:
     return glob, node, glob != path
 
 
-def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may_be_output: bool = False, bare_input: bool = False) -> None:
+def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may_be_output: bool = False, bare_input: bool = False, runs: bool = False) -> None:
     """A ``kind`` claim for ``word``, resolved as the script is (the guidance file's directory and each one above it,
     or the directory of a ``cd``). ``may_be_output``: a file the tree lacks is ``unresolved``, not ``fail``, since the
     command may write it; ``--baseline`` still fails one that resolved there and is gone. A path that leaves the tree
     (``pip install -e ../dpctl``, a sibling checkout) is ``unresolved`` too: the tree cannot show whether it exists.
     ``bare_input``: a bare name the command reads and no file has is ``fail``, unless a ``.gitignore`` rule, a build rule or
-    a declared dependency explains it, as the position makes it an input."""
+    a declared dependency explains it, as the position makes it an input. ``runs``: the word is a file a command runs, so a directory
+    of that name is ``fail``."""
     r = scan.resolve_path(file, word)
     if r:
+        if runs and r[0].startswith("ok") and scan.matched and not scan.is_file(scan.matched):
+            r = "fail", f"{scan.matched} is a directory, not a file the command runs"
         if bare_input and r[0] == "unresolved" and r[1].startswith("tried ") and not scan.explanation(*r):
             r = "fail", r[1]
         status = "unresolved" if r[0] == "fail" and (may_be_output or r[1].endswith("outside the repository")) else r[0]
@@ -264,13 +267,13 @@ def check(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:
         _sphinx_source(scan, file, line, toks, text)
     elif toks[0] in ("bash", "sh"):
         if _is_input(script := _shell_script(toks)):
-            claim(scan, file, line, "script_path", script, text)
+            claim(scan, file, line, "script_path", script, text, runs=True)
     elif _by_path(toks[0]):
-        claim(scan, file, line, "script_path", toks[0], text, may_be_output=not posixpath.splitext(toks[0])[1])  # `./build/app` is built, `ci/build.py` is tracked
+        claim(scan, file, line, "script_path", toks[0], text, may_be_output=not posixpath.splitext(toks[0])[1], runs=True)  # `./build/app` is built, `ci/build.py` is tracked
     elif toks[0] in ("python", "python3") and (name := _module_of(toks)):
         _run_module(scan, file, line, name, text)
     elif toks[0] in ("python", "python3") and (at := _script_index(toks)):
-        claim(scan, file, line, "script_path", toks[at], text)
+        claim(scan, file, line, "script_path", toks[at], text, runs=True)
         for before, word in zip(toks[at:], toks[at + 1:], strict=False):  # a word right after an option is its value
             if not before.startswith("-") and _is_input(word):
                 claim(scan, file, line, "path", word, text, may_be_output=True)

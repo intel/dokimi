@@ -515,6 +515,14 @@ def test_a_directory_named_like_the_entry_point_of_a_module_is_not_the_file_pyth
     assert code == 1 and _claims(data) == [("script_path", module, "fail")]
 
 
+@pytest.mark.parametrize("command", ["python tools/gen.py", "python -u tools/gen.py x", "tools/gen.py x", "bash tools/gen.py", "sh -e tools/gen.py"])
+def test_a_directory_in_the_place_of_the_file_a_command_runs_fails(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n\n`{command}`\n", "tools/gen.py/keep.txt")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and {c for c in _claims(data) if c[0] == "script_path"} == {("script_path", "tools/gen.py", "fail")}
+    assert "is a directory" in next(c["why"] for c in data["claims"] if c["kind"] == "script_path")
+
+
 def test_replacing_the_entry_point_of_a_module_with_a_directory_fails_the_baseline_gate(tmp_path, capsys):
     root = _tree(tmp_path / "r", "```bash\npython -m pkg\npython -m pkg.mod\n```\n", "pkg/__init__.py", "pkg/__main__.py", "pkg/mod.py")
     code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
