@@ -90,3 +90,21 @@ def test_catalog_novelty_refuses_a_root_it_cannot_list_before_making_the_output_
     assert outcome.code == 2
     assert f"ROOT: {root} cannot be listed (Permission denied)" in outcome.err
     assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("command", ["provenance", "novelty"])
+def test_a_root_under_a_parent_that_cannot_be_searched_is_refused_naming_it(tmp_path, monkeypatch, command):
+    """``root.is_dir()`` raises there before Python 3.14, so the refusal comes first."""
+    monkeypatch.chdir(tmp_path)
+    parent = tmp_path / "p"
+    root = parent / "r"
+    root.mkdir(parents=True)
+    manifest = tmp_path / "u.json"
+    manifest.write_text('{"schema":"dokimi.upstream.v1","name":"u","skills":[]}', encoding="utf-8")
+    argv = (["catalog", "provenance", "--root", str(root), "--upstream-manifest", str(manifest)] if command == "provenance"
+            else ["catalog", "novelty", str(root), "--out-dir", str(tmp_path / "out"), "--max-usd", "1"])
+    with _mode(parent, 0o600):
+        outcome = _run(*argv)
+    assert outcome.code == 2
+    flag = "--root" if command == "provenance" else "ROOT"
+    assert f"{flag}: {root} cannot be listed (Permission denied)" in outcome.err and "Traceback" not in outcome.err

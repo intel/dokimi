@@ -451,9 +451,9 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
     if args.summary_only:
         _summary_only(jsonl, strata, args)
         return
+    refuse_unlistable_dir(root, "ROOT")  # a root that cannot be listed is a bad invocation, not an error row of the sweep (#2020)
     if not root.is_dir():
         raise InputError(f"ROOT is not a directory: {root}")
-    refuse_unlistable_dir(root, "ROOT")  # a root that cannot be listed is a bad invocation, not an error row of the sweep (#2020)
     _refuse_unsafe_run(args, jsonl, out_dir)
     placebo_text = placebo_text_for_arms_or_exit(args.placebo_text, arms_from_spec(args.arms))
     cache_dir = usable_cache_dir(args.cache_dir)

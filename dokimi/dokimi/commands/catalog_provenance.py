@@ -112,9 +112,9 @@ def cmd_catalog_provenance(args: argparse.Namespace) -> None:
     from dokimi.external.catalog import _scan_skill_files
 
     root = Path(args.root)
+    refuse_unlistable_dir(root, "--root")  # before Python 3.14, is_dir() and is_file() under it raise PermissionError (#2020)
     if not root.is_dir():
         raise InputError(f"--root is not a directory: {root}")
-    refuse_unlistable_dir(root, "--root")  # before Python 3.14, is_file() under it raises PermissionError (#2020)
     if not args.upstream and not args.upstream_manifest:
         raise InputError("catalog provenance needs --upstream CHECKOUT (a git checkout) or "
                          "--upstream-manifest FILE: dokimi ships no upstream list")
