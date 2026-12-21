@@ -53,3 +53,22 @@ def test_mapping_another_suite_keeps_prior_corrections_and_paid_draws(tmp_path, 
     assert "| css |" not in capsys.readouterr().out
     entries = read_map(default_map_path(graph))
     assert len(entries) == 4 and entries[("evals.json", "save")]["confirmed_by"] == "user"
+
+
+def test_ctrl_c_preserves_complete_mappings_and_completed_draws(tmp_path, graph, monkeypatch, capsys):
+    suite = _suite(tmp_path / "evals.json", "first", "second", "third")
+    with use_adapter(FakeAdapter(_REPLY, _REPLY, _REPLY, _REPLY, KeyboardInterrupt())):
+        try:
+            status = _run(monkeypatch, graph, suite, "--draws", "3")
+        except KeyboardInterrupt:
+            status = None
+
+    assert list(read_map(default_map_path(graph))) == [("evals.json", "first")]
+    assert read_pending(default_map_path(graph))[("evals.json", "second")]["sets"] == [["n1"]]
+    assert status == 3
+    assert "interrupted" in capsys.readouterr().out
+
+    with use_adapter(FakeAdapter(respond=lambda request: _REPLY)) as mapper:
+        assert _run(monkeypatch, graph, suite, "--draws", "3") == 0
+    assert len(mapper.requests) == 5
+

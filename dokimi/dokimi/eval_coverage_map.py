@@ -184,6 +184,9 @@ class _Run:
                     pass  # the paid reply was unusable, so retain only earlier draws
             if len(sets) < self.draws:
                 return self.park(row, prev, sets)
+        except KeyboardInterrupt:
+            self.stopped = "stopped"
+            return self.park(row, prev, sets)
         except Exception as exc:  # noqa: BLE001 - any mapper failure (transports raise many types): the others still count
             scrub = secrets_scrubber()  # provider error text reaches the map run output and the report: hide the keys
             if is_run_wide(exc):  # no key, an unknown model, a refused account: every later row would fail the same way

@@ -338,7 +338,7 @@ def _stop_message(stopped: str | None, unmapped: int, stop_error: str | None) ->
 def _status(stops: list, failing: bool) -> str:
     from dokimi.novelty.routing_stop import PERMANENT_REASON
 
-    if PERMANENT_REASON in stops:
+    if PERMANENT_REASON in stops or "stopped" in stops:
         return "partial"
     if any(stops):
         return "budget_stopped"
