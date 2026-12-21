@@ -1,3 +1,4 @@
 ### Changed
 
 - **`catalog check` reads the installs of a fenced block as CommonMark does** — the `install-unpinned` check takes a skill's fenced blocks from the shared Markdown reader (`dokimi.markdown_blocks`): a fence in a block quote or a list item is code, read without the `>` or the item's indentation, a closing run indented four columns no longer closes a block, and a form feed or a Unicode line separator inside a block no longer ends a line. A run indented by a tab is indented code, not a fence.
+- **`repo budget` and `repo reach` follow no `@` import inside a fenced block in a block quote or a list item** — the import walker of `repo budget`, and the import graph `repo reach` holds files by, blank the lines of every fenced block that the shared Markdown reader (`dokimi.markdown_blocks`) finds, where a pattern of their own took top-level fences only. An `@` path in an indented code block is still followed, as before.

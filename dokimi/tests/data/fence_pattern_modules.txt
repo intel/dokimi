@@ -10,7 +10,6 @@ dokimi/llm_json.py
 dokimi/llms_txt.py
 dokimi/memory/blocks.py
 dokimi/novelty/spans.py
-dokimi/repos/budget.py
 dokimi/repos/graders/mutation.py
 dokimi/repos/guidance_format.py
 dokimi/repos/l0/markdown.py

@@ -454,7 +454,8 @@ the skills), among every file on disk, one a `.gitignore` ignores too, with `rep
 `CLAUDE*` file and every `AGENTS.md` its `guidance.names` holds, but an `AGENTS.md`
 that `guidance.claude_displaces_agents` turns off and no root `CLAUDE*` or
 `CLAUDE*` that turns it off links to (the link is read as that `AGENTS.md`), relative to
-the importer, not in a code span or block, within `guidance.import_max_depth`,
+the importer, not in a code span or a fenced block (as CommonMark reads it, in a block quote or a list item too; an
+indented code block is still read), within `guidance.import_max_depth`,
 and none (`{}`) for a profile with no `guidance.imports`; with no profile, by
 Claude Code's rules, which follow imports. Each commit has its `sha`, `authored` and
 `committed` (strict ISO 8601, `%aI` and `%cI`; a UTC date is written `Z`,
