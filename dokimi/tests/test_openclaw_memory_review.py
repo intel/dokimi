@@ -226,3 +226,36 @@ def test_interrupted_approval_recovered_on_next_command(workspace, monkeypatch, 
     assert (root / "MEMORY.md").read_text() == MEMORY
     assert command(root, "approve", ticket=ticket)["status"] == "applied"
     assert command(root, "undo", ticket=ticket)["status"] == "undone"
+
+
+def test_interrupted_transition_identifies_its_journal(workspace, tmp_path, monkeypatch):
+    root, command, transport = workspace
+    respond(transport, {"old": OLD, "new": NEW, "evidence": EVENT})
+    ticket = command(root, "prepare", DAY)["id"]
+    atomic = command.__globals__["atomic"]
+    memory = root / "MEMORY.md"
+
+    def fail_memory_write(path, data):
+        if path == memory:
+            raise OSError("injected write failure")
+        atomic(path, data)
+
+    with monkeypatch.context() as m:
+        m.setitem(command.__globals__, "atomic", fail_memory_write)
+        with pytest.raises(OSError, match="injected"):
+            command(root, "approve", ticket=ticket)
+
+    journal, = (tmp_path / "state").glob("dokimi-memory-review/*/transition.json")
+    change = json.loads(journal.read_bytes())
+    memory.write_text("Owner edit\n")
+    with pytest.raises(ValueError, match="interrupted review") as error:
+        command(root, "checkpoint")
+    assert str(journal) in str(error.value)
+    assert change["before"] in str(error.value)
+    assert change["after"] in str(error.value)
+    assert journal.exists()
+    assert memory.read_text() == "Owner edit\n"
+
+    memory.write_text(MEMORY)
+    assert command(root, "checkpoint")["status"] == "checkpointed"
+    assert not journal.exists()

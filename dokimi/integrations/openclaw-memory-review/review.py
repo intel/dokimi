@@ -211,7 +211,8 @@ def recover_transition(state, memory_digest):
         value = change["new_marker"]
     else:
         raise ValueError(
-            "memory changed during interrupted review; reconcile MEMORY.md with the recorded proposal"
+            f"memory changed during interrupted review recorded at {journal}. "
+            f"Expected MEMORY.md SHA-256 {change['before']} before or {change['after']} after the edit."
         )
     marker = approved_marker(state, change["day"])
     if read_marker(marker) != value:

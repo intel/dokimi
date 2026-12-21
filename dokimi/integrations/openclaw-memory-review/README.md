@@ -80,3 +80,9 @@ usage. Repeating a pending review returns the same diff and proposal ID with
 context, or model invalidate the receipt. Requests for context and errors can
 be retried. Review commands reconcile interrupted memory/approval writes from a
 private journal before continuing.
+
+If `MEMORY.md` was edited during an interruption, the command prints the
+journal path and the expected before and after digests. Save a copy of your
+edited file and compare it with the saved proposal in the same state directory.
+Restore the exact before or after contents to match the decision you want to
+keep. The next command reconciles the approval and clears the journal.
