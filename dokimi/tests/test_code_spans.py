@@ -14,7 +14,7 @@ import random
 import re
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import FrozenInstanceError, dataclass
 from typing import Any
 
 import pytest
@@ -371,3 +371,60 @@ def test_online_checks_touches_the_text_in_linear_work(shape: Callable[[int], st
 def test_a_code_label_describes_only_a_url_destination(destination, kept):
     """external-content.md: a label of an absolute path that holds ``://`` still names a bundled file."""
     assert ("templates/a.md" in link_pieces([f"[`templates/a.md`]({destination})"])[1]) is kept
+
+
+def test_a_code_span_is_immutable():
+    """A span is a value handed to callers: one that edited it would change the text they read."""
+    span = CodeSpan("`a`", 0, 1, 2, 3)
+    with pytest.raises(FrozenInstanceError):
+        setattr(span, "begin", 5)  # noqa: B010 - an assignment to a frozen field is the refusal under test
+
+
+class _CountedStarts(list):
+    """A scanner's run list, counting the items read from it: the steps the scanner takes over the runs."""
+
+    def __init__(self, items: list[int], tally: Tally) -> None:
+        super().__init__(items)
+        self.tally = tally
+
+    def __getitem__(self, i: Any) -> Any:
+        self.tally.size += 1
+        return super().__getitem__(i)
+
+
+def _count_run_steps(monkeypatch: pytest.MonkeyPatch) -> Tally:
+    """Count the run-list reads of every scanner built after this call."""
+    tally = Tally()
+    init = _Runs.__init__
+
+    def counted_init(self: _Runs, *args: Any, **kwargs: Any) -> None:
+        init(self, *args, **kwargs)
+        self.starts = _CountedStarts(self.starts, tally)
+
+    monkeypatch.setattr(_Runs, "__init__", counted_init)
+    return tally
+
+
+@pytest.mark.parametrize("text", ["`a ``b\n``c\n", "``a\n``b\n"])
+def test_a_search_for_a_closer_resumes_where_the_last_one_ended(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    """Openers whose closers lie past the stop: each search resumes at the head the last one kept (both shapes:
+    the first keeps it on the search that goes on, the second on the one that finds a run past the stop)."""
+    tally = _count_run_steps(monkeypatch)
+
+    def run(k: int) -> None:
+        scanner, pos = CodeSpanScanner(text * k, stop=LINE_BREAK), 0
+        while (span := scanner.find(pos)) is not None:
+            pos = span.finish
+
+    assert work_ratio(tally, run, 25) < WORK_LIMIT
+
+
+def test_a_comment_after_runs_that_close_nowhere_resumes_the_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A line of backtick runs of distinct lengths, closed nowhere, then comments: each search after a comment
+    resumes where the last one stopped, so the reads grow with the line."""
+    tally = _count_run_steps(monkeypatch)
+
+    def run(k: int) -> None:
+        _blank_inline("".join("`" * j + " " for j in range(1, k + 1)) + "<!-- x --> " * k, True)
+
+    assert work_ratio(tally, run, 25) < WORK_LIMIT

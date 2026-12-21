@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 
 from dokimi import cli_flags
-from dokimi.files import InputError
+from dokimi.files import InputError, refuse_unlistable_dir
 
 
 def _rel(skill_dir: Path, root: Path) -> str:
@@ -112,6 +112,7 @@ def cmd_catalog_provenance(args: argparse.Namespace) -> None:
     from dokimi.external.catalog import _scan_skill_files
 
     root = Path(args.root)
+    refuse_unlistable_dir(root, "--root")  # before Python 3.14, is_dir() and is_file() under it raise PermissionError (#2020)
     if not root.is_dir():
         raise InputError(f"--root is not a directory: {root}")
     if not args.upstream and not args.upstream_manifest:

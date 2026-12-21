@@ -100,12 +100,12 @@ jobs:
     with:
       manifest: .github/dokimi/repo.yaml
       scan-fail-on: fail
-      scan-baseline: base   # optional: on a pull request, fail only on the claims it brings
+      scan-baseline: base   # optional: on a pull request, fail only on the claims it brings; on a push, also on the names it breaks
 ```
 
 `scan-fail-on: fail` fails the job on a `fail` claim or an incomplete scan; without it the scan only reports. An `unresolved` claim never fails the job. A guidance-only manifest has no tasks, so the task jobs have nothing to check.
 
-With `scan-fail-on: fail` alone, a pull request fails on every failed claim of the tree, whether it brought the claim or not. For a required check that fails a pull request only on the drift it brings, add `scan-baseline: base`. On a `pull_request` event the job then scans the base commit (the first parent of the test merge commit that the checkout holds) and passes that report to the head scan as `--baseline`; the log's claims notice ends with `; baseline: <n> new fail, <n> known, <n> fixed`, the summary shows ``baseline of `repo-scan.json`: <n> new fail, <n> known, <n> fixed``, and the baseline report is uploaded beside the scan report. On a `push`, a `workflow_dispatch`, a `schedule` or a `merge_group` event the input changes nothing, so a push to the default branch still fails on every failed claim, and a merge queue that runs this job on `merge_group` scans with no baseline: a required `scan-fail-on: fail` check there fails on the base's known failed claims, even when the pull request passed on `pull_request`. When the base commit has no manifest (the pull request that adds the caller), or its scan fails, the head scan runs without a baseline, with a notice or a warning. The gate counts failed claims: a claim that resolved at the base and resolves nowhere at the head, such as a path under a renamed directory, is a new failure (`fail_regressed`). The other limits of `--baseline` apply: a claim that changes to `unresolved_ignored`, `unresolved_identifier` or another unresolved status the gate does not count, and a pin bump or a manifest change that adds, drops or reopens claims, leave no trace in it (#1886).
+With `scan-fail-on: fail` alone, a pull request fails on every failed claim of the tree, whether it brought the claim or not. For a required check that fails a pull request only on the drift it brings, add `scan-baseline: base`. On a `pull_request` event the job then scans the base commit (the first parent of the test merge commit that the checkout holds) and passes that report to the head scan as `--baseline`; the log's claims notice ends with `; baseline: <n> new fail, <n> known, <n> fixed`, the summary shows ``baseline of `repo-scan.json`: <n> new fail, <n> known, <n> fixed``, and the baseline report is uploaded beside the scan report. On a `push` event the job scans `github.event.before`, the commit the branch held before the push, checking out the whole history for it, and with `scan-fail-on: fail` scans the head twice: without that baseline, so a push to the default branch still fails on every failed claim, and with it, so the push also fails on a claim that resolved before it and resolves nowhere after it. That catches two pull requests that each pass and break a name together once both are merged, such as one that adds `helpers.py` to the guidance and one that renames the file. The log's claims notice, the summary and the uploaded `repo-scan.json` are those of the scan with the baseline, as on a pull request, with the scan of `before` uploaded as `repo-baseline.json`; the scan without the baseline is uploaded as `repo-scan-no-baseline.json`, and when only it fails, its annotations follow, since the baseline report shows a failure the commit before held as a notice. When `before` is all zeros (a push that opens the branch), is not in the clone (a force push removed it) or has no manifest, the head scan runs once without a baseline, with a notice. On a `workflow_dispatch`, a `schedule` or a `merge_group` event the input changes nothing, and a merge queue that runs this job on `merge_group` scans with no baseline: a required `scan-fail-on: fail` check there fails on the base's known failed claims, even when the pull request passed on `pull_request`. When the base commit has no manifest (the pull request that adds the caller), or its scan fails, the head scan runs without a baseline, with a notice or a warning. The gate counts failed claims: a claim that resolved at the base and resolves nowhere at the head, such as a path under a renamed directory, is a new failure (`fail_regressed`). The other limits of `--baseline` apply: a claim that changes to `unresolved_ignored`, `unresolved_identifier` or another unresolved status the gate does not count, and a pin bump or a manifest change that adds, drops or reopens claims, leave no trace in it (#1886).
 
 Settle the claims that are not stale in `.github/dokimi/scan.toml`, next to the manifest. The scan reads one file: `.github/dokimi/scan.toml`, or `.dokimi/scan.toml` only when the first is absent. When both exist, the settings of `.dokimi/scan.toml` are not applied and the report warns; the files are not merged, and a broken first file does not fall back to the second:
 
@@ -119,7 +119,7 @@ gitignored = "ignore"
 # a path that starts with a declared dependency
 dependencies = "ignore"
 
-# an output that a tracked build file declares
+# an output that a tracked build file declares (a custom command, a configured file, an executable), or a file the root pyproject.toml declares as generated
 generated = "ignore"
 
 # a claim no .gitignore rule covers: an external identifier, a path in a sibling repository
@@ -127,11 +127,26 @@ generated = "ignore"
 pattern = "../sibling/*"   # fnmatch on the claim text
 kind = "path"              # optional
 reason = "lives in the sibling repository"   # required
+
+# a doc the guidance names, or an instruction file, that the scan leaves out on purpose
+[[unscanned]]
+path = "CHANGELOG.md"      # fnmatch on the tree path
+reason = "release history, old paths on purpose"   # required
 ```
 
-A claim settled this way is counted as `unresolved` and `ignored`, not as `fail`. A key the file does not know, or an `[[ignore]]` without a `reason`, discards the whole file and makes the scan incomplete, so `scan-fail-on: fail` fails until it is fixed. A `scan.toml`, `scan.yaml` or `scan.yml` directly in `dokimi/`, `.dokimi/`, `.github/dokimi/` or `.github/` (other than the two paths above) is not read, and the report names it in a warning.
+A claim settled this way is counted as `unresolved` and `ignored`, not as `fail`. An `[[unscanned]]` entry keeps the file in the report with its reason and drops it from the `named by the guidance, not scanned` notice or the `instruction file not scanned` warning; a doc that gives no claim leaves the notice without one. A key the file does not know, or an `[[ignore]]` without a `reason`, discards the whole file and makes the scan incomplete, so `scan-fail-on: fail` fails until it is fixed. A `scan.toml`, `scan.yaml` or `scan.yml` directly in `dokimi/`, `.dokimi/`, `.github/dokimi/` or `.github/` (other than the two paths above) is not read, and the report names it in a warning.
 
-To get the counts the CI job reports, run the same scan locally: `dokimi repo scan . --manifest .github/dokimi/repo.yaml --fail-on fail`.
+Nothing requires the file: a pull request that deletes it scans with the defaults, and with `scan-baseline: base` the report only warns (`scan settings weaker than at the baseline: .github/dokimi/scan.toml removed; ...`) and counts the base failures that the defaults no longer fail as `demoted`. To make deleting or moving it fail the job, name it by its path in a guidance file, for example ``Settle a claim in `.github/dokimi/scan.toml`.`` in `AGENTS.md`: that path claim then fails at the head (`.github/dokimi/ exists but .github/dokimi/scan.toml does not`), with or without a baseline.
+
+To get the counts the CI job reports, run the same scan locally: `dokimi repo scan . --manifest .github/dokimi/repo.yaml --fail-on fail`. That is the job without a baseline. With `scan-baseline: base` the job's result can differ both ways: a claim that is `fail_regressed` in the job is only `unresolved` locally, and a failure the base already had is known in the job and fails locally. For those counts, scan the branch the pull request targets first and pass its report as the baseline:
+
+```bash
+git fetch origin main
+dokimi repo scan .@origin/main --manifest .github/dokimi/repo.yaml --out ../base.json
+dokimi repo scan . --manifest .github/dokimi/repo.yaml --fail-on fail --baseline ../base.json
+```
+
+The job scans the test merge commit and its first parent, the target branch's tip when the job ran, while `.` is the working tree with its uncommitted changes, so a branch behind its target or a local edit can still give other counts. The first command exits 2 when the target branch has no manifest yet (the pull request that adds the caller), where the job scans without a baseline. Write `base.json` outside the tree, as above: a file inside it makes the head scan report the tree as dirty.
 
 Pin the workflow in `uses:` to the commit of a release tag; Dependabot bumps that line. `scan-fail-on`, `scan-baseline`, `instructions: all` and `scan.toml` (its path `.github/dokimi/scan.toml` and every setting of the sample above) are in the workflow and package only from the commit they were added in, so a caller that needs one that no release has yet pins a `main` commit and bumps it by hand, with `ignore: [{dependency-name: "intel/dokimi/*"}]` in its Dependabot config (`intel/dokimi` alone does not match, because Dependabot names a reusable workflow by its path). The full input list is in [CI for a repository](../repo-evaluation-contract.md#9-running).
 

@@ -75,6 +75,10 @@ Q_ROW1 = Quote("1 | ... a runtime failure the command reports (a model call, a m
                "a runtime failure the command reports (a model call, a model call that failed and the run went on, a "
                "run, a clone or fetch)")
 Q_CRASH = Quote("a crash that escapes is 5", "a crash that escapes is 5")
+Q_DRAFT = Quote("`eval draft-evals` exits 3 when a budget stops its drafting ... and 1 when a permanent provider error "
+                "stops it or a draft call fails and the run goes on",
+                "`eval draft-evals` exits 3 when a budget stops its drafting",
+                "1 when a permanent provider error stops it or a draft call fails and the run goes on")
 Q_ROW1_CRASH = _both(Q_ROW1, Q_CRASH)
 Q_NOV_FAIL = Quote("a `skill routing`, `content novelty atoms`, `probe` or `analyze` or `catalog routing` run with a "
                    "failed model call ... exits 1 (and: 1 when ... a model call failed and the run went on)",
@@ -344,6 +348,48 @@ def _personas_base(_request: llm.Request) -> str:
     return json.dumps({"personas": [persona]})
 
 
+# ── eval draft-evals: one draft and one self-check call per uncovered core or rare_critical node ─────────────
+
+DRAFT_NEED_GRAPH = Path(__file__).parent / "fixtures" / "artifacts" / "need_graph.v1.json"  # n1 core, n2 rare_critical
+DRAFT_CAPS = {"S1": 0.000001}  # the cap of the cell whose first call the budget refuses
+
+
+def _draft_argv(tmp: Path, cap: float) -> list[str]:
+    """A skill with one eval that maps to no node, so both graph nodes it lacks are drafted, and its map."""
+    from dokimi.eval_coverage import graph_digest, read_eval_rows
+    from dokimi.eval_coverage_map import PROMPT_VERSION, write_map
+    skill = tmp / "skill"
+    (skill / "evals").mkdir(parents=True)
+    row = {"id": "e1", "prompt": "save a dpnp array", "expected_output": "uses asnumpy", "checks": ["uses asnumpy"]}
+    (skill / "evals" / "evals.json").write_text(json.dumps({"skill_name": "x", "evals": [row]}), encoding="utf-8")
+    graph_path = tmp / "need_graph.json"
+    graph_path.write_text(DRAFT_NEED_GRAPH.read_text(encoding="utf-8"), encoding="utf-8")
+    graph = json.loads(graph_path.read_text(encoding="utf-8"))
+    (eval_row,) = read_eval_rows(skill)
+    entry = {"source": eval_row.source, "id": eval_row.id, "row_digest": eval_row.digest,
+             "graph_digest": graph_digest(graph), "model": DRAFT_MODEL, "prompt_version": PROMPT_VERSION, "draws": 1,
+             "nodes": [], "confirmed_by": "model", "agreement": None}
+    write_map(tmp / "coverage-map.json", [entry], [])
+    return ["eval", "draft-evals", str(skill), "--graph", str(graph_path), "--draft-evals", str(tmp / "drafts.json"),
+            "--extract-model", DRAFT_MODEL, *_cap(cap)]
+
+
+DRAFT_MODEL = "amazon-bedrock/us.anthropic.claude-sonnet-5-5"
+
+
+def _draft_base(request: llm.Request) -> str:
+    """The drafter answers with a row for the node its prompt names; the mapper maps the row to that node."""
+    prompt = llm.prompt_text(request)
+    if "TARGET NODE (" in prompt:
+        target = prompt.split("TARGET NODE (", 1)[1].split(")", 1)[0]
+        marker = f"TARGET:{target}"
+        return json.dumps({"prompt": f"Process a file for {target} ({marker})",
+                           "expected_output": f"The agent handles {target} ({marker})",
+                           "checks": [f"the agent handles {target}"]})
+    eval_text = prompt.split("\nEVAL\n", 1)[1] if "\nEVAL\n" in prompt else ""
+    return json.dumps({"nodes": [n.split(")", 1)[0] for n in eval_text.split("TARGET:")[1:] if n[:1] == "n"]})
+
+
 def _novelty_cells(partial: Quote) -> dict[str, tuple[Codes, Quote]]:
     """A command that stops on the cap, an unpriced call or a permanent error and keeps a partial file."""
     return _expect(S0=(0, Q0), S1=(3, partial), S2=(3, partial), S3=(1, Q_NOVELTY), S4=(1, Q_NOVELTY), S5=(0, Q0),
@@ -367,6 +413,10 @@ COMMANDS = [
             _expect(S0=(0, Q0), S1=(3, Q_PERSONAS), S2=(3, Q_BUDGET), S3=(1, Q_ROW1), S4=(1, Q_ROW1), S5=(0, Q0),
                     S6=(1, Q_ROW1), S7=((1, 5), Q_ROW1_CRASH), S8=(0, Q_PERSONAS_UNPRICED)), target=1,
             caps=PERSONAS_CAPS),
+    Command("eval draft-evals", _draft_argv, _draft_base,
+            _expect(S0=(0, Q0), S1=(3, Q_BUDGET), S2=(3, Q_BUDGET), S3=(1, Q_DRAFT), S4=(1, Q_DRAFT), S5=(0, Q0),
+                    S6=(3, Q_BUDGET), S7=((1, 5), Q_ROW1_CRASH), S8=(3, Q_BUDGET)),
+            caps=DRAFT_CAPS),
 ]
 
 # ── Rows for the commands that PRs #1775, #1853 and #1908 fixed: one kind of call each ──────────────────────
@@ -455,6 +505,7 @@ LEAF_OF = {
     "tools preference": "tools preference",
     "repo hits judge": "repo hits judge",
     "eval personas discover": "eval personas discover",
+    "eval draft-evals": "eval draft-evals",
     "atoms: faithfulness call (#1775)": "content novelty atoms",
     "probe: answer call (#1775)": "content novelty probe",
     "analyze: need-graph call (#1775)": "content novelty analyze",

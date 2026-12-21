@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 For coding agents operating Dokimi and maintainers integrating checks into automation. Start from an explicit subject, scope and output location; select the same workflow a human would use.
 
-When the user needs a new product skill, [start an authoring workspace](create-skill.md) and follow its `AUTHORING.md` with the product expert. Record the next open question in `brief.md` so another agent can resume the interview.
+When the user needs a new product skill, [take the authoring assignment](product-skill.md#give-your-agent-the-assignment), [initialize a workspace](create-skill.md) and follow its `AUTHORING.md` with the product expert. Record the next open question in `brief.md` so another agent can resume the interview.
 
 ## Produce a key-free catalog report
 
@@ -90,6 +90,12 @@ these fields. Relative source paths are relative to the specification.
   categories `DeprecationWarning` and `PendingDeprecationWarning` qualify by
   category. Other warnings must include retirement wording. An empty list
   explicitly declares no retirements.
+  Set `scope` to `module` when a module is retired from a package that goes on.
+  A module retirement checks only the `docs` page banner and the import warning,
+  in items named after the `module`, such as `dpctl.tensor docs banner`.
+  It skips the PyPI status and the README, which stay current for the package,
+  and does not read `readme` or `simple_api`. Any other `scope`, or none, is
+  read as a package retirement, and only a package retirement requires `readme`.
 - `listings` names the checked listings by `id` and `source`. Set `fields`
   to exact dotted JSON values or `contains` to the expected text on that
   listing. Include PyPI, conda-forge, Docker Hub, Hugging Face, GitHub and

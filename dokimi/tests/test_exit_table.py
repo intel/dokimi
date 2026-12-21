@@ -46,6 +46,7 @@ NO_ROW: dict[str, str] = {
     "memory dream": "needs snapshot and event fixtures; cap refusal is covered in tests/test_memory_dream_cli.py",
     "memory recall": "needs matched full and scoped plans; cap refusal is covered in tests/test_memory_dream_cli.py",
     "repo run": "needs Docker: its cells run an agent in a container, which the fake model does not stand behind",
+    "eval coverage": "maps evals with one call each: its cap stop is covered in tests/test_eval_coverage.py",
 }
 
 CELLS = [pytest.param(c, s, id=f"{c.name.replace(' ', '-').replace(':', '')}-{s.id}")

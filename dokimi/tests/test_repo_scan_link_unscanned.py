@@ -22,6 +22,7 @@ guidance:
   globs: ["**/AGENTS.md"]
 """
 CONTRIBUTING = "# Contributing\n\nRun `python tools/gone.py` before a PR.\n"
+NO_CLAIMS = {"ok": 0, "unresolved": 0, "fail": 0, "total": 0}  # the counts of an empty doc (#1753)
 
 
 def _repo(root: Path, files: dict[str, str]) -> Path:
@@ -43,7 +44,8 @@ def _listed(root: Path, capsys) -> list[dict]:
 
 
 def test_a_link_and_a_code_span_name_the_same_doc(tmp_path, capsys):
-    named = [{"file": "CONTRIBUTING.md", "named_by": ["AGENTS.md:3"]}]
+    named = [{"file": "CONTRIBUTING.md", "named_by": ["AGENTS.md:3"],
+              "counts": {"ok": 0, "unresolved": 1, "fail": 0, "total": 1}}]  # its `python tools/gone.py`
     link = "# AGENTS.md\n\nBuild and test steps: [the contributing guide](CONTRIBUTING.md).\n"
     span = "# AGENTS.md\n\nBuild and test steps: `CONTRIBUTING.md`.\n"
     assert _listed(_repo(tmp_path / "link", {"AGENTS.md": link, "CONTRIBUTING.md": CONTRIBUTING}), capsys) == named
@@ -81,13 +83,14 @@ def test_a_link_to_a_doc_the_manifest_scans_names_nothing(tmp_path, capsys):
 def test_a_link_in_a_nested_guidance_file_is_read_from_its_directory(tmp_path, capsys):
     files = {"AGENTS.md": "- none\n", "pkg/AGENTS.md": "[g](docs/guide.md)\n", "pkg/docs/guide.md": "",
              "docs/guide.md": ""}
-    assert _listed(_repo(tmp_path, files), capsys) == [{"file": "pkg/docs/guide.md", "named_by": ["pkg/AGENTS.md:1"]}]
+    assert _listed(_repo(tmp_path, files), capsys) == [
+        {"file": "pkg/docs/guide.md", "named_by": ["pkg/AGENTS.md:1"], "counts": NO_CLAIMS}]
 
 
 def test_a_link_to_a_symlinked_directory_names_the_real_file_only_once_through_it(tmp_path, capsys):
     root = _repo(tmp_path, {"AGENTS.md": "[g](alias/README.md) and [d](alias/)\n", "docs/README.md": ""})
     (root / "alias").symlink_to("docs", target_is_directory=True)
-    assert _listed(root, capsys) == [{"file": "docs/README.md", "named_by": ["AGENTS.md:1"]}]
+    assert _listed(root, capsys) == [{"file": "docs/README.md", "named_by": ["AGENTS.md:1"], "counts": NO_CLAIMS}]
 
 
 @pytest.mark.parametrize("agents, extra", [
@@ -120,4 +123,5 @@ def test_a_link_through_a_symlink_to_a_file_outside_the_listing_names_nothing(tm
 def test_links_and_spans_to_one_doc_are_sorted_and_not_repeated(tmp_path, capsys):
     agents = "[a](CONTRIBUTING.md) and `CONTRIBUTING.md`\n\n[b](CONTRIBUTING.md#x)\n"
     root = _repo(tmp_path, {"AGENTS.md": agents, "CONTRIBUTING.md": ""})
-    assert _listed(root, capsys) == [{"file": "CONTRIBUTING.md", "named_by": ["AGENTS.md:1", "AGENTS.md:3"]}]
+    assert _listed(root, capsys) == [
+        {"file": "CONTRIBUTING.md", "named_by": ["AGENTS.md:1", "AGENTS.md:3"], "counts": NO_CLAIMS}]

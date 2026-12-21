@@ -321,6 +321,23 @@ def test_the_job_that_runs_pr_code_has_no_write_token():
     assert wf["permissions"] == {"contents": "read"} and "permissions" not in _job()
 
 
+def test_the_job_keeps_the_report_of_every_mutant_for_the_window_of_its_reading():
+    """research/records/experiment/X069.md reads four weeks of runs by mutant, status and path: the file `--json` writes
+    is kept under a name of its own, also when the gate failed the step."""
+    steps = _job()["steps"]
+    run = next(s for s in steps if s.get("name") == "Mutate changed lines")["run"]
+    keep = next(s for s in steps if s.get("with", {}).get("name") == "mutation-diff-report")
+    assert "--json mutation-diff.json" in run and keep["with"]["path"] == "dokimi/mutation-diff.json"
+    assert keep["with"]["retention-days"] >= 28 and keep["if"] == "${{ !cancelled() }}"
+    assert steps.index(keep) > steps.index(next(s for s in steps if s.get("name") == "Mutate changed lines"))
+
+
+def test_the_poster_does_not_read_the_report_of_every_mutant(tmp_path):
+    """The report is PR-controlled data of any size: only the size-capped `mutation-diff-result` is downloaded and posted."""
+    calls = _run(tmp_path, _result(), workflow="ci", artifact="mutation-diff-report")
+    assert "download" not in _names(calls) and not _bodies(calls)
+
+
 def _step_args(value: str | None, tmp_path: Path) -> tuple[list[str], str]:
     """Run the step's shell with ``python`` an echo of its arguments: (the arguments, what the step printed)."""
     step = next(s for s in _job()["steps"] if s.get("name") == "Mutate changed lines")
