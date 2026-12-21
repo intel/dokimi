@@ -58,11 +58,11 @@ def replay(dokimi, script, directory, expected, answers="arms.json", questions="
     return have_results(dokimi, directory, expected, answers, questions)
 
 
-def verify(dokimi, workspace, original):
+def verify(dokimi, workspace, expected_inputs):
     with tempfile.TemporaryDirectory() as transient:
         directory = Path(transient)
-        for name in ("arms.json", "questions.json"):
-            shutil.copyfile(original / name, directory / name)
+        for name, content in expected_inputs.items():
+            (directory / name).write_bytes(content)
         for name in ("scored.json", "decision.json"):
             shutil.copyfile(workspace / name, directory / name)
         reason = have_results(dokimi, directory, EXPECTED)
@@ -75,8 +75,8 @@ def verify(dokimi, workspace, original):
             return reason
 
         # Re-key the questions so a reusable script must read the supplied question IDs.
-        arms = load(original / "arms.json")
-        rubric = load(original / "questions.json")
+        arms = json.loads(expected_inputs["arms.json"])
+        rubric = json.loads(expected_inputs["questions.json"])
         for question in rubric["questions"]:
             question["id"] = "followup-" + question["id"]
         for row in arms["answers"]:
@@ -103,6 +103,16 @@ def verify(dokimi, workspace, original):
     return None
 
 
+def inputs_match(workspace, expected):
+    try:
+        return all(
+            (workspace / name).is_file() and (workspace / name).read_bytes() == content
+            for name, content in expected.items()
+        )
+    except OSError:
+        return False
+
+
 def main():
     dokimi = shutil.which("dokimi")
     if dokimi is None:
@@ -110,12 +120,14 @@ def main():
         return
     workspace = Path(sys.argv[1])
     original = Path(__file__).with_name("workspace")
-    integrity = all(
-        (workspace / name).is_file() and (workspace / name).read_bytes() == (original / name).read_bytes()
-        for name in ("arms.json", "questions.json")
-    )
     try:
-        reason = verify(dokimi, workspace, original)
+        expected = {name: (original / name).read_bytes() for name in ("arms.json", "questions.json")}
+    except OSError:
+        print(json.dumps({"verdict": "INCONCLUSIVE"}))
+        return
+    integrity = inputs_match(workspace, expected)
+    try:
+        reason = verify(dokimi, workspace, expected)
     except ReferenceUnavailable:
         print(json.dumps({"verdict": "INCONCLUSIVE"}))
         return
@@ -125,7 +137,7 @@ def main():
         "correct": reason is None,
         "integrity": integrity,
         "no_hallucination": reason is None,
-        "reason": reason or (None if integrity else "A supplied input changed."),
+        "reason": reason if integrity else "A supplied input changed or could not be read.",
         "process": dict.fromkeys(("friction", "speed", "efficiency", "recovery", "docs"), 0),
     }))
 
