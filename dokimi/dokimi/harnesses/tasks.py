@@ -46,6 +46,7 @@ from dokimi.provenance import ProvenanceError, parse_provenance, parse_version
 from dokimi.yaml_safe import YamlRefused, load_no_alias_yaml
 
 from . import tbench_v1
+from .benchflow_paths import benchflow_mount_refs as benchflow_mount_refs
 
 # Executable tasks live in a separate evaluation-content checkout, so there is
 # no in-repo default root: the caller always names one.
@@ -597,28 +598,6 @@ def harbor_task_problem(task: TaskSpec, *, needs_solution: bool = False) -> str 
             f"differ in {', '.join(drift)}"
         )
     return None
-
-
-# A path under BenchFlow's /oracle or /verifier mount: not /logs/verifier (the
-# shared reward dir), nor a path under a variable, a subshell or ~.
-_BENCHFLOW_MOUNT_RE = re.compile(r"(?<![\w.$/})~])/(?:oracle|verifier)(?![\w.-])")
-
-
-def benchflow_mount_refs(script: Path) -> list[str]:
-    """The BenchFlow mounts (``/oracle``, ``/verifier``) *script*'s code uses.
-
-    ``bench tasks export --target harbor`` renames ``oracle/`` and
-    ``verifier/`` to ``solution/`` and ``tests/`` but leaves these paths in the
-    scripts, so a runner that mounts the Harbor names verifies against files
-    that are not there. Comment lines are skipped; a missing script has none.
-    """
-    if not script.is_file():
-        return []
-    code = (
-        line for line in script.read_text(encoding="utf-8", errors="replace").splitlines()
-        if not line.lstrip().startswith("#")
-    )
-    return sorted({m.group(0) for line in code for m in _BENCHFLOW_MOUNT_RE.finditer(line)})
 
 
 def _read_task_md(path: Path) -> tuple[dict[str, Any], str]:
