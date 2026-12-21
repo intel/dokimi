@@ -99,6 +99,25 @@ def test_a_failed_docker_image_check_keeps_what_an_existing_out_dir_held(tmp_pat
     assert (out / "notes.txt").read_text(encoding="utf-8") == "mine\n"
 
 
+def test_a_failed_check_keeps_the_report_another_check_wrote_into_its_absent_out_dir(tmp_path, monkeypatch, capsys):
+    root, _ = make_repo(tmp_path)
+    _write_manifest(root, "m.json", ("source",))
+    out = tmp_path / "shared"
+
+    class _OtherCheckFinishes(_NoDocker):
+        def image_exists(self, tag: str) -> bool:
+            (out / "check").mkdir(parents=True)  # a second check, on the same --out-dir, completes during this setup
+            (out / "check" / "check.json").write_text('{"tasks": []}\n', encoding="utf-8")
+            return super().image_exists(tag)
+
+    with pytest.raises(SystemExit) as exc:
+        _call(_check_argv(tmp_path, root, "m.json", out), monkeypatch, _OtherCheckFinishes())
+    capsys.readouterr()
+    assert exc.value.code == 1
+    assert sorted(p.name for p in out.iterdir()) == ["check"]  # this run's `_eval` is gone, the other's report stays
+    assert (out / "check" / "check.json").read_text(encoding="utf-8") == '{"tasks": []}\n'
+
+
 def test_an_existing_empty_out_dir_stays_after_a_failed_docker_image_check(tmp_path, monkeypatch, capsys):
     root, _ = make_repo(tmp_path)
     _write_manifest(root, "m.json", ("source",))
