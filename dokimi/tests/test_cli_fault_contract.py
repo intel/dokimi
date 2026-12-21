@@ -444,6 +444,22 @@ def test_a_case_that_differs_from_the_good_value_by_its_path_alone_is_not_reache
     assert not faults.reached(in_tree_bad, in_tree_good)
 
 
+def test_a_report_named_after_the_input_in_the_answer_is_not_a_difference_of_the_case():
+    """#2057: `eval judge agreement` answers `saved to <dir>/answers_crossjudge.json`; the directory of the case alone is no read."""
+    saved = "Cross-judge report saved to {} (+ .md)\n"
+    good_dir, bad_dir = _run_dir("a1"), _run_dir("b2")
+    good = Result(0, saved.format(good_dir / "good" / "answers_crossjudge.json"), "", 0, [], str(good_dir / "good" / "answers"))
+    bad = Result(0, saved.format(bad_dir / "bad" / "answers_crossjudge.json"), "", 0, [], str(bad_dir / "bad" / "answers"))
+    assert not faults.reached(bad, good)
+    # A name derived from the stem alone, with no path in front of it, reads the same.
+    good = Result(0, "wrote good/answers_crossjudge.json\n", "", 0, [], str(good_dir / "good" / "answers"))
+    bad = Result(0, "wrote bad/answers_crossjudge.json\n", "", 0, [], str(bad_dir / "bad" / "answers"))
+    assert not faults.reached(bad, good)
+    # A different report is a different answer.
+    other = Result(0, saved.format(bad_dir / "bad" / "other.json"), "", 0, [], str(bad_dir / "bad" / "answers"))
+    assert faults.reached(other, good)
+
+
 def test_a_value_inside_a_longer_name_in_the_answer_is_not_replaced():
     """A short value (`bad`) is replaced as a whole path, never as the start of another word (`bados`, `manifestos`) that would make two different names one."""
     good = _answer(err="Error: cannot read good/manifestos\n", given="good/manifest")
@@ -468,9 +484,9 @@ def test_a_reader_named_by_suffix_or_inside_its_tree_gets_a_value_the_command_op
     subject = next(p for p in PARAMS["subjects run"] if p.name == "subject")
     manifest = next(p for p in PARAMS["repo scan"] if p.name == "--manifest")
     assert faults._good_value(subject, root) == str(root / "good" / "subject.toml")
-    assert faults._bad_value(Case(subject, "empty", True), root, outside) == str(root / "bad.toml")
+    assert faults._bad_value(Case(subject, "empty", True), root, outside) == str(root / "bad" / "subject.toml")
     assert faults._good_value(manifest, root) == os.path.join("good", "manifest")
-    assert faults._bad_value(Case(manifest, "empty", True), root, outside) == "bad"
+    assert faults._bad_value(Case(manifest, "empty", True), root, outside) == os.path.join("bad", "manifest")
 
 
 def test_a_run_without_symlinks_still_finds_git_and_cleans_up(monkeypatch, tmp_path):

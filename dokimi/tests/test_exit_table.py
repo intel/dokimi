@@ -48,6 +48,7 @@ NO_ROW: dict[str, str] = {
     "memory recall": "needs matched full and scoped plans; cap refusal is covered in tests/test_memory_dream_cli.py",
     "repo run": "needs Docker: its cells run an agent in a container, which the fake model does not stand behind",
     "eval skill-coverage": "needs an evals file and the replies of its two coverage prompts: no row built yet",
+    "eval coverage": "maps evals with one call each: its cap stop is covered in tests/test_eval_coverage.py",
     "eval questions refine": "calls a model only with --fill-gaps, for a difficulty level the set lacks: no row built yet",
     "eval score pointwise": _ANSWERS,
     "eval score pairwise": _ANSWERS,

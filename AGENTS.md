@@ -213,8 +213,10 @@ Review your diff against [REVIEW.md](REVIEW.md). For the commands below, set
   survivor) at the end of its line or alone on the line above, which waives
   only that operator's mutants there (a waiver with no operator, an unknown
   one or no reason waives nothing and is listed).
-  It warns; with the repository variable `MUTATION_GATE` set to `true` an
-  unwaived survivor fails the job. From `dokimi/`, run
+  It warns; with the repository variable `MUTATION_GATE` set to `scoped` an
+  unwaived survivor under a path of `dokimi/scripts/mutation_gate_paths.txt`
+  (`--gate-paths`) fails the job, and set to `true` one anywhere does
+  (`--fail-on-survivor`). From `dokimi/`, run
   `../.venv/bin/python scripts/mutate_changed.py --base "$base_ref" --max-mutants 80`.
 - For a bug fix, find every other site with the same bug class. Fix the ones
   within this PR's scope; list the rest in the description or an issue.

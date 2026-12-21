@@ -20,6 +20,7 @@ import idna
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
+from dokimi import markdown_blocks
 from dokimi.frontmatter import parse_frontmatter
 
 if TYPE_CHECKING:
@@ -57,7 +58,8 @@ def declared_sources(spec: dict[str, Any]) -> Iterator[tuple[str, str]]:
                           ("listings", ("source",)), ("pages", ("source", "markdown"))):
         for index, item in enumerate(spec.get(group, [])):
             for field in fields:
-                if field in item:
+                module_ignores = group == "retirements" and item.get("scope") == "module" and field != "docs"
+                if field in item and not module_ignores:
                     yield f"{group}/{index}/{field}", item[field]
     for name, target in spec.get("docs_files", {}).items():
         yield f"docs_files/{name}", target
@@ -397,8 +399,9 @@ def _feed_inline_tokens(parser: _Lead, tokens: list[Token]) -> None:
 
 
 def fenced_block(content: str, index: int) -> str:
-    blocks = (token for token in _MARKDOWN.parse(content) if token.type == "fence")
-    for position, block in enumerate(blocks, start=1):
-        if index == position:
-            return block.content
+    fences = markdown_blocks.read(content).fences
+    if index <= len(fences):
+        if not fences[index - 1].closed:
+            raise EvidenceError("INCONCLUSIVE", f"fenced block {index} has no closing fence")
+        return fences[index - 1].content
     raise EvidenceError("FAIL", f"document has no fenced block {index}")

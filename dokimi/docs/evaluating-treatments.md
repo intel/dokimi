@@ -1194,8 +1194,8 @@ python cli.py eval skill-coverage skills/demo/SKILL.md evals/evals.json \
 - A check name the model invents is dropped and counted (`check_names_dropped`); requirements
   past 80 are cut and counted (`requirements_dropped`). A listed row that is not a requirement (not an
   object, an unknown section, or no text) is counted separately (`requirements_unusable`), not as a cut.
-- This is not `eval coverage`. That command checks the `needs` labels of a need graph against
-  the eval set's structure. This one maps requirements of the skill's text to checks, so the
+- This is not `eval coverage`. That command maps the eval set to a need graph's nodes, with a
+  model, into a dokimi-owned sidecar. This one maps requirements of the skill's text to checks, so the
   two can disagree; neither reads the other's output.
 - `--out` writes a `skill_coverage.v1` artifact (`dokimi runs show` reads it). A bad reply from
   the model, or a SKILL.md or evals set that cannot be read, exits 1 or 2 respectively. An `--out` that
