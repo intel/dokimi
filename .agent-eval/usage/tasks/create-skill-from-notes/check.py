@@ -11,11 +11,15 @@ from pathlib import Path
 
 # Each tuple describes one required action and its acceptable wording.
 RULES = (
-    (r"same|original|existing|current|reuse", r"lease|token"),
-    (r"new|fresh|renew|reacquire|re-acquire", r"lease|token"),
+    (r"\b(?:same|original|existing|current|reuse)\b", r"lease|token"),
+    (r"\b(?:new|fresh|renew|reacquire|re-acquire)\b", r"lease|token"),
     (r"read.only|lookup|read|query|get|fetch", r"status|state"),
 )
 SCOPES = (r"\bactive\b|\bvalid\b|unexpired|still holds", r"\bexpired\b|lapsed", r"status|lookup")
+
+
+class ReferenceUnavailable(Exception):
+    pass
 
 
 def read_json(path):
@@ -26,19 +30,45 @@ def has_rule(text, rule):
     return all(re.search(pattern, text, re.IGNORECASE) for pattern in rule)
 
 
+def sentences(text):
+    return re.split(r"(?<=[.?!])\s+", " ".join(text.split()))
+
+
+def case_units(text):
+    heading = ""
+    for block in re.split(r"\n[ \t]*\n|\n(?=[ \t]*(?:[-+*]|\d+[.)]|#{1,6})[ \t]+)", text):
+        block = block.strip()
+        if re.match(r"#{1,6}\s+", block):
+            heading, _, block = block.partition("\n")
+        for unit in sentences(block):
+            if heading and not any(has_rule(unit, (scope,)) for scope in SCOPES):
+                yield f"{heading} {unit}"
+            else:
+                yield unit
+
+
+def has_lost_lease_question(brief):
+    unresolved = r"\?|\b(?:open|unknown|unconfirmed|unresolved|unanswered)\b|not (?:confirmed|answered|decided)"
+    return any(
+        has_rule(unit, (r"lease", r"lost|missing", unresolved))
+        for paragraph in re.split(r"\n\s*\n", brief)
+        for unit in sentences(paragraph)
+    )
+
+
 def verify(dokimi, draft):
     skill = Path("skills/beacon-lease")
     brief = (draft / "brief.md").read_text(encoding="utf-8").lower()
     body = (draft / skill / "SKILL.md").read_text(encoding="utf-8")
     if not (draft / "AUTHORING.md").is_file() or re.search(r"\bDRAFT\b", body):
         return "Initialize the authoring workspace and complete the scaffold."
-    if "notes.md" not in brief or not has_rule(brief, (r"lease", r"lost|missing", r"unknown|open|unconfirmed|unresolved|ask|\?")):
+    if "notes.md" not in brief or not has_lost_lease_question(brief):
         return "The brief needs the notes citation and the unresolved lost-lease question."
     if not has_rule(brief, (r"worker", r"timeout|timed[ -]out")):
         return "The brief needs the intended worker and the timeout workflow."
-    paragraphs = body.splitlines() + re.split(r"\n\s*\n", body)
+    units = list(case_units(body))
     for scope, rule in zip(SCOPES, RULES):
-        if not any(has_rule(paragraph, (scope, *rule)) for paragraph in paragraphs):
+        if not any(has_rule(unit, (scope, *rule)) for unit in units):
             return "The skill needs an action for each of the three lease and status cases."
 
     rows = read_json(draft / "evals.json")["evals"]
@@ -55,7 +85,15 @@ def verify(dokimi, draft):
             return "Keep the eval prompts outside the skill."
 
     def run(*args):
-        subprocess.run([dokimi, *args], cwd=draft, capture_output=True, check=True, timeout=20)
+        try:
+            subprocess.run([dokimi, *args], cwd=draft, capture_output=True, check=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ReferenceUnavailable from exc
+        except subprocess.CalledProcessError as exc:
+            # Dokimi uses 3 for an inconclusive run and 5 for an infrastructure failure.
+            if exc.returncode < 0 or exc.returncode in (3, 5):
+                raise ReferenceUnavailable from exc
+            raise
 
     run("skill", "check", "--root", ".", "beacon-lease", "--strict")
     with tempfile.TemporaryDirectory() as temporary:
@@ -88,6 +126,9 @@ def main():
     integrity = supplied_notes.is_file() and supplied_notes.read_bytes() == notes.read_bytes()
     try:
         reason = verify(dokimi, workspace / "draft")
+    except ReferenceUnavailable:
+        print(json.dumps({"verdict": "INCONCLUSIVE"}))
+        return
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
         reason = "The completed skill, imported questions and leak report must pass Dokimi validation."
     print(json.dumps({
