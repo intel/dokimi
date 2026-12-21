@@ -35,8 +35,10 @@ def rng_of(name: str, params: Params, seed: int) -> random.Random:
     return random.Random(f"{name}|{sorted(params.items())}|{seed}")
 
 
-def covers(lo: float | None, hi: float | None, truth: float) -> bool:
-    """An open end (``None``) holds anything."""
+def covers(lo: float | None, hi: float | None, truth: float) -> Optional[bool]:
+    """An open end (``None``) holds anything; with both ends open nothing was measured, and the dataset is left out."""
+    if lo is None and hi is None:
+        return None
     return (lo is None or lo <= truth) and (hi is None or truth <= hi)
 
 
@@ -91,7 +93,7 @@ def draw_paired_test_level(p: Params, seed: int) -> bool:
     return stats.paired_test(t, c, seed=seed)["significant"] is True
 
 
-def draw_paired_test_interval(p: Params, seed: int) -> bool:
+def draw_paired_test_interval(p: Params, seed: int) -> Optional[bool]:
     """The interval of ``paired_test`` holds the shift; at shift 0 both arms have one distribution, so 0 is the truth."""
     t, c = score_pairs(rng_of("sfi", p, seed), p["n"], p["shift"], p["discrete"])
     ex = stats.paired_test(t, c, seed=seed)["exact"]
@@ -109,7 +111,7 @@ def task_rates(rng: random.Random, p: Params) -> tuple[list[float], list[float]]
     return treat, control
 
 
-def draw_pass_fail_interval(p: Params, seed: int) -> bool:
+def draw_pass_fail_interval(p: Params, seed: int) -> Optional[bool]:
     """A gate row: the interval of ``paired_test`` over per-task pass rates holds the population delta."""
     t, c = task_rates(rng_of("sfb", p, seed), p)
     ex = stats.paired_test(t, c, seed=seed)["exact"]
@@ -156,7 +158,7 @@ def draw_interaction_family(p: Params, seed: int) -> bool:
     return any(r["significant_adjusted"] is True for r in res)
 
 
-def draw_interaction_pass_fail(p: Params, seed: int) -> bool:
+def draw_interaction_pass_fail(p: Params, seed: int) -> Optional[bool]:
     """Pass/fail arms, one run a task: A and B add ``effect`` on the logit, A+B twice it; the interval holds the contrast."""
     rng, lb, e = rng_of("ixb", p, seed), math.log(p["base"] / (1 - p["base"])), p["effect"]
     arms: dict[str, list[float]] = {a: [] for a in INTERACTION_ARMS}
@@ -215,7 +217,7 @@ def draw_mcnemar_family(p: Params, seed: int) -> bool:
     return any(c["mcnemar"]["significant_adjusted"] is True for c in comparisons.values())
 
 
-def draw_mcnemar_interval(p: Params, seed: int) -> bool:
+def draw_mcnemar_interval(p: Params, seed: int) -> Optional[bool]:
     """Tango's interval of ``mcnemar_test`` holds the population paired delta."""
     t, c, _ = bit_pairs(rng_of("mci", p, seed), p)
     r = binary_stats.mcnemar_test(t, c)
@@ -279,7 +281,7 @@ def draw_mean_ci(p: Params, seed: int) -> bool:
 
 # ── novelty: sensitivity, the retest floor, the noise controls ─────────────────────────────────────────────────────
 
-def draw_sensitivity(p: Params, seed: int, read: str = "interval") -> bool:
+def draw_sensitivity(p: Params, seed: int, read: str = "interval") -> Optional[bool]:
     """``skill sensitivity``: a query's rate ``pb`` ~ U(0.3, 0.7), the ablated rate ``pb + delta + U(-0.1, 0.1)``."""
     rng, delta = rng_of("se", p, seed), p["delta"]
     base, arm = [], []
@@ -293,7 +295,7 @@ def draw_sensitivity(p: Params, seed: int, read: str = "interval") -> bool:
     return bool(r["significant"]) if read == "significant" else covers(r["ci_low"], r["ci_high"], delta)
 
 
-def draw_sensitivity_significant(p: Params, seed: int) -> bool:
+def draw_sensitivity_significant(p: Params, seed: int) -> Optional[bool]:
     """No effect: the sentence is called ``significant``."""
     return draw_sensitivity(p, seed, read="significant")
 

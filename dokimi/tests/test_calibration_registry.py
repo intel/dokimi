@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests import calibration_models as m
 from tests import calibration_registry as reg
 
 # The row count of BASELINE: lower it when a row leaves; a new row is a cell short of its claim, which needs a reviewer.
@@ -188,6 +189,14 @@ def test_a_degenerate_sample_gives_what_it_gives_today(case: reg.Degenerate) -> 
 def test_every_entry_has_a_degenerate_sample() -> None:
     """#2046 step 5."""
     assert {c.entry for c in reg.DEGENERATE} == set(reg.BY_NAME)
+
+
+def test_an_interval_open_at_both_ends_leaves_its_dataset_out() -> None:
+    """#2046: every delta tied prints no interval; such a dataset is not read, rather than counted as covering."""
+    assert m.covers(None, None, 0.0) is None
+    assert m.covers(None, 0.1, 0.0) is True and m.covers(0.1, None, 0.0) is False
+    assert m.draw_pass_fail_interval({"n": 8, "base": 0.9, "effect": 1.0, "runs": 1}, 4) is None
+    assert m.draw_interaction_pass_fail({"n": 8, "base": 0.9, "effect": 1.0}, 1) is None
 
 
 # ── the test's own messages ─────────────────────────────────────────────────────────────────────────────────────────
