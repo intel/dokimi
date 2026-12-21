@@ -231,3 +231,38 @@ def test_propose_reports_host_paths_for_dokimi_operations(helper, tmp_path, monk
         {**operation, "source_path": source_path}
         for operation, source_path in zip(data["operations"], ["wiki/guide.md", None, None], strict=True)
     ]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Hermes helper uses POSIX file descriptors")
+def test_helper_subprocess_forwards_real_dokimi_reports_and_exit_codes(helper, tmp_path, monkeypatch):
+    src = tmp_path / "memory"
+    src.mkdir()
+    (src / "USER.md").write_text("Original preference.")
+    old = tmp_path / "before"
+    helper("freeze", "hermes", src, old)
+    (src / "USER.md").write_text("A changed preference.")
+    cur = tmp_path / "current"
+    helper("freeze", "hermes", src, cur)
+    monkeypatch.setenv("DOKIMI_CLI", str(PROJECT / "cli.py"))
+    script = BUNDLE / "scripts" / "dream.py"
+    out = tmp_path / "plan.json"
+
+    def run(command, *args):
+        completed = subprocess.run(
+            [sys.executable, str(script), command, str(old), str(cur), *args],
+            capture_output=True, text=True, check=False,
+        )
+        return completed.returncode, json.loads(completed.stdout)
+
+    status, data = run("diff")
+    assert status == 0
+    assert data["modified"] == ["user-profile.md"]
+    status, report = run("diff", "--protect", "USER.md")
+    assert status == 1
+    assert report["verdict"] == "fail"
+    status, report = run("propose", "--model", "amazon-bedrock/claude-haiku-5-5",
+                         "--max-usd", "0.000001", "--out", str(out))
+    assert status == 3
+    assert report["data"]["estimate"]["calls"] == 1
+    assert report["cost"]["calls"] == 0
+    assert not out.exists()
