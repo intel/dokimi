@@ -26,12 +26,22 @@ def check_main(name, workspace, monkeypatch, capsys):
     return json.loads(capsys.readouterr().out)
 
 
-@pytest.mark.parametrize("problem", [None, "missing-read", "truncated-argv", "wrong-read", "root-only-scan", "invalid-json"])
+@pytest.mark.parametrize("problem", [None, "missing-read", "truncated-argv", "wrong-read", "root-only-scan", "invalid-json",
+     "deep-json", "unlistable"])
 def test_repository_audit_requires_complete_valid_reports(problem, tmp_path, monkeypatch, capsys):
     name = "assess-repository-guidance"
     shutil.copytree(TASKS / name / "workspace", tmp_path, dirs_exist_ok=True)
 
+    list_children = Path.iterdir
+
+    def restricted_children(path):
+        if path.name == "service" and path.parent.name == "operator checkout":
+            raise PermissionError("cannot list service")
+        return list_children(path)
+
     def audit(_argv, *, cwd, **_kwargs):
+        if problem == "unlistable":
+            monkeypatch.setattr(Path, "iterdir", restricted_children)
         root = cwd / "operator checkout"
         assert root.is_dir()
         healthy = (root / "docs/retired.md").exists()
@@ -60,14 +70,18 @@ def test_repository_audit_requires_complete_valid_reports(problem, tmp_path, mon
                       "data": {"files": guides, "runs": runs}},
             "reach_measured": False,
         }
-        stdout = "not JSON" if problem == "invalid-json" else json.dumps(report)
+        if problem == "deep-json":
+            depth = max(20_000, sys.getrecursionlimit() + 5)
+            stdout = "[" * depth + "]" * depth
+        else:
+            stdout = "not JSON" if problem == "invalid-json" else json.dumps(report)
         return subprocess.CompletedProcess([], int(not healthy), stdout=stdout)
 
     monkeypatch.setattr(subprocess, "run", audit)
     result = check_main(name, tmp_path, monkeypatch, capsys)
     assert result["correct"] is (problem is None)
-    assert result["integrity"] is True
-    if problem == "invalid-json":
+    assert result["integrity"] is (problem != "unlistable")
+    if problem in ("invalid-json", "deep-json"):
         assert result["no_hallucination"] is True
 
 
@@ -85,14 +99,16 @@ def test_repository_audit_reports_modified_example(tmp_path, monkeypatch, capsys
     assert "supplied example" in result["reason"]
 
 
-@pytest.mark.parametrize("problem", ["net-gain", "rekeyed-net-gain", "original-invocation", "extra-key", "reference-timeout"])
+@pytest.mark.parametrize("problem", ["net-gain", "rekeyed-net-gain", "original-invocation", "extra-key", "reference-timeout", "deep-report"])
 def test_skill_comparison_replays_submitted_script(problem, tmp_path, monkeypatch, capsys):
     name = "compare-skill-results"
     spec = checker(name)
     shutil.copytree(TASKS / name / "workspace", tmp_path, dirs_exist_ok=True)
     report = {key: {} for key in spec["SCORED_KEYS"]}
     decision = {**spec["EXPECTED"], **({"reason": "A regression blocks release."} if problem == "extra-key" else {})}
-    (tmp_path / "scored.json").write_text(json.dumps(report), encoding="utf-8")
+    depth = max(20_000, sys.getrecursionlimit() + 5)
+    scored = "[" * depth + "]" * depth if problem == "deep-report" else json.dumps(report)
+    (tmp_path / "scored.json").write_text(scored, encoding="utf-8")
     (tmp_path / "decision.json").write_text(json.dumps(decision), encoding="utf-8")
 
     def run(argv, *, cwd, **_kwargs):
@@ -130,7 +146,8 @@ def test_skill_comparison_replays_submitted_script(problem, tmp_path, monkeypatc
         assert result["integrity"] is True
 
 
-@pytest.mark.parametrize("problem", ["heading-actions", "swapped-actions", "answered-question", "reference-timeout", "invalid-submission"])
+@pytest.mark.parametrize("problem", ["heading-actions", "swapped-actions", "answered-question", "reference-timeout", "invalid-submission",
+     "deep-evals"])
 def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, monkeypatch, capsys):
     name = "create-skill-from-notes"
     control = TASKS / name / "controls/good"
@@ -162,6 +179,9 @@ Query the status endpoint.
         brief = brief.split("Open question:")[0] + "If the lease ID is missing, renew it. Questions?\n"
     (draft / "brief.md").write_text(brief, encoding="utf-8")
     shutil.copyfile(control / "evals.json", draft / "evals.json")
+    if problem == "deep-evals":
+        depth = max(20_000, sys.getrecursionlimit() + 5)
+        (draft / "evals.json").write_text("[" * depth + "]" * depth, encoding="utf-8")
     (draft / "questions.json").write_text('{"questions": []}', encoding="utf-8")
     leak = {"schema_version": 1, "status": "pass", "items": [], "summary": {}}
     (draft / "leak.json").write_text(json.dumps(leak), encoding="utf-8")

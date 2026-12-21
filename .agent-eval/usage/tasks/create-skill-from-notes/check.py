@@ -129,7 +129,7 @@ def main():
     except ReferenceUnavailable:
         print(json.dumps({"verdict": "INCONCLUSIVE"}))
         return
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+    except (OSError, ValueError, RecursionError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
         reason = "The completed skill, imported questions and leak report must pass Dokimi validation."
     print(json.dumps({
         "correct": reason is None,

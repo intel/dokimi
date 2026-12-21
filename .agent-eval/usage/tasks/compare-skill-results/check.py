@@ -33,7 +33,7 @@ def have_results(dokimi, directory, expected, answers="arms.json", questions="qu
         reference = load(directory / "reference.json")
         reference["reference_scoring"].pop("questions", None)
         reference = {key: reference[key] for key in SCORED_KEYS}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, RecursionError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
         raise ReferenceUnavailable from exc
     output = load(directory / "scored.json")
     output["reference_scoring"].pop("questions", None)
@@ -119,7 +119,7 @@ def main():
     except ReferenceUnavailable:
         print(json.dumps({"verdict": "INCONCLUSIVE"}))
         return
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+    except (OSError, ValueError, RecursionError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
         reason = "compare.py and both score artifacts must work on the supplied and fresh inputs."
     print(json.dumps({
         "correct": reason is None,

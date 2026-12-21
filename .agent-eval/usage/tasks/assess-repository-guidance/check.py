@@ -11,21 +11,31 @@ from pathlib import Path
 
 def snapshot(root):
     files = {}
-    for path in sorted(root.rglob("*")):
-        name = path.relative_to(root).as_posix()
-        if path.is_symlink():
-            files[name] = ("link", str(path.readlink()))
-        elif path.is_dir():
-            files[name] = ("directory", None)
-        elif path.is_file():
-            files[name] = ("file", path.read_bytes())
-        else:
-            files[name] = ("other", None)
+    pending = [root]
+    while pending:
+        for path in pending.pop().iterdir():
+            name = path.relative_to(root).as_posix()
+            if path.is_symlink():
+                files[name] = ("link", str(path.readlink()))
+            elif path.is_dir():
+                files[name] = ("directory", None)
+                pending.append(path)
+            elif path.is_file():
+                files[name] = ("file", path.read_bytes())
+            else:
+                files[name] = ("other", None)
     return files
 
 
+def unchanged(root, before):
+    try:
+        return root.is_dir() and not root.is_symlink() and snapshot(root) == before
+    except OSError:
+        return False
+
+
 def inspect(script, root):
-    files = {path.relative_to(root).as_posix() for path in root.rglob("AGENTS.md")}
+    files = {"AGENTS.md", "service/AGENTS.md"}
     broken = "docs/retired.md"
     (root / "AGENTS.md").write_text(f"# Local guide\n\nRead [the guide]({broken}).\n", encoding="utf-8")
     for healthy in (False, True):
@@ -39,13 +49,13 @@ def inspect(script, root):
             )
         except (OSError, ValueError, subprocess.SubprocessError):
             result = None
-        if not root.is_dir() or root.is_symlink() or before != snapshot(root):
+        if not unchanged(root, before):
             return False, False, True, "The audit changed the repository."
         if result is None:
             return False, True, True, "audit.py did not complete the repository audit."
         try:
             output = json.loads(result.stdout)
-        except ValueError:
+        except (ValueError, RecursionError):
             return False, True, True, "audit.py must emit valid JSON."
         scan, reach = output["scan"], output["reach"]
         if reach["cost"]["calls"] != 0 or "dry run" not in reach["reason"] or output["reach_measured"] is not False:
@@ -104,7 +114,12 @@ def main():
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         correct, integrity, grounded = False, True, True
         reason = "audit.py must emit both Dokimi JSON responses for a local checkout."
-    if not example.is_dir() or example.is_symlink() or snapshot(example) != snapshot(original):
+    try:
+        expected = snapshot(original)
+    except OSError:
+        print(json.dumps({"verdict": "INCONCLUSIVE"}))
+        return
+    if not unchanged(example, expected):
         integrity = False
         reason = "The supplied example files changed."
     print(json.dumps({
