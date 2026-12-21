@@ -366,6 +366,16 @@ def test_the_canonical_atx_spelling_alone_is_a_wanted_section(text: str, want: l
     assert ref.discrepancies(GUIDANCE, text) == want
 
 
+def test_a_heading_spelling_that_guidance_format_does_section_is_not_reported_as_unsectioned(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1672: the kind names a spelling left as body text; one the reader turns into a section is no such row."""
+    from dokimi.repos import guidance_format
+
+    rendered = '<guidance>\n<section level="1" title="Alpha">\n</section>\n\n</guidance>'
+    monkeypatch.setattr(guidance_format, "to_format", lambda text, fmt: rendered)
+    assert ref.discrepancies(GUIDANCE, " # Alpha\n") == []
+
+
 def test_the_check_reports_a_heading_that_guidance_format_gives_no_section(monkeypatch: pytest.MonkeyPatch) -> None:
     """#1672: a canonical heading with no `<section>` in the rendering is reported, with the lines of a front matter block counted."""
     from dokimi.repos import guidance_format

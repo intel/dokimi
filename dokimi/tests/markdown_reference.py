@@ -264,7 +264,7 @@ def check_guidance_format(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
     if got is None:
         return []
     return ([("heading-not-sectioned", k + 1) for k in sorted(canonical - got)]
-            + [("heading-spelling-not-sectioned", k + 1) for k in atx if k not in canonical]
+            + [("heading-spelling-not-sectioned", k + 1) for k in atx if k not in canonical and k not in got]
             + [("section-not-a-heading", k + 1) for k in sorted(got - set(atx))])
 
 
