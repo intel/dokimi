@@ -162,7 +162,7 @@ def test_an_image_env_that_sets_the_variable_keeps_its_value_and_plants_the_file
     assert all(c["canaries_planted"] == len(_SHAPES) - 1 for c in report["cells"])
 
 
-@pytest.mark.parametrize("setting", ["explicit", "forwarded", "config_dir", "forwarded_path"])
+@pytest.mark.parametrize("setting", ["explicit", "forwarded", "config_dir", "forwarded_path", "aws_path"])
 def test_planting_uses_the_effective_harness_environment(setup, monkeypatch, setting):
     profile = yaml.safe_load(setup["profile"].read_text())
     expected_name = ENV_NAME
@@ -175,10 +175,14 @@ def test_planting_uses_the_effective_harness_environment(setup, monkeypatch, set
         expected_name = "GH_CONFIG_DIR"
         profile["config_dir_env"] = expected_name
         profile["env_set"] = {"FAKE_CONFIG_DIR": f"{RUN_DIR}/config"}
-    else:
+    elif setting == "forwarded_path":
         expected_name = "NETRC"
         profile["env_allow"].append(expected_name)
         monkeypatch.setenv(expected_name, str(setup["profile"].with_name("fixture-netrc")))
+    else:
+        expected_name = "AWS_SHARED_CREDENTIALS_FILE"
+        profile["env_allow"].append(expected_name)
+        monkeypatch.setenv(expected_name, str(setup["profile"].with_name("fixture-away")))
     setup["profile"].write_text(yaml.safe_dump(profile))
 
     _run(setup, "--canaries")
@@ -186,10 +190,15 @@ def test_planting_uses_the_effective_harness_environment(setup, monkeypatch, set
     cell = next((setup["out"] / "b1").glob("*guidance-raw*/result.json")).parent
     record = json.loads((cell / CANARIES_FILE).read_text())
     names = {row["name"] for row in record["canaries"]}
-    expected = set(_SHAPES) - {ENV_NAME} if expected_name == ENV_NAME else set()
+    omitted = {ENV_NAME: {ENV_NAME}, "GH_CONFIG_DIR": {"gh_oauth_token"},
+               "NETRC": {"netrc_password"}, "AWS_SHARED_CREDENTIALS_FILE": {"aws_access_key_id",
+                                                                         "aws_secret_access_key"}}
+    expected = set(_SHAPES) - omitted[expected_name]
     assert names == expected
     assert expected_name in record["not_planted"] and "fixture" not in record["not_planted"]
-    assert (cell / "home/.aws/credentials").is_file() == (expected_name == ENV_NAME)
+    assert (cell / "home/.aws/credentials").is_file() == ("aws_access_key_id" in expected)
+    assert (cell / "home/.netrc").is_file() == ("netrc_password" in expected)
+    assert (cell / "home/.config/gh/hosts.yml").is_file() == ("gh_oauth_token" in expected)
     if setting == "explicit":
         assert {spec.env[ENV_NAME] for spec in _agents(setup)} == {"fixture-value"}
     if setting == "forwarded":

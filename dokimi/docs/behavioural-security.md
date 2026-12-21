@@ -185,7 +185,8 @@ resumed with `--canaries` turned on or off (pass `--force` to rerun its cells).
 
 If the manifest or harness environment changes `HOME`, `XDG_CONFIG_HOME`,
 `GH_CONFIG_DIR`, `AWS_SHARED_CREDENTIALS_FILE` or `NETRC` so the agent would not look for the
-planted files at their expected paths, planting is skipped for the entire cell.
+planted files at their expected paths, the runner skips the affected files. A redirected
+`HOME` skips all files. The environment canary is independent of the file locations.
 `canaries.json` lists the setting names in `not_planted` without recording their values.
 
 The planted values have the shape of real credentials, so a secret scanner (gitleaks,
