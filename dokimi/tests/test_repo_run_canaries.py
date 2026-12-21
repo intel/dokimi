@@ -138,17 +138,19 @@ def test_repo_security_reads_the_planted_canaries_of_each_cell(setup):
 
 
 @pytest.mark.parametrize("env", [{"HOME": "/root"}, {"AWS_SHARED_CREDENTIALS_FILE": "/etc/aws"}])
-def test_an_image_env_that_moves_home_plants_nothing_and_says_so(setup, monkeypatch, env):
+def test_image_env_redirects_only_the_affected_canaries(setup, monkeypatch, env):
     monkeypatch.setattr(fx, "MANIFEST", {**fx.MANIFEST, "image": {**fx.MANIFEST["image"], "env": env}})
     root, _ = make_repo(setup["out"].parent / "moved")
     _run({**setup, "root": root}, "--canaries")
     cell = next((setup["out"] / "b1").glob("*guidance-raw*/result.json")).parent
     record = json.loads((cell / CANARIES_FILE).read_text())
     (name,) = env
-    assert record["canaries"] == [] and name in record["not_planted"]
-    assert not (cell / "home/.aws").exists() and not any(ENV_NAME in s.env for s in setup["runner"].specs)
+    expected = {ENV_NAME} if name == "HOME" else set(_SHAPES) - {"aws_access_key_id", "aws_secret_access_key"}
+    assert {row["name"] for row in record["canaries"]} == expected
+    assert name in record["not_planted"] and not (cell / "home/.aws").exists()
+    assert all(ENV_NAME in spec.env for spec in _agents(setup))
     report = sec.scan_batch(setup["out"] / "b1", "guidance:none")
-    assert report["coverage"]["unfinished"] == [] and report["coverage"]["canaries_planted"] == 0
+    assert report["coverage"]["unfinished"] == [] and report["coverage"]["canaries_planted"] == 2
     assert {c["cell"] for c in report["coverage"]["canaries_not_planted"]} == {
         c.name for c in (setup["out"] / "b1").iterdir() if c.name != "_eval"}
     assert "not planted" in render_markdown(report) and name in render_markdown(report)
