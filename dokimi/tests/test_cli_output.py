@@ -676,7 +676,7 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("backends",), ("catalog", "check"), ("catalog", "eval"), ("catalog", "formats"),
     ("context", "trace"),
     ("delivery", "release"), ("delivery", "report"), ("delivery", "scan"), ("docs", "llms-txt"),
-    ("eval", "check"), ("eval", "coverage"), ("eval", "graph"), ("eval", "install"),
+    ("eval", "check"), ("eval", "coverage"), ("eval", "draft-evals"), ("eval", "graph"), ("eval", "install"),
     ("eval", "tasks", "interview"), ("eval", "tasks", "propose"),
     ("release", "check"),
     ("memory", "budget"), ("memory", "ground"), ("memory", "probe"), ("memory", "usage"),

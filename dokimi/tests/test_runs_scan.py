@@ -84,7 +84,9 @@ EXPECTED: dict[str, tuple[dict, str | None, str | None, str | None]] = {
     "skill_coverage.v1": ({}, "demo", "claude-sonnet-5-5", None),
     "leak.v1": ({}, "questions.json", None, None),
     "need_graph.v1": ({}, "dpnp-io", None, None),
-    "eval_coverage.v1": ({}, "dpnp-io", None, None),
+    "eval_coverage.v2": ({}, "dpnp-io", None, None),
+    "eval_drafts.v1": ({}, "dpnp-io", "amazon-bedrock/us.anthropic.claude-sonnet-5-5", None),
+    "coverage_map.v1": ({}, None, None, None),
     "catalog_eval.v1": ({}, "demo-catalog", None, None),
     "reach_matrix.v1": ({}, None, None, "2026-10-31T04:37:00+00:00"),
     "repo_hits_judged.v1": ({}, "review_replay_pr3098", "gpt-5.1", None),
@@ -154,7 +156,8 @@ def test_a_superseded_version_is_still_an_artifact(tmp_path, version):
     (found,) = scan(tmp_path).artifacts
 
     assert (found.schema_version, found.kind) == (version, kinds.VERSION_KINDS[version])
-    assert found.subject == {"questions.v1": "demo", "subject_scorecard.v1": "s"}[version]
+    subjects = {"questions.v1": "demo", "subject_scorecard.v1": "s", "eval_coverage.v1": "dpnp-io"}
+    assert found.subject == subjects[version]
 
 
 def test_distinct_values_of_a_list_are_all_kept_and_joined(tmp_path):
