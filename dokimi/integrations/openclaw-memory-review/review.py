@@ -13,6 +13,7 @@ import stat
 import tempfile
 from pathlib import Path
 
+from botocore.exceptions import BotoCoreError, ClientError
 from dokimi.memory.snapshots import build_brief, compare
 from provider import MODELS, call
 
@@ -118,7 +119,9 @@ def propose(notes, previous, day, model, context_dates):
     schema = REVIEW_SCHEMA if model == "sonnet" else None
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": payload}]
     row = call(messages, model, response_schema=schema)
-    answer = json.loads(row["text"].strip().removeprefix("```json").removesuffix("```").strip())
+    text = row["text"].strip()
+    fence = re.fullmatch(r"```(?:json)?(.*?)```", text, re.IGNORECASE | re.DOTALL)
+    answer = json.loads(fence[1] if fence else text)
     report = {
         "files": brief["file_count"],
         "bytes": brief["payload_bytes"],
@@ -364,6 +367,6 @@ if __name__ == "__main__":
             ticket=args.id,
             context_dates=args.context_date,
         )
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, BotoCoreError, ClientError) as exc:
         p.exit(1, f"memory-review: {exc}\n")
     print(json.dumps(result, indent=2))

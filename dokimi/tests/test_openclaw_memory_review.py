@@ -4,10 +4,12 @@
 
 import json
 import runpy
+import sys
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from botocore.exceptions import ClientError, NoCredentialsError, ReadTimeoutError
 
 pytest.importorskip("fcntl")
 PLUGIN = Path(__file__).resolve().parents[1] / "integrations/openclaw-memory-review"
@@ -130,6 +132,37 @@ def test_prepare_reviews_selected_note_that_predates_checkpoint(workspace):
     assert set(json.loads(messages[1]["content"])["notes"]) == {"MEMORY.md", f"memory/{DAY}.md"}
     assert command(root, "prepare", DAY)["status"] == "unchanged"
     transport.assert_called_once()
+
+
+@pytest.mark.parametrize("tag", ["", "json", "JSON"])
+def test_prepare_accepts_json_in_a_code_fence(workspace, tag):
+    root, command, transport = workspace
+    transport.return_value = {"text": f"```{tag}\n{{}}\n```", "usage": {}}
+    assert command(root, "prepare", DAY)["status"] == "no-proposal"
+
+
+@pytest.mark.parametrize(
+    "failure, message",
+    [
+        (NoCredentialsError(), "Unable to locate credentials"),
+        (ClientError({"Error": {"Code": "AccessDeniedException"}}, "Converse"), "AccessDeniedException"),
+        (ReadTimeoutError(endpoint_url="https://bedrock.example"), "Read timeout"),
+    ],
+)
+def test_cli_reports_bedrock_failures_without_traceback(workspace, monkeypatch, capsys, failure, message):
+    import provider
+
+    root, _, _ = workspace
+    entry = str(PLUGIN / "review.py")
+    monkeypatch.setattr(provider, "call", Mock(side_effect=failure))
+    monkeypatch.setattr(sys, "argv", [entry, str(root), "prepare", "--date", DAY])
+    with pytest.raises(SystemExit) as error:
+        runpy.run_path(entry, run_name="__main__")
+    assert error.value.code == 1
+    stderr = capsys.readouterr().err
+    assert stderr.startswith("memory-review: ")
+    assert message in stderr
+    assert "Traceback" not in stderr
 
 
 def test_repeat_and_invalidate_settled_review(workspace):
