@@ -192,5 +192,5 @@ def collect(batch: Path, arm: str, operation: str, codes: list[int], trace_forma
     executions = sorted({json.dumps([c.get(k) for k in ("model", "model_resolved", "harness", "harness_version")])
                          for c in selected})
     return checked({"schema_version": "tool_study.v1", "variant": arm,
-                    "protocol": json.dumps([str(batch.resolve()), operation, sorted(codes), executions, trace_format]),
+                    "protocol": json.dumps([operation, sorted(codes), executions, trace_format]),
                     "interface": "mcp" if operation.startswith("mcp__") else "cli", "rows": rows})

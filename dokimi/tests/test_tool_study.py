@@ -391,6 +391,23 @@ def test_collect_applies_custom_success_codes_only_to_target_calls(tmp_path):
     assert benchmark(study)["all"]["failed_calls"] == 1
 
 
+def test_collect_compares_unchanged_repeat_from_a_separate_batch(tmp_path, capsys):
+    batch = tmp_path / "original"
+    rerun = tmp_path / "rerun"
+    for path in (batch, rerun):
+        path.mkdir()
+    events = [dict(kind="command", text="lookup fetch x", rc=0)]
+    _native(batch, "codex", events, arm="base")
+    _native(batch, "codex", events, arm="edit")
+    _native(rerun, "codex", events, arm="repeat")
+    paths = [tmp_path / (arm + ".json") for arm in ("base", "repeat", "edit")]
+    for path, source in zip(paths, (batch, rerun, batch), strict=True):
+        invoke(capsys, "collect", source, "--arm", path.stem, "--operation", "lookup fetch", "--out", path)
+    result = invoke(capsys, "compare", "--baseline", paths[0], "--repeat-baseline", paths[1],
+                    "--candidate", paths[2], "--check")["data"]
+    assert result["unchanged_repeat"]["pairs"] == result["against_repeat"]["pairs"] == 1
+
+
 @pytest.mark.parametrize(("kind", "field"), [("command", "text"), ("tool", "name")])
 @pytest.mark.parametrize("value", [None, 3])
 def test_collect_rejects_unidentified_events(tmp_path, kind, field, value):

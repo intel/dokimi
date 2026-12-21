@@ -68,8 +68,11 @@ which the runner may clip.
 
 Each file describes one variant. Set protocol to the same identifier for matching
 task inputs, grader, agent configuration and budget. Change it when any of these
-change. Collector output uses the batch location, operation, status codes, recorded
-model resolutions and harness versions. It keeps the recorded task families.
+change. The collector protocol records the operation, exit codes, model and
+harness identities, and trace converter. An unchanged repeat can use a separate
+batch directory. Comparisons pair the recorded task, model, and repeat IDs.
+Recollect any earlier arm that used a batch location in the protocol before
+comparing it with a newly collected arm. The collector keeps the recorded task families.
 A graded attempt at the turn limit keeps its grade. A grader failure scores
 zero under the [repository contract](repo-evaluation-contract.md). A missing
 grade, agent outage or damaged trace makes the comparison inconclusive.
