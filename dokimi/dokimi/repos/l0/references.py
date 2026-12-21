@@ -77,7 +77,7 @@ def _reference(state: StateInline) -> tuple[int, str, str] | None:
             return None  # an undefined label before "(" is the text of an inline link
         # a defined one is a reference, and the parentheses after it are text; spans are cut out as `split` cuts them, to match its link
         literal = _LINK_RE.match(_SPAN_RE.sub("", src[label_end:]))
-        if literal is not None:
+        if literal is not None and "\n" not in literal.group(0):  # `split` reads a link on one physical line, so a target over two lines is no entry of its links
             # mutation-ok[bump-int]: the content of a paragraph or heading starts with no line end
             line_of_bracket = state.env["dokimi_line"] + src.count("\n", 0, label_end)
             state.env["dokimi_literal"].append((line_of_bracket, literal.group(1)))
@@ -123,10 +123,17 @@ def links_outside_text(links: list[tuple[int, str, str]], literal: list[tuple[in
     """``links`` without the targets of the parentheses that are text (``found.literal``): one entry each, and the links inside that text stay."""
     left = Counter(literal)
     kept: list[tuple[int, str, str]] = []
+
+    def keep(n: int, target: str, ctx: str) -> None:
+        if left[n, target] > 0:  # the target is text: only the links inside it stay, each under the same rule
+            left[n, target] -= 1
+            for inner in _LINK_RE.findall(target):
+                keep(n, inner, ctx)
+        else:
+            kept.append((n, target, ctx))
+
     for n, target, ctx in links:
-        text = left[n, target] > 0
-        left[n, target] -= text
-        kept.extend((n, t, ctx) for t in (_LINK_RE.findall(target) if text else [target]))
+        keep(n, target, ctx)
     return kept
 
 

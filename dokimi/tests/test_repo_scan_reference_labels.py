@@ -210,6 +210,18 @@ def test_a_link_inside_the_parentheses_after_a_defined_reference_is_still_checke
     ]) and code == 1
 
 
+def test_parentheses_over_two_lines_after_a_defined_reference_do_not_hide_a_link_of_the_first_line(capsys, tmp_path):
+    claims, code = _scan(capsys, tmp_path, "[real](missing.md) [a][ok](\nmissing.md)\n\n[ok]: docs/guide.md\n")
+    assert [(c[1], c[3], c[4]) for c in claims if c[1] == 1] == [(1, "missing.md", "fail"), (1, "[a][ok]", "ok")] and code == 1
+
+
+def test_a_reference_followed_by_parentheses_inside_the_parentheses_after_a_defined_reference_is_text_too(capsys, tmp_path):
+    claims, code = _scan(capsys, tmp_path, "[a][ok]([b][ok](missing.md)) and [c][ok]([d](missing.md))\n\n[ok]: docs/guide.md\n")
+    assert sorted((c[3], c[4]) for c in claims if c[1] == 1) == sorted([
+        ("[a][ok]", "ok"), ("[b][ok]", "ok"), ("[c][ok]", "ok"), ("missing.md", "fail"),
+    ]) and code == 1
+
+
 @pytest.mark.parametrize("opener, claimed", [("\\!", True), ("\\\\\\!", True), ("!", False), ("\\\\!", False)])
 def test_only_an_unescaped_exclamation_mark_makes_an_image(capsys, tmp_path, opener, claimed):
     claims, code = _scan(capsys, tmp_path, f"Read {opener}[guide][missing].\n")
