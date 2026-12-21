@@ -115,7 +115,7 @@ def _calls(events: list[dict], operation: str, codes: list[int], harness: str) -
         rc = event.get("rc")
         output = event.get("output")
         exact = event["kind"] == "command" and not event.get("rc_from") and harness != "claude-stream-json"
-        success = codes if exact else [0]
+        success = codes if exact and kind == "target" else [0]
         call = {"kind": kind, "ok": rc in success if type(rc) is int else None,
                 "chars": len(output) if isinstance(output, str) else None}
         if exact and type(rc) is int:

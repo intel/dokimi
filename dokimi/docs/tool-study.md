@@ -51,8 +51,8 @@ For a CLI, use an operation such as `--operation "catalog release"`. Matching
 covers direct commands starting with that executable, including a path to it.
 This includes a PowerShell call operator before an executable path.
 Wrappers, aliases, and commands with shell control operators or redirections need external annotation. Use repeated
-`--success-code` options to replace the default of zero for domain-specific exits.
-The option applies only to native numeric exits. Claude Code and Copilot
+`--success-code` options to replace the default of zero for native numeric
+exits from the target operation. Help and other subcommands still use zero. Claude Code and Copilot
 success flags retain their reported outcome without an invented exit code.
 For a custom harness, supply `--trace-converter` with the profile's recorded
 converter name (claude-stream-json, codex-json or copilot-json). The built-in

@@ -381,6 +381,16 @@ def test_collector_retains_families_status_and_unicode(tmp_path):
     assert mcp["calls"] == [dict(kind=k, ok=None, chars=None) for k in ("target", "other")]
 
 
+def test_collect_applies_custom_success_codes_only_to_target_calls(tmp_path):
+    commands = [("lookup --help", 0), ("lookup fetch x", 4), ("lookup other", 0), ("lookup fetch y", 0)]
+    _native(tmp_path, "codex", [dict(kind="command", text=cmd, rc=rc) for cmd, rc in commands])
+    study = collect(tmp_path, "raw", "lookup fetch", [4])
+    assert [(c["kind"], c["ok"], c["exit_code"]) for c in study["rows"][0]["calls"]] == [
+        ("help", True, 0), ("target", True, 4), ("other", True, 0), ("target", False, 0),
+    ]
+    assert benchmark(study)["all"]["failed_calls"] == 1
+
+
 @pytest.mark.parametrize(("kind", "field"), [("command", "text"), ("tool", "name")])
 @pytest.mark.parametrize("value", [None, 3])
 def test_collect_rejects_unidentified_events(tmp_path, kind, field, value):
