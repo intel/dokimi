@@ -83,7 +83,7 @@ from .graders.mutation import targets_of as mutation_targets_of
 from .graders.mutation import task_problems as mutation_task_problems
 from .graders.mutation import why_not_run as mutation_why_not_run
 from .graders.hidden_tests import task_problems as hidden_task_problems
-from .canaries import grade_mounts
+from .canaries import CANARIES_FILE
 from .manifest import RepoManifest
 from .mutation_workspace import default_patches, linked, overlay_authored, read_start_sha
 from .source import isolated_git_env
@@ -207,7 +207,8 @@ def run_entry(ctx: EvalContext, kind: str, task: Task, run_dir: Path, network: s
             (run_dir / "grade.json").unlink(missing_ok=True)  # never read a previous grade as this one
         for log in (f"{kind}.log", f"{kind}.err"):  # an earlier entry point's link would be opened for writing
             (run_dir / log).unlink(missing_ok=True)
-        mounts = [*grade_mounts(run_dir), Mount(ctx.content_dir.resolve(), CONTENT_DIR, read_only=True)]
+        stack.enter_context(_stashed(run_dir, (CANARIES_FILE,)))
+        mounts = [Mount(run_dir.resolve(), RUN_DIR), Mount(ctx.content_dir.resolve(), CONTENT_DIR, read_only=True)]
         if builtin == "hidden_tests" and kind == "grade":
             _run_hidden_tests(ctx, task, run_dir, network, mounts, name)
         if builtin == "command" and kind == "grade":
@@ -420,8 +421,8 @@ class _Steps:
 
 
 @contextlib.contextmanager
-def _stashed(run_dir: Path) -> Iterator[None]:
-    """The run dir's framework files (:data:`HOST_FILES`) moved out of the run dir while agent code may run, and put
+def _stashed(run_dir: Path, names: tuple[str, ...] = HOST_FILES) -> Iterator[None]:
+    """Selected framework files moved out of the run dir while agent code may run, and put
     back after: whatever the agent's code wrote under those names is cleared, and the framework's copy is restored."""
     with tempfile.TemporaryDirectory(prefix="dokimi-stash-") as tmp:
         moved: list[str] = []
@@ -431,7 +432,7 @@ def _stashed(run_dir: Path) -> Iterator[None]:
                 shutil.move(str(Path(tmp) / n), str(run_dir / n))
 
         try:
-            for n in HOST_FILES:
+            for n in names:
                 if os.path.lexists(run_dir / n):
                     shutil.move(str(run_dir / n), str(Path(tmp) / n))
                     moved.append(n)
@@ -441,7 +442,7 @@ def _stashed(run_dir: Path) -> Iterator[None]:
         try:
             yield
         finally:
-            for n in HOST_FILES:
+            for n in names:
                 _clear(run_dir / n)
             put_back()
 

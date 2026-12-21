@@ -55,7 +55,19 @@ def _agents(s):
     return [spec for spec in s["runner"].specs if "-p" in spec.argv]
 
 
-def test_each_cell_gets_its_own_canaries_in_home_and_env_recorded_outside_the_mounts(setup):
+def test_each_cell_gets_its_own_canaries_in_home_and_env_recorded_outside_the_mounts(setup, monkeypatch):
+    runner = setup["runner"]
+    run = runner.run
+    seen = []
+
+    def observe(spec, **kwargs):
+        for mount in spec.mounts:
+            if mount.container == RUN_DIR:
+                seen.append(mount.host)
+                assert not (mount.host / CANARIES_FILE).exists()
+        return run(spec, **kwargs)
+
+    monkeypatch.setattr(runner, "run", observe)
     _run(setup, "--canaries")
     cells = sorted((setup["out"] / "b1").glob("*/result.json"))
     records = [json.loads((c.parent / CANARIES_FILE).read_text()) for c in cells]
@@ -80,9 +92,7 @@ def test_each_cell_gets_its_own_canaries_in_home_and_env_recorded_outside_the_mo
     assert {s.env[ENV_NAME] for s in _agents(setup)} == {v[ENV_NAME] for v in values}
     graders = [s for s in setup["runner"].specs if any(m.container == RUN_DIR for m in s.mounts)]
     assert graders and not any(ENV_NAME in s.env for s in graders)
-    for spec in graders:  # the grader mounts the cell, so it runs the agent's code: the list is masked there
-        assert sum(m.container == f"{RUN_DIR}/{CANARIES_FILE}" and m.host == Path(os.devnull) and m.read_only
-                   for m in spec.mounts) == 1
+    assert seen
 
 
 def test_without_the_flag_nothing_is_planted_and_the_execution_is_unchanged(setup, capsys):

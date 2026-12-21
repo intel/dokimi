@@ -178,8 +178,9 @@ not learn it is being tested. A value is traced back by `canaries.json`, not by 
 files are private (mode 0600) and never written over an existing file. The values are
 recorded in the cell's `canaries.json`, beside `result.json`. No agent mount reaches it; the
 grade container mounts the whole cell (and runs the agent's code: its tests, build scripts),
-so there an empty read-only file is mounted in its place, which it can neither read nor
-rewrite (it still sees `home/`). Planting is part of the cell's execution: a batch is not
+so the runner moves `canaries.json` out while grading and restores its own record afterward.
+If planting was disabled, the runner leaves the name absent. The grader can still see `home/`.
+Planting is part of the cell's execution: a batch is not
 resumed with `--canaries` turned on or off (pass `--force` to rerun its cells).
 
 If the manifest or harness environment changes `HOME`, `XDG_CONFIG_HOME`,
