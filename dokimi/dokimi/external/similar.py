@@ -209,13 +209,17 @@ def _clusters(units: Sequence[Unit], edges: Sequence[Edge], rep_ids: list[int], 
         members_of[rep].append(i)
     out = []
     components = _components(len(rep_ids), edges)
-    for members in sorted(components.values(), key=lambda component: units[rep_ids[component[0]]].label):
+    root_of = {i: root for root, members in components.items() for i in members}
+    max_cosine: dict[int, float] = {}
+    for edge in edges:
+        root = root_of[edge.a]
+        max_cosine[root] = max(max_cosine.get(root, 0.0), edge.cosine)
+    for root in sorted(components, key=lambda i: units[rep_ids[components[i][0]]].label):
+        members = components[root]
         representatives = tuple(rep_ids[i] for i in members)
-        in_cluster = set(members)
         all_members = tuple(sorted(i for r in representatives for i in members_of[r]))
         top = _top_terms(members, matrix, terms)
-        cos = max((e.cosine for e in edges if e.a in in_cluster and e.b in in_cluster), default=0.0)
-        out.append(Cluster(0, representatives, all_members, top, cos))
+        out.append(Cluster(0, representatives, all_members, top, max_cosine[root]))
     for k, cluster in enumerate(out, start=1):
         cluster.cluster_id = k
     return tuple(out)

@@ -331,3 +331,24 @@ def test_cli_refuses_a_json_sidecar_linked_to_a_catalog_skill(tmp_path: Path, mo
     assert "would overwrite or remove catalog skill input" in capsys.readouterr().err
     assert source.read_bytes() == original
     assert not (out / "similar.md").exists()
+
+
+def test_cluster_max_cosine_visits_edges_twice_even_with_many_components():
+    class CountingEdges(list):
+        visits = 0
+
+        def __iter__(self):
+            for edge in super().__iter__():
+                self.visits += 1
+                yield edge
+
+    units = [_unit(f"s{i}", "profile system resources") for i in range(6)]
+    matrix, terms = similar.tfidf([unit.description for unit in units])
+    plan = similar_copies.CopyPlan(tuple(range(len(units))), ("original",) * len(units))
+    edges = CountingEdges([
+        similar.Edge(0, 1, 0.4, 0, ()), similar.Edge(1, 2, 0.7, 0, ()),
+        similar.Edge(3, 4, 0.5, 0, ()),
+    ])
+    clusters = similar._clusters(units, edges, list(range(len(units))), plan, matrix, terms)
+    assert [cluster.max_cosine for cluster in clusters] == [0.7, 0.5]
+    assert edges.visits == 2 * len(edges)
