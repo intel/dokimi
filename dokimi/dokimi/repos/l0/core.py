@@ -9,6 +9,7 @@ A scan reads one snapshot through :class:`~dokimi.repos.source.RepoTree`.
 from __future__ import annotations
 
 import fnmatch
+from collections import Counter
 import posixpath
 import re
 import shlex
@@ -654,7 +655,11 @@ class Scan:
 
         text = self.text(file)
         pieces, found = split(text), read_references(text)
+        text_after_reference = Counter(found.literal)  # `[a][b](c)` with b defined: the link is `[a][b]`, and `(c)` is text
         for n, target, ctx in pieces.links:
+            if text_after_reference[n, target] > 0:
+                text_after_reference[n, target] -= 1
+                continue
             self.check_link(file, n, target, ctx, found.labels)
         check_references(self, file, found)
         under = bare_names.list_dirs(self, pieces, ancestors(file))

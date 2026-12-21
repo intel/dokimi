@@ -161,6 +161,24 @@ def test_adjacent_undefined_references_make_no_claim_across_their_labels(capsys,
     assert [(c[3], c[4]) for c in claims] == [("[a][missing]", "fail"), ("[b][gone]", "fail")] and code == 1
 
 
+@pytest.mark.parametrize("use", ["[guide][ok](appendix)", "[ok][](appendix)", "[ok][ok](appendix)"])
+def test_a_defined_reference_followed_by_parentheses_is_a_use_and_the_parentheses_are_text(capsys, tmp_path, use):
+    claims, code = _scan(capsys, tmp_path, f"{use}\n\n[ok]: docs/guide.md\n")
+    assert [(c[4], c[5]) for c in claims if c[1] == 1] == [("ok", "[ok] is defined in AGENTS.md")] and code == 0
+
+
+def test_each_of_two_equal_parentheses_after_defined_references_is_text(capsys, tmp_path):
+    claims, code = _scan(capsys, tmp_path, "[a][ok](appendix) and [b][ok](appendix).\n\n[ok]: docs/guide.md\n")
+    assert [(c[3], c[4]) for c in claims if c[1] == 1] == [("[a][ok]", "ok"), ("[b][ok]", "ok")] and code == 0
+
+
+def test_only_the_parentheses_after_a_defined_reference_are_text(capsys, tmp_path):
+    claims, code = _scan(capsys, tmp_path, "[a][ok](docs/guide.md) and [b](docs/guide.md).\nSee [c][o\nk](nowhere) and [d][gone](nowhere).\n\n[ok]: docs/guide.md\n[o k]: docs/guide.md\n")
+    assert sorted((c[1], c[3], c[4]) for c in claims if c[1] < 4) == sorted([
+        (1, "docs/guide.md", "ok"), (3, "nowhere", "fail"), (1, "[a][ok]", "ok"), (2, "[c][o k]", "ok"),
+    ]) and code == 1
+
+
 @pytest.mark.parametrize("opener, claimed", [("\\!", True), ("\\\\\\!", True), ("!", False), ("\\\\!", False)])
 def test_only_an_unescaped_exclamation_mark_makes_an_image(capsys, tmp_path, opener, claimed):
     claims, code = _scan(capsys, tmp_path, f"Read {opener}[guide][missing].\n")

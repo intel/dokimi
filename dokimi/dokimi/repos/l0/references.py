@@ -20,6 +20,8 @@ from markdown_it.rules_inline import StateInline
 
 from dokimi import markdown_blocks
 
+from .markdown import _LINK_RE
+
 if TYPE_CHECKING:
     from .core import Scan
 
@@ -33,6 +35,7 @@ _PARSER = MarkdownIt("commonmark", {"inline_definitions": True}).disable(["inlin
 class References:
     labels: dict[str, str] = field(default_factory=dict)  # normalized definition label -> its first spelling
     uses: list[tuple[int, str, str, str]] = field(default_factory=list)  # (line, label as written, reference as written, line text)
+    literal: list[tuple[int, str]] = field(default_factory=list)  # (line, target) of the parentheses text after a defined reference
 
 
 def _image_opener(src: str, start: int) -> bool:
@@ -49,7 +52,7 @@ def _image_opener(src: str, start: int) -> bool:
 def _reference(state: StateInline) -> tuple[int, str, str] | None:
     """The full or collapsed reference that starts at the position, as (line, label, reference as written), else None.
 
-    A shortcut ``[label]``, an image, a footnote, a link ``[text][a](b)`` and a label with a bracket in it are no use.
+    A shortcut ``[label]``, an image, a footnote, a link ``[text][a](b)`` whose ``a`` is not defined and a label with a bracket in it are no use.
     """
     src, start = state.src, state.pos
     if src[start] != "[" or src[start + 1:start + 2] == "^" or _image_opener(src, start):
@@ -62,12 +65,19 @@ def _reference(state: StateInline) -> tuple[int, str, str] | None:
     if text_end < 0 or src[text_end + 1:text_end + 2] != "[":
         return None
     label_end = state.md.helpers.parseLinkLabel(state, text_end + 1)
-    if label_end < 0 or src[label_end + 1:label_end + 2] == "(":
+    if label_end < 0:
         return None
     label, text = src[text_end + 2:label_end], src[start + 1:text_end]
     label = label or text
     if "[" in _ESCAPE.sub("", label) or not normalizeReference(label):
         return None
+    if src[label_end + 1:label_end + 2] == "(":
+        if normalizeReference(label) not in state.env.get("references", {}):
+            return None  # an undefined label before "(" is the text of an inline link
+        literal = _LINK_RE.match(src, label_end)  # a defined one is a reference, and the parentheses after it are text
+        if literal is not None:
+            line_of_bracket = state.env["dokimi_line"] + src.count("\n", 0, label_end)
+            state.env["dokimi_literal"].append((line_of_bracket, literal.group(1)))
     # mutation-ok[bump-int]: the content of a paragraph or heading starts with no line end
     line = state.env["dokimi_line"] + src.count("\n", 0, start)
     # mutation-ok[swap-addsub]: a later `[` cannot start at text_end - 1: the `]` at text_end would close its text, leaving no `[` of this label
@@ -88,7 +98,7 @@ _PARSER.inline.ruler.before("link", "dokimi_reference", _use)
 
 def read_references(text: str) -> References:
     """The labels ``text`` defines and the full and collapsed references it uses outside code."""
-    env: dict[str, Any] = {"dokimi_uses": []}
+    env: dict[str, Any] = {"dokimi_uses": [], "dokimi_literal": []}
     tokens = _PARSER.parse(text, env)
     found = References()
     for tok in tokens:
@@ -101,6 +111,7 @@ def read_references(text: str) -> References:
             env["dokimi_content"], env["dokimi_line"] = tok.content, tok.map[0] + 1
             env["dokimi_label_span"] = (-1, -1)
             _PARSER.inline.parse(tok.content, _PARSER, env, [])
+    found.literal = env["dokimi_literal"]
     found.uses = [(n, label, written, lines[n - 1]) for n, label, written in env["dokimi_uses"]]
     return found
 
