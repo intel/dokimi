@@ -521,6 +521,10 @@ jobs:
           else
             pytest -n auto --outcomes --outcomes-report=outcomes-result.json --journeys-report=journeys-result.json
           fi
+      # The calibration cells too slow for a PR skip themselves above; -m weekly selects them (#2046). One leg, weekly and manual runs.
+      - name: Run weekly calibration cells
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.coverage
+        run: pytest -n auto -m weekly tests/test_calibration_registry.py
       # Test files this PR adds or changes run 20 times under -n auto, seeds 1-20, at most 10 files (#1035).
       # Coverage leg only: it has the history to diff. No test file changed: nothing runs.
       - name: Repeat changed tests
