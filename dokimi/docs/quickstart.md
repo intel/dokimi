@@ -291,6 +291,7 @@ stopped them or a model call failed and the run went on (`catalog novelty` exits
 its rows, when any skill it took on is `partial`, `error` or not run).
 A `--judge2` second judge that the budget or an unpriced call stops in its own stage makes `probe` and `analyze` exit 3, and one that a permanent provider error stops makes them exit 1,
 after the result is written with its `judge2.stopped` (the result is kept, not a partial file).
+`skill sensitivity` exits 1 once it has saved its result when a model call failed and the run went on, as `skill routing` does.
 `eval questions analyze` and `eval questions review` exit 3 before the first call if `--max-usd` is used with a CLI login.
 `eval questions analyze` exits 1 on a mid-run budget stop and discards completed classifications.
 `eval questions review` exits 3 if a mid-run stop leaves a checkpoint from this run, or 1 if it saved no complete review.

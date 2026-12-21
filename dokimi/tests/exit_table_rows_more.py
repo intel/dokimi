@@ -60,13 +60,14 @@ def _rewrite_base(_request: llm.Request) -> str:
     return "Please help me with the thing."
 
 
-def _row(name: str, argv: Argv, base: Callable[[llm.Request], Any], target: int = 2) -> Command:
-    return Command(name, argv, base, _generic_cells(), only=KIND_SCENARIOS, target=target, group="reach")
+def _row(name: str, argv: Argv, base: Callable[[llm.Request], Any], target: int = 2,
+         cells: dict[str, tuple[Codes, Quote]] | None = None) -> Command:
+    return Command(name, argv, base, cells or _generic_cells(), only=KIND_SCENARIOS, target=target, group="reach")
 
 
 MORE = [
     _row("eval graph", _graph_argv, _novelty_base, target=1),
-    _row("skill sensitivity", _sensitivity_argv, _pick_base),
+    _row("skill sensitivity", _sensitivity_argv, _pick_base, cells={**_generic_cells(), "S7": (1, Q_ROW1)}),
     _row("eval triggers generate", _triggers_argv, _rewrite_base),
     _row("catalog novelty", _catalog_novelty_argv, _novelty_base),
 ]

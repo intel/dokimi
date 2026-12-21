@@ -20,6 +20,7 @@ from dokimi.commands.novelty_routing_report import (
     routing_queries,
     save_result,
     stop_if_partial,
+    stop_partial,
 )
 from dokimi.files import InputError
 
@@ -123,6 +124,8 @@ def _sensitivity(args: argparse.Namespace, state: dict) -> None:
                          f"The result is in {out}")
     print(f"OK Saved sentence sensitivity: {out}")
     _print_summary(result, payload["cost"])
+    if lost := _lost_calls_note(result):
+        stop_partial(f"{lost}; the result is in {out}, so this exits 1", "failed_calls", path=out)
 
 
 def _print_estimate(args: argparse.Namespace, plan: list, queries: list[str]) -> dict:
@@ -167,6 +170,13 @@ def _print_summary(result: dict, cost: dict) -> None:
               "* = interval excludes 0")
     print(result["note"], file=sys.stderr)
     print_cost(cost)
+
+
+def _lost_calls_note(result: dict) -> str:
+    """``N of M model call(s) failed`` over the baseline and every ablation that ran, or ``""`` when none did."""
+    arms = [result["baseline"], *result["sentences"]]
+    n_failed = sum(arm["n_failed"] for arm in arms)
+    return f"{n_failed} of {sum(arm['n_calls'] for arm in arms)} model call(s) failed" if n_failed else ""
 
 
 def _warn_failed_calls(label: str, arm: dict) -> None:
