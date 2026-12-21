@@ -233,6 +233,11 @@ def read_baseline(args: argparse.Namespace) -> tuple[dict, str] | None:
         raise InputError(f"--baseline {source}: not a repo_readiness.v1 report (no claims list)")
     if not all(isinstance(c, dict) for c in doc["claims"]):
         raise InputError(f"--baseline {source}: every entry of claims must be an object")
+    config = doc.get("scan_config")
+    ignore = config.get("ignore") if isinstance(config, dict) else None
+    if ignore is not None and (not isinstance(ignore, list) or not all(
+            isinstance(e, dict) and (e.get("kind") is None or isinstance(e["kind"], str)) for e in ignore)):
+        raise InputError(f"--baseline {source}: scan_config.ignore must be a list of objects whose kind is a string or absent")
     return doc, source
 
 

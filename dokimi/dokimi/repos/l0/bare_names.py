@@ -3,7 +3,9 @@
 
 """Where a bare file name in guidance is read: in the directory a parent list item names, or in ``.github/workflows/``.
 
-A bare name is otherwise ``ok_basename`` when some file has it, which cannot see a rename or a move, and never ``fail``
+A bare name is otherwise ``ok_basename`` when some file has it. A scan alone cannot see a rename or a move and never
+fails it; with ``--baseline`` a name whose file is renamed or deleted, or whose matched file of several is deleted, is
+``fail_regressed``, while a name with one match whose file moves under the same name stays ``ok_basename``
 (docs/repo-evaluation-contract.md, section 8).
 """
 
