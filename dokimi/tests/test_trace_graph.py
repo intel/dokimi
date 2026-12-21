@@ -448,16 +448,29 @@ def test_a_task_with_no_passing_baseline_run_is_refused():
 
 
 @pytest.mark.parametrize(("part", "label"), [
-    ("ls `pytest -q`", "test"),                   # a command run inside another is still a step
-    ("diff <(pytest a) <(pytest b)", "test"),
     ("if [ -f x ]", None),                       # guards and loop plumbing carry no step
     ("[[ -n $X ]]", None),
     ("while read line", None),
     ("then", None),
     ("do", None),
 ])
-def test_phase_of_keeps_substituted_runs_and_drops_guards(part, label):
+def test_phase_of_drops_guards_and_loop_plumbing(part, label):
     assert phase_of(part) == label
+
+
+@pytest.mark.parametrize(("text", "labels"), [
+    ("ls `pytest -q`", ["test", "inspect"]),           # a command run inside another is still a step
+    ("diff <(pytest a) <(pytest b)", ["test", "test", "inspect"]),
+    ("[ $(pytest -q) ]", ["test"]),                    # a guard around a run keeps the run
+    ("test $(pytest -q)", ["test"]),
+    ("read x < <(pytest)", ["test"]),
+    ('ls "$(pytest -q)"', ["test", "inspect"]),        # a double-quoted substitution runs too
+    ("grep -rn pytest $(git ls-files)", ["inspect", "inspect"]),  # the grep names pytest, it does not run it
+    ("ls $(which pytest)", ["inspect", "inspect"]),
+    ("echo '$(pytest -q)'", []),                       # a single-quoted span runs nothing; echo is no step
+])
+def test_substitutions_are_labelled_as_commands_of_their_own(text, labels):
+    assert command_labels(text) == labels
 
 
 def test_a_task_the_baseline_never_ran_is_skipped_not_refused():
@@ -468,3 +481,25 @@ def test_a_task_the_baseline_never_ran_is_skipped_not_refused():
     ]
     req = required(rows, "v0", always=frozenset({"test"}))
     assert set(req.steps) == {"t1"}
+
+
+def test_a_candidate_run_on_a_task_the_baseline_always_fails_is_refused():
+    rows = [
+        {"task": "t1", "arm": "v0", "reward": 1.0, "path": ["inspect", "test"]},
+        {"task": "t2", "arm": "v0", "reward": 0.0, "path": ["inspect"]},
+        {"task": "t2", "arm": "v1", "reward": 1.0, "path": ["inspect", "test"]},  # the candidate ran t2
+    ]
+    with pytest.raises(ValueError, match="no run of baseline 'v0' reaches reward 1"):
+        gate(rows, "v0", "v1", n_resamples=200)
+
+
+def test_a_task_the_candidate_never_ran_does_not_refuse_the_gate():
+    rows = [
+        {"task": "t1", "arm": "v0", "reward": 1.0, "path": ["inspect", "test"]},
+        {"task": "t1", "arm": "v1", "reward": 1.0, "path": ["inspect", "test"]},
+        {"task": "t2", "arm": "v0", "reward": 0.0, "path": ["inspect"]},  # the baseline fails t2; the candidate did not run it
+        {"task": "t3", "arm": "v0", "reward": 1.0, "path": ["inspect", "test"]},
+        {"task": "t3", "arm": "v1", "reward": 1.0, "path": ["inspect", "test"]},
+    ]
+    res = gate(rows, "v0", "v1", n_resamples=200)
+    assert set(res["per_task"]) == {"t1", "t3"}

@@ -138,9 +138,12 @@ def gate(trials: Iterable[dict[str, Any]], baseline: str, candidate: str, *, mar
          optional: frozenset[str] = DEFAULT_OPTIONAL, control: str = CONTROL_ARM,
          always: frozenset[str] = frozenset()) -> dict[str, Any]:
     rows = list(trials)
+    # only tasks the candidate ran are judged: a task it never ran is skipped below, so a baseline that fails
+    # every run there must not refuse the whole gate
+    candidate_tasks = {t["task"] for t in rows if t["arm"] == candidate}
     # the candidate's own runs never count as evidence that a step is not fatal: they would excuse the step they skip
-    req = required([t for t in rows if t["arm"] != candidate], baseline, control=control, pass_at=pass_at,
-                   optional=optional, always=always)
+    req = required([t for t in rows if t["arm"] != candidate and t["task"] in candidate_tasks], baseline,
+                   control=control, pass_at=pass_at, optional=optional, always=always)
     tasks = sorted({t["task"] for t in rows
                     if t["arm"] == baseline} & {t["task"] for t in rows if t["arm"] == candidate})
     if not tasks:
