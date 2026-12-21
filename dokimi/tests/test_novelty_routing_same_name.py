@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Same-name competitors: a copy of the skill in another file is a competitor, the same file is not."""
+"""File identity and visible-card rules for same-name competitors."""
 
 from __future__ import annotations
 
@@ -34,10 +34,18 @@ def _skill(tmp_path, name, description, body="# B\n\n## A section here\n"):
 
 def test_a_same_name_copy_in_another_file_is_a_competitor_and_the_same_file_is_not():
     gold = Candidate(name="linux-perf", description="profile a binary", path="/a/linux-perf/SKILL.md")
-    copy = Candidate(name="linux-perf", description="profile a binary", path="/b/linux-perf/SKILL.md")
+    copy = Candidate(name="linux-perf", description="inspect Linux process and kernel performance",
+                     path="/b/linux-perf/SKILL.md")
     check_field(gold, [TBB, copy])
     with pytest.raises(RoutingInputError, match="against itself"):
         check_field(gold, [TBB, gold])
+
+
+def test_a_competitor_with_the_same_visible_card_is_refused():
+    gold = Candidate("linux-perf", "profile a binary", path="/a/linux-perf/SKILL.md")
+    copy = Candidate("linux-perf", "profile a binary", path="/b/linux-perf/SKILL.md")
+    with pytest.raises(RoutingInputError, match="identical routing card"):
+        check_field(gold, [TBB, copy])
 
 
 def _copy_of(root, description):

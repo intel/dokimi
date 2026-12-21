@@ -51,15 +51,12 @@ def _identity(candidate: Candidate) -> tuple[int, int] | tuple[str, str]:
 def check_field(gold: Candidate, competitors: list[Candidate]) -> None:
     """Refuse a competitor field in which selection is not a measurement.
 
-    A competitor is one file: a copy of the skill under test under another path is a competitor
-    of its own, and only the same file twice (or the same file as the gold card) is refused.
+    A skill at another path can compete when its visible card differs from the gold card.
+    Distinct files with identical cards give the selector no way to identify the gold one.
 
     Raises:
-        RoutingInputError: No competitors (that measures whether the model uses a tool at
-            all); the artifact's own file among its competitors (the tie break puts the gold
-            card last, so it scores 0 against itself); a competitor file given twice (counted
-            twice in "vs N competitors", and splitting the lexical tie-break between two copies
-            of one card, so the rates describe a different field).
+        RoutingInputError: No competitors, the gold file or an identical card among the
+            competitors, or a competitor file given twice.
     """
     if not competitors:
         raise RoutingInputError(
@@ -79,3 +76,9 @@ def check_field(gold: Candidate, competitors: list[Candidate]) -> None:
     if repeated:
         raise RoutingInputError(f"--competitors names {', '.join(f'`{n}`' for n in repeated)} "
                                 "more than once; pass each competitor once")
+
+    if any(candidate.card == gold.card for candidate in competitors):
+        raise RoutingInputError(
+            f"`{gold.name}` has an identical routing card in --competitors; the selector only sees "
+            "the name and description. Drop that competitor or give it a distinct description."
+        )
