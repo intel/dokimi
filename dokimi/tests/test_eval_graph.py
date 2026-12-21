@@ -18,7 +18,7 @@ from dokimi.artifacts import load_artifact
 from dokimi.cli import build_parser, main
 from dokimi.eval_coverage import Mapping, coverage_report, load_graph
 from dokimi.novelty.client import LLMClient
-from dokimi.novelty.needs import PROMPT_VERSION
+from dokimi.novelty.needs import PROMPT_VERSION, build_need_graph
 from tests.cli_refusal import refusal
 
 BODY_MARKER = "BODY-ONLY-SECRET-STEP"
@@ -584,7 +584,8 @@ def _replies(monkeypatch, *replies) -> list[str]:
 def test_a_goal_restatement_node_is_dropped_with_its_edges_and_counted(tmp_path, monkeypatch, capsys):
     goal = {"id": "n0", "text": "Goal: edit Excel workbooks safely", "type": "intent", "path_class": "core"}
     _stub(monkeypatch, {"nodes": [goal, *REPLY["nodes"]],
-                        "edges": [{"from": "n0", "to": "n1", "kind": "requires"}, *REPLY["edges"]]})
+                        "edges": [{"from": "n0", "to": "n1", "kind": "requires"},
+                                  {"from": "n1", "to": "n0", "kind": "requires"}, *REPLY["edges"]]})
     out = tmp_path / "g.json"
 
     result = _run(capsys, str(_skill(tmp_path)), "--out", str(out))
@@ -594,6 +595,23 @@ def test_a_goal_restatement_node_is_dropped_with_its_edges_and_counted(tmp_path,
     assert [n["text"] for n in data["nodes"]] == [n["text"] for n in REPLY["nodes"]]
     assert all("n0" not in (e["from"], e["to"]) for e in data["edges"])
     assert data["provenance"]["removed"] == {"goal_label": 1}
+
+
+def test_a_caller_that_names_no_draw_asks_for_draw_0(monkeypatch):
+    # Draw 0 keeps the response cache entries of the novelty command, which passes no draw.
+    draws: list[int] = []
+
+    def transport(self, prompt, system, *, accept=None, draw=None):
+        draws.append(draw)
+        return json.dumps(REPLY), None
+
+    monkeypatch.setattr(LLMClient, "_default_transport", transport)
+    client = LLMClient(model="m")
+
+    build_need_graph("xlsx", "Edit Excel workbooks safely", client=client)
+    client.json_object("a prompt")
+
+    assert draws == [0, 0]
 
 
 def test_a_malformed_reply_is_asked_once_more_and_the_second_reply_is_the_graph(tmp_path, monkeypatch, capsys):
