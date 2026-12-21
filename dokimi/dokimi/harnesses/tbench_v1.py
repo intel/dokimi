@@ -238,11 +238,15 @@ def _env(value: Any) -> dict[str, str]:
     return {str(k): "" if v is None else str(v) for k, v in items if k != "TEST_DIR"}
 
 
-def _float(value: Any, default: float) -> float:
-    try:
-        return float(value) if value is not None else default
-    except (TypeError, ValueError):
+def _float(value: Any, default: float) -> Any:
+    """*value* as a float when it is a number, *default* when it is unset, else *value* itself.
+
+    A boolean, string or list is returned as written, so ``load_task`` refuses it
+    (``tasks._check_numeric_settings``) instead of running with ``true`` as 1 second.
+    """
+    if value is None:
         return default
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else value
 
 
 def local_docker_problem(tb: dict[str, Any], *, oracle: bool) -> str | None:
