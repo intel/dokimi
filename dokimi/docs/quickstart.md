@@ -288,7 +288,7 @@ or an unpriced model stopped it short, and `eval personas discover` exits 3 when
 the budget or an unpriced call stops them and they keep a partial file, and 1 when they keep
 nothing (`content shorten`, and a stop that leaves no partial file: "nothing was written") or a permanent provider error
 stopped them or a model call failed and the run went on (`catalog novelty` exits 1 too, once it has written
-its rows, when any skill it took on is `partial`, `error` or not run).
+its rows, when any skill it took on is `partial`, `error` or not run, or is `ok` with a model call that failed: its row then holds `failed_calls`).
 A `--judge2` second judge that the budget or an unpriced call stops in its own stage makes `probe` and `analyze` exit 3, and one that a permanent provider error stops makes them exit 1,
 after the result is written with its `judge2.stopped` (the result is kept, not a partial file).
 `skill sensitivity` exits 1 once it has saved its result when a model call failed and the run went on, as `skill routing` does.

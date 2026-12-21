@@ -69,7 +69,7 @@ MORE = [
     _row("eval graph", _graph_argv, _novelty_base, target=1),
     _row("skill sensitivity", _sensitivity_argv, _pick_base, cells={**_generic_cells(), "S7": (1, Q_ROW1)}),
     _row("eval triggers generate", _triggers_argv, _rewrite_base),
-    _row("catalog novelty", _catalog_novelty_argv, _novelty_base),
+    _row("catalog novelty", _catalog_novelty_argv, _novelty_base, cells={**_generic_cells(), "S7": (1, Q_ROW1)}),
 ]
 #: These rows are named for the leaf they drive.
 LEAF_OF_MORE = {c.name: c.name for c in MORE}

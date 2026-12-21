@@ -383,6 +383,7 @@ def _review_one(item: _Item, *, args: argparse.Namespace, run_cap: "SpendCap", p
                 placebo_text: Optional[str], cache_dir: Optional[Path], out_dir: Path,
                 fingerprint: dict) -> Optional[dict]:
     """The row of one skill: analyse it under its own cap and save its novelty file, or say why it has none."""
+    from dokimi.commands.novelty_budget import analyze_failed_calls
     from dokimi.novelty.atoms import ExtractionError
     from dokimi.novelty.client import NestedSpendCap, SpendCapReached
     from dokimi.novelty.measure import SelfJudgeError
@@ -421,7 +422,7 @@ def _review_one(item: _Item, *, args: argparse.Namespace, run_cap: "SpendCap", p
         return row("error", reason="no_pairs", message="no probe was paired, so there is no share")
     if (failure := _save_novelty(result.artifact, novelty_json)) is not None:
         return row("error", reason="error", message=failure)
-    return row("ok", measured=measured, novelty_json=str(novelty_json))
+    return row("ok", measured=measured, novelty_json=str(novelty_json), failed_calls=analyze_failed_calls(result))
 
 
 def _emit_summary(summary: dict, args: argparse.Namespace) -> None:
@@ -488,11 +489,18 @@ def cmd_catalog_novelty(args: argparse.Namespace) -> None:
 
 def _exit_if_short(run: int, new_rows: list[dict], jsonl: Path) -> None:
     """Exit 1 once the rows and the summary are written when a skill this run took on was not measured
-    (partial, error or not run), as the novelty commands do when the budget or a failed call stops them."""
+    (partial, error or not run) or was measured with a model call that failed (its ``ok`` row has
+    ``failed_calls``), as the novelty commands do when the budget or a failed call stops them."""
     short = run - sum(row["status"] == "ok" for row in new_rows)
+    failed = sum(bool(row.get("failed_calls")) for row in new_rows)
+    said = []
     if short:
-        raise SystemExit(f"{short} of {run} skill(s) this run took on were not measured (partial, error or "
-                         f"not run); the rows are in {jsonl}, and --resume runs them again")
+        said.append(f"{short} of {run} skill(s) this run took on were not measured (partial, error or not run)")
+    if failed:
+        said.append(f"{failed} of {run} had a model call fail in their analysis (the row is ok, with its numbers "
+                    "and `failed_calls`)")
+    if said:
+        raise SystemExit(f"{'; '.join(said)}; the rows are in {jsonl}, and --resume runs them again")
 
 
 def _refuse_outputs_inside_a_skill(items: list[_Item], out_dir: Path, jsonl: Path) -> None:
@@ -638,6 +646,7 @@ def _sweep_rows(todo: list[_Item], *, args: argparse.Namespace, run_cap, kept: l
         sink.write(row)
         new_rows.append(row)
         detail = f" new {row['new_lenient']:.2f}" if row["status"] == "ok" else f" {row['reason']}"
+        detail += " (a model call failed)" if row.get("failed_calls") else ""
         print(f"[{len(kept) + len(new_rows)}/{total}] {row['key']}: {row['status']}{detail} "
               f"${row['usd']:.3f}", file=sys.stderr)
 
