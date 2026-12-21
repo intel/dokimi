@@ -41,7 +41,9 @@ labeled link may put its destination in angle brackets. A bare autolink such as
 `<https://example.com/quickstart.md>` does not satisfy the links check. The `when_not_to_use` check looks for the heading. Name an alternative in
 the section to help agents choose another tool.
 
-Fenced examples and HTML comments do not satisfy the structure checks. Links in code spans do
+Fenced examples and HTML comments do not satisfy the structure checks. A fenced example is read as CommonMark
+reads it, in a block quote or a list item too, and a fence line ends a paragraph, so an HTML comment opened in
+that paragraph does not run across the example. Links in code spans do
 not count as documentation links. Their text still counts toward the token budget.
 
 ## Output and exit code

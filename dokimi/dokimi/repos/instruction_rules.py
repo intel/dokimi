@@ -37,6 +37,7 @@ class Rule:
     globs: tuple[str, ...] = ()  # the files the rule matches, as manifest globs; none for a local-private rule
     skill_reference: bool = False  # the file belongs to the skill whose SKILL.md is above it; its directory is that skill's
     excluded_names: tuple[str, ...] = ()  # base names the globs match but the rule does not: a glob cannot exclude one
+    paths_from_root: bool = False  # the harness reads a relative path in the file from the root, not from the file's directory
 
 
 @dataclass
@@ -155,10 +156,10 @@ RULES: tuple[Rule, ...] = (
          globs=(".codex/skills/**/?*.md", ".agents/skills/**/?*.md"), skill_reference=True,
          excluded_names=_SKILL_EXCLUDED),
     Rule(_named(".github/copilot-instructions.md"), ("github-copilot",), "root", "always",
-         globs=(".github/copilot-instructions.md",)),
+         globs=(".github/copilot-instructions.md",), paths_from_root=True),
     Rule(_under(".github/instructions/", r"\.instructions\.md$"), ("github-copilot",), "path-specific",
          "path-scoped", notes=("the paths it applies to are in its applyTo frontmatter",),
-         globs=(".github/instructions/**/*.instructions.md",)),
+         globs=(".github/instructions/**/*.instructions.md",), paths_from_root=True),
     Rule(_under(".github/agents/", r"\.agent\.md$"), ("github-copilot",), "capability", "manual",
          directory=_parent, globs=(".github/agents/**/*.agent.md",)),
     Rule(_under(".cursor/rules/", r"\.mdc$"), ("cursor",), "unknown", "unknown",
@@ -190,6 +191,12 @@ RULES: tuple[Rule, ...] = (
          mode=_roo_mode, legacy=True, globs=(".roorules-?*",)),
     Rule(_named(".roomodes"), ("roo-code",), "mode-specific", "mode-scoped", globs=(".roomodes",)),
 )
+
+
+def paths_from_root(path: str) -> bool:
+    """Whether a relative path in the instruction file ``path`` is read from the root only: a rule of :data:`RULES` that
+    matches it says so (the Copilot instructions, which apply to the whole repository from ``.github/``)."""
+    return any(rule.paths_from_root and rule.match(path) for rule in RULES)
 
 
 def instruction_globs() -> tuple[str, ...]:
