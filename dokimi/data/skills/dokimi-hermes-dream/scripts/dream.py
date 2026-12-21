@@ -122,17 +122,37 @@ def manifest(root):
     return doc
 
 
-def cli(*args):
+def cli(*args, source_paths=None):
     src = os.getenv("DOKIMI_CLI")
     executable = [sys.executable, src] if src else ["dokimi"]
     run = subprocess.run(
         [*executable, "memory", *args, "--json"], stdout=subprocess.PIPE
     )
+    report = json.loads(run.stdout) if run.returncode == 0 else None
+    if source_paths is not None and run.returncode == 1 and run.stdout:
+        # A saved proposal requiring review exits 1 and still carries its operations.
+        try:
+            report = json.loads(run.stdout)
+        except ValueError:
+            pass
+    mapped = False
+    if source_paths is not None and report is not None:
+        data = report.get("data", {})
+        if isinstance(data, dict) and "operations" in data:
+            host_by_topic = {topic: name for name, topic in source_paths.items()}
+            data["source_operations"] = [
+                {**operation, "source_path": host_by_topic.get(operation["path"])}
+                for operation in data["operations"]
+            ]
+            mapped = True
     if run.returncode:
-        # Preserve native diagnostics and paid-call accounting on errors.
-        sys.stdout.buffer.write(run.stdout)
+        # Preserve the native report and paid-call accounting on errors.
+        if mapped:
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+        else:
+            sys.stdout.buffer.write(run.stdout)
         raise SystemExit(run.returncode)
-    return json.loads(run.stdout)
+    return report
 
 
 def check(args):
@@ -221,6 +241,7 @@ def check(args):
             "--model",
             args.model,
             *flags,
+            source_paths=new["paths"] if args.command == "propose" else None,
         )
 
 

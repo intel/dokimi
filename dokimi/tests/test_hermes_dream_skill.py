@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import runpy
+import subprocess
 import sys
 from pathlib import Path
 
@@ -26,7 +27,7 @@ def helper(tmp_path, monkeypatch, capsys):
     script = installed / "scripts" / "dream.py"
     entry = runpy.run_path(str(script))["main"]
 
-    def invoke_cli(*args):
+    def invoke_cli(*args, source_paths=None):
         monkeypatch.setattr(sys, "argv", ["dokimi", "memory", *map(str, args), "--json"])
         output = StringIO()
         try:
@@ -194,3 +195,39 @@ def test_freeze_names_a_non_utf8_note(helper, tmp_path):
     message = helper("freeze", "hermes-wiki", source, snap, error_code=2)
     assert str(source / "wiki" / "rules.md") in message and "not UTF-8" in message
     assert not snap.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Hermes helper uses POSIX file descriptors")
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_propose_reports_host_paths_for_dokimi_operations(helper, tmp_path, monkeypatch, exit_code):
+    host = tmp_path / "wiki-store"
+    (host / "wiki").mkdir(parents=True)
+    (host / "wiki" / "guide.md").write_text("Use the blue route.")
+    snap = tmp_path / "snapshot"
+    helper("freeze", "hermes-wiki", host, snap)
+    paths = json.loads((snap / "manifest.json").read_text())["paths"]
+    draft = {"data": {"operations": [
+        {"op": "write", "path": paths["wiki/guide.md"], "reason": "update"},
+        {"op": "write", "path": "MEMORY.md", "reason": "synthetic index"},
+        {"op": "write", "path": "new-topic.md", "reason": "new topic"},
+    ]}}
+    fake_cli = tmp_path / "fake_cli.py"
+    fake_cli.write_text(
+        f"import sys\nassert sys.argv[1:3] == ['memory', 'dream']\n"
+        f"print({json.dumps(draft)!r})\nraise SystemExit({exit_code})\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("DOKIMI_CLI", str(fake_cli))
+    run = subprocess.run(
+        [sys.executable, str(BUNDLE / "scripts" / "dream.py"), "propose", str(snap), str(snap),
+         "--model", "amazon-bedrock/claude-haiku-5-5", "--max-usd", "0.01",
+         "--out", str(tmp_path / "plan.json")],
+        capture_output=True, text=True, check=False,
+    )
+    assert run.returncode == exit_code, run.stderr
+    data = json.loads(run.stdout)["data"]
+    assert data["operations"] == draft["data"]["operations"]
+    assert data["source_operations"] == [
+        {**operation, "source_path": source_path}
+        for operation, source_path in zip(data["operations"], ["wiki/guide.md", None, None], strict=True)
+    ]

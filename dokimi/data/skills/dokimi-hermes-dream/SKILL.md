@@ -43,11 +43,10 @@ For a check with no new evidence, omit `--note-file`. With identical snapshots,
 `--if-changed` then returns zero calls and creates no plan. This on-demand
 workflow leaves the provider's background schedule independent.
 
-**Review in host paths.** In `current/manifest.json`, `paths` maps each original
-host path to a generated topic. Invert that map to resolve each proposed topic
-back to its host page. Generated MEMORY.md is synthetic. The provider's own
-index.md has a separate mapped topic. A newly invented topic has no destination
-until reviewed. Report the cost, verdict and changed host paths. For a requested
+**Review in host paths.** Read `data.source_operations` in the propose output.
+Each operation includes its `source_path` when the topic maps to a host page.
+A null source path means the generated MEMORY.md or a new topic without a
+known destination. Review those operations before choosing where they belong. Report the cost, verdict and changed host paths. For a requested
 live edit, compare each current host file to its frozen original first. On drift,
 recapture and re-evaluate. Apply reviewed edits through the active Hermes memory
 tool, keeping USER and MEMORY entries distinct. A proposal by itself changes no
