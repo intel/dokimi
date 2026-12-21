@@ -44,7 +44,7 @@ from dokimi.memory.dream import meets_index_growth
 from dokimi.metrics.usage import UsageRecord
 from dokimi.records import records
 from dokimi.report.visibility_report import qualify_usage
-from dokimi.repos import ledger
+from dokimi.repos import ledger, static_findings
 from dokimi.repos.grading import gate_ok
 from dokimi.scorecard import build as scorecard
 from dokimi.scorecard.visibility import _authority, meets_choice_threshold
@@ -374,6 +374,11 @@ def _ledger_alpha(value: float, threshold: float | None) -> Outcome:
     return of_flag(verdict in (ledger.KEEP, ledger.REVIEW))
 
 
+def _static_confirmed(value: float, threshold: float | None) -> Outcome:
+    assert threshold is not None
+    return of_flag(static_findings.group_state(5, 0, value, threshold) == "confirmed")
+
+
 def _significant(value: float, threshold: float | None) -> Outcome:
     result = describe_deltas([0.3] * 8 + [value], confidence=0.95, seed=0)["significant"]
     return "not measured" if result is None else of_flag(bool(result))
@@ -560,6 +565,8 @@ def _entries() -> list[Entry]:
                      | {"threshold:nan": _scores_dropped(arms_reps.rep_scores, NAN)}),
         Entry("ledger.alpha", "dokimi.repos.ledger._verdict (p_holm below alpha)", "ceiling",
               _ledger_alpha, 0.001, 0.5, 0.05),
+        Entry("static_findings.confirmed", "dokimi.repos.static_findings.group_state (p_holm below alpha)", "ceiling",
+              _static_confirmed, 0.001, 0.5, 0.05),
         Entry("stats.significant", "dokimi.eval.stats.describe_deltas (significant at ALPHA)", "floor",
               _significant, 0.3, -100.0, None),
         Entry("benchflow.reward", "dokimi.harnesses.benchflow.parse_result (reward of 1.0)", "floor",

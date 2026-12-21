@@ -32,6 +32,8 @@ from pathlib import Path
 import pytest
 
 from dokimi import cli, llm
+from tests import cli_fault_fixtures
+from tests.cli_reach import reached  # noqa: F401 - the contract's tests call faults.reached
 from tests.cli_refusal import refusal
 
 # ---- Names kept by hand -------------------------------------------------------------------------
@@ -47,6 +49,7 @@ FILLERS: dict[tuple[str, str], list[str]] = {
     ("scan choice", "--mode"): ["web"],
     ("scorecard build", "product"): ["Fixture"],
     ("scorecard build", "--profile"): ["wheel"],
+    ("skill capture-help", "command"): ["--", sys.executable, "--help"],
     ("skill propose", "--skillopt-python"): ["python"],
     ("recheck", "id"): ["F-0123456789AB"],
     ("recheck", "--dry-run"): [],
@@ -91,6 +94,7 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("arms run", "--arm"),
     ("memory budget", "--memory-root"),
     ("memory usage", "--memory-root"),
+    ("memory event", "--memory-root"),
     ("memory dream", "--memory-root"),
     ("report eval", "--name"),
     ("runs export", "run"),
@@ -148,6 +152,7 @@ ROLES: dict[tuple[str, str], str] = {
     ("memory ground", "--repo"): "dir-reader",
     ("memory apply", "--repo"): "dir-reader",
     ("memory dream", "--repo"): "dir-reader",
+    ("skill drift", "--skill"): "dir-reader",
     ("tasks regrade", "--task"): "dir-reader",
     ("content novelty analyze", "--artifact"): "file-reader",
     ("content novelty atoms", "--artifact"): "file-reader",
@@ -155,6 +160,7 @@ ROLES: dict[tuple[str, str], str] = {
     ("content shorten", "--artifact"): "file-reader",
     ("catalog check", "--jsonl"): "file-writer",
     ("eval coverage", "--graph"): "file-reader",
+    ("eval draft-evals", "--graph"): "file-reader",
     ("content novelty ground", "--header"): "file-reader",
     ("visibility generate", "repo"): "dir-reader",
 }
@@ -170,6 +176,7 @@ _DREAM_PLAN = (Path(__file__).parent / "fixtures/artifacts/memory_dream.v1.json"
 _SCOPED_PLAN = json.dumps({**json.loads(_DREAM_PLAN), "brief": {**json.loads(_DREAM_PLAN)["brief"], "mode": "scoped"}})
 
 GOOD_CONTENT: dict[tuple[str, str], str | bytes] = {
+    ("memory event", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
     ("memory apply", "plan"): _DREAM_PLAN,
     ("memory budget", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
     ("memory rollback", "plan"): _DREAM_PLAN,
@@ -269,6 +276,7 @@ _VISIBILITY_REQUESTS = "\n".join(
 # Appended after the table above, so that no line of it moves (#1976). A key given again here replaces the one above:
 # the `{}`-free file of `memory diff --protect` and `report generate --questions` differs from an empty list.
 GOOD_CONTENT.update({
+    ("skill drift", "spec"): _artifact("skill_drift_spec.v1.json").replace('"install-1.txt"', '"skill/install-1.txt"'),
     ("arms matrix-run", "--questions"): _QUESTIONS,
     ("arms matrix-run", "--matrix-cells"): _CELLS,
     ("arms run", "--questions"): _QUESTIONS,
@@ -312,6 +320,8 @@ GOOD_CONTENT.update({
     ("eval native-import", "log"):
         '{"eval":{"model":"m"},"samples":[{"id":1,"input":"q","output":{"completion":"a"},"scores":{"match":{"value":"C"}}}]}',
     ("eval coverage", "--graph"): _artifact("need_graph.v1.json"),
+    ("eval draft-evals", "--map"): _artifact("coverage_map.v1.json"),
+    ("eval draft-evals", "--graph"): _artifact("need_graph.v1.json"),
     ("eval tasks propose", "--graph"): _artifact("need_graph.v1.json"),
     ("eval leak", "--split"): '{"dev":["demo-Q001"],"val":["q_001"],"test":["q_002"]}',
     ("eval leak", "--proposer"): '["demo-Q001"]',
@@ -355,11 +365,16 @@ GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
 
 _SKILL = {"s/SKILL.md": "---\nname: s\ndescription: d\n---\nBody\n"}
 GOOD_TREE.update({
+    ("eval draft-evals", "evals"): {"evals.json": '{"skill_name":"x","evals":[{"id":"e1","prompt":"p","expectations":["e"]}]}'},
     ("catalog routing", "catalog"): _SKILL,
     ("eval leak", "skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("catalog check", "--root"): _SKILL,
     ("catalog novelty", "root"): _SKILL,
     ("skill propose", "skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
+    ("skill drift", "--skill"): {
+        "SKILL.md": "Use the example/server image.\n",
+        "install-1.txt": "Pull example/server.\n",
+    },
     ("skill routing", "artifact"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("skill sensitivity", "artifact"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("repo security", "batch"): {"c/result.json": '{"task":"t","arm":"guidance:none","model":"m"}'},
@@ -417,7 +432,6 @@ WHEN_TESTING: dict[tuple[str, str], dict[str, list[str] | None]] = {
     ("visibility generate", "--query-families"): {"--documents": None},
     ("visibility generate", "--out"): {"--documents": None},
 }
-
 # Commands that open their source `.` as a git repository: the working directory is one, holding the eval tree of
 # `_RUNNABLE_MANIFEST` (#1961).
 GIT_ROOT = {"eval check", "repo run"}
@@ -433,10 +447,13 @@ GIT_DIRS: set[tuple[str, str]] = {
     ("visibility generate", "repo"),
 }
 
+# The entries added for #2021 live in tests/cli_fault_fixtures.py, so that this file stays under its length cap.
+cli_fault_fixtures.extend(GOOD_CONTENT, GOOD_TREE, WHEN_TESTING, IN_TREE, FILLERS)
+
 # Any row added, deleted or swapped changes this count or digest (#1294), so review sees it; a row is added only for a
 # case that a better good value made the contract reach (#1976), never to excuse a new failure.
-ALLOWLIST_ROWS = 62
-ALLOWLIST_DIGEST = "170f27d6d17c"
+ALLOWLIST_ROWS = 38
+ALLOWLIST_DIGEST = "af9ecbcbc9bd"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {
@@ -685,12 +702,29 @@ def _snapshot(*roots: Path) -> set[str]:
     return seen
 
 
+def _file_name(param: Param) -> str:
+    """The name of the good file of a reader, which every bad file of a file reader keeps in the directory `bad` (#2057).
+
+    A command that writes a report beside its input names it after the input (`answers_crossjudge.json`), so a bad file
+    that had another name would answer differently without the command having read it.
+    """
+    return re.sub(r"\W+", "_", param.name).strip("_") + SUFFIXES.get((param.command, param.name), "")
+
+
+def _bad_path(param: Param, root: Path) -> Path:
+    """Where the bad value of ``param`` is made: the good file's name in `bad` for a file reader, `bad` otherwise."""
+    if param.role == "file-reader":
+        (root / "bad").mkdir(exist_ok=True)
+        return root / "bad" / _file_name(param)
+    return root / ("bad" + SUFFIXES.get((param.command, param.name), ""))
+
+
 def _good_value(param: Param, root: Path) -> str:
     """A value that reads (or writes) fine: a ``{}`` JSON file, an empty directory, a fresh output path."""
     stem = re.sub(r"\W+", "_", param.name).strip("_")
     kind, role = param.role.split("-")
     if role == "reader":
-        target = root / "good" / (stem + SUFFIXES.get((param.command, param.name), ""))
+        target = root / "good" / _file_name(param)
         if kind == "dir":
             target.mkdir(parents=True, exist_ok=True)
             for name, text in GOOD_TREE.get((param.command, param.name), {}).items():
@@ -745,7 +779,7 @@ def _outside(fault: str, param: Param, root: Path, outside: Path) -> str:
     else:
         _write_good_content(target, param)
     if fault == "link-out-of-root":
-        link = root / ("bad" + SUFFIXES.get((param.command, param.name), ""))
+        link = _bad_path(param, root)
         link.symlink_to(target)
         return _typed(param, str(link), root)
     return os.path.join("..", outside.name, target.name) if fault == "dotdot" else str(target)
@@ -754,7 +788,7 @@ def _outside(fault: str, param: Param, root: Path, outside: Path) -> str:
 def _bad_value(case: Case, root: Path, outside: Path) -> str:
     """Build the bad path under ``root`` (the working directory) or ``outside`` it, and return it as typed."""
     fault, kind = case.fault, case.param.role.split("-")[0]
-    bad = root / ("bad" + SUFFIXES.get((case.param.command, case.param.name), ""))
+    bad = _bad_path(case.param, root)
     if fault in {"link-out-of-root", "dotdot", "absolute"}:
         return _outside(fault, case.param, root, outside)
     if fault == "directory":
@@ -885,30 +919,6 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
                 except OSError:
                     pass
         shutil.rmtree(base, ignore_errors=True)
-
-
-def _normal(text: str) -> str:
-    """``text`` with the temporary directory of a run (``/tmp/...`` or ``C:\\...``) replaced by ``<tmp>``."""
-    return re.sub(r"(?:[A-Za-z]:)?[\\/][^\s:'\"]*dokimi-faults-[^/\\\s]*", "<tmp>", text)
-
-
-def _answer(result: Result) -> tuple[int, str, str]:
-    """A result as the command answered it: the value it was given and the temporary directory replaced."""
-    def clean(text: str) -> str:
-        if result.path:  # the whole path, not a piece of a longer name or path
-            text = re.sub(rf"(?<![\w./-]){re.escape(result.path)}(?![\w-])", "<path>", text)
-        return _normal(text)
-
-    return result.code, clean(result.out), clean(result.err)
-
-
-def reached(case_result: Result, good: Result) -> bool:
-    """A case counts only when the command answered it differently from the good value, its path aside (#1961).
-
-    A command that refuses the good value by its name, with a message naming the path, answers every bad
-    file differently by that path alone; such a case never read the file.
-    """
-    return _answer(case_result) != _answer(good)
 
 
 def fault_of(case: Case, result: Result) -> str:

@@ -292,17 +292,16 @@ def test_command_explorer_timeout_returns_error_result(tmp_path):
 
 def test_command_explorer_timeout_preserves_partial_telemetry(tmp_path):
     from dokimi.explore import CommandExplorer
+    from dokimi.process import FakeRunner, reply
 
-    writer = tmp_path / "slow.py"
-    writer.write_text(
-        "import os, time\n"
-        "open(os.environ['DOKIMI_OPERATIONS_FILE'], 'a')."
-        "write('{\"type\": \"read\", \"name\": \"pre-timeout\"}\\n')\n"
-        "time.sleep(5)\n",
-        encoding="utf-8",
-    )
+    def write_then_time_out(call):
+        Path(call.env["DOKIMI_OPERATIONS_FILE"]).write_text(
+            '{"type": "read", "name": "pre-timeout"}\n', encoding="utf-8",
+        )
+        return reply(timed_out=True)
+
     result = CommandExplorer(
-        f"python {writer.as_posix()}", timeout_sec=0.5, output_root=tmp_path / "o"
+        "explorer", output_root=tmp_path / "o", runner=FakeRunner(write_then_time_out),
     ).explore("q", repo_root=tmp_path)
     assert result.returncode == 124
     # Telemetry written before the hang is preserved, not discarded.

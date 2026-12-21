@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import random
 import re
+from collections.abc import Callable
 from functools import partial
 
 import pytest
@@ -19,6 +20,7 @@ from dokimi.eval.reference_checks import _BOLD_LETTERS, _MATH_LETTERS, _fenced_b
 from dokimi.novelty.symbols import _blank_skipped, _string_end, header_names
 from dokimi.repos.answers import _has_header_tail
 from dokimi.repos.l0.core import _TRAILING_COMMENT, logical_lines
+from dokimi.repos.l0.identifier_claims import _is_wildcard_name, _wildcard_match
 from dokimi.repos.l0.identifiers import is_identifier
 from tests.growth_timing import GROWTH_LIMIT, growth
 
@@ -499,6 +501,10 @@ def test_chosen_letters_unwrapping_is_linear_when_the_wrapper_closes() -> None:
 _OLD_IDENT = re.compile(
     r"^[A-Za-z_]\w*(::\w+)+$|^[A-Z][A-Z0-9_]{3,}$|^[a-z][a-z0-9]*_[a-z0-9_]+$|^_+[a-z][a-z0-9_]*$|^[A-Z]\w*[a-z]\w*[A-Z]\w*$"
 )  # the shapes of identifiers.py as one regex; the snake branches take digits and leading underscores (#1738)
+_REF_IDENT = re.compile(
+    _OLD_IDENT.pattern + r"|^_*[A-Z][A-Z0-9_]{3,}$|^_+[A-Z]\w*[a-z]\w*$" + r"|^[A-Z]{2,}[A-Z][a-z]{2,}[A-Za-z0-9]*$"
+)  # and SCREAMING_CASE or a capital-first word with a lowercase letter after leading underscores (#1747), and an
+# acronym with one word after it (#2075); superlinear on long spans, so used on the short ones of the table only
 
 _IDENT_TABLE = [
     ("", False),
@@ -570,20 +576,66 @@ _IDENT_TABLE = [
     ("AbC٣", True),
     ("Ab C", False),
     ("Ab.C", False),
+    # #1747: SCREAMING_CASE, or a capital-first word with a lowercase letter, after leading underscores
+    ("_FFT_PRIVATE", True),
+    ("__MKL_X__", True),
+    ("_NPY_INT32", True),
+    ("_Fft", True),
+    ("__Fft2D", True),
+    ("_Ab", True),
+    ("_Ab\n", True),
+    ("_ABCD", True),
+    ("_A", False),
+    ("_ABC", False),
+    ("_AB1", False),
+    ("_Ab!", False),
+    ("_Ab C", False),
+    ("_ÀbC", False),
+    ("_Aé", False),
+    # #2075: an acronym of two or more capitals, then a capital that starts a word of two or more lowercase letters
+    ("MKLMemory", True),
+    ("HTTPServer", True),
+    ("XMLParser", True),
+    ("IOBase", True),
+    ("GPUDirect", True),
+    ("IOError", True),
+    ("ABCde", True),
+    ("ABCde1x", True),
+    ("ABCde\n", True),
+    ("MKLRandomState", True),
+    ("_MKLMemory", True),
+    ("CPUs", False),
+    ("URLs", False),
+    ("APIs", False),
+    ("TODOs", False),
+    ("PRs", False),
+    ("DLLs", False),
+    ("JSONs", False),
+    ("ABCd", False),
+    ("ABcd", False),
+    ("ABCde_f", False),
+    ("ABCdeé", False),
+    ("ABCde!", False),
+    ("ÀBCde", False),
 ]
 
 
 @pytest.mark.parametrize(("span", "ident"), _IDENT_TABLE)
 def test_identifier_table_matches_old_regex(span: str, ident: bool) -> None:
-    assert bool(_OLD_IDENT.match(span)) is ident
+    assert bool(_REF_IDENT.match(span)) is ident
     assert is_identifier(span) is ident
 
 
 def test_identifier_random_spans_match_old_regex() -> None:
     pieces = ["A", "a", "B", "b", "Z", "z", "_", "1", "é", "É", "٣", "::", ":", "!", "\n", " ", "AB", "ab"]
     spans = _random_texts(pieces, 999, longest=10) + _random_texts(["A", "a", "b", "C", "é", "É", "_", "1"], 9990, longest=8)
-    matched = [bool(_OLD_IDENT.match(s)) for s in spans]
+    spans += ["_" + s for s in _random_texts(["_", "A", "B", "a", "1", "é", "!"], 1747, longest=7)]
+    acronyms = ["AB" + s for s in _random_texts(["C", "Cab", "ab", "a", "b", "1", "_", "é", "!"], 2075, longest=7)]
+    spans += acronyms
+    matched = [bool(_REF_IDENT.match(s)) for s in spans]
     assert sum(matched) > CASES // 10
+    assert sum(1 for s in acronyms if _REF_IDENT.match(s) and not _OLD_IDENT.match(s)) > CASES // 50
+    assert sum(1 for s in spans if _REF_IDENT.match(s) and not _OLD_IDENT.match(s)) > CASES // 50
     assert sum(1 for s in spans if _OLD_IDENT.match(s) and not re.match(r"^[A-Z]\w*[a-z]\w*[A-Z]\w*$", s)) > CASES // 50
     assert sum(1 for s in spans if re.match(r"^[A-Z]\w*[a-z]\w*[A-Z]\w*$", s)) > CASES // 50
     assert [s for s, m in zip(spans, matched, strict=True) if is_identifier(s) != m] == []
@@ -600,8 +652,13 @@ def test_identifier_random_spans_match_old_regex() -> None:
     lambda k: "a1_" * k + "!",
     lambda k: "_" * k + "!",
     lambda k: "a" + "1" * k + "_" + "9" * k + "!",
+    lambda k: "_" * k + "A!",
+    lambda k: "_" * k + "A" + "a" * k + "!",
+    lambda k: "ABC" + "a" * k + "!",  # the issue's regex took 0.64 s at k = 8000 on Python 3.13 (#2075)
+    lambda k: "ABC" + "aa" + "aB1" * k + "!",
 ], ids=["camel", "lower-run", "alternating", "capitals", "scope", "snake-repeat", "snake",
-        "snake-digits-repeat", "leading-underscores", "snake-digits"])
+        "snake-digits-repeat", "leading-underscores", "snake-digits", "underscores-capital",
+        "underscores-word", "acronym-word", "acronym-word-rest"])
 def test_identifier_check_is_linear(shape) -> None:  # type: ignore[no-untyped-def]
     ratio, ident = growth(lambda k: partial(is_identifier, shape(k)), 375)
     assert ident is False
@@ -612,8 +669,84 @@ def test_identifier_check_is_linear(shape) -> None:  # type: ignore[no-untyped-d
     lambda k: "A" + "a" * k + "A" * k,  # the same without the `!`: a name, and it stays one
     lambda k: "A" + "a" * k + "A" * k + "\n",
     lambda k: "A" * k + "a" * k + "A",
-], ids=["camel", "camel-line-end", "capitals-first"])
+    lambda k: "_" * k + "A" + "a" * k,
+    lambda k: "ABC" + "a" * k,
+], ids=["camel", "camel-line-end", "capitals-first", "underscores-word", "acronym-word"])
 def test_identifier_check_is_linear_when_the_span_is_a_name(shape) -> None:  # type: ignore[no-untyped-def]
     ratio, ident = growth(lambda k: partial(is_identifier, shape(k)), 375)
     assert ident is True
+    assert ratio < GROWTH_LIMIT
+
+
+# --- repos/l0/identifier_claims.py: a name with `*` wildcards (#2092) -----------------------------
+
+
+def _ref_wildcard(pattern: str, word: str) -> bool:
+    """The backtracking regex the scan does not use: each `*` is one or more characters."""
+    return re.fullmatch(".+".join(re.escape(p) for p in pattern.split("*")), word, re.S) is not None
+
+
+_WILDCARD_TABLE = [
+    ("time_*", "time_fft", True),
+    ("time_*", "time_", False),
+    ("time_*", "xtime_fft", False),
+    ("*_impl", "fft_impl", True),
+    ("*_impl", "_impl", False),
+    ("a*b*c", "axbyc", True),
+    ("a*b*c", "abyc", False),
+    ("a*b*c", "axbc", False),
+    ("a*b*c", "abbbc", True),
+    ("ab*ba", "aba", False),
+    ("ab*ba", "abxba", True),
+    ("a*a*a", "aaaaa", True),
+    ("a*a*a", "aaaa", False),
+    ("x*y", "xyxyxy", True),
+]
+
+
+@pytest.mark.parametrize(("pattern", "word", "expected"), _WILDCARD_TABLE)
+def test_wildcard_match_table_matches_the_regex(pattern: str, word: str, expected: bool) -> None:
+    assert _ref_wildcard(pattern, word) is expected
+    assert _wildcard_match(pattern.split("*"), word) is expected
+
+
+def test_wildcard_match_random_words_match_the_regex() -> None:
+    patterns = [p for p in _random_texts(["a", "b", "*", "ab"], 2092, longest=6) if p.count("*")]
+    words = _random_texts(["a", "b", "ab"], 2093, longest=8)
+    pairs = list(zip(patterns, words, strict=False))
+    assert sum(_ref_wildcard(p, w) for p, w in pairs) > len(pairs) // 50
+    assert [(p, w) for p, w in pairs if _wildcard_match(p.split("*"), w) != _ref_wildcard(p, w)] == []
+
+
+@pytest.mark.parametrize(("span", "named"), [
+    ("time_*", True), ("test_*", True), ("NPY_*", True), ("*_impl", True), ("*_x", True), ("PyArray_*", True),
+    ("bench_fft*", True), ("*_like", True), ("*fft_*", True),
+    ("*app_name", False), ("*log_dir", False), ("*ptr", False), ("*FftPlan", False),  # a C pointer, not a pattern
+    ("*", False), ("**", False), ("time_**", False), ("time_**x", False), ("* x", False), ("a*", False),
+    ("time_* x", False), ("std::*", False), ("time_fft", False), ("", False),
+    ("get_*_name", True), ("batch_size*num_gpus", False), ("MAX_SIZE*2", False), ("get*Name", False),  # a product
+    ("ns*::Foo", True), ("a*b_c", False),
+])
+def test_a_wildcard_name_is_an_identifier_shape_with_a_word_character_beside_each_star(span: str, named: bool) -> None:
+    assert _is_wildcard_name(span) is named
+
+
+def test_wildcard_name_check_is_linear() -> None:
+    ratio, named = growth(lambda k: partial(_is_wildcard_name, "a_*" * k + "!"), 250)
+    assert named is False
+    assert ratio < GROWTH_LIMIT
+
+
+@pytest.mark.parametrize(("shape", "expected"), [
+    (lambda k: ("a*" * k + "b*c", "a" * (3 * k) + "c"), False),  # a regex backtracks over each `.+` here
+    (lambda k: ("a*" * k + "b", "a" * (2 * k) + "b"), True),
+    (lambda k: ("a*a*a*a*b", "a" * k + "b"), True),
+    (lambda k: ("a*ab*b", "a" * k + "b"), False),
+], ids=["many-stars-no-match", "many-stars", "long-word", "long-word-no-match"])
+def test_wildcard_match_is_linear(shape: Callable[[int], tuple[str, str]], expected: bool) -> None:
+    def call(k: int) -> partial[bool]:
+        pattern, word = shape(k)
+        return partial(_wildcard_match, pattern.split("*"), word)
+    ratio, matched = growth(call, 250)
+    assert matched is expected
     assert ratio < GROWTH_LIMIT

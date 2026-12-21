@@ -26,6 +26,7 @@ from dokimi.repos.replay import History, authoring_prompt
 from dokimi.repos.replay.authoring import family, is_test_file, is_test_path
 from dokimi.repos.workspace import Task
 from repo_eval_fixture import FakeRunner, cli_parser, git, write
+from tests.cli_refusal import refusal
 
 TEST_CMD = "python3 -m pytest -q -p no:cacheprovider --junitxml={out} {tests}"
 MANIFEST = {
@@ -451,23 +452,24 @@ def test_an_out_directory_that_cannot_be_listed_exits_1_naming_it_and_authors_no
     assert exc.value.code == 1 and err.startswith("✗ ") and f"cannot list {out}: Permission denied" in err
 
 
-@pytest.mark.parametrize(("raw", "message"), [
-    (None, "cannot read the pull request file"),
-    ("", "cannot read the pull request file"),
-    ("[]", "holds no pull request: no object with `number` and `mergeCommit`"),
-    ('{"data": {"x": 1}}', "holds no pull request"),
-    ('[{"number": null, "mergeCommit": null}]', "a pull request's number must be an integer, not None"),
+@pytest.mark.parametrize(("raw", "message", "code"), [
+    (None, "cannot read the pull request file", 2),
+    ("", "cannot read the pull request file", 2),
+    ("[]", "holds no pull request: no object with `number` and `mergeCommit`", 1),
+    ('{"data": {"x": 1}}', "holds no pull request", 1),
+    ('[{"number": null, "mergeCommit": null}]', "a pull request's number must be an integer, not None", 1),
 ])
-def test_an_unusable_pr_file_exits_1_with_the_reason(toy, tmp_path, capsys, raw, message):
+def test_an_unusable_pr_file_exits_with_the_reason(toy, tmp_path, capsys, raw, message, code):
+    """#2018: a file that cannot be read or parsed is a bad invocation (exit 2, docs/quickstart.md); one that parses but holds no usable pull request is exit 1."""
     path = tmp_path / "prs.json"
     if raw is not None:
         path.write_text(raw, encoding="utf-8")
     args = cli_parser().parse_args(["eval", "tasks", "generate", str(toy["root"]), "--from", "prs",
                                       "--prs", str(path), "--out", str(tmp_path / "tasks")])
-    with pytest.raises(SystemExit) as exc:
+    # Test-narrowed: replaces test_an_unusable_pr_file_exits_1_with_the_reason; an unreadable file is exit 2 now (#2018).
+    with refusal() as outcome:
         args.func(args)
-    err = capsys.readouterr().err
-    assert exc.value.code == 1 and err.startswith("✗ ") and message in err
+    assert outcome.code == code and outcome.err.startswith("Error: " if code == 2 else "✗ ") and message in outcome.err
 
 
 def test_no_task_from_any_pr_exits_1(toy, tmp_path, capsys):

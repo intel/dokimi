@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/skill_drift_spec.v1.json",
+  "title": "Skill ecosystem drift inputs",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "baseline", "targets", "claims"],
+  "properties": {
+    "schema_version": {"const": "skill_drift_spec.v1"},
+    "baseline": {"$ref": "#/$defs/id"},
+    "targets": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"$ref": "#/$defs/id"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version", "environment", "sources"],
+        "properties": {
+          "version": {"$ref": "#/$defs/text"},
+          "environment": {"$ref": "#/$defs/text"},
+          "wheel_tags": {
+            "type": "array", "minItems": 1, "uniqueItems": true,
+            "items": {"type": "string", "pattern": "^[a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+$"}
+          },
+          "sources": {
+            "type": "object",
+            "propertyNames": {"$ref": "#/$defs/id"},
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["location"],
+              "properties": {
+                "location": {"$ref": "#/$defs/text"},
+                "origin": {"$ref": "#/$defs/text"},
+                "capture": {
+                  "type": "object", "additionalProperties": false,
+                  "properties": {
+                    "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                    "error": {"$ref": "#/$defs/text"},
+                    "http_status": {"type": "integer", "minimum": 100, "maximum": 599}
+                  },
+                  "oneOf": [{"required": ["sha256"]}, {"required": ["error"]}]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "claims": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"$ref": "#/$defs/id"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["statement", "path", "quote", "dependency"],
+        "properties": {
+          "statement": {"$ref": "#/$defs/text"},
+          "path": {"$ref": "#/$defs/text"},
+          "quote": {"$ref": "#/$defs/text"},
+          "dependency": {"enum": ["general", "scoped", "adaptive", "unguarded"]},
+          "applies_to": {
+            "type": "array", "minItems": 1, "uniqueItems": true,
+            "items": {"$ref": "#/$defs/id"}
+          },
+          "check": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source"],
+            "properties": {
+              "source": {"$ref": "#/$defs/id"},
+              "contains": {"$ref": "#/$defs/text"},
+              "contradicts": {"$ref": "#/$defs/text"},
+              "option": {"type": "string", "pattern": "^--[A-Za-z0-9][A-Za-z0-9_-]*$"},
+              "json_path": {
+                "type": "array", "minItems": 1,
+                "items": {"oneOf": [{"type": "string"}, {"type": "integer", "minimum": 0}]}
+              },
+              "equals": {"type": ["string", "number", "boolean", "null"]},
+              "http_exists": {"const": true},
+              "pypi_wheel": {"type": "string", "pattern": "^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$"}
+            },
+            "oneOf": [
+              {
+                "required": ["contains"],
+                "not": {"anyOf": [{"required": ["option"]}, {"required": ["json_path"]}, {"required": ["equals"]},
+                                  {"required": ["http_exists"]}, {"required": ["pypi_wheel"]}]}
+              },
+              {
+                "required": ["option"],
+                "not": {"anyOf": [{"required": ["contains"]}, {"required": ["contradicts"]},
+                                  {"required": ["json_path"]}, {"required": ["equals"]},
+                                  {"required": ["http_exists"]}, {"required": ["pypi_wheel"]}]}
+              },
+              {
+                "required": ["json_path", "equals"],
+                "not": {"anyOf": [{"required": ["contains"]}, {"required": ["contradicts"]}, {"required": ["option"]},
+                                  {"required": ["http_exists"]}, {"required": ["pypi_wheel"]}]}
+              },
+              {
+                "oneOf": [{"required": ["http_exists"]}, {"required": ["pypi_wheel"]}],
+                "not": {"anyOf": [{"required": ["contains"]}, {"required": ["contradicts"]}, {"required": ["option"]},
+                                  {"required": ["json_path"]}, {"required": ["equals"]}]}
+              }
+            ]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"},
+    "text": {"type": "string", "pattern": "\\S"}
+  }
+}

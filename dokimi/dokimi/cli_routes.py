@@ -63,8 +63,7 @@ class Tombstone:
     old: tuple[str, ...]
     new: tuple[str, ...]
     flags: tuple[str, ...] = ()
-    # For a move whose argv changes shape (a flag becomes a positional): the argv after ``old``
-    # becomes the whole printed argv. It replaces ``new``, ``flags`` and the rest of the argv.
+    # For a move that changes argv shape, rewrite the suffix after ``old`` as the full command.
     rewrite: Callable[[list[str]], list[str]] | None = field(default=None, compare=False)
 
 
@@ -148,8 +147,10 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("content", "novelty", "retest"), FREE),
     Leaf(("skill", "propose"), PAID),
     Leaf(("content", "shorten"), PAID),
+    Leaf(("skill", "capture-help"), FREE),
     Leaf(("skill", "init"), FREE),
     Leaf(("skill", "check"), FREE),
+    Leaf(("skill", "drift"), FREE),
     Leaf(("skill", "routing"), PAID),
     Leaf(("skill", "sensitivity"), PAID),
     Leaf(("catalog", "routing"), PAID),
@@ -202,7 +203,8 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("eval", "judge", "validate"), PAID),
     Leaf(("eval", "judge", "wording"), PAID),
     Leaf(("eval", "judge", "agreement"), PAID),
-    Leaf(("eval", "coverage"), FREE),
+    Leaf(("eval", "coverage"), PAID),
+    Leaf(("eval", "draft-evals"), PAID),
     Leaf(("eval", "graph"), PAID),
     Leaf(("eval", "install"), PAID),
     Leaf(("eval", "headroom"), FREE),
@@ -213,7 +215,7 @@ LEAVES: tuple[Leaf, ...] = (
     Leaf(("data", "import", "docling"), FREE),
     Leaf(("tools", "preference"), PAID),
     *(Leaf(("memory", n), PAID if n in ("dream", "recall") else FREE) for n in (
-        "budget", "ground", "probe", "usage", "lint", "brief", "diff", "ingest", "apply", "rollback", "dream", "recall"
+        "event", "budget", "ground", "probe", "usage", "lint", "brief", "diff", "ingest", "apply", "rollback", "dream", "recall"
     )),
     Leaf(("trace", "inspect"), FREE),
     Leaf(("trace", "consistency"), FREE),
@@ -389,14 +391,13 @@ def _take_value_flag(rest: list[str], i: int, name: str, eq: str, value: str,
             raise RetiredFlagError(f"argument {name}: expected one argument")
         values[name].append(rest[i + 1])
         return i + 2
-    # With no value, keep the flag so the new parser reports it as unknown.
+    # With no value, retain the flag so the new leaf rejects it with its own error text.
     kept.append(rest[i])
     return i + 1
 
 
 def _take_competitors(rest: list[str], i: int, eq: str, value: str, kept: list[str]) -> int:
-    """Take --competitors and the values that follow it (nargs="+"); a bare path was text. Returns the next index.
-
+    """Take --competitors values (nargs="+"). A bare path was text. Return the next index.
     The `=` form takes one value only; a plain token after it is refused by the caller, as argparse refused it.
     """
     if eq:
@@ -414,7 +415,7 @@ def _take_competitors(rest: list[str], i: int, eq: str, value: str, kept: list[s
     return i
 
 
-# Keep these one-value retired flags. The caller rejects a second plain token after the value.
+# These retired flags keep one value. The caller rejects a second plain token.
 _RETIRED_VALUE_FLAGS = ("--keep-copies-under", "--max-tokens", "--max-usd", "--model", "--out", "--provider",
                         "--queries", "--queries-by-skill", "--repeats", "--seed")
 
@@ -570,7 +571,8 @@ def moved_argv(
             continue
         if any(canon[:k] in live for k in range(n + 1, len(canon) + 1)):
             continue
-        # A retained group keeps its help and subcommand errors. An option signals an old call.
+        # A group that stays under its own name (`eval score` -> `eval score pointwise`) keeps its help.
+        # A plain word after it is a mistyped leaf (argparse names the choices); an option is an old call.
         if tomb.new[:n] == _canonical(tomb.old) and (
             all(a in ("-h", "--help") for a in argv[n:]) or not argv[n].startswith("-")
         ):
@@ -605,8 +607,7 @@ def _joined_model(provider: str, model: str, *, replacement: bool) -> str:
     if not provider or (replacement and slash and prefix in _MODEL_PROVIDERS):
         return model
     if provider == "openai" and slash and prefix not in _MODEL_PROVIDERS and is_litellm_route(prefix):
-        # The bare LiteLLM route keeps the OpenAI adapter. Adding openai/
-        # would force an OpenAI-compatible endpoint instead of the named route.
+        # Keep the named LiteLLM route. An openai/ prefix forces an OpenAI-compatible endpoint.
         return model
     return f"{provider}/{model}"
 
@@ -762,8 +763,7 @@ def tombstone_problems(tombstones: tuple[Tombstone, ...] | None = None) -> list[
     for tomb in TOMBSTONES if tombstones is None else tombstones:
         if not tomb.old or tomb.old[0].startswith("-"):  # an empty path matches every argv
             problems.append(f"{' '.join(tomb.old) or '(empty)'} is not a command path")
-        # A group the move leaves in place (`eval score`) is a route, but not an old one.
-        # Only a group of two or more words can stay in place; a whole root or alias cannot.
+        # Only a group below a root (e.g. `eval score`) can stay under its old path.
         stays = len(tomb.old) > 1 and tomb.new[: len(tomb.old)] == _canonical(tomb.old)
         if _is_route(tomb.old) and not stays:
             problems.append(f"{' '.join(tomb.old)} is still a live route")

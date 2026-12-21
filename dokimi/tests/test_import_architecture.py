@@ -54,7 +54,7 @@ LAYERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # repositories, subjects, reports, dashboards, the one-command pipeline.
     ("tracks", (
         "dokimi.agent_run", "dokimi.config_check", "dokimi.context", "dokimi.coverage", "dokimi.dashboard",
-        "dokimi.datasets_export", "dokimi.eval_coverage", "dokimi.explore", "dokimi.external", "dokimi.harnesses",
+        "dokimi.datasets_export", "dokimi.eval_coverage", "dokimi.eval_coverage_map", "dokimi.eval_drafts", "dokimi.explore", "dokimi.external", "dokimi.harnesses",
         "dokimi.memory",
         "dokimi.novelty", "dokimi.opportunities", "dokimi.orchestrator", "dokimi.report", "dokimi.repos",
         "dokimi.runner", "dokimi.runs", "dokimi.schema_check", "dokimi.schema_compat", "dokimi.scorecard", "dokimi.visibility", "dokimi.visibility_queries", "dokimi.visibility_review",
@@ -85,7 +85,7 @@ LAYERS: tuple[tuple[str, tuple[str, ...]], ...] = (
         "dokimi.provenance", "dokimi.records", "dokimi.registry", "dokimi.utils", "dokimi.write_probe",
         "dokimi.yaml_unique", "dokimi.yaml_safe", "dokimi.pattern_glob", "dokimi.brace_alternatives", "dokimi.user_regex",
         "dokimi.judge_rule", "dokimi.spend", "dokimi.spend_preview", "dokimi.text_spans",
-        "dokimi.code_spans", "dokimi.dokimi_commit", "dokimi.quote_marks", "dokimi.markdown_blocks",
+        "dokimi.code_spans", "dokimi.dokimi_commit", "dokimi.quote_marks", "dokimi.markdown_cell", "dokimi.markdown_blocks",
         # Token/cost record the LLM chokepoint fills; it lives under metrics/ but
         # depends on nothing and is read by every LLM caller.
         "dokimi.metrics.usage",

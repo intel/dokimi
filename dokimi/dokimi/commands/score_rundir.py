@@ -99,14 +99,20 @@ PathOf = Callable[[str], Path]
 
 
 def score_into(args: argparse.Namespace, score: Callable[[PathOf, ScoreRun | None], None], *, leaf: str,
-               judge: str | None, task: str, inputs: list[tuple[str, str]], settings: tuple[str, ...] = ()) -> None:
+               judge: str | None, task: str, inputs: list[tuple[str, str]], settings: tuple[str, ...] = (),
+               check_report: bool = False) -> None:
     """Run ``score(path_of, scoring)``: into the ``--out`` file with no run directory, else in the run directory,
     ``scoring`` its cell for ``score`` to record once the artifact is saved.
 
     The plan's one cell is ``leaf`` scored by ``judge`` (``PROVIDER/MODEL``, None for no model) over ``task``.
     ``inputs`` are the ``(flag, path)`` files it reads, pinned by their content; ``settings`` the names of the
-    other arguments that change the scores (a temperature, an escalation judge), pinned in the ``scorer`` subject."""
+    other arguments that change the scores (a temperature, an escalation judge), pinned in the ``scorer`` subject.
+    ``check_report`` refuses an unwritable ``--out`` (and the Markdown beside it) with exit 2 before ``score`` makes a judge call."""
     if args.output:
+        if check_report:
+            from dokimi.commands._output import check_report_outputs
+
+            check_report_outputs(args.output)
         score(lambda kind: Path(args.output), None)
         return
     from dokimi.runs.arms_plan import arms_cell

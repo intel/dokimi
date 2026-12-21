@@ -40,7 +40,7 @@ def test_claim_and_matched_show_as_written_inside_their_code_spans(tmp_path):
                                   _claim(2, claim="x`y.sh", why="e.g. ``z``.sh\nq")])
     md = render(summary, "markdown")
     assert "| `a/<name>.py` | ok_suffix | `src/a/<b>\\|c.py` |" in md
-    assert "| `` x`y.sh `` | ok_basename | ``` ``z``.sh q ``` |" in md
+    assert "| ``x`y.sh`` | ok_basename | ``` ``z``.sh q ``` |" in md
 
 
 def test_matched_is_the_whole_why_when_it_has_no_e_g(tmp_path):

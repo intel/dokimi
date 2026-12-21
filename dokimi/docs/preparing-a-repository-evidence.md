@@ -25,7 +25,7 @@ How the figures were produced:
 - **p-values.** A p-value is a two-sided sign test over cells paired by task and
   repetition. These are not `repo compare` output but computed directly from the
   cell results.
-- **Sample size.** Samples are small, so read the counts, not the second decimal.
+- **Sample size.** Samples are small, so read the counts, not the second decimal. For how many items a verdict needs, see [how many questions a verdict needs](benchmarking-and-comparison.md#how-many-questions-a-verdict-needs).
 - **Raw data.** The per-cell results (`grade.json`, traces) are kept outside this
   repository. Every figure below was recomputed from them on 2026-10-19.
 

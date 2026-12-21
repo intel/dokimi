@@ -106,7 +106,8 @@ nav:
       - troubleshooting.md
       - FAQ: faq.md
       - release-notes.md
-      - Create a product skill: start/create-skill.md
+      - Start a product skill: start/product-skill.md
+      - Worked skill interview: start/create-skill.md
       - Skill authors and reviewers: start/skills.md
       - Repository maintainers: start/repositories.md
       - Evaluators and researchers: start/experiments.md
@@ -151,6 +152,7 @@ nav:
       - session-prefilter.md
   - Content novelty:
       - skill-novelty.md
+      - skill-drift.md
       - skill-novelty-walkthrough.md
       - skill-novelty-evidence.md
       - skill-sensitivity.md

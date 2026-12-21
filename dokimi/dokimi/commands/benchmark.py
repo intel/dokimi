@@ -9,7 +9,6 @@ import argparse
 import contextlib
 import os
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any, Callable, Iterator, List, cast
 
@@ -33,7 +32,7 @@ from dokimi.commands._shared import resolve_top_k
 from dokimi.commands.library import load_registry
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.llm_cli import SamplingError
-from dokimi.files import InputError, refuse_device
+from dokimi.files import InputError, refuse_device, unlistable
 from dokimi.model_names import check_bedrock_model
 
 
@@ -330,9 +329,9 @@ def _check_golden_set(questions_root: str, key: str, refuse: Callable[[str], Non
 
     root = Path(questions_root)
     golden = root / f"{key.lower()}_golden.json"
-    if not root.is_dir():
-        refuse(f"questions root not found: {root}")
-        return
+    why = unlistable(root)  # before Python 3.14, is_file() under a root that cannot be listed raises PermissionError (#2020)
+    if why or not root.is_dir():
+        return refuse(f"--questions-root: {root} {why}" if why else f"questions root not found: {root}")
     if not golden.is_file():
         refuse(f"questions root has no golden set: {golden}")
         return
@@ -352,6 +351,25 @@ def _check_golden_set(questions_root: str, key: str, refuse: Callable[[str], Non
     from dokimi.commands.pipeline_run import check_cached_set
 
     check_cached_set(out_dir, key, golden, golden_questions, refuse)
+
+
+def _refuse_unusable_paths(plan: dict, refuse: Callable[[str], None]) -> bool:
+    """Refuse an output dir that cannot be made and written, before anything makes a directory; True when it is, or
+    when the questions root is not a directory or holds no golden set (_check_golden_set names that refusal). The probe
+    makes nothing that stays (#1309: an existing directory passes mkdir, so a file made in it shows it takes files)."""
+    from dokimi.commands._output import probe_output_dir
+
+    refused = False
+    try:
+        probe_output_dir(plan["output_dir"])
+    except OSError as exc:
+        refuse(f"output dir not writable: {plan['output_dir']} ({exc})")
+        refused = True
+    root = None if plan["questions_from"] else plan["questions_root"]  # --questions-from takes precedence
+    if root:
+        golden = Path(root) / f"{plan['target'].lower()}_golden.json"
+        refused = refused or unlistable(root) is not None or not (Path(root).is_dir() and golden.is_file())  # _check_golden_set names it
+    return refused
 
 
 def _check_doc_source(plan: dict, entry: Any, refuse: Callable[[str], None], errors: list[str],
@@ -399,16 +417,9 @@ def cmd_benchmark_preflight(args: argparse.Namespace) -> None:
         refusals.append(message)
         errors.append(message)
 
-    try:
-        out_dir = Path(plan["output_dir"])
-        out_dir.mkdir(parents=True, exist_ok=True)
-        # #1309: an existing directory passes mkdir; creating a file in it shows it takes files.
-        with tempfile.TemporaryFile(dir=out_dir):
-            pass
-    except OSError as exc:
-        refuse(f"output dir not writable: {plan['output_dir']} ({exc})")
-
-    _check_doc_source(plan, entry, refuse, errors, warnings)
+    # A path that is refused is known before the doc source is built, which makes its cache directory (docs/quickstart.md, "Exit codes").
+    if not _refuse_unusable_paths(plan, refuse):
+        _check_doc_source(plan, entry, refuse, errors, warnings)
 
     if plan["questions_from"]:
         qf, questions, problem = _check_questions_from(plan["questions_from"], entry.key)
