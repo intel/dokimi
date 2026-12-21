@@ -1,23 +1,98 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Claims of the reference links of a guidance file: ``[text][label]`` and ``[label][]`` against the labels the file defines."""
+"""Claims of the reference links of a guidance file: ``[text][label]`` and ``[label][]`` against the labels the file defines.
+
+The definitions and the uses are read as CommonMark reads them, by markdown-it-py: its block pass takes the definitions
+(also in a quote or a list item, a label or a destination over two lines), and its inline pass skips code spans, autolinks,
+raw HTML, escapes and the target of an inline link, so none of those holds a use.
+"""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import re
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 
-from .markdown import normalize_label
+from markdown_it import MarkdownIt
+from markdown_it.common.utils import normalizeReference
+from markdown_it.rules_inline import StateInline
+
+from dokimi import markdown_blocks
 
 if TYPE_CHECKING:
     from .core import Scan
-    from .markdown import Pieces
+
+_LABEL_MAX = 999  # CommonMark: a label has at most 999 characters
+_ESCAPE = re.compile(r"\\.", re.S)
+_LINE_BREAK = re.compile(r"\s*\n\s*")
+_PARSER = MarkdownIt("commonmark", {"inline_definitions": True}).disable(["inline"])
 
 
-def check_references(scan: Scan, file: str, pieces: Pieces) -> None:
+@dataclass
+class References:
+    labels: dict[str, str] = field(default_factory=dict)  # normalized definition label -> its first spelling
+    uses: list[tuple[int, str, str, str]] = field(default_factory=list)  # (line, label as written, reference as written, line text)
+
+
+def _reference(state: StateInline) -> tuple[int, str, str] | None:
+    """The full or collapsed reference that starts at the position, as (line, label, reference as written), else None.
+
+    A shortcut ``[label]``, an image, a footnote, a link ``[text][a](b)`` and a label with a bracket in it are no use.
+    """
+    src, start = state.src, state.pos
+    if src[start] != "[" or src[start - 1:start] == "!" or src[start + 1:start + 2] == "^":
+        return None
+    if src is not state.env["dokimi_content"]:  # the alt text of an image is read on its own, apart from the line count
+        return None
+    text_end = state.md.helpers.parseLinkLabel(state, start, True)
+    if text_end < 0 or src[text_end + 1:text_end + 2] != "[":
+        return None
+    label_end = state.md.helpers.parseLinkLabel(state, text_end + 1)
+    if label_end < 0 or src[label_end + 1:label_end + 2] == "(":
+        return None
+    label, text = src[text_end + 2:label_end], src[start + 1:text_end]
+    label = label or text
+    if "[" in _ESCAPE.sub("", label) or not normalizeReference(label):
+        return None
+    # mutation-ok[bump-int]: the content of a paragraph or heading starts with no line end
+    line = state.env["dokimi_line"] + src.count("\n", 0, start)
+    return line, _LINE_BREAK.sub(" ", label), _LINE_BREAK.sub(" ", src[start:label_end + 1])
+
+
+def _use(state: StateInline, silent: bool) -> bool:
+    """Record the reference that starts at the position, and consume nothing: the link rule goes on from there."""
+    found = None if silent else _reference(state)
+    if found is not None:
+        state.env["dokimi_uses"].append(found)
+    return False  # mutation-ok[return-none]: the tokenizer tests the result for truth, so None moves on as False does
+
+
+_PARSER.inline.ruler.before("link", "dokimi_reference", _use)
+
+
+def read_references(text: str) -> References:
+    """The labels ``text`` defines and the full and collapsed references it uses outside code."""
+    env: dict[str, Any] = {"dokimi_uses": []}
+    tokens = _PARSER.parse(text, env)
+    found = References()
+    for tok in tokens:
+        if tok.type == "definition" and len(tok.meta["label"]) <= _LABEL_MAX:
+            found.labels.setdefault(tok.meta["id"], tok.meta["label"].strip())
+    lines = markdown_blocks.lines(text)
+    for tok in tokens:
+        # mutation-ok[drop-clause]: every inline token of the block pass has a line range; the test is for the type checker
+        if tok.type == "inline" and tok.map is not None:
+            env["dokimi_content"], env["dokimi_line"] = tok.content, tok.map[0] + 1
+            _PARSER.inline.parse(tok.content, _PARSER, env, [])
+    found.uses = [(n, label, written, lines[n - 1]) for n, label, written in env["dokimi_uses"]]
+    return found
+
+
+def check_references(scan: Scan, file: str, found: References) -> None:
     """One ``link`` claim per full or collapsed reference: ``ok`` when the file defines its label, else ``fail``."""
-    for n, label, written, ctx in pieces.refs:
-        if normalize_label(label) in pieces.labels:
+    for n, label, written, ctx in found.uses:
+        if normalizeReference(label) in found.labels:
             scan.add(file, n, "link", written, "ok", f"[{label}] is defined in {file}", ctx)
         else:
             scan.add(file, n, "link", written, "fail", f"no reference definition [{label}] in {file}", ctx)
@@ -25,7 +100,7 @@ def check_references(scan: Scan, file: str, pieces: Pieces) -> None:
 
 def reference_hint(labels: dict[str, str], target: str) -> str:
     """The end of the reason of an inline link whose target is a label the file defines: it was likely a reference."""
-    spelled = labels.get(normalize_label(target))
+    spelled = labels.get(normalizeReference(target))
     if spelled is None:
         return ""
     return f"; [{spelled}] is a reference definition of this file: [{spelled}][{spelled}]?"

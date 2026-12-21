@@ -13,6 +13,7 @@ import pytest
 
 from dokimi.cli import build_parser
 from dokimi.repos.l0.markdown import split
+from dokimi.repos.l0.references import read_references
 
 MANIFEST = "schema: repo_manifest.v1\nid: toy\nsource: {url: https://example.invalid/toy}\nguidance: {instructions: all}\n"
 ISSUE = """# AGENTS.md
@@ -77,10 +78,17 @@ def test_labels_match_case_folded_with_inner_white_space_collapsed(capsys, tmp_p
     "A definition has no use:\n\n[nope]: docs/guide.md\n[Other]: docs/guide.md \"see [t][nope]\"\n",
     "An escaped \\[t][nope] bracket.\n",
     "A link [t](docs/guide.md)[nope] and an empty [][].\n",
+    "A blank label [t][ ] and a bracketed one [t][a [b] c].\n\n[guide]: docs/guide.md\n",
+    "An unclosed label [t][nope\n",
+    "[a] and an unclosed text [nope\n",
+    "A * star and an unclosed [text and [t][nope\n",
+    "A *star* and a [shortcut] before [t][a [b] c][] too.\n",
+    "A line first.\n![an image [t][nope] alt](docs/guide.md)\n",
+    "A link inside the text [a [known]][nope].\n\n[known]: docs/guide.md\n",
 ])
 def test_no_claim_where_no_reference_is_read(capsys, tmp_path, text):
     claims, _ = _scan(capsys, tmp_path, text)
-    assert [c for c in claims if c[3].startswith("[")] == []
+    assert [c for c in claims if c[5].startswith("no reference definition") or " is defined in " in c[5]] == []
 
 
 def test_a_label_defined_twice_is_defined_and_each_target_is_its_own_claim(capsys, tmp_path):
@@ -103,8 +111,9 @@ def test_a_link_that_resolves_gets_no_hint_though_its_target_is_a_label(capsys, 
     assert [(c[3], c[4], c[5]) for c in claims if c[1] == 1] == [("docs/guide.md", "ok", "resolves to docs/guide.md"), ("<  >", "fail", "   does not exist")]
 
 
-def test_the_hint_names_the_label_as_the_definition_spells_it(capsys, tmp_path):
-    claims, _ = _scan(capsys, tmp_path, "Read [x](the-guide).\n\n[The-Guide]: docs/guide.md\n")
+@pytest.mark.parametrize("definitions", ["[The-Guide]: docs/guide.md\n", "[ The-Guide ]: docs/guide.md\n", "[The-Guide]: docs/guide.md\n[THE-GUIDE]: docs/guide.md\n"])
+def test_the_hint_names_the_label_as_the_definition_spells_it(capsys, tmp_path, definitions):
+    claims, _ = _scan(capsys, tmp_path, f"Read [x](the-guide).\n\n{definitions}")
     assert claims[0][5] == "the-guide does not exist; [The-Guide] is a reference definition of this file: [The-Guide][The-Guide]?"
 
 
@@ -157,8 +166,54 @@ def test_a_code_span_between_brackets_does_not_join_them(capsys, tmp_path):
     assert [(c[3], c[4]) for c in claims if c[1] == 1] == [("[c][]", "fail"), ("[t][`x`]", "ok")]
 
 
-def test_split_keeps_labels_and_references_out_of_the_links():
-    pieces = split("A [t][Lab] and [Lab][].\n\n[Lab]: docs/guide.md\n")
-    assert pieces.links == [(3, "docs/guide.md", "[Lab]: docs/guide.md")]
-    assert pieces.labels == {"lab": "Lab"}
-    assert [(n, label, written) for n, label, written, _ in pieces.refs] == [(1, "Lab", "[t][Lab]"), (1, "Lab", "[Lab][]")]
+def test_references_keep_labels_and_uses_out_of_the_links():
+    text = "A [t][Lab] and [Lab][].\n\n[Lab]: docs/guide.md\n"
+    assert split(text).links == [(3, "docs/guide.md", "[Lab]: docs/guide.md")]
+    found = read_references(text)
+    assert found.labels == {"LAB": "Lab"}
+    assert found.uses == [(1, "Lab", "[t][Lab]", "A [t][Lab] and [Lab][]."), (1, "Lab", "[Lab][]", "A [t][Lab] and [Lab][].")]
+
+
+def test_a_use_whose_text_holds_brackets_or_whose_label_goes_over_lines_is_read(capsys, tmp_path):
+    text = "See [see [details]][missing] and [a *b*][known].\nRead [text][long\nlabel] too.\n\n[known]: docs/guide.md\n"
+    claims, code = _scan(capsys, tmp_path, text)
+    assert [(c[1], c[3], c[4], c[5]) for c in claims if c[1] <= 3] == [
+        (1, "[see [details]][missing]", "fail", "no reference definition [missing] in AGENTS.md"),
+        (1, "[a *b*][known]", "ok", "[known] is defined in AGENTS.md"),
+        (2, "[text][long label]", "fail", "no reference definition [long label] in AGENTS.md"),
+    ] and code == 1
+
+
+@pytest.mark.parametrize("text", [
+    "Read [text][guide].\n\n[guide]:\n# Heading\n",
+    "Read [text][guide].\n\n[guide]:\n- an item\n",
+    "Read [text][guide].\n\n[guide]: docs/guide.md extra words\n",
+])
+def test_a_definition_whose_destination_is_not_valid_defines_nothing(capsys, tmp_path, text):
+    claims, code = _scan(capsys, tmp_path, text)
+    assert [(c[3], c[4]) for c in claims if c[1] == 1] == [("[text][guide]", "fail")] and code == 1
+
+
+@pytest.mark.parametrize("text", [
+    "Read ``[text][missing]`` and ```[a][b]```.\n",
+    "Read ``a ` [text][missing] ` b``.\n",
+    "    [text][missing]\n",
+    "A paragraph\n\n\t[text][missing]\n",
+    "- item\n\n      [text][missing]\n",
+    "See <https://example.invalid/[foo][bar]> and <mailto:a@example.invalid>.\n",
+    "Raw <a href=\"x\" title=\"[foo][bar]\">link</a> and <!-- [foo][bar] -->.\n",
+    "<div>\n[foo][bar]\n</div>\n",
+])
+def test_code_autolinks_and_raw_html_hold_no_use(capsys, tmp_path, text):
+    claims, _ = _scan(capsys, tmp_path, text)
+    assert [c for c in claims if c[5].startswith("no reference definition") or " is defined in " in c[5]] == []
+
+
+@pytest.mark.parametrize("definition", [
+    "[long\nlabel]: https://example.invalid/[a][missing]\n",
+    "[long\nlabel]:\nhttps://example.invalid/[a][missing]\n",
+    "[long\nlabel]: <https://example.invalid/[a][missing]> \"a title\nwith [b][gone]\"\n",
+])
+def test_the_continuation_of_a_definition_holds_no_use(capsys, tmp_path, definition):
+    claims, code = _scan(capsys, tmp_path, f"Read [t][long label].\n\n{definition}")
+    assert [(c[3], c[4]) for c in claims if c[3].startswith("[")] == [("[t][long label]", "ok")] and code == 0

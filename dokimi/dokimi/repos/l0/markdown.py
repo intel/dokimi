@@ -26,14 +26,6 @@ _TITLE = r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?"""
 _LINK_RE = re.compile(rf"\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+){_TITLE}\s*\)")
 # A reference definition, `[label]: target "title"`, on a line of its own. Not a footnote (`[^1]: text`).
 _REFDEF_RE = re.compile(rf"^ {{0,3}}\[(?!\^)[^\]]+\]:\s*(<[^<>\n]*>|\S+){_TITLE}\s*$")
-# The start of a definition, also in a block quote or a list item: its label up to the `]:`, or to the end of the line
-# when the label goes on (CommonMark lets a label span lines). The target follows on the line or the next one.
-_LABEL_RE = re.compile(r"^[ >]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*\[(?!\^)(?P<label>(?:[^\[\]\\]|\\.)*)(?P<end>\]:)?")
-_LABEL_MORE_RE = re.compile(r"(?P<more>(?:[^\[\]\\]|\\.)*)(?P<end>\]:)?")  # a line that goes on with the label
-_LABEL_MAX = 999  # CommonMark: a label has at most 999 characters
-# A full reference `[text][label]` or a collapsed one `[label][]`; an image `![text][label]` is matched to be skipped.
-# Not a footnote, or a link `[text][a](b)`.
-_REF_RE = re.compile(r"(?<!\\)(?P<image>!)?\[(?!\^)(?P<text>(?:[^\[\]\\]|\\.)*)\]\[(?P<label>(?:[^\[\]\\]|\\.)*)\](?!\()")
 _SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 _PATH_NOTATION = re.compile(
     r"\b(?:for example|for instance|e\.g\.)[:,]?[ \t]+[^`.;\n]{0,100}"
@@ -61,13 +53,6 @@ class Pieces:
     parents: dict[int, list[int]] = field(default_factory=dict)  # list item line -> lines of the items it is nested in, nearest first
     item_of: dict[int, int] = field(default_factory=dict)  # continuation line of a list item -> line of its item (its parents are the item's)
     items: set[int] = field(default_factory=set)  # the lines that open a list item, nested or not
-    labels: dict[str, str] = field(default_factory=dict)  # normalized definition label -> its first spelling; not a link target
-    refs: list[tuple[int, str, str, str]] = field(default_factory=list)  # (line, label as written, reference as written, line text)
-
-
-def normalize_label(label: str) -> str:
-    """A label as CommonMark compares it: case folded, inner white space collapsed, ends stripped."""
-    return " ".join(label.split()).casefold()
 
 
 def _nest(stack: list[tuple[int, int]], line: str, n: int, pieces: Pieces) -> None:
@@ -109,66 +94,6 @@ def _close_items(stack: list[tuple[int, int]], line: str) -> None:
         stack.pop()
 
 
-def _text(chunk: str) -> str:
-    return chunk.splitlines()[0]
-
-
-def _has_target(rest: str, chunks: list[str], after: int) -> bool:
-    """A definition has a target: on its line after the ``:`` (``rest``), or else on the line ``after``."""
-    if rest.strip():
-        return True
-    return after < len(chunks) and bool(_text(chunks[after]).lstrip(" >").strip())
-
-
-def _defined_label(masked: str, line: str, chunks: list[str], i: int) -> str | None:
-    """The label the definition that starts on ``chunks[i]`` defines, or None when the line starts none or it has no target.
-
-    ``masked`` is ``line`` with its code spans blanked, the same length.
-    """
-    start = _LABEL_RE.match(masked)
-    if start is None:
-        return None
-    label = line[start.start("label"):start.end("label")]
-    if start.group("end"):
-        return label if _has_target(masked[start.end():], chunks, i + 1) else None
-    if start.end() != len(masked):
-        return None
-    for j in range(i + 1, len(chunks)):  # the label goes on: it ends on the line that has the `]:`
-        text = _text(chunks[j]).lstrip(" >")
-        if not text.strip():  # a blank line ends the paragraph
-            return None
-        more = _LABEL_MORE_RE.match(text)
-        assert more is not None  # every part of the pattern may match nothing
-        label += "\n" + more.group("more")
-        if len(label) > _LABEL_MAX:
-            return None
-        if more.group("end"):
-            return label if _has_target(text[more.end():], chunks, j + 1) else None
-        if more.end() != len(text):
-            return None
-    return None
-
-
-def _read_labels(out: Pieces, n: int, line: str, chunks: list[str], i: int) -> None:
-    """A definition line defines its label; any other line holds the references that use one.
-
-    A code span is blanked, not removed, so the brackets around it do not join; the destination of an inline link is blanked too.
-    """
-    masked = _SPAN_RE.sub(lambda m: "\0" * len(m.group()), line)
-    defined = _defined_label(masked, line, chunks, i)
-    if defined is not None and normalize_label(defined):
-        out.labels.setdefault(normalize_label(defined), defined.strip())
-        return
-    masked = _LINK_RE.sub(lambda m: "](" + "_" * (len(m.group()) - 3) + ")", masked)
-    for r in _REF_RE.finditer(masked):
-        if r.group("image"):
-            continue
-        text, label = line[r.start("text"):r.end("text")], line[r.start("label"):r.end("label")]
-        label = label if label.strip() else text
-        if normalize_label(label):
-            out.refs.append((n, label, line[r.start():r.end()], line))
-
-
 def split(text: str) -> Pieces:
     """Links and spans outside fences, and every fenced block with its language.
 
@@ -181,8 +106,7 @@ def split(text: str) -> Pieces:
     marker = ""
     items: list[tuple[int, int]] = []
     next_line = 1
-    chunks = text.splitlines(keepends=True)
-    for i, chunk in enumerate(chunks):
+    for chunk in text.splitlines(keepends=True):
         n = next_line
         next_line += chunk.endswith(("\r", "\n"))
         line = chunk.splitlines()[0]
@@ -216,7 +140,6 @@ def split(text: str) -> Pieces:
         prose = _SPAN_RE.sub("", line)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))
-        _read_labels(out, n, line, chunks, i)
         spans = _SPAN_RE.findall(_PATH_NOTATION.sub("", line))
         out.spans.extend((n, s.strip(), line) for s in spans if s.strip())
         out.notation.extend((n, s.strip(), line) for m in _PATH_NOTATION.finditer(line) for s in _SPAN_RE.findall(m.group()))

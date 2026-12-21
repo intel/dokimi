@@ -32,7 +32,7 @@ from .held import held_dirs
 from .identifier_claims import call_head, check_identifier, check_suffix_pair
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
 from .own_files import CorpusWords, corpus_words, is_own_file, lexical
-from .references import check_references, reference_hint
+from .references import check_references, read_references, reference_hint
 from .rule_links import loaded_text, rule_link_targets
 
 ROOT_FILES = frozenset({
@@ -651,10 +651,11 @@ class Scan:
     def check_file(self, file: str) -> None:
         from . import versions
 
-        pieces = split(self.text(file))
+        text = self.text(file)
+        pieces, found = split(text), read_references(text)
         for n, target, ctx in pieces.links:
-            self.check_link(file, n, target, ctx, pieces.labels)
-        check_references(self, file, pieces)
+            self.check_link(file, n, target, ctx, found.labels)
+        check_references(self, file, found)
         under = bare_names.list_dirs(self, pieces, ancestors(file))
         near = bare_names.item_dirs(self, pieces, ancestors(file))
         for i, (n, span, ctx) in enumerate(pieces.spans):
