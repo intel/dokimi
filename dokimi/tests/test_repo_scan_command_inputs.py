@@ -576,6 +576,56 @@ def test_a_directory_among_the_brace_alternatives_of_a_script_fails_whichever_al
     assert _scan(capsys, ok, "--fail-on", "fail")[0] == 0
 
 
+@pytest.mark.parametrize("word", ["configs/{a,b}.txt", "configs/{b,a}.txt"])
+def test_a_directory_among_the_brace_alternatives_of_an_install_file_fails_whichever_alternative_it_is(tmp_path, capsys, word):
+    root = _tree(tmp_path / "r", f"```bash\npip install -r {word}\n```\n", "configs/a.txt/keep.txt", "configs/b.txt")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [("path", word, "fail")]
+    assert "configs/a.txt is a directory, not a file" in data["claims"][0]["why"]
+    ok = _tree(tmp_path / "s", f"```bash\npip install -r {word}\n```\n", "configs/a.txt", "configs/b.txt")
+    assert _scan(capsys, ok, "--fail-on", "fail")[0] == 0
+
+
+def test_a_missing_brace_alternative_of_an_install_file_keeps_its_own_reason(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\npip install -r configs/{a,b}.txt\n```\n", "configs/b.txt/keep.txt", "configs/c.txt")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [("path", "configs/{a,b}.txt", "fail")]
+    assert "configs/a.txt does not" in data["claims"][0]["why"]
+
+
+@pytest.mark.parametrize(("command", "kind", "word"), [("python tools/{a,b*}.py", "script_path", "tools/{a,b*}.py"), ("pip install -r tools/{a,b*}.py", "path", "tools/{a,b*}.py")])
+def test_a_wildcard_brace_alternative_matches_no_one_file_and_is_not_a_type_failure(tmp_path, capsys, command, kind, word):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "tools/a.py", "tools/b1.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and _claims(data) == [(kind, word, "ok")]
+
+
+@pytest.mark.parametrize("word", ["{docs,more}/source", "{more,docs}/source"])
+def test_a_file_among_the_brace_alternatives_of_a_sphinx_source_fails_whichever_alternative_it_is(tmp_path, capsys, word):
+    root = _tree(tmp_path / "r", f"```bash\nsphinx-build -b html {word} _build\n```\n", "docs/source/conf.py", "more/source")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [("path", word, "fail")]
+    assert "more/source is a file, not a directory" in data["claims"][0]["why"]
+    ok = _tree(tmp_path / "s", f"```bash\nsphinx-build -b html {word} _build\n```\n", "docs/source/conf.py", "more/source/conf.py")
+    assert _scan(capsys, ok, "--fail-on", "fail")[0] == 0
+
+
+@pytest.mark.parametrize("source", ["docsz/", "./docsz", "./docsz/"])
+def test_a_missing_sphinx_source_fails_with_a_trailing_slash_or_a_dot_prefix_as_it_does_bare(tmp_path, capsys, source):
+    root = _tree(tmp_path / "r", f"```bash\nsphinx-build -b html {source} _build\n```\n", "docs/conf.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [("path", source, "fail")]
+    assert _scan(capsys, _tree(tmp_path / "s", f"```bash\nsphinx-build -b html {source} _build\n```\n", "docsz/conf.py"), "--fail-on", "fail")[0] == 0
+
+
+@pytest.mark.parametrize("source", ["docsz/", "./docsz"])
+def test_a_missing_sphinx_source_a_gitignore_rule_explains_stays_unresolved_with_a_slash(tmp_path, capsys, source):
+    root = _tree(tmp_path / "r", f"```bash\nsphinx-build -b html {source} _build\n```\n", "docs/conf.py")
+    (root / ".gitignore").write_text("docsz/\n", encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and _claims(data) == [("path", source, "unresolved")]
+
+
 def test_replacing_the_first_brace_alternative_of_a_script_with_a_directory_fails_the_baseline_gate(tmp_path, capsys):
     root = _tree(tmp_path / "r", "```bash\npython tools/{a,b}.py\n```\n", "tools/a.py", "tools/b.py")
     assert _scan(capsys, root, "--out", str(tmp_path / "before.json"))[0] == 0

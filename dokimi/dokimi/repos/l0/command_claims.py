@@ -55,23 +55,25 @@ def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may
     a declared dependency explains it, as the position makes it an input. ``runs``: the word is a file a command runs, so a directory
     of that name is ``fail``, even where ``may_be_output`` makes a missing file ``unresolved``, unless ``package``: ``python DIR`` runs
     the ``__main__.py`` of a directory, which is then the match. ``must``: ``file`` or ``directory``, what the command needs the word to be,
-    else ``fail``. A brace is judged for each alternative of a script a command runs, as the combined verdict keeps only the last match."""
+    else ``fail``. A brace is judged for each alternative of a script a command runs and of a word with ``must``, as the combined verdict keeps only the last match."""
     r = scan.resolve_path(file, word)
     if r:
         matched, directory = scan.matched, False
-        if runs and r[0].startswith("ok"):
+        if (runs or must) and r[0].startswith("ok"):
             for alt in braces.expand(word) or [word]:
                 if alt != word:
                     scan.resolve_path(file, alt, alt=True)
-                if scan.matched and not scan.is_file(scan.matched):
-                    main = posixpath.join(scan.matched, "__main__.py")
+                found = scan.matched
+                if found and runs and not scan.is_file(found):
+                    main = posixpath.join(found, "__main__.py")
                     if package and scan.is_file(main):
                         matched = main
                     else:
-                        r, directory = ("fail", f"{scan.matched} is a directory, not a file the command runs"), True
+                        r, directory = ("fail", f"{found} is a directory, not a file the command runs"), True
                         break
-        elif must and r[0].startswith("ok") and matched and scan.is_file(matched) != (must == "file"):
-            r, directory = ("fail", f"{matched} is a {'directory' if must == 'file' else 'file'}, not a {must}"), True
+                elif found and must and scan.is_file(found) != (must == "file"):
+                    r, directory = ("fail", f"{found} is a {'directory' if must == 'file' else 'file'}, not a {must}"), True
+                    break
         if bare_input and r[0] == "unresolved" and r[1].startswith("tried ") and not scan.explanation(*r):
             r = "fail", r[1]
         status = "unresolved" if r[0] == "fail" and not directory and (may_be_output or r[1].endswith("outside the repository")) else r[0]
@@ -100,7 +102,7 @@ def _sphinx_source(scan: Scan, file: str, line: int, toks: list[str], text: str)
             next(words, None)
         elif not word.startswith("-"):
             if _is_input(word) or _NAME.fullmatch(word):
-                claim(scan, file, line, "path", word, text, bare_input="/" not in word, must="directory")
+                claim(scan, file, line, "path", word, text, bare_input="/" not in posixpath.normpath(word), must="directory")  # `docs/` and `./docs` are the bare name `docs`
             return
 
 
