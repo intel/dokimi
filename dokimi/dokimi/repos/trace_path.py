@@ -32,8 +32,10 @@ from typing import Any
 from dokimi.repos.shell_split import split_script
 
 NOISE = frozenset({"echo", "cd", "set", "export", "unset", "true", ":", "mkdir", "exit", "for", "while", "done",
-                    "fi", "if", "printf", "shopt", "trap", "wait", "sleep", "local", "return", "break"})
+                    "fi", "if", "printf", "shopt", "trap", "wait", "sleep", "local", "return", "break",
+                    "then", "do", "else", "elif", "[", "[[", "test", "read"})  # guards and loop plumbing, no step
 LEAD = re.compile(r"^(?:do|then|else|if|elif|while|until)\s+")  # a condition is a command: read what follows
+SUBSTITUTION = re.compile(r"\$\(|`|<\(|>\(")  # a command run inside another: the inner one may be a step
 # commands that look up or print a name and never run it: ``grep -rn pytest`` is no test run
 INSPECT_HEADS = frozenset({"grep", "egrep", "fgrep", "rg", "which", "whereis", "type", "cat", "head", "tail", "less",
                            "more", "ls", "wc", "file", "stat", "diff", "cmp", "sort", "cut", "awk", "readlink"})
@@ -145,8 +147,8 @@ def phase_of(part: str) -> str | None:
     if READ_ONLY.match(scan):
         # a pure read is no step, whatever file it names (pytest.ini, ./src/x.py); a read that writes is an author step
         return "author" if REDIRECT.search(scan) else None
-    if words[0] in INSPECT_HEADS:  # it names a tool and does not run it; a write after it is still an author step
-        return "author" if REDIRECT.search(scan) else "inspect"
+    if words[0] in INSPECT_HEADS and not SUBSTITUTION.search(unquoted):  # it names a tool and does not run it
+        return "author" if REDIRECT.search(scan) else "inspect"  # a write after it is still an author step
     for label, pattern in PHASES:
         if pattern.search(scan):
             return label
