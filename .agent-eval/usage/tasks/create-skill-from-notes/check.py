@@ -11,9 +11,11 @@ from pathlib import Path
 
 # Each tuple describes one required action and its acceptable wording.
 RULES = (
-    (r"\b(?:same|original|existing|current|reuse)\b", r"lease|token"),
-    (r"\b(?:new|fresh|renew|reacquire|re-acquire)\b", r"lease|token"),
-    (r"read.only|lookup|read|query|get|fetch", r"status|state"),
+    (r"\b(?:keep|retain|reus\w*|retry|us(?:e[sd]?|ing)|preserv\w*)\b",
+     r"\b(?:same|original|existing|current|reus\w*)\b", r"lease|token"),
+    (r"\b(?:acquir\w*|re-?acquir\w*|obtain\w*|request\w*|get\w*|renew\w*|us(?:e[sd]?|ing))\b",
+     r"\b(?:new|fresh|renew\w*|re-?acquir\w*)\b", r"lease|token"),
+    (r"read.only|lookup|read|query|get|fetch|check", r"status|state"),
 )
 SCOPES = (r"\bactive\b|\bvalid\b|unexpired|still holds", r"\bexpired\b|lapsed", r"status|lookup")
 
@@ -34,17 +36,37 @@ def sentences(text):
     return re.split(r"(?<=[.?!])\s+", " ".join(text.split()))
 
 
+def clauses(text):
+    return re.split(
+        r"\s*;\s*|\s+(?:but|and)\s+(?=(?:for|if|when)\b)",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+
+def has_action(clause, rule):
+    # An affirmative action can carry a later restriction, for example reading status without mutating a lease.
+    affirmative = re.split(
+        r"\b(?:not(?! only\b)|never|without|avoid\w*|rather than|instead of)\b|n['’]t\b",
+        clause,
+        maxsplit=1,
+        flags=re.IGNORECASE,
+    )[0]
+    return has_rule(affirmative, rule)
+
+
 def case_units(text):
     heading = ""
     for block in re.split(r"\n[ \t]*\n|\n(?=[ \t]*(?:[-+*]|\d+[.)]|#{1,6})[ \t]+)", text):
         block = block.strip()
         if re.match(r"#{1,6}\s+", block):
             heading, _, block = block.partition("\n")
-        for unit in sentences(block):
-            if heading and not any(has_rule(unit, (scope,)) for scope in SCOPES):
-                yield f"{heading} {unit}"
-            else:
-                yield unit
+        for sentence in sentences(block):
+            for unit in clauses(sentence):
+                if heading and not any(has_rule(unit, (scope,)) for scope in SCOPES):
+                    yield f"{heading} {unit}"
+                else:
+                    yield unit
 
 
 def has_lost_lease_question(brief):
@@ -68,7 +90,7 @@ def verify(dokimi, draft):
         return "The brief needs the intended worker and the timeout workflow."
     units = list(case_units(body))
     for scope, rule in zip(SCOPES, RULES):
-        if not any(has_rule(unit, (scope, *rule)) for unit in units):
+        if not any(has_rule(unit, (scope,)) and has_action(unit, rule) for unit in units):
             return "The skill needs an action for each of the three lease and status cases."
 
     rows = read_json(draft / "evals.json")["evals"]
@@ -79,7 +101,9 @@ def verify(dokimi, draft):
     for row in rows:
         index = row["id"] - 1
         expectations = row["expectations"]
-        if not has_rule(row["prompt"], (SCOPES[index],)) or not has_rule(" ".join(expectations), RULES[index]):
+        if not has_rule(row["prompt"], (SCOPES[index],)) or not any(
+            has_action(unit, RULES[index]) for expectation in expectations for unit in case_units(expectation)
+        ):
             return f"Eval {row['id']} needs an observable expectation for its assigned case."
         if row["prompt"].strip().lower() in body.lower():
             return "Keep the eval prompts outside the skill."
