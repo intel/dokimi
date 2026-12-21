@@ -15,22 +15,27 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable, Optional
 
-from dokimi.harnesses.egress_proxy import normalize_entry, parse_log
+from dokimi.atomic_write import write_text_atomic
+from dokimi.docker_cmd import STOP_GRACE_S
+from dokimi.harnesses.egress_proxy import llm_hosts, normalize_entry, parse_log
 from dokimi.harnesses.egress_sidecar import (
-    PROXY_ALIAS,
+    AGENT_NO_PROXY,
+    PROXY_ENV_NAMES,
     PROXY_IMAGE,
-    PROXY_PORT,
+    PROXY_URL,
     create_internal_network,
     start_sidecar,
 )
 
-from .container import ContainerError, ContainerRunner, DockerError
+from .container import RUN_DIR, ContainerError, ContainerRunner, ContainerSpec, DockerError
+from .harness_profile import PROFILE_DIR
 
 if TYPE_CHECKING:
     from .harness_profile import HarnessProfile
@@ -39,10 +44,11 @@ if TYPE_CHECKING:
 # What a cell's ``agent.network`` records when its egress runs through the sidecar: not a docker network, and not
 # "none" (report.py flags every other network as one the agent reached directly).
 PROXIED_NETWORK = "egress-proxy"
-# What the agent's clients must not send to the sidecar: the loopback addresses.
-AGENT_NO_PROXY = "localhost,127.0.0.1,::1"
 EGRESS_FILE = "egress.jsonl"
+_DIAGNOSTIC_FILE = "egress-sidecar.log"
 _LABEL = "dokimi.egress"  # on the sidecar and its network: find leftovers with it
+_PROVIDER_HOSTS = {"api.anthropic.com", "bedrock-runtime.*.amazonaws.com"}
+_log = logging.getLogger(__name__)
 
 
 def allowed_hosts(hosts: Iterable[str]) -> tuple[str, ...]:
@@ -55,14 +61,8 @@ def allowed_hosts(hosts: Iterable[str]) -> tuple[str, ...]:
 
 
 def agent_proxy_env() -> dict[str, str]:
-    """The proxy variables of the agent's container: every request goes to the sidecar, loopback does not."""
-    values = {}
-    for base in ("HTTPS", "HTTP"):
-        values[f"{base}_PROXY"] = values[f"{base.lower()}_proxy"] = (
-            f"http://{PROXY_ALIAS}:{PROXY_PORT}"
-        )
-    values["NO_PROXY"] = values["no_proxy"] = AGENT_NO_PROXY
-    return values
+    """Set each proxy variable Docker can inject, in both cases."""
+    return {name: AGENT_NO_PROXY if name.lower() == "no_proxy" else PROXY_URL for name in PROXY_ENV_NAMES}
 
 
 def _slug(cell: str) -> str:
@@ -70,8 +70,16 @@ def _slug(cell: str) -> str:
 
 
 def egress_hosts(profile: HarnessProfile, task: Task) -> tuple[str, ...]:
-    """The hosts an agent of this profile and task must reach: the harness profile's and the task's ``egress``."""
-    return tuple(profile.egress) + tuple(task.egress)
+    """Resolve the bundled Claude profile's provider endpoints before validating exact hosts."""
+    hosts = tuple(profile.egress)
+    if profile.name == "claude-code" and Path(profile.path).resolve() == PROFILE_DIR / "claude-code.yaml":
+        try:
+            provider_hosts = llm_hosts(profile.env(Path(RUN_DIR) / "config").resolve())
+        except ValueError as exc:
+            raise ContainerError("--egress-proxy: invalid Claude provider endpoint") from exc
+        hosts = tuple(host for host in hosts if host not in _PROVIDER_HOSTS)
+        hosts += tuple(provider_hosts)
+    return hosts + tuple(task.egress)
 
 
 def egress_inputs(on: bool) -> dict[str, Any]:
@@ -88,13 +96,8 @@ def proxied_network(profile: HarnessProfile, task: Task) -> str:
 class NoSidecar:
     """No sidecar: the cell runs as it did before ``--egress-proxy``."""
 
-    own_network = False
-
-    def network_for(self, network: str) -> str:
-        return network
-
-    def proxy_env(self) -> dict[str, str]:
-        return {}
+    def configure(self, spec: ContainerSpec) -> ContainerSpec:
+        return spec
 
     def result_fields(self) -> dict[str, Any]:
         return {}
@@ -106,13 +109,13 @@ class NoSidecar:
         return None
 
 
-def open_for_cell(on: bool, runner: ContainerRunner, rd: Path, profile: HarnessProfile, task: Task):
+def open_for_cell(on: bool, runner: ContainerRunner, rd: Path, profile: HarnessProfile, task: Task,
+                  timeout_s: float) -> EgressSidecar | NoSidecar:
     """The cell's :class:`EgressSidecar` when *on*, else a :class:`NoSidecar`. As a context manager it is closed on exit."""
     if not on:
         return NoSidecar()
-    sidecar = EgressSidecar.open(runner, rd.name, egress_hosts(profile, task))
-    sidecar.rd = rd
-    return sidecar
+    return EgressSidecar.open(runner, rd.name, egress_hosts(profile, task), rd=rd,
+                              max_seconds=timeout_s + STOP_GRACE_S + 30)
 
 
 @dataclass
@@ -132,7 +135,8 @@ class EgressSidecar:
     rd: Optional[Path] = None  # the cell's dir, where the context manager's exit writes egress.jsonl
 
     @classmethod
-    def open(cls, runner: ContainerRunner, cell: str, allow: Iterable[str]) -> "EgressSidecar":
+    def open(cls, runner: ContainerRunner, cell: str, allow: Iterable[str], *, rd: Path | None = None,
+             max_seconds: float | None = None) -> "EgressSidecar":
         """Create the internal network and start the sidecar on it. A failure removes what was made, then raises."""
         entries = allowed_hosts(allow)
         stem = f"dokimi-{_slug(cell)}-{uuid.uuid4().hex[:8]}"
@@ -142,8 +146,11 @@ class EgressSidecar:
             network=f"{stem}-net",
             allow=entries,
             log=io.StringIO(),
+            rd=rd,
         )
         try:
+            if rd is not None:
+                (rd / EGRESS_FILE).unlink(missing_ok=True)
             create_internal_network(
                 runner.docker_call,
                 f"{_LABEL}={sidecar.network}",
@@ -159,25 +166,22 @@ class EgressSidecar:
                 label=f"{_LABEL}={sidecar.network}",
                 allow=entries,
                 image=PROXY_IMAGE,
+                max_seconds=max_seconds,
             )
         except BaseException as exc:  # also Ctrl-C: nothing made here may outlive the cell
             sidecar._remove()
-            if isinstance(exc, RuntimeError) and not isinstance(
-                exc, ContainerError
-            ):  # a machinery failure: infra
-                raise DockerError(str(exc)) from exc
+            if rd is not None:
+                sidecar._save_diagnostic(rd)
+            if isinstance(exc, DockerError) or (isinstance(exc, RuntimeError) and not isinstance(exc, ContainerError)):
+                message = str(exc).removesuffix("; see run.log")
+                raise DockerError(f"{message}; see {rd / _DIAGNOSTIC_FILE}" if rd else message) from exc
             raise
         return sidecar
 
-    def proxy_env(self) -> dict[str, str]:
-        return agent_proxy_env()
-
-    @property
-    def own_network(self) -> bool:
-        return True
-
-    def network_for(self, network: str) -> str:
-        return self.network
+    def configure(self, spec: ContainerSpec) -> ContainerSpec:
+        return replace(spec, network=self.network, own_network=True,
+                       env={**spec.env, **agent_proxy_env()},
+                       pass_env=tuple(name for name in spec.pass_env if name not in PROXY_ENV_NAMES))
 
     def result_fields(self) -> dict[str, Any]:
         return {"egress_proxy": self.summary()}
@@ -199,17 +203,17 @@ class EgressSidecar:
         self._closed = True
         try:
             logs = self.runner.docker_call(["logs", self.name], self.log, check=False)
-            if not logs.timed_out and logs.returncode == 0:
-                self.rows = parse_log(logs.stdout)
-                (rd / EGRESS_FILE).write_text(
-                    "".join(json.dumps(r) + "\n" for r in self.rows),
-                    encoding="utf-8",
-                    errors="strict",
-                )
-        except OSError:
-            self.rows = None
+            if logs.ok and not logs.truncated:
+                rows = parse_log(logs.stdout)
+                write_text_atomic(rd / EGRESS_FILE, "".join(json.dumps(row) + "\n" for row in rows))
+                self.rows = rows
+            else:
+                self.log.write("\n[egress] Docker logs failed or were truncated; requests are unknown\n")
+        except OSError as exc:
+            self.log.write(f"\n[egress] Cannot publish decisions: {exc}\n")
         finally:
             self._remove()
+            self._save_diagnostic(rd)
 
     def summary(self) -> dict[str, Any]:
         """What ``result.json`` records of the sidecar: the allowlist, the requests, and whether they are known."""
@@ -224,6 +228,23 @@ class EgressSidecar:
         }
 
     def _remove(self) -> None:
-        self.runner.docker_call(["rm", "-f", self.name], self.log, check=False)
-        gone = self.runner.docker_call(["network", "rm", self.network], self.log, check=False)
-        self.removed = gone.returncode == 0 and not gone.timed_out
+        container_removed = self._cleanup(["rm", "-f", self.name])
+        network_removed = self._cleanup(["network", "rm", self.network])
+        self.removed = container_removed and network_removed
+
+    def _cleanup(self, args: list[str]) -> bool:
+        try:
+            result = self.runner.docker_call(args, self.log, check=False)
+        except OSError as exc:
+            self.log.write(f"\n[egress] Docker {' '.join(args)} could not run: {exc}\n")
+            return False
+        if not result.ok:
+            why = "timed out" if result.timed_out else f"exit {result.returncode}"
+            self.log.write(f"\n[egress] Docker {' '.join(args)} failed ({why})\n")
+        return result.ok
+
+    def _save_diagnostic(self, rd: Path) -> None:
+        try:
+            write_text_atomic(rd / _DIAGNOSTIC_FILE, self.log.getvalue(), errors="replace")
+        except OSError as exc:
+            _log.warning("Could not write sidecar diagnostics in %s: %s", rd, exc)

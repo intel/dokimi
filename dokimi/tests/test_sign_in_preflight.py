@@ -237,7 +237,8 @@ def _container_case(tmp_path, monkeypatch, stdout: str, rc: int = 1, timed_out: 
     ctx = SimpleNamespace(image="img", runner=fake)
     monkeypatch.setattr(repo_runner, "agent_layout", lambda ctx, run_dir, task: ([], {"HOME": "/eval/run/home"}))
     monkeypatch.setattr(repo_runner, "agent_network", lambda opts, ctx, task: "bridge")
-    opts = SimpleNamespace(profile=load_profile("claude-code"), model="haiku", harness_bin=harness, timeout_s=300)
+    opts = SimpleNamespace(profile=load_profile("claude-code"), model="haiku", harness_bin=harness, timeout_s=300,
+                           egress_proxy=False)
     return ctx, opts, fake
 
 

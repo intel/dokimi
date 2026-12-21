@@ -28,6 +28,10 @@ PROXY_IMAGE = os.environ.get(
 )
 # The alias the sidecar answers to on its internal network: the agent's HTTP(S)_PROXY names it.
 PROXY_ALIAS = "egress"
+PROXY_URL = f"http://{PROXY_ALIAS}:{PROXY_PORT}"
+AGENT_NO_PROXY = "localhost,127.0.0.1,::1"
+PROXY_ENV_NAMES = tuple(name for base in ("HTTPS", "HTTP", "ALL", "FTP", "NO")
+                        for name in (f"{base}_PROXY", f"{base.lower()}_proxy"))
 
 _NETWORK_POOL_DIAGNOSTICS = (
     "all predefined address pools have been fully subnetted",
@@ -61,11 +65,13 @@ def create_internal_network(
 
 
 def start_sidecar(
-    docker: Docker, log, *, name: str, network: str, label: str, allow: Iterable[str], image: str
+    docker: Docker, log, *, name: str, network: str, label: str, allow: Iterable[str], image: str,
+    max_seconds: float | None = None,
 ) -> None:
     """Create the proxy container on the bridge, copy the proxy in, join *network* as :data:`PROXY_ALIAS`, start it,
     and wait until it reports ready. The caller removes the container (``docker rm -f``) once it is done."""
     upstream = [a for k in sorted(egress_proxy.host_env()) for a in ("-e", k)]
+    lifetime = ["--max-seconds", str(max_seconds)] if max_seconds is not None else []
     docker(
         [
             "create",
@@ -87,6 +93,7 @@ def start_sidecar(
             str(PROXY_PORT),
             "--allow",
             ",".join(allow),
+            *lifetime,
         ],
         log,
     )

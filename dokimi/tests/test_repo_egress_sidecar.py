@@ -302,3 +302,139 @@ def test_the_flag_is_refused_with_an_agent_network(tmp_path, monkeypatch):
     _, args, _ = _repo_run(tmp_path, monkeypatch, "--egress-proxy", "--agent-network", "host")
     with pytest.raises(InputError, match="drop --agent-network"):
         args.func(args)
+
+
+@pytest.mark.parametrize("bedrock", [False, True])
+def test_bundled_claude_resolves_concrete_provider_hosts(monkeypatch, bedrock):
+    from dokimi.repos.harness_profile import PROFILE_DIR
+
+    monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1" if bedrock else "0")
+    monkeypatch.setenv("AWS_REGION", "us-west-2")
+    monkeypatch.delenv("ANTHROPIC_BASE_URL", raising=False)
+    profile = load_profile(PROFILE_DIR / "claude-code.yaml")
+    task = SimpleNamespace(egress=())
+    expected = ("bedrock-runtime.us-west-2.amazonaws.com:443", "bedrock.us-west-2.amazonaws.com:443")
+    assert repo_egress.allowed_hosts(repo_egress.egress_hosts(profile, task)) == (
+        expected if bedrock else ("api.anthropic.com:443",)
+    )
+
+
+def test_a_custom_claude_profile_cannot_use_wildcard_hosts(tmp_path):
+    from dokimi.repos.harness_profile import PROFILE_DIR
+
+    path = tmp_path / "claude-code.yaml"
+    path.write_bytes((PROFILE_DIR / "claude-code.yaml").read_bytes())
+    with pytest.raises(ContainerError, match="no wildcards"):
+        repo_egress.proxied_network(load_profile(path), SimpleNamespace(egress=()))
+
+
+def test_sign_in_preflight_runs_on_its_own_sidecar(tmp_path, monkeypatch):
+    runner, args, _ = _repo_run(tmp_path, monkeypatch, "--egress-proxy")
+    monkeypatch.setenv("DOKIMI_NO_PREFLIGHT", "0")
+    args.func(args)
+    (preflight,) = [s for s in runner.specs if s.name and "sign-in-agent" in s.name]
+    assert preflight.own_network and preflight.network.endswith("-net")
+    assert preflight.env["HTTPS_PROXY"] == "http://egress:3128"
+    assert ["network", "rm", preflight.network] in runner.docker_calls
+
+
+def test_proxied_agent_uses_sidecar_settings_with_forwarded_proxy_names(tmp_path, monkeypatch):
+    import yaml
+
+    runner, args, _ = _repo_run(tmp_path, monkeypatch, "--egress-proxy")
+    profile_path = Path(args.harness)
+    profile = yaml.safe_load(profile_path.read_text())
+    for name in ("HTTPS_PROXY", "http_proxy", "NO_PROXY", "ALL_PROXY", "ftp_proxy"):
+        profile.setdefault("env_allow", []).append(name)
+        monkeypatch.setenv(name, "test-setting")
+    profile_path.write_text(yaml.safe_dump(profile), encoding="utf-8")
+    args.func(args)
+    (spec,) = [s for s in runner.specs if s.name and "-agent-" in s.name]
+    assert set(spec.pass_env).isdisjoint({"HTTPS_PROXY", "http_proxy", "NO_PROXY", "ALL_PROXY", "ftp_proxy"})
+    assert spec.env["ALL_PROXY"] == spec.env["ftp_proxy"] == "http://egress:3128"
+
+
+def test_truncated_log_is_unknown(tmp_path):
+    docker = RecordingDocker(rows=[{"decision": "allowed"}])
+    sidecar = repo_egress.EgressSidecar.open(DockerStandIn(docker), "cell", [])
+    sidecar.runner.docker_call = lambda args, *a, **kw: process.Completed(
+        argv=tuple(args), returncode=0, stdout_bytes=b'{"decision": "allowed"}\n', truncated=True
+    )
+    sidecar.close(tmp_path)
+    assert not (tmp_path / "egress.jsonl").exists()
+    assert sidecar.summary()["log_known"] is False
+
+
+def test_failed_publication_leaves_no_partial_log(tmp_path, monkeypatch):
+    from dokimi import atomic_write
+
+    docker = RecordingDocker(rows=[{"decision": "allowed"}])
+    sidecar = repo_egress.EgressSidecar.open(DockerStandIn(docker), "cell", [])
+    replace = atomic_write.os.replace
+
+    def fail_publication(source, dest):
+        if Path(dest) == tmp_path / "egress.jsonl":
+            raise OSError("test publication failure")
+        return replace(source, dest)
+
+    monkeypatch.setattr(atomic_write.os, "replace", fail_publication)
+    sidecar.close(tmp_path)
+    assert not (tmp_path / "egress.jsonl").exists()
+    assert sidecar.summary()["log_known"] is False
+
+
+def test_teardown_launch_error_preserves_the_cell_result(tmp_path, monkeypatch):
+    runner, args, batch = _repo_run(tmp_path, monkeypatch, "--egress-proxy")
+    call = runner.docker_call
+
+    def fail_remove(argv, log, **kwargs):
+        result = call(argv, log, **kwargs)
+        if argv[:2] == ["rm", "-f"]:
+            raise OSError("test docker launch failure")
+        return result
+
+    monkeypatch.setattr(runner, "docker_call", fail_remove)
+    args.func(args)
+    (result,) = batch.glob("*/result.json")
+    assert json.loads(result.read_text())["agent"]["egress_proxy"]["removed"] is False
+    assert any(argv[:2] == ["network", "rm"] for argv in runner.docker_calls)
+    assert "test docker launch failure" in (result.parent / "egress-sidecar.log").read_text()
+
+
+def test_failed_start_keeps_its_diagnostic(tmp_path, monkeypatch, capsys):
+    runner, args, batch = _repo_run(tmp_path, monkeypatch, "--egress-proxy")
+    call = runner.docker_call
+
+    def fail_start(argv, log, **kwargs):
+        if argv[0] == "start":
+            log.write("test startup diagnostic\n")
+            raise DockerError("test startup failure")
+        if argv[:2] == ["rm", "-f"]:
+            raise OSError("test cleanup failure")
+        return call(argv, log, **kwargs)
+
+    monkeypatch.setattr(runner, "docker_call", fail_start)
+    with contextlib.suppress(SystemExit, DockerError):
+        args.func(args)
+    (log,) = batch.rglob("egress-sidecar.log")
+    assert "test startup diagnostic" in log.read_text()
+    assert "test cleanup failure" in log.read_text()
+    assert "test startup failure" in capsys.readouterr().out
+
+
+def test_sidecar_lifetime_covers_the_agent_timeout(tmp_path, monkeypatch):
+    runner, args, _ = _repo_run(tmp_path, monkeypatch, "--egress-proxy", "--timeout", "20000")
+    args.func(args)
+    (create,) = [argv for argv in runner.docker_calls if argv[0] == "create"]
+    assert float(create[create.index("--max-seconds") + 1]) > 20000
+
+
+def test_docker_create_has_the_step_timeout(tmp_path):
+    from dokimi.docker_cmd import CALL_TIMEOUT_S, STEP_TIMEOUT_S
+
+    fake = process.FakeRunner(lambda call: process.Completed(argv=tuple(call.argv), returncode=0))
+    runner = DockerRunner(runner=fake)
+    with (tmp_path / "log").open("w") as log:
+        runner.docker_call(["create", "img"], log)
+        runner.docker_call(["logs", "n"], log)
+    assert [call.timeout for call in fake.calls] == [STEP_TIMEOUT_S, CALL_TIMEOUT_S]

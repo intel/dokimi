@@ -51,7 +51,7 @@ from dokimi import docker_cmd, process
 from dokimi.docker_cmd import Docker
 from dokimi.docker_cmd import STEP_TIMEOUT_S as DOCKER_STEP_TIMEOUT
 
-from .egress_sidecar import create_internal_network, start_sidecar
+from .egress_sidecar import AGENT_NO_PROXY, PROXY_ENV_NAMES, PROXY_IMAGE, PROXY_URL, create_internal_network, start_sidecar
 from .models import DockerAddressPoolExhausted  # noqa: F401 - re-exported: callers catch it from here
 from .agent_sandbox import (
     PROBE_DIRECT,
@@ -83,15 +83,7 @@ LABEL = "dokimi.run"  # on the network, sidecar and task container: find leftove
 # File-valued variables whose file is copied into the container and re-pointed there.
 _FILE_VARS = ("NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "AWS_CA_BUNDLE",
               "GOOGLE_APPLICATION_CREDENTIALS", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE")
-PROXY_PORT = 3128
 _PROBE_TIMEOUT_SEC = 120.0
-# The sidecar needs only a Python 3 interpreter. Pinned by digest (a tag moves, and
-# the sidecar holds the upstream proxy URL); override for a mirror or an offline runner.
-PROXY_IMAGE = os.environ.get(
-    "DOKIMI_PROXY_IMAGE",
-    "python:3.12-slim@sha256:05cda9777409a9c3ffddd94a4c476b79f0769a0b4857f0c7ed9226b6800b0d6f")
-# What the agent's own clients must not send to the egress proxy.
-AGENT_NO_PROXY = "localhost,127.0.0.1,::1"
 # Container-side paths the agent must not see while it solves: both layouts' grader
 # dirs (the oracle and verifier are mounted at /solution, /oracle, /tests and /verifier).
 CONTAINER_FORBIDDEN = ["/solution", "/oracle", "/tests", "/verifier", "/logs/verifier"]
@@ -99,9 +91,6 @@ CONTAINER_FORBIDDEN = ["/solution", "/oracle", "/tests", "/verifier", "/logs/ver
 # Host-path or host-shape variables that mean nothing inside the container.
 _HOST_ONLY = frozenset({"PATH", "SHELL", "USER", "LOGNAME", "TMPDIR", "SSL_CERT_DIR", "LD_LIBRARY_PATH",
                         "DYLD_LIBRARY_PATH", *_FILE_VARS})
-# The proxy variables the Docker client may inject (proxies.default), in both cases.
-_PROXY_NAMES = tuple(n for base in ("HTTPS", "HTTP", "ALL", "FTP", "NO")
-                     for n in (f"{base}_PROXY", f"{base.lower()}_proxy"))
 
 def claude_binary() -> Path:
     """The host ``claude`` executable, resolved through its launcher symlink."""
@@ -199,7 +188,7 @@ class ContainerSandbox:
 
     @property
     def proxy_url(self) -> str:
-        return f"http://egress:{PROXY_PORT}"
+        return PROXY_URL
 
     def run_args(self) -> list[str]:
         """``docker run`` arguments the sandbox adds: the label and a tmpfs HOME. The internal network is
@@ -242,13 +231,13 @@ class ContainerSandbox:
     def env(self, source: dict[str, str], extra: Optional[dict[str, str]] = None) -> dict[str, str]:
         """The agent's environment inside the container."""
         env = {k: v for k, v in agent_env(source, extra).items()
-               if k not in _HOST_ONLY and k not in _PROXY_NAMES}
+               if k not in _HOST_ONLY and k not in PROXY_ENV_NAMES}
         # NO_PROXY is set, not dropped: the Docker client injects its own (from
         # proxies.default), and an LLM host in it would bypass egress and fail.
         # Likewise ALL_PROXY and FTP_PROXY: left unset, the client's value (and its
         # credentials) would reach the agent.
         env.update({n: AGENT_NO_PROXY if n.lower() == "no_proxy" else self.proxy_url
-                    for n in _PROXY_NAMES})
+                    for n in PROXY_ENV_NAMES})
         env.update({"HOME": AGENT_HOME, "CLAUDE_CONFIG_DIR": f"{AGENT_HOME}/.claude",
                     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"})
         env.update({name: f"{FILES_DIR}/{name}" for name in self.files})

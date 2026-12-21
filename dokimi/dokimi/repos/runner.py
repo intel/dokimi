@@ -26,10 +26,8 @@ A cell is a run directory under the batch directory:
   directory, except an old ``unsupported.json``, which goes. It is no verdict on the host, so not unsupported, and not missing;
   a later run whose probe works removes it.
 
-The agent must reach its model. The contract gives it one route, a proxy that
-allows only the harness profile's ``egress`` hosts; until that proxy exists a
-run needs an explicit ``agent_network`` (``host`` or ``bridge``), which is
-recorded in ``meta.json`` and flagged by the report.
+The agent reaches its model through ``--egress-proxy`` or an explicit
+unrestricted network (``host`` or ``bridge``). The report flags the latter.
 """
 
 from __future__ import annotations
@@ -120,7 +118,7 @@ class AgentOptions:
     profile: HarnessProfile
     model: str
     harness_bin: Path              # host executable, mounted read-only at /eval/harness/<name>
-    agent_network: str | None = None  # explicit opt-in while the egress proxy is missing
+    agent_network: str | None = None  # explicit unrestricted-network opt-in
     egress_proxy: bool = False     # --egress-proxy: the agent's requests go through a per-cell sidecar (repos/egress.py)
     harness_version: str | None = None
     tools: str = "all"
@@ -169,9 +167,8 @@ def agent_network(opts: AgentOptions, ctx: EvalContext, task: Task) -> str:
     if opts.agent_network:
         return opts.agent_network
     raise EgressNotImplemented(
-        f"egress proxy not implemented: the {opts.profile.name} agent must reach {', '.join(needs)} "
-        "through the contract §2 proxy. Pass --agent-network host (or bridge) to give the agent's "
-        "container that network instead; it is recorded in meta.json and flagged in the report.")
+        f"the {opts.profile.name} agent must reach {', '.join(needs)}. Pass --egress-proxy for allowlisted egress "
+        "or --agent-network host (or bridge) for unrestricted access, which the report flags.")
 
 
 def agent_layout(ctx: EvalContext, run_dir: Path, task: Task) -> tuple[list[Mount], dict[str, str]]:
@@ -296,16 +293,16 @@ def run_cell(ctx: EvalContext, task: Task, arm: str, rep: int, batch_dir: Path, 
     mounts += [*harness_mounts(opts), Mount(SUPPORT_HOST, SUPPORT_DIR, read_only=True)]
     passed = add_harness_env(opts.profile, env, CONFIG_DIR)  # credentials by name only
     env["DOKIMI_HOOK_LOG"] = f"{CONFIG_DIR}/hook.log"
-    with open_for_cell(opts.egress_proxy, ctx.runner, rd, opts.profile, task) as sidecar:
+    with open_for_cell(opts.egress_proxy, ctx.runner, rd, opts.profile, task, caps["timeout_s"]) as sidecar:
         try:  # the cell's dir is kept: a carried login must not stay in it, whatever fails once it is copied
             opts.profile.write_config(rd / "config", {"config_dir": CONFIG_DIR, "support_dir": SUPPORT_DIR})
             config_sha = run_context.config_digests(rd, opts.profile, present)  # before the agent can change them
             argv = opts.profile.argv(prompt=opts.profile.prompt(str(task.raw["prompt"])), model=opts.model, tools=opts.tools,
                                      delegation=opts.delegation, max_turns=int(caps["max_turns"]), budget_usd=caps["budget_usd"],
                                      bin_path=bin_in, present=present)
-            spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts, env={**env, **sidecar.proxy_env()},
-                                 pass_env=passed, network=sidecar.network_for(network), own_network=sidecar.own_network, name=container_name(rd.name, "agent"))
-            result = ctx.runner.run(spec, stdout=rd / "agent.stdout", stderr=rd / "agent.stderr", timeout_s=caps["timeout_s"])
+            spec = ContainerSpec(image=ctx.image, argv=argv, workdir=WORKSPACE, mounts=mounts, env=env,
+                                 pass_env=passed, network=network, name=container_name(rd.name, "agent"))
+            result = ctx.runner.run(sidecar.configure(spec), stdout=rd / "agent.stdout", stderr=rd / "agent.stderr", timeout_s=caps["timeout_s"])
         finally:  # a failed write-back is noted below: it must not cost the finished call its grade and charge
             try:
                 drop_login(opts.profile, rd / "config")
