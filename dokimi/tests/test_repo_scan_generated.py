@@ -81,7 +81,7 @@ def test_a_meson_custom_target_output_is_unresolved_with_the_rule_in_the_reason(
     assert got == {("AGENTS.md", "gen_tables.c"): ("unresolved", TABLES),
                    ("AGENTS.md", "gen_doc.h"): ("unresolved", DOC),
                    ("src/AGENTS.md", "gen_doc.h"): ("unresolved", DOC)}
-    assert claims[("AGENTS.md", "gen_tables.c")]["why"] == f"tried gen_tables.c; {TABLES} generates it in the build directory"
+    assert claims[("AGENTS.md", "gen_tables.c")]["why"] == f"tried gen_tables.c; {TABLES} generates it when the project is built"
     assert "gitignore" not in claims[("AGENTS.md", "gen_tables.c")]
 
 
@@ -92,7 +92,7 @@ def test_generated_ignore_makes_each_declared_output_unresolved_ignored(tmp_path
     assert {c["status"] for k, c in claims.items() if k[1] in ("gen_tables.c", "gen_doc.h")} == {"unresolved_ignored"}
     assert claims[("AGENTS.md", "gen_tables.c")]["why"] == (
         f'ignored by .dokimi/scan.toml (`generated = "ignore"`): {TABLES}; '
-        f"was: tried gen_tables.c; {TABLES} generates it in the build directory")
+        f"was: tried gen_tables.c; {TABLES} generates it when the project is built")
     assert (data["scan_config"]["generated"], data["scan_config"]["generated_hits"]) == ("ignore", 3)
     assert data["counts"]["ignored"] == 3
 
@@ -262,7 +262,7 @@ def test_a_path_a_gitignore_rule_and_a_build_rule_both_cover_names_both(tmp_path
     claim = _claims(_scan(capsys, _write(tmp_path, files)))[("AGENTS.md", "gen_doc.h")]
     assert claim["gitignore"] == ".gitignore:1 (`gen_doc.h`)" and claim["generated"] == DOC
     assert claim["why"] == (f"tried gen_doc.h; .gitignore:1 (`gen_doc.h`) ignores it, so it is likely generated rather than tracked; "
-                            f"{DOC} generates it in the build directory")
+                            f"{DOC} generates it when the project is built")
 
 
 def test_gitignored_ignore_settles_a_claim_both_rules_cover_as_gitignored(tmp_path, capsys):
