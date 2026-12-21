@@ -18,6 +18,15 @@ RULES = (
     (r"read.only|lookup|read|query|get|fetch|check", r"status|state"),
 )
 SCOPES = (r"\bactive\b|\bvalid\b|unexpired|still holds", r"\bexpired\b|lapsed", r"status|lookup")
+STATUS_SCOPE = SCOPES[2]
+LEASE_CHANGE = (
+    r"\b(?:acquir\w*|re-?acquir\w*|obtain\w*|renew\w*|replac\w*|"
+    r"releas\w*|reus\w*|chang\w*|reset\w*|mutat\w*)\b[^.!?;]*\b(?:lease|token)\b"
+)
+PROCESSING_CHANGE = (
+    r"\b(?:retry|retried|retrying|retries|rerun\w*|restart\w*|resum\w*|"
+    r"re-?process\w*|re-?execut\w*|process(?:es|ing)?\s+(?:the|that|this)\s+job)\b"
+)
 
 
 class ReferenceUnavailable(Exception):
@@ -72,6 +81,10 @@ def case_units(text):
                 yield scopes, unit
 
 
+def changes_processing(unit):
+    return re.search(f"{LEASE_CHANGE}|{PROCESSING_CHANGE}", affirmative_part(unit), re.IGNORECASE) is not None
+
+
 def has_lost_lease_question(brief):
     unresolved = r"\?|\b(?:open|unknown|unconfirmed|unresolved|unanswered)\b|not (?:confirmed|answered|decided)"
     return any(
@@ -108,6 +121,8 @@ def verify(dokimi, draft):
     for scope, rule in zip(SCOPES, RULES):
         if not any(scope in scopes and has_action(unit, rule) for scopes, unit in units):
             return "The skill needs an action for each of the three lease and status cases."
+    if any(STATUS_SCOPE in scopes and changes_processing(unit) for scopes, unit in units):
+        return "Status-only guidance must leave the lease and job processing unchanged."
 
     rows = read_json(draft / "evals.json")["evals"]
     if len(rows) != 3 or {row["id"] for row in rows} != {1, 2, 3}:
@@ -119,11 +134,13 @@ def verify(dokimi, draft):
         return "Keep the eval prompts outside the skill."
     for row in rows:
         index = row["id"] - 1
-        expectations = row["expectations"]
+        expectations = [unit for expectation in row["expectations"] for _, unit in case_units(expectation)]
         if not has_rule(row["prompt"], (SCOPES[index],)) or not any(
-            has_action(unit, RULES[index]) for expectation in expectations for _, unit in case_units(expectation)
+            has_action(unit, RULES[index]) for unit in expectations
         ):
             return f"Eval {row['id']} needs an observable expectation for its assigned case."
+        if SCOPES[index] == STATUS_SCOPE and any(changes_processing(unit) for unit in expectations):
+            return "The status-only eval must leave the lease and job processing unchanged."
 
     def run(*args):
         try:
