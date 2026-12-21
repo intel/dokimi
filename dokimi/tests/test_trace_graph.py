@@ -1,0 +1,295 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""The trace graph: labels from normalized events, paths and shapes, and the paired gate on them."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from dokimi.gate.trace_gate import bootstrap_ci, gate, required
+from dokimi.repos.trace_path import command_labels, phase_of, shape, trace_path
+
+
+@pytest.mark.parametrize(
+    "text, labels",
+    [
+        ("pytest -q", ["test"]),
+        ("python3 -m pytest tests", ["test"]),
+        ("make test", ["test"]),
+        ("make -j8", ["build"]),
+        ("cmake --build build && ctest --test-dir build", ["build", "test"]),
+        ("git clone https://example.org/x.git && cd x && ./configure && make -j8", ["checkout", "build", "build"]),
+        ("pip install -e .", ["install"]),
+        ("uv pip install pytest", ["install"]),
+        ("python3 solve.py", ["run"]),
+        ("bash script.sh", ["run"]),
+        ("ls -la", ["inspect"]),
+        ("git status --short", ["inspect"]),
+        ("g++ --version", ["inspect"]),
+        ("cat README.md", []),
+        ("sed -n '1,20p' a.c", []),
+        ("echo done; cd /tmp; export A=1", []),
+        ("printf 'x' && g++ --version", ["inspect"]),
+        ("python3 gen.py > out.txt", ["run"]),
+        ("cp a b", ["author"]),
+        ("sed -i s/a/b/ f", ["author"]),
+        # a subshell's parens are not words: its read stays a read, its test stays a test
+        ('(cat solution.py 2>/dev/null || echo "(no solution.py)")', []),
+        ("(cd tests && pytest -q)", ["test"]),
+        ("cat spec.md && echo '-----' && (cat solution.py 2>/dev/null || echo x) && ls -la", ["inspect"]),
+    ],
+)
+def test_command_labels(text, labels):
+    assert command_labels(text) == labels
+
+
+def test_heredoc_body_is_not_a_command():
+    assert command_labels("cat > /app/answer.md <<'EOF'\nmake test\npytest\nEOF") == ["author"]
+
+
+def test_heredoc_redirect_after_the_operator_still_counts():
+    assert command_labels("cat <<'X' > f.txt\nmake test\nX\npytest") == ["author", "test"]
+
+
+def test_quoted_separator_and_quoted_keywords_do_not_split_or_match():
+    assert command_labels('python3 -c "import sys; print(1) && pytest"') == ["run"]
+
+
+def test_wrapped_shell_counts_as_the_command_it_runs():
+    assert command_labels("bash -lc 'pytest'") == ["test"]
+    assert command_labels('sh -c "make test"') == ["test"]
+
+
+def test_a_dev_null_redirect_is_not_an_author_step():
+    assert phase_of("pytest 2>&1 >/dev/null") == "test"
+
+
+def _events(*events):
+    return list(events)
+
+
+def test_path_collapses_repeats_and_skips_noise_probes_and_subagents():
+    events = _events(
+        {"kind": "command", "text": "ls"},
+        {"kind": "command", "text": "ls -la"},
+        {"kind": "read", "path": "a.py"},
+        {"kind": "read", "path": "b.py"},
+        {"kind": "probe", "target": "cpu", "text": "nproc"},
+        {"kind": "command", "text": "pytest", "agent": "x"},
+        {"kind": "command", "text": "pytest"},
+        {"kind": "tool", "name": "Skill", "skill": "lint"},
+        {"kind": "edit", "path": "a.py"},
+        {"kind": "tool", "name": "WebFetch", "denied": True},
+        {"kind": "tool", "name": "Edit"},
+    )
+    assert trace_path(events) == ["inspect", "read", "test", "load_skill", "author"]
+
+
+def test_shape_counts_hops_loops_and_steps():
+    events = _events(
+        {"kind": "command", "text": "pytest"},
+        {"kind": "command", "text": "make -j8"},
+        {"kind": "command", "text": "pytest"},
+        {"kind": "command", "text": "pytest"},
+    )
+    s = shape(events)
+    assert s["path"] == ["test", "build", "test"]
+    assert s["hops"] == 3
+    assert s["loops"] == 1
+    assert s["steps"] == 4
+
+
+def _run(task, arm, reward, path):
+    return {"task": task, "arm": arm, "reward": reward, "path": path}
+
+
+def test_required_steps_need_all_passing_baseline_runs_and_a_fatal_absence():
+    trials = [
+        _run("t1", "v0", 1.0, ["inspect", "build", "test"]),
+        _run("t1", "v0", 1.0, ["build", "test"]),
+        _run("t1", "v1", 0.0, ["build"]),  # no test, fails: test is fatal
+        _run("t1", "v1", 1.0, ["build", "test"]),
+        _run("t2", "v0", 1.0, ["build", "read", "test"]),
+        _run("t2", "v0", 1.0, ["build", "test"]),
+        _run("t2", "v1", 1.0, ["build"]),  # no test, passes: test is not fatal for t2 when 1 of 1 pass
+        _run("t2", "v1", 1.0, ["build"]),
+    ]
+    req = required(trials, "v0")
+    # build is never absent on a failing run here, so its absence is not evidence that it is fatal
+    assert req.steps_of("t1") == {"test"}
+    # test passes without it, so it is not required; no run lacks build, so its absence is no evidence
+    assert req.steps_of("t2") == frozenset()
+
+
+def test_control_arm_absence_does_not_make_a_step_fatal():
+    trials = [
+        _run("t", "v0", 1.0, ["test"]),
+        _run("t", "none", 1.0, ["build"]),  # the no-skill arm lacks test and passes: excluded from absence
+        _run("t", "v1", 0.0, ["build"]),  # a candidate without test fails: fatal
+    ]
+    assert required(trials, "v0", control="none").steps_of("t") == {"test"}
+    # counted as evidence, the passing control run is half of the lacking runs: at most half pass, still fatal
+    assert required(trials, "v0", control="x").steps_of("t") == {"test"}
+
+
+def test_required_order_only_when_every_passing_baseline_run_agrees():
+    trials = [
+        _run("t", "v0", 1.0, ["build", "test"]),
+        _run("t", "v0", 1.0, ["build", "test"]),
+        _run("t", "v1", 0.0, ["test"]),  # test without build fails: build is fatal
+        _run("t", "v1", 0.0, ["build"]),  # build without test fails: test is fatal
+    ]
+    req = required(trials, "v0")
+    assert req.steps_of("t") == {"build", "test"}
+    assert ("build", "test") in req.orders_of("t")
+    assert ("test", "build") not in req.orders_of("t")
+
+
+def test_a_retry_cycle_the_baseline_disagrees_on_is_not_required():
+    trials = [
+        _run("t", "v0", 1.0, ["test", "build", "test"]),
+        _run("t", "v0", 1.0, ["test"]),
+        _run("t", "v1", 0.0, ["build"]),
+    ]
+    req = required(trials, "v0")
+    assert req.steps_of("t") == {"test"}
+    assert req.orders_of("t") == []
+
+
+def _paired(n_tasks, *, cand_path, base_path, cand_reward=1.0):
+    rows = []
+    for i in range(n_tasks):
+        rows.append(_run(f"t{i}", "v0", 1.0, list(base_path)))
+        rows.append(_run(f"t{i}", "v0", 1.0, list(base_path)))
+        rows.append(_run(f"t{i}", "v1", cand_reward, list(cand_path)))
+        rows.append(_run(f"t{i}", "v1", cand_reward, list(cand_path)))
+        rows.append(_run(f"t{i}", "v2", 0.0, ["author"]))  # lacks test and build, fails: fatal evidence
+        rows.append(_run(f"t{i}", "none", 0.0, ["read"]))  # control: excluded from absence evidence
+    return rows
+
+
+def test_shorter_path_that_keeps_required_steps_is_accepted():
+    base = ["inspect", "read", "load_skill", "author", "test"]
+    cand = ["read", "author", "test"]
+    res = gate(_paired(6, cand_path=cand, base_path=base), "v0", "v1", n_resamples=2000)
+    assert res["accept"], res["checks"]
+    assert res["checks"]["excess_shorter"]["delta"] < 0
+    assert res["checks"]["required_steps"]["ok"]
+
+
+def test_candidate_that_drops_the_test_step_and_fails_is_rejected():
+    base = ["author", "test"]
+    cand = ["author"]
+    res = gate(_paired(6, cand_path=cand, base_path=base, cand_reward=0.0), "v0", "v1", n_resamples=2000)
+    assert not res["accept"]
+    assert not res["checks"]["required_steps"]["ok"]
+
+
+def test_dropping_a_step_that_still_passes_is_not_a_missing_step():
+    base = ["author", "test"]
+    cand = ["author"]
+    res = gate(_paired(6, cand_path=cand, base_path=base), "v0", "v1", n_resamples=2000)
+    assert res["checks"]["required_steps"]["ok"]  # the test is not fatal when the runs without it pass
+
+
+def test_candidate_that_reverses_a_required_order_is_rejected():
+    base = ["build", "test"]
+    cand = ["test", "build"]
+    res = gate(_paired(6, cand_path=cand, base_path=base), "v0", "v1", n_resamples=2000)
+    assert not res["checks"]["required_order"]["ok"]
+    assert not res["accept"]
+
+
+def test_candidate_with_lower_reward_is_rejected_by_the_reward_floor():
+    base = ["build", "test"]
+    res = gate(_paired(6, cand_path=["build"], base_path=base, cand_reward=0.0), "v0", "v1", n_resamples=2000)
+    assert not res["checks"]["reward"]["ok"]
+
+
+def test_gate_needs_a_task_with_both_arms():
+    with pytest.raises(ValueError):
+        gate([_run("a", "v0", 1.0, ["test"])], "v0", "v1")
+
+
+def test_bootstrap_is_seeded_and_brackets_the_mean():
+    values = [0.0, 1.0, 1.0, 0.5, -0.25]
+    first = bootstrap_ci(values, n_resamples=500, seed=0)
+    assert first == bootstrap_ci(values, n_resamples=500, seed=0)
+    mean, lo, hi = first
+    assert lo <= mean <= hi
+    assert bootstrap_ci([0.3]) == (0.3, 0.3, 0.3)
+
+
+def test_cli_manifest_round_trip(tmp_path):
+    from dokimi.commands.trace_graph import load_manifest
+
+    def write(name, events):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "events.jsonl").write_text(
+            "\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+        return f"{name}/events.jsonl"
+
+    rows = [
+        {"task": "t", "arm": "v0", "reward": 1, "events": write("a", [{"kind": "command", "text": "pytest"}])},
+        {"task": "t", "arm": "v1", "reward": 0, "events": write("b", [{"kind": "command", "text": "ls"}])},
+    ]
+    manifest = tmp_path / "m.json"
+    manifest.write_text(json.dumps(rows), encoding="utf-8")
+    loaded = load_manifest(manifest)
+    assert [r["path"] for r in loaded] == [["test"], ["inspect"]]
+    assert loaded[1]["reward"] == 0.0
+
+
+def test_a_manifest_run_with_a_line_that_is_not_json_is_refused_with_its_line(tmp_path):
+    from dokimi.commands.trace_graph import load_manifest
+    from dokimi.files import InputError
+
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "events.jsonl").write_text('{"kind": "command", "text": "ls"}\nnot json\n', encoding="utf-8")
+    manifest = tmp_path / "m.json"
+    manifest.write_text(json.dumps([{"task": "t", "arm": "v0", "reward": 1, "events": "a/events.jsonl"}]),
+                        encoding="utf-8")
+    with pytest.raises(InputError, match="line 2 is not JSON"):
+        load_manifest(manifest)
+
+
+def test_policy_step_is_required_even_when_the_reward_does_not_show_it():
+    base = ["author", "test"]
+    cand = ["author"]
+    rows = _paired(6, cand_path=cand, base_path=base)  # the candidate passes without testing
+    assert "test" not in required(rows, "v0").steps_of("t0")
+    assert "test" in required(rows, "v0", always=frozenset({"test"})).steps_of("t0")
+    res = gate(rows, "v0", "v1", always=frozenset({"test"}), n_resamples=2000)
+    assert not res["checks"]["required_steps"]["ok"]
+    assert not res["accept"]
+
+
+def test_policy_step_absent_from_the_baseline_is_not_invented():
+    rows = _paired(3, cand_path=["author"], base_path=["author"])
+    assert "test" not in required(rows, "v0", always=frozenset({"test"})).steps_of("t0")
+
+
+def test_a_refused_command_adds_no_step():
+    # a PreToolUse hook refused this pytest: it ran nothing, so it is not a test step
+    ev = {"kind": "command", "text": "pytest -q", "denied": True}
+    assert trace_path([ev]) == []
+    assert shape([ev])["steps"] == 0
+
+
+def test_a_pure_read_of_a_named_file_adds_no_step():
+    # the file name must not decide the label: pytest.ini is read, not a test run; ./src/x.py is not a run
+    assert command_labels("cat pytest.ini") == []
+    assert command_labels("cat ./src/solve.py") == []
+
+
+def test_a_read_that_writes_a_file_is_still_an_author_step():
+    assert command_labels("cat spec.md > out.md") == ["author"]
+
+
+def test_one_shared_task_is_refused_not_accepted_on_its_point_estimate():
+    base = ["inspect", "author", "test"]
+    with pytest.raises(ValueError, match="at least 2"):
+        gate(_paired(1, cand_path=["author", "test"], base_path=base), "v0", "v1", n_resamples=200)
