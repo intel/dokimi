@@ -119,6 +119,9 @@ def test_no_second_resampler_named_bootstrap_or_boot():
         ("eval/stats.py", "bootstrap_ci"),
         ("eval/stats.py", "bootstrap_statistics"),
         ("tool_preference.py", "_boot"),
+        # the trace gate's seeded bootstrap over tasks: components layer, which may not import eval.stats
+        # (test_import_architecture), so it cannot call eval.stats.bootstrap_ci
+        ("gate/trace_gate.py", "bootstrap_ci"),
     }
 
 

@@ -691,6 +691,8 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("skill", "pilot"),  # Execution needs owner approval. Inspect the budget or the paired results.
     ("skill", "init"),  # The next step is an owner interview using data.agent_prompt.
     ("skill", "propose"), ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
+    # trace graph: reads run files; a success has no next step, the gate's verdict is its exit code
+    ("trace", "graph", "shape"), ("trace", "graph", "gate"),
     ("eval", "personas", "discover"), ("eval", "skill-coverage"), ("tools", "preference"),
     ("repo", "skill-reach"), ("tasks", "run"), ("tasks", "regrade"),
     # The next visibility stage depends on which artifacts the user wants to evaluate.
