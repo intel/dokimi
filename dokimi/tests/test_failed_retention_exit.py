@@ -22,7 +22,7 @@ from dokimi.metrics.usage import UsageRecord
 from dokimi.novelty import cost as novelty_cost
 from dokimi.novelty.atoms import Atom, save_atoms
 from dokimi.novelty.client import LLMClient
-from dokimi.novelty.retention import RetentionOracle
+from dokimi.novelty.retention import ERROR, RetentionOracle, error_warning
 from dokimi.novelty.spans import segment
 from tests.failed_call_helpers import Unforeseen, _analyze_argv, _respond, _run
 
@@ -45,10 +45,11 @@ def _raise(error: Exception):
 def test_a_raised_adjudication_is_kept_as_an_error_verdict_not_an_absent_one():
     oracle = _oracle(_raise(RuntimeError("boom")))
     verdict = oracle.verdict(PARTLY, TEXT)
-    assert (verdict.verdict, verdict.method) == ("error", "error")
+    assert (verdict.verdict, verdict.method) == (ERROR, "error") and not verdict.retained
     assert (oracle.escalations, oracle.errors) == (1, 1)
     assert oracle.stats()["llm_errors"] == 1
     assert oracle.failed_calls == ["retention call: RuntimeError: boom"]
+    assert "no usable verdict" in error_warning(oracle)
 
 
 @pytest.mark.parametrize("reply", ["not json", '{"verdict": null}', '{"verdict": "maybe"}', ""])
