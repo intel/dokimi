@@ -333,12 +333,16 @@ def test_the_gate_keeps_its_reach():
         f"{sorted(keyed - reached)} are not reached ({skipped} of {cases} cases skipped as not reached)")
 
 
-def test_a_variant_answered_by_the_report_named_after_the_file_is_not_reached():
-    """#2057: `eval judge agreement --answers` without its arms answers `saved to <dir>/answers_crossjudge.json` as the good file did."""
+def test_a_variant_without_its_arms_is_refused_not_answered_as_the_good_file():
+    """#2057, #2055: `eval judge agreement --answers` without its arms is refused with exit 2, so the variant is reached and passes."""
     param = next(p for p in KEYED["eval judge agreement"] if p.name == "--answers")
     good = faults.run(param.command, None, param)
     variant = next(v for v in variants(good_doc(param)) if v.label == "drop arms")
-    assert _run_variant(param, good, variant, []) is None
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(faults._CONTENT, "shape", (variant.data, False))
+        refused = faults.run(param.command, Case(param, "shape", True))
+    assert (refused.code, "'arms' is a required property" in refused.err) == (2, True)
+    assert _run_variant(param, good, variant, []) == ""
 
 
 def test_a_good_value_opens_no_connection_but_the_listed_ones():
