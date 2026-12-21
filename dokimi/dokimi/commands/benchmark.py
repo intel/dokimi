@@ -32,7 +32,7 @@ from dokimi.commands._shared import resolve_top_k
 from dokimi.commands.library import load_registry
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_USAGE
 from dokimi.llm_cli import SamplingError
-from dokimi.files import InputError, refuse_device
+from dokimi.files import InputError, refuse_device, unlistable
 from dokimi.model_names import check_bedrock_model
 
 
@@ -329,9 +329,9 @@ def _check_golden_set(questions_root: str, key: str, refuse: Callable[[str], Non
 
     root = Path(questions_root)
     golden = root / f"{key.lower()}_golden.json"
-    if not root.is_dir():
-        refuse(f"questions root not found: {root}")
-        return
+    why = unlistable(root)  # before Python 3.14, is_file() under a root that cannot be listed raises PermissionError (#2020)
+    if why or not root.is_dir():
+        return refuse(f"--questions-root: {root} {why}" if why else f"questions root not found: {root}")
     if not golden.is_file():
         refuse(f"questions root has no golden set: {golden}")
         return
@@ -368,7 +368,7 @@ def _refuse_unusable_paths(plan: dict, refuse: Callable[[str], None]) -> bool:
     root = None if plan["questions_from"] else plan["questions_root"]  # --questions-from takes precedence
     if root:
         golden = Path(root) / f"{plan['target'].lower()}_golden.json"
-        refused = refused or not (Path(root).is_dir() and golden.is_file())
+        refused = refused or unlistable(root) is not None or not (Path(root).is_dir() and golden.is_file())  # _check_golden_set names it
     return refused
 
 
