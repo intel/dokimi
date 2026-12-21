@@ -207,6 +207,8 @@ RAGAS meta-evaluation (`eval score ragas`, or `answers generate --ragas`) can be
 - `context_precision`: whether the retrieved documents were useful in reaching the `with_docs` answer, with the useful ones ranked first. It is ragas's reference-free `LLMContextPrecisionWithoutReference`: the judge compares the documents with the answer, not with a reference answer.
 - `context_recall`, which the commands leave out and `RagasEvaluator(metrics=[...])` computes on request: how much of the question's `ground_truth_chunk` the retrieved documents cover; answers without one get no `context_recall` score.
 
+ragas itself sends usage analytics to its own service unless `RAGAS_DO_NOT_TRACK` is set. Dokimi sets `RAGAS_DO_NOT_TRACK=true` for its own process before it first imports ragas, so `eval score ragas` and `answers generate --ragas` make no call but the model's. A value you set before the run, to any value, is left as it is: set `RAGAS_DO_NOT_TRACK=false` to turn the report on.
+
 ### Questions that expect an ask
 
 A question with `expected_outcome: ask` is one a good assistant answers by asking back, because a detail the answer depends on is missing: a version, a target, or which of two meanings is meant. The answer rubric scores such a reply as a poor answer, so these records are judged by a separate ask rubric:
