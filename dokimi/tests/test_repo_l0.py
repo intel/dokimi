@@ -541,11 +541,11 @@ def test_a_path_like_claim_no_branch_source_names_keeps_its_path_verdict(tmp_pat
 @pytest.mark.parametrize("guide, claim, held, verdict", [
     ("sub/AGENTS.md", "release/gone", "sub/release/a", ("fail", "sub/release/ exists but sub/release/gone does not")),
     ("sub/AGENTS.md", "release/v*", "sub/release/a", ("fail", "sub/release/ exists but nothing in it matches v*")),
-    ("AGENTS.md", "release/notes", "pkg/release/notes",
-     ("ok_suffix", "below a directory the text does not name; 1 match(es), e.g. pkg/release/notes")),
+    ("AGENTS.md", "release/notes", "pkg/release/notes", ("ok", "branch filter of on.push (.github/workflows/ci.yml:4)")),
 ])
 def test_a_branch_filter_names_only_a_path_that_would_be_unresolved(tmp_path, guide, claim, held, verdict):
-    """A `fail` or `ok_suffix` found the path's directory, or the path below another one: `release/**` does not wave it through."""
+    """A `fail` found the path's directory at a base: `release/**` does not wave it through. An `ok_suffix`, the path below
+    another directory (`pkg/release/notes`), is read as the branch the filter names first (#2087)."""
     assert _path_verdict(tmp_path, claim, {held: "", **_PUSH}, guide) == verdict
 
 

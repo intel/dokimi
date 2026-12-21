@@ -160,6 +160,7 @@ ROLES: dict[tuple[str, str], str] = {
     ("content shorten", "--artifact"): "file-reader",
     ("catalog check", "--jsonl"): "file-writer",
     ("eval coverage", "--graph"): "file-reader",
+    ("eval draft-evals", "--graph"): "file-reader",
     ("content novelty ground", "--header"): "file-reader",
     ("visibility generate", "repo"): "dir-reader",
 }
@@ -319,6 +320,8 @@ GOOD_CONTENT.update({
     ("eval native-import", "log"):
         '{"eval":{"model":"m"},"samples":[{"id":1,"input":"q","output":{"completion":"a"},"scores":{"match":{"value":"C"}}}]}',
     ("eval coverage", "--graph"): _artifact("need_graph.v1.json"),
+    ("eval draft-evals", "--map"): _artifact("coverage_map.v1.json"),
+    ("eval draft-evals", "--graph"): _artifact("need_graph.v1.json"),
     ("eval tasks propose", "--graph"): _artifact("need_graph.v1.json"),
     ("eval leak", "--split"): '{"dev":["demo-Q001"],"val":["q_001"],"test":["q_002"]}',
     ("eval leak", "--proposer"): '["demo-Q001"]',
@@ -362,6 +365,7 @@ GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
 
 _SKILL = {"s/SKILL.md": "---\nname: s\ndescription: d\n---\nBody\n"}
 GOOD_TREE.update({
+    ("eval draft-evals", "evals"): {"evals.json": '{"skill_name":"x","evals":[{"id":"e1","prompt":"p","expectations":["e"]}]}'},
     ("catalog routing", "catalog"): _SKILL,
     ("eval leak", "skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
     ("catalog check", "--root"): _SKILL,

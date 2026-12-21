@@ -25,6 +25,7 @@ Reviewed against [ae08a920](https://github.com/intel/dokimi/tree/ae08a92063d4bd1
     - [Shorten without losing value](skills.md#10-shorten-without-losing-value) — Score shorter candidates and retest the passages or rules most at risk from an edit.
     - [Scan a skill collection](skills.md#11-scan-a-skill-collection) — Inspect a checkout of skills to find entries that need individual review.
     - [Check skill structure and packaging](skills.md#12-check-skill-structure) — Find structural and packaging problems before spending money on a model run.
+    - [Check a product skill before paid evaluation](skills.md#check-a-product-skill-before-paid-evaluation) — Check the skill, evidence brief and eval cases locally.
     - [Check bundled scripts](skills.md#43-check-bundled-scripts) — Find line-ending, syntax and lint problems in scripts distributed with a skill.
     - [Check external references](skills.md#44-check-external-references) — Run the online checks to find missing packages or dead links in the skill’s references.
     - [Relate skills to user needs](skills.md#46-relate-skills-to-user-needs) — Compare extracted claims with the needs implied by the skill’s name and description.

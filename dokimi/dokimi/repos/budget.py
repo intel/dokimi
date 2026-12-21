@@ -45,6 +45,7 @@ from collections import Counter
 from functools import partial
 from typing import Any
 
+from dokimi import markdown_blocks
 from dokimi.repos.rule_frontmatter import _FRONTMATTER, _has_paths, _without_frontmatter
 from dokimi.repos.skill_overlap import candidate_pairs
 from dokimi.repos.source import LinkLoopError, LinkToDirectoryError, NotRegularFileError, RepoTree
@@ -62,11 +63,6 @@ MCP_FILE = ".mcp.json"
 LISTING_TEXT_CAP = 1536
 # Claude Code's import path runs from the @ to the next whitespace: `(@x.md)` or `@x.md.` imports nothing.
 IMPORT = re.compile(r"(?<!\S)@(\S+\.md)(?!\S)")
-# Claude Code does not follow an @path inside a code block or a code span. Only top-level fences
-# are handled (not one inside a blockquote or list item, nor an indented code block). A backtick
-# fence's info string has no backtick (CommonMark), so ```make``` at a line start is a code span.
-# An unclosed fence runs to the end of the file.
-_CODE_BLOCK = re.compile(r"^ {0,3}(`{3,}(?=[^`\n]*$)|~{3,}).*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", re.S | re.M)
 # A code span may wrap onto the next line of its paragraph (CommonMark), but not across a blank
 # line, onto a heading, quote, list item or underline line, or past the end of a heading.
 _BACKTICKS = re.compile(r"`+")
@@ -567,7 +563,7 @@ def _imports(tree: RepoTree, roots: list[str], max_depth: int | None = None,
             if text is None:
                 continue
             here = f.rsplit("/", 1)[0] + "/" if "/" in f else ""
-            for target in IMPORT.findall(_strip_code_spans(_CODE_BLOCK.sub("", text))):
+            for target in IMPORT.findall(_strip_code_spans(_without_fences(text))):
                 if target.startswith("/"):
                     continue  # an absolute path names the host filesystem, not a file of the tree
                 path = _normalize(here + target)
@@ -710,6 +706,14 @@ def _mcp_servers(tree: RepoTree) -> list[str]:
     except (OSError, UnicodeDecodeError, ValueError, AttributeError, RecursionError):  # RecursionError: 10000 nested `[`
         return []
     return sorted(servers) if isinstance(servers, dict) else []
+
+
+def _without_fences(text: str) -> str:
+    """``text`` with each line of a fenced block blank, so an ``@`` path in one is no import: Claude Code does not
+    follow an @path inside a code block or a code span. The blocks are CommonMark's (:func:`markdown_blocks.read`), in
+    block quotes and list items too; an indented code block is still read, so an @path in one is followed."""
+    fenced = markdown_blocks.fenced_lines(markdown_blocks.read(text).fences)
+    return "\n".join("" if k in fenced else line for k, line in enumerate(markdown_blocks.lines(text)))
 
 
 def _strip_code_spans(text: str) -> str:
