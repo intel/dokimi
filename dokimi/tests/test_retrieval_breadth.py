@@ -24,7 +24,8 @@ from dokimi.eval.plugin_delta import compare_plugin_runs
 from dokimi.orchestrator import pipeline as pipeline_mod
 from dokimi.orchestrator.pipeline_settings import EvaluationSettings
 from dokimi.records import breadth_notes
-from dokimi.report.model_compare import check_run_consistency
+from dokimi.files import InputError
+from dokimi.report.model_compare import check_run_consistency, replicate_key
 
 OLD_ARMS = Path(__file__).parent / "fixtures" / "artifacts" / "arms.v1.json"
 USAGE = {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
@@ -222,3 +223,38 @@ def test_plugin_delta_warns_and_does_not_refuse():
     assert mixed == ["[plugin delta]: the retrieval breadth is not recorded in baseline (a file written before "
                      "it was recorded, or a run with no doc arm), so it is not checked against the other run(s)."]
     assert compare_plugin_runs(_old(plugin_set="none"), _old(plugin_set="p"))["warnings"] == []
+
+
+_FIVE = {"top_k": 5, "rerank_threshold": 0.3}
+
+
+@pytest.mark.parametrize(("first", "second"), [
+    pytest.param(_FIVE, {"top_k": 3, "rerank_threshold": 0.3}, id="two-breadths"),
+    pytest.param(_FIVE, {"top_k": 5, "rerank_threshold": 0.5}, id="same-top_k-other-threshold"),
+    pytest.param(_FIVE, None, id="one-names-none"),
+    pytest.param(None, _FIVE, id="other-names-none"),
+])
+def test_files_that_differ_only_in_the_retrieval_breadth_are_two_configurations_and_never_pooled(first, second):
+    a, b = ({**_old(), **({} if r is None else {"retrieval": r})} for r in (first, second))
+    assert replicate_key(a) != replicate_key(b)
+    for pool in (False, True):
+        notes = check_run_consistency([("a", a), ("b", b)], "regular", "docs", pool_replicates=pool)
+        assert len(notes) == 1 and "retrieval breadth" in notes[0]  # warned about, not refused as replicates
+
+
+@pytest.mark.parametrize("retrieval", [None, _FIVE])
+def test_files_with_the_same_breadth_or_none_still_are_replicates(retrieval):
+    a = b = {**_old(), **({} if retrieval is None else {"retrieval": retrieval})}
+    with pytest.raises(InputError, match="1 configuration.s. appear more than once"):
+        check_run_consistency([("a", a), ("b", b)], "regular", "docs")
+    assert check_run_consistency([("a", a), ("b", b)], "regular", "docs", pool_replicates=True) == []
+
+
+@pytest.mark.parametrize("value", [None, [], "3", {}, {"top_k": []}, {"top_k": None}])
+def test_a_retrieval_of_the_wrong_shape_keys_as_a_file_that_names_none(value):
+    assert replicate_key({**_old(), "retrieval": value}) == replicate_key(_old())
+
+
+def test_the_order_of_the_breadth_fields_does_not_make_two_configurations():
+    flipped = {"rerank_threshold": 0.3, "top_k": 5}
+    assert replicate_key(_old(retrieval=_FIVE)) == replicate_key(_old(retrieval=flipped))
