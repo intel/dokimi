@@ -445,3 +445,26 @@ def test_a_task_with_no_passing_baseline_run_is_refused():
     ]
     with pytest.raises(ValueError, match="no run of baseline 'v0' reaches reward 1"):
         required(rows, "v0", always=frozenset({"test"}))
+
+
+@pytest.mark.parametrize(("part", "label"), [
+    ("ls `pytest -q`", "test"),                   # a command run inside another is still a step
+    ("diff <(pytest a) <(pytest b)", "test"),
+    ("if [ -f x ]", None),                       # guards and loop plumbing carry no step
+    ("[[ -n $X ]]", None),
+    ("while read line", None),
+    ("then", None),
+    ("do", None),
+])
+def test_phase_of_keeps_substituted_runs_and_drops_guards(part, label):
+    assert phase_of(part) == label
+
+
+def test_a_task_the_baseline_never_ran_is_skipped_not_refused():
+    rows = [
+        {"task": "t1", "arm": "v0", "reward": 1.0, "path": ["inspect", "test"]},
+        {"task": "t1", "arm": "v1", "reward": 1.0, "path": ["inspect", "test"]},
+        {"task": "t2", "arm": "v1", "reward": 1.0, "path": ["inspect"]},  # no v0 run on t2
+    ]
+    req = required(rows, "v0", always=frozenset({"test"}))
+    assert set(req.steps) == {"t1"}
