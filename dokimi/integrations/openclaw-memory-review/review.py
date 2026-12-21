@@ -106,8 +106,6 @@ def propose(notes, previous, day, model, context_dates):
     if changes["removed"]:
         raise ValueError("removed source needs manual review")
     scope = review_scope(notes, event, context_dates)
-    if previous and not context_dates and not (changes["added"] or changes["modified"]):
-        return {"status": "unchanged"}
     brief = build_brief(".", notes, changes, {"scope": scope} if previous else None)
     payload = json.dumps(
         {

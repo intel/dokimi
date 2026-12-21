@@ -121,6 +121,17 @@ def test_stale_sources_and_missing_context(workspace):
     assert (root / "MEMORY.md").read_text() == MEMORY
 
 
+def test_prepare_reviews_selected_note_that_predates_checkpoint(workspace):
+    root, command, transport = workspace
+    command(root, "checkpoint")
+    respond(transport, {})
+    assert command(root, "prepare", DAY)["status"] == "no-proposal"
+    messages = transport.call_args.args[0]
+    assert set(json.loads(messages[1]["content"])["notes"]) == {"MEMORY.md", f"memory/{DAY}.md"}
+    assert command(root, "prepare", DAY)["status"] == "unchanged"
+    transport.assert_called_once()
+
+
 def test_repeat_and_invalidate_settled_review(workspace):
     root, command, transport = workspace
     respond(transport, {})

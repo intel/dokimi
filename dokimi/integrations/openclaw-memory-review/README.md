@@ -33,6 +33,8 @@ Review only a workspace whose dated notes may be sent to that provider. The
 initial review without a checkpoint sends MEMORY.md and the full dated archive.
 After a checkpoint Dokimi sends the current memory, the selected day, changed
 notes, and explicitly referenced dated notes. Removed notes require manual review.
+A checkpoint sets the baseline for context selection. Preparing a selected day
+can review it even if the note was already present at the checkpoint.
 
 ## Review a change
 
