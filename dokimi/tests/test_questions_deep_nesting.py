@@ -5,7 +5,8 @@
 
 `load_questions` read a file given without `flag` with a bare `json.loads`. docs/quickstart.md ("Exit codes"): a
 malformed input file exits 2. Each command that reads a questions file without a flag is run over a file whose
-`expected_topics` is 100,000 nested arrays.
+`expected_topics` is 100,000 nested arrays, parsed on a 4 MiB stack: on Python 3.14 a larger stack parses it
+(tests/small_stack.py).
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from dokimi.artifacts import ArtifactValidationError
 from dokimi.files import InputError
 from dokimi.questions.artifact import load_questions
 from tests import cli_faults as faults
+from tests.small_stack import on_a_small_stack
 
 DEEP = "[" * 100000 + "]" * 100000
 # what the interpreter says of a parse that went too deep: Python 3.14's json reports a stack overflow instead
@@ -36,7 +38,7 @@ def test_load_questions_without_a_flag_refuses_a_file_nested_too_deep(where, tmp
     path = _deep_file(tmp_path, where)
 
     with pytest.raises(InputError) as exc:
-        load_questions(path)
+        on_a_small_stack(lambda: load_questions(path))
 
     assert str(exc.value).startswith(tuple(f"{path} is not valid JSON: {reason}" for reason in DEPTH_REASONS))
 
@@ -46,7 +48,7 @@ def test_load_questions_with_a_flag_still_names_the_option(where, tmp_path):
     path = _deep_file(tmp_path, where)
 
     with pytest.raises(InputError) as exc:
-        load_questions(path, flag="--questions")
+        on_a_small_stack(lambda: load_questions(path, flag="--questions"))
 
     assert str(exc.value).startswith(tuple(f"--questions {path}: {reason}" for reason in DEPTH_REASONS))
 
@@ -89,7 +91,7 @@ def test_the_command_exits_2_naming_the_file_before_any_model_call(command, name
     param = next(p for p in faults.path_params()[command] if p.name == name)
     monkeypatch.setitem(faults.GOOD_CONTENT, (command, name), RECORD % DEEP)
 
-    result = faults.run(command, None, param)
+    result = on_a_small_stack(lambda: faults.run(command, None, param))
 
     assert result.code == 2
     assert "Traceback" not in result.err and "RecursionError" not in result.err

@@ -31,6 +31,7 @@ from dokimi.novelty.client import LLMClient
 from dokimi.novelty.retention import (
     ABSENT,
     CONTRADICTED,
+    ERROR,
     RETAINED,
     RetentionOracle,
     _key,
@@ -313,7 +314,7 @@ def test_a_failed_adjudication_is_not_cached_as_absent(tmp_path):
 
     oracle = RetentionOracle(client=LLMClient(model="x", transport=flaky), cache_dir=tmp_path)
     first = oracle.verdict(atom, text)
-    assert (first.verdict, first.method) == (ABSENT, "error")
+    assert (first.verdict, first.method) == (ERROR, "error")
     assert oracle.stats()["llm_errors"] == 1 and not list(tmp_path.iterdir())
     # Not memoized either: the same oracle asks again, and both decisions count.
     second = oracle.verdict(atom, text)
@@ -337,7 +338,7 @@ def test_a_reply_with_no_usable_verdict_is_an_error_not_a_cached_absent(tmp_path
     oracle = RetentionOracle(client=LLMClient(model="x", transport=lambda p, s: (reply, None)),
                              cache_dir=tmp_path)
     result = oracle.verdict(atom, text)
-    assert (result.verdict, result.method) == (ABSENT, "error")
+    assert (result.verdict, result.method) == (ERROR, "error")
     assert oracle.stats()["llm_errors"] == 1 and not list(tmp_path.iterdir())
 
 

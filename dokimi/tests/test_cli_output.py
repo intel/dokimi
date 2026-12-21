@@ -671,7 +671,7 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("agent", "run"), ("agent", "replay"),
     ("backends",), ("catalog", "check"), ("catalog", "eval"), ("catalog", "formats"),
     ("delivery", "release"), ("delivery", "report"), ("delivery", "scan"), ("docs", "llms-txt"),
-    ("eval", "check"), ("eval", "coverage"), ("eval", "graph"), ("eval", "install"),
+    ("eval", "check"), ("eval", "coverage"), ("eval", "draft-evals"), ("eval", "graph"), ("eval", "install"),
     ("eval", "tasks", "interview"), ("eval", "tasks", "propose"),
     ("release", "check"),
     ("memory", "budget"), ("memory", "ground"), ("memory", "probe"), ("memory", "usage"),
@@ -684,6 +684,7 @@ LEAVES_WITHOUT_NEXT_BY_DESIGN = {
     ("scan", "choice"), ("scan", "replay"), ("scan", "review"),
     ("scorecard", "build"),
     ("recheck",), ("scorecard", "findings"), ("scorecard", "export-findings"),
+    ("skill", "capture-help"), ("skill", "drift"),
     ("skill", "init"),  # The next step is an owner interview using data.agent_prompt.
     ("skill", "propose"), ("skill", "routing"), ("trace", "consistency"), ("trace", "inspect"), ("trace", "prefilter"),
     ("eval", "personas", "discover"), ("eval", "skill-coverage"), ("tools", "preference"),

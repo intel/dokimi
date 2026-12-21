@@ -1,0 +1,9 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+# The wrong-shape cases of tests/test_cli_wrong_shape.py that fail today: command | parameter | variant | cause.
+# A row is deleted when the command is fixed; a row whose case passes fails the test.
+#
+# Harness rows: the harness has no docker, so the good value of repo run also exits 5 at the docker image check, and its message differs from the variant's by the image tag, so the case counts as reached:
+repo run | --manifest | drop source | harness row: exit 5 at the docker image check, as the good value does
+repo run | --manifest | drop entry_points | harness row: exit 5 at the docker image check, as the good value does
