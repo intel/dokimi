@@ -589,6 +589,10 @@ class Scan:
             command_claims.check(self, file, line, toks, text)
             adapters.run_command(self, file, line, toks, text)
 
+    def bases(self, file: str) -> list[str]:
+        """:func:`ancestors` of ``file``, for the modules that :mod:`.core` reaches and that cannot import it."""
+        return ancestors(file)
+
     @property
     def cd_dirs(self) -> list[str] | None:
         """Where a literal ``cd`` in this fence or span moved to (``""`` is the root); ``[]`` after a ``cd`` that

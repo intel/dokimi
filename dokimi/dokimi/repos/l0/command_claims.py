@@ -45,22 +45,29 @@ def pytest_word(word: str) -> tuple[str, str, bool]:
     return glob, node, glob != path
 
 
-def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may_be_output: bool = False, bare_input: bool = False, runs: bool = False) -> None:
+def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may_be_output: bool = False, bare_input: bool = False, runs: bool = False,
+          package: bool = False) -> None:
     """A ``kind`` claim for ``word``, resolved as the script is (the guidance file's directory and each one above it,
     or the directory of a ``cd``). ``may_be_output``: a file the tree lacks is ``unresolved``, not ``fail``, since the
     command may write it; ``--baseline`` still fails one that resolved there and is gone. A path that leaves the tree
     (``pip install -e ../dpctl``, a sibling checkout) is ``unresolved`` too: the tree cannot show whether it exists.
     ``bare_input``: a bare name the command reads and no file has is ``fail``, unless a ``.gitignore`` rule, a build rule or
     a declared dependency explains it, as the position makes it an input. ``runs``: the word is a file a command runs, so a directory
-    of that name is ``fail``."""
+    of that name is ``fail``, even where ``may_be_output`` makes a missing file ``unresolved``, unless ``package``: ``python DIR`` runs
+    the ``__main__.py`` of a directory, which is then the match."""
     r = scan.resolve_path(file, word)
     if r:
-        if runs and r[0].startswith("ok") and scan.matched and not scan.is_file(scan.matched):
-            r = "fail", f"{scan.matched} is a directory, not a file the command runs"
+        matched, directory = scan.matched, False
+        if runs and r[0].startswith("ok") and matched and not scan.is_file(matched):
+            main = posixpath.join(matched, "__main__.py")
+            if package and scan.is_file(main):
+                matched = main
+            else:
+                r, directory = ("fail", f"{matched} is a directory, not a file the command runs"), True
         if bare_input and r[0] == "unresolved" and r[1].startswith("tried ") and not scan.explanation(*r):
             r = "fail", r[1]
-        status = "unresolved" if r[0] == "fail" and (may_be_output or r[1].endswith("outside the repository")) else r[0]
-        scan.add(file, line, kind, word, status, r[1], text, match=scan.matched if status.startswith("ok") and "{" not in word else "")  # a brace is judged per alternative
+        status = "unresolved" if r[0] == "fail" and not directory and (may_be_output or r[1].endswith("outside the repository")) else r[0]
+        scan.add(file, line, kind, word, status, r[1], text, match=matched if status.startswith("ok") and "{" not in word else "")  # a brace is judged per alternative
 
 
 def _is_input(word: str) -> bool:
@@ -207,13 +214,11 @@ def _script_index(toks: list[str]) -> int:
 
 def _run_module(scan: Scan, file: str, line: int, name: str, text: str) -> None:
     """``python -m a.b``: ``a/b.py``, or ``a/b/__main__.py`` of a package, at the import root that holds ``a``: the root or ``src/``
-    of the directory of a ``cd``, else of the tree or of a directory from ``file`` up, nearest first. As Python picks, a package
+    of the directory of a ``cd``, else of the tree or of a directory from ``file`` up, nearest first (the root only for a file the harness
+    reads from the root, as ``core.ancestors`` has it). As Python picks, a package
     (``__init__.py``) comes before a module of its name at each level, and only a package's ``__main__.py`` is run. Only a package
     or module of the tree is read, so ``pip``, ``venv`` and ``http.server`` give no claim; a missing module or ``__main__.py`` is ``fail``."""
-    bases, d = [""], posixpath.dirname(file)
-    while d:  # the directory of the file, each one above it, then the root: nearest first
-        bases.insert(len(bases) - 1, d)
-        d = posixpath.dirname(d)
+    bases = scan.bases(file)
     if (cd := scan.cd_dirs) is not None:
         bases = cd  # `python -m` imports from the directory it runs in
     roots = [r for b in bases for r in (b, posixpath.join(b, "src"))]
@@ -273,7 +278,7 @@ def check(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:
     elif toks[0] in ("python", "python3") and (name := _module_of(toks)):
         _run_module(scan, file, line, name, text)
     elif toks[0] in ("python", "python3") and (at := _script_index(toks)):
-        claim(scan, file, line, "script_path", toks[at], text, runs=True)
+        claim(scan, file, line, "script_path", toks[at], text, runs=True, package=True)
         for before, word in zip(toks[at:], toks[at + 1:], strict=False):  # a word right after an option is its value
             if not before.startswith("-") and _is_input(word):
                 claim(scan, file, line, "path", word, text, may_be_output=True)

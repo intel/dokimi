@@ -523,6 +523,37 @@ def test_a_directory_in_the_place_of_the_file_a_command_runs_fails(tmp_path, cap
     assert "is a directory" in next(c["why"] for c in data["claims"] if c["kind"] == "script_path")
 
 
+def test_an_extensionless_directory_run_by_its_path_fails_though_a_missing_one_is_built(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\n./build/app --help\n./build/tool --help\n```\n", "build/app/keep.txt")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [("script_path", "./build/app", "fail"), ("script_path", "./build/tool", "unresolved")]
+
+
+@pytest.mark.parametrize("command", ["python tools/build.py", "python -u tools/build.py x"])
+def test_python_runs_a_directory_through_its_main_and_not_one_without(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "tools/build.py/__main__.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and _claims(data) == [("script_path", "tools/build.py", "ok")]
+    assert next(c["match"] for c in data["claims"] if c["kind"] == "script_path") == "tools/build.py/__main__.py"
+    bare = _tree(tmp_path / "s", f"```bash\n{command}\n```\n", "tools/build.py/keep.txt")
+    assert _scan(capsys, bare, "--fail-on", "fail")[0] == 1
+
+
+def test_a_shell_script_that_is_a_directory_with_a_main_still_fails(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\nbash tools/build.py\ntools/gen.py x\n```\n", "tools/build.py/__main__.py", "tools/gen.py/__main__.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [("script_path", "tools/build.py", "fail"), ("script_path", "tools/gen.py", "fail")]
+
+
+@pytest.mark.parametrize("guidance", [".github/copilot-instructions.md", ".github/instructions/py.instructions.md"])
+def test_python_m_in_a_copilot_file_is_read_from_the_root_only(tmp_path, capsys, guidance):
+    root = _tree(tmp_path / "r", "", "pkg/__init__.py", "pkg/__main__.py", ".github/pkg/__init__.py")
+    (root / guidance).parent.mkdir(parents=True, exist_ok=True)
+    (root / guidance).write_text("```bash\npython -m pkg\n```\n", encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and [(c["claim"], c["status"], c["match"]) for c in data["claims"] if c["kind"] == "script_path"] == [("pkg", "ok", "pkg/__main__.py")]
+
+
 def test_replacing_the_entry_point_of_a_module_with_a_directory_fails_the_baseline_gate(tmp_path, capsys):
     root = _tree(tmp_path / "r", "```bash\npython -m pkg\npython -m pkg.mod\n```\n", "pkg/__init__.py", "pkg/__main__.py", "pkg/mod.py")
     code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
