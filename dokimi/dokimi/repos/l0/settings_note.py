@@ -41,9 +41,10 @@ def applied_settings_note(scan_config: object) -> str | None:
 def _non_default(scan_config: dict) -> list[str]:
     """What the settings file sets to a value other than the default, as the line writes it."""
     keys = [f"{key} {value}" for key, value in NON_DEFAULTS if scan_config.get(key) == value]
-    entries = scan_config.get("ignore")
-    if isinstance(entries, list) and entries:
-        keys.append(f"{len(entries)} [[ignore]] {'entry' if len(entries) == 1 else 'entries'}")
+    for table in ("ignore", "unscanned"):
+        entries = scan_config.get(table)
+        if isinstance(entries, list) and entries:
+            keys.append(f"{len(entries)} [[{table}]] {'entry' if len(entries) == 1 else 'entries'}")
     return keys
 
 

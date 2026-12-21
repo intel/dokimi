@@ -56,12 +56,22 @@ def _key(provider: str, api_key: Optional[str] = None) -> Optional[str]:
     return key
 
 
+def _no_ragas_tracking() -> None:
+    """Turn off ragas's usage report for this process; a value the user set stays.
+
+    ragas posts usage analytics when it is imported or run, unless ``RAGAS_DO_NOT_TRACK`` is
+    set. Called before each import of ragas: it reads the variable at call time.
+    """
+    os.environ.setdefault("RAGAS_DO_NOT_TRACK", "true")
+
+
 def _import_ragas_runtime():
     """Import ragas + datasets at runtime.
 
     Runtime import avoids module-level cache poisoning in tests that monkeypatch
     langchain modules in sys.modules.
     """
+    _no_ragas_tracking()
     from datasets import Dataset
     from ragas import evaluate as ragas_evaluate
     return Dataset, ragas_evaluate
@@ -202,6 +212,7 @@ class RagasEvaluator:
 
     def _build_ragas_llm(self):
         """Build a ragas-compatible LLM wrapper."""
+        _no_ragas_tracking()
         try:
             from ragas.llms import LangchainLLMWrapper
             from langchain_openai import ChatOpenAI
@@ -269,6 +280,7 @@ class RagasEvaluator:
         context_precision is ragas's reference-free variant, named as dokimi names it: dokimi
         sends no reference answer to grade the context against.
         """
+        _no_ragas_tracking()
         ragas_metrics = importlib.import_module("ragas.metrics")
         return getattr(ragas_metrics, _METRICS[name])(name=name, llm=self._ragas_llm)
 
@@ -290,6 +302,7 @@ class RagasEvaluator:
         key = _key("openai")
         if key is None:
             return None
+        _no_ragas_tracking()
         from langchain_openai import OpenAIEmbeddings
         from ragas.embeddings import LangchainEmbeddingsWrapper
         # ragas's default model (embedding_factory), so the scores do not move.

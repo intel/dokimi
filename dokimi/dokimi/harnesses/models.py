@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from subprocess import TimeoutExpired
 from typing import Any
 
+from .claude_json import _count
+
 
 class PreflightError(RuntimeError):
     """A harness cannot run at all on this host (a tool is missing).
@@ -127,12 +129,5 @@ def _exploration_metrics(
     """
     from .exploration import summarize_exploration
 
-    raw = metrics.get("total_tokens")
-    if raw is None:
-        main_tokens: int | None = None
-    else:
-        try:
-            main_tokens = int(raw)  # preserve an explicit 0; tolerate junk
-        except (TypeError, ValueError):
-            main_tokens = None
-    return summarize_exploration(operations, main_tokens=main_tokens)
+    # an explicit 0 is kept; a value that is not a count (NaN, an infinity, a negative, a bool, a string) is not reported
+    return summarize_exploration(operations, main_tokens=_count(metrics.get("total_tokens")))
