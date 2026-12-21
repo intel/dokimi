@@ -5,7 +5,6 @@
 # LISTED_MODULES in the test goes down with it.
 dokimi/eval/degrade.py
 dokimi/eval/reference_checks.py
-dokimi/external/command_checks.py
 dokimi/external/skill_markdown.py
 dokimi/llm_json.py
 dokimi/llms_txt.py
