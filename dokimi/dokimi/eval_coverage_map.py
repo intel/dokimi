@@ -14,7 +14,10 @@ majority vote; a person's correction (``confirmed_by: user``) is kept while its 
 
 from __future__ import annotations
 
+import os
+import re
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -22,11 +25,21 @@ from typing import Any
 from dokimi.artifacts import load_artifact, save_artifact
 from dokimi.eval_coverage import MAPPER_TEXT_LIMIT, EvalRow, Mapping, graph_digest
 from dokimi.files import InputError
+from dokimi.harnesses.solver_stream import redact
 from dokimi.novelty.client import SpendCapReached, accepting, parse_json_object
+from dokimi.novelty.routing_stop import PERMANENT_REASON, is_run_wide
 
 KIND = "coverage_map"
 PROMPT_VERSION = "eval-coverage-map.v1"
 SYSTEM = "You map one agent-skill eval onto the nodes of a need graph. Reply with JSON only."
+#: Names of environment variables whose values are credentials (the same rule the run records use).
+_SECRET_NAME = re.compile(r"TOKEN|PASSWORD|PASSWD|AUTH|SECRET|KEY|PROXY", re.IGNORECASE)
+
+
+def secrets_scrubber() -> Callable[[str], str]:
+    """A scrubber for text that may carry a provider error: the values of the credential variables are hidden."""
+    values = [v for k, v in os.environ.items() if _SECRET_NAME.search(k)]
+    return lambda text: redact(text, values)
 RULE = ("Pick only the nodes this eval directly tests: nodes that the expected output must show the agent "
         "handling correctly. Usually one to four nodes. If no node in the graph is what this eval tests, "
         "return an empty list.")
@@ -73,6 +86,13 @@ def _ask(client: Any, graph: dict, row: EvalRow, draws: int, sets: list[set[str]
             raise InputError(f"the mapper gave no usable reply for {row.source} eval {row.id!r}: {exc}") from exc
 
 
+def map_once(client: Any, graph: dict, row: EvalRow) -> set[str]:
+    """The nodes one eval grades, by one draw of the strict mapper: the self-check of a draft (``eval_drafts``)."""
+    sets: list[set[str]] = []
+    _ask(client, graph, row, 1, sets)
+    return sets[0]
+
+
 def _fresh(entry: dict, row: EvalRow, gd: str, model: str, draws: int) -> bool:
     if entry.get("row_digest") != row.digest or entry.get("graph_digest") != gd:
         return False
@@ -97,6 +117,7 @@ class Built:
     pending: list[dict]  # the paid draws of rows no run has finished, for the rerun
     mapper: dict
     failed: list[dict]   # rows the mapper failed on: not in current, not in the report; a rerun maps them
+    stop_error: str | None = None  # the provider error text of a permanent_error stop (the rows after it were not sent)
 
 
 def _sorted_entry(entry: dict, order: dict[str, int]) -> dict:
@@ -142,6 +163,7 @@ class _Run:
     pending: list[dict] = field(default_factory=list)
     failed: list[dict] = field(default_factory=list)
     stopped: str | None = None
+    stop_error: str | None = None
     mapped: int = 0
     reused: int = 0
     stale: int = 0
@@ -163,7 +185,12 @@ class _Run:
             if len(sets) < self.draws:
                 return self.park(row, prev, sets)
         except Exception as exc:  # noqa: BLE001 - any mapper failure (transports raise many types): the others still count
-            self.failed.append({"source": row.source, "id": row.id, "reason": f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__})
+            scrub = secrets_scrubber()  # provider error text reaches the map run output and the report: hide the keys
+            if is_run_wide(exc):  # no key, an unknown model, a refused account: every later row would fail the same way
+                self.stopped, self.stop_error = PERMANENT_REASON, scrub(str(exc))[:200] or type(exc).__name__
+                return self.park(row, prev, sets)
+            text = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+            self.failed.append({"source": row.source, "id": row.id, "reason": scrub(text)})
             return self.park(row, prev, sets)
         entry, unknown = _mapping(row, self.gd, self.model, self.draws, sets, self.order)
         self.current.append(_sorted_entry(entry, self.order))
@@ -220,7 +247,7 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict
               "split_evals": split,
               "noise": round(len(split) / len(model_entries), 4) if model_entries else None,
               "unmapped": unmapped, "stopped": run.stopped}
-    return Built(current, run.kept, run.pending, mapper, run.failed)
+    return Built(current, run.kept, run.pending, mapper, run.failed, run.stop_error)
 
 
 def read_pending(path: Path) -> dict[tuple[str, str], dict]:
@@ -244,23 +271,39 @@ def default_map_path(graph_path: Path) -> Path:
     return graph_path.resolve().parent / DEFAULT_MAP_NAME
 
 
-def covered_nodes(graph: dict, rows: list[EvalRow], path: Path) -> set[str]:
-    """The graph nodes the evals grade, read from the map without any model call.
+def _usable(entry: dict | None, row: EvalRow, gd: str, model: str | None) -> bool:
+    """Whether a map entry holds for this eval text and graph; with ``model``, made by it (or confirmed by a person)."""
+    if entry is None or entry["row_digest"] != row.digest or entry["graph_digest"] != gd:
+        return False
+    if model is None or entry["confirmed_by"] == "user":
+        return True
+    return entry["model"] == model and entry["prompt_version"] == PROMPT_VERSION
 
-    Raises ``InputError`` when an eval has no entry for this graph and eval text: the map has to be built first
-    with ``dokimi eval coverage``.
+
+def fresh_entries(graph: dict, rows: list[EvalRow], path: Path, *, model: str | None = None) -> list[dict]:
+    """The map's entries for ``rows``, read without any model call; each must hold for this graph and eval text.
+
+    With ``model``, an entry the mapper made with another model (or another prompt version) does not count either.
+    Raises ``InputError`` naming the evals with no usable entry: the map has to be built first with
+    ``dokimi eval coverage``.
     """
     entries = read_map(path)
     gd = graph_digest(graph)
+    found: list[dict] = []
     missing = []
-    nodes: set[str] = set()
     for row in rows:
         entry = entries.get((row.source, row.id))
-        if entry is None or entry["row_digest"] != row.digest or entry["graph_digest"] != gd:
-            missing.append(f"{row.source}:{row.id}")
+        if entry is not None and _usable(entry, row, gd, model):
+            found.append(entry)
         else:
-            nodes.update(entry["nodes"])
+            missing.append(f"{row.source}:{row.id}")
     if missing:
-        raise InputError(f"{len(missing)} eval(s) not mapped to this graph in {path} ({', '.join(missing[:5])}"
+        by = f" by {model}" if model else ""
+        raise InputError(f"{len(missing)} eval(s) not mapped to this graph{by} in {path} ({', '.join(missing[:5])}"
                          f"{', ...' if len(missing) > 5 else ''}); run `dokimi eval coverage` on the evals first")
-    return nodes
+    return found
+
+
+def covered_nodes(graph: dict, rows: list[EvalRow], path: Path) -> set[str]:
+    """The graph nodes the evals grade, read from the map without any model call (see :func:`fresh_entries`)."""
+    return {n for entry in fresh_entries(graph, rows, path) for n in entry["nodes"]}

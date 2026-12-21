@@ -54,7 +54,7 @@ LAYERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # repositories, subjects, reports, dashboards, the one-command pipeline.
     ("tracks", (
         "dokimi.agent_run", "dokimi.config_check", "dokimi.context", "dokimi.coverage", "dokimi.dashboard",
-        "dokimi.datasets_export", "dokimi.eval_coverage", "dokimi.eval_coverage_map", "dokimi.explore", "dokimi.external", "dokimi.harnesses",
+        "dokimi.datasets_export", "dokimi.eval_coverage", "dokimi.eval_coverage_map", "dokimi.eval_drafts", "dokimi.explore", "dokimi.external", "dokimi.harnesses",
         "dokimi.memory",
         "dokimi.novelty", "dokimi.opportunities", "dokimi.orchestrator", "dokimi.report", "dokimi.repos",
         "dokimi.runner", "dokimi.runs", "dokimi.schema_check", "dokimi.schema_compat", "dokimi.scorecard", "dokimi.visibility", "dokimi.visibility_queries", "dokimi.visibility_review",

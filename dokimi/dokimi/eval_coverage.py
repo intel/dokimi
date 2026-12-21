@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -276,6 +277,22 @@ def read_eval_rows(root: Path) -> list[EvalRow]:
     return out
 
 
+def expectation_key(root: Path) -> str | None:
+    """The key the user's evals.json rows keep their expectations under: the one most rows use. None when no row has one."""
+    counts: Counter[str] = Counter()
+    for path in _evals_files(root):
+        for row in read_evals_rows(path):
+            if isinstance(row, dict):
+                counts.update(key for key in _EXPECTATION_KEYS if key in row)
+    return counts.most_common(1)[0][0] if counts else None
+
+
+def draft_eval_row(row: dict, row_id: str) -> EvalRow:
+    """A draft eval (``eval draft-evals``) as the mapper reads an evals.json row: the same text and digest rules."""
+    text = _text_of(row)
+    return EvalRow(row_id, "draft", text, _digest(text, []))
+
+
 def _relevance(nodes: tuple[str, ...], classes: dict[str, str]) -> str:
     named = [classes[n] for n in nodes if n in classes]
     if not named:
@@ -358,7 +375,8 @@ def render_markdown(report: dict) -> str:
         "",
     ]
     if m["stopped"]:
-        lines += [f"Partial: a cap stopped the run ({m['stopped']}); {m['unmapped']} eval(s) are unmapped and not "
+        who = "a provider error" if m["stopped"] == "permanent_error" else "a cap"
+        lines += [f"Partial: {who} stopped the run ({m['stopped']}); {m['unmapped']} eval(s) are unmapped and not "
                   "counted. Rerun to map them.", ""]
     if controls := report.get("controls"):
         mix = controls["source_mix"]

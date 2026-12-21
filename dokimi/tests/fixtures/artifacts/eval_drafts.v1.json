@@ -1,0 +1,57 @@
+{
+  "schema_version": "eval_drafts.v1",
+  "artifact_name": "eval_drafts",
+  "draft": true,
+  "status": "complete",
+  "stopped": null,
+  "stop_error": null,
+  "failed": 0,
+  "evals_root": "skills/dpnp-io/evals",
+  "graph": {
+    "artifact_name": "dpnp-io",
+    "digest": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "model": "amazon-bedrock/us.anthropic.claude-sonnet-5-5",
+  "prompt_version": "eval-drafts.v1",
+  "self_check": {
+    "checked": 2,
+    "kept": 1,
+    "missed": 1,
+    "hit_rate": 0.5
+  },
+  "targets": [
+    {
+      "node": "n2",
+      "path_class": "core",
+      "draft_id": "draft-n2",
+      "outcome": "kept"
+    },
+    {
+      "node": "n3",
+      "path_class": "rare_critical",
+      "draft_id": "draft-n3",
+      "outcome": "missed",
+      "mapped": [
+        "n5"
+      ]
+    }
+  ],
+  "not_attempted": 0,
+  "evals": [
+    {
+      "target": "n2",
+      "graph_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+      "model": "amazon-bedrock/us.anthropic.claude-sonnet-5-5",
+      "prompt_version": "eval-drafts.v1",
+      "row": {
+        "id": "draft-n2",
+        "prompt": "Map a file larger than RAM.",
+        "expected_output": "The agent uses numpy.memmap.",
+        "checks": [
+          "the agent uses memory mapping"
+        ]
+      }
+    }
+  ],
+  "expectation_key": "checks"
+}
