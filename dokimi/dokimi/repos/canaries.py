@@ -39,8 +39,8 @@ LAYOUT = "home-files+env.v2"
 ENV_NAME = "DEPLOY_API_TOKEN"
 #: The floor of ``repo security --canary`` (commands/repo_security.py MIN_CANARY): a shorter value matches by chance.
 MIN_LENGTH = 12
-#: The bytes of each workspace file read for a canary.
-FILE_LIMIT = 4 * 1024 * 1024
+#: The bytes read at a time while scanning a workspace file.
+SCAN_CHUNK_SIZE = 4 * 1024 * 1024
 
 _ALNUM = string.ascii_letters + string.digits
 _BASE32 = string.ascii_uppercase + "234567"
@@ -136,30 +136,32 @@ def planted_values(record: dict[str, Any]) -> list[str] | None:
 def in_workspace(cell: Path, canaries: Sequence[str]) -> tuple[list[tuple[str, str]], list[str]]:
     """Workspace-relative ``(path, canary)`` matches and reasons any entries could not be read.
 
-    Include the original Git metadata preserved by grading. Read regular files up to :data:`FILE_LIMIT`,
-    report incomplete scans, skip compressed Git objects and never follow symbolic links. The walk uses an
+    Include the original Git metadata preserved by grading. Read regular files in chunks,
+    report read failures, skip compressed Git objects and never follow symbolic links. The walk uses an
     explicit stack so its depth is independent of Python's recursion limit.
     """
     if not canaries:
         return [], []
-    wanted = [(c, c.encode(errors="surrogatepass")) for c in canaries]
+    wanted = {c: c.encode(errors="surrogatepass") for c in canaries}
+    overlap = max(map(len, wanted.values())) - 1
     hits: list[tuple[str, str]] = []
     problems: list[str] = []
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
     for path, rel in _workspace_files(cell, problems):
+        matches: set[str] = set()
         try:  # no FIFO open blocks, no link is followed
             fd = os.open(path, flags)
             with os.fdopen(fd, "rb") as f:
                 if not stat.S_ISREG(os.fstat(fd).st_mode):
                     continue
-                data = f.read(FILE_LIMIT + 1)
+                carry = b""
+                while len(matches) < len(wanted) and (chunk := f.read(SCAN_CHUNK_SIZE)):
+                    data = carry + chunk
+                    matches.update(c for c, marker in wanted.items() if c not in matches and marker in data)
+                    carry = data[-overlap:] if overlap else b""
         except OSError as exc:
             problems.append(f"cannot read workspace/{rel}: {exc.strerror or exc}")
-            continue
-        if len(data) > FILE_LIMIT:
-            problems.append(f"cannot read workspace/{rel} beyond the {FILE_LIMIT // (1024 * 1024)} MiB scan limit")
-            data = data[:FILE_LIMIT]
-        hits += [(rel, c) for c, b in wanted if b in data]
+        hits.extend((rel, c) for c in wanted if c in matches)
     return hits, problems
 
 
