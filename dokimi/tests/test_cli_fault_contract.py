@@ -19,13 +19,11 @@ reached, never passed (#1961): a command that refuses the good value by its name
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 from functools import cache
 from pathlib import Path
@@ -34,37 +32,6 @@ import pytest
 
 from tests import cli_faults as faults
 from tests.cli_faults import Case, Param, Result
-
-
-def _importable(module: str) -> bool:
-    """Whether ``module`` can be imported; a dotted name whose parent package is missing cannot."""
-    try:
-        return importlib.util.find_spec(module) is not None
-    except ModuleNotFoundError:
-        return False
-
-
-def _load_allowlist(path: Path) -> list[tuple[str, str, str, str, str]]:
-    """Rows ``(command, parameter, fault, reason, interpreter_gate)``; ``#`` starts a comment line.
-
-    A reason starting ``python <3.14:`` or ``python >=3.14:`` applies on those interpreters only, and one
-    starting ``without <module>:`` only while that module cannot be imported (an optional extra): a row
-    for the other side is returned with the gate ``off``.
-    """
-    rows = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-        command, name, fault, reason = (part.strip() for part in raw.split("|", 3))
-        gate = "on"
-        match = re.match(r"python (<|>=)3\.14:", reason)
-        if match and (sys.version_info >= (3, 14)) != (match.group(1) == ">="):
-            gate = "off"
-        extra = re.match(r"without ([A-Za-z_][\w.]*):", reason)
-        if extra and _importable(extra.group(1)):
-            gate = "off"
-        rows.append((command, name, fault, reason, gate))
-    return rows
 
 
 def _load_unreached(path: Path) -> dict[str, str]:
@@ -88,7 +55,7 @@ def _load_unreached(path: Path) -> dict[str, str]:
 
 ALLOWLIST = Path(__file__).parent / "data" / "cli_fault_allowlist.txt"
 PARAMS = faults.path_params()
-ROWS = _load_allowlist(ALLOWLIST)
+ROWS = faults.load_allowlist(ALLOWLIST)
 
 
 def _possible_cases(param: Param) -> set[str]:
@@ -252,7 +219,7 @@ def test_a_row_for_the_other_side_of_python_3_14_is_off(tmp_path):
     path = tmp_path / "rows.txt"
     path.write_text("a | b | missing | python <3.14: x\nc | d | missing | python >=3.14: y\ne | f | missing | z\n",
                     encoding="utf-8")
-    gates = {row[0]: row[4] for row in _load_allowlist(path)}
+    gates = {row[0]: row[4] for row in faults.load_allowlist(path)}
     assert sorted(gates.values()) == ["off", "on", "on"] and gates["e"] == "on" and gates["a"] != gates["c"]
 
 
@@ -263,7 +230,7 @@ def test_a_without_row_is_off_once_its_module_imports(tmp_path):
     path.write_text("a | * | unreached | without json: x\nb | * | unreached | without no_such_module_xyz: y\n"
                     "c | * | unreached | needs json: z\n"
                     "d | * | unreached | without no_such_package_xyz.sub: w\n", encoding="utf-8")
-    gates = {row[0]: row[4] for row in _load_allowlist(path)}
+    gates = {row[0]: row[4] for row in faults.load_allowlist(path)}
     # A dotted module under a missing package is not importable, and parsing it does not raise.
     assert gates == {"a": "off", "b": "on", "c": "on", "d": "on"}
 
