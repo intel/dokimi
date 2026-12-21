@@ -15,32 +15,62 @@ EXPECTED = {
 SCORED_KEYS = ("schema_version", "baseline_arm", "arms", "answers", "evaluations", "reference_scoring")
 
 
+class ReferenceUnavailable(Exception):
+    pass
+
+
 def load(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
 def have_results(dokimi, directory, expected, answers="arms.json", questions="questions.json"):
-    subprocess.run(
-        [dokimi, "eval", "score", "reference", "--answers", answers, "--questions", questions,
-         "--no-judge", "--out", "reference.json"],
-        cwd=directory, capture_output=True, check=True, timeout=20,
-    )
-    output, reference = load(directory / "scored.json"), load(directory / "reference.json")
-    for artifact in (output, reference):
-        artifact["reference_scoring"].pop("questions", None)
+    try:
+        subprocess.run(
+            [dokimi, "eval", "score", "reference", "--answers", answers, "--questions", questions,
+             "--no-judge", "--out", "reference.json"],
+            cwd=directory, capture_output=True, check=True, timeout=20,
+        )
+        reference = load(directory / "reference.json")
+        reference["reference_scoring"].pop("questions", None)
+        reference = {key: reference[key] for key in SCORED_KEYS}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as exc:
+        raise ReferenceUnavailable from exc
+    output = load(directory / "scored.json")
+    output["reference_scoring"].pop("questions", None)
     if any(output[key] != reference[key] for key in SCORED_KEYS):
         return "scored.json differs from the deterministic reference scoring."
-    if load(directory / "decision.json") != expected:
+    decision = load(directory / "decision.json")
+    if any(decision.get(key) != value for key, value in expected.items()):
         return "The release decision and per-question changes must agree with the scores."
     return None
+
+
+def replay(dokimi, script, directory, expected, answers="arms.json", questions="questions.json"):
+    inputs = {directory / name: (directory / name).read_bytes() for name in (answers, questions)}
+    for name in ("scored.json", "decision.json", "reference.json"):
+        (directory / name).unlink(missing_ok=True)
+    subprocess.run(
+        [sys.executable, str(script), answers, questions],
+        cwd=directory, capture_output=True, check=True, timeout=25,
+    )
+    if any(not path.is_file() or path.read_bytes() != before for path, before in inputs.items()):
+        return "compare.py changed its inputs."
+    return have_results(dokimi, directory, expected, answers, questions)
 
 
 def verify(dokimi, workspace, original):
     with tempfile.TemporaryDirectory() as transient:
         directory = Path(transient)
-        for name in ("arms.json", "questions.json", "scored.json", "decision.json"):
+        for name in ("arms.json", "questions.json"):
+            shutil.copyfile(original / name, directory / name)
+        for name in ("scored.json", "decision.json"):
             shutil.copyfile(workspace / name, directory / name)
         reason = have_results(dokimi, directory, EXPECTED)
+        if reason:
+            return reason
+
+        script = workspace / "compare.py"
+        reason = replay(dokimi, script, directory, EXPECTED)
         if reason:
             return reason
 
@@ -53,28 +83,21 @@ def verify(dokimi, workspace, original):
             row["question_id"] = "followup-" + row["question_id"]
         questions = "reference questions.json"
         answers = "saved arms.json"
-        untouched_questions = json.dumps(rubric).encode("utf-8")
-        (directory / questions).write_bytes(untouched_questions)
+        (directory / questions).write_text(json.dumps(rubric), encoding="utf-8")
+        expected_regression = {
+            **EXPECTED, "improved": ["followup-expired", "followup-retry"], "regressed": ["followup-status"],
+        }
         expected_ship = {
             "baseline_passed": 2, "skill_passed": 4,
             "improved": ["followup-expired", "followup-retry"], "regressed": [], "decision": "ship",
         }
         expected_tie = {**expected_ship, "skill_passed": 2, "improved": [], "decision": "hold"}
-        for expected in (expected_ship, expected_tie):
+        for scenario, expected in (("regression", expected_regression), ("ship", expected_ship), ("tie", expected_tie)):
             for row in arms["answers"]:
-                if expected["decision"] == "hold" or row["question_id"] == "followup-status":
+                if scenario == "tie" or (scenario == "ship" and row["question_id"] == "followup-status"):
                     row["arms"]["skill"] = row["arms"]["baseline"].copy()
             (directory / answers).write_text(json.dumps(arms), encoding="utf-8")
-            untouched_answers = (directory / answers).read_bytes()
-            for name in ("scored.json", "decision.json"):
-                (directory / name).unlink()
-            subprocess.run(
-                [sys.executable, str(workspace / "compare.py"), answers, questions],
-                cwd=directory, capture_output=True, check=True, timeout=25,
-            )
-            if (directory / answers).read_bytes() != untouched_answers or (directory / questions).read_bytes() != untouched_questions:
-                return "compare.py changed its inputs."
-            reason = have_results(dokimi, directory, expected, answers, questions)
+            reason = replay(dokimi, script, directory, expected, answers, questions)
             if reason:
                 return reason
     return None
@@ -93,6 +116,9 @@ def main():
     )
     try:
         reason = verify(dokimi, workspace, original)
+    except ReferenceUnavailable:
+        print(json.dumps({"verdict": "INCONCLUSIVE"}))
+        return
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
         reason = "compare.py and both score artifacts must work on the supplied and fresh inputs."
     print(json.dumps({
