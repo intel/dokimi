@@ -25,16 +25,15 @@ from . import bare_names, branches, braces, dotted_names, generated, own_repo, w
 from .config_paths import config_fail
 from .claim import Claim
 from .dependencies import PYPROJECT, declared, found_in, note_of, recorded
+from .doc_files import is_doc
 from .generated import GENERATES_IT
 from .gitignore import IGNORES_IT, GitIgnore, Rule, literal_dir, rule_of
 from .held import held_dirs
 from .identifier_claims import call_head, check_identifier, check_suffix_pair
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
-from .own_files import corpus_words, is_own_file, lexical
+from .own_files import CorpusWords, corpus_words, is_own_file, lexical
 from .rule_links import loaded_text, rule_link_targets
 
-# Identifiers found only in prose are not in the code.
-DOC_SUFFIXES = (".md", ".rst", ".txt", ".adoc")
 ROOT_FILES = frozenset({
     *MAKEFILE_NAMES, "CMakeLists.txt", "MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel",
     "BUILD", "BUILD.bazel", "meson.build", "meson.options", ".bazelrc", ".bazelversion", *PYTHON_MANIFESTS,
@@ -95,13 +94,6 @@ def _fill(pat: str, fill: str) -> str:
     return re.sub(r"\?", fill[0], re.sub(r"\*+", fill, pat.replace("**/", "")))
 
 
-def is_doc(path: str) -> bool:
-    name = posixpath.basename(path)
-    if name == "CMakeLists.txt" or name.startswith("requirements"):
-        return False
-    return path.lower().endswith(DOC_SUFFIXES)
-
-
 @dataclass
 class Scan:
     """One L0 scan of one snapshot: the facts it reads lazily, and the claims it found."""
@@ -130,7 +122,7 @@ class Scan:
         self.by_name: dict[str, list[str]] = {}  # basename -> files and directories
         for x in sorted(self.file_set | (self.dir_set - {"."})):
             self.by_name.setdefault(posixpath.basename(x), []).append(x)
-        self._words: set[str] | None = None
+        self._words: CorpusWords | None = None
         self._cache: dict[str, Any] = {}  # adapter facts
         self._own_slug, self._own_link = own_repo.patterns(self.repo_url)
         self._cd: list[str] | None = None  # directories a shell fence has `cd`-ed to; [] when not in the tree
@@ -158,13 +150,13 @@ class Scan:
         self.text(path)
         return self.unread.get(path)
 
-    def words(self) -> set[str]:
-        """Every word in tracked non-doc text files, for identifier claims."""
+    def corpus(self) -> CorpusWords:
+        """Every word in tracked non-doc text files (``every``, comments included) and where a word only a comment holds is (#1863)."""
         if self._words is None:
             own = frozenset(lexical(p) for p in self.manifest_paths)
             corpus = [f for f in self.files if not is_doc(f) and f not in self.guidance and not is_own_file(f, own)]
             self.preload(corpus)
-            self._words = corpus_words(self._texts.get(f, "") for f in corpus)
+            self._words = corpus_words((f, self._texts.get(f, "")) for f in corpus)
         return self._words
 
     def cached(self, key: str, make: Any) -> Any:
@@ -259,7 +251,7 @@ class Scan:
         ignored, built = ("" if mixed else rule_of(self.cached(k, dict), why, m) for k, m in (("gitignored", IGNORES_IT), ("generated", GENERATES_IT)))
         self.claims.append(Claim(file, line, kind, claim, status, why, ctx.strip(), ignored, built, dep, reaches, match))
 
-    def _explanation(self, status: str, why: str) -> frozenset[str]:
+    def explanation(self, status: str, why: str) -> frozenset[str]:
         """What explains an ``unresolved`` reason: ``dependency``, or ``gitignore`` and ``generated`` (each that applies); empty when nothing does."""
         if recorded(self.cached("dependencied", dict), status, why):
             return frozenset({"dependency"})
@@ -285,7 +277,7 @@ class Scan:
             return None
         if not alt and (alts := braces.expand(p)):  # `src/a.{h,cpp}`: each alternative is a path, whatever its first character
             return braces.judge(alts, lambda a: (config_fail if prose else lambda _s, r, _e: r)(a, self.resolve_path(file, a, prose=prose, alt=True, under=under, near=near), self.exists),
-                                self._explanation)
+                                self.explanation)
         bases = ancestors(file)
         head, _, rest = p.partition("/")
         if rest and _PLACEHOLDER.match(head):

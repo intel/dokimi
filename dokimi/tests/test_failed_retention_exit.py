@@ -3,8 +3,8 @@
 
 """A retention adjudication call that raised makes `skill shorten` and `skill novelty analyze` exit 1 after the result is written (#1773).
 
-docs/quickstart.md, exit codes: exit 1 is "a model call that failed and the run went on". The verdict stays
-`absent` with method `error` and `llm_errors` keeps counting it; a reply that did not parse or named no
+docs/quickstart.md, exit codes: exit 1 is "a model call that failed and the run went on". The verdict is
+`error` with method `error` (not `absent`) and `llm_errors` keeps counting it; a reply that did not parse or named no
 verdict is not a failed call and exits 0.
 """
 
@@ -22,7 +22,7 @@ from dokimi.metrics.usage import UsageRecord
 from dokimi.novelty import cost as novelty_cost
 from dokimi.novelty.atoms import Atom, save_atoms
 from dokimi.novelty.client import LLMClient
-from dokimi.novelty.retention import RetentionOracle
+from dokimi.novelty.retention import ERROR, RetentionOracle, error_warning
 from dokimi.novelty.spans import segment
 from tests.failed_call_helpers import Unforeseen, _analyze_argv, _respond, _run
 
@@ -42,13 +42,14 @@ def _raise(error: Exception):
     return transport
 
 
-def test_a_raised_adjudication_is_kept_and_still_an_absent_error_verdict():
+def test_a_raised_adjudication_is_kept_as_an_error_verdict_not_an_absent_one():
     oracle = _oracle(_raise(RuntimeError("boom")))
     verdict = oracle.verdict(PARTLY, TEXT)
-    assert (verdict.verdict, verdict.method) == ("absent", "error")
+    assert (verdict.verdict, verdict.method) == (ERROR, "error") and not verdict.retained
     assert (oracle.escalations, oracle.errors) == (1, 1)
     assert oracle.stats()["llm_errors"] == 1
     assert oracle.failed_calls == ["retention call: RuntimeError: boom"]
+    assert "no usable verdict" in error_warning(oracle)
 
 
 @pytest.mark.parametrize("reply", ["not json", '{"verdict": null}', '{"verdict": "maybe"}', ""])
