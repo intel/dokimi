@@ -233,6 +233,11 @@ def read_baseline(args: argparse.Namespace) -> tuple[dict, str] | None:
         raise InputError(f"--baseline {source}: not a repo_readiness.v1 report (no claims list)")
     if not all(isinstance(c, dict) for c in doc["claims"]):
         raise InputError(f"--baseline {source}: every entry of claims must be an object")
+    config = doc.get("scan_config")
+    ignore = config.get("ignore") if isinstance(config, dict) else None
+    if ignore is not None and (not isinstance(ignore, list) or not all(
+            isinstance(e, dict) and (e.get("kind") is None or isinstance(e["kind"], str)) for e in ignore)):
+        raise InputError(f"--baseline {source}: scan_config.ignore must be a list of objects whose kind is a string or absent")
     return doc, source
 
 
@@ -454,6 +459,44 @@ def _settled_by(entry: dict) -> tuple[object, object]:
     return "gitignored", entry.get("gitignore")
 
 
+def _unscanned_findings(scan_config: object, listed: object) -> list[dict]:
+    """An `info` finding per `[[unscanned]]` entry that matched no file (`unused_unscanned`), or that matched only docs
+    of `referenced_unscanned` that now give no `fail` and no open `unresolved` claim (`stale_unscanned`), at the
+    entry's header in the settings file (#1753)."""
+    from dokimi.cli_output import finding
+
+    if not isinstance(scan_config, dict) or not isinstance(scan_config.get("source"), str):
+        return []
+    counts = {item.get("file"): item.get("counts") for item in listed if isinstance(item, dict)} if isinstance(listed, list) else {}
+    out = []
+    for entry in scan_config.get("unscanned") or []:
+        if not isinstance(entry, dict):
+            continue
+        line = entry.get("line") if type(entry.get("line")) is int and entry["line"] >= 1 else None
+        matched = entry.get("matched") or []
+        if not matched:
+            out.append(finding("info", "unused_unscanned", f"[[unscanned]] entry {entry.get('path')} matched no file; "
+                                                          "remove it or fix its path", scan_config["source"], line))
+        elif clean := _scans_clean([counts.get(f) for f in matched]):
+            docs = "the doc now scans" if len(matched) == 1 else f"the {len(matched)} docs now scan"
+            out.append(finding("info", "stale_unscanned", f"[[unscanned]] entry {entry.get('path')}: {docs} clean ({clean}); "
+                                                         "drop the entry or list it under guidance.also_scan",
+                               scan_config["source"], line))
+    return out
+
+
+def _scans_clean(counts: list) -> str | None:
+    """``12 ok, 0 unresolved, 0 fail`` (``3 unresolved (3 ignored)`` when settled ones are) for docs whose counts hold no
+    `fail` and no open `unresolved` claim, summed; None when one does, or has no counts (an instruction file, a doc not read)."""
+    if not all(isinstance(c, dict) for c in counts):
+        return None
+    ok, unresolved, fail, ignored = (sum(c[k] for c in counts if type(c.get(k)) is int and c[k] > 0)
+                                     for k in ("ok", "unresolved", "fail", "ignored"))
+    if fail or unresolved > ignored:
+        return None
+    return f"{ok} ok, {unresolved} unresolved" + (f" ({ignored} ignored)" if ignored else "") + f", {fail} fail"
+
+
 def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
                   tree_files: Iterable[str] = (), verdict: str | None = None, gate: bool = False) -> list[dict]:
     """One subject per guidance file, report-only (`verdict` null) unless a passed gate gives `verdict` `pass`.
@@ -471,7 +514,7 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
     `manifest_source` are the tree paths a `--manifest-file` was read from (none when it lies outside the tree); None
     takes `repo.manifest` of the payload. `tree_files` are the paths a `<file>: <why>` warning may name besides the guidance files.
     An `[[ignore]]` entry that is unused or redundant is an `info` finding of that subject, at its line of
-    the settings file.
+    the settings file, and so is an `[[unscanned]]` entry that is unused or stale (`_unscanned_findings`).
 
     A claim whose status class is `unresolved` (`unresolved`, `unresolved_identifier`, ...) other than `unresolved_ignored`
     is an `info` finding, so the summary and the annotations name it; no verdict follows from either.
@@ -506,8 +549,10 @@ def scan_subjects(payload: dict, manifest_source: tuple[str, ...] | None = None,
               for w in payload.get("warnings") or []]
     if note := unscanned_note(payload):
         warned.append(finding("info", "referenced-unscanned", note, manifest))
+    warned.extend(_adapters_off_findings(payload))
     warned.extend(_settings_findings(payload.get("scan_config"), manifest))
     warned.extend(_ignore_findings(payload.get("scan_config")))
+    warned.extend(_unscanned_findings(payload.get("scan_config"), payload.get("referenced_unscanned")))
     return [{"subject": f, "verdict": verdict, "findings": by_file.get(f, [])} for f in names] + (
         [{"subject": str((payload.get("repo") or {}).get("id") or "repository"), "verdict": verdict,
           "findings": warned}]
@@ -542,3 +587,16 @@ def _warning_file(payload: dict, warning: str, manifest: str | None, named: list
             rest = warning.removeprefix(prefix)
             return next((f for f in named if rest.startswith(f + ": ")), None)
     return next((f for f in named if warning.startswith(f + " is not read: ")), None)
+
+
+def _adapters_off_findings(payload: dict) -> list[dict]:
+    """An `info` finding `adapter-off` per entry of `adapters_off` (#1750), with its note as the message, at the first
+    place the guidance names a command of that adapter."""
+    from dokimi.cli_output import finding
+    from dokimi.repos.l0.adapters_off import adapters_off_notes
+
+    out = []
+    for note, first in adapters_off_notes(payload):
+        file, _, line = first.rpartition(":")
+        out.append(finding("info", "adapter-off", note, file or first, int(line) if line.isdigit() else None))
+    return out

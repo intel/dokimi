@@ -3,7 +3,9 @@
 
 """Where a bare file name in guidance is read: in the directory a parent list item names, or in ``.github/workflows/``.
 
-A bare name is otherwise ``ok_basename`` when some file has it, which cannot see a rename or a move, and never ``fail``
+A bare name is otherwise ``ok_basename`` when some file has it. A scan alone cannot see a rename or a move and never
+fails it; with ``--baseline`` a name whose file is renamed or deleted, or whose matched file of several is deleted, is
+``fail_regressed``, while a name with one match whose file moves under the same name stays ``ok_basename``
 (docs/repo-evaluation-contract.md, section 8).
 """
 
@@ -23,12 +25,16 @@ _DIR_SPAN = re.compile(r"/?[\w@+.][\w@+./-]*")  # a code span read as the name o
 
 
 def under_verdict(scan: Scan, under: str | None, name: str) -> tuple[str, str] | None:
-    """``ok`` or ``fail`` for a bare ``name`` read in the directory ``under`` that a parent list item names, else ``None``."""
-    if not under or "/" in name or any(c in name for c in "*<>{?["):
+    """``ok`` or ``fail`` for a bare ``name`` read in the directory ``under`` that a parent list item names, else ``None``.
+
+    A glob of ``*`` is read as ``<under>/<name>`` (:func:`_glob_verdict`); a name with a ``?``, ``[``, ``<placeholder>`` or ``{brace}`` keeps its reading."""
+    if not under or "/" in name or any(c in name for c in "?[<>{"):
         return None
     path = posixpath.join(under, name)
     if sub := scan.submodule_of([path]):
         return "unresolved", f"inside the submodule {sub}, which this snapshot does not hold"
+    if "*" in name:
+        return _glob_verdict(scan, under, name, path)
     if scan.exists(path):
         scan.matched = path
         return "ok", path
@@ -36,6 +42,17 @@ def under_verdict(scan: Scan, under: str | None, name: str) -> tuple[str, str] |
         return None
     why = f"{under}/ exists but {path} does not; a bare name in a list item under one that names {under}/ is read there"
     return scan._missing(_probes(scan, under, name), False, why, "fail")
+
+
+def _glob_verdict(scan: Scan, under: str, pat: str, path: str) -> tuple[str, str]:
+    """``ok`` naming a match of the glob ``path`` (``pat`` in ``under``, or in the directory a link ``under`` names), else ``fail``
+    unless a ``.gitignore`` or build rule explains the miss. ``scan.matched`` stays empty: any file the glob matches satisfies it."""
+    real = scan._dir_of(under) or under  # mutation-ok[drop-clause]: `under` is a directory list_dirs found with `_is_dir`, so `_dir_of` gives no None
+    if hit := scan._glob_hit(pat, real):
+        return "ok", f"glob {path} -> e.g. {posixpath.join(under, posixpath.relpath(hit, real))}"
+    why = f"{under}/ exists but nothing in it matches {pat}; a bare glob in a list item under one that names {under}/ is read there"
+    probes = scan._probes(path) + [posixpath.normpath(posixpath.join(real, n)) for n in scan._probes(pat)]
+    return scan._missing(list(dict.fromkeys(probes)), False, why, "fail")
 
 
 def _suffix(scan: Scan, name: str) -> bool:

@@ -88,7 +88,7 @@ def _clobbers_an_input(output, inputs) -> bool:
 
 def _exit_unless_replicates(runs, inputs) -> None:
     """Exit 2 on the first input that is not a repetition of the first one's configuration (models,
-    judge, run_config but the seed, harness, plugins, cell, arms: report.model_compare.replicate_key)
+    judge, run_config but the seed, harness, plugins, cell, arms, retrieval breadth: report.model_compare.replicate_key)
     or library: averaging such runs per question id would mix different measurements. A run that lists no
     arms at the top level (absent or empty, as replicate_key reads it) is compared by the arms its records show."""
     from dokimi.report.model_compare import replicate_key
@@ -99,7 +99,7 @@ def _exit_unless_replicates(runs, inputs) -> None:
     odd = next((path for key, path in zip(keys[1:], inputs[1:], strict=True) if key != keys[0]), None)
     if odd is not None:
         raise InputError(f"{odd} is not a repetition of {inputs[0]}: the model, judge, judge context, run config, "
-              "harness, arms or library differ, and runs of different configurations are not pooled")
+              "harness, arms, retrieval breadth or library differ, and runs of different configurations are not pooled")
 
 
 # The per-run tallies of a reference scoring: they count this run's answers, so repetitions differ in them.

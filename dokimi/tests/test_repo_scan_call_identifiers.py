@@ -78,5 +78,6 @@ def test_a_span_that_is_not_a_call_of_a_name_gives_no_claim(tmp_path, capsys, sp
 
 
 def test_a_call_of_a_scoped_name_is_the_claim_of_the_scoped_name(tmp_path, capsys):
+    # Test-narrowed: `std` is no namespace this tree declares, so the claim is unresolved, not fail (#2106).
     assert _scan(tmp_path, CODE, "- `std::gone_move(x)` and `std::gone_move` differ.\n", capsys) == [
-        (1, "std::gone_move", "fail"), (1, "std::gone_move", "fail")]
+        (1, "std::gone_move", "unresolved"), (1, "std::gone_move", "unresolved")]

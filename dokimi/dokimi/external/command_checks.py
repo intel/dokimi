@@ -20,7 +20,7 @@ each a ``warn`` in :mod:`dokimi.external.validate`:
   when the example assumes the skill's directory. Explicit package selections and version tags are still checked.
 
 Where each check reads: ``pipe-to-shell`` and ``permission-bypass-flag`` read every line of the
-text, since their tokens are distinctive. Installs are read from code only: the fenced blocks and
+text, since their tokens are distinctive. Installs are read from code only: the fenced blocks (CommonMark's) and
 code spans of a prose file (Markdown, .mdx, .txt, .rst, .adoc), and the whole of any other text file
 (a script, say). So "pip install to get started" in a sentence is not an install. A JSON file is read as its
 strings, each ending where a sentence does, so a sentence after an install is not a list of packages. ``npx tsc``
@@ -42,6 +42,7 @@ import shlex
 from pathlib import Path
 from typing import Iterator
 
+from dokimi import markdown_blocks
 from dokimi.code_spans import CodeSpan
 from dokimi.skills.loader import VENDORED_DIR_NAMES
 
@@ -214,7 +215,6 @@ PROHIBITED = re.compile(
 NEGATION = re.compile(  # a negation that only adverbs separate from the ``avoid`` after it
     r"\b(?:do not|don['\u2019]t|never)(?: (?:ever|always|just|even|please|[a-z]+ly))* $", re.I)
 LIST_ITEM = re.compile(r"\n[ \t]*(?:[-*+]|\d+[.)]|#+)[ \t]+")  # a list item or heading starts a new instruction
-FENCE_OPEN = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
 
 
 def _lines_of(text: str, matches: Iterator[re.Match]) -> list[int]:
@@ -253,28 +253,18 @@ def _unprohibited_spans(para: str) -> Iterator[CodeSpan]:
 
 
 def _code_text(text: str, markdown: bool) -> str:
-    """The text an install is read from: all of it, or for Markdown its fenced blocks and code spans."""
+    """The text an install is read from: all of it, or for Markdown its fenced blocks and code spans. The blocks are
+    CommonMark's (:func:`dokimi.markdown_blocks.read`), in block quotes and list items too, with their markers cut."""
     if not markdown:
         return text
     code: list[str] = []
-    prose: list[str] = []
-    fence: str | None = None
-    for line in text.splitlines():
-        if fence is None:
-            opened = FENCE_OPEN.match(line)
-            # CommonMark: a backtick fence's info string has no backtick, so ```pip install x``` is a code span
-            if opened and not (opened.group(1)[0] == "`" and "`" in line[opened.end():]):
-                fence = opened.group(1)
-                prose.append("")
-            else:
-                prose.append(line)
-            continue
-        stripped = line.strip()
-        if stripped and set(stripped) == {fence[0]} and len(stripped) >= len(fence):
-            fence = None
-            code.append(BLOCK_END)
-        else:
-            code.append(line)
+    fences = markdown_blocks.read(text).fences
+    for fence in fences:
+        code.extend(fence.content_lines)
+        code.append(BLOCK_END)
+    fenced = markdown_blocks.fenced_lines(fences)
+    # a fence's lines are blank in the prose, so a code span does not run across it
+    prose = ["" if k in fenced else line for k, line in enumerate(markdown_blocks.lines(text))]
     # a code span does not run across a paragraph break
     paragraphs = re.split(r"\n[ \t]*\n", "\n".join(prose))
     code.append(BLOCK_END)

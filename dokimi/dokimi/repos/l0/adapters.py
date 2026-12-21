@@ -347,6 +347,8 @@ def label_claims(scan: Scan, file: str, line: int, text: str) -> bool:
     if labels and "bazel" in scan.adapters:
         for label in labels:
             check_label(scan, file, line, label, text)
+    elif labels:
+        note_off(scan, "bazel", file, line)
     return bool(labels)
 
 
@@ -403,6 +405,14 @@ def reads_as_build(scan: Scan, fence: Fence) -> bool:
 
 
 def check_starlark(scan: Scan, file: str, fence: Fence) -> None:
+    """Check the macros, keyword arguments and labels of a fence of BUILD code; with the bazel adapter off, keep its place (#1750)."""
+    if "bazel" in scan.adapters:
+        _check_starlark(scan, file, fence)
+    else:
+        note_off(scan, "bazel", file, fence.line)
+
+
+def _check_starlark(scan: Scan, file: str, fence: Fence) -> None:
     code = "\n".join(text for _, text in fence.lines)
     facts = _bazel_facts(scan)
     for m in re.finditer(r"^(\w+)\(", code, re.M):
@@ -762,3 +772,27 @@ COMMANDS: dict[str, tuple[str, Handler]] = {
     "python": ("pytest", _python), "python3": ("pytest", _python),
     "pre-commit": ("pre-commit", _pre_commit),
 }
+OFF_KEY = "adapters_off"  # in the scan's cache: per adapter that is off, the places the guidance names its commands (#1750)
+
+
+def run_command(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:
+    """Check a command by the adapter its first word names; when that adapter is off, keep the place (#1750)."""
+    entry = COMMANDS.get(toks[0])
+    if entry is not None and entry[0] in scan.adapters:
+        entry[1](scan, file, line, toks, text)
+    elif entry is not None and entry[0] != "pre-commit" and _names_something(toks):
+        note_off(scan, entry[0], file, line)
+
+
+def _names_something(toks: list[str]) -> bool:
+    """Whether a command gives its adapter a word to check: a target, path or label, not only options (``make -j4``).
+    ``python`` counts only as ``python -m pytest``."""
+    args = toks[1:]
+    if toks[0] in ("python", "python3"):
+        args = toks[3:] if toks[1:3] == ["-m", "pytest"] else []
+    return any(not a.startswith("-") for a in args)
+
+
+def note_off(scan: Scan, adapter: str, file: str, line: int) -> None:
+    """Keep ``file:line`` as a place where the guidance names a command or label of ``adapter``, which is off."""
+    scan.cached(OFF_KEY, dict).setdefault(adapter, set()).add((file, line))

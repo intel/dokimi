@@ -9,7 +9,6 @@ import json
 from pathlib import Path
 from typing import Any
 
-from dokimi.eval_coverage import LabelledEval, coverage_report
 from dokimi.files import InputError
 
 from .scoring import GROUP_WEIGHTS
@@ -23,11 +22,8 @@ print(json.dumps({"verdict": "INCONCLUSIVE"}))
 '''
 
 
-def propose(graph: dict[str, Any], evals: list[LabelledEval], out: Path, group: str) -> list[dict[str, str]]:
-    report = coverage_report(graph, evals, "task catalog")
-    if report["problems"]:
-        raise ValueError("existing evals have invalid need labels")
-    covered = {n for eval_row in evals for n in (eval_row.needs or ())}
+def propose(graph: dict[str, Any], covered: set[str], out: Path, group: str) -> list[dict[str, str]]:
+    """Draft one task per in-scope node no existing eval grades (``covered``: from the coverage map)."""
     nodes = [n for n in graph["nodes"] if n["id"] not in covered and n["path_class"] != "out_of_scope"]
     for value in (group, *(n["id"] for n in nodes)):
         try:
@@ -55,9 +51,8 @@ def _draft(node: dict[str, Any], task: Path, group: str) -> dict[str, str]:
     (task / "instruction.md").write_text(
         f"Use the product to address this customer need.\n\n{node['text']}\n", encoding="utf-8", errors="replace",
     )
-    node_id = _toml_string(node["id"])
     (task / "task.toml").write_text(
-        f'[metadata]\nsource = "synthetic"\nusage_group = {_toml_string(group)}\nneeds = [{node_id}]\n'
+        f'[metadata]\nsource = "synthetic"\nusage_group = {_toml_string(group)}\n'
         '[verifier]\nhost_command = ["{python}", "{checker}"]\n', encoding="utf-8", errors="replace",
     )
     (task / "check.py").write_text(_STUB, encoding="utf-8", errors="replace")

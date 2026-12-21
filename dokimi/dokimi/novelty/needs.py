@@ -229,7 +229,7 @@ def _label(value) -> str:
 
 def _unique_id(node_id: str, index: int, taken: set[str], reserved: set[str], *,
                explicit: bool) -> str:
-    """The model's id, or a fresh ``n<index>[-k]`` when it repeats one: ``needs`` labels need one node per id.
+    """The model's id, or a fresh ``n<index>[-k]`` when it repeats one: the coverage map points at one node per id.
 
     A fresh or default (not ``explicit``) id is never one of the ``reserved`` explicit ids of the
     graph, so an edge that names that explicit id still lands on the node that owns it."""

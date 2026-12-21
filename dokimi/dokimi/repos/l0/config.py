@@ -17,183 +17,37 @@ dependencies = "unresolved"  # or "ignore": a path inside a dependency of pyproj
 pattern = "mkl_*"            # fnmatch on the claim text
 kind = "identifier"          # optional: only claims of this kind
 reason = "sibling packages in other repositories"
+[[unscanned]]
+path = "CHANGELOG.md"        # fnmatch on the tree path of a doc or instruction file the scan does not read
+reason = "release history, old paths on purpose"
 ```
 
 A baseline is an earlier ``repo_readiness.v1`` report (``repo scan --out``). With it, a gate
 fails only on a ``fail`` claim the baseline does not hold: drift a change introduced, not the
 state the repository started from. A claim the baseline resolved (``ok``, ``ok_basename``, ...) and that is
 ``unresolved`` now, a path under a renamed directory or a bare name whose file is gone, is such a claim too:
-``fail_regressed`` (#1857, #1729).
+``fail_regressed`` (#1857, #1729). A baseline failure held now by weaker settings is ``demoted``, not ``fixed`` (#2108).
 """
 
 from __future__ import annotations
 
 import builtins
-import fnmatch
 import re
-import tomllib
 from collections import Counter, defaultdict
 from pathlib import PurePosixPath
-from dataclasses import dataclass, field, replace
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from ..source import SourceError
 from ..static import status_class
 from . import dotted_names
-from .core import is_doc
+from .config_settings import CONFIG_PATH, Ignore, ScanConfig
+from .config_settings import CONFIG_PATHS, STRAY_CONFIG_DIRS, STRAY_CONFIG_NAMES, STRAY_CONFIG_PATHS, Unscanned, load_config, parse_config  # noqa: F401 - re-exported: importers read the settings from here
+from .doc_files import is_doc
 from .identifier_claims import first_wildcard_match
+from .settings_drift import settings_drift
 
-CONFIG_PATHS = (".github/dokimi/scan.toml", ".dokimi/scan.toml")  # the lookup order of the repository config (#318)
-CONFIG_PATH = CONFIG_PATHS[1]
-STRAY_CONFIG_DIRS = ("dokimi", ".dokimi", ".github/dokimi", ".github")  # root-anchored: a fixture sits deeper (#1929)
-STRAY_CONFIG_NAMES = ("scan.toml", "scan.yaml", "scan.yml")
-STRAY_CONFIG_PATHS = tuple(f"{d}/{n}" for d in STRAY_CONFIG_DIRS for n in STRAY_CONFIG_NAMES if f"{d}/{n}" not in CONFIG_PATHS)
-IDENTIFIER_POLICIES = ("unresolved", "fail")
-GITIGNORED_POLICIES = ("unresolved", "ignore")
-GENERATED_POLICIES = ("unresolved", "ignore")
-DEPENDENCIES_POLICIES = ("unresolved", "ignore")
 SETTINGS = ("gitignored", "generated", "dependencies")  # the settings that settle an unresolved claim, in the order they apply
 NOT_FOUND = "not found in tracked non-doc files"
-IGNORE_HEADER = re.compile(r"\s*\[\[ignore\]\]\s*(#.*)?")
-ONE_LINE_STRING = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
-
-
-@dataclass(frozen=True)
-class Ignore:
-    pattern: str
-    reason: str
-    kind: str | None = None
-    line: int | None = None  # the line of its [[ignore]] header, None when the text's headers do not map to entries
-
-    def matches(self, claim: dict[str, Any]) -> bool:
-        return (self.kind is None or claim.get("kind") == self.kind) and fnmatch.fnmatchcase(
-            str(claim.get("claim")), self.pattern)
-
-
-@dataclass(frozen=True)
-class ScanConfig:
-    identifiers: str = "unresolved"
-    ignore: tuple[Ignore, ...] = ()
-    source: str | None = None  # the file it was read from, None when the tree has none
-    errors: tuple[str, ...] = field(default=())
-    gitignored: str = "unresolved"
-    generated: str = "unresolved"
-    dependencies: str = "unresolved"
-    warnings: tuple[str, ...] = field(default=())  # said, never a reason for an incomplete scan
-
-
-def _parse_ignores(raw: Any, source: str, errors: list[str]) -> list[Ignore]:
-    """The ``[[ignore]]`` entries of ``raw``; each mistake goes to ``errors`` and drops its entry."""
-    ignores: list[Ignore] = []
-    if not isinstance(raw, list):
-        errors.append(f"{source}: ignore must be a list of [[ignore]] tables, not {type(raw).__name__}")
-        raw = []
-    for i, entry in enumerate(raw, 1):
-        if not isinstance(entry, dict) or not isinstance(entry.get("pattern"), str) or not entry["pattern"]:
-            errors.append(f"{source}: ignore entry {i} needs a non-empty pattern")
-            continue
-        if not isinstance(entry.get("reason"), str) or not entry["reason"].strip():
-            errors.append(f"{source}: ignore entry {i} ({entry['pattern']!r}) needs a reason")
-            continue
-        if unknown := sorted(set(entry) - {"pattern", "kind", "reason"}):  # a typo such as kindd must not widen a rule
-            errors.append(f"{source}: ignore entry {i} ({entry['pattern']!r}) has unknown key(s) {', '.join(unknown)}")
-            continue
-        kind = entry.get("kind")
-        if kind is not None and not isinstance(kind, str):  # None would match every kind: a typo must not widen it
-            errors.append(f"{source}: ignore entry {i} ({entry['pattern']!r}) kind must be a string, not {kind!r}")
-            continue
-        ignores.append(Ignore(entry["pattern"], entry["reason"].strip(), kind))
-    return ignores
-
-
-def _ignore_header_lines(text: str) -> list[int]:
-    """The 1-based lines of ``text`` that are an ``[[ignore]]`` header: a line that starts outside a multi-line string."""
-    found: list[int] = []
-    delimiter = ""  # the open multi-line string's delimiter, "" outside one
-    for n, line in enumerate(text.split("\n"), 1):  # TOML ends a line at LF only: U+2028 may sit in a string
-        if not delimiter and IGNORE_HEADER.fullmatch(line):
-            found.append(n)
-        i = 0
-        while i < len(line):
-            if delimiter:
-                j = line.find(delimiter, i)
-                if j < 0:
-                    break
-                if delimiter == '"""' and (len(line[:j]) - len(line[:j].rstrip("\\"))) % 2:
-                    i = j + 1  # an escaped quote does not close it
-                    continue
-                delimiter, i = "", j + 3
-            elif line[i] == "#":
-                break
-            elif line.startswith(('"""', "'''"), i):
-                delimiter, i = line[i:i + 3], i + 3
-            elif string := ONE_LINE_STRING.match(line, i):
-                i = string.end()
-            else:
-                i += 1
-    return found
-
-
-def parse_config(text: str, source: str = CONFIG_PATH) -> ScanConfig:
-    """The settings in ``text``; a file with any error keeps the defaults and says why in ``errors``."""
-    try:
-        data = tomllib.loads(text)
-    except ValueError as exc:  # TOMLDecodeError, or a number over the digit limit
-        return ScanConfig(source=source, errors=(f"{source}: {exc}",))
-    except RecursionError:  # deep nesting
-        return ScanConfig(source=source, errors=(f"{source}: nested too deeply to parse",))
-    errors: list[str] = []
-    identifiers = data.get("identifiers", "unresolved")
-    if identifiers not in IDENTIFIER_POLICIES:
-        errors.append(f"{source}: identifiers must be one of {', '.join(IDENTIFIER_POLICIES)}, not {identifiers!r}")
-        identifiers = "unresolved"
-    gitignored = data.get("gitignored", "unresolved")
-    if gitignored not in GITIGNORED_POLICIES:
-        errors.append(f"{source}: gitignored must be one of {', '.join(GITIGNORED_POLICIES)}, not {gitignored!r}")
-        gitignored = "unresolved"
-    generated = data.get("generated", "unresolved")
-    if generated not in GENERATED_POLICIES:
-        errors.append(f"{source}: generated must be one of {', '.join(GENERATED_POLICIES)}, not {generated!r}")
-        generated = "unresolved"
-    dependencies = data.get("dependencies", "unresolved")
-    if dependencies not in DEPENDENCIES_POLICIES:
-        errors.append(f"{source}: dependencies must be one of {', '.join(DEPENDENCIES_POLICIES)}, not {dependencies!r}")
-        dependencies = "unresolved"
-    ignores = _parse_ignores(data.get("ignore", []), source, errors)
-    headers = _ignore_header_lines(text)
-    if len(headers) == len(ignores):  # an inline `ignore = [...]` or a miss of the scan leaves no line, not a wrong one
-        # mutation-ok[flip-bool]: the length guard above makes strict=True never differ from strict=False
-        ignores = [replace(ignore, line=n) for ignore, n in zip(ignores, headers, strict=True)]
-    unknown = sorted(set(data) - {"identifiers", "gitignored", "generated", "dependencies", "ignore"})
-    if unknown:
-        errors.append(f"{source}: unknown key(s) {', '.join(unknown)}")
-    if errors:  # one mistake discards every setting, so a half-read file never changes a verdict
-        return ScanConfig(source=source, errors=tuple(errors))
-    return ScanConfig(identifiers, tuple(ignores), source, gitignored=gitignored, generated=generated,
-                      dependencies=dependencies)
-
-
-def load_config(tree: Any) -> ScanConfig:
-    """The first of :data:`CONFIG_PATHS` the tree lists, or the defaults when it has none.
-
-    One file is read, and its errors are the verdict: a broken first file does not fall back to the second. When the
-    tree lists both, the settings of the second are left out and ``warnings`` says so. A listed file of
-    :data:`STRAY_CONFIG_PATHS` is never read, and ``warnings`` names it (#1929).
-    """
-    listed = set(tree.files())
-    found = [p for p in CONFIG_PATHS if p in listed]
-    stray = tuple(f"{p} is not read: the scan reads {' or '.join(CONFIG_PATHS)}" for p in sorted(STRAY_CONFIG_PATHS) if p in listed)
-    if not found:
-        return ScanConfig(warnings=stray)
-    path = found[0]
-    try:
-        config = parse_config(tree.read_text(path), path)
-    except (OSError, UnicodeDecodeError, SourceError, RuntimeError) as exc:  # SourceError: a dangling or escaping
-        # symlink; RuntimeError: a symlink loop, which Path.resolve() raises before Python 3.13
-        config = ScanConfig(source=path, errors=(f"{path}: {exc}",))
-    both = (f"{' and '.join(found)} both exist: {path} is read, the settings in {found[1]} are not applied",) if len(found) > 1 else ()
-    return replace(config, warnings=both + stray)
 
 
 def _in_package(claim: dict[str, Any], is_file: Callable[[str], bool]) -> bool:
@@ -224,7 +78,7 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
     A bare identifier the tree's code lacks but that names a tracked file (``bench_fftnd`` for ``bench_fftnd.py``)
     is ``ok_stem``; one that is a name of the running Python's ``builtins`` (``ImportError``) is ``ok_builtin``, with
     either ``identifiers`` setting and before the ignores, so an ``[[ignore]]`` entry for it matches nothing.
-    An ignored claim that is not ``ok`` becomes ``unresolved_ignored``: still listed, never a failure.
+    An ignored claim that is not ``ok``, or is ``ok_comment``, becomes ``unresolved_ignored``: still listed, never a failure.
     """
     where = config.source or CONFIG_PATH  # no source: the defaults, which only the identifier hint names
     hits = [0] * len(config.ignore)
@@ -236,12 +90,12 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
     settled = dict.fromkeys(SETTINGS, 0)
     opened = dict.fromkeys(SETTINGS, 0)  # unresolved claims a setting that is off would settle
     listed = list(files)  # one pass: a one-shot iterable is read once
-    stems = file_stems(listed)
+    stems, dirs, headers = file_stems(listed), dir_names(listed), CHeaders()
     is_file = is_file or set(listed).__contains__
     for claim in claims:
         status = str(claim.get("status", ""))
         framework = claim.get("source", "framework") == "framework"  # a repository's own verdict is not re-read
-        if framework and _settle_name(claim, status, stems):
+        if framework and _settle_name(claim, status, stems, dirs, headers):
             continue
         if framework and config.identifiers == "unresolved" and claim.get("kind") == "identifier" and status == "fail" \
                 and NOT_FOUND in str(claim.get("why")) and not _in_package(claim, is_file):
@@ -250,7 +104,7 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
                             f"so it does not fail unless {where} sets identifiers = \"fail\"")
             demoted += 1
             status = claim["status"]
-        if status.startswith("ok"):
+        if status.startswith("ok") and status != "ok_comment":  # an entry may declare a name only a comment has (#1863)
             continue
         by = _settler(claim, framework, status, on)
         for i, rule in enumerate(config.ignore):
@@ -282,13 +136,17 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
                         "settled_by": None if need or by is None else {"setting": by[0], "rule": by[1]}}
                        # mutation-ok[flip-bool]: the five lists are built with one length, so strict=True never differs
                        for r, n, need, rule, by in zip(config.ignore, hits, needed, rules, first_by, strict=True)],
-            "errors": list(config.errors), "warnings": list(config.warnings)}
+            "errors": list(config.errors), "warnings": [*config.warnings, *headers.problems]}
 
 
-def _settle_name(claim: dict[str, Any], status: str, stems: dict[str, str]) -> bool:
-    """Make a bare identifier claim that is not ``ok`` ``ok_stem`` (it names a tracked file) or ``ok_builtin``; whether it did."""
-    if claim.get("kind") != "identifier" or status.startswith("ok") or "." in str(claim.get("claim")):
-        # a dotted name is no bare name: a file stem or a builtin does not settle `pkg.gone.name`
+def _settle_name(claim: dict[str, Any], status: str, stems: dict[str, str], dirs: dict[str, str],
+                 headers: CHeaders) -> bool:
+    """Make a bare identifier claim that is not ``ok`` ``ok_stem`` (it names a tracked file or a directory of the tree)
+    or ``ok_builtin`` (a Python builtin, or a C API name the CPython headers declare); whether it did."""
+    text = str(claim.get("claim"))
+    if claim.get("kind") != "identifier" or status.startswith("ok") or "." in text or ("::" in text and "*" not in text):
+        # a dotted name is no bare name: a file stem or a builtin does not settle `pkg.gone.name`, nor a directory
+        # `sycl::onemkl_gemv` the name `sycl::onemkl_gemv`; a qualified wildcard (`ns::bench_*`) is matched on its last segment
         return False  # mutation-ok[return-none]: the one caller only tests the result for truth, so None reads as False
     name = str(claim.get("claim"))
     if stem := stems.get(name):
@@ -297,8 +155,14 @@ def _settle_name(claim: dict[str, Any], status: str, stems: dict[str, str]) -> b
     if "*" in name and (found := first_wildcard_match(name, stems.keys())):
         claim["status"], claim["why"] = "ok_stem", f"`{name}` matches {stems[found]} (no extension)"
         return True
+    if folder := dirs.get(str(claim.get("claim"))):
+        claim["status"], claim["why"] = "ok_stem", f"`{claim['claim']}` names the directory {folder}"
+        return True
     if _is_builtin(claim.get("claim")):
         claim["status"], claim["why"] = "ok_builtin", f"`{claim['claim']}` is a Python builtin"
+        return True
+    if C_API_NAME.fullmatch(str(claim.get("claim"))) and (header := headers.header(str(claim.get("claim")))):
+        claim["status"], claim["why"] = "ok_builtin", f"`{claim['claim']}` is declared by the CPython headers ({header})"
         return True
     return False
 
@@ -341,6 +205,62 @@ def file_stems(files: list[str]) -> dict[str, str]:
         if stem and not is_doc(f):
             out.setdefault(stem, f)
     return out
+
+
+def dir_names(files: list[str]) -> dict[str, str]:
+    """The last segment of each directory of the tree, one that holds a tracked file (a doc file too) or an ancestor of
+    one, to the first such directory in sorted order: `onemkl_gemv` for `examples/pybind11/onemkl_gemv/` (#2107)."""
+    out: dict[str, str] = {}
+    for d in sorted({str(p) for f in files for p in PurePosixPath(f).parents} - {"."}):
+        out.setdefault(PurePosixPath(d).name, d)
+    return out
+
+
+_C_API_SHAPE = r"_?(?:Py(?:_[A-Za-z]|[A-Z])|PY_[A-Za-z])\w*"  # `PyDict_GetItemRef`, `PyBUF_WRITABLE`, `Py_INCREF`, `PY_SSIZE_T_CLEAN`
+C_API_NAME = re.compile(_C_API_SHAPE)
+_C_API_WORD = re.compile(rf"(?<!\w){_C_API_SHAPE}")
+
+
+class CHeaders:
+    """The C API names the running Python's headers (``sysconfig.get_path("include")``) declare, read on the first
+    lookup and once; ``problems`` says why they could not be read (#1875)."""
+
+    def __init__(self) -> None:
+        self._names: dict[str, str] | None = None
+        self.problems: list[str] = []
+
+    def header(self, name: str) -> str | None:
+        """The first header, in sorted order and relative to the include directory, that holds the word ``name``."""
+        if self._names is None:
+            self._names = self._read()
+        return self._names.get(name)
+
+    def _read(self) -> dict[str, str]:
+        import os
+        import sysconfig
+
+        include = sysconfig.get_path("include")
+        keeps = "so a C API name keeps its verdict"
+        if not include or not os.path.isfile(os.path.join(include, "Python.h")):
+            self.problems.append(f"CPython headers not read: {include or 'the running Python names no include directory'}"
+                                 f"{' has no Python.h' if include else ''}, {keeps}")
+            return {}
+        failed: list[OSError] = []
+        headers = sorted(os.path.relpath(os.path.join(top, n), include).replace(os.sep, "/")
+                         for top, _, names in os.walk(include, onerror=failed.append) for n in names if n.endswith(".h"))
+        names: dict[str, str] = {}
+        try:
+            for rel in headers:
+                with open(os.path.join(include, rel), encoding="utf-8", errors="replace") as fh:
+                    for word in _C_API_WORD.findall(fh.read()):
+                        names.setdefault(word, rel)
+        except OSError as exc:
+            failed.append(exc)
+        if failed:
+            self.problems.append(f"CPython headers not read: {failed[0].filename} under {include} cannot be read "
+                                 f"({failed[0].strerror}), {keeps}")
+            return {}
+        return names
 
 
 def _key(claim: dict[str, Any]) -> tuple[str, str, str]:
@@ -409,6 +329,19 @@ def _still_ok(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> Counte
     return out
 
 
+def _extra_ok(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> Counter:
+    """Per key, the claims that resolve now past the last occurrence of the key at the baseline: new mentions, which match no occurrence of their own place."""
+    before = Counter(_key(c) for c in old)
+    out: Counter = Counter()
+    seen: Counter = Counter()
+    for c in claims:
+        key = _key(c)
+        seen[key] += 1
+        if seen[key] > before[key] and status_class(str(c.get("status", ""))) == "ok":
+            out[key] += 1
+    return out
+
+
 def _reservations(claims: list[dict[str, Any]], meant: dict[tuple[str, str, str], list[tuple[int, str]]]) -> tuple[
         dict[tuple[str, str, str], set[int]], dict[tuple[str, str, str], set[int]]]:
     """Per key, the entries of ``meant`` a claim that still resolves keeps (its own place's), and the places of the
@@ -442,7 +375,8 @@ def _keep_target(payload: dict[str, Any], baseline: dict[str, Any]) -> None:
             claim["why"] = f"fails, as at the baseline, where it had stopped resolving {target}; {claim.get('why')}"
 
 
-def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -> None:
+def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
+             fragment: Callable[[str], str | None] = lambda _path: None) -> None:
     """Turn each ``unresolved`` claim whose key the baseline resolved into ``fail_regressed`` (#1857, #1729).
 
     A key the baseline resolved n times turns at most n claims, as a new failure. A key the baseline holds as
@@ -450,12 +384,15 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
     failed now) gives it up, one baseline failure covering at most one claim. A claim a ``.gitignore`` rule
     (``gitignore``), a build rule (``generated``) or a declared dependency (``dependency``) settles keeps its
     reading, and so does an ``unresolved_*`` one and a ``python_fence``, whose ``unresolved`` means not
-    type-checked (no ``--python-env``, an older tool, a module the environment lacks), not gone."""
+    type-checked (no ``--python-env``, an older tool, a module the environment lacks), not gone. So does a claim
+    that resolved at the baseline to a changelog fragment, which a release deletes (``fragment``, :func:`_kept_fragment`, #2112)."""
     claims = baseline.get("claims") or []
     resolved = [c for c in claims if status_class(str(c.get("status", ""))) == "ok"]
+    reached = _reached(claims)
     why = {_key(c): str(c.get("why")) for c in resolved}
     ok_left = Counter(_key(c) for c in resolved)
     ok_left.subtract(_still_ok(payload["claims"], claims))  # an occurrence that still resolves is matched first; only the rest can regress
+    extra = _extra_ok(payload["claims"], claims)
     unresolved_left = Counter(_key(c) for c in claims if _turnable(c))  # an exempt duplicate matches only itself
     meant = _meants(claims, lambda c: status_class(str(c.get("status", ""))) == "ok")
     held = _meants(claims, lambda c: c.get("status") == "fail_regressed")
@@ -467,6 +404,12 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
         places[key] += 1
         place = places[key] - 1  # a claim keeps the file its own occurrence meant, whichever others still resolve
         if not _turnable(claim):
+            continue
+        if _kept_fragment(claim, reached.get(key, {}).get(place), fragment):
+            if extra[key] > 0:
+                extra[key] -= 1  # a new mention that resolves took this occurrence already (the one exempt from failing goes first)
+            else:
+                ok_left[key] = max(ok_left[key] - 1, 0)  # the occurrence it kept is spent: a later duplicate cannot regress on it
             continue
         entries = held.get(key, [])
         # an entry at a place of another claim now is that claim's (see :func:`_moved`); only one past the last claim is free
@@ -497,6 +440,28 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
         claim["status"] = "fail_regressed"
         if match:
             claim["match"] = match  # the file meant stays, so a report used as the next baseline still finds it gone (see :func:`_moved`)
+
+
+def _reached(claims: list[dict[str, Any]]) -> dict[tuple[str, str, str], dict[int, str]]:
+    """Per key and place among the claims of the key, the file the baseline's resolved claim there reached: its ``match``, else (a report older than ``match``) the bare path its ``why`` holds (:func:`_meant`)."""
+    out: dict[tuple[str, str, str], dict[int, str]] = {}
+    seen: Counter = Counter()
+    for c in claims:
+        key = _key(c)
+        seen[key] += 1
+        if status_class(str(c.get("status", ""))) == "ok" and (path := (c.get("match") if "match" in c else _meant(c))):
+            out.setdefault(key, {})[seen[key] - 1] = str(path)
+    return out
+
+
+def _kept_fragment(claim: dict[str, Any], path: str | None, fragment: Callable[[str], str | None]) -> bool:
+    """Whether the file ``claim`` reached at the baseline, in its own place (``path``), is a changelog fragment (#2112), its note then put in the claim's ``why``.
+
+    A claim written as a directory (a trailing ``/``) reached no fragment, which is a file."""
+    if path is None or str(claim.get("claim")).endswith("/") or not (note := fragment(path)):
+        return False
+    claim["why"] = f"resolved at the baseline ({path}), {note}; {claim.get('why')}"
+    return True
 
 
 def _ambiguous(claim: dict[str, Any]) -> bool:
@@ -586,13 +551,14 @@ def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[st
 
 def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: str,
                    files: Iterable[str] | None = None, is_link: Callable[[str], bool] = lambda _path: False,
-                   held_dirs: Iterable[str] = ()) -> dict[str, Any]:
+                   held_dirs: Iterable[str] = (), fragment: Callable[[str], str | None] = lambda _path: None) -> dict[str, Any]:
     """Mark each ``fail`` claim the baseline report also fails ``baselined``; the ``baseline`` block of the report.
 
     A claim the baseline resolved and that is ``unresolved`` now becomes the new failure ``fail_regressed``, and the
     counts of the report follow. With the head's ``files``, so does one whose ``match`` at the baseline left the tree
     while it resolves to another file now; ``is_link`` says whether a tracked path is a symlink, the only kind of file a path below it can be held by,
-    and ``held_dirs`` are the directories the scan counts as present that hold no tracked file (a submodule's)."""
+    and ``held_dirs`` are the directories the scan counts as present that hold no tracked file (a submodule's).
+    :func:`.settings_drift.settings_drift` compares the settings both reports applied, changing no verdict; ``fragment`` gives the note of a changelog fragment's path (:func:`_regress`)."""
     old = Counter(_key(c) for c in baseline.get("claims") or [] if str(c.get("status", "")).startswith("fail"))
     now_fail = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     left = Counter(old)  # a key the baseline holds n times covers n claims; the rest are new
@@ -601,12 +567,13 @@ def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: st
         if claim["baselined"]:
             left[_key(claim)] -= 1
     _keep_target(payload, baseline)
-    _regress(payload, baseline, left)
+    _regress(payload, baseline, left, fragment)
     if files is not None:
         _moved(payload, baseline, files, left, is_link, held_dirs)
     failing = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     block = {"source": source, "known": sum(c["baselined"] for c in failing),
              "new": sum(not c["baselined"] for c in failing), "fixed": sum(left.values()),
+             **settings_drift(payload, baseline, left, _key, Ignore, _settler, SETTINGS),
              **claim_drift(payload["claims"], baseline.get("claims") or [])}
     payload["baseline"] = block
     return block
