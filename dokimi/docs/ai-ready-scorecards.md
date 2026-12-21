@@ -200,8 +200,9 @@ Pass the resulting release record to `scorecard build` and `scorecard findings`.
 It contains the selected profile's checks and the checks shared across profiles.
 A failed check fails its action. Missing, inconclusive or unrun checks keep the
 action open unless a check already failed. Warnings remain visible as minor
-findings and can coexist with a passing action. Keep the source scan for the
-JSON pointers recorded on each imported item alongside its `source_verdict`
+findings and can coexist with a passing action. If a failed check and a
+warning share a name, each gets its own finding. A re-check returns exit 1
+while the selected warning persists. Keep the source scan for the JSON pointers recorded on each imported item alongside its `source_verdict`
 (`PASS`, `FAIL`, `WARN`, `NOT RUN`, or `INCONCLUSIVE`). The importer omits
 diagnostic text and raw evidence because those fields can contain environment
 details or secrets.

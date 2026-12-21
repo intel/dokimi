@@ -126,6 +126,7 @@ def _finding(context: dict, selector: dict, action: int, finding_type: str, seve
                            sort_keys=True, separators=(",", ":"))
     badge = ("Holds Level 1 and the release gate." if severity == "blocker" else
              "Excluded from scoring." if finding_type in {"environment", "harness"} else
+             "Does not change the action or the badge." if selector.get("warning") else
              "Feeds the visibility evidence for this action.")
     return {
         "signature": signature, "action": action, "type": finding_type, "severity": severity, "selector": selector,
@@ -150,6 +151,8 @@ def _release_finding(context: dict, item: dict, evidence: dict) -> dict:
         finding_type = "environment"
         fix = "Restore the required check environment and collect a new result."
     selector = {"kind": "release_check", "action": action, "item": name, "inconclusive": not blocked and not warning}
+    if warning:
+        selector["warning"] = True
     location = item.get("location") or name
     if item.get("http_status"):
         location += f" · HTTP {item['http_status']}"
@@ -315,18 +318,28 @@ def _citation_verdict(page: str, data: dict, row: dict) -> bool | None:
                for r in data.get("wrong_pages", []) if isinstance(r.get("fix"), dict))
 
 
+def _recorded_release_verdict(finding: dict, items: list[dict]) -> str:
+    selector = finding["selector"]
+    action, name = selector["action"], selector["item"]
+    matches = [row for row in items if row["action"] == action and row["item"] == name]
+    legacy_warning = finding.get("severity") == "minor" and finding.get("symptom") == f"{name} · WARN"
+    warning = selector.get("warning") is True or legacy_warning
+    if warning and any(row.get("source_verdict") == "WARN" for row in matches):
+        return "FAIL"
+    statuses = {row["status"] for row in matches if row.get("source_verdict") != "WARN"}
+    if selector["inconclusive"] and statuses == {"FAIL"}:
+        return "PASS"  # The harness can now report a separate, scored product failure.
+    if "FAIL" in statuses:
+        return "FAIL"
+    return "PASS" if statuses == {"PASS"} else "INCONCLUSIVE"
+
+
 def recorded_verdict(finding: dict, context: dict, data: dict) -> str:
     selector = finding["selector"]
     kind = selector["kind"]
     _check_context(context, kind, data)
     if kind == "release_check":
-        statuses = {row["status"] for row in data["items"]
-                    if row["action"] == selector["action"] and row["item"] == selector["item"]}
-        if selector["inconclusive"] and statuses == {"FAIL"}:
-            return "PASS"  # The harness can now report a separate, scored product failure.
-        if "FAIL" in statuses:
-            return "FAIL"
-        return "PASS" if statuses == {"PASS"} else "INCONCLUSIVE"
+        return _recorded_release_verdict(finding, data["items"])
     observed = _matching_cells(finding, context, data)
     matched = [observed.get(cell) for cell in _retest_cells(finding)]
     if False in matched:
