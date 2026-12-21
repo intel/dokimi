@@ -48,6 +48,20 @@
       "items": {"enum": ["bazel", "make", "cmake", "pytest", "pre-commit"]}
     },
     "adapters_detected": {"type": "boolean", "description": "True when the manifest declared no build_systems and the adapters were chosen from the files at the root."},
+    "adapters_off": {
+      "type": "array",
+      "description": "One entry per adapter (bazel, make, cmake, pytest) that is off while a scanned file names a command of it with a word to check, a Bazel label or a fence of BUILD code (#1750): those give no claim. Changes no count, status or exit code. Absent when there is none, and from reports written before it was added.",
+      "items": {
+        "type": "object",
+        "required": ["adapter", "places", "count", "reason"],
+        "properties": {
+          "adapter": {"enum": ["bazel", "make", "cmake", "pytest"]},
+          "places": {"type": "array", "items": {"type": "string"}, "description": "`<file>:<line>` of each such command or label, sorted by file then line."},
+          "count": {"type": "integer", "minimum": 1},
+          "reason": {"type": "string", "description": "Why the adapter is off: the marker files detection found none of, or that the manifest's build_systems does not list it."}
+        }
+      }
+    },
     "counts": {"$ref": "#/$defs/counts"},
     "by_source": {
       "type": "object",
@@ -76,18 +90,20 @@
       ]
     },
     "typecheck": {"oneOf": [{"type": "null"}, {"type": "object", "description": "The Python-fence check (§8.2): tool and its version, the interpreter (null: unknown), fence counts."}], "description": "null when the check was not requested."},
-    "warnings": {"type": "array", "items": {"type": "string"}, "description": "Guidance the manifest names but the tree lacks: a glob with no match, an alternative of a brace in `guidance.globs` (`guidance glob alternative matches no file: <alternative> (of <glob>, which matches another file)`) that matches no file while the glob matches one, a missing also_scan file, no guidance at all. Also `instruction file not scanned: <path> (<harnesses>)` for a tracked instruction file (one `repo inspect` lists, local-private ones excepted) that no guidance glob or also_scan entry matches; that warning changes no count and is no reason for `incomplete`."},
+    "warnings": {"type": "array", "items": {"type": "string"}, "description": "Guidance the manifest names but the tree lacks: a glob with no match, an alternative of a brace in `guidance.globs` (`guidance glob alternative matches no file: <alternative> (of <glob>, which matches another file)`) that matches no file while the glob matches one, a missing also_scan file, no guidance at all. Also `instruction file not scanned: <path> (<harnesses>)` for a tracked instruction file (one `repo inspect` lists, local-private ones excepted) that no guidance glob or also_scan entry matches; that warning changes no count and is no reason for `incomplete`, and a scan.toml [[unscanned]] entry that matches the file drops it (the file is then in `scan_config.unscanned`)."},
     "incomplete": {"type": "boolean", "description": "True when an also_scan file is missing, a guidance file or Bazel build input cannot be read, or no guidance file was scanned; `repo scan --fail-on fail` then exits 1."},
     "incomplete_reasons": {"type": "array", "items": {"type": "string"}, "description": "The warnings that make the scan incomplete, as they appear in `warnings` and in its order; empty when the scan is complete. Absent from reports written before it was added."},
     "referenced_unscanned": {
       "type": "array",
-      "description": "Tracked Markdown files that a resolved path claim of a scanned file names exactly and the scan does not read, one hop: each with the claims that name it. Changes no count, status or exit code. Absent from reports written before it was added.",
+      "description": "Tracked Markdown files that a resolved path claim of a scanned file names exactly and the scan does not read, one hop: each with the claims that name it, the counts the doc would give and, when scan.toml acknowledges it, the reason: `acknowledged` is the reason of the [[unscanned]] entry (#1753), which `scan_config.unscanned` lists with its `path`, `reason`, `line` (of its header, null when unknown) and `matched` (the files of `referenced_unscanned` and the unscanned instruction files it acknowledges; a file counts for the first entry that matches it; absent from older reports). Changes no count, status or exit code. Absent from reports written before it was added.",
       "items": {
         "type": "object",
         "required": ["file", "named_by"],
         "properties": {
           "file": {"type": "string"},
-          "named_by": {"type": "array", "items": {"type": "string"}, "description": "`<file>:<line>` of each claim, sorted by file then line."}
+          "named_by": {"type": "array", "items": {"type": "string"}, "description": "`<file>:<line>` of each claim, sorted by file then line."},
+          "counts": {"$ref": "#/$defs/counts", "description": "The claims the doc gives when scanned as an also_scan doc, with the same scan.toml settings; in no total, count, by_file entry or exit code of the report. Absent when the doc cannot be read, and from reports written before it was added."},
+          "acknowledged": {"type": "string", "description": "The reason of the scan.toml [[unscanned]] entry whose path matches the doc (#1753); absent when none does."}
         }
       }
     },

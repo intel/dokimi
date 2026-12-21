@@ -127,9 +127,14 @@ generated = "ignore"
 pattern = "../sibling/*"   # fnmatch on the claim text
 kind = "path"              # optional
 reason = "lives in the sibling repository"   # required
+
+# a doc the guidance names, or an instruction file, that the scan leaves out on purpose
+[[unscanned]]
+path = "CHANGELOG.md"      # fnmatch on the tree path
+reason = "release history, old paths on purpose"   # required
 ```
 
-A claim settled this way is counted as `unresolved` and `ignored`, not as `fail`. A key the file does not know, or an `[[ignore]]` without a `reason`, discards the whole file and makes the scan incomplete, so `scan-fail-on: fail` fails until it is fixed. A `scan.toml`, `scan.yaml` or `scan.yml` directly in `dokimi/`, `.dokimi/`, `.github/dokimi/` or `.github/` (other than the two paths above) is not read, and the report names it in a warning.
+A claim settled this way is counted as `unresolved` and `ignored`, not as `fail`. An `[[unscanned]]` entry keeps the file in the report with its reason and drops it from the `named by the guidance, not scanned` notice or the `instruction file not scanned` warning; a doc that gives no claim leaves the notice without one. A key the file does not know, or an `[[ignore]]` without a `reason`, discards the whole file and makes the scan incomplete, so `scan-fail-on: fail` fails until it is fixed. A `scan.toml`, `scan.yaml` or `scan.yml` directly in `dokimi/`, `.dokimi/`, `.github/dokimi/` or `.github/` (other than the two paths above) is not read, and the report names it in a warning.
 
 Nothing requires the file: a pull request that deletes it scans with the defaults, and with `scan-baseline: base` the report only warns (`scan settings weaker than at the baseline: .github/dokimi/scan.toml removed; ...`) and counts the base failures that the defaults no longer fail as `demoted`. To make deleting or moving it fail the job, name it by its path in a guidance file, for example ``Settle a claim in `.github/dokimi/scan.toml`.`` in `AGENTS.md`: that path claim then fails at the head (`.github/dokimi/ exists but .github/dokimi/scan.toml does not`), with or without a baseline.
 

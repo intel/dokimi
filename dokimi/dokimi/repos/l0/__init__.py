@@ -23,10 +23,12 @@ from ..source import RepoTree, SourceError
 from ..static import STATUS_CLASSES, check_static, status_class
 from ..worktree_head import head_of
 from .adapters import ADAPTERS, detect
+from .adapters_off import adapters_off
 from .config import apply_config, load_config
 from .core import Claim, Scan
 from .fragments import fragment_dirs, is_fragment
 from .typecheck import Check, check_fences
+from .unscanned import SETTINGS_KEY, acknowledged_block, acknowledging, described
 
 __all__ = ["ADAPTERS", "Check", "Claim", "Scan", "guidance_files", "scan_repo"]
 
@@ -75,12 +77,12 @@ def _empty_alternatives(glob: str, tree_files: list[str]) -> list[str]:
             for alt in expand_braces(glob) or () if not any(match_glob(alt, f) for f in tree_files)]
 
 
-def _unscanned_instructions(tree: RepoTree, files: list[str]) -> list[str]:
-    """One warning per tracked instruction file (the ones ``repo inspect`` lists) that is not in ``files``, in tree order.
+def _unscanned_instructions(tree: RepoTree, files: list[str]) -> dict[str, str]:
+    """Each tracked instruction file (the ones ``repo inspect`` lists) that is not in ``files``, in tree order, with its warning.
 
     A local-private file (``CLAUDE.local.md``) is not listed, nor is a link to a file in ``files`` (``CLAUDE.md`` ->
     ``AGENTS.md``): its text was checked. It is only a warning: a repository may leave a vendored or generated rule
-    file out on purpose, and no count or ``incomplete`` reason changes.
+    file out on purpose (an ``[[unscanned]]`` entry then drops the warning), and no count or ``incomplete`` reason changes.
     """
     scanned = set(files)
     harnesses: dict[str, list[str]] = {}
@@ -89,9 +91,9 @@ def _unscanned_instructions(tree: RepoTree, files: list[str]) -> list[str]:
             continue
         names = harnesses.setdefault(item.path, [])
         names.extend(h for h in item.harnesses if h not in names)
-    return [f"instruction file not scanned: {p} ({', '.join(harnesses[p])}); "
+    return {p: f"instruction file not scanned: {p} ({', '.join(harnesses[p])}); "
             "add it to guidance.globs or set guidance.instructions: all"
-            for p in tree.files() if p in harnesses]
+            for p in tree.files() if p in harnesses}
 
 
 def _is_build_input(path: str) -> bool:
@@ -144,6 +146,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     checked = [f for f in files if f not in skipped and f not in aliases]
     for f in checked:
         scan.check_file(f)
+    off = adapters_off(scan, detected)  # the scanned files' commands only: a listed doc is checked later, on a copy
     typecheck_block = None if typecheck is None else check_fences(scan, checked, typecheck)
     framework = [dict(c.to_dict(), source="framework") for c in scan.claims]  # a rule's frontmatter is blanked (Scan)
 
@@ -163,11 +166,13 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     if static_info is not None:
         static_info["superseded"] = len(framework) - len(kept)
     claims = sorted(repository + kept, key=lambda c: (c["file"], c["line"], c["source"]))
-    scan_config = apply_config(claims, load_config(tree), scan.files, scan.is_file)  # the ignores cover the repository's claims too
+    config = scan.cached(SETTINGS_KEY, lambda: load_config(tree))  # the [[unscanned]] entries read it too (#1753)
+    scan_config = apply_config(claims, config, scan.files, scan.is_file)  # the ignores cover the repository's claims too
 
     warnings, reasons = _coverage_warnings(tree, manifest, files)
-    warnings += _unscanned_instructions(tree, files)
-    rc_files = scan.cached("bazel", dict).get("unread", {})  # `.bazelrc` imports, whatever their names
+    instructions = _unscanned_instructions(tree, files)
+    warnings += [w for p, w in instructions.items() if acknowledging(config.unscanned, p) is None]
+    rc_files = (scan.cached("bazel") or {}).get("unread", {})  # `.bazelrc` imports, whatever their names
     unread = {f: why for f, why in sorted(scan.unread.items())
               if "bazel" in scan.adapters and f not in skipped and (_is_build_input(f) or f in rc_files)}
     unscanned = [f"guidance file not scanned: {f}: {why}" for f, why in skipped.items()]
@@ -185,7 +190,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     # any other path the tree could not look at stays a warning, so the report does not hide it (#959 review of #1028)
     warnings += [w for w in getattr(tree, "skipped", ()) if w not in warnings]
     sha = getattr(tree, "sha", None)
-    return {
+    payload: dict[str, Any] = {
         "repo": {"id": manifest.id, "tree": tree.label, "sha": sha, "head": head, "dirty": dirty,
                  "manifest": manifest.path},
         "files": files,
@@ -207,6 +212,11 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
                                  if not is_fragment(r["file"], fragments)],  # a release deletes a fragment (#2112)
         "claims": claims,
     }
+    docs = [item["file"] for item in payload["referenced_unscanned"]]
+    scan_config["unscanned"] = acknowledged_block(config.unscanned, [*docs, *instructions])
+    if off:
+        payload["adapters_off"] = off  # absent when no adapter that is off has a command in the guidance (#1750)
+    return payload
 
 
 def _referenced_unscanned(claims: list[dict[str, Any]], files: list[str], scan: Scan) -> list[dict[str, Any]]:
@@ -214,6 +224,7 @@ def _referenced_unscanned(claims: list[dict[str, Any]], files: list[str], scan: 
 
     One hop: the scan's claims are those of ``files``, so a listed file's own references are never read. An ``ok`` path claim's ``why`` is the path it resolved to; an
     ``ok`` link claim's is :attr:`Claim.reaches`, which the report does not carry. The bare-name and suffix matches (``ok_basename``, ``ok_suffix``) are guesses and name nothing.
+    Each entry also has the ``counts`` its doc would give and the ``acknowledged`` reason of an ``[[unscanned]]`` entry (:func:`described`).
     """
     scanned = set(files)
     for f in files:  # a scanned link reads its target, so that doc is scanned
@@ -234,7 +245,8 @@ def _referenced_unscanned(claims: list[dict[str, Any]], files: list[str], scan: 
             continue
         if target in scan.file_set and target not in scanned and target.lower().endswith(".md"):
             named.setdefault(target, []).append((c["file"], c["line"]))
-    return [{"file": f, "named_by": [f"{p}:{n}" for p, n in sorted(set(refs))]} for f, refs in sorted(named.items())]
+    listed = [{"file": f, "named_by": [f"{p}:{n}" for p, n in sorted(set(refs))]} for f, refs in sorted(named.items())]
+    return described(listed, scan, _counts)
 
 
 def _aliases(tree: RepoTree, files: list[str], guidance_globs: tuple[str, ...] = ()) -> set[str]:
