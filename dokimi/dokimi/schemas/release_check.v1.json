@@ -29,11 +29,23 @@
         "action": {"type": "integer", "minimum": 1, "maximum": 4},
         "item": {"type": "string"}, "reason": {"type": "string"}, "status": {"$ref": "#/$defs/verdict"},
         "location": {"type": "string"}, "http_status": {"type": "integer", "minimum": 100, "maximum": 599}
+        , "checks": {
+          "type": "array", "items": {"$ref": "#/$defs/page_check"},
+          "description": "A page row's title, lead and markdown checks, in that order; the row's status is the worst of them."
+        }
       }
     }},
     "actions": {
       "type": "object", "required": ["1", "2", "3", "4"], "maxProperties": 4, "additionalProperties": {"$ref": "#/$defs/verdict"}
     }
   },
-  "$defs": {"verdict": {"enum": ["PASS", "FAIL", "INCONCLUSIVE"]}}
+  "$defs": {"verdict": {"enum": ["PASS", "FAIL", "INCONCLUSIVE"]},
+    "page_check": {
+      "type": "object", "required": ["check", "status"],
+      "properties": {
+        "check": {"enum": ["title", "lead", "markdown"]}, "status": {"$ref": "#/$defs/verdict"},
+        "reason": {"type": "string"}, "location": {"type": "string"},
+        "http_status": {"type": "integer", "minimum": 100, "maximum": 599}
+      }
+    }}
 }

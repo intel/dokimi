@@ -13,7 +13,7 @@ Find out whether your agent's skills, documentation and repository instructions 
 
 ![The same eval set runs on agent A as it is and on agent B with one change; the same grader scores both, and the difference with its p-value decides](dokimi/docs/assets/readme/ab-test.png)
 
-**Asked to build a skill for your product?** [Start with an expert interview](dokimi/docs/start/create-skill.md), write realistic evaluation cases and compare answers with and without your first draft.
+**Asked to build a skill for your product?** [Give your agent the assignment or try a complete example](dokimi/docs/start/product-skill.md). Start from public `main` and preview the evaluation without API keys. [Follow the worked interview](dokimi/docs/start/create-skill.md) to draft your own skill.
 
 ## What did the skill teach this model?
 

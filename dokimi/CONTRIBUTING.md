@@ -182,6 +182,7 @@ CI additionally holds a PR to:
   job: the whole suite on `main` (a manual run too, whichever branch it is started on) under `-n auto` in four legs, each with its own
   `--randomly-seed` (`GITHUB_RUN_NUMBER * 10 + leg`). The `Pick the seed` step prints the seed
   and the job summary shows it; replay a failing leg with `pytest -n auto --randomly-seed=<seed>`.
+- **Not a PR check. Weekly calibration cells run weekly.** The weekly and manual run of `ci.yml` also runs the `Run weekly calibration cells` step on the Python 3.14 leg of `Tests`: `pytest -n auto -m weekly tests/test_calibration_registry.py`, the cells of the calibration registry (#2046) too slow for a PR, which skip themselves without `-m weekly`.
 - **User outcomes hold.** `pytest --outcomes` checks each promise in
   `tests/outcomes/*.json` (what a doc tells the user, the code that keeps it,
   and evidence ids) against the tests that ran. A test claims an id with
@@ -260,7 +261,12 @@ survivor that cannot change behaviour takes `# mutation-ok[<operator>]: <reason>
 its line or alone on the line above, naming the survivor's operator (several: `[a, b]`); only
 that operator's mutants on the line are then listed as waived with the reason. A `mutation-ok`
 with no operator, an unknown one or no reason waives nothing and is listed. The job is warn-only until the repository variable `MUTATION_GATE` is
-`true`; then an unwaived survivor fails it. It ships off, with no date to turn it on: replayed on
+set: `scoped` fails it on an unwaived survivor under a path of `scripts/mutation_gate_paths.txt` (the modules that decide a number, a verdict or an exit code;
+a change to that list is reviewed) and reports one elsewhere as a warning; `true` fails it on an unwaived survivor anywhere; any other value is warned
+about in the job's log and gates nothing. A person sets the variable, after the team agrees to the trial of four weeks (X069 in the research register).
+When the job fails, the survivors marked `yes` in the Gated column of its summary (or the `::error` lines) are the cause: add an assertion that kills the mutant, or,
+when the change cannot alter behaviour, a `# mutation-ok[<operator>]: <reason>` with the survivor's operator and a reason, not a bare `mutation-ok`, which waives nothing.
+An `inconclusive` survivor fails nothing. It ships off: replayed on
 ten merged PRs, 7 leave a survivor, most of them a clause of a condition no test needs.
 
 **Mutation pilot.** mutmut (pinned in `requirements-mutation.txt`, locked apart from the tools lock) mutates the
@@ -417,6 +423,10 @@ concept, and the CLI answers a `FLAG_MOVES` spelling with the new argv (exit 2).
   pinned interpreter (`make dev`, Python 3.13), and its content check runs there only: the
   `typecheck` job on every PR, and the Python 3.13 test leg on `main`. The other test legs
   run the ratchet and the structural checks.
+
+### Bad input files: the bad-path contract and the wrong-shape cases
+
+`tests/test_cli_fault_contract.py` gives every path parameter of the CLI a bad path or a bad file and holds it to the exit codes of `docs/quickstart.md`; its known failures are the rows of `tests/data/cli_fault_allowlist.txt`, which only shrink. `tests/test_cli_wrong_shape.py` adds, for every file parameter whose good value in `tests/cli_faults.py` is a JSON object with keys, a file that parses and is wrong in one place: each top-level key removed, set to `null`, or given another JSON type. A variant can be a valid file, so a case fails only on a traceback or exit 5, a model call before a refusal, something left behind after one that the good value does not leave too, or a connection to a remote host that the good value does not reach; exit 0 passes. The cases that fail today are the rows of `tests/data/cli_wrong_shape_baseline.txt` (`command | parameter | variant | cause`); a row is deleted when its command is fixed, and `BASELINE_ROWS` pins the count. A new `GOOD_CONTENT` entry gives its parameter variants with no new test. The sweep, off by default, adds the keys one level down and a value nested 100,000 lists deep: `DOKIMI_WRONG_SHAPE_SWEEP=1 pytest tests/test_cli_wrong_shape.py -k sweep`.
 
 ## Docs-drift checklist
 

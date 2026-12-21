@@ -31,7 +31,9 @@ from .routing_stop import stop_if_run_wide
 RETAINED = "retained"
 ABSENT = "absent"
 CONTRADICTED = "contradicted"
-_VERDICTS = (RETAINED, ABSENT, CONTRADICTED)
+#: The adjudicator gave no usable answer (a failed call or an unusable reply). Never cached.
+ERROR = "error"
+_VERDICTS = (RETAINED, ABSENT, CONTRADICTED)  # the verdicts an answer can store; ERROR is never stored
 _CACHE_VERSION = b"retention-cache-v6\0"
 
 _STOP = frozenset("""
@@ -62,13 +64,13 @@ Return ONLY JSON: {{"verdict": "retained" | "absent" | "contradicted", "why": "<
 class RetentionVerdict:
     """One oracle answer, with the method that produced it recorded."""
 
-    verdict: str
+    verdict: str  # retained | absent | contradicted | error (no usable adjudication)
     method: str  # "lexical" | "llm" | "cache" | "error"
     score: float
 
     @property
     def retained(self) -> bool:
-        """Whether the atom survives — a contradiction is *not* retention."""
+        """Whether the atom survives — a contradiction is *not* retention, and neither is an error."""
         return self.verdict == RETAINED
 
 
@@ -126,13 +128,11 @@ class RetentionOracle:
             self.escalations += 1
             verdict = self._adjudicate(atom, text)
             if verdict is None:
-                # No usable verdict (failed call, unparseable reply, or one naming no
-                # verdict): answer `absent` for this decision, but neither memoize nor
-                # store it, so a transient error does not become a cached verdict that
-                # every later run replays.
+                # No usable verdict: answer `error`, not `absent`, and neither memoize
+                # nor store it, so a transient failure is not replayed as a cached verdict.
                 self.errors += 1
                 self.decisions += 1
-                return RetentionVerdict(ABSENT, "error", round(score, 4))
+                return RetentionVerdict(ERROR, "error", round(score, 4))
             result = RetentionVerdict(verdict, "llm", round(score, 4))
 
         self.decisions += 1
@@ -220,8 +220,8 @@ def error_warning(oracle: RetentionOracle) -> str | None:
     return (
         f"{oracle.errors} of {oracle.escalations} retention adjudications got no usable "
         "verdict (failed call, unparseable reply, or no verdict named) and were answered "
-        "`absent` (not cached); carrier confirmation and shortening scores under-count "
-        "retention by up to that many decisions"
+        "`error` (not cached, not `absent`); carrier confirmation and shortening count them "
+        "as not retained, so their scores under-count retention by up to that many decisions"
     )
 
 
