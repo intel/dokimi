@@ -17,7 +17,7 @@ import pytest
 from dokimi.artifacts import load_artifact
 from dokimi.cli import build_parser, main
 from dokimi.eval_coverage import Mapping, coverage_report, load_graph
-from dokimi.novelty.client import LLMClient
+from dokimi.novelty.client import LLMClient, UnparseableReply
 from dokimi.novelty.needs import PROMPT_VERSION, build_need_graph
 from tests.cli_refusal import refusal
 
@@ -612,6 +612,15 @@ def test_a_caller_that_names_no_draw_asks_for_draw_0(monkeypatch):
     client.json_object("a prompt")
 
     assert draws == [0, 0]
+
+
+def test_json_object_refuses_a_raw_control_character_unless_the_caller_allows_it():
+    reply = '{"a": "x\ty"}'  # a literal tab inside a JSON string
+    client = LLMClient(model="m", transport=lambda prompt, system: (reply, None))
+
+    with pytest.raises(UnparseableReply, match="control character"):
+        client.json_object("a prompt")
+    assert client.json_object("a prompt", strict=False) == {"a": "x\ty"}
 
 
 def test_a_malformed_reply_is_asked_once_more_and_the_second_reply_is_the_graph(tmp_path, monkeypatch, capsys):
