@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import os
 
-from ..manifest import RepoManifest, match_glob
+from ..guidance_globs import matches_guidance
+from ..manifest import RepoManifest
 from ..overlays import overlay_of
 from .history import History
 from .threads import PullRequest
@@ -58,5 +59,5 @@ def base_of(h: History, merge: str, rev: str) -> str | None:
 
 def left_out(manifest: RepoManifest, path: str) -> bool:
     """Whether ``path`` is guidance (a glob match or an overlay) or under ``eval_dir``."""
-    return (any(match_glob(g, path) for g in manifest.guidance_globs) or overlay_of(path) is not None
+    return (matches_guidance(manifest.guidance_globs, path) or overlay_of(path) is not None
             or manifest.in_eval_dir(path))

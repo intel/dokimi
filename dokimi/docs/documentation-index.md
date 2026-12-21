@@ -18,7 +18,9 @@ code.
 - [System requirements](system-requirements.md).
 - [Troubleshooting](troubleshooting.md).
 - [FAQ](faq.md).
+- [Release notes and upgrades](release-notes.md).
 - [Choose a guide](start/README.md).
+- [Create and evaluate a product skill](start/create-skill.md).
 - [Skill authors and reviewers](start/skills.md).
 - [Repository maintainers](start/repositories.md).
 - [Evaluators and researchers](start/experiments.md).
@@ -131,6 +133,7 @@ The [feature tree](features/README.md) links to the illustrated feature cards, g
 
 ## Content novelty
 
+- [skill-drift.md](skill-drift.md) — check reviewed skill claims against evidence for specific ecosystem releases.
 - [skill-novelty.md](skill-novelty.md) — what a skill or text file adds to a given model.
   See the added/redundant/degraded/still-missing 2×2 per
   knowledge atom, span/topic/term attribution with colour legend, and

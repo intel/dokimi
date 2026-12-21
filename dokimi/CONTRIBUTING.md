@@ -114,6 +114,17 @@ CI additionally holds a PR to:
   `unclear:` or `bug:` and says what the code does. The baseline only shrinks: a row whose
   site is gone fails the check, which names the row to delete, and `BASELINE_ROWS` in the
   script is lowered with it (#1620).
+- **A count read from a parsed harness or CLI result is a finite number of 0 or more.** The
+  `Count reads` step (`python scripts/check_count_reads.py`, also in `make ci-local`) fails
+  an `int(x)` of a value that is not a literal, a `len(...)` or a regular-expression group,
+  in `dokimi/harnesses/` and `dokimi/llm_cli.py`, past the per-file counts of
+  `scripts/count_reads_baseline.json`, and names the file and line. `json.loads` accepts
+  `NaN` and `Infinity`, so `int()` raises `ValueError` or `OverflowError` out of the reader,
+  and it takes `True` and a negative as a count (#1978, #1980, #2006). Read the
+  count with `harnesses/claude_json._count`, which keeps a finite number of 0 or more (a
+  fraction is truncated) and returns `None` for anything else. The
+  baseline only shrinks (`--update` lowers it); a value that is not read from a document
+  ends its line with `# count-ok: <reason>`.
 - **Three Markdown readers agree with markdown-it-py on code, headings and comments.**
   `tests/test_markdown_reference.py` compares `novelty.spans.segment`,
   `repos.l0.markdown.split` and `novelty.routing.headings_as_queries` with the block tokens
@@ -249,7 +260,12 @@ survivor that cannot change behaviour takes `# mutation-ok[<operator>]: <reason>
 its line or alone on the line above, naming the survivor's operator (several: `[a, b]`); only
 that operator's mutants on the line are then listed as waived with the reason. A `mutation-ok`
 with no operator, an unknown one or no reason waives nothing and is listed. The job is warn-only until the repository variable `MUTATION_GATE` is
-`true`; then an unwaived survivor fails it. It ships off, with no date to turn it on: replayed on
+set: `scoped` fails it on an unwaived survivor under a path of `scripts/mutation_gate_paths.txt` (the modules that decide a number, a verdict or an exit code;
+a change to that list is reviewed) and reports one elsewhere as a warning; `true` fails it on an unwaived survivor anywhere; any other value is warned
+about in the job's log and gates nothing. A person sets the variable, after the team agrees to the trial of four weeks (X069 in the research register).
+When the job fails, the survivors marked `yes` in the Gated column of its summary (or the `::error` lines) are the cause: add an assertion that kills the mutant, or,
+when the change cannot alter behaviour, a `# mutation-ok[<operator>]: <reason>` with the survivor's operator and a reason, not a bare `mutation-ok`, which waives nothing.
+An `inconclusive` survivor fails nothing. It ships off: replayed on
 ten merged PRs, 7 leave a survivor, most of them a clause of a condition no test needs.
 
 **Mutation pilot.** mutmut (pinned in `requirements-mutation.txt`, locked apart from the tools lock) mutates the
@@ -289,9 +305,10 @@ release job and the eval image use (`requirements-ci.txt`) from
 package-smoke and the release job build with `python -m build --no-isolation`,
 so the published sdist and wheel are not built by a backend resolved fresh from
 PyPI. The core lock, `requirements-core.lock.txt` (input `requirements-core.txt`: the
-same ranges of PyYAML, jsonschema, regex and markdown-it-py as `requirements.txt`), holds
-the nine packages the guidance-only path imports (`eval check --schema-only`, `repo scan`,
-`report summary`). `actions/setup` installs it for `deps: core`, which the `validate` and
+same ranges of PyYAML, jsonschema, regex, markdown-it-py and packaging as
+`requirements.txt`), supports the guidance-only path (`eval check --schema-only`,
+`repo scan`, `report summary`) and offline `skill drift` replay.
+`actions/setup` installs it for `deps: core`, which the `validate` and
 `scan` jobs of `repo-eval.yml` pass; `deps: full`, the default and what `tasks-check`
 uses, installs `requirements.lock.txt`. ci.yml's `core-lock` job installs only the core
 lock and runs those commands on `tests/fixtures/core_lock_guidance/`, so an import of
@@ -405,6 +422,10 @@ concept, and the CLI answers a `FLAG_MOVES` spelling with the new argv (exit 2).
   pinned interpreter (`make dev`, Python 3.13), and its content check runs there only: the
   `typecheck` job on every PR, and the Python 3.13 test leg on `main`. The other test legs
   run the ratchet and the structural checks.
+
+### Bad input files: the bad-path contract and the wrong-shape cases
+
+`tests/test_cli_fault_contract.py` gives every path parameter of the CLI a bad path or a bad file and holds it to the exit codes of `docs/quickstart.md`; its known failures are the rows of `tests/data/cli_fault_allowlist.txt`, which only shrink. `tests/test_cli_wrong_shape.py` adds, for every file parameter whose good value in `tests/cli_faults.py` is a JSON object with keys, a file that parses and is wrong in one place: each top-level key removed, set to `null`, or given another JSON type. A variant can be a valid file, so a case fails only on a traceback or exit 5, a model call before a refusal, something left behind after one that the good value does not leave too, or a connection to a remote host that the good value does not reach; exit 0 passes. The cases that fail today are the rows of `tests/data/cli_wrong_shape_baseline.txt` (`command | parameter | variant | cause`); a row is deleted when its command is fixed, and `BASELINE_ROWS` pins the count. A new `GOOD_CONTENT` entry gives its parameter variants with no new test. The sweep, off by default, adds the keys one level down and a value nested 100,000 lists deep: `DOKIMI_WRONG_SHAPE_SWEEP=1 pytest tests/test_cli_wrong_shape.py -k sweep`.
 
 ## Docs-drift checklist
 

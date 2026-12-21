@@ -1,0 +1,203 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/skill_sensitivity.v1.json",
+  "title": "Skill sentence sensitivity v1",
+  "description": "What `skill sensitivity SKILL` saves at --out (docs/skill-novelty.md): the model's selection rate with each sentence of the description left out, against the baseline. `status` ok is a measurement; partial (the model arm stopped early: `partial` says why) and failed (model call failures left no shared queries) are not finished ones, and dokimi.artifacts.load_artifact refuses them. Files saved before this schema have no schema_version and no envelope.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "artifact",
+    "status",
+    "n_candidates",
+    "queries_source",
+    "field",
+    "sensitivity",
+    "cost"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "skill_sensitivity.v1"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?![\\s\\S])",
+      "description": "The envelope: the id of the run that saved this file (dokimi.artifacts.run_id). Absent from files saved before the envelope."
+    },
+    "dokimi_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The envelope: the dokimi version that saved this file. Absent from files saved before the envelope."
+    },
+    "dokimi_commit": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{40}(?![\\s\\S])",
+      "description": "The envelope: the commit of the dokimi that saved this file (the PEP 610 record of a VCS install, else the HEAD of a source checkout); null when none is known, as for an install from an index. Absent from files saved before the envelope."
+    },
+    "artifact": {
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "partial",
+        "failed"
+      ]
+    },
+    "n_candidates": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "queries_source": {
+      "enum": [
+        "headings",
+        "none",
+        null
+      ],
+      "description": "Where the queries came from: headings (self-derived triage), none (no self-derived query found), null (--queries)."
+    },
+    "field": {
+      "type": "object",
+      "description": "The field rule the result was measured under (novelty_routing_report.field_record).",
+      "required": [
+        "competitors",
+        "left_out"
+      ],
+      "properties": {
+        "competitors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "left_out": {
+          "type": "array"
+        }
+      }
+    },
+    "sensitivity": {
+      "type": "object",
+      "required": [
+        "model",
+        "baseline",
+        "sentences"
+      ],
+      "description": "novelty.sensitivity.run_sensitivity: the baseline arm and one row per sentence.",
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "baseline": {
+          "type": "object"
+        },
+        "sentences": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "cost": {
+      "type": "object",
+      "properties": {
+        "llm_calls": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "input_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "output_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_read_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_write_tokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "replayed_calls": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Calls served from the response cache; left out of the token and usd totals."
+        },
+        "usd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "null when any call this run paid for had unknown pricing, a call returned no usage, or no call was made \u2014 distinct from a genuinely free run. Replayed calls are left out of the sum."
+        },
+        "by_role": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "partial": {
+      "type": "object",
+      "required": [
+        "reason",
+        "message",
+        "calls_done",
+        "calls_planned"
+      ],
+      "description": "Why the model arm stopped before every planned call was made: reason spend_cap (--max-usd), no_price (a call with no known price under --max-usd) or permanent_error (a provider error every later call would meet); calls_done of calls_planned model calls were made.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "calls_done": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "calls_planned": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "partial"
+        ]
+      },
+      "then": {
+        "properties": {
+          "status": {
+            "const": "partial"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "partial"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "partial"
+        ]
+      }
+    }
+  ]
+}

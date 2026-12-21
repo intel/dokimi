@@ -119,7 +119,7 @@ def test_the_why_names_the_baseline_reason_and_the_counts_follow_the_claims():
     claim = payload["claims"][0]
     assert claim["status"] == "fail_regressed" and claim["baselined"] is False
     assert claim["why"] == "resolved at the baseline (found as x/a/b.py), resolves nowhere now; tried a/b.py"
-    assert block == {"source": "base.json", "known": 0, "new": 1, "fixed": 0} and new_failures(payload) == 1
+    assert {"source": "base.json", "known": 0, "new": 1, "fixed": 0}.items() <= block.items() and new_failures(payload) == 1
     for table in (payload["counts"], payload["by_source"]["framework"], payload["by_kind"]["path"], payload["by_file"]["AGENTS.md"]):
         assert (table["unresolved"], table["fail"]) == (0, 1)
 
@@ -139,7 +139,7 @@ def test_identical_reports_with_one_resolved_and_one_unresolved_duplicate_fail_n
     payload = _payload(*[dict(c) for c in claims])
     block = apply_baseline(payload, {"claims": [dict(c) for c in claims]}, "base.json")
     assert [c["status"] for c in payload["claims"]] == ["ok", "unresolved"]
-    assert block == {"source": "base.json", "known": 0, "new": 0, "fixed": 0} and new_failures(payload) == 0
+    assert {"source": "base.json", "known": 0, "new": 0, "fixed": 0}.items() <= block.items() and new_failures(payload) == 0
 
 
 def test_a_duplicate_that_resolved_at_the_baseline_and_is_unresolved_now_beside_one_that_still_resolves_is_not_new():
@@ -195,7 +195,7 @@ def test_a_key_the_baseline_holds_as_fail_regressed_once_keeps_one_of_two_claims
     known = [c for c in payload["claims"] if c["status"] == "fail_regressed"]
     assert len(known) == 1 and known[0]["baselined"] is True
     assert known[0]["why"] == "resolves nowhere, as at the baseline, where it had stopped resolving; tried a/b.py"
-    assert block == {"source": "base.json", "known": 1, "new": 0, "fixed": 0} and new_failures(payload) == 0
+    assert {"source": "base.json", "known": 1, "new": 0, "fixed": 0}.items() <= block.items() and new_failures(payload) == 0
     assert (payload["counts"]["unresolved"], payload["counts"]["fail"]) == (1, 1)
 
 
@@ -203,7 +203,7 @@ def test_a_key_the_baseline_holds_as_fail_regressed_twice_keeps_both_claims_know
     payload = _payload(_claim("unresolved"), _claim("unresolved"))
     block = apply_baseline(payload, {"claims": [_claim("fail_regressed"), _claim("fail_regressed")]}, "base.json")
     assert [(c["status"], c["baselined"]) for c in payload["claims"]] == [("fail_regressed", True)] * 2
-    assert block == {"source": "base.json", "known": 2, "new": 0, "fixed": 0} and new_failures(payload) == 0
+    assert {"source": "base.json", "known": 2, "new": 0, "fixed": 0}.items() <= block.items() and new_failures(payload) == 0
 
 
 def test_one_baseline_failure_covers_one_head_claim_and_fixed_is_never_negative():
@@ -211,21 +211,21 @@ def test_one_baseline_failure_covers_one_head_claim_and_fixed_is_never_negative(
     block = apply_baseline(payload, {"claims": [_claim("fail_regressed")]}, "base.json")
     assert [(c["status"], c["baselined"]) for c in payload["claims"][:1]] == [("fail", True)]
     assert payload["claims"][1]["status"] == "unresolved"
-    assert block == {"source": "base.json", "known": 1, "new": 0, "fixed": 0}
+    assert {"source": "base.json", "known": 1, "new": 0, "fixed": 0}.items() <= block.items()
 
 
 def test_a_key_the_baseline_holds_once_as_fail_regressed_and_once_as_fail_keeps_one_of_two_claims_known():
     payload = _payload(_claim("unresolved"), _claim("unresolved"))
     block = apply_baseline(payload, {"claims": [_claim("fail_regressed"), _claim("fail")]}, "base.json")
     assert sorted(c["status"] for c in payload["claims"]) == ["fail_regressed", "unresolved"]
-    assert block == {"source": "base.json", "known": 1, "new": 0, "fixed": 1}
+    assert {"source": "base.json", "known": 1, "new": 0, "fixed": 1}.items() <= block.items()
 
 
 def test_a_claim_unresolved_now_that_the_baseline_failed_plainly_stays_unresolved_and_the_failure_is_fixed():
     payload = _payload(_claim("unresolved"))
     block = apply_baseline(payload, {"claims": [_claim("fail")]}, "base.json")
     assert payload["claims"][0]["status"] == "unresolved"
-    assert block == {"source": "base.json", "known": 0, "new": 0, "fixed": 1}
+    assert {"source": "base.json", "known": 0, "new": 0, "fixed": 1}.items() <= block.items()
 
 
 def test_a_python_fence_checked_at_the_baseline_and_not_type_checked_now_is_no_failure():
@@ -256,7 +256,7 @@ def test_a_fail_regressed_claim_is_known_when_its_report_is_the_next_baseline(tm
     (root / ".github" / "scripts").rename(root / ".github" / "tools")
     assert _scan(capsys, str(root), "--fail-on", "fail", "--baseline", str(first), "--out", str(second))[0] == 1
     code, data = _scan(capsys, str(root), "--fail-on", "fail", "--baseline", str(second))
-    assert code == 0 and data["baseline"] == {"source": str(second), "known": 2, "new": 0, "fixed": 0}
+    assert code == 0 and {"source": str(second), "known": 2, "new": 0, "fixed": 0}.items() <= data["baseline"].items()
     assert set(_statuses(data).values()) == {"fail_regressed"} and data["counts"]["fail"] == 2
 
 

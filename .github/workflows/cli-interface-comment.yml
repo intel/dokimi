@@ -33,8 +33,6 @@ jobs:
     steps:
       - name: Validate the result and post it
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
-        env:
-          MUTATION_GATE: ${{ vars.MUTATION_GATE }}
         with:
           script: |
             const fs = require('fs');
@@ -171,7 +169,14 @@ jobs:
                 for (const e of r[key]) {
                   if (!isObject(e) || !Number.isSafeInteger(e.line) || e.line <= 0 || !ok(e[extra]) ||
                       !Object.entries(ENTRY).every(([k, t]) => typeof e[k] === t)) return `${key} has a malformed entry`;
+                  // an artifact of the producer before the gate has neither gated nor gate: accepted, gate unknown
+                  if (key === 'survivors' && e.gated !== undefined && typeof e.gated !== 'boolean') return 'a survivor\'s gated is not a boolean';
                 }
+              }
+              const g = r.gate;
+              if (g !== undefined && g !== null && (!isObject(g) || !['all', 'scoped'].includes(g.mode) ||
+                  (g.mode === 'scoped' ? typeof g.paths_file !== 'string' : g.paths_file !== undefined && typeof g.paths_file !== 'string'))) {
+                return 'gate is not null or an object with a mode of all or scoped (and a paths_file string for scoped)';
               }
               const u = r.untested;
               if (!isObject(u) || !['failing_tests', 'tests_not_run', 'uncovered_lines'].every((k) => isCount(u[k]))) {
@@ -256,9 +261,11 @@ jobs:
                 parts.push('Each row is a small deliberate break (a mutant) of a line this PR changes that every test ' +
                   'reaching that line still passes. Add a test that fails on it or, if it cannot change behaviour, put ' +
                   '`# mutation-ok[<operator>]: <reason>` at the end of the line or alone on the line above.\n');
-                const t = table('| Where | Operator | Change no test notices | Tests reaching the line |\n|---|---|---|---:|',
+                const t = table('| Where | Operator | Change no test notices | Tests reaching the line |' +
+                  (r.gate ? ' Fails the job |' : '') + '\n|---|---|---|---:|' + (r.gate ? '---|' : ''),
                   r.survivors.map((e) => `| ${cell(e.path, 200)}:${e.line} | ${cell(e.op, 40)} | ${cell(e.original)} → ` +
-                    `${cell(e.replacement)} | ${e.tests_run} |`), room - (r.waived.length ? WAIVED_ROOM : 0));
+                    `${cell(e.replacement)} | ${e.tests_run} |` + (r.gate ? ` ${e.gated ? 'yes' : 'no'} |` : '')),
+                  room - (r.waived.length ? WAIVED_ROOM : 0));
                 parts.push(t.text + '\n');
                 room -= t.size;
               }
@@ -277,10 +284,12 @@ jobs:
                 parts.push('A `mutation-ok` with no operator, an unknown operator or no reason waives nothing: ' +
                   `${bare.map((b) => cell(b, 120)).join(', ')}\n`);
               }
-              const gate = process.env.MUTATION_GATE === 'true'
-                ? 'The job fails while a missed break is not marked harmless.'
-                : 'Warning only: a missed break does not fail the job.';
-              parts.push(`_${gate} Updated on every push; the full report is in the ${runLink} summary._`);
+              const gate = r.gate === undefined ? ''  // an older producer: whether it gated is unknown
+                : !r.gate ? 'Warning only: a missed break does not fail the job. '
+                : r.gate.mode === 'all' ? 'The job fails while a missed break is not marked harmless. '
+                : `The job fails while a missed break under the gated paths (${cell(r.gate.paths_file, 120)}) is not marked ` +
+                  'harmless; a break elsewhere is a warning. ';
+              parts.push(`_${gate}Updated on every push; the full report is in the ${runLink} summary._`);
               await put(parts.join('\n'));
             }
 
@@ -293,6 +302,7 @@ jobs:
               test_only_code: ["Function that only tests use", "a function is used only by tests", "Code that only tests call is dead weight in the product that still has to be maintained.", "Delete it and the tests that only exercise it, call it from product code, or list it in the module's `__all__` if it is a public API."],
               test_cross_imports: ["Test imports from another test", "a test imports from another test", "When one test file borrows from another, renaming or editing either one can break the other.", "Move the shared helper to a module in `tests/` whose name does not start with `test_` (like `tests/cli_inprocess.py`), or the fixture to `tests/conftest.py`, and import it from there."],
               suppression_reasons: ["Warning switched off with no reason", "a code warning is switched off without a reason", "A `noqa`, `type: ignore` or `nosec` comment tells the linter, type checker or security scanner to stay quiet on that line; with no reason written, nobody can tell later whether it is still needed.", "Write the reason after it, for example `# noqa: E731 - <why the rule does not apply here>`."],
+              count_reads: ["Count read from a result with int()", "a count read from a harness result is converted with int()", "A harness result parsed from JSON can hold `NaN`, an infinity, `true` or a negative number; `int()` raises on the first two and takes the others as a count.", "Read the count with `harnesses/claude_json._count`, which returns `None` for a value that is not a finite number of 0 or more. If the value is not read from a document, end the line with `# count-ok: <reason>`."],
             };
             // a problem with the baseline file itself, by its kind (scripts/ratchet_common.py BASELINE_KINDS)
             const RATCHET_BASELINE_ROWS = {

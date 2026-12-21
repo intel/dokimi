@@ -64,6 +64,9 @@ CI also holds a PR to:
 - Catch `RecursionError` next to a `json`, `yaml` or `tomllib` parse inside a
   `try`, or read a JSON file with `dokimi.files.read_json_input`
   (`scripts/check_deep_parse.py`, `# deep-ok: <reason>`).
+- Read a count from a parsed harness or CLI result as a finite number of 0 or more
+  (`harnesses/claude_json._count`), not `int(x)` (`scripts/check_count_reads.py`,
+  `# count-ok: <reason>`, a baseline that only shrinks).
 - Give every `# noqa`, `# type: ignore` and `# nosec` a reason after ` - `
   (`scripts/check_suppression_reasons.py`).
 - Put a helper two test files share in a non-`test_` module of `tests/`, or a
@@ -72,11 +75,13 @@ CI also holds a PR to:
 - Do not keep a package function that only tests call
   (`scripts/check_test_only_code.py`). These four and `check_tree_walks.py` keep
   a baseline in `scripts/` that only shrinks: lower it with `--update`.
-- Tests assert observable behavior. Mock network and LLM calls. Wait on
-  conditions with `tests/waiting.py` and measure complexity by counting work
-  or using `tests/growth_timing.py`. See `scripts/check_test_timing.py` for
-  `# timing-ok: <reason>` and `scripts/check_test_narrowing.py` for
-  `Test-narrowed: <reason>` when reducing existing coverage.
+- Tests assert observable behavior. Mock network and LLM calls. A new test of
+  a command that calls a model fakes the model through `llm.use_adapter`, as
+  `tests/test_exit_table.py` does. Wait on conditions with `tests/waiting.py`
+  and measure complexity by counting work or using `tests/growth_timing.py`.
+  See `scripts/check_test_timing.py` for `# timing-ok: <reason>` and
+  `scripts/check_test_narrowing.py` for `Test-narrowed: <reason>` when reducing
+  existing coverage.
 - Keep touched comment blocks to two lines and link to any backstory.
   Catch expected exceptions, log unexpected ones with their traceback, or
   re-raise. Explain a necessary broad catch in `# noqa: BLE001 - <reason>`.
@@ -185,7 +190,8 @@ Measure each shipping helper on the same tasks and agents with `dokimi agent run
   `gh repo fork --remote --remote-name fork`, then `git push -u fork <branch>`
   and `gh pr create -R intel/dokimi --base main --head <you>:<branch>`. Push
   branches only to the fork, even with write access to `intel/dokimi` (bot
-  branches, `dependabot/*` and `renovate/*`, are the exception).
+  branches, `dependabot/*`, `renovate/*` and the release App's `release/next`,
+  are the exception; `dokimi/docs/releasing.md`).
 - When a change depends on an open PR, wait for it to merge or put both in one
   PR; PRs are not stacked on each other's branches.
 
@@ -207,8 +213,10 @@ Review your diff against [REVIEW.md](REVIEW.md). For the commands below, set
   survivor) at the end of its line or alone on the line above, which waives
   only that operator's mutants there (a waiver with no operator, an unknown
   one or no reason waives nothing and is listed).
-  It warns; with the repository variable `MUTATION_GATE` set to `true` an
-  unwaived survivor fails the job. From `dokimi/`, run
+  It warns; with the repository variable `MUTATION_GATE` set to `scoped` an
+  unwaived survivor under a path of `dokimi/scripts/mutation_gate_paths.txt`
+  (`--gate-paths`) fails the job, and set to `true` one anywhere does
+  (`--fail-on-survivor`). From `dokimi/`, run
   `../.venv/bin/python scripts/mutate_changed.py --base "$base_ref" --max-mutants 80`.
 - For a bug fix, find every other site with the same bug class. Fix the ones
   within this PR's scope; list the rest in the description or an issue.

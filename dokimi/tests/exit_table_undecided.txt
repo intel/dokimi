@@ -1,0 +1,27 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+# The cells of tests/test_exit_table.py that the exit-code table of docs/quickstart.md does not decide, and the known defects.
+# Each row: command | scenario | the exit code the run gives today | why the cell is here.
+# A change of the code fails the test, so it is a decision. A row leaves when the doc decides the cell or the defect is fixed.
+# The very first call has no price: the doc does not say whether a partial file that holds nothing, or one answer, is "kept".
+skill novelty atoms | S8 | 3 | the doc does not decide
+skill novelty probe | S8 | 3 | the doc does not decide
+skill novelty analyze | S8 | 3 | the doc does not decide
+skill routing | S8 | 3 | the doc does not decide
+catalog routing | S8 | 3 | the doc does not decide
+# The one call is priced from the list before it is made, so an unpriced reply is not noticed.
+eval personas discover | S8 | 0 | the doc does not decide
+# An unpriced call: the doc names the sign-in refusal and the budget stop for these two, not this stop.
+eval questions analyze (#1908) | S2 | 1 | the doc does not decide
+eval questions analyze (#1908) | S8 | 1 | the doc does not decide
+eval questions review (#1908) | S2 | 1 | the doc does not decide
+eval questions review (#1908) | S8 | 1 | the doc does not decide
+# A cell the doc decides and the command gets wrong, named by its issue or described: "defect: ...".
+# A call that raised an error nobody expects is an ok row and the sweep exits 0 (#1852).
+catalog novelty | S7 | 0 | #1852
+# A permanent provider error ends in a traceback, exit 5: the doc gives 1 for a model call that failed.
+eval triggers generate | S3 | 5 | defect: a permanent provider error escapes as a traceback
+eval triggers generate | S4 | 5 | defect: a permanent provider error escapes as a traceback
+# A call that raised an error nobody expects is warned about ("baseline lost 1 of 2 calls") and the run exits 0.
+skill sensitivity | S7 | 0 | defect: a call that raised is only warned about

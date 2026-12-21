@@ -1,0 +1,39 @@
+{
+  "schema_version": "skill_drift.v1",
+  "skill": "skills/example",
+  "checked_at": "2026-12-14T00:00:00+00:00",
+  "baseline": "old",
+  "claims": {
+    "image": {
+      "statement": "The guide recommends example/server.",
+      "dependency": "unguarded",
+      "check": {"source": "install", "contains": "example/server", "contradicts": "example/new-server"},
+      "span": {
+        "path": "SKILL.md", "quote": "Use the example/server image.", "start_line": 6, "end_line": 6,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  },
+  "targets": {
+    "old": {
+      "version": "1.0",
+      "environment": "Linux",
+      "sources": {
+        "install": {
+          "location": "install-1.txt", "origin": "https://example.org/1/install",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      },
+      "verdicts": {"image": {"status": "supported", "reason": "supporting literal found", "source": "install"}},
+      "counts": {"supported": 1, "contradicted": 0, "unverified": 0, "out_of_scope": 0},
+      "retention": {
+        "supported": 1, "contradicted": 0, "unverified": 0, "out_of_scope": 0,
+        "eligible": 1, "confirmed_rate": 1.0
+      }
+    }
+  },
+  "dependency": {
+    "total": 1, "general": 0, "scoped": 0, "adaptive": 0, "unguarded": 1,
+    "dependent_rate": 1.0, "unguarded_rate": 1.0
+  }
+}

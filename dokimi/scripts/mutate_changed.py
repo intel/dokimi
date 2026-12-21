@@ -39,13 +39,17 @@ or signature, is listed as not mutated: the changed-lines coverage gate in ``ci.
 mutants after ``--budget`` seconds and reports the rest as not run.
 
     python scripts/mutate_changed.py --base origin/main [--max-mutants 40]
-        [--json out.json] [--markdown out.md] [--comment-json out.json] [--fail-on-survivor]
+        [--json out.json] [--markdown out.md] [--comment-json out.json]
+        [--fail-on-survivor | --gate-paths scripts/mutation_gate_paths.txt]
 
-``--json`` holds every mutant, then ``survivors`` and ``waived`` with the tests that ran each;
+``--json`` holds every mutant, then ``survivors`` (each with ``gated``) and ``waived`` with the tests that ran each;
 ``--comment-json`` is the compact form the pull-request comment is posted from (``comment_result``).
-Tests that fail without a mutant are left out and listed. Exits 0, or 1 with
-``--fail-on-survivor`` when a mutant survives unwaived; git failing to diff ``--base``
-exits with its message.
+Tests that fail without a mutant are left out and listed. Exits 0, or 1 when a mutant survives unwaived
+and is gated: ``--fail-on-survivor`` gates every path, ``--gate-paths FILE`` those under the paths of FILE
+(``mutate_gate.py``), both together every path; a survivor elsewhere is a warning, and a waived or
+``inconclusive`` one fails nothing. Exits 2 when FILE is missing, not UTF-8, empty or names no path, or
+an entry of it is absolute, has ``..`` or names no file or directory of the package; git failing to
+diff ``--base`` exits with its message.
 """
 
 from __future__ import annotations
@@ -73,7 +77,8 @@ if str(PROJECT) not in sys.path:  # run as a script from CI, not installed
 from dokimi import process  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # loaded by path or with PYTHONSAFEPATH, scripts/ is not on sys.path
-from mutate_inert import all_is_aliased, inert_nodes, is_log_call  # noqa: E402 - scripts/ goes on sys.path first
+from mutate_gate import GateError, is_gated, make_gate  # noqa: E402 - scripts/ goes on sys.path first
+from mutate_inert import all_is_aliased, inert_nodes, is_log_call  # noqa: E402 - the same
 
 PKG = "dokimi/dokimi/"
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
@@ -581,7 +586,8 @@ def _collect(changed: dict[str, set[int]], report: dict) -> list[Mutant]:
 
 def run(args: argparse.Namespace) -> int:
     t0 = time.monotonic()
-    report: dict = {"base": args.base, "max_mutants": args.max_mutants, "files": {}, "mutants": [], "uncovered_lines": {}}
+    report: dict = {"base": args.base, "max_mutants": args.max_mutants, "files": {}, "mutants": [], "uncovered_lines": {},
+                    "gate": args.gate}
     all_mutants = _collect(changed_lines(args.base), report)
     if not all_mutants:
         report["note"] = "no mutable changed lines in the dokimi package"
@@ -632,8 +638,8 @@ def run(args: argparse.Namespace) -> int:
         waive(chosen, {p: (REPO / p).read_text(encoding="utf-8") for p in {m.path for m in chosen}}, report)
         report["mutants"] = [asdict(m) for m in chosen]
     report["uncovered_lines"] = {p: sorted(s) for p, s in report["uncovered_lines"].items()}
-    survived = sum(m.status == "survived" for m in chosen)
-    return _finish(report, args, t0, 1 if survived and args.fail_on_survivor else 0)
+    failed = any(m.status == "survived" and is_gated(args.gate, m.path) for m in chosen)
+    return _finish(report, args, t0, 1 if failed else 0)
 
 
 STATUSES = ("killed", "timeout", "error", "survived", "waived", "inconclusive", "not run")
@@ -650,16 +656,17 @@ def _code(text: str) -> str:
     return f"{fence} {t} {fence}"
 
 
-def _tables(ms: list[dict], bare: list[str]) -> list[str]:
-    """The survivor and waived tables of the summary, each after its line on what to do."""
+def _tables(ms: list[dict], bare: list[str], gate: dict | None = None) -> list[str]:
+    """The survivor and waived tables of the summary, each after its line on what to do; ``gate`` adds the Gated column."""
     out = []
+    on = gate is not None
     if survivors := [m for m in ms if m["status"] == "survived"]:
         out.append("A survivor is a change to that line that the tests covering it do not notice: add an assertion "
                    "that fails on it or, if the change cannot alter behaviour, put "
                    "`# mutation-ok[<operator>]: <reason>` at the end of the line or alone on the line above.\n")
-        out.append("| Line | Operator | Was | Became | Tests run |\n|---|---|---|---|---:|")
+        out.append("| Line | Operator | Was | Became | Tests run |" + (" Gated |" if on else "") + "\n|---|---|---|---|---:|" + ("---|" if on else ""))
         out += [f"| `{m['path']}:{m['line']}` | {m['op']} | `{_cell(m['original'])}` | `{_cell(m['replacement'])}` "
-                f"| {len(m['tests'])} |" for m in survivors]
+                f"| {len(m['tests'])} |" + (f" {'yes' if is_gated(gate, m['path']) else 'no'} |" if on else "") for m in survivors]
         out.append("")
     if waived := [m for m in ms if m["status"] == "waived"]:
         out.append("Waived by `mutation-ok`:\n\n| Line | Operator | Was | Became | Reason |\n|---|---|---|---|---|")
@@ -684,7 +691,11 @@ def markdown(report: dict) -> str:
         f"**{count['survived']} survived**, {count['waived']} waived, {count['inconclusive']} inconclusive, "
         f"{count['not run']} not run (time budget). {report['seconds']} s.\n"
     )
-    out += _tables(ms, report.get("waivers_without_reason", []))
+    gate = report.get("gate")
+    if gate and gate["mode"] == "scoped":
+        out.append(f"Unwaived survivors under these paths fail the job (`{gate['paths_file']}`): "
+                   + ", ".join(f"`{p}`" for p in gate["paths"]) + "\n")
+    out += _tables(ms, report.get("waivers_without_reason", []), gate)
     if count["inconclusive"]:
         out.append(f"{count['inconclusive']} inconclusive: the tests covering the line pass, but a candidate test file "
                    "for its module did not run (listed below), so it may be the one that catches the change. Not a gap.\n")
@@ -720,9 +731,12 @@ def comment_result(report: dict) -> dict:
     def short(e: dict) -> dict:
         return {k: v[:CELL] if k in cut else v for k, v in e.items()}
 
+    gate = report.get("gate")
     return {
         "counts": {s: sum(m["status"] == s for m in ms) for s in STATUSES},
-        "survivors": [short(_entry(m, tests_run=len(m["tests"]))) for m in ms if m["status"] == "survived"],
+        "gate": gate and {"mode": gate["mode"], **({"paths_file": gate["paths_file"][:CELL]} if gate["paths_file"] else {})},
+        "survivors": [short(_entry(m, tests_run=len(m["tests"]), gated=is_gated(gate, m["path"])))
+                      for m in ms if m["status"] == "survived"],
         "waived": [short(_entry(m, reason=m["waiver"])) for m in ms if m["status"] == "waived"],
         "waivers_without_reason": report.get("waivers_without_reason", [])[:40],
         "untested": {"failing_tests": len(report.get("failing_unmutated", [])),
@@ -736,7 +750,8 @@ def _finish(report: dict, args: argparse.Namespace, t0: float, code: int) -> int
     report.setdefault("mutants", [])
     report["uncovered_lines"] = {p: sorted(s) for p, s in report.get("uncovered_lines", {}).items()}
     report["seconds"] = round(time.monotonic() - t0, 1)
-    report["survivors"] = [_entry(m, tests=m["tests"]) for m in report["mutants"] if m["status"] == "survived"]
+    report["survivors"] = [_entry(m, tests=m["tests"], gated=is_gated(report.get("gate"), m["path"]))
+                           for m in report["mutants"] if m["status"] == "survived"]
     report["waived"] = [_entry(m, tests=m["tests"], reason=m["waiver"]) for m in report["mutants"] if m["status"] == "waived"]
     if args.comment_json:
         Path(args.comment_json).write_text(json.dumps(comment_result(report), indent=2), encoding="utf-8")
@@ -748,7 +763,7 @@ def _finish(report: dict, args: argparse.Namespace, t0: float, code: int) -> int
     print(text)
     for m in report["mutants"]:
         if m["status"] == "survived":
-            level = "error" if args.fail_on_survivor else "warning"
+            level = "error" if is_gated(args.gate, m["path"]) else "warning"
             print(f"::{level} file={m['path']},line={m['line']}::mutant survived: {m['op']} `{m['original']}` -> `{m['replacement']}`")
         elif m["status"] == "inconclusive":
             print(f"::warning file={m['path']},line={m['line']}::mutant inconclusive: a candidate test file for it did not run")
@@ -765,7 +780,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--markdown")
     ap.add_argument("--comment-json", help="compact result the pull-request comment is posted from")
     ap.add_argument("--fail-on-survivor", action="store_true", help="exit 1 when a mutant survives unwaived")
-    return run(ap.parse_args(argv))
+    ap.add_argument("--gate-paths", metavar="FILE", help="exit 1 when a mutant survives unwaived under a path of FILE (package-relative, one a line)")
+    args = ap.parse_args(argv)
+    try:
+        args.gate = make_gate(args.fail_on_survivor, args.gate_paths, PROJECT / "dokimi")
+    except GateError as e:
+        ap.error(f"--gate-paths {e}")
+    return run(args)
 
 
 if __name__ == "__main__":

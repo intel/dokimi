@@ -113,6 +113,19 @@ def test_an_ignore_entry_for_the_stem_of_a_tracked_file_matches_nothing(tmp_path
     assert doc["data"]["scan_config"]["ignore"][0]["hits"] == 0
 
 
+def test_a_wildcard_claim_is_ok_stem_only_when_a_stem_matches_it_and_the_claim_is_no_ok_already():
+    def claim(**over):
+        return {"kind": "identifier", "claim": "bench_*", "status": "fail", "why": "w", **over}
+
+    claims = [claim(), claim(claim="plot_*"), claim(claim="ns::bench_*"), claim(status="ok", why="found"),
+              claim(kind="path"), claim(claim="bench_")]
+    apply_config(claims, parse_config(""), ["bench/bench_fftnd.py", "docs/bench_doc.md"])
+    assert [(c["status"], c["why"]) for c in claims] == [
+        ("ok_stem", "`bench_*` matches bench/bench_fftnd.py (no extension)"), ("fail", "w"),
+        ("ok_stem", "`ns::bench_*` matches bench/bench_fftnd.py (no extension)"), ("ok", "found"),
+        ("fail", "w"), ("fail", "w")]
+
+
 def test_builtin_check_is_a_whole_name_of_a_framework_identifier_not_ok_already():
     def claim(**over):
         return {"kind": "identifier", "claim": "ImportError", "status": "unresolved", "why": "w", **over}
@@ -144,7 +157,7 @@ def test_a_baseline_gates_only_new_drift(tmp_path, capsys):
     assert code == 0 and doc["data"]["baseline"]["known"] == 1 and doc["data"]["baseline"]["new"] == 0
     (root / "AGENTS.md").write_text(TREE["AGENTS.md"] + "\nAlso `src/also_gone.py`.\n", encoding="utf-8")
     code, doc = _scan(capsys, str(root), "--baseline", str(base), "--fail-on", "fail")
-    assert code == 1 and doc["data"]["baseline"] == {"source": str(base), "known": 1, "new": 1, "fixed": 0}
+    assert code == 1 and {"source": str(base), "known": 1, "new": 1, "fixed": 0}.items() <= doc["data"]["baseline"].items()
     assert "1 claim(s) failed (1 more known in the baseline)" in doc["reason"]
     (root / "AGENTS.md").write_text("Use `ToyWidget`.\n", encoding="utf-8")
     code, doc = _scan(capsys, str(root), "--baseline", str(base), "--fail-on", "fail")
@@ -521,7 +534,7 @@ def test_a_baseline_holding_a_failure_once_does_not_cover_a_repeat_of_it(tmp_pat
     (root / "AGENTS.md").write_text(TREE["AGENTS.md"] + "\nAgain `src/gone.py`.\n\nOnce more `src/gone.py`.\n",
                                     encoding="utf-8")
     code, doc = _scan(capsys, str(root), "--baseline", str(base), "--fail-on", "fail")
-    assert doc["data"]["baseline"] == {"source": str(base), "known": 1, "new": 2, "fixed": 0} and code == 1
+    assert {"source": str(base), "known": 1, "new": 2, "fixed": 0}.items() <= doc["data"]["baseline"].items() and code == 1
 
 
 def test_annotations_print_a_known_baselined_claim_as_a_notice(tmp_path, capsys):

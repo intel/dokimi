@@ -79,6 +79,7 @@ from .reach_tokens import LEAD_IN_WORDS, TOKEN_RE, answer_tokens, miscopied, pro
 from .runner import host_config_values
 from .sign_in import checked_version
 from .source import RepoTree, SourceError
+from .worktree_head import head_of
 
 PROBE_FILE = "REACH_PROBE.txt"
 CLASSES = ("loaded", "truncated", "fetched", "held", "not_loaded", "error")
@@ -532,6 +533,7 @@ def run_reach(
     included, so it refuses what the run would refuse. It also refuses a work dir whose name the profile's
     ``config_files`` cannot hold (ConfigDirError), which a run refuses after its version command."""
     check_kinds(profile, kinds)
+    head, dirty = head_of(tree)  # read before the probe: the report names the tree as it was opened
     files = probe_files(tree, manifest, profile)
     check_files(files, profile, tree, manifest)
     probed, groups, unresolved = followable(tree, files)
@@ -603,7 +605,7 @@ def run_reach(
     by_class = {c: sum(1 for r in records if r["class"] == c) for c in CLASSES}
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "repo": {"id": manifest.id, "tree": tree.label, "sha": getattr(tree, "sha", None),
+        "repo": {"id": manifest.id, "tree": tree.label, "sha": getattr(tree, "sha", None), "head": head, "dirty": dirty,
                  "manifest": manifest.path},
         "harness": {"name": profile.name, "version": version, "profile": profile.path,
                     "declared": profile.guidance, "isolation": profile.isolation},
