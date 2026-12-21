@@ -9,7 +9,6 @@ A scan reads one snapshot through :class:`~dokimi.repos.source.RepoTree`.
 from __future__ import annotations
 
 import fnmatch
-from collections import Counter
 import posixpath
 import re
 import shlex
@@ -31,9 +30,9 @@ from .generated import GENERATES_IT
 from .gitignore import IGNORES_IT, GitIgnore, Rule, literal_dir, rule_of
 from .held import held_dirs
 from .identifier_claims import call_head, check_identifier, check_suffix_pair
-from .markdown import _LINK_RE, PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
+from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
 from .own_files import CorpusWords, corpus_words, is_own_file, lexical
-from .references import check_references, read_references, reference_hint
+from .references import check_references, links_outside_text, read_references, reference_hint
 from .rule_links import loaded_text, rule_link_targets
 from ..instruction_rules import paths_from_root
 
@@ -655,12 +654,9 @@ class Scan:
 
         text = self.text(file)
         pieces, found = split(text), read_references(text)
-        text_after_reference = Counter(found.literal)  # `[a][b](c)` with b defined: the link is `[a][b]`, and `(c)` is text
+        pieces.links = links_outside_text(pieces.links, found.literal)  # every check below reads these, not the parentheses that are text
         for n, target, ctx in pieces.links:
-            literal = text_after_reference[n, target] > 0
-            text_after_reference[n, target] -= literal
-            for t in _LINK_RE.findall(target) if literal else [target]:  # a link inside that text is still a link
-                self.check_link(file, n, t, ctx, found.labels)
+            self.check_link(file, n, target, ctx, found.labels)
         check_references(self, file, found)
         under = bare_names.list_dirs(self, pieces, ancestors(file))
         near = bare_names.item_dirs(self, pieces, ancestors(file))

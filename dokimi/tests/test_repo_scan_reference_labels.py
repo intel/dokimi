@@ -28,9 +28,12 @@ ISSUE = """# AGENTS.md
 HINT = "; [guide] is a reference definition of this file: [guide][guide]?"
 
 
-def _scan(capsys, tmp_path: Path, agents: str) -> tuple[list[tuple], int]:
+def _scan(capsys, tmp_path: Path, agents: str, kinds: tuple[str, ...] = ("link",), workflow: str = "") -> tuple[list[tuple], int]:
     root = tmp_path / "repo"
     (root / ".github/dokimi").mkdir(parents=True)
+    if workflow:
+        (root / ".github/workflows").mkdir()
+        (root / ".github/workflows/ci.yml").write_text(workflow, encoding="utf-8")
     (root / ".github/dokimi/repo.yaml").write_text(MANIFEST, encoding="utf-8")
     (root / "docs").mkdir()
     (root / "docs/guide.md").write_text("# Guide\n", encoding="utf-8")
@@ -43,7 +46,7 @@ def _scan(capsys, tmp_path: Path, agents: str) -> tuple[list[tuple], int]:
     except SystemExit as exc:
         code = exc.code if isinstance(exc.code, int) else 1
     claims = json.loads(capsys.readouterr().out)["data"]["claims"]
-    return [(c["file"], c["line"], c["kind"], c["claim"], c["status"], c["why"]) for c in claims if c["kind"] == "link"], code
+    return [(c["file"], c["line"], c["kind"], c["claim"], c["status"], c["why"]) for c in claims if c["kind"] in kinds], code
 
 
 def test_the_report_of_the_issue(capsys, tmp_path):
@@ -177,6 +180,27 @@ def test_only_the_parentheses_after_a_defined_reference_are_text(capsys, tmp_pat
     assert sorted((c[1], c[3], c[4]) for c in claims if c[1] < 4) == sorted([
         (1, "docs/guide.md", "ok"), (3, "nowhere", "fail"), (1, "[a][ok]", "ok"), (2, "[c][o k]", "ok"),
     ]) and code == 1
+
+
+def test_the_parentheses_after_a_defined_reference_name_no_workflow_for_a_version_claim(capsys, tmp_path):
+    workflow = "on: push\njobs:\n  t:\n    strategy:\n      matrix:\n        python-version: ['3.14']\n"
+    text = "Python 3.10-3.11 [guide][ok](.github/workflows/ci.yml)\n\n[ok]: docs/guide.md\n"
+    claims, code = _scan(capsys, tmp_path, text, kinds=("link", "python_versions"), workflow=workflow)
+    assert [(c[1], c[2], c[4]) for c in claims if c[1] == 1] == [(1, "link", "ok")] and code == 0
+    claims, code = _scan(capsys, tmp_path / "inline", "Python 3.10-3.11 [guide](.github/workflows/ci.yml)\n", kinds=("python_versions",), workflow=workflow)
+    assert [(c[1], c[4]) for c in claims] == [(1, "fail")] and code == 1
+
+
+@pytest.mark.parametrize("target", ["docs/`guide`.md", "docs/`x y`.md", "`a`/`b`.md"])
+def test_a_code_span_in_the_parentheses_after_a_defined_reference_leaves_them_text(capsys, tmp_path, target):
+    claims, code = _scan(capsys, tmp_path, f"Read [a][ok]({target}).\n\n[ok]: docs/guide.md\n")
+    assert [(c[1], c[3], c[4]) for c in claims] == [(1, "[a][ok]", "ok"), (3, "docs/guide.md", "ok")] and code == 0
+
+
+@pytest.mark.parametrize("rest", ["(unclosed", "()", "(two words)"])
+def test_a_defined_reference_followed_by_parentheses_that_are_no_link_is_a_use(capsys, tmp_path, rest):
+    claims, code = _scan(capsys, tmp_path, f"Read [a][ok]{rest}.\n\n[ok]: docs/guide.md\n")
+    assert [(c[1], c[3], c[4]) for c in claims] == [(1, "[a][ok]", "ok"), (3, "docs/guide.md", "ok")] and code == 0
 
 
 def test_a_link_inside_the_parentheses_after_a_defined_reference_is_still_checked(capsys, tmp_path):

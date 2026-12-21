@@ -11,6 +11,7 @@ raw HTML, escapes and the target of an inline link, so none of those holds a use
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -20,7 +21,7 @@ from markdown_it.rules_inline import StateInline
 
 from dokimi import markdown_blocks
 
-from .markdown import _LINK_RE
+from .markdown import _LINK_RE, _SPAN_RE
 
 if TYPE_CHECKING:
     from .core import Scan
@@ -74,8 +75,10 @@ def _reference(state: StateInline) -> tuple[int, str, str] | None:
     if src[label_end + 1:label_end + 2] == "(":
         if normalizeReference(label) not in state.env.get("references", {}):
             return None  # an undefined label before "(" is the text of an inline link
-        literal = _LINK_RE.match(src, label_end)  # a defined one is a reference, and the parentheses after it are text
+        # a defined one is a reference, and the parentheses after it are text; spans are cut out as `split` cuts them, to match its link
+        literal = _LINK_RE.match(_SPAN_RE.sub("", src[label_end:]))
         if literal is not None:
+            # mutation-ok[bump-int]: the content of a paragraph or heading starts with no line end
             line_of_bracket = state.env["dokimi_line"] + src.count("\n", 0, label_end)
             state.env["dokimi_literal"].append((line_of_bracket, literal.group(1)))
     # mutation-ok[bump-int]: the content of a paragraph or heading starts with no line end
@@ -114,6 +117,17 @@ def read_references(text: str) -> References:
     found.literal = env["dokimi_literal"]
     found.uses = [(n, label, written, lines[n - 1]) for n, label, written in env["dokimi_uses"]]
     return found
+
+
+def links_outside_text(links: list[tuple[int, str, str]], literal: list[tuple[int, str]]) -> list[tuple[int, str, str]]:
+    """``links`` without the targets of the parentheses that are text (``found.literal``): one entry each, and the links inside that text stay."""
+    left = Counter(literal)
+    kept: list[tuple[int, str, str]] = []
+    for n, target, ctx in links:
+        text = left[n, target] > 0
+        left[n, target] -= text
+        kept.extend((n, t, ctx) for t in (_LINK_RE.findall(target) if text else [target]))
+    return kept
 
 
 def check_references(scan: Scan, file: str, found: References) -> None:
