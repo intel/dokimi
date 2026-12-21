@@ -327,7 +327,9 @@ def test_a_document_line_is_fenced_only_when_every_piece_of_it_is_dropped(monkey
     "text\r\n\r\n```\r\nx\r\n```\r\nafter\r\n",
     "a\x0cb\n```\nx\n```\nafter\n",
     "a\u2028b\n\n> ```\n> x\n> ```\n",
-], ids=["crlf", "form-feed", "line-separator"])
+    "```\r```\r",
+    "a\r```\rx\r```\rb\r",
+], ids=["crlf", "form-feed", "line-separator", "cr-empty-fence", "cr-fence"])
 def test_fenced_view_indexes_are_compared_by_document_line_not_by_splitlines_index(text: str) -> None:
     """#1672: `fenced_view` counts lines as `splitlines` does, which cuts a line at a form feed or a line separator."""
     assert ref.discrepancies(FENCED_VIEW, text) == []

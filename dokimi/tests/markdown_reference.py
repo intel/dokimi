@@ -220,7 +220,7 @@ def check_fenced_view(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
     line = 0
     for i, piece in enumerate(text.splitlines(keepends=True)):
         (seen if i in kept else fenced).add(line)
-        line += piece.endswith("\n")
+        line += piece.endswith(("\n", "\r"))
     got = fenced - seen
     want = ref["fence_any"]
     return ([("fence-line-missed", k + 1) for k in sorted(want - got)]
