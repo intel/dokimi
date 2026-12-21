@@ -65,8 +65,9 @@ def required(trials: Iterable[dict[str, Any]], baseline: str, *, control: str = 
         of_task = [t for t in rows if t["task"] == task]
         passing = [t["path"] for t in of_task
                    if t["arm"] == baseline and float(t["reward"]) >= pass_at]
-        if not passing:
-            continue
+        if not passing:  # no passing baseline run: nothing to require, and the policy steps would be dropped silently
+            raise ValueError(f"task {task!r}: no run of baseline {baseline!r} reaches reward {pass_at:g}; "
+                             "it is not evidence for a comparison")
         common = set(passing[0]).intersection(*map(set, passing[1:]))
         steps: set[str] = set()
         for step in common - optional:

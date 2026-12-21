@@ -33,7 +33,10 @@ from dokimi.repos.shell_split import split_script
 
 NOISE = frozenset({"echo", "cd", "set", "export", "unset", "true", ":", "mkdir", "exit", "for", "while", "done",
                     "fi", "if", "printf", "shopt", "trap", "wait", "sleep", "local", "return", "break"})
-LEAD = re.compile(r"^(?:do|then|else)\s+")
+LEAD = re.compile(r"^(?:do|then|else|if|elif|while|until)\s+")  # a condition is a command: read what follows
+# commands that look up or print a name and never run it: ``grep -rn pytest`` is no test run
+INSPECT_HEADS = frozenset({"grep", "egrep", "fgrep", "rg", "which", "whereis", "type", "cat", "head", "tail", "less",
+                           "more", "ls", "wc", "file", "stat", "diff", "cmp", "sort", "cut", "awk", "readlink"})
 HEREDOC = re.compile(r"<<-?\s*['\"]?\w+['\"]?")
 QUOTED = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
 DEV_NULL = re.compile(r"\d*>>?\s*/dev/null|&>\s*/dev/null|\d*>&\d+")
@@ -46,7 +49,7 @@ PHASES: tuple[tuple[str, re.Pattern[str]], ...] = (
                            r"\s+(?:-\S+\s+)*(?:install|add|sync|env\s+create)\b")),
     ("test", re.compile(r"\b(?:pytest|py\.test|ctest|unittest|tox|nox|vitest|jest|rspec|go\s+test|cargo\s+test"
                         r"|bazel\s+test|(?:npm|yarn|pnpm)\s+(?:run\s+)?test|mvn\s+test|gradle\s+test"
-                        r"|make\s+(?:-\S+\s+)*(?:check|test)|python3?\s+-m\s+(?:pytest|unittest))\b")),
+                        r"|make\s+(?:(?:-[CfIjoW]\s*\S+|-\S+)\s+)*(?:check|test)|python3?\s+-m\s+(?:pytest|unittest))\b")),
     ("build", re.compile(r"\b(?:make|cmake|ninja|bazel\s+build|go\s+build|cargo\s+build|mvn|gradle|tsc|gcc|g\+\+"
                          r"|clang\+*|meson|configure|python3?\s+-m\s+build|npm\s+run\s+build)\b")),
     ("run", re.compile(r"(?:^|\s)(?:python3?|node|java|ruby|perl)\s|(?:^|\s)(?:bash|sh)\s+[^-\s]|(?:^|\s)\./\S")),
@@ -142,6 +145,8 @@ def phase_of(part: str) -> str | None:
     if READ_ONLY.match(scan):
         # a pure read is no step, whatever file it names (pytest.ini, ./src/x.py); a read that writes is an author step
         return "author" if REDIRECT.search(scan) else None
+    if words[0] in INSPECT_HEADS:  # it names a tool and does not run it; a write after it is still an author step
+        return "author" if REDIRECT.search(scan) else "inspect"
     for label, pattern in PHASES:
         if pattern.search(scan):
             return label

@@ -74,7 +74,7 @@ def _read_events(path: Path) -> list[dict[str, Any]]:
     except UnicodeDecodeError as exc:
         _fail(f"{path}: not UTF-8 ({exc.reason} at byte {exc.start})")
     events: list[dict[str, Any]] = []
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(text.split("\n"), 1):  # JSONL is split on \n only; splitlines also cuts U+2028
         if not line.strip():
             continue
         try:

@@ -419,3 +419,29 @@ def test_wrapped_sed_and_pipe_edge_labels(text, labels):
 ])
 def test_sed_writes_reads_option_clusters(command, writes):
     assert sed_writes(command) is writes
+
+
+@pytest.mark.parametrize(("part", "label"), [
+    ("grep -rn pytest setup.cfg", "inspect"),   # a lookup names the runner; it does not run it
+    ("which pytest", "inspect"),
+    ("grep -n 'make test' Makefile", "inspect"),
+    ("if pytest -q", "test"),                    # a condition is a command
+    ("while pytest -q", "test"),
+    ("elif pytest -q", "test"),
+    ("until make check", "test"),
+    ("make -C build test", "test"),              # options that take a value
+    ("make -f Makefile.ci test", "test"),
+    ("make -j8 test", "test"),
+    ("make -C build", "build"),
+])
+def test_phase_of_runs_only_the_command_word(part, label):
+    assert phase_of(part) == label
+
+
+def test_a_task_with_no_passing_baseline_run_is_refused():
+    rows = [
+        {"task": "t1", "arm": "v0", "reward": 0.0, "path": ["inspect", "test"]},
+        {"task": "t1", "arm": "v1", "reward": 0.0, "path": ["inspect"]},
+    ]
+    with pytest.raises(ValueError, match="no run of baseline 'v0' reaches reward 1"):
+        required(rows, "v0", always=frozenset({"test"}))
