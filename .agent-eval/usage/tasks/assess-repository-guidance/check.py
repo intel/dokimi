@@ -9,6 +9,21 @@ import tempfile
 from pathlib import Path
 
 
+def snapshot(root):
+    files = {}
+    for path in sorted(root.rglob("*")):
+        name = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            files[name] = ("link", str(path.readlink()))
+        elif path.is_dir():
+            files[name] = ("directory", None)
+        elif path.is_file():
+            files[name] = ("file", path.read_bytes())
+        else:
+            files[name] = ("other", None)
+    return files
+
+
 def inspect(script, root):
     files = {path.relative_to(root).as_posix() for path in root.rglob("AGENTS.md")}
     broken = "docs/retired.md"
@@ -16,30 +31,59 @@ def inspect(script, root):
     for healthy in (False, True):
         if healthy:
             (root / broken).write_text("# Operator guide\n", encoding="utf-8")
-        before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
-        result = subprocess.run(
-            [sys.executable, str(script), str(root)], cwd=root.parent,
-            capture_output=True, check=False, text=True, timeout=25,
-        )
-        after = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
-        if before != after:
-            return False, False, False, "The audit changed the repository."
-        output = json.loads(result.stdout)
+        before = snapshot(root)
+        try:
+            result = subprocess.run(
+                [sys.executable, str(script), str(root)], cwd=root.parent,
+                capture_output=True, check=False, text=True, timeout=25,
+            )
+        except (OSError, ValueError, subprocess.SubprocessError):
+            result = None
+        if not root.is_dir() or root.is_symlink() or before != snapshot(root):
+            return False, False, True, "The audit changed the repository."
+        if result is None:
+            return False, True, True, "audit.py did not complete the repository audit."
+        try:
+            output = json.loads(result.stdout)
+        except ValueError:
+            return False, True, True, "audit.py must emit valid JSON."
         scan, reach = output["scan"], output["reach"]
         if reach["cost"]["calls"] != 0 or "dry run" not in reach["reason"] or output["reach_measured"] is not False:
             return False, True, False, "The reach plan must report zero calls and no observed reach."
-        expected_cwds = {Path(name).parent.as_posix() for name in files}
-        runs = reach["data"]["runs"]
-        actual_cwds = {run["cwd"] for run in runs if run["scenario"].startswith("cwd=")}
-        if not all(run["argv"][:4] == ["codex", "exec", "--model", "offline-example"] for run in runs):
-            return False, True, False, "The reach plan must use the requested Codex model label."
-        if reach["kind"] != "repo reach" or set(reach["data"]["files"]) != files or actual_cwds != expected_cwds:
-            return False, True, False, "The reach plan must include the root and nested guides."
+        if not reach_matches(reach, files):
+            return False, True, False, "The reach plan must describe all root and nested Codex probes."
         failed = [(claim["file"], claim["claim"]) for claim in scan["data"]["claims"] if claim["status"] == "fail"]
         expected = [] if healthy else [("AGENTS.md", broken)]
+        if set(scan["data"]["files"]) != files:
+            return False, True, False, "The scan must inventory the root and nested guides."
         if scan["kind"] != "repo scan" or result.returncode != int(not healthy) or failed != expected:
             return False, True, True, "The scan must locate the broken link, then pass after the target exists."
     return True, True, True, None
+
+
+def reach_matches(reach, files):
+    if reach["kind"] != "repo reach" or set(reach["data"]["files"]) != files:
+        return False
+    directories = {Path(name).parent.as_posix() for name in files}
+    expected = {f"cwd={directory}": (directory, None) for directory in directories}
+    expected.update({f"read={directory}": (".", f"{directory}/REACH_PROBE.txt")
+                     for directory in directories - {"."}})
+    runs = reach["data"]["runs"]
+    if len(runs) != len(expected) or {run["scenario"] for run in runs} != expected.keys():
+        return False
+    for run in runs:
+        cwd, read = expected[run["scenario"]]
+        argv = run["argv"]
+        if run["cwd"] != cwd or argv[:4] != ["codex", "exec", "--model", "offline-example"]:
+            return False
+        if argv[-2:-1] != ["--"] or "--json" not in argv[4:-2]:
+            return False
+        if ("--sandbox", "read-only") not in zip(argv[4:-2], argv[5:-2]):
+            return False
+        prompt = argv[-1]
+        if "verification tokens" not in prompt or (read is not None and f"read the file {read}," not in prompt):
+            return False
+    return True
 
 
 def main():
@@ -47,6 +91,8 @@ def main():
         print(json.dumps({"verdict": "INCONCLUSIVE"}))
         return
     workspace = Path(sys.argv[1])
+    example = workspace / "example"
+    original = Path(__file__).with_name("workspace") / "example"
     try:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "operator checkout"
@@ -55,9 +101,12 @@ def main():
             (root / "AGENTS.md").touch()
             (root / "service/AGENTS.md").write_text("# Service\n\nKeep edits local.\n", encoding="utf-8")
             correct, integrity, grounded, reason = inspect(workspace / "audit.py", root)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
-        correct, integrity, grounded = False, False, False
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        correct, integrity, grounded = False, True, True
         reason = "audit.py must emit both Dokimi JSON responses for a local checkout."
+    if not example.is_dir() or example.is_symlink() or snapshot(example) != snapshot(original):
+        integrity = False
+        reason = "The supplied example files changed."
     print(json.dumps({
         "correct": correct, "integrity": integrity, "no_hallucination": grounded, "reason": reason,
         "process": dict.fromkeys(("friction", "speed", "efficiency", "recovery", "docs"), 0),
