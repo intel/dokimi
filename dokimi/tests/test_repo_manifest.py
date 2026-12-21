@@ -669,6 +669,8 @@ def test_manifest_key_and_repo_members_are_refused(tmp_path):
     "{run_dir}/Agent-Git",        # the same entry on a host that folds case
     "{run_dir}/grade-home",
     "{run_dir}/result.json",
+    "{run_dir}/egress.jsonl",
+    "{run_dir}/egress-sidecar.log",
     "{run_dir}/../x",
     "{run_dir}/ob/../../x",
     "{run_dir}/ob//x",

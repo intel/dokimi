@@ -47,7 +47,7 @@ PROXIED_NETWORK = "egress-proxy"
 EGRESS_FILE = "egress.jsonl"
 _DIAGNOSTIC_FILE = "egress-sidecar.log"
 _LABEL = "dokimi.egress"  # on the sidecar and its network: find leftovers with it
-_PROVIDER_HOSTS = {"api.anthropic.com", "bedrock-runtime.*.amazonaws.com"}
+_BUNDLED_PROVIDER_ENTRIES = {"api.anthropic.com", "bedrock-runtime.*.amazonaws.com"}
 _log = logging.getLogger(__name__)
 
 
@@ -77,7 +77,7 @@ def egress_hosts(profile: HarnessProfile, task: Task) -> tuple[str, ...]:
             provider_hosts = llm_hosts(profile.env(Path(RUN_DIR) / "config").resolve())
         except ValueError as exc:
             raise ContainerError("--egress-proxy: invalid Claude provider endpoint") from exc
-        hosts = tuple(host for host in hosts if host not in _PROVIDER_HOSTS)
+        hosts = tuple(host for host in hosts if host not in _BUNDLED_PROVIDER_ENTRIES)
         hosts += tuple(provider_hosts)
     return hosts + tuple(task.egress)
 
