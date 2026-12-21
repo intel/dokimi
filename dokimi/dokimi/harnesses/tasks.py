@@ -774,7 +774,7 @@ def _check_numeric_settings(fmt: str, data: dict[str, Any], environment: dict[st
     infinity or NaN and take ``true`` for 1 and a negative as a limit, so a task that carries one is refused
     where it is loaded: ``docs/coding-harnesses.md`` says a malformed ``task.toml`` "fails discovery of the whole
     root" and ``docs/contributing-terminal-bench-task.md`` says ``load_task()`` raises. A ``ValueError`` out of
-    ``load_task`` is exit 2 (``InputError``) from ``tasks run``, ``agent run`` and ``eval tasks``. Zero and an
+    ``load_task`` is exit 2 (``InputError``) from ``tasks run``, ``agent run`` and ``eval check --controls``. Zero and an
     unset (or ``null``) setting load as before.
     """
     for table, key in _NUMERIC_SETTINGS:
