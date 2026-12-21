@@ -368,6 +368,18 @@ def test_the_canonical_atx_spelling_alone_is_a_wanted_section(text: str, want: l
     assert ref.discrepancies(GUIDANCE, text) == want
 
 
+@pytest.mark.parametrize(("text", "want"), [
+    ("# A\r# B\r", [("heading-spelling-not-sectioned", 1), ("heading-spelling-not-sectioned", 2)]),
+    ("x\r# A\n", [("heading-spelling-not-sectioned", 2)]),
+    ("a\r# A\r\n# B\n", [("heading-spelling-not-sectioned", 2)]),
+    ("a\r\n# A\n\n# B\r# C\n", [("heading-spelling-not-sectioned", 4), ("heading-spelling-not-sectioned", 5)]),
+], ids=["cr-headings", "cr-then-heading", "mixed-1", "mixed-2"])
+def test_a_standalone_cr_ends_a_line_of_the_reference_and_not_of_guidance_format(
+        text: str, want: list[ref.Discrepancy]) -> None:
+    """#1672: markdown-it ends a line at a lone CR, the reader only at LF; places are lines of markdown-it."""
+    assert ref.discrepancies(GUIDANCE, text) == want
+
+
 def test_a_heading_spelling_that_guidance_format_does_section_is_not_reported_as_unsectioned(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """#1672: the kind names a spelling left as body text; one the reader turns into a section is no such row."""

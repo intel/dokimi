@@ -228,6 +228,7 @@ def check_fenced_view(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
 
 
 _CANONICAL_HEADING = re.compile(r"#{1,6} \S[^\r]*")
+_LINE_END = re.compile(r"\r\n|\r|\n")
 _SECTION = re.compile(r'<section level="[1-6]" title="[^"]*">')
 
 
@@ -257,12 +258,17 @@ def check_guidance_format(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
     heading (`#`s, one space, a title, no CR, from the first column) becomes a section, so that `restore` gives the
     file back; a heading in another spelling is its own kind. A Setext heading is no wanted section, and a file
     the reader refuses reports nothing."""
-    lines = text.split("\n")
-    atx = [k for k in sorted(ref["headings"]) if k + 1 not in ref["heading_any"] or k + 1 in ref["headings"]]
-    canonical = {k for k in atx if _CANONICAL_HEADING.fullmatch(lines[k])}
-    got = _sectioned_lines(text)
-    if got is None:
+    sectioned = _sectioned_lines(text)
+    if sectioned is None:
         return []
+    # markdown-it ends a line at CR, LF or CRLF, the reader only at LF: both sides go to markdown-it's lines
+    lf_lines = text.split("\n")
+    starts = [0, *(m.end() for m in _LINE_END.finditer(text))]
+    atx = [k for k in sorted(ref["headings"]) if k + 1 not in ref["heading_any"] or k + 1 in ref["headings"]]
+    # a heading after a lone CR sits inside an LF-terminated line that holds that CR, which is no canonical heading
+    canonical = {k for k in atx if _CANONICAL_HEADING.fullmatch(lf_lines[text.count("\n", 0, starts[k])])}
+    lf_starts = line_starts(text)
+    got = {bisect.bisect_right(starts, lf_starts[n]) - 1 for n in sectioned}
     return ([("heading-not-sectioned", k + 1) for k in sorted(canonical - got)]
             + [("heading-spelling-not-sectioned", k + 1) for k in atx if k not in canonical and k not in got]
             + [("section-not-a-heading", k + 1) for k in sorted(got - set(atx))])
