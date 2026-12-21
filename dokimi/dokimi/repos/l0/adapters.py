@@ -681,8 +681,7 @@ def _pytest(scan: Scan, file: str, line: int, toks: list[str], text: str) -> Non
             # `tests/{a,b}.py::test_x` names the node in each file: every one that is found, by path, by bare name or below a directory the text does not name, must define it
             alts = braces.expand(path)
             vs = [r] if alts is None else [scan.resolve_path(file, a, alt=True) for a in alts]
-            over = alts is None and braces.over_cap(path)  # past the cap each brace is read as `*`, and the node in each file that matches
-            hits = node_files.node_files(scan, file, [path] if over else alts or [], vs, ancestors, glob_regex)
+            hits = node_files.node_files(scan, file, [path] if alts is None else alts, vs, ancestors, glob_regex)  # no brace, or past the cap (each brace read as `*`): the one path, its wildcard or placeholder read in each file that matches
             if hits:
                 scan.add(file, line, "pytest_node", f"{path}::{node}", *braces.defined_in(hits, scan.text, node), text)
 

@@ -37,13 +37,17 @@ def marked(word: str) -> str:
     return holes
 
 
-def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may_be_output: bool = False) -> None:
+def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may_be_output: bool = False, bare_input: bool = False) -> None:
     """A ``kind`` claim for ``word``, resolved as the script is (the guidance file's directory and each one above it,
     or the directory of a ``cd``). ``may_be_output``: a file the tree lacks is ``unresolved``, not ``fail``, since the
     command may write it; ``--baseline`` still fails one that resolved there and is gone. A path that leaves the tree
-    (``pip install -e ../dpctl``, a sibling checkout) is ``unresolved`` too: the tree cannot show whether it exists."""
+    (``pip install -e ../dpctl``, a sibling checkout) is ``unresolved`` too: the tree cannot show whether it exists.
+    ``bare_input``: a bare name the command reads and no file has is ``fail``, unless a ``.gitignore`` rule, a build rule or
+    a declared dependency explains it, as the position makes it an input."""
     r = scan.resolve_path(file, word)
     if r:
+        if bare_input and r[0] == "unresolved" and r[1].startswith("tried ") and not scan.explanation(*r):
+            r = "fail", r[1]
         status = "unresolved" if r[0] == "fail" and (may_be_output or r[1].endswith("outside the repository")) else r[0]
         scan.add(file, line, kind, word, status, r[1], text, match=scan.matched if status.startswith("ok") and "{" not in word else "")  # a brace is judged per alternative
 
@@ -70,7 +74,7 @@ def _sphinx_source(scan: Scan, file: str, line: int, toks: list[str], text: str)
             next(words, None)
         elif not word.startswith("-"):
             if _is_input(word) or _NAME.fullmatch(word):
-                claim(scan, file, line, "path", word, text)
+                claim(scan, file, line, "path", word, text, bare_input="/" not in word)
             return
 
 
@@ -93,6 +97,8 @@ def _shell_script(toks: list[str]) -> str:
             next(words, None)
         elif word == "-" or re.fullmatch(r"-[A-Za-z]*[cs][A-Za-z]*", word):
             return ""
+        elif re.fullmatch(r"[-+][A-Za-z]*[oO]", word):
+            next(words, None)  # `-euo pipefail`: the last of combined flags takes the value
         elif not word.startswith(("-", "+")):
             return word
     return ""
@@ -165,6 +171,8 @@ def _module_of(toks: list[str]) -> str:
         if word == "-m" or word.startswith("-m") and not word.startswith("--"):  # `-m tools.gen` or `-mtools.gen`
             name = next(words, "") if word == "-m" else word[2:]
             return name if _MODULE.fullmatch(name) and name != "pytest" else ""
+        if word == "-" or word.startswith("-c"):
+            return ""  # mutation-ok[return-none]: the caller reads a falsy name as no module; after `-c CODE`, `-cCODE` and stdin a later `-m` is an argument
         if word in _INTERPRETER_VALUE:
             next(words, None)
         elif not word.startswith("-"):
@@ -179,8 +187,8 @@ def _script_index(toks: list[str]) -> int:
     for i, word in words:
         if word in _INTERPRETER_VALUE:
             next(words, None)
-        elif word.startswith(("-c", "-m")):
-            return 0
+        elif word == "-" or word.startswith(("-c", "-m")):
+            return 0  # stdin ends the options as `-c` and `-m` do
         elif not word.startswith("-"):
             return i if word.endswith(".py") else 0
     return 0  # mutation-ok[bump-int]: with only options left, `toks[1]` is an option or its value, which `resolve_path` reads as no claim, and no later word is an input
@@ -200,11 +208,11 @@ def _run_module(scan: Scan, file: str, line: int, name: str, text: str) -> None:
     roots = [r for b in bases for r in (b, posixpath.join(b, "src"))]
     parts = name.split(".")
     top = parts[0]
-    home = next((r for r in roots if scan.exists(posixpath.join(r, top, "__init__.py")) or scan.exists(posixpath.join(r, top + ".py"))), None)
+    home = next((r for r in roots if scan.is_file(posixpath.join(r, top, "__init__.py")) or scan.is_file(posixpath.join(r, top + ".py"))), None)
     if home is None:
         return
     def package(pkg: str) -> bool:
-        return scan.exists(posixpath.join(pkg, "__init__.py")) or not scan.exists(pkg + ".py") and scan.exists(pkg) and not scan.is_file(pkg)  # a regular package, or a namespace one
+        return scan.is_file(posixpath.join(pkg, "__init__.py")) or not scan.is_file(pkg + ".py") and scan.exists(pkg) and not scan.is_file(pkg)  # a regular package, or a namespace one
 
     here = home
     for part in parts[:-1]:
@@ -215,11 +223,11 @@ def _run_module(scan: Scan, file: str, line: int, name: str, text: str) -> None:
     pkg = posixpath.join(here, parts[-1])
     if package(pkg):
         main = posixpath.normpath(posixpath.join(pkg, "__main__.py"))
-        if scan.exists(main):
+        if scan.is_file(main):
             scan.add(file, line, "script_path", name, "ok", main, text, match=main)
         else:
             scan.add(file, line, "script_path", name, "fail", f"package {name} has no __main__.py", text)
-    elif scan.exists(pkg + ".py"):
+    elif scan.is_file(pkg + ".py"):
         found = posixpath.normpath(pkg + ".py")
         scan.add(file, line, "script_path", name, "ok", found, text, match=found)
     else:

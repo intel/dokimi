@@ -208,7 +208,7 @@ def test_the_source_directory_of_a_sphinx_build_is_a_claim_whose_miss_fails_and_
 
 
 @pytest.mark.parametrize("command", ["sphinx-build -M html $SRC docs/build", "sphinx-build -b html /abs/src docs/build", "sphinx-build -b html -c docs/conf",
-                                     "sphinx-build -M html <source> <build>", "sphinx-build -h"])
+                                     "sphinx-build -M html <source> <build>", "sphinx-build -h", "sphinx-build -b html ~docs _build", "sphinx-build -b html a=b _build"])
 def test_a_sphinx_build_whose_source_is_not_a_relative_path_gives_no_claim(tmp_path, capsys, command):
     root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "docs/source/conf.py", "docs/conf")
     assert _claims(_scan(capsys, root)[1]) == []
@@ -364,7 +364,7 @@ def test_a_bare_source_directory_of_sphinx_build_is_a_claim_whose_rename_fails_t
     assert code == 0 and _claims(before) == [("path", "docs", "ok")]
     (root / "docs").rename(root / "doc")
     code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
-    assert code == 1 and _claims(data) == [("path", "docs", "fail_regressed")]
+    assert code == 1 and _claims(data) == [("path", "docs", "fail")]
 
 
 @pytest.mark.parametrize(("command", "kind", "claim", "before", "after"), [
@@ -442,3 +442,86 @@ def test_a_program_the_build_makes_is_unresolved_but_a_missing_script_with_an_ex
 def test_the_script_after_a_flag_an_attached_m_and_the_f_of_mamba_and_micromamba_are_read(tmp_path, capsys, command, claims):
     root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "gen.py", "pkg/__init__.py", "pkg/__main__.py", "pkg/tool.py", "env/a.yml")
     assert _claims(_scan(capsys, root)[1]) == claims
+
+
+@pytest.mark.parametrize("path", ["tests/<file>.py", "tests/*.py"])
+def test_a_literal_node_after_a_wildcard_or_placeholder_path_is_read_in_each_file_it_matches(tmp_path, capsys, path):
+    root = _tree(tmp_path / "r", f"```bash\npytest {path}::test_removed\n```\n", "tests/test_a.py")
+    (root / "pyproject.toml").write_text(PYTEST, encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _pytest_claims(data) == [("pytest_path", "tests/*.py", "ok"), ("pytest_node", "tests/*.py::test_removed", "fail")]
+    (root / "tests/test_a.py").write_text("def test_removed(): pass\n", encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and _pytest_claims(data)[1] == ("pytest_node", "tests/*.py::test_removed", "ok")
+
+
+@pytest.mark.parametrize("path", ["test_a.py", "unit/test_a.py"])
+def test_a_literal_node_after_a_path_found_by_its_name_or_below_another_directory_is_read_in_that_file(tmp_path, capsys, path):
+    root = _tree(tmp_path / "r", f"```bash\npytest {path}::test_removed\n```\n", "tests/unit/test_a.py")
+    (root / "pyproject.toml").write_text(PYTEST, encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _pytest_claims(data)[1] == ("pytest_node", f"{path}::test_removed", "fail")
+    (root / "tests/unit/test_a.py").write_text("def test_removed(): pass\n", encoding="utf-8")
+    assert _pytest_claims(_scan(capsys, root)[1])[1] == ("pytest_node", f"{path}::test_removed", "ok")
+
+
+def test_a_literal_node_after_a_brace_of_bare_names_is_read_in_the_file_each_alternative_names(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\npytest {test_gone,test_a,test_b}.py::test_removed\n```\n", "tests/test_a.py", "tests/test_b.py")
+    (root / "pyproject.toml").write_text(PYTEST, encoding="utf-8")
+    (root / "tests/test_a.py").write_text("def test_removed(): pass\n", encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _pytest_claims(data)[-1] == ("pytest_node", "{test_gone,test_a,test_b}.py::test_removed", "fail")
+
+
+def test_a_bare_sphinx_source_after_a_cd_the_scan_cannot_follow_stays_unresolved(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\ncd $BUILD_DIR\nsphinx-build -b html docsz _build\n```\n", "docs/conf.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and _claims(data) == [("path", "docsz", "unresolved")]
+
+
+def test_a_bare_sphinx_source_no_file_has_fails_unless_a_gitignore_rule_explains_it(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\nsphinx-build -b html docsz _build\n```\n", "docs/conf.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and [c[2] for c in _claims(data)] == ["fail"]
+    (root / ".gitignore").write_text("docsz\n", encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and [c[2] for c in _claims(data)] == ["unresolved"]
+
+
+@pytest.mark.parametrize("command", ["bash -euo pipefail ci/build.sh", "sh -eO extglob ci/build.sh", "bash +eo pipefail ci/build.sh"])
+def test_the_value_of_a_combined_bash_flag_ending_in_o_is_skipped_so_the_script_deletion_fails(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n\n`{command}`\n", "ci/build.sh", "ci/other.sh")
+    code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    assert code == 0 and _claims(before) == [("script_path", "ci/build.sh", "ok")] * 2
+    (root / "ci/build.sh").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and _claims(data) == [("script_path", "ci/build.sh", "fail")] * 2
+
+
+@pytest.mark.parametrize("command", ["python -cpass -m pkg", "python -c pass -m pkg", "python - ci/missing.py", "python - -m pkg", "python3 -u - ci/missing.py"])
+def test_python_code_and_stdin_end_the_script_and_module_search_so_a_later_word_is_an_argument(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n\n`{command}`\n", "pkg/__init__.py", "ci/other.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and _claims(data) == []
+
+
+@pytest.mark.parametrize(("module", "files"), [
+    ("pkg", ["pkg/__init__.py", "pkg/__main__.py/keep.txt"]),
+    ("pkg.mod", ["pkg/__init__.py", "pkg/mod.py/keep.txt"]),
+])
+def test_a_directory_named_like_the_entry_point_of_a_module_is_not_the_file_python_runs(tmp_path, capsys, module, files):
+    root = _tree(tmp_path / "r", f"```bash\npython -m {module}\n```\n", *files)
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [("script_path", module, "fail")]
+
+
+def test_replacing_the_entry_point_of_a_module_with_a_directory_fails_the_baseline_gate(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\npython -m pkg\npython -m pkg.mod\n```\n", "pkg/__init__.py", "pkg/__main__.py", "pkg/mod.py")
+    code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    assert code == 0 and _claims(before) == [("script_path", "pkg", "ok"), ("script_path", "pkg.mod", "ok")]
+    for gone in ("pkg/__main__.py", "pkg/mod.py"):
+        (root / gone).unlink()
+        (root / gone / "keep.txt").parent.mkdir()
+        (root / gone / "keep.txt").write_text("", encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and _claims(data) == [("script_path", "pkg", "fail"), ("script_path", "pkg.mod", "fail")]
