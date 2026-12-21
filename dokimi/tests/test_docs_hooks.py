@@ -102,6 +102,7 @@ def test_site_publishes_markdown_and_agent_index(tmp_path: Path, tree: Path) -> 
     assert "https://example.test/dokimi/start/index.md" in index
     for page in ("installation", "system-requirements", "troubleshooting", "faq"):
         assert f"https://example.test/dokimi/{page}.md" in index
+    assert "https://example.test/dokimi/start/product-skill.md): Give" in index
     assert "https://example.test/dokimi/start/create-skill.md): Interview" in index
     assert (tmp_path / "index.md").read_bytes() == pages[0].content_bytes
     assert (tmp_path / "start/index.md").read_bytes() == pages[1].content_bytes

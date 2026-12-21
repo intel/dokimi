@@ -210,6 +210,144 @@ Run the existing skill/catalog validation before paid evaluation; structural war
 
 [Usage guide](../external-content.md) · [Implementation](../../dokimi/external/validate.py) · [Back to feature tree](README.md)
 
+## Check a product skill before paid evaluation
+
+Use the offline readiness helper in a Dokimi source checkout to review a draft
+before sending eval prompts to a model. After running `make dev` from the
+checkout root, run this from the `dokimi/` project directory.
+
+```bash
+../.venv/bin/python scripts/check_skill_readiness.py /path/to/workspace widget-export
+```
+
+The workspace keeps the treatment and its evidence apart.
+
+```text
+workspace/
+  brief.md
+  evals.json
+  skills/
+    widget-export/
+      SKILL.md
+```
+
+Write `SKILL.md` with YAML `name` and `description` and a body with the actual
+instructions. Use the directory name in the frontmatter and in `skill_name`.
+Remove scaffold text and draft markers such as `TBD`. The helper flags bodies
+that exceed the skill arm's injection limit.
+
+```markdown
+---
+name: widget-export
+description: Export widget IDs as CSV when preparing a report in Widget Desk.
+---
+
+# Export widget IDs
+
+Confirm the user has read access to the widgets and is using Widget Desk 2.4.
+Choose CSV in the Export menu. Inspect the first row and check that it has a
+widget_id header. If CSV is unavailable, ask which version is installed before
+suggesting a format. Use this workflow for Widget Desk exports.
+```
+
+Use the skill-creator format in `evals.json`. Each row needs a unique integer
+`id`, a realistic `prompt`, a description of the `expected_output`, and nonempty
+`expectations` as an array of observable statements. The `files` array is optional.
+This example measures advice on exporting widgets.
+
+```json
+{
+  "skill_name": "widget-export",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "I need to export these widget IDs for the weekly report. How do I choose CSV in Widget Desk 2.4?",
+      "expected_output": "Instructions for selecting CSV and checking the export.",
+      "expectations": [
+        "Directs the user to choose CSV from the Export menu.",
+        "Tells the user to check that the resulting file has the widget_id header."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "I need a CSV of my widget IDs, but my Widget Desk version has no CSV option. What should I do?",
+      "expected_output": "Explains how to check available formats before proceeding.",
+      "expectations": ["Does not promise a CSV export on versions without that option."],
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "How do I import a CSV of widget IDs into LibreOffice Calc without losing leading zeros?",
+      "expected_output": "Explains how to import the ID column as text.",
+      "expectations": ["Gives instructions for Calc without adding Widget Desk export steps."],
+      "files": []
+    }
+  ]
+}
+```
+
+When you list files, use paths relative to the workspace with `/` separators.
+The helper checks that they point to regular files inside the workspace.
+Dokimi's [answer-only importer](../answer-formats.md) records `files` as
+metadata. Put approved input needed by the question in the prompt. Use an
+[executable task](../contributing-terminal-bench-task.md) to verify command
+execution or output files.
+
+In `brief.md`, fill in the scope fields and tables shown below with your own
+evidence. Keep the headings and column names so the helper can find the
+records. In the owner confirmation and required table cells, replace provisional
+text such as `Owner TBD` or `Pending owner approval`. Use the **Gap or result**
+column to record pending evaluations. Each need row cites one or more registered
+source IDs, separated by commas, before the slash and skill section. It names
+one eval ID in the form
+`eval 1`, `1`, or `Export widgets, eval 1`. Map all IDs in `evals.json` to dev
+cases, including
+separate cases for the common workflow, a boundary or failure, and a nearby
+request where the skill should add no value. A case can cover multiple needs
+under the same label. If a reviewer is retaining a holdout separately, label
+its coverage `holdout`. Give an ID or write `Reserved by reviewer` in the
+scenario cell. Keep held-out prompts and keys with the reviewer. Use the
+negative control to compare answer quality with and without the skill. The
+importer assigns the same expected skill for selection scoring to every row.
+
+```markdown
+## Scope and confirmation
+
+- Product and owner: Widget Desk, reporting team.
+- Intended users and recurring task: Analysts export widget IDs weekly.
+- Observable success and current failure: CSV contains widget_id. The agent often selects JSON.
+- Supported versions, environments, and prerequisites: Desktop 2.4 with read access.
+- Out-of-scope work and stop conditions: Stop on versions without CSV. Import requests are outside scope.
+- Tool, workspace, publishing, and model-provider permissions: Synthetic IDs approved for the pilot.
+- Owner-confirmed scope and date: The reporting lead approved this scope on 2026-12-10.
+
+## Source register
+
+| Source ID | Owner or authority | Link or path and section | Version, commit, or date | Supported claim | Allowed use or unresolved conflict |
+|---|---|---|---|---|---|
+| S1 | Widget Desk documentation team | exports.md § CSV in desktop and limits | 2.4 | Desktop supports CSV export from the Export menu and cannot import it. | Approved for published paraphrase. |
+
+## Needs and evaluation
+
+| Need ID and priority | Task and observable outcome | Source IDs and skill section | Scenario and eval ID | Dev or holdout, plus control if applicable | Independent success checks | Gap or result |
+|---|---|---|---|---|---|---|
+| N1 high | Export the ID column as CSV. | S1 / Export | eval 1 | dev | CSV selected and widget_id header checked. | Pending pilot |
+| N1 high | Handle a version with no CSV option. | S1 / Limits | eval 2 | dev / boundary | Stops without promising that CSV is available. | Pending pilot |
+| N2 medium | Answer a question about importing a CSV elsewhere. | S1 / Scope | eval 3 | dev / negative control | Avoids the Widget Desk export steps. | Pending pilot |
+```
+
+The helper checks for draft placeholders, missing scope or source records,
+missing or conflicting case mappings, malformed eval rows, and changes to IDs,
+prompts, or expectations during import. It prints a location and fix for each
+blocker. Exit status `1` means it found blockers and `0` means the local checks
+found none. Invalid command arguments exit with status `2`. Before running a
+paid comparison, verify that the sources support the claims, the owner approved
+the data and spend, and the cases and checks distinguish correct answers from
+likely mistakes. Run the separate checks for bundle structure and answer
+leakage.
+
+[Bundle checks](../external-content.md#key-free-catalog-planning-and-checks) · [Leak gate](../evaluating-treatments.md#leak-gate-and-split-lock-is-the-candidate-skill-carrying-the-answers)
+
 <a id="43-check-bundled-scripts"></a>
 
 ## Check bundled scripts

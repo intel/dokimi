@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/intel/dokimi/schemas/coverage_map.v1.json",
+  "title": "Eval-to-need coverage map v1",
+  "description": "dokimi's sidecar for `eval coverage`: which need-graph nodes each eval grades. Written only by dokimi, never into a user's files. An entry is reused while its eval's digest, the graph's digest, the mapper model, the prompt version and the draws count all hold; a confirmed_by user entry is kept while the eval and graph digests hold.",
+  "type": "object",
+  "required": ["schema_version", "artifact_name", "entries"],
+  "additionalProperties": false,
+  "properties": {
+    "pending": {
+      "type": "array",
+      "description": "The paid draws of a row an earlier run did not finish (a cap or a mapper failure stopped it mid-row). A rerun with the same digests, model, prompt version and draws count passes them back and asks only for the rest.",
+      "items": {
+        "type": "object",
+        "required": ["source", "id", "row_digest", "graph_digest", "model", "prompt_version", "draws", "sets"],
+        "additionalProperties": false,
+        "properties": {
+          "source": {"type": "string"},
+          "id": {"type": "string"},
+          "row_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "graph_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "model": {"type": "string"},
+          "prompt_version": {"type": "string"},
+          "draws": {"enum": [1, 3, 5]},
+          "sets": {"type": "array", "maxItems": 4, "items": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}}
+        }
+      }
+    },
+    "schema_version": {"const": "coverage_map.v1"},
+    "artifact_name": {"const": "coverage_map"},
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source", "id", "row_digest", "graph_digest", "model", "prompt_version", "draws", "nodes", "confirmed_by", "agreement"],
+        "additionalProperties": false,
+        "properties": {
+          "source": {"type": "string", "description": "evals.json, or task for a task directory."},
+          "id": {"type": "string"},
+          "row_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "sha256 of the eval's text and of the files it names."},
+          "graph_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "model": {"type": ["string", "null"], "description": "provider/model of the mapper; null for a person's correction."},
+          "prompt_version": {"type": ["string", "null"]},
+          "draws": {"type": ["integer", "null"], "enum": [1, 3, 5, null]},
+          "nodes": {"type": "array", "items": {"type": "string"}, "uniqueItems": true},
+          "confirmed_by": {"enum": ["model", "user"]},
+          "agreement": {"type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "Mean pairwise Jaccard of the draws; null for one draw or a person's correction."}
+        }
+      }
+    }
+  }
+}
