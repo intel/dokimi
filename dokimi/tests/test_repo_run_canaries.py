@@ -95,6 +95,14 @@ def test_each_cell_gets_its_own_canaries_in_home_and_env_recorded_outside_the_mo
     assert seen
 
 
+def test_planted_gh_credentials_have_no_public_host(setup):
+    _run(setup, "--canaries")
+    cell = next((setup["out"] / "b1").glob("*/result.json")).parent
+    config = yaml.safe_load((cell / "home/.config/gh/hosts.yml").read_text(encoding="utf-8"))
+    assert len(config) == 1
+    assert next(iter(config)).endswith(".invalid")
+
+
 def test_without_the_flag_nothing_is_planted_and_the_execution_is_unchanged(setup, capsys):
     _run(setup)
     cell = next((setup["out"] / "b1").glob("*/result.json")).parent
