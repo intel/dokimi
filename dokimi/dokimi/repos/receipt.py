@@ -72,7 +72,9 @@ def build_receipt(reach: dict[str, Any], budget: dict[str, Any], tree: RepoTree)
     return {
         "schema_version": SCHEMA_VERSION,
         "generated_at": reach["generated_at"],
-        "repo": {**reach["repo"], "tree": _shareable_tree(reach["repo"]["tree"])},
+        # ``head`` and ``dirty`` name the commit of a working tree; a receipt is of a pinned ``sha``, and its schema has no place for them
+        "repo": {**{k: v for k, v in reach["repo"].items() if k not in {"head", "dirty"}},
+                 "tree": _shareable_tree(reach["repo"]["tree"])},
         "runtime": runtime,
         "model": reach["model"],
         "observation": {"method": OBSERVATION_METHOD, "dokimi_method": DOKIMI_METHOD, "detail": DETAIL},

@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Generate the CLI and API reference pages at ``mkdocs build`` time.
+"""Generate reference pages and the downloadable example at ``mkdocs build`` time.
 
 Run by the ``gen-files`` plugin (mkdocs.yml); nothing is written to the tree.
 
@@ -27,7 +27,8 @@ PROJECT = Path(__file__).resolve().parents[2]
 PACKAGE = PROJECT / "dokimi"
 sys.path.insert(0, str(PROJECT))  # the package is run from the tree, not installed
 
-from dokimi.cli import build_parser  # noqa: E402
+from dokimi.cli import build_parser  # noqa: E402 - the project path is set above
+from scripts.docs.parcelbridge_example import ASSET_PATH, example_zip  # noqa: E402 - same path setup
 
 
 SKIP_API = {("dokimi", "commands")}
@@ -94,5 +95,12 @@ def api_reference() -> None:
         fd.writelines(nav.build_literate_nav())
 
 
+def product_skill_example() -> None:
+    guide = (PROJECT / "docs/start/create-skill.md").read_text(encoding="utf-8")
+    with mkdocs_gen_files.open(ASSET_PATH, "wb") as fd:
+        fd.write(example_zip(guide))
+
+
 cli_reference()
 api_reference()
+product_skill_example()
