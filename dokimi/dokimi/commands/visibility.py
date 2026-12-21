@@ -12,7 +12,7 @@ from collections import Counter
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
-from tempfile import TemporaryDirectory, mkdtemp
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Callable, Iterable
 
 from dokimi import cli_flags, cli_output, visibility
@@ -328,15 +328,9 @@ def _usage_context(bundle: dict[str, Any], links: dict[str, str], addon: str | N
 
 
 def _usage_work_root(args: argparse.Namespace) -> Path:
-    root = args.output.parent / f'{args.output.name}.work'
-    if not args.journey:
-        return root
-    if not args.harness.startswith('command:'):
+    if args.journey and not args.harness.startswith('command:'):
         raise ValueError('--journey requires a command harness')
-    if args.dry_run:
-        return root
-    root.parent.mkdir(parents=True, exist_ok=True)
-    return Path(mkdtemp(prefix=f'{root.name}-', dir=root.parent))
+    return args.output.parent / f'{args.output.name}.work'
 
 
 def usage(args: argparse.Namespace) -> None:

@@ -817,6 +817,8 @@ def test_usage_journey_records_observed_flags_and_rejects_a_missing_record(tmp_p
     assert 'visibility_journey_error' in trial['metrics']
     assert 'error' not in trial['metrics']
     assert 'journey unobserved 1' in output.with_suffix('.md').read_text()
+    assert sorted(tmp_path.glob('run.json.work*')) == [tmp_path / 'run.json.work']
+    assert not list((tmp_path / 'run.json.work').rglob('visibility-journey.json'))
 
     invalid = parser.parse_args([*base, '--harness', 'codex'])
     with pytest.raises(InputError, match='requires a command harness'):

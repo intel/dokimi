@@ -297,8 +297,8 @@ from the actual search and tool calls.
 The task verifier checks the outcome independently. A missing or invalid
 record is a trial error when the verifier passed. Scored failures, including
 timeouts, still count as failed trials, and the report shows when retrieval
-and use could not be observed. Each run
-gets a fresh work directory.
+and use could not be observed. The command harness clears each trial’s
+output directory before it runs.
 
 Both the usage Markdown report and the joined report show target retrieval,
 target use, success among trials that used the target, and the share of
