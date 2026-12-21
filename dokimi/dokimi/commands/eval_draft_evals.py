@@ -47,11 +47,11 @@ def check_draft_output(target: str, inputs: set[Path], map_path: Path, rows=(),
     verifier_dirs = {directory for row in rows for directory in row.verifier_dirs}
     rejected_map = map_path.with_name(map_path.name + ".rejected").resolve()  # the map's sidecar: a map save unlinks it
     _refuse_over(target, _FLAG, inputs | {map_path.resolve(), rejected_map}, verifier_dirs)
+    if controlled:  # a control task is never written over, by a path inside it or a link to one of its files
+        refuse_control_output(path, list(controlled), _FLAG)
     from dokimi.commands._output import check_artifact_output
 
     check_artifact_output(target, label=_FLAG, keep_parents=False)  # the save's own probe, before any paid call
-    if controlled:  # a control task is never written over, by a path inside it or a link to one of its files
-        refuse_control_output(path, list(controlled), _FLAG)
 
 
 def _stop_message(stopped: str, drafts: dict) -> str:

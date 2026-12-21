@@ -393,6 +393,20 @@ def test_a_draft_output_inside_a_controlled_task_is_refused_before_any_model_cal
     check_draft_output(str(task / "drafts.json"), set(), tmp_path / "map.json")  # without controls, it is allowed
 
 
+def test_a_draft_output_inside_a_controlled_task_is_refused_before_the_write_probe_touches_it(tmp_path, monkeypatch):
+    from dokimi.commands import _output
+    from dokimi.commands.eval_draft_evals import check_draft_output
+    from dokimi.files import InputError
+
+    task = tmp_path / "task"
+    task.mkdir()
+    probed = []
+    monkeypatch.setattr(_output, "check_artifact_output", lambda path, **kwargs: probed.append(path))
+    with pytest.raises(InputError, match="outside the task directories"):
+        check_draft_output(str(task / "drafts.json"), set(), tmp_path / "map.json", controlled=[task])
+    assert probed == []  # the probe writes a temp file beside the target: never in a control task
+
+
 def test_eval_coverage_has_no_drafting_flag_and_makes_no_drafting_call(tmp_path, monkeypatch, capsys):
     prompts = _stub(monkeypatch)
     skill, graph = _write_skill(tmp_path)
