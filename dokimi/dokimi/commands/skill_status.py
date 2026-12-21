@@ -76,7 +76,8 @@ def _interview(path: Path, name: str, root: Path) -> Progress | None:
         )
     confirmations = [line.removeprefix(_CONFIRMATION).strip() for line in lines if line.startswith(_CONFIRMATION)]
     decision = confirmations[0] if len(confirmations) == 1 else ""
-    if not decision or re.match(r"(pending|unconfirmed|unknown|declined|not (approved|confirmed)|tbd|n/a)\b", decision, re.I):
+    if not decision or re.match(r"(pending|unconfirmed|unknown|declined|not (approved|confirmed|yet)|tbd|todo|n/a)\b"
+                                r"|(no|none|[-?]+)\W*$", decision, re.I):
         return _need("confirm_scope", "confirmation_missing", "brief.md needs one completed owner confirmation field.",
                      "Verify the evidence, ask the product owner to confirm the scope and record the date.")
     return None

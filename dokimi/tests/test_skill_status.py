@@ -83,7 +83,9 @@ def test_status_resumes_the_next_unanswered_field_without_echoing_answers(worksp
     assert not (workspace / "questions.json").exists()
 
 
-@pytest.mark.parametrize("decision", ["Pending owner approval", "Not confirmed", "TBD", "Declined"])
+@pytest.mark.parametrize("decision", [
+    "Pending owner approval", "Not confirmed", "TBD", "Declined", "TODO", "no", "None.", "-", "?", "Not yet",
+])
 def test_status_stays_at_confirmation_for_a_pending_or_declined_decision(workspace, decision):
     _finish_interview(workspace, confirmed=False)
     _note(workspace, "Owner-confirmed scope and date", decision)
