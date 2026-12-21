@@ -140,7 +140,10 @@ def test_the_note_names_two_places_and_counts_the_rest(tmp_path, capsys):
     ("make -j4", None),  # options only: nothing a make adapter would check
     ("python setup.py build", None),  # python is the pytest adapter's only as `python -m pytest`
     ("python -m pytest tests/test_a.py", "pytest"),
+    ("python3 setup.py build", None),
+    ("python tools/gen.py --out docs/api.md", None),  # a script's own arguments are not pytest's
     ("pre-commit run ruff", None),  # not one of the four adapters #1750 names
+    ("make -j4 && git diff src/x.py", None),  # a command no adapter reads
 ])
 def test_which_commands_count(tmp_path, capsys, command, adapter):
     off = _off(_repo(tmp_path, {"AGENTS.md": f"- `{command}`\n"}), capsys)
