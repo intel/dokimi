@@ -410,6 +410,19 @@ def _still_ok(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> Counte
     return out
 
 
+def _extra_ok(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> Counter:
+    """Per key, the claims that resolve now past the last occurrence of the key at the baseline: new mentions, which match no occurrence of their own place."""
+    before = Counter(_key(c) for c in old)
+    out: Counter = Counter()
+    seen: Counter = Counter()
+    for c in claims:
+        key = _key(c)
+        seen[key] += 1
+        if seen[key] > before[key] and status_class(str(c.get("status", ""))) == "ok":
+            out[key] += 1
+    return out
+
+
 def _reservations(claims: list[dict[str, Any]], meant: dict[tuple[str, str, str], list[tuple[int, str]]]) -> tuple[
         dict[tuple[str, str, str], set[int]], dict[tuple[str, str, str], set[int]]]:
     """Per key, the entries of ``meant`` a claim that still resolves keeps (its own place's), and the places of the
@@ -460,6 +473,7 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
     why = {_key(c): str(c.get("why")) for c in resolved}
     ok_left = Counter(_key(c) for c in resolved)
     ok_left.subtract(_still_ok(payload["claims"], claims))  # an occurrence that still resolves is matched first; only the rest can regress
+    extra = _extra_ok(payload["claims"], claims)
     unresolved_left = Counter(_key(c) for c in claims if _turnable(c))  # an exempt duplicate matches only itself
     meant = _meants(claims, lambda c: status_class(str(c.get("status", ""))) == "ok")
     held = _meants(claims, lambda c: c.get("status") == "fail_regressed")
@@ -473,7 +487,10 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
         if not _turnable(claim):
             continue
         if _kept_fragment(claim, reached.get(key, {}).get(place), fragment):
-            ok_left[key] = max(ok_left[key] - 1, 0)  # the occurrence it kept is spent: a later duplicate cannot regress on it
+            if extra[key] > 0:
+                extra[key] -= 1  # a new mention that resolves took this occurrence already (the one exempt from failing goes first)
+            else:
+                ok_left[key] = max(ok_left[key] - 1, 0)  # the occurrence it kept is spent: a later duplicate cannot regress on it
             continue
         entries = held.get(key, [])
         # an entry at a place of another claim now is that claim's (see :func:`_moved`); only one past the last claim is free

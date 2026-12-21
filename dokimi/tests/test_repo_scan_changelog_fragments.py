@@ -180,6 +180,17 @@ def test_a_repeated_mention_of_a_deleted_fragment_does_not_reuse_its_baseline_oc
     assert block["new"] == 0 and payload["counts"]["fail"] == 0
 
 
+def test_a_new_mention_that_resolves_takes_the_occurrence_the_kept_fragment_matched_not_a_deleted_file_s():
+    baseline = {"claims": [_occurrence("changelog.d/run.py"), _occurrence("src/run.py")]}
+    gone = {"file": "README.md", "line": 1, "kind": "path", "claim": "run.py", "status": "unresolved", "why": "tried", "source": "framework"}
+    added = dict(gone, line=3, status="ok", why="docs/run.py", match="docs/run.py")
+    payload = {"claims": [dict(gone), dict(gone, line=2), added], "counts": {"fail": 0, "unresolved": 2}}
+    dirs = fragment_dirs(_Tree({"pyproject.toml": TOWNCRIER}))
+    block = apply_baseline(payload, baseline, "base.json", fragment=fragment_note(dirs))
+    assert [c["status"] for c in payload["claims"]] == ["unresolved", "fail_regressed", "ok"]
+    assert block["new"] == 1 and payload["claims"][1]["why"].startswith("resolved at the baseline (src/run.py), ")
+
+
 def test_a_template_one_tool_names_is_no_fragment_of_the_directory_another_declares():
     config = ('[tool.towncrier]\ndirectory = "changelog.d"\ntemplate = "changelog.d/template.md"\n'
               '[tool.scriv]\nfragment_directory = "changelog.d"\n')
