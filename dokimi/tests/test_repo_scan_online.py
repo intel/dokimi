@@ -15,7 +15,9 @@ from pathlib import Path
 import httpx
 import pytest
 
+from dokimi.cli_flags import CONCEPTS
 from dokimi.commands.repo import cmd_repo_scan
+from dokimi import external
 from dokimi.external import online_checks
 from dokimi.report.summary import render_annotations, summarize
 from repo_eval_fixture import cli_parser
@@ -104,13 +106,41 @@ def test_the_report_without_online_has_no_online_key_and_no_request_is_made(tmp_
 
 
 def test_an_offline_scan_does_not_import_httpx_which_the_core_install_lacks(tmp_path, capsys, monkeypatch):
-    monkeypatch.setitem(sys.modules, "httpx", None)
+    attempted: list[str] = []
+
+    class Recorder:
+        """Notes each import of httpx or of the probe module and lets the import go on."""
+
+        @staticmethod
+        def find_spec(name, path=None, target=None):
+            if name in ("httpx", "dokimi.external.online_checks"):
+                attempted.append(name)
+            return None
+
+    monkeypatch.delitem(sys.modules, "httpx", raising=False)
     monkeypatch.delitem(sys.modules, "dokimi.external.online_checks", raising=False)
+    monkeypatch.setattr(external, "online_checks", online_checks)  # undone with the rest: a late import must not stay
+    monkeypatch.setattr(sys, "meta_path", [Recorder, *sys.meta_path])
     root = _repo(tmp_path)
     code, doc = _scan(capsys, root)
     code_text, text = _scan(capsys, root, as_json=False)
     assert (code, code_text) == (0, 0) and doc["data"]["counts"]["total"] == 1 and "claims: 1 " in text
-    assert "dokimi.external.online_checks" not in sys.modules
+    assert attempted == []
+
+
+def _help(capsys, *words: str) -> str:
+    with pytest.raises(SystemExit):
+        cli_parser().parse_args([*words, "--help"])
+    return " ".join(capsys.readouterr().out.split())
+
+
+def test_the_help_of_online_names_the_links_of_a_repository_and_catalog_check_keeps_its_line(capsys):
+    scan = _help(capsys, "repo", "scan")
+    assert "[--online]" in scan and "Opt in to a network check of the http(s) links of the scanned files" in scan
+    catalog = _help(capsys, "catalog", "check")
+    assert "--online Opt in to network checks of the skills: a pip/npm/npx package missing" in catalog
+    concept = next(c for c in CONCEPTS if c.name == "online")
+    assert "packages and links" in concept.help and "a repository's guidance" in concept.help
 
 
 def test_an_online_scan_is_the_offline_scan_plus_its_online_block_and_findings(tmp_path, capsys, monkeypatch):
