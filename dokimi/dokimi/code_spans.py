@@ -84,8 +84,9 @@ class _Runs:
     def closer(self, n: int, body: int) -> int | None:
         """The start of the first run of ``n`` backticks from ``body`` on, if it starts at or before the stop."""
         limit, same, starts = self.limit(body), self._by_len[n], self.starts
-        h = self._heads.get(n, 0)
+        h = self._heads.get(n, 0)  # mutation-ok[bump-int]: a head of 1 for 0: the first run of this length is the opener or an earlier one, both before body, so the forward loop skips it either way
         if h and starts[same[h - 1]] >= body:
+            # mutation-ok[bump-int]: lo 1 for 0: the opener itself is a run of this length before body, so the seek never needs index 0
             h = bisect_left(same, body, 0, h, key=starts.__getitem__)  # a search that goes back: seek
         while True:
             while h < len(same) and starts[same[h]] < body:
@@ -93,7 +94,7 @@ class _Runs:
             if h < len(same):
                 self._heads[n] = h
                 return starts[same[h]] if starts[same[h]] <= limit else None
-            if starts[-1] > limit or not self.read():
+            if starts[-1] > limit or not self.read():  # mutation-ok[drop-clause,shift-boundary]: a run at the stop or past it is followed only by runs past it, so the answer is None either way; the check only saves reads
                 self._heads[n] = h
                 return None  # past the stop no later run can close it, and the text may end
 
