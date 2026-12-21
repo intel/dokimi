@@ -564,3 +564,56 @@ def test_replacing_the_entry_point_of_a_module_with_a_directory_fails_the_baseli
         (root / gone / "keep.txt").write_text("", encoding="utf-8")
     code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
     assert code == 1 and _claims(data) == [("script_path", "pkg", "fail"), ("script_path", "pkg.mod", "fail")]
+
+
+@pytest.mark.parametrize("script", ["tools/{a,b}.py", "tools/{b,a}.py"])
+def test_a_directory_among_the_brace_alternatives_of_a_script_fails_whichever_alternative_it_is(tmp_path, capsys, script):
+    root = _tree(tmp_path / "r", f"```bash\npython {script}\n```\n", "tools/a.py/keep.txt", "tools/b.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [("script_path", script, "fail")]
+    assert "tools/a.py is a directory" in data["claims"][0]["why"]
+    ok = _tree(tmp_path / "s", f"```bash\npython {script}\n```\n", "tools/a.py", "tools/b.py")
+    assert _scan(capsys, ok, "--fail-on", "fail")[0] == 0
+
+
+def test_replacing_the_first_brace_alternative_of_a_script_with_a_directory_fails_the_baseline_gate(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\npython tools/{a,b}.py\n```\n", "tools/a.py", "tools/b.py")
+    assert _scan(capsys, root, "--out", str(tmp_path / "before.json"))[0] == 0
+    (root / "tools/a.py").unlink()
+    (root / "tools/a.py").mkdir()
+    (root / "tools/a.py/keep.txt").write_text("", encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and data["baseline"]["new"] == 1 and _claims(data) == [("script_path", "tools/{a,b}.py", "fail")]
+
+
+def test_a_file_in_the_place_of_the_source_directory_of_a_sphinx_build_fails_the_baseline_gate(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "`sphinx-build docs/source docs/build`\n", "docs/source/index.rst")
+    assert _scan(capsys, root, "--out", str(tmp_path / "before.json"))[0] == 0
+    (root / "docs/source/index.rst").unlink()
+    (root / "docs/source").rmdir()
+    (root / "docs/source").write_text("", encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and data["baseline"]["new"] == 1 and _claims(data) == [("path", "docs/source", "fail")]
+    assert "docs/source is a file, not a directory" in next(c["why"] for c in data["claims"] if c["claim"] == "docs/source")
+
+
+@pytest.mark.parametrize(("command", "word"), [
+    ("pip install -r env/a.txt", "env/a.txt"), ("pip install --requirement env/a.txt", "env/a.txt"), ("pip install -c env/a.txt", "env/a.txt"),
+    ("conda env create --file env/a.txt", "env/a.txt"), ("mamba env update -f env/a.txt", "env/a.txt"), ("uv pip sync env/a.txt", "env/a.txt"),
+])
+def test_a_directory_in_the_place_of_a_requirements_or_environment_file_fails_the_baseline_gate(tmp_path, capsys, command, word):
+    root = _tree(tmp_path / "r", f"`{command}`\n", "env/a.txt")
+    assert _scan(capsys, root, "--out", str(tmp_path / "before.json"))[0] == 0
+    (root / word).unlink()
+    (root / word).mkdir()
+    (root / word / "keep.txt").write_text("", encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and data["baseline"]["new"] == 1 and _claims(data) == [("path", word, "fail")]
+    assert f"{word} is a directory, not a file" in data["claims"][0]["why"]
+
+
+@pytest.mark.parametrize("command", ["pip install -e pkg", "pip install --editable pkg"])
+def test_an_editable_install_still_takes_a_package_directory(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"`{command}`\n", "pkg/pyproject.toml")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and _claims(data) == [("path", "pkg", "ok")]

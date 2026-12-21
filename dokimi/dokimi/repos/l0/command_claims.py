@@ -46,7 +46,7 @@ def pytest_word(word: str) -> tuple[str, str, bool]:
 
 
 def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may_be_output: bool = False, bare_input: bool = False, runs: bool = False,
-          package: bool = False) -> None:
+          package: bool = False, must: str = "") -> None:
     """A ``kind`` claim for ``word``, resolved as the script is (the guidance file's directory and each one above it,
     or the directory of a ``cd``). ``may_be_output``: a file the tree lacks is ``unresolved``, not ``fail``, since the
     command may write it; ``--baseline`` still fails one that resolved there and is gone. A path that leaves the tree
@@ -54,16 +54,24 @@ def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may
     ``bare_input``: a bare name the command reads and no file has is ``fail``, unless a ``.gitignore`` rule, a build rule or
     a declared dependency explains it, as the position makes it an input. ``runs``: the word is a file a command runs, so a directory
     of that name is ``fail``, even where ``may_be_output`` makes a missing file ``unresolved``, unless ``package``: ``python DIR`` runs
-    the ``__main__.py`` of a directory, which is then the match."""
+    the ``__main__.py`` of a directory, which is then the match. ``must``: ``file`` or ``directory``, what the command needs the word to be,
+    else ``fail``. A brace is judged for each alternative of a script a command runs, as the combined verdict keeps only the last match."""
     r = scan.resolve_path(file, word)
     if r:
         matched, directory = scan.matched, False
-        if runs and r[0].startswith("ok") and matched and not scan.is_file(matched):
-            main = posixpath.join(matched, "__main__.py")
-            if package and scan.is_file(main):
-                matched = main
-            else:
-                r, directory = ("fail", f"{matched} is a directory, not a file the command runs"), True
+        if runs and r[0].startswith("ok"):
+            for alt in braces.expand(word) or [word]:
+                if alt != word:
+                    scan.resolve_path(file, alt, alt=True)
+                if scan.matched and not scan.is_file(scan.matched):
+                    main = posixpath.join(scan.matched, "__main__.py")
+                    if package and scan.is_file(main):
+                        matched = main
+                    else:
+                        r, directory = ("fail", f"{scan.matched} is a directory, not a file the command runs"), True
+                        break
+        elif must and r[0].startswith("ok") and matched and scan.is_file(matched) != (must == "file"):
+            r, directory = ("fail", f"{matched} is a {'directory' if must == 'file' else 'file'}, not a {must}"), True
         if bare_input and r[0] == "unresolved" and r[1].startswith("tried ") and not scan.explanation(*r):
             r = "fail", r[1]
         status = "unresolved" if r[0] == "fail" and not directory and (may_be_output or r[1].endswith("outside the repository")) else r[0]
@@ -92,7 +100,7 @@ def _sphinx_source(scan: Scan, file: str, line: int, toks: list[str], text: str)
             next(words, None)
         elif not word.startswith("-"):
             if _is_input(word) or _NAME.fullmatch(word):
-                claim(scan, file, line, "path", word, text, bare_input="/" not in word)
+                claim(scan, file, line, "path", word, text, bare_input="/" not in word, must="directory")
             return
 
 
@@ -123,6 +131,7 @@ def _shell_script(toks: list[str]) -> str:
 
 
 _PIP = ("-r", "--requirement", "-c", "--constraint", "-e", "--editable")
+_EDITABLE = ("-e", "--editable")
 _SYNC_VALUE = frozenset({"-p", "--python", "-i", "--index-url", "--extra-index-url", "-f", "--find-links", "--index", "--default-index",
                          "--trusted-host", "--python-executable", "--python-version", "--python-platform", "--pip-args", "--target", "--prefix",
                          "--cache-dir", "--config-file", "--config", "--directory", "--project", "--link-mode", "--index-strategy",
@@ -165,17 +174,17 @@ def _values(words: list[str], names: tuple[str, ...]) -> list[tuple[str, str]]:
 
 def _check_install(scan: Scan, file: str, line: int, found: tuple[list[str], tuple[str, ...], bool], text: str) -> None:
     words, names, positional = found
-    files = [re.sub(r"\[[^\]]*\]$", "", value) for _, value in _values(words, names)]  # `-e ./pkg[dev]` is `./pkg`
+    files = [(opt, re.sub(r"\[[^\]]*\]$", "", value)) for opt, value in _values(words, names)]  # `-e ./pkg[dev]` is `./pkg`
     if positional:
         rest = iter(words)
         for word in rest:
             if word in names or word in _SYNC_VALUE:
                 next(rest, None)  # the value of an option
             elif not word.startswith("-"):
-                files.append(word)
-    for word in files:
+                files.append(("", word))
+    for opt, word in files:
         if _is_input(word) or _NAME.fullmatch(word):  # a bare name (`-e pkg`, `-r requirements`) is a file here, as the position makes it one; `.` has no shape of a path claim
-            claim(scan, file, line, "path", word, text)
+            claim(scan, file, line, "path", word, text, must="" if opt in _EDITABLE else "file")  # `-e` takes a package directory, the others a file the installer reads
 
 
 _MODULE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
