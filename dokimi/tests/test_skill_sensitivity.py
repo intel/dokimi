@@ -9,18 +9,18 @@ import json
 import random
 import re
 from pathlib import Path
-from statistics import fmean
+from statistics import fmean, stdev
 
 import pytest
 
 from dokimi import llm
 from dokimi.cli import build_parser
-from dokimi.eval.stats import percentile_bounds
 from dokimi.metrics.usage import UsageRecord
 from dokimi.novelty import cost as novelty_cost
 from dokimi.novelty.client import LLMClient
 from dokimi.novelty.routing import Candidate
 from dokimi.novelty.sensitivity import (
+    _interval_method,
     ablations,
     arm_plan,
     paired_delta,
@@ -206,8 +206,9 @@ def test_an_abstention_counts_as_a_miss_in_the_denominator():
 
 def test_no_shared_query_gives_no_delta_rather_than_a_zero():
     result = paired_delta([_row("a", correct=True)], [_row("b", correct=True)])
-    assert result["n_queries"] == 0
-    assert result["delta"] is None and result["ci_low"] is None
+    assert result == {"n_queries": 0, "n_queries_dropped": 2, "baseline_rate": None, "ablated_rate": None,
+                      "delta": None, "ci_low": None, "ci_high": None, "significant": False,
+                      "queries_worse": 0, "queries_better": 0}
 
 
 def test_one_shared_query_is_never_called_significant():
@@ -231,41 +232,214 @@ def _seeded_rows(seed, queries=8, repeats=3):
     return base, arm
 
 
-def _rebuilt_draws(base, arm, resamples):
+def _per_query_deltas(base, arm):
     rates = {}
     for name, rows in (("base", base), ("arm", arm)):
         tally = {}
         for row in rows:
             tally.setdefault(row["query"], []).append(row["correct"])
         rates[name] = {q: sum(v) / len(v) for q, v in tally.items()}
-    per_query = [rates["arm"][q] - rates["base"][q] for q in sorted(rates["base"])]
-    rng = random.Random(0)
-    return sorted(fmean(per_query[rng.randrange(len(per_query))] for _ in per_query)
-                  for _ in range(resamples))
+    return [rates["arm"][q] - rates["base"][q] for q in sorted(rates["base"])]
 
 
-def test_the_interval_ends_are_symmetric_order_statistics_of_the_draws():
+def test_the_interval_is_the_student_t_interval_of_the_query_deltas():
+    # docs/skill-sensitivity.md: a 95% Student-t interval of the per-query deltas (#2042)
+    scipy_stats = pytest.importorskip("scipy.stats")
     base, arm = _seeded_rows(69)
-    draws = _rebuilt_draws(base, arm, 2000)
+    deltas = _per_query_deltas(base, arm)
+    half = scipy_stats.t.ppf(0.975, len(deltas) - 1) * stdev(deltas) / len(deltas) ** 0.5
     result = paired_delta(base, arm)
-    assert (result["ci_low"], result["ci_high"]) == tuple(round(v, 4) for v in percentile_bounds(draws, 0.95))
-    assert result["ci_low"] == round(draws[50], 4)
-    assert result["ci_high"] == round(draws[1949], 4)
-    assert result["ci_high"] != round(draws[1950], 4)
+    assert (result["ci_low"], result["ci_high"]) == (round(fmean(deltas) - half, 4), round(fmean(deltas) + half, 4))
 
 
-def test_a_small_resample_count_keeps_both_ends_inside_the_draws():
+def test_the_interval_is_clipped_to_the_range_a_rate_change_can_take():
+    pytest.importorskip("scipy.stats")
+    base = [_row(f"q{i}", correct=True) for i in range(5)]
+    arm = [_row(f"q{i}", correct=i == 4) for i in range(5)]  # deltas -1, -1, -1, -1, 0: the t interval opens at -1.355
+    result = paired_delta(base, arm)
+    assert result["ci_low"] == -1.0
+    assert result["ci_high"] == -0.2447
+
+
+def test_without_scipy_the_interval_is_the_seeded_bootstrap(monkeypatch):
+    from dokimi.eval import stats
+    from dokimi.novelty.sensitivity import RESAMPLES
+
+    monkeypatch.setattr(stats, "HAS_SCIPY", False)
     base, arm = _seeded_rows(69)
-    draws = _rebuilt_draws(base, arm, 10)
-    result = paired_delta(base, arm, resamples=10)
-    assert (result["ci_low"], result["ci_high"]) == (round(draws[0], 4), round(draws[9], 4))
+    expected = stats.bootstrap_ci(_per_query_deltas(base, arm), seed=5, n_resamples=RESAMPLES)
+    result = paired_delta(base, arm, seed=5)
+    assert (result["ci_low"], result["ci_high"]) == (expected["lo"], expected["hi"])
+
+
+def test_four_queries_that_all_get_worse_are_below_the_floor():
+    base = [_row(f"q{i}", correct=True) for i in range(4)]
+    arm = [_row(f"q{i}", correct=False) for i in range(4)]
+    result = paired_delta(base, arm)
+    assert (result["ci_low"], result["ci_high"], result["significant"]) == (-1.0, -1.0, False)
+
+
+@pytest.mark.parametrize("arm_correct,expected", [
+    (False, (-1.0, -1.0, True)),  # every query from always to never picked: a sign test gives p = 2/256
+    (True, (0.0, 0.0, False)),
+])
+def test_eight_queries_that_all_move_alike_give_a_zero_width_interval(arm_correct, expected):
+    # docs/skill-sensitivity.md: every query moving by the same amount gives a zero-width interval there
+    base = [_row(f"q{i}", correct=True) for i in range(8)]
+    arm = [_row(f"q{i}", correct=arm_correct) for i in range(8)]
+    result = paired_delta(base, arm)
+    assert (result["ci_low"], result["ci_high"], result["significant"]) == expected
+
+
+@pytest.mark.parametrize("queries,significant", [(5, False), (6, True)])
+def test_a_zero_width_interval_is_significant_only_where_a_sign_test_rejects(queries, significant):
+    # docs/skill-sensitivity.md: five queries that all move alike give an exact sign-test p of 0.0625 (#2115 review)
+    base = [_row(f"q{i}", correct=True) for i in range(queries)]
+    arm = [_row(f"q{i}", correct=False) for i in range(queries)]
+    result = paired_delta(base, arm)
+    assert (result["ci_low"], result["ci_high"], result["significant"]) == (-1.0, -1.0, significant)
+
+
+def _rate_rows(hits, attempts):
+    """One query per entry: ``hits[i]`` correct replies out of ``attempts[i]``."""
+    return [_row(f"q{i}", correct=j < h) for i, (h, n) in enumerate(zip(hits, attempts, strict=True)) for j in range(n)]
+
+
+def test_deltas_that_differ_by_less_than_the_rounding_are_not_constant_deltas():
+    # deltas 100/201 four times and 99/199 once: both rounded ends are 0.4975, the t interval is [0.49749, 0.49752] above 0
+    pytest.importorskip("scipy.stats")
+    base = _rate_rows([0] * 5, [1] * 5)
+    arm = _rate_rows([100] * 4 + [99], [201] * 4 + [199])
+    result = paired_delta(base, arm)
+    assert result["ci_low"] == result["ci_high"] == 0.4975
+    assert (result["n_queries"], result["significant"]) == (5, True)
+
+
+def test_five_equal_deltas_stay_below_the_zero_width_floor():
+    base = _rate_rows([0] * 5, [1] * 5)
+    arm = _rate_rows([100] * 5, [201] * 5)
+    assert paired_delta(base, arm)["significant"] is False
+
+
+def _rows_of(hits):
+    """One query per entry of ``hits``, one row per bool of it."""
+    return [_row(f"q{i}", correct=c) for i, query_hits in enumerate(hits) for c in query_hits]
+
+
+@pytest.mark.parametrize("base_hits,arm_hits,significant", [
+    # deltas +1, +1, +1, +1, +0.5: five queries, an interval above 0 of non-zero width, so the floor is 5
+    ([[False]] * 5, [[True]] * 4 + [[True, False]], True),
+    # deltas -1, -1, -1, -1, -0.5: the same below 0
+    ([[True]] * 5, [[False]] * 4 + [[True, False]], True),
+    # deltas +0.5, -0.5, 0, +0.25, -0.25: the interval spans 0 inside (-1, 1)
+    ([[True, False]] * 5, [[True], [False], [True, False], [True, True, True, False], [True, False, False, False]], False),
+])
+def test_a_t_interval_is_significant_when_it_excludes_zero_on_either_side(base_hits, arm_hits, significant):
+    pytest.importorskip("scipy.stats")
+    result = paired_delta(_rows_of(base_hits), _rows_of(arm_hits))
+    assert result["ci_low"] != result["ci_high"] and result["significant"] is significant
+
+
+def test_an_interval_that_rounds_to_zero_but_excludes_it_is_significant():
+    # docs/skill-sensitivity.md: `significant` reads the ends before rounding; the t interval of these six deltas opens at 1.46e-6
+    pytest.importorskip("scipy.stats")
+    base = _rate_rows([9, 0, 0, 0, 0, 0], [20] * 6)
+    arm = _rate_rows([0, 10, 14, 14, 15, 16], [20] * 6)  # deltas -0.45, 0.5, 0.7, 0.7, 0.75, 0.8
+    result = paired_delta(base, arm)
+    assert (result["ci_low"], result["significant"]) == (0.0, True)
+
+
+def test_an_interval_that_rounds_to_zero_and_includes_it_is_not_significant():
+    pytest.importorskip("scipy.stats")
+    base = _rate_rows([9, 0, 0, 0, 0, 0], [20] * 6)
+    arm = _rate_rows([0, 10, 14, 14, 15, 15], [20] * 6)  # the last delta is 0.05 lower: the interval opens below 0
+    result = paired_delta(base, arm)
+    assert (result["ci_low"] < 0.0, result["significant"]) == (True, False)
+
+
+@pytest.mark.parametrize("queries,significant", [(5, False), (6, True)])
+def test_without_scipy_equal_deltas_keep_the_zero_width_floor(monkeypatch, queries, significant):
+    from dokimi.eval import stats
+
+    monkeypatch.setattr(stats, "HAS_SCIPY", False)
+    base = [_row(f"q{i}", correct=True) for i in range(queries)]
+    arm = [_row(f"q{i}", correct=False) for i in range(queries)]
+    assert paired_delta(base, arm)["significant"] is significant
+
+
+@pytest.mark.parametrize("used,has_scipy,names_bootstrap", [
+    (set(), True, False),
+    (set(), False, True),
+    ({None}, False, True),
+    ({"degenerate"}, False, True),
+    ({"degenerate"}, True, False),
+    ({"student_t"}, False, False),
+    ({"percentile_bootstrap"}, True, True),
+])
+def test_the_interval_named_follows_the_methods_used_before_scipy_is_asked(monkeypatch, used, has_scipy, names_bootstrap):
+    from dokimi.eval import stats
+
+    monkeypatch.setattr(stats, "HAS_SCIPY", has_scipy)
+    assert _interval_method(used).startswith("percentile bootstrap") is names_bootstrap
+
+
+def test_a_scipy_that_does_not_load_labels_the_bootstrap_interval_it_gave(monkeypatch):
+    from dokimi.eval import stats
+
+    def broken():
+        raise ImportError("native dependency")
+
+    monkeypatch.setattr(stats, "HAS_SCIPY", True)
+    monkeypatch.setattr(stats, "_sp_stats", broken)
+
+    def transport(prompt, system):  # the rebase query always goes to the rival, so the deltas differ
+        return _signal_transport(prompt.replace("merge request", "mr") if "rebase" in prompt else prompt, system)
+
+    result = run_sensitivity(GOLD, RIVALS, QUERIES, client=_client(transport), seed=0, repeats=1)
+    assert result["ci"]["method"] == "percentile bootstrap over queries, 2000 resamples, clipped to [-1, 1]"
+
+
+@pytest.mark.parametrize("has_scipy,method", [
+    (True, "Student-t interval of the per-query deltas, clipped to [-1, 1]"),
+    (False, "percentile bootstrap over queries, 2000 resamples, clipped to [-1, 1]"),
+])
+def test_the_result_names_the_interval_the_run_used(monkeypatch, has_scipy, method):
+    # docs/skill-sensitivity.md: `ci.method` names the interval the run used (#2115 review)
+    from dokimi.eval import stats
+
+    monkeypatch.setattr(stats, "HAS_SCIPY", has_scipy)
+    result = run_sensitivity(GOLD, RIVALS, QUERIES, client=_client(), seed=0, repeats=1)
+    assert result["ci"]["method"] == method
+
+
+def _no_effect_rows(seed, queries, repeats):
+    """Each query's rate uniform on 0.3-0.7, the ablated arm's that plus uniform(-0.1, 0.1): no effect on average."""
+    rng = random.Random(seed)
+    base, arm = [], []
+    for i in range(queries):
+        rate = rng.uniform(0.3, 0.7)
+        ablated = rate + rng.uniform(-0.1, 0.1)
+        for _ in range(repeats):
+            base.append({"query": f"q{i}", "correct": rng.random() < rate})
+            arm.append({"query": f"q{i}", "correct": rng.random() < ablated})
+    return base, arm
+
+
+def test_a_sentence_with_no_effect_is_held_at_95_percent_and_significant_at_5():
+    # The percentile bootstrap held 0 in 87.9% of these datasets and called 12.3% significant (#2042)
+    pytest.importorskip("scipy.stats")
+    seeds = range(1000, 3000)
+    results = [paired_delta(*_no_effect_rows(seed, queries=5, repeats=3), seed=seed) for seed in seeds]
+    two_se = 2 * (0.95 * 0.05 / len(seeds)) ** 0.5
+    assert sum(r["ci_low"] <= 0 <= r["ci_high"] for r in results) / len(seeds) >= 0.95 - two_se
+    assert sum(r["significant"] for r in results) / len(seeds) <= 0.05 + two_se
 
 
 # --- the run, with a mocked selector -----------------------------------------------------------
 
 def test_the_key_sentence_is_the_largest_effect_and_the_others_are_not():
-    five = QUERIES + ["profiling a slow binary", "tune a slow query"]  # significance needs five queries
-    result = run_sensitivity(GOLD, RIVALS, five, client=_client(), seed=0, repeats=1)
+    six = QUERIES + ["profiling a slow binary", "tune a slow query", "why is my pipeline stuck"]  # all six move alike: significance needs six
+    result = run_sensitivity(GOLD, RIVALS, six, client=_client(), seed=0, repeats=1)
     assert result["baseline"]["selection_rate"] == 1.0
     by_index = {s["index"]: s for s in result["sentences"]}
     assert by_index[KEY_SENTENCE]["delta"] == -1.0

@@ -48,8 +48,18 @@ def _unittest_script(text: str) -> bool:
     return False
 
 
+_PYTHON = re.compile(r"python(?:3(?:\.\d+)?)?")
+
+
+def _pytest_command(words: list[str]) -> bool:
+    """``pytest`` or ``python -m pytest`` as the command's own words (``pytest-cov`` and ``pip install pytest`` are not)."""
+    if words and _PYTHON.fullmatch(words[0]):
+        words = words[2:] if words[1:2] == ["-m"] else []
+    return words[:1] == ["pytest"]
+
+
 def _python_test(scan: Scan, words: list[str], uv_run: bool, directory: str) -> bool:
-    if words and re.fullmatch(r"python(?:3(?:\.\d+)?)?", words[0]):
+    if words and _PYTHON.fullmatch(words[0]):
         if words[1:3] == ["-m", "unittest"]:
             return True
         words = words[1:]
@@ -90,6 +100,21 @@ def _after_uv_options(words: list[str]) -> list[str] | None:
     return words[i:]
 
 
+# Words that make a command print or list instead of run tests (pytest's ``-V`` is ``--version``, ``--co`` collects,
+# ``--fixtures`` lists fixtures, ``--setup-plan`` and ``--setup-only`` set up or plan without executing a test)
+_NO_TEST_FLAGS = frozenset({"--help", "--version", "--co", "--collect-only", "--collectonly",
+                            "--fixtures", "--funcargs", "--fixtures-per-test", "--setup-plan", "--setup-only"})
+
+
+# A cluster of short flags that reaches ``h`` or ``V`` before an option that takes a value (``k m p c o W r n``): the
+# rest of the word after such an option is its value, so ``-qV`` prints the version and ``-kV`` selects ``V``
+_SHORT_CLUSTER_NO_TEST = re.compile(r"-[A-UX-Zabdefgijlqstuvwxyz]*[hV][A-Za-z]*")
+
+
+def _no_test_flag(word: str) -> bool:
+    return word in _NO_TEST_FLAGS or _SHORT_CLUSTER_NO_TEST.fullmatch(word) is not None
+
+
 def _runner(scan: Scan, command: str, directory: str) -> tuple[str, str] | None:
     if "\n" in command.strip():
         return None
@@ -99,7 +124,7 @@ def _runner(scan: Scan, command: str, directory: str) -> tuple[str, str] | None:
         return None
     if not words or not all(_WORD.fullmatch(word) for word in words):
         return None
-    if any(arg in {"-h", "--help", "--version"} for arg in words):
+    if any(_no_test_flag(arg) for arg in words):
         return None
     uv_run = words[:2] == ["uv", "run"]
     if uv_run:
@@ -109,6 +134,8 @@ def _runner(scan: Scan, command: str, directory: str) -> tuple[str, str] | None:
         words = command_words
     if words[:2] == ["node", "--test"]:
         return "node", "node --test"
+    if _pytest_command(words):
+        return "python", "pytest"
     return ("python", "unittest") if _python_test(scan, words, uv_run, directory) else None
 
 

@@ -121,9 +121,13 @@ def _apply(rows: list[dict[str, Any]], n: int, status: str, measurement: str, re
 def _evals(rows: list[dict[str, Any]], evidence: Evidence) -> None:
     if not evidence.data:
         return
-    problems = evidence.data.get("problems")
+    problems = evidence.data.get("problems")  # a superseded eval_coverage.v1 report still carries them
     if problems:
         _apply(rows, 5, "OPEN", f"Invalid coverage evidence ({len(problems)} needs label errors)", evidence.record)
+        return
+    mapper = evidence.data.get("mapper", {})
+    if mapper.get("stopped") or mapper.get("unmapped"):
+        _apply(rows, 5, "OPEN", "Partial eval coverage evidence", evidence.record)
         return
     from dokimi.eval_coverage import exact_shares
 
