@@ -172,19 +172,23 @@ def _author(name: str, description: str, args: argparse.Namespace,
     from dokimi.novelty.client import SpendCapReached, UnparseableReply
     from dokimi.novelty.needs import build_need_graph, drop_goal_nodes
 
+    no_node = f"Error: the model returned no usable need node for {name}; nothing was written"
+
     def ask(attempt: int) -> tuple[NeedGraph, bool, int]:
         try:
             graph = build_need_graph(name, description, client=client, strict=True, draw=attempt)
             unmetered = False
         except SpendCapReached as exc:
-            reply = exc.reply or ""
+            reply = exc.reply
             # A reply cut at the output ceiling is no graph, priced or not (as LLMClient.text refuses it).
-            if exc.reason != "no_price" or not reply.strip() or exc.truncated:
+            if exc.reason != "no_price" or reply is None or exc.truncated:
                 raise
             # The call is paid for and its reply is the graph, as measure.py keeps such a reply.
             graph, unmetered = _graph_from_unmetered(name, description, reply), True
         goal_nodes = drop_goal_nodes(graph)
         if not graph.nodes:
+            if unmetered:  # the spend cap cannot authorize a retry after an unpriced call
+                _graph_failed(args, client, no_node)
             raise UnparseableReply("no usable need node")
         return graph, unmetered, goal_nodes
 
@@ -193,7 +197,7 @@ def _author(name: str, description: str, args: argparse.Namespace,
     except SpendCapReached as exc:
         _graph_failed(args, client, f"{exc}; nothing was written", status="budget_stopped")
     except UnparseableReply:
-        _graph_failed(args, client, f"Error: the model returned no usable need node for {name}; nothing was written")
+        _graph_failed(args, client, no_node)
     except Exception as exc:  # noqa: BLE001 - an unreachable model exits non-zero, not "an empty graph"
         _graph_failed(args, client, f"Error: the graph-author call failed: {exc}; nothing was written",
                       reason="The graph-author call failed. See stderr.")

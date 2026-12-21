@@ -531,14 +531,19 @@ def test_a_cut_off_unmetered_reply_is_not_published_as_a_graph(tmp_path, monkeyp
         assert result.out == ""
 
 
-def test_an_unusable_unmetered_reply_writes_nothing_and_no_warning_for_a_graph(tmp_path, monkeypatch, capsys):
-    _stub(monkeypatch, {"nodes": []})
+@pytest.mark.parametrize("nodes", [[], [{"id": "goal", "text": "Goal: edit workbooks", "path_class": "core"}]])
+def test_an_unusable_unmetered_reply_fails_without_a_retry(tmp_path, capsys, nodes):
+    from dokimi.llm import FakeAdapter, use_adapter
+
     out = tmp_path / "g.json"
+    with use_adapter(FakeAdapter(json.dumps({"nodes": nodes}))) as model:
+        result = _run(capsys, str(_skill(tmp_path)), "--out", str(out), "--max-usd", "5", "--json")
 
-    result = _run(capsys, str(_skill(tmp_path)), "--out", str(out), "--max-usd", "5")
-
-    assert result.returncode == 1 and "nothing was written" in result.stderr
-    assert "could not be metered" not in result.stderr and not out.exists()
+    doc = json.loads(result.stdout)
+    assert doc["status"] == "failed" and doc["cost"]["calls"] == 1
+    assert len(model.requests) == 1
+    assert result.returncode == 1 and "no usable need node" in result.stderr
+    assert "asking once more" not in result.stderr and not out.exists()
 
 
 def test_a_full_disk_while_probing_hard_links_is_refused_not_a_traceback(tmp_path, monkeypatch, capsys):
