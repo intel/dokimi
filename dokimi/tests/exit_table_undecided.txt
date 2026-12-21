@@ -4,17 +4,4 @@
 # The cells of tests/test_exit_table.py that the exit-code table of docs/quickstart.md does not decide, and the known defects.
 # Each row: command | scenario | the exit code the run gives today | why the cell is here.
 # A change of the code fails the test, so it is a decision. A row leaves when the doc decides the cell or the defect is fixed.
-# The very first call has no price: the doc does not say whether a partial file that holds nothing, or one answer, is "kept".
-skill novelty atoms | S8 | 3 | the doc does not decide
-skill novelty probe | S8 | 3 | the doc does not decide
-skill novelty analyze | S8 | 3 | the doc does not decide
-skill routing | S8 | 3 | the doc does not decide
-catalog routing | S8 | 3 | the doc does not decide
-# The one call is priced from the list before it is made, so an unpriced reply is not noticed.
-eval personas discover | S8 | 0 | the doc does not decide
-# An unpriced call: the doc names the sign-in refusal and the budget stop for these two, not this stop.
-eval questions analyze (#1908) | S2 | 1 | the doc does not decide
-eval questions analyze (#1908) | S8 | 1 | the doc does not decide
-eval questions review (#1908) | S2 | 1 | the doc does not decide
-eval questions review (#1908) | S8 | 1 | the doc does not decide
-# A cell the doc decides and the command gets wrong, named by its issue or described: "defect: ...".
+# A cell the doc does not decide: "the doc does not decide". A cell the doc decides and the command gets wrong, named by its issue or described: "defect: ...".

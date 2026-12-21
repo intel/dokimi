@@ -104,8 +104,24 @@ Q_REVIEW_CAP = Quote("`eval questions review` exits 3 if a mid-run stop leaves a
                      "saved no complete review.",
                      "`eval questions review` exits 3 if a mid-run stop leaves a checkpoint from this run, or 1 if it "
                      "saved no complete review.")
+Q_FIRST_UNPRICED = Quote("A call with no price is a budget stop (row 3): when the very first call of `content novelty "
+                         "atoms`, `probe` or `analyze`, `skill routing` or `catalog routing` has no price, they exit 3, "
+                         "and the stop writes its partial file, which is kept even when the file holds nothing or one answer",
+                         "A call with no price is a budget stop (row 3): when the very first call of `content novelty "
+                         "atoms`, `probe` or `analyze`, `skill routing` or `catalog routing` has no price, they exit 3",
+                         "the stop writes its partial file, which is kept even when the file holds nothing or one answer")
+Q_PERSONAS_UNPRICED = Quote("`eval personas discover` prices its one call from the price list before it is made, so a "
+                            "reply with no price is no stop for it: it writes its personas and exits 0",
+                            "`eval personas discover` prices its one call from the price list before it is made, so a "
+                            "reply with no price is no stop for it: it writes its personas and exits 0")
+Q_UNPRICED_STOP = "`eval questions analyze` and `eval questions review` take a call with no price, the first or a later one, as a mid-run budget stop"
+Q_ANALYZE_UNPRICED = Quote(f"{Q_UNPRICED_STOP}: `analyze` exits 1", Q_UNPRICED_STOP, "`analyze` exits 1")
+Q_REVIEW_UNPRICED = Quote(f"{Q_UNPRICED_STOP}: `review` exits 3 when the stop leaves a checkpoint from this run and 1 "
+                          "when no complete review was saved", Q_UNPRICED_STOP,
+                          "`review` exits 3 when the stop leaves a checkpoint from this run and 1 when no complete "
+                          "review was saved")
 
-UNDECIDED = (None, Quote("the doc does not say"))
+UNDECIDED =(None, Quote("the doc does not say"))
 
 
 @dataclass
@@ -331,7 +347,7 @@ def _personas_base(_request: llm.Request) -> str:
 def _novelty_cells(partial: Quote) -> dict[str, tuple[Codes, Quote]]:
     """A command that stops on the cap, an unpriced call or a permanent error and keeps a partial file."""
     return _expect(S0=(0, Q0), S1=(3, partial), S2=(3, partial), S3=(1, Q_NOVELTY), S4=(1, Q_NOVELTY), S5=(0, Q0),
-                   S6=(1, Q_NOV_FAIL), S7=((1, 5), Q_NOV_S7), S8=UNDECIDED)
+                   S6=(1, Q_NOV_FAIL), S7=((1, 5), Q_NOV_S7), S8=(3, Q_FIRST_UNPRICED))
 
 
 COMMANDS = [
@@ -349,7 +365,7 @@ COMMANDS = [
                     S6=(3, Q_HITS), S7=((0, 5), Q_ITEM_S7), S8=(3, Q_HITS))),
     Command("eval personas discover", _personas_argv, _personas_base,
             _expect(S0=(0, Q0), S1=(3, Q_PERSONAS), S2=(3, Q_BUDGET), S3=(1, Q_ROW1), S4=(1, Q_ROW1), S5=(0, Q0),
-                    S6=(1, Q_ROW1), S7=((1, 5), Q_ROW1_CRASH), S8=UNDECIDED), target=1,
+                    S6=(1, Q_ROW1), S7=((1, 5), Q_ROW1_CRASH), S8=(0, Q_PERSONAS_UNPRICED)), target=1,
             caps=PERSONAS_CAPS),
 ]
 
@@ -415,17 +431,17 @@ COMMANDS += [
               "1853"),
     _kind_row("probe: second-judge call (#1853)", _judge2_argv, _kind(model="judge2-m"), Q_1853, "1853"),
     Command("eval questions analyze (#1908)", _questions_argv("analyze"), _classify_base,
-            _expect(S0=(0, Q0), S1=(1, Q_ANALYZE_CAP), S2=UNDECIDED, S3=(1, Q_QUESTIONS), S4=(1, Q_QUESTIONS),
-                    S5=(0, Q0), S6=(1, Q_QUESTIONS), S7=((1, 5), Q_QUESTIONS_CRASH),
-                    S8=UNDECIDED), group="1908"),
+            _expect(S0=(0, Q0), S1=(1, Q_ANALYZE_CAP), S2=(1, Q_ANALYZE_UNPRICED), S3=(1, Q_QUESTIONS),
+                    S4=(1, Q_QUESTIONS), S5=(0, Q0), S6=(1, Q_QUESTIONS), S7=((1, 5), Q_QUESTIONS_CRASH),
+                    S8=(1, Q_ANALYZE_UNPRICED)), group="1908"),
     Command("eval questions review (#1908)", _questions_argv("review"), _review_base,
-            _expect(S0=(0, Q0), S1=(1, Q_REVIEW_CAP), S2=UNDECIDED, S3=(1, Q_QUESTIONS), S4=(1, Q_QUESTIONS),
-                    S5=(0, Q0), S6=(1, _both(Q_QUESTIONS, Q_REVIEW_CAP)),
-                    S7=((1, 5), Q_QUESTIONS_CRASH), S8=UNDECIDED),
-            group="1908", saved={"S1": False, "S6": False}),
+            _expect(S0=(0, Q0), S1=(1, Q_REVIEW_CAP), S2=(1, Q_REVIEW_UNPRICED), S3=(1, Q_QUESTIONS),
+                    S4=(1, Q_QUESTIONS), S5=(0, Q0), S6=(1, _both(Q_QUESTIONS, Q_REVIEW_CAP)),
+                    S7=((1, 5), Q_QUESTIONS_CRASH), S8=(1, Q_REVIEW_UNPRICED)),
+            group="1908", saved={"S1": False, "S2": False, "S6": False, "S8": False}),
     Command("eval questions review: a question reviewed before the stop (#1908)", _questions_argv("review"),
-            _review_base, _expect(S1=(3, Q_REVIEW_CAP)), only=("S1",), group="1908", caps={"S1": 4.0},
-            saved={"S1": True}),
+            _review_base, _expect(S1=(3, Q_REVIEW_CAP), S2=(3, Q_REVIEW_UNPRICED)), only=("S1", "S2"), group="1908",
+            caps={"S1": 4.0}, s2_from=4, saved={"S1": True, "S2": True}),
 ]
 BY_NAME = {c.name: c for c in COMMANDS}
 

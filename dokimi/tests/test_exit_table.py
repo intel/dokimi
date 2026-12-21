@@ -7,9 +7,8 @@ The "Exit codes" section of docs/quickstart.md decides one outcome (0, 1, 3, 5) 
 budget, an unpriced call or a provider error. Each command implements that decision on its own, and each fix so
 far changed one command. Here one fault-injecting model (``tests/exit_table_model.py``) drives each command
 through one scenario, and the exit code of ``dokimi.cli.main`` is compared with the code the doc gives for that
-cell. A cell the doc does not decide, and a cell that fails a decided one (#2035, #1852, ``eval triggers generate``
-and ``skill sensitivity``), are rows of ``tests/exit_table_undecided.txt``: the count is pinned, and a row leaves the
-file when the doc decides the cell. Every sentence a cell cites keeps verbatim fragments of the doc, and a test reads
+cell. A cell the doc does not decide, and a cell that fails a decided one, are rows of ``tests/exit_table_undecided.txt``: the
+count is pinned, and a row leaves the file when the doc decides the cell or the defect is fixed. Every sentence a cell cites keeps verbatim fragments of the doc, and a test reads
 them in the doc's "Exit codes" section, so a doc edit fails the table until its rows are updated.
 """
 
@@ -34,8 +33,8 @@ LEAF_OF = {**BASE_LEAVES, **LEAF_OF_MORE}
 BY_NAME = {c.name: c for c in COMMANDS}
 
 BASELINE = Path(__file__).with_name("exit_table_undecided.txt")
-#: The rows of the baseline file: 10 cells the doc does not decide and 4 cells that fail a decided one. It only shrinks.
-BASELINE_ROWS = 10
+#: The rows of the baseline file: cells the doc does not decide and cells that fail a decided one. It only shrinks.
+BASELINE_ROWS = 0
 UNDECIDED_REASON = "the doc does not decide"
 DEFECT_REASONS = ("#", "defect: ")
 

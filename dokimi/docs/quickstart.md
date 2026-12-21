@@ -293,6 +293,9 @@ A `--judge2` second judge that the budget or an unpriced call stops in its own s
 after the result is written with its `judge2.stopped` (the result is kept, not a partial file).
 `skill sensitivity` exits 1 once it has saved its result when a model call failed and the run went on, as `skill routing` does.
 `eval triggers generate --rewrite` exits 1, with the stop reason on stderr and no set written, when a permanent provider error (an invalid key, an unknown model) stops its rewrite calls; a cap stop exits 1 the same way.
+A call with no price is a budget stop (row 3): when the very first call of `content novelty atoms`, `probe` or `analyze`, `skill routing` or `catalog routing` has no price, they exit 3, and the stop writes its partial file, which is kept even when the file holds nothing or one answer.
+`eval personas discover` prices its one call from the price list before it is made, so a reply with no price is no stop for it: it writes its personas and exits 0.
+`eval questions analyze` and `eval questions review` take a call with no price, the first or a later one, as a mid-run budget stop: `analyze` exits 1, and `review` exits 3 when the stop leaves a checkpoint from this run and 1 when no complete review was saved.
 `eval questions analyze` and `eval questions review` exit 3 before the first call if `--max-usd` is used with a CLI login.
 `eval questions analyze` exits 1 on a mid-run budget stop and discards completed classifications.
 `eval questions review` exits 3 if a mid-run stop leaves a checkpoint from this run, or 1 if it saved no complete review.
