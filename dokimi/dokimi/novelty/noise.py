@@ -50,17 +50,20 @@ def repeat_noise(groups: list[list[dict]], repeats: int | None = None) -> dict:
             (None, None) if row.get("abstained") else (row.get("picked_path"), row["picked"])
             for row in answered
         ]
-        modal, agreement = None, None
+        modal, modal_path, agreement = None, None, None
         if identities:
             identity, count = Counter(identities).most_common(1)[0]
             modal = labels[identities.index(identity)]
+            modal_path = identity[0]
             if repeats > 1:  # one repeat agrees with itself by construction: nothing to measure
                 agreement = round(count / len(identities), 4)
         per_query.append({
             "query": group[0]["query"],
             "modal_pick": modal,
+            "modal_pick_path": modal_path,
             "agreement": agreement,
             "picks": labels,
+            "picked_paths": [path for path, _ in identities],
             "n_correct": sum(1 for row in group if row.get("correct")),
         })
     rates: list[float | None] = []

@@ -935,7 +935,9 @@ Two numbers, reported side by side and never merged:
   queries x repeats, `n_abstained` and `n_failed` count calls, and each `per_query` row
   carries its `repeat` index. With `skill routing`, a pick also records the canonical
   skill file in `picked_path`. Rows without a file pick report a null path. Repeat
-  agreement counts different files separately, even when their skill names match.
+  agreement counts different files separately, even when their skill names match. Each
+  noise row records `picked_paths` alongside `picks` and `modal_pick_path` alongside
+  `modal_pick`.
   In a `catalog routing` run each `noise` row also names its `gold`
   skill, since two skills can list the same request. `noise` is always an object: `n_repeats` is the
   repeat count, and with `--reps 1` it is 1 with `mean_agreement`, `half_range`, `unstable_queries`
