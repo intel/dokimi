@@ -374,10 +374,15 @@ def render_markdown(report: dict) -> str:
         f"{m['user_confirmed']} confirmed by a person. Orphan evals: {len(report['orphans'])}.",
         "",
     ]
-    if m["stopped"]:
-        who = "a provider error" if m["stopped"] == "permanent_error" else "a cap"
-        lines += [f"Partial: {who} stopped the run ({m['stopped']}); {m['unmapped']} eval(s) are unmapped and not "
-                  "counted. Rerun to map them.", ""]
+    if m["stopped"] or m["unmapped"]:
+        reason = {
+            "call_cap": "the call cap stopped the run",
+            "spend_cap": "the spend cap stopped the run",
+            "no_price": "a call without a known price stopped the run",
+            "permanent_error": "a provider error stopped the run",
+            "stopped": "the run was interrupted",
+        }.get(m["stopped"], "some mapper calls failed")
+        lines += [f"Partial: {reason}; {m['unmapped']} eval(s) are unmapped and not counted. Rerun to map them.", ""]
     if controls := report.get("controls"):
         mix = controls["source_mix"]
         lines += [

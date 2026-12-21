@@ -203,6 +203,7 @@ def test_an_unusable_reply_keeps_the_other_mappings_and_a_rerun_pays_only_for_it
     result = _run(capsys, str(skill), "--graph", str(graph))
     assert result.returncode == 1  # a mapper failure the run went past: exit 1, the rerun is the fix
     assert "could not be mapped" in result.stderr and "'css'" in result.stderr
+    assert "Partial:" in result.stdout and "1 eval(s)" in result.stdout
     kept = json.loads((tmp_path / "coverage-map.json").read_text())["entries"]
     assert {e["id"] for e in kept} == {"save", "big-file", "plot"}  # the paid rows survive the refusal
 
