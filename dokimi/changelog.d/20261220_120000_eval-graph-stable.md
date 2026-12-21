@@ -1,6 +1,6 @@
 ### Changed
 
-- **`dokimi eval graph` uses `amazon-bedrock/us.anthropic.claude-sonnet-5-5` by default for `--extract-model`**, the same model `eval coverage` maps with, instead of the judge default (#331).
+- **`dokimi eval graph` uses `amazon-bedrock/us.anthropic.claude-sonnet-5-5` by default for `--extract-model`**, the same model `eval coverage` maps with, instead of the judge default. Pass `--extract-model openai/gpt-6.2-sol` to use the previous default. Check `provenance.model` before comparing graphs built with different authors (#331).
 
 ### Fixed
 
