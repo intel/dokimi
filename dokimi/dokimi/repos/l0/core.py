@@ -327,6 +327,7 @@ class Scan:
 
     def _unplaced(self, target: str, paths: list[str], is_dir: bool, why: str) -> tuple[str, str]:
         """``unresolved`` for a path the tree lacks; :meth:`add` names the declared dependency its first part is, if no ``.gitignore`` rule does (:func:`.dependencies.noted`)."""
+        # mutation-ok[take-branch]: generated.outputs keys by_name by Output.name, a basename (generated._output), so a target with a / is never in it
         return noted(self, target, paths, why, self._missing(paths, is_dir, why, "unresolved", bare=target if "/" not in target else ""))
 
     def _named(self, name: str, is_dir: bool) -> list[str]:
