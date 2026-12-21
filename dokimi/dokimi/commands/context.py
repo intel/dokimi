@@ -111,7 +111,7 @@ def _print_trace_details(args: argparse.Namespace) -> None:
         cli_output.emit_leaf("trace inspect", rows, status=status, reason=reason)
     else:
         _print_text(rows, args)
-    if failed:
+    if failed or (args.legacy_trace and skipped):
         sys.exit(EXIT_FAILURE)
 
 

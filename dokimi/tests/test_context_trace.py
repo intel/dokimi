@@ -235,6 +235,18 @@ def test_context_trace_keeps_the_existing_detail_modes(monkeypatch, capsys, tmp_
     assert got.out == "" and "missing.jsonl" in got.err
 
 
+@pytest.mark.parametrize("flags", [(), ("--json",), ("--calls", "--json")])
+def test_context_trace_details_exit_one_after_skipping_lines(monkeypatch, capsys, tmp_path, flags):
+    path = tmp_path / "trace.jsonl"
+    path.write_text("{broken\n" + RUN, encoding="utf-8")
+    got = _main_cli(monkeypatch, capsys, "context", "trace", str(path), *flags, exit_code=1)
+    assert "line 1: not JSON" in got.err
+    if "--json" in flags:
+        assert json.loads(got.out)[0]["trace"] == str(path)
+    else:
+        assert str(path) in got.out
+
+
 @pytest.mark.outcome("cjm-context-trace")
 def test_counts_one_call_per_message_id_and_sums_the_three_input_parts():
     trace = parse_trace(RUN)

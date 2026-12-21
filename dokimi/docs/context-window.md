@@ -152,8 +152,8 @@ A trace that reads with skipped lines (each named on stderr) is also `partial`, 
 
 `dokimi context trace FILE --calls --json` prints the detailed list directly
 as a JSON array. Add `--window N` to include `peak_fill`. Both detailed forms
-of `context trace` with `--json` omit unreadable files, report them on stderr
-and exit 1.
+of `context trace` omit unreadable files. The command prints available details,
+reports unreadable files or skipped lines on stderr, and exits 1 in either case.
 
 ## Comparing context layers
 
