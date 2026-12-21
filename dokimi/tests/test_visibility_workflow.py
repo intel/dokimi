@@ -57,6 +57,15 @@ def development(tmp_path):
     return args, requests, output
 
 
+@pytest.mark.parametrize('field', ['product', 'alias'])
+def test_generate_refuses_invalid_aliases_before_starting_model(development, monkeypatch, field):
+    args, _, _ = development
+    setattr(args, field, '!!!' if field == 'product' else ['!!!'])
+    monkeypatch.setattr(command, 'get_llm', lambda *_: pytest.fail('model must not be started'))
+    with pytest.raises(InputError, match='containing letters or digits'):
+        args.func(args)
+
+
 @pytest.mark.parametrize('supported', [True, False])
 def test_generate_from_requests(development, monkeypatch, capsys, supported):
     args, requests, output = development

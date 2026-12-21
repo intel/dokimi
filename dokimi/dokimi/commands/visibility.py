@@ -208,6 +208,7 @@ def generate(args: argparse.Namespace) -> None:
         if any(not alias.strip() for alias in args.alias):
             raise ValueError('Product aliases must be nonempty')
         aliases = [args.product, *args.alias]
+        visibility.validate_aliases(aliases)
         families, family_digest = _generation_families(args)
         quotas = visibility.family_quotas(families, args.count)
         intake = _user_requests(args)

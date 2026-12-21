@@ -245,6 +245,12 @@ def normalized_question(value: str) -> str:
     return re.sub(r'[^\w]+|_', '', value.casefold())
 
 
+def validate_aliases(aliases: list[str]) -> None:
+    for alias in aliases:
+        if not any(char.isalnum() for char in alias):
+            raise ValueError('Provide product names and aliases containing letters or digits')
+
+
 def _alias_pattern(aliases: list[str]) -> re.Pattern[str]:
     alternatives = []
     for alias in aliases:
