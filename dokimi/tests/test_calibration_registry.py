@@ -212,6 +212,16 @@ def test_an_interval_open_at_both_ends_leaves_its_dataset_out() -> None:
     assert m.draw_interaction_pass_fail({"n": 8, "base": 0.9, "effect": 1.0}, 1) is None
 
 
+def test_the_truth_of_a_2x2_pass_fail_cell_follows_its_effect(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#2046: the contrast is E[p(z+2e) - 2p(z+e) + p(z)] at any effect, -0.0384 at 1 and a base of 0.9, 0 at none."""
+    assert m.logit_interaction(0.9, 1.0) == pytest.approx(-0.0384, abs=5e-5)
+    assert m.logit_interaction(0.9, 0.0) == pytest.approx(0.0, abs=1e-12)
+    truths: list[float] = []
+    monkeypatch.setattr(m, "covers", lambda lo, hi, truth: truths.append(truth))
+    m.draw_interaction_pass_fail({"n": 8, "base": 0.9, "effect": 0.5}, 0)
+    assert truths == [pytest.approx(m.logit_interaction(0.9, 0.5))] and truths[0] < -0.005
+
+
 # ── the test's own messages ─────────────────────────────────────────────────────────────────────────────────────────
 
 ENTRY = reg.Entry("t.entry", "f.py f", "cmd: field", "a model", "coverage", lambda p, s: True, (reg.Cell("8 pairs", {}),))

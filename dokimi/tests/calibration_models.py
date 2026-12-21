@@ -61,9 +61,10 @@ def logit_delta(base: float, effect: float, sd: float = 1.5) -> float:
     return logit_mean(lambda z: expit(z + effect) - expit(z), base, sd)
 
 
-def logit_interaction(base: float, sd: float = 1.5) -> float:
-    """The population 2x2 contrast when A and B add 1 on the logit and A+B adds 2: ``E[p(z+2) - 2p(z+1) + p(z)]``."""
-    return logit_mean(lambda z: expit(z + 2) - 2 * expit(z + 1) + expit(z), base, sd)
+def logit_interaction(base: float, effect: float, sd: float = 1.5) -> float:
+    """The population 2x2 contrast when A and B add ``effect`` on the logit and A+B twice it:
+    ``E[p(z+2e) - 2p(z+e) + p(z)]``, 0 with no effect."""
+    return logit_mean(lambda z: expit(z + 2 * effect) - 2 * expit(z + effect) + expit(z), base, sd)
 
 
 # ── scores of a judged question: the pilot's pairs ──────────────────────────────────────────────────────────────────
@@ -166,7 +167,7 @@ def draw_interaction_pass_fail(p: Params, seed: int) -> Optional[bool]:
         z = lb + rng.gauss(0, 1.5)
         for arm, shift in zip(INTERACTION_ARMS, (0.0, e, e, 2 * e), strict=True):
             arms[arm].append(float(rng.random() < expit(z + shift)))
-    truth = logit_interaction(p["base"]) if e == 1.0 else 0.0
+    truth = logit_interaction(p["base"], e)
     ex = _interaction(arms, seed)["exact"]
     return covers(ex["ci_lo"], ex["ci_hi"], truth)
 
