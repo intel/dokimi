@@ -113,7 +113,7 @@ def read_map(path: Path) -> dict[tuple[str, str], dict]:
 @dataclass
 class Built:
     entries: list[dict]  # the mappings that hold for this run's rows: what the report reads
-    kept: list[dict]     # a person's correction this run could not refresh: kept on disk, never counted as covered
+    kept: list[dict]     # existing mappings outside this report: kept on disk, never counted as covered
     pending: list[dict]  # the paid draws of rows no run has finished, for the rerun
     mapper: dict
     failed: list[dict]   # rows the mapper failed on: not in current, not in the report; a rerun maps them
@@ -210,7 +210,7 @@ class _Run:
 def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict], *, client: Any,
           model: str, draws: int, corrections: dict[tuple[str, str], list[str]],
           pending: dict[tuple[str, str], dict] | None = None) -> Built:
-    """Entries for every row: a correction, a fresh earlier entry, or a new mapping. Rows gone from the input drop out.
+    """Entries for this run, plus paid mappings and draws for rows outside this run.
 
     A spend cap (or a stop) ends the run early: the mappings paid for so far are kept, the rows it did not reach
     have no entry (``mapper["unmapped"]``) and ``mapper["stopped"]`` names the reason. Draws paid for on a row
@@ -219,7 +219,11 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict
     """
     gd = graph_digest(graph)
     order = {n["id"]: i for i, n in enumerate(graph["nodes"])}
-    run = _Run(gd, order, model, draws)
+    keys = {(row.source, row.id) for row in rows}
+    pending = pending or {}
+    run = _Run(gd, order, model, draws,
+               kept=[entry for key, entry in previous.items() if key not in keys],
+               pending=[entry for key, entry in pending.items() if key not in keys])
     for row in rows:
         key = (row.source, row.id)
         prev = previous.get(key)
@@ -231,9 +235,8 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict
         else:
             if prev is not None and prev.get("confirmed_by") == "user":
                 run.stale += 1  # the eval or the graph moved under a person's correction: counted as stale, even when a cap parks the row
-            run.map_row(client, graph, row, prev, (pending or {}).get(key))
+            run.map_row(client, graph, row, prev, pending.get(key))
     current = run.current
-    removed = len(set(previous) - {(r.source, r.id) for r in rows})
     mapped_keys = {(e["source"], e["id"]) for e in current}
     unmapped = sum((r.source, r.id) not in mapped_keys for r in rows)
     model_entries = [e for e in current if e["confirmed_by"] == "model" and e["agreement"] is not None]
@@ -241,7 +244,7 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict
     mapper = {"model": model, "prompt_version": PROMPT_VERSION, "draws": draws,
               "mapped": run.mapped, "reused": run.reused,
               "user_confirmed": sum(e["confirmed_by"] == "user" for e in current),
-              "stale_confirmations": run.stale, "removed_entries": removed, "unknown_nodes": run.unknown,
+              "stale_confirmations": run.stale, "removed_entries": 0, "unknown_nodes": run.unknown,
               "mean_agreement": (round(sum(e["agreement"] for e in model_entries) / len(model_entries), 4)
                                  if model_entries else None),
               "split_evals": split,

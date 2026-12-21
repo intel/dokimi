@@ -1,0 +1,55 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""The coverage map survives partial runs and visits to other suites."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from dokimi.cli import main
+from dokimi.eval_coverage_map import default_map_path, read_map, read_pending
+from dokimi.llm import FakeAdapter, use_adapter
+
+_REPLY = '{"nodes": ["n1"]}'
+
+
+@pytest.fixture
+def graph(tmp_path):
+    path = tmp_path / "graph.json"
+    path.write_text(json.dumps({"artifact_name": "g", "nodes": [{"id": "n1", "text": "a", "path_class": "core"}]}))
+    return path
+
+
+def _suite(path: Path, *ids: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"evals": [{"id": name, "prompt": name} for name in ids]}))
+    return path
+
+
+def _run(monkeypatch, graph, suite, *options):
+    monkeypatch.setattr("sys.argv", ["dokimi", "eval", "coverage", str(suite), "--graph", str(graph), *options])
+    try:
+        main()
+    except SystemExit as exc:
+        return exc.code
+    return 0
+
+
+def test_mapping_another_suite_keeps_prior_corrections_and_paid_draws(tmp_path, graph, monkeypatch, capsys):
+    first = _suite(tmp_path / "first" / "evals.json", "save", "large file")
+    second = _suite(tmp_path / "second" / "evals.json", "plot", "css")
+    with use_adapter(FakeAdapter(respond=lambda request: _REPLY)) as mapper:
+        options = ("--draws", "3")
+        assert _run(monkeypatch, graph, first, *options, "--set", "save=", "--max-calls", "2") == 3
+        assert _run(monkeypatch, graph, second, *options) == 0
+        capsys.readouterr()
+        before = len(mapper.requests)
+
+        assert _run(monkeypatch, graph, first, *options) == 0
+
+    assert len(mapper.requests) == before + 1 and "large file" in mapper.prompts[-1]
+    assert "| css |" not in capsys.readouterr().out
+    entries = read_map(default_map_path(graph))
+    assert len(entries) == 4 and entries[("evals.json", "save")]["confirmed_by"] == "user"
