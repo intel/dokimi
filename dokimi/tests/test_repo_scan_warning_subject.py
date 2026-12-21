@@ -52,6 +52,7 @@ def test_a_scan_with_no_guidance_file_reports_its_warnings_in_summary_and_annota
 
 def test_a_settings_error_is_at_scan_toml_and_not_under_the_guidance_file(tmp_path, capsys):
     doc = _scan(capsys, tmp_path / "tree", {"AGENTS.md": "# Notes\n\n- See `README.md`.\n",
+                                            "README.md": "# repro\n\n- `AGENTS.md`\n",  # a doc with a claim, so the note names it (#1753)
                                             ".dokimi/scan.toml": 'gitignore = "ignore"\n'})
     by_subject = {s["subject"]: s["findings"] for s in doc["subjects"]}
     assert [f["code"] for f in by_subject["AGENTS.md"]] == []

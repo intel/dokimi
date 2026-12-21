@@ -71,8 +71,12 @@ def code_cell(value: Any) -> str:
     """A value as a Markdown code span for a table cell, backticks included. The fence is one backtick longer than
     the longest backtick run in the value, so a backtick in the value stays inside the span; a value that starts or
     ends with a backtick gets a space inside each fence. A line break is a space; a pipe gets the table escape, and
-    the backslashes of the span stay literal, as in :func:`cell`."""
+    the backslashes of the span stay literal, as in :func:`cell`. An empty value is the empty string: two backticks in
+    a row are not an empty code span, they read as two literal backticks, so an empty cell stands for the empty value.
+    A value of white space only keeps its span (``" "`` is ``` ` ` ```)."""
     text = _LINE_BREAK.sub(" ", str(value))
+    if not text:
+        return ""
     fence = "`" * (max((len(run) for run in re.findall(r"`+", text)), default=0) + 1)
     pad = " " if text.startswith("`") or text.endswith("`") else ""
     return f"{fence}{pad}{text.replace('|', chr(92) + '|')}{pad}{fence}"
