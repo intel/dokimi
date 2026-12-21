@@ -94,6 +94,10 @@ class InputError(ValueError):
     error_code = "input"  # the cli_output.v1 error code of its --json document (cli_output.ERROR_CODES)
 
 
+JSON_TYPES = {list: "an array", dict: "an object", bool: "a boolean", int: "a number", float: "a number",
+              type(None): "null", str: "a string"}  # a parsed JSON value's type -> how a message names it
+
+
 class CredentialsError(InputError):
     """A harness that is not signed in: still exit 2, but its --json document says ``no_credentials``."""
 

@@ -1156,7 +1156,9 @@ python cli.py content novelty items --probes m1.json m2.json m3.json
 and its non-judge checks run on each answer next to the judge. `content novelty ground --atoms
 atoms.json --tool "perf report"` writes one such check: a veto that fails an answer naming a
 `perf report --flag` the tool's own `--help` does not list. With `--header` and `--shared-lib` and a
-`--prefix` (`cblas_`), it vetoes a C API name no header declares and no library exports. The judge's verdict is kept on
+`--prefix` (`cblas_`), it vetoes a C API name no header declares and no library exports. An `--atoms` file stamped
+`novelty_atoms.v1` that lacks a key of that schema is refused (exit 2, naming `--atoms`, the file and the key); an
+atoms file `content novelty atoms` wrote carries no stamp and is read as an atoms file. The judge's verdict is kept on
 each checked run and the record's `checks` block counts how often the judge passed an answer
 a veto failed. Design and evidence: [grading-tiers.md](grading-tiers.md).
 
@@ -1301,6 +1303,10 @@ A baseline or retest given as a directory is searched for files named `novelty.j
 under another name (for example `analyze --out foo.json`) is not read there, and the item
 shows up as unmatched. A file passed directly is read whatever its name. A directory under it that cannot be listed is an input error (exit 2), not a smaller set of runs. A run with no probed atom
 (`atoms.n_probed` 0) is left out as unscored.
+
+A run stamped `novelty.v1` that lacks a key its schema requires (`model`, `judge_model`, `atoms`, ...) is refused, in the
+baseline or in the retest, with exit 2 naming `--baseline` or `--retest`, the file and the key, before any pairing. A run with
+no stamp is read as before, and the warnings above for another model or judge compare whatever the two runs record.
 
 Below ten items the floor is a rough guide: `retest.md` and the stdout say so. With two items the
 spread has one degree of freedom.
