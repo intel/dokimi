@@ -182,7 +182,7 @@ CI additionally holds a PR to:
   job: the whole suite on `main` (a manual run too, whichever branch it is started on) under `-n auto` in four legs, each with its own
   `--randomly-seed` (`GITHUB_RUN_NUMBER * 10 + leg`). The `Pick the seed` step prints the seed
   and the job summary shows it; replay a failing leg with `pytest -n auto --randomly-seed=<seed>`.
-- **Not a PR check. Weekly calibration cells run weekly.** The weekly and manual run of `ci.yml` also runs the `Run weekly calibration cells` step on the Python 3.14 leg of `Tests`: `pytest -n auto -m weekly tests/test_calibration_registry.py`, the four cells of the calibration registry (#2046) too slow for a PR, which skip themselves without `-m weekly`.
+- **Not a PR check. Weekly calibration cells run weekly.** The weekly and manual run of `ci.yml` also runs the `Run weekly calibration cells` step on the Python 3.14 leg of `Tests`: `pytest -n auto -m weekly tests/test_calibration_registry.py`, the cells of the calibration registry (#2046) too slow for a PR, which skip themselves without `-m weekly`.
 - **User outcomes hold.** `pytest --outcomes` checks each promise in
   `tests/outcomes/*.json` (what a doc tells the user, the code that keeps it,
   and evidence ids) against the tests that ran. A test claims an id with

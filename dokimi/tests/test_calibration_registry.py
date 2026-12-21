@@ -71,7 +71,8 @@ def test_a_cell_holds_its_claim_or_has_its_baseline_row(entry: reg.Entry, cell: 
 @pytest.mark.parametrize(("entry", "cell"), WEEKLY, ids=[_id(c) for c in WEEKLY])
 def test_a_weekly_cell_holds_its_claim_or_has_its_baseline_row(entry: reg.Entry, cell: reg.Cell,
                                                                request: pytest.FixtureRequest) -> None:
-    """#2046: the cells too slow for a PR (the sign-flip test at 30 pairs, 16 questions of Holm or a 2x2), under ``-m weekly``."""
+    """#2046: the cells too slow for a PR (the sign-flip test at 30 pairs, 16 questions of Holm or a 2x2, the family
+    corrections of the 2x2 cells and of McNemar's harnesses), under ``-m weekly``."""
     if "weekly" not in (request.config.getoption("markexpr") or ""):
         pytest.skip("a weekly cell: `pytest -m weekly tests/test_calibration_registry.py` runs it")
     value, read = reg.share(entry, cell)
