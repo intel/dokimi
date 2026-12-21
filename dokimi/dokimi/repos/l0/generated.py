@@ -9,9 +9,7 @@ Read: Meson ``custom_target(output: ...)`` and ``configure_file(output: ...)`` (
 is left out: its file name depends on the platform; #2113), the output of a Meson ``generator(prog, output: '@BASENAME@')``
 for each literal argument of its ``.process('src/x.c.src')`` (``@BASENAME@`` and ``@PLAINNAME@`` are expanded; a variable or a
 list built elsewhere is skipped; a call belongs to the generator assigned last before it; ``preserve_path_from:
-meson.current_source_dir()`` keeps the source's directory and any other root skips the call; #1734), the file Meson's Cython step writes
-for each literal ``.pyx`` source of a Meson ``extension_module`` (also ``py.extension_module``): ``<name>.p/x.pyx.c``, or ``.pyx.cpp``
-instead with a literal ``override_options: ['cython_language=cpp']`` (#1735), and the ``out`` and ``outs`` names of a Bazel
+meson.current_source_dir()`` keeps the source's directory and any other root skips the call; #1734), and the ``out`` and ``outs`` names of a Bazel
 BUILD file (``adapters._build_names``; a target ``name`` is no output, nor is an ``out`` in a ``dict(...)``), and the files the root
 ``pyproject.toml`` declares as generated (#2105): each ``path`` of ``[[tool.scikit-build.generate]]``, ``version_file`` and
 ``write_to`` of ``[tool.setuptools_scm]``, ``version-file`` of ``[tool.hatch.build.hooks.vcs]``, relative to the repository
@@ -40,7 +38,7 @@ from .gitignore import IGNORES_IT
 
 GENERATES_IT = " generates it when the project is built"  # ends the reason of a path a build rule declares as an output (the build directory, or the source tree for a version file)
 _MESON_TOKEN = re.compile(r"'''[\s\S]*?'''|'(?:\\.|[^'\\\n])*'|#[^\n]*|\\\r?\n|[A-Za-z_]\w*|\S")
-_MESON_CALLS = frozenset({"custom_target", "configure_file", "executable", "extension_module", "generator"})
+_MESON_CALLS = frozenset({"custom_target", "configure_file", "executable", "generator"})
 _IDENT = re.compile(r"[A-Za-z_]\w*")
 _GENERATED_NAME = re.compile(r"@(BASENAME|PLAINNAME)@")
 _CMAKE_TOKEN = re.compile(r'#\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*|\[(=*)\[[\s\S]*?\]\2\]|"(?:\\[\s\S]|[^"\\])*"|[()]|(?:\\[\s\S]|[^\s()"#\\])+')  # an unquoted argument: `\(`, `\)`, `\"` and `\#` are escaped characters, not syntax
@@ -227,34 +225,17 @@ def _meson_generator(file: str, var: str, args: list[Token], sources: list[tuple
     return out
 
 
-def _meson_extension(file: str, args: list[Token]) -> list[Output | None]:
-    """``extension_module('name', 'src/x.pyx', ...)``: Meson's ninja backend writes ``name.p/x.pyx.c`` (``name.p/x.pyx.cpp`` instead when ``override_options`` holds ``'cython_language=cpp'``) (#1735).
-
-    With several literal ``.pyx`` sources the file name carries each source's path as written (``name.p/src/x.pyx.c``).
-    Only a literal ``.pyx`` string among the sources counts; a computed source is skipped.
-    """
-    pieces = _pieces(args)
-    name = str(_str(pieces[0][0])) if pieces and len(pieces[0]) == 1 and _str(pieces[0][0]) else ""
-    cpp = any(len(p) > 2 and p[0][0] == "override_options" and p[1][0] == ":" and any(_str(t) == "cython_language=cpp" for t in _strings(p[2:]))
-              for p in pieces)
-    sources = [t for piece in pieces[1:] for t in _strings(piece) if str(_str(t)).endswith(".pyx")] if name else []  # the private directory is named after the target
-    return [_output(file, f"{name}.p/{str(_str(tok)) if len(sources) > 1 else posixpath.basename(str(_str(tok)))}.{'cpp' if cpp else 'c'}",
-                    tok[1], "extension_module", name) for tok in sources]
-
-
 def _meson(file: str, text: str) -> list[Output]:
     joined: set[int] = set()
     toks = _tokens(_MESON_TOKEN, text, joined)
     processed = _processed(toks, joined)
     found: list[Output | None] = []
     for i, (tok, _) in enumerate(toks):
-        if tok not in _MESON_CALLS or i + 1 >= len(toks) or toks[i + 1][0] != "(" or (i and toks[i - 1][0] == "." and tok != "extension_module"):
+        if tok not in _MESON_CALLS or i + 1 >= len(toks) or toks[i + 1][0] != "(" or (i and toks[i - 1][0] == "."):
             continue
         args = _span(toks, i + 1)
         if tok == "executable":
             found += _meson_executable(file, args)
-        elif tok == "extension_module":
-            found += _meson_extension(file, args)
         elif tok == "generator":
             var = toks[i - 2][0] if i >= 2 and toks[i - 1][0] == "=" and _IDENT.fullmatch(toks[i - 2][0]) else ""
             found += _meson_generator(file, var, args, processed.get(i - 2, []))
@@ -397,13 +378,13 @@ def _renamed(commands: list[tuple[str, list[Token]]]) -> set[str]:
     return renamed
 
 
-def _sets_runtime_directory(text: str) -> bool:
-    """Whether ``text`` gives ``CMAKE_RUNTIME_OUTPUT_DIRECTORY`` or its ``_<CONFIG>`` form a non-empty value, which every later target takes as its output directory.
+def _sets_executable_location(text: str) -> bool:
+    """Whether ``text`` gives ``CMAKE_RUNTIME_OUTPUT_DIRECTORY``, ``CMAKE_EXECUTABLE_SUFFIX`` or the ``_<CONFIG>`` or ``_<LANG>`` form of either a non-empty value, which every later target takes as its output directory or file suffix.
 
     ``set(CMAKE_RUNTIME_OUTPUT_DIRECTORY)`` unsets it, an empty value leaves the default, and another variable whose name begins with it is not it.
     """
-    return "CMAKE_RUNTIME_OUTPUT_DIRECTORY" in text and any(
-        name == "set" and len(args) > 1 and re.fullmatch(r"CMAKE_RUNTIME_OUTPUT_DIRECTORY(_[A-Z0-9_]+)?", args[0][0]) is not None and args[1][0] != ""
+    return ("CMAKE_RUNTIME_OUTPUT_DIRECTORY" in text or "CMAKE_EXECUTABLE_SUFFIX" in text) and any(
+        name == "set" and len(args) > 1 and re.fullmatch(r"CMAKE_(RUNTIME_OUTPUT_DIRECTORY|EXECUTABLE_SUFFIX)(_[A-Z0-9_]+)?", args[0][0]) is not None and args[1][0] != ""
         for name, args in _cmake_commands(text))
 
 
@@ -419,8 +400,8 @@ def _cmake_executable(file: str, args: list[Token], root: str | None) -> list[Ou
     return [_cmake_output(file, n, line, "add_executable", root, name) for n in (name, f"{name}.exe")]
 
 
-def _cmake(file: str, text: str, root: str | None, runtime_directory: bool = False) -> list[Output]:
-    """The outputs of a CMake file; ``runtime_directory`` (a ``set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ...)`` in the tree) leaves its executables out."""
+def _cmake(file: str, text: str, root: str | None, relocated: bool = False) -> list[Output]:
+    """The outputs of a CMake file; ``relocated`` (a ``set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ...)`` or ``set(CMAKE_EXECUTABLE_SUFFIX ...)`` in the tree) leaves its executables out."""
     found: list[Output | None] = []
     commands = _cmake_commands(text)
     renamed = _renamed(commands)
@@ -432,7 +413,7 @@ def _cmake(file: str, text: str, root: str | None, runtime_directory: bool = Fal
         elif name == "configure_file" and len(args) >= 2:
             dest = args[1][0] + (posixpath.basename(args[0][0]) if args[1][0].endswith("/") else "")  # a directory: the input's name
             found.append(_cmake_output(file, dest, args[1][1], name, root))
-        elif name == "add_executable" and not runtime_directory and not (args and args[0][0] in renamed):
+        elif name == "add_executable" and not relocated and not (args and args[0][0] in renamed):
             found += _cmake_executable(file, args, root)
     return [o for o in found if o]
 
@@ -517,11 +498,11 @@ def outputs(scan: Any, build_names: BuildNames) -> tuple[dict[str, Output], dict
         by_name: dict[str, Output] = {}
         by_path: dict[str, Output] = {}
         found: list[Output] = []
-        runtime_directory = any(_sets_runtime_directory(scan.text(f)) for f in build if posixpath.basename(f) not in ("meson.build", "BUILD", "BUILD.bazel"))
+        relocated = any(_sets_executable_location(scan.text(f)) for f in build if posixpath.basename(f) not in ("meson.build", "BUILD", "BUILD.bazel"))
         for f in build:
             base = posixpath.basename(f)
             found += _meson(f, scan.text(f)) if base == "meson.build" else _bazel(scan, f, build_names) if base in ("BUILD", "BUILD.bazel") \
-                else _cmake(f, scan.text(f), _source_root(scan.file_set, f), runtime_directory)
+                else _cmake(f, scan.text(f), _source_root(scan.file_set, f), relocated)
         for o in found + _pyproject(scan.text("pyproject.toml")):
             by_name.setdefault(o.name, o)
             by_path.setdefault(o.path, o)  # an output with no known path is under "", which no claim has

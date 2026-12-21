@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
 
-"""#2105, #2113, #1734, #1735, #1733: the outputs a build declares, read beyond Meson ``custom_target`` and CMake commands.
+"""#2105, #2113, #1734, #1733: the outputs a build declares, read beyond Meson ``custom_target`` and CMake commands.
 
 Each test cites the ``.gitignore`` paragraph of the path claims in ``docs/repo-evaluation-contract.md``, which lists what
 the scan reads, and the ``generated`` entry of ``scan.toml``, which settles a claim a rule declares.
@@ -323,64 +323,24 @@ def test_a_directory_claim_is_not_settled_by_a_template(tmp_path, capsys):
     assert _status(tmp_path, capsys, {**TEMPLATE, "include/cfg.in": ""}, "include/cfg/")[1] == "ok"
 
 
-EXTENSION ="py = import('python').find_installation()\npy.extension_module('_impl', 'src/_impl.pyx', install: true)\n"
+EXTENSION = "py = import('python').find_installation()\npy.extension_module('_impl', 'src/_impl.pyx', install: true)\n"
 
 
-def test_the_c_file_cython_writes_for_a_literal_pyx_source_is_declared(tmp_path, capsys):
-    # contract: ".gitignore paragraph": the `.c` file Cython writes for a literal `.pyx` source of `extension_module`
+def test_a_meson_extension_module_declares_no_cython_output(tmp_path, capsys):
+    # contract: ".gitignore paragraph": Meson writes the C file of a `.pyx` source in a directory named after the extension's file name (its ABI tag and platform), which no scan knows
     files = {"meson.build": EXTENSION, "src/_impl.pyx": ""}
-    rule = "meson.build:2 (`extension_module` `_impl`)"
-    path = "_impl.p/_impl.pyx.c"
-    assert _status(tmp_path, capsys, files, path)[1:] == ("unresolved", f"tried {path}; {rule} generates it when the project is built")
-    assert _status(tmp_path / "b", capsys, files, path, 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
-    assert _status(tmp_path / "c", capsys, files, "src/_impl.c")[1] == "fail"
-    assert _status(tmp_path / "d", capsys, files, "_impl.c")[1:] == ("unresolved", "tried _impl.c")  # Meson writes no `_impl.c`: no rule
+    assert generated._meson("meson.build", EXTENSION) == []
+    assert generated._meson("meson.build", "extension_module('m', 'a/m.pyx')\n") == []
+    for n, path in enumerate(("_impl.p/_impl.pyx.c", "_impl.c")):
+        assert _status(tmp_path / str(n), capsys, files, path)[1:] == ("unresolved", f"tried {path}")
 
 
-def test_a_cython_extension_declares_the_file_meson_writes_in_its_private_directory():
-    def paths(meson: str) -> list[str]:
-        return [o.path for o in generated._meson("sub/meson.build", meson)]
-
-    assert paths("extension_module('m', 'a/m.pyx')\n") == ["sub/m.p/m.pyx.c"]
-    assert paths("py.extension_module('m', ['a/m.pyx', 'b.pyx'], override_options: ['cython_language=cpp', 'x=y'])\n") == [
-        "sub/m.p/a/m.pyx.cpp", "sub/m.p/b.pyx.cpp"]
-    assert paths("extension_module('m', 'm.pyx', override_options: ['cython_language=c'])\n") == ["sub/m.p/m.pyx.c"]
-    assert paths("extension_module('m', 'm.pyx', override_options: opts)\n") == ["sub/m.p/m.pyx.c"]
-    assert paths("extension_module('m', 'm.pyx', cython_args: ['cython_language=cpp'])\n") == ["sub/m.p/m.pyx.c"]
-    assert paths("extension_module('m', 'm.pyx', override_options + ['cython_language=cpp'])\n") == ["sub/m.p/m.pyx.c"]
-    assert [o.name for o in generated._meson("meson.build", "extension_module('m', 'a/m.pyx')\n")] == ["m.pyx.c"]
-
-
-def test_a_cython_extension_with_a_computed_name_declares_nothing():
-    assert generated._meson("meson.build", "extension_module(name, 'm.pyx')\n") == []
-
-
-@pytest.mark.parametrize("meson", [
-    "py.extension_module('m', srcs)\n",
-    "py.extension_module('m', files('m.pyx'))\n",
-    "py.extension_module('m', 'm' + '.pyx')\n",
-    "py.extension_module('m', 'm.c', 'm.cpp')\n",
-    "py.extension_module('m', sources: ['m.pyx'])\n",
-    "py.extension_module('m', cython_args: ['m.pyx'])\n",
-    "# py.extension_module('m', 'm.pyx')\n",
-    "py.extension_module(\n",
-    "py.extension_module()\n",
-    "extension_module\n",
-    "",
-])
-def test_a_cython_extension_without_a_literal_pyx_source_declares_nothing(meson):
-    assert generated._meson("meson.build", meson) == []
-
-
-def test_an_extension_module_call_that_never_closes_is_read_to_the_end_of_the_file():
-    assert [o.name for o in generated._meson("meson.build", "py.extension_module('m', 'm.pyx'\n")] == ["m.pyx.c"]
-
-
-def test_only_extension_module_is_read_after_a_dot():
+def test_only_the_meson_functions_are_read_after_no_dot():
     # contract: a call on an object (`x.configure_file(...)`, `x.custom_target(...)`, `x.executable(...)`) is not the function
     meson = ("x.configure_file(output: 'a.h')\nx.custom_target('t', output: 'b.h')\nx.executable('e', 'e.c')\n"
-             "x.generator(p, output: 'c.h')\nx.extension_module('m', 'm.pyx')\n")
-    assert [o.name for o in generated._meson("meson.build", meson)] == ["m.pyx.c"]
+             "x.generator(p, output: 'c.h')\nconfigure_file(output: 'd.h')\n")
+    assert [o.name for o in generated._meson("meson.build", meson)] == ["d.h"]
+
 
 
 @pytest.mark.parametrize("meson", [
@@ -468,6 +428,8 @@ def test_a_cmake_executable_with_another_file_name_declares_nothing(tmp_path, ca
 @pytest.mark.parametrize("setting", [
     'set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")\n',
     "set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG bin/debug)\n",
+    'set(CMAKE_EXECUTABLE_SUFFIX ".elf")\n',
+    "set(CMAKE_EXECUTABLE_SUFFIX_C .elf)\n",
 ])
 def test_a_cmake_executable_is_not_declared_when_the_tree_sets_the_runtime_output_directory(tmp_path, capsys, setting):
     # contract: ".gitignore paragraph": the executable of `add_executable(<name> ...)` is `<name>` and `<name>.exe`, unless the build directory is set
@@ -490,6 +452,9 @@ def test_a_cmake_executable_is_declared_when_only_a_comment_or_another_variable_
     "set(CMAKE_RUNTIME_OUTPUT_DIRECTORY)\n",
     "set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG)\n",
     'set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "")\n',
+    "set(CMAKE_EXECUTABLE_SUFFIXES .elf)\n",
+    "set(CMAKE_EXECUTABLE_SUFFIX)\n",
+    'set(CMAKE_EXECUTABLE_SUFFIX "")\n',
 ])
 def test_a_cmake_executable_is_declared_when_the_runtime_directory_is_unset_or_another_variable(tmp_path, capsys, setting):
     # contract: ".gitignore paragraph": the executable of `add_executable(<name> ...)` is `<name>` and `<name>.exe`, unless the build directory is set
