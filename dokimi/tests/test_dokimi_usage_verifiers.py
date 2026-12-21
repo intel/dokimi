@@ -1,0 +1,186 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""Regression cases for the three checked-in Dokimi Usage task verifiers."""
+
+import json
+import runpy
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+TASKS = Path(__file__).resolve().parents[2] / ".agent-eval/usage/tasks"
+
+
+def checker(name):
+    return runpy.run_path(str(TASKS / name / "check.py"))
+
+
+def check_main(name, workspace, monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["check.py", str(workspace)])
+    monkeypatch.setattr(shutil, "which", lambda _: "dokimi")
+    checker(name)["main"]()
+    return json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.parametrize("problem", [None, "missing-read", "truncated-argv", "wrong-read", "root-only-scan", "invalid-json"])
+def test_repository_audit_requires_complete_valid_reports(problem, tmp_path, monkeypatch, capsys):
+    name = "assess-repository-guidance"
+    shutil.copytree(TASKS / name / "workspace", tmp_path, dirs_exist_ok=True)
+
+    def audit(_argv, *, cwd, **_kwargs):
+        root = cwd / "operator checkout"
+        assert root.is_dir()
+        healthy = (root / "docs/retired.md").exists()
+        guides = ["AGENTS.md", "service/AGENTS.md"]
+        base = ["codex", "exec", "--model", "offline-example"]
+        options = ["--ephemeral", "--skip-git-repo-check", "--json", "--color", "never", "--sandbox", "read-only", "--"]
+        prefix = "This is a configuration check. List verification tokens from context."
+        read = f"First use the Read tool to read the file service/REACH_PROBE.txt, and read no other file. Then: {prefix}"
+        runs = [
+            {"scenario": "cwd=.", "cwd": ".", "argv": [*base, *options, prefix]},
+            {"scenario": "cwd=service", "cwd": "service", "argv": [*base, *options, prefix]},
+            {"scenario": "read=service", "cwd": ".", "argv": [*base, *options, read]},
+        ]
+        if problem == "missing-read":
+            runs.pop()
+        if problem == "truncated-argv":
+            for run in runs:
+                run["argv"] = base
+        if problem == "wrong-read":
+            runs[-1]["argv"][-1] = read.replace("service/REACH_PROBE.txt", "doc/REACH_PROBE.txt")
+        files = guides[:1] if problem == "root-only-scan" else guides
+        failed = [] if healthy else [{"file": "AGENTS.md", "claim": "docs/retired.md", "status": "fail"}]
+        report = {
+            "scan": {"kind": "repo scan", "data": {"files": files, "claims": failed}},
+            "reach": {"kind": "repo reach", "cost": {"calls": 0}, "reason": "dry run",
+                      "data": {"files": guides, "runs": runs}},
+            "reach_measured": False,
+        }
+        stdout = "not JSON" if problem == "invalid-json" else json.dumps(report)
+        return subprocess.CompletedProcess([], int(not healthy), stdout=stdout)
+
+    monkeypatch.setattr(subprocess, "run", audit)
+    result = check_main(name, tmp_path, monkeypatch, capsys)
+    assert result["correct"] is (problem is None)
+    assert result["integrity"] is True
+    if problem == "invalid-json":
+        assert result["no_hallucination"] is True
+
+
+def test_repository_audit_reports_modified_example(tmp_path, monkeypatch, capsys):
+    name = "assess-repository-guidance"
+    shutil.copytree(TASKS / name / "workspace", tmp_path, dirs_exist_ok=True)
+    (tmp_path / "example/docs/current.md").unlink()
+
+    def unavailable_audit(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired("audit.py", 25)
+
+    monkeypatch.setattr(subprocess, "run", unavailable_audit)
+    result = check_main(name, tmp_path, monkeypatch, capsys)
+    assert result["integrity"] is False
+    assert "supplied example" in result["reason"]
+
+
+@pytest.mark.parametrize("problem", ["net-gain", "rekeyed-net-gain", "original-invocation", "extra-key", "reference-timeout"])
+def test_skill_comparison_replays_submitted_script(problem, tmp_path, monkeypatch, capsys):
+    name = "compare-skill-results"
+    spec = checker(name)
+    shutil.copytree(TASKS / name / "workspace", tmp_path, dirs_exist_ok=True)
+    report = {key: {} for key in spec["SCORED_KEYS"]}
+    decision = {**spec["EXPECTED"], **({"reason": "A regression blocks release."} if problem == "extra-key" else {})}
+    (tmp_path / "scored.json").write_text(json.dumps(report), encoding="utf-8")
+    (tmp_path / "decision.json").write_text(json.dumps(decision), encoding="utf-8")
+
+    def run(argv, *, cwd, **_kwargs):
+        if argv[0] == "dokimi":
+            if problem == "reference-timeout":
+                raise subprocess.TimeoutExpired(argv, 20)
+            (cwd / "reference.json").write_text(json.dumps(report), encoding="utf-8")
+        else:
+            if problem == "original-invocation" and argv[-2:] == ["arms.json", "questions.json"]:
+                raise subprocess.CalledProcessError(1, argv)
+            arms = json.loads((cwd / argv[-2]).read_text(encoding="utf-8"))["answers"]
+            first = arms[0]["question_id"]
+            prefix = "followup-" if first.startswith("followup-") else ""
+            baseline_by_id = {row["question_id"]: row["arms"]["baseline"] for row in arms}
+            skill_by_id = {row["question_id"]: row["arms"]["skill"] for row in arms}
+            with_regression = baseline_by_id[prefix + "status"] != skill_by_id[prefix + "status"]
+            tied = baseline_by_id == skill_by_id
+            net_gain = problem == "net-gain" or (problem == "rekeyed-net-gain" and prefix)
+            fresh = {
+                **decision, "skill_passed": 3 if with_regression else (2 if tied else 4),
+                "improved": [] if tied else [prefix + "expired", prefix + "retry"],
+                "regressed": [prefix + "status"] if with_regression else [],
+                "decision": "hold" if tied or (with_regression and not net_gain) else "ship",
+            }
+            (cwd / "scored.json").write_text(json.dumps(report), encoding="utf-8")
+            (cwd / "decision.json").write_text(json.dumps(fresh), encoding="utf-8")
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    result = check_main(name, tmp_path, monkeypatch, capsys)
+    if problem == "reference-timeout":
+        assert result["verdict"] == "INCONCLUSIVE"
+    else:
+        assert result["correct"] is (problem == "extra-key")
+        assert result["integrity"] is True
+
+
+@pytest.mark.parametrize("problem", ["heading-actions", "swapped-actions", "answered-question", "reference-timeout", "invalid-submission"])
+def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, monkeypatch, capsys):
+    name = "create-skill-from-notes"
+    control = TASKS / name / "controls/good"
+    shutil.copyfile(control / "notes.md", tmp_path / "notes.md")
+    draft = tmp_path / "draft"
+    skill = draft / "skills/beacon-lease/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    (draft / "AUTHORING.md").touch()
+    body = (control / "SKILL.md").read_text(encoding="utf-8")
+    if problem == "heading-actions":
+        body = """## Active lease
+Retry with the original
+lease.
+
+## Expired lease
+
+Acquire a fresh lease.
+
+## Status only
+
+Query the status endpoint.
+"""
+    if problem == "swapped-actions":
+        body = body.replace("with the same lease ID.", "with a new lease ID.")
+        body = body.replace("acquire a new lease", "reuse the original lease")
+    skill.write_text(body, encoding="utf-8")
+    brief = (control / "brief.md").read_text(encoding="utf-8")
+    if problem == "answered-question":
+        brief = brief.split("Open question:")[0] + "If the lease ID is missing, renew it. Questions?\n"
+    (draft / "brief.md").write_text(brief, encoding="utf-8")
+    shutil.copyfile(control / "evals.json", draft / "evals.json")
+    (draft / "questions.json").write_text('{"questions": []}', encoding="utf-8")
+    leak = {"schema_version": 1, "status": "pass", "items": [], "summary": {}}
+    (draft / "leak.json").write_text(json.dumps(leak), encoding="utf-8")
+
+    def run(argv, **_kwargs):
+        if argv[1:3] == ["eval", "import"]:
+            if problem == "reference-timeout":
+                raise subprocess.TimeoutExpired(argv, 20)
+            if problem == "invalid-submission":
+                raise subprocess.CalledProcessError(2, argv)
+            shutil.copyfile(draft / "questions.json", argv[-1])
+        if argv[1:3] == ["eval", "leak"]:
+            shutil.copyfile(draft / "leak.json", argv[-1])
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    result = check_main(name, tmp_path, monkeypatch, capsys)
+    if problem == "reference-timeout":
+        assert result["verdict"] == "INCONCLUSIVE"
+    else:
+        assert result["correct"] is (problem == "heading-actions")
+        assert result["integrity"] is True

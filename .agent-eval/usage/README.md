@@ -29,9 +29,10 @@ dokimi eval coverage "$suite/tasks" --graph "$suite/need-graph.json" \
     --controls-report results/usage-controls/eval-controls.json --min 0.7 --json
 ```
 
-The positive controls complete the workflows. The negative controls stop at
-the skill scaffold, return the wrong exit status for stale guidance, or
-recommend shipping despite a regression. The six control runs work offline
+The positive controls complete the workflows. The negative controls swap the
+active and expired lease actions, return the wrong exit status for stale
+guidance, or recommend shipping despite a regression when the comparison
+script is replayed. The six control runs work offline
 with the installed CLI. In the repository task, the reach report is a dry-run
 plan. In the comparison task, the saved answers are scored with deterministic
 checks. The checkers grade the submitted outcomes and award zero process
