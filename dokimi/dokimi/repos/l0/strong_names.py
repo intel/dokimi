@@ -24,6 +24,7 @@ _HEAD = re.compile(r"^ *(?:[-*+]|\d{1,9}[.)])[ \t]+\*\*([^*]+)\*\*")
 
 def head(line: str, root_files: Container[str]) -> str | None:
     """The bold name at the head of the list item that opens on ``line``, when it has the shape of a path or is one of ``root_files``."""
+    # mutation-ok[bump-int]: a tab only has to become spaces, as ` *` takes any number of them; the width is read nowhere else
     m = _HEAD.match(line.expandtabs(4))
     return m[1] if m and (braces.pathlike(m[1]) or m[1] in root_files) else None
 
@@ -32,5 +33,6 @@ def path_claim(scan: Scan, file: str, line: int, span: str, ctx: str, under: str
     """The ``path`` claim of a span that has the shape of a path (a code span or a bold name), with its ``match``."""
     r = scan.resolve_path(file, span, prose=True, under=under, near=near)
     if r:
+        # mutation-ok[drop-clause]: config_fail returns r itself when it makes no fail, so `or r` only types the result as not None
         r = config_fail(span, r, scan.exists) or r
         scan.add(file, line, "path", span, r[0], r[1], ctx, match=scan.matched if r[0].startswith("ok") and "{" not in span else "")  # a brace is judged per alternative

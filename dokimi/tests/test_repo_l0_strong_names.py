@@ -172,6 +172,16 @@ def test_bold_labels_and_bold_spans_elsewhere_give_no_claim(tmp_path, capsys):
     assert _rows(data) == {}
 
 
+def test_a_match_is_kept_only_for_a_resolved_name_without_braces(tmp_path, capsys):
+    agents = ("- **recipe/build.sh** - resolved\n- **recipe/gone.sh** - missing, after a resolved name\n- **recipe/build.{sh,bat}** - braces\n"
+              "- **recipe/meta.yaml/** - a file the text calls a directory\n")
+    rows = _rows(_scan(capsys, _write(tmp_path / "r", {**BASE, "recipe/build.bat": "", "AGENTS.md": agents}))[1])
+    assert rows["recipe/build.sh"] == ("path", "ok", 1, "recipe/build.sh")
+    assert rows["recipe/gone.sh"][1:] == ("fail", 2, "")
+    assert rows["recipe/build.{sh,bat}"][1:] == ("ok", 3, "")
+    assert rows["recipe/meta.yaml/"][1:] == ("fail", 4, "")
+
+
 def test_a_bold_name_is_a_path_never_an_identifier_or_a_command(tmp_path, capsys):
     agents = "- **make.sh** - a script\n- **MKL_THREADS** - a variable\n- **pytest** - a runner\n- **NPY_INT32/64** - the integers\n"
     rows = _rows(_scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}))[1])
