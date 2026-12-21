@@ -2235,7 +2235,14 @@ Python-version claim.
 A path in a code span is tried at the file's directory, then at each directory
 above it, then at the root, and the nearest base that
 holds it decides (`sub/AGENTS.md` naming `README.md` means `sub/README.md` when
-both exist). If none has it, the path is `fail` when its parent directory exists
+both exist). A path in `.github/copilot-instructions.md` or a
+`.github/instructions/**/*.instructions.md` is tried at the root only: those
+files apply to the whole repository, and their paths, like an `applyTo` glob,
+are read from the root, so `AGENTS.md` there means the root file, not
+`.github/AGENTS.md` (its `match`, which `--baseline` follows when the root file
+goes); a name only `.github/` holds is then `ok_suffix` (`workflows/ci.yml`) or
+`ok_basename` (`dependabot.yml`), and a bare `.yml` is still read in
+`.github/workflows/`. If none has it, the path is `fail` when its parent directory exists
 at one of those bases (a rename or a deleted file), `ok_suffix` when it ends a
 longer path in the tree (a root file naming paths inside a subproject), and
 `unresolved` otherwise (a build output, a path inside a submodule). A code span equal to the `owner/name` of a GitHub `source.url` (letter case ignored) is `ok`, as this repository, unless the tree holds a path of that name; an operand of a command is always a path. A missing
@@ -2349,11 +2356,14 @@ one of those workflows or local actions was not read (too big, binary, a danglin
 link), an `owner/name` the tree does not hold, outside a root directory (or a link to one), that no
 read file uses keeps its `unresolved` (`tried ...`) or `fail` (`<dir>/ exists but
 ...`) verdict, and its reason also names each such file, as `<file> was not read
-(<why>)`, joined with `; `. A path or glob the rules above leave `unresolved`,
-whose first directory is not one at the repository root (nor a link to a
-directory there), is `ok` when the
-repository configures it as a branch (a `fail`, `ok_suffix` or other verdict
-stays): a `--branch` name or a `--pattern` regex, in each form the hook's
+(<why>)`, joined with `; `. A path or glob the rules above leave `unresolved`
+or `ok_suffix`, whose first directory is not one at the repository root (nor a
+link to a directory there), is `ok` when the
+repository configures it as a branch: the branch reading comes before a suffix
+match on a directory of that name below the root (`release/*` beside
+`docs/release/notes.md`), and a `fail` or other verdict stays. An `ok_suffix`
+no branch rule names stays `ok_suffix`, with no note of a file not read. The
+sources are: a `--branch` name or a `--pattern` regex, in each form the hook's
 argparse reads (`-b X`, `-bX`, `-b=X`, `--branch=X`, a prefix such as `--bra X`;
 the same of `-p`), in the `args` of a `no-commit-to-branch` hook of the
 root `.pre-commit-config.yaml`, or a `branches` or `branches-ignore` filter of
