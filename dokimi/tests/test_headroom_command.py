@@ -317,6 +317,30 @@ def test_command_exits_2_when_top_level_metadata_has_the_wrong_shape(tmp_path, c
     assert f"Error: {path}: {field} must be a JSON {kind}" in exc.err
 
 
+@pytest.mark.parametrize("value", [5, "3", [], ["top_k"], {"top_k": []}])
+def test_a_retrieval_of_the_wrong_shape_reads_as_none_and_is_no_refusal(tmp_path, value):
+    """replicate_key reads ``retrieval`` too, but through retrieval_of: a wrong type is "not recorded", not a crash or exit 2."""
+    one = _arms_file(tmp_path / "one.json", {"1": {"baseline": 95}})
+    two = _arms_file(tmp_path / "two.json", {"1": {"baseline": 90}})
+    data = json.loads(two.read_text(encoding="utf-8"))
+    two.write_text(json.dumps({**data, "retrieval": value}), encoding="utf-8")
+    out = tmp_path / "headroom.json"
+    cmd_eval_headroom(_args([one, two], output=out))
+    assert json.loads(out.read_text(encoding="utf-8"))["runs"] == 2
+
+
+def test_command_refuses_runs_that_asked_the_doc_source_for_different_breadths(tmp_path, capsys):
+    one = _arms_file(tmp_path / "one.json", {"1": {"baseline": 95}})
+    two = _arms_file(tmp_path / "two.json", {"1": {"baseline": 90}})
+    for path, top_k in ((one, 5), (two, 3)):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({**data, "retrieval": {"top_k": top_k}}), encoding="utf-8")
+    with refusal() as exc:
+        cmd_eval_headroom(_args([one, two]))
+    assert exc.code == 2
+    assert f"{two} is not a repetition of {one}" in exc.err
+
+
 def test_command_exits_2_when_runs_were_judged_under_different_contexts(tmp_path, capsys):
     base = _arms_file(tmp_path / "a.json", {"1": {"baseline": 95}})
     other = tmp_path / "b.json"

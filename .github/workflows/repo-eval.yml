@@ -55,6 +55,7 @@ on:
           Empty keeps the `repo scan` job as it is. `base` makes it, on a `pull_request` event, scan
           the base commit (the first parent of the test merge commit) first and pass that report as
           `--baseline`, so `scan-fail-on: fail` fails only on a failed claim the pull request brings.
+          On a `push` event it scans `github.event.before`, the commit the branch held before the push, and with `scan-fail-on: fail` gates the head twice, without that baseline (every failed claim fails, as with an empty input) and with it (a claim the push turned from resolved to missing fails too); it scans without a baseline, with a notice, when `before` is all zeros (a new branch), is not in the clone (a force push) or has no manifest.
           On any other event (a `merge_group` one included: a merge queue gets no baseline), or when the base commit has no manifest, it changes nothing. Any other
           value is refused. The baseline counts `fail` claims only.
         required: false
@@ -388,11 +389,12 @@ jobs:
     permissions:
       contents: read
     steps:
-      # Depth 2 only for `scan-baseline: base` on a pull request: the test merge commit and its first parent, the base.
+      # `scan-baseline: base`: depth 2 on a pull request (the test merge commit and the base), the whole history on a push
+      # (github.event.before, which no `git fetch` can add once the checkout dropped its token). '0': a number 0 is falsy.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: ${{ inputs.scan-baseline == 'base' && github.event_name == 'pull_request' && 2 || 1 }}
+          fetch-depth: ${{ inputs.scan-baseline == 'base' && github.event_name == 'pull_request' && 2 || inputs.scan-baseline == 'base' && github.event_name == 'push' && '0' || 1 }}
       - name: Check out the setup action
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -423,6 +425,7 @@ jobs:
           SCAN_FAIL_ON: ${{ inputs.scan-fail-on }}
           SCAN_BASELINE: ${{ inputs.scan-baseline }}
           EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
         run: |
           if [ -n "$SCAN_FAIL_ON" ] && [ "$SCAN_FAIL_ON" != fail ]; then
             echo "::error title=scan-fail-on::scan-fail-on is neither empty nor fail"
@@ -434,6 +437,7 @@ jobs:
           fi
           flags=()
           if [ "$SCAN_FAIL_ON" = fail ]; then flags+=(--fail-on fail); fi
+          base=
           if [ "$SCAN_BASELINE" = base ] && [ "$EVENT" = pull_request ]; then
             # HEAD is the test merge commit: its first parent is the base, scanned without the gate for the baseline.
             base=$(git rev-parse --verify --quiet HEAD^1) || base=
@@ -441,24 +445,52 @@ jobs:
               echo "::warning title=scan-baseline::HEAD has no parent commit: scanning without a baseline"
             elif ! git cat-file -e "$base:$MANIFEST" 2> /dev/null; then
               echo "::notice title=scan-baseline::the base commit has no $MANIFEST: scanning without a baseline"
+              base=
+            fi
+          elif [ "$SCAN_BASELINE" = base ] && [ "$EVENT" = push ]; then
+            # BEFORE is github.event.before, the commit the branch held before the push.
+            base=$BEFORE
+            if [ -z "${base//0/}" ]; then
+              echo "::notice title=scan-baseline::the push names no commit before it (a new branch): scanning without a baseline"
+              base=
+            elif ! git cat-file -e "$base^{commit}" 2> /dev/null; then
+              echo "::notice title=scan-baseline::the commit before the push, $base, is not in the clone (a force push): scanning without a baseline"
+              base=
+            elif ! git cat-file -e "$base:$MANIFEST" 2> /dev/null; then
+              echo "::notice title=scan-baseline::the commit before the push has no $MANIFEST: scanning without a baseline"
+              base=
+            fi
+          fi
+          baseline=()
+          if [ -n "$base" ]; then
+            base_status=0
+            dokimi repo scan ".@$base" --manifest "$MANIFEST" --out "$RUNNER_TEMP/repo-baseline.json" > /dev/null || base_status=$?
+            if [ "$base_status" -eq 0 ]; then
+              baseline=(--baseline "$RUNNER_TEMP/repo-baseline.json")
             else
-              base_status=0
-              dokimi repo scan ".@$base" --manifest "$MANIFEST" --out "$RUNNER_TEMP/repo-baseline.json" > /dev/null || base_status=$?
-              if [ "$base_status" -eq 0 ]; then
-                flags+=(--baseline "$RUNNER_TEMP/repo-baseline.json")
-              else
-                echo "::warning title=scan-baseline::the scan of the base commit exited $base_status: scanning without a baseline"
-              fi
+              echo "::warning title=scan-baseline::the scan of the base commit exited $base_status: scanning without a baseline"
             fi
           fi
           status=0
+          unbased_status=0
+          if [ "$EVENT" = push ] && [ "${#baseline[@]}" -gt 0 ] && [ "$SCAN_FAIL_ON" = fail ]; then
+            # The baseline makes a claim the push turned from resolved to missing fail; it also makes a failure the
+            # commit before held known, so the gate without it runs too.
+            dokimi repo scan . --manifest "$MANIFEST" --out "$RUNNER_TEMP/repo-readiness-no-baseline.json" \
+              --json "${flags[@]}" > "$RUNNER_TEMP/repo-scan-no-baseline.json" || unbased_status=$?
+          fi
           dokimi repo scan . --manifest "$MANIFEST" --out "$RUNNER_TEMP/repo-readiness.json" \
-            --json "${flags[@]}" > "$RUNNER_TEMP/repo-scan.json" || status=$?
+            --json "${flags[@]}" "${baseline[@]}" > "$RUNNER_TEMP/repo-scan.json" || status=$?
           # The claim counts (a notice, so the log has them) and each failing claim, from the one renderer (#749).
           # From $RUNNER_TEMP, so the Source column reads `repo-scan.json`, not the runner's path (#1861).
           cd "$RUNNER_TEMP"
           dokimi report summary repo-scan.json >> "$GITHUB_STEP_SUMMARY"
           dokimi report summary repo-scan.json --format annotations
+          if [ "$status" -eq 0 ] && [ "$unbased_status" -ne 0 ]; then
+            # The baseline report shows a known failure as a notice: the errors of the push's failure come from this one.
+            dokimi report summary repo-scan-no-baseline.json --format annotations
+            status=$unbased_status
+          fi
           exit "$status"
       - name: Upload the scan report
         if: ${{ !cancelled() }}
@@ -469,6 +501,8 @@ jobs:
             ${{ runner.temp }}/repo-readiness.json
             ${{ runner.temp }}/repo-scan.json
             ${{ runner.temp }}/repo-baseline.json
+            ${{ runner.temp }}/repo-readiness-no-baseline.json
+            ${{ runner.temp }}/repo-scan-no-baseline.json
           if-no-files-found: ignore
 
   tasks-check:

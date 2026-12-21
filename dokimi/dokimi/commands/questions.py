@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Union
 
 from dokimi import cli_flags, spend_preview
+from dokimi.artifacts import checked_if_stamped
 from dokimi.cli_model_ref import add_model_flag
 from dokimi.cli_types import positive_usd
 from dokimi.exit_codes import EXIT_FAILURE, EXIT_INCONCLUSIVE, EXIT_USAGE
@@ -25,7 +26,7 @@ from dokimi.commands import questions_rundir
 from dokimi.commands.questions_rundir import print_validation_stats as print_validation_stats  # its old home
 from dokimi.commands.questions_rundir import record_question_call_results
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
-from dokimi.files import InputError, read_json_input
+from dokimi.files import JSON_TYPES, InputError, read_json_input
 from dokimi.digest import key_bytes
 from dokimi.model_names import warn_recorded_self_judge
 from dokimi.spend import SpendCap, SpendCapReached
@@ -64,10 +65,6 @@ def _load_personas(path: str) -> list:
     return personas
 
 
-_JSON_TYPES = {list: "an array", dict: "an object", bool: "a boolean", int: "a number", float: "a number",
-               type(None): "null", str: "a string"}
-
-
 def _refuse_untyped_text(raw: list, source: str, *, objects: bool = False) -> None:
     """Exit 2 naming ``--questions``, the file, the record and its key when a question's ``question`` or ``text``
     holds a value that is neither a string nor null; with ``objects``, also a record that is not an object when
@@ -83,7 +80,7 @@ def _refuse_untyped_text(raw: list, source: str, *, objects: bool = False) -> No
         if not isinstance(q, dict):
             if mixed:
                 raise InputError(f"--questions {source}: question {index} is "
-                                 f"{_JSON_TYPES[type(q)]}, not an object")
+                                 f"{JSON_TYPES[type(q)]}, not an object")
             continue
         qid = question_id(q)
         which = f"question {index}" + (f" (id {qid!r})" if qid is not None else "")
@@ -91,7 +88,7 @@ def _refuse_untyped_text(raw: list, source: str, *, objects: bool = False) -> No
             value = q.get(key)
             if value is not None and not isinstance(value, str):
                 raise InputError(f"--questions {source}: {which}: `{key}` is "
-                                 f"{_JSON_TYPES[type(value)]}, not a string")
+                                 f"{JSON_TYPES[type(value)]}, not a string")
 
 
 def _panel_questions(questions_data, source: str):
@@ -247,7 +244,9 @@ def _panel_review(args: argparse.Namespace, state: dict[str, Any]) -> None:
 
     refuse_run_files(args)
     read_run(args, "questions", "questions", "--questions")
-    questions, recorded = _panel_questions(_load_questions_json(args.questions), args.questions)
+    questions_data = _load_questions_json(args.questions)
+    questions, recorded = _panel_questions(questions_data, args.questions)
+    checked_if_stamped("questions", questions_data, args.questions, flag="--questions")  # a stamped file is the artifact it names
 
     output_path = out_path(args, None, "question_panel", f"reports/{args.product}_question_panel.json")
     cap = SpendCap(args.max_usd) if args.max_usd is not None else None
@@ -445,6 +444,7 @@ def _questions_analyze(args: argparse.Namespace, state: dict[str, Any]) -> None:
     questions_data = _load_questions_json(args.questions)
     raw = _extract_questions(questions_data, args.questions)
     _refuse_untyped_text(raw, args.questions, objects=True)  # before the prompts are priced and any call is made
+    checked_if_stamped("questions", questions_data, args.questions, flag="--questions")  # a stamped file is the artifact it names
     if raw and isinstance(raw[0], dict):
         normalized = normalize_questions(raw)
         questions = [q["question"] for q in normalized]
