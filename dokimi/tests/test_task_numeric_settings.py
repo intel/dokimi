@@ -118,6 +118,18 @@ def test_a_terminal_bench_task_yaml_names_the_key_it_read_the_timeout_from(tmp_p
     assert str(exc.value) == f"task.yaml {yaml_key} must be a finite number of 0 or more, not {float(shown)!r}: {task.resolve()}"
 
 
+@pytest.mark.parametrize("yaml_key", ["max_agent_timeout_sec", "max_test_timeout_sec"])
+@pytest.mark.parametrize("literal, shown", [("true", "True"), ("false", "False"), ("'30'", "'30'"), ("abc", "'abc'"), ("[1]", "[1]")])
+def test_a_terminal_bench_timeout_that_is_not_a_number_is_refused_as_written(tmp_path, yaml_key, literal, shown):
+    task = tmp_path / "tb-task"
+    task.mkdir()
+    (task / "Dockerfile").write_text("FROM ubuntu:24.04\n", encoding="utf-8")
+    (task / "task.yaml").write_text(_TASK_YAML.format(extra=f"{yaml_key}: {literal}\n"), encoding="utf-8")
+    with pytest.raises(ValueError) as exc:
+        load_task(task)
+    assert str(exc.value) == f"task.yaml {yaml_key} must be a finite number of 0 or more, not {shown}: {task.resolve()}"
+
+
 def test_a_terminal_bench_task_keeps_its_own_memory_and_timeouts(tmp_path):
     task = tmp_path / "tb-task"
     task.mkdir()
