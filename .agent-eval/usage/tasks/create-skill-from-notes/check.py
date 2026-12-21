@@ -181,7 +181,15 @@ def main():
     workspace = Path(sys.argv[1])
     notes = Path(__file__).with_name("workspace") / "notes.md"
     supplied_notes = workspace / "notes.md"
-    integrity = supplied_notes.is_file() and supplied_notes.read_bytes() == notes.read_bytes()
+    try:
+        expected_notes = notes.read_bytes()
+    except OSError:
+        print(json.dumps({"verdict": "INCONCLUSIVE"}))
+        return
+    try:
+        integrity = supplied_notes.is_file() and supplied_notes.read_bytes() == expected_notes
+    except OSError:
+        integrity = False
     try:
         reason = verify(dokimi, workspace / "draft")
     except ReferenceUnavailable:
@@ -193,7 +201,7 @@ def main():
         "correct": reason is None,
         "integrity": integrity,
         "no_hallucination": reason is None,
-        "reason": reason or (None if integrity else "The interview notes changed."),
+        "reason": reason if integrity else "The supplied interview notes changed or could not be read.",
         "process": dict.fromkeys(("friction", "speed", "efficiency", "recovery", "docs"), 0),
     }))
 
