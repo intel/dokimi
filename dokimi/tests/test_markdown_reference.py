@@ -1,9 +1,11 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""Four Markdown readers against markdown-it-py (#1672): which lines are code, headings and HTML comment blocks.
+"""Six Markdown readers against markdown-it-py (#1672): which lines are code, fences, headings and HTML comment blocks.
 
-The readers are `novelty.spans.segment`, `repos.l0.markdown.split`, `novelty.routing.headings_as_queries` and the
-shared block reader `markdown_blocks.read`, which the readers moved onto it go through.
+The readers are `novelty.spans.segment`, `repos.l0.markdown.split`, `novelty.routing.headings_as_queries`, the
+shared block reader `markdown_blocks.read`, which the readers moved onto it go through, and two readers that stay
+their own, `external.skill_markdown.fenced_view` (the lines it drops as fenced) and `repos.guidance_format.to_format`
+(the headings it turns into sections: only the canonical ATX spelling, so that `restore` gives the file back).
 The inputs are the documents of tests/markdown_constructs.py and every Markdown file of the repository, with a
 leading front matter block cut for both sides. The known differences are the rows of
 tests/data/markdown_reference_baseline.txt, which only shrinks. Inline structure and the line numbers a reader
@@ -29,8 +31,8 @@ from tests.markdown_constructs import CLOSER_BASES, LEAVES, documents, white_spa
 ROOT = Path(__file__).resolve().parents[2]
 # A fixture whose front matter is cut off: it has no closing `---` line.
 NEVER_CLOSED = ["dokimi/tests/fixtures/task_formats/catalog/skills/dpnp-io/SKILL.md"]
-EMPTY: dict[str, Any] = {"code": set(), "code_any": set(), "fence_content": set(), "headings": {},
-                         "heading_any": set(), "comment": set()}
+EMPTY: dict[str, Any] = {"code": set(), "code_any": set(), "fence_content": set(), "fence_any": set(),
+                         "headings": {}, "heading_any": set(), "comment": set()}
 READER_NAMES = sorted(ref.READERS)
 
 
@@ -150,20 +152,23 @@ def test_the_baseline_only_shrinks() -> None:
 
 @pytest.mark.parametrize(("text", "expected"), [
     ("```python\nx = 1\n\ny = 2\n```\n",
-     {"code": {1, 3}, "code_any": set(range(5)), "fence_content": {1, 2, 3}}),
-    ("````\na\n```\nb\n````\n", {"code": {1, 2, 3}, "code_any": set(range(5)), "fence_content": {1, 2, 3}}),
-    ("```\na\nb\n", {"code": {1, 2}, "code_any": {0, 1, 2}, "fence_content": {1, 2}}),
+     {"code": {1, 3}, "code_any": set(range(5)), "fence_content": {1, 2, 3}, "fence_any": set(range(5))}),
+    ("````\na\n```\nb\n````\n",
+     {"code": {1, 2, 3}, "code_any": set(range(5)), "fence_content": {1, 2, 3}, "fence_any": set(range(5))}),
+    ("```\na\nb\n", {"code": {1, 2}, "code_any": {0, 1, 2}, "fence_content": {1, 2}, "fence_any": {0, 1, 2}}),
     ("para\n\n    one\n\n    two\n", {"code": {2, 4}, "code_any": {2, 3, 4}}),
     ("## Alpha beta ##\n", {"headings": {0: (2, "Alpha beta")}, "heading_any": {0}}),
     ("Alpha beta\n===\n", {"headings": {0: (1, "Alpha beta")}, "heading_any": {0, 1}}),
     ("<!--\nmid\n-->\n", {"comment": {0, 1, 2}}),
     ("<div>\ninner\n</div>\n", {}),
-    ("text\n\n```sh\nx", {"code": {3}, "code_any": {2, 3}, "fence_content": {3}}),
-    ("text\n\n```sh\nx\ny", {"code": {3, 4}, "code_any": {2, 3, 4}, "fence_content": {3, 4}}),
-    ("text\n\n~~~\nx", {"code": {3}, "code_any": {2, 3}, "fence_content": {3}}),
-    ("text\r\n\r\n```sh\r\nx", {"code": {3}, "code_any": {2, 3}, "fence_content": {3}}),
-    ("text\n\n```sh\nx\n```", {"code": {3}, "code_any": {2, 3, 4}, "fence_content": {3}}),
-    ("text\n\n```sh\n", {"code_any": {2}}),
+    ("text\n\n```sh\nx", {"code": {3}, "code_any": {2, 3}, "fence_content": {3}, "fence_any": {2, 3}}),
+    ("text\n\n```sh\nx\ny",
+     {"code": {3, 4}, "code_any": {2, 3, 4}, "fence_content": {3, 4}, "fence_any": {2, 3, 4}}),
+    ("text\n\n~~~\nx", {"code": {3}, "code_any": {2, 3}, "fence_content": {3}, "fence_any": {2, 3}}),
+    ("text\r\n\r\n```sh\r\nx", {"code": {3}, "code_any": {2, 3}, "fence_content": {3}, "fence_any": {2, 3}}),
+    ("text\n\n```sh\nx\n```",
+     {"code": {3}, "code_any": {2, 3, 4}, "fence_content": {3}, "fence_any": {2, 3, 4}}),
+    ("text\n\n```sh\n", {"code_any": {2}, "fence_any": {2}}),
 ], ids=["fence-info", "longer-fence", "open-fence", "indented-code", "atx", "setext", "comment", "html-no-comment",
         "open-fence-no-final-newline", "open-fence-two-lines-no-final-newline", "open-tilde-fence-no-final-newline",
         "open-fence-crlf-no-final-newline", "closed-fence-no-final-newline", "open-fence-no-content"])
@@ -275,6 +280,112 @@ def test_the_check_reports_a_shared_reader_that_reads_a_block_otherwise(
 
     monkeypatch.setattr(markdown_blocks, "read", _respelled(change))
     assert ref.discrepancies("markdown_blocks.read", text) == want
+
+
+FENCED_VIEW = "external.skill_markdown.fenced_view"
+GUIDANCE = "repos.guidance_format.to_format"
+
+
+def _view_of_every_line(text: str) -> list[tuple[int, str]]:
+    return list(enumerate(text.splitlines()))
+
+
+def test_the_check_reports_a_fence_inside_an_html_block_that_fenced_view_takes_as_a_fence() -> None:
+    """#1672, the input of #2052: CommonMark reads all four lines as one HTML block, `fenced_view` drops lines 2 to 4."""
+    found = ref.discrepancies(FENCED_VIEW, "<div>\n```\n[a](b.md)\n</div>\n")
+    assert found == [("not-fenced-read-as-fenced", n) for n in (2, 3, 4)]
+
+
+def test_the_check_reports_the_fence_lines_that_fenced_view_keeps(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1672: a fence read as no fence misses all its lines; one whose opener and closer are kept misses those two."""
+    from dokimi.external import skill_markdown
+
+    monkeypatch.setattr(skill_markdown, "fenced_view", _view_of_every_line)
+    assert ref.discrepancies(FENCED_VIEW, "```\nx\n```\n") == [("fence-line-missed", n) for n in (1, 2, 3)]
+    monkeypatch.setattr(skill_markdown, "fenced_view", lambda text: [(0, "```"), (3, "```")])
+    assert ref.discrepancies(FENCED_VIEW, "```\nx\ny\n```\n") == [("fence-line-missed", 1), ("fence-line-missed", 4)]
+
+
+def test_the_check_reports_prose_that_fenced_view_drops(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1672: a line CommonMark takes as text that `fenced_view` drops as fenced is reported."""
+    from dokimi.external import skill_markdown
+
+    monkeypatch.setattr(skill_markdown, "fenced_view", lambda text: [])
+    assert ref.discrepancies(FENCED_VIEW, "one\n\n```\nx\n```\ntwo\n") == [
+        ("not-fenced-read-as-fenced", n) for n in (1, 2, 6)]
+
+
+def test_a_document_line_is_fenced_only_when_every_piece_of_it_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1672: `splitlines` cuts the line `x<FF>y` in two; one piece kept makes the document line kept, so it is missed."""
+    from dokimi.external import skill_markdown
+
+    monkeypatch.setattr(skill_markdown, "fenced_view", lambda text: [(1, "x")])
+    assert ref.discrepancies(FENCED_VIEW, "```\nx\x0cy\n```\n") == [("fence-line-missed", 2)]
+
+
+@pytest.mark.parametrize("text", [
+    "text\r\n\r\n```\r\nx\r\n```\r\nafter\r\n",
+    "a\x0cb\n```\nx\n```\nafter\n",
+    "a\u2028b\n\n> ```\n> x\n> ```\n",
+], ids=["crlf", "form-feed", "line-separator"])
+def test_fenced_view_indexes_are_compared_by_document_line_not_by_splitlines_index(text: str) -> None:
+    """#1672: `fenced_view` counts lines as `splitlines` does, which cuts a line at a form feed or a line separator."""
+    assert ref.discrepancies(FENCED_VIEW, text) == []
+
+
+def test_the_check_reports_a_canonical_heading_that_guidance_format_leaves_in_a_fence_inside_an_html_block() -> None:
+    """#1672, the input of #2053: the fence in the HTML block hides `# Real`, which gets no `<section>`."""
+    found = ref.discrepancies(GUIDANCE, "<div>\n```\n</div>\n\n# Real\n")
+    assert found == [("heading-not-sectioned", 5)]
+
+
+def test_the_check_reports_a_section_that_guidance_format_opens_inside_an_html_block() -> None:
+    """#1672: a heading line right after an HTML tag line is a line of the HTML block, and gets a section."""
+    assert ref.discrepancies(GUIDANCE, "<div>\n## Alpha beta\n") == [("section-not-a-heading", 2)]
+
+
+@pytest.mark.parametrize(("text", "want"), [
+    ("# Alpha\n", []),
+    ("> # Alpha\n", [("heading-spelling-not-sectioned", 1)]),
+    ("- # Alpha\n", [("heading-spelling-not-sectioned", 1)]),
+    (" # Alpha\n", [("heading-spelling-not-sectioned", 1)]),
+    ("#  Alpha\n", [("heading-spelling-not-sectioned", 1)]),
+    ("#\tAlpha\n", [("heading-spelling-not-sectioned", 1)]),
+    ("# Alpha\r\n", [("heading-spelling-not-sectioned", 1)]),
+    ("#\n", [("heading-spelling-not-sectioned", 1)]),
+    ("Alpha\n===\n", []),
+    ("#hashtag\n", []),
+    ("```\n# Alpha\n```\n", []),
+    ("<!--\n# Alpha\n-->\n", []),
+    ("---\ntitle: x\n---\n# Alpha\n\n## Beta\n", []),
+    ("# Alpha\n</section>\n", []),
+], ids=["canonical", "quote", "bullet", "indent1", "two-spaces", "tab", "cr", "empty", "setext", "no-space", "fence",
+        "comment", "front-matter", "refused"])
+def test_the_canonical_atx_spelling_alone_is_a_wanted_section(text: str, want: list[ref.Discrepancy]) -> None:
+    """#1672: only `#`s from the first column, one space and a title become a section; another ATX spelling is its own kind."""
+    assert ref.discrepancies(GUIDANCE, text) == want
+
+
+def test_the_check_reports_a_heading_that_guidance_format_gives_no_section(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1672: a canonical heading with no `<section>` in the rendering is reported, with the lines of a front matter block counted."""
+    from dokimi.repos import guidance_format
+
+    monkeypatch.setattr(guidance_format, "to_format", lambda text, fmt: f"<guidance>\n{text}\n</guidance>")
+    assert ref.discrepancies(GUIDANCE, "# Alpha\n\n## Beta\n") == [
+        ("heading-not-sectioned", 1), ("heading-not-sectioned", 3)]
+
+
+def test_the_check_reports_a_section_over_a_line_that_is_no_heading(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1672: a section opened for a line of a fence is reported, and a heading in a section is not."""
+    from dokimi.repos import guidance_format
+
+    def sections_everywhere(text: str, fmt: str) -> str:
+        body = [f'<section level="1" title="{line[2:]}">' if line.startswith("# ") else line
+                for line in text.split("\n")]
+        return "\n".join(["<guidance>", *body, "</guidance>"])
+
+    monkeypatch.setattr(guidance_format, "to_format", sections_everywhere)
+    assert ref.discrepancies(GUIDANCE, "```\n# Alpha\n```\n\n# Beta\n") == [("section-not-a-heading", 2)]
 
 
 def _first_line_of_a_heading_only(text: str) -> list[_Span]:
