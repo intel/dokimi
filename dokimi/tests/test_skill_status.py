@@ -141,10 +141,10 @@ def test_status_detects_stale_questions_by_content(workspace):
     assert _status(workspace)["data"]["blockers"][0]["code"] == "questions_invalid"
 
 
+_SCORED = json.dumps({"evaluations": [{"id": "1", "scores": {"baseline": {"score": 1}}}]})
+
+
 @pytest.mark.parametrize(("relative", "key"), [
-    ("results/pilot/pilot.md", "pilot_report"),
-    ("results/pilot/arms/arms.v1.json", "pilot"),
-    ("results/pilot/arms.v1.json", "pilot"),
     ("results/pilot/reference-scored.arms.v1.json", "pilot_reference"),
     ("results/pilot-reference.json", "pilot_reference"),
 ])
@@ -155,7 +155,7 @@ def test_saved_pilot_prompts_review_without_assuming_an_outcome(workspace, relat
     _import(workspace)
     pilot = workspace / relative
     pilot.parent.mkdir(parents=True)
-    pilot.write_text(_PRIVATE, encoding="utf-8")
+    pilot.write_text(_SCORED, encoding="utf-8")
     result = _status(workspace)
     assert result["data"]["stage"] == "review_pilot"
     assert result["artifacts"][key] == str(pilot)
@@ -164,6 +164,29 @@ def test_saved_pilot_prompts_review_without_assuming_an_outcome(workspace, relat
     assert plain.returncode == 0
     assert "review_pilot" in plain.stdout and str(pilot) in plain.stdout
     assert _PRIVATE not in plain.stdout + plain.stderr
+
+
+@pytest.mark.parametrize(("relative", "key", "content"), [
+    ("results/pilot/pilot.md", "pilot_report", _PRIVATE),
+    ("results/pilot/arms/arms.v1.json", "pilot", "{}"),
+    ("results/pilot/arms.v1.json", "pilot", _PRIVATE),
+    ("results/pilot/reference-scored.arms.v1.json", "pilot_reference", "{}"),
+    ("results/pilot-reference.json", "pilot_reference",
+     json.dumps({"answers": [{"id": "1", "answers": {"baseline": _PRIVATE}}]})),
+])
+def test_unscored_pilot_is_a_blocker_not_a_review(workspace, relative, key, content):
+    _finish_interview(workspace)
+    _draft(workspace)
+    _write_evals(workspace)
+    _import(workspace)
+    pilot = workspace / relative
+    pilot.parent.mkdir(parents=True)
+    pilot.write_text(content, encoding="utf-8")
+    result = _status(workspace)
+    assert result["data"]["stage"] == "local_checks"
+    assert [b["code"] for b in result["data"]["blockers"]] == ["pilot_unscored"]
+    assert result["artifacts"][key] == str(pilot)
+    assert result["next"][-1]["argv"][1:3] == ["skill", "pilot"]
 
 
 def test_status_refuses_non_workspace_directory(tmp_path):

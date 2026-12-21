@@ -14,7 +14,7 @@ from typing import Any
 
 import yaml
 
-from dokimi import cli_output
+from dokimi import cli_output, records
 from dokimi.artifacts import stamp, validate_artifact
 from dokimi.commands.skill_create import QUESTIONS, _missing_fields, interview_lines, render_command
 from dokimi.commands.skill_init import validate_name
@@ -138,6 +138,13 @@ def _questions(path: Path, root: Path, expected: list[dict]) -> str | None:
     return None
 
 
+def _scored(path: Path | None) -> bool:
+    try:
+        return path is not None and records.load(path).judged
+    except (OSError, ValueError, RecursionError):
+        return False
+
+
 _EVALS_MESSAGES = {
     "evals_missing": "evals.json is missing or unreadable.",
     "evals_invalid": "evals.json cannot be imported into a valid questions artifact. Check its format and unique IDs.",
@@ -172,6 +179,11 @@ def _progress(name: str, root: Path, paths: dict[str, Path]) -> Progress:
                      ["dokimi", "eval", "import", str(paths["evals"]), "--out", str(paths["questions"])])
     leak = ["dokimi", "eval", "leak", str(paths["skill"].parent), str(paths["questions"])]
     if any(key.startswith("pilot") for key in paths):
+        if not _scored(paths.get("pilot_reference")):
+            return _need("local_checks", "pilot_unscored", "The saved pilot has no scored results.",
+                         "Inspect the saved answers and run status, then use skill pilot with a fresh output "
+                         "directory. Ask the owner to approve the inputs, models and budget before executing it.",
+                         check, leak, ["dokimi", "skill", "pilot", "--help"])
         return Progress("review_pilot", "Review the saved pilot alongside the current skill and questions. "
                         "Verify the tested revision and inspect paired answers, criteria, errors and cost. "
                         "Record the owner decision after independent validation.", commands=[check, leak])
