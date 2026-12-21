@@ -261,6 +261,15 @@ def test_repair_only_failed_controls(tmp_path, bundle_path, monkeypatch, case):
         assert after['control_repair']['scenario_ids'] == ['bad']
 
 
+def test_control_policy_preserves_the_original_prompt_for_ordinary_bundles():
+    from dokimi.visibility_review import _review_prompt
+
+    payload = {'product': 'Example Tool'}
+    guidance = 'Evaluate the control as a standalone question.'
+    assert guidance not in _review_prompt(payload, from_requests=False)
+    assert guidance in _review_prompt(payload, from_requests=True)
+
+
 @pytest.mark.parametrize(('rank', 'case', 'error'), [
     (1, 'valid', None),
     (1.0, 'valid', None),
