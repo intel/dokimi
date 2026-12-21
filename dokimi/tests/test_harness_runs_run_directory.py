@@ -574,6 +574,13 @@ def test_explore_run_refuses_a_repository_it_cannot_read_before_any_arm(explore_
     assert not (cwd / "out").exists()
 
 
+def test_explore_run_a_missing_repository_runs_as_without_out_dir(explore_root, cwd, monkeypatch):
+    """No tree hides no edit: the plan pins it as absent, and the arms run as they do without --out-dir."""
+    _run(monkeypatch, "explore", "run", "--all", "--tasks-root", "explore", "--repo-root", "nowhere", "--out-dir", "out")
+    run, _, result = _ended(cwd / "out")
+    assert run["status"] == "complete" and len(result["cells"]) == 4
+
+
 def test_explore_plan_leaves_its_run_directory_out_of_the_repository(cwd):
     from dokimi.runs.harness_plan import explore_plan
 

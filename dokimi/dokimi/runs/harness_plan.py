@@ -14,6 +14,7 @@ verifier. An ``agent run`` cell is one session: an agent under one arm on one ta
 from __future__ import annotations
 
 import hashlib
+import os
 from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -155,11 +156,14 @@ def explore_cell(arm: str, model: str | None, task: str) -> dict[str, Any]:
 
 def _tree_digest(root: Path, home: Path) -> str:
     """The content of the repository ``root`` an explorer reads, as git stores it (ignored paths left out), the run
-    directory ``home`` left out when it is inside. A tree with a part that cannot be read is an :class:`InputError`:
-    the digest of what can be read would not change with the rest."""
+    directory ``home`` left out when it is inside; a root that is not there is ``absent``, which hides no edit. A tree
+    with a part that cannot be read is an :class:`InputError`: the digest of what can be read would not change with
+    the rest."""
     from dokimi.digest import tree_digest
     from dokimi.files import InputError
 
+    if not os.path.lexists(root):
+        return "absent"
     try:
         inside = home.resolve().relative_to(root.resolve()).as_posix()
     except ValueError:
