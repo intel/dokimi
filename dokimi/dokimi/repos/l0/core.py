@@ -24,7 +24,7 @@ from ..source import GitTree, RepoTree, SourceError
 from . import bare_names, branches, braces, dotted_names, generated, own_repo, workflows
 from .config_paths import config_fail
 from .claim import Claim
-from .dependencies import PYPROJECT, declared, found_in, note_of, recorded
+from .dependencies import note_of, noted, recorded
 from .doc_files import is_doc
 from .generated import GENERATES_IT
 from .gitignore import IGNORES_IT, GitIgnore, Rule, literal_dir, rule_of
@@ -298,7 +298,7 @@ class Scan:
         held = (own_repo.verdict(self._own_slug, p, cands, self.exists) if prose else None) or self._submodule_or_action(p, cands) or bare_names.under_verdict(self, under, p)
         if held:
             return held
-        verdict = self._glob(bases, rel) if any(c in rel for c in "*<>{") else self._lookup(file, p, rel, cands, near)
+        verdict = self._glob(bases, rel, file, near) if any(c in rel for c in "*<>{") else self._lookup(file, p, rel, cands, near)
         return self._as_branch(p, verdict)
 
     def _lookup(self, file: str, p: str, rel: str, cands: list[str], near: tuple[str, ...] = ()) -> tuple[str, str]:
@@ -327,11 +327,9 @@ class Scan:
         return self._unplaced(target, paths, is_dir, tried + self._unread_note(p, cands))
 
     def _unplaced(self, target: str, paths: list[str], is_dir: bool, why: str) -> tuple[str, str]:
-        """``unresolved`` for a path the tree lacks; :meth:`add` names the declared dependency its first part is, if no ``.gitignore`` rule does."""
-        status, reason = self._missing(paths, is_dir, why, "unresolved", bare=target if "/" not in target else "")
-        if reason == why and (dep := found_in(self.cached("declared", lambda: declared(self.text(PYPROJECT))), target, paths, self.exists)):
-            self.cached("dependencied", dict)[why] = dep
-        return status, reason
+        """``unresolved`` for a path the tree lacks; :meth:`add` names the declared dependency its first part is, if no ``.gitignore`` rule does (:func:`.dependencies.noted`)."""
+        # mutation-ok[take-branch]: generated.outputs keys by_name by Output.name, a basename (generated._output), so a target with a / is never in it
+        return noted(self, target, paths, why, self._missing(paths, is_dir, why, "unresolved", bare=target if "/" not in target else ""))
 
     def _named(self, name: str, is_dir: bool) -> list[str]:
         """The files and directories called ``name``; only the directories (or links to one) if ``is_dir``."""
@@ -391,8 +389,8 @@ class Scan:
             return ""
         return "".join(f"; {f} was not read ({why})" for f, why in workflows.unread_action_files(self).items())
 
-    def _glob(self, bases: list[str], rel: str) -> tuple[str, str]:
-        """A glob is judged like the plain path it generalises (see :meth:`resolve_path`)."""
+    def _glob(self, bases: list[str], rel: str, file: str, near: tuple[str, ...]) -> tuple[str, str]:
+        """A glob is judged like the plain path it generalises (see :meth:`resolve_path`); a glob of a name alone in ``file`` like a bare name."""
         template = re.search(r"<[^>]+>|\{[^},]*\}", rel) is not None  # `<run>`: a name to fill in, maybe no instance yet
         pat = posixpath.normpath(braces.starred(re.sub(r"<[^>]+>", "*", rel)).rstrip("/"))
         is_dir = rel.endswith("/")
@@ -409,7 +407,7 @@ class Scan:
             hit = self._match(glob_regex("*/" + pat), is_dir)
             if hit:
                 return "ok_suffix", f"below a directory the text does not name; e.g. {hit}"
-        elif bare := self._bare_glob(pat, is_dir):
+        elif bare := self._bare_glob(pat, is_dir, file, near):
             return bare
         prefix_ok: dict[str, bool] = {}  # each probe: the literal directory prefix exists at the base it was made for
         for b in bases:
@@ -417,8 +415,8 @@ class Scan:
             for p in self._probes(posixpath.normpath(posixpath.join(b, pat))):
                 # mutation-ok[drop-clause]: two bases make the same probe only from one directory prefix, so `ok` agrees
                 prefix_ok[p] = prefix_ok.get(p, False) or ok
-        return self._missing(list(prefix_ok), is_dir, f"glob {pat} matches nothing in the tree; a build may create it",
-                             "unresolved", prefix_ok)
+        why = f"glob {pat} matches nothing in the tree; a build may create it"
+        return noted(self, pat, [posixpath.normpath(posixpath.join(b, pat)) for b in bases], why, self._missing(list(prefix_ok), is_dir, why, "unresolved", prefix_ok))
 
     def _in_parent(self, bases: list[str], pat: str, is_dir: bool) -> tuple[str, str] | None:
         """``fail`` for a glob no base matches whose literal parent is a directory at a base, or a link to one.
@@ -448,17 +446,17 @@ class Scan:
         return next((x for x in self._every() if x.startswith(pre) and rx.match(x[len(pre):])
                      and (not is_dir or self._is_dir(x))), None)
 
-    def _bare_glob(self, pat: str, is_dir: bool) -> tuple[str, str] | None:
-        """``ok_basename`` for a glob of a name alone (``type_dispatch*.hpp``) that names some file or directory
-        (a directory if ``is_dir``)."""
+    def _glob_hit(self, pat: str, real: str) -> str | None:
+        """The first file or directory below the directory ``real``, taken literally, whose rest the glob ``pat`` matches (see :func:`glob_regex`)."""
+        return self._match(glob_regex(pat), False, "" if real == "." else real + "/")  # the root is "." in `dir_set`
+
+    def _bare_glob(self, pat: str, is_dir: bool, file: str, near: tuple[str, ...]) -> tuple[str, str] | None:
+        """``ok_basename`` for a glob of a name alone (``type_dispatch*.hpp``) that names some file or directory (a directory if ``is_dir``), naming the match nearest ``file`` (:func:`.bare_names.nearest`)."""
         rx = glob_regex(pat)
-        hits = [x for n in sorted(n for n in self.by_name if rx.match(n)) for x in self.by_name[n]
-                if not is_dir or self._is_dir(x)]
-        if not hits:
+        if not (hits := bare_names.nearest(self, [x for n in sorted(n for n in self.by_name if rx.match(n)) for x in self.by_name[n] if not is_dir or self._is_dir(x)], file, near)):
             return None
         dirs = len({posixpath.dirname(x) for x in hits})
-        return "ok_basename", (f"bare glob; {len(hits)} match(es) in {dirs} "
-                               f"director{'y' if dirs == 1 else 'ies'}, e.g. {hits[0]}")
+        return "ok_basename", f"bare glob; {len(hits)} match(es) in {dirs} director{'y' if dirs == 1 else 'ies'}, e.g. {hits[0]}"
 
     def _probes(self, full: str) -> list[str]:
         """Files the glob ``full`` names, to ask the ``.gitignore`` about: a probe of a few names, not every one.
