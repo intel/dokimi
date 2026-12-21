@@ -31,20 +31,18 @@ When both definitions load, :func:`legacy_drift` names where they differ.
 
 from __future__ import annotations
 
-import datetime
 import re
 import tomllib
-import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import yaml
-
+from dokimi.measure import as_float
 from dokimi.provenance import ProvenanceError, parse_provenance, parse_version
-from dokimi.yaml_safe import YamlRefused, load_no_alias_yaml
+from dokimi.yaml_safe import load_no_alias_yaml
 
 from . import tbench_v1
+from .task_md import _has_frontmatter, _is_benchflow_task_md, _plain, _read_task_md, _warn_once
 
 # Executable tasks live in a separate evaluation-content checkout, so there is
 # no in-repo default root: the caller always names one.
@@ -253,63 +251,6 @@ def not_a_task(path: Path) -> str | None:
     return None
 
 
-def _has_frontmatter(path: Path) -> bool:
-    with path.open(encoding="utf-8", errors="replace") as fh:
-        return fh.readline().strip() == "---"
-
-
-# Top-level keys of a BenchFlow 0.7.8 task.md: the TaskConfig fields
-# (benchflow/task/config.py, with its 'solution' alias of 'oracle' and the
-# 'version' spelling of 'schema_version'), the document keys
-# (task/_document_parse.py) and the authoring keys (task/_document_profiles.py;
-# _reject_authoring_shorthands refuses all of them but 'name'), plus the
-# pre-1.3 'environment' spelling of 'sandbox' that load_task accepts.
-_BENCHFLOW_KEYS = frozenset(
-    {
-        "schema_version", "version", "task", "metadata", "verifier", "agent", "sandbox",
-        "environment", "oracle", "solution", "source", "reward",
-        "multi_step_reward_strategy", "steps", "artifacts",
-        "agents", "benchflow", "scenes", "user",
-        "image", "name", "profile", "profiles",
-    }
-)
-# Of those, the tables BenchFlow only accepts as mappings.
-_BENCHFLOW_TABLES = frozenset({"task", "metadata", "agent", "sandbox", "environment"})
-
-# task_format runs several times per directory (discovery, load_task,
-# read_task_config); warn about each ignored file once per process.
-_WARNED: set[str] = set()
-
-
-def _warn_once(message: str) -> None:
-    if message not in _WARNED:
-        _WARNED.add(message)
-        warnings.warn(message, stacklevel=3)
-
-
-def _is_benchflow_task_md(path: Path) -> bool:
-    """Whether a ``task.md`` next to a ``task.toml`` is the task (see task_format)."""
-    if not _has_frontmatter(path):
-        return False  # plain notes: nothing to say
-    try:
-        data = _split_frontmatter(path)[0]
-    except ValueError as exc:
-        _warn_once(f"ignoring task.md next to task.toml, loading task.toml: {exc}")
-        return False
-    unknown = sorted(str(k) for k in data if k not in _BENCHFLOW_KEYS)
-    not_tables = sorted(k for k in _BENCHFLOW_TABLES if k in data and not isinstance(data[k], dict))
-    if data and not unknown and not not_tables:
-        return True
-    if not data:
-        why = "its frontmatter is empty"
-    elif unknown:
-        why = f"its frontmatter has keys BenchFlow does not know ({', '.join(unknown)})"
-    else:
-        why = f"its frontmatter has non-table {', '.join(not_tables)}"
-    _warn_once(f"ignoring task.md next to task.toml, loading task.toml: {why}: {path}")
-    return False
-
-
 def is_task_dir(path: Path) -> bool:
     return task_format(path) is not None
 
@@ -401,6 +342,7 @@ def load_task(path_or_name: str | Path, root: Path | None = None) -> TaskSpec:
         )
     environment = _table(data.get("sandbox")) or _table(data.get("environment"))
     _check_docker_image(fmt, environment, path)
+    _check_numeric_settings(fmt, data, environment, path)
     version = data.get("schema_version")
     spec = TaskSpec(
         name=path.name,
@@ -619,122 +561,6 @@ def benchflow_mount_refs(script: Path) -> list[str]:
     return sorted({m.group(0) for line in code for m in _BENCHFLOW_MOUNT_RE.finditer(line)})
 
 
-def _read_task_md(path: Path) -> tuple[dict[str, Any], str]:
-    """Split a ``task.md`` into its YAML frontmatter and its instruction body."""
-
-    data, body = _split_frontmatter(path)
-    _reject_authoring_shorthands(data, path)
-    return _plain(data), _prompt_section(body, path)
-
-
-def _split_frontmatter(path: Path) -> tuple[dict[str, Any], str]:
-    """A ``task.md``'s frontmatter mapping and its raw body; ``ValueError`` if malformed."""
-
-    text = path.read_text(encoding="utf-8")
-    lines = text.splitlines(keepends=True)
-    if not lines or lines[0].strip() != "---":
-        raise ValueError(f"task.md has no YAML frontmatter: {path}")
-    for end in range(1, len(lines)):
-        if lines[end].strip() == "---":
-            break
-    else:
-        raise ValueError(f"task.md frontmatter is not closed with '---': {path}")
-    try:
-        data = load_no_alias_yaml("".join(lines[1:end]))
-    except YamlRefused as exc:
-        if exc.too_deep:
-            raise ValueError(f"task.md frontmatter is nested too deeply: {path}") from exc
-        raise ValueError(f"task.md frontmatter uses a YAML alias, which is refused: {path}: {exc}") from exc
-    except yaml.YAMLError as exc:
-        raise ValueError(f"task.md frontmatter is not valid YAML: {path}: {exc}") from exc
-    if data is None:  # empty or comment-only frontmatter
-        data = {}
-    if not isinstance(data, dict):
-        raise ValueError(f"task.md frontmatter must be a mapping: {path}")
-    return data, "".join(lines[end + 1:]).lstrip("\n")
-
-
-# BenchFlow's reserved body headings (benchflow.task._document_parse). Only
-# ``## prompt`` (or, without it, the text before the first heading) is the
-# agent's instruction; role, scene and user-persona sections are for other
-# participants and must not reach the solver.
-_SECTION_RE = re.compile(
-    r"^##\s+(prompt|role:[A-Za-z0-9_.-]+|scene:[A-Za-z0-9_.-]+|user-persona)\s*$",
-    re.IGNORECASE | re.MULTILINE,
-)
-_ESCAPED_SECTION_RE = re.compile(
-    r"^\\(##\s+(?:prompt|role:[A-Za-z0-9_.-]+|scene:[A-Za-z0-9_.-]+|user-persona)\s*)$",
-    re.IGNORECASE | re.MULTILINE,
-)
-
-
-def _prompt_section(body: str, path: Path) -> str:
-    """The instruction BenchFlow would give the agent for this body."""
-
-    matches = list(_SECTION_RE.finditer(body))
-    if not matches:
-        return body.strip()  # BenchFlow strips the prompt on every path
-    sections: dict[str, str] = {}
-    for index, match in enumerate(matches):
-        prefix, sep, suffix = match.group(1).strip().partition(":")
-        key = f"{prefix.lower()}{sep}{suffix}"
-        if key in sections:
-            raise ValueError(f"task.md has duplicate section '## {key}': {path}")
-        stop = matches[index + 1].start() if index + 1 < len(matches) else len(body)
-        sections[key] = body[match.end():stop].strip()
-    instruction = sections.get("prompt", body[: matches[0].start()].strip())
-    return _ESCAPED_SECTION_RE.sub(r"\1", instruction)
-
-
-def _reject_authoring_shorthands(data: dict[str, Any], path: Path) -> None:
-    """Refuse five BenchFlow frontmatter shorthands by name.
-
-    BenchFlow expands ``verifier: <path>``, ``oracle: <path>``, ``image:`` and
-    ``profile:``/``profiles:`` into the canonical tables (a grader directory,
-    an image, presets for network, workdir and timeouts); reading past them
-    would grade the task under other rules than BenchFlow's. Only these five
-    are refused. Other keys BenchFlow acts on (``agent.prompt_prefix``,
-    multi-role ``agents``/``scenes``/``user``, ``verifier.type``,
-    ``solution:``, ``sandbox.image``, ...) are still read past without an
-    error; checking the whole frontmatter against BenchFlow's ``TaskConfig``
-    is a follow-up.
-    """
-
-    for key in ("verifier", "oracle"):
-        if data.get(key) is not None and not isinstance(data[key], dict):
-            raise ValueError(
-                f"task.md '{key}: <path>' shorthand is not supported; use a "
-                f"'{key}' table and the conventional '{key}/' directory: {path}"
-            )
-    for key in ("image", "profile", "profiles"):
-        if key in data:
-            raise ValueError(
-                f"task.md '{key}:' shorthand is not supported; write the "
-                f"canonical sandbox/agent/verifier tables instead: {path}"
-            )
-
-
-def _plain(value: Any) -> Any:
-    """Make a parsed config JSON-serialisable, whichever layout it came from.
-
-    YAML turns an unquoted ``2024-01-02`` into a ``date`` (also as a mapping
-    key) and ``!!set`` into a ``set``; TOML has date, time and datetime
-    values. The run artifact's ``json.dumps`` rejects all of them, after every
-    cell has already run. Dates and times become ISO 8601 strings (a datetime
-    as ``2024-01-02T10:30:00``), keys are converted the same way, and sets
-    become sorted lists.
-    """
-    if isinstance(value, dict):
-        return {_plain(k): _plain(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_plain(v) for v in value]
-    if isinstance(value, (set, frozenset)):
-        return sorted((_plain(v) for v in value), key=str)
-    if isinstance(value, (datetime.date, datetime.time)):  # datetime is a date
-        return value.isoformat()
-    return value
-
-
 def task_verifier_dirs(root: Path, fmt: str) -> tuple[Path, ...]:
     """The candidate verifier directories for this layout, in lookup order."""
     return tuple(root / name for name in _TESTS_DIRS[fmt])
@@ -783,3 +609,31 @@ def _task_verify_timeout(task: TaskSpec) -> float:
     """Verifier timeout: the task's ``verifier.timeout_sec`` if set, else
     :data:`_DEFAULT_VERIFY_TIMEOUT`."""
     return _section_timeout(task.verifier, "timeout_sec", _DEFAULT_VERIFY_TIMEOUT)
+
+
+# The numeric settings of a task: (table, key), and the task.yaml key a terminal-bench v1 task reads one from.
+_NUMERIC_SETTINGS = (("environment", "memory_mb"), ("agent", "timeout_sec"), ("verifier", "timeout_sec"),
+                     ("environment", "build_timeout_sec"))
+_TBENCH_V1_KEYS = {("agent", "timeout_sec"): "max_agent_timeout_sec", ("verifier", "timeout_sec"): "max_test_timeout_sec"}
+_SETTINGS_FILE = {FORMAT_HARBOR: "task.toml", FORMAT_TASK_MD: "task.md", FORMAT_TBENCH_V1: "task.yaml"}
+
+
+def _check_numeric_settings(fmt: str, data: dict[str, Any], environment: dict[str, Any], path: Path) -> None:
+    """Refuse an ``environment.memory_mb``, ``agent.timeout_sec``, ``verifier.timeout_sec`` or
+    ``environment.build_timeout_sec`` that is not a finite number of 0 or more (#2100, #2101).
+
+    The docker solver and the Harbor export read these with ``int()`` and ``float()``, which raise on an
+    infinity or NaN and take ``true`` for 1 and a negative as a limit, so a task that carries one is refused
+    where it is loaded: ``docs/coding-harnesses.md`` says a malformed ``task.toml`` "fails discovery of the whole
+    root" and ``docs/contributing-terminal-bench-task.md`` says ``load_task()`` raises. A ``ValueError`` out of
+    ``load_task`` is exit 2 (``InputError``) from ``tasks run``, ``agent run`` and ``eval check --controls``. Zero and an
+    unset (or ``null``) setting load as before.
+    """
+    for table, key in _NUMERIC_SETTINGS:
+        value = (environment if table == "environment" else _table(data.get(table))).get(key)
+        if value is not None and (as_float(value) is None or value < 0):
+            section = "sandbox" if table == "environment" and _table(data.get("sandbox")) else table
+            label = f"[{section}] {key}"
+            if fmt == FORMAT_TBENCH_V1:
+                label = _TBENCH_V1_KEYS.get((table, key), label)
+            raise ValueError(f"{_SETTINGS_FILE.get(fmt, 'task.toml')} {label} must be a finite number of 0 or more, not {value!r}: {path}")

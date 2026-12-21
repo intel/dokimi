@@ -30,6 +30,7 @@ from typing import Any, Optional, Sequence
 
 from dokimi.metrics.exploration import citation_path, normalize_path
 
+from .claude_json import _count
 from .models import OperationRecord
 
 # Operation classification. Matched against ``type`` then ``name`` using
@@ -228,9 +229,9 @@ def _subagent_returned_evidence(op: OperationRecord) -> bool:
     if str(op.status).lower() == "error":
         return False
     meta = _meta(op)
-    count = meta.get("citation_count")
+    count = _count(meta.get("citation_count"))
     if count is not None:
-        return int(count) > 0
+        return count > 0
     return bool(_subagent_cited_paths(op))
 
 
@@ -444,21 +445,31 @@ def summarize_exploration(
 
 
 def _op_token_count(op: OperationRecord) -> Optional[int]:
-    """Token usage recorded on an op, or ``None`` when it carries no token data.
+    """Token usage recorded on an op, or ``None`` when it carries no usable token data.
 
     Prefers ``total_tokens`` (avoids double counting); falls back to
     ``prompt_tokens + completion_tokens``. An explicit ``total_tokens: 0`` is a
-    known zero, distinct from "no token metadata at all" (``None``).
+    known zero, distinct from "no token metadata at all" (``None``). A value that is not a
+    count (``claude_json._count``) is absent: an unusable ``total_tokens`` falls back to the
+    sum, and a sum with one part that is present but not a count is unknown (``None``), not 0.
+    A part that is missing still adds 0.
     """
     meta = _meta(op)
-    total = meta.get("total_tokens")
+    total = _count(meta.get("total_tokens"))
     if total is not None:
-        return int(total)
-    prompt = meta.get("prompt_tokens")
-    completion = meta.get("completion_tokens")
+        return total
+    prompt, completion = meta.get("prompt_tokens"), meta.get("completion_tokens")
     if prompt is None and completion is None:
         return None
-    return int(prompt or 0) + int(completion or 0)
+    summed = 0
+    for raw in (prompt, completion):
+        if raw is None:
+            continue
+        part = _count(raw)
+        if part is None:
+            return None
+        summed += part
+    return summed
 
 
 def _subagent_token_totals(subagents: Sequence[OperationRecord]) -> tuple[int, int]:

@@ -226,9 +226,9 @@ def test_start_container_zero_cpus_is_honored_not_defaulted(tmp_path, monkeypatc
     assert run_call[run_call.index("--cpus") + 1] == "0"
 
 
-def test_start_container_malformed_memory_falls_back_instead_of_crashing(tmp_path, monkeypatch):
-    # Regression: `int(memory_mb)` raised uncaught if a task.toml author
-    # wrote a unit-suffixed string (e.g. "512m") instead of a bare number.
+def test_a_unit_suffixed_memory_is_refused_when_the_task_loads(tmp_path, monkeypatch):
+    # `int(memory_mb)` raised uncaught on a unit-suffixed string ("512m"); then it fell back
+    # to 2g in _start_container. load_task refuses it (docs/contributing-terminal-bench-task.md, task.toml settings).
     task_dir = tmp_path / "bad-memory-task"
     (task_dir / "tests").mkdir(parents=True)
     (task_dir / "environment").mkdir()
@@ -237,11 +237,8 @@ def test_start_container_malformed_memory_falls_back_instead_of_crashing(tmp_pat
         '[metadata]\ntags = []\n\n[environment]\nmemory_mb = "512m"\n',
         encoding="utf-8",
     )
-    task = load_task(task_dir)
-    calls = _start(task, "container-5")
-
-    run_call = next(c for c in calls if c[0] == "run")
-    assert run_call[run_call.index("--memory") + 1] == "2g"
+    with pytest.raises(ValueError, match=r"task\.toml \[environment\] memory_mb must be a finite number of 0 or more, not '512m': "):
+        load_task(task_dir)
 
 
 def test_start_container_drops_capabilities_and_bounds_pids(tmp_path, monkeypatch):
