@@ -201,8 +201,8 @@ class _Run:
         self.unknown += unknown
 
     def park(self, row: EvalRow, prev: dict | None, sets: list[set[str]]) -> None:
-        """A row this run did not finish: a person's correction is kept on disk (never counted), its draws are kept."""
-        if prev is not None and prev.get("confirmed_by") == "user":
+        """Keep the last mapping and any new draws for a row this run did not finish."""
+        if prev is not None:
             self.kept.append(prev)
         if sets:
             self.pending.append({"source": row.source, "id": row.id, "row_digest": row.digest,
@@ -216,7 +216,7 @@ def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict
     """Entries for this run, plus paid mappings and draws for rows outside this run.
 
     A spend cap (or a stop) ends the run early: the mappings paid for so far are kept, the rows it did not reach
-    have no entry (``mapper["unmapped"]``) and ``mapper["stopped"]`` names the reason. Draws paid for on a row
+    have no current entry (``mapper["unmapped"]``) and ``mapper["stopped"]`` names the reason. Draws paid for on a row
     the run did not finish are kept in ``pending``; a rerun passes them back and pays only for the rest. Any
     other mapper failure is listed in ``failed`` and the run goes on to the next row.
     """

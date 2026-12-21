@@ -72,3 +72,15 @@ def test_ctrl_c_preserves_complete_mappings_and_completed_draws(tmp_path, graph,
         assert _run(monkeypatch, graph, suite, "--draws", "3") == 0
     assert len(mapper.requests) == 5
 
+
+
+def test_interrupted_refresh_keeps_the_preceding_model_entries(tmp_path, graph, monkeypatch):
+    suite = _suite(tmp_path / "evals.json", "first", "second")
+    with use_adapter(FakeAdapter(_REPLY, _REPLY)):
+        assert _run(monkeypatch, graph, suite) == 0
+    with use_adapter(FakeAdapter(_REPLY)):
+        assert _run(monkeypatch, graph, suite, "--draws", "3", "--max-calls", "1") == 3
+
+    with use_adapter(FakeAdapter()) as mapper:
+        assert _run(monkeypatch, graph, suite) == 0
+    assert mapper.requests == []
