@@ -158,13 +158,14 @@ def test_a_field_or_a_line_that_names_no_property_or_no_entry_is_stale() -> None
 
 @pytest.mark.parametrize("name", ["ci", "ci95", "ci95_added", "ci_lo", "ci_hi", "pass_rate_ci", "pass_rate_ci95", "p",
                                   "p_exact", "p_holm", "p_value", "significant", "significant_adjusted", "noise_floor",
-                                  "degraded_within_noise", "added_net_of_noise", "accuracy_interval"])
+                                  "degraded_within_noise", "added_net_of_noise", "accuracy_interval", "floor",
+                                  "n_below_floor", "verdict", "failed"])
 def test_the_name_rule_matches_the_names_of_a_statistic(name: str) -> None:
     assert reg.NAME_RULE.fullmatch(name)
 
 
 @pytest.mark.parametrize("name", ["path", "prompt", "ci_confidence", "ci_method", "pass_rate", "top", "proxy", "cip",
-                                  "floor", "noise"])
+                                  "noise", "verdicts", "failed_runs"])
 def test_the_name_rule_leaves_other_names(name: str) -> None:
     assert not reg.NAME_RULE.fullmatch(name)
 

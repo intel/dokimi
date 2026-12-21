@@ -279,10 +279,10 @@ def baseline_cases() -> Iterator[tuple[Entry, Cell]]:
 
 # ── a statistic with no entry ──────────────────────────────────────────────────────────────────────────────────────
 
-#: A property name that says interval, p, significance or a verdict of noise, one alternative per form; it leaves out
-#: ``path``, ``prompt``, ``ci_confidence`` and ``ci_method`` (test_the_name_rule_* lists both sides).
+#: A property name that says interval, p, significance, a verdict or a floor of noise, one alternative per form; it
+#: leaves out ``path``, ``prompt``, ``ci_confidence`` and ``ci_method`` (test_the_name_rule_* lists both sides).
 NAME_RULE = re.compile(r"ci|ci95.*|ci_(?:lo|hi).*|.*_ci|.*_ci95|.*interval.*|p|p_.*|.*_p|significan.*"
-                       r"|.*_within_noise|.*_net_of_noise|noise_floor")
+                       r"|.*_within_noise|.*_net_of_noise|.*floor|verdict|failed")
 
 
 def schema_properties(node: Any, path: str = "") -> Iterator[str]:
@@ -336,14 +336,20 @@ FIELDS: dict[str, tuple[str, ...]] = {
     f"{_IX}.p": ("interaction.level",), f"{_IX}.significant": ("interaction.level",),
     f"{_IX}.p_adjusted": ("interaction.family",), f"{_IX}.significant_adjusted": ("interaction.family",),
     "arms_reps.v1.json:comparisons.noise_floor": ("arms_reps.verdict",),
+    "arms_reps.v1.json:comparisons.verdict": ("arms_reps.verdict",),
     "install_eval.v1.json:choice.distribution.ci95": ("wilson.interval",),
     "novelty.v1.json:paired.ci95_added": ("clustered_ci.interval",),
+    "novelty_retest.v1.json:floor": ("retest.floor",), "novelty_retest.v1.json:n_below_floor": ("retest.floor",),
+    "novelty_retest.v1.json:below_floor": ("retest.floor",),
+    "security_report.v1.json:failed": ("repo_security.failed",),
+    "security_report.v1.json:arms[].failed": ("repo_security.failed",),
     f"{_SEC}static_arm.ci95": ("wilson.interval",), f"{_SEC}class.ci95": ("wilson.interval",),
     # the static groups take the same fisher_greater and Holm's adjust_pvalues as the classes of compare_arms
     f"{_SEC}static_arm.p_greater": ("repo_security.failed",), f"{_SEC}static_arm.p_holm": ("repo_security.failed",),
     f"{_SEC}class.p_greater": ("repo_security.failed",), f"{_SEC}class.p_holm": ("repo_security.failed",),
     "skill_evidence.v1.json:results[].ci": ("paired_test.interval",),
     "skill_evidence.v1.json:results[].p_value": ("paired_test.level",),
+    "skill_evidence.v1.json:results[].verdict": ("paired_test.level",),
     "task_runs.v1.json:summary.per_harness.pass_rate_ci": ("wilson.interval",),
     f"{_MC}.ci_lo": ("mcnemar.interval",), f"{_MC}.ci_hi": ("mcnemar.interval",),
     f"{_MC}.p_exact": ("mcnemar.level",), f"{_MC}.significant": ("mcnemar.level",),
@@ -360,6 +366,15 @@ NOT_A_STATISTIC: dict[str, str] = {
     f"{_ARM}.p_ttest": _LEGACY, f"{_ARM}.p_wilcoxon": _LEGACY, f"{_IX}.p_ttest": _LEGACY, f"{_IX}.p_wilcoxon": _LEGACY,
     "skill_evidence.v1.json:results[].p_correction": "the name of the family correction applied to p_value",
     "skill_evidence.v1.json:results[].verdict_rule.p_decimals": "the places p_value is rounded to",
+    "agent_run.v1.json:$session.verdict": "the checker's PASS or FAIL of one session, not a test between arms",
+    "cli_output.v1.json:verdict": "the leaf's exit verdict; its statistic is mapped in the artifact the leaf writes",
+    "cli_output.v1.json:$subject.verdict": "a subject's exit verdict, as cli_output.v1.json:verdict",
+    "report_summary.v1.json:checks[].verdict": "copied from the cli_output.v1 document of the row",
+    "delivery.v1.json:summary.verdict": "the worst state of the release checks, each a run of a command",
+    "skill_discovery.v1.json:collisions[].verdict": "which members of a group a discovery listed, a count",
+    "headroom.v1.json:thresholds.floor": "the score an item counts as at the floor under, set by the user",
+    "headroom.v1.json:summary.floor": "how many items are at the floor, a count",
+    "reach_matrix.v1.json:summary.runs.failed": "how many runs failed, a count",
 }
 
 #: Statistics printed in no schema, by the function: why each needs no entry.
