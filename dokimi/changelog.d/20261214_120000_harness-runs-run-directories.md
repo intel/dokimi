@@ -5,8 +5,9 @@
   gets `run.json`, a plan of the run's cells and a `result.v1.json` status per
   cell (a verifier's or checker's verdict, an explore arm's score) beside the
   files the command wrote there before, so `runs list`, `runs show`, `runs export`
-  and `runs rm` take it as one run, and a Ctrl-C or a signal leaves it
-  `incomplete` with the cells left `not_run`. `--out-dir` must now be new or
+  and `runs rm` take it as one run, and a Ctrl-C, a signal or an `agent run`
+  `--max-usd`/`--max-calls` stop leaves it `incomplete` with the cells left
+  `not_run`. `--out-dir` must now be new or
   empty; `--out` and `--out-md` get copies once the run ends. Without `--out-dir`,
   and with `tasks run --resume`, the output goes where it went before, but not
   into a run directory: an output directory, `--out` or `--out-md` in one is

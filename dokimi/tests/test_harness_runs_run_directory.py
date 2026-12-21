@@ -401,6 +401,17 @@ def test_agent_run_a_ctrl_c_leaves_the_run_incomplete_with_the_session_before_it
     assert _listed(run) == []  # agent-run.json is written only once every session ran
 
 
+def test_agent_run_a_session_cap_leaves_the_run_incomplete_with_its_reason(agent_task, cwd, monkeypatch):
+    with pytest.raises(SystemExit) as exc:
+        _agent_run(monkeypatch, "--out-dir", "out", "--max-calls", "1")
+    assert exc.value.code == 3
+    run, plan, result = _ended(cwd / "out")
+    assert (run["status"], run["stop"]["reason"]) == ("incomplete", "call_cap")
+    assert "session cap reached: 1 of 1" in run["stop"]["detail"]
+    assert [c["status"] for c in result["cells"]] == ["inconclusive", "not_run"]
+    assert len(json.loads((cwd / "out" / "agent-run.json").read_text(encoding="utf-8"))["sessions"]) == 1
+
+
 def test_agent_run_refuses_a_taken_out_dir_before_any_session(agent_task, cwd, monkeypatch):
     (cwd / "out").mkdir()
     (cwd / "out" / "notes.txt").write_text("mine", encoding="utf-8")

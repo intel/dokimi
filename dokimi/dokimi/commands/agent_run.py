@@ -103,23 +103,46 @@ def _load_tasks(path: Path) -> list[TaskSpec]:
 
 def _run(args: argparse.Namespace) -> None:
     """``agent run`` in its run directory, ``--out-dir`` (docs/run-directories.md): the plan, a result.v1 status per
-    session as it ends, agent-run.json beside the sessions; checked before any session runs."""
+    session as it ends, agent-run.json beside the sessions; checked before any session runs. A run a cap stopped
+    ends ``incomplete`` with the cap as its stop, and exits as :func:`_publish` says."""
     from dokimi.commands.harness_rundir import checked_dir, open_dir
     from dokimi.runs.harness_plan import agent_plan, record_session
+    from dokimi.spend import SpendCapReached
 
     run = _capped(args, _prepared(args))
     if run is None:
         return
     run.validate()
     home = checked_dir(args.out_dir, [])
-    with open_dir(home) as directory:
-        directory.write_plan(agent_plan({task.name: task.path for task in run.tasks},
-                                        [(agent.name, agent.model) for agent in run.agents],
-                                        None if run.helpers is None else {h.name: h.root for h in run.helpers},
-                                        repeats=run.repeats, route=_route(run)))
-        directory.add_artifact("agent_run", home / AGENT_RUN_FILE)
-        run = replace(run, output_made=True, on_session=lambda row: record_session(directory, row))
-        _publish(args, run.execute(), "agent run")
+    exited: list[SystemExit] = []
+    try:
+        with open_dir(home) as directory:
+            directory.write_plan(agent_plan({task.name: task.path for task in run.tasks},
+                                            [(agent.name, agent.model) for agent in run.agents],
+                                            None if run.helpers is None else {h.name: h.root for h in run.helpers},
+                                            repeats=run.repeats, route=_route(run)))
+            directory.add_artifact("agent_run", home / AGENT_RUN_FILE)
+            run = replace(run, output_made=True, on_session=lambda row: record_session(directory, row))
+            _publish_stopped(args, run.execute(), exited)
+    except SpendCapReached:
+        if not exited:
+            raise
+        raise exited[0] from None
+
+
+def _publish_stopped(args: argparse.Namespace, data: dict[str, Any], exited: list[SystemExit]) -> None:
+    """:func:`_publish` the run; a run a cap stopped (``partial``) keeps the exit in ``exited`` and raises the stop
+    as a :class:`SpendCapReached`, so its run directory records the reason (``spend_cap``, ``no_price``, ``call_cap``)."""
+    from dokimi.spend import SpendCapReached
+
+    stopped = data.get("partial")
+    try:
+        _publish(args, data, "agent run")
+    except SystemExit as exc:
+        if stopped is None:
+            raise
+        exited.append(exc)
+        raise SpendCapReached(stopped["message"], reason=stopped["reason"]) from None
 
 
 def _route(run: Run) -> tuple[str, ...]:

@@ -83,7 +83,7 @@ ends; while the run runs it is empty.
 | finishes with cells left unmeasured | `incomplete` | - | the cells left are `not_run` |
 | gets SIGTERM or SIGHUP | `incomplete` | `terminated` | the cells left are `not_run` |
 | gets Ctrl-C (`KeyboardInterrupt`) | `incomplete` | `interrupted` | the cells left are `not_run` |
-| hits its `--max-usd` cap, or a call with no price | `incomplete` | `spend_cap`, `no_price` | the cells left are `not_run` |
+| hits its `--max-usd` cap, a call with no price, or its `--max-calls` cap | `incomplete` | `spend_cap`, `no_price`, `call_cap` | the cells left are `not_run` |
 | stops on a run-wide CLI failure (a usage limit, no login) | `incomplete` | `run_stopped` | the cells left are `not_run` |
 | calls `sys.exit` with 0, 1 (a failed verdict) or 3 (inconclusive) | as its cells say, `complete` or `incomplete` | - | as above |
 | raises any other error, or exits with another code | `failed` | `error` | the cells left are `not_run` |
@@ -377,7 +377,9 @@ text, and its suite is the task files, pinned by their content and by the conten
 cannot be read is refused, exit 2, before the run directory is made). Each cell is recorded once it ends, so
 a stop keeps the cells before it. The artifact is written once every cell has run:
 a run stopped by Ctrl-C or a signal has `result.v1.json`, and no `task_runs.json`,
-`agent-run.json` or `explore_runs.json`. None of the three has a spend cap. A
+`agent-run.json` or `explore_runs.json`. Of the three only `agent run` has caps (`--max-usd`, `--max-calls`):
+one stops it before the next session, `incomplete` with the cap as `stop.reason`, and its `agent-run.json`
+keeps the sessions before the stop, marked `partial`. A
 verdict's exit (1 for a failed cell or an incomplete matrix, 3 for an inconclusive
 `agent run`) ends the run by its cells; a `tasks run` preflight that fails (no
 `bench`, no Docker Compose) ends it `failed`.
