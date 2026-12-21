@@ -190,3 +190,40 @@ def test_an_unresolved_claim_an_ignore_settles_is_not_open(tmp_path, capsys):
 
 def test_an_instruction_file_entry_is_never_stale(tmp_path, capsys):
     assert _findings(_doc(_repo(tmp_path, {**TREE, SETTINGS: VENDOR}), capsys), "stale_unscanned") == []
+
+
+def test_a_listed_doc_with_a_bazel_command_is_counted_when_no_scanned_file_names_bazel(tmp_path, capsys):
+    files = {"MODULE.bazel": 'module(name = "toy")\n', ".bazelrc": "build:dev --copt=-O2\n",
+             "AGENTS.md": "See `CONTRIBUTING.md`.\n", "CONTRIBUTING.md": "Run `bazel build --config=dev`.\n"}
+    data = _doc(_repo(tmp_path, files), capsys)["data"]
+    assert data["referenced_unscanned"] == [
+        {"file": "CONTRIBUTING.md", "named_by": ["AGENTS.md:1"], "counts": {"ok": 1, "unresolved": 0, "fail": 0, "total": 1}}]
+
+
+def test_a_file_that_is_a_listed_doc_and_an_instruction_file_matches_once(tmp_path, capsys):
+    files = {"AGENTS.md": "See `vendor/CLAUDE.md`.\n", "vendor/CLAUDE.md": "- `AGENTS.md`\n", SETTINGS: VENDOR}
+    doc = _doc(_repo(tmp_path, files), capsys)
+    (entry,) = doc["data"]["scan_config"]["unscanned"]
+    assert entry["matched"] == ["vendor/CLAUDE.md"]
+    (stale,) = _findings(doc, "stale_unscanned")
+    assert "the doc now scans clean (1 ok, 0 unresolved, 0 fail)" in stale["message"]
+    assert "  acknowledged in .github/dokimi/scan.toml, not scanned: vendor/CLAUDE.md" in _scan(tmp_path, capsys).splitlines()
+
+
+def test_a_listed_doc_that_cannot_be_read_has_no_counts_and_stays_in_the_notice(tmp_path, capsys):
+    root = _repo(tmp_path, {**TREE, "AGENTS.md": "Read `CHANGELOG.md`.\n"})
+    (root / "CHANGELOG.md").write_bytes(b"# Changes\n\x00\n")
+    (entry,) = _doc(root, capsys)["data"]["referenced_unscanned"]
+    assert entry == {"file": "CHANGELOG.md", "named_by": ["AGENTS.md:1"]}
+    assert "  named by the guidance, not scanned: CHANGELOG.md (AGENTS.md:1); list it under guidance.also_scan to check it" in (
+        _scan(root, capsys).splitlines())
+
+
+def test_a_report_of_another_shape_gives_no_acknowledgement_note_and_no_finding_for_a_bad_entry():
+    from dokimi.commands._shared import acknowledged_note
+    from dokimi.commands.repo_scan import _unscanned_findings
+
+    assert acknowledged_note(["scan.toml"]) is None
+    assert acknowledged_note({"source": "s.toml", "unscanned": ["x", {"matched": ["a.md"]}]}) == "acknowledged in s.toml, not scanned: a.md"
+    findings = _unscanned_findings({"source": "s.toml", "unscanned": ["x", {"path": "a.md", "line": 3, "matched": []}]}, [])
+    assert [(f["code"], f["line"]) for f in findings] == [("unused_unscanned", 3)]

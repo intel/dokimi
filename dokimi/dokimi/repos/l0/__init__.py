@@ -170,7 +170,7 @@ def scan_repo(tree: RepoTree, manifest: RepoManifest, static: dict[str, Any] | N
     warnings, reasons = _coverage_warnings(tree, manifest, files)
     instructions = _unscanned_instructions(tree, files)
     warnings += [w for p, w in instructions.items() if acknowledging(config.unscanned, p) is None]
-    rc_files = scan.cached("bazel", dict).get("unread", {})  # `.bazelrc` imports, whatever their names
+    rc_files = (scan.cached("bazel") or {}).get("unread", {})  # `.bazelrc` imports, whatever their names
     unread = {f: why for f, why in sorted(scan.unread.items())
               if "bazel" in scan.adapters and f not in skipped and (_is_build_input(f) or f in rc_files)}
     unscanned = [f"guidance file not scanned: {f}: {why}" for f, why in skipped.items()]

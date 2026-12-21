@@ -167,8 +167,10 @@ class Scan:
             self._words = corpus_words(self._texts.get(f, "") for f in corpus)
         return self._words
 
-    def cached(self, key: str, make: Any) -> Any:
+    def cached(self, key: str, make: Any = None) -> Any:
         if key not in self._cache:
+            if make is None:  # a read only: no placeholder goes in for a later user of the facts to take
+                return None
             self._cache[key] = make()
         return self._cache[key]
 

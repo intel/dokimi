@@ -67,7 +67,7 @@ def acknowledged_block(entries: tuple[Unscanned, ...], files: Iterable[str]) -> 
     """``scan_config.unscanned``: each entry with its ``path``, ``reason``, ``line`` and the ``files`` (listed docs and
     unscanned instruction files, in that order) it ``matched``; an entry an earlier one leaves nothing to matches none."""
     matched: list[list[str]] = [[] for _ in entries]
-    for f in files:
+    for f in dict.fromkeys(files):  # a file both lists name counts once
         if (entry := acknowledging(entries, f)) is not None:
             matched[entries.index(entry)].append(f)
     # mutation-ok[flip-bool]: the list is built with the length of entries, so strict=True never differs

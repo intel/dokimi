@@ -148,3 +148,13 @@ def test_the_note_names_two_places_and_counts_the_rest(tmp_path, capsys):
 def test_which_commands_count(tmp_path, capsys, command, adapter):
     off = _off(_repo(tmp_path, {"AGENTS.md": f"- `{command}`\n"}), capsys)
     assert list(off) == ([adapter] if adapter else [])
+
+
+def test_a_report_entry_of_another_shape_gives_no_note():
+    from dokimi.repos.l0.adapters_off import adapters_off_notes
+
+    good = {"adapter": "make", "places": ["A.md:2"], "reason": "r"}
+    bad = ["x", {"adapter": "make", "places": "A.md:2"}, {"adapter": "make", "places": []}]
+    assert adapters_off_notes({"adapters_off": [*bad, good]}) == [
+        ("make commands at A.md:2 are not checked: the make adapter is off (r); list it in build_systems", "A.md:2")]
+    assert adapters_off_notes({"adapters_off": bad}) == [] and adapters_off_notes({}) == []
