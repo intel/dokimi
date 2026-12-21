@@ -22,10 +22,11 @@ python3 -m venv .venv-openclaw
 export DOKIMI_PYTHON="$PWD/.venv-openclaw/bin/python"
 cd dokimi/integrations/openclaw-memory-review
 npm pack
-openclaw plugins install ./dokimi-memory-review-0.1.0.tgz
+openclaw plugins install ./dokimi-memory-review-0.1.0.tgz --force --accept-capabilities
 openclaw memory-review --help
 ```
 
+The local archive install above accepts the reviewed package and its capabilities.
 The Bedrock client uses the default AWS credential chain and AWS_REGION (default
 us-east-2). Use an account with access to the selected inference profile.
 Review only a workspace whose dated notes may be sent to that provider. The

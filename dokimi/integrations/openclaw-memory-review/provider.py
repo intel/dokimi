@@ -32,7 +32,7 @@ def call(messages, model, *, response_schema):
         modelId=MODELS[model],
         system=[{"text": messages[0]["content"]}],
         messages=[{"role": "user", "content": [{"text": messages[1]["content"]}]}],
-        inferenceConfig={"maxTokens": 512},
+        inferenceConfig={"maxTokens": 1200},
         **options,
     )
     if reply["stopReason"] != "end_turn":
