@@ -9,7 +9,8 @@ import json
 import sys
 from pathlib import Path
 
-from dokimi.files import InputError
+from dokimi.artifacts import checked_if_stamped
+from dokimi.files import InputError, read_json_input
 
 
 def _refuse_bad_sources(tools: list[str], headers: list[str], libraries: list[str],
@@ -46,6 +47,7 @@ def cmd_novelty_ground(args: argparse.Namespace) -> None:
     tools, headers = list(args.tool or []), list(args.header or [])
     libraries, prefixes = list(args.shared_lib or []), list(args.prefix or [])
     _refuse_bad_sources(tools, headers, libraries, prefixes, args.tool_version)
+    checked_if_stamped("novelty_atoms", read_json_input(args.atoms), args.atoms, flag="--atoms")  # before the atoms reader
     _, _, data = load_atoms_record(args.atoms)
     checks = [identifiers_check(tool, help_text(tool), version=args.tool_version) for tool in tools]
     if headers or libraries:
