@@ -19,8 +19,18 @@ import yaml
 from tests import calibration_models as m
 from tests import calibration_registry as reg
 
-# The row count of BASELINE: lower it when a row leaves; a new row is a cell short of its claim, which needs a reviewer.
-BASELINE_ROWS = 20
+# The rows of BASELINE: delete one here when it leaves; a new row is a cell short of its claim, which needs a reviewer.
+BASELINE_ROWS = frozenset({
+    "paired_test.runs_in_thirds_interval | 12 tasks, base 0.5", "paired_test.runs_in_thirds_interval | 12 tasks, base 0.9",
+    "interaction.interval | 8 tasks, base 0.9", "interaction.interval | 12 tasks, base 0.9",
+    "interaction.interval | 8 tasks, base 0.1", "sensitivity.interval | 5 queries x 1, delta -0.2",
+    "added_net_of_noise | 5 probes", "added_net_of_noise | 12 probes", "added_net_of_noise | 30 probes",
+    "added_net_of_noise | 100 probes", "wilson.interval | 5 tasks x 3 runs, rate 0.5, rho 0.5",
+    "wilson.interval | 10 tasks x 5 runs, rate 0.5, rho 0.9", "mcnemar.level | 8 tasks x 5 runs, tau 3",
+    "mcnemar.level | 12 tasks x 5 runs, tau 1.5", "wilson.interval | 5 trials, rate 0.02",
+    "wilson.interval | 5 trials, rate 0.1", "wilson.interval | 8 trials, rate 0.02", "wilson.interval | 8 trials, rate 0.5",
+    "retest.floor | 5 items", "mean_ci.interval | 8 values, rubric",
+})
 CASES = list(reg.baseline_cases())
 ON_A_PR = [(e, c) for e, c in CASES if not c.weekly]
 WEEKLY = [(e, c) for e, c in CASES if c.weekly]
@@ -44,7 +54,7 @@ def problems(entry: reg.Entry, cell: reg.Cell, value: float, read: int, baseline
                 "and names its issue or the sentence of the docs that states it"]
     if row in baseline:
         return [f"{row}: {entry.claim} {value:.4f} over {read} datasets now holds the claim (bound {limit:.4f}): "
-                "remove the row from BASELINE and lower BASELINE_ROWS"]
+                "remove the row from BASELINE and from BASELINE_ROWS"]
     return []
 
 
@@ -80,10 +90,11 @@ def test_a_scheduled_run_selects_the_weekly_cells() -> None:
 
 
 def test_the_baseline_only_shrinks() -> None:
-    """#2046 step 3: the row count is pinned."""
-    assert len(reg.BASELINE) == BASELINE_ROWS, (
-        f"{len(reg.BASELINE)} rows, BASELINE_ROWS is {BASELINE_ROWS}: lower it when a row leaves; a new row is a "
-        "cell short of its claim, which needs a reviewer's say")
+    """#2046 step 3: the rows are pinned, so swapping one row for another is an edit of this test too."""
+    rows = set(reg.BASELINE)
+    assert rows == BASELINE_ROWS, (
+        f"new rows {sorted(rows - BASELINE_ROWS)}, gone {sorted(BASELINE_ROWS - rows)}: delete a row from BASELINE_ROWS "
+        "when it leaves; a new row is a cell short of its claim, which needs a reviewer's say")
 
 
 def _quoted(reason: str) -> list[tuple[str, str]]:
