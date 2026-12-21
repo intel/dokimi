@@ -19,6 +19,7 @@ from markdown_it.rules_block import StateBlock, html_block
 from markdown_it.rules_inline import StateInline, link
 from markdown_it.token import Token
 
+from dokimi import markdown_blocks
 from dokimi.code_spans import CodeSpan, CodeSpanScanner
 
 #: Above this an index stops being a cheap first read; the llms.txt convention says compact.
@@ -148,7 +149,6 @@ def _link_findings(text: str, code_lines: set[int]) -> list[Finding]:
 
 
 _BLOCK = re.compile(r"\n(?=[ \t]*(?:\n|$)| {0,3}(?:#{1,6}(?:\s|$)|>|[-+*] |\d+[.)] |`{3,}|~{3,}))")
-_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
 class _InlineText:
@@ -247,23 +247,21 @@ def _mask_indented_code(text: str) -> str:
 
 
 def _structure_lines(text: str, *, keep_code: bool = False) -> tuple[list[str], set[int]]:
-    """Skip fenced examples and retain physical line numbers for diagnostics."""
+    """Skip fenced examples and retain physical line numbers for diagnostics. The fences are CommonMark's
+    (:func:`dokimi.markdown_blocks.read`); with ``keep_code`` their lines stay for the link parser, which reads them."""
     inline = _InlineText(text)
-    fence = ""
+    last = {f.end - 1: f for f in markdown_blocks.read(text).fences}
+    fenced = markdown_blocks.fenced_lines(last.values())
     start = 0
     lines = []
     code_lines: set[int] = set()
-    for line in text.split("\n"):
+    for k, line in enumerate(text.split("\n")):
         end = start + len(line)
-        marker = _FENCE.match(line)
-        if fence:
-            if marker and marker[1].startswith(fence) and not marker[2].strip():
-                fence = ""
-                inline.span = inline.find(end + 1)
-            lines.append("")
-        elif marker and not inline.in_comment and (marker[1][0] == "~" or "`" not in marker[2]):
-            fence = marker[1]
-            lines.append("")
+        if k in fenced:
+            inline.in_comment = False  # a fence ends the paragraph a ``<!--`` opened in, so no comment runs across it
+            if k in last:
+                inline.span = inline.find(end + 1)  # nor a code span
+            lines.append(line if keep_code else "")
         else:
             if keep_code and inline.span and inline.span.start() < start < inline.span.end():
                 code_lines.add(len(lines))

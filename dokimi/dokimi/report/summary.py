@@ -162,7 +162,8 @@ def _int(value: Any) -> bool:
 def _counts(doc: dict[str, Any]) -> dict[str, str]:
     """``{"counts": ..., "baseline": ...}`` of a ``repo scan`` document (#1861, #1878), each key only when the document
     holds it: ``claims: <total> (ok <ok>, unresolved <n>[ (<n> ignored)], fail <n>)`` from ``data.counts``, and
-    ``<new> new fail, <known> known, <fixed> fixed`` from ``data.baseline``, which a ``--baseline`` scan writes."""
+    ``<new> new fail, <known> known, <fixed> fixed`` from ``data.baseline``, which a ``--baseline`` scan writes, and
+    ``, <n> demoted`` when its ``demoted`` is above 0 (#2108)."""
     data = doc.get("data")
     if doc.get("kind") != "repo scan" or not isinstance(data, dict):
         return {}
@@ -174,6 +175,7 @@ def _counts(doc: dict[str, Any]) -> dict[str, str]:
     b = data.get("baseline")
     if isinstance(b, dict) and all(_int(b.get(k)) for k in ("new", "known", "fixed")):
         out["baseline"] = f"{b['new']} new fail, {b['known']} known, {b['fixed']} fixed"
+        out["baseline"] += f", {b['demoted']} demoted" if _int(b.get("demoted")) and b["demoted"] > 0 else ""
     return out
 
 
@@ -286,13 +288,16 @@ def render_markdown(summary: dict[str, Any]) -> str:
 
 
 def _by_name_block(check: dict[str, Any]) -> list[str]:
-    """The collapsed list of a check's claims that resolve by name (#1715); nothing when it has none."""
+    """The collapsed list of a check's claims that resolve by name (#1715); nothing when it has none. Its heading says
+    what the gate sees of them: nothing moved without a baseline, a renamed or deleted file with one (#2108)."""
     names = check.get("by_name")
     if not names:
         return []
+    seen = ("with the baseline, the gate fails one whose file is renamed or deleted, or whose matched file of several "
+            "is deleted; one match moved under the same name passes") if check.get("baseline") else "the gate cannot see them moved"
     lines = ["", "<details>",
              f"<summary>{len(names)} claims of {_cell(check['source'])} resolve by name, not from the repository root "
-             "(the gate cannot see them moved)</summary>", "",
+             f"({seen})</summary>", "",
              "| File | Line | Claim | Status | Matched |", "|---|---|---|---|---|"]
     lines += [f"| {_cell(n['file'])} | {_cell(n['line'])} | {_code(n['claim'])} | {n['status']} "
               f"| {_code(n['matched'])} |" for n in names[:MAX_LISTED]]
