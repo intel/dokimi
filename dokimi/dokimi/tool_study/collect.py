@@ -106,7 +106,8 @@ def _kind(event: dict, operation: str, harness: str) -> str | None:
         return None
     if not argv or _executable_name(argv[0]) != _executable_name(route[0]):
         return None
-    if {"--help", "-h"}.intersection(takewhile(lambda arg: arg != "--", argv[1:])):
+    options = tuple(takewhile(lambda arg: arg != "--", argv[1:]))
+    if "--help" in options or options[:1] == ("-h",) or options[-1:] == ("-h",):
         return "help"
     return "target" if argv[1:len(route)] == route[1:] else "other"
 

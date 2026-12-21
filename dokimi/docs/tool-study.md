@@ -51,6 +51,8 @@ For a CLI, use an operation such as `--operation "catalog release"`. Matching
 covers direct commands starting with that executable, including a path to it.
 This includes a PowerShell call operator before an executable path. The collector
 matches the executable name with or without a Windows `.exe`, `.cmd`, or `.bat` suffix.
+It recognizes `--help` before the end-of-options marker. It counts `-h` as help
+immediately after the executable or as the final argument before the marker.
 Wrappers, aliases, and commands with shell control operators or redirections need external annotation. Use repeated
 `--success-code` options to replace the default of zero for native numeric
 exits from the target operation. Help and other subcommands still use zero. Claude Code and Copilot

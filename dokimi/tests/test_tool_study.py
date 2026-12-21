@@ -478,6 +478,15 @@ def test_collect_only_matches_help_before_end_of_options(tmp_path, flag):
     ]
 
 
+def test_collect_keeps_short_host_option_in_target_call(tmp_path):
+    commands = ["lookup fetch -h db.example", "lookup fetch -h"]
+    _native(tmp_path, "codex", [dict(kind="command", text=cmd, rc=0) for cmd in commands])
+    calls = collect(tmp_path, "raw", "lookup fetch", [0])["rows"][0]["calls"]
+    assert [(call["kind"], call.get("scope")) for call in calls] == [
+        ("target", None), ("help", "operation"),
+    ]
+
+
 def test_collect_does_not_count_shell_status_as_tool_exit(tmp_path):
     compound = ["lookup fetch || true", "lookup fetch|cat", "lookup fetch && echo ok",
                 "lookup fetch\ntrue", "lookup fetch > output.log", "lookup fetch 2>&1"]
