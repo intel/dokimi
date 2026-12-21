@@ -5,7 +5,8 @@
 
 Exact copies share a SHA-256 of the whitespace-normalised description and body. Near copies (a fork
 that edited a few lines) are found by MinHash LSH over word shingles of the body and confirmed by the
-exact shingle Jaccard. Both are free and deterministic; the caller keeps one representative per group.
+exact shingle Jaccard. Short bodies only participate in exact copy detection.
+The caller keeps one representative per group.
 """
 
 from __future__ import annotations
@@ -131,9 +132,10 @@ def near_copy_edges(bodies: Sequence[str], candidates: Sequence[int]) -> list[tu
     hashes: dict[int, np.ndarray] = {}
     edges = []
     for i in candidates:
-        shingles = shingle_hashes(bodies[i], memo)
-        if not shingles.size:
+        body = bodies[i]
+        if len(body.split(maxsplit=SHINGLE_WORDS - 1)) < SHINGLE_WORDS:
             continue
+        shingles = shingle_hashes(body, memo)
         representative = first.setdefault(shingles.tobytes(), i)
         if representative == i:
             hashes[i] = shingles

@@ -44,6 +44,16 @@ def test_different_bodies_do_not_collapse():
     assert plan.rep_of == (0, 1)
 
 
+def test_unrelated_skills_with_the_same_short_body_stay_separate():
+    body = "Read references/guide.md first."
+    units = [_unit("a/pdf", "Convert PDF files to PNG images when asked for page renders", body),
+             _unit("b/cloud", "Deploy Kubernetes clusters on AWS using eksctl", body),
+             _unit("c/pdf-copy", "Convert PDF files to PNG images when asked for page renders", body)]
+    result = similar.similar(units)
+    assert result.plan.rep_of == (0, 1, 0)
+    assert result.plan.kind == ("original", "original", "exact")
+
+
 def test_shingle_hashes_of_short_and_empty_bodies():
     memo: dict[str, int] = {}
     assert similar_copies.shingle_hashes("", memo).size == 0
