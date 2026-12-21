@@ -113,8 +113,7 @@ for an input kind such as a question set, and for a `run_id` that is not a run i
 
 - `repo run` writes its batches to `repo-runs/`, and its files carry no
   `schema_version`;
-- `eval score pointwise` writes to `eval/` unless `--name` is given, and `eval score panel`
-  writes to `eval/`;
+- `eval score panel` writes to `eval/`;
 - `eval questions generate` and `eval questions refine` write to `questions/`,
   `eval questions review` and `eval questions analyze` to `reports/`,
   `eval personas discover` to `personas/`, `repo reach` to `reach-out/`,
@@ -369,9 +368,11 @@ of the file ([#94](https://github.com/intel/dokimi/issues/94) §2.3): `report ev
 --personas RUN` its personas.
 Other readers with `--eval` or `--answers` take a file only, for now. Only `subjects run`, `arms run`,
 `arms matrix-run`, `answers generate`, `tools preference --out-dir`, `repo scan --out-dir`, `tasks run --out-dir`,
-`agent run`, `explore run --out-dir`, `evaluate`, `benchmark run|batch`, `eval personas discover --out-dir` and
-`eval questions generate|analyze|refine|review --out-dir` write a [run directory](run-directories.md) so far; of them `answers generate`,
-`evaluate` and `benchmark run|batch` list `answers`, and `evaluate` and `benchmark run|batch` an `eval`:
+`agent run`, `explore run --out-dir`, `evaluate`, `benchmark run|batch`, `eval score pointwise|reference|pairwise|checklist`,
+`eval personas discover --out-dir` and `eval questions generate|analyze|refine|review --out-dir` write a
+[run directory](run-directories.md) so far; of them `answers generate`, `evaluate` and `benchmark run|batch` list
+`answers`, and `evaluate`, `benchmark run|batch`, `eval score pointwise` and `eval score reference` (on an answers.v1
+file) an `eval`:
 until the other command families move to it, an artifact another command wrote is read by its path. `RUN` is one of:
 
 - **a file**, read as before: a file at that path always wins;

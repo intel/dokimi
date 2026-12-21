@@ -73,7 +73,7 @@ points up:
 | tracks | `runner`, `runs`, `report`, `subjects`, `novelty`, `harnesses`, `agent_run`, `context`, `repos`, `explore`, `tool_preference`, `external`, `dashboard`, `orchestrator`, `datasets_export`, `coverage`, `task_formats`, and the checkers `config_check`, `schema_check`, `schema_compat` |
 | evaluation | `eval`, `personas`, `questions`, `treatments`, `plugins` |
 | components | `ingest`, `metrics`, `gate`, `mcp`, `skills`, `agent_profiles` |
-| foundation | `__init__` (the `dokimi` package itself), `_version`, `artifacts`, `records`, `llm`, `llm_providers`, `process`, `container_policy`, `docker_cmd`, `caching`, `config`, `registry`, `intents`, `defaults`, `console`, `digest`, `files`, `frontmatter`, `model_names`, `utils` (compatibility imports), `metrics/usage.py` |
+| foundation | `__init__` (the `dokimi` package itself), `_version`, `artifacts`, `records`, `llm`, `llm_providers`, `process`, `container_policy`, `docker_cmd`, `caching`, `config`, `registry`, `intents`, `defaults`, `console`, `digest`, `files`, `frontmatter`, `markdown_blocks` (the code, heading and comment blocks of a Markdown document, from markdown-it-py), `model_names`, `utils` (compatibility imports), `metrics/usage.py` |
 
 So `report` (a track) can call `gate` (a component), and `gate` cannot import
 `report`. The sections below follow the tracks, not the layers.
@@ -209,7 +209,7 @@ Entry points: `python cli.py content novelty {analyze,atoms,probe,items,view}`, 
 Novelty is a property of the (artifact, model) pair, not of the file — the same
 skill is worth very different amounts to a frontier and to a small model, so the
 model under measurement is always recorded with the result. `--model` defaults to
-`gpt-6.1-sol` (the default answer model); pass it explicitly, or the run measures that model instead of the
+`claude-haiku-5-5` (the default answer model); pass it explicitly, or the run measures that model instead of the
 one you meant.
 [skill-novelty.md](skill-novelty.md) is the authoring guide;
 [skill-novelty-evidence.md](skill-novelty-evidence.md) is the study the default
@@ -376,8 +376,9 @@ next release.
   share, score, cost, turns, chosen `grade.json` metrics, `result.json`
   `process` counts), with a sign-flip permutation p, an interval over tasks
   that inverts it (`dokimi/eval/sign_flip.py`, shared with the arms track's
-  `dokimi/eval/stats.py`; `dokimi/repos/compare_interval.py` prints it) and
-  Holm's correction.
+  `dokimi/eval/stats.py`; `dokimi/repos/compare_interval.py` prints it), or
+  Tango's score interval on a row of 0/1 values (`dokimi/eval/paired_proportion.py`),
+  and Holm's correction.
   `dokimi/repos/compare_tasks.py` holds
   what its `--task` selection keeps; `dokimi/repos/compare_reach.py` how small
   an effect a row can find (`mde`, an uncorrected t-based estimate, and the

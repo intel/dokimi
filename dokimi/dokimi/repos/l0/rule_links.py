@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from ..manifest import match_glob
+from ..guidance_globs import matches_guidance
 from ..source import RepoTree, SourceError
 
 
@@ -33,6 +33,6 @@ def rule_link_targets(tree: RepoTree, files: list[str] | set[str] | frozenset[st
             target = tree.resolve(f)
         except (SourceError, OSError, ValueError):
             continue
-        if not any(match_glob(g, target) for g in guidance_globs):
+        if not matches_guidance(guidance_globs, target):
             out.add(target)
     return frozenset(out)

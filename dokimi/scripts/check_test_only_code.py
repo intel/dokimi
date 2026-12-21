@@ -8,7 +8,7 @@ A candidate is a module-level ``def`` in ``dokimi/dokimi/`` (not private ``_x``,
 with a registry/route/fixture decorator, not named in its module's ``__all__``) such that:
   - no other production file (package, cli.py, scripts/, ci/, actions/, .agent-eval/) uses its name,
   - its own module uses it only in its ``def`` (no recursion-free self use, no re-export),
-  - it is not mentioned in any doc, YAML or workflow,
+  - it is not mentioned in any doc, YAML or workflow (a changelog fragment counts as the CHANGELOG.md it becomes),
   - a test file does use its name.
 Name-based, so a same-named function elsewhere hides a candidate (undercounts); functions reached only through
 ``getattr``/entry points are excluded via ``__all__`` and text mentions.
@@ -112,7 +112,7 @@ def _doc_words(root: Path, skipped: set[Path]) -> set[str]:
     words: set[str] = set()
     for p in _text_files(root):
         if p.suffix in TEXT_EXT and p.is_file() and "node_modules" not in p.parts \
-                and "changelog.d" not in p.parts and "research" not in p.parts and p.resolve() not in skipped:
+                and "research" not in p.parts and p.resolve() not in skipped:
             words |= _words_in_text(p)
     return words
 

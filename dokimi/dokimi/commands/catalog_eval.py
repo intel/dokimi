@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import hashlib
 import json
 import os
 import platform
@@ -20,6 +19,7 @@ from typing import Any
 
 from dokimi import __version__
 from dokimi.atomic_write import keep_owner_group_mode
+from dokimi.digest import framed_digest
 from dokimi.artifacts import save_artifact
 from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
@@ -160,15 +160,30 @@ def _write_error(out: Path, kind: str, message: str) -> None:
 def _checker() -> dict[str, str]:
     """Bind the installed checker code/schemas independently of its package version."""
     package = Path(__file__).resolve().parents[1]
-    digest = hashlib.sha256()
-    for path in sorted(package.rglob("*")):
-        if path.is_file() and (path.suffix == ".py" or path.parent.name == "schemas"):
-            name = path.relative_to(package).as_posix().encode("utf-8", errors="surrogatepass")
-            content = path.read_bytes()
-            digest.update(len(name).to_bytes(8, "big") + name)
-            digest.update(len(content).to_bytes(8, "big") + content)
+    sources = [path for path in sorted(package.rglob("*"))
+               if path.is_file() and (path.suffix == ".py" or path.parent.name == "schemas")]
     return {"dokimi_version": __version__, "python_version": platform.python_version(),
-            "package_sha256": "sha256:" + digest.hexdigest()}
+            "package_sha256": framed_digest(_checker_fields(package, sources))}
+
+
+def _checker_fields(package: Path, sources: list[Path]) -> Iterator[bytes]:
+    """The name (relative to ``package``) and the bytes of each checker source, read one file at a time."""
+    for path in sources:
+        yield path.relative_to(package).as_posix().encode("utf-8", errors="surrogatepass")
+        yield path.read_bytes()
+
+
+def _invalidate(out: Path, exc: Exception, input_error: bool) -> None:
+    """Replace an earlier PASS with an error receipt; a failure to do so is reported with the original error."""
+    try:
+        if input_error:
+            _write_error(out, "Input error", str(exc))
+        else:
+            _write_error(out, "Internal error", f"{type(exc).__name__}: {exc}")
+    except OSError as write_exc:
+        if input_error:
+            raise InputError(f"catalog eval: {exc}; cannot invalidate earlier receipts: {write_exc}") from write_exc
+        exc.add_note(f"cannot invalidate earlier receipts: {write_exc}")
 
 
 def cmd_catalog_eval(args: argparse.Namespace) -> None:
@@ -179,9 +194,10 @@ def cmd_catalog_eval(args: argparse.Namespace) -> None:
 
     supplied_root = Path(args.catalog_root).absolute()
     out = Path(args.out_dir).absolute()
-    output_valid = False
+    output_valid = out_existed = False
     try:
         root, out = _resolve(supplied_root), _resolve(out)
+        out_existed = out.exists()
         _output(root, out)
         output_valid = True
         root = checked_root(supplied_root)
@@ -200,16 +216,9 @@ def cmd_catalog_eval(args: argparse.Namespace) -> None:
         _write(out, report, plan, result)
     except Exception as exc:  # every failure must replace an earlier PASS, then propagate
         input_error = isinstance(exc, (OSError, ValueError))
-        if output_valid:
-            try:
-                if input_error:
-                    _write_error(out, "Input error", str(exc))
-                else:
-                    _write_error(out, "Internal error", f"{type(exc).__name__}: {exc}")
-            except OSError as write_exc:
-                if input_error:
-                    raise InputError(f"catalog eval: {exc}; cannot invalidate earlier receipts: {write_exc}") from write_exc
-                exc.add_note(f"cannot invalidate earlier receipts: {write_exc}")
+        # An out-dir that was not there holds no earlier receipt: refuse (exit 2, quickstart "Exit codes") and make nothing.
+        if output_valid and (out_existed or not input_error):
+            _invalidate(out, exc, input_error)
         if input_error:
             raise InputError(f"catalog eval: {exc}") from exc
         raise

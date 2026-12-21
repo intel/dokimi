@@ -304,6 +304,26 @@ def test_tasks_run_a_partly_priced_run_json_sums_the_known_spend_and_says_unpric
     assert code == 0 and doc["cost"]["spent_usd"] == pytest.approx(0.5) and doc["cost"]["priced"] is False
 
 
+def test_tasks_run_json_reports_known_subtotal_from_a_partial_receipt(monkeypatch, capsys, tmp_path, tasks_run):
+    from dokimi.harnesses.runner import summarize_task_results
+
+    rows = [{
+        "task": "t", "harness": "docker-claude", "repeat": 1, "reward": 1.0, "passed": True,
+        "metrics": {"cost_coverage": {"scope": "steps", "status": "partial", "known_subtotal_usd": 0.3}},
+    }]
+    output = _task_output(results=rows, cost=None)
+    output.update(harnesses=["docker-claude"], summary=summarize_task_results(rows))
+    tasks_run["output"] = output
+    argv = _task_argv(tmp_path)
+    argv[argv.index("--harness") + 1] = "docker-claude"
+    code, doc = _cli(monkeypatch, capsys, *argv)
+
+    assert code == 0
+    assert doc["cost"]["calls"] == 1
+    assert doc["cost"]["spent_usd"] == pytest.approx(0.3)
+    assert doc["cost"]["priced"] is False
+
+
 @pytest.mark.parametrize(("model_harness", "override", "calls", "spend", "priced"), [
     (False, False, 0, 0.0, None),
     (True, False, 1, 0.5, True),

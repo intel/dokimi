@@ -218,6 +218,45 @@ as its cells say, and a RAGAS result it cannot save (exit 2) ends the run `faile
 `answers.v1.json` and the cells' statuses kept.
 `eval score pointwise --answers RUN` reads the run's `answers.v1.json` ([runs.md](runs.md#reading-a-run---eval-run)).
 
+## `eval score pointwise`, `reference`, `pairwise` and `checklist`
+
+The four scoring leaves run in a run directory: `--out-dir DIR`, else `<runs root>/NAME` with
+`--name NAME`, else `<runs root>/<run_id>`. `--out FILE` writes the leaf's file there (and, for
+`pairwise` and `checklist`, its Markdown report beside it), as before, and makes no run directory;
+with `--name` or `--out-dir` it is refused (exit 2). Before the answers are read and any paid call,
+the leaf refuses (exit 2) a directory that is not new or empty or cannot be made, a bad `--name`,
+and `--name` with `--out-dir`, as `arms run` does. `--dry-run` makes no directory.
+
+```text
+results/20261214T101500Z-1a2b3c4d/
+  run.json, plan.v1.json, result.v1.json
+  eval.v1.json                     pointwise; reference on an answers.v1 file
+  arms.v1.json                     reference on an arms run: the file with its evaluations
+  pairwise.v1.json, pairwise.v1.md pairwise, with its report
+  checklist.v1.json, checklist.v1.md checklist, with its report
+```
+
+The plan has one cell: the leaf (arm `pointwise`, `reference`, `pairwise` or `checklist`)
+scoring the answers file, its model the judge's `PROVIDER/MODEL` (none for `reference
+--no-judge`), its task `--product`, else the answers file's `library_name`, else the file's
+name. The plan's subjects are the files the leaf reads (`--answers`, and `--questions` for
+`reference` and `checklist`), pinned by their content, and the `scorer`, pinned by the
+settings that change the scores (`--judge-temperature`, `--judge-placeholder`, `--baseline-arm`,
+`--arms`, the escalation judge); its suite is those files. A score has no verdict of its
+own, so the cell is `inconclusive` once the leaf's file is saved (its detail what was
+scored: `1 of 2 answers judged`), and `infra_error` when nothing got a score. `pairwise`
+with every comparison failed exits 1 with the cell `infra_error`, so the run ends
+`incomplete` by its cells, with no `stop`. On Ctrl-C or a signal the run ends `incomplete`
+with the cell `not_run`; `pointwise` keeps the evaluations so far in `eval.v1.json`, which
+`run.json` lists. With `--judge-temperature`, the sampling probe of `pairwise` and `checklist` is
+a paid call, so it is the run's first: a setting dokimi's provider table rejects is refused
+before the run (exit 2), a stop during the probe leaves the run `incomplete`, and a probe the
+judge rejects exits 1 with the cell `infra_error`, its detail the judge's error. A setting only
+litellm's table refuses, while it builds the probe request (no call sent), is found in the run:
+exit 2, the run `failed`, so a retry needs another `--out-dir` or `runs rm` first.
+`report eval --eval RUN` reads a run's `eval.v1.json`
+([runs.md](runs.md#reading-a-run---eval-run)).
+
 ## `tools preference`
 
 `tools preference --out-dir DIR` runs in the run directory `DIR`; without
@@ -344,11 +383,10 @@ verdict's exit (1 for a failed cell or an incomplete matrix, 3 for an inconclusi
 
 ## `eval personas discover` and `eval questions`
 
-`eval personas discover --out-dir DIR` and
-`eval questions generate|analyze|refine|review --out-dir DIR` run in the run directory `DIR`;
-without `--out-dir` each writes where it wrote before (`--out FILE`, else its default
-path). With `--out-dir`, `--out FILE` gets a copy of the artifact, written after the
-run has ended. An `--out-dir` that exists and
+`eval personas discover --out-dir DIR` and `eval questions generate|analyze|refine|review
+--out-dir DIR` write their run files in `DIR`. Without `--out-dir`, each writes to
+`--out FILE` or its default path. With `--out-dir`, `--out FILE` gets
+a copy of the artifact, written after the run has ended. An `--out-dir` that exists and
 is not an empty directory, and a `--out` file in this run's directory or in another's,
 that would hold `DIR` or that cannot be written, are refused (exit 2) before anything
 is read. `--dry-run`, and a `--max-usd` that refuses the run before its first call,
@@ -357,15 +395,15 @@ make no directory.
 ```text
 out/
   run.json, plan.v1.json, result.v1.json
-  personas.v1.json                 personas discover (persona_analysis.v1.json with --save-analysis)
-  questions.v2.json                questions generate and questions refine
-  question_quality.v1.json         questions analyze
-  question_panel.v1.json           questions review, rewritten after each question
+  personas.v1.json                 eval personas discover (persona_analysis.v1.json with --save-analysis)
+  questions.v2.json                eval questions generate and eval questions refine
+  question_quality.v1.json         eval questions analyze
+  question_panel.v1.json           eval questions review, rewritten after each question
 ```
 
-The plan has one cell: the leaf (arm `"personas discover"`, `"questions generate"`, ...)
-over the product (`--product`, the task) with its model (`PROVIDER/MODEL`; `null` for
-`eval questions refine` without `--fill-gaps`, which calls none). Its subjects are what the
+The plan has one cell. Its arm stores the command name without the `eval` prefix,
+its task stores the product (`--product`), and its model is `PROVIDER/MODEL`.
+For `eval questions refine` without `--fill-gaps`, the model is `null`. Its subjects are what the
 leaf read, by flag, pinned by a digest of their content (`--questions`, `--personas`
 and the topics, the repository analysis or `--description` of `eval personas discover`);
 its grader by the settings that change the artifact (`--count`, `--reviewers`,

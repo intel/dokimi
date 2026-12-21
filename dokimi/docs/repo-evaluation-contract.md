@@ -177,7 +177,8 @@ Rules:
 
 - Every path is relative to the repository root.
 - A glob of `guidance.globs`, `guidance.also_scan` and `useful.edit` is matched by `match_glob`: `*` and `?` stay inside one path segment, `**/` matches zero or more directories, and a `{a,b}` brace lists alternatives (`**/{AGENTS,CLAUDE}.md`, `src/a.{h,cpp}`; a nested brace and an empty alternative `a{,b}` too). A brace with no comma (`{b}`) or no closing `}` is literal. A glob that would spell more than 16 alternatives reads each such brace as `*`.
-- `guidance.instructions: all` adds every instruction file `repo inspect` lists (`dokimi.repos.instruction_rules.RULES`: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, the `SKILL.md` of a skill under `.claude/skills/`, `.agents/skills/` or `.codex/skills/` (nested `skills/<group>/<skill>` included) and every other `*.md` file below those directories (a `reference.md` or `references/*.md` of a skill, or a README of the directory), Copilot, Cursor, Windsurf, Cline and Roo Code files), minus the local-private ones (`CLAUDE.local.md`; a glob cannot exclude one name, so the `*.md` globs below the skills directories still select a `CLAUDE.local.md` there, which `repo inspect` lists as local-private and not as a skill file), as plain globs after `globs`. `globs` may then be omitted; a manifest with neither is refused. On a manifest that also runs tasks the expanded globs are the guidance globs of `repo run` as well (§3, §4.1). The expanded globs give no "matches no file" warning for a kind the tree lacks, and a tree with none of them is still incomplete (`no guidance file to scan`).
+- A brace in `guidance.globs` is a union: the glob selects every file that any alternative selects, so `{**/AGENTS.md,**/CLAUDE.md}` in a tree with only an `AGENTS.md` reads it. `repo scan` adds to `warnings` one `guidance glob alternative matches no file: <alternative> (of <glob>, which matches another file)` for each alternative (the glob as that alternative spells it, so `.github/workflows/*.{yml,yaml}` with only `.yml` files warns for `.github/workflows/*.yaml`, and `{a,b}/{c,d}.md` with only `a/c.md` for the other three) that matches no file while the glob matches one. It changes no status, count, `incomplete` or exit code. A glob that matches no file keeps its one `guidance glob matches no file` warning, and a glob past the 16-alternative cap, or with no comma brace, has no alternative to warn for. The claims in a guidance file are judged per alternative (§8), not by this rule.
+- `guidance.instructions: all` adds every instruction file `repo inspect` lists (`dokimi.repos.instruction_rules.RULES`: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, the `SKILL.md` of a skill under `.claude/skills/`, `.agents/skills/` or `.codex/skills/` (nested `skills/<group>/<skill>` included) and every other `*.md` file below those directories (a `reference.md` or `references/*.md` of a skill, or a README of the directory), Copilot, Cursor, Windsurf, Cline and Roo Code files), minus the local-private ones (`CLAUDE.local.md`; a glob cannot exclude one name, so the `*.md` globs below the skills directories match a `CLAUDE.local.md` there, which `repo inspect` lists as local-private and not as a skill file, and the manifest leaves that base name out of those three globs wherever the guidance globs are applied (`repo scan`, `repo run`, `repo reach`, the arms' guidance history); a glob you write in `globs` that names such a file still selects it), as plain globs after `globs`. `globs` may then be omitted; a manifest with neither is refused. On a manifest that also runs tasks the expanded globs are the guidance globs of `repo run` as well (§3, §4.1). The expanded globs give no "matches no file" warning for a kind the tree lacks, and a tree with none of them is still incomplete (`no guidance file to scan`).
 - `eval_dir` and `tasks` come together or not at all, and `entry_points` needs both. Without
   them the manifest is *guidance-only*: `scan` and `reach` run on it and `eval check --schema-only` checks its
   globs, while `eval check` without `--schema-only` and `run` refuse it. `entry_points` may be left out when every
@@ -748,8 +749,11 @@ failed still do. The probed facts are recorded in `check.json` `host`, and for
 each holds an `unsupported.json` with the reason, and `repo report` lists them
 apart, neither failed nor missing. If the probe itself fails, a task with
 `host` requirements is not run either, and `repo run` exits 1 when one of its
-cells is left unrun; a cell that already has a `result.json` keeps it. A harness that exits nonzero
-before its first trace line is not a verdict on the cell: the cell is a crash, the batch exits 5, and it writes
+cells is left unrun; a cell that already has a `result.json` keeps it. Each unrun cell gets a
+`probe_failed.json` with the reason, beside what an earlier run left there (an old `unsupported.json` goes),
+and `repo report` lists it apart as probe failed, neither missing nor unsupported; a later run whose probe
+works removes it. A harness that
+exits nonzero before its first trace line is not a verdict on the cell: the cell is a crash, the batch exits 5, and it writes
 no `result.json`, so the next run runs it again (a `--force` rerun that crashes keeps the result it would replace,
 §9). A harness the cap killed before its first trace line is a fail
 cell, as before.
@@ -1348,7 +1352,9 @@ change; its tests are hidden and run after the agent finishes); `--prompt-file` 
 instruction, not the PR's text. From the description the command removes, counting each kind
 in `prompt_dropped`:
 
-- `code_blocks`: a fenced block whose info string is `diff` or `patch`, that holds a diff line
+- `code_blocks`: a fenced block, as CommonMark reads it (in a block quote, a list item, an HTML block such as `<details>`, or an
+  admonition or content tab body too),
+  whose info string is `diff` or `patch`, that holds a diff line
   (`diff --git`, `@@ -`, `+++ `, `--- a/`), or half or more of whose lines of 4 or more
   characters are lines the PR's diff adds or removes;
 - `links`: a link or URL to `/commit/`, `/commits/`, `/compare/`, a `.diff` or `.patch`, or
@@ -1997,6 +2003,8 @@ beside the saved file; a name that resolves to the saved probe is a usage error
 `--from`. The schema is `schemas/effective_instructions.v1.json`; the code is
 `repos/receipt.py`.
 
+The `repo` object of the `guidance_reach.v1` probe names the source as `repo scan`'s does (§8): `tree`, `sha` and, for a working tree, `head` and `dirty` (#1952), read when the probe opens the tree, with the rules of §8 (null for a pinned source and for a directory that is no git top level; a report written before them has neither key). They say which commit a probe of a working tree was run at; they pin nothing. `sha` stays null for a working tree, and the receipt and `--from` checks read `sha`, not `head`, so a probe of a working tree is still refused there.
+
 One artifact is written to `effective_instructions.json`, with one entry in its
 `receipts` array per reach scenario and `run_id` `<salt>:<scenario id>`.
 The shadow scenarios (§7) get no entry: they run with a file the tree does not
@@ -2277,7 +2285,7 @@ directory or file of the tree is judged as any other path. A dotted name whose f
 reason and has no `dependency`. `dependencies = "ignore"` in `scan.toml` counts such a claim as ignored. `ok_suffix`
 and `ok_basename` resolve a path but cannot see it renamed, which then reads as
 `unresolved`, which `--fail-on fail` alone does not count; with `--baseline`, a claim that resolved at the baseline and is `unresolved`
-now is `fail_regressed`, so a bare name whose file was renamed or deleted fails (see `--baseline` below).
+now is `fail_regressed`, so a bare name whose file was renamed or deleted fails, and so does one whose file was deleted while another file still has the name (see `--baseline` below).
 Guidance the gate must protect without a baseline names its paths from the repository
 root, with two exceptions for a bare name. A bare name in a list item nested under
 one whose code span names a directory of the tree (``- **Workflows:** `.github/workflows/` ``
@@ -2296,7 +2304,7 @@ tried as `.github/workflows/<name>` (`ok`); when no file of that name is anywher
 directory exists it is `fail`, and a name another file has (a local action's `action.yml`) stays `ok_basename`. Both
 `why` texts name the rule. Under both rules, a name starting with `.` that ends a longer file name of the tree
 (the suffix `.lock.yml` beside `triage.lock.yml`) is read as before. A bare name elsewhere that names some file or directory is `ok_basename`,
-which a move out of `.github/workflows/` does not change. A glob is tried the same
+which a move out of `.github/workflows/` does not change. When several files have the name, its `why` (`bare name; N match(es), e.g. <match>`) and the claim's `match` field name the one nearest the claim: a match under a directory another code span of the same list item names (`` `ISSUE_TEMPLATE/` ... `config.yml` ``), else the one that shares the most leading directories with the guidance file (one under the file's own directory shares all of them), then path order. A glob is tried the same
 way: `ok` when something matches at the file's directory or an ancestor, `fail`
 when its literal parent directory exists there and nothing in it matches
 (`src/*.zzz`), `ok_suffix` when it ends a longer path in the tree,
@@ -2516,12 +2524,16 @@ the repository cannot fix:
 
 - A bare identifier (`` `mkl_random` ``, `` `PyArray_Resize` ``) the tracked non-doc files lack is
   `unresolved_identifier`, not `fail`: it may be an external API, a sibling package or a builtin. A
-  name that is the stem of a tracked file (`` `bench_fftnd` `` for `bench_fftnd.py`) is `ok_stem`. A
+  name that is the stem of a tracked file (`` `bench_fftnd` `` for `bench_fftnd.py`) is `ok_stem`. So is a name that is the last segment of a directory of the tree, one that holds a tracked file (a doc file too) or an ancestor of one (`` `onemkl_gemv` `` for `examples/pybind11/onemkl_gemv/`, `` `pybind11` `` too), with the reason `` `onemkl_gemv` names the directory examples/pybind11/onemkl_gemv `` naming the first such directory in sorted order (#2107); a file stem is read first, a `::` or dotted name is not settled this way, and, as for a bare file name, a rename of the directory is not seen without a baseline. A
   name that is a builtin of the running Python (`dir(builtins)`: `` `ImportError` ``, `` `TypeError` ``) is
   `ok_builtin`, with either `identifiers` setting, so an `[[ignore]]` entry for it matches nothing
   (`hits: 0`); a misspelt one, or a builtin newer than the running Python, keeps its verdict.
+  A code span is an identifier when it has one of these shapes: `a::b` (`` `std::vector` ``); SCREAMING_CASE, a capital and three or more capitals, digits or underscores (`` `MKL_THREADS` ``); snake_case, which may hold digits and start with underscores (`` `fft_2d` ``, `` `_check_alignment` ``); CamelCase, a capital, then a lowercase letter before another capital (`` `McCabe` ``, `` `MKLRandomState` ``), or a run of three or more capitals whose last capital starts a word of two or more lowercase letters, then letters or digits (`` `MKLMemory` ``, `` `HTTPServer` ``, `` `IOError` ``), while a plural acronym (`` `CPUs` ``, `` `URLs` ``, `` `TODOs` ``) is plain text. After one or more leading underscores, a SCREAMING_CASE name (`` `_FFT_PRIVATE` ``, `` `__MKL_X__` ``) or a capital-first word with a lowercase letter (`` `_Fft` ``, `` `__Fft2D` ``) is one too; `` `_A` `` and `` `_ABC` `` are not. A missing ALL_CAPS name, with or without leading underscores, is `unresolved`.
+  A name with `*` wildcards (`` `time_*` ``, `` `test_*` ``, `` `NPY_*` ``, `` `*_impl` ``), with a word character beside each `*`, no `**`, and an identifier shape once each `*` is `a` or each is `A`, is an identifier claim on the pattern: `ok` when a word of the tracked non-doc files matches it, each `*` standing for one or more characters (`time_` alone does not match `time_*`), and its reason names the first such word in sorted order (`` `time_*` matches `time_fft` in tracked non-doc files ``); else `unresolved` when the pattern is ALL_CAPS once each `*` is `A`, else `fail` (`` `time_*` not found in tracked non-doc files (no word matches it) ``), which the default `identifiers = "unresolved"` makes `unresolved_identifier`, as for a bare name. A span whose only `*` is its first character and is followed by a letter (`` `*app_name` ``, `` `*log_dir` ``) is a C pointer or a dereference, not a pattern, and gives no claim; a leading `*` before `_` (`` `*_impl` ``) stays a pattern. A `*` with a word character on both sides, the one before it not `_` (`` `batch_size*num_gpus` ``, `` `MAX_SIZE*2` ``, `` `get*Name` ``), is a product and gives no claim; `` `get_*_name` `` stays a pattern. A pattern with a lone trailing `*` after a letter or digit (`` `my_struct_t*` ``) is also read as a C pointer type: when no word matches it but the name without the `*` is a word of those files, it is `ok`. A pattern no word matches but that matches the name of a tracked non-doc file without its extension (`` `bench_*` `` for `bench/bench_fftnd.py`) is `ok_stem`, as the bare name is, naming the first such stem in sorted order. `*` alone, `* x` and a path-like span (`tests/test_*.py`) keep the other rules. A qualified pattern (`` `ns::Foo*` ``) is matched on its last segment, as a qualified bare name is, and the claim keeps the full text. The match is looked up in every tracked non-doc file, not first in a file the same line names.
   A call span (`` `is_patched()` ``, `` `get_version(x, y)` ``) is the identifier claim of its name (a parenthesis inside a quoted argument, `` `get_version(")", x)` ``, is not counted); a span with text after the closing parenthesis or unbalanced parentheses gives no claim.
-  A dotted name of Python names (`` `pkg.is_patched` ``, `` `pkg.sub.is_patched()` ``, with a call's argument list dropped as above) whose first segment is a package or module at the root of the tree (a tracked `<first>/__init__.py` or `<first>.py`) is an identifier claim whose text is the name without the argument list. The module part is resolved segment by segment: while the current one is a package, the next is a subpackage (`pkg/sub/__init__.py`, or a tracked directory `pkg/sub/` with no `__init__.py`) or a module (`pkg/sub.py`, `pkg/sub.pyi` or `pkg/sub.pyx`), and the segments after a module are attributes. A name the tree holds whole as a module or package is `ok`. A segment that is neither a module nor a word of the tracked non-doc files, and is not the last, is a module part the tree lacks: `fail`, with the two paths tried (`pkg/gone.py or pkg/gone/__init__.py not in the tree`). Otherwise the last segment is checked as a bare name is, whatever its shape: `ok` when a tracked non-doc file has it, `unresolved` when it is ALL_CAPS and none has it, else `fail`. A first segment that is a declared dependency is `unresolved` (see the declared-dependency paragraph of the path claims), and its note ends `so this is likely a name in that package`; one whose last segment is a common file extension (`gunicorn.conf`, `gunicorn.service`) gives no claim. Any other first segment (`github.head_ref`, `os.path.join`), a package under `src/`, and a segment that is not a Python name (`pkg-x.y`, `pkg..x`, `pkg.`) give no claim. Each segment is read with `str.isidentifier()`, so a non-ASCII name (`pkg.café_name`) is a claim. A dotted name that starts at a package is not a bare name: the default `identifiers = "unresolved"` leaves its `fail` as `fail`; one that starts at a top-level module (`app.log` next to `app.py`) is demoted to `unresolved_identifier` as a bare name is. And a tracked file whose name without extension is the dotted text (`examples/pkg.gone.name.json`) does not make it `ok_stem`.
+  A bare name of the CPython C API shape (`^_?(?:Py(?:_[A-Za-z]|[A-Z])|PY_[A-Za-z])\w*$`: `PyDict_GetItemRef`, `Py_INCREF`, `PY_SSIZE_T_CLEAN`) that a stem, a directory or a builtin does not settle and that is a word of a `.h` file under the running Python's include directory (`sysconfig.get_path("include")`) is `ok_builtin` too, with the same precedence and the header in its reason (`` `PyDict_GetItemRef` is declared by the CPython headers (dictobject.h) ``, the first such header in sorted order, relative to the include directory) (#1875). The headers are read once per scan, and only when such a claim needs them. The verdict depends on the running Python, as for a builtin: `PyDict_GetItemRef` is new in 3.13, so a scan on 3.12 keeps its verdict. A misspelt name (`PyDict_GetItemRaf`), a name no CPython header declares (NumPy's `PyArray_Resize`) and a dotted or `::` name keep their verdict. With no include directory, one with no `Python.h` (a distribution Python without its `-dev` package), or a header directory or file that cannot be read, every such claim keeps its verdict and `scan_config.warnings` and `warnings` say so once, naming the include directory (`CPython headers not read: <dir> has no Python.h, so a C API name keeps its verdict`); the warning does not make the scan `incomplete`.
+  A doc file, whose words the identifier check does not read, is one whose name ends in `.md`, `.rst`, `.txt` or `.adoc`, except a build or dependency file with such a suffix, which is read as code (#2104): `CMakeLists.txt`, `meson_options.txt`, a name that starts with `requirements` (`requirements-dev.txt`), and a `.txt` file whose name ends with `requirements.txt`, in any case (`dev-requirements.txt`, `ci/test-requirements.txt`; a name alone cannot tell `docs/system-requirements.txt` from a pip file, so it is read as code), starts with `constraints` (`constraints.txt`) or that sits in a directory named `requirements` (`requirements/base.txt`). Any other `.txt` file (`LICENSE.txt`, `NOTES.txt`) and a `.md` file such as `docs/system-requirements.md` stay docs.
+  A dotted name of Python names (`` `pkg.is_patched` ``, `` `pkg.sub.is_patched()` ``, with a call's argument list dropped as above) whose first segment is a package or module at the root of the tree (a tracked `<first>/__init__.py` or `<first>.py`), or else a subpackage or module (`<base>/<first>/__init__.py`, or `<base>/<first>` with `.py`, `.pyi` or `.pyx`) at the nearest base of the guidance file's directory and those above it that is itself inside a package (a tracked `<base>/__init__.py`), is an identifier claim whose text is the name without the argument list. A `{a,b}` brace in it (`` `pkg.interfaces.{numpy_fft, scipy_fft}` ``, blanks around a comma or inside the braces allowed) is read as alternatives, as a path brace is: one claim, `ok` when every alternative is, else the first failing alternative's status with that alternative named in the reason; when one alternative gives no claim, the span gives none. A nested guidance file names the modules of its own package relative to it, as its paths are: `sub.mod.Thing` in `pkg/AGENTS.md` is read at `pkg/`, and a reason that does not name a file of the tree ends with the module part's file (`; the module part is pkg/sub/mod.py`); a directory of loose scripts with no `__init__.py` is no base, and a module below the file's directory (`_utils.x` for `benchmarks/benchmarks/_utils.py` in `benchmarks/README.md`) is not looked for. A relative name that is not `ok` at its base is `unresolved` when another tracked package or module of its first segment, at another directory, holds it as the rules below read it (`testing.with_requires` in `pkg/tests/AGENTS.md`, with `with_requires` in `pkg/tests/third_party/cupy/testing/` and not in `pkg/tests/testing/`), and the reason names that one (`` `testing` may be pkg/tests/third_party/cupy/testing/, which has it ``). So is one whose first segment is a module of the standard library or a declared dependency, which a sibling may only shadow (`logging.getLogger` in `pkg/AGENTS.md` next to `pkg/logging.py`, which lacks `getLogger`); its reason ends `` `logging` may be the standard library module `` or `` `requests` may be the declared dependency requests ``. The module part is resolved segment by segment: while the current one is a package, the next is a subpackage (`pkg/sub/__init__.py`, or a tracked directory `pkg/sub/` with no `__init__.py`) or a module (`pkg/sub.py`, `pkg/sub.pyi` or `pkg/sub.pyx`), and the segments after a module are attributes. A name the tree holds whole as a module or package is `ok`. A segment that is neither a module nor a word of the tracked non-doc files, and is not the last, is a module part the tree lacks: `fail`, with the two paths tried (`pkg/gone.py or pkg/gone/__init__.py not in the tree`). Otherwise the last segment is checked as a bare name is, whatever its shape: `ok` when a tracked non-doc file has it, `unresolved` when it is ALL_CAPS and none has it, else `fail`. An `ok` is then scoped to the module part: the segment right after it, the module's or package's own attribute, must be a word of the module's files (`pkg/core.py`, `.pyi`, `.pyx` and `.pxd`), or of the package's `__init__.py`, else of any non-doc file under the package directory (a name `__init__.py` takes with `import *` or from a subpackage), and the reason names those files (`` `Widget` in pkg/core.py ``). A word only files outside the scope have is `fail`, with a reason that says `not found in tracked non-doc files` of the module or package and names up to three files that have it, so the `identifiers` policy treats it as a name no tracked file has. The scope does not apply to a package followed by more than one segment (`pkg._ext.func`, where `_ext` may be an extension the tree only builds), nor to the segments after the module's own attribute (`pkg.core.Widget.method`, a method perhaps inherited), nor to a package reached through a link to a directory: those keep the check of the last segment alone, as does a scope that may have attributes defined elsewhere: a file of it with a module `__getattr__` (defined in the module's own scope, at the top level or under an `if` or `try`; a class's method or a function's inner function is none), a module's file with `import *`, or a package's file with `import *` from a module that is no file under the package (`from ._core import *` with no `pkg/_core.py`, an extension the tree builds from `src/core.cpp`). A first segment that is a declared dependency is `unresolved` (see the declared-dependency paragraph of the path claims), and its note ends `so this is likely a name in that package`; one whose last segment is a common file extension (`gunicorn.conf`, `gunicorn.service`) gives no claim. Any other first segment (`github.head_ref`, `os.path.join`), a package under `src/`, and a segment that is not a Python name (`pkg-x.y`, `pkg..x`, `pkg.`) give no claim, except a typo: a first segment one edit (a character inserted, deleted or replaced, or two neighbours swapped) from a package or module at the root or from a declared dependency (`pgk.core.run`, `numpyy.fft`) is `fail` when a later segment bears the near name out (a module of the near package, a word of the files of the package or module, or, for a dependency, a non-doc file of the tree that spells `numpy.fft`, a scan report excepted; `api.example` next to `app.py` is prose and gives no claim), with a reason that says `not found in tracked non-doc files` and names the near name (``did you mean `pkg`?``, `did you mean the declared dependency numpy?`), so the default `identifiers = "unresolved"` makes it `unresolved_identifier`; a first segment of two characters or fewer (`np`), one of the standard library (`json`) and one that is a word of the tracked non-doc files (an alias) is no typo. Each segment is read with `str.isidentifier()`, so a non-ASCII name (`pkg.café_name`) is a claim. A dotted name that starts at a package, or at a base inside one, is not a bare name: the default `identifiers = "unresolved"` leaves its `fail` as `fail`; one that starts at a top-level module (`app.log` next to `app.py`) is demoted to `unresolved_identifier` as a bare name is. And a tracked file whose name without extension is the dotted text (`examples/pkg.gone.name.json`) does not make it `ok_stem`.
   Paths, links, scripts and labels still fail when the tree lacks them. The identifier check does not read dokimi's own files as code: everything under `.dokimi/`, `.github/dokimi/scan.toml` (that file alone: the other files of `.github/dokimi/` are read), the manifest (in a working tree or a pinned `<dir>@<rev>`: with `--manifest-file`, the path the tree lists for that file, which a pinned commit finds under `<dir>` and a link there is followed; a `--manifest-file` outside the tree or one the commit does not list leaves nothing out), and any `repo_readiness.v1` report in the tree (the `--out` file, the `--json` document, a baseline), so a name only they hold is not found.
 - `.github/dokimi/scan.toml` or `.dokimi/scan.toml` in the tree is the repository's own setting; the scan reads the first of the two that the tree lists, in that order, and `scan_config.source` names it. When the tree lists both, the scan reads `.github/dokimi/scan.toml`, ignores the other, and says so in `scan_config.warnings` and in `warnings`; this warning does not make the scan `incomplete`. A file with an error is not replaced by the other one. A `scan.toml`, `scan.yaml` or `scan.yml` that the tree lists in `dokimi/`, `.dokimi/`, `.github/dokimi/` or `.github/` (not the two read paths) is never read: it is named in `scan_config.warnings` and in `warnings` as not read, the check is on the path alone (so a fixture there warns: move or rename it), and the warning does not make the scan `incomplete`. `identifiers = "fail"` restores
   failing on a missing identifier. Each `[[ignore]]` entry (`pattern`, an fnmatch on the claim text;
@@ -2573,7 +2585,7 @@ the repository cannot fix:
 - `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
   `repo_readiness.v1` report of the run a [runs baseline](runs.md#reading-a-baseline-baselinename) points to. A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate
-  counts only the rest. A key the baseline fails n times covers n claims; a repeat beyond that is new. A claim that resolved at the baseline (`ok`, `ok_basename`, `ok_suffix` or any other `ok_*`), matched the same way by file, kind and text, and is `unresolved` now (a path under a renamed or deleted directory, a bare name whose file was renamed or deleted) is `fail_regressed`: a new failure that `new` counts and the gate fails on, once per claim the baseline resolved, with the baseline's reason in its `why`. A claim still `unresolved` that the baseline holds as `fail_regressed` is `fail_regressed` and `baselined` (`known`), as for any other failure the baseline holds. A claim `unresolved_*` now, one a `.gitignore` rule (`gitignore`), a build rule (`generated`) or a declared dependency (`dependency`) settles, a `python_fence` (its `unresolved` means not type-checked), one `unresolved` or `fail` at the baseline, and one the baseline does not hold keep their status. Without `--baseline` nothing reads the earlier state, and a rename stays `unresolved`. The `baseline` block gives `known`, `new` and `fixed`. A repository commits
+  counts only the rest. A key the baseline fails n times covers n claims; a repeat beyond that is new. A claim that resolved at the baseline (`ok`, `ok_basename`, `ok_suffix` or any other `ok_*`), matched the same way by file, kind and text, and is `unresolved` now (a path under a renamed or deleted directory, a bare name whose file was renamed or deleted) is `fail_regressed`: a new failure that `new` counts and the gate fails on, once per claim the baseline resolved, with the baseline's reason in its `why`. A claim still `unresolved` that the baseline holds as `fail_regressed` is `fail_regressed` and `baselined` (`known`), as for any other failure the baseline holds. A claim turned `fail_regressed` because it is `unresolved` now keeps the baseline's `match` of its occurrence, so deleting a bare name's other files and restoring only one of them still fails while the meant file is gone. A claim of the baseline that carries a `match` (the file or directory a path claim resolved to: the nearest match of a bare name, the path itself, the first match of an `ok_suffix`), matched the same way (the n-th claim of a key in both reports, whatever the status of the claims before it), whose `match` the tree no longer holds (neither a tracked file, a directory of one or a submodule's directory, nor a path below a tracked symlink; a regular file above the path holds nothing below it) while the claim still resolves now through another file, is `fail_regressed` too: a bare name several files held whose meant file was deleted, or a path (`README.md` in `sub/AGENTS.md`, resolved to `sub/README.md`) that now reaches the root file of that name, with `resolved at the baseline to <match>, which the tree no longer holds; resolves now to <match>` in its `why`. The claim's `match` then stays the file the guidance meant, so a report with it, used as the next baseline, finds that file still gone and holds the claim `baselined` (`known`) until the file returns or the guidance changes. A claim that fails on its own (`fail`) now, in the place of a `fail_regressed` claim of the baseline, stays `fail_regressed` with that `match`, so the file meant is not lost when the fallback is deleted too. An `[[ignore]]` entry of `scan.toml` that matches a claim this rule would turn makes it `unresolved_ignored` instead, counted as a hit of the entry and no failure. When several claims of a key are `unresolved` now, the one whose own place resolved at the baseline turns before one that was `unresolved` there. A baseline name or suffix guess that had one match is not read this way, since a moved file is the same file, and a glob, a brace or an Action a claim resolved through has no `match`. A baseline report written before `match` existed reads only the `ok` `path` claims of the scan itself, taking a `why` of one bare path (no space) as the file; every other reason, and the `e.g.` text of a name, which named the first match in path order, is not read. A claim `unresolved_*` now, one a `.gitignore` rule (`gitignore`), a build rule (`generated`) or a declared dependency (`dependency`) settles, a `python_fence` (its `unresolved` means not type-checked), one `unresolved` or `fail` at the baseline, and one the baseline does not hold keep their status. Without `--baseline` nothing reads the earlier state, and a rename stays `unresolved`. The `baseline` block gives `known`, `new` and `fixed`, then what else changed between the two reports (a pin bump or a manifest change adds, drops or reopens claims without failing one): the claims of the head with no counterpart in the baseline (`added`, `n_added`), the baseline's with none in the head (`gone`, `n_gone`) and those whose final status differs, after `scan.toml` and the baseline rules (`changed`, `n_changed`, with `changed_by` counting each `"<old> -> <new>"`). A claim is matched by file, kind and text and its order among the claims of that key, so an edit above it moves it without making it gone and added. Each entry has `file`, `line`, `kind` and `claim`, and `status` (added: the head's, gone: the baseline's) or `old` and `new` (changed); a claim this rule turned `fail_regressed` is changed from its status at the baseline. The text line prints the counts after the fail counts (`baseline base.json: 0 new fail, 0 known, 0 fixed; 2 added, 0 gone, 1 changed (unresolved_ignored -> unresolved: 1)`) and one line per changed claim, the first 20 and then `... and N more`, none for an added or gone one; `--json` carries the whole block. No exit code changes: `--fail-on fail` reads failed claims only. A repository commits
   one report as its baseline, so adoption needs no cleanup first and a PR fails only on drift it
   adds. Not implemented yet: the pre-commit↔CI
 file-set parity check.
@@ -2591,6 +2603,8 @@ which instruction files exist and where they apply, how a change can be built
 and checked, and what a session or a command it runs could do beyond editing
 files. Its findings are hypotheses for `repo reach` and `repo run` to test,
 not measured effects.
+
+The report's `repo` object names the source as `repo scan`'s does (§8): `tree`, `sha` and, for a working tree, `head` and `dirty` (#1952), read when the inspection starts, with the rules of §8 (`sha` null for a working tree; `head` and `dirty` null for a pinned source and for a directory that is no git top level; a report written before them has neither key).
 
 The report keeps observations apart from findings:
 
@@ -2616,9 +2630,12 @@ The report keeps observations apart from findings:
   verify the configuration, compiler installation or outcome.
   For each project root with no test check of its own, inspection also checks
   literal GitHub Actions `run` steps for `node --test`, `python -m unittest`,
-  or a Python script that calls `unittest.main()` in its main guard. A
+  `pytest` or `python -m pytest` (the word is exactly `pytest`: `pytest-cov`
+  and `pip install pytest` declare nothing, nor does a step with `-h`, `--help`, `-V`, `--version`, `--co` or
+  `--collect-only`, `--fixtures`, `--funcargs`, `--fixtures-per-test`, `--setup-plan` or `--setup-only`, which print, list or plan and run no test), or a Python script that calls
+  `unittest.main()` in its main guard. A
   workflow can declare these directly or through `uv run`, with or without
-  `uv run` options before the command (`uv run --frozen --with x python -m unittest`;
+  `uv run` options before the command (`uv run --frozen --with x python -m unittest`, `uv run pytest`;
   `--directory`, `--project` and `--script` leave it unread; `uv run -m x` is
   `python -m x`). Shell quotes are read; a step whose `working-directory` has a
   `..` segment is not. A step's check belongs to the project root that holds its
@@ -2968,17 +2985,25 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   inside the blocks is data and not instructions, and gives the label rules
   after the blocks. It writes `<cell>/hits_judged.json` (`repo_hits_judged.v1`): the
   judge, each pair's `thread`, `finding`, `comment` and `message` (the
-  match's cuts of the two texts), `label` and `reason`, the counts of
+  match's cuts of the two texts), `label`, `reason` and `prompt_sha256`
+  (the hash of the pair's prompt, absent when its text was not found), the counts of
   `same point`, `related`, `unrelated` and `unjudged`, `n_threads` (from
   `grade.json` `metrics`), the grader's `recall`, and `recall_judged`. A cell
   whose answer had no findings JSON is written with no pair and its
   `recall_judged` is the grader's `recall` (0), so it counts in its arm's
   means. A rerun
-  rewrites it. Before its first call, a run that judges (not `--dry-run`)
+  rewrites it, and takes the label of each pair that an earlier run of the same
+  judge on the batch labelled, when the pair's prompt still has its
+  `prompt_sha256`, instead of a new call (`reused`, under `data`; a pair left
+  unjudged, or whose full text changed since, is asked again); the labels of a
+  cell whose file is not written yet are kept in `<batch>/_eval/hits_judge.json`
+  after each paid call, as are another judge's labels of a cell before its
+  file is replaced, so that judge run again takes them back. Before its first call, a run that judges (not `--dry-run`)
   removes the `hits_judged.json` an earlier run left in every other finished
   cell of the batch, one regraded since into a grader failure, a grade
   without `matches` that is not a parse error, or another grader, and a line names those cells
-  (`--json`, under `data`: `stale_removed`). The command prints, per (arm, model), the cells written, their
+  (`--json`, under `data`: `stale_removed`); their labels are kept in `hits_judge.json` for the judge that
+  wrote them, so a cell graded back with the same texts is not paid for again. The command prints, per (arm, model), the cells written, their
   pairs and label counts, the mean `recall` of those cells and the mean
   `recall_judged` of those whose `recall_judged` is not null (`--json`, under `data`: the
   same as JSON); `repo compare --metric judge:recall_judged` compares it
@@ -3015,16 +3040,30 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   of the mean `recall_judged`; a line counts and names those cells
   (`unjudged cells: N`; `--json`, under `data`: `unjudged_cells`).
   `--dry-run` counts the pairs and prints their cost at list price (one call
-  each; prompt characters over 4, 100 reply tokens) and makes no call.
+  each; prompt characters over 4, 100 reply tokens) and makes no call; a pair
+  a rerun would take from an earlier run is not counted (`reused`).
   A run that judges holds the batch's lock (`<batch>/_eval/lock`, which
   `repo run` holds while it rewrites `_eval/content` and regrades cells)
   from before it reads the pairs to its end; when another run holds it, the
   command exits 1 with the message `repo run` gives, and when it cannot be
   taken (a read-only batch) it exits 2 naming the lock, both before any
   call. `--dry-run` writes nothing and takes no lock.
-  `--max-usd X` starts no new call once X is spent: a cell not fully judged
-  gets no `hits_judged.json` (one an earlier run wrote is removed), and the
-  command exits 3 (inconclusive; the cells judged keep their files). After a live judge reply with no known price, such a run
+  `--max-usd X` starts no new call once X is spent, counting what earlier
+  runs of the same judge spent on the batch (`_eval/hits_judge.json`, saved
+  after each paid call; `--json`, under `data`: `earlier_spent_usd`, and the
+  envelope's `remaining_usd` is what is left of X after both): a cell not fully judged
+  gets no `hits_judged.json` (one an earlier run wrote is removed; the pairs
+  judged in it so far are kept for a rerun), and the
+  command exits 3 (inconclusive; the cells judged keep their files). A
+  `hits_judge.json` that cannot be read, whose entry of the judge is not an
+  object with `spent_usd`, `calls` and `unpriced`, or whose `spent_usd` is not a
+  finite number of 0 or more, refuses a capped run with exit 2 before any
+  call (remove it to start the cap again); a run without `--max-usd` replaces
+  it. The total only grows, uncapped runs included: when the earlier spend
+  alone reaches X, the stop's reason gives it and the way out (a higher
+  `--max-usd`, or removing `_eval/hits_judge.json`, which also drops the
+  labels kept there). When an earlier run made a call with no known price, a capped run
+  starts no live call (drop `--max-usd` to run unmetered, or remove the file). After a live judge reply with no known price, such a run
   starts no further live call, as `novelty`'s spend cap does: the cap cannot
   be enforced on spend it cannot see. That reply still labels its pair when
   it parses (a redraw would be a further call), and pairs replayed from the
@@ -3104,11 +3143,22 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   0.05: the row's own p places 0, and above 16 changed tasks the interval's Monte Carlo draws are those of p, drawn
   once from the seed and reused at every theta, so the ends do not move between runs. Under a shift every task
   counts, the tied ones included (their delta becomes -theta), and the smallest p over n tasks is `2 / 2^n`, so
-  both ends are bounded from 6 tasks on, whatever the ties, and open (`null` under `data` in `--json`, `-inf` / `+inf` in the
-  text) at 5 or fewer, one task included. The test stays exact, with no mid-p: p(theta) is a step function and the
+  both ends are bounded from 6 tasks on, however many tasks tie, and open (`null` under `data` in `--json`, `-inf` / `+inf` in the
+  text) at 5 or fewer, one task included. When every task ties, both ends are open at every n: the inversion
+  would give [0, 0] there, a zero-width interval where nothing changed ([#2045](https://github.com/intel/dokimi/issues/2045)). The test stays exact, with no mid-p: p(theta) is a step function and the
   ends are its step points, so an end can be a delta itself, or 0. The text prints an end, the delta mean (`repo compare` and the rule
   ledger) and an arm mean at 3 decimals, and a non-zero one that would print as `0.000` at 2 significant digits
   (`+0.0002`, `1e-12`), so it keeps its side of 0.
+  A row of 2 or more tasks whose every value is 0 or 1 (a gate row at one cell per task and arm) with a changed
+  task takes Tango's score interval for a paired proportion with a continuity correction instead
+  (`delta.method` `tango_score`, the interval `mcnemar_test` prints, here printed as below): the inversion covers the true
+  delta in 88.5% of such rows at 8 tasks near a pass rate of 0.9, Tango's in at least 97% from 2 to 30 tasks
+  ([#2045](https://github.com/intel/dokimi/issues/2045)). It does not invert p, so it can exclude 0 where p is
+  0.05 or more (five tasks up and none down: p 0.0625, the interval [+0.018, +0.898] at 8 tasks); p and Holm still
+  decide the row. A gate row of several cells per task (shares such as 1/3 and 2/3) keeps the inversion, and its
+  interval is not a 95% interval when few tasks change: it covers the true delta in 90% to 97% of simulated
+  rows of 3 runs a task with an effect at 8 to 30 tasks, and none of the others tried (a Student-t over the
+  per-task deltas, Tango's over the pooled runs) reaches 95% throughout either.
   The ends and `delta.mean` are printed at 4 places, or at 2 significant digits where 4 places would give 0, so a
   non-zero one is never `0.0`: six deltas of `4e-5` give `4e-05` for the mean and both ends. `delta.mean` stays
   inside those ends. `mde`, the per-task `baseline`, `treatment` and `delta` and the arm means `baseline_mean` and
@@ -3149,7 +3199,10 @@ python cli.py repo compare repo-runs/authoring --baseline guidance:none --metric
   excludes 0 while its `p_holm` is 0.05 or more (Holm's correction lifted its p
   across 0.05; the interval agrees with the raw p, and Holm's step-down has no
   interval to match) has `interval_p_disagree` `true` and a note: the interval
-  is uncorrected; `p_holm` decides this row. The inconclusive note gives way to
+  is uncorrected; `p_holm` decides this row. So does a `tango_score` row whose
+  interval excludes 0 while its `p_holm`, or its raw p outside Holm's family, is
+  0.05 or more: the note then says the interval is Tango's score interval, not
+  the sign-flip test's, and names the p that decides the row. The inconclusive note gives way to
   it. Descriptive rows with p below 0.05 are named on one line: their p is
   uncorrected and outside Holm's family. `--task ID` (repeatable) compares only
   those tasks: an id no finished cell of the batches has is refused, the tasks
@@ -3308,7 +3361,7 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   (report only by default; `scan-baseline: base` adds, on a `pull_request` event, a scan of the base commit (`HEAD^1` of the test merge commit, a checkout of depth 2) whose report goes to the head scan as `--baseline`, and uploads it as `repo-baseline.json`; the head scan runs without it, with a notice, when the base has no manifest, and with a warning when the base scan fails; `scan-fail-on: fail` passes `--fail-on fail`, so a failed claim or an incomplete scan fails the job after the summary and the artifact are written, and an unresolved claim never does. A gate that passes carries `verdict: pass`, so the summary reads `pass` instead of `report_only`. Report: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary (the Source column reads `repo-scan.json`, not the runner's path), and the log carries the counts too, as a `::notice title=repo scan::claims: <total> (ok <n>, unresolved <n>[ (<n> ignored)], fail <n>)` line that leads the annotations and ends with `; baseline: <new> new fail, <known> known, <fixed> fixed` when the report holds a `baseline` block, so a reader of `gh run view --log` has them without the artifact; the
   `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding (an `error` finding under `--fail-on fail`, unless the baseline holds it, then `info`; `--format annotations` emits it as `::error file=...,line=...` and `--format sarif` as `error`) and an unresolved one an `info` finding,
   so `--format annotations` emits an unresolved claim as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
-  a claim `unresolved_ignored` by `scan.toml` (`.github/dokimi/` or `.dokimi/`) is no finding, and an unused or redundant `[[ignore]]` entry is an `info` finding); `tasks-check` runs `eval check`
+  a claim `unresolved_ignored` by `scan.toml` (`.github/dokimi/` or `.dokimi/`) is no finding, an unused or redundant `[[ignore]]` entry is an `info` finding, and with `--baseline` a claim whose status changed since the baseline and has no finding by its new status (not a failing claim, not an unresolved one that is not `unresolved_ignored`) is a further `info` finding `baseline-changed` at its line, the first 20 of them; `tasks-check` runs `eval check`
   for each selected task in a job of its own (docker; the image is built from the
   manifest's Dockerfile), and uploads `check.json` and the grade logs. If the job is
   cancelled by its `timeout-minutes` before the check finishes, the Summary step
@@ -3338,8 +3391,9 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   that commit's hashed dependency lock (`pip install --no-deps --require-hashes`), so a rerun checks with the
   same framework and dependencies. `validate` and `scan` install the core lock,
   `requirements-core.lock.txt` (`deps: core` of `actions/setup`): PyYAML, jsonschema, regex,
-  markdown-it-py and their dependencies, nine packages on Python 3.13, the only ones `eval check --schema-only`,
-  `repo scan` and `report summary` import. `tasks-check` installs `requirements.lock.txt`
+  markdown-it-py, packaging and their dependencies. This lock covers
+  `eval check --schema-only`, `repo scan`, `report summary`, and offline `skill drift` replay.
+  `tasks-check` installs `requirements.lock.txt`
   (the `deps` default, `full`). Moving the pin is a change to the calling
   workflow, so it runs the smoke set. The ref must contain `actions/setup`: a
   ref from before that action fails at "Set up dokimi". The action is checked out at that ref, so a ref
@@ -3359,6 +3413,9 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   (`job.workflow_repository`), so a caller of a fork's workflow gets the fork's action and
   package without setting either; an explicit value wins. Where the context has no workflow
   repository (GitHub Enterprise Server), both default to `intel/dokimi`, as before.
+  Each job adds the checkout, `.dokimi-action/`, to the caller's `.git/info/exclude`, so `repo.dirty`
+  describes the caller's tree and not the action's checkout, and the scan does not resolve a path
+  or an identifier claim through the action's files.
 
 ```yaml
 # .github/workflows/agent-evals.yml in the repository

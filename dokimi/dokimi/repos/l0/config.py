@@ -32,7 +32,7 @@ import builtins
 import fnmatch
 import re
 import tomllib
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import PurePosixPath
 from dataclasses import dataclass, field, replace
 from collections.abc import Callable, Iterable
@@ -40,7 +40,9 @@ from typing import Any
 
 from ..source import SourceError
 from ..static import status_class
-from .core import is_doc
+from . import dotted_names
+from .doc_files import is_doc
+from .identifier_claims import first_wildcard_match
 
 CONFIG_PATHS = (".github/dokimi/scan.toml", ".dokimi/scan.toml")  # the lookup order of the repository config (#318)
 CONFIG_PATH = CONFIG_PATHS[1]
@@ -195,9 +197,21 @@ def load_config(tree: Any) -> ScanConfig:
 
 
 def _in_package(claim: dict[str, Any], is_file: Callable[[str], bool]) -> bool:
-    """Whether ``claim`` is a dotted name that starts at a package of the tree: no bare name; one on a root module (``app.log``) is."""
+    """Whether ``claim`` is a dotted name that starts at a package of the tree, at the root or inside one at the base its guidance file reads it at (#2088): no bare name; one on a root module (``app.log``) is.
+
+    A ``{a,b}`` brace is judged by the alternative the verdict names, else by any alternative.
+    """
     name = str(claim.get("claim"))
-    return "." in name and is_file(name.split(".")[0] + "/__init__.py")
+    alts = dotted_names.alternatives(name) or [name]
+    why = str(claim.get("why"))
+    failing = [a for a in alts if why.startswith(f"{a}: ")] or alts
+    return any(_starts_in_package(a, str(claim.get("file", "")), is_file) for a in failing)
+
+
+def _starts_in_package(name: str, file: str, is_file: Callable[[str], bool]) -> bool:
+    first = name.split(".")[0]
+    base = dotted_names.head_base(is_file, file, first)
+    return "." in name and base is not None and (base != "" or is_file(first + "/__init__.py"))
 
 
 def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterable[str] = (),
@@ -222,12 +236,12 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
     settled = dict.fromkeys(SETTINGS, 0)
     opened = dict.fromkeys(SETTINGS, 0)  # unresolved claims a setting that is off would settle
     listed = list(files)  # one pass: a one-shot iterable is read once
-    stems = file_stems(listed)
+    stems, dirs, headers = file_stems(listed), dir_names(listed), CHeaders()
     is_file = is_file or set(listed).__contains__
     for claim in claims:
         status = str(claim.get("status", ""))
         framework = claim.get("source", "framework") == "framework"  # a repository's own verdict is not re-read
-        if framework and _settle_name(claim, status, stems):
+        if framework and _settle_name(claim, status, stems, dirs, headers):
             continue
         if framework and config.identifiers == "unresolved" and claim.get("kind") == "identifier" and status == "fail" \
                 and NOT_FOUND in str(claim.get("why")) and not _in_package(claim, is_file):
@@ -268,19 +282,33 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
                         "settled_by": None if need or by is None else {"setting": by[0], "rule": by[1]}}
                        # mutation-ok[flip-bool]: the five lists are built with one length, so strict=True never differs
                        for r, n, need, rule, by in zip(config.ignore, hits, needed, rules, first_by, strict=True)],
-            "errors": list(config.errors), "warnings": list(config.warnings)}
+            "errors": list(config.errors), "warnings": [*config.warnings, *headers.problems]}
 
 
-def _settle_name(claim: dict[str, Any], status: str, stems: dict[str, str]) -> bool:
-    """Make a bare identifier claim that is not ``ok`` ``ok_stem`` (it names a tracked file) or ``ok_builtin``; whether it did."""
-    if claim.get("kind") != "identifier" or status.startswith("ok") or "." in str(claim.get("claim")):
-        # a dotted name is no bare name: a file stem or a builtin does not settle `pkg.gone.name`
+def _settle_name(claim: dict[str, Any], status: str, stems: dict[str, str], dirs: dict[str, str],
+                 headers: CHeaders) -> bool:
+    """Make a bare identifier claim that is not ``ok`` ``ok_stem`` (it names a tracked file or a directory of the tree)
+    or ``ok_builtin`` (a Python builtin, or a C API name the CPython headers declare); whether it did."""
+    text = str(claim.get("claim"))
+    if claim.get("kind") != "identifier" or status.startswith("ok") or "." in text or ("::" in text and "*" not in text):
+        # a dotted name is no bare name: a file stem or a builtin does not settle `pkg.gone.name`, nor a directory
+        # `sycl::onemkl_gemv` the name `sycl::onemkl_gemv`; a qualified wildcard (`ns::bench_*`) is matched on its last segment
         return False  # mutation-ok[return-none]: the one caller only tests the result for truth, so None reads as False
-    if stem := stems.get(str(claim.get("claim"))):
-        claim["status"], claim["why"] = "ok_stem", f"`{claim['claim']}` names {stem} (no extension)"
+    name = str(claim.get("claim"))
+    if stem := stems.get(name):
+        claim["status"], claim["why"] = "ok_stem", f"`{name}` names {stem} (no extension)"
+        return True
+    if "*" in name and (found := first_wildcard_match(name, stems.keys())):
+        claim["status"], claim["why"] = "ok_stem", f"`{name}` matches {stems[found]} (no extension)"
+        return True
+    if folder := dirs.get(str(claim.get("claim"))):
+        claim["status"], claim["why"] = "ok_stem", f"`{claim['claim']}` names the directory {folder}"
         return True
     if _is_builtin(claim.get("claim")):
         claim["status"], claim["why"] = "ok_builtin", f"`{claim['claim']}` is a Python builtin"
+        return True
+    if C_API_NAME.fullmatch(str(claim.get("claim"))) and (header := headers.header(str(claim.get("claim")))):
+        claim["status"], claim["why"] = "ok_builtin", f"`{claim['claim']}` is declared by the CPython headers ({header})"
         return True
     return False
 
@@ -325,26 +353,159 @@ def file_stems(files: list[str]) -> dict[str, str]:
     return out
 
 
+def dir_names(files: list[str]) -> dict[str, str]:
+    """The last segment of each directory of the tree, one that holds a tracked file (a doc file too) or an ancestor of
+    one, to the first such directory in sorted order: `onemkl_gemv` for `examples/pybind11/onemkl_gemv/` (#2107)."""
+    out: dict[str, str] = {}
+    for d in sorted({str(p) for f in files for p in PurePosixPath(f).parents} - {"."}):
+        out.setdefault(PurePosixPath(d).name, d)
+    return out
+
+
+_C_API_SHAPE = r"_?(?:Py(?:_[A-Za-z]|[A-Z])|PY_[A-Za-z])\w*"  # `PyDict_GetItemRef`, `PyBUF_WRITABLE`, `Py_INCREF`, `PY_SSIZE_T_CLEAN`
+C_API_NAME = re.compile(_C_API_SHAPE)
+_C_API_WORD = re.compile(rf"(?<!\w){_C_API_SHAPE}")
+
+
+class CHeaders:
+    """The C API names the running Python's headers (``sysconfig.get_path("include")``) declare, read on the first
+    lookup and once; ``problems`` says why they could not be read (#1875)."""
+
+    def __init__(self) -> None:
+        self._names: dict[str, str] | None = None
+        self.problems: list[str] = []
+
+    def header(self, name: str) -> str | None:
+        """The first header, in sorted order and relative to the include directory, that holds the word ``name``."""
+        if self._names is None:
+            self._names = self._read()
+        return self._names.get(name)
+
+    def _read(self) -> dict[str, str]:
+        import os
+        import sysconfig
+
+        include = sysconfig.get_path("include")
+        keeps = "so a C API name keeps its verdict"
+        if not include or not os.path.isfile(os.path.join(include, "Python.h")):
+            self.problems.append(f"CPython headers not read: {include or 'the running Python names no include directory'}"
+                                 f"{' has no Python.h' if include else ''}, {keeps}")
+            return {}
+        failed: list[OSError] = []
+        headers = sorted(os.path.relpath(os.path.join(top, n), include).replace(os.sep, "/")
+                         for top, _, names in os.walk(include, onerror=failed.append) for n in names if n.endswith(".h"))
+        names: dict[str, str] = {}
+        try:
+            for rel in headers:
+                with open(os.path.join(include, rel), encoding="utf-8", errors="replace") as fh:
+                    for word in _C_API_WORD.findall(fh.read()):
+                        names.setdefault(word, rel)
+        except OSError as exc:
+            failed.append(exc)
+        if failed:
+            self.problems.append(f"CPython headers not read: {failed[0].filename} under {include} cannot be read "
+                                 f"({failed[0].strerror}), {keeps}")
+            return {}
+        return names
+
+
 def _key(claim: dict[str, Any]) -> tuple[str, str, str]:
     """A claim's identity across commits: file, kind and text. The line is left out, so an edit above it does not
     make an old failure new."""
     return str(claim.get("file")), str(claim.get("kind")), str(claim.get("claim"))
 
 
-def _count_as_fail(payload: dict[str, Any], claim: dict[str, Any]) -> None:
-    """Move ``claim`` from ``unresolved`` to ``fail`` in the counts of the report, its groups included."""
+def _count_as_fail(payload: dict[str, Any], claim: dict[str, Any], old: str, new: str = "fail") -> None:
+    """Move ``claim`` from the status ``old`` to the class ``new`` (``fail``, or ``unresolved`` for an ignored one) in the counts of the report, its groups included.
+
+    ``ok_basename`` and ``ok_suffix`` also leave their sub-count (``basename``, ``suffix``), which the writer omits at 0;
+    an ignored claim enters ``ignored``, a subset of ``unresolved``."""
     tables = (payload.get("counts"), (payload.get("by_source") or {}).get(claim.get("source")),
               (payload.get("by_kind") or {}).get(str(claim.get("kind") or "unknown")), (payload.get("by_file") or {}).get(str(claim.get("file") or "unknown")))
+    sub = {"ok_basename": "basename", "ok_suffix": "suffix"}.get(old, "")
     for table in tables:
         if table:
-            table["unresolved"] -= 1
-            table["fail"] += 1
+            table[status_class(old)] -= 1
+            table[new] += 1
+            if new == "unresolved":
+                table["ignored"] = table.get("ignored", 0) + 1
+            if sub in table:
+                table[sub] -= 1
+                if not table[sub]:
+                    del table[sub]
 
 
 def _turnable(claim: dict[str, Any]) -> bool:
     """A plain ``unresolved`` claim nothing settles: the only reading that can turn, or match one at the baseline."""
     return claim.get("status") == "unresolved" and claim.get("kind") != "python_fence" and not (
         claim.get("gitignore") or claim.get("generated") or claim.get("dependency"))
+
+
+def _meants(claims: list[dict[str, Any]], keep: Callable[[dict[str, Any]], bool]) -> dict[tuple[str, str, str], list[tuple[int, str]]]:
+    """For each key, the claims ``keep`` selects as (their place among all the claims of the key, the file each meant: :func:`_meant`, empty for none)."""
+    out: dict[tuple[str, str, str], list[tuple[int, str]]] = {}
+    seen: Counter = Counter()
+    for c in claims:
+        key = _key(c)
+        seen[key] += 1
+        if keep(c):
+            out.setdefault(key, []).append((seen[key] - 1, _meant(c) or ""))
+    return out
+
+
+def _position(entries: list[tuple[int, str]], place: int, default: int) -> int:
+    """The position in ``entries`` of the one at ``place`` among the claims of its key, else ``default``."""
+    return next((i for i, (p, _) in enumerate(entries) if p == place), default)
+
+
+def _still_ok(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> Counter:
+    """Per key, the claims that resolve now and did not fail at the baseline in their own place: a claim that resolves
+    where the baseline held a failure is that failure fixed, and covers no occurrence the baseline resolved."""
+    before: dict[tuple[str, str, str], list[str]] = {}
+    for c in old:
+        before.setdefault(_key(c), []).append(status_class(str(c.get("status", ""))))
+    out: Counter = Counter()
+    seen: Counter = Counter()
+    for c in claims:
+        key = _key(c)
+        seen[key] += 1
+        classes = before.get(key, [])
+        if status_class(str(c.get("status", ""))) == "ok" and not (seen[key] <= len(classes) and classes[seen[key] - 1] == "fail"):
+            out[key] += 1
+    return out
+
+
+def _reservations(claims: list[dict[str, Any]], meant: dict[tuple[str, str, str], list[tuple[int, str]]]) -> tuple[
+        dict[tuple[str, str, str], set[int]], dict[tuple[str, str, str], set[int]]]:
+    """Per key, the entries of ``meant`` a claim that still resolves keeps (its own place's), and the places of the
+    unresolved claims, whose own entry no other claim takes."""
+    used: dict[tuple[str, str, str], set[int]] = defaultdict(set)
+    reserved: dict[tuple[str, str, str], set[int]] = defaultdict(set)
+    counted: Counter = Counter()
+    for claim in claims:
+        key = _key(claim)
+        counted[key] += 1
+        if _turnable(claim):
+            reserved[key].add(counted[key] - 1)
+        elif status_class(str(claim.get("status", ""))) == "ok":
+            used[key].update(i for i, (p, _) in enumerate(meant.get(key, [])) if p == counted[key] - 1)
+    return used, reserved
+
+
+def _keep_target(payload: dict[str, Any], baseline: dict[str, Any]) -> None:
+    """Make a claim that fails on its own now, where the baseline held a ``fail_regressed`` claim in its place, that
+    claim again: it keeps the file it meant, so a report used as the next baseline still finds the file gone."""
+    held = _meants(baseline.get("claims") or [], lambda c: c.get("status") == "fail_regressed")
+    seen: Counter = Counter()
+    for claim in payload["claims"]:
+        key = _key(claim)
+        seen[key] += 1
+        if claim.get("status") != "fail":
+            continue
+        target = next((m for p, m in held.get(key, []) if p == seen[key] - 1), "")
+        if target:
+            claim["status"], claim["match"] = "fail_regressed", target
+            claim["why"] = f"fails, as at the baseline, where it had stopped resolving {target}; {claim.get('why')}"
 
 
 def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -> None:
@@ -359,38 +520,145 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
     claims = baseline.get("claims") or []
     resolved = [c for c in claims if status_class(str(c.get("status", ""))) == "ok"]
     why = {_key(c): str(c.get("why")) for c in resolved}
-    still_ok = Counter(_key(c) for c in payload["claims"] if status_class(str(c.get("status", ""))) == "ok")
     ok_left = Counter(_key(c) for c in resolved)
-    ok_left.subtract(still_ok)  # an occurrence that still resolves is matched first; only the rest can regress
+    ok_left.subtract(_still_ok(payload["claims"], claims))  # an occurrence that still resolves is matched first; only the rest can regress
     unresolved_left = Counter(_key(c) for c in claims if _turnable(c))  # an exempt duplicate matches only itself
-    held = Counter(_key(c) for c in claims if c.get("status") == "fail_regressed")
+    meant = _meants(claims, lambda c: status_class(str(c.get("status", ""))) == "ok")
+    held = _meants(claims, lambda c: c.get("status") == "fail_regressed")
+    total = Counter(_key(c) for c in payload["claims"])
+    used, reserved = _reservations(payload["claims"], meant)
+    places: Counter = Counter()
     for claim in payload["claims"]:
         key = _key(claim)
+        places[key] += 1
+        place = places[key] - 1  # a claim keeps the file its own occurrence meant, whichever others still resolve
         if not _turnable(claim):
             continue
-        if held[key] > 0 and left[key] > 0:
-            held[key] -= 1
+        entries = held.get(key, [])
+        # an entry at a place of another claim now is that claim's (see :func:`_moved`); only one past the last claim is free
+        spare = next((i for i, (p, _) in enumerate(entries) if p >= total[key]), None)
+        pick = _position(entries, place, spare if spare is not None else -1)
+        if pick >= 0 and left[key] > 0:
+            match = held[key].pop(pick)[1]
             left[key] -= 1
             claim["baselined"] = True
             claim["why"] = f"resolves nowhere, as at the baseline, where it had stopped resolving; {claim.get('why')}"
-        elif unresolved_left[key] > 0:
-            unresolved_left[key] -= 1  # unresolved at the baseline too: unchanged
+        elif unresolved_left[key] > 0 and not any(p == place for p, _ in meant.get(key, [])):
+            unresolved_left[key] -= 1  # unresolved at the baseline too: unchanged (a claim whose own place resolved there turns first)
             continue
         elif ok_left[key] > 0:
+            entries = meant[key]
+            pick = _position(entries, place, -1)  # mutation-ok[bump-int]: any negative default reads as no entry of its place
+            if pick < 0 or pick in used[key]:  # no entry of its own place: one no later unresolved claim's place reserves, else any left
+                free = [i for i in range(len(entries)) if i not in used[key]]
+                pick = next((i for i in free if entries[i][0] not in reserved[key]), free[0])
+            used[key].add(pick)
+            match = entries[pick][1]
             ok_left[key] -= 1
             claim["baselined"] = False
             claim["why"] = f"resolved at the baseline ({why[key]}), resolves nowhere now; {claim.get('why')}"
         else:
             continue
+        _count_as_fail(payload, claim, claim["status"])
         claim["status"] = "fail_regressed"
-        _count_as_fail(payload, claim)
+        if match:
+            claim["match"] = match  # the file meant stays, so a report used as the next baseline still finds it gone (see :func:`_moved`)
 
 
-def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: str) -> dict[str, Any]:
+def _ambiguous(claim: dict[str, Any]) -> bool:
+    """Whether a baseline claim read as a guess (``ok_basename``, ``ok_suffix``) had several matches, as its reason says."""
+    found = re.search(r"(\d+) match\(es\)", str(claim.get("why")))
+    return found is not None and int(found[1]) > 1
+
+
+def _meant(claim: dict[str, Any]) -> str | None:
+    """The file the guidance meant at the baseline: the claim's ``match``, but of a guess only when it had several
+    matches (a name that had one and moved is the same file).
+
+    A path claim of a report with no ``match`` field (older, and only the scan's own claims) that was ``ok`` has its
+    ``why`` read as the file when that is a bare path: the other reasons of an ``ok`` path claim hold a space (a glob,
+    an Action, a directory a placeholder stands for, a branch)."""
+    if "match" not in claim:
+        why = str(claim.get("why"))
+        old = claim.get("kind") == "path" and claim.get("status") == "ok" and claim.get("source") == "framework"
+        return why if old and why and " " not in why else None
+    guess = claim.get("status") in ("ok_basename", "ok_suffix")
+    return str(claim["match"]) if claim["match"] and (not guess or _ambiguous(claim)) else None
+
+
+def _held(match: str, files: set[str], dirs: set[str], is_link: Callable[[str], bool]) -> bool:
+    """Whether the tree holds ``match``: a tracked file, a directory of one, or a path below a tracked symlink (the listing cannot follow it).
+
+    A tracked path above ``match`` that is a regular file holds nothing below it."""
+    parts = match.rstrip("/").split("/")
+    prefixes = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+    return prefixes[-1] in files or prefixes[-1] in dirs or any(p in files and is_link(p) for p in prefixes[:-1])
+
+
+def _ignore_regression(payload: dict[str, Any], claim: dict[str, Any], old: str, now: str) -> bool:
+    """Make ``claim``, a resolving claim whose file at the baseline is gone, ``unresolved_ignored`` when an ``[[ignore]]``
+    entry of the report's ``scan_config`` matches it, as :func:`apply_config` does for a claim that is not ``ok``; whether it did.
+    The entry counts the hit and is not redundant."""
+    block = payload.get("scan_config") or {}
+    for entry in block.get("ignore") or []:
+        if not Ignore(entry["pattern"], entry["reason"], entry.get("kind")).matches(claim):
+            continue
+        entry["hits"] += 1
+        entry["redundant"], entry["gitignore"], entry["settled_by"] = False, None, None
+        _count_as_fail(payload, claim, claim["status"], "unresolved")
+        claim["status"] = "unresolved_ignored"
+        claim["why"] = (f"ignored by {block.get('source') or CONFIG_PATH} (`{entry['pattern']}`: {entry['reason']}); was: "
+                        f"resolved at the baseline to {old}, which the tree no longer holds; resolves now to {now}; {claim.get('why')}")
+        return True
+    return False
+
+
+def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[str], left: Counter,
+           is_link: Callable[[str], bool], held_dirs: Iterable[str] = ()) -> None:
+    """Turn each claim that resolves now into ``fail_regressed`` when the file it meant at the baseline is gone (#1884, #1914).
+
+    The baseline's claim of the same key (the n-th one, as the claims are in order) names the file in its ``match``; when
+    the tree holds neither it nor a directory of that name and the claim resolves to another file now, the claim is a new
+    failure, whose ``match`` stays the file meant, so a report used as the next baseline finds it still gone and holds it
+    known (``left``: the baseline's failures not failed now). A baseline without ``match`` turns nothing. Every occurrence of
+    a key counts in both reports, whatever its status, so the n-th claim is paired with the n-th claim of the baseline."""
+    tracked = set(files)
+    dirs = {str(p) for f in tracked for p in PurePosixPath(f).parents} | set(held_dirs)
+    olds: dict[tuple[str, str, str], list[tuple[str | None, bool]]] = {}
+    for c in baseline.get("claims") or []:
+        status = str(c.get("status", ""))
+        meant = _meant(c) if status_class(status) == "ok" or status == "fail_regressed" else None
+        olds.setdefault(_key(c), []).append((meant, status == "fail_regressed"))
+    seen: Counter = Counter()
+    for claim in payload["claims"]:
+        key = _key(claim)
+        seen[key] += 1
+        if status_class(str(claim.get("status", ""))) != "ok":
+            continue
+        entries = olds.get(key, [])
+        old, was_failed = entries[seen[key] - 1] if seen[key] <= len(entries) else (None, False)
+        now = claim.get("match")
+        if not old or not now or _held(old, tracked, dirs, is_link):
+            continue
+        if _ignore_regression(payload, claim, old, now):
+            continue
+        known = was_failed and left[key] > 0
+        left[key] -= known
+        claim["baselined"] = known
+        claim["why"] = f"resolved at the baseline to {old}, which the tree no longer holds; resolves now to {now}; {claim.get('why')}"
+        _count_as_fail(payload, claim, claim["status"])
+        claim["status"], claim["match"] = "fail_regressed", old
+
+
+def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: str,
+                   files: Iterable[str] | None = None, is_link: Callable[[str], bool] = lambda _path: False,
+                   held_dirs: Iterable[str] = ()) -> dict[str, Any]:
     """Mark each ``fail`` claim the baseline report also fails ``baselined``; the ``baseline`` block of the report.
 
     A claim the baseline resolved and that is ``unresolved`` now becomes the new failure ``fail_regressed``, and the
-    counts of the report follow."""
+    counts of the report follow. With the head's ``files``, so does one whose ``match`` at the baseline left the tree
+    while it resolves to another file now; ``is_link`` says whether a tracked path is a symlink, the only kind of file a path below it can be held by,
+    and ``held_dirs`` are the directories the scan counts as present that hold no tracked file (a submodule's)."""
     old = Counter(_key(c) for c in baseline.get("claims") or [] if str(c.get("status", "")).startswith("fail"))
     now_fail = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     left = Counter(old)  # a key the baseline holds n times covers n claims; the rest are new
@@ -398,12 +666,44 @@ def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: st
         claim["baselined"] = left[_key(claim)] > 0
         if claim["baselined"]:
             left[_key(claim)] -= 1
+    _keep_target(payload, baseline)
     _regress(payload, baseline, left)
+    if files is not None:
+        _moved(payload, baseline, files, left, is_link, held_dirs)
     failing = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     block = {"source": source, "known": sum(c["baselined"] for c in failing),
-             "new": sum(not c["baselined"] for c in failing), "fixed": sum(left.values())}
+             "new": sum(not c["baselined"] for c in failing), "fixed": sum(left.values()),
+             **claim_drift(payload["claims"], baseline.get("claims") or [])}
     payload["baseline"] = block
     return block
+
+
+def _entry(claim: dict[str, Any]) -> dict[str, Any]:
+    return {"file": claim.get("file"), "line": claim.get("line"), "kind": claim.get("kind"), "claim": claim.get("claim")}
+
+
+def claim_drift(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> dict[str, Any]:
+    """The claims added, gone and changed in status between the baseline's ``old`` and ``claims`` (#1886): the lists and their counts.
+
+    A claim is matched to the baseline's by :func:`_key` and its order among the claims of that key, not by line, so an
+    edit above it moves it without making it gone and added. ``changed`` compares the final statuses (``old``, ``new``) and
+    ``changed_by`` counts them per ``"<old> -> <new>"``."""
+    before: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for c in old:
+        before.setdefault(_key(c), []).append(c)
+    seen: Counter = Counter()
+    added, changed = [], []
+    for c in claims:
+        key = _key(c)
+        seen[key] += 1
+        if seen[key] > len(before.get(key, [])):
+            added.append({**_entry(c), "status": c.get("status")})
+        elif (was := before[key][seen[key] - 1].get("status")) != c.get("status"):
+            changed.append({**_entry(c), "old": was, "new": c.get("status")})
+    gone = [{**_entry(c), "status": c.get("status")} for key, cs in before.items() for c in cs[seen[key]:]]
+    by = Counter(f"{c['old']} -> {c['new']}" for c in changed)
+    return {"n_added": len(added), "n_gone": len(gone), "n_changed": len(changed), "changed_by": dict(by),
+            "added": added, "gone": gone, "changed": changed}
 
 
 def new_failures(payload: dict[str, Any]) -> int:
