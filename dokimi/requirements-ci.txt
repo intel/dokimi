@@ -29,4 +29,4 @@ setuptools
 twine
 # scripts/prepare_release.py runs `scriv collect` in the release-pr workflow.
 scriv==1.8.2
-uv==0.13.13
+uv==0.13.15
