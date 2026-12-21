@@ -156,6 +156,22 @@ def test_adjacent_references_are_each_read(capsys, tmp_path):
     assert [(c[3], c[4]) for c in claims if c[1] == 1] == [("[a][known]", "ok"), ("[b][missing]", "fail"), ("[c][gone]", "fail")] and code == 1
 
 
+def test_adjacent_undefined_references_make_no_claim_across_their_labels(capsys, tmp_path):
+    claims, code = _scan(capsys, tmp_path, "[a][missing][b][gone]\n")
+    assert [(c[3], c[4]) for c in claims] == [("[a][missing]", "fail"), ("[b][gone]", "fail")] and code == 1
+
+
+@pytest.mark.parametrize("opener, claimed", [("\\!", True), ("\\\\\\!", True), ("!", False), ("\\\\!", False)])
+def test_only_an_unescaped_exclamation_mark_makes_an_image(capsys, tmp_path, opener, claimed):
+    claims, code = _scan(capsys, tmp_path, f"Read {opener}[guide][missing].\n")
+    assert [(c[3], c[4]) for c in claims] == ([("[guide][missing]", "fail")] if claimed else []) and code == int(claimed)
+
+
+def test_an_image_at_the_start_of_a_text_ending_in_a_backslash_is_no_reference(capsys, tmp_path):
+    claims, code = _scan(capsys, tmp_path, "![guide][missing]\\\n")
+    assert claims == [] and code == 0
+
+
 def test_brackets_in_an_inline_link_target_are_no_reference(capsys, tmp_path):
     claims, code = _scan(capsys, tmp_path, "[example](https://example.invalid/[foo][bar]) and [x][nope](docs/guide.md) and [y][zz].\n")
     assert [(c[3], c[4]) for c in claims] == [("docs/guide.md", "ok"), ("[y][zz]", "fail")] and code == 1
