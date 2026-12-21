@@ -95,7 +95,7 @@ Before using documentation as agent context, run documentation metrics on struct
 
 **Availability:** Available on main.
 
-Provide a frozen need graph. dokimi maps each eval check to the graph nodes it grades (a model call per new check, cached in a sidecar). Inspect uncovered needs, relevance and supported coverage floors. Building the graph is a separate step: `dokimi eval graph` (one model call, paid). Drafting is a separate paid step, `dokimi eval draft-evals --graph GRAPH --draft-evals OUT`: it needs a complete coverage map (run `eval coverage` first), drafts an eval for each uncovered core and rare_critical node into OUT, never into your evals, and keeps only the drafts its mapper maps back to their own node. Each kept draft records its target node, the graph digest, the model and the prompt version. A rerun drafts every target again; drafting does not resume.
+Provide a frozen need graph. dokimi maps each eval check to the graph nodes it grades (a model call per new check, cached in a sidecar). Inspect uncovered needs, relevance and supported coverage floors. Building the graph is a separate step: `dokimi eval graph` (one model call, paid). Drafting is a separate paid step, `dokimi eval draft-evals EVALS --graph GRAPH --draft-evals OUT`: it needs a complete coverage map (run `eval coverage` first), drafts an eval for each uncovered core and rare_critical node into OUT, never into your evals, and keeps only the drafts its mapper maps back to their own node. Each kept draft records its target node, the graph digest, the model and the prompt version. A rerun drafts every target again; drafting does not resume.
 
 **Input:** A frozen need graph and the eval checks; dokimi maps each check to the graph nodes it grades, in a sidecar file.
 
