@@ -179,6 +179,13 @@ def test_only_the_parentheses_after_a_defined_reference_are_text(capsys, tmp_pat
     ]) and code == 1
 
 
+def test_a_link_inside_the_parentheses_after_a_defined_reference_is_still_checked(capsys, tmp_path):
+    claims, code = _scan(capsys, tmp_path, "[guide][ok]([details](missing.md)) and [b][ok]([more](docs/guide.md)).\n\n[ok]: docs/guide.md\n")
+    assert sorted((c[3], c[4]) for c in claims if c[1] == 1) == sorted([
+        ("missing.md", "fail"), ("docs/guide.md", "ok"), ("[guide][ok]", "ok"), ("[b][ok]", "ok"),
+    ]) and code == 1
+
+
 @pytest.mark.parametrize("opener, claimed", [("\\!", True), ("\\\\\\!", True), ("!", False), ("\\\\!", False)])
 def test_only_an_unescaped_exclamation_mark_makes_an_image(capsys, tmp_path, opener, claimed):
     claims, code = _scan(capsys, tmp_path, f"Read {opener}[guide][missing].\n")
