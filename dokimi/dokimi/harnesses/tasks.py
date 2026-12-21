@@ -113,7 +113,7 @@ class TaskSpec:
 
     @property
     def tests_dir(self) -> Path:
-        return _first_dir(self.path, _TESTS_DIRS[self.format])
+        return task_verifier_dir(self.path, self.format)
 
     @property
     def _tb(self) -> dict[str, Any]:
@@ -432,6 +432,23 @@ def _check_docker_image(fmt: str, environment: dict[str, Any], path: Path) -> No
         raise ValueError(f"task.toml [environment] docker_image must be a string, not {image!r}: {path}")
 
 
+def read_task_instruction(path: Path) -> str | None:
+    """The instruction the task loader runs for the task at *path*, read by the reader of the task's own format.
+
+    None when the task has none (a Harbor task without instruction.md; its task.md, if any, is an author's note).
+    Raises ``ValueError`` on an unreadable file.
+    """
+
+    path = Path(path)
+    fmt = task_format(path)
+    if fmt is None:
+        return None
+    try:
+        return _read_tables(path, fmt)[1]
+    except FileNotFoundError:
+        return None
+
+
 def read_task_config(path: Path) -> dict[str, Any]:
     """The raw config tables of a task directory, without the instruction.
 
@@ -716,6 +733,17 @@ def _plain(value: Any) -> Any:
     if isinstance(value, (datetime.date, datetime.time)):  # datetime is a date
         return value.isoformat()
     return value
+
+
+def task_verifier_dirs(root: Path, fmt: str) -> tuple[Path, ...]:
+    """The candidate verifier directories for this layout, in lookup order."""
+    return tuple(root / name for name in _TESTS_DIRS[fmt])
+
+
+def task_verifier_dir(root: Path, fmt: str) -> Path:
+    """The directory selected for a task's verifier in this layout."""
+    dirs = task_verifier_dirs(root, fmt)
+    return next((directory for directory in dirs if directory.is_dir()), dirs[0])
 
 
 def _first_dir(root: Path, names: tuple[str, ...]) -> Path:

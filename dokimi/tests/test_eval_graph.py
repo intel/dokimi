@@ -16,7 +16,7 @@ import pytest
 
 from dokimi.artifacts import load_artifact
 from dokimi.cli import build_parser, main
-from dokimi.eval_coverage import coverage_report, load_graph, read_labels
+from dokimi.eval_coverage import Mapping, coverage_report, load_graph
 from dokimi.novelty.client import LLMClient
 from dokimi.novelty.needs import PROMPT_VERSION
 from tests.cli_refusal import refusal
@@ -73,11 +73,12 @@ def test_graph_is_built_from_name_and_description_only_and_scores_with_coverage(
     data = load_artifact("need_graph", out)
     assert data["provenance"] == {"model": "anthropic/m1", "prompt_version": PROMPT_VERSION, "draws": 1}
     assert {n["confirmed_by"] for n in data["nodes"]} == {"hypothesis"}
-    (_skill_dir := tmp_path / "xlsx" / "evals").mkdir()
-    (_skill_dir / "evals.json").write_text(json.dumps({"evals": [
-        {"id": "save", "prompt": "save it", "needs": ["n1"]}]}), encoding="utf-8")
-    report = coverage_report(load_graph(out), read_labels(tmp_path / "xlsx"), "xlsx")
-    assert [g["id"] for g in report["gaps"]] == ["n2"] and not report["problems"]
+    report = coverage_report(load_graph(out), [Mapping("save", "evals.json", ("n1",))], "xlsx",
+                             map_info={"file": "coverage-map.json", "entries": 1, "graph_digest": "0" * 64},
+                             mapper={"model": "m", "prompt_version": "p", "draws": 1, "mapped": 1, "reused": 0,
+                                     "user_confirmed": 0, "stale_confirmations": 0, "removed_entries": 0,
+                                     "unknown_nodes": 0, "mean_agreement": None, "split_evals": [], "noise": None})
+    assert [g["id"] for g in report["gaps"]] == ["n2"]
     assert "3 nodes (core 1, rare_critical 1, out_of_scope 1)" in result.stdout
 
 

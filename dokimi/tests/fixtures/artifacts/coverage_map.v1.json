@@ -1,0 +1,32 @@
+{
+  "schema_version": "coverage_map.v1",
+  "artifact_name": "coverage_map",
+  "entries": [
+    {
+      "source": "evals.json",
+      "id": "save",
+      "row_digest": "1111111111111111111111111111111111111111111111111111111111111111",
+      "graph_digest": "bbb04c9708adb565e0a4fd44f6d42c948d1e44418d80bfbc6eac9fe4fd0fc529",
+      "model": "openai/gpt-6.2-sol",
+      "prompt_version": "eval-coverage-map.v1",
+      "draws": 1,
+      "nodes": [
+        "n1"
+      ],
+      "confirmed_by": "model",
+      "agreement": null
+    },
+    {
+      "source": "evals.json",
+      "id": "css",
+      "row_digest": "2222222222222222222222222222222222222222222222222222222222222222",
+      "graph_digest": "bbb04c9708adb565e0a4fd44f6d42c948d1e44418d80bfbc6eac9fe4fd0fc529",
+      "model": null,
+      "prompt_version": null,
+      "draws": null,
+      "nodes": [],
+      "confirmed_by": "user",
+      "agreement": null
+    }
+  ]
+}

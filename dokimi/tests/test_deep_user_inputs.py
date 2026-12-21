@@ -178,11 +178,11 @@ def test_context7_settings_refuses_a_deeply_nested_runtime_config_naming_it(tmp_
 
 
 def test_eval_coverage_refuses_a_deeply_nested_evals_json_naming_it(tmp_path):
-    from dokimi.eval_coverage import read_labels
+    from dokimi.eval_coverage import read_eval_rows
 
     path = _deep(tmp_path, "evals.json")  # a file root: _evals_files reads it as the one evals.json
     with pytest.raises(ValueError, match="not a skill-creator evals.json") as exc:
-        read_labels(path)
+        read_eval_rows(path)
     assert str(path) in str(exc.value)
 
 
