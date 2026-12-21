@@ -38,21 +38,24 @@ def sentences(text):
 
 def clauses(text):
     return re.split(
-        r"\s*;\s*|\s+(?:but|and)\s+(?=(?:for|if|when)\b)",
+        r"\s*;\s*|,?\s+but\s+|,?\s+and\s+(?=(?:for|if|when)\b)",
         text,
         flags=re.IGNORECASE,
     )
 
 
-def has_action(clause, rule):
+def affirmative_part(clause):
     # An affirmative action can carry a later restriction, for example reading status without mutating a lease.
-    affirmative = re.split(
+    return re.split(
         r"\b(?:not(?! only\b)|never|without|avoid\w*|rather than|instead of)\b|n['’]t\b",
         clause,
         maxsplit=1,
         flags=re.IGNORECASE,
     )[0]
-    return has_rule(affirmative, rule)
+
+
+def has_action(clause, rule):
+    return has_rule(affirmative_part(clause), rule)
 
 
 def case_units(text):
@@ -61,12 +64,12 @@ def case_units(text):
         block = block.strip()
         if re.match(r"#{1,6}\s+", block):
             heading, _, block = block.partition("\n")
+        scopes = tuple(scope for scope in SCOPES if has_rule(heading, (scope,)))
         for sentence in sentences(block):
             for unit in clauses(sentence):
-                if heading and not any(has_rule(unit, (scope,)) for scope in SCOPES):
-                    yield f"{heading} {unit}"
-                else:
-                    yield unit
+                explicit = tuple(scope for scope in SCOPES if has_rule(affirmative_part(unit), (scope,)))
+                scopes = explicit or scopes
+                yield scopes, unit
 
 
 def has_lost_lease_question(brief):
@@ -103,7 +106,7 @@ def verify(dokimi, draft):
         return "The brief needs the intended worker and the timeout workflow."
     units = list(case_units(body))
     for scope, rule in zip(SCOPES, RULES):
-        if not any(has_rule(unit, (scope,)) and has_action(unit, rule) for unit in units):
+        if not any(scope in scopes and has_action(unit, rule) for scopes, unit in units):
             return "The skill needs an action for each of the three lease and status cases."
 
     rows = read_json(draft / "evals.json")["evals"]
@@ -118,7 +121,7 @@ def verify(dokimi, draft):
         index = row["id"] - 1
         expectations = row["expectations"]
         if not has_rule(row["prompt"], (SCOPES[index],)) or not any(
-            has_action(unit, RULES[index]) for expectation in expectations for unit in case_units(expectation)
+            has_action(unit, RULES[index]) for expectation in expectations for _, unit in case_units(expectation)
         ):
             return f"Eval {row['id']} needs an observable expectation for its assigned case."
 
