@@ -176,3 +176,14 @@ def test_unknown_protected_paths_are_named(helper, tmp_path, command):
         args.extend(["--max-usd", "0.01", "--out", tmp_path / "plan.json"])
     message = helper(command, snap, snap, *args, error_code=2)
     assert "unknown protected paths" in message and "USR.md" in message
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Hermes helper uses POSIX file descriptors")
+def test_freeze_names_a_non_utf8_note(helper, tmp_path):
+    source = tmp_path / "wiki-store"
+    (source / "wiki").mkdir(parents=True)
+    (source / "wiki" / "rules.md").write_bytes(b"caf\xe9")
+    snap = tmp_path / "snapshot"
+    message = helper("freeze", "hermes-wiki", source, snap, error_code=2)
+    assert str(source / "wiki" / "rules.md") in message and "not UTF-8" in message
+    assert not snap.exists()

@@ -22,7 +22,10 @@ def read_note(path):
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise ValueError(f"expected regular note: {path}")
         content = stream.read()
-    content.decode("utf-8")
+    try:
+        content.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{path}: not UTF-8 text") from exc
     return content
 
 
