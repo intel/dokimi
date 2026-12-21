@@ -31,7 +31,6 @@ import shutil
 import stat
 import tempfile
 from collections.abc import Iterator
-from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Callable
@@ -195,7 +194,7 @@ def run_entry(ctx: EvalContext, kind: str, task: Task, run_dir: Path, network: s
     if builtin == "mutation" and (run_dir / "workspace").is_symlink():
         raise ContainerError("mutation workspace is a symbolic link")
     ran: list[ContainerResult] = []  # the grade, for a restore failure after it
-    with ExitStack() as stack:
+    with contextlib.ExitStack() as stack:
         stack.push(lambda _type, exc, _tb: _grade_failed_first(ran, exc))
         argv, extra = (_builtin_entry(ctx, kind, task, builtin, stack) if builtin is not None
                        else _repo_entry(ctx, kind, task))
@@ -247,7 +246,7 @@ def _repo_entry(ctx: EvalContext, kind: str, task: Task) -> tuple[list[str], lis
 
 
 def _builtin_entry(ctx: EvalContext, kind: str, task: Task, builtin: str,
-                   stack: ExitStack) -> tuple[list[str], list[Mount]]:
+                   stack: contextlib.ExitStack) -> tuple[list[str], list[Mount]]:
     """argv of built-in grader ``builtin`` for ``kind``, and the read-only mount of its code.
 
     ``-I``: no ``PYTHONPATH`` from ``image.env``, no user site and no script directory on ``sys.path``,
