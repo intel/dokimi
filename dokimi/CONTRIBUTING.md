@@ -256,7 +256,7 @@ minutes. `make ci-local` runs both; `make hooks` runs mypy before a push.
 `scripts/mutate_changed.py`: it mutates the package lines the PR changes and runs the tests
 covering each. The surviving mutants go to its step summary and to one sticky PR comment that
 `cli-interface-comment.yml` posts from the job's artifact (the job itself holds a read-only
-token, fork PRs included); it is updated on every push and marked clean once none survives. A
+token, fork PRs included); it is updated on every push and marked clean once none survives. The job also keeps its whole report (`mutation-diff.json`: every mutant with its path and status, the inconclusive ones too) for 35 days as the artifact `mutation-diff-report`, which nothing posts. A
 survivor that cannot change behaviour takes `# mutation-ok[<operator>]: <reason>` at the end of
 its line or alone on the line above, naming the survivor's operator (several: `[a, b]`); only
 that operator's mutants on the line are then listed as waived with the reason. A `mutation-ok`
