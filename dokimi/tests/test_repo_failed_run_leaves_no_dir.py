@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -129,20 +128,12 @@ def test_an_existing_empty_out_dir_stays_after_a_failed_docker_image_check(tmp_p
     assert out.is_dir() and not list(out.iterdir())
 
 
-def test_a_check_whose_out_dir_cannot_be_listed_removes_nothing(tmp_path, monkeypatch, capsys):
+def test_a_failed_check_keeps_an_eval_that_was_there_before_it(tmp_path, monkeypatch, capsys):
     root, _ = make_repo(tmp_path)
     _write_manifest(root, "m.json", ("source",))
     out = (tmp_path / "work").resolve()
     (out / "_eval").mkdir(parents=True)
     (out / "_eval" / "mine.txt").write_text("mine\n", encoding="utf-8")
-    real_listdir = os.listdir
-
-    def listdir(path="."):
-        if Path(path) == out:  # what `out` held is unknown
-            raise PermissionError(13, "Permission denied", str(path))
-        return real_listdir(path)
-
-    monkeypatch.setattr(os, "listdir", listdir)
     with pytest.raises(SystemExit) as exc:
         _call(_check_argv(tmp_path, root, "m.json", out), monkeypatch, _NoDocker())
     capsys.readouterr()
@@ -150,26 +141,46 @@ def test_a_check_whose_out_dir_cannot_be_listed_removes_nothing(tmp_path, monkey
     assert (out / "_eval" / "mine.txt").read_text(encoding="utf-8") == "mine\n"
 
 
-def test_an_out_dir_that_cannot_be_searched_is_reported_by_the_check_not_as_a_traceback(tmp_path, monkeypatch, capsys):
+def test_a_failed_check_keeps_the_workspace_a_sibling_made_before_this_one_acquired_it(tmp_path, monkeypatch, capsys):
+    from dokimi.commands import repo_run
+
+    root, _ = make_repo(tmp_path)
+    _write_manifest(root, "m.json", ("source",))
+    out = tmp_path / "shared"
+    real_read = repo_run._read_inputs
+
+    def read_inputs(args, source):
+        (out / "_eval").mkdir(parents=True)  # a second check sets up its workspace while this one reads
+        (out / "_eval" / "sibling.txt").write_text("sibling\n", encoding="utf-8")
+        return real_read(args, source)
+
+    monkeypatch.setattr(repo_run, "_read_inputs", read_inputs)
+    with pytest.raises(SystemExit) as exc:
+        _call(_check_argv(tmp_path, root, "m.json", out), monkeypatch, _NoDocker())
+    capsys.readouterr()
+    assert exc.value.code == 1
+    assert (out / "_eval" / "sibling.txt").read_text(encoding="utf-8") == "sibling\n"
+
+
+def test_an_out_dir_that_cannot_be_written_is_reported_by_the_check_not_as_a_traceback(tmp_path, monkeypatch, capsys):
     root, _ = make_repo(tmp_path)
     _write_manifest(root, "m.json", ("source",))
     out = (tmp_path / "work").resolve()
-    (out / "_eval").mkdir(parents=True)
-    (out / "_eval" / "mine.txt").write_text("mine\n", encoding="utf-8")
-    real_exists, calls = Path.exists, []
+    (out / "check").mkdir(parents=True)
+    real_mkdir, calls = Path.mkdir, []
 
-    def exists(self, *a, **k):
-        if self == out and not calls:  # the first look, in `_removed_on_failure`: EACCES on Python 3.11 to 3.13
+    def mkdir(self, *a, **k):
+        if self == out / "_eval" and not calls:  # the first try, in `acquire`
             calls.append(self)
             raise PermissionError(13, "Permission denied", str(self))
-        return real_exists(self, *a, **k)
+        return real_mkdir(self, *a, **k)
 
-    monkeypatch.setattr(Path, "exists", exists)
+    monkeypatch.setattr(Path, "mkdir", mkdir)
     with pytest.raises(SystemExit) as exc:
         _call(_check_argv(tmp_path, root, "m.json", out), monkeypatch, _NoDocker())
-    assert "docker image inspect dokimi/toy:worktree-" in capsys.readouterr().err
+    assert "Permission denied" in capsys.readouterr().err
     assert exc.value.code == 1
-    assert calls and (out / "_eval" / "mine.txt").read_text(encoding="utf-8") == "mine\n"
+    assert sorted(p.name for p in out.iterdir()) == ["check"]
 
 
 def test_an_interrupted_check_keeps_the_logs_of_the_tasks_that_ran(tmp_path, monkeypatch, capsys):
@@ -187,6 +198,7 @@ def test_an_interrupted_check_keeps_the_logs_of_the_tasks_that_ran(tmp_path, mon
     capsys.readouterr()
     logs = list((out / "check").glob("*__null/run.log"))
     assert logs and all(p.read_text(encoding="utf-8") == "ran\n" for p in logs)
+    assert (out / "_eval" / "content").is_dir()  # nothing is removed once the tasks ran
 
 
 def test_a_check_of_an_unknown_task_leaves_no_out_dir(tmp_path, monkeypatch, capsys):

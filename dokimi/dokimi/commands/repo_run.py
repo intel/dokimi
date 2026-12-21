@@ -291,7 +291,9 @@ def cmd_repo_tasks_check(args: argparse.Namespace) -> None:
     _check_cache_flags(args)  # before the source is opened
     with _removed_on_failure(out) as cleanup:  # a refusal or a failed docker step leaves no work directory (#2056)
         try:
-            ctx, _ = _context(args, out, source)  # reads the manifest and the suite before it creates `out`
+            inputs = _read_inputs(args, source)  # the manifest and the suite, read before `out` is created
+            cleanup.acquire()  # `out/_eval` is this run's from here, if it made it
+            ctx, _ = _context(args, out, source, inputs=inputs)
             tasks = load_tasks(ctx.content_dir, ctx.manifest, args.task)
             arms = [a for spec in args.arm or () for a in spec.split(",") if a]
             check_arms([parse_arm(a) for a in arms], ctx.content_dir, tasks, ctx.git_dir, ctx.manifest.guidance_globs,
@@ -300,7 +302,7 @@ def cmd_repo_tasks_check(args: argparse.Namespace) -> None:
                 print(f"{len(arms)} arm(s) ok: {', '.join(arms)}", file=sys.stderr)
             print(f"{len(tasks)} task(s), image {ctx.image}{' (warm: with network)' if args.warm else ''}",
                   file=sys.stderr)
-            cleanup["started"] = True  # the tasks run next: an interrupt or a full disk keeps their logs
+            cleanup.started = True  # the tasks run next: an interrupt or a full disk keeps their logs
             results = run_check(ctx, tasks, out / "check", warm=args.warm, jobs=args.jobs, log=_progress)
         except InputError:  # a ValueError: a bad cache path is a usage error (2), not a failed run (1) (#826)
             raise
