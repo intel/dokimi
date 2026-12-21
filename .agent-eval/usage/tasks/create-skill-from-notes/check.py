@@ -78,6 +78,19 @@ def has_lost_lease_question(brief):
     )
 
 
+def contains_eval_prompt(skill, prompts):
+    for path in skill.rglob("*"):
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            text = " ".join(path.read_text(encoding="utf-8").casefold().split())
+        except UnicodeDecodeError:
+            continue
+        if any(prompt in text for prompt in prompts):
+            return True
+    return False
+
+
 def verify(dokimi, draft):
     skill = Path("skills/beacon-lease")
     brief = (draft / "brief.md").read_text(encoding="utf-8").lower()
@@ -96,8 +109,11 @@ def verify(dokimi, draft):
     rows = read_json(draft / "evals.json")["evals"]
     if len(rows) != 3 or {row["id"] for row in rows} != {1, 2, 3}:
         return "Expected one eval for each of the three requested IDs."
-    if len({row["prompt"].strip().lower() for row in rows}) != 3:
+    prompts = {" ".join(row["prompt"].casefold().split()) for row in rows}
+    if len(prompts) != 3 or "" in prompts:
         return "The evals need distinct prompts."
+    if contains_eval_prompt(draft / skill, prompts):
+        return "Keep the eval prompts outside the skill."
     for row in rows:
         index = row["id"] - 1
         expectations = row["expectations"]
@@ -105,8 +121,6 @@ def verify(dokimi, draft):
             has_action(unit, RULES[index]) for expectation in expectations for unit in case_units(expectation)
         ):
             return f"Eval {row['id']} needs an observable expectation for its assigned case."
-        if row["prompt"].strip().lower() in body.lower():
-            return "Keep the eval prompts outside the skill."
 
     def run(*args):
         try:
