@@ -44,7 +44,7 @@ def _scan_step() -> dict:
 
 def _run_step(tmp_path: Path, scan_fail_on: str, scan_status: int = 0, scan_baseline: str = "",
               event: str = "push", base_status: int = 0, before: str = "",
-              unbased_status: int | None = None) -> tuple[subprocess.CompletedProcess, list[str]]:
+              unbased_status: int | None = None, scan_online: str = "") -> tuple[subprocess.CompletedProcess, list[str]]:
     """Runs the step's script as the runner does, against a fake `dokimi` that records each call. The scan of the
     base (`.@<sha>`) exits `base_status`, the scan of the checkout `scan_status`; with `unbased_status`, a scan of the
     checkout without `--baseline` exits that instead."""
@@ -61,7 +61,7 @@ def _run_step(tmp_path: Path, scan_fail_on: str, scan_status: int = 0, scan_base
            "SCAN_STATUS": str(scan_status), "RUNNER_TEMP": str(tmp_path),
            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
            "BASE_STATUS": str(base_status), "MANIFEST": MANIFEST, "SCAN_FAIL_ON": scan_fail_on,
-           "SCAN_BASELINE": scan_baseline, "EVENT": event, "BEFORE": before}
+           "SCAN_BASELINE": scan_baseline, "SCAN_ONLINE": scan_online, "EVENT": event, "BEFORE": before}
     if unbased_status is not None:
         env["UNBASED_STATUS"] = str(unbased_status)
     work = tmp_path / "work"  # the checkout: not RUNNER_TEMP
@@ -467,3 +467,55 @@ def test_a_push_that_opens_a_branch_with_the_two_pull_requests_is_a_notice_and_n
     result = _run_step_with_dokimi(tmp_path, "0" * 40)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "::notice title=scan-baseline::the push names no commit before it (a new branch)" in result.stdout
+
+
+def test_the_online_input_is_an_optional_string_that_defaults_to_offline() -> None:
+    declared = _workflow()[True]["workflow_call"]["inputs"]["scan-online"]
+    assert declared["type"] == "string"
+    assert declared["default"] == ""
+    assert declared["required"] is False
+
+
+def test_the_online_value_reaches_the_step_through_env_and_nowhere_else() -> None:
+    assert _scan_step()["env"]["SCAN_ONLINE"] == "${{ inputs.scan-online }}"
+    assert REPO_EVAL.read_text(encoding="utf-8").count("inputs.scan-online") == 1
+
+
+def test_an_empty_online_value_makes_no_scan_online(tmp_path: Path) -> None:
+    result, calls = _run_step(tmp_path, "fail")
+    assert result.returncode == 0, result.stderr
+    assert "--online" not in " ".join(calls)
+
+
+def test_true_passes_online_to_the_head_scan(tmp_path: Path) -> None:
+    result, calls = _run_step(tmp_path, "fail", scan_online="true")
+    assert result.returncode == 0, result.stderr
+    assert _scans(calls) == [_head_scan(tmp_path, "--fail-on fail", "--online")]
+
+
+@pytest.mark.parametrize("value", ["True", "false", "1", "true ; touch x"])
+def test_any_other_online_value_is_refused_before_dokimi_runs(tmp_path: Path, value: str) -> None:
+    result, calls = _run_step(tmp_path, "", scan_online=value)
+    assert result.returncode == 1
+    assert "title=scan-online::" in result.stdout
+    assert calls == []
+    assert not (tmp_path / "x").exists()
+
+
+def test_online_reaches_both_head_scans_of_a_push_and_not_the_scan_of_the_base(tmp_path: Path) -> None:
+    before = _push_repo(tmp_path / "work")
+    result, calls = _run_step(tmp_path, "fail", scan_baseline="base", event="push", before=before, scan_online="true")
+    assert result.returncode == 0, result.stderr
+    base_scan, no_baseline_scan, head_scan = _scans(calls)
+    assert base_scan.startswith(f"repo scan .@{before} ") and "--online" not in base_scan
+    assert no_baseline_scan.endswith("--fail-on fail --online") and "--baseline" not in no_baseline_scan
+    assert head_scan.endswith(f"--fail-on fail --online --baseline {tmp_path}/repo-baseline.json")
+
+
+def test_online_reaches_the_head_scan_of_a_pull_request_and_not_the_scan_of_the_base(tmp_path: Path) -> None:
+    base = _merge_repo(tmp_path / "work", base_has_manifest=True)
+    result, calls = _run_step(tmp_path, "", scan_baseline="base", event="pull_request", scan_online="true")
+    assert result.returncode == 0, result.stderr
+    assert _scans(calls) == [
+        f"repo scan .@{base} --manifest {MANIFEST} --out {tmp_path}/repo-baseline.json",
+        _head_scan(tmp_path, "--online", f"--baseline {tmp_path}/repo-baseline.json")]

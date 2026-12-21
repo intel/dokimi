@@ -1,0 +1,33 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""The ``http(s)`` links of the scanned files, for ``repo scan --online`` (#2109).
+
+``Scan.check_link`` gives no claim for a link to another site, so these links are read here, apart from it: the
+inline links and reference definitions of :func:`~dokimi.repos.l0.markdown.split` (a link in a code span or a
+fence is not one), without a link into the repository itself, which has a claim of its own.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable
+from typing import Any
+
+from .core import Scan
+from .markdown import split
+
+_HTTP_RE = re.compile(r"<?https?://", re.IGNORECASE)
+
+Link = tuple[str, int, str]  # (file, line, target as written)
+Probe = Callable[[list[Link]], dict[str, Any]]
+
+
+def external_links(scan: Scan, files: Iterable[str]) -> list[Link]:
+    """The ``http(s)`` link targets of ``files`` in file and line order, each as written; a target the scan checked
+    as a link into this repository (it has a ``link`` claim) is left out."""
+    # mutation-ok[drop-filter]: a code span that holds a URL gives no claim, so no other kind has a target as its text
+    own = {(c.file, c.line, c.claim) for c in scan.claims if c.kind == "link"}
+    return [(f, n, target) for f in files for n, target, _ in split(scan.text(f)).links
+            # mutation-ok[drop-clause]: the probe's link_url drops a target that is no http(s) link; this only spares the call
+            if _HTTP_RE.match(target) and (f, n, target) not in own]
