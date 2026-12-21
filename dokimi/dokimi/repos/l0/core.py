@@ -32,6 +32,7 @@ from .held import held_dirs
 from .identifier_claims import call_head, check_identifier, check_suffix_pair
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
 from .own_files import corpus_words, is_own_file, lexical
+from .references import check_references, reference_hint
 from .rule_links import loaded_text, rule_link_targets
 
 ROOT_FILES = frozenset({
@@ -519,7 +520,7 @@ class Scan:
             return "ok", f"{head} stands for a directory; {pat} matches {hit}"
         return "unresolved", f"{head} stands for a directory outside the tree; nothing to check {pat} against"
 
-    def check_link(self, file: str, line: int, target: str, ctx: str) -> None:
+    def check_link(self, file: str, line: int, target: str, ctx: str, labels: dict[str, str] | None = None) -> None:
         tgt = target.strip("<>")
         if tgt.startswith(("#", "mailto:")):
             return
@@ -550,7 +551,8 @@ class Scan:
             else:
                 more = f"; none of the {splits} splits of ref and path is in the tree" if splits > 1 and not found else ""
                 why = f"resolves to {path}" if found else f"{path} does not exist"
-                self.add(file, line, "link", target, "ok" if found else "fail", why + more, ctx, reaches=path)
+                hint = "" if found or not labels else reference_hint(labels, target.strip("<>"))
+                self.add(file, line, "link", target, "ok" if found else "fail", why + more + hint, ctx, reaches=path)
 
     def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None, near: tuple[str, ...] = ()) -> None:
         from . import adapters
@@ -651,7 +653,8 @@ class Scan:
 
         pieces = split(self.text(file))
         for n, target, ctx in pieces.links:
-            self.check_link(file, n, target, ctx)
+            self.check_link(file, n, target, ctx, pieces.labels)
+        check_references(self, file, pieces)
         under = bare_names.list_dirs(self, pieces, ancestors(file))
         near = bare_names.item_dirs(self, pieces, ancestors(file))
         for i, (n, span, ctx) in enumerate(pieces.spans):

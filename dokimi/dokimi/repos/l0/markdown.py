@@ -26,6 +26,10 @@ _TITLE = r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?"""
 _LINK_RE = re.compile(rf"\]\(\s*(<[^<>\n]*>|(?:[^()\s]|\([^()\s]*\))+){_TITLE}\s*\)")
 # A reference definition, `[label]: target "title"`, on a line of its own. Not a footnote (`[^1]: text`).
 _REFDEF_RE = re.compile(rf"^ {{0,3}}\[(?!\^)[^\]]+\]:\s*(<[^<>\n]*>|\S+){_TITLE}\s*$")
+# A definition's label, also in a block quote or a list item, and with its target on the next line: it only defines the label.
+_LABEL_RE = re.compile(r"^[ >]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*\[(?!\^)((?:[^\[\]\\]|\\.)+)\]:(?:\s|$)")
+# A full reference `[text][label]` or a collapsed one `[label][]`; not an image, a footnote, or a link `[text][a](b)`.
+_REF_RE = re.compile(r"(?<![!\\\]])\[(?!\^)(?P<text>(?:[^\[\]\\]|\\.)*)\]\[(?P<label>(?:[^\[\]\\]|\\.)*)\](?!\()")
 _SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 _PATH_NOTATION = re.compile(
     r"\b(?:for example|for instance|e\.g\.)[:,]?[ \t]+[^`.;\n]{0,100}"
@@ -53,6 +57,13 @@ class Pieces:
     parents: dict[int, list[int]] = field(default_factory=dict)  # list item line -> lines of the items it is nested in, nearest first
     item_of: dict[int, int] = field(default_factory=dict)  # continuation line of a list item -> line of its item (its parents are the item's)
     items: set[int] = field(default_factory=set)  # the lines that open a list item, nested or not
+    labels: dict[str, str] = field(default_factory=dict)  # normalized definition label -> its first spelling; not a link target
+    refs: list[tuple[int, str, str, str]] = field(default_factory=list)  # (line, label as written, reference as written, line text)
+
+
+def normalize_label(label: str) -> str:
+    """A label as CommonMark compares it: case folded, inner white space collapsed, ends stripped."""
+    return " ".join(label.split()).casefold()
 
 
 def _nest(stack: list[tuple[int, int]], line: str, n: int, pieces: Pieces) -> None:
@@ -92,6 +103,18 @@ def _close_items(stack: list[tuple[int, int]], line: str) -> None:
     indent = len(text) - len(text.lstrip())
     while stack and stack[-1][0] > indent:
         stack.pop()
+
+
+def _read_labels(out: Pieces, n: int, prose: str, line: str) -> None:
+    """A definition line defines its label; any other line holds the references that use one. ``prose`` has no code span."""
+    defined = _LABEL_RE.match(prose)
+    if defined:
+        out.labels.setdefault(normalize_label(defined.group(1)), defined.group(1).strip())
+        return
+    for r in _REF_RE.finditer(prose):
+        label = r.group("label") if r.group("label").strip() else r.group("text")
+        if normalize_label(label):
+            out.refs.append((n, label, r.group(0), line))
 
 
 def split(text: str) -> Pieces:
@@ -140,6 +163,7 @@ def split(text: str) -> Pieces:
         prose = _SPAN_RE.sub("", line)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))
+        _read_labels(out, n, prose, line)
         spans = _SPAN_RE.findall(_PATH_NOTATION.sub("", line))
         out.spans.extend((n, s.strip(), line) for s in spans if s.strip())
         out.notation.extend((n, s.strip(), line) for m in _PATH_NOTATION.finditer(line) for s in _SPAN_RE.findall(m.group()))
