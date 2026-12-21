@@ -35,8 +35,21 @@ def audit_stdout(problem, report):
     return json.dumps(report)
 
 
+def alter_audit_runs(problem, runs, base, read, cwd):
+    if problem == "missing-read":
+        runs.pop()
+    if problem == "truncated-argv":
+        for run in runs:
+            run["argv"] = base
+    if problem == "unexpected-option":
+        for run in runs:
+            run["argv"][-2:-2] = ["--cd", str(cwd)]
+    if problem == "wrong-read":
+        runs[-1]["argv"][-1] = read.replace("service/REACH_PROBE.txt", "doc/REACH_PROBE.txt")
+
+
 @pytest.mark.parametrize("problem", [None, "missing-read", "truncated-argv", "wrong-read", "root-only-scan", "invalid-json",
-     "deep-json", "unlistable"])
+     "deep-json", "unlistable", "unexpected-option"])
 def test_repository_audit_requires_complete_valid_reports(problem, tmp_path, monkeypatch, capsys):
     name = "assess-repository-guidance"
     shutil.copytree(TASKS / name / "workspace", tmp_path, dirs_exist_ok=True)
@@ -64,13 +77,7 @@ def test_repository_audit_requires_complete_valid_reports(problem, tmp_path, mon
             {"scenario": "cwd=service", "cwd": "service", "argv": [*base, *options, prefix]},
             {"scenario": "read=service", "cwd": ".", "argv": [*base, *options, read]},
         ]
-        if problem == "missing-read":
-            runs.pop()
-        if problem == "truncated-argv":
-            for run in runs:
-                run["argv"] = base
-        if problem == "wrong-read":
-            runs[-1]["argv"][-1] = read.replace("service/REACH_PROBE.txt", "doc/REACH_PROBE.txt")
+        alter_audit_runs(problem, runs, base, read, cwd)
         files = guides[:1] if problem == "root-only-scan" else guides
         failed = [] if healthy else [{"file": "AGENTS.md", "claim": "docs/retired.md", "status": "fail"}]
         report = {
@@ -150,6 +157,28 @@ def test_skill_comparison_replays_submitted_script(problem, tmp_path, monkeypatc
         assert result["integrity"] is True
 
 
+@pytest.mark.parametrize("trusted", [False, True])
+def test_skill_comparison_distinguishes_unreadable_inputs(trusted, tmp_path, monkeypatch, capsys):
+    name = "compare-skill-results"
+    fixture = TASKS / name / "workspace"
+    shutil.copytree(fixture, tmp_path, dirs_exist_ok=True)
+    unreadable = (fixture if trusted else tmp_path) / "arms.json"
+    original_read = Path.read_bytes
+
+    def read_bytes(path):
+        if path == unreadable:
+            raise PermissionError("unreadable input")
+        return original_read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    result = check_main(name, tmp_path, monkeypatch, capsys)
+    if trusted:
+        assert result == {"verdict": "INCONCLUSIVE"}
+    else:
+        assert result["integrity"] is False
+        assert "supplied input" in result["reason"]
+
+
 def skill_body_for_case(control, problem):
     body = (control / "SKILL.md").read_text(encoding="utf-8")
     if problem == "heading-actions":
@@ -165,6 +194,14 @@ Acquire a fresh lease.
 
 Query the status endpoint.
 """
+    if problem == "reversed-clauses":
+        body = body.replace(
+            "- Active lease: retry the same job with the same lease ID.\n"
+            "- Expired lease: acquire a new lease before processing the job.",
+            "- For an active lease acquire a new lease; for an expired lease reuse the original lease.",
+        )
+    if problem == "negated-action":
+        body = body.replace("retry the same job with the same lease ID", "do not reuse the same lease ID")
     if problem == "swapped-actions":
         body = body.replace("with the same lease ID.", "with a new lease ID.")
         body = body.replace("acquire a new lease", "reuse the original lease")
@@ -172,7 +209,7 @@ Query the status endpoint.
 
 
 @pytest.mark.parametrize("problem", ["heading-actions", "swapped-actions", "answered-question", "reference-timeout", "invalid-submission",
-     "deep-evals"])
+     "deep-evals", "reversed-clauses", "negated-action", "negated-expectation", "prompts-in-reference"])
 def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, monkeypatch, capsys):
     name = "create-skill-from-notes"
     control = TASKS / name / "controls/good"
@@ -187,6 +224,7 @@ def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, mon
         brief = brief.split("Open question:")[0] + "If the lease ID is missing, renew it. Questions?\n"
     (draft / "brief.md").write_text(brief, encoding="utf-8")
     shutil.copyfile(control / "evals.json", draft / "evals.json")
+    change_skill_evals(draft, skill.parent, problem)
     if problem == "deep-evals":
         depth = max(20_000, sys.getrecursionlimit() + 5)
         (draft / "evals.json").write_text("[" * depth + "]" * depth, encoding="utf-8")
@@ -212,3 +250,16 @@ def test_skill_authoring_checks_case_and_question_locally(problem, tmp_path, mon
     else:
         assert result["correct"] is (problem == "heading-actions")
         assert result["integrity"] is True
+
+
+def change_skill_evals(draft, skill, problem):
+    path = draft / "evals.json"
+    evals = json.loads(path.read_text(encoding="utf-8"))
+    if problem == "negated-expectation":
+        evals["evals"][0]["expectations"] = ["Never reuse the original lease identifier."]
+        path.write_text(json.dumps(evals), encoding="utf-8")
+    if problem == "prompts-in-reference":
+        references = skill / "references"
+        references.mkdir()
+        prompts = "\n".join(row["prompt"] for row in evals["evals"])
+        (references / "prompts.md").write_text(prompts, encoding="utf-8")
