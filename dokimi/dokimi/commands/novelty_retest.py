@@ -27,7 +27,7 @@ def cmd_novelty_retest(args: argparse.Namespace) -> None:
                 raise InputError(f"{out / name} is a directory; remove it or pick another --out-dir")
         check_artifact_output(str(out / "retest.json"), keep_parents=False)
         check_artifact_output(str(out / "retest.md"), replace_read_only=False, keep_parents=False)  # written in place
-    paired = pair_runs(load_runs(Path(args.baseline)), load_runs(Path(args.retest)), args.scoring)
+    paired = pair_runs(load_runs(Path(args.baseline), "--baseline"), load_runs(Path(args.retest), "--retest"), args.scoring)
     for warning in paired["warnings"]:
         print(f"WARNING: {warning}", file=sys.stderr)
     if not paired["pairs"]:
