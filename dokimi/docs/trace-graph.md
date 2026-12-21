@@ -18,8 +18,12 @@ Each event gives zero or more labels on the main thread's path:
 | `tool` | its name; `Skill` is `load_skill` |
 
 Noise gets no label: `echo`, `cd`, `export`, loop keywords. A pure file read (`cat`, `sed -n`, `head`) gets none,
-because its `read` event carries the step. A heredoc body is not read, only its head. `bash -c '...'` counts as the
-command it runs. Probes and subagent events are left out.
+because its `read` event carries the step. A read that writes (a redirect, `sed -i`, sed's `w`) is `author`. A heredoc
+body is not read, only its head. `bash -c '...'` counts as the command it runs. A pipeline is labelled per stage: the first
+stage is its own command, and a later stage counts only when it does real work (`cat log | pytest` is a `test`). A
+later filter (`grep`, `sort`) adds nothing; a later writer (`xargs rm`, `patch`) is `author`, but a `tee` after a stage
+that did real work (`pytest | tee log`) logs it and adds nothing, as a redirect after a command does not. Probes,
+denied calls and subagent events are left out.
 
 The path is the label sequence with repeats collapsed. **hops** = its length, **loops** = hops that revisit a label.
 
@@ -39,7 +43,9 @@ dokimi trace graph gate manifest.json --baseline v0 [--candidate v1] [--require 
 
 Required steps are taken from the baseline, per task. A step is required when every passing baseline run has it and
 its absence is fatal (at most half of the runs of the other arms without it pass). The candidate's own runs and the
-control arm `none` are not counted: a candidate cannot excuse the step it skips. A policy
+control arm `none` are not counted: a candidate cannot excuse the step it skips. Other candidate arms in the manifest
+are counted, so a candidate's verdict can change when another arm is added or removed; compare candidates in one
+manifest only when that is meant. A policy
 step given with `--require` is required whenever the passing baseline runs all have it. A pair of required steps is a
 required order when every passing baseline run has the first before the second.
 

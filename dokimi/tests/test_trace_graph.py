@@ -10,7 +10,7 @@ import json
 import pytest
 
 from dokimi.gate.trace_gate import bootstrap_ci, gate, required
-from dokimi.repos.trace_path import command_labels, phase_of, shape, trace_path
+from dokimi.repos.trace_path import command_labels, phase_of, sed_writes, shape, trace_path
 
 
 @pytest.mark.parametrize(
@@ -331,7 +331,91 @@ def test_a_candidates_own_runs_do_not_excuse_a_step_it_skips():
     base = ["inspect", "build", "test"]
     cand = ["inspect", "test"]
     rows = _paired(6, cand_path=cand, base_path=base)
-    rows += [_run(f"t{i}", "fail-arm", 0.0, ["inspect"]) for i in range(6)]  # not evidence about the candidate
+    # three passing candidate runs per task: with two, the old rule also rejects and the test cannot tell them
+    # apart; with three, the old rule would accept (3 of 5 lacking runs pass) and this rule rejects
+    rows += [_run(f"t{i}", "v1", 1.0, list(cand)) for i in range(6)]
+    rows += [_run(f"t{i}", "fail-arm", 0.0, ["inspect"]) for i in range(6)]  # other arms do count as evidence
     res = gate(rows, "v0", "v1", n_resamples=2000)
     assert not res["accept"]
     assert not res["checks"]["required_steps"]["ok"]
+
+
+@pytest.mark.parametrize("text, labels", [
+    ("cat f | sort | uniq -c", []),  # a read through filters is no step
+    ("pytest -q | grep FAILED", ["test"]),  # a filter after a labelled stage adds nothing
+    ("pytest -q 2>&1 | tee /tmp/out.log", ["test"]),  # a tee after a labelled stage adds nothing, as a redirect
+    ("head x | tee y", ["author"]),  # nothing labelled before the tee: it writes
+    ("x=$(cat log | pytest)", ["test"]),  # a pipe inside a substitution is not split
+    ("`cat log | pytest`", ["test"]),
+    ("grep foo\\|bar file", ["inspect"]),  # an escaped bar is not a pipe
+    ("sed -n '/x/w out.txt' in", ["author"]),  # sed's w after an address writes
+    ("sed -n 's/a/b/w out.txt' in", ["author"]),  # and in an s flag
+    ("sed -n '/=>/p' src.js", []),  # a quoted > is not a redirect
+    ("less -i file", []),  # -i is not in-place for less
+    ("nl -ba -i 2 file", []),  # nor for nl
+    ("head -n 5 'my w file'", []),  # a quoted w is not a write
+    ("cat x > out", ["author"]),
+])
+def test_pipeline_and_read_write_labels(text, labels):
+    assert command_labels(text) == labels
+
+
+def test_a_reward_too_large_for_a_float_is_refused(tmp_path):
+    from dokimi.commands.trace_graph import load_manifest
+    from dokimi.files import InputError
+
+    ev = tmp_path / "e.jsonl"
+    ev.write_text('{"kind":"command","text":"pytest -q","rc":0}\n', encoding="utf-8")
+    m = tmp_path / "m.json"
+    m.write_text(json.dumps([{"task": "t", "arm": "v0", "reward": 10 ** 400, "events": "e.jsonl"}]), encoding="utf-8")
+    with pytest.raises(InputError, match="reward"):
+        load_manifest(m)
+
+
+@pytest.mark.parametrize("text, labels", [
+    ("grep -rl foo src | xargs sed -i 's/a/b/'", ["inspect", "author"]),  # a writer after a search is still an author step
+    ("find . -name '*.pyc' | xargs rm -f", ["inspect", "author"]),  # the writer after the search is kept
+    ("git diff | patch -p1", ["inspect", "author"]),
+    ("cat f | jq .x | tee out.json", ["author"]),  # tee after a filter, with nothing that did work, writes
+    ("pytest -q | tee log", ["test"]),  # a tee after real work logs it
+    ("sed 's/a/b/w out.txt' in", ["author"]),  # sed without -n, w in an s flag
+    ("sed -n 's/a/b/gw out.txt' in", ["author"]),
+    ("sed -n 's/a/b/pw out.txt' in", ["author"]),
+    ("sed -E -i 's/a/b/' f", ["author"]),
+    ("sed -n 's/x/y/p' 'my -i file'", []),  # a quoted -i in a file name is not in-place
+    ("sed -n '/a w b/p' notes.md", []),  # a w in an address is not a command
+    ("echo \"$(\" | pytest", ["test"]),  # a quoted $( opens no substitution
+    ("grep -rn '$(' src | tee report.txt", ["inspect", "author"]),
+    ("cat x\\\\|pytest", ["test"]),  # an escaped backslash does not escape the pipe
+])
+def test_pipeline_and_sed_write_labels(text, labels):
+    assert command_labels(text) == labels
+
+
+@pytest.mark.parametrize("text, labels", [
+    ("pytest |& tee log", ["test"]),  # ``|&`` leaves ``&`` at the start of the tee stage
+    ("echo a\\|pytest", []),  # an escaped bar is not a pipe: one echo, which is noise
+    ("grep -rl foo . | xargs sed -E -i 's/x/y/'", ["inspect", "author"]),  # sed behind a wrapper
+    ("grep -rl foo . | xargs sed -n 'w out'", ["inspect", "author"]),
+    ("/usr/bin/sed -E -i 's/a/b/' f", ["author"]),
+    ("sed -n '/x/!w out' in", ["author"]),  # ``!`` before w
+    ("sed -n 's/a/b/iw out' in", ["author"]),  # an s flag before w
+    ("sed -E -n '1,20p' f", []),  # a pure read with a short option before -n
+])
+def test_wrapped_sed_and_pipe_edge_labels(text, labels):
+    assert command_labels(text) == labels
+
+
+@pytest.mark.parametrize(("command", "writes"), [
+    ("sed -i 's/a/b/' f", True),
+    ("sed -ie 's/a/b/' f", True),        # in-place inside a cluster that also takes a script
+    ("sed -n -e 's/a/b/w out' f", True),  # a w command in a script given with -e
+    ("sed -ni 's/a/b/' f", True),
+    ("sed --in-place=.bak 's/a/b/' f", True),
+    ("sed -n 's/a/b/p' f", False),
+    ("sed -e 's/a/b/' f", False),
+    ("sed 's/a/b/' f", False),
+    ("sed -f script.sed f", False),      # the script file's text is not read
+])
+def test_sed_writes_reads_option_clusters(command, writes):
+    assert sed_writes(command) is writes
