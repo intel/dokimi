@@ -15,6 +15,7 @@ import shlex
 import shutil
 import sys
 import tempfile
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -281,14 +282,21 @@ def missing_tool(spec: dict[str, Any]) -> str | None:
 
 def create(spec: dict[str, Any], env: Path, python: str, packages: list[str], *,
            runner: process.Runner = process.run, timeout: float = 1200) -> tuple[Path | None, int | None, str, bool]:
-    """Create env and install. Returns (python_path, rc, log, timed_out); rc None = the host can't do this channel."""
+    """Create env and install. Returns (python_path, rc, log, timed_out); rc None = the host can't do this channel.
+
+    ``timeout`` is one deadline for all the commands together, not a limit for each.
+    """
     reason = missing_tool(spec)
     if reason:
         return None, None, reason, False
     cmds = install_cmds(spec, env, python, packages)
     log = ""
+    deadline = time.monotonic() + timeout
     for cmd in cmds:
-        done = runner(cmd, timeout=timeout, env=tool_env())
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return env_python(env, spec["kind"]), 1, log, True
+        done = runner(cmd, timeout=left, env=tool_env())
         log += done.stdout + done.stderr
         if not done.ok:
             return env_python(env, spec["kind"]), done.returncode, log, done.timed_out

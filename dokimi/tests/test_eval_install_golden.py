@@ -236,8 +236,57 @@ def test_env_absent_null_or_empty_is_accepted(tmp_path: Path) -> None:
         assert manifest["profiles"][0]["golden_path"]["success"] == "x"
 
 
+class Clock:
+    """A clock the install step reads; each install command the runner gets takes ``step`` seconds."""
+
+    def __init__(self, step: float = 0) -> None:
+        self.now, self.step = 0.0, step
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def runner(self, *, timed_out_after: float | None = None) -> process.FakeRunner:
+        def handler(call: process.Call) -> process.Completed:
+            if call.argv[1:2] == ("-c",):
+                return process.reply(GPU_OUTPUT)
+            self.now += self.step
+            return process.reply(timed_out=timed_out_after is not None and self.now >= timed_out_after)
+        return process.FakeRunner(handler)
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    fake = Clock()
+    monkeypatch.setattr(install, "time", fake)
+    return fake
+
+
 @pytest.mark.usefixtures("tools")
-def test_timeout_and_install_timeout_reach_the_runner(tmp_path: Path) -> None:
+def test_install_timeout_is_one_deadline_for_the_install_commands(tmp_path: Path, clock: Clock) -> None:
+    """Changelog: ``install_timeout`` limits the install. A second command gets what the first left of it."""
+    text = single("    install: [x]\n    run: print(1)\n    success: y = 6\n    install_timeout: 45")
+    manifest, prof = profile_of(tmp_path, "a", text)
+    clock.step = 30
+    runner = clock.runner(timed_out_after=60)
+    row = run_one(manifest, prof, runner)
+    assert [c.timeout for c in runner.calls] == [45, 15]
+    assert (row["status"], row["reason"]) == ("INCONCLUSIVE", "install timed out after 45 s")
+
+
+@pytest.mark.usefixtures("tools")
+def test_no_install_command_starts_after_the_deadline(tmp_path: Path, clock: Clock) -> None:
+    """Changelog: ``install_timeout`` limits the install. A first command that ends past it leaves no time for the second."""
+    text = single("    install: [x]\n    run: print(1)\n    success: y = 6\n    install_timeout: 45")
+    manifest, prof = profile_of(tmp_path, "a", text)
+    clock.step = 50
+    runner = clock.runner()
+    row = run_one(manifest, prof, runner)
+    assert len(runner.calls) == 1
+    assert (row["status"], row["reason"]) == ("INCONCLUSIVE", "install timed out after 45 s")
+
+
+@pytest.mark.usefixtures("tools")
+def test_timeout_and_install_timeout_reach_the_runner(tmp_path: Path, clock: Clock) -> None:
     """Template: ``timeout: 300``; validator: ``install_timeout`` is a golden path field. Defaults stay 1200 and 600."""
     text = single("    install: [x]\n    run: print(1)\n    success: y = 6\n    timeout: 300\n    install_timeout: 45.5")
     manifest, prof = profile_of(tmp_path, "a", text)
@@ -280,7 +329,7 @@ def test_timeouts_above_zero_and_null_are_accepted(tmp_path: Path, value: str) -
 
 
 @pytest.mark.usefixtures("tools")
-def test_null_timeouts_use_the_defaults(tmp_path: Path) -> None:
+def test_null_timeouts_use_the_defaults(tmp_path: Path, clock: Clock) -> None:
     """Template: ``timeout`` is optional; a null value leaves the default limits (1200 s install, 600 s run)."""
     body = "    install: [x]\n    run: print(1)\n    success: y = 6\n    timeout:\n    install_timeout:"
     manifest, prof = profile_of(tmp_path, "a", single(body))
@@ -393,6 +442,26 @@ def test_the_agent_path_does_not_pass_a_golden_it_cannot_evaluate(
     row = install_agents._golden(manifest, "pypi", tmp_path, Path("python"), runner)
     assert row == {"status": "INCONCLUSIVE", "reason": reason}
     assert not runner.calls
+
+
+def test_the_agent_path_runs_the_first_golden_path_this_command_runs(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Template: ``kind``. A cmake profile listed first does not hide the python one ``plan_profile`` runs."""
+    monkeypatch.setattr(install, "host_os", lambda: "linux")
+    cmake = {"kind": "cmake", "run": "cmake .", "success": "done"}
+    python = {"run": "print('hello 3')", "success": r"hello \d+"}
+    manifest = {"profiles": [{"os": "linux", "channel": "pypi", "golden_path": cmake},
+                             {"os": "linux", "channel": "pypi", "golden_path": python}]}
+    row = install_agents._golden(manifest, "pypi", tmp_path, Path("python"), golden_runner("hello 3\n"))
+    assert row == {"status": "PASS"}
+    manifest["profiles"].reverse()
+    manifest["profiles"][1]["golden_path"] = {**cmake, "kind": "docker"}
+    row = install_agents._golden(manifest, "pypi", tmp_path, Path("python"), golden_runner("hello 3\n"))
+    assert row == {"status": "PASS"}
+    only = {"profiles": [{"os": "linux", "channel": "pypi", "golden_path": {**cmake, "kind": "docker"}},
+                         {"os": "linux", "channel": "pypi", "golden_path": cmake}]}
+    row = install_agents._golden(only, "pypi", tmp_path, Path("python"), golden_runner())
+    assert row == {"status": "INCONCLUSIVE", "reason": "golden_path.kind 'docker' is not run by eval install"}
 
 
 def test_a_pattern_is_validated_by_the_module_that_matches_it(tmp_path: Path) -> None:

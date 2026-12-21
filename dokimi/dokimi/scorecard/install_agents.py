@@ -193,11 +193,13 @@ def _golden(manifest: dict[str, Any], channel: str | None, workspace: Path, pyth
             runner: process.Runner) -> dict[str, Any]:
     os_name = install.host_os()
     profiles = [p for p in manifest.get("profiles") or [] if (p.get("channel") or "pypi") == channel]
-    golden = next((path for preferred_os in (os_name, None) for profile in profiles
-                   if (profile.get("os") or None) == preferred_os and (path := profile.get("golden_path"))
-                   and path.get("run") and path.get("success")), None)
-    if not golden:
+    paths = [path for preferred_os in (os_name, None) for profile in profiles
+             if (profile.get("os") or None) == preferred_os and (path := profile.get("golden_path"))
+             and path.get("run") and path.get("success")]
+    if not paths:
         return {"status": "INCONCLUSIVE", "reason": f"no golden_path for {channel or 'unknown channel'} on {os_name}"}
+    # The first path this command runs; when none is, the first one gives the reason.
+    golden = next((path for path in paths if not unsupported(path)), paths[0])
     if not_run := unsupported(golden):
         return {"status": "INCONCLUSIVE", "reason": not_run}
     if python is None:

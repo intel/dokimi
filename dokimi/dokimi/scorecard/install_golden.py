@@ -52,6 +52,7 @@ def _pattern_errors(golden: dict[str, Any], path: str) -> list[str]:
     """The scanner's validator runs ``re.compile`` on ``success`` and ``expect_warning`` ("bad regex").
 
     Compiled with ``regex``, the module that matches ``success``, so a pattern that passes is one the match accepts.
+    ``regex`` takes patterns ``re`` refuses (``(?<=a+)b``), so this check is looser than the scanner's.
     """
     errors = []
     for field in ("success", "expect_warning"):
