@@ -290,11 +290,15 @@ def test_a_failed_draft_call_reason_is_redacted_too(tmp_path, monkeypatch, capsy
     assert [t for t in json.loads(out.read_text())["targets"] if t["node"] == "n3"][0]["reason"].count("[REDACTED]") == 1
 
 
-@pytest.mark.parametrize("target", ["evals", "map"])
+@pytest.mark.parametrize("target", ["evals", "map", "rejected map"])
 def test_a_draft_output_that_would_overwrite_an_input_is_refused_before_any_model_call(tmp_path, monkeypatch, capsys, target):
     prompts, skill, graph, _ = _mapped(tmp_path, capsys, monkeypatch)
     start = len(prompts)
-    path = skill / "evals" / "evals.json" if target == "evals" else tmp_path / "coverage-map.json"
+    paths = {"evals": skill / "evals" / "evals.json", "map": tmp_path / "coverage-map.json",
+             "rejected map": tmp_path / "coverage-map.json.rejected"}  # a map save unlinks it as stale
+    path = paths[target]
+    if not path.exists():
+        path.write_text("{}")
     before = path.read_bytes()
     result = _draft(capsys, skill, graph, path)
     assert result.returncode == 2 and path.read_bytes() == before and len(prompts) == start

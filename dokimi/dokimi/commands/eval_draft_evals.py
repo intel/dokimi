@@ -43,7 +43,8 @@ def check_draft_output(target: str, inputs: set[Path], map_path: Path, rows=(),
     from dokimi.commands.eval_coverage import _refuse_over
 
     verifier_dirs = {directory for row in rows for directory in row.verifier_dirs}
-    _refuse_over(target, _FLAG, inputs | {map_path.resolve()}, verifier_dirs)
+    rejected_map = map_path.with_name(map_path.name + ".rejected").resolve()  # the map's sidecar: a map save unlinks it
+    _refuse_over(target, _FLAG, inputs | {map_path.resolve(), rejected_map}, verifier_dirs)
     from dokimi.commands._output import check_artifact_output
 
     check_artifact_output(target, label=_FLAG, keep_parents=False)  # the save's own probe, before any paid call
