@@ -242,6 +242,32 @@ def test_a_cap_while_drafting_keeps_the_finished_drafts_and_exits_3(tmp_path, mo
     assert "a rerun drafts every target again and replaces the drafts file" in result.stderr
 
 
+@pytest.mark.parametrize("truncated", [False, True], ids=["usable", "cut"])
+def test_a_self_check_with_no_price_still_keeps_its_paid_draft_before_the_stop(truncated):
+    from dokimi.eval_drafts import run_drafts
+    from dokimi.novelty.client import SpendCapReached
+
+    class Client:
+        def text(self, prompt, *, system=None, accept=None, draw=0):
+            if "\nEVAL\n" in prompt:  # the self-check: paid, with a reply, but no price under --max-usd
+                exc = SpendCapReached("no price is known", reason="no_price")
+                exc.reply, exc.truncated = json.dumps({"nodes": ["n3"]}), truncated
+                raise exc
+            target = re.search(r"TARGET NODE \((n\d+)\)", prompt).group(1)
+            return _draft_reply(prompt, target, None)
+
+    graph = {"artifact_name": "dpnp-io", "nodes": GRAPH_NODES}
+    targets = [GRAPH_NODES[2], GRAPH_NODES[1]]  # n3 (rare_critical), then n2
+    payload = run_drafts(Client(), graph, targets, [], root="skill", model=MODEL)
+    assert payload["stopped"] == "no_price" and payload["not_attempted"] == 1  # n2 never asked
+    if truncated:  # a cut reply is no answer: the target stops unchecked
+        assert payload["evals"] == [] and payload["targets"][0]["outcome"] == "stopped"
+        assert payload["self_check"]["checked"] == 0
+    else:
+        assert [e["target"] for e in payload["evals"]] == ["n3"] and payload["targets"][0]["outcome"] == "kept"
+        assert payload["self_check"]["checked"] == 1
+
+
 def test_a_provider_error_is_redacted_before_the_drafts_file_keeps_it(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("DOKIMI_TEST_API_KEY", SECRET)
     _, skill, graph, out = _mapped(tmp_path, capsys, monkeypatch, {"n2": {"mapped_to": "n2"}})
