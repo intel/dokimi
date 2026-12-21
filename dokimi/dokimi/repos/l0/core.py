@@ -31,7 +31,7 @@ from .gitignore import IGNORES_IT, GitIgnore, Rule, literal_dir, rule_of
 from .held import held_dirs
 from .identifier_claims import call_head, check_identifier, check_suffix_pair
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
-from .own_files import corpus_words, is_own_file, lexical
+from .own_files import CorpusWords, corpus_words, is_own_file, lexical
 from .references import check_references, reference_hint
 from .rule_links import loaded_text, rule_link_targets
 
@@ -123,7 +123,7 @@ class Scan:
         self.by_name: dict[str, list[str]] = {}  # basename -> files and directories
         for x in sorted(self.file_set | (self.dir_set - {"."})):
             self.by_name.setdefault(posixpath.basename(x), []).append(x)
-        self._words: set[str] | None = None
+        self._words: CorpusWords | None = None
         self._cache: dict[str, Any] = {}  # adapter facts
         self._own_slug, self._own_link = own_repo.patterns(self.repo_url)
         self._cd: list[str] | None = None  # directories a shell fence has `cd`-ed to; [] when not in the tree
@@ -151,13 +151,13 @@ class Scan:
         self.text(path)
         return self.unread.get(path)
 
-    def words(self) -> set[str]:
-        """Every word in tracked non-doc text files, for identifier claims."""
+    def corpus(self) -> CorpusWords:
+        """Every word in tracked non-doc text files (``every``, comments included) and where a word only a comment holds is (#1863)."""
         if self._words is None:
             own = frozenset(lexical(p) for p in self.manifest_paths)
             corpus = [f for f in self.files if not is_doc(f) and f not in self.guidance and not is_own_file(f, own)]
             self.preload(corpus)
-            self._words = corpus_words(self._texts.get(f, "") for f in corpus)
+            self._words = corpus_words((f, self._texts.get(f, "")) for f in corpus)
         return self._words
 
     def cached(self, key: str, make: Any) -> Any:
