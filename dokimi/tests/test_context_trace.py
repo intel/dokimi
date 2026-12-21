@@ -153,13 +153,16 @@ def test_compact_single_incomplete_trace_exits_one(monkeypatch, capsys, tmp_path
     assert rows[0]["status"] == status
 
 
-def test_compact_unknown_prompt_still_counts_the_call(monkeypatch, capsys, tmp_path):
-    unknown = tmp_path / "output only.jsonl"
-    unknown.write_text(_jsonl(_assistant("m1", {"output_tokens": 2})), encoding="utf-8")
-    rows, err = _summary_cli(monkeypatch, capsys, str(unknown))
-    assert rows == [{"path": str(unknown), "status": "ok", "main_calls": 1, "peak_prompt_tokens": None,
-                     "total_prompt_tokens": None, "subagent_calls": 0, "compactions": 0}]
-    assert err == ""
+@pytest.mark.parametrize("known_calls", [0, 2])
+def test_compact_unknown_prompt_keeps_counts_without_reporting_a_complete_total(monkeypatch, capsys, tmp_path, known_calls):
+    unknown = tmp_path / "incomplete.jsonl"
+    calls = [_assistant(f"known-{i}", _usage(42, 0, 0)) for i in range(known_calls)]
+    unknown.write_text(_jsonl(*calls, _assistant("unknown", {"output_tokens": 2})), encoding="utf-8")
+    rows, err = _summary_cli(monkeypatch, capsys, str(unknown), exit_code=1)
+    assert rows == [{"path": str(unknown), "status": "partial", "main_calls": known_calls + 1,
+                     "peak_prompt_tokens": None, "total_prompt_tokens": None,
+                     "subagent_calls": 0, "compactions": 0}]
+    assert "main-thread calls have unknown prompt size" in err
 
 
 @pytest.mark.parametrize(("flags", "message", "repair"), [

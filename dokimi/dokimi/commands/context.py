@@ -71,7 +71,10 @@ def _trace_summary_row(name: str) -> dict[str, str | int | None]:
             "total_prompt_tokens": None, "subagent_calls": None, "compactions": None,
         }
     counts = trace.prompt_summary()
-    if trace.errors:
+    unknown_prompt = bool(counts["main_calls"]) and counts["total_prompt_tokens"] is None
+    if unknown_prompt:
+        print(f"warning: {name}: one or more main-thread calls have unknown prompt size", file=sys.stderr)
+    if trace.errors or unknown_prompt:
         status = "partial"
     else:
         status = "ok" if counts["main_calls"] else "no_usage"

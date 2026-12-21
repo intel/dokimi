@@ -72,14 +72,14 @@ that could not be read. For example, a batch with one missing file returns:
 Peak and total use the reported `prompt_tokens` across compactions, including
 fresh input, cache writes and cache reads. Subagents contribute only to
 `subagent_calls`. A reported zero prompt counts as `0`. Both aggregates are
-`null` when no main-thread call reported a prompt size. Calls with an unknown
-prompt still count toward `main_calls` when the parser recognizes them.
+`null` when there are zero main-thread calls or any of them has unknown prompt
+size. Calls with an unknown prompt still count toward `main_calls`.
 
 | Status | Meaning |
 |---|---|
-| `ok` | The parser counted at least one main-thread call and found no errors. |
+| `ok` | The parser found no errors and has a prompt size for every call in a nonempty main thread. |
 | `no_usage` | The parser found no errors and counted zero main-thread calls. Subagent and compaction counts are still available. |
-| `partial` | The parser accepted the file with warnings. The row includes the available counts and aggregates. |
+| `partial` | The parser skipped lines or at least one main-thread call had unknown prompt size. The row retains the counts. |
 | `invalid` | The parser could not open or recognize the file. All five numeric fields are `null`. |
 
 The command exits 0 if every row is `ok` and 1 otherwise, with the complete

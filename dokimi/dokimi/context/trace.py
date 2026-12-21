@@ -82,10 +82,11 @@ class ContextTrace:
         """Main-thread prompt aggregates and the observed call and compaction counts."""
         main = self.main_calls()
         prompts = _prompt_sizes(main)
+        complete = bool(main) and len(prompts) == len(main)
         return {
             "main_calls": len(main),
-            "peak_prompt_tokens": max(prompts, default=None),
-            "total_prompt_tokens": sum(prompts) if prompts else None,
+            "peak_prompt_tokens": max(prompts) if complete else None,
+            "total_prompt_tokens": sum(prompts) if complete else None,
             "subagent_calls": len(self.calls) - len(main),
             "compactions": len(self.compactions),
         }
