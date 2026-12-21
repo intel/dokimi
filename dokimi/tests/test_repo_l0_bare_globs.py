@@ -58,6 +58,12 @@ def test_a_bare_glob_names_a_match_inside_a_submodule_last(tmp_path):
     assert got["mod*.txt"][:2] == ("ok_basename", "bare glob; 2 match(es) in 2 directories, e.g. z/mod_x.txt")
 
 
+def test_a_bare_glob_with_a_trailing_slash_names_a_directory_not_a_nearer_file(tmp_path):
+    got = _work(tmp_path, {"AGENTS.md": "- See `kern_*/` and `lib_*/`.\n", "kern_a": "x\n", "src/kern_b/x.hpp": "x\n", "lib_a": "x\n"})
+    assert got["kern_*/"][:2] == ("ok_basename", "bare glob; 1 match(es) in 1 directory, e.g. src/kern_b")
+    assert got["lib_*/"][0] == "unresolved"
+
+
 DIR_ITEM = "- Sources in `mkl/`\n  - `gone_*.py`\n  - `gone.py`\n"
 GLOB_RULE = "mkl/ exists but nothing in it matches gone_*.py; a bare glob in a list item under one that names mkl/ is read there"
 
