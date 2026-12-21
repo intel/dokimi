@@ -18,7 +18,7 @@ From the repository root, install the Python runtime and build the independent n
 
 ```bash
 python3 -m venv .venv-openclaw
-.venv-openclaw/bin/pip install ./dokimi 'boto3>=1.44.12'
+.venv-openclaw/bin/pip install ./dokimi -r dokimi/integrations/openclaw-memory-review/requirements.txt
 export DOKIMI_PYTHON="$PWD/.venv-openclaw/bin/python"
 cd dokimi/integrations/openclaw-memory-review
 npm pack
