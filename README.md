@@ -13,6 +13,8 @@ Find out whether your agent's skills, documentation and repository instructions 
 
 ![The same eval set runs on agent A as it is and on agent B with one change; the same grader scores both, and the difference with its p-value decides](dokimi/docs/assets/readme/ab-test.png)
 
+**Asked to build a skill for your product?** [Start with an expert interview](dokimi/docs/start/create-skill.md), write realistic evaluation cases and compare answers with and without your first draft.
+
 ## What did the skill teach this model?
 
 Dokimi asks the same question with and without the skill. Compare the answers to see which claims helped, which the model already knew, and which deserve a closer look.
@@ -46,7 +48,7 @@ pip install dokimi
 dokimi repo scan /path/to/your/repository
 ```
 
-Replace the path with the repository you want to inspect. The scan makes no model calls. To gate CI on broken guidance, add `--json --fail-on=fail`; until a release after 0.2.0 ships that flag, install from a source checkout with `pip install -e ./dokimi` at its root.
+Replace the path with the repository you want to inspect. The scan makes no model calls. To gate CI on broken guidance, add `--json --fail-on=fail`. 0.2.0 does not have that flag: use a later release, or install from a source checkout with `pip install -e ./dokimi` at its root.
 
 To check a skill collection:
 

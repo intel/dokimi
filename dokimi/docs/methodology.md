@@ -49,7 +49,7 @@ Use `benchmark run` for registered libraries:
 ```bash
 python cli.py benchmark run \
   --library onetbb \
-  --model gpt-6.1-sol \
+  --model openai/gpt-6.1-sol \
   --judge anthropic/claude-sonnet-5-5 \
   --reps 3
 ```
@@ -78,11 +78,11 @@ Outputs are written under `results/<library>/` or the requested `--out-dir`:
 The benchmark separates model responsibilities because self-judging can inflate scores.
 
 - **Generator model**: creates personas and questions. Default `openai/gpt-6.1-sol` on every command.
-- **Answer model**: answers every question in both conditions (`--model`). Default `openai/gpt-6.1-sol` on every command that has one; `tasks run`, `explore run`, `repo run`, `repo reach`, `repo skill-reach`, `skill routing`, `skill sensitivity`, `skill propose`, `catalog routing`, `catalog trigger-probe`, `eval triggers generate`, `delivery scan`, `scan choice` and `tools preference` have no default `--model`.
-- **Judge model**: scores answers. It should differ from the answer model/provider for stronger evaluator independence. Default `anthropic/claude-sonnet-5-5` on every command.
+- **Answer model**: answers every question in both conditions (`--model`). Default `anthropic/claude-haiku-5-5` on every command that has one; `tasks run`, `explore run`, `repo run`, `repo reach`, `repo skill-reach`, `skill routing`, `skill sensitivity`, `skill propose`, `catalog routing`, `catalog trigger-probe`, `eval triggers generate`, `delivery scan`, `scan choice` and `tools preference` have no default `--model`.
+- **Judge model**: scores answers. It should differ from the answer model/provider for stronger evaluator independence. Default `openai/gpt-6.2-sol` on every command.
 - **Panel judges**: optional role-diverse judges for stricter review.
 
-The defaults live in `dokimi/defaults.py` and changed on 2026-10-13; scores from earlier default-flag runs are not comparable with later ones — re-baseline ([Default models](benchmarking-and-comparison.md#default-models)).
+The defaults live in `dokimi/defaults.py` and changed on 2026-12-16 and 2026-10-13; scores from earlier default-flag runs are not comparable with later ones — re-baseline ([Default models](benchmarking-and-comparison.md#default-models)).
 
 `benchmark`, `eval score pointwise`, `eval score panel` and `evaluate` warn when the normalized answer model and judge model match, and so do `arms run --judge` and `subjects run --judge`. Commands that read a saved answers or questions file warn when the judge is the model the file records. Evaluation artifacts also store model/provider metadata and `question_set_hash` so later comparisons can prove they used the same question set.
 

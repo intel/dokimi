@@ -5,19 +5,27 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import stat
 from collections import defaultdict
 from pathlib import Path, PureWindowsPath
 from typing import Literal, TypedDict
 
+from dokimi.digest import digest_text
 from dokimi.digest_entries import listed_entries
 from dokimi.files import InputError, read_json_input
+
+INDEX_NAME = "MEMORY.md"
+_REPO_MARKERS = (".git", "pyproject.toml", "setup.py", "CMakeLists.txt", "package.json", "Cargo.toml", "go.mod",
+                 "MODULE.bazel", "WORKSPACE", "Makefile")
 
 
 class Event(TypedDict, total=False):
     note: str
     scope: list[str] | None
+    scope_reason: str
 
 
 class PathChanges(TypedDict):
@@ -44,7 +52,16 @@ class Brief(TypedDict):
     payload_bytes: int
 
 
-def _entry_stat(path: Path) -> os.stat_result:
+def repository_without_index(root: Path) -> str | None:
+    """Explain why a directory with a repository marker is invalid when its index is absent."""
+    marker = next((name for name in _REPO_MARKERS if (root / name).exists()), None)
+    if marker is None:
+        return None
+    return (f"{root}: has {marker} and no {INDEX_NAME}, so it looks like a repository, "
+            "not a memory directory; pass the directory that holds the memory files")
+
+
+def entry_stat(path: Path) -> os.stat_result:
     info = path.lstat()
     if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         raise InputError(f"{path}: symbolic links and reparse points are not allowed in a snapshot")
@@ -52,34 +69,48 @@ def _entry_stat(path: Path) -> os.stat_result:
 
 
 def _reject_link(path: Path) -> bool:
-    _entry_stat(path)
+    entry_stat(path)
     return False
 
 
-def read_snapshot(directory: str) -> dict[str, bytes]:
-    """Read regular Markdown files recursively, preserving their original bytes."""
+def snapshot_entries(directory: str) -> dict[str, os.stat_result]:
+    """Inventory the regular Markdown files in a snapshot without opening them."""
     if not directory:
         raise InputError('snapshot "": no directory given')
     root = Path(directory)
     try:
-        if not stat.S_ISDIR(_entry_stat(root).st_mode):
+        if not stat.S_ISDIR(entry_stat(root).st_mode):
             raise InputError(f"{root}: not a directory")
         return {
-            path.relative_to(root).as_posix(): data
+            path.relative_to(root).as_posix(): info
             for path in sorted(listed_entries(root, drop=_reject_link))
-            if path.suffix.lower() == ".md" and (data := _read_note(path)) is not None
+            if path.name.lower().endswith(".md") and (info := _note_stat(path)) is not None
         }
     except OSError as exc:
         raise InputError(f"cannot read snapshot {root}: {exc}") from exc
 
 
-def _read_note(path: Path) -> bytes | None:
-    mode = _entry_stat(path).st_mode
-    if stat.S_ISDIR(mode):
+def _note_stat(path: Path) -> os.stat_result | None:
+    info = entry_stat(path)
+    if stat.S_ISDIR(info.st_mode):
         return None
-    if not stat.S_ISREG(mode):
+    if not stat.S_ISREG(info.st_mode):
         raise InputError(f"{path}: expected a regular Markdown file")
-    return path.read_bytes()
+    return info
+
+
+def read_snapshot(directory: str) -> dict[str, bytes]:
+    """Read regular Markdown files recursively, preserving their original bytes."""
+    root = Path(directory)
+    try:
+        return {name: (root / name).read_bytes() for name in snapshot_entries(directory)}
+    except OSError as exc:
+        raise InputError(f"cannot read snapshot {root}: {exc}") from exc
+
+
+def snapshot_digest(snapshot: dict[str, bytes]) -> str:
+    by_path = {path: hashlib.sha256(content).hexdigest() for path, content in snapshot.items()}
+    return digest_text(json.dumps(by_path, sort_keys=True))
 
 
 def _paths(value: object, source: str, snapshot: dict[str, bytes]) -> list[str]:
@@ -107,10 +138,28 @@ def read_event(path: str, after: dict[str, bytes]) -> Event:
         except UnicodeEncodeError as exc:
             raise InputError(f"--event {path} note: expected UTF-8 text") from exc
         event["note"] = note
-    if "scope" in value:
+    version = value.get("schema_version")
+    if isinstance(version, str) and version.startswith("memory_event."):
+        _verify_generated_event(path, value, after, event)
+    if "scope" in value and "scope" not in event:
         scope = value["scope"]
         event["scope"] = None if scope is None else _paths(scope, f"--event {path} scope", after)
     return event
+
+
+def _verify_generated_event(path: str, value: dict, after: dict[str, bytes], event: Event) -> None:
+    from dokimi.artifacts import ArtifactValidationError, validate_artifact
+
+    try:
+        validate_artifact("memory_event", value)
+    except ArtifactValidationError as exc:
+        raise InputError(f"--event {path}: {exc}") from None
+    if value["target_digest"] != snapshot_digest(after):
+        event["scope"] = None
+        event["scope_reason"] = "generated event targets a different snapshot"
+    elif value["scope"] is None:
+        event["scope"] = None
+        event["scope_reason"] = "generated event scope is unknown: " + ", ".join(value["fallback_reasons"])
 
 
 def read_protection(path: str, before: dict[str, bytes]) -> list[str]:
@@ -155,7 +204,7 @@ def _brief_reason(event: Event | None, after: dict[str, bytes]) -> tuple[Literal
         return "full", "no event supplied"
     scope = event.get("scope")
     if scope is None:
-        return "full", "event scope is unknown"
+        return "full", event.get("scope_reason", "event scope is unknown")
     if missing := sorted(set(scope) - after.keys()):
         return "full", f"event scope paths missing from AFTER: {missing!r}"
     return "scoped", "event scope is available" if scope else "event scope is empty"
@@ -177,10 +226,13 @@ def build_brief(directory: str, after: dict[str, bytes], changes: PathChanges, e
         except UnicodeDecodeError as exc:
             raise InputError(f"{Path(directory) / path}: not UTF-8 text") from exc
     evidence = event.get("note", "") if event else ""
+    published_event = None if event is None else event.copy()
+    if published_event is not None:
+        published_event.pop("scope_reason", None)
     return {
         "mode": mode,
         "reason": reason,
-        "event": event,
+        "event": published_event,
         "changed_paths": changed,
         "missing_paths_for_review": changes["removed"],
         "moved": changes["moved"],

@@ -27,20 +27,31 @@ would set the skill's own relevance.
 results under `data` and the saved file under `artifacts.out`. Exit 0 is `complete`, exit 1
 reports `partial` or `failed`, and an exit-3 budget stop is `budget_stopped`.
 
+The saved file is a `skill_sensitivity.v1` artifact (`dokimi/schemas/skill_sensitivity.v1.json`):
+it opens with `schema_version` and the run envelope (`run_id`, `dokimi_version`, `dokimi_commit`),
+so `runs list` finds it. Its `status` is `ok` for a measurement; `partial` and `failed` are not
+finished ones, and `dokimi.artifacts.load_artifact` refuses them. When `--out` already holds a
+finished result, a `partial` or `failed` one goes to `<out stem>.partial.json` beside it instead.
+A file saved before the schema has neither key.
+
 | Field | Meaning |
 |---|---|
 | `baseline.selection_rate` | The model picks the gold card in this share of calls, with the full description |
 | `sentences[i].baseline_rate`, `ablated_rate` | Mean per-query selection rates over queries with a reply in both arms |
 | `sentences[i].delta` | Mean paired change in selection rate. A negative value means removing sentence `i` lowers selection |
-| `sentences[i].ci_low`, `ci_high` | 95% paired percentile bootstrap over the queries (2,000 resamples, `--seed` default 0) |
-| `sentences[i].significant` | The interval excludes 0 |
+| `sentences[i].ci_low`, `ci_high` | 95% Student-t interval of the per-query deltas, clipped to [-1, 1]. Without SciPy, a paired percentile bootstrap over the queries (2,000 resamples, `--seed` default 0). The result's `ci.method` names the one the run used |
+| `sentences[i].significant` | The interval excludes 0, read before `ci_low` and `ci_high` are rounded to four places (an end saved as `0.0` can still be above 0), and the query floor below holds |
 | `queries_worse`, `queries_better` | Queries whose own hit rate fell or rose: one query moving, or many |
 | `largest` | Up to three sentences with the largest non-zero `|delta|` |
 
-Each shared query carries equal weight even when some repeats fail. The bootstrap resamples
-those queries with both arms kept together. With 20 shared queries, changing one query from
+Each shared query carries equal weight even when some repeats fail. The interval is taken over
+those queries' deltas, each the ablated minus the baseline rate of one query, so both arms stay
+paired. When every query moves by the same amount, the interval has zero width at that amount
+(eight queries that all go from always to never picking the skill give `[-1.0, -1.0]`), which
+is no 95% range of the delta. With 20 shared queries, changing one query from
 always picking the skill to never picking it moves `delta` by −0.05. A `delta` on fewer than
-five shared queries is never marked significant. The competitors, the card order (seeded, one
+five shared queries is never marked significant, and neither is a zero-width interval from deltas that are all equal on fewer
+than six (a spread that rounding to four places hides still counts as spread; five queries that all move alike give an exact sign-test p of 2/2^5 = 0.0625). The competitors, the card order (seeded, one
 permutation per query) and the queries are identical across arms, so only the gold card's text
 differs.
 

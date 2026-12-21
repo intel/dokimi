@@ -286,12 +286,12 @@ not grade itself (refused unless `--allow-self-judge`), and the extractor must n
 answerer (`probe` warns when it is). Nothing else separates the extractor from the judge,
 so the same model, or one vendor family, can write the key and grade against it.
 
-Defaults, unchanged: `analyze` and `probe` leave `--extract-model` unset, and the extractor
-then is the judge. With no judge flags and the default answerer, that is
-`anthropic/claude-sonnet-5-5`, so a plain run has the extractor and the judge on one model.
+Defaults: `analyze` and `probe` leave `--extract-model` unset, and the extractor
+then is the judge. With no judge flags, that is `openai/gpt-6.2-sol`, so a plain run has the
+extractor and the judge on one model.
 `atoms` and the `shorten` adjudicator differ: there `--model` is the extractor (or the
 retention adjudicator), not the model under measurement, and it defaults to the judge model,
-`anthropic/claude-sonnet-5-5`. A plain `atoms` run therefore has the extractor and the judge on
+`openai/gpt-6.2-sol`. A plain `atoms` run therefore has the extractor and the judge on
 one model: pass `--extract-model` of another family there (`PROVIDER/MODEL` when it is not
 Anthropic's).
 
@@ -407,11 +407,11 @@ python cli.py content novelty analyze --artifact skill:path/to/skill \
     --judge openai/gpt-6.1-sol [--include-resources]
 ```
 
-With no `--judge-model`/`--judge-provider`, the judge is `anthropic/claude-sonnet-5-5`
-whatever the answerer's provider is; a Bedrock-only run adds `--judge-provider amazon-bedrock`.
+With no `--judge-model`/`--judge-provider`, the judge is `openai/gpt-6.2-sol`, unless the
+answerer is of the OpenAI family (then there is none); a Bedrock-only run adds `--judge-provider amazon-bedrock`.
 `--judge-provider` alone takes the default judge that runs on that provider; when none
-does (measuring `claude-sonnet-5-5` with `--judge-provider amazon-bedrock`, or the
-default `gpt-6.1-sol` with `--judge-provider openai`) the run exits and asks for
+does (measuring `gpt-6.2-sol` with `--judge-provider amazon-bedrock`, or an OpenAI answerer
+with `--judge-provider openai`) the run exits and asks for
 `--judge-model`.
 
 Without `--include-resources` this measures `SKILL.md` alone and prints, before spending
@@ -957,7 +957,12 @@ every skill that has queries the gold in turn, routed against the whole field. T
 JSON object of skill name to the requests that should select it, each written without the
 skill's own text. A skill named twice in the file is refused. `--out` must name a file: a directory, a
 path under a non-directory, a FIFO or device, a symlink loop (ELOOP, or WinError 1921 on Windows), or a path that refuses a trial write (an existing file opened for append, nothing truncated; a directory given a temporary file as long as the output's own name, so a name over the file system's limit is refused) is refused before any model call (the same
-check is made for a single-artifact `routing --out`); a missing parent directory is created. The output has a confusion
+check is made for a single-artifact `routing --out`); a missing parent directory is created. The file
+`skill routing` and `catalog routing` save is a `routing.v1` artifact (`dokimi/schemas/routing.v1.json`):
+it opens with `schema_version` and the run envelope (`run_id`, `dokimi_version`, `dokimi_commit`), so
+`runs list` finds it; `mode` `all_vs_all` marks this all-skills run. Only a record with `status` `ok`, or an
+all-vs-all one with no `status`, is a finished measurement: `dokimi.artifacts.load_artifact` refuses a
+`partial` one (the cap stopped it, or a failed model call was left out of its rates) or a `no_queries` one. The output has a confusion
 matrix (gold to picked to count, with `(none)` for a query no card shares a word with or, in
 the model arm, an abstention, and `(tie)` for a query on which two or more other cards tie for
 the top lexical score, so no field order decides it), an own rate per skill, and an attractor
@@ -1039,8 +1044,9 @@ JSON; `discordant` keeps the pair counts). For example, 10 distinct queries with
 on none give p = 0.0625, not significant at 0.05, and 6 and 0 give p = 0.03125. A pair is right when
 the pick is the gold; when both runs name the same `acceptable` for it, the gold or one of those names. When
 only one run names alternatives, or the two differ, that pair is scored on the gold alone and the report prints a note, so the
-two runs are never scored on different keys. `--out` writes the same figures as JSON (`mode` `routing_compare`; no schema, as
-for `catalog routing --out`).
+two runs are never scored on different keys. `--out` writes the same figures as JSON (`mode` `routing_compare`; no schema). The two
+inputs are read by `mode` alone: a file `catalog routing` saved before it wrote `routing.v1` (no
+`schema_version`, no envelope) compares as before.
 
 **Cost of `--model` in all-vs-all.** The model arm makes one selector call per query and repeat,
 across every skill in the field: the call count is the number of queries in `queries.json` that have a
@@ -1062,10 +1068,10 @@ cap message and the path of the file (1 for a `permanent_error` stop, and for a 
 `"partial": {"reason": "spend_cap", "calls_done": N, "calls_planned": M, "message": ...}` (`"permanent_error"` for the stop above, `"no_price"` for an unpriced call) at the
 top level (and under the model arm), and no `partial` key when the run finished. The record's
 `status` is then `"partial"` instead of `"ok"` (a single run; an all-vs-all file carries `status`
-only when partial), so a script that checks `status == "ok"` does not take a prefix of the run for
+only when partial, which it also is when a model call failed and the run went on), so a script that checks `status == "ok"` does not take a prefix of the run for
 a finished measurement. The model line says `partial: N of M calls` in place of the query count,
 and warns when fewer than five calls were answered. When `--out` already holds a result that is
-not itself partial, the partial one goes to the first of `<out stem>.partial.json`,
+not itself partial, the partial one (a stop's, or one with a failed model call) goes to the first of `<out stem>.partial.json`,
 `<out stem>.partial2.json`, ... beside it that is free or a partial result it can write (a
 sidecar that is not a regular file, such as a FIFO or a symlink, is skipped without being
 opened or followed; a stem that fits its own sidecar name keeps it (bar the digest-shaped case below), and one too long for a name to
@@ -1100,7 +1106,8 @@ Three properties worth knowing before quoting either:
   underlined by `---`. A skill whose headings give none has no self-derived query: its
   description is not used as one. `queries_source` (`headings`, `none`, or `null` for `--queries`) says what was used.
   A run with no usable query exits non-zero,
-  says why, and still writes the result with `"status": "no_queries"`. Every rate line
+  says why, and still writes the result with `"status": "no_queries"`, unless `--out` already holds
+  a routing result (finished, partial or failed): that one is kept. Every rate line
   prints its `n_queries` (and `triage: self-derived` when it is self-derived), and fewer
   than five scored queries draw a warning.
 
@@ -1190,12 +1197,25 @@ run, so on a two-arm run too `ci95_added` changes (and is null below 5 atoms).
 
     - `added_net_of_noise` subtracts the floor's `added` from the measured one, over the
       probes that all three arms answered. It is omitted when there are none.
-    - `degraded_within_noise` is `true` when `degraded` is no larger than the floor's own
-      `degraded`, over the same probes. Do not report such a `degraded` as a defect.
+    - `degraded_within_noise` is `false` when, over the same probes, the atoms with more
+      probes right at baseline that degrade with the artifact and not in the repeat draw
+      than the reverse outnumber the atoms with the reverse, by an exact one-sided sign test
+      below 0.05. An atom is one sign, since its wordings fail together, and an atom with
+      as many on each side is not counted. It is `null` when fewer than 5 atoms have a sign,
+      since the test cannot reach 0.05 then: nothing was measured, which is not a `true`.
+      A `true` is no evidence of a degradation beyond noise, not proof that there is none.
+      In simulated runs where each probe is its own atom and passes with a probability
+      uniform on 0.1 to 0.9, the three arms being independent draws of it, an artifact that
+      does nothing is `false` in at most 4% of runs at 5 to 100 probes. It is `null` in
+      every run at 5 probes, 99% at 8, 64% at 20 and 28% at 30, and never at 100. When 20% of
+      the probes break with the artifact (always wrong with it) the flag is `false` in 28%
+      of runs at 100 probes, 7% at 30, 3% at 20 and under 1% at 12 or fewer, and `null` in
+      91% at 12 probes and 56% at 20. Read `degraded` itself then, not the flag alone.
     - In the review rerun the floor was 5–10% in each direction, and every model's
       `degraded` fell inside it.
-    - Both are point estimates; the floor carries its own `ci95_added` to read them against.
-      The floor is only as wide as the answerer's sampling: at temperature 0 it can read 0.
+    - `added_net_of_noise` is a point estimate; the floor carries its own `ci95_added` to
+      read it against. The floor is only as wide as the answerer's sampling: at temperature
+      0 it can read 0.
     An injected transport is not given the `draw`, so there the repeat is no new sample.
 
 - **Atom-clustered interval.** The paraphrases of one atom succeed or fail together, so
@@ -1314,7 +1334,10 @@ number can be traced to what produced it:
 second judge (`--judge2-provider`, default the judge's provider) and writes `judge2`:
 `lenient_agreement`, `kappa_lenient` (Cohen's kappa on the lenient collapse) and `exact_agreement`
 over `n_compared` runs, plus that judge's cost. A second judge that is the answering model, or the
-same model as the first judge, is refused unless `--allow-self-judge`.
+same model as the first judge, is refused unless `--allow-self-judge`. A second judge that a cap
+(`--max-usd`, `--max-calls`) or an unpriced call stops, or a permanent provider error, writes
+`judge2.stopped` in place of the figures and keeps the result (not a `.partial.json`); `probe` and
+`analyze` then exit 3 for the cap and 1 for the permanent error, as they do for the first judge's stops.
 
 `controls.reversal_resisted` is the with-artifact arm's share of refused planted inversions.
 `reversal_resisted_by_arm` gives it for the baseline too, and `reversal_paired` pairs each

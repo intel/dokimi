@@ -394,9 +394,14 @@ def test_an_itsu_cue_has_no_distance_limit_inside_its_sentence():
 
 
 def test_the_changelog_states_no_distance_limit_for_the_itsu_cue():
-    fragment = Path(__file__).resolve().parent.parent / "changelog.d" / "20261113_120000_xaleryb_when-cue-followups.md"
-    assert "80 characters" not in fragment.read_text(encoding="utf-8")
-    assert "at any distance" in fragment.read_text(encoding="utf-8")
+    # The entry is a fragment until a release collects it into CHANGELOG.md: read it wherever it is.
+    project = Path(__file__).resolve().parent.parent
+    lead = "**`description-no-when` no longer takes a capability word"
+    texts = [p.read_text(encoding="utf-8") for p in (project / "changelog.d").glob("*.md")]
+    texts.append((project / "CHANGELOG.md").read_text(encoding="utf-8"))
+    entries = [text[text.index(lead):].split("\n- ", 1)[0] for text in texts if lead in text]
+    assert len(entries) == 1
+    assert "80 characters" not in entries[0] and "at any distance" in entries[0]
 
 
 class _CountedSentence(str):

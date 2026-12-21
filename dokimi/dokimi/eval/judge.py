@@ -239,6 +239,8 @@ class Judge:
     judge_placeholder: bool = False
     #: Same for the stamp: the eval artifact carries the method version of the answers it judged.
     answers_method_version: int = ANSWERER_METHOD_VERSION
+    #: The ``retrieval`` object of the answers judged (what their run asked the doc source for), carried to the eval.
+    retrieval: Optional[Dict[str, Any]] = None
 
     def __init__(
         self,
@@ -251,6 +253,7 @@ class Judge:
         prompt_template: Optional[str] = None,
         judge_placeholder: bool = False,
         answers_method_version: int = ANSWERER_METHOD_VERSION,
+        retrieval: Optional[Dict[str, Any]] = None,
     ):
         """
         Args:
@@ -270,6 +273,8 @@ class Judge:
             answers_method_version: The method version of the answers being judged,
                 stamped into the eval artifact. Answers read from an artifact with no
                 stamp are version 1; answers generated in this process are the current version.
+            retrieval: The ``retrieval`` object of the answers file being judged, copied into the eval
+                artifact; left unset, the eval has none.
         """
         if not LANGCHAIN_AVAILABLE:
             raise ImportError(
@@ -286,6 +291,7 @@ class Judge:
         self.prompt_template = prompt_template
         self.judge_placeholder = judge_placeholder
         self.answers_method_version = answers_method_version
+        self.retrieval = dict(retrieval) if retrieval else None
         # The judge calls' tokens and dollars (judge_metrics) and the model names a CLI judge's aliases resolved to.
         self.usage = GraderUsage()
 
@@ -620,6 +626,7 @@ class Judge:
         output: Dict[str, Any] = {
             "evaluated_at": self._get_timestamp(),
             "method_version": self.answers_method_version,
+            **({"retrieval": dict(self.retrieval)} if self.retrieval else {}),
             "judge_placeholder": self.judge_placeholder,
             "judge_model": self.model,
             "judge_provider": self.provider,

@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from dokimi.artifacts import save_artifact
+from dokimi.commands._output import check_artifact_output
 from dokimi.files import InputError
 
 
@@ -17,6 +18,15 @@ def cmd_novelty_retest(args: argparse.Namespace) -> None:
     from dokimi.novelty.retest import (SMALL_SAMPLE_N, load_runs, pair_runs, pearson_text,
                                        render_markdown, retest_summary)
 
+    out = Path(args.out_dir) if args.out_dir else None
+    if out is not None:  # exit 2 before any work (docs/quickstart.md, "Exit codes")
+        if out.exists() and not out.is_dir():
+            raise InputError(f"--out-dir {out} is a file, not a directory")
+        for name in ("retest.json", "retest.md"):
+            if (out / name).is_dir():
+                raise InputError(f"{out / name} is a directory; remove it or pick another --out-dir")
+        check_artifact_output(str(out / "retest.json"), keep_parents=False)
+        check_artifact_output(str(out / "retest.md"), replace_read_only=False, keep_parents=False)  # written in place
     paired = pair_runs(load_runs(Path(args.baseline)), load_runs(Path(args.retest)), args.scoring)
     for warning in paired["warnings"]:
         print(f"WARNING: {warning}", file=sys.stderr)
@@ -35,13 +45,7 @@ def cmd_novelty_retest(args: argparse.Namespace) -> None:
               f"{summary['n_below_floor']} of {summary['n_comparisons']} comparisons below the floor.")
         if summary["small_sample"]:
             print(f"Caveat: fewer than {SMALL_SAMPLE_N} items; read the floor as an order of magnitude.")
-    if args.out_dir:
-        out = Path(args.out_dir)
-        if out.exists() and not out.is_dir():
-            raise InputError(f"--out-dir {out} is a file, not a directory")
-        for name in ("retest.json", "retest.md"):
-            if (out / name).is_dir():
-                raise InputError(f"{out / name} is a directory; remove it or pick another --out-dir")
+    if out is not None:
         save_artifact("novelty_retest", summary, out / "retest.json")
         (out / "retest.md").write_text(render_markdown(summary, warnings=paired["warnings"]),
                                        encoding="utf-8", errors="replace")

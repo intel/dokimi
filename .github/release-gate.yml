@@ -1,0 +1,97 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+# What the release gate (gate.yml) runs on a release commit; check_release_gate.py holds the workflows
+# to this list on each PR and fails a gate run unless every job below passed (dokimi/docs/releasing.md).
+
+# Every file in .github/workflows/: `gate` (gate.yml calls it with `release: true`) or the reason it is not.
+workflows:
+  ci.yml: gate
+  intel-ci.yml: gate
+  conda-forge.yml: gate
+  docs.yml: gate
+  codeql.yml: gate
+  pip-audit.yml: gate
+  fuzz.yml: gate
+  agent-quality.yml: gate
+  cli-interface.yml: gate
+  dependency-review.yml: gate
+  repo-eval-self.yml: gate
+  gate.yml: the gate itself
+  release.yml: runs the gate, then builds, signs and publishes
+  release-pr.yml: opens and refreshes the release PR; tests nothing
+  repo-eval.yml: reusable only; the gate runs it through repo-eval-self.yml, and holds each of its jobs
+  repo-eval-gate-smoke.yml: a PR check of allow-unsupported, a looser mode the release (allow-unsupported off) does not use
+  cli-interface-comment.yml: posts the PR comments of ci.yml and cli-interface.yml; tests nothing
+  mutation.yml: a pilot that reports surviving mutants and does not pass or fail code
+  reach-matrix.yml: calls external agent CLIs with their own keys and quotas; reports availability, not dokimi's code
+  stack-health.yml: a report on open PR stacks
+  scorecard.yml: scans repository settings, not the released commit
+  conda-lock.yml: refreshes the Intel CI conda locks
+  conda-lock-renovate.yml: re-solves locks on Renovate branches
+  renovate-validation.yml: validates the Renovate configuration
+
+# Jobs of gate workflows that do not run in release mode, and why.
+skipped_in_release:
+  ci.yml:
+    mutation-diff: mutates the lines a PR changes; a release has no PR diff
+  docs.yml:
+    deploy: publishes the site from main, not from a release run
+  intel-ci.yml:
+    report: opens an issue for a failed scheduled run; a failed gate opens the release-blocker issue instead
+  pip-audit.yml:
+    report: opens an issue for a failed scheduled run; a failed gate opens the release-blocker issue instead
+  repo-eval.yml:
+    tasks-gate: guards allow-unsupported, where a host miss passes; the release runs without it, where a miss fails
+
+# A matrix computed at run time, which `required` cannot list: the job's name, and a glob (from the repository
+# root) whose files' directory names are its legs, as the workflow selects them in a release.
+computed_legs:
+  repo tasks check: .agent-eval/tasks/*/task.json
+
+# Job names (the last part of the name GitHub gives a job) that must pass in every gate run:
+# one per matrix leg, so a leg that a pull_request exclusion drops is a failure, not a silent pass.
+required:
+  - Tests (py3.11)
+  - Tests (py3.12)
+  - Tests (py3.13)
+  - Tests (py3.14)
+  - Tests (latest deps, py3.13)
+  - Tests (seed) (1)
+  - Tests (seed) (2)
+  - Tests (seed) (3)
+  - Tests (seed) (4)
+  - Extra installs (ragas, ragas)
+  - Extra installs (ocr, docling)
+  - Extra installs (mcp, mcp)
+  - Extra installs (embeddings, sentence_transformers)
+  - Extra installs (typed-scorer, laya)
+  - Package install smoke test (py3.11)
+  - Package install smoke test (py3.13)
+  - Windows smoke test (py3.13)
+  - Linux Python 3.11
+  - Linux Python 3.12
+  - Linux Python 3.13
+  - Linux Python 3.14
+  - Test Linux Python 3.11
+  - Test Linux Python 3.12
+  - Test Linux Python 3.13
+  - Test Linux Python 3.14
+  - Linux Wheels Python 3.11
+  - Linux Wheels Python 3.12
+  - Linux Wheels Python 3.13
+  - Linux Wheels Python 3.14
+  - Test Linux Wheels Python 3.11
+  - Test Linux Wheels Python 3.12
+  - Test Linux Wheels Python 3.13
+  - Test Linux Wheels Python 3.14
+  - conda-forge dependency solve (py3.11)
+  - conda-forge dependency solve (py3.14)
+  - Build docs (strict)
+  - CodeQL (python)
+  - CodeQL (actions)
+  - pip-audit (locks)
+  - atheris (parsers)
+  - Dependency review
+  - CLI interface diff
+  - mypy

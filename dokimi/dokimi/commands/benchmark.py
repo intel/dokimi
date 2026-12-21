@@ -9,7 +9,6 @@ import argparse
 import contextlib
 import os
 import sys
-import tempfile
 from pathlib import Path
 from typing import Any, Callable, Iterator, List, cast
 
@@ -323,8 +322,9 @@ def _check_questions_from(questions_from: str, key: str) -> tuple[Path, list, st
     return qf, records, None
 
 
-def _check_golden_set(questions_root: str, key: str, refuse: Callable[[str], None]) -> None:
-    """Preflight the golden set under a questions root; each problem is an input refusal."""
+def _check_golden_set(questions_root: str, key: str, refuse: Callable[[str], None], out_dir: str) -> None:
+    """Preflight the golden set under a questions root, and the set cached in ``out_dir`` against it; each
+    problem is an input refusal."""
     from dokimi.orchestrator.pipeline import load_questions_payload
 
     root = Path(questions_root)
@@ -344,8 +344,32 @@ def _check_golden_set(questions_root: str, key: str, refuse: Callable[[str], Non
         bad = next((i for i, q in enumerate(cast(List[Any], golden_questions)) if not isinstance(q, dict)), None)
         if bad is not None:
             refuse(f"golden set item {bad} is not a dict: {golden}")
+            return
     except Exception as exc:  # noqa: BLE001 - any load failure refuses the run, with its message
         refuse(f"golden set invalid: {golden} ({exc})")
+        return
+    from dokimi.commands.pipeline_run import check_cached_set
+
+    check_cached_set(out_dir, key, golden, golden_questions, refuse)
+
+
+def _refuse_unusable_paths(plan: dict, refuse: Callable[[str], None]) -> bool:
+    """Refuse an output dir that cannot be made and written, before anything makes a directory; True when it is, or
+    when the questions root is not a directory or holds no golden set (_check_golden_set names that refusal). The probe
+    makes nothing that stays (#1309: an existing directory passes mkdir, so a file made in it shows it takes files)."""
+    from dokimi.commands._output import probe_output_dir
+
+    refused = False
+    try:
+        probe_output_dir(plan["output_dir"])
+    except OSError as exc:
+        refuse(f"output dir not writable: {plan['output_dir']} ({exc})")
+        refused = True
+    root = None if plan["questions_from"] else plan["questions_root"]  # --questions-from takes precedence
+    if root:
+        golden = Path(root) / f"{plan['target'].lower()}_golden.json"
+        refused = refused or not (Path(root).is_dir() and golden.is_file())
+    return refused
 
 
 def _check_doc_source(plan: dict, entry: Any, refuse: Callable[[str], None], errors: list[str],
@@ -393,16 +417,9 @@ def cmd_benchmark_preflight(args: argparse.Namespace) -> None:
         refusals.append(message)
         errors.append(message)
 
-    try:
-        out_dir = Path(plan["output_dir"])
-        out_dir.mkdir(parents=True, exist_ok=True)
-        # #1309: an existing directory passes mkdir; creating a file in it shows it takes files.
-        with tempfile.TemporaryFile(dir=out_dir):
-            pass
-    except OSError as exc:
-        refuse(f"output dir not writable: {plan['output_dir']} ({exc})")
-
-    _check_doc_source(plan, entry, refuse, errors, warnings)
+    # A path that is refused is known before the doc source is built, which makes its cache directory (docs/quickstart.md, "Exit codes").
+    if not _refuse_unusable_paths(plan, refuse):
+        _check_doc_source(plan, entry, refuse, errors, warnings)
 
     if plan["questions_from"]:
         qf, questions, problem = _check_questions_from(plan["questions_from"], entry.key)
@@ -413,7 +430,7 @@ def cmd_benchmark_preflight(args: argparse.Namespace) -> None:
 
     # Check golden set only if no external questions source (--questions-from takes precedence)
     if plan["questions_root"] and not plan["questions_from"]:
-        _check_golden_set(plan["questions_root"], entry.key, refuse)
+        _check_golden_set(plan["questions_root"], entry.key, refuse, plan["output_dir"])
 
     same = _warn_judge_independence(
         answer_provider=args.provider,

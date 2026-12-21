@@ -50,6 +50,19 @@ question is `<testIdx>` when the config has one prompt and
 
 ## Checks
 
+For a skill-creator case, Dokimi checks each entry in `expectations`, then
+each entry in `assertions`, in order. Write each check as nonblank text,
+such as `"Checks the order status before retrying"`. For an object, Dokimi
+uses the first populated field among `text`, `description` and `name`, in
+that order. The selected value must be nonblank text. If a check is invalid, `eval import` stops before writing
+the output. The error identifies the eval and the zero-based position in
+the list. For example, `expectations[1]` means the second entry.
+
+An absent, null or empty list supplies no checks. If both lists supply
+none, Dokimi uses a nonblank `expected_output` string as the only check.
+A non-text fallback stops the import. If the fallback is absent, null or
+blank, Dokimi reports the skipped case under `lossy`.
+
 | Check | Semantics | Native graders mapped to it |
 |---|---|---|
 | `match` | The value at `location` (`begin`, `end`, `any`, `exact`), with optional `ignore_case`, `ignore_punctuation`, `strip`, `numeric` (Inspect `match_str`) | Inspect `match`, `includes`; OpenAI `Match` (case-sensitive `startswith`), `Includes`; promptfoo `contains*`, `icontains*`, `equals`, `starts-with` |

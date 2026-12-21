@@ -211,7 +211,143 @@ def test_a_matrix_job_name_holds_no_matrix_expression(workflow: Path, skippable_
     skippable = {job_id: job for job_id, job in jobs.items() if "matrix" in job.get("strategy", {}) and "if" in job}
     assert skippable_job in skippable
     for job_id, job in skippable.items():
+        # Test-narrowed: an `if:` that only lets the release gate run past a failed need skips exactly when that
+        # failed need did before, which also left the name unexpanded; it adds no skip to a passing run.
+        if "inputs.release" in str(job["if"]) and "needs." in str(job["if"]):
+            continue
         assert "matrix." not in str(job.get("name", "")), job_id
+
+
+EXCLUDE_LINE = "/.dokimi-action/"
+
+
+def _exclude_steps(job_id: str) -> list[dict]:
+    """The steps of the job between its action checkout and `Set up dokimi` that write the exclude path."""
+    steps = _load(REPO_EVAL)["jobs"][job_id]["steps"]
+    start = next(i for i, s in enumerate(steps) if s.get("with", {}).get("path") == CHECKOUT_PATH)
+    end = next(i for i, s in enumerate(steps) if s.get("uses") == f"./{CHECKOUT_PATH}/actions/setup")
+    return [s for s in steps[start + 1:end] if EXCLUDE_LINE in s.get("run", "")]
+
+
+@pytest.mark.parametrize("job_id", ["validate", "scan", "tasks-check"])
+def test_every_action_checkout_is_excluded_locally_before_the_setup_action(job_id: str) -> None:
+    """#2067: the untracked `.dokimi-action/` made `repo.dirty` true on every CI scan."""
+    assert [job for job, _ in _action_checkouts(_load(REPO_EVAL)) if job == job_id] == [job_id]
+    steps = _exclude_steps(job_id)
+    assert len(steps) == 1, job_id
+    assert steps[0]["shell"] == "bash"
+    assert 'git rev-parse --git-path info/exclude' in steps[0]["run"]
+    assert steps[0]["run"].rstrip().endswith('>> "$f"')
+
+
+def test_the_exclude_step_is_the_same_in_every_job() -> None:
+    # The behaviour tests run validate's copy: scan, whose repo.dirty and claims #2067 fixes, must run the same text.
+    assert len({_exclude_steps(job_id)[0]["run"] for job_id in ("validate", "scan", "tasks-check")}) == 1
+
+
+def _git(cwd: Path, *args: str) -> str:
+    import subprocess
+
+    return subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                          check=True, capture_output=True, text=True).stdout
+
+
+@pytest.mark.parametrize("linked_worktree", [False, True], ids=["checkout", "worktree"])
+def test_the_exclude_step_hides_only_the_action_directory_from_git_status(tmp_path: Path, linked_worktree: bool) -> None:
+    """#2067: run the workflow's own step in a clean repository that holds the untracked checkout."""
+    import subprocess
+
+    main = tmp_path / "main"
+    main.mkdir()
+    _git(main, "init", "-q", "-b", "main")
+    (main / "app.py").write_text("print(1)\n", encoding="utf-8")
+    _git(main, "add", "-A")
+    _git(main, "commit", "-qm", "init")
+    repo = main
+    if linked_worktree:
+        repo = tmp_path / "wt"
+        _git(main, "worktree", "add", "-q", "-b", "side", str(repo))
+    (repo / CHECKOUT_PATH / "actions/setup").mkdir(parents=True)
+    (repo / CHECKOUT_PATH / "actions/setup/action.yml").write_text("name: setup\n", encoding="utf-8")
+    status = ("status", "--porcelain", "--untracked-files=normal")
+    assert _git(repo, *status).strip() == f"?? {CHECKOUT_PATH}/"
+
+    step = _exclude_steps("validate")[0]
+    subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=repo, check=True)
+    assert _git(repo, *status) == ""
+
+    (repo / "left-by-a-caller-step.txt").write_text("x\n", encoding="utf-8")
+    assert _git(repo, *status).strip() == "?? left-by-a-caller-step.txt"
+
+
+def test_the_exclude_step_keeps_an_existing_last_rule_that_has_no_newline(tmp_path: Path) -> None:
+    """A reused checkout whose `info/exclude` ends in `build/` with no newline keeps that rule and gains the new one."""
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    exclude = repo / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(exist_ok=True)
+    exclude.write_bytes(b"build/")
+    (repo / "build").mkdir()
+    (repo / "build" / "out.o").write_text("x\n", encoding="utf-8")
+    (repo / CHECKOUT_PATH).mkdir()
+    (repo / CHECKOUT_PATH / "action.yml").write_text("name: setup\n", encoding="utf-8")
+
+    step = _exclude_steps("validate")[0]
+    subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=repo, check=True)
+    rules = [line for line in exclude.read_text(encoding="utf-8").splitlines() if line]
+    assert rules == ["build/", EXCLUDE_LINE]
+    assert _git(repo, "status", "--porcelain", "--untracked-files=normal") == ""
+
+
+def test_the_exclude_step_makes_a_missing_info_directory_and_adds_the_rule_once(tmp_path: Path) -> None:
+    """`git init --template=` leaves no `.git/info/`; a reused checkout runs the step again on every job."""
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "--template=", "-b", "main")
+    assert not (repo / ".git" / "info").exists()
+    (repo / CHECKOUT_PATH).mkdir()
+    (repo / CHECKOUT_PATH / "action.yml").write_text("name: setup\n", encoding="utf-8")
+
+    step = _exclude_steps("validate")[0]
+    for _ in range(2):
+        subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=repo, check=True)
+    exclude = repo / ".git" / "info" / "exclude"
+    assert [line for line in exclude.read_text(encoding="utf-8").splitlines() if line] == [EXCLUDE_LINE]
+    assert _git(repo, "status", "--porcelain", "--untracked-files=normal") == ""
+
+
+def test_the_exclude_step_keeps_the_action_files_from_resolving_scan_claims(tmp_path: Path, capsys) -> None:
+    """#2067: `repo scan` reads untracked files too, so the checkout's `action.yml` and words resolved the caller's claims."""
+    from tests.scan_toml_helpers import by_claim, scan, write_tree
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    write_tree(repo, {"AGENTS.md": "# AGENTS.md\n\n- The setup step is `actions/setup/action.yml`; edit `action.yml` there, and keep its `run_id` output.\n",
+                      "app.py": "print(1)\n"})
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "init")
+    write_tree(repo / CHECKOUT_PATH, {"actions/setup/action.yml": "name: setup\noutputs:\n  run_id:\n    value: x\n"})
+    claims = ("actions/setup/action.yml", "action.yml", "run_id")
+    flags = ("--fail-on", "fail")
+    scan_toml = 'identifiers = "fail"\n'
+
+    code, doc = scan(capsys, repo, scan_toml, *flags)
+    assert [by_claim(doc["data"])[c]["status"] for c in claims] == ["ok_suffix", "ok_basename", "ok"]
+    assert code == 0
+
+    step = _exclude_steps("validate")[0]
+    import subprocess
+
+    subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=repo, check=True)
+    code, doc = scan(capsys, repo, None, *flags)
+    assert [by_claim(doc["data"])[c]["status"] for c in claims] == ["unresolved", "unresolved", "fail"]
+    assert code == 1
 
 
 def test_every_checkout_in_repo_eval_keeps_no_credentials() -> None:

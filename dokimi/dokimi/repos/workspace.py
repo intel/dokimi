@@ -59,7 +59,8 @@ from .guidance_arms import GUIDANCE_SKILL_DESCRIPTION, _apply_as_skill, _apply_f
 from .guidance_format import FORMATS
 from .guidance_history import arm_rev_history, record_imports
 from .harness_profile import HarnessProfile
-from .manifest import RepoManifest, is_within, match_glob, task_key_problems
+from .guidance_globs import matches_guidance
+from .manifest import RepoManifest, is_within, task_key_problems
 from .overlay_paths import check_removable, overlay_targets, path_hits, supplies_a_file
 from .overlays import overlay_names, overlay_of
 from .skill_dirs import only_empty_dirs
@@ -495,7 +496,7 @@ def _apply_arm(ws: Path, env: dict[str, str], git_dir: Path, manifest: RepoManif
     if arm.base == OVERLAY_ARM:
         return _apply_overlay(ws, _workspace_files(ws, env), overlay or "")
     # the workspace, not the index: a setup patch's added file is untracked and its deleted one still indexed (#495)
-    matched = sorted(p for p in _workspace_files(ws, env) if any(match_glob(g, p) for g in manifest.guidance_globs))
+    matched = sorted(p for p in _workspace_files(ws, env) if matches_guidance(manifest.guidance_globs, p))
     if arm.base.startswith(FORMAT_ARM):
         return _apply_format(ws, matched, arm.base[len(FORMAT_ARM):])
     if arm.base in ("guidance:none", "guidance:as-skill") or arm.rev_sha is not None:
@@ -646,7 +647,7 @@ def _guidance_at(git_dir: Path, manifest: RepoManifest,
         if kind == "blob" and (path := exact_path_text(raw_path)) is not None:
             entries[path] = (mode, oid)
     found = sorted(p for p in entries if not is_within(p, eval_dir)
-                   and any(match_glob(g, p) for g in manifest.guidance_globs))
+                   and matches_guidance(manifest.guidance_globs, p))
     links, chains = {}, {}
     for path in found:
         if chain := _link_chain(git_dir, entries, path, sha, eval_dir):
@@ -707,7 +708,7 @@ def _apply_patch(ws: Path, env: dict[str, str], manifest: RepoManifest, arm: Arm
     new |= {p for p in touched - set(changed) if (ws / p).is_file()}
     # what an agent can use (uptake): a file the patch added, not a guidance file; the servers of its .mcp.json
     # .mcp.json is not one: reading the config is not using a server, whose calls are counted as mcp_calls
-    added = sorted(p for p in new if p != MCP_CONFIG and not any(match_glob(g, p) for g in manifest.guidance_globs))
+    added = sorted(p for p in new if p != MCP_CONFIG and not matches_guidance(manifest.guidance_globs, p))
     try:  # the servers the base already declared are not the arm's
         base = base_servers(_git(ws, env, "show", f"{before}:{MCP_CONFIG}"))
     except PrepError:

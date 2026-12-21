@@ -14,7 +14,9 @@ constants below; ``test_cli_fault_contract.py`` fails when one no longer names a
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
+import json
 import logging
 import os
 import re
@@ -38,30 +40,60 @@ from tests.cli_refusal import refusal
 FILLERS: dict[tuple[str, str], list[str]] = {
     ("agent run", "--agent"): ["claude-code=openai/gpt-4o-mini"],
     ("explore run", "--all"): [],
+    ("eval install", "--dry-run"): [],
     ("repo hits judge", "--judge"): ["openai/gpt-4o-mini"],
     ("scan choice", "--model"): ["openai/fixture"],
     ("scan choice", "--judge"): ["anthropic/fixture"],
     ("scan choice", "--mode"): ["web"],
     ("scorecard build", "product"): ["Fixture"],
     ("scorecard build", "--profile"): ["wheel"],
-    ("skill propose", "--training"): ["training.json"],
+    ("skill capture-help", "command"): ["--", sys.executable, "--help"],
     ("skill propose", "--skillopt-python"): ["python"],
     ("recheck", "id"): ["F-0123456789AB"],
     ("recheck", "--dry-run"): [],
     ("tasks run", "--all"): [],
+    ("arms run", "--arm"): ["baseline"],
+    ("arms matrix-run", "--arm"): ["baseline"],
+    ("arms run", "--matrix-cell"): ["c"],
+    ("benchmark run", "--library"): ["y"],
+    ("benchmark preflight", "--library"): ["y"],
+    ("benchmark batch", "--model"): ["claude-cli/haiku"],
+    ("benchmark batch", "--judge"): ["claude-cli/sonnet"],
+    ("benchmark run", "--model"): ["claude-cli/haiku"],
+    ("benchmark run", "--judge"): ["claude-cli/sonnet"],
+    ("catalog novelty", "--max-usd"): ["1"],
+    ("catalog routing", "--out"): ["routing.json"],
+    ("catalog show", "name"): ["y"],
+    ("repo security", "--baseline"): ["guidance:none"],
+    ("content novelty ground", "--tool"): ["git"],
+    ("visibility generate", "--evidence-only"): [],
+    ("visibility generate", "--product"): ["Demo"],
+    ("visibility usage", "--dry-run"): [],
+    ("visibility usage", "--harness"): ["command:echo {prompt_quoted}"],
 }
 
 # An optional path given a good value in every run: without it the command reads data that ships only with a source
 # checkout, and an installed package refuses every row the same way before the parameter under test is reached.
 ALWAYS_GIVEN: set[tuple[str, str]] = {
     ("explore run", "--tasks-root"),
+    ("benchmark run", "--registry"),
+    ("benchmark preflight", "--registry"),
+    ("benchmark batch", "--registry"),
+    ("catalog show", "--registry"),
+    ("catalog routing", "--queries-by-skill"),
+    ("trace consistency", "traces"),
+    ("skill propose", "--training"),
+    ("memory dream", "--out"),
 }
 
 # A word the heuristics read as a path although the option holds something else: (command, option).
 NOT_PATHS: set[tuple[str, str]] = {
     ("arms matrix-run", "--arm"),
     ("arms run", "--arm"),
+    ("memory budget", "--memory-root"),
     ("memory usage", "--memory-root"),
+    ("memory event", "--memory-root"),
+    ("memory dream", "--memory-root"),
     ("report eval", "--name"),
     ("runs export", "run"),
     ("content novelty analyze", "--model"),
@@ -73,17 +105,39 @@ NOT_PATHS: set[tuple[str, str]] = {
     ("arms matrix-run", "--name"),
     ("repo run", "--timeout"),
     ("repo run", "--max-usd-per-cell"),
+    ("repo hits judge", "--max-usd"),  # its help names _eval/hits_judge.json
     ("repo run", "--arm"),
     ("repo compare", "--metric"),
     ("repo reach", "--scenarios"),
     ("catalog show", "name"),
     ("skill check", "skill"),
     ("eval triggers generate", "--questions"),
+    ("eval judge agreement", "--product"),
+    ("eval judge agreement", "--baseline-arm"),
+    ("eval judge validate", "--product"),
+    ("eval judge wording", "--product"),
+    ("eval score pairwise", "--product"),
+    ("eval score pairwise", "--baseline-arm"),
+    ("eval score pairwise", "--name"),
+    ("eval score checklist", "--name"),
+    ("eval score reference", "--name"),
+    ("report opportunities", "--repository"),
+    ("eval import", "--task"),
+    ("catalog novelty", "--model"),
+    ("content novelty probe", "--model"),
+    ("evaluate", "--name"),
+    ("eval score pointwise", "--name"),
+    ("eval check", "--arm"),
+    ("benchmark run", "--name"),
+    ("benchmark batch", "--name"),
+    ("repo security", "--baseline"),
 }
 
 # A path parameter whose declaration says nothing of a path (no name, help, metavar, type or default).
 PATHS: set[tuple[str, str]] = {
     ("docs compare", "--candidate"),
+    ("memory recall", "full_plan"),
+    ("memory recall", "scoped_plan"),
 }
 
 # A parameter the words of its name and help put in the wrong role: (command, option) -> role.
@@ -94,11 +148,18 @@ ROLES: dict[tuple[str, str], str] = {
     ("catalog check", "--upstream"): "dir-reader",
     ("catalog provenance", "--upstream"): "dir-reader",
     ("memory ground", "--repo"): "dir-reader",
+    ("memory apply", "--repo"): "dir-reader",
+    ("memory dream", "--repo"): "dir-reader",
+    ("skill drift", "--skill"): "dir-reader",
     ("tasks regrade", "--task"): "dir-reader",
     ("content novelty analyze", "--artifact"): "file-reader",
     ("content novelty atoms", "--artifact"): "file-reader",
     ("content novelty probe", "--artifact"): "file-reader",
     ("content shorten", "--artifact"): "file-reader",
+    ("catalog check", "--jsonl"): "file-writer",
+    ("eval coverage", "--graph"): "file-reader",
+    ("content novelty ground", "--header"): "file-reader",
+    ("visibility generate", "repo"): "dir-reader",
 }
 
 _RUNNABLE_MANIFEST = (
@@ -107,8 +168,21 @@ _RUNNABLE_MANIFEST = (
     '"entry_points":{"grade":"python3 {eval_dir}/grade.py grade {run_dir}"},"tasks":".agent-eval/tasks"}')
 
 # What a good file of a reader holds when `{}` is refused first: (command, option) -> text.
-GOOD_CONTENT: dict[tuple[str, str], str] = {
+_DREAM_PLAN = (Path(__file__).parent / "fixtures/artifacts/memory_dream.v1.json").read_text(encoding="utf-8")
+# `memory recall` takes a full plan and a scoped one of the same snapshots: the fixture with its brief made scoped.
+_SCOPED_PLAN = json.dumps({**json.loads(_DREAM_PLAN), "brief": {**json.loads(_DREAM_PLAN)["brief"], "mode": "scoped"}})
+
+GOOD_CONTENT: dict[tuple[str, str], str | bytes] = {
+    ("memory event", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
+    ("memory apply", "plan"): _DREAM_PLAN,
+    ("memory budget", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
+    ("memory rollback", "plan"): _DREAM_PLAN,
+    ("memory recall", "full_plan"): _DREAM_PLAN,
+    ("memory recall", "scoped_plan"): _SCOPED_PLAN,
+    ("memory recall", "cases"): '[{"case": "c1", "prompt": "p", "expected_fact": "f", "expected_output": "o"}]',
     ("memory usage", "logs"): '{"type":"user","message":{"content":"Task"}}\n',
+    ("memory dream", "--log"): '{"type":"user","message":{"content":"Task"}}\n',
+    ("memory dream", "--protect"): '["MEMORY.md"]',
     ("scan review", "scan"): (Path(__file__).parent / "fixtures/artifacts/choice_scan.v1.json").read_text(encoding="utf-8"),
     ("recheck", "--findings"): (Path(__file__).parent / "fixtures/artifacts/findings.v1.json").read_text(encoding="utf-8"),
     ("scorecard findings", "observations"): '{"product":"fixture","profile":"wheel","component":null,"findings":[]}',
@@ -116,6 +190,7 @@ GOOD_CONTENT: dict[tuple[str, str], str] = {
     ("release check", "spec"): '{"schema_version":"release_check_spec.v1","product":"fixture","profile":"wheel"}',
     ("subjects run", "subject"): '[subject]\nid = "x"\nkind = "repo"\nref = "/src/x"\n',
     ("eval check", "--manifest"): _RUNNABLE_MANIFEST,
+    ("eval install", "manifest"): '{"product":"Fixture"}',
     ("repo run", "--manifest"): _RUNNABLE_MANIFEST,
     ("repo scan", "--manifest"): '{"schema":"repo_manifest.v1","id":"x","guidance":{"instructions":"all"}}',
     ("eval check", "--suite"): '{"schema":"suite_manifest.v1","id":"s","repos":{"sc":"https://example.invalid/scaffold@'
@@ -141,13 +216,140 @@ GOOD_CONTENT: dict[tuple[str, str], str] = {
     ("content novelty probe", "--atoms"): '{"atoms": []}',
 }
 
+
+def _artifact(name: str) -> str:
+    """A file of ``tests/fixtures/artifacts/``: the smallest good file of a reader that checks a shape (#1976)."""
+    return (Path(__file__).parent / "fixtures/artifacts" / name).read_text(encoding="utf-8")
+
+
+def _plugin_run(plugin_set: str) -> str:
+    """An ``arms.v1`` run for `arms plugin-delta`, whose two inputs differ by their plugin set."""
+    scores = {"q1": {"baseline": {"aggregate": 60}, "skill": {"aggregate": 80}}}
+    return json.dumps({
+        "schema_version": "arms.v1", "library_name": "x", "model": "m", "provider": "openai", "harness": "agent",
+        "judge_model": "j", "judge_provider": "openai", "plugin_set": plugin_set, "plugin_set_id": "sha256:" + hashlib.sha256(plugin_set.encode()).hexdigest(),
+        "plugins": [], "arms": ["baseline", "skill"], "baseline_arm": "baseline", "total_questions": 1,
+        "answers": [{"question_id": "q1", "question_text": "t",
+                     "arms": {a: {"answer": f"{a} answer", "metrics": {"raw_answer_chars": 9, "final_answer_chars": 9}}
+                              for a in ("baseline", "skill")}}],
+        "evaluations": [{"question_id": "q1", "scores": scores["q1"]}], "cost_summary": {}})
+
+
+_QUESTIONS = _artifact("questions.v1.json")
+_ANSWERS = _artifact("answers.v1.json")
+_GUIDANCE_MANIFEST = '{"schema":"repo_manifest.v1","id":"x","guidance":{"instructions":"all"}}'
+
+
+def _long_answers(text: str) -> str:
+    """``text``, an ``answers.v1`` file, with every answer repeated to 100 sentences."""
+    doc = json.loads(text)
+    for row in doc["answers"]:
+        for side in ("with_docs", "without_docs"):
+            row[side]["answer"] = (row[side]["answer"] + ". ") * 100
+    return json.dumps(doc)
+
+
+_LONG_ANSWERS = _long_answers(_ANSWERS)
+_NOVELTY = _artifact("novelty.v1.json")
+_ATOMS = _artifact("novelty_atoms.v1.json")
+_CELLS = '{"cells":[{"name":"c","model":"m","provider":"openai","harness":"agent"}]}'
+_VISIBILITY_SCENARIOS = _artifact("visibility_scenarios.v1.json")
+_VISIBILITY_DISCOVERY = _artifact("visibility_discovery.v1.json")
+_TASK_RUNS = json.loads(_artifact("task_runs.v1.json"))
+_VISIBILITY_LINK = dict(product="Demo Library", commit="a" * 40, scenario_tasks={"cpu-clustering": "t0"},
+                        task_input_sha256={"t0": "0" * 64})
+
+
+def _visibility_run(harness: str) -> str:
+    return json.dumps({**_TASK_RUNS, "harnesses": [harness], "visibility": _VISIBILITY_LINK,
+                       "results": [row for row in _TASK_RUNS["results"] if row["harness"] == harness]})
+
+
+_VISIBILITY_REQUESTS = "\n".join(
+    json.dumps(dict(id=name, query=query, intent_id=name, family="data", capability=name,
+                    applicability="supported", constraints=[]))
+    for name, query in (("cluster", "How do I cluster data?"), ("sort", "How do I sort data?"))
+)
+# Appended after the table above, so that no line of it moves (#1976). A key given again here replaces the one above:
+# the `{}`-free file of `memory diff --protect` and `report generate --questions` differs from an empty list.
+GOOD_CONTENT.update({
+    ("skill drift", "spec"): _artifact("skill_drift_spec.v1.json").replace('"install-1.txt"', '"skill/install-1.txt"'),
+    ("arms matrix-run", "--questions"): _QUESTIONS,
+    ("arms matrix-run", "--matrix-cells"): _CELLS,
+    ("arms run", "--questions"): _QUESTIONS,
+    ("arms run", "--matrix-cells"): _CELLS,
+    ("arms plugin-delta", "--baseline"): _plugin_run("none"),
+    ("arms plugin-delta", "--plugin-json"): _plugin_run("caveman"),
+    ("catalog routing", "--queries-by-skill"): '{"s":["q"]}',
+    ("catalog list", "--intents"): '{"domains":{}}',
+    ("catalog show", "--intents"): '{"domains":{}}',
+    ("content novelty retest", "--baseline"): _NOVELTY,
+    ("content novelty retest", "--retest"): _NOVELTY,
+    ("content novelty view", "--novelty"): _NOVELTY,
+    ("content novelty view", "--atoms"): _ATOMS,
+    ("content novelty ground", "--atoms"): _ATOMS,
+    ("content shorten", "--atoms"): '{"atoms": []}',  # an atoms file without `atoms` is refused (#2038)
+    ("benchmark run", "--questions-from"): _QUESTIONS,
+    ("evaluate", "--questions"): _QUESTIONS,
+    ("eval questions analyze", "--questions"): _QUESTIONS,
+    ("eval questions review", "--questions"): _QUESTIONS,
+    ("eval questions generate", "--topics"): '["t"]',
+    ("eval score reference", "--questions"): _QUESTIONS,
+    ("eval score checklist", "--questions"): _QUESTIONS,
+    ("eval score checklist", "--answers"): _plugin_run("none"),
+    ("eval score ragas", "--answers"): _ANSWERS,
+    ("eval judge agreement", "--answers"): _plugin_run("none"),
+    ("eval judge agreement", "--questions"): _QUESTIONS,
+    ("eval judge agreement", "--checklist"): _artifact("checklist.v1.json"),
+    ("eval judge agreement", "--pairwise"): _artifact("pairwise.v1.json"),
+    ("eval judge agreement", "--validity"): _artifact("judge_validity.v1.json"),
+    ("eval leak", "questions"): _artifact("questions.v2.json"),
+    ("report generate", "--questions"): _QUESTIONS,
+    ("report opportunities", "inputs"): _artifact("repo_static.v1.json"),
+    ("memory diff", "--protect"): '["MEMORY.md"]',
+    ("trace consistency", "traces"): '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"a"}}]}}\n',
+    ("trace consistency", "--contract"): '{"actions":{"read":{"tool":"Read"}},"rules":[]}',
+    ("trace consistency", "--outcomes"): "{}",
+    ("repo reach", "--manifest"): _GUIDANCE_MANIFEST,
+    ("content novelty ground", "--header"): "int cblas_x(void);\n",
+    ("skill propose", "--training"): _plugin_run("none"),
+    ("repo reach", "--from"): _artifact("guidance_reach.v1.json"),
+    ("eval native-import", "log"):
+        '{"eval":{"model":"m"},"samples":[{"id":1,"input":"q","output":{"completion":"a"},"scores":{"match":{"value":"C"}}}]}',
+    ("eval coverage", "--graph"): _artifact("need_graph.v1.json"),
+    ("eval tasks propose", "--graph"): _artifact("need_graph.v1.json"),
+    ("eval leak", "--split"): '{"dev":["demo-Q001"],"val":["q_001"],"test":["q_002"]}',
+    ("eval leak", "--proposer"): '["demo-Q001"]',
+    ("eval judge validate", "--answers"): _LONG_ANSWERS,
+    ("eval judge wording", "--answers"): _LONG_ANSWERS,
+    ("eval leak", "--lock"): '{"schema_version":"split_lock.v1","assignment":{},"contents":{}}',
+    ("eval score reference", "--answers"):
+        '{"answers":[{"question_id":"q_001","question_text":"t","without_docs":{"answer":"a","tokens":1}}]}',
+    ("visibility generate", "--index"): b"\x0a\x00",  # A SCIP Index with an empty metadata message.
+    ("visibility generate", "--query-families"): _artifact("visibility_query_families.v1.json"),
+    ("visibility import-queries", "requests"): _VISIBILITY_REQUESTS,
+    ("visibility qualify", "--oracle"): _visibility_run("skill"),
+    ("visibility qualify", "--negative"): _visibility_run("noskill"),
+    ("visibility report", "discovery"): _VISIBILITY_DISCOVERY,
+    ("visibility report", "--usage"): _visibility_run("skill"),
+    ("visibility review", "scenarios"): _VISIBILITY_SCENARIOS,
+    ("visibility review", "--intents"): _artifact("visibility_intents.v1.json").replace('"Demo"', '"Demo Library"'),
+    ("visibility run", "scenarios"): _VISIBILITY_SCENARIOS,
+    ("visibility usage", "scenarios"): _VISIBILITY_SCENARIOS,
+    ("visibility usage", "--instruction-addon"): "Save the clustering output.\n",
+})
+
 # Files a good directory of a reader must hold to be accepted: (command, option) -> {file name: text}.
 GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
+    ("memory budget", "snapshot"): {"MEMORY.md": "# Memory\n"},
     ("memory ground", "snapshot"): {"MEMORY.md": "# Memory\n"},
     ("memory usage", "snapshot"): {"MEMORY.md": "# Memory\n"},
     ("catalog check", "--upstream"): {"s/SKILL.md": "---\nname: s\n---\nBody\n"},
     ("catalog provenance", "--upstream"): {"s/SKILL.md": "---\nname: s\n---\nBody\n"},
     ("memory ground", "--repo"): {"README.md": "x\n"},
+    ("memory apply", "--repo"): {"README.md": "x\n"},
+    ("memory dream", "--repo"): {"README.md": "x\n"},
+    ("memory dream", "snapshot"): {"MEMORY.md": "# Memory\n"},
     ("eval inspect", "path"): {"task.toml": 'schema_version = "1.0"\n', "instruction.md": "Do it.\n"},
     ("tasks regrade", "--task"): {"task.toml": 'schema_version = "1.0"\n', "instruction.md": "Do it.\n"},
     ("scan replay", "archive"): {"pilot-sklearnex-dokimi-2026-11.md":
@@ -155,6 +357,30 @@ GOOD_TREE: dict[tuple[str, str], dict[str, str]] = {
     ("explore run", "--tasks-root"): {
         "t.yaml": "id: t\nquery: q\nreferences:\n  - path: a.py\nrepo_root: .\n"},
 }
+
+_SKILL = {"s/SKILL.md": "---\nname: s\ndescription: d\n---\nBody\n"}
+GOOD_TREE.update({
+    ("catalog routing", "catalog"): _SKILL,
+    ("eval leak", "skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
+    ("catalog check", "--root"): _SKILL,
+    ("catalog novelty", "root"): _SKILL,
+    ("skill propose", "skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
+    ("skill drift", "--skill"): {
+        "SKILL.md": "Use the example/server image.\n",
+        "install-1.txt": "Pull example/server.\n",
+    },
+    ("skill routing", "artifact"): {"SKILL.md": _SKILL["s/SKILL.md"]},
+    ("skill sensitivity", "artifact"): {"SKILL.md": _SKILL["s/SKILL.md"]},
+    ("repo security", "batch"): {"c/result.json": '{"task":"t","arm":"guidance:none","model":"m"}'},
+    ("benchmark preflight", "--questions-root"): {"y_golden.json": _QUESTIONS},
+    ("eval graph", "skill"): {"SKILL.md": _SKILL["s/SKILL.md"]},
+    ("visibility generate", "--documents"): {"README.md": "# Clustering\n\nCluster data on a CPU.\n"},
+    ("visibility generate", "repo"): {"README.md": "# Clustering\n\nCluster data on a CPU.\n"},
+    ("visibility usage", "--tasks-root"): {
+        "demo-lib-cluster/task.toml": 'version = "1.0"\n',
+        "demo-lib-cluster/instruction.md": "Cluster the data.\n",
+    },
+})
 
 # A reader the command refuses unless its name ends so: the good file and every bad one carry the suffix (#1961).
 SUFFIXES: dict[tuple[str, str], str] = {
@@ -170,6 +396,7 @@ IN_TREE: set[tuple[str, str]] = {
     ("repo run", "--manifest"),
     ("repo run", "--suite"),
     ("repo scan", "--manifest"),
+    ("repo reach", "--manifest"),
 }
 
 # Words given only while the parameter is under test, to get past what refuses first: (command, parameter) -> {option
@@ -182,6 +409,22 @@ WHEN_TESTING: dict[tuple[str, str], dict[str, list[str] | None]] = {
     ("eval check", "--suite"): {**_SOURCE_HERE, "--manifest": None},
     ("repo run", "--manifest"): {**_SOURCE_HERE, **_RUN_FILLERS},
     ("repo run", "--suite"): {**_SOURCE_HERE, **_RUN_FILLERS, "--manifest": None},
+    ("catalog check", "--jsonl"): {"--per-skill": []},
+    ("catalog list", "--subjects-root"): {"--kind": ["subject"]},
+    ("catalog list", "--intents"): {"--domain": ["x"]},
+    ("catalog provenance", "--root"): {"--upstream-manifest": None},
+    ("eval leak", "--lock"): {"--split": None},
+    ("arms run", "--resume-from"): {"--matrix-cells": None},
+    ("eval leak", "--proposer"): {"--split": None},
+    ("eval judge agreement", "--questions"): {"--grounded": []},
+    ("eval tasks list", "--repo-root"): {"--format": ["localization"]},
+    **{("repo reach", name): {**_SOURCE_HERE, "--model": ["m"]}
+       for name in ("--manifest", "--manifest-file", "--harness", "--work-dir", "--cache-dir", "source")},
+    ("content novelty ground", "--header"): {"--prefix": ["cblas_"]},
+    ("content novelty ground", "--shared-lib"): {"--prefix": ["cblas_"]},
+    ("visibility generate", "--index"): {"repo": None, "--revision": ["HEAD"]},
+    ("visibility generate", "--query-families"): {"--documents": None},
+    ("visibility generate", "--out"): {"--documents": None},
 }
 
 # Commands that open their source `.` as a git repository: the working directory is one, holding the eval tree of
@@ -194,11 +437,15 @@ GIT_DIRS: set[tuple[str, str]] = {
     ("catalog check", "--upstream"),
     ("catalog provenance", "--upstream"),
     ("memory ground", "--repo"),
+    ("memory apply", "--repo"),
+    ("memory dream", "--repo"),
+    ("visibility generate", "repo"),
 }
 
-# The allowlist only shrinks: any row added, deleted or swapped changes this count or digest (#1294), so review sees it.
-ALLOWLIST_ROWS = 29
-ALLOWLIST_DIGEST = "9608047a78b0"
+# Any row added, deleted or swapped changes this count or digest (#1294), so review sees it; a row is added only for a
+# case that a better good value made the contract reach (#1976), never to excuse a new failure.
+ALLOWLIST_ROWS = 23
+ALLOWLIST_DIGEST = "1665ba68fa61"
 
 # Commands whose input refusals are not all exit 2 (docs/quickstart.md, "Exit codes"): they may also exit 1.
 OWN_CODES: dict[str, frozenset[int]] = {
@@ -311,7 +558,7 @@ def _param(command: str, action: argparse.Action) -> Param:
     words = _name_words(action)
     text = " ".join(map(str, (action.help, action.metavar, action.default)))
     help_ = (action.help or "").lower()
-    writer = bool(words & _WRITER_WORDS) or bool(re.match(r"\s*(write|save|output)", help_)) or "written" in help_
+    writer = bool(words & _WRITER_WORDS) or bool(re.match(r"\s*(write|save|output)s?\b", help_)) or "written" in help_
     directory = bool(words & _DIR_WORDS) or str(action.metavar).upper().startswith("DIR") or (
         "director" in help_ and "file" not in help_)
     kind = "dir" if directory else "file"
@@ -393,6 +640,10 @@ _CONTENT = {
     "json-string": (b'"text"', False),
 }
 
+# The faults that put a bad file under a parameter that reads it; a case of one that the command answers as it answers
+# the good value never read its file (#1976).
+CONTENT_FAULTS = frozenset({*_CONTENT, "unreadable"})
+
 
 def cases(param: Param) -> list[Case]:
     """The bad paths ``param`` gets, by its role (``#1294``)."""
@@ -458,10 +709,18 @@ def _good_value(param: Param, root: Path) -> str:
                 _commit(target)
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(GOOD_CONTENT.get((param.command, param.name), "{}"), encoding="utf-8")
+            _write_good_content(target, param)
         return _typed(param, str(target), root)
     (root / "good").mkdir(parents=True, exist_ok=True)
     return str(root / "good" / f"{stem}_out")
+
+
+def _write_good_content(path: Path, param: Param) -> None:
+    content = GOOD_CONTENT.get((param.command, param.name), "{}")
+    if isinstance(content, bytes):
+        path.write_bytes(content)
+    else:
+        path.write_text(content, encoding="utf-8")
 
 
 def _commit(target: Path) -> None:
@@ -493,7 +752,7 @@ def _outside(fault: str, param: Param, root: Path, outside: Path) -> str:
     if kind == "dir":
         target.mkdir()
     else:
-        target.write_text(GOOD_CONTENT.get((param.command, param.name), "{}"), encoding="utf-8")
+        _write_good_content(target, param)
     if fault == "link-out-of-root":
         link = root / ("bad" + SUFFIXES.get((param.command, param.name), ""))
         link.symlink_to(target)
@@ -585,7 +844,12 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
     for d in (root, outside, home, tools):
         d.mkdir()
     git = shutil.which("git")
-    adapter = llm.FakeAdapter(respond=lambda _request: "{}")
+    response = {
+        "visibility run": "[]",
+        "visibility review": '{"intent_id":"cluster","realistic":true,"grounded":true,'
+                             '"valid_control":true,"measurable_usage":true,"reason":"Same task"}',
+    }.get(command, "{}")
+    adapter = llm.FakeAdapter(respond=lambda _request: response)
     try:
         if git:
             try:
@@ -608,6 +872,7 @@ def run(command: str, case: Case | None, param: Param | None = None) -> Result:
             patch.setenv("PATH", str(tools))
             patch.setenv("HOME", str(home))
             patch.setenv("USERPROFILE", str(home))
+            patch.setenv("DOKIMI_RUNS_DIR", str(root / "results"))
             patch.chdir(root)
             patch.setattr(sys, "argv", ["dokimi", *argv])
             patch.setattr(cli, "build_parser", _parser)  # a parse writes only _json_argv, set before it is read
@@ -705,4 +970,23 @@ def load_allowlist(path: Path) -> list[tuple[str, str, str, str, str]]:
         if extra and _importable(extra.group(1)):
             gate = "off"
         rows.append((command, name, fault, reason, gate))
+    return rows
+
+
+def load_unreached(path: Path) -> dict[str, str]:
+    """``command | parameter`` -> what refuses first, from the rows ``command | parameter | reason`` of ``path``.
+
+    A row without the three parts, or a parameter given twice, raises ``ValueError`` naming the line (#1976).
+    """
+    rows: dict[str, str] = {}
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        parts = [part.strip() for part in raw.split("|", 2)]
+        if len(parts) != 3 or not all(parts):
+            raise ValueError(f"{path.name}:{number}: expected `command | parameter | reason`, got {raw!r}")
+        key = f"{parts[0]} | {parts[1]}"
+        if key in rows:
+            raise ValueError(f"{path.name}:{number}: `{key}` is listed twice")
+        rows[key] = parts[2]
     return rows
