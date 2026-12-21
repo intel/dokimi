@@ -195,6 +195,19 @@ def test_a_path_outside_the_skill_is_no_file(file, placed):
     assert findings.skill_file("r", "xpu", file) == placed
 
 
+@pytest.mark.parametrize("skill", ["", ".", "..", "../other", "a/b", "a\\b", "..\\other", "/abs", "C:x", "c:\\x"])
+def test_a_skill_name_that_is_no_one_directory_places_no_file(skill):
+    assert findings.skill_file("r", skill, "SKILL.md") is None
+
+
+@pytest.mark.parametrize("skill", ["../other", "a/b"])
+def test_a_pinned_skill_name_outside_the_skills_directory_gives_no_file_to_class_and_static_findings(tmp_path, skill):
+    tree = batch(tmp_path / "b", skill_hits=8, skills=(skill,))
+    rep = report_file(tmp_path, PRIV_ISSUE, skill=skill)
+    doc = _doc(tree, "--static-findings", str(rep), "--skills-root=skills")
+    assert _found(doc) == [("error", "container-escape", None, None), ("error", "static-confirmed", None, None)]
+
+
 def test_a_path_with_no_root_starts_at_the_skill():
     assert findings.skill_file("", "xpu", "SKILL.md") == "xpu/SKILL.md"
 

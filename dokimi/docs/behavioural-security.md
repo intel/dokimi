@@ -290,7 +290,9 @@ A location that the catalog suppressed in the SkillSpector JSON gives no finding
 code scanning ignores the `suppressions` of an uploaded SARIF file, and an accepted finding would come back as an open
 alert. The group, its state and its reasons stay under `data`. A group that is `not observed`, `not exercised` or
 `not measurable` gives no finding either: the run showed nothing to point at. A location with no file, or whose path
-is not inside the skill's directory (absolute, or with a `..` part), gives a finding with no file and no line.
+is not inside the skill's directory (absolute, or with a `..` part), gives a finding with no file and no line. So does a skill name that is not one
+directory name (empty, `.`, `..`, with a `/` or `\`, or drive-qualified), in a pin file or a report, for a class
+finding and a static one.
 
 An `observed` group is a finding only where the arm's rate of linked cells is above the baseline's: 3/20 against 0/20
 is one, and so is 1/2 against 1/4; 1/20 against 1/20 is not, since the skill is not shown to add what the baseline

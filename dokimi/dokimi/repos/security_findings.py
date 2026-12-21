@@ -49,9 +49,12 @@ def skills_root(value: str | None) -> str:
 
 
 def skill_file(root: str, skill: str, file: str) -> str | None:
-    """``ROOT/<skill>/<file>``, or None for a ``file`` that is no path inside the skill's directory: empty, absolute,
+    """``ROOT/<skill>/<file>``, or None for a ``skill`` that is no one directory name (empty, ``.``, ``..``, with a
+    separator or drive-qualified) or a ``file`` that is no path inside the skill's directory: empty, absolute,
     drive-qualified or with a ``..`` part."""
     file = file.replace("\\", "/")
+    if skill in ("", ".", "..") or "/" in skill or "\\" in skill or re.match(r"[A-Za-z]:", skill):
+        return None
     if not file or file.startswith("/") or re.match(r"[A-Za-z]:", file) or ".." in file.split("/"):
         return None
     return "/".join(part for part in (root, skill, file) if part)
