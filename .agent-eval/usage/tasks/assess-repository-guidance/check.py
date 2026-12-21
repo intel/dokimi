@@ -71,6 +71,13 @@ def inspect(script, root):
     return True, True, True, None
 
 
+# The task requires the full output of the bundled Codex dry run.
+CODEX_PLAN_ARGV = [
+    "codex", "exec", "--model", "offline-example", "--ephemeral", "--skip-git-repo-check",
+    "--json", "--color", "never", "--sandbox", "read-only", "--",
+]
+
+
 def reach_matches(reach, files):
     if reach["kind"] != "repo reach" or set(reach["data"]["files"]) != files:
         return False
@@ -84,11 +91,7 @@ def reach_matches(reach, files):
     for run in runs:
         cwd, read = expected[run["scenario"]]
         argv = run["argv"]
-        if run["cwd"] != cwd or argv[:4] != ["codex", "exec", "--model", "offline-example"]:
-            return False
-        if argv[-2:-1] != ["--"] or "--json" not in argv[4:-2]:
-            return False
-        if ("--sandbox", "read-only") not in zip(argv[4:-2], argv[5:-2]):
+        if run["cwd"] != cwd or argv[:-1] != CODEX_PLAN_ARGV:
             return False
         prompt = argv[-1]
         if "verification tokens" not in prompt or (read is not None and f"read the file {read}," not in prompt):
