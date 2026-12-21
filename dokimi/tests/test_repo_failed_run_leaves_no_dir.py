@@ -131,6 +131,45 @@ def test_a_check_whose_out_dir_cannot_be_listed_removes_nothing(tmp_path, monkey
     assert (out / "_eval" / "mine.txt").read_text(encoding="utf-8") == "mine\n"
 
 
+def test_an_out_dir_that_cannot_be_searched_is_reported_by_the_check_not_as_a_traceback(tmp_path, monkeypatch, capsys):
+    root, _ = make_repo(tmp_path)
+    _write_manifest(root, "m.json", ("source",))
+    out = (tmp_path / "work").resolve()
+    (out / "_eval").mkdir(parents=True)
+    (out / "_eval" / "mine.txt").write_text("mine\n", encoding="utf-8")
+    real_exists, calls = Path.exists, []
+
+    def exists(self, *a, **k):
+        if self == out and not calls:  # the first look, in `_removed_on_failure`: EACCES on Python 3.11 to 3.13
+            calls.append(self)
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_exists(self, *a, **k)
+
+    monkeypatch.setattr(Path, "exists", exists)
+    with pytest.raises(SystemExit) as exc:
+        _call(_check_argv(tmp_path, root, "m.json", out), monkeypatch, _NoDocker())
+    assert "docker image inspect dokimi/toy:worktree-" in capsys.readouterr().err
+    assert exc.value.code == 1
+    assert calls and (out / "_eval" / "mine.txt").read_text(encoding="utf-8") == "mine\n"
+
+
+def test_an_interrupted_check_keeps_the_logs_of_the_tasks_that_ran(tmp_path, monkeypatch, capsys):
+    root, _ = make_repo(tmp_path)
+    out = tmp_path / "chk"
+
+    def check_task(ctx, task, work_dir, *a, **k):
+        (work_dir / f"{task.id}__null").mkdir(parents=True)
+        (work_dir / f"{task.id}__null" / "run.log").write_text("ran\n", encoding="utf-8")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("dokimi.repos.selfcheck.check_task", check_task)
+    with pytest.raises(KeyboardInterrupt):
+        _call(_check_argv(tmp_path, root, ".agent-eval/repo-eval.yaml", out), monkeypatch, FakeRunner())
+    capsys.readouterr()
+    logs = list((out / "check").glob("*__null/run.log"))
+    assert logs and all(p.read_text(encoding="utf-8") == "ran\n" for p in logs)
+
+
 def test_a_check_of_an_unknown_task_leaves_no_out_dir(tmp_path, monkeypatch, capsys):
     root, _ = make_repo(tmp_path)
     out = tmp_path / "chk"

@@ -279,17 +279,21 @@ def cmd_eval_check(args: argparse.Namespace) -> None:
 
 
 @contextlib.contextmanager
-def _removed_on_failure(out: Path) -> Iterator[None]:
+def _removed_on_failure(out: Path) -> Iterator[dict[str, bool]]:
     """Leave ``out`` as it was when the body fails: remove ``out`` if this run created it, else only the ``_eval`` and
-    ``check`` entries it created. Nothing reads them after a failure, and a verdict (a task that is BROKEN) is no failure."""
-    created = not out.exists()
+    ``check`` entries it created. A verdict (a task that is BROKEN) is no failure, and once the body sets
+    ``started`` the tasks run and their logs stay, also when the run is interrupted."""
+    state = {"started": False}
     try:
+        created = not out.exists()
         before = set(os.listdir(out)) if not created else set()
-    except OSError:  # cannot tell what was there: remove nothing
-        before = {"_eval", "check"}
+    except OSError:  # cannot tell what was there: remove nothing, and the body reports the error
+        created, before = False, {"_eval", "check"}
     try:
-        yield
+        yield state
     except BaseException:
+        if state["started"]:
+            raise
         if created:
             shutil.rmtree(out, ignore_errors=True)
         else:
@@ -311,7 +315,7 @@ def cmd_repo_tasks_check(args: argparse.Namespace) -> None:
     source = parse_source(args)
     refuse_typed(source, args)  # before the manifest, the image build and the tasks
     _check_cache_flags(args)  # before the source is opened
-    with _removed_on_failure(out):  # a refusal or a failed docker step leaves no work directory (#2056)
+    with _removed_on_failure(out) as cleanup:  # a refusal or a failed docker step leaves no work directory (#2056)
         try:
             ctx, _ = _context(args, out, source)  # reads the manifest and the suite before it creates `out`
             tasks = load_tasks(ctx.content_dir, ctx.manifest, args.task)
@@ -322,6 +326,7 @@ def cmd_repo_tasks_check(args: argparse.Namespace) -> None:
                 print(f"{len(arms)} arm(s) ok: {', '.join(arms)}", file=sys.stderr)
             print(f"{len(tasks)} task(s), image {ctx.image}{' (warm: with network)' if args.warm else ''}",
                   file=sys.stderr)
+            cleanup["started"] = True  # the tasks run next: an interrupt or a full disk keeps their logs
             results = run_check(ctx, tasks, out / "check", warm=args.warm, jobs=args.jobs, log=_progress)
         except InputError:  # a ValueError: a bad cache path is a usage error (2), not a failed run (1) (#826)
             raise
