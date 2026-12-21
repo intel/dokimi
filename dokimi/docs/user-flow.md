@@ -267,10 +267,10 @@ The model first classifies each request against the collected evidence.
 `supported` requires evidence for all binding requirements. `unsupported`
 requires evidence of a conflict. `unknown` records missing or inconclusive
 evidence. The bundle saves request IDs, reasons, the input digest and citations
-for known decisions. A second call drafts one scenario for each supported
-request, including a positive prompt, a control, and a usage draft. This mode
-uses the number of supported requests as its scenario count. When none are
-supported, the bundle records the classifications and has no scenarios.
+for known decisions. A second call drafts scenarios for supported requests in
+input order, up to `--count` (default 4). Each includes a positive prompt, a
+control, and a usage draft. The bundle keeps all classifications and reports
+how many supported requests were left undrafted when the cap is reached.
 Use the independent reference and a separate judge to audit the prompts,
 including whether each retained the original binding constraints.
 

@@ -11,6 +11,7 @@ import sys
 from collections import Counter
 from dataclasses import replace
 from functools import partial
+from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Callable, Iterable
@@ -152,6 +153,9 @@ def _generate_drafts(args: argparse.Namespace, data: dict[str, Any], aliases: li
             if not requests:
                 data['prompt_chars'] = classification_chars
                 return
+            if len(requests) > count:
+                data['request_review']['not_drafted_due_to_count'] = len(requests) - count
+                requests = dict(islice(requests.items(), count))
             count = len(requests)
             evidence['development_requests'] = requests
         prompt = visibility.prompt(args.product, aliases, count, evidence, quotas=quotas)
@@ -234,8 +238,10 @@ def generate(args: argparse.Namespace) -> None:
         _publish(args, saved, cost=cli_output.cost_from_spend(spend))
     elif intake:
         counts = Counter(row['applicability'] for row in saved['request_review']['results'])
-        print(f"Saved {counts['supported']} draft(s), {counts['unsupported']} unsupported and "
+        print(f"Saved {len(saved['scenarios'])} draft(s), {counts['unsupported']} unsupported and "
               f"{counts['unknown']} unknown request(s) to {args.output}")
+        if skipped := saved['request_review'].get('not_drafted_due_to_count'):
+            print(f'{skipped} supported request(s) left undrafted due to --count {args.count}')
 
 
 def _search_config(args: argparse.Namespace, spend: Spend) -> tuple[Callable[[str], WebAnswer] | None, tuple[str, ...]]:
@@ -575,7 +581,7 @@ def register(sub: argparse._SubParsersAction, positive_int: Callable[[str], int]
     command.add_argument('--revision', help='Git revision to pin (defaults to HEAD)')
     command.add_argument('--max-files', type=positive_int, default=24, help='Maximum initial source files')
     command.add_argument('--max-lines', type=positive_int, default=160, help='Source lines per document or example')
-    command.add_argument('--count', type=positive_int, default=4, help='Scenarios to generate without --user-requests')
+    command.add_argument('--count', type=positive_int, default=4, help='Scenario count, or maximum drafts with --user-requests')
     family = command.add_mutually_exclusive_group()
     family.add_argument('--family', action='append', default=[], help='User problem family to sample (repeatable)')
     family.add_argument('--query-families', type=Path, help='Development family plan from visibility import-queries')

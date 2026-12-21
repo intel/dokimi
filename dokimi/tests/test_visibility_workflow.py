@@ -98,6 +98,26 @@ def test_generate_from_requests(development, monkeypatch, capsys, supported):
         assert len(calls) == 1
 
 
+def test_request_drafting_respects_count_and_keeps_classification(development, monkeypatch, capsys):
+    args, _, output = development
+    args.count = 1
+
+    def responder(_, prompt):
+        if prompt.startswith('Assess'):
+            return [_verdict('unknown', 'supported'), _verdict('unsupported', 'unsupported'),
+                    _verdict('known', 'supported')]
+        assert 'concurrency limit' not in prompt
+        return [dict(DRAFT, request_id='known')]
+
+    _install(monkeypatch, responder)
+    args.func(args)
+    bundle = load_artifact('visibility_scenarios', output)
+    assert [row['request_id'] for row in bundle['scenarios']] == ['known']
+    assert len(bundle['request_review']['results']) == 3
+    assert bundle['request_review']['not_drafted_due_to_count'] == 1
+    assert '1 supported request(s) left undrafted' in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(('problem', 'match'), [
     ('missing', 'one result per requested request_id'),
     ('outside', 'fall within a supplied excerpt'),

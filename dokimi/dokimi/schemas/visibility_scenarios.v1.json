@@ -296,6 +296,7 @@
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
         },
+        "not_drafted_due_to_count": {"type": "integer", "minimum": 1},
         "results": {
           "type": "array",
           "minItems": 1,
