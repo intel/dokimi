@@ -280,7 +280,7 @@ def register(eval_sub) -> None:
     from dokimi.defaults import DEFAULT_EXTRACT_MODEL_REF as default
     p = eval_sub.add_parser(
         "graph",
-        help="Build the need graph for `eval coverage` from a skill's name and description (one model call)",
+        help="Build the need graph for `eval coverage` from a skill's name and description (one retry for an unusable reply)",
     )
     p.add_argument("skill", help="Skill directory or SKILL.md; only its name and description are sent")
     p.add_argument("--out", required=True,
