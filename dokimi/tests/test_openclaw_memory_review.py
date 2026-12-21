@@ -80,6 +80,33 @@ def test_reject_invalid_output(workspace, answer):
     assert (root / "MEMORY.md").read_text() == MEMORY
 
 
+@pytest.mark.parametrize("separator", ["\x0c", "\x85", "\u2028"])
+def test_reject_nonmatching_line_boundary(workspace, separator):
+    root, command, transport = workspace
+    original = OLD + separator + "\n"
+    (root / "MEMORY.md").write_text(original)
+    respond(transport, {"old": OLD, "new": NEW, "evidence": EVENT})
+    with pytest.raises(ValueError, match="anchor"):
+        command(root, "prepare", DAY)
+    assert (root / "MEMORY.md").read_text() == original
+
+
+def test_approve_refuses_a_previously_saved_noop_proposal(workspace, tmp_path):
+    root, command, transport = workspace
+    respond(transport, {"old": OLD, "new": NEW, "evidence": EVENT})
+    ticket = command(root, "prepare", DAY)["id"]
+    state, = (tmp_path / "state").glob("dokimi-memory-review/*")
+    record = json.loads((state / f"{ticket}.json").read_bytes())
+    record.update(after=record["before"], diff="")
+    data = json.dumps(record).encode()
+    noop_ticket = command.__globals__["digest"](data)
+    (state / f"{noop_ticket}.json").write_bytes(data)
+    with pytest.raises(ValueError, match="does not change MEMORY.md"):
+        command(root, "approve", ticket=noop_ticket)
+    assert (root / "MEMORY.md").read_text() == MEMORY
+    assert not list(state.glob("approved-*.json"))
+
+
 def test_stale_sources_and_missing_context(workspace):
     root, command, transport = workspace
     assert command(root, "prepare", "2026-12-21")["status"] == "no-eligible-input"

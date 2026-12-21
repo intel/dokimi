@@ -142,30 +142,31 @@ def propose(notes, previous, day, model, context_dates):
         raise ValueError("expected an empty object or a complete memory edit")
     old, new, quote = (answer[k] for k in ("old", "new", "evidence"))
     memory = notes["MEMORY.md"].decode()
+    lines = memory.splitlines(keepends=True)
+    anchors = [index for index, line in enumerate(lines) if line.rstrip("\r\n") == old]
     if (
         not all(
             re.fullmatch(r"- Default report format: [A-Za-z0-9 -]{1,40}", s) for s in (old, new)
         )
-        or memory.splitlines().count(old) != 1
+        or len(anchors) != 1
         or old == new
         or not quote.strip()
         or quote not in notes[event].decode()
     ):
         raise ValueError("proposal failed anchor, field or evidence check")
-    updated = "".join(
-        new + line[len(old) :] if line.rstrip("\r\n") == old else line
-        for line in memory.splitlines(True)
-    )
+    anchor = anchors[0]
+    updated = lines.copy()
+    updated[anchor] = new + lines[anchor][len(old) :]
     return dict(
         report,
         status="pending",
         before=memory,
-        after=updated,
+        after="".join(updated),
         evidence=quote,
         diff="".join(
             difflib.unified_diff(
-                memory.splitlines(True),
-                updated.splitlines(True),
+                lines,
+                updated,
                 "original/MEMORY.md",
                 "proposed/MEMORY.md",
             )
@@ -341,6 +342,8 @@ def command(root, action, day=None, model="haiku", ticket=None, context_dates=()
             "prior_approval" in record and record["prior_approval"] != marker
         ):
             raise ValueError("stale proposal or already applied")
+        elif record["before"] == record["after"]:
+            raise ValueError("proposal does not change MEMORY.md")
         publish(state, root / "MEMORY.md", record, ticket, action == "approve", current)
         return {"status": "undone" if action == "undo" else "applied"}
 
