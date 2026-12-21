@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import tarfile
 from pathlib import Path
 
@@ -533,6 +534,21 @@ def test_explore_run_the_plan_pins_the_repository_the_task_is_scored_against(exp
     assert run("two") == one
     (cwd / "src" / "answer.py").write_text("a = 1\nb = 3\n", encoding="utf-8")
     assert run("three") != one
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root reads a directory without its modes")
+def test_explore_run_refuses_a_repository_it_cannot_read_before_any_arm(explore_root, cwd, monkeypatch):
+    """A subtree the plan cannot read would leave the rest of the repository unpinned: exit 2, no run directory."""
+    (cwd / "src" / "locked").mkdir()
+    (cwd / "src" / "locked").chmod(0)
+    try:
+        with refusal() as refused:
+            _run(monkeypatch, "explore", "run", "--all", "--tasks-root", "explore", "--repo-root", "src",
+                 "--out-dir", "out")
+    finally:
+        (cwd / "src" / "locked").chmod(0o755)
+    assert refused.code == 2 and f"cannot read the repository {cwd / 'src'}" in refused.err
+    assert not (cwd / "out").exists()
 
 
 def test_explore_plan_leaves_its_run_directory_out_of_the_repository(cwd):

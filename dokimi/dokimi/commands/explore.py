@@ -172,9 +172,10 @@ def _run_in_dir(args: argparse.Namespace, runner, home: Path) -> dict:
     from dokimi.runs.harness_plan import explore_plan, record_explore
 
     out_json = home / EXPLORE_RUNS_FILE
+    plan = explore_plan([(task.id, task.path, task.repo_root) for task in runner.tasks], list(runner.arms),
+                        model=runner.model, home=home)  # before the run directory: a tree it cannot read is exit 2
     with open_dir(home) as run:
-        run.write_plan(explore_plan([(task.id, task.path, task.repo_root) for task in runner.tasks],
-                                    list(runner.arms), model=runner.model, home=home))
+        run.write_plan(plan)
         runner.on_row = lambda row: record_explore(run, row)
         output = runner.run()
         run.add_artifact("explore_runs", out_json)

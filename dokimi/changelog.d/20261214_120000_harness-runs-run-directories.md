@@ -10,4 +10,5 @@
   empty; `--out` and `--out-md` get copies once the run ends. Without `--out-dir`,
   and with `tasks run --resume`, the output goes where it went before, but not
   into a run directory: an output directory, `--out` or `--out-md` in one is
-  refused (exit 2).
+  refused (exit 2). An `explore run --out-dir` whose `--repo-root` tree has a part
+  that cannot be read is refused (exit 2) before the run directory is made.

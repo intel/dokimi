@@ -155,8 +155,10 @@ def explore_cell(arm: str, model: str | None, task: str) -> dict[str, Any]:
 
 def _tree_digest(root: Path, home: Path) -> str:
     """The content of the repository ``root`` an explorer reads, as git stores it (ignored paths left out), the run
-    directory ``home`` left out when it is inside; a tree that cannot be read is its path alone."""
+    directory ``home`` left out when it is inside. A tree with a part that cannot be read is an :class:`InputError`:
+    the digest of what can be read would not change with the rest."""
     from dokimi.digest import tree_digest
+    from dokimi.files import InputError
 
     try:
         inside = home.resolve().relative_to(root.resolve()).as_posix()
@@ -165,7 +167,8 @@ def _tree_digest(root: Path, home: Path) -> str:
     try:
         return tree_digest(root, exclude=() if inside in (None, ".") else (inside,), git=True)
     except OSError as exc:
-        return f"unreadable: {exc.strerror}"
+        raise InputError(f"cannot read the repository {root} the explore tasks are scored against, so the run's plan "
+                         f"cannot pin it: {exc}. Make the whole tree readable") from exc
 
 
 def explore_plan(tasks: list[tuple[str, Path, Path]], specs: list[str], *, model: str | None,
