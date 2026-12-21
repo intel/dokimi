@@ -79,11 +79,10 @@ def test_a_bare_glob_under_a_directory_item_is_ok_naming_the_match_there(tmp_pat
     assert got["gone_*.py"] == ("ok", "glob mkl/gone_*.py -> e.g. mkl/gone_y.py", "")
 
 
-@pytest.mark.parametrize("name", ["lint?.yml", "lint[1].yml", "a*.yml"])
-def test_each_wildcard_is_read_in_the_directory_of_the_item(tmp_path, name):
-    _write(tmp_path, {"sub/AGENTS.md": "x\n", "sub/ci/build.yml": "x\n", f"sub/other/{name}": "x\n"})
-    got = Scan(WorkTree(tmp_path), frozenset()).resolve_path("sub/AGENTS.md", name, prose=True, under="sub/ci")
-    assert got == ("fail", f"sub/ci/ exists but nothing in it matches {name}; a bare glob in a list item under one that names sub/ci/ is read there")
+def test_a_star_glob_is_read_in_the_directory_of_the_item(tmp_path):
+    _write(tmp_path, {"sub/AGENTS.md": "x\n", "sub/ci/build.yml": "x\n", "sub/other/a1.yml": "x\n"})
+    got = Scan(WorkTree(tmp_path), frozenset()).resolve_path("sub/AGENTS.md", "a*.yml", prose=True, under="sub/ci")
+    assert got == ("fail", "sub/ci/ exists but nothing in it matches a*.yml; a bare glob in a list item under one that names sub/ci/ is read there")
 
 
 def test_a_bare_glob_under_an_item_naming_two_directories_keeps_ok_basename(tmp_path):
@@ -101,6 +100,33 @@ def test_a_gitignored_probe_settles_a_bare_glob_under_a_directory_item_as_for_a_
 def test_a_bare_glob_under_a_submodule_directory_item_stays_unresolved(tmp_path):
     got = _git(tmp_path, {"AGENTS.md": "- `third_party/mod/`\n  - `conf*.toml`\n", "other/conf.toml": "x\n"}, "third_party/mod")
     assert got["conf*.toml"][:2] == ("unresolved", "inside the submodule third_party/mod, which this snapshot does not hold")
+
+
+def test_a_bare_glob_under_a_link_to_a_directory_with_a_wildcard_in_its_name_is_read_in_that_directory_only(tmp_path):
+    _write(tmp_path, {"AGENTS.md": "- `owner/`\n  - `gen_*.cfg`\n", "src/pkg?/keep.txt": "x\n", "src/pkga/gen_a.cfg": "x\n"})
+    (tmp_path / "owner").symlink_to("src/pkg?")
+    got = _claims(Scan(WorkTree(tmp_path), frozenset()), "AGENTS.md")
+    assert got["gen_*.cfg"][:2] == ("fail", "owner/ exists but nothing in it matches gen_*.cfg; a bare glob in a list item under one that names owner/ is read there")
+
+
+@pytest.mark.parametrize("target", [".", "src/.."])
+def test_a_bare_glob_under_a_link_to_the_root_names_the_match_at_the_root(tmp_path, target):
+    _write(tmp_path, {"AGENTS.md": "- Sources in `owner/`\n  - `gen_*.cfg`\n", "gen_a.cfg": "x\n", "src/b.txt": "x\n"})
+    (tmp_path / "owner").symlink_to(target)
+    got = _claims(Scan(WorkTree(tmp_path), frozenset()), "AGENTS.md")
+    assert got["gen_*.cfg"] == ("ok", "glob owner/gen_*.cfg -> e.g. owner/gen_a.cfg", "")
+
+
+def test_a_glob_a_nested_guidance_file_finds_in_its_own_directory_gets_no_dependency_a_root_file_found(tmp_path):
+    # the reason of a glob names no base: `numpy` is a declared dependency at the root and the directory `sub/numpy` below `sub/`
+    glob = "- `numpy/random/*.py`\n"
+    _write(tmp_path, {"pyproject.toml": '[project]\nname = "x"\ndependencies = ["numpy"]\n', "AGENTS.md": glob, "sub/AGENTS.md": glob, "sub/numpy/core.py": "x\n"})
+    scan = Scan(WorkTree(tmp_path), frozenset())
+    for file in ("AGENTS.md", "sub/AGENTS.md"):
+        scan.check_file(file)
+    root, nested = scan.claims
+    assert (root.file, root.dependency) == ("AGENTS.md", {"name": "numpy", "source": "pyproject.toml", "table": "[project].dependencies"})
+    assert (nested.file, nested.why, nested.dependency) == ("sub/AGENTS.md", "glob numpy/random/*.py matches nothing in the tree; a build may create it", None)
 
 
 def test_a_bare_glob_under_a_linked_directory_item_names_the_match_below_the_link(tmp_path):

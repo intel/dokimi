@@ -443,9 +443,9 @@ class Scan:
         return next((x for x in self._every() if x.startswith(pre) and rx.match(x[len(pre):])
                      and (not is_dir or self._is_dir(x))), None)
 
-    def _glob_hit(self, full: str) -> str | None:
-        """The first file or directory of the tree that the glob ``full`` matches (see :func:`glob_regex`)."""
-        return self._match(glob_regex(full), False)
+    def _glob_hit(self, pat: str, real: str) -> str | None:
+        """The first file or directory below the directory ``real``, taken literally, whose rest the glob ``pat`` matches (see :func:`glob_regex`)."""
+        return self._match(glob_regex(pat), False, "" if real == "." else real + "/")  # the root is "." in `dir_set`
 
     def _bare_glob(self, pat: str, is_dir: bool, file: str, near: tuple[str, ...]) -> tuple[str, str] | None:
         """``ok_basename`` for a glob of a name alone (``type_dispatch*.hpp``) that names some file or directory (a directory if ``is_dir``), naming the match nearest ``file`` (:func:`.bare_names.nearest`)."""

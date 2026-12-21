@@ -162,7 +162,7 @@ def _scan(tmp_path, files: dict[str, str]) -> Scan:
     return Scan(WorkTree(tmp_path), frozenset())
 
 
-@pytest.mark.parametrize("name", ["x<.yml", "x>.yml", "{a}.yml", "sub/gone.py"])
+@pytest.mark.parametrize("name", ["x<.yml", "x>.yml", "{a}.yml", "lint?.yml", "lint[1].yml", "sub/gone.py"])
 def test_a_name_that_is_no_plain_file_name_keeps_its_reading_under_a_directory_item(tmp_path, name):
     # `.` and `..` cannot reach it: resolve_path strips the trailing dots of a span, and an empty span is no claim
     scan = _scan(tmp_path, {"sub/AGENTS.md": "x\n", "sub/ci/build.yml": FLOW, "sub/sub/a.py": "x\n"})
