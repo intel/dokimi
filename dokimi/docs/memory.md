@@ -384,3 +384,9 @@ baseline when you want growth to be measured from a new point. Keep apply and
 rollback as review steps in that workflow. Dokimi exits 1 for a rejected
 proposal or a conflicting snapshot, 2 for invalid input or a filesystem error, and 3 when the Dream
 price estimate exceeds the configured cap or is unavailable.
+
+## Review an OpenClaw daily note
+
+The standalone [OpenClaw memory review plugin](https://github.com/intel/dokimi/tree/main/dokimi/integrations/openclaw-memory-review)
+compares a daily note with the standing report-format preference in a private file workspace.
+Its owner-facing CLI prepares a diff, checks the reviewed inputs on approval and supports undo.

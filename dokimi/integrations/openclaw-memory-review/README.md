@@ -1,0 +1,65 @@
+<!--
+Copyright (C) 2026 Intel Corporation
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Dokimi Memory Review for OpenClaw
+
+An owner-operated CLI plugin reviews daily notes for one standing preference, the line
+`- Default report format: PDF` (or another format) in the workspace's `MEMORY.md`.
+It shows a source quote and a diff. The operator can approve or undo the edit.
+Use it with a private, locally owned file workspace on POSIX with exclusive access
+during writes. The lock serializes plugin commands. Other file editors and remote
+memory providers do not participate in that lock.
+
+## Install from this checkout
+
+From the repository root, install the Python runtime and build the independent npm package:
+
+```bash
+python3 -m venv .venv-openclaw
+.venv-openclaw/bin/pip install ./dokimi 'boto3>=1.44.12'
+export DOKIMI_PYTHON="$PWD/.venv-openclaw/bin/python"
+cd dokimi/integrations/openclaw-memory-review
+npm pack
+openclaw plugins install ./dokimi-memory-review-0.1.0.tgz
+openclaw memory-review --help
+```
+
+The Bedrock client uses the default AWS credential chain and AWS_REGION (default
+us-east-2). Use an account with access to the selected inference profile.
+Review only a workspace whose dated notes may be sent to that provider. The
+initial review without a checkpoint sends MEMORY.md and the full dated archive.
+After a checkpoint Dokimi sends the current memory, the selected day, changed
+notes, and explicitly referenced dated notes. Removed notes require manual review.
+
+## Review a change
+
+In an existing workspace take a checkpoint before adding a daily note. The default
+model is Haiku. Sonnet uses Bedrock's JSON Schema response format.
+
+```bash
+openclaw memory-review checkpoint --workspace "$WORKSPACE"
+# After the owner adds memory/2026-12-20.md:
+openclaw memory-review prepare --workspace "$WORKSPACE" --date 2026-12-20 --model sonnet
+openclaw memory-review approve --workspace "$WORKSPACE" --id "$PROPOSAL_ID"
+openclaw memory-review undo --workspace "$WORKSPACE" --id "$PROPOSAL_ID"
+```
+
+For a reference such as “as agreed with Finance”, a model may return
+`needs-context`. Supply the date of the actual policy to retry:
+
+```bash
+openclaw memory-review prepare --workspace "$WORKSPACE" --date 2026-12-20 --context-date 2026-12-04 --model sonnet
+```
+
+Inspect the quote and the actual policy before approving. Unknown policies cannot
+be recovered from wording alone. The model can also overlook an implicit reference.
+A review returns a pending proposal, a request for context, no proposal, unchanged
+inputs, or no eligible input. A partial or invalid provider reply is an error.
+A completed model call reports Bedrock usage on valid responses. Checkpoints,
+pending proposals (including private memory text) and approvals are stored in
+the owner's XDG state directory under dokimi-memory-review, keyed by workspace.
+An approval checks every source digest. Undo checks the approval and the current
+file contents. Keep this state private. No background schedule is installed.
+A local owner-controlled scheduler can invoke prepare and deliver its output privately.
