@@ -31,7 +31,8 @@ Resolver = Callable[..., tuple[str, str]]
 def build_queries(args: argparse.Namespace, sources, catalog, specs, resolve: Resolver):
     """The trigger set with its --rewrite calls priced and capped. A dry run exits 0 before any call is made.
 
-    A stop at the --max-usd cap exits 1 here: the set is written after the last rewrite, so no file is left.
+    A stop at the --max-usd cap, and one at a permanent provider error (an invalid key, an unknown model), exit 1
+    here: the set is written after the last rewrite, so no file is left.
     """
     from dokimi.external import trigger_set as ts
 
@@ -45,7 +46,10 @@ def build_queries(args: argparse.Namespace, sources, catalog, specs, resolve: Re
     try:
         return ts.build_trigger_set(sources, catalog, rewrite=rewrite, specs=specs)
     except SpendCapReached as exc:
-        print(f"Error: the --max-usd cap was reached: {exc}", file=sys.stderr)
+        from dokimi.novelty.routing_stop import PERMANENT_REASON
+
+        what = f"{exc}; no trigger set was written" if exc.reason == PERMANENT_REASON else f"the --max-usd cap was reached: {exc}"
+        print(f"Error: {what}", file=sys.stderr)
         sys.exit(EXIT_FAILURE)
 
 
@@ -65,6 +69,7 @@ def trigger_rewriter(args: argparse.Namespace, prompt: str, resolve: Resolver,
     if not args.rewrite:
         return None
     from dokimi.llm import llm_call, llm_call_with_usage
+    from dokimi.novelty.routing_stop import stop_if_run_wide
 
     @cache
     def rewrite_model() -> tuple[str, str]:
@@ -72,13 +77,17 @@ def trigger_rewriter(args: argparse.Namespace, prompt: str, resolve: Resolver,
 
     def rewrite(text: str) -> str:
         model, provider = rewrite_model()
-        if cap is None:
-            return llm_call(prompt + text, model=model, provider=provider)
-        # Under --max-usd: the cap is checked before the call and the call's usage is counted after it.
-        cap.before_call(model)
-        reply, usage = llm_call_with_usage(prompt + text, model=model, provider=provider)
-        cap.record(usage, model)
-        return reply
+        try:
+            if cap is None:
+                return llm_call(prompt + text, model=model, provider=provider)
+            # Under --max-usd: the cap is checked before the call and the call's usage is counted after it.
+            cap.before_call(model)
+            reply, usage = llm_call_with_usage(prompt + text, model=model, provider=provider)
+            cap.record(usage, model)
+            return reply
+        except Exception:  # a permanent provider error stops the run; any other error propagates as it did
+            stop_if_run_wide()
+            raise
 
     return rewrite
 

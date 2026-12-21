@@ -18,6 +18,3 @@ eval questions analyze (#1908) | S8 | 1 | the doc does not decide
 eval questions review (#1908) | S2 | 1 | the doc does not decide
 eval questions review (#1908) | S8 | 1 | the doc does not decide
 # A cell the doc decides and the command gets wrong, named by its issue or described: "defect: ...".
-# A permanent provider error ends in a traceback, exit 5: the doc gives 1 for a model call that failed.
-eval triggers generate | S3 | 5 | defect: a permanent provider error escapes as a traceback
-eval triggers generate | S4 | 5 | defect: a permanent provider error escapes as a traceback
