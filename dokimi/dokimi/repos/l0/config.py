@@ -23,8 +23,7 @@ A baseline is an earlier ``repo_readiness.v1`` report (``repo scan --out``). Wit
 fails only on a ``fail`` claim the baseline does not hold: drift a change introduced, not the
 state the repository started from. A claim the baseline resolved (``ok``, ``ok_basename``, ...) and that is
 ``unresolved`` now, a path under a renamed directory or a bare name whose file is gone, is such a claim too:
-``fail_regressed`` (#1857, #1729). A baseline failure that still resolves nowhere, held now by weaker settings (a
-deleted settings file, ``identifiers`` turned off, a new ``[[ignore]]`` entry), is ``demoted``, not ``fixed`` (#2108).
+``fail_regressed`` (#1857, #1729). A baseline failure held now by weaker settings is ``demoted``, not ``fixed`` (#2108).
 """
 
 from __future__ import annotations
@@ -44,6 +43,7 @@ from ..static import status_class
 from . import dotted_names
 from .core import is_doc
 from .identifier_claims import first_wildcard_match
+from .settings_drift import settings_drift
 
 CONFIG_PATHS = (".github/dokimi/scan.toml", ".dokimi/scan.toml")  # the lookup order of the repository config (#318)
 CONFIG_PATH = CONFIG_PATHS[1]
@@ -453,8 +453,7 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
     (``gitignore``), a build rule (``generated``) or a declared dependency (``dependency``) settles keeps its
     reading, and so does an ``unresolved_*`` one and a ``python_fence``, whose ``unresolved`` means not
     type-checked (no ``--python-env``, an older tool, a module the environment lacks), not gone. So does a claim
-    that resolved at the baseline to a changelog fragment, which a release deletes: ``fragment`` gives the note of
-    a path that is one (:func:`_kept_fragment`, #2112)."""
+    that resolved at the baseline to a changelog fragment, which a release deletes (``fragment``, :func:`_kept_fragment`, #2112)."""
     claims = baseline.get("claims") or []
     resolved = [c for c in claims if status_class(str(c.get("status", ""))) == "ok"]
     reached = _reached(resolved)
@@ -505,8 +504,7 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
 
 
 def _reached(resolved: list[dict[str, Any]]) -> dict[tuple[str, str, str], list[str]]:
-    """Per key, the files the baseline's resolved claims reached: each one's ``match``, or of a report written before
-    ``match``, the ``why`` of an ``ok`` path claim of the scan that is one bare path (:func:`_meant`)."""
+    """Per key, the files the baseline's resolved claims reached: each one's ``match``, else (a report older than ``match``) the bare path its ``why`` holds (:func:`_meant`)."""
     out: dict[tuple[str, str, str], list[str]] = {}
     for c in resolved:
         if path := (c.get("match") if "match" in c else _meant(c)):
@@ -515,8 +513,7 @@ def _reached(resolved: list[dict[str, Any]]) -> dict[tuple[str, str, str], list[
 
 
 def _kept_fragment(claim: dict[str, Any], reached: list[str], fragment: Callable[[str], str | None]) -> bool:
-    """Whether a file ``claim`` reached at the baseline is a changelog fragment (#2112); its note then goes in the claim's ``why``,
-    which stays ``unresolved``."""
+    """Whether a file ``claim`` reached at the baseline is a changelog fragment (#2112), its note then put in the claim's ``why``."""
     for path in reached:
         if note := fragment(path):
             claim["why"] = f"resolved at the baseline ({path}), {note}; {claim.get('why')}"
@@ -618,8 +615,7 @@ def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: st
     counts of the report follow. With the head's ``files``, so does one whose ``match`` at the baseline left the tree
     while it resolves to another file now; ``is_link`` says whether a tracked path is a symlink, the only kind of file a path below it can be held by,
     and ``held_dirs`` are the directories the scan counts as present that hold no tracked file (a submodule's).
-    The settings both reports applied are compared by :func:`_settings_drift`, which changes no verdict. ``fragment`` gives
-    the note of a path that is a changelog fragment of the head's config, None for any other (see :func:`_regress`)."""
+    :func:`.settings_drift.settings_drift` compares the settings both reports applied, changing no verdict; ``fragment`` gives the note of a changelog fragment's path (:func:`_regress`)."""
     old = Counter(_key(c) for c in baseline.get("claims") or [] if str(c.get("status", "")).startswith("fail"))
     now_fail = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     left = Counter(old)  # a key the baseline holds n times covers n claims; the rest are new
@@ -634,72 +630,10 @@ def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: st
     failing = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     block = {"source": source, "known": sum(c["baselined"] for c in failing),
              "new": sum(not c["baselined"] for c in failing), "fixed": sum(left.values()),
-             **_settings_drift(payload, baseline, left),
+             **settings_drift(payload, baseline, left, _key, Ignore, _settler, SETTINGS),
              **claim_drift(payload["claims"], baseline.get("claims") or [])}
-    block["fixed"] -= block.get("demoted", 0)
     payload["baseline"] = block
     return block
-
-
-def _settings_drift(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -> dict[str, Any]:
-    """``demoted`` and ``settings_changed`` of the ``baseline`` block, from the ``scan_config`` blocks of both reports (#2108).
-
-    ``demoted`` counts the baseline's failures not failed now (``left``) that still resolve nowhere: ``unresolved_identifier``,
-    or ``unresolved_ignored`` by an ``[[ignore]]`` entry or a setting the baseline lacked. A change that can only demote or
-    settle a claim the baseline's settings fail adds one warning to the report. A baseline with no ``scan_config`` adds nothing."""
-    old, new = baseline.get("scan_config"), payload.get("scan_config")
-    if not isinstance(old, dict) or not isinstance(new, dict):
-        return {}
-    changed, weaker = _settings_changed(old, new)
-    entries = [Ignore(str(e.get("pattern")), "", e.get("kind")) for e in new.get("ignore") or [] if isinstance(e, dict)]
-    on, had = {s for s in SETTINGS if new.get(s) == "ignore"}, _entries(old)
-    demoted: Counter = Counter()
-    for claim in payload["claims"]:
-        key = _key(claim)
-        if demoted[key] < left[key] and _held_weaker(claim, entries, had, on, old):
-            demoted[key] += 1
-    if weaker:
-        payload.setdefault("warnings", []).append(
-            f"scan settings weaker than at the baseline: {'; '.join(weaker)}; a claim they demote or settle does not "
-            "fail, and a baseline failure they hold counts as demoted, not fixed")
-    return {"demoted": sum(demoted.values()), "settings_changed": changed}
-
-
-def _entries(block: dict[str, Any]) -> set[tuple[str, Any]]:
-    return {(str(e.get("pattern")), e.get("kind")) for e in block.get("ignore") or [] if isinstance(e, dict)}
-
-
-def _settings_changed(old: dict[str, Any], new: dict[str, Any]) -> tuple[list[str], list[str]]:
-    """What changed from the baseline's settings ``old`` to ``new``, and the part of it that makes them weaker."""
-    changed: list[tuple[str, bool]] = []
-    was, now = old.get("source"), new.get("source")
-    if was != now:
-        changed.append((f"{was} removed" if now is None else f"{now} added" if was is None else f"settings file {was} -> {now}",
-                        now is None))
-    for key in ("identifiers", *SETTINGS):
-        a, b = old.get(key, "unresolved"), new.get(key, "unresolved")
-        if a != b:
-            changed.append((f"{key} {a} -> {b}", b == ("unresolved" if key == "identifiers" else "ignore")))
-    before, after = _entries(old), _entries(new)
-    for verb, entries, weak in (("added", after - before, True), ("removed", before - after, False)):
-        changed += [(f"[[ignore]] {verb}: `{p}`" + (f" (kind {k})" if k is not None else ""), weak)
-                    for p, k in sorted(entries, key=str)]
-    return [text for text, _ in changed], [text for text, weak in changed if weak]
-
-
-def _held_weaker(claim: dict[str, Any], entries: list[Ignore], had: set[tuple[str, Any]], on: set[str],
-                 old: dict[str, Any]) -> bool:
-    """Whether ``claim`` resolves nowhere and passes only by the head's settings: ``unresolved_identifier``, or
-    ``unresolved_ignored`` by the first ``[[ignore]]`` entry that matches it when the baseline lacked that entry, else
-    by a setting the baseline had off."""
-    status = claim.get("status")
-    if status != "unresolved_ignored":
-        return status == "unresolved_identifier"
-    rule = next((e for e in entries if e.matches(claim)), None)
-    if rule is not None:
-        return (rule.pattern, rule.kind) not in had
-    by = _settler(claim, claim.get("source", "framework") == "framework", "unresolved", on)
-    return by is not None and old.get(by[0]) != "ignore"
 
 
 def _entry(claim: dict[str, Any]) -> dict[str, Any]:
