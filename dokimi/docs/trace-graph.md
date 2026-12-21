@@ -15,7 +15,7 @@ Each event gives zero or more labels on the main thread's path:
 | `command` | one label per part of the command: `checkout`, `install`, `test`, `build`, `run`, `author` (a redirect, `sed -i`, `cp`), `inspect` (`ls`, `git status`, `grep`), or `other` |
 | `read` | `read` |
 | `edit` | `author` |
-| `tool` | its name; `Skill` is `load_skill` |
+| `tool` | its label from `TOOL_LABELS`: `Skill` is `load_skill`, reads `read`, search tools `search`, editors `author`; other names as they are |
 
 Noise gets no label: `echo`, `cd`, `export`, loop keywords. A pure file read (`cat`, `sed -n`, `head`) gets none,
 because its `read` event carries the step. A read that writes (a redirect, `sed -i`, sed's `w`) is `author`. A heredoc
