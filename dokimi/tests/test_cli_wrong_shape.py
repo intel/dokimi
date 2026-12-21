@@ -333,6 +333,14 @@ def test_the_gate_keeps_its_reach():
         f"{sorted(keyed - reached)} are not reached ({skipped} of {cases} cases skipped as not reached)")
 
 
+def test_a_variant_answered_by_the_report_named_after_the_file_is_not_reached():
+    """#2057: `eval judge agreement --answers` without its arms answers `saved to <dir>/answers_crossjudge.json` as the good file did."""
+    param = next(p for p in KEYED["eval judge agreement"] if p.name == "--answers")
+    good = faults.run(param.command, None, param)
+    variant = next(v for v in variants(good_doc(param)) if v.label == "drop arms")
+    assert _run_variant(param, good, variant, []) is None
+
+
 def test_a_good_value_opens_no_connection_but_the_listed_ones():
     """#1621: the good value of a parameter does not reach a remote host, so a variant that does is the variant's."""
     opened = {k for c in KEYED for k in survey(c, False).good_connections}

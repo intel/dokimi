@@ -11,6 +11,8 @@ SPDX-License-Identifier: Apache-2.0
 
 # Pointing Dokimi At An External Content Repository
 
+Starting from a product request? [Create a skill in your own workspace](start/product-skill.md) and preview a paired evaluation before connecting a provider.
+
 ## API, CLI, MCP, custom and skill evals
 
 An external suite can exercise the same operation through several interfaces.

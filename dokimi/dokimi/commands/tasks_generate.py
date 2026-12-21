@@ -229,9 +229,10 @@ def add_parser(eval_tasks_sub, positive_int) -> None:
         "history, no pull request file needed. Exits 2 on a usage error, among them a malformed source, an unpinned remote, a local source "
         "that is not a directory or a --cache-dir that is not a usable directory (so is a $DOKIMI_REPO_CACHE, without the flag). With graph, also 2 on an index that does not read or matches no file "
         "of the source, and 1 when no target of the index gave a task, the tasks cannot be written or the source "
-        "cannot be resolved at the revision. With replay or prs, 1 when no pull request gave a task, a task cannot "
-        "be written, the source cannot be opened, or the threads or pull request file, the manifest or the prompt "
-        "file cannot be used. With history, 2 on an unpinned source or a --subject that is empty or not a "
+        "cannot be resolved at the revision. With replay or prs, also 2 when the threads or pull request file cannot be read or parsed, and "
+        "1 when no pull request gave a task, a task cannot "
+        "be written, the source cannot be opened, or the threads or pull request file holds no pull request, or "
+        "the manifest or the prompt file cannot be used. With history, 2 on an unpinned source or a --subject that is empty or not a "
         "regular expression, and 1 when no commit gave a task, a task cannot be written, the source is a shallow "
         "clone, or the source's history, the "
         "manifest or the prompt file cannot be used")

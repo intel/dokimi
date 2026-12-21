@@ -224,7 +224,7 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
     A bare identifier the tree's code lacks but that names a tracked file (``bench_fftnd`` for ``bench_fftnd.py``)
     is ``ok_stem``; one that is a name of the running Python's ``builtins`` (``ImportError``) is ``ok_builtin``, with
     either ``identifiers`` setting and before the ignores, so an ``[[ignore]]`` entry for it matches nothing.
-    An ignored claim that is not ``ok`` becomes ``unresolved_ignored``: still listed, never a failure.
+    An ignored claim that is not ``ok``, or is ``ok_comment``, becomes ``unresolved_ignored``: still listed, never a failure.
     """
     where = config.source or CONFIG_PATH  # no source: the defaults, which only the identifier hint names
     hits = [0] * len(config.ignore)
@@ -250,7 +250,7 @@ def apply_config(claims: list[dict[str, Any]], config: ScanConfig, files: Iterab
                             f"so it does not fail unless {where} sets identifiers = \"fail\"")
             demoted += 1
             status = claim["status"]
-        if status.startswith("ok"):
+        if status.startswith("ok") and status != "ok_comment":  # an entry may declare a name only a comment has (#1863)
             continue
         by = _settler(claim, framework, status, on)
         for i, rule in enumerate(config.ignore):

@@ -1186,7 +1186,7 @@ whose revision is still missing is listed and left out.
 
 The command exits 2, before it reads the threads file, on a malformed source,
 an unpinned remote, a local source that is not a directory, a pinned local path inside a repository
-that is not its root (`<repo>/sub@<sha>`: give the root), or a `--cache-dir` that is not a usable directory. It exits 1 when the threads file cannot be read or holds no pull
+that is not its root (`<repo>/sub@<sha>`: give the root), or a `--cache-dir` that is not a usable directory, and also 2 when the threads file cannot be read or parsed (`Error: cannot read the threads file <path>: ...`). It exits 1 when the threads file holds no pull
 request, when no pull request gave a task (written, or kept from before), and
 on an error that is not one pull request's own: a malformed pull request, a
 source it cannot open, a manifest that is missing or malformed, the prompt file, or a task it cannot write. Each prints
@@ -1395,7 +1395,7 @@ and `headRefOid` it lacks from `origin`; a local repository is read as it is, so
 The command prints one line per pull request (`written`, `kept` or `skipped`, with the
 reason or the counts) and a summary. It exits 2, before it reads the pull request file, on a
 malformed source, an unpinned remote, a local source that is not a directory, a pinned local path inside
-a repository that is not its root (`<repo>/sub@<sha>`: give the root), or a `--cache-dir` that is not a usable directory. It exits 1 when the pull request file cannot be read or
+a repository that is not its root (`<repo>/sub@<sha>`: give the root), or a `--cache-dir` that is not a usable directory, and also 2 when the pull request file cannot be read or parsed (`Error: cannot read the pull request file <path>: ...`). It exits 1 when the pull request file
 holds no pull request, when no pull request gave a task (written, or kept from before), and on
 an error that is not one pull request's own: a malformed pull request (a `number` that is not
 an integer), a source it cannot open, a manifest that is missing or malformed, the prompt file (unreadable or empty), an `--out-dir` that cannot be listed (its tasks cannot be told from none, so a pull request
@@ -2537,7 +2537,7 @@ the repository cannot fix:
   Paths, links, scripts and labels still fail when the tree lacks them. The identifier check does not read dokimi's own files as code: everything under `.dokimi/`, `.github/dokimi/scan.toml` (that file alone: the other files of `.github/dokimi/` are read), the manifest (in a working tree or a pinned `<dir>@<rev>`: with `--manifest-file`, the path the tree lists for that file, which a pinned commit finds under `<dir>` and a link there is followed; a `--manifest-file` outside the tree or one the commit does not list leaves nothing out), and any `repo_readiness.v1` report in the tree (the `--out` file, the `--json` document, a baseline), so a name only they hold is not found.
 - `.github/dokimi/scan.toml` or `.dokimi/scan.toml` in the tree is the repository's own setting; the scan reads the first of the two that the tree lists, in that order, and `scan_config.source` names it. When the tree lists both, the scan reads `.github/dokimi/scan.toml`, ignores the other, and says so in `scan_config.warnings` and in `warnings`; this warning does not make the scan `incomplete`. A file with an error is not replaced by the other one. A `scan.toml`, `scan.yaml` or `scan.yml` that the tree lists in `dokimi/`, `.dokimi/`, `.github/dokimi/` or `.github/` (not the two read paths) is never read: it is named in `scan_config.warnings` and in `warnings` as not read, the check is on the path alone (so a fixture there warns: move or rename it), and the warning does not make the scan `incomplete`. `identifiers = "fail"` restores
   failing on a missing identifier. Each `[[ignore]]` entry (`pattern`, an fnmatch on the claim text;
-  optional `kind`; a required `reason`) turns a matching claim that is not `ok` into
+  optional `kind`; a required `reason`) turns a matching claim that is not `ok`, or is `ok_comment`, into
   `unresolved_ignored`. That claim stays in the `unresolved` class; `counts`, `by_file`, `by_kind`,
   `by_source` and `summary.claims` of the `--json` document add `ignored`, how many of the `unresolved`
   claims are `unresolved_ignored` (absent when none is), the console line reads
@@ -2582,6 +2582,35 @@ the repository cannot fix:
   and the file it matched) in a collapsed `<details>` block, and shows none when there are none; the same
   rows are the `by_name` list of the check in `report summary --format json`. A guidance file the gate must
   protect names its paths from the repository root. Verdicts, the other counts and exit codes do not change.
+- An identifier the tracked non-doc files spell only in comments (#1863) is `ok_comment`, with the file and line of the
+  first such comment in its `why` (`` `sibling_pkg` found only in a comment, .github/workflows/ci.yml:3 ``), so its
+  verdict is seen to hang on a comment. A comment is read by the file's suffix, without a lexer: in a C-family file
+  (`.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hpp`, `.hh`, `.hxx`, `.cu`, `.cuh`, `.ipp`, `.tpp`, `.inl`, `.cl`, `.java`, `.js`, `.ts`, `.go`, `.rs`,
+  `.kt`, `.swift`, `.css`) a line whose first non-blank characters are `//` and the text of a `/* */` block (an unclosed
+  one runs to the end of the file), and `#` starts no comment (`#define`, `#include` are code); in any other file a line
+  whose first non-blank character is `#`. A comment after code on its line (`x = 1  # name`) counts as code, and so does a `//` after code in a C-family file, with a `/*` in it opening no block. A `/*` in a string, a character literal, a C++ raw string (`R"(...)"`, `R"x(...)x"`, also with a `u8`, `u`, `U` or `L` prefix) or, in a `.rs` file, a Rust raw string (`r#"..."#`, also with a `b` or `c` prefix) opens no block; in a `.js` or `.ts` file a `'...'` string of any length and a template literal `` `...` `` (which may run over lines, and holds a template in a `${...}` to two levels) hold none either, so `'./dist/*.js'` hides nothing; a regex literal after an operator, an opening bracket, `return` or at a line's start (`/"/`) opens no string. The
+  claim stays in the `ok` class: `counts`, `by_file`, `by_kind`, `by_source` and `summary.claims` add `comment`, how
+  many of the `ok` claims are `ok_comment` (absent when none is), and the console line reads
+  `ok 5 (1 only in a comment)`. An `[[ignore]]` entry that matches an `ok_comment` claim counts a hit, is needed (never
+  `redundant`, never `unused_ignore`) and makes the claim `unresolved_ignored` with its reason, so an entry that
+  declares a name external stays in use and the claim stays settled when the comment goes. Any other `ok_*` claim
+  still skips the entries. No `fail` count or exit code changes.
+- A C++ qualified name `a::b` (`` `sycl::handler::host_task` ``) is checked by its last segment, as a bare name is
+  (#2106). When that check fails and its first segment is no namespace that the code of the tracked C and C++ files
+  (`.c`, `.h`, `.cc`, `.cpp`, `.cxx`, `.hpp`, `.hh`, `.hxx`, `.cu`, `.cuh`, `.ipp`, `.tpp`, `.inl`, comments left out)
+  declares, the claim is `unresolved`, its `why` ending ``; `sycl` is no namespace the tracked C/C++ files declare, so it
+  is likely a name of another library``, under either `identifiers` setting. A declaration is `namespace a {`,
+  `inline namespace a {`, `namespace a::b {` (its first segment `a`) or an alias `namespace a = ...;`, with an attribute
+  before the name (`namespace [[deprecated]] a {`) or a word, with its parenthesised arguments, after it
+  (`namespace std _GLIBCXX_VISIBILITY(default) {`, `namespace a __attribute__((...)) {`). A class, struct, union or enum
+  (`class A {`, `struct A;`, `enum class A : int {`, also with an attribute or an upper-case export macro before the
+  name) is a scope of the tree too, so `A::typo` keeps its check; in a Rust file so is a `mod`, `struct`, `enum` or
+  `trait`, also as a raw identifier `mod r#config` (`config::typo` for `mod config`, but `mycrate::config::typo` is `unresolved` as long as `mycrate`, the crate's own
+  name, is no scope it declares). `using namespace a;`
+  declares nothing, and neither does a string, raw string (a Rust `r#"..."#` too) or character literal, or a `//` comment (also one after code), that spells one; the `'` of a digit separator (`1'000`) opens no character literal. A name whose last segment is found stays `ok`, and one whose first segment is a namespace of the tree
+  keeps the check of a bare name (`toy::keep_alvie` fails with `identifiers = "fail"` when the tree declares
+  `namespace toy`). So a typo in the first segment (`dptcl::utils::keep`) is `unresolved`, not `fail`, and in a tree with
+  no C or C++ file every such name not found is `unresolved`. No setting settles it; an `[[ignore]]` entry does.
 - `--baseline FILE` reads an earlier report (`--out`, or the `--json` document); `--baseline baseline:NAME` reads the
   `repo_readiness.v1` report of the run a [runs baseline](runs.md#reading-a-baseline-baselinename) points to. A `fail` claim that
   report also fails, matched by file, kind and text and not by line, is `baselined` (once per claim the baseline holds), and the gate

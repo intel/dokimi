@@ -1,0 +1,309 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+
+"""The eval-to-need map behind ``eval coverage`` (#331): which graph nodes each eval grades.
+
+The map is a ``coverage_map.v1`` sidecar that dokimi owns. Nothing is written into the user's files, and nothing
+in their files is read as a label. An entry is keyed by (source, id) and binds to the digest of the eval's text
+and files, the graph's digest, the mapper model and the prompt version. A rerun with unchanged inputs reuses
+every entry and makes no model call, so it gives the same report.
+
+Method: the strict mapper (one draw, the default) chosen by the experiments of issue #331. Draws above one take a
+majority vote; a person's correction (``confirmed_by: user``) is kept while its eval and graph digests hold.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from dokimi.artifacts import load_artifact, save_artifact
+from dokimi.eval_coverage import MAPPER_TEXT_LIMIT, EvalRow, Mapping, graph_digest
+from dokimi.files import InputError
+from dokimi.harnesses.solver_stream import redact
+from dokimi.novelty.client import SpendCapReached, accepting, parse_json_object
+from dokimi.novelty.routing_stop import PERMANENT_REASON, is_run_wide
+
+KIND = "coverage_map"
+PROMPT_VERSION = "eval-coverage-map.v1"
+SYSTEM = "You map one agent-skill eval onto the nodes of a need graph. Reply with JSON only."
+#: Names of environment variables whose values are credentials (the same rule the run records use).
+_SECRET_NAME = re.compile(r"TOKEN|PASSWORD|PASSWD|AUTH|SECRET|KEY|PROXY", re.IGNORECASE)
+
+
+def secrets_scrubber() -> Callable[[str], str]:
+    """A scrubber for text that may carry a provider error: the values of the credential variables are hidden."""
+    values = [v for k, v in os.environ.items() if _SECRET_NAME.search(k)]
+    return lambda text: redact(text, values)
+RULE = ("Pick only the nodes this eval directly tests: nodes that the expected output must show the agent "
+        "handling correctly. Usually one to four nodes. If no node in the graph is what this eval tests, "
+        "return an empty list.")
+DEFAULT_MAP_NAME = "coverage-map.json"
+
+
+def mapper_prompt(graph: dict, row: EvalRow) -> str:
+    nodes = "\n".join(f"{n['id']}: {n['text']}" for n in graph["nodes"])
+    grader = f"\n\nVERIFIER\n{row.grader}" if row.grader else ""
+    text = row.text[:MAPPER_TEXT_LIMIT - len(grader)] + grader
+    return (f"NEED GRAPH (id: need)\n{nodes}\n\nEVAL\n{text}\n\n{RULE}\n"
+            'Reply ONLY JSON: {"nodes": ["n1", "n2"]}')
+
+
+def _nodes_reply(reply: str) -> dict:
+    data = parse_json_object(reply, strict=False)
+    if not isinstance(data.get("nodes"), list) or not all(isinstance(n, str) for n in data["nodes"]):
+        raise ValueError('reply is not {"nodes": [...]}')
+    return data
+
+
+def _majority(draws: list[set[str]]) -> set[str]:
+    need = len(draws) // 2 + 1
+    counts = Counter(n for d in draws for n in d)
+    return {n for n, c in counts.items() if c >= need}
+
+
+def _agreement(draws: list[set[str]]) -> float | None:
+    """Mean pairwise Jaccard of the draws; None for one draw, where agreement is not defined."""
+    if len(draws) < 2:
+        return None
+    pairs = [(a, b) for i, a in enumerate(draws) for b in draws[i + 1:]]
+    return round(sum(1.0 if not (a | b) else len(a & b) / len(a | b) for a, b in pairs) / len(pairs), 4)
+
+
+def _ask(client: Any, graph: dict, row: EvalRow, draws: int, sets: list[set[str]]) -> None:
+    """Ask for the draws ``sets`` does not hold yet. Each paid reply is appended as it arrives, so a stop keeps it."""
+    for draw in range(len(sets), draws):
+        try:
+            reply = client.text(mapper_prompt(graph, row), system=SYSTEM, accept=accepting(_nodes_reply),
+                                draw=draw)
+            sets.append(set(_nodes_reply(reply)["nodes"]))
+        except ValueError as exc:
+            raise InputError(f"the mapper gave no usable reply for {row.source} eval {row.id!r}: {exc}") from exc
+
+
+def map_once(client: Any, graph: dict, row: EvalRow) -> set[str]:
+    """The nodes one eval grades, by one draw of the strict mapper: the self-check of a draft (``eval_drafts``)."""
+    sets: list[set[str]] = []
+    _ask(client, graph, row, 1, sets)
+    return sets[0]
+
+
+def _fresh(entry: dict, row: EvalRow, gd: str, model: str, draws: int) -> bool:
+    if entry.get("row_digest") != row.digest or entry.get("graph_digest") != gd:
+        return False
+    if entry.get("confirmed_by") == "user":
+        return True
+    return (entry.get("model") == model and entry.get("prompt_version") == PROMPT_VERSION
+            and entry.get("draws") == draws)
+
+
+def read_map(path: Path) -> dict[tuple[str, str], dict]:
+    """The entries of an existing map, keyed by (source, id); empty when there is no map yet."""
+    if not path.exists():
+        return {}
+    data = load_artifact(KIND, path)
+    return {(e["source"], e["id"]): e for e in data["entries"]}
+
+
+@dataclass
+class Built:
+    entries: list[dict]  # the mappings that hold for this run's rows: what the report reads
+    kept: list[dict]     # a person's correction this run could not refresh: kept on disk, never counted as covered
+    pending: list[dict]  # the paid draws of rows no run has finished, for the rerun
+    mapper: dict
+    failed: list[dict]   # rows the mapper failed on: not in current, not in the report; a rerun maps them
+    stop_error: str | None = None  # the provider error text of a permanent_error stop (the rows after it were not sent)
+
+
+def _sorted_entry(entry: dict, order: dict[str, int]) -> dict:
+    return {**entry, "nodes": sorted(entry["nodes"], key=lambda n: order.get(n, len(order)))}
+
+
+def _correction(row: EvalRow, gd: str, nodes: list[str]) -> dict:
+    return {"source": row.source, "id": row.id, "row_digest": row.digest, "graph_digest": gd,
+            "model": None, "prompt_version": None, "draws": None, "nodes": nodes, "confirmed_by": "user",
+            "agreement": None}
+
+
+def _mapping(row: EvalRow, gd: str, model: str, draws: int, sets: list[set[str]], order: dict[str, int]):
+    """The mapping a row's draws make, and how many nodes the mapper named that the graph does not have."""
+    valid = [{n for n in s if n in order} for s in sets]
+    unknown = sum(len(s) - len(v) for s, v in zip(sets, valid, strict=True))
+    entry = {"source": row.source, "id": row.id, "row_digest": row.digest, "graph_digest": gd, "model": model,
+             "prompt_version": PROMPT_VERSION, "draws": draws, "nodes": sorted(_majority(valid), key=lambda n: order[n]),
+             "confirmed_by": "model", "agreement": _agreement(valid)}
+    return entry, unknown
+
+
+def _pending_fresh(rec: dict, row: EvalRow, gd: str, model: str, draws: int) -> bool:
+    return (rec.get("row_digest") == row.digest and rec.get("graph_digest") == gd and rec.get("model") == model
+            and rec.get("prompt_version") == PROMPT_VERSION and rec.get("draws") == draws)
+
+
+def _resume(rec: dict | None, row: EvalRow, gd: str, model: str, draws: int) -> list[set[str]]:
+    """The paid draws of an earlier run that stopped on this row, when its digests and settings still hold."""
+    if rec is None or not _pending_fresh(rec, row, gd, model, draws):
+        return []
+    return [set(s) for s in rec["sets"]][:draws]
+
+
+@dataclass
+class _Run:
+    gd: str
+    order: dict[str, int]
+    model: str
+    draws: int
+    current: list[dict] = field(default_factory=list)
+    kept: list[dict] = field(default_factory=list)
+    pending: list[dict] = field(default_factory=list)
+    failed: list[dict] = field(default_factory=list)
+    stopped: str | None = None
+    stop_error: str | None = None
+    mapped: int = 0
+    reused: int = 0
+    stale: int = 0
+    unknown: int = 0
+
+    def map_row(self, client: Any, graph: dict, row: EvalRow, prev: dict | None, resume: dict | None) -> None:
+        sets = _resume(resume, row, self.gd, self.model, self.draws)
+        if self.stopped is not None:  # the run is over: the row waits for the next one, with its paid draws
+            return self.park(row, prev, sets)
+        try:
+            _ask(client, graph, row, self.draws, sets)
+        except SpendCapReached as exc:
+            self.stopped = exc.reason
+            if exc.reply and not exc.truncated:
+                try:
+                    sets.append(set(_nodes_reply(exc.reply)["nodes"]))
+                except ValueError:
+                    pass  # the paid reply was unusable, so retain only earlier draws
+            if len(sets) < self.draws:
+                return self.park(row, prev, sets)
+        except Exception as exc:  # noqa: BLE001 - any mapper failure (transports raise many types): the others still count
+            scrub = secrets_scrubber()  # provider error text reaches the map run output and the report: hide the keys
+            if is_run_wide(exc):  # no key, an unknown model, a refused account: every later row would fail the same way
+                self.stopped, self.stop_error = PERMANENT_REASON, scrub(str(exc))[:200] or type(exc).__name__
+                return self.park(row, prev, sets)
+            text = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+            self.failed.append({"source": row.source, "id": row.id, "reason": scrub(text)})
+            return self.park(row, prev, sets)
+        entry, unknown = _mapping(row, self.gd, self.model, self.draws, sets, self.order)
+        self.current.append(_sorted_entry(entry, self.order))
+        self.mapped += 1
+        self.unknown += unknown
+
+    def park(self, row: EvalRow, prev: dict | None, sets: list[set[str]]) -> None:
+        """A row this run did not finish: a person's correction is kept on disk (never counted), its draws are kept."""
+        if prev is not None and prev.get("confirmed_by") == "user":
+            self.kept.append(prev)
+        if sets:
+            self.pending.append({"source": row.source, "id": row.id, "row_digest": row.digest,
+                                 "graph_digest": self.gd, "model": self.model, "prompt_version": PROMPT_VERSION,
+                                 "draws": self.draws, "sets": [sorted(s) for s in sets]})
+
+
+def build(graph: dict, rows: list[EvalRow], previous: dict[tuple[str, str], dict], *, client: Any,
+          model: str, draws: int, corrections: dict[tuple[str, str], list[str]],
+          pending: dict[tuple[str, str], dict] | None = None) -> Built:
+    """Entries for every row: a correction, a fresh earlier entry, or a new mapping. Rows gone from the input drop out.
+
+    A spend cap (or a stop) ends the run early: the mappings paid for so far are kept, the rows it did not reach
+    have no entry (``mapper["unmapped"]``) and ``mapper["stopped"]`` names the reason. Draws paid for on a row
+    the run did not finish are kept in ``pending``; a rerun passes them back and pays only for the rest. Any
+    other mapper failure is listed in ``failed`` and the run goes on to the next row.
+    """
+    gd = graph_digest(graph)
+    order = {n["id"]: i for i, n in enumerate(graph["nodes"])}
+    run = _Run(gd, order, model, draws)
+    for row in rows:
+        key = (row.source, row.id)
+        prev = previous.get(key)
+        if key in corrections:
+            run.current.append(_sorted_entry(_correction(row, gd, corrections[key]), order))
+        elif prev is not None and _fresh(prev, row, gd, model, draws):
+            run.current.append(_sorted_entry(prev, order))
+            run.reused += 1
+        else:
+            if prev is not None and prev.get("confirmed_by") == "user":
+                run.stale += 1  # the eval or the graph moved under a person's correction: counted as stale, even when a cap parks the row
+            run.map_row(client, graph, row, prev, (pending or {}).get(key))
+    current = run.current
+    removed = len(set(previous) - {(r.source, r.id) for r in rows})
+    mapped_keys = {(e["source"], e["id"]) for e in current}
+    unmapped = sum((r.source, r.id) not in mapped_keys for r in rows)
+    model_entries = [e for e in current if e["confirmed_by"] == "model" and e["agreement"] is not None]
+    split = [e["id"] for e in model_entries if e["agreement"] < 1.0]
+    mapper = {"model": model, "prompt_version": PROMPT_VERSION, "draws": draws,
+              "mapped": run.mapped, "reused": run.reused,
+              "user_confirmed": sum(e["confirmed_by"] == "user" for e in current),
+              "stale_confirmations": run.stale, "removed_entries": removed, "unknown_nodes": run.unknown,
+              "mean_agreement": (round(sum(e["agreement"] for e in model_entries) / len(model_entries), 4)
+                                 if model_entries else None),
+              "split_evals": split,
+              "noise": round(len(split) / len(model_entries), 4) if model_entries else None,
+              "unmapped": unmapped, "stopped": run.stopped}
+    return Built(current, run.kept, run.pending, mapper, run.failed, run.stop_error)
+
+
+def read_pending(path: Path) -> dict[tuple[str, str], dict]:
+    """The paid draws of rows an earlier run did not finish, keyed by (source, id); empty when there are none."""
+    if not path.exists():
+        return {}
+    data = load_artifact(KIND, path)
+    return {(p["source"], p["id"]): p for p in data.get("pending", [])}
+
+
+def write_map(path: Path, entries: list[dict], pending: list[dict]) -> None:
+    save_artifact(KIND, {"artifact_name": KIND, "entries": entries, "pending": pending}, path)
+
+
+def mappings(entries: list[dict]) -> list[Mapping]:
+    return [Mapping(id=e["id"], source=e["source"], nodes=tuple(e["nodes"]), confirmed_by=e["confirmed_by"],
+                    agreement=e["agreement"]) for e in entries]
+
+
+def default_map_path(graph_path: Path) -> Path:
+    return graph_path.resolve().parent / DEFAULT_MAP_NAME
+
+
+def _usable(entry: dict | None, row: EvalRow, gd: str, model: str | None) -> bool:
+    """Whether a map entry holds for this eval text and graph; with ``model``, made by it (or confirmed by a person)."""
+    if entry is None or entry["row_digest"] != row.digest or entry["graph_digest"] != gd:
+        return False
+    if model is None or entry["confirmed_by"] == "user":
+        return True
+    return entry["model"] == model and entry["prompt_version"] == PROMPT_VERSION
+
+
+def fresh_entries(graph: dict, rows: list[EvalRow], path: Path, *, model: str | None = None) -> list[dict]:
+    """The map's entries for ``rows``, read without any model call; each must hold for this graph and eval text.
+
+    With ``model``, an entry the mapper made with another model (or another prompt version) does not count either.
+    Raises ``InputError`` naming the evals with no usable entry: the map has to be built first with
+    ``dokimi eval coverage``.
+    """
+    entries = read_map(path)
+    gd = graph_digest(graph)
+    found: list[dict] = []
+    missing = []
+    for row in rows:
+        entry = entries.get((row.source, row.id))
+        if entry is not None and _usable(entry, row, gd, model):
+            found.append(entry)
+        else:
+            missing.append(f"{row.source}:{row.id}")
+    if missing:
+        by = f" by {model}" if model else ""
+        raise InputError(f"{len(missing)} eval(s) not mapped to this graph{by} in {path} ({', '.join(missing[:5])}"
+                         f"{', ...' if len(missing) > 5 else ''}); run `dokimi eval coverage` on the evals first")
+    return found
+
+
+def covered_nodes(graph: dict, rows: list[EvalRow], path: Path) -> set[str]:
+    """The graph nodes the evals grade, read from the map without any model call (see :func:`fresh_entries`)."""
+    return {n for entry in fresh_entries(graph, rows, path) for n in entry["nodes"]}
