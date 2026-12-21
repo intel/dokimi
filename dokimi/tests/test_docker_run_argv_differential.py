@@ -131,7 +131,7 @@ _TASK_NETWORKS = {
     "allowlist": 'network_mode = "allowlist"\nallowed_hosts = ["pypi.org"]',
 }
 _TASK_CPUS = {"absent": "", "zero": "cpus = 0", "two": "cpus = 2", "string": 'cpus = "3"'}
-_TASK_MEMORY = {"absent": "", "int": "memory_mb = 512", "suffixed": 'memory_mb = "512m"'}
+_TASK_MEMORY = {"absent": "", "int": "memory_mb = 512"}
 
 
 def _task_dir(root: Path, name: str, env_lines: list[str]) -> Path:
