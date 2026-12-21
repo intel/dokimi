@@ -107,6 +107,8 @@ def repair_controls(bundle: dict[str, Any], review: dict[str, Any], repair: Call
     digest = artifact_digest(bundle)
     if digest != review.get('scenarios_sha256'):
         raise ValueError('Review must have been produced from this exact bundle. Rerun visibility review.')
+    if discovery is not None and 'fit_judge' not in discovery:
+        raise ValueError('Discovery needs recommendation fit results. Rerun visibility run with --judge.')
     if discovery is not None and digest != discovery.get('scenarios_sha256'):
         raise ValueError('Discovery must have been produced from this exact bundle. Rerun visibility run.')
     ids = scenario_ids(bundle)

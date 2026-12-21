@@ -276,6 +276,7 @@ def test_control_policy_preserves_the_original_prompt_for_ordinary_bundles():
     (2, 'valid', 'Recommendation rank 2 for scenario bad is out of bounds.*Rerun visibility run'),
     (1, 'error_row', 'Recommendation rank 1 for scenario bad is out of bounds.*Rerun visibility run'),
     (1, 'stale', 'Rerun visibility run'),
+    (1, 'unjudged', 'visibility run with --judge'),
 ])
 def test_repair_controls_from_full_fit(tmp_path, bundle_path, monkeypatch, rank, case, error):
     review = _review(tmp_path, bundle_path, monkeypatch, 'agreed')
@@ -299,6 +300,12 @@ def test_repair_controls_from_full_fit(tmp_path, bundle_path, monkeypatch, rank,
         scenarios_sha256='0' * 64 if case == 'stale' else artifact_digest(before),
         results=[control, trial(2, 'partial', 'control'), trial(2, 'full', 'discovery')],
     ), discovery)
+    if case == 'unjudged':
+        unjudged = load_artifact('visibility_discovery', discovery)
+        del unjudged['fit_judge'], unjudged['scenarios_sha256']
+        for row in unjudged['results']:
+            del row['recommendation_fit']
+        save_artifact('visibility_discovery', unjudged, discovery)
     updated = 'Can I fetch two known IDs in one call completely offline?'
     def responder(_, prompt):
         assert error is None, 'Invalid discovery should be rejected before calling the model'
