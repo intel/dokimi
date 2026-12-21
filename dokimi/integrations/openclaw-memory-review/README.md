@@ -22,7 +22,7 @@ python3 -m venv .venv-openclaw
 export DOKIMI_PYTHON="$PWD/.venv-openclaw/bin/python"
 cd dokimi/integrations/openclaw-memory-review
 npm pack
-openclaw plugins install ./dokimi-memory-review-0.1.0.tgz --force --accept-capabilities
+openclaw plugins install ./dokimi-memory-review-0.1.1.tgz --force --accept-capabilities
 openclaw memory-review --help
 ```
 
@@ -64,3 +64,17 @@ the owner's XDG state directory under dokimi-memory-review, keyed by workspace.
 An approval checks every source digest. Undo checks the approval and the current
 file contents. Keep this state private. No background schedule is installed.
 A local owner-controlled scheduler can invoke prepare and deliver its output privately.
+
+The newest approved event date owns the standing format. Preparing an earlier
+note returns `superseded` and its `approved_date` without calling the model.
+Earlier drafts also cannot be applied over that approval. Undo the newer
+approval first, or record a new dated decision if the owner changes their mind.
+Undo checks the approved memory contents and allows other daily notes to change.
+
+A completed no-proposal review saves a local fingerprint of the model profile,
+prompt, schema and selected inputs. An identical retry returns `unchanged` without
+usage. Repeating a pending review returns the same diff and proposal ID with
+`cached: true` and no new usage. Changes to the inventory, checkpoint, selected
+context, or model invalidate the receipt. Requests for context and errors can
+be retried. Review commands reconcile interrupted memory/approval writes from a
+private journal before continuing.

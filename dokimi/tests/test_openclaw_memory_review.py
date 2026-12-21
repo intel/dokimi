@@ -92,3 +92,66 @@ def test_stale_sources_and_missing_context(workspace):
     with pytest.raises(ValueError, match="stale"):
         command(root, "approve", ticket=draft["id"])
     assert (root / "MEMORY.md").read_text() == MEMORY
+
+
+def test_repeat_and_invalidate_settled_review(workspace):
+    root, command, transport = workspace
+    respond(transport, {})
+    assert command(root, "prepare", DAY)["status"] == "no-proposal"
+    assert command(root, "prepare", DAY)["status"] == "unchanged"
+    assert transport.call_count == 1
+    assert command(root, "prepare", DAY, "sonnet")["status"] == "no-proposal"
+    assert (
+        command(root, "prepare", DAY, "sonnet", context_dates=["2026-12-04"])["status"]
+        == "no-proposal"
+    )
+    (root / "memory" / f"{DAY}.md").write_text("Correction. " + EVENT)
+    respond(transport, {"old": OLD, "new": NEW, "evidence": EVENT})
+    draft = command(root, "prepare", DAY, "sonnet", context_dates=["2026-12-04"])
+    duplicate = command(root, "prepare", DAY, "sonnet", context_dates=["2026-12-04"])
+    assert duplicate["cached"] and duplicate["id"] == draft["id"] and "usage" not in duplicate
+    assert transport.call_count == 4
+
+
+def test_superseded_even_after_value_restored_and_undo_reopens(workspace):
+    root, command, transport = workspace
+    early = "2026-12-01"
+    early_note = "Use CSV routinely."
+    (root / "memory" / f"{early}.md").write_text(early_note)
+    respond(transport, {"old": OLD, "new": "- Default report format: CSV", "evidence": early_note})
+    old = command(root, "prepare", early)
+    respond(transport, {"old": OLD, "new": NEW, "evidence": EVENT})
+    newer = command(root, "prepare", DAY)
+    command(root, "approve", ticket=newer["id"])
+    assert command(root, "prepare", early) == {"status": "superseded", "approved_date": DAY}
+    with pytest.raises(ValueError, match="superseded"):
+        command(root, "approve", ticket=old["id"])
+    (root / "memory/2026-12-21.md").write_text("Unrelated.")
+    command(root, "undo", ticket=newer["id"])
+    assert (root / "MEMORY.md").read_text() == MEMORY
+    respond(transport, {})
+    assert command(root, "prepare", early)["status"] == "no-proposal"
+    assert transport.call_count == 3
+
+
+@pytest.mark.parametrize("target", ["marker", "memory"])
+def test_interrupted_approval_recovered_on_next_command(workspace, monkeypatch, target):
+    root, command, transport = workspace
+    respond(transport, {"old": OLD, "new": NEW, "evidence": EVENT})
+    ticket = command(root, "prepare", DAY)["id"]
+    original = command.__globals__["atomic"]
+
+    def fail(path, data):
+        if (target == "marker" and path.name.startswith("approved-")) or (
+            target == "memory" and path == root / "MEMORY.md"
+        ):
+            raise OSError("injected write failure")
+        original(path, data)
+
+    with monkeypatch.context() as m:
+        m.setitem(command.__globals__, "atomic", fail)
+        with pytest.raises(OSError, match="injected"):
+            command(root, "approve", ticket=ticket)
+    assert (root / "MEMORY.md").read_text() == MEMORY
+    assert command(root, "approve", ticket=ticket)["status"] == "applied"
+    assert command(root, "undo", ticket=ticket)["status"] == "undone"

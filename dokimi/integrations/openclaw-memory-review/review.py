@@ -173,8 +173,79 @@ def propose(notes, previous, day, model, context_dates):
     )
 
 
+def read_proposal(state, ticket):
+    if not ticket or not re.fullmatch("[0-9a-f]{64}", ticket):
+        raise ValueError("expected proposal id")
+    data = (state / (ticket + ".json")).read_bytes()
+    if digest(data) != ticket:
+        raise ValueError("proposal id mismatch")
+    return json.loads(data)
+
+
 def approved_marker(state, day):
     return state / ("approved-" + day + ".json")
+
+
+def read_marker(path):
+    return json.loads(path.read_bytes()) if path.exists() else None
+
+
+def set_marker(path, value):
+    if value is None:
+        path.unlink(missing_ok=True)
+    else:
+        atomic(path, json.dumps(value).encode())
+
+
+def recover_transition(state, memory_digest):
+    """Finish or roll back a marker update after a process stopped between the two writes."""
+    journal = state / "transition.json"
+    change = read_marker(journal)
+    if change is None:
+        return
+    if memory_digest == change["before"]:
+        value = change["old_marker"]
+    elif memory_digest == change["after"]:
+        value = change["new_marker"]
+    else:
+        raise ValueError(
+            "memory changed during interrupted review; reconcile MEMORY.md with the recorded proposal"
+        )
+    marker = approved_marker(state, change["day"])
+    if read_marker(marker) != value:
+        set_marker(marker, value)
+    journal.unlink()
+
+
+def publish(state, memory, record, ticket, approve, current):
+    day = record["event"]
+    marker = approved_marker(state, day)
+    old_marker = read_marker(marker)
+    updated = record["after" if approve else "before"].encode()
+    post = digest(updated)
+    new_marker = (
+        {"id": ticket, "inputs": {**current, "MEMORY.md": post}}
+        if approve
+        else record.get("prior_approval")
+    )
+    journal = state / "transition.json"
+    atomic(
+        journal,
+        json.dumps(
+            {
+                "day": day,
+                "before": current["MEMORY.md"],
+                "after": post,
+                "old_marker": old_marker,
+                "new_marker": new_marker,
+            }
+        ).encode(),
+    )
+    # Install the undo information before exposing the edit. The next lock holder
+    # reconciles both files using the journal if either write or the process fails.
+    set_marker(marker, new_marker)
+    atomic(memory, updated)
+    journal.unlink()
 
 
 def command(root, action, day=None, model="haiku", ticket=None, context_dates=()):
@@ -186,6 +257,12 @@ def command(root, action, day=None, model="haiku", ticket=None, context_dates=()
         fcntl.flock(lock, fcntl.LOCK_EX)
         notes = inventory(root)
         current = hashes(notes)
+        recover_transition(state, current["MEMORY.md"])
+        # Only one field is editable. Pre-0.1.1 approval markers have the same names.
+        newest = max(
+            (p.stem.removeprefix("approved-") for p in state.glob("approved-????-??-??.json")),
+            default="",
+        )
         checkpoint = state / "checkpoint.json"
         if action == "checkpoint":
             atomic(checkpoint, json.dumps(current).encode())
@@ -193,6 +270,8 @@ def command(root, action, day=None, model="haiku", ticket=None, context_dates=()
         if action == "prepare":
             if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day or ""):
                 raise ValueError("expected ISO date")
+            if f"memory/{day}.md" in notes and day < newest:
+                return {"status": "superseded", "approved_date": newest}
             marker = approved_marker(state, day)
             if (
                 not context_dates
@@ -201,42 +280,68 @@ def command(root, action, day=None, model="haiku", ticket=None, context_dates=()
             ):
                 return {"status": "unchanged"}
             previous = json.loads(checkpoint.read_bytes()) if checkpoint.exists() else {}
+            receipt_path = state / f"reviewed-{day}.json"
+            prior = read_marker(marker)
+            request = [
+                current,
+                previous,
+                prior,
+                context_dates,
+                MODELS[model],
+                SYSTEM,
+                REVIEW_SCHEMA,
+            ]
+            signature = digest(json.dumps(request, sort_keys=True).encode())
+            receipt = read_marker(receipt_path)
+            if receipt and receipt["signature"] == signature:
+                if "ticket" not in receipt:
+                    return {
+                        "status": "unchanged",
+                        "reason": "previously reviewed without a proposal",
+                    }
+                ticket = receipt["ticket"]
+                record = read_proposal(state, ticket)
+                return {
+                    "id": ticket,
+                    **{
+                        key: record[key]
+                        for key in (
+                            "status",
+                            "files",
+                            "bytes",
+                            "before",
+                            "after",
+                            "evidence",
+                            "diff",
+                        )
+                    },
+                    "cached": True,
+                }
             result = propose(notes, previous, day, model, context_dates)
             if result["status"] == "pending":
-                record = dict(result, inputs=current, event=day)
+                record = dict(result, inputs=current, event=day, prior_approval=prior)
                 data = json.dumps(record).encode()
                 key = digest(data)
                 atomic(state / (key + ".json"), data)
+                atomic(receipt_path, json.dumps({"signature": signature, "ticket": key}).encode())
                 return {"id": key, **result}
+            if result["status"] == "no-proposal":
+                atomic(receipt_path, json.dumps({"signature": signature}).encode())
             return result
-        if not ticket or not re.fullmatch("[0-9a-f]{64}", ticket):
-            raise ValueError("expected proposal id")
-        data = (state / (ticket + ".json")).read_bytes()
-        if digest(data) != ticket:
-            raise ValueError("proposal id mismatch")
-        record = json.loads(data)
-        expected = record["inputs"].copy()
-        marker = approved_marker(state, record["event"])
+        record = read_proposal(state, ticket)
+        marker = read_marker(approved_marker(state, record["event"]))
+        if record["event"] < newest:
+            raise ValueError(f"proposal superseded by approval on {newest}")
         if action == "undo":
-            if not marker.exists() or json.loads(marker.read_bytes())["id"] != ticket:
+            if marker is None or marker["id"] != ticket:
                 raise ValueError("no matching approval to undo")
-            expected["MEMORY.md"] = digest(record["after"].encode())
-        if current != expected:
+            if current["MEMORY.md"] != digest(record["after"].encode()):
+                raise ValueError("stale memory; cannot undo this edit")
+        elif current != record["inputs"] or (
+            "prior_approval" in record and record["prior_approval"] != marker
+        ):
             raise ValueError("stale proposal or already applied")
-        atomic(root / "MEMORY.md", record["before" if action == "undo" else "after"].encode())
-        if action == "approve":
-            atomic(
-                marker,
-                json.dumps(
-                    {
-                        "id": ticket,
-                        "inputs": {**current, "MEMORY.md": digest(record["after"].encode())},
-                    }
-                ).encode(),
-            )
-        else:
-            marker.unlink(missing_ok=True)
-        # Explicit checkpointing: processing one selected date cannot acknowledge others.
+        publish(state, root / "MEMORY.md", record, ticket, action == "approve", current)
         return {"status": "undone" if action == "undo" else "applied"}
 
 
