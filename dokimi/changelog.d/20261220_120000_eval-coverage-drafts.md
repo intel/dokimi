@@ -13,8 +13,10 @@ SPDX-License-Identifier: Apache-2.0
   when it maps back to its own node; a miss is listed with the nodes it did map to. Each kept draft records its target
   node, the graph digest, the model and the prompt version. The drafts go to `OUT` as `eval_drafts.v1`, labelled
   `draft: true`, with a `self_check`. Your evals and the coverage map are never written. `OUT` is validated before any
-  paid call: a symlink (a loop too), a directory, a missing parent, an unwritable path, or an input file is refused with
-  exit 2. Paid, within `--max-usd` and `--max-calls`. There is no resume: a rerun drafts every target again.
+  paid call: a symlink (a loop too), a directory, a FIFO or a socket, a missing parent, an unwritable path, an input
+  file, or the map's `.rejected` sidecar is refused with exit 2. If `OUT` cannot be written after the paid calls, a
+  copy of the drafts is saved to a temp directory and the error names it. Paid, within `--max-usd` and `--max-calls`.
+  There is no resume: a rerun drafts every target again.
 - **A permanent provider error stops `eval coverage` at the first failing call** (no key, an unknown model, a refused
   account). The mappings paid for so far are kept, and the run exits 1 with `status: partial` and a message to fix the
   provider and rerun. Before, every remaining eval failed one by one. Provider error text is redacted before it is saved.
