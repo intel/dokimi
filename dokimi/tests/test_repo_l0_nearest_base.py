@@ -52,12 +52,13 @@ def _both_readmes(extra: dict[str, str] | None = None) -> dict[str, str]:
 
 
 def test_a_name_both_directories_hold_resolves_to_the_nested_file_and_the_list_names_it(tmp_path, capsys):
-    root = _repo(tmp_path, _both_readmes())
+    root = _repo(tmp_path, _both_readmes({"sub/README.md": "# sub\n\n- `AGENTS.md`\n"}))  # a doc with no claim is not in the line (#1753)
     assert _claims(root, capsys)[("sub/AGENTS.md", "README.md")] == ("ok", "sub/README.md")
     out = _scan(root, capsys)
     assert "named by the guidance, not scanned: sub/README.md (sub/AGENTS.md:3, sub/AGENTS.md:4)" in out
     data = json.loads(_scan(root, capsys, "--json"))["data"]
-    assert data["referenced_unscanned"] == [{"file": "sub/README.md", "named_by": ["sub/AGENTS.md:3", "sub/AGENTS.md:4"]}]
+    assert data["referenced_unscanned"] == [{"file": "sub/README.md", "named_by": ["sub/AGENTS.md:3", "sub/AGENTS.md:4"],
+                                             "counts": {"ok": 1, "unresolved": 0, "fail": 0, "total": 1}}]
 
 
 def test_a_name_only_the_root_holds_still_resolves_to_the_root_file(tmp_path, capsys):
