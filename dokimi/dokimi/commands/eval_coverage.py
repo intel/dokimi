@@ -283,13 +283,23 @@ def _measure(args: argparse.Namespace):
 
 
 def _write(payload: dict, args: argparse.Namespace, client: LLMClient, out: str,
-           kind: str = "eval_coverage") -> dict:
+           kind: str = "eval_coverage", recovery: str | None = None) -> dict:
+    """Save ``payload``; with ``recovery`` (a temp-dir prefix), an ``OSError`` first saves a copy there and names it."""
     from dokimi.artifacts import ArtifactValidationError, save_artifact
 
     try:
         return save_artifact(kind, payload, Path(out))
     except OSError as exc:
-        error = InputError(f"cannot write {out}: {exc.strerror or exc}")
+        diagnostic = ""
+        if recovery is not None:  # the payload is paid work: keep a copy, as _publish_map keeps the map
+            try:
+                copy = Path(tempfile.mkdtemp(prefix=recovery)) / Path(out).name
+                save_artifact(kind, payload, copy)
+            except (OSError, ArtifactValidationError) as fallback:
+                diagnostic = f". Could not save a recovery copy: {fallback}"
+            else:
+                diagnostic = f". A copy is saved to {copy}"
+        error = InputError(f"cannot write {out}: {exc.strerror or exc}{diagnostic}")
         _emit_write_error(args, client, error, "input")
         raise error from exc
     except ArtifactValidationError as exc:

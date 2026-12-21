@@ -414,3 +414,21 @@ def test_a_draft_write_failure_names_the_draft_leaf_in_the_json_envelope(tmp_pat
     document = json.loads(result.stdout)
     assert document["kind"] == "eval draft-evals"
     assert document["status"] == "failed" and document["error"]["code"] == "input"
+
+
+def test_a_draft_write_failure_keeps_a_recovery_copy_of_the_paid_drafts(tmp_path, monkeypatch, capsys):
+    from dokimi import artifacts
+
+    _, skill, graph, out = _mapped(tmp_path, capsys, monkeypatch)
+    save = artifacts.save_artifact
+
+    def disk_full_at_out(kind, payload, path, *args, **kwargs):
+        if Path(path) == out:
+            raise OSError(28, "No space left on device")
+        return save(kind, payload, path, *args, **kwargs)
+
+    monkeypatch.setattr(artifacts, "save_artifact", disk_full_at_out)
+    result = _draft(capsys, skill, graph, out)
+    assert result.returncode == 2 and not out.exists()
+    copy = Path(re.search(r"A copy is saved to (\S+)", result.stderr).group(1))
+    assert [e["target"] for e in json.loads(copy.read_text())["evals"]] == ["n3", "n2", "n4"]

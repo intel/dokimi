@@ -135,7 +135,7 @@ def cmd_eval_draft_evals(args: argparse.Namespace) -> None:
                        output_limit_configurable=False)
     key = expectation_key(root) or DEFAULT_KEY
     payload = run_drafts(client, graph, draft_targets(report), rows, root=str(root), model=name, key=key)
-    written = _write(payload, args, client, args.draft_evals, KIND)
+    written = _write(payload, args, client, args.draft_evals, KIND, recovery="dokimi-drafts-")
     stopped, failed = written["stopped"], written["failed"]
     stop_message = _stop_message(stopped, written) if stopped else None
     fail_message = (f"{failed} draft call(s) failed; the drafts file keeps the others (see its targets)"
