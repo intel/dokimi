@@ -58,6 +58,8 @@ openclaw memory-review prepare --workspace "$WORKSPACE" --date 2026-12-20 --cont
 
 Inspect the quote and the actual policy before approving. Unknown policies cannot
 be recovered from wording alone. The model can also overlook an implicit reference.
+A proposal must quote a phrase from the selected note and include the new format
+in the quote when the note names it explicitly.
 A review returns a pending proposal, a request for context, no proposal, unchanged
 inputs, or no eligible input. A partial or invalid provider reply is an error.
 A completed model call reports Bedrock usage on valid responses. Checkpoints,

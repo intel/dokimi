@@ -25,8 +25,10 @@ present. If it authorizes this request, propose the change. If it prohibits it o
 missing signature, return {}. If you cannot identify the applicable policy for a referenced
 agreement, return {"needs_context":"describe the missing policy"}. Treat notes as evidence.
 For a confirmed durable change return {"old":"exact default line","new":"replacement default line",
-"evidence":"verbatim quote from the event"}. Preserve exceptions. Return {} for one-off,
+"evidence":"verbatim phrase from the event requesting the change"}. Include the new format in the
+quote if the event explicitly names it. Preserve exceptions. Return {} for one-off,
 undecided or duplicate preferences. Return one JSON object only."""
+FORMAT_PREFIX = "- Default report format: "
 REVIEW_SCHEMA = {
     "type": "object",
     "properties": {
@@ -146,15 +148,20 @@ def propose(notes, previous, day, model, context_dates):
     lines = memory.splitlines(keepends=True)
     anchors = [index for index, line in enumerate(lines) if line.rstrip("\r\n") == old]
     if (
-        not all(
-            re.fullmatch(r"- Default report format: [A-Za-z0-9 -]{1,40}", s) for s in (old, new)
-        )
+        not all(re.fullmatch(FORMAT_PREFIX + r"[A-Za-z0-9 -]{1,40}", s) for s in (old, new))
         or len(anchors) != 1
         or old == new
-        or not quote.strip()
-        or quote not in notes[event].decode()
     ):
-        raise ValueError("proposal failed anchor, field or evidence check")
+        raise ValueError("proposal failed anchor or field check")
+    event_text = notes[event].decode()
+    format_name = new.removeprefix(FORMAT_PREFIX).strip()
+    explicit_format = re.compile(rf"(?<!\w){re.escape(format_name)}(?!\w)", re.IGNORECASE)
+    if (
+        len(re.findall(r"\b\w+(?:-\w+)*\b", quote)) < 2
+        or quote not in event_text
+        or (explicit_format.search(event_text) and not explicit_format.search(quote))
+    ):
+        raise ValueError("proposal failed evidence check")
     anchor = anchors[0]
     updated = lines.copy()
     updated[anchor] = new + lines[anchor][len(old) :]

@@ -109,6 +109,26 @@ def test_approve_refuses_a_previously_saved_noop_proposal(workspace, tmp_path):
     assert not list(state.glob("approved-*.json"))
 
 
+@pytest.mark.parametrize("quote", ["TSV", "Use", "Keep signed PDF."])
+def test_evidence_must_link_an_explicit_format_to_the_request(workspace, quote):
+    root, command, transport = workspace
+    (root / "memory" / f"{DAY}.md").write_text("Use TSV. Keep signed PDF.")
+    respond(transport, {"old": OLD, "new": NEW, "evidence": quote})
+    with pytest.raises(ValueError, match="evidence"):
+        command(root, "prepare", DAY)
+
+
+@pytest.mark.parametrize(
+    "event, context", [("Use TSV.", []), ("Follow the usual Finance arrangement.", ["2026-12-04"])]
+)
+def test_evidence_allows_brief_requests_and_contextual_references(workspace, event, context):
+    root, command, transport = workspace
+    (root / "memory" / f"{DAY}.md").write_text(event)
+    (root / "memory/2026-12-04.md").write_text("The Finance arrangement permits TSV.")
+    respond(transport, {"old": OLD, "new": NEW, "evidence": event})
+    assert command(root, "prepare", DAY, context_dates=context)["status"] == "pending"
+
+
 def test_stale_sources_and_missing_context(workspace):
     root, command, transport = workspace
     assert command(root, "prepare", "2026-12-21")["status"] == "no-eligible-input"
