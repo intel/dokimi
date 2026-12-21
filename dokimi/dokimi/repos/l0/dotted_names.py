@@ -145,7 +145,7 @@ def _resolved(scan: Scan, base: str, segs: list[str]) -> tuple[str, str]:
     n, where, pkg = _walk(scan, base, segs)
     if n == len(segs):
         return "ok", f"`{where}` is in the tree"
-    if pkg is not None and n < len(segs) - 1 and segs[n] not in scan.words():
+    if pkg is not None and n < len(segs) - 1 and segs[n] not in scan.corpus().every:
         return "fail", f"{pkg}/{segs[n]}.py or {pkg}/{segs[n]}/__init__.py not in the tree"
     status, why = identifier_verdict(scan, segs[-1], segs[-1])
     scoped = status == "ok" and (pkg is None or n == len(segs) - 1)
@@ -173,7 +173,7 @@ def _typo(scan: Scan, first: str, rest: list[str], known: dict[str, dict[str, st
     A later segment bears a package or module out when it is a module of the package or a word of its files, and a dependency
     when a non-doc file spells ``<dependency>.<segment>``; otherwise the span is prose (``api.example`` next to ``app.py``).
     """
-    if len(first) <= 2 or first in sys.stdlib_module_names or first in scan.words():
+    if len(first) <= 2 or first in sys.stdlib_module_names or first in scan.corpus().every:
         return None
     heads = scan.cached("root_heads", lambda: sorted({posixpath.dirname(f) for f in scan.files if f.count("/") == 1 and f.endswith("/__init__.py")}  # mutation-ok[drop-clause]: a directory with no `__init__.py` has no file for `_bears_out` to read, so it would claim nothing
                                                      | {f[:-3] for f in scan.files if "/" not in f and f.endswith(".py")}))
@@ -271,10 +271,10 @@ def _code(scan: Scan, path: str) -> bool:
 
 
 def _file_words(scan: Scan, path: str) -> set[str]:
-    """The words of one file, split as :meth:`Scan.words` splits them; read once per scan."""
+    """The words of one file, split as :meth:`Scan.corpus` splits them; read once per scan."""
     cache: dict[str, set[str]] = scan.cached("file_words", dict)
     if path not in cache:
-        cache[path] = corpus_words([scan.text(path)])
+        cache[path] = corpus_words([(path, scan.text(path))]).every
     return cache[path]
 
 
