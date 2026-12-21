@@ -231,6 +231,8 @@ these minima. Add `--split-by-family` to apply that policy within each
 family. A family with at least two supported intents keeps at least one in
 each split. A supported singleton stays in development, and each family
 with unsupported observations contributes at least one to the holdout.
+This can put the actual share above the requested percentage. Both
+artifacts record `actual_holdout_percent` across distinct input intents.
 This mode requires at least one family with two supported intents. Both
 artifacts record the source, export digest, and flag when used.
 

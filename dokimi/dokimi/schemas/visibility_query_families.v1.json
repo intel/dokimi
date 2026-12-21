@@ -40,6 +40,12 @@
     "split_by_family": {
       "type": "boolean"
     },
+    "actual_holdout_percent": {
+      "description": "Percentage of distinct input intents assigned to holdout.",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
     "holdout_percent": {
       "type": "integer",
       "minimum": 1,

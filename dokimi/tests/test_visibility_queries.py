@@ -183,3 +183,12 @@ def test_family_split_holds_out_supported_intents_and_keeps_singletons_in_develo
     with pytest.raises(ValueError, match='one family with two supported intents'):
         prepare_queries(encode([request('a'), request('b', 'Another')]), 'Demo', 'Example', 30,
                         split_by_family=True)
+
+
+def test_family_split_records_requested_and_observed_holdout_share():
+    rows = [request(f'{family}-{index}', f'Family {family}') for family in range(10) for index in range(2)]
+    plan, reference = prepare_queries(encode(rows), 'Demo', 'Example', 10, split_by_family=True)
+    assert len(reference['intents']) == 10
+    for artifact in (plan, reference):
+        assert artifact['holdout_percent'] == 10
+        assert artifact['actual_holdout_percent'] == 50

@@ -105,7 +105,8 @@ def import_queries(args: argparse.Namespace) -> None:
         _publish(args, saved)
     else:
         print(f'Saved {len(plan["families"])} development families and '
-              f'{len(holdout["intents"])} held-out intents to {output}')
+              f'{len(holdout["intents"])} held-out intents to {output} '
+              f'({plan["actual_holdout_percent"]:.1f}% held out, requested {plan["holdout_percent"]}%)')
 
 
 def _generation_families(args: argparse.Namespace) -> tuple[list[str], str | None]:

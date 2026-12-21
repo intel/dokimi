@@ -112,7 +112,9 @@ def prepare_queries(raw: bytes, product: str, source: str, holdout_percent: int,
     families = [{'name': name, 'requests': count}
                 for name, count in sorted(family_counts.items(), key=lambda pair: (-pair[1], pair[0]))]
     digest = hashlib.sha256(raw).hexdigest()
-    split = dict(split_by_family=True) if split_by_family else {}
+    split: dict[str, Any] = dict(actual_holdout_percent=100 * len(held_out) / len(intents))
+    if split_by_family:
+        split['split_by_family'] = True
     plan = dict(product=product, source=source, dataset_sha256=digest, holdout_percent=holdout_percent, **split,
                 families=families)
     reference = dict(product=product, reference=source, dataset_sha256=digest, holdout_percent=holdout_percent, **split,
