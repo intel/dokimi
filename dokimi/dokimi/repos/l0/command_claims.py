@@ -37,6 +37,14 @@ def marked(word: str) -> str:
     return holes
 
 
+def pytest_word(word: str) -> tuple[str, str, bool]:
+    """The path, the node and whether the path is a template of a pytest argument. A ``<placeholder>`` before ``::`` is read as ``*``,
+    so the path is a glob; one in the node is no glob and is skipped, as is a ``$VAR`` or a literal ``$_``."""
+    path, _, node = word.partition("::")
+    glob = getattr(word, "glob", path).partition("::")[0]
+    return glob, node, glob != path
+
+
 def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may_be_output: bool = False, bare_input: bool = False) -> None:
     """A ``kind`` claim for ``word``, resolved as the script is (the guidance file's directory and each one above it,
     or the directory of a ``cd``). ``may_be_output``: a file the tree lacks is ``unresolved``, not ``fail``, since the

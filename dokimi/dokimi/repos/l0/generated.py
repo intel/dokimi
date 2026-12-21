@@ -4,30 +4,48 @@
 """The outputs a build file declares with a literal name, to settle a missing path from the build rule (#1708).
 
 Read: Meson ``custom_target(output: ...)`` and ``configure_file(output: ...)`` (a string or a list of strings), CMake
-``add_custom_command(OUTPUT ...)`` and ``configure_file(<input> <output>)``, and the ``out`` and ``outs`` names of a Bazel
-BUILD file (``adapters._build_names``; a target ``name`` is no output, nor is an ``out`` in a ``dict(...)``). A leading
+``add_custom_command(OUTPUT ...)`` and ``configure_file(<input> <output>)``, the executable of CMake ``add_executable(<name> ...)``
+(not an ``IMPORTED`` or ``ALIAS`` target) and of Meson ``executable('<name>', ...)``, as ``<name>`` and ``<name>.exe`` (a library
+is left out: its file name depends on the platform; #2113), the output of a Meson ``generator(prog, output: '@BASENAME@')``
+for each literal argument of its ``.process('src/x.c.src')`` (``@BASENAME@`` and ``@PLAINNAME@`` are expanded; a variable or a
+list built elsewhere is skipped; a call belongs to the generator assigned last before it; ``preserve_path_from:
+meson.current_source_dir()`` keeps the source's directory and any other root skips the call; #1734), and the ``out`` and ``outs`` names of a Bazel
+BUILD file (``adapters._build_names``; a target ``name`` is no output, nor is an ``out`` in a ``dict(...)``), and the files the root
+``pyproject.toml`` declares as generated (#2105): each ``path`` of ``[[tool.scikit-build.generate]]``, ``version_file`` and
+``write_to`` of ``[tool.setuptools_scm]``, ``version-file`` of ``[tool.hatch.build.hooks.vcs]``, relative to the repository
+root, whatever ``build-backend`` names. A table or value of the wrong shape adds nothing. A leading
 ``${CMAKE_CURRENT_SOURCE_DIR}``, ``${CMAKE_CURRENT_BINARY_DIR}``, ``${CMAKE_SOURCE_DIR}`` or ``${CMAKE_BINARY_DIR}`` of a
 CMake output is resolved (the last two to the highest directory above the file that holds a ``CMakeLists.txt``); a ``configure_file`` output that ends in ``/`` is a directory, and the file is the input's name
 in it. Any other computed name (a variable, ``@BASENAME@``, ``${...}``, any string with ``@`` or ``$``) is skipped, and so
 is a build file that holds none, and a name with a drive (``C:/x``).
+
+Besides the declared outputs, a missing path whose ``<path>.in`` the tree tracks is settled by that template, as a rule
+of kind ``template`` that names the ``.in`` file (#1733); a declared output wins. Another path under a directory a build writes into is
+still a rename (:func:`settle`).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import posixpath
 import re
+import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 from .gitignore import IGNORES_IT
 
-GENERATES_IT = " generates it in the build directory"  # ends the reason of a path a build rule declares as an output
-_MESON_TOKEN = re.compile(r"'''[\s\S]*?'''|'(?:\\.|[^'\\\n])*'|#[^\n]*|[A-Za-z_]\w*|\S")
+GENERATES_IT = " generates it when the project is built"  # ends the reason of a path a build rule declares as an output (the build directory, or the source tree for a version file)
+_MESON_TOKEN = re.compile(r"'''[\s\S]*?'''|'(?:\\.|[^'\\\n])*'|#[^\n]*|\\\r?\n|[A-Za-z_]\w*|\S")
+_MESON_CALLS = frozenset({"custom_target", "configure_file", "executable", "generator"})
+_IDENT = re.compile(r"[A-Za-z_]\w*")
+_GENERATED_NAME = re.compile(r"@(BASENAME|PLAINNAME)@")
 _CMAKE_TOKEN = re.compile(r'#\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*|\[(=*)\[[\s\S]*?\]\2\]|"(?:\\[\s\S]|[^"\\])*"|[()]|(?:\\[\s\S]|[^\s()"#\\])+')  # an unquoted argument: `\(`, `\)`, `\"` and `\#` are escaped characters, not syntax
 _CMAKE_BRACKET = re.compile(r"\[(=*)\[\n?([\s\S]*?)\]\1\]")  # a bracket argument: its first newline is not part of it
 _CMAKE_CONTINUATION = re.compile(r"\\\r?\n")  # a line continuation of a quoted argument
 _CMAKE_DIR = re.compile(r"\$\{CMAKE_(CURRENT_)?(?:SOURCE|BINARY)_DIR\}/")
+_CMAKE_LIST_SEPARATOR = re.compile(r"(?<!\\);")  # the `;` that splits an unquoted argument into a list
 _DRIVE = re.compile(r"[A-Za-z]:")  # `C:/x`: an absolute Windows path, outside the build directory
 _CMAKE_KEYWORDS = frozenset({
     "COMMAND", "ARGS", "DEPENDS", "BYPRODUCTS", "MAIN_DEPENDENCY", "IMPLICIT_DEPENDS", "WORKING_DIRECTORY", "COMMENT",
@@ -46,9 +64,12 @@ class Output:
     line: int
     kind: str  # the rule: custom_target, configure_file, add_custom_command, or the Bazel outs
     target: str = ""
+    label: str = ""  # the whole rule text, for a rule that is no build-file call (``pyproject.toml:6 (`[[tool.scikit-build.generate]]` path)``)
 
     def rule(self) -> str:
         """``meson.build:146 (`custom_target` `gen_c`)``."""
+        if self.label:
+            return self.label
         return f"{self.file}:{self.line} (`{self.kind}`" + (f" `{self.target}`)" if self.target else ")")
 
 
@@ -65,13 +86,16 @@ def _output(file: str, name: str, line: int, kind: str, target: str = "", exact:
     return Output(posixpath.basename(name), path if exact else "", file, line, kind, target)
 
 
-def _tokens(rx: re.Pattern[str], text: str) -> list[Token]:
+def _tokens(rx: re.Pattern[str], text: str, joined: set[int] | None = None) -> list[Token]:
+    """The tokens of ``text`` with their lines; a comment is no token, nor is the ``\\`` that ends a Meson line, whose line goes into ``joined``."""
     out: list[Token] = []
     line = last = 0
     for m in rx.finditer(text):
         line += text.count("\n", last, m.start())
         last = m.start()
-        if not m.group().startswith("#"):  # a comment is no token
+        if joined is not None and m.group().startswith("\\"):
+            joined.add(line + 1)
+        elif not m.group().startswith("#"):
             out.append((m.group(), line + 1))
     return out
 
@@ -123,21 +147,121 @@ def _meson_values(args: list[Token]) -> list[Token]:
     return []
 
 
+def _pieces(args: list[Token]) -> list[list[Token]]:
+    """The arguments of a call, split at the commas that are not inside a ``(``, ``[`` or ``{``."""
+    out: list[list[Token]] = []
+    cur: list[Token] = []
+    depth = 0
+    for tok in args:
+        if depth == 0 and tok[0] == ",":
+            out.append(cur)
+            cur = []
+            continue
+        depth += _delta(tok[0])
+        cur.append(tok)
+    return [*out, cur] if cur else out  # mutation-ok[take-branch]: an empty last piece (a trailing comma) holds no string and no keyword, so every caller reads it as nothing
+
+
+_CURRENT_DIR = ["meson", ".", "current_source_dir", "(", ")"]
+
+
+def _statement_end(toks: list[Token], start: int, joined: set[int]) -> int:
+    """The index of the first token of the statement after the one whose value starts at ``start``: the first token on a later line outside every bracket, and on no line a ``\\`` continues."""
+    depth = 0
+    for m in range(start, len(toks)):
+        if depth == 0 and m > start and toks[m][1] > toks[m - 1][1] and toks[m][1] - 1 not in joined:
+            return m
+        depth += _delta(toks[m][0])
+    return len(toks)  # mutation-ok[return-none]: the caller reads a key only below ``len(toks) - 3``, so the end-of-file key is never looked up
+
+
+def _processed(toks: list[Token], joined: set[int]) -> dict[int, list[tuple[Token, bool]]]:
+    """The literal strings each ``VAR.process(...)`` call passes, by the token of the ``VAR =`` it follows, with whether the source's directory is kept.
+
+    A string or a list of strings stands alone; a variable, a call, a keyword argument and a list built elsewhere
+    (``'a' + x``) are skipped. A call after ``VAR`` is assigned again belongs to the new value. ``preserve_path_from:
+    meson.current_source_dir()`` keeps the directory of each source in the output's path; a call with any other
+    ``preserve_path_from`` is skipped, since its root is not known here.
+    """
+    live: dict[str, int] = {}
+    due: dict[int, list[tuple[str, int]]] = {}  # an assignment binds its name once its right-hand side has been read
+    out: dict[int, list[tuple[Token, bool]]] = {}
+    # mutation-ok[bump-int]: a name at the fourth token from the end can only be a `.process(` with no arguments, or an assignment with nothing after it to read
+    for j in range(len(toks) - 3):
+        live.update(due.pop(j, []))
+        name = toks[j][0]
+        # mutation-ok[drop-clause]: a name that is no identifier before an `=` (`+=`) is never followed by `.process(`, so what it binds is never read
+        if toks[j + 1][0] == "=" and toks[j + 2][0] != "=" and _IDENT.fullmatch(name):
+            due.setdefault(_statement_end(toks, j + 2, joined), []).append((name, j))
+        elif name in live and toks[j + 1][0] == "." and toks[j + 2][0] == "process" and toks[j + 3][0] == "(" \
+                and not (j and toks[j - 1][0] == "."):
+            pieces = _pieces(_span(toks, j + 3))
+            keep = [texts[1:] for texts in ([t[0] for t in p] for p in pieces) if texts[:1] == ["preserve_path_from"]]
+            if all(root == [":", *_CURRENT_DIR] for root in keep):
+                out.setdefault(live[name], []).extend((t, bool(keep)) for p in pieces for t in _strings(p))
+    return out
+
+
+def _expand(template: str, source: str) -> str:
+    """``template`` with ``@BASENAME@`` and ``@PLAINNAME@`` replaced by the file name of ``source`` without its last suffix, and by it."""
+    base = posixpath.basename(source)
+    names = {"BASENAME": posixpath.splitext(base)[0], "PLAINNAME": base}
+    return _GENERATED_NAME.sub(lambda m: names[m.group(1)], template)
+
+
+def _meson_generator(file: str, var: str, args: list[Token], sources: list[tuple[Token, bool]]) -> list[Output | None]:
+    """``var = generator(prog, output: '@BASENAME@', ...)`` writes, for each literal ``var.process('src/x.c.src')``, ``x.c`` (#1734).
+
+    ``@BASENAME@`` is the input's file name without its last suffix and ``@PLAINNAME@`` the file name; any other ``@``
+    or ``$`` leaves the name to ``_output``, which skips it. ``sources`` are the ``.process()`` arguments of this assignment,
+    each with whether the call keeps the source's directory (``src/x.c.src`` writes ``src/x.c``, with ``output: '@BASENAME@'``).
+    """
+    out: list[Output | None] = []
+    for template in _meson_values(args):
+        for source, keep in sources:
+            path = str(_str(source))
+            name = _expand(str(_str(template)), path)
+            out.append(_output(file, posixpath.join(posixpath.dirname(path), name) if keep else name, template[1], "generator", var))
+    return out
+
+
 def _meson(file: str, text: str) -> list[Output]:
-    toks = _tokens(_MESON_TOKEN, text)
+    joined: set[int] = set()
+    toks = _tokens(_MESON_TOKEN, text, joined)
+    processed = _processed(toks, joined)
     found: list[Output | None] = []
     for i, (tok, _) in enumerate(toks):
-        if tok not in ("custom_target", "configure_file") or i + 1 >= len(toks) or toks[i + 1][0] != "(" \
-                or (i and toks[i - 1][0] == "."):
+        if tok not in _MESON_CALLS or i + 1 >= len(toks) or toks[i + 1][0] != "(" or (i and toks[i - 1][0] == "."):
             continue
         args = _span(toks, i + 1)
-        target = _str(args[0]) if tok == "custom_target" and len(args) > 1 and args[1][0] == "," else None
-        found += [_output(file, str(_str(v)), v[1], tok, target or "") for v in _meson_values(args)]
+        if tok == "executable":
+            found += _meson_executable(file, args)
+        elif tok == "generator":
+            var = toks[i - 2][0] if i >= 2 and toks[i - 1][0] == "=" and _IDENT.fullmatch(toks[i - 2][0]) else ""
+            found += _meson_generator(file, var, args, processed.get(i - 2, []))
+        else:
+            target = _str(args[0]) if tok == "custom_target" and len(args) > 1 and args[1][0] == "," else None
+            found += [_output(file, str(_str(v)), v[1], tok, target or "") for v in _meson_values(args)]
     return [o for o in found if o]
 
 
+def _meson_executable(file: str, args: list[Token]) -> list[Output | None]:
+    """``executable('name', ...)`` writes ``name`` (and ``name.exe``) into the build directory (#2113).
+
+    A name that is not one literal string is skipped, and so is a call with a ``name_prefix`` or ``name_suffix``: the
+    file is then ``<prefix>name.<suffix>``, which this reader does not work out.
+    """
+    if any(len(p) > 1 and p[0][0] in ("name_prefix", "name_suffix") and p[1][0] == ":" for p in _pieces(args)):
+        return []
+    name = _str(args[0]) if args and (len(args) == 1 or args[1][0] == ",") else None
+    return [_output(file, n, args[0][1], "executable", name) for n in (name, f"{name}.exe")] if name else []
+
+
 def _cmake_commands(text: str) -> list[tuple[str, list[Token]]]:
-    """``(name, arguments)`` of each command call, the name in lower case; an argument in a nested ``(`` is left out."""
+    """``(name, arguments)`` of each command call, the name in lower case; an argument in a nested ``(`` is left out.
+
+    An unquoted argument ``a;b`` is the two arguments ``a`` and ``b``, as CMake expands it; a quoted or bracket argument stays one.
+    """
     toks = _tokens(_CMAKE_TOKEN, text)
     calls: list[tuple[str, list[Token]]] = []
     top = 0  # the depth of the parentheses open before this token: a name inside another command's `(` is its argument
@@ -157,9 +281,30 @@ def _cmake_commands(text: str) -> list[tuple[str, list[Token]]]:
                 if depth == 0:
                     break
             elif depth == 1:
-                args.append((_cmake_arg(arg), line))
+                quoted = arg[:1] == '"' or _CMAKE_BRACKET.fullmatch(arg)
+                args += [(a, line) for a in ([_cmake_arg(arg)] if quoted else _cmake_list(arg)) if quoted or a]  # an unquoted `a;b` is two arguments; an empty quoted one stays
         calls.append((tok.lower(), args))
     return calls
+
+
+def _cmake_list(arg: str) -> list[str]:
+    """The elements of an unquoted argument: it splits at each ``;`` that is not escaped and not between a balanced ``[`` and ``]``, as CMake expands a list.
+
+    A ``[`` that no ``]`` closes does not hold a ``;``, so such an argument splits at every unescaped ``;``.
+    """
+    parts, depth, start = [], 0, 0
+    for m in re.finditer(r"\\[\s\S]|[\[\];]", arg):
+        c = m.group()
+        if c == "[":
+            depth += 1
+        elif c == "]":
+            depth = max(0, depth - 1)
+        elif c == ";" and depth == 0:
+            parts.append(arg[start:m.start()])
+            start = m.end()
+    if depth:
+        return _CMAKE_LIST_SEPARATOR.split(arg)
+    return parts + [arg[start:]]
 
 
 def _cmake_arg(tok: str) -> str:
@@ -198,7 +343,7 @@ def _cmake_path(file: str, arg: str, root: str | None) -> str:
     return posixpath.relpath(posixpath.normpath(posixpath.join(root, rest)), posixpath.dirname(file) or ".")
 
 
-def _cmake_output(file: str, arg: str, line: int, kind: str, root: str | None) -> Output | None:
+def _cmake_output(file: str, arg: str, line: int, kind: str, root: str | None, target: str = "") -> Output | None:
     """The output ``arg`` of a CMake command in ``file``.
 
     The directory of a name in a ``.cmake`` module is the one of the file that includes it, which the module does not
@@ -206,13 +351,61 @@ def _cmake_output(file: str, arg: str, line: int, kind: str, root: str | None) -
     keeps its last segment only.
     """
     top = _CMAKE_DIR.match(arg)
-    return _output(file, _cmake_path(file, arg, root), line, kind,
+    return _output(file, _cmake_path(file, arg, root), line, kind, target,
                    exact=not file.endswith(".cmake") or bool(top and not top.group(1) and root is not None))
 
 
-def _cmake(file: str, text: str, root: str | None) -> list[Output]:
+def _renamed(commands: list[tuple[str, list[Token]]]) -> set[str]:
+    """The targets a ``set_target_properties`` or ``set_property(TARGET ...)`` of the file gives another file name or directory.
+
+    The properties are ``MACOSX_BUNDLE`` (the executable moves into ``<name>.app``), ``OUTPUT_NAME``, ``RUNTIME_OUTPUT_NAME``, ``RUNTIME_OUTPUT_DIRECTORY``, ``PREFIX``, ``SUFFIX``, and the
+    ``<CONFIG>_POSTFIX``, ``OUTPUT_NAME_<CONFIG>``, ``RUNTIME_OUTPUT_NAME_<CONFIG>`` and ``RUNTIME_OUTPUT_DIRECTORY_<CONFIG>`` of a configuration.
+    """
+    renamed: set[str] = set()
+    for name, args in commands:
+        words = [a for a, _ in args]
+        if name == "set_target_properties" and "PROPERTIES" in words:
+            at = words.index("PROPERTIES")
+            targets, props = words[:at], words[at + 1::2]
+        elif name == "set_property" and words[:1] == ["TARGET"] and "PROPERTY" in words:
+            at = words.index("PROPERTY")
+            targets, props = [w for w in words[1:at] if w not in ("APPEND", "APPEND_STRING")], words[at + 1:at + 2]
+        else:
+            continue
+        if any(p in ("OUTPUT_NAME", "RUNTIME_OUTPUT_NAME", "RUNTIME_OUTPUT_DIRECTORY", "PREFIX", "SUFFIX", "MACOSX_BUNDLE") or p.endswith("_POSTFIX")
+               or p.startswith(("OUTPUT_NAME_", "RUNTIME_OUTPUT_NAME_", "RUNTIME_OUTPUT_DIRECTORY_")) for p in props):
+            renamed.update(targets)
+    return renamed
+
+
+def _sets_executable_location(text: str) -> bool:
+    """Whether ``text`` gives ``CMAKE_RUNTIME_OUTPUT_DIRECTORY``, ``CMAKE_EXECUTABLE_SUFFIX`` or the ``_<CONFIG>`` or ``_<LANG>`` form of either a non-empty value, which every later target takes as its output directory or file suffix.
+
+    ``set(CMAKE_RUNTIME_OUTPUT_DIRECTORY)`` unsets it, an empty value leaves the default, and another variable whose name begins with it is not it.
+    """
+    return ("CMAKE_RUNTIME_OUTPUT_DIRECTORY" in text or "CMAKE_EXECUTABLE_SUFFIX" in text) and any(
+        name == "set" and len(args) > 1 and re.fullmatch(r"CMAKE_(RUNTIME_OUTPUT_DIRECTORY|EXECUTABLE_SUFFIX)(_[A-Z0-9_]+)?", args[0][0]) is not None and args[1][0] != ""
+        for name, args in _cmake_commands(text))
+
+
+def _cmake_executable(file: str, args: list[Token], root: str | None) -> list[Output | None]:
+    """``add_executable(<name> ...)`` writes ``<name>`` (and ``<name>.exe``) into the build directory (#2113).
+
+    An ``IMPORTED`` or ``ALIAS`` target builds nothing, a ``MACOSX_BUNDLE`` target is written inside ``<name>.app`` instead, and a
+    name with ``${...}`` or ``$<...>`` is skipped by ``_output``.
+    """
+    if not args or (len(args) > 1 and args[1][0] in ("IMPORTED", "ALIAS")) or any(a == "MACOSX_BUNDLE" for a, _ in args[1:]):
+        return []
+    name, line = args[0]
+    return [_cmake_output(file, n, line, "add_executable", root, name) for n in (name, f"{name}.exe")]
+
+
+def _cmake(file: str, text: str, root: str | None, relocated: bool = False) -> list[Output]:
+    """The outputs of a CMake file; ``relocated`` (a ``set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ...)`` or ``set(CMAKE_EXECUTABLE_SUFFIX ...)`` in the tree) leaves its executables out."""
     found: list[Output | None] = []
-    for name, args in _cmake_commands(text):
+    commands = _cmake_commands(text)
+    renamed = _renamed(commands)
+    for name, args in commands:
         if name == "add_custom_command" and args[:1] and args[0][0] == "OUTPUT":
             rest = args[1:]
             for arg, line in rest[:next((j for j, (a, _) in enumerate(rest) if a in _CMAKE_KEYWORDS), len(rest))]:
@@ -220,6 +413,8 @@ def _cmake(file: str, text: str, root: str | None) -> list[Output]:
         elif name == "configure_file" and len(args) >= 2:
             dest = args[1][0] + (posixpath.basename(args[0][0]) if args[1][0].endswith("/") else "")  # a directory: the input's name
             found.append(_cmake_output(file, dest, args[1][1], name, root))
+        elif name == "add_executable" and not relocated and not (args and args[0][0] in renamed):
+            found += _cmake_executable(file, args, root)
     return [o for o in found if o]
 
 
@@ -231,6 +426,63 @@ def _bazel(scan: Any, file: str, build_names: BuildNames) -> list[Output]:
     names, lines = scan.cached(f"bazel_outs:{file}", read)
     found = [_output(file, n, lines[n], "outs") for n in sorted(names)]
     return [o for o in found if o]
+
+
+_PYPROJECT_TABLES = (  # (the table's keys, its string keys that name a generated file); scikit-build's `generate` is an array of tables
+    (("tool", "scikit-build", "generate"), ("path",)),
+    (("tool", "setuptools_scm"), ("version_file", "write_to")),
+    (("tool", "hatch", "build", "hooks", "vcs"), ("version-file",)),
+)
+
+
+def _tables(data: Any, keys: tuple[str, ...]) -> list[dict[str, Any]]:
+    """The tables at ``keys``: each table of an array of tables when the last key is ``generate``, the one table otherwise; none for a value of any other shape, an array with an element that is no table included."""
+    for key in keys:
+        data = data.get(key) if isinstance(data, dict) else None
+    if keys[-1] == "generate":
+        return list(data) if isinstance(data, list) and all(isinstance(t, dict) for t in data) else []
+    return [data] if isinstance(data, dict) else []
+
+
+def _pyproject_line(lines: list[str], header: str, key: str, value: str) -> int:
+    """The line of ``key = "value"`` under the table ``header`` of a ``pyproject.toml``, by a plain text search.
+
+    ``tomllib`` gives no line. When no table of that name holds the key and value (a dotted key, an inline table, an
+    escaped value), it is the first line that spells the value in quotes, else the table's header line, else line 1.
+    """
+    quoted = (f'"{value}"', f"'{value}'")
+    head = re.compile(rf"\s*\[\[?\s*{re.escape(header)}\s*\]\]?\s*(#.*)?$")
+    inside = False
+    for n, line in enumerate(lines, 1):
+        if line.lstrip().startswith("["):
+            inside = bool(head.match(line))
+        elif inside and re.match(rf"\s*{re.escape(key)}\s*=", line) and any(q in line for q in quoted):
+            return n
+    anywhere = next((n for n, line in enumerate(lines, 1) if any(q in line for q in quoted)), 0)
+    return anywhere or next((n for n, line in enumerate(lines, 1) if head.match(line)), 1)
+
+
+def _pyproject(text: str) -> list[Output]:
+    """The files the root ``pyproject.toml`` declares as generated (#2105), whatever ``build-backend`` names.
+
+    A rule is ``pyproject.toml:6 (`[[tool.scikit-build.generate]]` path)``.
+    """
+    try:
+        data = tomllib.loads(text)
+    except (ValueError, RecursionError):  # the scanned tree is untrusted: a deep nesting or an integer of thousands of digits (a plain ValueError; TOMLDecodeError is one too) must not stop the scan
+        return []
+    lines = text.splitlines()
+    found: list[Output] = []
+    for keys, names in _PYPROJECT_TABLES:
+        header = ".".join(keys)
+        shown = f"[[{header}]]" if keys[-1] == "generate" else f"[{header}]"
+        for table in _tables(data, keys):
+            for key in names:
+                path = table.get(key)
+                out = _output("pyproject.toml", path, _pyproject_line(lines, header, key, path), key) if isinstance(path, str) else None
+                if out:
+                    found.append(dataclasses.replace(out, label=f"pyproject.toml:{out.line} (`{shown}` {key})"))
+    return found
 
 
 def outputs(scan: Any, build_names: BuildNames) -> tuple[dict[str, Output], dict[str, Output]]:
@@ -245,32 +497,45 @@ def outputs(scan: Any, build_names: BuildNames) -> tuple[dict[str, Output], dict
         scan.preload(build)
         by_name: dict[str, Output] = {}
         by_path: dict[str, Output] = {}
+        found: list[Output] = []
+        relocated = any(_sets_executable_location(scan.text(f)) for f in build if posixpath.basename(f) not in ("meson.build", "BUILD", "BUILD.bazel"))
         for f in build:
             base = posixpath.basename(f)
-            found = _meson(f, scan.text(f)) if base == "meson.build" else _bazel(scan, f, build_names) if base in ("BUILD", "BUILD.bazel") \
-                else _cmake(f, scan.text(f), _source_root(scan.file_set, f))
-            for o in found:
-                by_name.setdefault(o.name, o)
-                by_path.setdefault(o.path, o)  # an output with no known path is under "", which no claim has
+            found += _meson(f, scan.text(f)) if base == "meson.build" else _bazel(scan, f, build_names) if base in ("BUILD", "BUILD.bazel") \
+                else _cmake(f, scan.text(f), _source_root(scan.file_set, f), relocated)
+        for o in found + _pyproject(scan.text("pyproject.toml")):
+            by_name.setdefault(o.name, o)
+            by_path.setdefault(o.path, o)  # an output with no known path is under "", which no claim has
         return by_name, by_path
     return scan.cached("generated_outputs", read)
 
 
+def _template_rule(scan: Any, paths: list[str]) -> str:
+    """``include/cfg/config.h.in (`template`)`` for the first of ``paths`` whose ``<path>.in`` the tree tracks, else ``""`` (#1733).
+
+    A template is the evidence that a build writes the path from it, also when no build file spells the output.
+    """
+    return next((f"{p}.in (`template`)" for p in paths if f"{p}.in" in scan.file_set), "")
+
+
 def rule_for(scan: Any, build_names: BuildNames, paths: list[str], bare: str) -> str:
-    """The build rule that declares ``bare`` (a name alone) or one of ``paths`` as an output, or ``""``."""
+    """The build rule that declares ``bare`` (a name alone) or one of ``paths`` as an output, or ``""``.
+
+    A declared output wins; failing that, a tracked ``<path>.in`` is the rule (:func:`_template_rule`).
+    """
     by_name, by_path = outputs(scan, build_names)
     if bare and bare in by_name:
         return by_name[bare].rule()
-    return next((by_path[p].rule() for p in paths if p in by_path), "")
+    return next((by_path[p].rule() for p in paths if p in by_path), "") or _template_rule(scan, paths)
 
 
 def settle(scan: Any, build_names: BuildNames, paths: list[str], bare: str, why: str,
            status: str, ignore_text: str, is_dir: bool = False) -> tuple[str, str]:
     """Status and reason of a path the tree lacks: ``unresolved`` with the ``.gitignore`` rule (``ignore_text``) and the build rule.
 
-    A ``fail`` is lifted by a ``.gitignore`` rule, or by a build rule that declares the path itself (equal to the output's
-    path relative to the build directory); any other path under a directory the tree holds is a rename, whatever the
-    build writes there. A directory claim (``is_dir``) is never settled by a build rule: each output it reads is a file.
+    A ``fail`` is lifted by a ``.gitignore`` rule, by a build rule that declares the path itself (equal to the output's
+    path relative to the build directory), or by a tracked ``<path>.in`` template (#1733); any other path under a
+    directory the tree holds is a rename, whatever the build writes there. A directory claim (``is_dir``) is never settled by a build rule: each output it reads is a file.
     """
     built = "" if is_dir else rule_for(scan, build_names, paths, bare)
     if not ignore_text and not built:

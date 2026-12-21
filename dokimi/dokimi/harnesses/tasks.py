@@ -41,6 +41,7 @@ from typing import Any
 
 import yaml
 
+from dokimi.measure import as_float
 from dokimi.provenance import ProvenanceError, parse_provenance, parse_version
 from dokimi.yaml_safe import YamlRefused, load_no_alias_yaml
 
@@ -113,7 +114,7 @@ class TaskSpec:
 
     @property
     def tests_dir(self) -> Path:
-        return _first_dir(self.path, _TESTS_DIRS[self.format])
+        return task_verifier_dir(self.path, self.format)
 
     @property
     def _tb(self) -> dict[str, Any]:
@@ -401,6 +402,7 @@ def load_task(path_or_name: str | Path, root: Path | None = None) -> TaskSpec:
         )
     environment = _table(data.get("sandbox")) or _table(data.get("environment"))
     _check_docker_image(fmt, environment, path)
+    _check_numeric_settings(fmt, data, environment, path)
     version = data.get("schema_version")
     spec = TaskSpec(
         name=path.name,
@@ -430,6 +432,23 @@ def _check_docker_image(fmt: str, environment: dict[str, Any], path: Path) -> No
     image = environment.get("docker_image")
     if fmt == FORMAT_HARBOR and image is not None and not isinstance(image, str):
         raise ValueError(f"task.toml [environment] docker_image must be a string, not {image!r}: {path}")
+
+
+def read_task_instruction(path: Path) -> str | None:
+    """The instruction the task loader runs for the task at *path*, read by the reader of the task's own format.
+
+    None when the task has none (a Harbor task without instruction.md; its task.md, if any, is an author's note).
+    Raises ``ValueError`` on an unreadable file.
+    """
+
+    path = Path(path)
+    fmt = task_format(path)
+    if fmt is None:
+        return None
+    try:
+        return _read_tables(path, fmt)[1]
+    except FileNotFoundError:
+        return None
 
 
 def read_task_config(path: Path) -> dict[str, Any]:
@@ -718,6 +737,17 @@ def _plain(value: Any) -> Any:
     return value
 
 
+def task_verifier_dirs(root: Path, fmt: str) -> tuple[Path, ...]:
+    """The candidate verifier directories for this layout, in lookup order."""
+    return tuple(root / name for name in _TESTS_DIRS[fmt])
+
+
+def task_verifier_dir(root: Path, fmt: str) -> Path:
+    """The directory selected for a task's verifier in this layout."""
+    dirs = task_verifier_dirs(root, fmt)
+    return next((directory for directory in dirs if directory.is_dir()), dirs[0])
+
+
 def _first_dir(root: Path, names: tuple[str, ...]) -> Path:
     for name in names:
         if (root / name).is_dir():
@@ -755,3 +785,31 @@ def _task_verify_timeout(task: TaskSpec) -> float:
     """Verifier timeout: the task's ``verifier.timeout_sec`` if set, else
     :data:`_DEFAULT_VERIFY_TIMEOUT`."""
     return _section_timeout(task.verifier, "timeout_sec", _DEFAULT_VERIFY_TIMEOUT)
+
+
+# The numeric settings of a task: (table, key), and the task.yaml key a terminal-bench v1 task reads one from.
+_NUMERIC_SETTINGS = (("environment", "memory_mb"), ("agent", "timeout_sec"), ("verifier", "timeout_sec"),
+                     ("environment", "build_timeout_sec"))
+_TBENCH_V1_KEYS = {("agent", "timeout_sec"): "max_agent_timeout_sec", ("verifier", "timeout_sec"): "max_test_timeout_sec"}
+_SETTINGS_FILE = {FORMAT_HARBOR: "task.toml", FORMAT_TASK_MD: "task.md", FORMAT_TBENCH_V1: "task.yaml"}
+
+
+def _check_numeric_settings(fmt: str, data: dict[str, Any], environment: dict[str, Any], path: Path) -> None:
+    """Refuse an ``environment.memory_mb``, ``agent.timeout_sec``, ``verifier.timeout_sec`` or
+    ``environment.build_timeout_sec`` that is not a finite number of 0 or more (#2100, #2101).
+
+    The docker solver and the Harbor export read these with ``int()`` and ``float()``, which raise on an
+    infinity or NaN and take ``true`` for 1 and a negative as a limit, so a task that carries one is refused
+    where it is loaded: ``docs/coding-harnesses.md`` says a malformed ``task.toml`` "fails discovery of the whole
+    root" and ``docs/contributing-terminal-bench-task.md`` says ``load_task()`` raises. A ``ValueError`` out of
+    ``load_task`` is exit 2 (``InputError``) from ``tasks run``, ``agent run`` and ``eval check --controls``. Zero and an
+    unset (or ``null``) setting load as before.
+    """
+    for table, key in _NUMERIC_SETTINGS:
+        value = (environment if table == "environment" else _table(data.get(table))).get(key)
+        if value is not None and (as_float(value) is None or value < 0):
+            section = "sandbox" if table == "environment" and _table(data.get("sandbox")) else table
+            label = f"[{section}] {key}"
+            if fmt == FORMAT_TBENCH_V1:
+                label = _TBENCH_V1_KEYS.get((table, key), label)
+            raise ValueError(f"{_SETTINGS_FILE.get(fmt, 'task.toml')} {label} must be a finite number of 0 or more, not {value!r}: {path}")

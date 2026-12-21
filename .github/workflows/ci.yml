@@ -521,6 +521,10 @@ jobs:
           else
             pytest -n auto --outcomes --outcomes-report=outcomes-result.json --journeys-report=journeys-result.json
           fi
+      # The calibration cells too slow for a PR skip themselves above; -m weekly selects them (#2046). One leg, weekly and manual runs.
+      - name: Run weekly calibration cells
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.coverage
+        run: pytest -n auto -m weekly tests/test_calibration_registry.py
       # Test files this PR adds or changes run 20 times under -n auto, seeds 1-20, at most 10 files (#1035).
       # Coverage leg only: it has the history to diff. No test file changed: nothing runs.
       - name: Repeat changed tests
@@ -620,6 +624,16 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           if [ -f mutation-diff.md ]; then cat mutation-diff.md; else echo "No report: see the Mutate changed lines log."; fi >> "$GITHUB_STEP_SUMMARY"
+      # Every mutant with its status and path, kept for the weeks research/records/experiment/X069.md reads: the comment gives
+      # inconclusive mutants as a count only. cli-interface-comment.yml takes mutation-diff-result and does not read this.
+      - name: Keep the per-mutant report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: mutation-diff-report
+          path: dokimi/mutation-diff.json
+          retention-days: 35
+          if-no-files-found: warn
       # For cli-interface-comment.yml (workflow_run, write token): this job's token is read-only, so it never posts.
       # Plain data only: the poster treats it as untrusted and re-validates every field.
       - name: Package the result for the PR comment

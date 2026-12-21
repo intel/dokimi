@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from dokimi.repos.l0 import core, dotted_names
+from dokimi.repos.l0 import doc_files, dotted_names
 from dokimi.repos.l0.config import NOT_FOUND, apply_config, parse_config
 from dokimi.repos.l0.core import Scan
 from dokimi.repos.source import WorkTree
@@ -138,6 +138,15 @@ def test_check_claims_a_dotted_name_of_a_known_head(tmp_path, span, claim):
     assert _checked(tmp_path, span) == (True, [claim])
 
 
+def test_a_missing_segment_after_a_module_is_judged_as_a_name_not_as_a_missing_file_of_a_package(tmp_path):
+    for rel, text in TREE.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    scan = Scan(WorkTree(tmp_path), frozenset())
+    assert dotted_names.check(scan, "AGENTS.md", 1, "mod.gone.x", "- `mod.gone.x`")
+    assert [c.why for c in scan.claims] == ["`x` not found in tracked non-doc files"]
+
+
 def test_a_name_that_is_a_path_stays_a_path(tmp_path, capsys):
     _, claims = _scan(tmp_path, capsys, {"pkg/__init__.py": RENAMED, "pkg.py": ""}, "- `pkg.py` is a file.\n")
     assert claims == []
@@ -207,7 +216,7 @@ def test_a_name_with_a_combining_mark_is_one_word_of_the_tree(tmp_path, capsys, 
 
 
 def test_a_non_ascii_character_that_cannot_continue_an_identifier_ends_a_word_of_the_tree(tmp_path, capsys):
-    files = {"pkg/__init__.py": "# see—old_name\n"}
+    files = {"pkg/__init__.py": 'NOTE = "see—old_name"\n'}  # in code: a word only a comment has is ok_comment (#1863)
     assert _verdicts(tmp_path, capsys, files, "- `pkg.old_name` and `pkg.see` are named.\n") == [
         (1, "pkg.old_name", "ok"), (1, "pkg.see", "ok")]
 
@@ -439,7 +448,7 @@ def test_a_package_reached_through_a_link_keeps_the_check_of_the_last_segment(tm
 
 
 def test_the_doc_suffixes_are_the_scans():
-    assert dotted_names.DOC_SUFFIXES == core.DOC_SUFFIXES
+    assert dotted_names.DOC_SUFFIXES == doc_files.DOC_SUFFIXES
 
 
 TYPO_TREE = {**NUMPY, "pkg/__init__.py": "", "pkg/core.py": "def run():\n    pass\n", "tool.py": "def run():\n    pass\n", "use.py": "import numpy.fft\n", "jsons.py": "", "tools/run.py": "", "build.sh": ""}

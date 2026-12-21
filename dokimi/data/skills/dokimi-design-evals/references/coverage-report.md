@@ -7,12 +7,20 @@ awareness/work task count.
 `python cli.py eval coverage <evals> --graph need_graph.json` adds the part
 a script can check. It needs a need graph (what users of the subject need,
 built from its name and description only; `python cli.py eval graph <skill>
---out need_graph.json` builds one and never overwrites it) and a `needs` list on each eval
-that names the graph nodes it grades. From those two files alone it lists the
-core and rare_critical nodes that no eval names, and the relevance of each
-eval: `orphan` for `needs: []`, `unlabelled` for no `needs`. Paste its
-Markdown under the table below. It does not replace the areas in the table,
+--out need_graph.json` builds one and never overwrites it). It maps each eval
+to the graph nodes it grades, with one model call per eval it has not mapped
+before. The map is a `coverage-map.json` dokimi writes beside the graph; no
+eval file is read for labels or changed. It lists the core and rare_critical
+nodes that no eval maps to, and the relevance of each eval: `orphan` when it
+maps to no node. A rerun on the same evals and graph makes no call and gives
+the same numbers. Paste its Markdown under the table below. It does not replace the areas in the table,
 and a node the graph never had is still a gap nobody looked at.
+
+`dokimi eval draft-evals EVALS --graph GRAPH --draft-evals OUT` writes draft evals for those uncovered core and rare_critical
+nodes to `OUT` (a separate paid step that needs a complete coverage map), never to your evals. The model writes one draft per node; dokimi maps each draft back with the same mapper and keeps it only when
+it maps to its own node, so the file's `self_check` says how often a draft reached its node. The file is labelled
+`draft: true` in its envelope. A draft that passes is a starting point for review, not a covered scenario: adopt it
+into the suite as a reviewed scenario or leave it out.
 
 ## Template
 

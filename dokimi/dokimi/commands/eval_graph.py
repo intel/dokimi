@@ -5,8 +5,8 @@
 
 The graph is built from the skill's name and description only; the body is read off the
 disk with the frontmatter but never reaches the model. The written file is the frozen
-input: the command never replaces an existing file, since every ``needs`` label points at
-its ids.
+input: the command never replaces an existing file, since the coverage map (``eval coverage``)
+points at its ids.
 """
 
 from __future__ import annotations
@@ -130,20 +130,14 @@ def _provider_and_model(args: argparse.Namespace) -> tuple[str, str]:
     return PROVIDER_ALIASES.get(provider, provider), model
 
 
-def _graph_cost(client: LLMClient, cap: float | None) -> dict:
-    spend = client.spend()
-    spent = round(spend.spent_usd, 6)
-    return {"spent_usd": spent, "cap_usd": cap, "calls": spend.calls,
-            "priced": not spend.unpriced_calls if spend.calls else None,
-            "remaining_usd": round(cap - spent, 6) if cap is not None and not spend.unpriced_calls else None}
-
-
 def _graph_failed(args: argparse.Namespace, client: LLMClient, message: str,
                   *, status: str = "failed", reason: str | None = None) -> NoReturn:
     if args.json:
         from dokimi.cli_output import emit_leaf
+        from dokimi.novelty.cost import cost_block
 
-        emit_leaf("eval graph", None, status=status, reason=reason or message, cost=_graph_cost(client, args.max_usd))
+        emit_leaf("eval graph", None, status=status, reason=reason or message,
+                  cost=cost_block(client, args.max_usd))
     print(message, file=sys.stderr)
     sys.exit(EXIT_FAILURE)
 
@@ -187,13 +181,15 @@ def cmd_eval_graph(args: argparse.Namespace) -> None:
     graph.provenance = {"model": f"{provider}/{model}", "prompt_version": PROMPT_VERSION, "draws": 1}
     data = graph.as_dict()
     if args.json:
-        _publish_json(data, out, _graph_cost(client, args.max_usd))
+        from dokimi.novelty.cost import cost_block
+
+        _publish_json(data, out, cost_block(client, args.max_usd))
         return
     _publish(data, out)
     counts = graph.summary()["by_path_class"]
     print(f"{out}: {len(graph.nodes)} nodes ("
           + ", ".join(f"{c} {n}" for c, n in counts.items() if n) + ")")
-    print("Every node is a hypothesis: review the file, then label the evals' `needs` with its ids.")
+    print("Every node is a hypothesis: review the file, then run `dokimi eval coverage` to map the evals to its ids.")
 
 
 _NO_HARD_LINKS = {errno.EPERM, errno.EOPNOTSUPP, errno.ENOTSUP}

@@ -126,7 +126,9 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "cli_routes": "cli_routes.v1",
     "repo_ledger": "repo_ledger.v1",
     "need_graph": "need_graph.v1",
-    "eval_coverage": "eval_coverage.v1",
+    "eval_coverage": "eval_coverage.v2",
+    "eval_drafts": "eval_drafts.v1",
+    "coverage_map": "coverage_map.v1",
     "skill_coverage": "skill_coverage.v1",
     "catalog_eval": "catalog_eval.v1",
     "reach_matrix": "reach_matrix.v1",
@@ -158,12 +160,14 @@ SCHEMA_VERSIONS: dict[str, str] = {
 SUPERSEDED_VERSIONS: dict[str, tuple[str, ...]] = {
     "questions": ("questions.v1",),
     "subject_scorecard": ("subject_scorecard.v1",),
+    "eval_coverage": ("eval_coverage.v1",),
 }
 
 
 #: What a run is given (question sets, whose bytes ``question_set_hash`` digests, a ledger, a need graph),
 #: the CLI's route table, the report summary and the baselines index: :func:`save_artifact` gives them no envelope (#277, #387).
-INPUT_KINDS: frozenset[str] = frozenset({"questions", "release_check_spec", "skill_drift_spec", "repo_ledger", "need_graph",
+INPUT_KINDS: frozenset[str] = frozenset({"questions", "release_check_spec", "skill_drift_spec", "repo_ledger",
+                                         "need_graph", "coverage_map",
                                          "cli_routes", "report_summary", "baseline_manifest", "memory_probe",
                                          "memory_event", "memory_snapshot", "memory_dream"})
 
@@ -309,6 +313,25 @@ def validate_artifact(kind: str, data: dict) -> None:
     if errors:
         details = "\n".join(f"  - {e}" for e in errors)
         raise ArtifactValidationError(f"{kind} artifact validation failed:\n{details}")
+
+
+def checked_if_stamped(kind: str, data: Any, path: Path | str, *, flag: str = "") -> Any:
+    """``data`` as read from ``path``, refused when it carries a ``schema_version`` of ``kind`` and fails that schema.
+
+    A file that names a schema by its stamp and lacks a key the schema requires is not that artifact, so a reader
+    that accepted it would answer for a different file than the one written. A file with no stamp of ``kind`` (a
+    list, a legacy shape, another kind) is returned as it is: its reader decides. The refusal is an
+    :class:`~dokimi.files.InputError` ``<flag> <path> is not a valid <kind> artifact: ...`` naming each failing key
+    (docs/quickstart.md "Exit codes": a malformed input file exits 2).
+    """
+    stamps = (SCHEMA_VERSIONS[kind], *SUPERSEDED_VERSIONS.get(kind, ()))
+    if not isinstance(data, dict) or data.get("schema_version") not in stamps:
+        return data
+    try:
+        validate_artifact(kind, data)
+    except ArtifactValidationError as exc:
+        raise InputError(f"{flag + ' ' if flag else ''}{path} is not a valid {kind} artifact: {exc}") from exc
+    return data
 
 
 def stamp(kind: str, data: dict) -> dict:

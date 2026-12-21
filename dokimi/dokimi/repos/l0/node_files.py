@@ -45,3 +45,17 @@ def node_files(scan: Scan, file: str, alts: list[str], verdicts: Sequence[tuple[
             hits += [f for f in scan.by_name.get(posixpath.basename(alt), []) if f in scan.file_set
                      and (v[0] == "ok_basename" or f.endswith("/" + posixpath.normpath(alt.lstrip("/"))))]
     return list(dict.fromkeys(hits))
+
+
+def check_node(scan: Scan, file: str, line: int, path: str, node: str, verdict: tuple[str, str],
+               text: str, ancestors: Callable[[str], list[str]], glob_regex: Callable[[str], re.Pattern[str]]) -> None:
+    """A ``pytest_node`` claim for ``path::node``, read in each file the path names (``verdict`` is ``resolve_path`` of ``path`` when it has no brace).
+
+    ``tests/{a,b}.py::test_x`` names the node in each file: every one that is found, by path, by bare name or below a directory the text does
+    not name, must define it. With no brace, or past the cap (each brace read as ``*``), the one path is read: its wildcard or placeholder in
+    each file that matches.
+    """
+    alts = braces.expand(path)
+    vs = [verdict] if alts is None else [scan.resolve_path(file, a, alt=True) for a in alts]
+    if hits := node_files(scan, file, [path] if alts is None else alts, vs, ancestors, glob_regex):
+        scan.add(file, line, "pytest_node", f"{path}::{node}", *braces.defined_in(hits, scan.text, node), text)

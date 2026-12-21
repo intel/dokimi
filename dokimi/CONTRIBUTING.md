@@ -182,6 +182,7 @@ CI additionally holds a PR to:
   job: the whole suite on `main` (a manual run too, whichever branch it is started on) under `-n auto` in four legs, each with its own
   `--randomly-seed` (`GITHUB_RUN_NUMBER * 10 + leg`). The `Pick the seed` step prints the seed
   and the job summary shows it; replay a failing leg with `pytest -n auto --randomly-seed=<seed>`.
+- **Not a PR check. Weekly calibration cells run weekly.** The weekly and manual run of `ci.yml` also runs the `Run weekly calibration cells` step on the Python 3.14 leg of `Tests`: `pytest -n auto -m weekly tests/test_calibration_registry.py`, the cells of the calibration registry (#2046) too slow for a PR, which skip themselves without `-m weekly`.
 - **User outcomes hold.** `pytest --outcomes` checks each promise in
   `tests/outcomes/*.json` (what a doc tells the user, the code that keeps it,
   and evidence ids) against the tests that ran. A test claims an id with
@@ -255,7 +256,7 @@ minutes. `make ci-local` runs both; `make hooks` runs mypy before a push.
 `scripts/mutate_changed.py`: it mutates the package lines the PR changes and runs the tests
 covering each. The surviving mutants go to its step summary and to one sticky PR comment that
 `cli-interface-comment.yml` posts from the job's artifact (the job itself holds a read-only
-token, fork PRs included); it is updated on every push and marked clean once none survives. A
+token, fork PRs included); it is updated on every push and marked clean once none survives. The job also keeps its whole report (`mutation-diff.json`: every mutant with its path and status, the inconclusive ones too) for 35 days as the artifact `mutation-diff-report`, which nothing posts. A
 survivor that cannot change behaviour takes `# mutation-ok[<operator>]: <reason>` at the end of
 its line or alone on the line above, naming the survivor's operator (several: `[a, b]`); only
 that operator's mutants on the line are then listed as waived with the reason. A `mutation-ok`
