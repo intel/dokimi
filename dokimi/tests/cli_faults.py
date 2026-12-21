@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import logging
 import os
@@ -35,6 +34,7 @@ import pytest
 from dokimi import cli, llm
 from dokimi.visibility_workflow import artifact_digest
 from tests import cli_fault_fixtures
+from tests.cli_fault_allowlist import load_allowlist as load_allowlist
 from tests.cli_reach import reached  # noqa: F401 - the contract's tests call faults.reached
 from tests.cli_refusal import refusal
 
@@ -955,37 +955,6 @@ def fault_of(case: Case, result: Result) -> str:
     if result.left:
         return f"exit {result.code} but leaves {result.left[0]} behind"
     return ""
-def _importable(module: str) -> bool:
-    """Whether ``module`` can be imported; a dotted name whose parent package is missing cannot."""
-    try:
-        return importlib.util.find_spec(module) is not None
-    except ModuleNotFoundError:
-        return False
-
-
-def load_allowlist(path: Path) -> list[tuple[str, str, str, str, str]]:
-    """Rows ``(command, parameter, fault, reason, interpreter_gate)``; ``#`` starts a comment line.
-
-    A reason starting ``python <3.14:`` or ``python >=3.14:`` applies on those interpreters only, and one
-    starting ``without <module>:`` only while that module cannot be imported (an optional extra): a row
-    for the other side is returned with the gate ``off``.
-    """
-    rows = []
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-        command, name, fault, reason = (part.strip() for part in raw.split("|", 3))
-        gate = "on"
-        match = re.match(r"python (<|>=)3\.14:", reason)
-        if match and (sys.version_info >= (3, 14)) != (match.group(1) == ">="):
-            gate = "off"
-        extra = re.match(r"without ([A-Za-z_][\w.]*):", reason)
-        if extra and _importable(extra.group(1)):
-            gate = "off"
-        rows.append((command, name, fault, reason, gate))
-    return rows
-
-
 def load_unreached(path: Path) -> dict[str, str]:
     """``command | parameter`` -> what refuses first, from the rows ``command | parameter | reason`` of ``path``.
 

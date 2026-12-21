@@ -237,11 +237,15 @@ def generate(args: argparse.Namespace) -> None:
     if args.json:
         _publish(args, saved, cost=cli_output.cost_from_spend(spend))
     elif intake:
-        counts = Counter(row['applicability'] for row in saved['request_review']['results'])
-        print(f"Saved {len(saved['scenarios'])} draft(s), {counts['unsupported']} unsupported and "
-              f"{counts['unknown']} unknown request(s) to {args.output}")
-        if skipped := saved['request_review'].get('not_drafted_due_to_count'):
-            print(f'{skipped} supported request(s) left undrafted due to --count {args.count}')
+        _print_request_summary(args, saved)
+
+
+def _print_request_summary(args: argparse.Namespace, saved: dict[str, Any]) -> None:
+    counts = Counter(row['applicability'] for row in saved['request_review']['results'])
+    print(f"Saved {len(saved['scenarios'])} draft(s), {counts['unsupported']} unsupported and "
+          f"{counts['unknown']} unknown request(s) to {args.output}")
+    if skipped := saved['request_review'].get('not_drafted_due_to_count'):
+        print(f'{skipped} supported request(s) left undrafted due to --count {args.count}')
 
 
 def _search_config(args: argparse.Namespace, spend: Spend) -> tuple[Callable[[str], WebAnswer] | None, tuple[str, ...]]:
