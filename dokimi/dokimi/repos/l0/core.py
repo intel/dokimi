@@ -628,7 +628,7 @@ class Scan:
                     if not d.startswith("..") and self.exists(d) and not self.is_file(d)]
 
     def check_fence(self, file: str, fence: Fence) -> None:
-        from . import adapters
+        from . import adapters, command_claims
 
         if fence.lines and (fence.lang in STARLARK_LANGS or fence.lang in PYTHON_LANGS):
             code = textwrap.dedent("\n".join(text for _, text in fence.lines)).split("\n")
@@ -638,7 +638,7 @@ class Scan:
             return
         if fence.lang not in SHELL_LANGS:
             return
-        for n, raw in logical_lines(fence.lines):
+        for n, raw in command_claims.prompted(logical_lines(fence.lines), _PROMPT):
             s = raw.strip()
             wrapped = _WRAPPED.match(s)
             if wrapped:

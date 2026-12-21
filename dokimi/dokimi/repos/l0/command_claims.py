@@ -40,10 +40,11 @@ def marked(word: str) -> str:
 def claim(scan: Scan, file: str, line: int, kind: str, word: str, text: str, may_be_output: bool = False) -> None:
     """A ``kind`` claim for ``word``, resolved as the script is (the guidance file's directory and each one above it,
     or the directory of a ``cd``). ``may_be_output``: a file the tree lacks is ``unresolved``, not ``fail``, since the
-    command may write it; ``--baseline`` still fails one that resolved there and is gone."""
+    command may write it; ``--baseline`` still fails one that resolved there and is gone. A path that leaves the tree
+    (``pip install -e ../dpctl``, a sibling checkout) is ``unresolved`` too: the tree cannot show whether it exists."""
     r = scan.resolve_path(file, word)
     if r:
-        status = "unresolved" if may_be_output and r[0] == "fail" else r[0]
+        status = "unresolved" if r[0] == "fail" and (may_be_output or r[1].endswith("outside the repository")) else r[0]
         scan.add(file, line, kind, word, status, r[1], text, match=scan.matched if status.startswith("ok") and "{" not in word else "")  # a brace is judged per alternative
 
 
@@ -112,6 +113,7 @@ _INSTALLS: dict[tuple[str, ...], tuple[tuple[str, ...], bool]] = {
     ("uv", "pip", "sync"): (_PIP, True), ("pip-sync",): (_PIP, True),
     **{(tool, *sub): (opts, False) for tool in ("conda", "mamba", "micromamba")
        for sub, opts in ((("env", "create"), ("-f", "--file")), (("env", "update"), ("-f", "--file")), (("install",), ("--file",)), (("create",), ("--file",)))},
+    **{(tool, sub): (("-f", "--file"), False) for tool in ("mamba", "micromamba") for sub in ("install", "create")},  # `-f` is `--file` there; for `conda` it is `--force`
 }
 
 
@@ -160,14 +162,28 @@ def _module_of(toks: list[str]) -> str:
     """The module of ``python [options] -m MODULE``; none when the command runs a script, ``-c`` or ``pytest`` (the pytest adapter reads that)."""
     words = iter(toks[1:])
     for word in words:
-        if word == "-m":
-            name = next(words, "")
+        if word == "-m" or word.startswith("-m") and not word.startswith("--"):  # `-m tools.gen` or `-mtools.gen`
+            name = next(words, "") if word == "-m" else word[2:]
             return name if _MODULE.fullmatch(name) and name != "pytest" else ""
         if word in _INTERPRETER_VALUE:
             next(words, None)
         elif not word.startswith("-"):
             return ""  # mutation-ok[return-none]: the caller reads a falsy name, `""` or `None`, as no module
     return ""  # mutation-ok[return-none]: the same
+
+
+def _script_index(toks: list[str]) -> int:
+    """The place of the ``.py`` script of ``python [options] X.py``, after flags such as ``-u`` and ``-B`` and the values of ``-X``; 0 for none
+    (``-c`` and ``-m`` end the options, and a word that is no ``.py`` file is not a script this reads)."""
+    words = enumerate(toks[1:], 1)
+    for i, word in words:
+        if word in _INTERPRETER_VALUE:
+            next(words, None)
+        elif word.startswith(("-c", "-m")):
+            return 0
+        elif not word.startswith("-"):
+            return i if word.endswith(".py") else 0
+    return 0  # mutation-ok[bump-int]: with only options left, `toks[1]` is an option or its value, which `resolve_path` reads as no claim, and no later word is an input
 
 
 def _run_module(scan: Scan, file: str, line: int, name: str, text: str) -> None:
@@ -210,6 +226,13 @@ def _run_module(scan: Scan, file: str, line: int, name: str, text: str) -> None:
         scan.add(file, line, "script_path", name, "fail", f"no module {name} in the package {top}", text)
 
 
+def prompted(lines: list[tuple[int, str]], prompt: re.Pattern[str]) -> list[tuple[int, str]]:
+    """The lines of a shell fence that are commands: from the first line with a ``$ `` prompt on, only the prompted ones, the others
+    are pasted output (``tests/test_old.py .... [100%]``); the lines before it, and every line of a fence with no prompt, are commands."""
+    first = next((i for i, (_, raw) in enumerate(lines) if prompt.match(raw)), len(lines))
+    return lines[:first] + [(n, raw) for n, raw in lines[first:] if prompt.match(raw)]
+
+
 def reads(toks: list[str]) -> bool:
     """Whether a code span with these words is a command :func:`check` reads, besides the ones of ``adapters.COMMANDS``:
     ``sphinx-build``, an install command, a script ``bash`` or ``sh`` runs, and a script run by its path with arguments (a span of
@@ -227,11 +250,11 @@ def check(scan: Scan, file: str, line: int, toks: list[str], text: str) -> None:
         if _is_input(script := _shell_script(toks)):
             claim(scan, file, line, "script_path", script, text)
     elif _by_path(toks[0]):
-        claim(scan, file, line, "script_path", toks[0], text)
+        claim(scan, file, line, "script_path", toks[0], text, may_be_output=not posixpath.splitext(toks[0])[1])  # `./build/app` is built, `ci/build.py` is tracked
     elif toks[0] in ("python", "python3") and (name := _module_of(toks)):
         _run_module(scan, file, line, name, text)
-    elif toks[0] in ("python", "python3") and len(toks) > 1 and toks[1].endswith(".py"):
-        claim(scan, file, line, "script_path", toks[1], text)
-        for before, word in zip(toks[1:], toks[2:], strict=False):  # a word right after an option is its value
+    elif toks[0] in ("python", "python3") and (at := _script_index(toks)):
+        claim(scan, file, line, "script_path", toks[at], text)
+        for before, word in zip(toks[at:], toks[at + 1:], strict=False):  # a word right after an option is its value
             if not before.startswith("-") and _is_input(word):
                 claim(scan, file, line, "path", word, text, may_be_output=True)

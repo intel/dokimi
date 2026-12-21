@@ -365,3 +365,80 @@ def test_a_bare_source_directory_of_sphinx_build_is_a_claim_whose_rename_fails_t
     (root / "docs").rename(root / "doc")
     code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
     assert code == 1 and _claims(data) == [("path", "docs", "fail_regressed")]
+
+
+@pytest.mark.parametrize(("command", "kind", "claim", "before", "after"), [
+    ("python -m pkg.tool", "script_path", "pkg.tool", ["pkg/__init__.py", "pkg/tool.py"], ["pkg/__init__.py", "pkg/tool/__init__.py", "pkg/tool/__main__.py"]),
+    ("python -m pkg.tool", "script_path", "pkg.tool", ["pkg/__init__.py", "pkg/tool/__init__.py", "pkg/tool/__main__.py"], ["pkg/__init__.py", "pkg/tool.py"]),
+    ("pytest --pyargs pkg.mod", "pytest_module", "pkg.mod", ["pkg/__init__.py", "pkg/mod.py"], ["pkg/__init__.py", "pkg/mod/__init__.py"]),
+])
+def test_a_module_that_changes_form_and_still_runs_is_no_new_failure_of_the_baseline_gate(tmp_path, capsys, command, kind, claim, before, after):
+    root = _tree(tmp_path / "r", f"Run `{command}`.\n", *before)
+    (root / "pyproject.toml").write_text(PYTEST, encoding="utf-8")
+    code, data = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    assert code == 0 and [c[2] for c in _claims(data) if c[0] == kind] == ["ok"]
+    assert [c["match"] for c in data["claims"] if c["kind"] == kind] == [before[-1]]  # the file the module resolved to
+    for gone in set(before) - set(after):
+        (root / gone).unlink()
+    for new in after:
+        (root / new).parent.mkdir(parents=True, exist_ok=True)
+        (root / new).write_text("", encoding="utf-8")
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 0 and [c[2] for c in _claims(data) if c[0] == kind] == ["ok"]
+
+
+def test_a_module_that_resolves_to_another_module_file_is_still_a_new_failure_of_the_baseline_gate(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "Run `python -m tool`.\n", "tool.py", "src/tool.py")
+    code, _ = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    assert code == 0
+    (root / "tool.py").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and [c[2] for c in _claims(data) if c[0] == "script_path"] == ["fail_regressed"]
+
+
+@pytest.mark.parametrize("fence", [
+    "```console\n$ pytest\ntests/test_old.py .... [100%]\n```\n",
+    "```console\n$ ls\ntests/test_old.py\n$ ls tests\ntests/test_old.py\n```\n",
+])
+def test_a_line_of_pasted_output_in_a_fence_with_prompts_is_no_command(tmp_path, capsys, fence):
+    root = _tree(tmp_path / "r", fence, "tests/test_a.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and [c for c in _claims(data) if "old" in c[1]] == []
+
+
+def test_a_fence_without_prompts_and_the_lines_before_the_first_prompt_are_read_as_commands(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\nci/a.sh --x\n```\n\n```console\nci/d.sh --x\n$ ci/b.sh --x\nci/c.sh --x\n```\n", "ci/other.sh")
+    assert _claims(_scan(capsys, root)[1]) == [("script_path", "ci/a.sh", "fail"), ("script_path", "ci/d.sh", "fail"), ("script_path", "ci/b.sh", "fail")]
+
+
+@pytest.mark.parametrize("command", ["pip install -e ../dpctl", "pip install -r ../other/requirements.txt", "bash ../other/setup.sh", "python ../tools/gen.py", "sphinx-build ../docs out"])
+def test_a_command_path_outside_the_tree_is_unresolved_not_fail(tmp_path, capsys, command):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "tools/gen.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and {c[2] for c in _claims(data)} == {"unresolved"}
+
+
+def test_a_program_the_build_makes_is_unresolved_but_a_missing_script_with_an_extension_fails(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```bash\ncmake -B build\n./build/app --help\nbin/tool --x\nbuild/gen.py --x\n./build/run.sh\n```\n", "build/CMakeLists.txt", "bin/keep")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [("script_path", "./build/app", "unresolved"), ("script_path", "bin/tool", "unresolved"),
+                                           ("script_path", "build/gen.py", "fail"), ("script_path", "./build/run.sh", "fail")]
+
+
+@pytest.mark.parametrize(("command", "claims"), [
+    ("python -u gen.py in/a.txt", [("script_path", "gen.py", "ok"), ("path", "in/a.txt", "unresolved")]),
+    ("python -B -X dev -u gen.py", [("script_path", "gen.py", "ok")]),
+    ("python -u -c 'print(1)' gen.py", []),
+    ("python -u data.txt gen.py", []),
+    ("python -c gen.py", []),
+    ("python -mpytest gen.py", []),
+    ("python -mpkg", [("script_path", "pkg", "ok")]),
+    ("python3 -u -mpkg.tool", [("script_path", "pkg.tool", "ok")]),
+    ("python -mpytest tests", []),
+    ("micromamba create -f env/a.yml", [("path", "env/a.yml", "ok")]),
+    ("mamba install -f env/a.yml", [("path", "env/a.yml", "ok")]),
+    ("conda install -f env/a.yml", []),
+])
+def test_the_script_after_a_flag_an_attached_m_and_the_f_of_mamba_and_micromamba_are_read(tmp_path, capsys, command, claims):
+    root = _tree(tmp_path / "r", f"```bash\n{command}\n```\n", "gen.py", "pkg/__init__.py", "pkg/__main__.py", "pkg/tool.py", "env/a.yml")
+    assert _claims(_scan(capsys, root)[1]) == claims
