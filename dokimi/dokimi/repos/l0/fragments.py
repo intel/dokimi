@@ -81,10 +81,10 @@ def _templates(tool: str, value: Any, directory: str, table: dict[str, Any]) -> 
     if not isinstance(value, str):
         return frozenset()
     if tool == "towncrier":
-        return frozenset() if ":" in value else frozenset({posixpath.normpath(value)})
+        return frozenset() if ":" in value else frozenset({posixpath.normpath(value.replace("\\", "/"))})
     if not value.startswith("file:"):
         return frozenset()
-    name = value.partition(":")[2].strip()
+    name = value.partition(":")[2].strip().replace("\\", "/")  # tree paths use `/`
     if isinstance(table.get("format"), str):
         name = name.replace("${config:format}", table["format"])
     paths = {posixpath.normpath(name)}
@@ -94,19 +94,23 @@ def _templates(tool: str, value: Any, directory: str, table: dict[str, Any]) -> 
 
 
 def fragment_dirs(tree: Any) -> tuple[FragmentDir, ...]:
-    """The fragment directories the root configs of ``tree`` declare, in the order of :data:`_KEYS`."""
+    """The fragment directories the root configs of ``tree`` declare, in the order of :data:`_KEYS`.
+
+    Declarations of one directory share their templates: a template one tool names is no fragment for the other."""
     listed = set(tree.files())
     texts: dict[str, dict[str, Any]] = {}
-    out = []
+    found: list[tuple[str, str, frozenset[str]]] = []
     for file, tool, key, template in _KEYS:
         if file not in texts:
             texts[file] = _data(_read(tree, file)) if file in listed else {}
         table = _tool(texts[file], tool)
         directory = _directory(table.get(key))
         if directory is not None:
-            out.append(FragmentDir(directory, f"{file} [tool.{tool}] {key}",
-                                   _templates(tool, table.get(template), directory, table)))
-    return tuple(out)
+            found.append((directory, f"{file} [tool.{tool}] {key}", _templates(tool, table.get(template), directory, table)))
+    shared: dict[str, frozenset[str]] = {}
+    for directory, _, templates in found:
+        shared[directory] = shared.get(directory, frozenset()) | templates
+    return tuple(FragmentDir(directory, source, shared[directory]) for directory, source, _ in found)
 
 
 def _read(tree: Any, path: str) -> str:

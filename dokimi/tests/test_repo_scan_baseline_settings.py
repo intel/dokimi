@@ -11,8 +11,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from dokimi.cli import build_parser
 from dokimi.commands._shared import _baseline_lines
+from dokimi.files import InputError
 from dokimi.repos.l0.config import apply_baseline
 from dokimi.report.summary import render, summarize
 
@@ -173,6 +176,26 @@ def test_the_first_ignore_entry_that_matches_decides_whether_the_baseline_had_it
     new = _config(ignore=[{"pattern": "other/*", "kind": None}, {"pattern": "gen/*", "kind": None}])
     block = apply_baseline({"claims": [held], "scan_config": new}, {"claims": [_claim("fail")], "scan_config": old}, "base.json")
     assert (block["fixed"], block.get("demoted")) == (1, 0)
+
+
+def test_a_repaired_occurrence_stays_fixed_when_another_one_the_baseline_resolved_is_ignored_now():
+    ignored = _claim("unresolved_ignored", line=2)
+    new = _config(ignore=[{"pattern": "gen/*", "kind": None}])
+    payload = {"claims": [_claim("ok"), ignored], "scan_config": new}
+    baseline = {"claims": [_claim("fail"), _claim("ok", line=2)], "scan_config": _config()}
+    block = apply_baseline(payload, baseline, "base.json")
+    assert (block["fixed"], block.get("demoted")) == (1, 0)
+
+
+@pytest.mark.parametrize("config", [{"ignore": 1}, {"ignore": ["x"]}, {"ignore": [{"pattern": "a", "kind": []}]}],
+                         ids=["not-a-list", "entry-not-an-object", "kind-not-a-string"])
+def test_a_baseline_whose_ignore_metadata_has_the_wrong_shape_is_an_input_error(tmp_path, capsys, config):
+    root = _write(tmp_path / "r", {"AGENTS.md": AGENTS})
+    base = tmp_path / "base.json"
+    base.write_text(json.dumps({"claims": [], "scan_config": config}), encoding="utf-8")
+    args = build_parser().parse_args(["repo", "scan", str(root), "--baseline", str(base), "--json"])
+    with pytest.raises(InputError, match="scan_config.ignore must be a list of objects"):
+        args.func(args)
 
 
 def test_the_console_line_adds_demoted_only_above_zero():

@@ -17,7 +17,8 @@ def settings_drift(payload: dict[str, Any], baseline: dict[str, Any], left: Coun
                    ignore: Callable[[str, str, Any], Any], settler: Settler, settings: tuple[str, ...]) -> dict[str, Any]:
     """``fixed`` less ``demoted``, ``demoted`` and ``settings_changed`` of the ``baseline`` block, from the ``scan_config`` blocks of both reports.
 
-    ``demoted`` counts the baseline's failures not failed now (``left``) that still resolve nowhere: ``unresolved_identifier``,
+    ``demoted`` counts the baseline's failures not failed now (``left``) that still resolve nowhere, a claim counting only for
+    the baseline claim of its own place among those of its key: ``unresolved_identifier``,
     or ``unresolved_ignored`` by an ``[[ignore]]`` entry or a setting the baseline lacked. A change that can only demote or
     settle a claim the baseline's settings fail adds one warning to the report. A baseline with no ``scan_config`` adds nothing.
     ``key`` is a claim's identity, ``ignore`` builds an ``[[ignore]]`` entry, ``settler`` names the setting of those on that
@@ -28,10 +29,16 @@ def settings_drift(payload: dict[str, Any], baseline: dict[str, Any], left: Coun
     changed, weaker = _settings_changed(old, new, settings)
     entries = [ignore(str(e.get("pattern")), "", e.get("kind")) for e in new.get("ignore") or [] if isinstance(e, dict)]
     on, had = {s for s in settings if new.get(s) == "ignore"}, _entries(old)
+    failed: dict[Hashable, list[bool]] = {}  # per key, whether the baseline's claim at each place failed
+    for c in baseline.get("claims") or []:
+        failed.setdefault(key(c), []).append(str(c.get("status", "")).startswith("fail"))
     demoted: Counter = Counter()
+    seen: Counter = Counter()
     for claim in payload["claims"]:
         k = key(claim)
-        if demoted[k] < left[k] and _held_weaker(claim, entries, had, on, old, settler):
+        seen[k] += 1
+        own = failed.get(k, [])
+        if demoted[k] < left[k] and seen[k] <= len(own) and own[seen[k] - 1] and _held_weaker(claim, entries, had, on, old, settler):
             demoted[k] += 1
     if weaker:
         payload.setdefault("warnings", []).append(

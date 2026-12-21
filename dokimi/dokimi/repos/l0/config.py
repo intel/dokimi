@@ -456,7 +456,7 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
     that resolved at the baseline to a changelog fragment, which a release deletes (``fragment``, :func:`_kept_fragment`, #2112)."""
     claims = baseline.get("claims") or []
     resolved = [c for c in claims if status_class(str(c.get("status", ""))) == "ok"]
-    reached = _reached(resolved)
+    reached = _reached(claims)
     why = {_key(c): str(c.get("why")) for c in resolved}
     ok_left = Counter(_key(c) for c in resolved)
     ok_left.subtract(_still_ok(payload["claims"], claims))  # an occurrence that still resolves is matched first; only the rest can regress
@@ -470,7 +470,7 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
         key = _key(claim)
         places[key] += 1
         place = places[key] - 1  # a claim keeps the file its own occurrence meant, whichever others still resolve
-        if not _turnable(claim) or _kept_fragment(claim, reached.get(key, []), fragment):
+        if not _turnable(claim) or _kept_fragment(claim, reached.get(key, {}).get(place), fragment):
             continue
         entries = held.get(key, [])
         # an entry at a place of another claim now is that claim's (see :func:`_moved`); only one past the last claim is free
@@ -503,22 +503,26 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
             claim["match"] = match  # the file meant stays, so a report used as the next baseline still finds it gone (see :func:`_moved`)
 
 
-def _reached(resolved: list[dict[str, Any]]) -> dict[tuple[str, str, str], list[str]]:
-    """Per key, the files the baseline's resolved claims reached: each one's ``match``, else (a report older than ``match``) the bare path its ``why`` holds (:func:`_meant`)."""
-    out: dict[tuple[str, str, str], list[str]] = {}
-    for c in resolved:
-        if path := (c.get("match") if "match" in c else _meant(c)):
-            out.setdefault(_key(c), []).append(str(path))
+def _reached(claims: list[dict[str, Any]]) -> dict[tuple[str, str, str], dict[int, str]]:
+    """Per key and place among the claims of the key, the file the baseline's resolved claim there reached: its ``match``, else (a report older than ``match``) the bare path its ``why`` holds (:func:`_meant`)."""
+    out: dict[tuple[str, str, str], dict[int, str]] = {}
+    seen: Counter = Counter()
+    for c in claims:
+        key = _key(c)
+        seen[key] += 1
+        if status_class(str(c.get("status", ""))) == "ok" and (path := (c.get("match") if "match" in c else _meant(c))):
+            out.setdefault(key, {})[seen[key] - 1] = str(path)
     return out
 
 
-def _kept_fragment(claim: dict[str, Any], reached: list[str], fragment: Callable[[str], str | None]) -> bool:
-    """Whether a file ``claim`` reached at the baseline is a changelog fragment (#2112), its note then put in the claim's ``why``."""
-    for path in reached:
-        if note := fragment(path):
-            claim["why"] = f"resolved at the baseline ({path}), {note}; {claim.get('why')}"
-            return True
-    return False
+def _kept_fragment(claim: dict[str, Any], path: str | None, fragment: Callable[[str], str | None]) -> bool:
+    """Whether the file ``claim`` reached at the baseline, in its own place (``path``), is a changelog fragment (#2112), its note then put in the claim's ``why``.
+
+    A claim written as a directory (a trailing ``/``) reached no fragment, which is a file."""
+    if path is None or str(claim.get("claim")).endswith("/") or not (note := fragment(path)):
+        return False
+    claim["why"] = f"resolved at the baseline ({path}), {note}; {claim.get('why')}"
+    return True
 
 
 def _ambiguous(claim: dict[str, Any]) -> bool:

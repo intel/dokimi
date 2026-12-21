@@ -10,12 +10,14 @@ Contract: repo-evaluation-contract.md, "`--baseline FILE` reads an earlier repor
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
 
 from dokimi.cli import build_parser
-from dokimi.repos.l0.fragments import fragment_dirs, fragment_note
+from dokimi.repos.l0.config import apply_baseline
+from dokimi.repos.l0.fragments import fragment_dirs, fragment_note, is_fragment
 
 MANIFEST = ("schema: repo_manifest.v1\nid: toy\nsource: {url: https://example.invalid/toy}\nguidance:\n"
             "  instructions: all\n  also_scan:\n    - changelog.d/README.md\n")
@@ -139,6 +141,60 @@ class _Tree:
         "scriv-template", "scriv-template-format", "root-directory", "above-the-root", "integer-past-the-digit-limit"])
 def test_a_path_that_is_no_fragment_gets_no_note(config, path):
     assert fragment_note(fragment_dirs(_Tree({"pyproject.toml": config})))(path) is None
+
+
+def test_a_deleted_directory_a_fragment_directory_doc_names_still_fails(tmp_path, capsys):
+    root = _write(tmp_path / "r", {".github/dokimi/repo.yaml": MANIFEST, "pyproject.toml": TOWNCRIER, "AGENTS.md": AGENTS,
+                                   "changelog.d/README.md": "See `examples/`.\n", "changelog.d/examples/guide.md": "x\n"})
+    base = tmp_path / "base.json"
+    assert _by_claim(_scan(capsys, root, "--out", str(base))[1])["examples/"]["match"] == "changelog.d/examples"
+    shutil.rmtree(root / "changelog.d" / "examples")
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(base))
+    claim = _by_claim(data)["examples/"]
+    assert code == 1 and claim["status"] == "fail_regressed" and data["baseline"]["new"] == 1
+    assert "changelog fragment" not in claim["why"]
+
+
+def _occurrence(path: str) -> dict:
+    return {"file": "README.md", "line": 1, "kind": "path", "claim": "run.py", "status": "ok", "why": path, "match": path,
+            "source": "framework"}
+
+
+def test_a_duplicate_name_keeps_the_file_each_occurrence_meant():
+    baseline = {"claims": [_occurrence("changelog.d/run.py"), _occurrence("src/run.py")]}
+    gone = {"file": "README.md", "line": 1, "kind": "path", "claim": "run.py", "status": "unresolved", "why": "tried", "source": "framework"}
+    payload = {"claims": [dict(gone), dict(gone, line=2)], "counts": {"fail": 0, "unresolved": 2}}
+    dirs = fragment_dirs(_Tree({"pyproject.toml": TOWNCRIER}))
+    block = apply_baseline(payload, baseline, "base.json", fragment=fragment_note(dirs))
+    assert [c["status"] for c in payload["claims"]] == ["unresolved", "fail_regressed"]
+    assert block["new"] == 1 and payload["claims"][0]["why"].startswith("resolved at the baseline (changelog.d/run.py), ")
+
+
+def test_a_template_one_tool_names_is_no_fragment_of_the_directory_another_declares():
+    config = ('[tool.towncrier]\ndirectory = "changelog.d"\ntemplate = "changelog.d/template.md"\n'
+              '[tool.scriv]\nfragment_directory = "changelog.d"\n')
+    dirs = fragment_dirs(_Tree({"pyproject.toml": config}))
+    assert fragment_note(dirs)("changelog.d/template.md") is None and not is_fragment("changelog.d/template.md", dirs)
+    assert is_fragment("changelog.d/1.fixed.md", dirs)
+
+
+@pytest.mark.parametrize("config", [
+    "[tool.towncrier]\ndirectory = 'changelog.d'\ntemplate = 'changelog.d\\template.md'\n",
+    "[tool.scriv]\nfragment_directory = 'changelog.d'\nnew_fragment_template = 'file: changelog.d\\new.md.j2'\n",
+], ids=["towncrier", "scriv"])
+def test_a_template_written_with_a_backslash_is_no_fragment(config):
+    dirs = fragment_dirs(_Tree({"pyproject.toml": config}))
+    path = "changelog.d/template.md" if "towncrier" in config else "changelog.d/new.md.j2"
+    assert fragment_note(dirs)(path) is None
+
+
+@pytest.mark.parametrize("setting, excluded", [
+    ("file: ./changelog.d/new.md.j2", True), ("file: ./new.md.j2", False), ("changelog.d/new.md.j2", False),
+    ("file: new.md.j2", True),
+], ids=["from-the-root", "dot-is-the-root-not-the-directory", "not-a-file-setting", "in-the-directory"])
+def test_a_scriv_template_is_excluded_only_where_scriv_looks_it_up(setting, excluded):
+    config = f'[tool.scriv]\nfragment_directory = "changelog.d"\nnew_fragment_template = "{setting}"\n'
+    assert is_fragment("changelog.d/new.md.j2", fragment_dirs(_Tree({"pyproject.toml": config}))) is not excluded
 
 
 def test_a_file_directly_in_the_directory_is_a_fragment_beside_its_template():
