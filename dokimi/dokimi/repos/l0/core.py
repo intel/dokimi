@@ -520,7 +520,7 @@ class Scan:
             return "ok", f"{head} stands for a directory; {pat} matches {hit}"
         return "unresolved", f"{head} stands for a directory outside the tree; nothing to check {pat} against"
 
-    def check_link(self, file: str, line: int, target: str, ctx: str, labels: dict[str, str] | None = None) -> None:
+    def check_link(self, file: str, line: int, target: str, ctx: str, labels: dict[str, str]) -> None:
         tgt = target.strip("<>")
         if tgt.startswith(("#", "mailto:")):
             return
@@ -551,7 +551,7 @@ class Scan:
             else:
                 more = f"; none of the {splits} splits of ref and path is in the tree" if splits > 1 and not found else ""
                 why = f"resolves to {path}" if found else f"{path} does not exist"
-                hint = "" if found or not labels else reference_hint(labels, target.strip("<>"))
+                hint = "" if found else reference_hint(labels, target.strip("<>"))
                 self.add(file, line, "link", target, "ok" if found else "fail", why + more + hint, ctx, reaches=path)
 
     def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None, near: tuple[str, ...] = ()) -> None:

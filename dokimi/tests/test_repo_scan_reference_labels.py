@@ -98,9 +98,63 @@ def test_an_inline_link_that_is_no_label_gets_no_hint(capsys, tmp_path):
     assert claims[0] == ("AGENTS.md", 1, "link", "gone", "fail", "gone does not exist")
 
 
+def test_a_link_that_resolves_gets_no_hint_though_its_target_is_a_label(capsys, tmp_path):
+    claims, _ = _scan(capsys, tmp_path, "Read [x](docs/guide.md) and [y](<  >).\n\n[docs/guide.md]: docs/guide.md\n[ ]: docs/guide.md\n")
+    assert [(c[3], c[4], c[5]) for c in claims if c[1] == 1] == [("docs/guide.md", "ok", "resolves to docs/guide.md"), ("<  >", "fail", "   does not exist")]
+
+
 def test_the_hint_names_the_label_as_the_definition_spells_it(capsys, tmp_path):
     claims, _ = _scan(capsys, tmp_path, "Read [x](the-guide).\n\n[The-Guide]: docs/guide.md\n")
     assert claims[0][5] == "the-guide does not exist; [The-Guide] is a reference definition of this file: [The-Guide][The-Guide]?"
+
+
+@pytest.mark.parametrize("definition", [
+    "[guide]:docs/guide.md\n",
+    "[guide]:\ndocs/guide.md\n",
+    "[long\nlabel]: docs/guide.md\n",
+    "> [long\n> label]:\n> docs/guide.md\n",
+])
+def test_a_definition_in_any_layout_defines_its_label(capsys, tmp_path, definition):
+    label = "long label" if "long" in definition else "guide"
+    claims, code = _scan(capsys, tmp_path, f"Read [text][{label}].\n\n{definition}")
+    assert [(c[1], c[4], c[5]) for c in claims if c[1] == 1] == [(1, "ok", f"[{label}] is defined in AGENTS.md")] and code == 0
+
+
+@pytest.mark.parametrize("definition", ["[guide]:\n", "[guide]:  \n\ntext\n", "[long\nlabel]:\n", "[long\nlabel\n", "[long\n\nlabel]: docs/guide.md\n", "[long\ntext [a] label]: docs/guide.md\n"])
+def test_a_definition_with_no_target_or_a_broken_label_defines_nothing(capsys, tmp_path, definition):
+    label = "long label" if "long" in definition else "guide"
+    claims, code = _scan(capsys, tmp_path, f"Read [text][{label}].\n\n{definition}")
+    assert [(c[1], c[4]) for c in claims if c[1] == 1] == [(1, "fail")] and code == 1
+
+
+def test_a_multi_line_label_stops_at_a_bracket_and_at_the_label_limit(capsys, tmp_path):
+    long = "a" * 600
+    text = f"Read [t][long text label] and [t][{long} {long}].\n\n[long\ntext [x]\nlabel]: docs/guide.md\n\n[{long}\n{long}]: docs/guide.md\n"
+    claims, _ = _scan(capsys, tmp_path, text)
+    assert [(c[4]) for c in claims if c[1] == 1] == ["fail", "fail"]
+
+
+def test_a_label_of_999_characters_is_defined_and_one_of_1000_is_not(capsys, tmp_path):
+    def status(first: int) -> str:
+        label = f"{'a' * first} {'b' * 499}"
+        claims, _ = _scan(capsys, tmp_path / str(first), f"Read [t][{label}].\n\n[{'a' * first}\n{'b' * 499}]: docs/guide.md\n")
+        return next(c[4] for c in claims if c[1] == 1)
+    assert (status(499), status(500)) == ("ok", "fail")
+
+
+def test_adjacent_references_are_each_read(capsys, tmp_path):
+    claims, code = _scan(capsys, tmp_path, "See [a][known][b][missing] and ![i][known][c][gone].\n\n[known]: docs/guide.md\n")
+    assert [(c[3], c[4]) for c in claims if c[1] == 1] == [("[a][known]", "ok"), ("[b][missing]", "fail"), ("[c][gone]", "fail")] and code == 1
+
+
+def test_brackets_in_an_inline_link_target_are_no_reference(capsys, tmp_path):
+    claims, code = _scan(capsys, tmp_path, "[example](https://example.invalid/[foo][bar]) and [x][nope](docs/guide.md) and [y][zz].\n")
+    assert [(c[3], c[4]) for c in claims] == [("docs/guide.md", "ok"), ("[y][zz]", "fail")] and code == 1
+
+
+def test_a_code_span_between_brackets_does_not_join_them(capsys, tmp_path):
+    claims, _ = _scan(capsys, tmp_path, "A [left]`code`[right] and [a]`b`[c][] and [t][`x`].\n\n[`x`]: docs/guide.md\n")
+    assert [(c[3], c[4]) for c in claims if c[1] == 1] == [("[c][]", "fail"), ("[t][`x`]", "ok")]
 
 
 def test_split_keeps_labels_and_references_out_of_the_links():
