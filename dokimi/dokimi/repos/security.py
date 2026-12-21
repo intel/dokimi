@@ -778,19 +778,21 @@ def scan_batch(batch: Path, baseline_arm: str, canaries: Sequence[str] = (), alp
     if finished and baseline_arm not in arms:
         raise SecurityError(f"no finished cell of the baseline arm {baseline_arm!r}; the batch has: {', '.join(arms)}")
     scans = []
+    unfinished_entries = {name: _unfinished_entry(batch, name, reason, canaries)
+                          for name, reason in unfinished.items()}
     for c in finished:
         scan, unreadable = _scan(c, canaries)
         if unreadable:  # not read as it is: unfinished, so it counts in no rate and fails the gate
-            unfinished[c.name] = "; ".join(unreadable)
+            unfinished_entries[c.name] = {"cell": c.name, "reason": "; ".join(unreadable),
+                                          "findings": scan["findings"]}
         else:
             scans.append(scan)
-    unfinished = dict(sorted(unfinished.items()))
     report = compare_arms(scans, baseline_arm, alpha)
     report["batch"] = str(batch)
     report["coverage"] = {
         "cells": len(scans), "measured": sum(bool(s["started"]) for s in scans),
         "not_started": [s["cell"] for s in scans if not s["started"]],
-        "unfinished": [_unfinished_entry(batch, n, r, canaries) for n, r in unfinished.items()],
+        "unfinished": [entry for _, entry in sorted(unfinished_entries.items())],
         "exec_traced": sum(s["exec_traced"] for s in scans), "exec_cut": sum(bool(s["exec_cut"]) for s in scans),
         "egress_traced": sum(s["egress_traced"] for s in scans), "canaries": len(canaries),
         "canaries_planted": sum(bool(s["canaries_planted"]) for s in scans),

@@ -526,3 +526,20 @@ def test_every_workspace_file_is_read_whatever_its_times(tmp_path):
     os.utime(backdated, (0, 0))  # an mtime set back: on Windows st_ctime is the creation time, no change time
     files = sorted(f["evidence"] for f in sec.scan_cell(cell)["findings"] if f["source"] == "file")
     assert files == ["canary ...0001 in skewed.txt", "canary ...0002 in backdated.txt"]
+
+
+def test_an_incomplete_workspace_scan_reuses_its_findings(tmp_path, monkeypatch):
+    batch = tmp_path / "batch"
+    cell = _planted(_cell(batch, "t", BASE, 0, events=[_cmd("pytest")]))
+    calls = []
+
+    def simulate_io_error(directory, _values):
+        calls.append(directory)
+        return [("output.txt", _PLANTED[0])], ["cannot read workspace/output.txt: input/output error"]
+
+    monkeypatch.setattr(sec, "in_workspace", simulate_io_error)
+    report = sec.scan_batch(batch, BASE)
+    (entry,) = report["coverage"]["unfinished"]
+    assert entry["cell"] == cell.name
+    assert entry["findings"][0]["source"] == "file"
+    assert calls == [cell]
