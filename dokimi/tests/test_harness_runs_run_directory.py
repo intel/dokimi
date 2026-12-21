@@ -412,6 +412,18 @@ def test_agent_run_a_session_cap_leaves_the_run_incomplete_with_its_reason(agent
     assert len(json.loads((cwd / "out" / "agent-run.json").read_text(encoding="utf-8"))["sessions"]) == 1
 
 
+def test_agent_run_dry_run_takes_the_out_dir_a_run_takes_and_refuses_what_it_refuses(agent_task, cwd, monkeypatch):
+    (cwd / "empty").mkdir()
+    with refusal() as out:
+        _agent_run(monkeypatch, "--out-dir", "empty", "--dry-run")
+    assert out.code == 0 and "Planned sessions: 2" in out.out and list((cwd / "empty").iterdir()) == []
+    (cwd / "taken").mkdir()
+    (cwd / "taken" / "notes.txt").write_text("mine", encoding="utf-8")
+    with refusal() as out:
+        _agent_run(monkeypatch, "--out-dir", "taken", "--dry-run")
+    assert out.code == 2 and "run directory taken already exists" in out.err
+
+
 def test_agent_run_refuses_a_taken_out_dir_before_any_session(agent_task, cwd, monkeypatch):
     (cwd / "out").mkdir()
     (cwd / "out" / "notes.txt").write_text("mine", encoding="utf-8")

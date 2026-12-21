@@ -217,9 +217,10 @@ def _capped(args: argparse.Namespace, run: Any) -> Any:
 
 def _dry_run(args: argparse.Namespace, run: Any) -> None:
     """Print the planned sessions and the controls a real run would check; validate the inputs, start nothing."""
+    from dokimi.commands.harness_rundir import checked_dir
+
     run.validate()
-    if run.output.exists():
-        raise InputError(f"output directory already exists: {run.output}")
+    checked_dir(args.out_dir, [])  # the run directory a run would open: new or empty, nothing made
     cells = run.planned()
     arms = run.arm_names()
     names = [task.name for task in run.tasks]

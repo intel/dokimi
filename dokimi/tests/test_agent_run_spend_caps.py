@@ -291,6 +291,7 @@ def test_dry_run_still_refuses_what_a_real_run_refuses(tmp_path, monkeypatch, ca
 def test_dry_run_refuses_an_existing_out_dir_of_a_valid_task(tmp_path, monkeypatch, capsys):
     existing = tmp_path / "exists"
     existing.mkdir()
+    (existing / "notes.txt").write_text("mine", encoding="utf-8")  # an empty directory is a run's to take
     monkeypatch.setattr(sys, "argv", ["dokimi", "agent", "run", "--tasks", str(_task(tmp_path / "task")), "--agent",
                                      "claude-code=m", "--out-dir", str(existing), "--dry-run", "--json"])
     with pytest.raises(SystemExit) as stop:
