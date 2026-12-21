@@ -10,6 +10,7 @@ import pytest
 from dokimi.artifacts import ArtifactValidationError, load_artifact, validate_artifact
 from dokimi.cli import main, parse_args
 from dokimi.files import InputError
+from dokimi.scorecard.record_findings import recorded_verdict
 
 PRODUCT = "Extension for Scikit-learn (sklearnex)"
 ARTIFACT_FIXTURES = Path(__file__).with_name("fixtures") / "artifacts"
@@ -67,7 +68,9 @@ def test_import_and_build(tmp_path, sandbox, profile, expected, capsys):
     findings = tmp_path / "findings"
     command("scorecard", "findings", observations, "--release", release_path, "--out-dir", findings)
     rows = load_artifact("findings", findings / "findings.json")["findings"]
-    assert next(row for row in rows if row["symptom"] == "listing · WARN")["severity"] == "minor"
+    warning = next(row for row in rows if row["symptom"] == "listing · WARN")
+    assert warning["severity"] == "minor"
+    assert warning["badge_effect"] == "Does not change the action or the badge."
 
     card_dir = tmp_path / "card"
     command("scorecard", "build", PRODUCT, "--profile", profile, "--release", release_path,
@@ -81,12 +84,63 @@ def test_import_and_build(tmp_path, sandbox, profile, expected, capsys):
     assert card["badge"].startswith("AI-Ready") == card["badge_eligible"]
 
 
+def test_warning_and_failure_can_share_the_same_check_name(tmp_path, sandbox):
+    scan, manifest = sandbox
+    data = json.loads(scan.read_text(encoding="utf-8"))
+    data["checks"].insert(0, {"action": 3, "check": "listing", "profile": "ubuntu-pypi", "verdict": "FAIL"})
+    scan.write_text(json.dumps(data), encoding="utf-8")
+
+    release_path = tmp_path / "release.json"
+    command("scorecard", "import-sandbox", scan, manifest, "--profile", "ubuntu-pypi", "--out", release_path)
+    release = load_artifact("release_check", release_path)
+    assert release["actions"]["3"] == "FAIL"
+    observations = tmp_path / "observations.json"
+    observations.write_text(json.dumps({"product": PRODUCT, "profile": "ubuntu-pypi", "findings": []}), encoding="utf-8")
+    findings = tmp_path / "findings"
+    command("scorecard", "findings", observations, "--release", release_path, "--out-dir", findings)
+    report = load_artifact("findings", findings / "findings.json")
+    rows = {row["symptom"]: row for row in report["findings"] if row["selector"]["item"] == "listing"}
+    assert {label: row["severity"] for label, row in rows.items()} == {"listing · FAIL": "blocker", "listing · WARN": "minor"}
+    assert len({row["signature"] for row in rows.values()}) == 2
+    assert rows["listing · WARN"]["selector"]["warning"] is True
+    assert recorded_verdict(rows["listing · FAIL"], report, release) == "FAIL"
+
+    fixed_blocker = {**release, "items": [
+        {**item, "status": "PASS", "source_verdict": "PASS"}
+        if item["action"] == 3 and item["item"] == "listing" and item["status"] == "FAIL" else item
+        for item in release["items"]
+    ]}
+    assert recorded_verdict(rows["listing · FAIL"], report, fixed_blocker) == "PASS"
+    assert recorded_verdict(rows["listing · WARN"], report, fixed_blocker) == "FAIL"
+
+
+@pytest.mark.parametrize(("source_verdict", "expected"), [
+    ("WARN", "FAIL"), ("PASS", "PASS"), ("NOT RUN", "INCONCLUSIVE"),
+])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_recheck_sandbox_warning(source_verdict, expected, legacy):
+    context = {"product": PRODUCT, "profile": "ubuntu-pypi"}
+    selector = {"kind": "release_check", "action": 3, "item": "listing", "inconclusive": False}
+    if not legacy:
+        selector["warning"] = True
+    finding = {"selector": selector, "severity": "minor", "symptom": "listing · WARN"}
+    release = {**context, "items": [{
+        "action": 3, "item": "listing", "status": "PASS" if source_verdict == "PASS" else "INCONCLUSIVE",
+        "source_verdict": source_verdict,
+    }]}
+    assert recorded_verdict(finding, context, release) == expected
+
+
 @pytest.mark.parametrize(("field", "value", "error"), [
     ("scanner_version", "0.5", "expected a Sandbox"),
     ("product", "Other", "different products"),
     ("profiles", [], "both the scan"),
     ("profile_meta", {"intel-conda": {"badge": True}}, "badge eligibility"),
-    ("checks", [{}], "invalid Sandbox"),
+    ("checks", [{}], r"scanner\.json: .*checks\[0\].*action"),
+    ("checks", [{"action": 3, "check": "listing", "profile": None, "verdict": "BOGUS"}],
+     "invalid Sandbox release check"),
+    ("checks", [{"action": 3, "check": "  ", "profile": None, "verdict": "WARN"}],
+     "invalid Sandbox release check"),
 ])
 def test_invalid_import(tmp_path, sandbox, field, value, error):
     scan, manifest = sandbox
@@ -96,6 +150,15 @@ def test_invalid_import(tmp_path, sandbox, field, value, error):
     with pytest.raises(InputError, match=error):
         command("scorecard", "import-sandbox", scan, manifest, "--profile", "intel-conda", "--out", out)
     assert not out.exists()
+
+
+def test_manifest_error_names_the_bad_profile(tmp_path, sandbox):
+    scan, manifest = sandbox
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["profiles"][0]["badge"] = "true"
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(InputError, match=r"manifest\.yaml: profiles\[0\]\.badge must be true or false"):
+        command("scorecard", "import-sandbox", scan, manifest, "--profile", "ubuntu-pypi", "--out", tmp_path / "release.json")
 
 
 @pytest.mark.parametrize("product", [None, 42])

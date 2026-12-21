@@ -8,22 +8,24 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from dokimi.files import InputError, read_json_input
+
+from .install import load_manifest
 
 _VERDICTS = {"PASS", "FAIL", "WARN", "NOT RUN", "INCONCLUSIVE"}
 
 
 def import_release(scan_path: Path, manifest_path: Path, profile: str) -> dict[str, Any]:
     scan = read_json_input(scan_path)
+    manifest = load_manifest(manifest_path)
     try:
-        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
         return _convert(scan, manifest, profile, scan_path.name)
-    except InputError:
-        raise
-    except (AttributeError, KeyError, OSError, RecursionError, TypeError, ValueError, yaml.YAMLError):
-        raise InputError("invalid Sandbox v0.4 scan or product manifest") from None
+    except InputError as exc:
+        raise InputError(f"{scan_path}: {exc}") from None
+    except KeyError as exc:
+        raise InputError(f"{scan_path}: missing Sandbox field {exc.args[0]!r}") from None
+    except (AttributeError, TypeError, ValueError):
+        raise InputError(f"{scan_path}: invalid Sandbox v0.4 scan") from None
 
 
 def _convert(scan: dict, manifest: dict, profile: str, source: str) -> dict[str, Any]:
@@ -35,12 +37,12 @@ def _convert(scan: dict, manifest: dict, profile: str, source: str) -> dict[str,
         raise InputError("Sandbox scan and manifest product names must be strings")
     if product != manifest_product:
         raise InputError("Sandbox scan and manifest identify different products")
-    matches = [entry for entry in manifest["profiles"] if entry["id"] == profile]
+    matches = [entry for entry in manifest.get("profiles") or [] if entry["id"] == profile]
     if profile not in scan["profiles"] or len(matches) != 1:
         raise InputError("profile must occur in both the scan and the manifest")
     metadata = scan["profile_meta"].get(profile, {})
     eligible = matches[0].get("badge", True)
-    if type(eligible) is not bool or metadata.get("badge", eligible) is not eligible:
+    if metadata.get("badge", eligible) is not eligible:
         raise InputError("invalid or conflicting Sandbox badge eligibility")
 
     items = _release_items(scan, profile, source)
@@ -61,14 +63,17 @@ def _convert(scan: dict, manifest: dict, profile: str, source: str) -> dict[str,
 def _release_items(scan: dict, profile: str, source: str) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     for index, check in enumerate(scan["checks"]):
-        action = check["action"]
-        if type(action) is not int:
-            raise ValueError("invalid action")
-        if action not in range(1, 5) or check["profile"] not in (None, profile):
-            continue
-        verdict, name = check["verdict"], check["check"]
-        if verdict not in _VERDICTS or not isinstance(name, str) or not name.strip():
-            raise InputError("invalid Sandbox release check")
+        try:
+            action = check["action"]
+            if type(action) is not int:
+                raise InputError(f"invalid Sandbox release check at checks[{index}]: action must be an integer")
+            if action not in range(1, 5) or check["profile"] not in (None, profile):
+                continue
+            verdict, name = check["verdict"], check["check"]
+        except KeyError as exc:
+            raise InputError(f"invalid Sandbox release check at checks[{index}]: missing {exc.args[0]!r}") from None
+        if not isinstance(verdict, str) or verdict not in _VERDICTS or not isinstance(name, str) or not name.strip():
+            raise InputError(f"invalid Sandbox release check at checks[{index}]: expected a known verdict and nonempty name")
         items.append({
             "action": action, "item": name, "status": verdict if verdict in {"PASS", "FAIL"} else "INCONCLUSIVE",
             "source_verdict": verdict, "location": f"{source}#/checks/{index}",
