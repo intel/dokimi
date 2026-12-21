@@ -16,8 +16,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
     from dokimi.repos.manifest import RepoManifest
 
 from dokimi.atomic_write import write_text_atomic
@@ -36,6 +34,7 @@ from dokimi.digest import tree_digest
 from dokimi.files import InputError
 from dokimi.commands._shared import run_errors
 from dokimi.commands.repo_run_caches import _check_cache_flags, _check_cache_paths, _pair
+from dokimi.commands.repo_run_cleanup import _removed_on_failure
 from dokimi.commands.repo_run_reports import cmd_repo_compare, cmd_repo_report
 from dokimi.repos.sign_in import NotSignedIn, check_container_signed_in
 from dokimi.repos.sign_in import add_flag as add_preflight_flag, apply_flag as apply_preflight_flag
@@ -276,31 +275,6 @@ def cmd_eval_check(args: argparse.Namespace) -> None:
     if args.json or args.fail_on:
         raise InputError("--json and --fail-on need --schema-only")
     return cmd_repo_tasks_check(args)
-
-
-@contextlib.contextmanager
-def _removed_on_failure(out: Path) -> Iterator[dict[str, bool]]:
-    """Leave ``out`` as it was when the body fails: remove ``out`` if this run created it, else only the ``_eval`` and
-    ``check`` entries it created. A verdict (a task that is BROKEN) is no failure, and once the body sets
-    ``started`` the tasks run and their logs stay, also when the run is interrupted."""
-    state = {"started": False}
-    try:
-        created = not out.exists()
-        before = set(os.listdir(out)) if not created else set()
-    except OSError:  # cannot tell what was there: remove nothing, and the body reports the error
-        created, before = False, {"_eval", "check"}
-    try:
-        yield state
-    except BaseException:
-        if state["started"]:
-            raise
-        if created:
-            shutil.rmtree(out, ignore_errors=True)
-        else:
-            for name in ("_eval", "check"):
-                if name not in before:
-                    shutil.rmtree(out / name, ignore_errors=True)
-        raise
 
 
 def cmd_repo_tasks_check(args: argparse.Namespace) -> None:
