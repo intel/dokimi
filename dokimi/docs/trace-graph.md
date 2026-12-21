@@ -38,7 +38,8 @@ dokimi trace graph gate manifest.json --baseline v0 [--candidate v1] [--require 
 `manifest.json` is a list of runs, `{"task", "arm", "reward", "events"}`, with `events` relative to the manifest.
 
 Required steps are taken from the baseline, per task. A step is required when every passing baseline run has it and
-its absence is fatal (at most half of the runs without it pass; the control arm `none` is not counted). A policy
+its absence is fatal (at most half of the runs of the other arms without it pass). The candidate's own runs and the
+control arm `none` are not counted: a candidate cannot excuse the step it skips. A policy
 step given with `--require` is required whenever the passing baseline runs all have it. A pair of required steps is a
 required order when every passing baseline run has the first before the second.
 

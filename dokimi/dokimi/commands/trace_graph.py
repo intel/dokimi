@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -123,10 +124,15 @@ def load_manifest(manifest: Path) -> list[dict[str, Any]]:
         events_path = manifest.parent / str(row["events"])
         if not events_path.is_file():
             _fail(f"{manifest}: run {i}: {events_path} not found")
+        raw = row["reward"]
         try:
-            reward = float(row["reward"])
+            if isinstance(raw, bool):
+                raise ValueError("a boolean is not a reward")
+            reward = float(raw)
         except (TypeError, ValueError):
-            _fail(f"{manifest}: run {i}: reward {row['reward']!r} is not a number")
+            _fail(f"{manifest}: run {i}: reward {raw!r} is not a number")
+        if not math.isfinite(reward):
+            _fail(f"{manifest}: run {i}: reward {raw!r} is not a finite number")
         out.append({"task": str(row["task"]), "arm": str(row["arm"]), "reward": reward,
                     "path": trace_path(_read_events(events_path)), "events": str(row["events"])})
     return out
@@ -139,9 +145,14 @@ def cmd_trace_graph_gate(args: argparse.Namespace) -> None:
     if not manifest.is_file():
         _fail(f"{args.manifest}: not a file")
     runs = load_manifest(manifest)
-    arms = sorted({r["arm"] for r in runs} - {args.baseline})
+    from dokimi.gate.trace_gate import CONTROL_ARM
+
     if args.baseline not in {r["arm"] for r in runs}:
         _fail(f"no run of baseline arm {args.baseline!r}")
+    if args.baseline in (args.candidate or []):
+        _fail(f"candidate {args.baseline!r} is the baseline: nothing to compare")
+    # the control arm is evidence for the requirements, not a candidate to accept or reject by default
+    arms = sorted({r["arm"] for r in runs} - {args.baseline, CONTROL_ARM})
     candidates = args.candidate or arms
     if not candidates:
         _fail(f"{args.manifest}: no candidate arm to compare with {args.baseline!r} (pass --candidate or add a run)")
