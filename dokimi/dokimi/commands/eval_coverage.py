@@ -267,14 +267,13 @@ def _measure(args: argparse.Namespace):
 
     root, graph, graph_path, rows, map_path = _inputs(args)
     _check_outputs(args, root, rows, map_path, graph_path)
-    selected = {(r.source, r.id) for r in rows}
     controls = None
     if args.controls_report:  # before any paid call: a bad controls file must not cost a mapping run
         selected, controls = _controlled(rows, root, args.controls_report)
+        rows = [row for row in rows if (row.source, row.id) in selected]
     built, client = _map(args, graph, rows, map_path)
-    entries = [e for e in built.entries if (e["source"], e["id"]) in selected]
     report = coverage_report(
-        graph, mappings(entries), str(root),
+        graph, mappings(built.entries), str(root),
         map_info={"file": map_path.name, "entries": len(built.entries), "graph_digest": graph_digest(graph)},
         mapper=built.mapper)
     if controls is not None:
