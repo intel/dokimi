@@ -44,10 +44,12 @@ For a check with no new evidence, omit `--note-file`. With identical snapshots,
 workflow leaves the provider's background schedule independent.
 
 **Review in host paths.** Read `data.source_operations` in the propose output.
-Each operation includes its `source_path` when the topic maps to a host page.
+Each operation includes its `source_path` when either snapshot maps the topic
+to a host page, including pages a proposal would restore.
 A null source path means the generated MEMORY.md or a new topic without a
-known destination. Review those operations before choosing where they belong. Report the cost, verdict and changed host paths. For a requested
-live edit, compare each current host file to its frozen original first. On drift,
-recapture and re-evaluate. Apply reviewed edits through the active Hermes memory
-tool, keeping USER and MEMORY entries distinct. A proposal by itself changes no
-live files.
+known destination. Review those operations before choosing where they belong.
+Report the cost, verdict and changed host paths. For a requested live edit,
+check that each destination still matches the current snapshot, including that
+a page to be restored is still absent. On drift, recapture and re-evaluate.
+Apply reviewed edits through the active Hermes memory tool, keeping USER and
+MEMORY entries distinct. A proposal by itself changes no live files.

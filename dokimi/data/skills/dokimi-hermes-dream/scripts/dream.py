@@ -241,7 +241,7 @@ def check(args):
             "--model",
             args.model,
             *flags,
-            source_paths=new["paths"] if args.command == "propose" else None,
+            source_paths=(old["paths"] | new["paths"]) if args.command == "propose" else None,
         )
 
 

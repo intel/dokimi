@@ -203,11 +203,18 @@ def test_propose_reports_host_paths_for_dokimi_operations(helper, tmp_path, monk
     host = tmp_path / "wiki-store"
     (host / "wiki").mkdir(parents=True)
     (host / "wiki" / "guide.md").write_text("Use the blue route.")
+    removed = host / "wiki" / "removed.md"
+    removed.write_text("Keep the backup route.")
+    before = tmp_path / "before"
+    helper("freeze", "hermes-wiki", host, before)
+    removed.unlink()
     snap = tmp_path / "snapshot"
     helper("freeze", "hermes-wiki", host, snap)
     paths = json.loads((snap / "manifest.json").read_text())["paths"]
+    previous_paths = json.loads((before / "manifest.json").read_text())["paths"]
     draft = {"data": {"operations": [
         {"op": "write", "path": paths["wiki/guide.md"], "reason": "update"},
+        {"op": "write", "path": previous_paths["wiki/removed.md"], "reason": "restore"},
         {"op": "write", "path": "MEMORY.md", "reason": "synthetic index"},
         {"op": "write", "path": "new-topic.md", "reason": "new topic"},
     ]}}
@@ -219,7 +226,7 @@ def test_propose_reports_host_paths_for_dokimi_operations(helper, tmp_path, monk
     )
     monkeypatch.setenv("DOKIMI_CLI", str(fake_cli))
     run = subprocess.run(
-        [sys.executable, str(BUNDLE / "scripts" / "dream.py"), "propose", str(snap), str(snap),
+        [sys.executable, str(BUNDLE / "scripts" / "dream.py"), "propose", str(before), str(snap),
          "--model", "amazon-bedrock/claude-haiku-5-5", "--max-usd", "0.01",
          "--out", str(tmp_path / "plan.json")],
         capture_output=True, text=True, check=False,
@@ -229,7 +236,9 @@ def test_propose_reports_host_paths_for_dokimi_operations(helper, tmp_path, monk
     assert data["operations"] == draft["data"]["operations"]
     assert data["source_operations"] == [
         {**operation, "source_path": source_path}
-        for operation, source_path in zip(data["operations"], ["wiki/guide.md", None, None], strict=True)
+        for operation, source_path in zip(
+            data["operations"], ["wiki/guide.md", "wiki/removed.md", None, None], strict=True
+        )
     ]
 
 
