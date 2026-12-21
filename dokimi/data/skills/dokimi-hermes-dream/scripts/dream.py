@@ -133,10 +133,16 @@ def check(args):
         raise ValueError("snapshots use different host layouts")
     baseline = str(args.before / "store")
     current = str(args.current / "store")
+    if args.command != "brief":
+        paths = old["paths"] if args.command == "diff" else new["paths"]
+        missing = sorted(set(args.protect) - paths.keys())
+        if missing:
+            raise ValueError(f"unknown protected paths: {missing}")
+        protected_topics = [paths[name] for name in args.protect]
     if args.command == "diff":
         with tempfile.TemporaryDirectory() as tmp:
             protect = Path(tmp) / "protect.json"
-            protect.write_text(json.dumps([old["paths"][n] for n in args.protect]))
+            protect.write_text(json.dumps(protected_topics))
             report = cli("diff", baseline, current, "--protect", str(protect))
             return report["data"]
     if args.command == "propose" and os.path.lexists(args.out):
@@ -153,9 +159,6 @@ def check(args):
     if args.note_file:
         event["note"] = args.note_file.read_text(encoding="utf-8")
     if getattr(args, "if_changed", False) and not event.get("note"):
-        missing = set(args.protect) - new["paths"].keys()
-        if missing:
-            raise ValueError(f"unknown protected paths: {sorted(missing)}")
         change = cli("diff", baseline, current)["data"]
         if not any(change[k] for k in ("added", "modified", "removed")):
             return {
@@ -196,7 +199,7 @@ def check(args):
         if args.max_output_tokens is not None:
             flags.extend(["--max-output-tokens", str(args.max_output_tokens)])
         protect = Path(tmp) / "protect.json"
-        protect.write_text(json.dumps([new["paths"][n] for n in args.protect]))
+        protect.write_text(json.dumps(protected_topics))
         return cli(
             "dream",
             current,

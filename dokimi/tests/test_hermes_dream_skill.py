@@ -159,3 +159,20 @@ def test_unknown_scope_is_rejected_before_running_dokimi(helper, tmp_path, comma
     message = helper(command, snap, snap, *args, error_code=2)
     assert "unknown scope paths" in message and "USR.md" in message
     assert not out.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Hermes helper uses POSIX file descriptors")
+@pytest.mark.parametrize("command", ["diff", "preview", "propose"])
+def test_unknown_protected_paths_are_named(helper, tmp_path, command):
+    source = tmp_path / "memory"
+    source.mkdir()
+    (source / "MEMORY.md").write_text("private memory")
+    snap = tmp_path / "snapshot"
+    helper("freeze", "hermes", source, snap)
+    args = ["--protect", "USR.md"]
+    if command != "diff":
+        args.extend(["--model", "amazon-bedrock/claude-haiku-5-5"])
+    if command == "propose":
+        args.extend(["--max-usd", "0.01", "--out", tmp_path / "plan.json"])
+    message = helper(command, snap, snap, *args, error_code=2)
+    assert "unknown protected paths" in message and "USR.md" in message
