@@ -189,6 +189,24 @@ def test_every_table_cell_helper_keeps_a_backslash_before_a_pipe():
         assert "<td>a" + chr(92) + "|b</td>" in html, helper.__module__
 
 
+def test_code_cell_of_an_empty_value_is_an_empty_cell():
+    """Two backticks in a row display as two literal backticks, so the empty value is the empty cell (#2080)."""
+    from dokimi.report import fmt
+
+    assert fmt.code_cell("") == ""
+    html = MarkdownIt("commonmark").enable("table").render(f"| h | z |\n|---|---|\n| {fmt.code_cell('')} | end |\n")
+    assert "<td></td>\n<td>end</td>" in html
+
+
+@pytest.mark.parametrize(("value", "span"), [(" ", " "), ("\t", "\t"), ("\n", " "), ("\r\n", " ")])
+def test_code_cell_of_white_space_keeps_a_code_span(value: str, span: str):
+    """A value of white space only stays a code span that reads back as one space or tab."""
+    from dokimi.report import fmt
+
+    html = MarkdownIt("commonmark").enable("table").render(f"| h |\n|---|\n| {fmt.code_cell(value)} |\n")
+    assert f"<td><code>{span}</code></td>" in html
+
+
 @pytest.mark.parametrize("value", ["a`", "`a"])
 def test_code_cell_keeps_a_value_with_one_edge_backtick_in_its_span(value: str):
     """A value that starts or ends with a backtick renders as exactly that value in one code span."""

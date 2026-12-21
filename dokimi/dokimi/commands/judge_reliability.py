@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Sequence
 
-from dokimi import cli_flags
+from dokimi import artifacts, cli_flags
 from dokimi.cli_model_ref import add_model_flag
 from dokimi.defaults import (
     DEFAULT_CONCURRENCY,
@@ -72,7 +72,7 @@ def _load_answers(path: str):
     """The parsed file and its answers records (dokimi/records.py); a RecordError (an InputError) if not."""
     from dokimi.records import read
 
-    data = _read_json(path)
+    data = artifacts.checked_if_stamped("arms", _read_json(path), path, flag="--answers")
     return data, list(read(data, source=path, section="answers").records)
 
 
@@ -83,7 +83,7 @@ def _load_points(path: str):
     try:
         return load_points_and_asks(path)
     except (OSError, ValueError) as exc:  # ValueError covers bad JSON, bad UTF-8 and a refused set
-        raise InputError(f"cannot read questions {path}: {exc}") from exc
+        raise InputError(str(exc) if path in str(exc) else f"cannot read questions {path}: {exc}") from exc  # named once
 
 
 def _require_arms(path: str, records, command: str) -> None:

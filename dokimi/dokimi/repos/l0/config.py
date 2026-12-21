@@ -17,13 +17,16 @@ dependencies = "unresolved"  # or "ignore": a path inside a dependency of pyproj
 pattern = "mkl_*"            # fnmatch on the claim text
 kind = "identifier"          # optional: only claims of this kind
 reason = "sibling packages in other repositories"
+[[unscanned]]
+path = "CHANGELOG.md"        # fnmatch on the tree path of a doc or instruction file the scan does not read
+reason = "release history, old paths on purpose"
 ```
 
 A baseline is an earlier ``repo_readiness.v1`` report (``repo scan --out``). With it, a gate
 fails only on a ``fail`` claim the baseline does not hold: drift a change introduced, not the
 state the repository started from. A claim the baseline resolved (``ok``, ``ok_basename``, ...) and that is
 ``unresolved`` now, a path under a renamed directory or a bare name whose file is gone, is such a claim too:
-``fail_regressed`` (#1857, #1729).
+``fail_regressed`` (#1857, #1729). A baseline failure held now by weaker settings is ``demoted``, not ``fixed`` (#2108).
 """
 
 from __future__ import annotations
@@ -43,6 +46,7 @@ from ..static import status_class
 from . import dotted_names
 from .doc_files import is_doc
 from .identifier_claims import first_wildcard_match
+from .settings_drift import settings_drift
 
 CONFIG_PATHS = (".github/dokimi/scan.toml", ".dokimi/scan.toml")  # the lookup order of the repository config (#318)
 CONFIG_PATH = CONFIG_PATHS[1]
@@ -56,6 +60,7 @@ DEPENDENCIES_POLICIES = ("unresolved", "ignore")
 SETTINGS = ("gitignored", "generated", "dependencies")  # the settings that settle an unresolved claim, in the order they apply
 NOT_FOUND = "not found in tracked non-doc files"
 IGNORE_HEADER = re.compile(r"\s*\[\[ignore\]\]\s*(#.*)?")
+UNSCANNED_HEADER = re.compile(r"\s*\[\[unscanned\]\]\s*(#.*)?")
 ONE_LINE_STRING = re.compile(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'")
 
 
@@ -72,6 +77,18 @@ class Ignore:
 
 
 @dataclass(frozen=True)
+class Unscanned:
+    """An ``[[unscanned]]`` entry (#1753): a doc or instruction file the scan does not read, left out on purpose."""
+
+    path: str  # fnmatch on the tree path, as an [[ignore]] pattern is on the claim text
+    reason: str
+    line: int | None = None  # the line of its [[unscanned]] header, None when the text's headers do not map to entries
+
+    def matches(self, path: str) -> bool:
+        return fnmatch.fnmatchcase(path, self.path)
+
+
+@dataclass(frozen=True)
 class ScanConfig:
     identifiers: str = "unresolved"
     ignore: tuple[Ignore, ...] = ()
@@ -81,6 +98,7 @@ class ScanConfig:
     generated: str = "unresolved"
     dependencies: str = "unresolved"
     warnings: tuple[str, ...] = field(default=())  # said, never a reason for an incomplete scan
+    unscanned: tuple[Unscanned, ...] = ()
 
 
 def _parse_ignores(raw: Any, source: str, errors: list[str]) -> list[Ignore]:
@@ -107,12 +125,43 @@ def _parse_ignores(raw: Any, source: str, errors: list[str]) -> list[Ignore]:
     return ignores
 
 
-def _ignore_header_lines(text: str) -> list[int]:
-    """The 1-based lines of ``text`` that are an ``[[ignore]]`` header: a line that starts outside a multi-line string."""
+def _parse_unscanned(raw: Any, source: str, errors: list[str], text: str) -> list[Unscanned]:
+    """The ``[[unscanned]]`` entries of ``raw`` (#1753), each at its header's line as an ``[[ignore]]`` entry is; each
+    mistake goes to ``errors`` and drops its entry."""
+    if not isinstance(raw, list):
+        errors.append(f"{source}: unscanned must be a list of [[unscanned]] tables, not {type(raw).__name__}")
+        return []
+    entries: list[Unscanned] = []
+    for i, entry in enumerate(raw, 1):
+        if problem := _unscanned_problem(entry):
+            errors.append(f"{source}: unscanned entry {i} {problem}")
+        else:
+            entries.append(Unscanned(entry["path"], entry["reason"].strip()))
+    headers = _ignore_header_lines(text, UNSCANNED_HEADER)
+    if len(headers) == len(entries):  # as for [[ignore]]: no line rather than a wrong one
+        # mutation-ok[flip-bool]: the length guard above makes strict=True never differ from strict=False
+        entries = [replace(entry, line=n) for entry, n in zip(entries, headers, strict=True)]
+    return entries
+
+
+def _unscanned_problem(entry: Any) -> str | None:
+    """What is wrong with one ``[[unscanned]]`` table, as the error names it; None when nothing is."""
+    if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not entry["path"]:
+        return "needs a non-empty path"
+    if not isinstance(entry.get("reason"), str) or not entry["reason"].strip():
+        return f"({entry['path']!r}) needs a reason"
+    if unknown := sorted(set(entry) - {"path", "reason"}):  # a typo such as reasons must not pass unread
+        return f"({entry['path']!r}) has unknown key(s) {', '.join(unknown)}"
+    return None
+
+
+def _ignore_header_lines(text: str, header: re.Pattern[str] = IGNORE_HEADER) -> list[int]:
+    """The 1-based lines of ``text`` that are a ``header`` (``[[ignore]]``, ``[[unscanned]]``): a line that starts
+    outside a multi-line string."""
     found: list[int] = []
     delimiter = ""  # the open multi-line string's delimiter, "" outside one
     for n, line in enumerate(text.split("\n"), 1):  # TOML ends a line at LF only: U+2028 may sit in a string
-        if not delimiter and IGNORE_HEADER.fullmatch(line):
+        if not delimiter and header.fullmatch(line):
             found.append(n)
         i = 0
         while i < len(line):
@@ -165,13 +214,14 @@ def parse_config(text: str, source: str = CONFIG_PATH) -> ScanConfig:
     if len(headers) == len(ignores):  # an inline `ignore = [...]` or a miss of the scan leaves no line, not a wrong one
         # mutation-ok[flip-bool]: the length guard above makes strict=True never differ from strict=False
         ignores = [replace(ignore, line=n) for ignore, n in zip(ignores, headers, strict=True)]
-    unknown = sorted(set(data) - {"identifiers", "gitignored", "generated", "dependencies", "ignore"})
+    unscanned = _parse_unscanned(data.get("unscanned", []), source, errors, text)
+    unknown = sorted(set(data) - {"identifiers", "gitignored", "generated", "dependencies", "ignore", "unscanned"})
     if unknown:
         errors.append(f"{source}: unknown key(s) {', '.join(unknown)}")
     if errors:  # one mistake discards every setting, so a half-read file never changes a verdict
         return ScanConfig(source=source, errors=tuple(errors))
     return ScanConfig(identifiers, tuple(ignores), source, gitignored=gitignored, generated=generated,
-                      dependencies=dependencies)
+                      dependencies=dependencies, unscanned=tuple(unscanned))
 
 
 def load_config(tree: Any) -> ScanConfig:
@@ -475,6 +525,19 @@ def _still_ok(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> Counte
     return out
 
 
+def _extra_ok(claims: list[dict[str, Any]], old: list[dict[str, Any]]) -> Counter:
+    """Per key, the claims that resolve now past the last occurrence of the key at the baseline: new mentions, which match no occurrence of their own place."""
+    before = Counter(_key(c) for c in old)
+    out: Counter = Counter()
+    seen: Counter = Counter()
+    for c in claims:
+        key = _key(c)
+        seen[key] += 1
+        if seen[key] > before[key] and status_class(str(c.get("status", ""))) == "ok":
+            out[key] += 1
+    return out
+
+
 def _reservations(claims: list[dict[str, Any]], meant: dict[tuple[str, str, str], list[tuple[int, str]]]) -> tuple[
         dict[tuple[str, str, str], set[int]], dict[tuple[str, str, str], set[int]]]:
     """Per key, the entries of ``meant`` a claim that still resolves keeps (its own place's), and the places of the
@@ -508,7 +571,8 @@ def _keep_target(payload: dict[str, Any], baseline: dict[str, Any]) -> None:
             claim["why"] = f"fails, as at the baseline, where it had stopped resolving {target}; {claim.get('why')}"
 
 
-def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -> None:
+def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
+             fragment: Callable[[str], str | None] = lambda _path: None) -> None:
     """Turn each ``unresolved`` claim whose key the baseline resolved into ``fail_regressed`` (#1857, #1729).
 
     A key the baseline resolved n times turns at most n claims, as a new failure. A key the baseline holds as
@@ -516,12 +580,15 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
     failed now) gives it up, one baseline failure covering at most one claim. A claim a ``.gitignore`` rule
     (``gitignore``), a build rule (``generated``) or a declared dependency (``dependency``) settles keeps its
     reading, and so does an ``unresolved_*`` one and a ``python_fence``, whose ``unresolved`` means not
-    type-checked (no ``--python-env``, an older tool, a module the environment lacks), not gone."""
+    type-checked (no ``--python-env``, an older tool, a module the environment lacks), not gone. So does a claim
+    that resolved at the baseline to a changelog fragment, which a release deletes (``fragment``, :func:`_kept_fragment`, #2112)."""
     claims = baseline.get("claims") or []
     resolved = [c for c in claims if status_class(str(c.get("status", ""))) == "ok"]
+    reached = _reached(claims)
     why = {_key(c): str(c.get("why")) for c in resolved}
     ok_left = Counter(_key(c) for c in resolved)
     ok_left.subtract(_still_ok(payload["claims"], claims))  # an occurrence that still resolves is matched first; only the rest can regress
+    extra = _extra_ok(payload["claims"], claims)
     unresolved_left = Counter(_key(c) for c in claims if _turnable(c))  # an exempt duplicate matches only itself
     meant = _meants(claims, lambda c: status_class(str(c.get("status", ""))) == "ok")
     held = _meants(claims, lambda c: c.get("status") == "fail_regressed")
@@ -533,6 +600,12 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
         places[key] += 1
         place = places[key] - 1  # a claim keeps the file its own occurrence meant, whichever others still resolve
         if not _turnable(claim):
+            continue
+        if _kept_fragment(claim, reached.get(key, {}).get(place), fragment):
+            if extra[key] > 0:
+                extra[key] -= 1  # a new mention that resolves took this occurrence already (the one exempt from failing goes first)
+            else:
+                ok_left[key] = max(ok_left[key] - 1, 0)  # the occurrence it kept is spent: a later duplicate cannot regress on it
             continue
         entries = held.get(key, [])
         # an entry at a place of another claim now is that claim's (see :func:`_moved`); only one past the last claim is free
@@ -563,6 +636,28 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter) -
         claim["status"] = "fail_regressed"
         if match:
             claim["match"] = match  # the file meant stays, so a report used as the next baseline still finds it gone (see :func:`_moved`)
+
+
+def _reached(claims: list[dict[str, Any]]) -> dict[tuple[str, str, str], dict[int, str]]:
+    """Per key and place among the claims of the key, the file the baseline's resolved claim there reached: its ``match``, else (a report older than ``match``) the bare path its ``why`` holds (:func:`_meant`)."""
+    out: dict[tuple[str, str, str], dict[int, str]] = {}
+    seen: Counter = Counter()
+    for c in claims:
+        key = _key(c)
+        seen[key] += 1
+        if status_class(str(c.get("status", ""))) == "ok" and (path := (c.get("match") if "match" in c else _meant(c))):
+            out.setdefault(key, {})[seen[key] - 1] = str(path)
+    return out
+
+
+def _kept_fragment(claim: dict[str, Any], path: str | None, fragment: Callable[[str], str | None]) -> bool:
+    """Whether the file ``claim`` reached at the baseline, in its own place (``path``), is a changelog fragment (#2112), its note then put in the claim's ``why``.
+
+    A claim written as a directory (a trailing ``/``) reached no fragment, which is a file."""
+    if path is None or str(claim.get("claim")).endswith("/") or not (note := fragment(path)):
+        return False
+    claim["why"] = f"resolved at the baseline ({path}), {note}; {claim.get('why')}"
+    return True
 
 
 def _ambiguous(claim: dict[str, Any]) -> bool:
@@ -652,13 +747,14 @@ def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[st
 
 def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: str,
                    files: Iterable[str] | None = None, is_link: Callable[[str], bool] = lambda _path: False,
-                   held_dirs: Iterable[str] = ()) -> dict[str, Any]:
+                   held_dirs: Iterable[str] = (), fragment: Callable[[str], str | None] = lambda _path: None) -> dict[str, Any]:
     """Mark each ``fail`` claim the baseline report also fails ``baselined``; the ``baseline`` block of the report.
 
     A claim the baseline resolved and that is ``unresolved`` now becomes the new failure ``fail_regressed``, and the
     counts of the report follow. With the head's ``files``, so does one whose ``match`` at the baseline left the tree
     while it resolves to another file now; ``is_link`` says whether a tracked path is a symlink, the only kind of file a path below it can be held by,
-    and ``held_dirs`` are the directories the scan counts as present that hold no tracked file (a submodule's)."""
+    and ``held_dirs`` are the directories the scan counts as present that hold no tracked file (a submodule's).
+    :func:`.settings_drift.settings_drift` compares the settings both reports applied, changing no verdict; ``fragment`` gives the note of a changelog fragment's path (:func:`_regress`)."""
     old = Counter(_key(c) for c in baseline.get("claims") or [] if str(c.get("status", "")).startswith("fail"))
     now_fail = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     left = Counter(old)  # a key the baseline holds n times covers n claims; the rest are new
@@ -667,12 +763,13 @@ def apply_baseline(payload: dict[str, Any], baseline: dict[str, Any], source: st
         if claim["baselined"]:
             left[_key(claim)] -= 1
     _keep_target(payload, baseline)
-    _regress(payload, baseline, left)
+    _regress(payload, baseline, left, fragment)
     if files is not None:
         _moved(payload, baseline, files, left, is_link, held_dirs)
     failing = [c for c in payload["claims"] if str(c.get("status", "")).startswith("fail")]
     block = {"source": source, "known": sum(c["baselined"] for c in failing),
              "new": sum(not c["baselined"] for c in failing), "fixed": sum(left.values()),
+             **settings_drift(payload, baseline, left, _key, Ignore, _settler, SETTINGS),
              **claim_drift(payload["claims"], baseline.get("claims") or [])}
     payload["baseline"] = block
     return block

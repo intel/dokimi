@@ -8,7 +8,7 @@ import re
 from typing import Dict, List, Any, Optional
 from pathlib import Path
 
-from dokimi import process
+from dokimi import markdown_blocks, process
 from dokimi.artifacts import save_artifact
 
 try:
@@ -199,22 +199,12 @@ class PersonaAnalyzer:
     
     @staticmethod
     def _extract_api_patterns_from_text(text: str) -> List[str]:
-        """Extract API patterns from text (fallback for gh CLI)."""
+        """The lines of the fenced code blocks of ``text`` that hold ``::`` or ``.``, stripped, the first 20. The blocks are
+        CommonMark's (:func:`dokimi.markdown_blocks.read`), in block quotes and list items too."""
         if not text:
             return []
-        
-        patterns = []
-        in_code_block = False
-        
-        for line in text.split('\n'):
-            if line.strip().startswith('```'):
-                in_code_block = not in_code_block
-                continue
-            
-            if in_code_block and ('::' in line or '.' in line):
-                patterns.append(line.strip())
-        
-        return patterns[:20]
+        lines = (line.strip() for fence in markdown_blocks.read(text).fences for line in fence.content_lines)
+        return [line for line in lines if '::' in line or '.' in line][:20]
     
     def _get_readme(self, repo) -> str:
         """Extract README content."""
