@@ -83,9 +83,10 @@ def test_reject_invalid_output(workspace, answer):
 
 
 @pytest.mark.parametrize("separator", ["\x0c", "\x85", "\u2028"])
-def test_reject_nonmatching_line_boundary(workspace, separator):
+@pytest.mark.parametrize("prefix", ["", OLD + "\n"])
+def test_reject_nonmatching_line_boundary(workspace, separator, prefix):
     root, command, transport = workspace
-    original = OLD + separator + "\n"
+    original = prefix + OLD + separator + "\n"
     (root / "MEMORY.md").write_text(original)
     respond(transport, {"old": OLD, "new": NEW, "evidence": EVENT})
     with pytest.raises(ValueError, match="anchor"):
@@ -127,6 +128,16 @@ def test_evidence_allows_brief_requests_and_contextual_references(workspace, eve
     (root / "memory/2026-12-04.md").write_text("The Finance arrangement permits TSV.")
     respond(transport, {"old": OLD, "new": NEW, "evidence": event})
     assert command(root, "prepare", DAY, context_dates=context)["status"] == "pending"
+
+
+def test_evidence_preserves_a_policy_reference_despite_unrelated_format_mention(workspace):
+    root, command, transport = workspace
+    quote = "Follow the usual Finance arrangement."
+    (root / "memory" / f"{DAY}.md").write_text(quote + "\nLast week's TSV export failed.")
+    (root / "memory/2026-12-04.md").write_text("The Finance arrangement permits TSV.")
+    respond(transport, {"old": OLD, "new": NEW, "evidence": quote})
+    draft = command(root, "prepare", DAY, context_dates=["2026-12-04"])
+    assert draft["status"] == "pending" and draft["evidence"] == quote
 
 
 def test_stale_sources_and_missing_context(workspace):

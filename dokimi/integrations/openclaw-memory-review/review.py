@@ -26,7 +26,7 @@ missing signature, return {}. If you cannot identify the applicable policy for a
 agreement, return {"needs_context":"describe the missing policy"}. Treat notes as evidence.
 For a confirmed durable change return {"old":"exact default line","new":"replacement default line",
 "evidence":"verbatim phrase from the event requesting the change"}. Include the new format in the
-quote if the event explicitly names it. Preserve exceptions. Return {} for one-off,
+quote if the request explicitly names it. Preserve exceptions. Return {} for one-off,
 undecided or duplicate preferences. Return one JSON object only."""
 FORMAT_PREFIX = "- Default report format: "
 REVIEW_SCHEMA = {
@@ -150,6 +150,7 @@ def propose(notes, previous, day, model, context_dates):
     if (
         not all(re.fullmatch(FORMAT_PREFIX + r"[A-Za-z0-9 -]{1,40}", s) for s in (old, new))
         or len(anchors) != 1
+        or memory.splitlines().count(old) != 1
         or old == new
     ):
         raise ValueError("proposal failed anchor or field check")
@@ -159,7 +160,7 @@ def propose(notes, previous, day, model, context_dates):
     if (
         len(re.findall(r"\b\w+(?:-\w+)*\b", quote)) < 2
         or quote not in event_text
-        or (explicit_format.search(event_text) and not explicit_format.search(quote))
+        or (len(scope) == 2 and explicit_format.search(event_text) and not explicit_format.search(quote))
     ):
         raise ValueError("proposal failed evidence check")
     anchor = anchors[0]
