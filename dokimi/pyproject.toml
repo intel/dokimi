@@ -30,6 +30,7 @@ dependencies = [
   "jsonschema>=4.20,<5",
   "litellm>=1.112.0",
   "httpx>=0.27.0",
+  "idna>=3",
   "numpy>=1.24.0",
   "scipy>=1.11.0",
   "PyGithub>=2.1.0",
@@ -40,6 +41,7 @@ dependencies = [
   "markdown-it-py>=4.2,<5",
   "Pygments>=2.17,<3",
   "tomli-w>=1.2,<2",
+  "packaging>=23.2",
 ]
 
 [project.optional-dependencies]
@@ -109,6 +111,7 @@ dokimi = [
   "repos/profiles/*.yaml",
   "repos/conformance_profiles/*.yaml",
   "repos/skill_fixtures.yaml",
+  "repos/skillspector_map.json",
   "repos/support/*.py",
   "harnesses/swebench_specs.json",
   "external/legacy_models.toml",
@@ -274,6 +277,9 @@ filterwarnings = [
 # Test order is shuffled and `random` reseeded per test (pytest-randomly), so a
 # test that leans on another's leftovers fails. The header prints the seed;
 # `--randomly-seed=<seed>` replays that order, `-p no:randomly` keeps file order.
+
+# A weekly test skips itself unless `-m weekly` selects it (tests/test_calibration_registry.py, #2046).
+markers = ["weekly: a check too slow for a pull request, run with `pytest -m weekly`"]
 
 # Mutation pilot (mutmut 3.x, run by mutation.yml): only_mutate is the statistics, gate decisions and cache key.
 # novelty_gate.py is left out (one 440-line function, copied per mutant). source_paths is the whole package.

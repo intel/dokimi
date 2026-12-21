@@ -79,6 +79,8 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "plugin_delta": "plugin_delta.v1",
     "subject_scorecard": "subject_scorecard.v2",
     "skill_evidence": "skill_evidence.v1",
+    "skill_drift": "skill_drift.v1",
+    "skill_drift_spec": "skill_drift_spec.v1",
     "novelty": "novelty.v1",
     "novelty_atoms": "novelty_atoms.v1",
     "novelty_retest": "novelty_retest.v1",
@@ -107,6 +109,7 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "tool_preference": "tool_preference.v1",
     "repo_environment": "repo_environment.v1",
     "memory_probe": "memory_probe.v1",
+    "memory_event": "memory_event.v1",
     "memory_snapshot": "memory_snapshot.v1",
     "memory_dream": "memory_dream.v1",
     "plan": "plan.v1",
@@ -123,7 +126,9 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "cli_routes": "cli_routes.v1",
     "repo_ledger": "repo_ledger.v1",
     "need_graph": "need_graph.v1",
-    "eval_coverage": "eval_coverage.v1",
+    "eval_coverage": "eval_coverage.v2",
+    "eval_drafts": "eval_drafts.v1",
+    "coverage_map": "coverage_map.v1",
     "skill_coverage": "skill_coverage.v1",
     "catalog_eval": "catalog_eval.v1",
     "reach_matrix": "reach_matrix.v1",
@@ -155,14 +160,16 @@ SCHEMA_VERSIONS: dict[str, str] = {
 SUPERSEDED_VERSIONS: dict[str, tuple[str, ...]] = {
     "questions": ("questions.v1",),
     "subject_scorecard": ("subject_scorecard.v1",),
+    "eval_coverage": ("eval_coverage.v1",),
 }
 
 
 #: What a run is given (question sets, whose bytes ``question_set_hash`` digests, a ledger, a need graph),
 #: the CLI's route table, the report summary and the baselines index: :func:`save_artifact` gives them no envelope (#277, #387).
-INPUT_KINDS: frozenset[str] = frozenset({"questions", "release_check_spec", "repo_ledger", "need_graph",
+INPUT_KINDS: frozenset[str] = frozenset({"questions", "release_check_spec", "skill_drift_spec", "repo_ledger",
+                                         "need_graph", "coverage_map",
                                          "cli_routes", "report_summary", "baseline_manifest", "memory_probe",
-                                         "memory_snapshot", "memory_dream"})
+                                         "memory_event", "memory_snapshot", "memory_dream"})
 
 #: The envelope keys :func:`save_artifact` writes on a run kind, after ``schema_version``.
 ENVELOPE_KEYS: tuple[str, ...] = ("run_id", "dokimi_version", "dokimi_commit")

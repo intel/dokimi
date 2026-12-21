@@ -15,7 +15,7 @@ the files left out). No GitHub call is made: the pull requests come from a file
 
 from .build import DEFAULT_PROMPT, Options, Outcome, build_all, task_id
 from .history import History
-from .threads import PullRequest, ReplayError, load_pull_requests, read_threads
+from .threads import PullRequest, ReplayError, UnreadableFile, load_pull_requests, read_threads
 
-__all__ = ["DEFAULT_PROMPT", "History", "Options", "Outcome", "PullRequest", "ReplayError", "build_all",
-           "load_pull_requests", "read_threads", "task_id"]
+__all__ = ["DEFAULT_PROMPT", "History", "Options", "Outcome", "PullRequest", "ReplayError", "UnreadableFile",
+           "build_all", "load_pull_requests", "read_threads", "task_id"]

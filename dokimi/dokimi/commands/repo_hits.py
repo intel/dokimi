@@ -104,7 +104,8 @@ def cmd_repo_hits_judge(args: argparse.Namespace) -> None:
         else:
             print(format_estimate(planned))
         return
-    with _locked(batch_dir):  # before the pairs are read, so a `repo run` cannot change them mid-run
+    _read(batch_dir, args)  # a bad input is refused (exit 2) before the lock makes `_eval`; re-read under the lock
+    with _locked(batch_dir):  # before the pairs are used, so a `repo run` cannot change them mid-run
         _judge(batch_dir, args)
 
 

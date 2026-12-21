@@ -28,7 +28,9 @@ def test_a_group_that_is_not_a_usage_group_is_refused_before_anything_is_written
 
 
 @pytest.mark.parametrize("node_id", ['a"b', "a\\b", "a\nb", "a\tb", "a\x7fb", "a\U0001F600b", "a\x00b"])
-def test_a_need_id_is_written_as_a_toml_string_that_parses_back(tmp_path, node_id):
-    propose(_graph(node_id), [], tmp_path / "drafts", "Core")
+def test_a_need_id_is_returned_as_is_and_the_task_toml_still_parses(tmp_path, node_id):
+    """The need id stays in the draft's return value; task.toml carries no need (the coverage map holds it)."""
+    drafts = propose(_graph(node_id), [], tmp_path / "drafts", "Core")
+    assert drafts[0]["need"] == node_id
     parsed = tomllib.loads((tmp_path / "drafts" / "usage-001" / "task.toml").read_text(encoding="utf-8"))
-    assert parsed["metadata"] == {"source": "synthetic", "usage_group": "Core", "needs": [node_id]}
+    assert parsed["metadata"] == {"source": "synthetic", "usage_group": "Core"}

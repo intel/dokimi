@@ -33,6 +33,10 @@ class ReplayError(ValueError):
     """Input the command cannot use, or a git question it could not ask."""
 
 
+class UnreadableFile(ReplayError):
+    """The input file cannot be read or parsed: a bad invocation, not a verdict on its pull requests (#2018)."""
+
+
 @dataclass(frozen=True)
 class Thread:
     """One review thread, as its first comment opened it."""
@@ -67,11 +71,13 @@ class PullRequest:
 
 
 def read_threads(path: Path, key: str = "reviewThreads", what: str = "threads file") -> list[PullRequest]:
-    """The pull requests of the file at ``path``: the objects with ``number`` and ``key``."""
+    """The pull requests of the file at ``path``: the objects with ``number`` and ``key``.
+
+    :class:`UnreadableFile` when the file cannot be read or parsed, :class:`ReplayError` when it holds no pull request."""
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError) as exc:  # RecursionError: nested past the parser's limit
-        raise ReplayError(f"cannot read the {what} {path}: {exc}") from exc
+        raise UnreadableFile(f"cannot read the {what} {path}: {exc}") from exc
     return load_pull_requests(doc, key, what)
 
 
