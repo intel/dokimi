@@ -1,6 +1,6 @@
 # Copyright (C) 2026 Intel Corporation
 # SPDX-License-Identifier: Apache-2.0
-"""markdown-it-py as the reference for three Markdown readers (#1672).
+"""markdown-it-py as the reference for the Markdown readers of `READERS` (#1672).
 
 `reference(text)` reads the block tokens of CommonMark as line sets (0-based). One function per reader
 compares what the reader takes as code, headings and HTML comment blocks with them and returns its
@@ -179,6 +179,32 @@ def check_headings(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
     return missed + [("not-a-heading-offered", h) for h, n in left.items() if n > 0]
 
 
+def _differ(want: set[int], got: set[int], missed: str, extra: str) -> list[Discrepancy]:
+    rows: list[Discrepancy] = [(missed, k + 1) for k in sorted(want - got)]
+    return rows + [(extra, k + 1) for k in sorted(got - want)]
+
+
+def check_blocks(text: str, ref: dict[str, Any]) -> list[Discrepancy]:
+    """The shared reader against reference(), which reads the tokens itself: fence content, code blocks, headings
+    (lines, level and text) and comment lines. The readers moved onto it (#1672, step 5) map its blocks to their
+    own output and are not compared one by one."""
+    from dokimi import markdown_blocks
+
+    blocks = markdown_blocks.read(text)
+    lines = text.split("\n")
+    body = {k for f in blocks.fences for k in f.body}
+    code = markdown_blocks.fenced_lines(blocks.fences) | {k for r in blocks.indented for k in r}
+    heads = {k for h in blocks.headings for k in range(h.start, h.end)}
+    comment = set().union(*(_code_lines(lines, r) for r in blocks.comments))
+    titled = {h.start: (h.level, h.text) for h in blocks.headings}
+    return (_differ(ref["fence_content"], body, "fence-line-missed", "not-fenced-read-as-fenced")
+            + _differ(ref["code_any"], code, "code-line-missed", "prose-read-as-code")
+            + _differ(ref["heading_any"], heads, "heading-line-missed", "not-a-heading-read-as-heading")
+            + [("heading-level-or-text-differs", k + 1) for k in sorted(ref["headings"])
+               if k in titled and titled[k] != ref["headings"][k]]
+            + _differ(ref["comment"], comment, "comment-line-missed", "prose-read-as-comment"))
+
+
 # reader -> (its function, the kinds it can report)
 READERS: dict[str, tuple[Callable[[str, dict[str, Any]], list[Discrepancy]], tuple[str, ...]]] = {
     "novelty.spans.segment": (check_segment, tuple(
@@ -187,6 +213,10 @@ READERS: dict[str, tuple[Callable[[str, dict[str, Any]], list[Discrepancy]], tup
         + [f"comment-read-as-{x}" for x in ("text", "heading", "code", "nothing")] + ["prose-read-as-comment"])),
     "repos.l0.markdown.split": (check_split, ("fence-line-missed", "not-fenced-read-as-fenced")),
     "novelty.routing.headings_as_queries": (check_headings, ("h2-h3-missed", "not-a-heading-offered")),
+    "markdown_blocks.read": (check_blocks, (
+        "fence-line-missed", "not-fenced-read-as-fenced", "code-line-missed", "prose-read-as-code",
+        "heading-line-missed", "not-a-heading-read-as-heading", "heading-level-or-text-differs",
+        "comment-line-missed", "prose-read-as-comment")),
 }
 
 

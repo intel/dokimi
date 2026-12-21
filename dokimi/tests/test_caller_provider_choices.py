@@ -28,6 +28,7 @@ from dokimi.questions.llm_gen import QuestionGenerator
 CALLER_FLAGS = [
     "answers generate", "eval questions generate", "eval personas discover", "evaluate",
     "benchmark run", "benchmark preflight", "benchmark batch",
+    "visibility generate", "visibility review", "visibility run",
 ]
 
 #: Commands whose ``--provider`` goes to :mod:`dokimi.llm` itself (``llm_call``, ``run_session``,
@@ -37,7 +38,7 @@ LLM_FLAGS = [
     "eval questions analyze", "eval questions review", "eval score panel", "arms run",
     "arms matrix-run", "subjects run", "content novelty analyze", "content novelty atoms",
     "content novelty probe", "skill propose", "content shorten", "skill routing", "skill sensitivity", "catalog routing", "catalog novelty",
-    "tools preference", "eval triggers generate",
+    "tools preference", "eval triggers generate", "memory dream", "memory recall",
 ]
 
 

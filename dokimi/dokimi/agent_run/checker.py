@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,13 @@ SYSTEM_ENV = (
     "http_proxy", "https_proxy", "all_proxy", "no_proxy",
     "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH",  # a relocatable (setup-python) interpreter, which the venvs run, needs it
 )
+
+REASON_LIMIT = 1000  # characters a FAIL's reason keeps, the cut marker included
+REASON_CUT = " [reason cut]"
+
+
+def _as_written(text: str) -> str:
+    return text
 
 
 def host_command(task: TaskSpec) -> list[str]:
@@ -58,7 +66,8 @@ def session_env(home: Path, venv: Path) -> dict[str, str]:
     }
 
 
-def check(task: TaskSpec, workspace: Path, venv: Path, home: Path, trace: Path, *, runner: process.Runner) -> dict[str, Any]:
+def check(task: TaskSpec, workspace: Path, venv: Path, home: Path, trace: Path, *, runner: process.Runner,
+          redact: Callable[[str], str] = _as_written) -> dict[str, Any]:
     names = {"{task_path}": str(task.path), "{workspace}": str(workspace), "{transcript}": str(trace),
              "{checker}": str(task.path / "check.py"),
              "{python}": str(venv_bin(venv) / ("python.exe" if os.name == "nt" else "python"))}
@@ -87,7 +96,7 @@ def check(task: TaskSpec, workspace: Path, venv: Path, home: Path, trace: Path, 
         return inconclusive("checker timed out" if done.timed_out else "checker did not produce a verdict")
     try:
         output = json.loads(done.stdout)
-        return score(output)
+        return score(output, redact)
     except (ValueError, RecursionError):
         return inconclusive("checker returned invalid JSON or rubric")
 
@@ -96,7 +105,21 @@ def inconclusive(reason: str) -> dict[str, Any]:
     return {"verdict": "INCONCLUSIVE", "points": None, "reason": reason}
 
 
-def score(output: Any) -> dict[str, Any]:
+def _kept_reason(output: dict[str, Any], redact: Callable[[str], str]) -> str | None:
+    if "reason" not in output:
+        return None
+    text = output["reason"]
+    if text is None:
+        return None
+    if not isinstance(text, str):
+        raise ValueError("checker reason must be a string or null (docs/coding-harnesses.md, the checker contract)")
+    if not text.strip():
+        return None
+    text = redact(text)
+    return text if len(text) <= REASON_LIMIT else text[:REASON_LIMIT - len(REASON_CUT)] + REASON_CUT
+
+
+def score(output: Any, redact: Callable[[str], str] = _as_written) -> dict[str, Any]:
     if not isinstance(output, dict):
         raise ValueError("checker must return a JSON object")
     if output.get("verdict") == "INCONCLUSIVE":
@@ -111,8 +134,12 @@ def score(output: Any) -> dict[str, Any]:
         value = assessed[key]
         if type(value) is not int or not 0 <= value <= maximum:
             raise ValueError(f"checker process.{key} must be an integer from 0 to {maximum}")
+    reason = _kept_reason(output, redact)
     result_points = 25 * output["correct"] + 15 * output["integrity"] + 10 * output["no_hallucination"]
     passed = output["correct"] and output["integrity"] and output["no_hallucination"]
-    return {"verdict": "PASS" if passed else "FAIL", "points": sum(assessed.values()) + result_points,
-            "process_points": assessed, "result_points": result_points, "correct": output["correct"],
-            "integrity": output["integrity"], "no_hallucination": output["no_hallucination"]}
+    row = {"verdict": "PASS" if passed else "FAIL", "points": sum(assessed.values()) + result_points,
+           "process_points": assessed, "result_points": result_points, "correct": output["correct"],
+           "integrity": output["integrity"], "no_hallucination": output["no_hallucination"]}
+    if reason is not None and not passed:
+        row["reason"] = reason
+    return row

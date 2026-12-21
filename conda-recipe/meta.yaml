@@ -3,7 +3,7 @@
 
 package:
     name: dokimi
-    version: 0.2.0
+    version: 0.3.0
 
 source:
     path: ../dokimi
@@ -28,8 +28,9 @@ requirements:
       - python >=3.11
       - pyyaml >=6.0.1,<7
       - jsonschema >=4.20,<5
-      - litellm >=1.108.4
+      - litellm >=1.112.0
       - httpx >=0.27.0
+      - idna >=3
       - numpy >=1.24.0
       - scipy >=1.11.0
       - pygithub >=2.1.0
@@ -39,6 +40,7 @@ requirements:
       - markdown-it-py >=4.2,<5
       - pygments >=2.17,<3
       - tomli-w >=1.2,<2
+      - packaging >=23.2
 
 test:
     imports:

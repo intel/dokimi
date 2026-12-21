@@ -13,14 +13,18 @@ from collections.abc import Iterator
 from html.parser import HTMLParser
 from itertools import islice
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-import httpx
+import idna
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
+from dokimi import markdown_blocks
 from dokimi.frontmatter import parse_frontmatter
+
+if TYPE_CHECKING:
+    import httpx
 
 _SOURCE_LIMIT = 4 * 1024 * 1024
 _SOURCE_TIMEOUT = 20.0
@@ -72,9 +76,15 @@ def source_url(target: str) -> bool:
             raise EvidenceError("FAIL", "source must be a local path or an HTTP(S) URL")
         if parts.username is not None or "?" in target or "#" in target:
             raise EvidenceError("FAIL", "source URL must omit credentials, query and fragment")
-        if not httpx.URL(target).host:
+        host = parts.hostname
+        if not host:
             raise EvidenceError("FAIL", "source URL must name a host")
-    except (ValueError, httpx.InvalidURL) as exc:
+        if re.search(r"[\x00-\x20\x7f]", parts.netloc) or re.search(r"[\x00-\x1f\x7f]", target):
+            raise EvidenceError("FAIL", "invalid source URL")
+        _ = parts.port
+        if not host.isascii():
+            idna.encode(host)
+    except ValueError as exc:
         raise EvidenceError("FAIL", "invalid source URL") from exc
     return True
 
@@ -83,49 +93,69 @@ def read_source(target: str, base: Path, *, accept: str = "text/html, text/plain
     remote = source_url(target)
     try:
         if remote:
-            try:
-                return asyncio.run(_read_remote_source(target, accept))
-            except TimeoutError as exc:
-                raise EvidenceError("INCONCLUSIVE", "source exceeded the download deadline") from exc
-            except (httpx.HTTPError, httpx.InvalidURL) as exc:
-                raise EvidenceError("INCONCLUSIVE", "could not reach source") from exc
+            text, _ = asyncio.run(_read_remote_source(target, accept, for_snapshot=False))
+            return text
         return _read_local_source(base / target)
     except EvidenceError as exc:
         exc.location = target
         raise
 
 
-async def _read_remote_source(target: str, accept: str) -> str:
+def read_http_source(target: str, *, accept: str = "text/html, text/plain, application/json") -> tuple[str, int | None]:
+    """Read archivable HTTP evidence and report only direct HTTP statuses."""
+    return asyncio.run(_read_remote_source(target, accept, for_snapshot=True))
+
+
+async def _read_remote_source(target: str, accept: str, *, for_snapshot: bool) -> tuple[str, int | None]:
+    try:
+        import httpx
+    except ModuleNotFoundError as exc:
+        if exc.name != "httpx":
+            raise
+        raise EvidenceError("INCONCLUSIVE", "online evidence requires httpx from the full Dokimi package") from exc
+    body_status = None
     # One deadline also covers redirects and responses that keep sending bytes
     # often enough to avoid the HTTP client's inactivity timeout.
-    async with asyncio.timeout(_SOURCE_TIMEOUT), httpx.AsyncClient(timeout=_SOURCE_TIMEOUT) as client:
-        headers = {"Accept": accept, "Accept-Encoding": "identity"}
-        request = client.build_request("GET", target, headers=headers)
-        for _ in range(client.max_redirects + 1):
-            response = await client.send(request, stream=True)
-            try:
-                if response.next_request is None:
-                    return await _remote_text(response)
-                request = response.next_request
-            finally:
-                # Automatic redirect following buffers the preceding response.
-                await response.aclose()
+    try:
+        async with asyncio.timeout(_SOURCE_TIMEOUT), httpx.AsyncClient(timeout=_SOURCE_TIMEOUT) as client:
+            headers = {"Accept": accept, "Accept-Encoding": "identity"}
+            request = client.build_request("GET", target, headers=headers)
+            for redirects in range(client.max_redirects + 1):
+                response = await client.send(request, stream=True)
+                try:
+                    if response.next_request is None:
+                        status = None if for_snapshot and redirects else response.status_code
+                        body_status = status if for_snapshot else None
+                        return await _remote_text(response, status, for_snapshot=for_snapshot), status
+                    request = response.next_request
+                finally:
+                    # Automatic redirect following buffers the preceding response.
+                    await response.aclose()
+    except TimeoutError as exc:
+        raise EvidenceError("INCONCLUSIVE", "source exceeded the download deadline", http_status=body_status) from exc
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        raise EvidenceError("INCONCLUSIVE", "could not reach source", http_status=body_status) from exc
     raise EvidenceError("INCONCLUSIVE", "source exceeded the redirect limit")
 
 
-async def _remote_text(response: httpx.Response) -> str:
+async def _remote_text(response: httpx.Response, status: int | None, *, for_snapshot: bool) -> str:
     if response.status_code in {404, 410}:
-        raise EvidenceError("FAIL", "source does not exist", http_status=response.status_code)
+        raise EvidenceError("FAIL", "source does not exist", http_status=status)
     if response.status_code != 200:
-        raise EvidenceError("INCONCLUSIVE", f"source returned HTTP {response.status_code}", http_status=response.status_code)
+        raise EvidenceError("INCONCLUSIVE", f"source returned HTTP {response.status_code}", http_status=status)
+    body_status = status if for_snapshot else None
     if response.headers.get("Content-Encoding", "identity").lower() != "identity":
-        raise EvidenceError("INCONCLUSIVE", "source sent compressed evidence despite requesting identity")
+        raise EvidenceError("INCONCLUSIVE", "source sent compressed evidence despite requesting identity",
+                            http_status=body_status)
     data = bytearray()
     async for chunk in response.aiter_raw(chunk_size=64 * 1024):
         if len(data) + len(chunk) > _SOURCE_LIMIT:
-            raise EvidenceError("INCONCLUSIVE", "source exceeds the evidence size limit")
+            raise EvidenceError("INCONCLUSIVE", "source exceeds the evidence size limit", http_status=body_status)
         data.extend(chunk)
-    return data.decode(response.encoding or "utf-8", errors="replace")
+    text = data.decode(response.encoding or "utf-8", errors="replace")
+    if for_snapshot and len(text.encode("utf-8", errors="replace")) > _SOURCE_LIMIT:
+        raise EvidenceError("INCONCLUSIVE", "decoded source exceeds the evidence size limit", http_status=status)
+    return text
 
 
 def _require_regular(info: os.stat_result) -> None:
@@ -368,8 +398,9 @@ def _feed_inline_tokens(parser: _Lead, tokens: list[Token]) -> None:
 
 
 def fenced_block(content: str, index: int) -> str:
-    blocks = (token for token in _MARKDOWN.parse(content) if token.type == "fence")
-    for position, block in enumerate(blocks, start=1):
-        if index == position:
-            return block.content
+    fences = markdown_blocks.read(content).fences
+    if index <= len(fences):
+        if not fences[index - 1].closed:
+            raise EvidenceError("INCONCLUSIVE", f"fenced block {index} has no closing fence")
+        return fences[index - 1].content
     raise EvidenceError("FAIL", f"document has no fenced block {index}")

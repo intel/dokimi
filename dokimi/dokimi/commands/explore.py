@@ -84,6 +84,14 @@ def _build_arms(specs: list[str], output_root: Path):
     return arms
 
 
+def _check_report_writable(out_md: str | None) -> None:
+    """Refuse an --out-md that cannot be written (exit 2, quickstart "Exit codes") before the run writes anything."""
+    if out_md:
+        from dokimi.commands._output import check_artifact_output
+
+        check_artifact_output(out_md, replace_read_only=False, keep_parents=False)
+
+
 def cmd_explore_run(args: argparse.Namespace) -> None:
     from dokimi.artifacts import save_artifact
     from dokimi.explore import (
@@ -114,6 +122,7 @@ def cmd_explore_run(args: argparse.Namespace) -> None:
     if not specs:
         raise InputError("No arms selected. Pass --arm oracle,empty[,command:<tmpl>].")
     output_root = Path(args.output_dir)
+    _check_report_writable(args.out_md)
     arms = _build_arms(specs, output_root)
 
     runner = ExploreRunner(

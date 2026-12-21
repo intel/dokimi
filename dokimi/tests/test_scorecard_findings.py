@@ -815,6 +815,7 @@ def test_live_choice_recheck_calls_only_the_affected_question_model_and_repeat(t
     base = ["recheck", row["id"], "--findings", str(path), "--answer-key", str(key),
             "--judge", "anthropic/judge", "--json"]
     if mode == "web":
+        monkeypatch.setenv("CHOICE_URL_TOKEN", "test-web-credential")  # a web call takes its call slot only with a credential
         base.extend(["--web-route", "openai=https://example.test/responses", "--web-key-env", "openai=CHOICE_URL_TOKEN"])
     dry = parse_args([*base, "--dry-run"])
     dry.func(dry)

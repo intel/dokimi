@@ -107,5 +107,4 @@ def _int(value: Any) -> str:
 
 def _cell(value: Any) -> str:
     """Escape a value for a Markdown table cell (pipes/newlines break layout)."""
-    text = "" if value is None else str(value)
-    return text.replace("|", r"\|").replace("\n", "<br>")
+    return "" if value is None else fmt.cell(value, line_break="<br>")

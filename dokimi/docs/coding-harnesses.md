@@ -1486,6 +1486,31 @@ dokimi agent run --tasks ./evals --agent claude-code=sonnet --agent codex=gpt \
   --out-dir results/agent-test --json
 ```
 
+`--dry-run` prints the planned sessions (tasks x agents x repeats x arms, where
+the arms are `base` and one per `--helper`) and the tasks whose controls a real
+run would check. It still validates the inputs (exit 2 on a bad task, helper or
+existing `--out-dir`), runs no control, starts no session and makes no directory.
+
+`--max-usd X` starts no further session once the finished sessions have cost
+$X, and `--max-calls N` stops before the (N+1)th session: the unit of
+`--max-calls` is a session, not a model call. `--max-usd` is checked between
+sessions, so a session that started below $X can take the total past it. A finished session that used a model and reported no cost also
+stops a `--max-usd` run before the next session, since the cap cannot be
+enforced on spend it cannot see. With `--mode host`, `--max-usd` is also refused with
+exit 2 before any session on an agent whose transcript reports no price
+(`codex`); with `--mode harbor` there is no such check, so a harbor agent that
+reports no price runs its first session and the run stops after it. A stop
+keeps every finished session (`session.json` per session) and writes
+`agent-run.json` with a `partial` block, `usage: []` and no `helpers`, because
+a part of the cells is no measurement. It exits 3, or 1 when a finished session
+failed its checker, and with `--json` its status is `budget_stopped` (`partial`
+with exit 1), with `cost.cap_usd` and a `limits` entry of `max_usd` or
+`max_calls`. When every session finished and only the last one reported no cost,
+nothing was skipped: `usage` and `helpers` are scored and there is no `partial`
+block, but the spend under the cap is unknown, so the run exits 3 (1 on a
+checker failure) with `cost.priced: false` and a `max_usd` entry in `limits`.
+Loaders (`scorecard build`, `scorecard findings`) refuse a partial run.
+
 Set `LITELLM_KEY` in the caller's environment or choose its variable name with
 `--key-env`. Claude Code also accepts `--route bedrock` with AWS credentials
 in the environment. With Claude Code on Bedrock, `--key-env` explicitly
@@ -1507,7 +1532,12 @@ from the checker environment. A checker that inspects the agent’s installation
 can find it under `.dokimi-venv/` in the session workspace. The checker exits zero and prints a JSON object
 with booleans `correct`, `integrity` and `no_hallucination` plus a `process`
 object with integer scores up to `friction` 12, `speed` 10, `efficiency` 10,
-`recovery` 8 and `docs` 10. If the environment is unavailable, it can print
+`recovery` 8 and `docs` 10. It can add an optional `reason`, a string: what
+the checker found. A failed session keeps it as `reason` in `session.json`,
+redacted like the transcript and cut to 1000 characters with the marker
+` [reason cut]` at the end. A passed session keeps no reason, and an empty or
+whitespace-only `reason`, and `"reason": null`, count as absent. A `reason`
+that is not a string and not `null` makes the session INCONCLUSIVE. If the environment is unavailable, it can print
 `{"verdict":"INCONCLUSIVE"}`. Keep the checker outside `workspace/`.
 
 ### Validate a Usage checker [free]

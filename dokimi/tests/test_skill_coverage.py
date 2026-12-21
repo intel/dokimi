@@ -17,6 +17,7 @@ import pytest
 import dokimi.skill_coverage as sc
 from dokimi.cli import build_parser
 from dokimi.novelty.client import LLMClient, SpendCap
+from dokimi.defaults import DEFAULT_JUDGE_MODEL, DEFAULT_JUDGE_PROVIDER
 from dokimi.files import InputError
 
 
@@ -546,7 +547,7 @@ def test_command_prints_the_table_and_writes_a_valid_artifact(tmp_path, monkeypa
     artifact = json.loads(out.read_text(encoding="utf-8"))
     schema = json.loads((Path(sc.__file__).parent / "schemas" / "skill_coverage.v1.json").read_text(encoding="utf-8"))
     jsonschema.validate(artifact, schema)
-    assert artifact["model"] == {"model": "claude-sonnet-5-5", "provider": "anthropic"}
+    assert artifact["model"] == {"model": DEFAULT_JUDGE_MODEL, "provider": DEFAULT_JUDGE_PROVIDER}
 
 
 def test_command_counts_the_unusable_and_the_cut_requirement_rows_in_the_artifact(tmp_path, monkeypatch, capsys):

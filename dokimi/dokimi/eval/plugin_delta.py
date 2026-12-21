@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from dokimi.records import ASK, Record, RecordError, profile_prompt_digests, records
+from dokimi.records import ASK, Record, RecordError, breadth_notes, profile_prompt_digests, records
 
 
 class PluginDeltaError(ValueError):
@@ -150,7 +150,7 @@ def _validate_judge_pair(control: Dict[str, Any], plugin: Dict[str, Any]) -> lis
 
 
 def _warnings(control: Dict[str, Any], plugin: Dict[str, Any]) -> list[str]:
-    warnings: list[str] = []
+    warnings: list[str] = breadth_notes([("baseline", control), ("plugin", plugin)], "plugin delta")
     asks = {r.key for side in (control, plugin) for r in _section(side, "evaluations") if r.expected_outcome == ASK}
     if asks:
         warnings.append(f"{len(asks)} ask question(s) left out of the plugin delta: graded by the ask rubric, not paired")

@@ -111,7 +111,7 @@ def test_out_dir_holds_run_json_the_plan_the_result_and_the_leafs_artifact(work,
     assert completeness(plan, result).state == "complete"
     (cell,) = result["cells"]
     assert cell["status"] == "inconclusive" and cell["detail"].endswith("report only, no verdict")
-    assert cell["model"] == "openai/selector-m" == plan["cells"][0]["model"]
+    assert cell["model"] == "anthropic/selector-m" == plan["cells"][0]["model"]
     assert plan["cells"][0]["task"] == ("catalog" if leaf == "catalog routing" else "perf")
     assert plan["harnesses"] == [leaf]
     assert _files(work) - before == {f"out/{f}" for f in ("run.json", "plan.v1.json", "result.v1.json",

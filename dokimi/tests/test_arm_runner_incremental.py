@@ -434,7 +434,7 @@ _CHECKPOINT_EDITS = {
 def test_resume_refuses_incompatible_checkpoints_before_answers(resumable_skill_run, monkeypatch, changed, message):
     args, checkpoint, resource, calls, agent_calls, _ = resumable_skill_run
     if changed == "model":
-        args.extend(["--model", "gpt-4o"])
+        args.extend(["--model", "openai/gpt-4o", "--judge-model", "other-judge"])
     changed_lookup = {"route": ("resolve_model", lambda model, provider: "new-route"),
                       "commit": ("dokimi_commit", lambda: "0" * 40)}
     if changed in changed_lookup:

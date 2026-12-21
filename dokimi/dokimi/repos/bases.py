@@ -20,7 +20,8 @@ from typing import Any, Callable
 
 from dokimi import process
 
-from .manifest import RepoCheckReport, RepoManifest, match_glob, unreadable_guidance
+from .guidance_globs import glob_selects, matches_guidance
+from .manifest import RepoCheckReport, RepoManifest, unreadable_guidance
 from .overlays import overlay_of
 from .source import GitTree, RepoTree, SourceError, isolated_git_env
 
@@ -96,7 +97,7 @@ def setup_writes_guidance(tree: RepoTree, manifest: RepoManifest, patches: tuple
                 done = process.git("apply", "--numstat", "-z", "-", cwd=tmp, input=tree.read_bytes(path), env=env)
             except (SourceError, OSError):
                 return True
-            if not done.ok or any(overlay_of(p) is not None or any(match_glob(g, p) for g in manifest.guidance_globs)
+            if not done.ok or any(overlay_of(p) is not None or matches_guidance(manifest.guidance_globs, p)
                                   for p in _patch_paths(done.nul_fields())):
                 return True
     return False
@@ -129,7 +130,8 @@ def check_bases(report: RepoCheckReport, open_base: Callable[[str], RepoTree],
             continue
         found: list[str] = []
         for pattern in manifest.guidance_globs:
-            matched = [f for f in files if match_glob(pattern, f) and not manifest.in_eval_dir(f)]
+            matched = [f for f in files
+                       if glob_selects(manifest.guidance_globs, pattern, f) and not manifest.in_eval_dir(f)]
             if matched:
                 matched_somewhere.add(pattern)
             found.extend(m for m in matched if m not in found)

@@ -696,10 +696,11 @@ class PartialStop(SystemExit):
     """A stop that kept its partial result: ``code`` is the exit code (:func:`partial_exit_code`), ``str()`` the
     message, which :func:`stop_partial` has already printed (an int ``code`` is not printed by the interpreter)."""
 
-    def __init__(self, message: str, code: int, *, path: Path | None = None) -> None:
+    def __init__(self, message: str, code: int, *, path: Path | None = None, reason: str = "") -> None:
         super().__init__(message)
         self.code = code
         self.path = path
+        self.reason = reason
 
 
 def partial_exit_code(reason: str) -> int:
@@ -711,7 +712,7 @@ def partial_exit_code(reason: str) -> int:
 def stop_partial(message: str, reason: str, *, path: Path | None = None) -> NoReturn:
     """Print ``message`` on stderr and exit with the code of ``reason``."""
     print(message, file=sys.stderr)
-    raise PartialStop(message, partial_exit_code(reason), path=path)
+    raise PartialStop(message, partial_exit_code(reason), path=path, reason=reason)
 
 
 def warn_blind_skills(result: dict, queries_by_skill: dict[str, list[str]]) -> None:

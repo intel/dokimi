@@ -86,35 +86,45 @@ Every command takes its models from `dokimi/defaults.py`, and every surface
 
 | Role | Default | List price, input/output per MTok |
 | --- | --- | --- |
-| Answer model (the model under test) | `openai/gpt-6.1-sol` | $2 / $10 |
-| Judge (also RAGAS, `eval score panel`, novelty extractor and retention adjudicator) | `anthropic/claude-sonnet-5-5` | $2 / $10 |
+| Answer model (the model under test) | `anthropic/claude-haiku-5-5` | $0.10 / $0.50 |
+| Judge (also RAGAS, `eval score panel`, novelty extractor and retention adjudicator) | `openai/gpt-6.2-sol` | $2 / $10 |
 | Generator (personas, questions, validation, panel review, gap fill) | `openai/gpt-6.1-sol` | $2 / $10 |
 
-The judge is a different family from the answerer, so the judge-independence
-warning stays quiet on default flags; answering with `claude-sonnet-5-5` moves the
-novelty judge to `openai/gpt-6.1-sol`, and a judging run that answers with it on the
-default judge's provider is refused (see below). Escalation
-judges (`--escalate-model`) have no default; `claude-opus-5-5` ($4 / $20) is the
-natural tie-break above the Sonnet judge. On `--model amazon-bedrock/...` or `--judge amazon-bedrock/...` the bare
+The default API pair uses Anthropic answers and an OpenAI judge. An OpenAI
+answerer (for example `--model openai/gpt-6.1-sol`) needs an explicit judge
+because the default judge is from the same vendor. On `claude-cli`, the default
+judge is a different Claude model on the same signed-in CLI. To use a judge from
+another vendor, choose one explicitly.
+Escalation
+judges (`--escalate-model`) have no default; `claude-opus-5-5` ($4 / $20) is a
+higher-priced option for tie-breaking. On `--model amazon-bedrock/...` or `--judge amazon-bedrock/...` the bare
 names `claude-sonnet-5-5`, `claude-opus-5-5` and `claude-haiku-5-5` resolve to the
-`us.anthropic.*` inference profiles of the same name; outside the US, set
+`us.anthropic.*` inference profiles of the same name, and `gpt-6.2-sol` to
+`us.openai.gpt-6.2-sol` (Converse route); outside the US, set
 `ANTHROPIC_DEFAULT_SONNET_MODEL` (or `_OPUS_`/`_HAIKU_`) to the regional profile of
 the same model (`eu.anthropic.claude-sonnet-5-5`), or pass the full profile id or ARN.
 A variable naming another model is ignored for these names. The `content novelty` judge no
-longer follows `--model`: with no judge flags it runs on `anthropic`, so a
+longer follows `--model`: with no judge flags it runs on `openai`, so a
 Bedrock-only run passes `--judge-provider amazon-bedrock` (and `atoms`/`shorten`
 `--model amazon-bedrock/<model>`). On `arms run`, `arms matrix-run` and `subjects run`,
 `--judge-provider` alone takes the default judge that runs on that provider, the same
-on every surface: `claude-sonnet-5-5` on `anthropic` and `amazon-bedrock`, `opus` on
-`claude-cli` (`sonnet` when the answerer is `opus`), `gpt-6.1-sol` on `openai`. The
+on every surface: `gpt-6.2-sol` on `openai` and `amazon-bedrock`, `opus` on
+`claude-cli` (`sonnet` when the answerer is `opus`). There is no default judge on
+`anthropic`, so it needs `--judge-model`. The
 other commands name the judge as `--judge PROVIDER/MODEL`, model included. When that
-judge is the model under measurement (`gpt-6.1-sol` on `openai`, the default answer
-model) a judging run exits before its first answer and asks for a judge model; so does
-`--model anthropic/claude-sonnet-5-5` with `--judge-provider anthropic`. `eval score`
-and `eval judge` have no answerer and judge with `gpt-6.1-sol` on `openai`. On any
-other provider (`google`, `google-vertex`, `openrouter`) the run exits before the first
-call and asks for a judge model. A matrix (`arms matrix-run --matrix-cells`) has one
+judge is the model under measurement or of the answerer's family (`gpt-6.2-sol` on
+`openai`, or `--model openai/gpt-6.1-sol`) a judging run exits before its first answer and
+asks for a judge model. `eval score` and `eval judge` have no answerer and judge with
+`gpt-6.2-sol` on `openai`. On any other provider (`anthropic`, `google`, `google-vertex`,
+`openrouter`) the run exits before the first call and asks for a judge model. A matrix (`arms matrix-run --matrix-cells`) has one
 judge for all its cells; a cell whose model is that judge is warned about, not refused.
+
+**Defaults changed on 2026-12-16: results are not comparable with older baselines;
+re-baseline.** The answer model moved from `openai/gpt-6.1-sol` to
+`anthropic/claude-haiku-5-5` and the judge from `anthropic/claude-sonnet-5-5` to
+`openai/gpt-6.2-sol`. The generator stays `openai/gpt-6.1-sol`. Haiku
+reduces answer costs at list prices. Both judges list at $2 / $10 per MTok. Scores, deltas and costs taken with default flags before that date are not
+comparable with ones taken after.
 
 **Defaults changed on 2026-10-13: results are not comparable with older baselines;
 re-baseline.** Before, `benchmark`/`answers`/`eval` answered with `gpt-5.5` and
@@ -164,7 +174,7 @@ For stability-sensitive claims, run the same configuration several times:
 ```bash
 python cli.py benchmark run \
   --library onetbb \
-  --model gpt-6.1-sol \
+  --model openai/gpt-6.1-sol \
   --judge anthropic/claude-sonnet-5-5 \
   --reps 3 \
   --out-dir results/onetbb_sol
@@ -181,7 +191,7 @@ create or choose a seed run:
 ```bash
 python cli.py benchmark run \
   --library onedal \
-  --model gpt-6.1-sol \
+  --model openai/gpt-6.1-sol \
   --judge anthropic/claude-sonnet-5-5 \
   --out-dir results/onedal_seed
 ```
@@ -409,11 +419,25 @@ test on the deltas minus theta does not reject at 5%, so it excludes zero exactl
 when the raw p < 0.05. It is uncorrected: an arm whose interval excludes zero can
 still read `no` once Holm lifts its p past 0.05. Under a shift the tied pairs
 count again, so both ends are open (`null`, printed `-inf` / `+inf`) at 5 or
-fewer pairs and bounded from 6 on. Six or more pairs that all tie get the
-interval [0, 0] with no p and a `—`: nothing speaks against 0, and every other
-shift moves all the pairs to one side, which the test rejects, as it does every
-shift but +20 for eight +20 pairs. An end of deltas near
-1.8e308 that the search puts past the float maximum is the maximum, never `inf`. `ci_method` is `sign_flip_inversion`; an
+fewer pairs and bounded from 6 on. Pairs that all tie get open ends (`null`)
+at every n, with no p and a `—`: inverting the test there would give [0, 0]
+from 6 pairs on (every shift off 0 moves all the pairs to one side, which the
+test rejects), a zero-width interval where no pair changed that reads as a
+measured zero and covers no true delta but 0
+([#2045](https://github.com/intel/dokimi/issues/2045)). Eight pairs that all
+gain +20 are a constant shift, not a tie, and keep [+20, +20]. An end of deltas near
+1.8e308 that the search puts past the float maximum is the maximum, never `inf`.
+An arm whose every value is 0 or 1 (pass/fail), over 2 or more pairs with one
+changed, takes Tango's score interval for a paired proportion instead
+(`ci_method` `tango_score`, as `mcnemar_test` prints it): the inversion covers
+the true delta in 88.5% of such arms at 8 pairs near a pass rate of 0.9,
+Tango's in at least 97% from 2 to 30 pairs
+([#2045](https://github.com/intel/dokimi/issues/2045)). It does not invert p,
+so it can exclude 0 where p is 0.05 or more; p and the Holm correction still
+give the verdict. Values in thirds or halves are not pass/fail and keep the
+inversion: over the mean pass rate of 3 runs a pair, that interval is not a 95%
+interval when few pairs change (90% to 97% coverage with an effect at 8 to 30
+pairs in a simulation). `ci_method` is `sign_flip_inversion` otherwise; an
 `arms.json` written before this method holds `student_t`, `percentile_bootstrap`
 or `degenerate` there, and `p_ttest` (with `p_wilcoxon`, `n_wilcoxon`) instead of
 `p`, and the report still renders it.
@@ -460,6 +484,20 @@ Everything above assumes the judge's continuous 0–100 score. The
 execution-verified task track (`cli.py tasks run`) has a binary outcome per task
 and uses McNemar's exact test instead — see
 [coding-harnesses.md](coding-harnesses.md).
+
+### How many questions a verdict needs
+
+A `—` means the floor rule withheld a verdict: the set was too small to give one. A `no` is a verdict, and says only that the evidence did not clear 0.05, not that there is no effect; at 8 questions it is weak evidence, since a real difference of 0.7 sd is found in under a quarter of the runs. A difference of 0.7 sd needs about 16 questions to be found two times in three and about 30 to be found nine times in ten.
+
+The numbers come from `stats.paired_test` on simulated sets, beside the floor rule above: integer scores from 0 to 10, a question's difficulty shared by both arms (sd 1.5), noise of sd 1 in each arm, 300 seeded datasets a cell. The pair delta then has an sd of 1.41, so a difference of 0.5 points is 0.35 sd and 1.0 point is 0.7 sd.
+
+| Questions | No verdict, with no difference | Significant, with no difference | A difference of 0.35 sd (0.5 points) is found | Of 0.7 sd (1.0 point) |
+|---|---:|---:|---:|---:|
+| 8 | 41.7% | 2.0% | 7.3% | 22.7% |
+| 16 | 0.0% | 3.0% | 18.7% | 66.0% |
+| 30 | 0.0% | 2.7% | 42.3% | 92.0% |
+
+"No verdict" is the share of datasets whose `significant` is none (the floor rule leaves no verdict); "significant" and "found" are the shares with p < 0.05, which is where `significant` is true, with no difference and with the stated difference. At 8 questions between a quarter and a third of the runs get no verdict even with a real difference: 35.3% at 0.5 points and 27.7% at 1.0. `tests/test_power_table_doc.py` recomputes the table and fails when these numbers differ from what the code gives.
 
 ### Pinning sampling
 
@@ -1031,9 +1069,9 @@ An artifact of a registered run kind carries the run's envelope right after its
   fixture) makes its own id unless `DOKIMI_RUN_ID` is set; that script passes it through.
 - A file saved again records the process that saved it, and so does an artifact built from a
   loaded one (`repo reach --from`).
-- The `--name` flag of `eval score pointwise` and `report eval` names the
-  output directory only; the envelope's `run_id` is the process's. That of `answers generate` names its
-  [run directory](run-directories.md), and `run.json` records it as the run's `name`. The `run_id` of each
+- The `--name` flag of `report eval` names the
+  output directory only; the envelope's `run_id` is the process's. That of `answers generate` and the
+  `eval score` leaves names its [run directory](run-directories.md), and `run.json` records it as the run's `name`. The `run_id` of each
   `effective_instructions` receipt is that receipt's own, not the envelope.
 - The input kinds carry no envelope: `questions`, `repo_ledger` and
   `need_graph` are what a run is given, and `cli_routes` describes the CLI. A question set is
