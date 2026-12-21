@@ -127,6 +127,7 @@ SCHEMA_VERSIONS: dict[str, str] = {
     "repo_ledger": "repo_ledger.v1",
     "need_graph": "need_graph.v1",
     "eval_coverage": "eval_coverage.v2",
+    "eval_drafts": "eval_drafts.v1",
     "coverage_map": "coverage_map.v1",
     "skill_coverage": "skill_coverage.v1",
     "catalog_eval": "catalog_eval.v1",

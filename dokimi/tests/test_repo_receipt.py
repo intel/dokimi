@@ -114,6 +114,14 @@ def test_a_source_the_probe_did_not_record_has_no_dokimi_method(tmp_path):
                                       "detail": receipt["observation"]["detail"]}
 
 
+def test_the_receipt_repo_keeps_the_keys_of_its_schema_not_the_worktree_head(tmp_path):
+    tree = _tree(tmp_path, {"AGENTS.md": "a\n"})
+    reach = _reach([_record("AGENTS.md", "cwd=.", "loaded")], [ROOT_ROW])
+    reach["repo"] = {**reach["repo"], "head": None, "dirty": None}
+    assert build_receipt(reach, BUDGET, tree)["repo"] == {"id": "toy", "tree": "toy", "sha": None,
+                                                           "manifest": "evals/repo-eval.yaml"}
+
+
 def test_start_up_expectations_follow_budget_and_the_run_directory(tmp_path):
     tree = _tree(tmp_path, {"AGENTS.md": "a\n", "CLAUDE.md": "c\n", "sub/AGENTS.md": "s\n", "docs/style.md": "d\n"})
     records = [_record(f, s, "not_loaded") for f in ("AGENTS.md", "CLAUDE.md", "sub/AGENTS.md")

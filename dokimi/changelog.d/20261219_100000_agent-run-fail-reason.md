@@ -1,0 +1,3 @@
+### Added
+
+- **`agent run` keeps the checker's `reason` for a failed session.** A checker can print an optional string `reason` next to `correct`, `integrity`, `no_hallucination` and `process`; a FAIL session in `session.json` now carries it, redacted with the transcript's secrets and cut to 1000 characters with the marker ` [reason cut]`. Before, three different defects behind `integrity: false` left the same record with no reason. A PASS keeps no reason, an empty or whitespace-only `reason` and `"reason": null` count as absent, and a `reason` of another type (a number, a boolean, a list, an object) makes the session INCONCLUSIVE with "checker returned invalid JSON or rubric". The verdicts, points and the other keys of the session are unchanged.

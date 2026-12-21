@@ -108,6 +108,8 @@ FIELDS: dict[str, KindFields] = {
     "leak": KindFields(subject=("questions_path",), counts=("violations", "items")),
     "need_graph": KindFields(subject=("artifact_name",), counts=("nodes", "edges")),
     "eval_coverage": KindFields(subject=("graph.artifact_name",), counts=("gaps", "evals", "orphans")),
+    "eval_drafts": KindFields(subject=("graph.artifact_name",), model=("model",),
+                              counts=("evals", "targets")),
     "coverage_map": KindFields(counts=("entries",)),
     "skill_coverage": KindFields(subject=("skill.name",), model=("model.model",),
                                  counts=("requirements", "candidate_checks")),

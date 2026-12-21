@@ -203,7 +203,7 @@ def _emit_write_error(args: argparse.Namespace, client: LLMClient, exc: Exceptio
         from dokimi.novelty.cost import cost_block
 
         args_doc = cli_output.error_document(
-            "eval coverage", code, str(exc), run_id=cli_output.current_run_id(), reason=str(exc),
+            getattr(args, "cli_kind", "eval coverage"), code, str(exc), run_id=cli_output.current_run_id(), reason=str(exc),
             cost=cost_block(client, args.max_usd),
         )
         if code == "input":
@@ -261,7 +261,7 @@ def _map(args: argparse.Namespace, graph, rows, map_path: Path):
 
 
 def _measure(args: argparse.Namespace):
-    """The report, the client and the rows the mapper failed on (a partial report when it did)."""
+    """The report, the client and the mapper's run (its failed rows, and the stop error of a permanent stop)."""
     from dokimi.eval_coverage import coverage_report, graph_digest
     from dokimi.eval_coverage_map import mappings
 
@@ -279,16 +279,27 @@ def _measure(args: argparse.Namespace):
         mapper=built.mapper)
     if controls is not None:
         report["controls"] = controls
-    return report, client, built.failed
+    return report, client, built, graph, rows, root
 
 
-def _write(report: dict, args: argparse.Namespace, client: LLMClient) -> dict:
+def _write(payload: dict, args: argparse.Namespace, client: LLMClient, out: str,
+           kind: str = "eval_coverage", recovery: str | None = None) -> dict:
+    """Save ``payload``; with ``recovery`` (a temp-dir prefix), an ``OSError`` first saves a copy there and names it."""
     from dokimi.artifacts import ArtifactValidationError, save_artifact
 
     try:
-        return save_artifact("eval_coverage", report, Path(args.out))
+        return save_artifact(kind, payload, Path(out))
     except OSError as exc:
-        error = InputError(f"cannot write {args.out}: {exc.strerror or exc}")
+        diagnostic = ""
+        if recovery is not None:  # the payload is paid work: keep a copy, as _publish_map keeps the map
+            try:
+                copy = Path(tempfile.mkdtemp(prefix=recovery)) / Path(out).name
+                save_artifact(kind, payload, copy)
+            except (OSError, ArtifactValidationError) as fallback:
+                diagnostic = f". Could not save a recovery copy: {fallback}"
+            else:
+                diagnostic = f". A copy is saved to {copy}"
+        error = InputError(f"cannot write {out}: {exc.strerror or exc}{diagnostic}")
         _emit_write_error(args, client, error, "input")
         raise error from exc
     except ArtifactValidationError as exc:
@@ -307,50 +318,90 @@ def _failure_message(failed: list[dict]) -> str:
             "partial. Rerun to map only these")
 
 
+def _permanent_message(unmapped: int, stop_error: str | None) -> str:
+    return (f"a permanent error stopped the run with {unmapped} eval(s) unmapped ({stop_error or 'provider error'}); "
+            "the map keeps the mapped evals and the report is partial; fix the provider error and rerun to map "
+            "the unmapped evals")
+
+
+def _stop_message(stopped: str | None, unmapped: int, stop_error: str | None) -> str | None:
+    from dokimi.novelty.routing_stop import PERMANENT_REASON
+
+    if stopped == PERMANENT_REASON:
+        return _permanent_message(unmapped, stop_error)
+    if stopped:
+        return (f"the run stopped at the {_STOP_REASONS.get(stopped, stopped)} with {unmapped} eval(s) "
+                "unmapped; the map keeps the mapped evals and the report is partial. Rerun to map only the "
+                "unmapped evals")
+    return None
+
+
+def _status(stops: list, failing: bool) -> str:
+    from dokimi.novelty.routing_stop import PERMANENT_REASON
+
+    if PERMANENT_REASON in stops:
+        return "partial"
+    if any(stops):
+        return "budget_stopped"
+    return "partial" if failing else "complete"
+
+
+def _limits(pairs: list[tuple[str | None, str | None]]) -> list[dict]:
+    """A limit entry for each stop a named cap made, with the message that names it."""
+    return [{"code": _LIMIT_CODES[stop], "text": text} for stop, text in pairs if stop in _LIMIT_CODES]
+
+
+def _exit(stops: list, failing: bool, below: list[str]) -> None:
+    from dokimi.novelty.routing_stop import PERMANENT_REASON
+
+    if PERMANENT_REASON in stops:
+        sys.exit(EXIT_FAILURE)
+    if below:  # a floor failure on a whole map
+        print("FAIL: " + "; ".join(below), file=sys.stderr)
+        sys.exit(EXIT_FAILURE)
+    if any(stops):
+        sys.exit(EXIT_INCONCLUSIVE)
+    if failing:
+        sys.exit(EXIT_FAILURE)
+
+
 def cmd_eval_coverage(args: argparse.Namespace) -> None:
-    """Print the report. Exit 3 when a budget stop ended the run (a partial report, the rerun maps the rest; the
-    budget-stop code of docs/quickstart.md), 1 when the mapper failed on an eval (a partial report) or a floor
-    failed, 2 on an unreadable input.
+    """Print the report. Exit 1 when a permanent provider error stopped the run (no key, unknown model, auth: the
+    provider needs fixing before a rerun), 3 when a budget stop ended the run (a partial report; the rerun maps the
+    rest; the budget-stop code of docs/quickstart.md), 1 when the mapper failed on an item (a partial report) or a
+    floor failed, 2 on an unreadable input. Map-only: drafting is ``eval draft-evals``.
     """
     from dokimi.cli_output import emit_leaf
     from dokimi.eval_coverage import render_markdown
     from dokimi.novelty.cost import cost_block
 
-    report, client, failed = _measure(args)
+    report, client, built, _graph, _rows, _root = _measure(args)
     if args.out:
-        report = _write(report, args, client)
+        report = _write(report, args, client, args.out)
+    failed = built.failed
+    stopped = report["mapper"]["stopped"]
+    partial = bool(stopped or failed)  # a floor is not judged on a partial map
     if not args.json:
         print(render_markdown(report))
-    stopped, unmapped = report["mapper"]["stopped"], report["mapper"]["unmapped"]
     floors = args.min or ([("weighted", 0.7)] if args.controls_report else [])
-    partial = bool(stopped or failed)  # a floor is not judged on a partial report
     below = [] if partial else _below(report, floors)
-    stop_message = (f"the run stopped at the {_STOP_REASONS.get(stopped, stopped)} with {unmapped} eval(s) unmapped; "
-                    "the map keeps the mapped evals and the report is partial. Rerun to map only the unmapped evals"
-                    ) if stopped else None
-    failure_message = _failure_message(failed) if failed else None
-    reason = "; ".join(m for m in (stop_message, failure_message) if m) or None
+    stop_message = _stop_message(stopped, report["mapper"]["unmapped"], built.stop_error)
+    reason = "; ".join(m for m in (stop_message, _failure_message(failed) if failed else None) if m) or None
     if args.json:
-        status = "budget_stopped" if stopped else ("partial" if failed else "complete")
-        verdict = None if partial else ("fail" if below else "pass")
-        limits = [{"code": _LIMIT_CODES[stopped], "text": stop_message}] if stopped in _LIMIT_CODES else []
-        emit_leaf("eval coverage", report, status=status, verdict=verdict, reason=reason, limits=limits,
-                  cost=cost_block(client, args.max_usd))
+        emit_leaf("eval coverage", report, status=_status([stopped], bool(failed)),
+                  verdict=None if partial else ("fail" if below else "pass"), reason=reason,
+                  limits=_limits([(stopped, stop_message)]), cost=cost_block(client, args.max_usd))
     if reason:
         print(f"Error: {reason}", file=sys.stderr)
-    if stopped:
-        sys.exit(EXIT_INCONCLUSIVE)
-    if failed or below:
-        if below:
-            print("FAIL: " + "; ".join(below), file=sys.stderr)
-        sys.exit(EXIT_FAILURE)
+    _exit([stopped], bool(failed), below)
 
 
 def register(eval_sub) -> None:
     """Add ``eval coverage`` to the ``eval`` group."""
     from dokimi.commands._shared import judge_ref as model_ref
     from dokimi.commands.novelty_run import add_spend_cap
-    from dokimi.defaults import DEFAULT_EXTRACT_MODEL_REF as default  # the model the experiments measured (#331)
+    # the model the experiments measured (issue #331); the judge default is another model
+    default = "amazon-bedrock/us.anthropic.claude-sonnet-5-5"
     p = eval_sub.add_parser(
         "coverage",
         help="Coverage of a need graph by the evals, mapped into a dokimi-owned sidecar (model calls for new rows)",
