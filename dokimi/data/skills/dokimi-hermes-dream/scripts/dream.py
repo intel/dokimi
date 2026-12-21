@@ -109,7 +109,13 @@ def freeze(args):
 
 def manifest(root):
     doc = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-    if not isinstance(doc, dict) or doc["version"] != 1 or not isinstance(doc["paths"], dict):
+    if (
+        not isinstance(doc, dict)
+        or type(doc.get("version")) is not int
+        or doc["version"] != 1
+        or doc.get("layout") not in ("hermes", "hermes-wiki")
+        or not isinstance(doc.get("paths"), dict)
+    ):
         raise ValueError("unsupported snapshot manifest")
     if any(topic_name(name) != topic for name, topic in doc["paths"].items()):
         raise ValueError("invalid snapshot path mapping")

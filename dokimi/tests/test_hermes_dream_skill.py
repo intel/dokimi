@@ -128,9 +128,16 @@ def test_profile_keeps_original_bytes_and_rejects_linked_notes(helper, tmp_path)
     assert helper("freeze", "hermes", source, tmp_path / "linked", error_code=2)
 
 
-@pytest.mark.parametrize("value", [[], None, 23, "text"])
+@pytest.mark.parametrize("value", [
+    [], None, 23, "text",
+    {"layout": "hermes", "paths": {}},
+    {"version": 1, "layout": "hermes"},
+    {"version": 1, "paths": {}},
+    {"version": 1, "layout": "unknown", "paths": {}},
+    {"version": True, "layout": "hermes", "paths": {}},
+])
 @pytest.mark.parametrize("command", ["brief", "diff", "preview", "propose"])
-def test_snapshot_commands_reject_a_non_object_manifest(helper, tmp_path, value, command):
+def test_snapshot_commands_reject_an_unsupported_manifest(helper, tmp_path, value, command):
     snapshot = tmp_path / "snapshot"
     snapshot.mkdir()
     (snapshot / "manifest.json").write_text(json.dumps(value))
