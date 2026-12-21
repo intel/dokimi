@@ -55,7 +55,8 @@ PHASES: tuple[tuple[str, re.Pattern[str]], ...] = (
                            r"|tree|which|nproc|uname|env|pwd|lscpu|readlink|diff|cmp|id)\b")),
 )
 READ_ONLY = re.compile(r"^\s*(?:cat|head|tail|nl|sed\s+-n|less|more)\b")
-WRITES_FILE = re.compile(r"\d*>{1,2}(?!&)")  # a read command that redirects into a file is not a pure read
+# a read command that writes is not a pure read: a redirect, sed in-place, sed's ``w`` command
+WRITES_FILE = re.compile(r"\d*>{1,2}(?!&)|\s-[a-zA-Z]*i|--in-place|(?:^|[\s;'\"{}])w\s")
 
 TOOL_LABELS: dict[str, str] = {
     "skill": "load_skill",
@@ -73,9 +74,11 @@ def phase_of(part: str) -> str | None:
     words = head.split()
     if not words or words[0] in NOISE:
         return None
-    scan = QUOTED.sub('""', DEV_NULL.sub(" ", head))
-    if READ_ONLY.match(scan) and not WRITES_FILE.search(scan):
-        return None  # a pure read, whatever the file it names (pytest.ini, ./src/x.py)
+    unquoted = DEV_NULL.sub(" ", head)
+    scan = QUOTED.sub('""', unquoted)
+    if READ_ONLY.match(scan):
+        # a pure read is no step, whatever file it names (pytest.ini, ./src/x.py); a read that writes is an author step
+        return "author" if WRITES_FILE.search(unquoted) else None
     for label, pattern in PHASES:
         if pattern.search(scan):
             return label
@@ -105,6 +108,22 @@ def strip_heredocs(text: str) -> str:
     return "\n".join(out)
 
 
+def pipe_stages(text: str) -> list[str]:
+    """The stages of a pipeline: ``text`` split at its unquoted single ``|`` (``||`` is not a pipe)."""
+    masked = QUOTED.sub(lambda m: " " * len(m.group(0)), text)  # same length, so the offsets agree
+    stages: list[str] = []
+    start = 0
+    for i, ch in enumerate(masked):
+        if ch != "|":
+            continue
+        if (i + 1 < len(masked) and masked[i + 1] == "|") or (i > 0 and masked[i - 1] == "|"):
+            continue
+        stages.append(text[start:i])
+        start = i + 1
+    stages.append(text[start:])
+    return stages
+
+
 def command_labels(text: str) -> list[str]:
     """The labels of one command event; ``bash -c '...'`` counts as the command it runs."""
     labels: list[str] = []
@@ -114,9 +133,10 @@ def command_labels(text: str) -> list[str]:
             labels.extend(command_labels(wrapped.group("s") if wrapped.group("s") is not None
                                          else wrapped.group("d")))
             continue
-        label = phase_of(part.text)
-        if label is not None:
-            labels.append(label)
+        for stage in pipe_stages(part.text):  # ``cat log | pytest`` is a read and a test
+            label = phase_of(stage)
+            if label is not None:
+                labels.append(label)
     return labels
 
 

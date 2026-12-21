@@ -174,7 +174,10 @@ def _paired(n_tasks, *, cand_path, base_path, cand_reward=1.0):
 def test_shorter_path_that_keeps_required_steps_is_accepted():
     base = ["inspect", "read", "load_skill", "author", "test"]
     cand = ["read", "author", "test"]
-    res = gate(_paired(6, cand_path=cand, base_path=base), "v0", "v1", n_resamples=2000)
+    rows = _paired(6, cand_path=cand, base_path=base)
+    # another arm dropped inspect and still passed: inspect is not fatal (the failing v2 arm lacks test, not inspect)
+    rows += [_run(f"t{i}", "v3", 1.0, ["read", "author", "test"]) for i in range(6) for _ in range(2)]
+    res = gate(rows, "v0", "v1", n_resamples=2000)
     assert res["accept"], res["checks"]
     assert res["checks"]["excess_shorter"]["delta"] < 0
     assert res["checks"]["required_steps"]["ok"]
@@ -188,11 +191,12 @@ def test_candidate_that_drops_the_test_step_and_fails_is_rejected():
     assert not res["checks"]["required_steps"]["ok"]
 
 
-def test_dropping_a_step_that_still_passes_is_not_a_missing_step():
+def test_dropping_a_step_the_other_arms_need_is_rejected_even_when_the_candidate_still_passes():
+    # the candidate's own passing run is no evidence that test is unneeded: the other arm without test fails
     base = ["author", "test"]
     cand = ["author"]
     res = gate(_paired(6, cand_path=cand, base_path=base), "v0", "v1", n_resamples=2000)
-    assert res["checks"]["required_steps"]["ok"]  # the test is not fatal when the runs without it pass
+    assert not res["checks"]["required_steps"]["ok"]
 
 
 def test_candidate_that_reverses_a_required_order_is_rejected():
@@ -293,3 +297,41 @@ def test_one_shared_task_is_refused_not_accepted_on_its_point_estimate():
     base = ["inspect", "author", "test"]
     with pytest.raises(ValueError, match="at least 2"):
         gate(_paired(1, cand_path=["author", "test"], base_path=base), "v0", "v1", n_resamples=200)
+
+
+def test_a_read_piped_into_a_test_keeps_the_test_step():
+    assert command_labels("cat log.txt | pytest -q") == ["test"]
+
+
+def test_a_read_piped_into_a_writer_is_an_author_step():
+    assert command_labels("head -n 5 x | tee y") == ["author"]
+
+
+def test_sed_that_writes_in_place_or_with_w_is_an_author_step():
+    assert command_labels("sed -n -i 's/x/y/' f") == ["author"]
+    assert command_labels("sed -n 'w out.txt' in") == ["author"]
+
+
+def test_a_manifest_reward_that_is_not_finite_or_is_a_bool_is_refused(tmp_path):
+    from dokimi.commands.trace_graph import load_manifest
+    from dokimi.files import InputError
+
+    ev = tmp_path / "e.jsonl"
+    ev.write_text('{"kind":"command","text":"pytest -q","rc":0}\n', encoding="utf-8")
+    for bad in ("NaN", True, "high"):
+        m = tmp_path / "m.json"
+        m.write_text(json.dumps([{"task": "t", "arm": "v0", "reward": bad, "events": "e.jsonl"}]), encoding="utf-8")
+        with pytest.raises(InputError, match="reward"):
+            load_manifest(m)
+
+
+def test_a_candidates_own_runs_do_not_excuse_a_step_it_skips():
+    # the baseline needs build (every passing run has it, its absence fails); a candidate that skips build and
+    # passes must not make build non-fatal by its own runs
+    base = ["inspect", "build", "test"]
+    cand = ["inspect", "test"]
+    rows = _paired(6, cand_path=cand, base_path=base)
+    rows += [_run(f"t{i}", "fail-arm", 0.0, ["inspect"]) for i in range(6)]  # not evidence about the candidate
+    res = gate(rows, "v0", "v1", n_resamples=2000)
+    assert not res["accept"]
+    assert not res["checks"]["required_steps"]["ok"]
