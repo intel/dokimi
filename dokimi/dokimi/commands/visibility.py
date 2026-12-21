@@ -19,6 +19,7 @@ from dokimi import cli_flags, cli_output, visibility
 from dokimi.artifacts import load_artifact, save_artifact, stamp, validate_artifact
 from dokimi.cli_model_ref import add_model_flag
 from dokimi.commands._output import check_artifact_output, task_run_cost
+from dokimi.commands.tasks_checkpoint import locked_run
 from dokimi.defaults import DEFAULT_GENERATOR_MODEL, DEFAULT_GENERATOR_PROVIDER
 from dokimi.exit_codes import EXIT_FAILURE
 from dokimi.files import InputError
@@ -360,18 +361,19 @@ def usage(args: argparse.Namespace) -> None:
         context = _usage_context(bundle, links, addon, args)
         context['task_input_sha256'] = {task.name: digest for task in tasks
                                         if (digest := shared_task_digest(task)) is not None}
-        output = TaskSuiteRunner(
-            tasks=tasks, harnesses=[args.harness], model=args.model,
-            output_root=_usage_work_root(args),
-            dry_run=args.dry_run, repeats=args.repeats,
-        ).run()
-        if not args.dry_run:
-            cost = task_run_cost(output, command_template=None)
-            _record_verifier_results(output, journey=args.journey)
-        output['visibility'] = context
-        saved = save_artifact('task_runs', output, args.output)
-        report.write_text(render_task_runs_report(output) + render_usage_journey(output),
-                          encoding='utf-8', errors='replace')
+        work_root = _usage_work_root(args)
+        with locked_run(work_root, description='visibility output'):
+            output = TaskSuiteRunner(
+                tasks=tasks, harnesses=[args.harness], model=args.model,
+                output_root=work_root, dry_run=args.dry_run, repeats=args.repeats,
+            ).run()
+            if not args.dry_run:
+                cost = task_run_cost(output, command_template=None)
+                _record_verifier_results(output, journey=args.journey)
+            output['visibility'] = context
+            saved = save_artifact('task_runs', output, args.output)
+            report.write_text(render_task_runs_report(output) + render_usage_journey(output),
+                              encoding='utf-8', errors='replace')
     except (OSError, ValueError, PreflightError) as exc:
         error = InputError(str(exc))
         _publish_paid_failure(args, error, cost)

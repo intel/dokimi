@@ -16,6 +16,7 @@ from dokimi.files import InputError
 from dokimi import process, visibility
 from dokimi.cli import build_parser
 from dokimi.commands import visibility as command
+from dokimi.commands.tasks_checkpoint import locked_run
 from dokimi.metrics.usage import UsageRecord
 
 
@@ -795,6 +796,10 @@ def test_usage_journey_records_observed_flags_and_rejects_a_missing_record(tmp_p
     assert 'discover, use and pass 0/1' in report
 
     script.write_text('pass\n')
+    with locked_run(tmp_path / 'run.json.work'), pytest.raises(InputError, match='visibility output is in use'):
+        good.func(good)
+    assert load_artifact('task_runs', output) == data
+    assert output.with_suffix('.md').read_text() == report
     with pytest.raises(SystemExit, match='journey record'):
         good.func(good)
     data = load_artifact('task_runs', output)
