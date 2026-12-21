@@ -11,6 +11,7 @@ kept only when the mapper maps it back to its node. The user's evals and the map
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -367,6 +368,17 @@ def test_a_no_price_stop_says_to_price_the_model_not_to_raise_the_cap():
 
     message = _stop_message("no_price", {"not_attempted": 2, "stop_error": None})
     assert "raise the cap" not in message and "price the model" in message and "2 target(s)" in message
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no FIFOs on this platform")
+def test_a_draft_output_that_is_a_fifo_is_refused_before_any_model_call(tmp_path):
+    from dokimi.commands.eval_draft_evals import check_draft_output
+    from dokimi.files import InputError
+
+    fifo = tmp_path / "drafts.json"
+    os.mkfifo(fifo)  # the save would block on it, with no reader, after the paid calls
+    with pytest.raises(InputError, match="not a regular file"):
+        check_draft_output(str(fifo), set(), tmp_path / "map.json")
 
 
 def test_a_draft_output_inside_a_controlled_task_is_refused_before_any_model_call(tmp_path):

@@ -26,9 +26,9 @@ _LIMIT_CODES = {"call_cap": "max_calls", "spend_cap": "max_usd"}
 def check_draft_output(target: str, inputs: set[Path], map_path: Path, rows=(),
                        controlled: list[Path] | tuple = ()) -> None:
     """Refuse, before any model call, a --draft-evals that cannot be written: a symlink (a loop too), a directory,
-    a missing parent, a place this user cannot write, an input file (the evals, the graph, the map, a controls
-    report) or its ``.rejected`` sibling, or a path inside or linked to a controlled task. Raises ``InputError``;
-    nothing is written."""
+    another file that is not a regular one (a FIFO, a socket), a missing parent, a place this user cannot write, an
+    input file (the evals, the graph, the map, a controls report) or its ``.rejected`` sibling, or a path inside or
+    linked to a controlled task. Raises ``InputError``; nothing is written."""
     from dokimi.agent_run.controls import refuse_control_output
 
     path = Path(target)
@@ -36,6 +36,8 @@ def check_draft_output(target: str, inputs: set[Path], map_path: Path, rows=(),
         raise InputError(f"{_FLAG} is a symlink, name a regular file: {target}")
     if path.is_dir():
         raise InputError(f"{_FLAG} is a directory: {target}")
+    if path.exists() and not path.is_file():  # a FIFO or a socket: the save would block on it or fail after the calls
+        raise InputError(f"{_FLAG} is not a regular file: {target}")
     if not path.parent.is_dir():
         raise InputError(f"{_FLAG}: the directory {path.parent} does not exist")
     if not os.access(path.parent, os.W_OK | os.X_OK) or (path.exists() and not os.access(path, os.W_OK)):
