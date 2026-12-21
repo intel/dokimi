@@ -142,3 +142,20 @@ def test_snapshot_commands_reject_a_non_object_manifest(helper, tmp_path, value,
 
     message = helper(command, snapshot, snapshot, *args, error_code=2)
     assert message == "dokimi dream skill: unsupported snapshot manifest\n"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Hermes helper uses POSIX file descriptors")
+@pytest.mark.parametrize("command", ["preview", "propose"])
+def test_unknown_scope_is_rejected_before_running_dokimi(helper, tmp_path, command):
+    source = tmp_path / "memory"
+    source.mkdir()
+    (source / "MEMORY.md").write_text("private memory")
+    snap = tmp_path / "snapshot"
+    helper("freeze", "hermes", source, snap)
+    out = tmp_path / "plan.json"
+    args = ["--model", "amazon-bedrock/claude-haiku-5-5", "--if-changed", "--scope", "USR.md"]
+    if command == "propose":
+        args.extend(["--max-usd", "0.01", "--out", out])
+    message = helper(command, snap, snap, *args, error_code=2)
+    assert "unknown scope paths" in message and "USR.md" in message
+    assert not out.exists()

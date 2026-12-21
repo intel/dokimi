@@ -25,7 +25,8 @@ a fresh `$RUN/current` directory when comparing observations.
 
 **Select evidence.** Put the owner's correction in a UTF-8 note. Pass host-relative
 paths to `--scope`, including any pages needed to resolve references. Omit
-`--scope` for full context when dependencies are uncertain. `--protect` checks
+`--scope` for full context when dependencies are uncertain. Preview and propose reject an
+explicit scope containing an unknown path. `--protect` checks
 byte retention independently of what the model sees.
 
 **Price and propose.** This example updates a wiki routing page using a backup

@@ -142,6 +142,8 @@ def check(args):
     if args.command == "propose" and os.path.lexists(args.out):
         raise ValueError("choose a new plan path")
     unknown = sorted(set(args.scope or []) - new["paths"].keys())
+    if unknown and args.command != "brief":
+        raise ValueError(f"unknown scope paths: {unknown}")
     scope = (
         None
         if args.scope is None or unknown
