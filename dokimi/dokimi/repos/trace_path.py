@@ -24,6 +24,7 @@ trace gate (:mod:`dokimi.gate.trace_gate`) decides whether a shorter path kept t
 from __future__ import annotations
 
 import re
+import shlex
 from collections import Counter
 from collections.abc import Iterable
 from typing import Any
@@ -54,9 +55,17 @@ PHASES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("inspect", re.compile(r"\b(?:git\s+(?:status|log|diff|show|blame|branch|ls-files)|ls|find|grep|rg|wc|file|stat"
                            r"|tree|which|nproc|uname|env|pwd|lscpu|readlink|diff|cmp|id)\b")),
 )
-READ_ONLY = re.compile(r"^\s*(?:cat|head|tail|nl|sed\s+-n|less|more)\b")
-# a read command that writes is not a pure read: a redirect, sed in-place, sed's ``w`` command
-WRITES_FILE = re.compile(r"\d*>{1,2}(?!&)|\s-[a-zA-Z]*i|--in-place|(?:^|[\s;'\"{}])w\s")
+READ_ONLY = re.compile(r"^\s*(?:cat|head|tail|nl|less|more)\b|^\s*sed(?:\s+-[A-Za-z]+)*?\s+-[A-Za-z]*n\b")
+# a read command that writes is not a pure read: a redirect (checked with quotes masked)
+REDIRECT = re.compile(r"\d*>{1,2}(?!&)")
+# a sed ``w`` command: at the start, after ``;``, ``{``, ``}``, or right after an address or s flags
+SED_W_CMD = re.compile(r"(?:^|[;{}!]|[/\d$])[gpiImMe\d]*w(?:\s|$)")
+# a sed command behind a wrapper (``xargs -0 sed``, ``/usr/bin/sed``): the word where sed starts
+SED_WORD = re.compile(r"(?:^|\s)(?:\S*/)?sed(?=\s|$)")
+SED_WRAPPERS = frozenset({"xargs", "sudo", "env", "nice", "nohup", "time", "command"})
+# stages of a pipeline that do real work; a tee after one of them logs it and adds nothing
+PIPE_WORK = frozenset({"checkout", "install", "test", "build", "run"})
+TEE = re.compile(r"^[\s&(]*(?:sudo\s+)?tee\b")  # ``|&`` leaves ``&`` at the start of the stage
 
 TOOL_LABELS: dict[str, str] = {
     "skill": "load_skill",
@@ -65,6 +74,56 @@ TOOL_LABELS: dict[str, str] = {
     "write": "author", "edit": "author", "multiedit": "author", "multi_edit": "author",
     "str_replace_editor": "author", "str_replace": "author", "create": "author", "notebookedit": "author",
 }
+
+
+def _sed_args(tokens: list[str]) -> tuple[bool, list[str]]:
+    """The in-place flag and the scripts of a split sed command (``tokens[0]`` is sed)."""
+    scripts: list[str] = []
+    inplace = False
+    has_script = False
+    i = 1
+    while i < len(tokens):
+        t = tokens[i]
+        i += 1
+        if t.startswith("--expression="):
+            scripts.append(t.split("=", 1)[1])
+            has_script = True
+        elif t == "--expression":
+            scripts.append(tokens[i] if i < len(tokens) else "")
+            has_script = True
+            i += 1
+        elif t.startswith("--in-place"):
+            inplace = True
+        elif t.startswith("--"):
+            continue
+        elif t.startswith("-") and len(t) > 1:  # a cluster such as -ni or -ie
+            flags = t[1:]
+            inplace = inplace or "i" in flags
+            if "e" in flags:  # the script is the next word
+                scripts.append(tokens[i] if i < len(tokens) else "")
+                has_script = True
+                i += 1
+            elif "f" in flags:  # the script file is the next word; its text is not read
+                has_script = True
+                i += 1
+        elif not has_script:
+            scripts.append(t)
+            has_script = True
+    return inplace, scripts
+
+
+def sed_writes(command: str) -> bool:
+    """Whether a sed command writes: ``-i`` (in place), or a ``w`` command in a script it runs.
+
+    The command is split with shell quoting, so a quoted ``-i`` or ``w`` in a file name or an address is not
+    read as a flag or a command. The first word that is not an option is the script, unless ``-e`` gives one.
+    """
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return False  # unbalanced quotes: not a command this can read
+    inplace, scripts = _sed_args(tokens)
+    return inplace or any(SED_W_CMD.search(s) for s in scripts)
 
 
 def phase_of(part: str) -> str | None:
@@ -76,9 +135,13 @@ def phase_of(part: str) -> str | None:
         return None
     unquoted = DEV_NULL.sub(" ", head)
     scan = QUOTED.sub('""', unquoted)
+    if words[0] == "sed" or words[0] in SED_WRAPPERS or words[0].endswith("/sed"):
+        found = SED_WORD.search(head)  # sed may sit behind a wrapper: its own words decide
+        if found and sed_writes(head[found.start():].lstrip()):
+            return "author"
     if READ_ONLY.match(scan):
         # a pure read is no step, whatever file it names (pytest.ini, ./src/x.py); a read that writes is an author step
-        return "author" if WRITES_FILE.search(unquoted) else None
+        return "author" if REDIRECT.search(scan) else None
     for label, pattern in PHASES:
         if pattern.search(scan):
             return label
@@ -108,20 +171,82 @@ def strip_heredocs(text: str) -> str:
     return "\n".join(out)
 
 
+def _outer_mask(text: str) -> str:
+    """``text`` with quoted text and every ``$( ... )`` or backtick span blanked (same length)."""
+    unquoted = QUOTED.sub(lambda m: " " * len(m.group(0)), text)  # a ``$(`` inside quotes opens nothing
+    chars = list(unquoted)
+    depth = 0  # open ``$(`` levels
+    in_tick = False
+    i = 0
+    while i < len(chars):
+        ch = chars[i]
+        if ch == "`":
+            in_tick = not in_tick
+            chars[i] = " "
+        elif depth == 0 and not in_tick and unquoted.startswith("$(", i):
+            depth = 1
+            chars[i] = chars[i + 1] = " "
+            i += 1
+        elif depth and ch == "(":
+            depth += 1
+            chars[i] = " "
+        elif depth and ch == ")":
+            depth -= 1
+            chars[i] = " "
+        elif depth or in_tick:
+            chars[i] = " "
+        i += 1
+    return "".join(chars)
+
+
 def pipe_stages(text: str) -> list[str]:
-    """The stages of a pipeline: ``text`` split at its unquoted single ``|`` (``||`` is not a pipe)."""
-    masked = QUOTED.sub(lambda m: " " * len(m.group(0)), text)  # same length, so the offsets agree
+    """The stages of a pipeline: ``text`` split at its unquoted, outer single ``|``.
+
+    ``||`` is not a pipe, nor an escaped ``\\|``, nor a pipe inside ``$( )`` or backticks.
+    """
+    masked = _outer_mask(text)  # same length, so the offsets agree
     stages: list[str] = []
     start = 0
     for i, ch in enumerate(masked):
         if ch != "|":
             continue
-        if (i + 1 < len(masked) and masked[i + 1] == "|") or (i > 0 and masked[i - 1] == "|"):
+        if (i + 1 < len(masked) and masked[i + 1] == "|") or _escaped(masked, i):
             continue
         stages.append(text[start:i])
         start = i + 1
     stages.append(text[start:])
     return stages
+
+
+def _escaped(text: str, i: int) -> bool:
+    """Whether the character at ``i`` is escaped: an odd run of backslashes right before it."""
+    run = 0
+    j = i - 1
+    while j >= 0 and text[j] == "\\":
+        run += 1
+        j -= 1
+    return run % 2 == 1
+
+
+def pipeline_labels(stages: list[tuple[str | None, str]]) -> list[str]:
+    """The labels a pipeline adds, from its stages as ``(label, text)``; ``None`` is noise or a pure read.
+
+    The first stage is its own command. A later stage counts when it does real work (``cat log | pytest`` is a
+    test). A later stage that writes is an author step (``xargs rm``, ``xargs sed -i``, ``head x | tee y``), except
+    a tee after a stage that did real work: it logs that stage, as a redirect after a command adds no step.
+    Filters (``grep``, ``sort``, ``uniq``) after the first stage add nothing.
+    """
+    out: list[str] = []
+    for i, (label, text) in enumerate(stages):
+        if label is None:
+            continue
+        if i == 0 or label in PIPE_WORK:
+            out.append(label)
+        elif label == "author":
+            logs_work = TEE.match(text) and any(prev in PIPE_WORK for prev, _ in stages[:i])
+            if not logs_work:
+                out.append(label)
+    return out
 
 
 def command_labels(text: str) -> list[str]:
@@ -133,10 +258,7 @@ def command_labels(text: str) -> list[str]:
             labels.extend(command_labels(wrapped.group("s") if wrapped.group("s") is not None
                                          else wrapped.group("d")))
             continue
-        for stage in pipe_stages(part.text):  # ``cat log | pytest`` is a read and a test
-            label = phase_of(stage)
-            if label is not None:
-                labels.append(label)
+        labels.extend(pipeline_labels([(phase_of(stage), stage) for stage in pipe_stages(part.text)]))
     return labels
 
 

@@ -9,7 +9,9 @@ Input is one row per run: ``{"task", "arm", "reward", "path"}``, where ``path`` 
 Required steps come from the baseline, per task:
 
 * a step is required when every passing baseline run (reward at least ``pass_at``) has it, and its absence
-  is fatal: among the runs of that task that lack it (the control arm excluded), at most half pass.
+  is fatal: among the runs of that task that lack it, at most half pass. The control arm's runs and the
+  candidate's own runs are not counted. Other candidate arms in the manifest are, so the verdict for one
+  candidate can depend on which other arms are present.
   A step a task can do without is never required, so the gate does not pin a path the task does not need.
   A policy step (``always``, e.g. ``test``) is required whenever the passing baseline runs all have it, even
   where the reward does not show it: a run that skips testing and still passes is not a shorter path that
