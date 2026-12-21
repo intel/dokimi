@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from dokimi.artifacts import validate_artifact
+from dokimi.artifacts import ArtifactValidationError, validate_artifact
 from dokimi.cli import build_parser
 from dokimi.context import TraceError, read_trace
 from dokimi.files import InputError
@@ -105,6 +105,15 @@ def test_compact_comparison_through_cli(monkeypatch, capsys, tmp_path):
          "total_prompt_tokens": 0, "subagent_calls": 0, "compactions": 0},
         rows[0],
     ]
+
+
+@pytest.mark.parametrize("field", ["peak_prompt_tokens", "total_prompt_tokens"])
+def test_compact_schema_rejects_negative_prompt_counts(field):
+    row = {"path": "trace.jsonl", "status": "ok", "main_calls": 1, "peak_prompt_tokens": 10,
+           "total_prompt_tokens": 10, "subagent_calls": 0, "compactions": 0}
+    row[field] = -1
+    with pytest.raises(ArtifactValidationError, match=field):
+        validate_artifact("context_trace_summary", {"schema_version": "context_trace_summary.v1", "traces": [row]})
 
 
 def test_compact_mixed_batch_keeps_all_paths_and_statuses(monkeypatch, capsys, tmp_path):
