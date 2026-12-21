@@ -170,6 +170,16 @@ def test_a_duplicate_name_keeps_the_file_each_occurrence_meant():
     assert block["new"] == 1 and payload["claims"][0]["why"].startswith("resolved at the baseline (changelog.d/run.py), ")
 
 
+def test_a_repeated_mention_of_a_deleted_fragment_does_not_reuse_its_baseline_occurrence():
+    baseline = {"claims": [_occurrence("changelog.d/run.py")]}
+    gone = {"file": "README.md", "line": 1, "kind": "path", "claim": "run.py", "status": "unresolved", "why": "tried", "source": "framework"}
+    payload = {"claims": [dict(gone), dict(gone, line=2)], "counts": {"fail": 0, "unresolved": 2}}
+    dirs = fragment_dirs(_Tree({"pyproject.toml": TOWNCRIER}))
+    block = apply_baseline(payload, baseline, "base.json", fragment=fragment_note(dirs))
+    assert [c["status"] for c in payload["claims"]] == ["unresolved", "unresolved"]
+    assert block["new"] == 0 and payload["counts"]["fail"] == 0
+
+
 def test_a_template_one_tool_names_is_no_fragment_of_the_directory_another_declares():
     config = ('[tool.towncrier]\ndirectory = "changelog.d"\ntemplate = "changelog.d/template.md"\n'
               '[tool.scriv]\nfragment_directory = "changelog.d"\n')

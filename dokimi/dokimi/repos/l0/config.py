@@ -470,7 +470,10 @@ def _regress(payload: dict[str, Any], baseline: dict[str, Any], left: Counter,
         key = _key(claim)
         places[key] += 1
         place = places[key] - 1  # a claim keeps the file its own occurrence meant, whichever others still resolve
-        if not _turnable(claim) or _kept_fragment(claim, reached.get(key, {}).get(place), fragment):
+        if not _turnable(claim):
+            continue
+        if _kept_fragment(claim, reached.get(key, {}).get(place), fragment):
+            ok_left[key] = max(ok_left[key] - 1, 0)  # the occurrence it kept is spent: a later duplicate cannot regress on it
             continue
         entries = held.get(key, [])
         # an entry at a place of another claim now is that claim's (see :func:`_moved`); only one past the last claim is free
