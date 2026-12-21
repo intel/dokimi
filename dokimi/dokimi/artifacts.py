@@ -317,6 +317,25 @@ def validate_artifact(kind: str, data: dict) -> None:
         raise ArtifactValidationError(f"{kind} artifact validation failed:\n{details}")
 
 
+def checked_if_stamped(kind: str, data: Any, path: Path | str, *, flag: str = "") -> Any:
+    """``data`` as read from ``path``, refused when it carries a ``schema_version`` of ``kind`` and fails that schema.
+
+    A file that names a schema by its stamp and lacks a key the schema requires is not that artifact, so a reader
+    that accepted it would answer for a different file than the one written. A file with no stamp of ``kind`` (a
+    list, a legacy shape, another kind) is returned as it is: its reader decides. The refusal is an
+    :class:`~dokimi.files.InputError` ``<flag> <path> is not a valid <kind> artifact: ...`` naming each failing key
+    (docs/quickstart.md "Exit codes": a malformed input file exits 2).
+    """
+    stamps = (SCHEMA_VERSIONS[kind], *SUPERSEDED_VERSIONS.get(kind, ()))
+    if not isinstance(data, dict) or data.get("schema_version") not in stamps:
+        return data
+    try:
+        validate_artifact(kind, data)
+    except ArtifactValidationError as exc:
+        raise InputError(f"{flag + ' ' if flag else ''}{path} is not a valid {kind} artifact: {exc}") from exc
+    return data
+
+
 def stamp(kind: str, data: dict) -> dict:
     """Return a copy of ``data`` led by its ``schema_version`` and :func:`envelope` for ``kind``, as
     :func:`save_artifact` writes it: a ``--json`` print of what ``--out`` saves is the same document,
