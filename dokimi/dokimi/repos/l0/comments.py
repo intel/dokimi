@@ -30,6 +30,8 @@ _TEMPLATE = _TEMPLATE_NESTED + r"|`(?:[^`\\]|\\(?:[\s\S]|\Z))*(?:`|\Z)"
 # A regex literal follows an operator, an opening bracket or `return`, or starts a line; a quote in it opens no string.
 _REGEX = r"(?:^|[=(,:\[!&|?{};]|\breturn\b)[ \t]*/(?![/*])(?:[^/\\\n\[]|\\.|\[(?:[^\]\\\n]|\\.)*\])+/[a-z]*"
 SCRIPT_SUFFIXES = (".js", ".ts")
+# A block comment nests in these (a C one ends at its first `*/`).
+NESTING_SUFFIXES = (".rs", ".kt", ".swift")
 # A Go raw string `...` has no escape and runs over lines (an unclosed one runs to the end).
 _GO_RAW = r"`[^`]*(?:`|\Z)"
 # A Java text block or Swift multi-line string (triple quotes) runs over lines and has escapes, a Kotlin one has none.
@@ -60,8 +62,8 @@ _BY_SUFFIX = ((SCRIPT_SUFFIXES, _SCRIPT_COMMENT), ((".rs",), _RUST_COMMENT), (("
 _BLOCK_EDGE = re.compile(r"/\*|\*/")
 
 
-def _rust_block_end(text: str, start: int) -> int:
-    """The end of the Rust block comment that opens at ``start``: a ``/*`` inside it nests, so it ends at the ``*/`` that balances the first ``/*`` (an unclosed one runs to the end)."""
+def _nested_block_end(text: str, start: int) -> int:
+    """The end of the Rust, Kotlin or Swift block comment that opens at ``start``: a ``/*`` inside it nests, so it ends at the ``*/`` that balances the first ``/*`` (an unclosed one runs to the end)."""
     depth = 0
     for edge in _BLOCK_EDGE.finditer(text, start):
         depth += 1 if edge.group() == "/*" else -1
@@ -85,12 +87,12 @@ def split(path: str, text: str) -> tuple[str, list[tuple[int, str]]]:
     found: list[tuple[int, str]] = []
     kept: list[str] = []
     line, at, end = 1, 0, 0
-    rust = pattern is _RUST_COMMENT
+    nests = lower.endswith(NESTING_SUFFIXES)
     pos = 0
     while (m := pattern.search(text, pos)) is not None:
         stop = m.end()
-        if m.lastgroup != "code" and rust and m.group().startswith("/*"):
-            stop = _rust_block_end(text, m.start())
+        if m.lastgroup != "code" and nests and m.group().startswith("/*"):
+            stop = _nested_block_end(text, m.start())
         pos = stop
         if m.lastgroup == "code":
             continue

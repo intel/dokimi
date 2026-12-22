@@ -167,6 +167,28 @@ def test_an_unclosed_nested_rust_block_comment_runs_to_the_end():
     assert split("lib.rs", text) == ("let x = 1;\n ", [(2, "/* a /* b */ mod m;")])
 
 
+@pytest.mark.parametrize("suffix", [".kt", ".swift"])
+class TestNestedBlockComment:
+    """Kotlin and Swift block comments nest, as Rust's do (#2198)."""
+
+    def test_a_comment_nested_once_ends_at_the_marker_that_balances_the_first(self, suffix):
+        assert split("a" + suffix, "x\n/* a /* b */ only_here */ y\n") == ("x\n  y\n", [(2, "/* a /* b */ only_here */")])
+
+    def test_a_comment_nested_twice_over_lines(self, suffix):
+        text = "x\n/* a /* b\n/* c */ d */ e\n*/ y\n"
+        assert split("a" + suffix, text) == ("x\n  y\n", [(2, "/* a /* b"), (3, "/* c */ d */ e"), (4, "*/")])
+
+    def test_an_unclosed_nested_comment_runs_to_the_end(self, suffix):
+        assert split("a" + suffix, "x\n/* a /* b */ mod m;") == ("x\n ", [(2, "/* a /* b */ mod m;")])
+
+    def test_a_comment_that_does_not_nest_ends_at_its_marker(self, suffix):
+        assert split("a" + suffix, "x\n/* a */ y /* b */ z\n") == ("x\n  y   z\n", [(2, "/* a */"), (2, "/* b */")])
+
+    def test_a_name_only_a_nested_comment_spells_is_in_a_comment(self, suffix):
+        words = corpus_words([("a" + suffix, "/* a /* b */ only_here */ x\n")])
+        assert ("only_here" in words.every, "only_here" in words.in_comment) == (True, True)
+
+
 def test_a_c_block_comment_ends_at_the_first_closing_marker():
     text = "int x;\n/* a /* b */ int y;"
     assert split("lib.c", text) == ("int x;\n  int y;", [(2, "/* a /* b */")])
