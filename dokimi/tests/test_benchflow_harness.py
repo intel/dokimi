@@ -32,7 +32,7 @@ from dokimi.harnesses.benchflow import (
 )
 from dokimi.harnesses.registry import create_harness, known_harnesses
 from dokimi.process import FakeRunner, reply
-from tests.waiting import wait_until
+from tests.waiting import fire_timeout_once_written, wait_until
 
 # Trimmed from a real rollout (haiku-4.5 on onetbb-histogram-local-aggregation).
 _RESULT = {
@@ -837,17 +837,16 @@ def reap():
 
 
 @pytest.mark.skipif(not hasattr(os, "killpg"), reason="POSIX process groups")
-def test_run_bench_kills_the_process_group_on_timeout(tmp_path, reap):
+def test_run_bench_kills_the_process_group_on_timeout(tmp_path, monkeypatch, reap):
     """A real child that outlives its parent is gone after the group kill; bench gets a SIGTERM it can act on
     before the SIGKILL."""
-    import dokimi.harnesses.benchflow as mod
-
     marker = tmp_path / "child.pid"
     term = tmp_path / "term"
     reap(marker)
     script = f"trap 'echo got > {term}; exit 0' TERM; sleep 30 & echo $! > {marker}; wait"
-    run = mod._run_bench(["bash", "-c", script], 1.0, dict(os.environ))
-    assert run.returncode == mod._TIMEOUT_RC and run.timed_out
+    fire_timeout_once_written(monkeypatch, marker)  # once the trap is set and the child runs
+    run = _bf._run_bench(["bash", "-c", script], 1.0, dict(os.environ))
+    assert run.returncode == _bf._TIMEOUT_RC and run.timed_out
     assert term.read_text().strip() == "got"
     pid = int(marker.read_text())
 
@@ -864,16 +863,14 @@ def test_run_bench_kills_the_process_group_on_timeout(tmp_path, reap):
 def test_run_bench_kills_a_bench_that_ignores_sigterm(tmp_path, monkeypatch, reap):
     import time
 
-    import dokimi.harnesses.benchflow as mod
-
-    monkeypatch.setattr(mod, "_KILL_GRACE_SEC", 1.0)
+    monkeypatch.setattr(_bf, "_KILL_GRACE_SEC", 1.0)
     pidfile = tmp_path / "pid"
     reap(pidfile)
     # bounded, so even a run killed before teardown leaves nothing behind for long
     script = f"trap '' TERM; echo $$ > {pidfile}; while [ $SECONDS -lt 30 ]; do sleep 0.1; done"
-    start = time.monotonic()
-    run = mod._run_bench(["bash", "-c", script], 1.0, dict(os.environ))
-    assert run.timed_out and time.monotonic() - start < 10
+    fired = fire_timeout_once_written(monkeypatch, pidfile)  # once the trap is set
+    run = _bf._run_bench(["bash", "-c", script], 1.0, dict(os.environ))
+    assert run.timed_out and time.monotonic() - fired[0] < 10  # timing-ok: the 1 s grace, not the 30 s loop
     with pytest.raises(ProcessLookupError):
         os.kill(int(pidfile.read_text()), 0)
 
