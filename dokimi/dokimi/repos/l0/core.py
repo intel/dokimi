@@ -32,6 +32,7 @@ from .held import held_dirs
 from .identifier_claims import call_head, check_identifier, check_suffix_pair
 from .markdown import PYTHON_LANGS, SHELL_LANGS, STARLARK_LANGS, Fence, split
 from .own_files import CorpusWords, corpus_words, is_own_file, lexical
+from .references import check_references, links_outside_text, read_references, reference_hint
 from .rule_links import loaded_text, rule_link_targets
 from ..instruction_rules import paths_from_root
 
@@ -522,7 +523,7 @@ class Scan:
             return "ok", f"{head} stands for a directory; {pat} matches {hit}"
         return "unresolved", f"{head} stands for a directory outside the tree; nothing to check {pat} against"
 
-    def check_link(self, file: str, line: int, target: str, ctx: str) -> None:
+    def check_link(self, file: str, line: int, target: str, ctx: str, labels: dict[str, str]) -> None:
         tgt = target.strip("<>")
         if tgt.startswith(("#", "mailto:")):
             return
@@ -553,7 +554,8 @@ class Scan:
             else:
                 more = f"; none of the {splits} splits of ref and path is in the tree" if splits > 1 and not found else ""
                 why = f"resolves to {path}" if found else f"{path} does not exist"
-                self.add(file, line, "link", target, "ok" if found else "fail", why + more, ctx, reaches=path)
+                hint = "" if found else reference_hint(labels, target.strip("<>"))
+                self.add(file, line, "link", target, "ok" if found else "fail", why + more + hint, ctx, reaches=path)
 
     def check_span(self, file: str, line: int, span: str, ctx: str, under: str | None = None, near: tuple[str, ...] = (), strong: bool = False) -> None:
         from . import adapters, strong_names
@@ -650,9 +652,12 @@ class Scan:
     def check_file(self, file: str) -> None:
         from . import versions
 
-        pieces = split(self.text(file), ROOT_FILES)
+        text = self.text(file)
+        pieces, found = split(text, ROOT_FILES), read_references(text)
+        pieces.links = links_outside_text(pieces.links, found.literal)  # every check below reads these, not the parentheses that are text
         for n, target, ctx in pieces.links:
-            self.check_link(file, n, target, ctx)
+            self.check_link(file, n, target, ctx, found.labels)
+        check_references(self, file, found)
         under = bare_names.list_dirs(self, pieces, ancestors(file))
         near = bare_names.item_dirs(self, pieces, ancestors(file))
         for i, (n, span, ctx) in enumerate(pieces.spans):
