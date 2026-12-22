@@ -7,7 +7,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dokimi.files import InputError
+from dokimi.files import InputError, read_json_input
+
+
+def load_checked_atoms(path: str, *, flag: str = "--atoms"):
+    """``(atoms, spans, record)`` of the atoms file at ``path``, refused first when it is stamped ``novelty_atoms.v1`` and fails that schema.
+
+    A file with no stamp is left to :func:`dokimi.novelty.atoms.load_atoms_record`, as ``content novelty ground`` reads it.
+    """
+    from dokimi.artifacts import checked_if_stamped
+    from dokimi.novelty.atoms import load_atoms_record
+
+    checked_if_stamped("novelty_atoms", read_json_input(path), path, flag=flag)
+    return load_atoms_record(path)
 
 
 def load_view_inputs(novelty_path: str, atoms_path: str):
@@ -18,10 +30,9 @@ def load_view_inputs(novelty_path: str, atoms_path: str):
     """
     from dokimi.artifacts import load_artifact
     from dokimi.commands.novelty_atoms_file import warn_capped_sample
-    from dokimi.novelty.atoms import load_atoms_record
 
     artifact = load_artifact("novelty", Path(novelty_path))
-    atoms, spans, saved = load_atoms_record(atoms_path)
+    atoms, spans, saved = load_checked_atoms(atoms_path)
     # docs/skill-novelty.md and J14: saved intermediate output from a different input is refused (#1305).
     measured = ((saved or {}).get("bundle") or {}).get("measured_digest")
     wanted = artifact["artifact"].get("ref_digest")

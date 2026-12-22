@@ -148,6 +148,66 @@ def test_a_stamped_atoms_file_that_ground_wrote_can_be_grounded_again(tmp_path, 
     assert "1 of" in capsys.readouterr().err
 
 
+# ---- The readers #2055 left (#2220) ------------------------------------------------------------------------------
+
+ARMS_RUN = json.loads(faults._plugin_run("none"))  # an arms run with its evaluations: one question, two arms, both scored
+BINARY_RUN = artifacts.stamp("arms", {  # the binary context/baseline answers `eval score` reads, in an `arms.v1` file
+    "library_name": "demo", "model": "m", "provider": "openai", "arms": ["with_docs", "without_docs"],
+    "answers": [{"question_id": "q1", "question_text": "How do I install the library?",
+                 "with_docs": {"answer": "pip install demo from the docs",
+                               "retrieved_docs": [{"source": "README.md", "snippet": "pip install demo"}]},
+                 "without_docs": {"answer": "unsure"}}]})
+ATOMS_RUN = json.loads((FIXTURES / "novelty_atoms.v1.json").read_text(encoding="utf-8"))
+NOVELTY_RUN = json.loads((FIXTURES / "novelty.v1.json").read_text(encoding="utf-8"))
+NOVELTY_RUN["paired"]["lenient"].update(added=0.75, degraded=0.25)  # a finding for `report opportunities` to rank
+# (command, parameter, kind, the stamped file the parameter reads, what the command prints once it has worked on it)
+STAMPED = [
+    ("content novelty view", "--atoms", "novelty_atoms", ATOMS_RUN, "Saved annotated view"),
+    ("content novelty probe", "--atoms", "novelty_atoms", ATOMS_RUN, "Saved 4 probe runs"),
+    ("content shorten", "--atoms", "novelty_atoms", ATOMS_RUN, "greedy_value"),
+    ("eval headroom", "arms", "arms", ARMS_RUN, "1 items; no-skill arm 'baseline'"),
+    ("eval score grounding", "--answers", "arms", BINARY_RUN, "Grounding over 1 context-arm answers"),
+    ("eval score panel", "--answers", "arms", BINARY_RUN, "Panel score (context arm): 80.0/100"),
+    ("eval score pointwise", "--answers", "arms", BINARY_RUN, "Average delta:    0.0"),
+    ("report model-compare", "--regular-runs", "arms", ARMS_RUN, "Report written"),
+    ("report model-compare", "--golden-runs", "arms", ARMS_RUN, "Report written"),
+    ("report opportunities", "inputs", "novelty", NOVELTY_RUN, "1 degraded paired probes"),
+]
+UNFLAGGED = {"arms", "inputs"}  # operands: the refusal leads with the file
+STAMPED_IDS = [f"{c} {o}" for c, o, *_ in STAMPED]
+
+
+def required_of(kind: str, doc: dict[str, Any]) -> list[str]:
+    """The top-level ``required`` keys of the schema ``doc`` is stamped with, its stamp aside, and the conditional ones ``doc`` triggers."""
+    schema = json.loads((SCHEMAS / f"{doc['schema_version']}.json").read_text(encoding="utf-8"))
+    return [k for k in schema["required"] if k != "schema_version"] + (CONDITIONAL.get(kind, []) if "evaluations" in doc else [])
+
+
+@pytest.mark.parametrize(("command", "option", "kind", "doc", "shows"), STAMPED, ids=STAMPED_IDS)
+def test_the_stamped_file_of_each_remaining_reader_is_one_its_command_works_on(command, option, kind, doc, shows):
+    """The control of the rows below: the intact file exits 0 after reading an item, and after a model call where the command makes one."""
+    assert doc["schema_version"] == artifacts.SCHEMA_VERSIONS[kind]
+    artifacts.checked_if_stamped(kind, doc, "x.json")
+    result = run_with(command, option, doc)
+    assert result.code == 0, result.err[-300:]
+    assert shows in result.out
+    assert (result.calls > 0) == (command in {"content novelty probe", "eval score panel", "eval score pointwise"})
+
+
+STAMPED_CASES = [(c, o, k, d, key) for c, o, k, d, _ in STAMPED for key in required_of(k, d)]
+
+
+@pytest.mark.parametrize(("command", "option", "kind", "doc", "key"), STAMPED_CASES,
+                         ids=[f"{c} {o} drop {key}" for c, o, _, _, key in STAMPED_CASES])
+def test_a_stamped_file_without_a_required_key_is_refused_at_the_remaining_readers(command, option, kind, doc, key):
+    """#2220: exit 2 naming the parameter, the file and the key, before any call, as the seven readers of #2055 refuse it."""
+    result = run_with(command, option, without(doc, key))
+    assert_refused_clean(result)
+    flag = "" if option in UNFLAGGED else option + " "
+    assert f"{flag}{result.path} is not a valid {kind} artifact" in result.err
+    assert f"'{key}' is a required property" in result.err
+
+
 # ---- A file without its stamp ------------------------------------------------------------------------------------
 
 
