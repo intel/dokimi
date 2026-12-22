@@ -9,6 +9,7 @@ import io
 import json
 import os
 import tarfile
+import sys
 from pathlib import Path
 
 import pytest
@@ -273,6 +274,37 @@ def test_tasks_plan_pins_the_skill_a_harness_names(cwd):
     (cwd / "codex").mkdir()  # a harness id that names no skill is its text alone, whatever cwd holds
     (cwd / "codex" / "notes.txt").write_text("stray", encoding="utf-8")
     assert fingerprint("codex") == codex
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="directory symlinks need privileges on Windows")
+def test_harness_plans_pin_a_directory_link_by_what_it_points_to(cwd):
+    """A link `scripts -> impl-a` retargeted to `impl-b`, or an edit below an outside target, is another
+    harness, helper and task: the harness copies the tree the link points to."""
+    from dokimi.runs.harness_plan import agent_plan, tasks_plan
+
+    for name in ("impl-a", "impl-b"):
+        (cwd / "skill" / name).mkdir(parents=True)
+        (cwd / "skill" / name / "run.py").write_text(f"print('{name}')\n", encoding="utf-8")
+    (cwd / "skill" / "SKILL.md").write_text("One way.", encoding="utf-8")
+    (cwd / "outside").mkdir()
+    (cwd / "outside" / "data.txt").write_text("1", encoding="utf-8")
+    (cwd / "skill" / "data").symlink_to(cwd / "outside", target_is_directory=True)
+    (cwd / "skill" / "scripts").symlink_to("impl-a", target_is_directory=True)
+
+    def fingerprints() -> tuple[str, str, str]:
+        tasks = tasks_plan({"skill": cwd / "skill"}, ["docker-claude-skill:skill"], model=None, repeats=1,
+                           command_template=None, network=(), reason="--tasks")
+        agent = agent_plan({"t": cwd / "t"}, [("codex", "m")], {"h": cwd / "skill"}, repeats=1, route=())
+        return tasks["subjects"][0]["fingerprint"], tasks["suites"][0]["hash"], agent["subjects"][1]["fingerprint"]
+
+    before = fingerprints()
+    assert fingerprints() == before
+    (cwd / "skill" / "scripts").unlink()
+    (cwd / "skill" / "scripts").symlink_to("impl-b", target_is_directory=True)
+    retargeted = fingerprints()
+    assert all(a != b for a, b in zip(retargeted, before, strict=True))
+    (cwd / "outside" / "data.txt").write_text("2", encoding="utf-8")
+    assert all(a != b for a, b in zip(fingerprints(), retargeted, strict=True))
 
 
 @pytest.mark.parametrize(("harness", "refs"), [

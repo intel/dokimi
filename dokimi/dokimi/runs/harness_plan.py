@@ -31,13 +31,29 @@ _AGENT_STATUSES = {"PASS": "pass", "FAIL": "fail", "INCONCLUSIVE": "inconclusive
 
 def _content_digest(items: Iterable[tuple[str, str]]) -> str:
     """Of each ``(name, path)``: the name and the content of the file or directory at the path."""
-    from dokimi.subjects.scorecard import _digest_ref, _field
+    from dokimi.subjects.scorecard import _field
 
     h = hashlib.sha256()
     for name, path in items:
         h.update(_field(name))
-        h.update(_field(str(_digest_ref(path, base=Path.cwd()))))
+        h.update(_ref_digest(path))
     return "sha256:" + h.hexdigest()
+
+
+def _ref_digest(ref: str) -> bytes:
+    """The content of the file or directory at ``ref`` and of each directory link below it, its path, its target
+    and the target's content: the walk of ``_digest_ref`` does not follow such a link, while a harness copies the
+    tree it points to, so retargeting it is another content."""
+    from dokimi.subjects.scorecard import _digest_ref, _field, _raise
+
+    h = hashlib.sha256(_field(str(_digest_ref(ref, base=Path.cwd()))))
+    root = Path.cwd() / ref
+    walk = os.walk(root, onerror=_raise) if root.is_dir() else ()  # a file or a missing path: no links below it
+    links = [Path(top, name) for top, dirs, _ in walk for name in dirs if Path(top, name).is_symlink()]
+    for link in sorted(links, key=lambda p: p.relative_to(root).parts):
+        h.update(_field(link.relative_to(root).as_posix()) + _field(os.readlink(link)))
+        h.update(_field(str(_digest_ref(str(link.resolve()), base=Path.cwd()))))
+    return h.digest()
 
 
 def _values_digest(values: Iterable[str]) -> str:
@@ -54,13 +70,13 @@ def _harness_fingerprint(harness: str, settings: tuple[str, ...], command_templa
     """Of ``harness``: its text and ``settings``, and the content of the skill or skills directory it names
     (``docker-claude-skill:<skill>``, ``benchflow-skill:<agent>:<dir>``, ...), which it runs with."""
     from dokimi.harnesses.registry import content_refs
-    from dokimi.subjects.scorecard import _digest_ref, _field
+    from dokimi.subjects.scorecard import _field
 
     h = hashlib.sha256()
     for value in (harness, *settings):
         h.update(_field(value))
     for ref in content_refs(harness, command_template):
-        h.update(_field(str(_digest_ref(ref, base=Path.cwd()))))
+        h.update(_ref_digest(ref))
     return "sha256:" + h.hexdigest()
 
 
