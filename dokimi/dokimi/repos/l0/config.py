@@ -517,8 +517,16 @@ def _same_module(claim: dict[str, Any], old: str, now: str) -> bool:
     ``pkg/tool/__main__.py`` or ``pkg/tool/__init__.py`` are one module in two forms, and what Python imports is unchanged."""
     if claim.get("kind") not in ("script_path", "pytest_module"):
         return False
-    stem = re.compile(r"(?:\.py|/__main__\.py|/__init__\.py)$")
-    return stem.sub("", old) == stem.sub("", now)
+    name = str(claim.get("claim"))
+    if re.fullmatch(r"\w+(?:\.\w+)*", name):
+        base = name.replace(".", "/")  # a module named `__main__` loses its `.py` only, not its name
+
+        def stem(path: str) -> str:
+            return next((path[: -len(end)] for end in (".py", "/__main__.py", "/__init__.py") if path.endswith(base + end)), path)
+
+        return stem(old) == stem(now)
+    pattern = re.compile(r"(?:\.py|/__main__\.py|/__init__\.py)$")
+    return pattern.sub("", old) == pattern.sub("", now)
 
 
 def _moved(payload: dict[str, Any], baseline: dict[str, Any], files: Iterable[str], left: Counter,

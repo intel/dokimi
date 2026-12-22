@@ -360,6 +360,33 @@ def test_a_module_whose_parent_is_a_plain_module_not_a_package_fails(tmp_path, c
     assert [(c["status"], c["why"]) for c in data["claims"] if c["kind"] == "script_path"] == [("fail", "no module flat.sub.deep in the package flat")]
 
 
+def test_a_module_of_a_top_level_namespace_package_is_read_and_its_deletion_fails_the_baseline_gate(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "Run `python -m tools.gen`.\n", "tools/gen.py", "tools/keep.py")
+    code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
+    assert code == 0 and [(c["status"], c["match"]) for c in before["claims"] if c["kind"] == "script_path"] == [("ok", "tools/gen.py")]
+    (root / "tools/gen.py").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail", "--baseline", str(tmp_path / "before.json"))
+    assert code == 1 and [c[2] for c in _claims(data) if c[0] == "script_path"] == ["fail"]
+
+
+def test_a_regular_module_of_the_name_comes_before_a_namespace_directory_of_it(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "Run `python -m tools.gen`.\n", "tools/other.py", "src/tools/__init__.py", "src/tools/gen.py")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 0 and [c["match"] for c in data["claims"] if c["kind"] == "script_path"] == ["src/tools/gen.py"]
+
+
+def test_pasted_output_ending_in_a_backslash_does_not_swallow_the_next_prompted_command(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```console\n$ cat log.txt\noutput \\\n$ bash ci/check.sh\n```\n", "ci/other.sh")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [("script_path", "ci/check.sh", "fail")]
+
+
+def test_a_command_continuation_after_a_prompt_is_still_joined(tmp_path, capsys):
+    root = _tree(tmp_path / "r", "```console\n$ true\n$ bash \\\n  ci/check.sh\n```\n", "ci/other.sh")
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and _claims(data) == [("script_path", "ci/check.sh", "fail")]
+
+
 def test_a_bare_source_directory_of_sphinx_build_is_a_claim_whose_rename_fails_the_baseline_gate(tmp_path, capsys):
     root = _tree(tmp_path / "r", "```bash\nsphinx-build -b html docs _build\nsphinx-build . _build\n```\n", "docs/conf.py")
     code, before = _scan(capsys, root, "--out", str(tmp_path / "before.json"))
@@ -373,6 +400,8 @@ def test_a_bare_source_directory_of_sphinx_build_is_a_claim_whose_rename_fails_t
     ("python -m pkg.tool", "script_path", "pkg.tool", ["pkg/__init__.py", "pkg/tool.py"], ["pkg/__init__.py", "pkg/tool/__init__.py", "pkg/tool/__main__.py"]),
     ("python -m pkg.tool", "script_path", "pkg.tool", ["pkg/__init__.py", "pkg/tool/__init__.py", "pkg/tool/__main__.py"], ["pkg/__init__.py", "pkg/tool.py"]),
     ("pytest --pyargs pkg.mod", "pytest_module", "pkg.mod", ["pkg/__init__.py", "pkg/mod.py"], ["pkg/__init__.py", "pkg/mod/__init__.py"]),
+    ("python -m pkg.__main__", "script_path", "pkg.__main__", ["pkg/__init__.py", "pkg/__main__.py"], ["pkg/__init__.py", "pkg/__main__/__init__.py", "pkg/__main__/__main__.py"]),
+    ("pytest --pyargs pkg.__main__", "pytest_module", "pkg.__main__", ["pkg/__init__.py", "pkg/__main__.py"], ["pkg/__init__.py", "pkg/__main__/__init__.py"]),
 ])
 def test_a_module_that_changes_form_and_still_runs_is_no_new_failure_of_the_baseline_gate(tmp_path, capsys, command, kind, claim, before, after):
     root = _tree(tmp_path / "r", f"Run `{command}`.\n", *before)

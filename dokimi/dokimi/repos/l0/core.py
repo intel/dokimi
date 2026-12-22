@@ -639,7 +639,7 @@ class Scan:
             return
         if fence.lang not in SHELL_LANGS:
             return
-        for n, raw in command_claims.prompted(logical_lines(fence.lines), _PROMPT):
+        for n, raw in command_claims.prompted(logical_lines(fence.lines, _PROMPT), _PROMPT):
             s = raw.strip()
             wrapped = _WRAPPED.match(s)
             if wrapped:
@@ -695,17 +695,18 @@ def _heredoc_tag(text: str) -> tuple[str, bool]:
     return "", False
 
 
-def logical_lines(lines: list[tuple[int, str]]) -> list[tuple[int, str]]:
-    """Physical fence lines -> shell lines: backslash continuations joined and heredoc bodies dropped.
-
-    A joined line keeps the number of its first line. A comment line ends a continuation, as in a shell.
-    """
+def logical_lines(lines: list[tuple[int, str]], prompt: re.Pattern[str] = re.compile(r"(?!)")) -> list[tuple[int, str]]:
+    """Physical fence lines -> shell lines: backslash continuations joined and heredoc bodies dropped. A joined line keeps the number of its first line,
+    and a comment line ends a continuation. After the first line ``prompt`` matches, a line with no prompt that no command continues is pasted output: kept alone, it joins nothing."""
     out: list[tuple[int, str]] = []
-    first, joined = 0, ""
-    heredoc, dash = "", False
+    first, joined, heredoc, dash, seen = 0, "", "", False, False
     for n, raw in lines:
         if heredoc:
             heredoc = "" if heredoc in (raw, raw.strip(), raw.lstrip("\t") if dash else raw) else heredoc
+            continue
+        seen = seen or bool(prompt.match(raw))
+        if seen and not joined and not prompt.match(raw):
+            out.append((n, raw))
             continue
         code = "" if raw.lstrip().startswith("#") else _TRAILING_COMMENT.sub("", raw)
         if code.rstrip().endswith("\\") and raw.rstrip().endswith("\\"):  # not a backslash then a comment

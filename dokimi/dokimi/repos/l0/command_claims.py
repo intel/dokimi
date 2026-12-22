@@ -255,8 +255,9 @@ def _run_module(scan: Scan, file: str, line: int, name: str, text: str) -> None:
     """``python -m a.b``: ``a/b.py``, or ``a/b/__main__.py`` of a package, at the import root that holds ``a``: the root or ``src/``
     of the directory of a ``cd``, else of the tree or of a directory from ``file`` up, nearest first (the root only for a file the harness
     reads from the root, as ``core.ancestors`` has it). As Python picks, a package
-    (``__init__.py``) comes before a module of its name at each level, and only a package's ``__main__.py`` is run. Only a package
-    or module of the tree is read, so ``pip``, ``venv`` and ``http.server`` give no claim; a missing module or ``__main__.py`` is ``fail``."""
+    (``__init__.py``) comes before a module of its name at each level, and only a package's ``__main__.py`` is run. A top-level
+    directory with no ``__init__.py`` is a namespace package, read only when no root holds a regular package or module of its name.
+    Only a package or module of the tree is read, so ``pip``, ``venv`` and ``http.server`` give no claim; a missing module or ``__main__.py`` is ``fail``."""
     bases = scan.bases(file)
     if (cd := scan.cd_dirs) is not None:
         bases = cd  # `python -m` imports from the directory it runs in
@@ -264,6 +265,8 @@ def _run_module(scan: Scan, file: str, line: int, name: str, text: str) -> None:
     parts = name.split(".")
     top = parts[0]
     home = next((r for r in roots if scan.is_file(posixpath.join(r, top, "__init__.py")) or scan.is_file(posixpath.join(r, top + ".py"))), None)
+    if home is None:  # a namespace package (a directory with no `__init__.py`) comes after a regular package or module at any root
+        home = next((r for r in roots if scan.exists(posixpath.join(r, top)) and not scan.is_file(posixpath.join(r, top))), None)
     if home is None:
         return
     def package(pkg: str) -> bool:
