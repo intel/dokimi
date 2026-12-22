@@ -2872,6 +2872,17 @@ A guidance note under test can be scored the same way as any other content:
 feed the note as a `patch:<file>` arm (see §3) and grade the arm's workspace with
 the `dokimi:typecheck` grader above.
 
+### 8.3 Links over the network (`repo scan --online`)
+
+A scan makes no request, so an `http(s)` link to another site gives no claim and a dead documentation link passes.
+`--online` is an opt-in that probes them, with the code of `catalog check --online` (`dokimi/external/online_checks.py`):
+
+- The targets are the inline links and the reference definitions of the scanned files (the guidance files and the `guidance.also_scan` docs), outside code fences and code spans, as `link` claims read them. A link into the repository itself keeps its claim and is not requested, and neither is any other page of the GitHub repository that `source.url` names (an issue, a pull request, the wiki), since a private one answers 404 to a request with no credentials; a page of another private repository gets the same answer and is reported, and a manifest without a GitHub `source.url` skips nothing. A link to a placeholder, a template (`https://x.org/{id}`), a name with no dot or a private, loopback or link-local address is not requested either, and neither is a redirect into one.
+- A URL is requested once per run, however many files and lines name it, without its `#fragment`, with the destination's punctuation, escapes and `<...>` as the Markdown reader takes them. At most 100 distinct URLs are requested; the rest are counted as `over_cap`. Requests have a 5 second timeout and at most 8 are in flight.
+- A 404 or 410 answer is a dead link. A host that does not resolve is one only when another probe of the run got an HTTP answer; with none, the resolver is not shown to work and the link is not checked. Any other answer (a 403, a 500, a redirect that ends well) or error (a timeout, a refused connection) is no finding.
+- A dead link is a `warn` finding `link-dead` at the file and line of each place that names it, with the message `link <url> returned 404`; it is in the `--json` document's subjects, in the text report (`WARN link-dead <file>:<line> -- <message>`) and in `report summary --format annotations`. It is never a claim: no claim, count, status, baseline comparison, verdict or exit code changes, and `--fail-on fail` exits as it does without `--online`. The gate stays offline and deterministic: a site that is down for a minute fails no pull request.
+- The report's `online` block records the run: `checked` and `unchecked` URLs, `not_checked` by reason (`network`, `dns`, `internal`, `over_cap`) and the `dead_links` with their `file`, `line`, `url` and `why`. The text report prints the summary line of `catalog check --online` (`# online: <n> checked, <n> not checked (...)`). A scan without `--online` has no `online` block, makes no request and is byte for byte the scan it was.
+
 ## 9. Running
 
 `eval check` and `repo run` need docker. Both export `eval_dir` from the
@@ -3440,7 +3451,7 @@ CI for a repository: `.github/workflows/repo-eval.yml` is a reusable workflow
 that runs the no-LLM checks on the caller's checkout and needs no secret.
 
 - `validate` runs `eval check --schema-only` and gates the other jobs; `scan` runs `repo scan`
-  (report only by default; `scan-baseline: base` adds, on a `pull_request` event, a scan of the base commit (`HEAD^1` of the test merge commit, a checkout of depth 2) whose report goes to the head scan as `--baseline`, and uploads it as `repo-baseline.json`; the head scan runs without it, with a notice, when the base has no manifest, and with a warning when the base scan fails; on a `push` event it scans `github.event.before` instead (a checkout of the whole history), and with `scan-fail-on: fail` gates the head twice, without that baseline (uploaded as `repo-scan-no-baseline.json` and `repo-readiness-no-baseline.json`, its annotations added when only it fails) and with it (`repo-scan.json`, the one the summary and the annotations read), so the push fails on every failed claim and on a claim it turned from resolved to `fail_regressed`; when `before` is all zeros (a new branch), is not in the clone (a force push) or has no manifest, one head scan runs without a baseline, with a notice; `scan-fail-on: fail` passes `--fail-on fail`, so a failed claim or an incomplete scan fails the job after the summary and the artifact are written, and an unresolved claim never does. A gate that passes carries `verdict: pass`, so the summary reads `pass` instead of `report_only`. Report: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary (the Source column reads `repo-scan.json`, not the runner's path), and the log carries the counts too, as a `::notice title=repo scan::claims: <total> (ok <n>, unresolved <n>[ (<n> ignored)], fail <n>)` line that leads the annotations and ends with `; baseline: <new> new fail, <known> known, <fixed> fixed` when the report holds a `baseline` block, so a reader of `gh run view --log` has them without the artifact; the
+  (report only by default; `scan-baseline: base` adds, on a `pull_request` event, a scan of the base commit (`HEAD^1` of the test merge commit, a checkout of depth 2) whose report goes to the head scan as `--baseline`, and uploads it as `repo-baseline.json`; the head scan runs without it, with a notice, when the base has no manifest, and with a warning when the base scan fails; on a `push` event it scans `github.event.before` instead (a checkout of the whole history), and with `scan-fail-on: fail` gates the head twice, without that baseline (uploaded as `repo-scan-no-baseline.json` and `repo-readiness-no-baseline.json`, its annotations added when only it fails) and with it (`repo-scan.json`, the one the summary and the annotations read), so the push fails on every failed claim and on a claim it turned from resolved to `fail_regressed`; when `before` is all zeros (a new branch), is not in the clone (a force push) or has no manifest, one head scan runs without a baseline, with a notice; `scan-fail-on: fail` passes `--fail-on fail`, so a failed claim or an incomplete scan fails the job after the summary and the artifact are written, and an unresolved claim never does; `scan-online: true` adds `--online` to the head scans, not to the scan of the base (§8.3: a dead `http(s)` link is a `link-dead` warning in the summary and the annotations, never a failure). A gate that passes carries `verdict: pass`, so the summary reads `pass` instead of `report_only`. Report: the claim counts, the failing claims and the unresolved claims that are not ignored go to the job summary (the Source column reads `repo-scan.json`, not the runner's path), and the log carries the counts too, as a `::notice title=repo scan::claims: <total> (ok <n>, unresolved <n>[ (<n> ignored)], fail <n>)` line that leads the annotations and ends with `; baseline: <new> new fail, <known> known, <fixed> fixed` when the report holds a `baseline` block, so a reader of `gh run view --log` has them without the artifact; the
   `repo_readiness.v1` report to an artifact; a failing claim is a `warn` finding (an `error` finding under `--fail-on fail`, unless the baseline holds it, then `info`; `--format annotations` emits it as `::error file=...,line=...` and `--format sarif` as `error`) and an unresolved one an `info` finding,
   so `--format annotations` emits an unresolved claim as a `::notice` and `--format sarif` as a `note`, and neither changes a count or an exit code;
   a claim `unresolved_ignored` by `scan.toml` (`.github/dokimi/` or `.dokimi/`) is no finding, an unused or redundant `[[ignore]]` entry is an `info` finding, and with `--baseline` a claim whose status changed since the baseline and has no finding by its new status (not a failing claim, not an unresolved one that is not `unresolved_ignored`) is a further `info` finding `baseline-changed` at its line, the first 20 of them; `tasks-check` runs `eval check`
@@ -3471,7 +3482,7 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   GitHub Enterprise Server, which has no called-workflow commit. The workflow installs
   `dokimi @ git+https://github.com/intel/dokimi@<sha>#subdirectory=dokimi` with
   that commit's hashed dependency lock (`pip install --no-deps --require-hashes`), so a rerun checks with the
-  same framework and dependencies. `validate` and `scan` install the core lock,
+  same framework and dependencies. `validate` and `scan` install the core lock (`scan` with `scan-online: true` installs the full lock, since `--online` imports httpx),
   `requirements-core.lock.txt` (`deps: core` of `actions/setup`): PyYAML, jsonschema, regex,
   markdown-it-py, packaging and their dependencies. This lock covers
   `eval check --schema-only`, `repo scan`, `report summary`, and offline `skill drift` replay.
@@ -3484,10 +3495,10 @@ that runs the no-LLM checks on the caller's checkout and needs no secret.
   (`dokimi-repository`) has no `requirements-core.lock.txt`. actionlint 1.7.12 reports
   `job.workflow_sha` and `job.workflow_repository` as not defined, which matters only to a
   repository that lints a copy of this workflow. A caller that needs a feature no release has yet
-  (`scan-fail-on`, `scan-baseline`, `gitignored`) pins a `main` commit and bumps it by hand; it adds
+  (`scan-fail-on`, `scan-baseline`, `scan-online`, `gitignored`) pins a `main` commit and bumps it by hand; it adds
   `ignore: [{dependency-name: "intel/dokimi/*"}]` to its Dependabot config, since
   `intel/dokimi` alone does not match.
-- Other inputs: `manifest`, `scan-fail-on` (empty: report only; `fail`; any other value is refused), `scan-baseline` (empty: the `scan` job as it is; `base`: on a `pull_request` event scan the first parent of the checkout's test merge commit first and pass that report as `--baseline`, on a `push` event scan `github.event.before` and gate the head without and with that report (all zeros, a commit not in the clone or one without the manifest: no baseline, with a notice), and on a `workflow_dispatch`, `schedule` or `merge_group` event scan with no baseline; any other value is refused), `max-parallel` (4), `warm` (`--warm`, for a cache that
+- Other inputs: `manifest`, `scan-fail-on` (empty: report only; `fail`; any other value is refused), `scan-baseline` (empty: the `scan` job as it is; `base`: on a `pull_request` event scan the first parent of the checkout's test merge commit first and pass that report as `--baseline`, on a `push` event scan `github.event.before` and gate the head without and with that report (all zeros, a commit not in the clone or one without the manifest: no baseline, with a notice), and on a `workflow_dispatch`, `schedule` or `merge_group` event scan with no baseline; any other value is refused), `scan-online` (empty: offline; `true`: `--online` on the head scans, the scan of the base stays offline; any other value is refused), `max-parallel` (4), `warm` (`--warm`, for a cache that
   starts empty on every runner), `runs-on` (`ubuntu-latest`), `timeout-minutes`
   (180, per task), `dokimi-repository` (the package installed) and
   `dokimi-action-repository` (where the setup action is checked out, at
@@ -3561,8 +3572,10 @@ It lists any artifact written successfully. A failed probe write exits 5 and a f
 
 ```bash
 python cli.py repo scan <source> --manifest <path> [--static <repo_static.json>] [--out readiness.json] \
-    [--out-dir DIR] [--json] [--fail-on fail] [--baseline <earlier readiness.json>]
+    [--out-dir DIR] [--json] [--fail-on fail] [--baseline <earlier readiness.json>] [--online]
 ```
+
+`--online` checks the `http(s)` links of the scanned files over the network, as warnings only (§8.3).
 
 `--out-dir DIR` runs the scan in a [run directory](run-directories.md#repo-scan) of its own: `run.json`,
 a plan of one cell and its result beside `repo_readiness.v1.json`, so `runs list`, `runs show`,
