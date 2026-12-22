@@ -326,13 +326,54 @@ def test_a_directory_claim_is_not_settled_by_a_template(tmp_path, capsys):
 EXTENSION = "py = import('python').find_installation()\npy.extension_module('_impl', 'src/_impl.pyx', install: true)\n"
 
 
-def test_a_meson_extension_module_declares_no_cython_output(tmp_path, capsys):
-    # contract: ".gitignore paragraph": Meson writes the C file of a `.pyx` source in a directory named after the extension's file name (its ABI tag and platform), which no scan knows
+def test_a_meson_extension_module_declares_the_c_file_cython_writes_for_its_pyx_source(tmp_path, capsys):
+    # contract: ".gitignore paragraph": a Meson `extension_module` with a literal `.pyx` source declares `<basename>.c`
     files = {"meson.build": EXTENSION, "src/_impl.pyx": ""}
-    assert generated._meson("meson.build", EXTENSION) == []
-    assert generated._meson("meson.build", "extension_module('m', 'a/m.pyx')\n") == []
-    for n, path in enumerate(("_impl.p/_impl.pyx.c", "_impl.c")):
-        assert _status(tmp_path / str(n), capsys, files, path)[1:] == ("unresolved", f"tried {path}")
+    assert [(o.name, o.path, o.kind, o.target, o.line) for o in generated._meson("meson.build", EXTENSION)] == [
+        ("_impl.c", "_impl.c", "extension_module", "_impl", 2)]
+    assert [o.path for o in generated._meson("sub/meson.build", "extension_module('m', 'a/m.pyx')\n")] == ["sub/m.c"]
+    assert _status(tmp_path, capsys, files, "_impl.c")[1:] == (
+        "unresolved", f"tried _impl.c; meson.build:2 (`extension_module` `_impl`){GENERATES_IT}")
+    assert _status(tmp_path / "b", capsys, files, "_impl.c", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+    assert _status(tmp_path / "c", capsys, files, "_impl.cpp")[1] == "unresolved"
+    assert "extension_module" not in _status(tmp_path / "c", capsys, files, "_impl.cpp")[2]
+
+
+@pytest.mark.parametrize("override", ["override_options: ['cython_language=cpp']", "override_options: 'cython_language=cpp'",
+                                      "override_options: ['warning_level=3', 'cython_language=cpp']"])
+def test_a_meson_extension_module_with_cython_language_cpp_declares_the_cpp_file_only(override):
+    # contract: ".gitignore paragraph": with `override_options: ['cython_language=cpp']` Cython writes `<basename>.cpp`, not `.c`
+    assert [o.name for o in generated._meson("meson.build", f"py.extension_module('m', 'm.pyx', {override})\n")] == ["m.cpp"]
+
+
+@pytest.mark.parametrize("meson", [
+    "py.extension_module('m', 'm.pyx', override_options: ['cython_language=c'])\n",
+    "py.extension_module('m', 'm.pyx', override_options: [opt])\n",
+    "py.extension_module('m', 'm.pyx', override_options: 'cython_language=cpp' + x)\n",
+    "py.extension_module('m', 'm.pyx', cython_args: ['cython_language=cpp'])\n",
+])
+def test_a_meson_extension_module_without_the_literal_cpp_option_declares_the_c_file(meson):
+    assert [o.name for o in generated._meson("meson.build", meson)] == ["m.c"]
+
+
+@pytest.mark.parametrize("meson", [
+    "py.extension_module('m', src)\n",
+    "py.extension_module('m', 'a/' + name + '.pyx')\n",
+    "py.extension_module('m', 'a' + '.pyx')\n",
+    "py.extension_module('m', files('m.pyx'))\n",
+    "py.extension_module('m', ['m.pyx'] + extra)\n",
+    "py.extension_module('m', [x, 'm.pyx'][0])\n",
+    "py.extension_module('m', ['m.py', 'm.c', 'm.pxd', '.pyx'])\n",
+    "py.extension_module('m', 'm.py')\n",
+    "py.extension_module('m.pyx')\n",
+    "py.extension_module('m.pyx', 'm.c')\n",
+    "py.extension_module('m', include_directories: 'm.pyx')\n",
+    "# py.extension_module('m', 'm.pyx')\n",
+    "py.extension_module()\n",
+])
+def test_a_meson_extension_module_with_no_literal_pyx_source_declares_nothing(meson):
+    # contract: ".gitignore paragraph": a computed source, a `.py` source and a non-literal list declare nothing
+    assert generated._meson("meson.build", meson) == []
 
 
 def test_only_the_meson_functions_are_read_after_no_dot():

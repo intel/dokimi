@@ -10,7 +10,8 @@ is left out: its file name depends on the platform; #2113), the output of a Meso
 for each literal argument of its ``.process('src/x.c.src')`` (``@BASENAME@`` and ``@PLAINNAME@`` are expanded; a variable or a
 list built elsewhere is skipped; a call belongs to the generator assigned last before it; ``preserve_path_from:
 meson.current_source_dir()`` keeps the source's directory and any other root skips the call; #1734), and the ``out`` and ``outs`` names of a Bazel
-BUILD file (``adapters._build_names``; a target ``name`` is no output, nor is an ``out`` in a ``dict(...)``), and the files the root
+BUILD file (``adapters._build_names``; a target ``name`` is no output, nor is an ``out`` in a ``dict(...)``), the ``<basename>.c`` (``.cpp`` with
+``override_options: ['cython_language=cpp']``) Cython writes for each literal ``.pyx`` source of a Meson ``extension_module`` (#1735), and the files the root
 ``pyproject.toml`` declares as generated (#2105): each ``path`` of ``[[tool.scikit-build.generate]]``, ``version_file`` and
 ``write_to`` of ``[tool.setuptools_scm]``, ``version-file`` of ``[tool.hatch.build.hooks.vcs]``, relative to the repository
 root, whatever ``build-backend`` names. A table or value of the wrong shape adds nothing. A leading
@@ -38,7 +39,7 @@ from .gitignore import IGNORES_IT
 
 GENERATES_IT = " generates it when the project is built"  # ends the reason of a path a build rule declares as an output (the build directory, or the source tree for a version file)
 _MESON_TOKEN = re.compile(r"'''[\s\S]*?'''|'(?:\\.|[^'\\\n])*'|#[^\n]*|\\\r?\n|[A-Za-z_]\w*|\S")
-_MESON_CALLS = frozenset({"custom_target", "configure_file", "executable", "generator"})
+_MESON_CALLS = frozenset({"custom_target", "configure_file", "executable", "generator", "extension_module"})
 _IDENT = re.compile(r"[A-Za-z_]\w*")
 _GENERATED_NAME = re.compile(r"@(BASENAME|PLAINNAME)@")
 _CMAKE_TOKEN = re.compile(r'#\[(=*)\[[\s\S]*?\]\1\]|#[^\n]*|\[(=*)\[[\s\S]*?\]\2\]|"(?:\\[\s\S]|[^"\\])*"|[()]|(?:\\[\s\S]|[^\s()"#\\])+')  # an unquoted argument: `\(`, `\)`, `\"` and `\#` are escaped characters, not syntax
@@ -231,10 +232,12 @@ def _meson(file: str, text: str) -> list[Output]:
     processed = _processed(toks, joined)
     found: list[Output | None] = []
     for i, (tok, _) in enumerate(toks):
-        if tok not in _MESON_CALLS or i + 1 >= len(toks) or toks[i + 1][0] != "(" or (i and toks[i - 1][0] == "."):
-            continue
+        if tok not in _MESON_CALLS or i + 1 >= len(toks) or toks[i + 1][0] != "(" or (i and toks[i - 1][0] == "." and tok != "extension_module"):
+            continue  # `py.extension_module(...)` is a method of the Python module, the one call read after a `.`
         args = _span(toks, i + 1)
-        if tok == "executable":
+        if tok == "extension_module":
+            found += _meson_extension(file, args)
+        elif tok == "executable":
             found += _meson_executable(file, args)
         elif tok == "generator":
             var = toks[i - 2][0] if i >= 2 and toks[i - 1][0] == "=" and _IDENT.fullmatch(toks[i - 2][0]) else ""
@@ -255,6 +258,20 @@ def _meson_executable(file: str, args: list[Token]) -> list[Output | None]:
         return []
     name = _str(args[0]) if args and (len(args) == 1 or args[1][0] == ",") else None
     return [_output(file, n, args[0][1], "executable", name) for n in (name, f"{name}.exe")] if name else []
+
+
+def _meson_extension(file: str, args: list[Token]) -> list[Output | None]:
+    """``extension_module('m', 'src/m.pyx', ...)`` has Cython write ``m.c`` for each literal ``.pyx`` source (#1735).
+
+    The name is the source's file name without ``.pyx``; ``override_options: ['cython_language=cpp']`` makes it ``.cpp``,
+    else ``.c``. A source that is a variable, a call or a concatenation (``['a.pyx'] + x``) is skipped, and so is any other suffix.
+    """
+    pieces = _pieces(args)
+    options = next((p[2:] for p in pieces if len(p) > 2 and p[0][0] == "override_options" and p[1][0] == ":"), [])
+    suffix = ".cpp" if any(_str(s) == "cython_language=cpp" for s in _strings(options)) else ".c"
+    name = _str(args[0]) if args and (len(args) == 1 or args[1][0] == ",") else None
+    sources = [(posixpath.splitext(posixpath.basename(str(_str(s)))), s[1]) for p in pieces[1:] for s in _strings(p)]
+    return [_output(file, base + suffix, line, "extension_module", name or "") for (base, ext), line in sources if ext == ".pyx"]
 
 
 def _cmake_commands(text: str) -> list[tuple[str, list[Token]]]:
