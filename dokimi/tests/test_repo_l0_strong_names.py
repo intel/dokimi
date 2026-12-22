@@ -451,3 +451,50 @@ def test_a_fence_in_a_nested_item_leaves_the_enclosing_items_open_for_a_later_bo
     assert (code, _rows(data)["missing.sh"][:3]) == (1, ("path", "fail", 8))
     assert _strong("- outer\n  - `recipe/`\n\n    ```text\n    example\n    ```\n\n- **missing.sh**\n") == ["missing.sh"]
     assert _strong("- outer\n  - x\n```text\nexample\n```\n\n    - **missing.sh**\n") == []
+
+
+@pytest.mark.parametrize("text", [
+    "1. Files\n 2. **recipe/missing.sh**\n",
+    "1. Files\n  2. **recipe/missing.sh**\n",
+    "- outer\n  1. Files\n   2. **recipe/missing.sh**\n",
+    "1. Files\n 2. x\n2. **recipe/missing.sh**\n",
+    "1. Files\n 1) x\n  2) **recipe/missing.sh**\n",
+])
+def test_an_ordered_sibling_indented_less_than_the_content_of_its_item_opens_an_item(text):
+    assert _strong(text) == ["recipe/missing.sh"]
+
+
+@pytest.mark.parametrize("text", [
+    "1. Files\n 2) **recipe/missing.sh**\n",
+    "Files\n 2. **recipe/missing.sh**\n",
+    "1. Files\n    2. **recipe/missing.sh**\n",
+])
+def test_an_ordered_line_that_is_no_sibling_of_an_open_item_continues_its_paragraph(text):
+    assert _strong(text) == []
+
+
+def test_a_missing_bold_name_in_an_ordered_sibling_indented_differently_fails_the_scan(tmp_path, capsys):
+    agents = "1. Files\n 2. **recipe/missing.sh**\n"
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)["recipe/missing.sh"][:3]) == (1, ("path", "fail", 2))
+
+
+@pytest.mark.parametrize("text, names", [
+    ("-     **recipe/missing.sh**\n", []),
+    ("1.     **recipe/missing.sh**\n", []),
+    ("-\t\t**recipe/missing.sh**\n", []),
+    ("-    **recipe/missing.sh**\n", ["recipe/missing.sh"]),
+    ("-\t**recipe/missing.sh**\n", ["recipe/missing.sh"]),
+    ("- a\n  -     **recipe/missing.sh**\n", []),
+    ("-\ta\n    - **recipe/missing.sh**\n", ["recipe/missing.sh"]),
+])
+def test_a_bold_name_after_five_columns_of_padding_is_indented_code_and_no_name(text, names):
+    assert _strong(text) == names
+
+
+def test_a_bold_name_in_indented_code_after_a_marker_gives_no_claim_on_the_scan(tmp_path, capsys):
+    agents = "-     **recipe/missing.sh**\n"
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)) == (0, {})
+    code, data = _scan(capsys, _write(tmp_path / "t", {**BASE, "AGENTS.md": "-\t\t**recipe/missing.sh**\n"}), "--fail-on", "fail")
+    assert (code, _rows(data)) == (0, {})

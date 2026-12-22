@@ -107,11 +107,11 @@ class _Paragraph:
                 self.kinds = {i: kind for i, kind in self.kinds.items() if kind[1] <= indent}
             return
         indent, marker = len(item[1]), item[2]
-        for deeper in [i for i in self.kinds if i > indent]:
-            del self.kinds[deeper]
-        carries = was_open and marker[0].isdigit() and int(marker[:-1]) != 1 and (self.kinds.get(indent) or ("",))[0] != marker[-1]
+        sibling = min(((i, kind) for i, kind in self.kinds.items() if kind[1] > indent), default=(0, ("", 0)))[1]  # the open item whose content the marker precedes
+        carries = was_open and marker[0].isdigit() and int(marker[:-1]) != 1 and sibling[0] != marker[-1]
         self.opens = not carries  # a carried line is text of the paragraph, no item
         if not carries:
+            self.kinds = {i: kind for i, kind in self.kinds.items() if kind[1] <= indent}  # the sibling it replaces, at whatever indent
             self.kinds[indent] = (marker[-1], _content_col(item))
 
     def end_at_fence(self, line: str) -> None:

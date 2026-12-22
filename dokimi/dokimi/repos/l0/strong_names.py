@@ -20,7 +20,7 @@ from .config_paths import config_fail
 if TYPE_CHECKING:
     from .core import Scan
 
-_HEAD = re.compile(r"^ *(?:[-*+]|\d{1,9}[.)])[ \t]+\*\*([^*]+)\*\*")
+_HEAD = re.compile(r"^ *(?:[-*+]|\d{1,9}[.)]) {1,4}\*\*([^*]+)\*\*")  # five spaces or more after the marker put the content in indented code
 _SUFFIX = re.compile(r"\.[A-Za-z{]")  # a dot and a letter: `build.sh`, `build.{sh,bat}`, not the `.12` of `3.11/3.12`
 
 
@@ -31,7 +31,6 @@ def _is_file_name(name: str) -> bool:
 
 def head(line: str, root_files: Container[str]) -> str | None:
     """The bold name at the head of the list item that opens on ``line``, when it is a path with a suffix or a trailing ``/``, or is one of ``root_files``."""
-    # mutation-ok[bump-int]: a tab only has to become spaces, as ` *` takes any number of them; the width is read nowhere else
     m = _HEAD.match(line.expandtabs(4))
     return m[1] if m and (braces.pathlike(m[1]) and _is_file_name(m[1]) or m[1] in root_files) else None
 
