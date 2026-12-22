@@ -113,11 +113,11 @@ class _Paragraph:
             if after_blank:  # a paragraph after a blank line ends the items whose content it does not reach
                 self.kinds = {i: kind for i, kind in self.kinds.items() if kind[1] <= indent}
             return False  # mutation-ok[return-none]: the only caller tests the result for truth, and None is false
-        self.opens = True
         indent, marker = len(item[1]), item[2]
         for deeper in [i for i in self.kinds if i > indent]:
             del self.kinds[deeper]
         carries = was_open and marker[0].isdigit() and int(marker[:-1]) != 1 and (self.kinds.get(indent) or ("",))[0] != marker[-1]
+        self.opens = not carries  # a carried line is text of the paragraph, no item
         if not carries:
             self.kinds[indent] = (marker[-1], _content_col(item))
         return not carries
@@ -204,7 +204,7 @@ def _close_items(stack: list[tuple[int, int]], line: str) -> None:
         stack.pop()
 
 
-def _add_strong(pieces: Pieces, para: _Paragraph, gone: set[int], n: int, line: str, root_files: Container[str]) -> str | None:
+def _add_strong(pieces: Pieces, para: _Paragraph, gone: set[int], n: int, line: str, body: str, root_files: Container[str]) -> str | None:
     """Add the bold name at the head of the list item that opens on line ``n`` to ``spans``, before the code spans of the line.
 
     A name waits in the paragraph until it ends: it is in ``gone`` when a code span that began on an earlier line closes at or
@@ -212,7 +212,7 @@ def _add_strong(pieces: Pieces, para: _Paragraph, gone: set[int], n: int, line: 
     A code span of the line that repeats the name is left out of ``spans`` once the name stays, so the line gives one claim, the
     name, which keeps the directory its parent item names; it goes to ``notation``, since it still anchors a workflow.
     """
-    gone.update(para.feed(line, n))
+    gone.update(para.feed(body, n))
     name = strong_names.head(line, root_files) if para.opens else None
     if name is not None:
         pieces.strong.add(len(pieces.spans))
@@ -284,7 +284,7 @@ def split(text: str, root_files: Container[str] = frozenset()) -> Pieces:
         prose = _SPAN_RE.sub("", line)  # not in code
         ref = _REFDEF_RE.match(prose)
         out.links.extend((n, t, line) for t in ([ref.group(1)] if ref else _LINK_RE.findall(prose)))
-        name = _add_strong(out, para, gone, n, line, root_files)
+        name = _add_strong(out, para, gone, n, line, body, root_files)
         _add_spans(out, repeats, n, line, name)
         out.notation.extend((n, s.strip(), line) for m in _PATH_NOTATION.finditer(line) for s in _SPAN_RE.findall(m.group()))
     if fence is not None:  # unterminated: still checked

@@ -134,30 +134,31 @@ def test_a_bold_name_inside_a_code_span_of_an_earlier_line_is_not_collected(text
     "Example:\n\n\t- **recipe/missing.sh**\n",
     "- a\n\n      - **recipe/missing.sh**\n",
     "1. a\n\n       1. **recipe/missing.sh**\n",
+    "Example:\n2. **recipe/missing.sh**\n",
 ])
 def test_a_bold_name_on_a_line_that_opens_no_item_is_not_collected(text):
     assert _strong(text) == []
 
 
 @pytest.mark.parametrize("text, names", [
-    ("Example: `literal`\n2. **recipe/build.sh**\n", ["recipe/build.sh"]),
+    ("Example: `literal`\n1. **recipe/build.sh**\n", ["recipe/build.sh"]),
     ("Example: `literal\n\n2. **recipe/build.sh**\n", ["recipe/build.sh"]),
     ("Example: `literal\n1. **recipe/build.sh** end`\n", ["recipe/build.sh"]),
     ("Example: `literal\n- **recipe/build.sh** end`\n", ["recipe/build.sh"]),
     ("Example: `literal\n# Heading\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
-    ("Example: `literal\n2. **recipe/missing.sh**\nend``\n", ["recipe/missing.sh"]),
-    ("Use a ` here\n2. **recipe/build.sh**\n\nExample: `lit\n2. **recipe/missing.sh**\nend`\n", ["recipe/build.sh"]),
-    ("Example: `a\n2. **recipe/build.sh**\n```\ncode\n```\nb `c\nd`\n", ["recipe/build.sh"]),
+    ("Example: `literal\n1. **recipe/missing.sh**\nend``\n", ["recipe/missing.sh"]),
+    ("Use a ` here\n1. **recipe/build.sh**\n\nExample: `lit\n2. **recipe/missing.sh**\nend`\n", ["recipe/build.sh"]),
+    ("Example: `a\n1. **recipe/build.sh**\n```\ncode\n```\nb `c\nd`\n", ["recipe/build.sh"]),
     ("Example: `literal\n```\ncode\n```\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
     ("intro\n\n2. **recipe/build.sh** `y\n3. **recipe/meta.yaml**\nend`\n", ["recipe/build.sh", "recipe/meta.yaml"]),
     ("- **recipe/build.sh** - runs `a\nb` more\n", ["recipe/build.sh"]),
     ("1. a\n# H\nExample: `literal\n2. **recipe/build.sh**\nend`\n", []),
     ("1. a\n\nText\n\nExample: `literal\n2. **recipe/build.sh**\nend`\n", []),
-    ("Example: ``literal`\n2. **recipe/build.sh**\n", ["recipe/build.sh"]),
-    ("Example: \\`literal\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
-    ("Example: `a \\` b\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
-    ("Use a ` here\n2. **recipe/build.sh**\n", ["recipe/build.sh"]),
-    ("Use a ` here\n2. **recipe/build.sh**\n3. **recipe/meta.yaml**\n```\n`\n```\n", ["recipe/build.sh", "recipe/meta.yaml"]),
+    ("Example: ``literal`\n1. **recipe/build.sh**\n", ["recipe/build.sh"]),
+    ("Example: \\`literal\n1. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("Example: `a \\` b\n1. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("Use a ` here\n1. **recipe/build.sh**\n", ["recipe/build.sh"]),
+    ("Use a ` here\n1. **recipe/build.sh**\n2. **recipe/meta.yaml**\n```\n`\n```\n", ["recipe/build.sh", "recipe/meta.yaml"]),
     ("Example: `literal\n2. **recipe/missing.sh**\nend`\n\n- **recipe/build.sh**\n", ["recipe/build.sh"]),
     ("Example: `literal\n```\ncode\n```\n2. **recipe/build.sh**\n", ["recipe/build.sh"]),
     ("1. a `literal\n2. **recipe/build.sh** end`\n", ["recipe/build.sh"]),
@@ -179,11 +180,11 @@ def test_a_bold_name_on_a_line_that_opens_no_item_is_not_collected(text):
     ("-   a `literal\n    - **recipe/build.sh**\n  end`\n", ["recipe/build.sh"]),
     ("-    a `literal\n      - **recipe/build.sh**\n  end`\n", ["recipe/build.sh"]),
     ("-      a `literal\n    - **recipe/build.sh**\n  end`\n", ["recipe/build.sh"]),
-    ("Example: `a ``b` c\n2. **recipe/build.sh**\nend `\n", ["recipe/build.sh"]),
-    ("Example: ``a ` b ``\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
+    ("Example: `a ``b` c\n1. **recipe/build.sh**\nend `\n", ["recipe/build.sh"]),
+    ("Example: ``a ` b ``\n1. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
     ("Example: `a`` b\n- **recipe/build.sh**\n- **recipe/meta.yaml**\nc``\n", ["recipe/build.sh", "recipe/meta.yaml"]),
-    ("Example: `a ``b` c\n2. **recipe/build.sh**\n`d` e``\n", ["recipe/build.sh"]),
-    ("Example: ``a ` b ``\n2. **recipe/build.sh**\nend`\n\n- **recipe/meta.yaml**\n", ["recipe/build.sh", "recipe/meta.yaml"]),
+    ("Example: `a ``b` c\n1. **recipe/build.sh**\n`d` e``\n", ["recipe/build.sh"]),
+    ("Example: ``a ` b ``\n1. **recipe/build.sh**\nend`\n\n- **recipe/meta.yaml**\n", ["recipe/build.sh", "recipe/meta.yaml"]),
     ("# Head `literal\n2. **recipe/build.sh**\nend`\n", ["recipe/build.sh"]),
     ("2. **recipe/build.sh** `x\n3. **recipe/meta.yaml** y`\n", ["recipe/build.sh", "recipe/meta.yaml"]),
     ("1. a `x\n\n   para `lit\n2. **recipe/build.sh**\n   end`\n", ["recipe/build.sh"]),
@@ -227,6 +228,30 @@ def test_a_bold_name_fails_the_scan_where_a_block_boundary_or_unpaired_backticks
 def test_a_missing_bold_name_after_a_nested_or_a_leading_heading_fails_the_scan(tmp_path, capsys, agents, line):
     code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
     assert (code, _rows(data)["recipe/missing.sh"]) == (1, ("path", "fail", line, ""))
+
+
+def test_an_ordered_line_that_continues_a_paragraph_gives_no_claim_on_the_scan(tmp_path, capsys):
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": "Example:\n2. **recipe/missing.sh**\n"}), "--fail-on", "fail")
+    assert (code, _rows(data)) == (0, {})
+    code, data = _scan(capsys, _write(tmp_path / "s", {**BASE, "AGENTS.md": "Example:\n1. **recipe/missing.sh**\n"}), "--fail-on", "fail")
+    assert (code, _rows(data)["recipe/missing.sh"][:3]) == (1, ("path", "fail", 2))
+
+
+@pytest.mark.parametrize("agents, line", [
+    ("> # Note `\n2. **recipe/missing.sh**\nend`\n", 2),
+    (">> # Note `\n2. **recipe/missing.sh**\nend`\n", 2),
+    ("> # Note `\n\n- **recipe/missing.sh**\nend`\n", 3),
+])
+def test_a_backtick_in_a_quoted_heading_opens_no_code_span_over_a_later_bold_name(tmp_path, capsys, agents, line):
+    assert _strong(agents) == ["recipe/missing.sh"]
+    code, data = _scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}), "--fail-on", "fail")
+    assert (code, _rows(data)["recipe/missing.sh"][:3]) == (1, ("path", "fail", line))
+
+
+def test_a_quoted_paragraph_and_its_lazy_continuation_still_pair_their_backticks():
+    assert _strong("> Example: `literal\n- **recipe/build.sh** end`\n") == ["recipe/build.sh"]
+    assert _strong("> Example: `literal\nlazy `\n- **recipe/build.sh**\n") == ["recipe/build.sh"]
+    assert _strong("> Example: `literal\n> more\nlazy `\n\n- **recipe/build.sh**\n") == ["recipe/build.sh"]
 
 
 def test_a_bold_name_in_indented_code_after_a_blank_line_gives_no_claim(tmp_path, capsys):
@@ -410,7 +435,7 @@ def test_a_backtick_in_indented_code_opens_no_code_span_over_a_later_bold_name(t
     assert (code, _rows(data)["recipe/missing.sh"][:3]) == (1, ("path", "fail", 2))
     assert _strong("- item\n\n      literal `\n  2. **recipe/missing.sh**\n  end`\n") == ["recipe/missing.sh"]
     assert _strong("text\n    literal `\n2. **recipe/missing.sh**\nend`\n") == []
-    assert _strong("    literal `\nplain\n2. **recipe/missing.sh**\nend`\n") == ["recipe/missing.sh"]
+    assert _strong("    literal `\nplain\n1. **recipe/missing.sh**\nend`\n") == ["recipe/missing.sh"]
     assert _strong("- outer\n     - deep\n\n      literal `\n2. **recipe/missing.sh**\nend`\n") == ["recipe/missing.sh"]
 
 
