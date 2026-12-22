@@ -9,7 +9,7 @@ Choose the outcome you need; you do not need to learn every Dokimi command first
 
 | Your role | Follow this route |
 |---|---|
-| Asked to create a product skill from scratch | [Interview an expert, draft a skill and evaluate it](create-skill.md) |
+| Asked to create a product skill from scratch | [Start from public main](product-skill.md) or [follow a worked interview](create-skill.md) |
 | Reviewing an existing skill | [Check and improve a skill](skills.md) |
 | Repository maintainer | [Check repository guidance](repositories.md) |
 | Evaluator, researcher, or docs/MCP author | [Compare context or agent setups](experiments.md) |

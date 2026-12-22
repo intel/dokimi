@@ -75,6 +75,10 @@ Q_ROW1 = Quote("1 | ... a runtime failure the command reports (a model call, a m
                "a runtime failure the command reports (a model call, a model call that failed and the run went on, a "
                "run, a clone or fetch)")
 Q_CRASH = Quote("a crash that escapes is 5", "a crash that escapes is 5")
+Q_DRAFT = Quote("`eval draft-evals` exits 3 when a budget stops its drafting ... and 1 when a permanent provider error "
+                "stops it or a draft call fails and the run goes on",
+                "`eval draft-evals` exits 3 when a budget stops its drafting",
+                "1 when a permanent provider error stops it or a draft call fails and the run goes on")
 Q_ROW1_CRASH = _both(Q_ROW1, Q_CRASH)
 Q_NOV_FAIL = Quote("a `skill routing`, `content novelty atoms`, `probe` or `analyze` or `catalog routing` run with a "
                    "failed model call ... exits 1 (and: 1 when ... a model call failed and the run went on)",
@@ -104,8 +108,24 @@ Q_REVIEW_CAP = Quote("`eval questions review` exits 3 if a mid-run stop leaves a
                      "saved no complete review.",
                      "`eval questions review` exits 3 if a mid-run stop leaves a checkpoint from this run, or 1 if it "
                      "saved no complete review.")
+Q_FIRST_UNPRICED = Quote("A call with no price is a budget stop (row 3): when the very first call of `content novelty "
+                         "atoms`, `probe` or `analyze`, `skill routing` or `catalog routing` has no price, they exit 3, "
+                         "and the stop writes its partial file, which is kept even when the file holds nothing or one answer",
+                         "A call with no price is a budget stop (row 3): when the very first call of `content novelty "
+                         "atoms`, `probe` or `analyze`, `skill routing` or `catalog routing` has no price, they exit 3",
+                         "the stop writes its partial file, which is kept even when the file holds nothing or one answer")
+Q_PERSONAS_UNPRICED = Quote("`eval personas discover` prices its one call from the price list before it is made, so a "
+                            "reply with no price is no stop for it: it writes its personas and exits 0",
+                            "`eval personas discover` prices its one call from the price list before it is made, so a "
+                            "reply with no price is no stop for it: it writes its personas and exits 0")
+Q_UNPRICED_STOP = "`eval questions analyze` and `eval questions review` take a call with no price, the first or a later one, as a mid-run budget stop"
+Q_ANALYZE_UNPRICED = Quote(f"{Q_UNPRICED_STOP}: `analyze` exits 1", Q_UNPRICED_STOP, "`analyze` exits 1")
+Q_REVIEW_UNPRICED = Quote(f"{Q_UNPRICED_STOP}: `review` exits 3 when the stop leaves a checkpoint from this run and 1 "
+                          "when no complete review was saved", Q_UNPRICED_STOP,
+                          "`review` exits 3 when the stop leaves a checkpoint from this run and 1 when no complete "
+                          "review was saved")
 
-UNDECIDED = (None, Quote("the doc does not say"))
+UNDECIDED =(None, Quote("the doc does not say"))
 
 
 @dataclass
@@ -328,10 +348,52 @@ def _personas_base(_request: llm.Request) -> str:
     return json.dumps({"personas": [persona]})
 
 
+# ── eval draft-evals: one draft and one self-check call per uncovered core or rare_critical node ─────────────
+
+DRAFT_NEED_GRAPH = Path(__file__).parent / "fixtures" / "artifacts" / "need_graph.v1.json"  # n1 core, n2 rare_critical
+DRAFT_CAPS = {"S1": 0.000001}  # the cap of the cell whose first call the budget refuses
+
+
+def _draft_argv(tmp: Path, cap: float) -> list[str]:
+    """A skill with one eval that maps to no node, so both graph nodes it lacks are drafted, and its map."""
+    from dokimi.eval_coverage import graph_digest, read_eval_rows
+    from dokimi.eval_coverage_map import PROMPT_VERSION, write_map
+    skill = tmp / "skill"
+    (skill / "evals").mkdir(parents=True)
+    row = {"id": "e1", "prompt": "save a dpnp array", "expected_output": "uses asnumpy", "checks": ["uses asnumpy"]}
+    (skill / "evals" / "evals.json").write_text(json.dumps({"skill_name": "x", "evals": [row]}), encoding="utf-8")
+    graph_path = tmp / "need_graph.json"
+    graph_path.write_text(DRAFT_NEED_GRAPH.read_text(encoding="utf-8"), encoding="utf-8")
+    graph = json.loads(graph_path.read_text(encoding="utf-8"))
+    (eval_row,) = read_eval_rows(skill)
+    entry = {"source": eval_row.source, "id": eval_row.id, "row_digest": eval_row.digest,
+             "graph_digest": graph_digest(graph), "model": DRAFT_MODEL, "prompt_version": PROMPT_VERSION, "draws": 1,
+             "nodes": [], "confirmed_by": "model", "agreement": None}
+    write_map(tmp / "coverage-map.json", [entry], [])
+    return ["eval", "draft-evals", str(skill), "--graph", str(graph_path), "--draft-evals", str(tmp / "drafts.json"),
+            "--extract-model", DRAFT_MODEL, *_cap(cap)]
+
+
+DRAFT_MODEL = "amazon-bedrock/us.anthropic.claude-sonnet-5-5"
+
+
+def _draft_base(request: llm.Request) -> str:
+    """The drafter answers with a row for the node its prompt names; the mapper maps the row to that node."""
+    prompt = llm.prompt_text(request)
+    if "TARGET NODE (" in prompt:
+        target = prompt.split("TARGET NODE (", 1)[1].split(")", 1)[0]
+        marker = f"TARGET:{target}"
+        return json.dumps({"prompt": f"Process a file for {target} ({marker})",
+                           "expected_output": f"The agent handles {target} ({marker})",
+                           "checks": [f"the agent handles {target}"]})
+    eval_text = prompt.split("\nEVAL\n", 1)[1] if "\nEVAL\n" in prompt else ""
+    return json.dumps({"nodes": [n.split(")", 1)[0] for n in eval_text.split("TARGET:")[1:] if n[:1] == "n"]})
+
+
 def _novelty_cells(partial: Quote) -> dict[str, tuple[Codes, Quote]]:
     """A command that stops on the cap, an unpriced call or a permanent error and keeps a partial file."""
     return _expect(S0=(0, Q0), S1=(3, partial), S2=(3, partial), S3=(1, Q_NOVELTY), S4=(1, Q_NOVELTY), S5=(0, Q0),
-                   S6=(1, Q_NOV_FAIL), S7=((1, 5), Q_NOV_S7), S8=UNDECIDED)
+                   S6=(1, Q_NOV_FAIL), S7=((1, 5), Q_NOV_S7), S8=(3, Q_FIRST_UNPRICED))
 
 
 COMMANDS = [
@@ -349,8 +411,12 @@ COMMANDS = [
                     S6=(3, Q_HITS), S7=((0, 5), Q_ITEM_S7), S8=(3, Q_HITS))),
     Command("eval personas discover", _personas_argv, _personas_base,
             _expect(S0=(0, Q0), S1=(3, Q_PERSONAS), S2=(3, Q_BUDGET), S3=(1, Q_ROW1), S4=(1, Q_ROW1), S5=(0, Q0),
-                    S6=(1, Q_ROW1), S7=((1, 5), Q_ROW1_CRASH), S8=UNDECIDED), target=1,
+                    S6=(1, Q_ROW1), S7=((1, 5), Q_ROW1_CRASH), S8=(0, Q_PERSONAS_UNPRICED)), target=1,
             caps=PERSONAS_CAPS),
+    Command("eval draft-evals", _draft_argv, _draft_base,
+            _expect(S0=(0, Q0), S1=(3, Q_BUDGET), S2=(3, Q_BUDGET), S3=(1, Q_DRAFT), S4=(1, Q_DRAFT), S5=(0, Q0),
+                    S6=(3, Q_BUDGET), S7=((1, 5), Q_ROW1_CRASH), S8=(3, Q_BUDGET)),
+            caps=DRAFT_CAPS),
 ]
 
 # ── Rows for the commands that PRs #1775, #1853 and #1908 fixed: one kind of call each ──────────────────────
@@ -415,17 +481,17 @@ COMMANDS += [
               "1853"),
     _kind_row("probe: second-judge call (#1853)", _judge2_argv, _kind(model="judge2-m"), Q_1853, "1853"),
     Command("eval questions analyze (#1908)", _questions_argv("analyze"), _classify_base,
-            _expect(S0=(0, Q0), S1=(1, Q_ANALYZE_CAP), S2=UNDECIDED, S3=(1, Q_QUESTIONS), S4=(1, Q_QUESTIONS),
-                    S5=(0, Q0), S6=(1, Q_QUESTIONS), S7=((1, 5), Q_QUESTIONS_CRASH),
-                    S8=UNDECIDED), group="1908"),
+            _expect(S0=(0, Q0), S1=(1, Q_ANALYZE_CAP), S2=(1, Q_ANALYZE_UNPRICED), S3=(1, Q_QUESTIONS),
+                    S4=(1, Q_QUESTIONS), S5=(0, Q0), S6=(1, Q_QUESTIONS), S7=((1, 5), Q_QUESTIONS_CRASH),
+                    S8=(1, Q_ANALYZE_UNPRICED)), group="1908"),
     Command("eval questions review (#1908)", _questions_argv("review"), _review_base,
-            _expect(S0=(0, Q0), S1=(1, Q_REVIEW_CAP), S2=UNDECIDED, S3=(1, Q_QUESTIONS), S4=(1, Q_QUESTIONS),
-                    S5=(0, Q0), S6=(1, _both(Q_QUESTIONS, Q_REVIEW_CAP)),
-                    S7=((1, 5), Q_QUESTIONS_CRASH), S8=UNDECIDED),
-            group="1908", saved={"S1": False, "S6": False}),
+            _expect(S0=(0, Q0), S1=(1, Q_REVIEW_CAP), S2=(1, Q_REVIEW_UNPRICED), S3=(1, Q_QUESTIONS),
+                    S4=(1, Q_QUESTIONS), S5=(0, Q0), S6=(1, _both(Q_QUESTIONS, Q_REVIEW_CAP)),
+                    S7=((1, 5), Q_QUESTIONS_CRASH), S8=(1, Q_REVIEW_UNPRICED)),
+            group="1908", saved={"S1": False, "S2": False, "S6": False, "S8": False}),
     Command("eval questions review: a question reviewed before the stop (#1908)", _questions_argv("review"),
-            _review_base, _expect(S1=(3, Q_REVIEW_CAP)), only=("S1",), group="1908", caps={"S1": 4.0},
-            saved={"S1": True}),
+            _review_base, _expect(S1=(3, Q_REVIEW_CAP), S2=(3, Q_REVIEW_UNPRICED)), only=("S1", "S2"), group="1908",
+            caps={"S1": 4.0}, s2_from=4, saved={"S1": True, "S2": True}),
 ]
 BY_NAME = {c.name: c for c in COMMANDS}
 
@@ -439,6 +505,7 @@ LEAF_OF = {
     "tools preference": "tools preference",
     "repo hits judge": "repo hits judge",
     "eval personas discover": "eval personas discover",
+    "eval draft-evals": "eval draft-evals",
     "atoms: faithfulness call (#1775)": "content novelty atoms",
     "probe: answer call (#1775)": "content novelty probe",
     "analyze: need-graph call (#1775)": "content novelty analyze",

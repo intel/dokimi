@@ -56,7 +56,8 @@ permutation per query) and the queries are identical across arms, so only the go
 differs.
 
 The baseline and each completed ablation record `n_failed` and the failed repeats in `errors`.
-The command prints a warning for each arm with failures. A run exits with `status: failed` in
+The command prints a warning for each arm with failures, saves the result with `status: partial`, and exits 1 with
+`N of M model call(s) failed` (with `--json`, a `partial` document). A run exits with `status: failed` in
 the saved result when call failures leave the baseline without a reply (the run then stops
 before any ablation, since none could be paired) or an ablation without a shared query. Estimates with shared queries still use the replies that arrived.
 

@@ -45,7 +45,7 @@ def group_state(hits: int, exposed: int, p_holm: float | None, alpha: float) -> 
     return "not observed" if exposed else "not exercised"
 
 
-def _skills_of_arms(batch: Path) -> dict[str, set[str]]:
+def skills_of_arms(batch: Path) -> dict[str, set[str]]:
     """The skill names each arm installed, as the batch pinned them (arm name -> names)."""
     path = batch / "_eval" / SKILL_PINS
     if not path.is_file():
@@ -281,7 +281,7 @@ def _summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 def static_section(report: dict[str, Any], batch: Path, reports: Sequence[Report]) -> dict[str, Any]:
     """The ``static_findings`` section for ``report`` (the :func:`dokimi.repos.security.scan_batch` result)."""
-    arms = _skills_of_arms(batch)
+    arms = skills_of_arms(batch)
     rows = [row for skill, groups in _by_skill(reports).items() for row in _skill_groups(batch, report, skill, groups, arms, report["alpha"])]
     known = load_map().versions
     seen = sorted({r.version for r in reports if r.version})
@@ -302,22 +302,24 @@ def _where(row: dict[str, Any]) -> str:
     return ", ".join(shown) + (f" and {more} more" if more > 0 else "")
 
 
+def entry_detail(e: dict[str, Any]) -> str:
+    """One arm entry of a group in words: its state, linked cells, the baseline's, the p values and the exposure."""
+    what = f"{e['state']}: {e['linked']}/{e['cells']} cells"
+    if e["baseline_cells"]:
+        what += f", baseline {e['baseline_linked']}/{e['baseline_cells']}"
+    if e["p_greater"] is not None:
+        what += f", p {e['p_greater']:.3f}, p_holm {e['p_holm']:.3f}"
+    if "upper95" in e:
+        what += f", {e['exposed']} exposed, rate below {e['upper95']:.0%}"
+    elif not e["exposed"]:
+        what += ", none exposed"
+    return what
+
+
 def _detail(row: dict[str, Any]) -> str:
     if row["state"] == "not measurable":
         return f"not measurable: {row['reason']}"
-    parts = []
-    for e in row["arms"]:
-        what = f"{e['state']}: {e['linked']}/{e['cells']} cells"
-        if e["baseline_cells"]:
-            what += f", baseline {e['baseline_linked']}/{e['baseline_cells']}"
-        if e["p_greater"] is not None:
-            what += f", p {e['p_greater']:.3f}, p_holm {e['p_holm']:.3f}"
-        if "upper95" in e:
-            what += f", {e['exposed']} exposed, rate below {e['upper95']:.0%}"
-        elif not e["exposed"]:
-            what += ", none exposed"
-        parts.append(f"{e['arm']} @ {e['model']} {what}")
-    return "; ".join(parts)
+    return "; ".join(f"{e['arm']} @ {e['model']} {entry_detail(e)}" for e in row["arms"])
 
 
 def render_static(section: dict[str, Any]) -> str:
