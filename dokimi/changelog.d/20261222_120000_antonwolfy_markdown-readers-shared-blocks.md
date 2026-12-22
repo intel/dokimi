@@ -1,0 +1,3 @@
+### Fixed
+
+- **`skill check` and `catalog check` read the fenced blocks of a skill as CommonMark does** — the link, path and heading checks skip the fenced blocks the shared Markdown reader (`dokimi.markdown_blocks`) finds: a fence line right under an HTML block's line (`<div>`, with no blank line between) is a line of that block, so the link after it is checked; a fence opened after a quote marker on a list item's own line (`` - > ``` ``) is code, so a link inside it is no longer checked; and a tab counts to the next multiple of four columns, so a fence after `> ` and a tab opens and closes, and a fence line after a tab and `>` is indented code, not a fence.

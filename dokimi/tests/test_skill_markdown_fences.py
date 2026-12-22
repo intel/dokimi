@@ -1,0 +1,98 @@
+# Copyright (C) 2026 Intel Corporation
+# SPDX-License-Identifier: Apache-2.0
+"""The fenced code blocks `skill check` and `catalog check` leave out of the link and heading checks are CommonMark's
+(#2211, #2213, #2214).
+
+`skill_markdown.fenced_view` takes them from `dokimi.markdown_blocks.read`. Each expected value is markdown-it's:
+`reference()` gives the fence lines, and `discrepancies` compares the lines `fenced_view` drops with them.
+docs/external-content.md: "The link and path checks read a code fence as CommonMark reads it: in a block quote or a list
+item too (`` - > ``` `` opens one), never inside an HTML block (a fence line right under `<div>` is a line of the block)
+or an indented code block, a tab counting to the next multiple of four columns."
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from dokimi.external.finding_lines import link_line
+from dokimi.external.skill_markdown import fenced_view, link_pieces, outside_fences
+from tests import markdown_reference as ref
+
+FENCED_VIEW = "external.skill_markdown.fenced_view"
+
+
+def _agrees(text: str, fence_lines: set[int]) -> None:
+    assert ref.reference(text)["fence_any"] == fence_lines, "the document does not test what it says"
+    assert ref.discrepancies(FENCED_VIEW, text) == []
+
+
+def test_a_fence_line_inside_an_html_block_is_a_line_of_the_block() -> None:
+    """#2211: CommonMark reads the four lines as one HTML block, which ends at a blank line: no fence, so no line is
+    dropped and the link checks read the destination."""
+    text = "<div>\n```\n[a](b.md)\n</div>\n"
+    assert outside_fences(text) == ["<div>", "```", "[a](b.md)", "</div>"]
+    assert link_pieces(outside_fences(text))[0] == ["b.md"]
+
+
+# CommonMark 4.6: an HTML block of each start condition, a fence line inside it, and a fence after its end (the line
+# that holds the end marker for 1 to 5, a blank line for 6 and 7).
+HTML_BLOCKS = {
+    "1-script": ("<script>\n```\nx\n</script>\n```\ny\n```\n", {4, 5, 6}),
+    "1-pre": ("<pre>\n```\n</pre>\n```\ny\n```\n", {3, 4, 5}),
+    "1-style": ("<style>\n~~~\n</style>\n~~~\ny\n~~~\n", {3, 4, 5}),
+    "1-textarea": ("<textarea>\n```\n\n```\n</textarea>\n```\ny\n```\n", {5, 6, 7}),
+    "2-comment": ("<!--\n```\n-->\n```\ny\n```\n", {3, 4, 5}),
+    "3-processing": ("<?php\n```\n?>\n```\ny\n```\n", {3, 4, 5}),
+    "4-declaration": ("<!DOCTYPE html\n```\n>\n```\ny\n```\n", {3, 4, 5}),
+    "5-cdata": ("<![CDATA[\n```\n]]>\n```\ny\n```\n", {3, 4, 5}),
+    "6-block-tag": ("<div>\n```\nx\n\n```\ny\n```\n", {4, 5, 6}),
+    "6-closing-block-tag": ("</table>\n~~~\n\n~~~\ny\n~~~\n", {3, 4, 5}),
+    "7-open-tag": ('<span class="a">\n```\nx\n\n```\ny\n```\n', {4, 5, 6}),
+    "7-closing-tag": ("</span>\n```\n\n```\ny\n```\n", {3, 4, 5}),
+    "7-no-interrupt": ("para\n<span>\n```\nx\n```\n", {2, 3, 4}),
+}
+
+
+@pytest.mark.parametrize(("text", "fence_lines"), list(HTML_BLOCKS.values()), ids=list(HTML_BLOCKS))
+def test_no_fence_opens_inside_an_html_block_and_one_opens_after_its_end(text: str, fence_lines: set[int]) -> None:
+    """#2211: a fence line inside an HTML block of any start condition is a line of the block; after the block ends a
+    fence opens. Condition 7 cannot interrupt a paragraph, so a tag line under prose is prose and the fence opens."""
+    _agrees(text, fence_lines)
+
+
+@pytest.mark.parametrize(("text", "view"), [
+    ("> ```\n> x\nafter\n", [(-1, ""), (2, "after")]),
+    ("```\nx\n", [(-1, "")]),
+    ("```\nx\n```\n", [(-1, ""), (-1, "")]),
+], ids=["ended-by-its-quote", "unclosed-at-the-end", "closed"])
+def test_a_blank_line_stands_after_a_closed_fence_only(text: str, view: list[tuple[int, str]]) -> None:
+    """#2211: a fence its container or the end of the file ends gets a blank line before it and none after it; a fence
+    a closing run ends gets one after it too, as before the move."""
+    assert fenced_view(text) == view
+
+
+@pytest.mark.parametrize("name", sorted(ref.LINE_BREAK_DOCUMENTS))
+def test_the_lines_fenced_view_drops_are_the_fence_lines_of_markdown_it_after_any_line_break(name: str) -> None:
+    """#2211: `fenced_view` gives indices into `splitlines()` and the block reader counts CR LF, CR and LF only; a
+    lone CR, a form feed, a vertical tab, U+001C, U+0085 or U+2028 moves no fence onto another line."""
+    assert ref.discrepancies(FENCED_VIEW, ref.LINE_BREAK_DOCUMENTS[name]) == []
+
+
+@pytest.mark.parametrize(("text", "view"), [
+    ("a\x0cb\n```\nx\n```\n[l](c.md)\n", [(0, "a"), (1, "b"), (-1, ""), (-1, ""), (5, "[l](c.md)")]),
+    ("a\u2028b\n> ```\n> x\n> ```\n> [l](c.md)\n", [(0, "a"), (1, "b"), (-1, ""), (-1, ""), (-1, ""), (5, "[l](c.md)")]),
+    ("```\nx\x0cy\n```\n[l](c.md)\n", [(-1, ""), (-1, ""), (4, "[l](c.md)")]),
+], ids=["form-feed", "line-separator-then-quote", "form-feed-in-fence"])
+def test_fenced_view_indexes_the_pieces_of_splitlines(text: str, view: list[tuple[int, str]]) -> None:
+    """#2211: an index is the piece's in `splitlines()`, so a form feed or a line separator, which cut a line in
+    two, shift the lines after it by one; every piece of a fence line is dropped."""
+    assert fenced_view(text) == view
+
+
+@pytest.mark.parametrize("end", ["\x0c", "\x0b", "\x1c", "\x85", "\u2028"])
+def test_a_link_after_a_line_break_python_knows_is_found_on_its_line_of_the_file(end: str) -> None:
+    """#2211: `finding_lines` turns the indices of `fenced_view` into the 1-based line a finding prints: the link on
+    line 9 of the file is on line 9, whatever splits a line above it, and the one in the fence is not read."""
+    text = f"---\nname: x\ndescription: y\n---\na{end}b\n```\n[no](fenced.md)\n```\n[l](c.md)\n"
+    assert link_line(text, "c.md") == 9
+    assert link_line(text, "fenced.md") is None

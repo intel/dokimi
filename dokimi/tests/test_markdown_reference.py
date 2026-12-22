@@ -295,10 +295,9 @@ def _view_of_every_line(text: str) -> list[tuple[int, str]]:
     return list(enumerate(text.splitlines()))
 
 
-def test_the_check_reports_a_fence_inside_an_html_block_that_fenced_view_takes_as_a_fence() -> None:
-    """#1672, the input of #2052: CommonMark reads all four lines as one HTML block, `fenced_view` drops lines 2 to 4."""
-    found = ref.discrepancies(FENCED_VIEW, "<div>\n```\n[a](b.md)\n</div>\n")
-    assert found == [("not-fenced-read-as-fenced", n) for n in (2, 3, 4)]
+def test_fenced_view_reads_a_fence_line_inside_an_html_block_as_a_line_of_the_block() -> None:
+    """#2211, the input of #2052: CommonMark reads all four lines as one HTML block, and `fenced_view` keeps them."""
+    assert ref.discrepancies(FENCED_VIEW, "<div>\n```\n[a](b.md)\n</div>\n") == []
 
 
 def test_the_check_reports_the_fence_lines_that_fenced_view_keeps(monkeypatch: pytest.MonkeyPatch) -> None:
