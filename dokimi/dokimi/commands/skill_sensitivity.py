@@ -117,14 +117,16 @@ def _sensitivity(args: argparse.Namespace, state: dict) -> None:
     }
     out = save_result(payload, out, result, kind="skill_sensitivity")
     state.update(payload=payload, out=out)
-    stop_if_partial(payload, out, lambda: _print_summary(result, payload["cost"]))
+    lost = _lost_calls_note(result)
+    # A failed model call is a runtime failure (exit 1) even when the cap stopped the run too, as in skill routing.
+    stop_if_partial(payload, out, lambda: _print_summary(result, payload["cost"]), lost)
     if failed:
         _print_summary(result, payload["cost"])
         raise SystemExit(f"Model call failures left no shared queries for a measurement. "
                          f"The result is in {out}")
     print(f"OK Saved sentence sensitivity: {out}")
     _print_summary(result, payload["cost"])
-    if lost := _lost_calls_note(result):
+    if lost:
         stop_partial(f"{lost}; the result is in {out}, so this exits 1", "failed_calls", path=out)
 
 

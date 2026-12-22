@@ -628,6 +628,36 @@ def test_the_json_document_of_a_run_with_a_failed_call_is_partial_and_the_exit_i
     assert document["data"]["sensitivity"]["sentences"][0]["n_failed"] == 1
 
 
+def test_a_failed_call_before_a_budget_stop_exits_1_not_3(tmp_path, monkeypatch):
+    artifact = _skill(tmp_path, "gold-skill", "Fix failing builds. Read the CI log.")
+    rival = _skill(tmp_path, "rival-a", "Profile a slow binary.")
+    queries = tmp_path / "queries.json"
+    queries.write_text(json.dumps(QUERIES[:1]), encoding="utf-8")
+    out = tmp_path / "sensitivity.json"
+    calls = []
+
+    def provider(prompt, model, **kwargs):
+        calls.append(prompt)
+        if len(calls) == 1:
+            raise TimeoutError("selector timed out")
+        position = re.search(r"(?m)^(\d+)\. gold-skill\b", prompt).group(1)
+        if len(calls) == 2:
+            return json.dumps({"pick": int(position)}), UsageRecord(cost_usd=0.01)
+        return '{"pick": 0}', None
+
+    monkeypatch.setattr(llm, "llm_call_with_usage", provider)
+    args = _parse("skill", "sensitivity", artifact, "--competitors", rival, "--queries", str(queries),
+                  "--model", "selector-m", "--out", str(out), "--reps", "2", "--max-usd", "1")
+    # docs/quickstart.md exit codes: a failed model call exits 1 even when the cap stopped the run too
+    with pytest.raises(SystemExit, match="1 of .* model call.s. failed, so this exits 1") as stop:
+        args.func(args)
+    assert stop.value.code == 1
+
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert saved["partial"]["reason"] == "no_price"
+    assert saved["sensitivity"]["baseline"]["n_failed"] == 1
+
+
 def test_a_baseline_with_no_reply_runs_no_ablation(tmp_path, monkeypatch, capsys):
     artifact, competitors, queries = _field(tmp_path)
     out = tmp_path / "sensitivity.json"
