@@ -237,8 +237,38 @@ def test_a_match_is_kept_only_for_a_resolved_name_without_braces(tmp_path, capsy
 def test_a_bold_name_is_a_path_never_an_identifier_or_a_command(tmp_path, capsys):
     agents = "- **make.sh** - a script\n- **MKL_THREADS** - a variable\n- **pytest** - a runner\n- **NPY_INT32/64** - the integers\n"
     rows = _rows(_scan(capsys, _write(tmp_path / "r", {**BASE, "AGENTS.md": agents}))[1])
-    assert sorted(rows) == ["NPY_INT32/64", "make.sh"]
+    assert sorted(rows) == ["make.sh"]
     assert {kind for kind, *_ in rows.values()} == {"path"}
+
+
+@pytest.mark.parametrize("name", ["CI/CD", "I/O", "TCP/IP", "3.11/3.12", "NPY_INT32/64"])
+def test_a_bold_slash_pair_without_a_file_suffix_at_the_head_of_an_item_is_not_collected(name):
+    assert _strong(f"- **{name}** - how we release\n") == []
+
+
+def test_a_bold_slash_pair_gives_no_claim_where_a_directory_of_its_first_part_exists(tmp_path, capsys):
+    files = {**BASE, "CI/run.sh": "", "AGENTS.md": "- **CI/CD** - how we release\n- **I/O** - streams\n- **3.11/3.12** - versions\n- **CI/** - the directory\n"}
+    code, data = _scan(capsys, _write(tmp_path / "r", files), "--fail-on", "fail")
+    assert (code, _rows(data)) == (0, {"CI/": ("path", "ok", 4, "CI")})
+
+
+def test_a_bold_name_and_a_code_span_of_the_same_text_on_one_line_give_one_claim(tmp_path, capsys):
+    root = _write(tmp_path / "r", {**BASE, "AGENTS.md": "- **recipe/build.sh** - also `recipe/build.sh`\n- **recipe/meta.yaml** - also `recipe/build.sh`\n"})
+    data = _scan(capsys, root)[1]
+    assert [(c["claim"], c["line"]) for c in data["claims"]] == [("recipe/build.sh", 1), ("recipe/meta.yaml", 2), ("recipe/build.sh", 2)]
+    (root / "recipe/build.sh").unlink()
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    assert code == 1 and [c["status"] for c in data["claims"] if c["line"] == 1] == ["fail"]
+
+
+def test_a_code_span_after_a_bold_name_in_a_nested_item_is_read_in_the_parent_directory(tmp_path, capsys):
+    root = _write(tmp_path / "r", {**BASE, "AGENTS.md": "- `recipe/`\n  - **build.sh** reads `gone.yaml` and `meta.yaml`\n"})
+    code, data = _scan(capsys, root, "--fail-on", "fail")
+    rows = _rows(data)
+    assert code == 1
+    assert rows["build.sh"] == ("path", "ok", 2, "recipe/build.sh")
+    assert rows["gone.yaml"][1] == "fail" and _why(data, "gone.yaml").startswith("recipe/ exists but recipe/gone.yaml does not")
+    assert rows["meta.yaml"] == ("path", "ok_basename", 2, "recipe/meta.yaml")  # a later code span is read outside the list
 
 
 def test_a_bold_workflow_name_gives_no_python_version_claim(tmp_path, capsys):

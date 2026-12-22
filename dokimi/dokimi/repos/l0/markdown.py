@@ -158,13 +158,14 @@ def _add_strong(pieces: Pieces, para: _Paragraph, held: list[int], gone: set[int
     """Add the bold name at the head of the list item that opens on line ``n`` to ``spans``, before the code spans of the line.
 
     A name read inside a code span that began on an earlier line waits in ``held`` until the span closes (then it is in ``gone``)
-    or the paragraph ends first, when the backticks are text and the name stays.
+    or the paragraph ends first, when the backticks are text and the name stays. A name that a code span of the same line
+    repeats is not added, so the line gives one claim.
     """
     inside = para.feed(line)
     if para.ended:
         held.clear()
     name = strong_names.head(line, root_files)
-    if name is not None:
+    if name is not None and name not in {s.strip() for s in _SPAN_RE.findall(_PATH_NOTATION.sub("", line))}:  # a code span of the line with the same text is the claim
         pieces.strong.add(len(pieces.spans))
         pieces.spans.append((n, name, line))
         if inside:

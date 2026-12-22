@@ -4,7 +4,8 @@
 """A file name in bold at the head of a list item (``- **build.sh** - the build script``).
 
 It is read as a path span, as a code span would be: the list convention of an AGENTS.md that lists its files.
-A bold label (``**Linux:**``), a name with a space and a bold span anywhere else in an item are no claim.
+A bold label (``**Linux:**``), a name with a space, a slash pair without a file suffix (``**CI/CD**``, ``**I/O**``) and a
+bold span anywhere else in an item are no claim.
 """
 
 from __future__ import annotations
@@ -20,13 +21,19 @@ if TYPE_CHECKING:
     from .core import Scan
 
 _HEAD = re.compile(r"^ *(?:[-*+]|\d{1,9}[.)])[ \t]+\*\*([^*]+)\*\*")
+_SUFFIX = re.compile(r"\.[A-Za-z{]")  # a dot and a letter: `build.sh`, `build.{sh,bat}`, not the `.12` of `3.11/3.12`
+
+
+def _is_file_name(name: str) -> bool:
+    """Whether a path-shaped bold ``name`` ends in a directory slash or in a file with a suffix, which ``CI/CD``, ``I/O`` and ``3.11/3.12`` lack."""
+    return name.endswith("/") or _SUFFIX.search(name.rsplit("/", 1)[-1]) is not None
 
 
 def head(line: str, root_files: Container[str]) -> str | None:
-    """The bold name at the head of the list item that opens on ``line``, when it has the shape of a path or is one of ``root_files``."""
+    """The bold name at the head of the list item that opens on ``line``, when it is a path with a suffix or a trailing ``/``, or is one of ``root_files``."""
     # mutation-ok[bump-int]: a tab only has to become spaces, as ` *` takes any number of them; the width is read nowhere else
     m = _HEAD.match(line.expandtabs(4))
-    return m[1] if m and (braces.pathlike(m[1]) or m[1] in root_files) else None
+    return m[1] if m and (braces.pathlike(m[1]) and _is_file_name(m[1]) or m[1] in root_files) else None
 
 
 def path_claim(scan: Scan, file: str, line: int, span: str, ctx: str, under: str | None, near: tuple[str, ...]) -> None:
