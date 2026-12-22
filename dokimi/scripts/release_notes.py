@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_release import _scan, release_notes  # noqa: E402  - after the sys.path line that finds this sibling script
+from check_release import _visible, release_notes  # noqa: E402  - after the sys.path line that finds this sibling script
 
 PROJECT = Path(__file__).resolve().parents[1]
 GITHUB_LIMIT = 125_000
@@ -65,17 +65,18 @@ def parse(markdown: str) -> Section:
 
     A top-level bullet may be indented up to three spaces (as ``check_release`` accepts it); one indented further
     than the entry it follows is nested in it. Text between a heading and its first bullet is the category's lead.
-    Headings and bullets inside fenced code or HTML comments do not count (``check_release._scan``).
+    Headings and bullets inside fenced code or HTML comments, in a block quote or a list item too, do not count
+    (``check_release._visible``).
     """
     lines = markdown.split("\n")
-    scanned = _scan(lines)
+    shown = _visible(lines)
     groups: dict[str, list[list[str]]] = {}
     leads: dict[str, list[str]] = {}
     preamble: list[str] = []
     current: str | None = None
     entry: list[str] | None = None
     indent = 0
-    for (visible, _text), line in zip(scanned, lines, strict=True):
+    for visible, line in zip(shown, lines, strict=True):
         heading = _HEADING.match(line) if visible else None
         bullet = _BULLET.match(line) if visible else None
         if heading:

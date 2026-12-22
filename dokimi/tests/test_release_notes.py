@@ -97,6 +97,13 @@ def test_parse_reads_categories_entries_and_preamble_not_fences_or_comments():
     assert len(section.categories["Added"]) == 2 and "### Not a heading" in section.categories["Added"][0]
 
 
+def test_parse_keeps_reading_after_a_fence_in_a_quote_that_shows_an_open_comment():
+    """#2230: a quoted fence is a fence, so its ``<!--`` hides neither the entry nor the next category."""
+    text = ("### Fixed\n\n> ```html\n> <!-- an open one\n> ```\n\n- ```md\n  - **Example.** x\n  ```\n\n- **One.** a.\n\n"
+            "### Added\n\n- **Two.** b.\n")
+    assert rn.parse(text).categories == {"Fixed": ["- **One.** a."], "Added": ["- **Two.** b."]}
+
+
 def test_an_indented_top_level_bullet_is_an_entry_and_a_deeper_one_is_nested_in_it(tmp_path):
     text = "### Changed\n\n  - **New default.** Details.\n    - a nested point\n  - **Second.** More.\n"
     section = rn.parse(text)
