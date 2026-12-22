@@ -435,6 +435,24 @@ def test_a_closed_comment_over_several_lines_in_a_paragraph_hides_its_bullet():
     assert cr._has_entry("Draft <!--\n    - Hidden entry\n--> trailing\n- Real entry")
 
 
+def test_a_bullet_inside_a_multiline_code_span_is_no_entry():
+    """A four-space continuation stays in the paragraph, so the bullet is the code span's text."""
+    text = "# Changelog\n\n## [0.2.0]\n\nExample `first\n    - Example only\nlast`\n\n## [0.1.0]\n\n- Old entry.\n"
+    assert not cr._section_has_entry(text, "0.2.0")
+    assert not cr._has_entry("Example `first\n    - Example only\nlast`")
+    assert cr._has_entry("Example `first\nlast`\n- Real entry")
+
+
+@pytest.mark.parametrize("html", [
+    "<div>\n<!--\n- Draft entry\n-->\n</div>",
+    "<div>\n<!-- note -->\n- Draft entry\n</div>",
+])
+def test_a_bullet_in_a_raw_html_block_is_no_entry(html):
+    """A bullet in a ``<div>`` block is raw HTML, and a browser hides a comment in it; a bullet after the block counts."""
+    assert not cr._has_entry(f"### Fixed\n\n{html}")
+    assert cr._has_entry(f"### Fixed\n\n{html}\n\n- Real entry")
+
+
 def test_a_carriage_return_inside_a_line_does_not_shift_the_lines_read():
     """The text is split at ``\\n``: markdown-it would split a lone ``\\r`` too and number the lines after it one later."""
     assert cr._visible(["a\rb", "```", "x", "```", "y"]) == [True, False, False, False, True]

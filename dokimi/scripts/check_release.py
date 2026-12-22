@@ -53,6 +53,8 @@ def _strip(rows: list[str]) -> tuple[list[str], set[int]]:
     inside: set[int] = set()
 
     def remove(found: re.Match[str]) -> str:
+        if found[0].startswith("`"):
+            return re.sub(r"[^\n]", "x", found[0])   # a code span's text is no entry
         if not found[0].startswith("<!--"):
             return found[0]
         inside.update(range(bisect_right(starts, found.start()), bisect_right(starts, found.end() - 1)))
@@ -67,7 +69,7 @@ def _read(lines: list[str]) -> tuple[list[bool], list[str]]:
     A fence or a comment inside a block quote or a list item is one too. ``markdown_blocks.read`` has the blocks.
     The text of a line has each closed comment removed, also a multi-line one that is inline in a paragraph, and
     the rest of a comment block that is not closed (it runs to the end of its container); a code span or an escape
-    hides a ``<!--`` from this. A line in code has no text.
+    hides a ``<!--`` from this. A code span's characters are ``x``. A line in code or in a raw HTML block has no text.
     """
     source = "\n".join(line.replace("\r", "") for line in lines)
     blocks = read_blocks(source)
@@ -87,6 +89,10 @@ def _read(lines: list[str]) -> tuple[list[bool], list[str]]:
             shown[cut] = shown[cut][:shown[cut].index("<!--")]
             inside.update(span[span.index(cut) + 1:])
             shown[cut + 1:span.stop] = [""] * (span.stop - cut - 1)
+    # A line of an HTML block that is no comment is raw HTML, so a bullet in it is no entry (a browser hides a comment in it).
+    raw = set().union(*blocks.html) - set().union(*blocks.comments)
+    for row in raw:
+        shown[row] = ""
     visible = [row not in code and row not in inside for row in range(len(lines))]
     return visible, [line if shown_ else "" for line, shown_ in zip(shown, visible, strict=True)]
 
