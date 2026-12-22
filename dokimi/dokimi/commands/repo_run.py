@@ -280,6 +280,7 @@ def cmd_eval_check(args: argparse.Namespace) -> None:
 def cmd_repo_tasks_check(args: argparse.Namespace) -> None:
     """Self-check (no LLM): null fails the gate, oracle passes it, the agent cannot see the tasks."""
     from dokimi.repos.arms import check_arms
+    from dokimi.repos.host import validate_tasks
     from dokimi.repos.selfcheck import run_check
     from dokimi.repos.workspace import load_tasks, parse_arm
 
@@ -302,6 +303,7 @@ def cmd_repo_tasks_check(args: argparse.Namespace) -> None:
                 print(f"{len(arms)} arm(s) ok: {', '.join(arms)}", file=sys.stderr)
             print(f"{len(tasks)} task(s), image {ctx.image}{' (warm: with network)' if args.warm else ''}",
                   file=sys.stderr)
+            validate_tasks(tasks)  # a bad `host` or `useful` is a refusal, before `started` (run_check checks again)
             cleanup.started = True  # the tasks run next: an interrupt or a full disk keeps their logs
             results = run_check(ctx, tasks, out / "check", warm=args.warm, jobs=args.jobs, log=_progress)
         except InputError:  # a ValueError: a bad cache path is a usage error (2), not a failed run (1) (#826)

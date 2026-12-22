@@ -212,6 +212,17 @@ def test_a_check_of_an_unknown_task_leaves_no_out_dir(tmp_path, monkeypatch, cap
     assert not out.exists()  # the eval tree was exported before the task was looked up
 
 
+def test_a_check_of_a_task_with_a_bad_host_leaves_no_out_dir(tmp_path, monkeypatch, capsys):
+    root, _ = make_repo(tmp_path, {"bad_host": {"family": "fix", "grader": "calc", "gate": ["tests_pass"],
+                                                "setup_patch": "setup.patch", "prompt": "Fix add().", "host": "bogus"}})
+    out = tmp_path / "chk"
+    with pytest.raises(SystemExit) as exc:
+        _call(_check_argv(tmp_path, root, ".agent-eval/repo-eval.yaml", out), monkeypatch, FakeRunner())
+    assert exc.value.code == 1
+    assert "host must be an object" in capsys.readouterr().err
+    assert not out.exists()  # refused before the tasks start
+
+
 def test_a_check_with_arms_names_them_and_keeps_its_report(tmp_path, monkeypatch, capsys):
     root, _ = make_repo(tmp_path)
     out = tmp_path / "chk"
