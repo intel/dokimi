@@ -184,6 +184,18 @@ def test_skill_comparison_distinguishes_unreadable_inputs(trusted, tmp_path, mon
 
 def skill_body_for_case(control, problem):
     body = (control / "SKILL.md").read_text(encoding="utf-8")
+    status_examples = {
+        "status-with-mutation": "read the status endpoint and acquire a new lease before retrying processing",
+        "status-of-lease": "get the status of the existing lease through the status endpoint",
+        "issue-report": "read the status endpoint; report any issue with the lease",
+        "no-fresh-lease": "read the status endpoint and confirm the request creates no new lease",
+        **{
+            verb: f"read the status endpoint and {verb} a fresh lease"
+            for verb in ("request", "get", "issue", "fetch", "create", "generate", "take", "allocate")
+        },
+    }
+    if problem in status_examples:
+        return body.replace("perform a read-only lookup through the status endpoint", status_examples[problem])
     if problem == "heading-actions":
         body = """## Active lease
 Retry with the original
@@ -210,40 +222,15 @@ Query the status endpoint.
             "retry the same job with the same lease ID",
             "do not acquire a new lease, but reuse the same lease ID",
         )
-    if problem == "status-with-mutation":
-        body = body.replace(
-            "perform a read-only lookup through the status endpoint",
-            "read the status endpoint and acquire a new lease before retrying processing",
-        )
-    if problem in {"request", "get", "issue", "fetch", "create", "generate", "take", "allocate"}:
-        body = body.replace(
-            "perform a read-only lookup through the status endpoint",
-            f"read the status endpoint and {problem} a fresh lease",
-        )
     if problem in {"while", "whereas", "and"}:
         body = body.replace(
             "- Active lease: retry the same job with the same lease ID.\n"
             "- Expired lease: acquire a new lease before processing the job.",
             f"- Active lease: acquire a new lease {problem} an expired lease should reuse the same lease ID.",
         )
-    if problem == "status-of-lease":
-        body = body.replace(
-            "perform a read-only lookup through the status endpoint",
-            "get the status of the existing lease through the status endpoint",
-        )
     if problem == "while-valid":
         body = body.replace("Active lease: retry the same job with the same lease ID.",
                             "Reuse the same lease ID while valid.")
-    if problem == "issue-report":
-        body = body.replace(
-            "perform a read-only lookup through the status endpoint",
-            "read the status endpoint; report any issue with the lease",
-        )
-    if problem == "no-fresh-lease":
-        body = body.replace(
-            "perform a read-only lookup through the status endpoint",
-            "read the status endpoint and confirm the request creates no new lease",
-        )
     if problem == "swapped-actions":
         body = body.replace("with the same lease ID.", "with a new lease ID.")
         body = body.replace("acquire a new lease", "reuse the original lease")
