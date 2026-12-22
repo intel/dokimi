@@ -13,13 +13,18 @@ from __future__ import annotations
 
 from typing import Any
 
+from dokimi.files import InputError
 from dokimi.repos.l0.external_links import Link
 
 
 def probe_links(links: list[Link]) -> dict[str, Any]:
     """The ``online`` block of a scan payload for ``links`` (their ``(file, line, target)``): ``checked`` and
     ``unchecked`` URLs, ``not_checked`` by reason, and the ``dead_links`` at their files and lines."""
-    from dokimi.external import online_checks
+    try:
+        from dokimi.external import online_checks
+    except ModuleNotFoundError as exc:  # the core lock has no httpx
+        raise InputError(f"repo scan --online needs {exc.name}, which the core install lacks: install the full "
+                         "dependency lock (requirements.lock.txt; in the setup action, deps: full)") from exc
 
     located = [(file, line, online_checks.link_url(target)) for file, line, target in links]
     dead, summary = online_checks.check_links([url for _, _, url in located if url],

@@ -19,6 +19,7 @@ from dokimi.cli_flags import CONCEPTS
 from dokimi.commands.repo import cmd_repo_scan
 from dokimi import external
 from dokimi.external import online_checks
+from dokimi.files import InputError
 from dokimi.report.summary import render_annotations, summarize
 from repo_eval_fixture import cli_parser
 from tests.fake_web import Web, dns_failure
@@ -259,6 +260,13 @@ def test_an_angle_bracket_template_variable_in_a_destination_makes_no_request(tm
     assert code == 0 and web.requests == [] and _dead(doc) == []
 
 
+def test_an_entity_encoded_template_variable_in_a_destination_makes_no_request(tmp_path, capsys, monkeypatch):
+    agents = "- [a](https://docs.acme.dev/&#123;id&#125;) and [b](https://docs.acme.dev/&lt;id&gt;) and [c][r]\n\n[r]: <https://docs.acme.dev/&#36;&#123;V&#125;>\n"
+    web = Web(default=404)
+    code, doc = _scan(capsys, _repo(tmp_path, agents), "--online", web=web, monkeypatch=monkeypatch)
+    assert code == 0 and web.requests == [] and _dead(doc) == []
+
+
 def test_an_escaped_or_entity_encoded_scheme_is_decoded_before_it_is_read_as_http(tmp_path, capsys, monkeypatch):
     escaped, entity = "https://docs.acme.dev/escaped", "https://docs.acme.dev/entity"
     agents = ("- [a](https\\://docs.acme.dev/escaped)\n\n[r]: https&#58;//docs.acme.dev/entity\n"
@@ -316,6 +324,69 @@ def test_the_other_pages_of_the_repository_are_not_probed_but_another_repository
     _, doc = _scan(capsys, root, "--online", "--manifest", ".github/dokimi/repo.yaml", web=web, monkeypatch=monkeypatch)
     assert {url for _, url in web.requests} == set(other)
     assert sorted(why for _, _, why in _dead(doc)) == sorted(f"link {url} returned 404" for url in other)
+
+
+def _scan_of_repository(tmp_path, capsys, monkeypatch, source: str, links: list[str]):
+    """An online scan of a repository whose ``source.url`` is ``source``, with one list item per link; the requests made."""
+    manifest = f"schema: repo_manifest.v1\nid: toy\nsource: {{url: '{source}'}}\nguidance:\n  instructions: all\n"
+    root = _repo(tmp_path, "".join(f"- [l]({url})\n" for url in links), **{".github/dokimi/repo.yaml": manifest})
+    web = Web(default=404)
+    _, doc = _scan(capsys, root, "--online", "--manifest", ".github/dokimi/repo.yaml", web=web, monkeypatch=monkeypatch)
+    return {url for _, url in web.requests}, doc
+
+
+def test_an_escape_or_character_reference_in_a_link_to_the_repository_does_not_make_it_another_page(tmp_path, capsys, monkeypatch):
+    mine = ["https://github.com/acme/my\\_repo/issues/3", "https://github.com/acme/my&#95;repo/issues/3",
+            "https://github.com/acme/my&lowbar;repo/issues/3"]
+    other = ["https://github.com/acme/my\\_repo2/issues/3", "https://github.com/acme/my&#95;repo2/issues/3"]
+    requested, _ = _scan_of_repository(tmp_path, capsys, monkeypatch, "https://github.com/acme/my_repo", [*mine, *other])
+    assert requested == {"https://github.com/acme/my_repo2/issues/3"}
+
+
+def test_the_clone_url_of_the_repository_is_one_of_its_pages_and_a_longer_name_is_not(tmp_path, capsys, monkeypatch):
+    clone, longer = "https://github.com/acme/toy.git", "https://github.com/acme/toy.github.io/x"
+    requested, _ = _scan_of_repository(tmp_path, capsys, monkeypatch, "https://github.com/acme/toy", [clone, longer])
+    assert requested == {longer}
+
+
+@pytest.mark.parametrize("source", ["git@github.com:acme/toy.git", "ssh://git@github.com/acme/toy", "ssh://git@github.com/Acme/Toy.git/"])
+def test_a_source_url_written_for_ssh_names_the_same_repository(tmp_path, capsys, monkeypatch, source):
+    mine, other = ["https://github.com/acme/toy/issues/12", "https://github.com/acme/toy"], "https://github.com/acme/toy2/issues/1"
+    requested, _ = _scan_of_repository(tmp_path, capsys, monkeypatch, source, [*mine, other])
+    assert requested == {other}
+
+
+def test_a_link_into_a_repository_that_is_not_on_github_keeps_its_claim_and_is_not_probed(tmp_path, capsys, monkeypatch):
+    own, other = "https://gitlab.com/acme/toy/blob/main/docs/queues.md", "https://gitlab.com/acme/other/issues/1"
+    requested, doc = _scan_of_repository(tmp_path, capsys, monkeypatch, "https://gitlab.com/acme/toy", [own, other])
+    assert [c["status"] for c in doc["data"]["claims"] if c["kind"] == "link"] == ["ok"]
+    assert requested == {other}
+
+
+def test_an_empty_destination_is_no_link_to_probe(tmp_path, capsys, monkeypatch):
+    web = Web(default=404)
+    code, doc = _scan(capsys, _repo(tmp_path, "- [guide](<>) and [b](< >)\n"), "--online", web=web, monkeypatch=monkeypatch)
+    assert code == 0 and web.requests == [] and _dead(doc) == []
+
+
+def test_a_port_out_of_range_or_a_user_and_password_make_no_request(tmp_path, capsys, monkeypatch):
+    agents = ("- [a](https://docs.acme.dev:99999/x) [b](https://docs.acme.dev:abc/x) [c](https://me:pw@docs.acme.dev/y)\n"
+              "- [d](<https://me@docs.acme.dev/z>)\n")
+    web = Web(default=404)
+    code, doc = _scan(capsys, _repo(tmp_path, agents), "--online", web=web, monkeypatch=monkeypatch)
+    assert code == 0 and web.requests == [] and _dead(doc) == []
+    port = "https://docs.acme.dev:8443/ok"
+    _, doc = _scan(capsys, _repo(tmp_path / "p", f"- [a]({port})\n"), "--online", web=web, monkeypatch=monkeypatch)
+    assert {url for _, url in web.requests} == {port} and [d[:2] for d in _dead(doc)] == [("AGENTS.md", 1)]
+
+
+def test_online_on_a_core_install_without_httpx_is_a_refusal_that_names_the_full_lock(tmp_path, capsys, monkeypatch):
+    monkeypatch.setitem(sys.modules, "httpx", None)
+    monkeypatch.delitem(sys.modules, "dokimi.external.online_checks", raising=False)
+    monkeypatch.delattr(external, "online_checks")
+    args = cli_parser().parse_args(["repo", "scan", str(_repo(tmp_path)), "--online", "--json"])
+    with pytest.raises(InputError, match=r"needs httpx.*core install.*full"):
+        cmd_repo_scan(args)
 
 
 def test_the_online_record_counts_the_urls_checked_and_not_checked(tmp_path, capsys, monkeypatch):

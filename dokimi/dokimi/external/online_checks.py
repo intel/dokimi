@@ -703,17 +703,26 @@ def _run(unique: list[tuple], dropped: list[str], client: Optional[httpx.Client]
 
 def link_url(target: str) -> Optional[str]:
     """The URL to probe for a markdown link destination, as written (``https://x/y``, ``<https://x/y z>``), or None
-    for a target that is no public ``http(s)`` link: another scheme, a template, a placeholder or an internal host.
+    for a target that is no public ``http(s)`` link: empty, another scheme, a template, a placeholder, an internal
+    host, a port outside 0-65535, or a user and password in it (a request would send them as a header).
 
     The destination's punctuation is part of the URL, its escapes and character references are decoded, and the
     fragment goes: anchors of one page are one request."""
     angled = len(target) > 1 and target.startswith("<") and target.endswith(">")
     raw = target[1:-1] if angled else target
-    if _LINK_TEMPLATE_RE.search(raw.split(maxsplit=1)[0] if angled else raw):
+    words = raw.split(maxsplit=1) if angled else [raw]
+    if not words or _LINK_TEMPLATE_RE.search(words[0]):
         return None
     url = _clean_url(raw, literal=True, decode=True, delimited=True)  # the parser gave the whole destination
     url = url.partition("#")[0] if url else ""  # the scheme is read after the decoding: ``https\://x`` is ``https://x``
-    return None if not _SCHEME_RE.match(url) or _placeholder_url(url) else url
+    if not _SCHEME_RE.match(url) or _placeholder_url(url) or _LINK_TEMPLATE_RE.search(url.split(maxsplit=1)[0]):
+        return None  # the template is read again after the decoding: ``&#123;id&#125;`` is ``{id}``
+    try:
+        parts = urlsplit(url)
+        parts.port  # noqa: B018 - reading it raises ValueError for a port that is no number or past 65535
+    except ValueError:
+        return None
+    return None if parts.username is not None or parts.password is not None else url
 
 
 def check_links(urls: Sequence[str], *, cap: int = MAX_URLS_PER_SKILL,
