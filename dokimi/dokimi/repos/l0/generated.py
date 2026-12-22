@@ -535,15 +535,31 @@ def _template_rule(scan: Any, paths: list[str]) -> str:
     return next((f"{p}.in (`template`)" for p in paths if f"{p}.in" in scan.file_set), "")
 
 
+BUILD_DIRS = ("build", "_build", "builddir", "out")  # the build directory of a path with no ignored leading directory (#2121)
+
+
+def _below_build_dir(scan: Any, path: str) -> str:
+    """``path`` without its leading build directory, or ``""`` when it has none (#2121).
+
+    The directory is the shortest leading one a tracked ``.gitignore`` ignores (not the path itself), else a first segment
+    of :data:`BUILD_DIRS` that the tree does not hold. A path that is only that directory has nothing left to name an output.
+    """
+    found, first = scan.gitignore().ignored_at(path, False), path.split("/")[0]
+    head = found[1] if found and found[1] != path else first if first in BUILD_DIRS and first not in scan.dir_set else ""
+    return path[len(head) + 1:] if head and path.startswith(head + "/") else ""
+
+
 def rule_for(scan: Any, build_names: BuildNames, paths: list[str], bare: str) -> str:
     """The build rule that declares ``bare`` (a name alone) or one of ``paths`` as an output, or ``""``.
 
-    A declared output wins; failing that, a tracked ``<path>.in`` is the rule (:func:`_template_rule`).
+    A path is also read without its leading build directory (:func:`_below_build_dir`): ``build/tests/toy_tests`` is the
+    output ``tests/toy_tests`` of the build. A declared output wins; failing that, a tracked ``<path>.in`` is the rule (:func:`_template_rule`).
     """
     by_name, by_path = outputs(scan, build_names)
     if bare and bare in by_name:
         return by_name[bare].rule()
-    return next((by_path[p].rule() for p in paths if p in by_path), "") or _template_rule(scan, paths)
+    below = [b for b in (_below_build_dir(scan, p) for p in paths) if b]
+    return next((by_path[p].rule() for p in [*paths, *below] if p in by_path), "") or _template_rule(scan, paths)
 
 
 def settle(scan: Any, build_names: BuildNames, paths: list[str], bare: str, why: str,
@@ -551,7 +567,7 @@ def settle(scan: Any, build_names: BuildNames, paths: list[str], bare: str, why:
     """Status and reason of a path the tree lacks: ``unresolved`` with the ``.gitignore`` rule (``ignore_text``) and the build rule.
 
     A ``fail`` is lifted by a ``.gitignore`` rule, by a build rule that declares the path itself (equal to the output's
-    path relative to the build directory), or by a tracked ``<path>.in`` template (#1733); any other path under a
+    path relative to the build directory, also below a leading build directory: :func:`rule_for`), or by a tracked ``<path>.in`` template (#1733); any other path under a
     directory the tree holds is a rename, whatever the build writes there. A directory claim (``is_dir``) is never settled by a build rule: each output it reads is a file.
     """
     built = "" if is_dir else rule_for(scan, build_names, paths, bare)

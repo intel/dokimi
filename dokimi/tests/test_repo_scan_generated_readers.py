@@ -580,3 +580,83 @@ def test_a_generator_assigned_across_a_continued_line_settles_its_output(tmp_pat
     meson = "g = \\\n  generator(p, output: '@BASENAME@.h')\ng.process('a.in')\n"
     files = {"sub/meson.build": meson, "sub/a.in": ""}
     assert _status(tmp_path, capsys, files, "sub/a.h", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+
+
+GEN_H = {"meson.build": "custom_target('g', output: 'gen.h', command: [p])\n", "src/a.c": ""}
+GEN_H_RULE = "meson.build:1 (`custom_target` `g`)"
+
+
+@pytest.mark.parametrize("gitignore", [None, "build/\n", "/build\n"])
+def test_a_path_through_the_build_directory_gets_the_rule_of_the_output_it_names(tmp_path, capsys, gitignore):
+    # contract: ".gitignore paragraph": a path equal to a declared output's path below a leading build directory is `unresolved` with the rule, and `generated = "ignore"` settles it
+    files = {**GEN_H, **({".gitignore": gitignore} if gitignore else {})}
+    code, status, why = _status(tmp_path, capsys, files, "build/gen.h")
+    assert (code, status) == (0, "unresolved")
+    assert why.endswith(f"; {GEN_H_RULE}{GENERATES_IT}")
+    assert _status(tmp_path / "b", capsys, files, "build/gen.h", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+    assert _status(tmp_path / "c", capsys, files, "gen.h", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+
+
+@pytest.mark.parametrize("gitignore", [None, "build/\n"])
+def test_a_nested_output_named_through_the_build_directory_gets_the_rule_of_its_target(tmp_path, capsys, gitignore):
+    files = {"tests/CMakeLists.txt": "add_executable(toy_tests main.cpp)\n", "tests/main.cpp": "", **({".gitignore": gitignore} if gitignore else {})}
+    rule = "tests/CMakeLists.txt:1 (`add_executable` `toy_tests`)"
+    code, claims = _run(tmp_path, capsys, {"AGENTS.md": "- Run `build/tests/toy_tests`.\n", **files})
+    claim = claims["build/tests/toy_tests"]
+    assert (code, claim["status"], claim["generated"]) == (0, "unresolved", rule)
+    assert ("gitignore" in claim) == bool(gitignore)
+    assert claim["why"].endswith(f"; {rule}{GENERATES_IT}")
+    assert _status(tmp_path / "b", capsys, files, "build/tests/toy_tests", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+
+
+@pytest.mark.parametrize(("gitignore", "claim"), [
+    ("dist/\n", "dist/gen.h"),
+    ("out/debug/\n", "out/debug/gen.h"),
+    ("gen.h\n", "out/gen.h"),
+    ("# build/\n", "build/gen.h"),
+])
+def test_a_leading_directory_the_gitignore_ignores_or_a_build_directory_name_is_taken_off(tmp_path, capsys, gitignore, claim):
+    status = _status(tmp_path, capsys, {**GEN_H, ".gitignore": gitignore}, claim, 'generated = "ignore"\n')
+    assert status[:2] == (0, "unresolved_ignored")
+    assert GEN_H_RULE in status[2]
+
+
+@pytest.mark.parametrize("name", ["build", "_build", "builddir", "out"])
+def test_each_build_directory_name_is_taken_off_without_a_gitignore(tmp_path, capsys, name):
+    assert _status(tmp_path, capsys, GEN_H, f"{name}/gen.h", 'generated = "ignore"\n')[:2] == (0, "unresolved_ignored")
+
+
+@pytest.mark.parametrize("claim", ["dist/gen.h", "buildx/gen.h", "x/build/gen.h", "build.d/gen.h"])
+def test_a_leading_directory_that_is_neither_ignored_nor_a_build_directory_name_is_kept(tmp_path, capsys, claim):
+    code, status, why = _status(tmp_path, capsys, GEN_H, claim, 'generated = "ignore"\n')
+    assert (code, status, why) == (0, "unresolved", f"tried {claim}")
+
+
+def test_a_path_that_is_only_the_build_directory_is_not_taken_off_to_an_empty_path(tmp_path, capsys):
+    # an output of a `.cmake` module has no known path, so it sits under "", which an empty path would match
+    files = {"cmake/m.cmake": "configure_file(a.h.in gen.h)\n", ".gitignore": "build/\n"}
+    from dokimi.repos.l0.adapters import _build_names
+    from dokimi.repos.l0.core import Scan
+    from dokimi.repos.source import WorkTree
+
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    scan = Scan(WorkTree(tmp_path), frozenset())
+    assert generated.outputs(scan, _build_names)[1].keys() == {""}
+    assert [generated.rule_for(scan, _build_names, [p], "") for p in ("build", "out", "build/gen.h")] == ["", "", ""]
+    code, claims = _run(tmp_path / "b", capsys, {"AGENTS.md": "- See `build/` and `build/gen.h`.\n", **files})
+    assert [("generated" in c) for k, c in claims.items() if k.startswith("build")] == [False, False]
+    assert code == 0
+
+
+def test_a_build_directory_name_the_tree_holds_is_a_source_directory_and_its_missing_file_fails(tmp_path, capsys):
+    # contract: "any other path under a directory the tree holds is a rename": a tracked `build/` is no build directory
+    code, status, why = _status(tmp_path, capsys, {**GEN_H, "build/tool.sh": ""}, "build/gen.h", 'generated = "ignore"\n')
+    assert (code, status, why) == (1, "fail", "build/ exists but build/gen.h does not")
+
+
+def test_a_path_through_the_build_directory_that_no_output_declares_stays_as_it_was(tmp_path, capsys):
+    code, status, why = _status(tmp_path, capsys, {**GEN_H, ".gitignore": "build/\n"}, "build/other.h", 'generated = "ignore"\n')
+    assert (code, status) == (0, "unresolved")
+    assert GEN_H_RULE not in why
