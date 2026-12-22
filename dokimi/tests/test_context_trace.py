@@ -177,6 +177,15 @@ def test_compact_unknown_prompt_keeps_counts_without_reporting_a_complete_total(
     assert "main-thread calls have unknown prompt size" in err
 
 
+def test_compact_negative_prompt_keeps_counts_without_emitting_an_invalid_artifact(monkeypatch, capsys, tmp_path):
+    path = tmp_path / "negative.jsonl"
+    path.write_text(_jsonl(_assistant("negative", _usage(-1, 0, 0))), encoding="utf-8")
+    rows, err = _summary_cli(monkeypatch, capsys, str(path), exit_code=1)
+    assert rows == [{"path": str(path), "status": "partial", "main_calls": 1,
+                     "peak_prompt_tokens": None, "total_prompt_tokens": None, "subagent_calls": 0, "compactions": 0}]
+    assert "main-thread calls have unknown prompt size" in err
+
+
 @pytest.mark.parametrize(("flags", "message", "repair"), [
     ([], "--summary requires --json", 'dokimi trace inspect "before.jsonl" "after.jsonl" --summary --json'),
     (["--json", "--calls"], "--summary cannot be combined with --calls", "dokimi trace inspect A.jsonl --calls --json"),

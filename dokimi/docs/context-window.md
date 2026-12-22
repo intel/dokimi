@@ -73,7 +73,9 @@ Peak and total use the reported `prompt_tokens` across compactions, including
 fresh input, cache writes and cache reads. Subagents contribute only to
 `subagent_calls`. A reported zero prompt counts as `0`. Both aggregates are
 `null` when there are zero main-thread calls or any of them has unknown prompt
-size. Calls with an unknown prompt still count toward `main_calls`.
+size. Negative prompt sizes are treated as unknown in the comparison. Those
+calls still count toward `main_calls`. Detailed mode reports the largest known
+prompt even when other calls have unknown sizes.
 
 | Status | Meaning |
 |---|---|
@@ -82,7 +84,8 @@ size. Calls with an unknown prompt still count toward `main_calls`.
 | `partial` | The parser skipped lines or at least one main-thread call had unknown prompt size. The row retains the counts. |
 | `invalid` | The parser could not open or recognize the file. All five numeric fields are `null`. |
 
-The command exits 0 if every row is `ok` and 1 otherwise, with the complete
+The exit code can gate a comparison on complete input. The command exits 0 if
+every row is `ok` and 1 otherwise, with the complete
 JSON in both cases. Read errors and parser warnings go to stderr. `--summary`
 requires `--json` and conflicts with `--calls` and `--window`. Argument
 errors exit 2 with an `input` error document on stdout under `--json`, or a
@@ -148,7 +151,10 @@ run.jsonl: prompt tokens per call: 21390 21673
 `--json` prints one `cli_output.v1` document (`kind` `trace inspect`) whose `data` is a list with one
 object per trace, also for a single trace. A trace that cannot be read is reported on stderr and left
 out; the others still print, the document has `status` `partial`, and the command exits 1. When no trace
-reads, the command refuses the input: exit 2, and with `--json` an `input` error document.
+reads, the command refuses the input with exit 2 and, with `--json`, an `input` error document.
+Both modes use kind `trace inspect`. A comparison is identified by
+`data.schema_version == "context_trace_summary.v1"`. The detailed result uses
+an array under `data`.
 A trace that reads with skipped lines (each named on stderr) is also `partial`, and the exit code stays 0.
 
 ## Comparing context layers
