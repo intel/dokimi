@@ -83,10 +83,12 @@ these fields. Relative source paths are relative to the specification.
   project status, the opening text on both pages and a clean import of the
   pinned final version. Set `simple_api` to read an alternate Simple API
   response. The banner check reads the title and the first five visible
-  Markdown text lines or HTML text blocks. Place the retirement banner in the
-  main page body. Use `Archived` as the page title or explicit wording such as
-  `is archived` or `replaced by`. A theme announcement in the header or sidebar
-  falls outside the check. The import warning must name the successor. The
+  Markdown text lines or HTML text blocks. On an HTML page that marks its
+  content with a `main` element or `role="main"`, the blocks are read from
+  inside it, so the theme's links, sidebars and announcement bars outside it
+  fall outside the check. Place the retirement banner in the page's main
+  content. Use `Archived` as the page title or explicit wording such as
+  `is archived` or `replaced by`. The import warning must name the successor. The
   categories `DeprecationWarning` and `PendingDeprecationWarning` qualify by
   category. Other warnings must include retirement wording. An empty list
   explicitly declares no retirements.
@@ -105,7 +107,8 @@ these fields. Relative source paths are relative to the specification.
   all three checks, title, lead and Markdown copy, in `checks`, and the
   row's status is the worst of them. Set `lead_lines` to
   change how many visible Markdown text lines or HTML text blocks are read. The
-  default is five. Set `docs_files` to the locations of `llms.txt` and `llms-full.txt`.
+  default is five. The blocks of an HTML page are read from inside its main
+  content, as for the banner check above. Set `docs_files` to the locations of `llms.txt` and `llms-full.txt`.
 
 Exit 0 means all four checks pass, 1 means a failed check, 2 means invalid
 input, and 3 means some required evidence was inconclusive and no check
