@@ -1454,8 +1454,12 @@ each finishes, so a killed sweep keeps what it paid for. An `ok` skill also gets
   sweep the same way, since every later skill would meet it on its first calls.
   A run that leaves any skill it took on `partial`, `error` or not run exits 1 after it has written
   its rows and the summary; a run that measured every one of them exits 0.
+  A model call that raised in a skill's analysis (an atom extraction, a faithfulness, answer, grade, value, conflict, need-graph or retention call, as
+  in `content novelty analyze`) leaves the row `ok` with its numbers, which are the measurement the artifact holds, and adds the optional
+  field `failed_calls` to it: the calls that failed and their last error. The sweep then exits 1 after it has written its rows and the summary,
+  and the progress line, the summary's first line (`N measured (M with a failed model call)`) and the exit message say so. `--resume` runs such a skill again.
   A directory under ROOT that cannot be listed is an `error` row (`reason` `not_loaded`) keyed by its path under ROOT: the skills under it may be missing, so the sweep does not read a smaller tree without saying so.
-- **Resume.** `--resume` keeps the `ok` rows whose skill directory digest, measurement settings
+- **Resume.** `--resume` keeps the `ok` rows with no `failed_calls` whose skill directory digest, measurement settings
   and dokimi version are unchanged, rewrites the JSONL with them and with the rows of skills this
   run does not select (a narrower `--limit`), and runs the other skills. A skill with a directory
   under it that cannot be listed has no digest, so `--resume` runs it again. Set
